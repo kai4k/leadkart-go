@@ -39,7 +39,8 @@ func TestAuditWrites_RecordersRunUnderTheAuditDeadline(t *testing.T) {
 	cancel()             // the client went away; the record must still be written
 	before := time.Now() // arch-test:wall-clock — the deadline is set on the real clock
 	h.ServeHTTP(httptest.NewRecorder(), r)
-	if writeDeadline.IsZero() || writeDeadline.Sub(before) > authn.AuditWriteTimeout || writeCanceled {
+	after := time.Now() // arch-test:wall-clock — the deadline is set on the real clock, between before and after
+	if writeDeadline.Before(before.Add(authn.AuditWriteTimeout)) || writeDeadline.After(after.Add(authn.AuditWriteTimeout)) || writeCanceled {
 		t.Fatalf("write recorder deadline %v (canceled %v), want within %v of the request and not canceled", writeDeadline, writeCanceled, authn.AuditWriteTimeout)
 	}
 
