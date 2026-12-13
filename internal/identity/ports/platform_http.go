@@ -361,6 +361,7 @@ func handleCreateImpersonationSession(log *slog.Logger, a app.Application) http.
 				TargetTenantID:        tenant.ID(targetTenantID),
 				Reason:                req.Reason,
 				Duration:              dur,
+				OperatorIsSuperUser:   c.IsSuperUser,
 			})
 		if errors.Is(err, command.ErrImpersonationInvalid) {
 			writeInvalid(w, ErrCodeImpersonationInvalid, err)
@@ -379,6 +380,9 @@ func handleCreateImpersonationSession(log *slog.Logger, a app.Application) http.
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
+		// the write's audit row names the session it opened and its company (ADR 0087)
+		authn.NoteWriteTarget(r.Context(), authn.WriteTargetSession, out.SessionID)
+		authn.NoteWriteTarget(r.Context(), authn.WriteTargetTenant, targetTenantID)
 		httpanswer.WriteJSON(w, http.StatusCreated, CreateImpersonationSessionResponse{
 			SessionID:               out.SessionID,
 			TenantDisplayName:       out.TenantDisplayName,
@@ -403,15 +407,19 @@ func handleEndImpersonationSession(log *slog.Logger, a app.Application) http.Han
 		if !ok {
 			return
 		}
-		err := a.Commands.EndImpersonationSession.Handle(r.Context(),
+		out, err := a.Commands.EndImpersonationSession.Handle(r.Context(),
 			command.EndImpersonationSessionCommand{
-				OperatorID: c.Subject,
-				SessionID:  sessionID,
+				OperatorID:          c.Subject,
+				SessionID:           sessionID,
+				OperatorIsSuperUser: c.IsSuperUser,
 			})
 		if err != nil {
 			log.ErrorContext(r.Context(), "end impersonation session failed", "err", err)
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
+		}
+		if out.Ended { // the write's audit row names the company the session was in (ADR 0087)
+			authn.NoteWriteTarget(r.Context(), authn.WriteTargetTenant, out.TargetTenantID)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})

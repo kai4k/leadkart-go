@@ -282,8 +282,8 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				LiftPersonGlobalSuspension: command.NewLiftPersonGlobalSuspensionHandler(persons, now),
 				UpdatePersonProfile:        command.NewUpdatePersonProfileHandler(persons, now),
 
-				CreateImpersonationSession: command.NewCreateImpersonationSessionHandler(impersonationStore, tenants, issuer, now),
-				EndImpersonationSession:    command.NewEndImpersonationSessionHandler(impersonationStore),
+				CreateImpersonationSession: command.NewCreateImpersonationSessionHandler(impersonationStore, tx, adapters.NewOutboxEnqueuer(), tenants, issuer, now),
+				EndImpersonationSession:    command.NewEndImpersonationSessionHandler(impersonationStore, tx, adapters.NewOutboxEnqueuer(), now),
 
 				// Permission-elevation approval workflow (ADR 0055).
 				RequestPermissionElevation: command.NewRequestPermissionElevationHandler(permissionRequests, memberships, now, newPermissionRequestID),

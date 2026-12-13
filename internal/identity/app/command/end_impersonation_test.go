@@ -80,9 +80,9 @@ func TestEndImpersonationSession_HappyPath_DeletesSession(t *testing.T) {
 	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
 	const operatorID = "11111111-1111-1111-1111-111111111111"
 	sessionID := seedSession(t, store, operatorID)
-	h := command.NewEndImpersonationSessionHandler(store)
+	h := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow })
 
-	if err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{
+	if _, err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{
 		OperatorID: operatorID,
 		SessionID:  sessionID,
 	}); err != nil {
@@ -100,7 +100,7 @@ func TestEndImpersonationSession_HappyPath_DeletesSession(t *testing.T) {
 func TestEndImpersonationSession_RejectsMissingInputs(t *testing.T) {
 	t.Parallel()
 	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
-	h := command.NewEndImpersonationSessionHandler(store)
+	h := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow })
 
 	cases := []struct {
 		name string
@@ -122,7 +122,7 @@ func TestEndImpersonationSession_RejectsMissingInputs(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			err := h.Handle(t.Context(), c.cmd)
+			_, err := h.Handle(t.Context(), c.cmd)
 			if err == nil {
 				t.Fatal("expected error, got nil")
 			}
@@ -136,9 +136,9 @@ func TestEndImpersonationSession_RejectsMissingInputs(t *testing.T) {
 func TestEndImpersonationSession_SessionNotFound_IdempotentNil(t *testing.T) {
 	t.Parallel()
 	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
-	h := command.NewEndImpersonationSessionHandler(store)
+	h := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow })
 
-	err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{
+	_, err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{
 		OperatorID: "11111111-1111-1111-1111-111111111111",
 		SessionID:  "deadbeef-dead-beef-dead-beefdeadbeef",
 	})
@@ -156,9 +156,9 @@ func TestEndImpersonationSession_LookupError_Wrapped(t *testing.T) {
 		ImpersonationInMemoryStore: adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow }),
 		getErr:                     errors.New("redis: connection refused"),
 	}
-	h := command.NewEndImpersonationSessionHandler(store)
+	h := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow })
 
-	err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{
+	_, err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{
 		OperatorID: "11111111-1111-1111-1111-111111111111",
 		SessionID:  "any-session-id",
 	})
@@ -188,9 +188,9 @@ func TestEndImpersonationSession_DifferentOperator_IdempotentNil(t *testing.T) {
 	const realOwner = "11111111-1111-1111-1111-111111111111"
 	const otherOp = "22222222-2222-2222-2222-222222222222"
 	sessionID := seedSession(t, store, realOwner)
-	h := command.NewEndImpersonationSessionHandler(store)
+	h := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow })
 
-	err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{
+	_, err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{
 		OperatorID: otherOp,
 		SessionID:  sessionID,
 	})
@@ -214,9 +214,9 @@ func TestEndImpersonationSession_DeleteError_Wrapped(t *testing.T) {
 	const operatorID = "11111111-1111-1111-1111-111111111111"
 	sessionID := seedSession(t, store.ImpersonationInMemoryStore, operatorID)
 	store.deleteErr = errors.New("redis: TTL expired between get + delete")
-	h := command.NewEndImpersonationSessionHandler(store)
+	h := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow })
 
-	err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{
+	_, err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{
 		OperatorID: operatorID,
 		SessionID:  sessionID,
 	})
@@ -240,5 +240,5 @@ func TestNewEndImpersonationSessionHandler_PanicsOnNilStore(t *testing.T) {
 			t.Error("expected panic on nil store")
 		}
 	}()
-	_ = command.NewEndImpersonationSessionHandler(nil) // arch-test:ignore-err - test fixture setup
+	_ = command.NewEndImpersonationSessionHandler(nil, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow }) // arch-test:ignore-err - test fixture setup
 }

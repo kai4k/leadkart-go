@@ -8,11 +8,22 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
+
+// ImpersonationEventEnqueuer writes the session events (identity.impersonation_started.v1,
+// identity.impersonation_ended.v1) to the outbox, in the unit of work already open in ctx. No
+// aggregate carries them: the session store is not transactional.
+type ImpersonationEventEnqueuer interface {
+	EnqueueInTx(ctx context.Context, events ...integrationevents.Event) error
+}
 
 // ----- CreateImpersonationSession -------------------------------------------
 
@@ -37,6 +48,9 @@ type CreateImpersonationSessionCommand struct {
 	TargetTenantID        tenant.ID
 	Reason                string
 	Duration              time.Duration // 0 = default 30min; capped at 4h
+	// OperatorIsSuperUser is the operator's own is_super_user claim: the session token is
+	// downgraded, so the flag rides in its act claim and in the session events (ADR 0087).
+	OperatorIsSuperUser bool
 }
 
 // CreateImpersonationSessionResult is the wire-friendly outcome.
@@ -79,15 +93,23 @@ var ErrImpersonationTargetNotActive = errors.New("impersonation: target tenant i
 //   - now: clock injection for tests
 type CreateImpersonationSessionHandler struct {
 	store   impersonation.Store
+	uow     pg.UnitOfWork
+	events  ImpersonationEventEnqueuer
 	tenants tenant.Repository
 	issuer  *jwt.Issuer
 	now     func() time.Time
 }
 
-// NewCreateImpersonationSessionHandler wires the handler.
-func NewCreateImpersonationSessionHandler(store impersonation.Store, tenants tenant.Repository, issuer *jwt.Issuer, now func() time.Time) CreateImpersonationSessionHandler {
+// NewCreateImpersonationSessionHandler wires the handler. uow and events write the session's start
+// event in the same step as the session (ADR 0087): no event, no session.
+func NewCreateImpersonationSessionHandler(
+	store impersonation.Store, uow pg.UnitOfWork, events ImpersonationEventEnqueuer, tenants tenant.Repository, issuer *jwt.Issuer, now func() time.Time,
+) CreateImpersonationSessionHandler {
 	if store == nil {
 		panic("command: NewCreateImpersonationSessionHandler store required")
+	}
+	if uow == nil || events == nil {
+		panic("command: NewCreateImpersonationSessionHandler uow and events required")
 	}
 	if tenants == nil {
 		panic("command: NewCreateImpersonationSessionHandler tenants required")
@@ -98,7 +120,7 @@ func NewCreateImpersonationSessionHandler(store impersonation.Store, tenants ten
 	if now == nil {
 		panic("command: NewCreateImpersonationSessionHandler now required")
 	}
-	return CreateImpersonationSessionHandler{store: store, tenants: tenants, issuer: issuer, now: now}
+	return CreateImpersonationSessionHandler{store: store, uow: uow, events: events, tenants: tenants, issuer: issuer, now: now}
 }
 
 // Handle constructs + persists the session AND mints the scoped JWT.
@@ -158,10 +180,6 @@ func (h CreateImpersonationSessionHandler) Handle(ctx context.Context, cmd Creat
 	if err != nil {
 		return CreateImpersonationSessionResult{}, fmt.Errorf("%w: %w", ErrImpersonationInvalid, err)
 	}
-	if err := h.store.Add(ctx, sess); err != nil {
-		return CreateImpersonationSessionResult{}, fmt.Errorf("create_impersonation_session: persist: %w", err)
-	}
-
 	// Synthetic membership_id — deterministic from session_id. The
 	// handlers that look up Membership rows by this ID will get
 	// ErrNotFound (synthetic, not in DB); they fall back to JWT
@@ -193,14 +211,16 @@ func (h CreateImpersonationSessionHandler) Handle(ctx context.Context, cmd Creat
 			Sub:       cmd.OperatorID,
 			SessionID: sess.ID(),
 			Reason:    cmd.Reason,
+			// the operator's own flag: the token is downgraded, the audit still flags the Super Admin
+			SuperUser: cmd.OperatorIsSuperUser,
 		},
 	})
 	if err != nil {
-		// Session record already persisted; the impersonation flow is
-		// idempotent on retry (same session_id → ON CONFLICT no-op).
-		// Surface the issuer error without rolling back — operator
-		// can re-attempt; the session record is informational.
+		// minted before anything is stored: a failed mint leaves no session and no event
 		return CreateImpersonationSessionResult{}, fmt.Errorf("create_impersonation_session: mint token: %w", err)
+	}
+	if err := h.persist(ctx, sess, cmd.OperatorIsSuperUser); err != nil {
+		return CreateImpersonationSessionResult{}, err
 	}
 
 	return CreateImpersonationSessionResult{
@@ -248,43 +268,132 @@ func syntheticMembershipFromSession(sessionID string) string {
 type EndImpersonationSessionCommand struct {
 	OperatorID string
 	SessionID  string
+	// OperatorIsSuperUser is the caller's is_super_user claim, carried by the end event.
+	OperatorIsSuperUser bool
+}
+
+// EndImpersonationSessionResult names the session the command ended, for the write's audit row:
+// Ended is false when there was nothing of the caller's to end (idempotent).
+type EndImpersonationSessionResult struct {
+	Ended          bool
+	TargetTenantID string
 }
 
 // EndImpersonationSessionHandler runs the revoke flow.
 type EndImpersonationSessionHandler struct {
-	store impersonation.Store
+	store  impersonation.Store
+	uow    pg.UnitOfWork
+	events ImpersonationEventEnqueuer
+	now    func() time.Time
 }
 
-// NewEndImpersonationSessionHandler wires the handler.
-func NewEndImpersonationSessionHandler(store impersonation.Store) EndImpersonationSessionHandler {
+// NewEndImpersonationSessionHandler wires the handler. uow and events write the end event in the same
+// step as the removal (ADR 0087): no event, the session stays open.
+func NewEndImpersonationSessionHandler(store impersonation.Store, uow pg.UnitOfWork, events ImpersonationEventEnqueuer, now func() time.Time) EndImpersonationSessionHandler {
 	if store == nil {
 		panic("command: NewEndImpersonationSessionHandler store required")
 	}
-	return EndImpersonationSessionHandler{store: store}
+	if uow == nil || events == nil || now == nil {
+		panic("command: NewEndImpersonationSessionHandler uow, events and now required")
+	}
+	return EndImpersonationSessionHandler{store: store, uow: uow, events: events, now: now}
 }
 
 // Handle deletes the session if (a) it exists AND (b) it belongs to
 // the caller. Cross-operator deletion is a 404 (not 403) per
 // security.md enumeration-safety.
-func (h EndImpersonationSessionHandler) Handle(ctx context.Context, cmd EndImpersonationSessionCommand) error {
+func (h EndImpersonationSessionHandler) Handle(ctx context.Context, cmd EndImpersonationSessionCommand) (EndImpersonationSessionResult, error) {
 	if cmd.OperatorID == "" {
-		return errors.New("end_impersonation_session: operator id required")
+		return EndImpersonationSessionResult{}, errors.New("end_impersonation_session: operator id required")
 	}
 	if cmd.SessionID == "" {
-		return errors.New("end_impersonation_session: session id required")
+		return EndImpersonationSessionResult{}, errors.New("end_impersonation_session: session id required")
 	}
 	sess, err := h.store.GetByID(ctx, cmd.SessionID)
 	if errors.Is(err, impersonation.ErrSessionNotFound) {
-		return nil // idempotent
+		return EndImpersonationSessionResult{}, nil // idempotent
 	}
 	if err != nil {
-		return fmt.Errorf("end_impersonation_session: lookup: %w", err)
+		return EndImpersonationSessionResult{}, fmt.Errorf("end_impersonation_session: lookup: %w", err)
 	}
 	if sess.OperatorID() != cmd.OperatorID {
-		return nil // collapse cross-operator delete into idempotent no-op
+		return EndImpersonationSessionResult{}, nil // collapse cross-operator delete into idempotent no-op
 	}
-	if err := h.store.Remove(ctx, cmd.SessionID); err != nil {
-		return fmt.Errorf("end_impersonation_session: delete: %w", err)
+	event, err := sessionEvent(sess, cmd.OperatorIsSuperUser)
+	if err != nil {
+		return EndImpersonationSessionResult{}, fmt.Errorf("end_impersonation_session: %w", err)
 	}
-	return nil
+	event.OccurredAtUTC = h.now().UTC()
+	// The event first, the removal inside the same unit of work (fail closed): a failed event leaves
+	// the session open; a commit that fails after the removal puts the session back.
+	removed := false
+	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		if err := h.events.EnqueueInTx(ctx, event); err != nil {
+			return err
+		}
+		if err := h.store.Remove(ctx, cmd.SessionID); err != nil {
+			return fmt.Errorf("delete: %w", err)
+		}
+		removed = true
+		return nil
+	})
+	if err != nil {
+		if removed {
+			if addErr := h.store.Add(context.WithoutCancel(ctx), sess); addErr != nil {
+				err = errors.Join(err, fmt.Errorf("put the session back: %w", addErr))
+			}
+		}
+		return EndImpersonationSessionResult{}, fmt.Errorf("end_impersonation_session: end event: %w", err)
+	}
+	return EndImpersonationSessionResult{Ended: true, TargetTenantID: sess.TargetTenantID()}, nil
+}
+
+// persist stores the session and writes its start event in one unit of work, failing closed (ADR
+// 0087): if the event is not written, or the transaction does not commit, the session is taken back
+// out of the store and no token leaves the command. The store is not transactional, so the take-back
+// is the compensation.
+func (h CreateImpersonationSessionHandler) persist(ctx context.Context, sess impersonation.Session, superUser bool) error {
+	event, err := sessionEvent(sess, superUser)
+	if err != nil {
+		return fmt.Errorf("create_impersonation_session: %w", err)
+	}
+	stored := false
+	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		if err := h.store.Add(ctx, sess); err != nil {
+			return fmt.Errorf("persist: %w", err)
+		}
+		stored = true
+		return h.events.EnqueueInTx(ctx, integrationevents.ImpersonationStartedV1{
+			SessionID: event.SessionID, OperatorPersonID: event.OperatorPersonID, TargetTenantID: event.TargetTenantID,
+			Reason: event.Reason, OperatorIsSuperUser: superUser, ExpiresAtUTC: sess.ExpiresAt(), OccurredAtUTC: sess.CreatedAt(),
+		})
+	})
+	if err == nil {
+		return nil
+	}
+	if stored {
+		if rmErr := h.store.Remove(context.WithoutCancel(ctx), sess.ID()); rmErr != nil {
+			err = errors.Join(err, fmt.Errorf("take the session back: %w", rmErr))
+		}
+	}
+	return fmt.Errorf("create_impersonation_session: start event: %w", err)
+}
+
+// sessionEvent is the ids and reason of a session's events, parsed once.
+func sessionEvent(sess impersonation.Session, superUser bool) (integrationevents.ImpersonationEndedV1, error) {
+	id, err := uuid.Parse(sess.ID())
+	if err != nil {
+		return integrationevents.ImpersonationEndedV1{}, fmt.Errorf("session id: %w", err)
+	}
+	op, err := uuid.Parse(sess.OperatorID())
+	if err != nil {
+		return integrationevents.ImpersonationEndedV1{}, fmt.Errorf("operator id: %w", err)
+	}
+	tn, err := uuid.Parse(sess.TargetTenantID())
+	if err != nil {
+		return integrationevents.ImpersonationEndedV1{}, fmt.Errorf("target tenant id: %w", err)
+	}
+	return integrationevents.ImpersonationEndedV1{
+		SessionID: id, OperatorPersonID: op, TargetTenantID: tn, Reason: sess.Reason(), OperatorIsSuperUser: superUser,
+	}, nil
 }

@@ -27,6 +27,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
@@ -59,6 +61,7 @@ type writeAuditRow struct {
 		IsSuperUser  bool              `json:"is_super_user"`
 		IsPlatform   bool              `json:"is_platform"`
 		Reason       string            `json:"reason"`
+		Targets      map[string]string `json:"targets"`
 	}
 }
 
@@ -70,7 +73,7 @@ func writeAuditRows(t *testing.T, pool *pgxpool.Pool, route, name, value string)
 SELECT action, coalesce(user_id::text, ''), coalesce(tenant_id::text, ''), succeeded, coalesce(failure_reason, ''),
        coalesce(act_operator_id::text, ''), coalesce(act_reason, ''), coalesce(correlation_id::text, ''), payload
 FROM   common.audit_log_entry
-WHERE  payload->>'route' = $1 AND payload->'path_ids'->>$2 = $3
+WHERE  payload->>'route' = $1 AND ($2 = '' OR payload->'path_ids'->>$2 = $3)
 ORDER  BY occurred_at_utc, id`, route, name, value)
 	if err != nil {
 		t.Fatalf("read audit rows: %v", err)
@@ -264,5 +267,81 @@ FROM   imports.inbox_rows WHERE id = $1`, held.ID).Scan(&editor, &operator, &edi
 	}
 	if editor == nil || *editor != owner.MembershipID || operator != nil || editedAt == nil {
 		t.Errorf("inbox row editor columns = %v %v %v, want the owner's membership and a time", editor, operator, editedAt)
+	}
+}
+
+// writeAuditRowsByTarget reads, oldest first, every audit row of route whose targets name key = value.
+func writeAuditRowsByTarget(t *testing.T, pool *pgxpool.Pool, route, key, value string) []writeAuditRow {
+	t.Helper()
+	var out []writeAuditRow
+	for _, r := range writeAuditRows(t, pool, route, "", "") {
+		if r.Payload.Targets[key] == value {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// Review AUD C-1: opening and ending an impersonation session leave a durable record in the session
+// command's own transaction (identity.impersonation_started.v1 and .._ended.v1 in the outbox, naming
+// the operator, the session, the company, the reason and the Super Admin flag), and each edge row
+// names the session and the company.
+func TestE2E_WriteAudit_AnImpersonationSessionLeavesItsEventsAndTargets(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	company := f.registerAndLogin(t, "auditimpersonated")
+	const operatorID = "0190a000-0000-7000-8000-0000000000e4"
+	op := mintOperatorJWTExact(t, f, operatorID, []string{permission.IdentityPermissions.Platform.ImpersonationManage,
+		permission.IdentityPermissions.Platform.TenantsView}, true)
+
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", op,
+		ports.CreateImpersonationSessionRequest{TargetTenantID: company.TenantID, Reason: "audit e2e ticket 9001", DurationMinutes: 30})
+	f.wantStatus(t, "open the session", r, http.StatusCreated)
+	session := decodeInto[ports.CreateImpersonationSessionResponse](t, r.body)
+
+	// a write inside the session flags the Super Admin through the act claim (review AUD M-3)
+	city := "Ujjain"
+	created := f.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", session.AccessToken,
+		crmports.CreateLeadRequest{ContactName: "Impersonated Lead", PhoneE164: "+919876500002", City: "Indore", Pincode: "452001", BusinessType: "PCD"})
+	f.wantStatus(t, "create a lead inside the session", created, http.StatusCreated)
+	lead := decodeInto[crmports.CreateLeadResponse](t, created.body)
+	f.wantStatus(t, "edit it inside the session", f.authedJSON(t, http.MethodPatch, "/api/v1/crm/leads/"+lead.ID, session.AccessToken,
+		crmports.UpdateLeadRequest{City: &city}), http.StatusOK)
+	if rows := writeAuditRows(t, f.Pool, "PATCH /api/v1/crm/leads/{leadId}", "leadId", lead.ID); len(rows) != 1 ||
+		!rows[0].Payload.IsSuperUser || rows[0].ActOperatorID != operatorID || rows[0].ActReason != "audit e2e ticket 9001" || rows[0].TenantID != company.TenantID {
+		t.Errorf("in-session write rows = %+v, want one flagged row by the operator in the company", rows)
+	}
+
+	f.wantStatus(t, "end the session", f.authedJSON(t, http.MethodDelete, "/api/v1/platform/impersonation/sessions/"+session.SessionID, op, nil), http.StatusNoContent)
+
+	started := writeAuditRowsByTarget(t, f.Pool, "POST /api/v1/platform/impersonation/sessions", "session_id", session.SessionID)
+	if len(started) != 1 || started[0].Payload.Targets["target_tenant_id"] != company.TenantID || started[0].UserID != operatorID ||
+		!started[0].Payload.IsSuperUser || started[0].Payload.Status != http.StatusCreated {
+		t.Errorf("start rows = %+v, want one row naming the session and the company", started)
+	}
+	ended := writeAuditRows(t, f.Pool, "DELETE /api/v1/platform/impersonation/sessions/{sessionId}", "sessionId", session.SessionID)
+	if len(ended) != 1 || ended[0].Payload.Targets["target_tenant_id"] != company.TenantID || ended[0].Payload.Status != http.StatusNoContent {
+		t.Errorf("end rows = %+v, want one row naming the session (path) and the company", ended)
+	}
+
+	events := map[string]map[string]any{} // arch-test:bare-any-generic — a free-form event payload in a test
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, f.Pool) {
+		kind := row.Message.Metadata.Get(messaging.HeaderEventType)
+		if kind != "identity.impersonation_started.v1" && kind != "identity.impersonation_ended.v1" {
+			continue
+		}
+		var p map[string]any // arch-test:bare-any-generic — a free-form event payload in a test
+		if err := json.Unmarshal(row.Message.Payload, &p); err != nil {
+			t.Fatalf("event payload: %v", err)
+		}
+		if p["session_id"] == session.SessionID {
+			events[kind] = p
+		}
+	}
+	for _, kind := range []string{"identity.impersonation_started.v1", "identity.impersonation_ended.v1"} {
+		p, ok := events[kind]
+		if !ok || p["operator_person_id"] != operatorID || p["target_tenant_id"] != company.TenantID ||
+			p["reason"] != "audit e2e ticket 9001" || p["operator_is_super_user"] != true {
+			t.Errorf("%s = %+v, want the operator, the company, the reason and the Super Admin flag", kind, p)
+		}
 	}
 }

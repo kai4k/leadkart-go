@@ -30,7 +30,7 @@ func TestCreateImpersonationSession_RefusesThePlatformTenant(t *testing.T) {
 	}
 	_ = tenants.Add(t.Context(), tn) // arch-test:ignore-err - test fixture setup
 	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
-	h := command.NewCreateImpersonationSessionHandler(store, tenants, newImpersonationIssuer(t), func() time.Time { return testNow })
+	h := command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, tenants, newImpersonationIssuer(t), func() time.Time { return testNow })
 
 	res, err := h.Handle(t.Context(), command.CreateImpersonationSessionCommand{
 		OperatorID:            "11111111-1111-1111-1111-111111111111",

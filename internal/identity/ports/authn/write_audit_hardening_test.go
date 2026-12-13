@@ -36,7 +36,7 @@ func TestAuditWrites_RecordersRunUnderTheAuditDeadline(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/things", http.NoBody)
 	r.Header.Set("Authorization", "Bearer tok")
-	cancel() // the client went away; the record must still be written
+	cancel()             // the client went away; the record must still be written
 	before := time.Now() // arch-test:wall-clock — the deadline is set on the real clock
 	h.ServeHTTP(httptest.NewRecorder(), r)
 	if writeDeadline.IsZero() || writeDeadline.Sub(before) > authn.AuditWriteTimeout || writeCanceled {
