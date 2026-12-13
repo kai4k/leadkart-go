@@ -77,6 +77,12 @@ type WriteRecord struct {
 	// Suppressed, on a before-routing summary row, is how many more of this caller's refused writes the
 	// window left without a row ([RefusalRowsPerMinute]); the row is the last of them.
 	Suppressed int
+	// SummaryWindow, on a before-routing summary row, is when its window opened. With PersonID it names
+	// the row: a summary sent again after an ambiguous write is the same row (review AUD N3-1).
+	SummaryWindow time.Time
+	// OccurredAt, on a summary row, is its window's last refusal (review AUD N3-3). Zero on every other
+	// row: the writer stamps the time it writes.
+	OccurredAt time.Time
 }
 
 // WriteRecorder persists one [WriteRecord] once the handler returned, under a deadline of

@@ -97,14 +97,12 @@ func (j *impersonationJanitor) serve(ctx context.Context) {
 
 // tick writes every queued end, then takes each expired session out and writes its end, reason
 // expired. The take is atomic: a session an end command or the gate took first is not written twice.
+// Both loops stop between ends once ctx is done, so a down database cannot hold shutdown one stalled
+// write after another (review AUD N3-2); an end left unwritten is bounded by the session's TTL and its
+// start event (ADR 0087).
 func (j *impersonationJanitor) tick(ctx context.Context) {
-	for drained := false; !drained; {
-		select {
-		case e := <-j.queue:
-			j.write(ctx, e.session, e.why)
-		default:
-			drained = true
-		}
+	if !j.drain(ctx) {
+		return
 	}
 	expired, err := j.store.ListExpired(ctx)
 	if err != nil {
@@ -112,12 +110,28 @@ func (j *impersonationJanitor) tick(ctx context.Context) {
 		return
 	}
 	for _, s := range expired {
+		if ctx.Err() != nil {
+			return
+		}
 		taken, err := j.store.Remove(ctx, s.ID())
 		if err != nil {
-			continue // ended meanwhile by someone else, who wrote its event
+			continue // another end took it first (an END, or the gate): that end writes its own event
 		}
 		j.write(ctx, taken, impersonation.EndExpired)
 	}
+}
+
+// drain writes the queued ends until the queue is empty (true) or ctx is done (false).
+func (j *impersonationJanitor) drain(ctx context.Context) bool {
+	for ctx.Err() == nil {
+		select {
+		case e := <-j.queue:
+			j.write(ctx, e.session, e.why)
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 // write records one end event; a failure is logged at ERROR (the session is already out of the store).

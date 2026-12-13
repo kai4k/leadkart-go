@@ -50,12 +50,16 @@ func (staleStamps) IsFresh(context.Context, string, string, string) (bool, bool,
 	return false, true, nil
 }
 
-// summaryLog records the sweeps' batches of summary rows; fail makes the next batches fail.
+// summaryLog is a summary table in small: rows named by person and window, a re-sent row a no-op (the
+// writer's ON CONFLICT DO NOTHING). fail makes the next batches fail before writing; commitThenFail
+// makes them write and then answer an error, as a deadline that cancels the client after COMMIT.
 type summaryLog struct {
-	mu       sync.Mutex
-	batches  [][]authn.WriteRecord
-	fail     int
-	deferred int
+	mu             sync.Mutex
+	batches        [][]authn.WriteRecord
+	stored         map[string]authn.WriteRecord
+	fail           int
+	commitThenFail int
+	deferred       int
 }
 
 func (s *summaryLog) record(_ context.Context, rows []authn.WriteRecord) error {
@@ -64,6 +68,19 @@ func (s *summaryLog) record(_ context.Context, rows []authn.WriteRecord) error {
 	if s.fail > 0 {
 		s.fail--
 		return errors.New("audit table unavailable")
+	}
+	if s.stored == nil {
+		s.stored = map[string]authn.WriteRecord{}
+	}
+	for _, r := range rows {
+		key := r.PersonID + "|" + r.SummaryWindow.String()
+		if _, ok := s.stored[key]; !ok {
+			s.stored[key] = r
+		}
+	}
+	if s.commitThenFail > 0 {
+		s.commitThenFail--
+		return context.DeadlineExceeded
 	}
 	s.batches = append(s.batches, slices.Clone(rows))
 	return nil
@@ -75,11 +92,18 @@ func (s *summaryLog) deferRows(_ context.Context, rows int) {
 	s.deferred += rows
 }
 
-// rows is every summary row written, in order.
+// rows is every summary row of the batches that answered success, in order.
 func (s *summaryLog) rows() []authn.WriteRecord {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Concat(s.batches...)
+}
+
+// table is every summary row stored, once each.
+func (s *summaryLog) table() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.stored)
 }
 
 // stalePeople reports the named people's stamps rotated (revoked, suspended, signed out), everyone
@@ -283,8 +307,10 @@ func TestAuditRefusalsBeforeRouting_AFloodSpendsABudgetAndLeavesOneSummary(t *te
 	}
 	got := summaries.rows()
 	if len(got) != 1 || got[0].Suppressed != flood-authn.RefusalRowsPerMinute || got[0].Status != http.StatusTooManyRequests ||
-		!got[0].BeforeRouting || got[0].PersonID != memberClaims().Subject || got[0].CommandID != "" || got[0].Duration != 0 {
-		t.Errorf("summary rows = %+v, want the window's last 429 with %d suppressed and no request's ids", got, flood-authn.RefusalRowsPerMinute)
+		!got[0].BeforeRouting || got[0].PersonID != memberClaims().Subject || got[0].CommandID != "" || got[0].Duration != 0 ||
+		!got[0].SummaryWindow.Equal(time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)) ||
+		!got[0].OccurredAt.Equal(time.Date(2026, 12, 13, 10, 0, flood-1, 0, time.UTC)) {
+		t.Errorf("summary rows = %+v, want the window's last 429 (at its own time, review AUD N3-3) with %d suppressed and no request's ids", got, flood-authn.RefusalRowsPerMinute)
 	}
 }
 
@@ -349,12 +375,13 @@ func TestAuditRefusalsBeforeRouting_OneSweepIsOneBatch(t *testing.T) {
 	}
 }
 
-// Review AUD N2-2, N2-3: a summary is never lost, only delayed. A sweep whose batch fails carries its
-// counts (counted as deferred) to the next sweep, which writes them added to the next window's.
-func TestAuditRefusalsBeforeRouting_AFailedSweepCarriesItsCounts(t *testing.T) {
+// Review AUD N2-2, N2-3, N3-1: a summary is never lost, only delayed, and never doubled. A sweep whose
+// batch fails sends the same rows again at the next sweep, each window its own row, counted as deferred
+// once however often it fails.
+func TestAuditRefusalsBeforeRouting_AFailedSweepSendsTheSameRowsAgain(t *testing.T) {
 	t.Parallel()
 	var rows writeLog
-	summaries := &summaryLog{fail: 1}
+	summaries := &summaryLog{fail: 2}
 	clock := &stepClock{at: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}
 	h := preRouteWorld{claims: withFreshness(memberClaims()), record: rows.record, counts: &refusalCounts{}, clock: clock, summaries: summaries}.handler()
 	window := func(refusals int) {
@@ -364,13 +391,40 @@ func TestAuditRefusalsBeforeRouting_AFailedSweepCarriesItsCounts(t *testing.T) {
 		clock.advance(time.Minute)
 	}
 	window(authn.RefusalRowsPerMinute + 3)
-	window(authn.RefusalRowsPerMinute + 4) // its first refusal runs the failing sweep
-	if len(summaries.rows()) != 0 || summaries.deferred != 1 {
-		t.Fatalf("after the failed sweep: summaries %+v deferred %d, want none written and one deferred", summaries.rows(), summaries.deferred)
+	window(authn.RefusalRowsPerMinute + 4) // its first refusal runs the first failing sweep
+	window(1)                              // the second failing sweep: both windows' rows
+	if len(summaries.rows()) != 0 || summaries.deferred != 2 {
+		t.Fatalf("after two failed sweeps: summaries %+v deferred %d, want none written and each window's row deferred once",
+			summaries.rows(), summaries.deferred)
 	}
 	window(1)
-	if got := summaries.rows(); len(got) != 1 || got[0].Suppressed != 3+4 {
-		t.Fatalf("summaries = %+v, want one row carrying both windows' 7 suppressed", got)
+	got := summaries.rows()
+	if len(got) != 2 || got[0].Suppressed != 3 || got[1].Suppressed != 4 || !got[0].SummaryWindow.Before(got[1].SummaryWindow) {
+		t.Fatalf("summaries = %+v, want each window's own row: 3, then 4", got)
+	}
+}
+
+// Review AUD N3-1: a batch that commits but answers an error (the deadline cancels the client after
+// COMMIT) is sent again unchanged; the re-send writes nothing twice, and the row is counted as deferred
+// once.
+func TestAuditRefusalsBeforeRouting_AnAmbiguousSweepWritesEachRowOnce(t *testing.T) {
+	t.Parallel()
+	var rows writeLog
+	summaries := &summaryLog{commitThenFail: 1}
+	clock := &stepClock{at: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}
+	h := preRouteWorld{claims: withFreshness(memberClaims()), record: rows.record, counts: &refusalCounts{}, clock: clock, summaries: summaries}.handler()
+	for range authn.RefusalRowsPerMinute + 3 {
+		serveAudit(t, h, refusedReq(t, "429"))
+	}
+	clock.advance(time.Minute)
+	serveAudit(t, h, refusedReq(t, "429")) // the sweep commits, then answers an error
+	clock.advance(time.Minute)
+	serveAudit(t, h, refusedReq(t, "429")) // the re-send
+	if got := summaries.rows(); len(got) != 1 || got[0].Suppressed != 3 {
+		t.Fatalf("re-sent batch = %+v, want the same one row", got)
+	}
+	if summaries.table() != 1 || summaries.deferred != 1 {
+		t.Fatalf("stored %d summary rows, deferred %d; want exactly one row, deferred once", summaries.table(), summaries.deferred)
 	}
 }
 

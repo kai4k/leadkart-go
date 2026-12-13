@@ -80,9 +80,21 @@ func writeEntry(ctx context.Context, rec authn.WriteRecord) (audit.Entry, error)
 }
 
 // summaryEntry is the row of a before-routing summary (review AUD N2-2): the stage's own row, so it
-// carries no request's correlation id and nothing the client supplied, whichever request wrote it.
+// carries no request's correlation id and nothing the client supplied, whichever request wrote it. Its
+// id is derived from its person and window (a UUIDv5), so a batch sent again after an error that hid
+// its commit writes nothing twice (review AUD N3-1); it occurred at its window's last refusal (N3-3).
 func summaryEntry(rec authn.WriteRecord) (audit.Entry, error) {
-	return rowEntry(rec, uuid.Nil, nil)
+	e, err := rowEntry(rec, uuid.Nil, nil)
+	if err != nil {
+		return audit.Entry{}, err
+	}
+	e.ID = summaryRowID(rec.PersonID, rec.SummaryWindow)
+	return e, nil
+}
+
+// summaryRowID names the summary row of one person's one window: the same inputs, the same id.
+func summaryRowID(person string, window time.Time) uuid.UUID {
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("urn:leadkart:audit:before-routing-summary:"+person+":"+window.UTC().Format(time.RFC3339Nano)))
 }
 
 // rowEntry is rec as its audit row, with the correlation it carries.
@@ -106,6 +118,7 @@ func rowEntry(rec authn.WriteRecord, correlation uuid.UUID, supplied []string) (
 		UserID:        uuidOrNil(rec.PersonID),
 		TenantID:      uuidOrNil(rec.TenantID),
 		CorrelationID: correlation,
+		OccurredAtUTC: rec.OccurredAt, // zero but on a summary: the writer stamps its own time
 		Duration:      rec.Duration,
 		Succeeded:     succeeded,
 		Payload:       payload,
@@ -159,16 +172,13 @@ type refusalAuditWriter interface {
 	WriteStrictMany(ctx context.Context, entries []audit.Entry) error
 }
 
-// newSummaryRecorder returns the recorder of the before-routing summary rows (review AUD N2-2, N2-3):
-// one sweep's rows in one statement, each without any request's correlation. A failed batch is logged
-// at ERROR and counted on leadkart.api.write_audit_write_failed like any row; the stage carries its
-// counts to the next sweep.
-func newSummaryRecorder(w refusalAuditWriter, log *slog.Logger, meter metric.Meter) authn.SummaryRecorder {
-	failures, err := meter.Int64Counter("leadkart.api.write_audit_write_failed",
-		metric.WithDescription("Edge write-audit rows that could not be written (ADR 0087); alert on any"))
-	if err != nil {
-		log.Error("write audit: cannot create the failure counter", "err", err)
-	}
+// newSummaryRecorder returns the recorder of the before-routing summary rows (review AUD N2-2, N2-3,
+// N3-1): one sweep's rows in one statement, each without any request's correlation and named by its
+// person and window, so a re-send after an ambiguous failure writes nothing twice. A failed batch is
+// logged at ERROR; the stage counts its rows once on
+// leadkart.api.write_refused_before_routing_summary_deferred (alert on it) and sends them again at the
+// next sweep, so no per-attempt counter counts the same rows again.
+func newSummaryRecorder(w refusalAuditWriter, log *slog.Logger) authn.SummaryRecorder {
 	return func(ctx context.Context, rows []authn.WriteRecord) error {
 		entries := make([]audit.Entry, 0, len(rows))
 		for _, rec := range rows {
@@ -180,10 +190,7 @@ func newSummaryRecorder(w refusalAuditWriter, log *slog.Logger, meter metric.Met
 		}
 		err := w.WriteStrictMany(ctx, entries)
 		if err != nil {
-			log.ErrorContext(ctx, "write audit: summary rows not written, carried to the next sweep", "rows", len(rows), "err", err)
-			if failures != nil {
-				failures.Add(ctx, int64(len(rows)))
-			}
+			log.ErrorContext(ctx, "write audit: summary rows not written, sent again at the next sweep", "rows", len(rows), "err", err)
 		}
 		return err
 	}
@@ -223,7 +230,7 @@ func newRefusalAudit(w refusalAuditWriter, log *slog.Logger, meter metric.Meter,
 		}
 	}
 	deferredRows, err := meter.Int64Counter("leadkart.api.write_refused_before_routing_summary_deferred",
-		metric.WithDescription("Before-routing summary rows a failed sweep carried to the next one (ADR 0087 decision 5)"))
+		metric.WithDescription("Before-routing summary rows a failed sweep carried to the next one, each row once (ADR 0087 decision 5); alert on any"))
 	if err != nil {
 		log.Error("write audit: cannot create the deferred summary counter", "err", err)
 	}
@@ -234,7 +241,7 @@ func newRefusalAudit(w refusalAuditWriter, log *slog.Logger, meter metric.Meter,
 	}
 	return authn.AuditRefusalsBeforeRouting(authn.RefusalAuditConfig{
 		Verifier: verifier, Stamps: stamps, RouteOf: routes.route, Record: newWriteRecorder(w, log, meter),
-		RecordSummaries: newSummaryRecorder(w, log, meter), Anonymous: count, Suppressed: suppress,
+		RecordSummaries: newSummaryRecorder(w, log), Anonymous: count, Suppressed: suppress,
 		SummariesDeferred: deferSummaries, Now: now,
 	})
 }

@@ -337,7 +337,7 @@ func (h EndImpersonationSessionHandler) Handle(ctx context.Context, cmd EndImper
 	var taken, enqueued bool
 	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 		if _, err := h.store.Remove(ctx, cmd.SessionID); errors.Is(err, impersonation.ErrSessionNotFound) {
-			return nil // ended meanwhile (expired, or ended elsewhere): that end wrote its own event
+			return nil // another end took it first (the janitor, expired; the gate; another END): that end writes its own event
 		} else if err != nil {
 			return fmt.Errorf("delete: %w", err)
 		}

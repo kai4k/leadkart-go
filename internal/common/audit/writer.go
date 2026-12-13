@@ -39,7 +39,7 @@ import (
 // ONLY for rows emitted under a scoped impersonation token; nil/zero
 // for regular rows. Translates to SQL NULL the same way.
 type Entry struct {
-	ID            uuid.UUID // populated on read; ignored on write (writer mints v7)
+	ID            uuid.UUID // populated on read; WriteStrict mints a v7, WriteStrictMany keeps a caller's (else mints)
 	Action        string
 	UserID        uuid.UUID
 	TenantID      uuid.UUID
@@ -174,6 +174,10 @@ func (w *Writer) WriteStrict(ctx context.Context, e Entry) error {
 // WriteStrictMany is [Writer.WriteStrict] for several rows in ONE statement: all of them are written,
 // or none and the error. For a caller that owns the failure policy and must not pay one round trip a
 // row (the edge write audit's summary rows, review AUD N2-3). No rows is no statement.
+//
+// A row with an ID keeps it, and a row whose ID is already written is skipped (ON CONFLICT DO NOTHING):
+// a caller that names its rows may send a batch again after an error that hid a commit, and nothing is
+// written twice (review AUD N3-1). A row without an ID gets a fresh v7.
 func (w *Writer) WriteStrictMany(ctx context.Context, entries []Entry) error {
 	if len(entries) == 0 {
 		return nil
@@ -202,6 +206,9 @@ func (w *Writer) WriteStrictMany(ctx context.Context, entries []Entry) error {
 			e.OccurredAtUTC = w.now()
 		}
 		rowIDs[i], actions[i], occurred[i] = ids.NewV7().String(), e.Action, e.OccurredAtUTC.UTC()
+		if e.ID != uuid.Nil {
+			rowIDs[i] = e.ID.String()
+		}
 		durations[i], succeeded[i] = e.Duration.Milliseconds(), e.Succeeded
 		users[i], tenants[i], corrs[i] = uuidText(e.UserID), uuidText(e.TenantID), uuidText(e.CorrelationID)
 		operators[i], sessions[i] = uuidText(e.ActOperatorID), uuidText(e.ActSessionID)
@@ -220,6 +227,7 @@ func (w *Writer) WriteStrictMany(ctx context.Context, entries []Entry) error {
 			$1::text[]::uuid[], $2::text[], $3::text[]::uuid[], $4::text[]::uuid[], $5::text[]::uuid[],
 			$6::timestamptz[], $7::bigint[], $8::boolean[], $9::text[], $10::text[]::jsonb[],
 			$11::text[]::uuid[], $12::text[]::uuid[], $13::text[])
+		ON CONFLICT (id) DO NOTHING
 	`, rowIDs, actions, users, tenants, corrs, occurred, durations, succeeded, failures, payloads, operators, sessions, actReasons)
 	return err
 }

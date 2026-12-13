@@ -51,7 +51,9 @@ const (
 )
 
 // SummaryRecorder writes the summary rows of the closed windows in ONE statement and answers its
-// error: on an error none is written, and their counts are carried to the next sweep.
+// error. An error may hide a committed write (a deadline that cancels the client after COMMIT): the
+// rows are then sent again, unchanged, at the next sweep, so a re-sent row must be a no-op. Each row is
+// named by its person and window (WriteRecord.PersonID, SummaryWindow) for that (review AUD N3-1).
 type SummaryRecorder func(ctx context.Context, rows []WriteRecord) error
 
 // RefusalAuditConfig wires [AuditRefusalsBeforeRouting]. Every member is required.
@@ -73,7 +75,8 @@ type RefusalAuditConfig struct {
 	// Suppressed counts a verified caller's refused write left without a row, by reason
 	// ([RefusalSuppressedBudget], [RefusalSuppressedBusy]).
 	Suppressed func(ctx context.Context, reason string)
-	// SummariesDeferred counts the summary rows a failed sweep carried to the next one.
+	// SummariesDeferred counts the summary rows a failed sweep carried to the next one, each row once
+	// however often it is retried.
 	SummariesDeferred func(ctx context.Context, rows int)
 	// Now is the clock of the durations and the budget windows.
 	Now func() time.Time
@@ -110,7 +113,7 @@ func AuditRefusalsBeforeRouting(cfg RefusalAuditConfig) func(http.Handler) http.
 	if !cfg.complete() {
 		panic("authn: AuditRefusalsBeforeRouting verifier, stamps, routes, recorders, counters and clock required")
 	}
-	budget := &refusalBudget{limit: RefusalRowsPerMinute, window: refusalWindow, people: map[string]*personRefusals{}, pending: map[string]WriteRecord{}}
+	budget := &refusalBudget{limit: RefusalRowsPerMinute, window: refusalWindow, people: map[string]*personRefusals{}, pending: map[summaryKey]pendingSummary{}}
 	slots := make(chan struct{}, RefusalAuditConcurrency) // arch-test:bounded-justified — the named cap, 4
 	audit := func(ctx context.Context, wr WriteRecord, claims *jwt.Claims, now time.Time) {
 		select {
@@ -135,9 +138,10 @@ func AuditRefusalsBeforeRouting(cfg RefusalAuditConfig) func(http.Handler) http.
 		}
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), AuditWriteTimeout)
 		defer cancel()
-		if err := cfg.RecordSummaries(sctx, summaries); err != nil {
-			budget.carry(summaries)
-			cfg.SummariesDeferred(ctx, len(summaries))
+		if err := cfg.RecordSummaries(sctx, summaryRows(summaries)); err != nil {
+			if fresh := budget.carry(summaries); fresh > 0 {
+				cfg.SummariesDeferred(ctx, fresh)
+			}
 		}
 	}
 	return func(next http.Handler) http.Handler {
@@ -173,35 +177,49 @@ func AuditRefusalsBeforeRouting(cfg RefusalAuditConfig) func(http.Handler) http.
 
 // refusalBudget counts each current person's refused-before-routing rows per window, and keeps the
 // closed windows' summaries until a sweep writes them. Memory is bounded by the people refused in one
-// window and the people with a summary still to write: closed windows are swept once a window.
+// window and the summaries still to write: closed windows are swept once a window.
 type refusalBudget struct {
 	mu        sync.Mutex
 	limit     int
 	window    time.Duration
 	people    map[string]*personRefusals
-	pending   map[string]WriteRecord // closed windows' summary rows not yet written, by person
+	pending   map[summaryKey]pendingSummary // closed windows' summary rows not yet written
 	lastSweep time.Time
 }
 
+// summaryKey names one summary row: one person's one window (review AUD N3-1).
+type summaryKey struct {
+	person string
+	window int64 // the window's opening, Unix nanoseconds
+}
+
+// pendingSummary is a summary row still to write, and whether a failed sweep already counted it as
+// deferred (each row is counted once, however often it is retried; review AUD N3-1).
+type pendingSummary struct {
+	row      WriteRecord
+	deferred bool
+}
+
 // personRefusals is one person's window: when it opened, the rows it wrote, and the refusals it
-// suppressed with the last of them (the summary row's shape).
+// suppressed with the last of them and its time (the summary row's shape).
 type personRefusals struct {
 	opened     time.Time
 	rows       int
 	suppressed int
 	last       WriteRecord
+	lastAt     time.Time
 }
 
 // admit reports whether person may leave the row wr now and, when the sweep is due (once a window),
 // hands back every summary row to write: every closed window's, and the ones a failed sweep carried.
-func (b *refusalBudget) admit(person string, wr WriteRecord, now time.Time) (bool, []WriteRecord) {
+func (b *refusalBudget) admit(person string, wr WriteRecord, now time.Time) (bool, []pendingSummary) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	closed := func(p *personRefusals) bool { return !now.Before(p.opened.Add(b.window)) }
 	if p := b.people[person]; p != nil && closed(p) {
 		b.close(person, p)
 	}
-	var due []WriteRecord
+	var due []pendingSummary
 	if !now.Before(b.lastSweep.Add(b.window)) {
 		for id, p := range b.people {
 			if closed(p) {
@@ -213,7 +231,12 @@ func (b *refusalBudget) admit(person string, wr WriteRecord, now time.Time) (boo
 			due = append(due, s)
 		}
 		clear(b.pending)
-		slices.SortFunc(due, func(a, b WriteRecord) int { return strings.Compare(a.PersonID, b.PersonID) })
+		slices.SortFunc(due, func(a, b pendingSummary) int {
+			if c := strings.Compare(a.row.PersonID, b.row.PersonID); c != 0 {
+				return c
+			}
+			return a.row.SummaryWindow.Compare(b.row.SummaryWindow)
+		})
 	}
 	p := b.people[person]
 	if p == nil {
@@ -225,35 +248,47 @@ func (b *refusalBudget) admit(person string, wr WriteRecord, now time.Time) (boo
 		return true, due
 	}
 	p.suppressed++
-	p.last = wr
+	p.last, p.lastAt = wr, now
 	return false, due
 }
 
-// close ends person's window: its suppressed refusals join the person's summary row to write.
+// close ends person's window: its suppressed refusals become the window's summary row to write.
 func (b *refusalBudget) close(person string, p *personRefusals) {
 	delete(b.people, person)
 	if p.suppressed == 0 {
 		return
 	}
 	s := p.last
-	// the stage's own row: the window's last refusal by what it was and who, never a request's ids
-	// (review AUD N2-2)
+	// the stage's own row: the window's last refusal by what it was, who and when, never a request's
+	// ids (review AUD N2-2, N3-3); named by person and window (N3-1)
 	s.CommandID, s.Duration = "", 0
-	s.Suppressed = p.suppressed + b.pending[person].Suppressed
-	b.pending[person] = s
+	s.Suppressed, s.SummaryWindow, s.OccurredAt = p.suppressed, p.opened, p.lastAt
+	b.pending[summaryKey{person: person, window: p.opened.UnixNano()}] = pendingSummary{row: s}
 }
 
-// carry puts back the summary rows a sweep could not write: their counts wait for the next sweep.
-func (b *refusalBudget) carry(rows []WriteRecord) {
+// carry puts back the summary rows a sweep could not write, unchanged (a re-send is the same rows), and
+// answers how many it had not counted as deferred before.
+func (b *refusalBudget) carry(rows []pendingSummary) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	fresh := 0
 	for _, s := range rows {
-		if held, ok := b.pending[s.PersonID]; ok {
-			held.Suppressed += s.Suppressed // a newer window closed meanwhile: its row, both counts
-			s = held
+		if !s.deferred {
+			fresh++
 		}
-		b.pending[s.PersonID] = s
+		s.deferred = true
+		b.pending[summaryKey{person: s.row.PersonID, window: s.row.SummaryWindow.UnixNano()}] = s
 	}
+	return fresh
+}
+
+// summaryRows are the rows of the pending summaries.
+func summaryRows(due []pendingSummary) []WriteRecord {
+	rows := make([]WriteRecord, len(due))
+	for i, s := range due {
+		rows[i] = s.row
+	}
+	return rows
 }
 
 // verifiedRefusal is the caller of a refused request as its bearer token names it: the person, the

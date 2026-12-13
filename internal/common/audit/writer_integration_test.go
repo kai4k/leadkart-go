@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -105,5 +106,35 @@ func TestWriteStrictMany_WritesEveryRowInOneStatementOrNone(t *testing.T) {
 	statements.n.Store(0)
 	if err := w.WriteStrictMany(ctx, nil); err != nil || statements.n.Load() != 0 {
 		t.Fatalf("no rows: %v, %d statements; want nothing sent", err, statements.n.Load())
+	}
+}
+
+// Review AUD N3-1: a batch whose rows carry their ids can be sent again after an error that hid its
+// commit (the client's deadline after COMMIT): the re-send writes nothing twice, and a new row in it is
+// still written.
+func TestWriteStrictMany_ASecondSendOfNamedRowsWritesNothingTwice(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	w := audit.NewWriter(sharedPG.Pool(), slog.New(slog.DiscardHandler), time.Now)
+	action := "test.batch.resend." + uuid.NewString()
+	first := []audit.Entry{
+		{ID: uuid.New(), Action: action, UserID: uuid.New(), Succeeded: true, Payload: []byte(`{"suppressed":3}`)},
+		{ID: uuid.New(), Action: action, UserID: uuid.New(), Succeeded: true, Payload: []byte(`{"suppressed":4}`)},
+	}
+	if err := w.WriteStrictMany(ctx, first); err != nil { // committed; the caller saw an error and re-sends
+		t.Fatalf("first send: %v", err)
+	}
+	if err := w.WriteStrictMany(ctx, first); err != nil {
+		t.Fatalf("re-send: %v", err)
+	}
+	if got := audittest.CountByAction(t, sharedPG.Pool(), action); got != int64(len(first)) {
+		t.Fatalf("%d rows after the re-send, want %d", got, len(first))
+	}
+	more := append(slices.Clone(first), audit.Entry{ID: uuid.New(), Action: action, UserID: uuid.New(), Succeeded: true})
+	if err := w.WriteStrictMany(ctx, more); err != nil {
+		t.Fatalf("a re-send with a new row: %v", err)
+	}
+	if got := audittest.CountByAction(t, sharedPG.Pool(), action); got != int64(len(first)+1) {
+		t.Fatalf("%d rows, want the two once and the new one", got)
 	}
 }

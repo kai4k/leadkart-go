@@ -178,3 +178,98 @@ func TestRefusalAudit_CountsWhatTheBudgetSuppressesAndSummarisesIt(t *testing.T)
 		t.Errorf("the request's own row lost its correlation: %s %s", row.CorrelationID, row.Payload)
 	}
 }
+
+// ambiguousSummaries is an audit table whose batch insert keeps a row's id and skips one already there
+// (ON CONFLICT DO NOTHING), and whose first batch commits and then answers an error, as a deadline that
+// cancels the client after COMMIT.
+type ambiguousSummaries struct {
+	syncWriterFake
+	byID      map[uuid.UUID]audit.Entry
+	ambiguous bool
+}
+
+func (a *ambiguousSummaries) WriteStrictMany(_ context.Context, es []audit.Entry) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.byID == nil {
+		a.byID = map[uuid.UUID]audit.Entry{}
+	}
+	for _, e := range es {
+		if _, ok := a.byID[e.ID]; !ok && e.ID != uuid.Nil {
+			a.byID[e.ID] = e
+		}
+	}
+	if !a.ambiguous {
+		a.ambiguous = true
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// deferredSummaryCount reads leadkart.api.write_refused_before_routing_summary_deferred.
+func deferredSummaryCount(t *testing.T, r *metric.ManualReader) int64 {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := r.Collect(t.Context(), &rm); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	var n int64
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if sum, ok := m.Data.(metricdata.Sum[int64]); ok && m.Name == "leadkart.api.write_refused_before_routing_summary_deferred" {
+				for _, dp := range sum.DataPoints {
+					n += dp.Value
+				}
+			}
+		}
+	}
+	return n
+}
+
+// Review AUD N3-1, N3-3: a summary batch that commits but answers an error is sent again unchanged at
+// the next sweep and writes nothing twice: one summary row, named by person and window, counted as
+// deferred once; it occurred at its window's last refusal, not at the sweep.
+func TestRefusalAudit_AnAmbiguousSummaryBatchLeavesOneRow(t *testing.T) {
+	t.Parallel()
+	reader := metric.NewManualReader()
+	mp := metric.NewMeterProvider(metric.WithReader(reader))
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) }) // arch-test:context-background — cleanup runs after the test context is canceled
+	routes := &routeIndex{}
+	mux := http.NewServeMux()
+	mux.Handle("POST /api/v1/leads", http.NotFoundHandler())
+	routes.index(mux)
+	opened := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	at := opened
+	member := &jwt.Claims{TenantID: "0190a000-0000-7000-8000-00000000000a", MembershipID: "0190a000-0000-7000-8000-0000000000d1"}
+	member.Subject = "0190a000-0000-7000-8000-0000000000f2"
+	member.SecurityStamp, member.FamilyID = "0190a000-0000-7000-8000-0000000000f3", "0190a000-0000-7000-8000-0000000000f4"
+	table := &ambiguousSummaries{}
+	h := newRefusalAudit(table, silentLogger(), mp.Meter("test"), claimsVerifier{member}, freshStamps{}, routes, func() time.Time { return at })(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }))
+	send := func() {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/leads", strings.NewReader("{}"))
+		r.Header.Set("Authorization", "Bearer tok")
+		h.ServeHTTP(httptest.NewRecorder(), r)
+		at = at.Add(time.Second)
+	}
+	for range authn.RefusalRowsPerMinute + 3 {
+		send()
+	}
+	last := at.Add(-time.Second)
+	at = opened.Add(time.Minute)
+	send() // the sweep: committed, answered an error
+	at = opened.Add(2 * time.Minute)
+	send() // the next sweep sends it again
+	if len(table.byID) != 1 || deferredSummaryCount(t, reader) != 1 {
+		t.Fatalf("%d summary rows stored, %d deferred; want one row, deferred once", len(table.byID), deferredSummaryCount(t, reader))
+	}
+	for id, e := range table.byID {
+		if id != summaryRowID(member.Subject, opened) || !e.OccurredAtUTC.Equal(last) || writePayloadOf(t, e)["suppressed"] != float64(3) {
+			t.Fatalf("summary row %s at %s (%s), want the person's window id, at the last refusal %s, 3 suppressed", id, e.OccurredAtUTC, e.Payload, last)
+		}
+	}
+	if summaryRowID(member.Subject, opened) == summaryRowID(member.Subject, opened.Add(time.Minute)) ||
+		summaryRowID(member.Subject, opened) == summaryRowID("0190a000-0000-7000-8000-0000000000f9", opened) {
+		t.Fatal("two windows, or two people, share a summary row id")
+	}
+}

@@ -219,3 +219,49 @@ func TestImpersonationJanitor_MainRunsIt(t *testing.T) {
 		t.Fatal("the scan found the janitor where there is none")
 	}
 }
+
+// stalledEnds is an audit table that is down: each end event takes two seconds whatever its context,
+// and the first one stops the server (cancels the janitor's context).
+type stalledEnds struct {
+	endLog
+	stop context.CancelFunc
+}
+
+func (s *stalledEnds) Record(ctx context.Context, sess impersonation.Session, why impersonation.EndReason) error {
+	s.stop()
+	time.Sleep(2 * time.Second) // arch-test:wait-justified — fake time inside the synctest bubble: a write stalled on a down database
+	return s.endLog.Record(ctx, sess, why)
+}
+
+// Review AUD N3-2: a tick stops between ends once its context is done, so shutdown is not held past its
+// timeout by one stalled write after another: the queued ends and the expired sessions alike.
+func TestImpersonationJanitor_ATickStopsWhenItsContextEnds(t *testing.T) {
+	t.Parallel()
+	for name, queued := range map[string]bool{"queued ends": true, "expired sessions": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now() // arch-test:wall-clock — the synctest bubble's fake clock
+				store := adapters.NewImpersonationInMemoryStore(time.Now)
+				ctx, cancel := context.WithCancel(t.Context())
+				ends := &stalledEnds{stop: cancel}
+				j := newImpersonationJanitor(store, ends, silentLogger(), metric.NewMeterProvider().Meter("test"))
+				for range 3 {
+					sess := janitorSession(t, store, time.Minute, start)
+					if queued {
+						if _, err := store.Remove(t.Context(), sess.ID()); err != nil {
+							t.Fatal(err)
+						}
+						j.enqueue(t.Context(), sess, impersonation.EndStampRotated)
+					}
+				}
+				time.Sleep(2 * time.Minute) // arch-test:wait-justified — fake time inside the synctest bubble: the sessions expire
+				began := time.Now()         // arch-test:wall-clock — the synctest bubble's fake clock
+				j.tick(ctx)
+				if took, got := time.Since(began), ends.got(); len(got) != 1 || took > 2*time.Second {
+					t.Fatalf("tick wrote %d ends in %v after its context ended; want it to stop after the one in flight", len(got), took)
+				}
+			})
+		})
+	}
+}
