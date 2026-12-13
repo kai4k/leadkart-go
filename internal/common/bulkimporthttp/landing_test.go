@@ -179,3 +179,16 @@ func TestWriteLanded_WireShape(t *testing.T) {
 	bulkimporthttp.WriteLanded(rec, bulkimport.LandingResult{ImportID: minted})
 	require.JSONEq(t, `{"import_id":"0190c000-0000-7000-8000-000000000001","results":[]}`, rec.Body.String())
 }
+
+// A taken value has its own bound (bulkimport.MaxTakenValueBytes), not only the body's: over it is too_long.
+func TestDecodeLanding_AssumeTakenValuesAreBounded(t *testing.T) {
+	t.Parallel()
+	at := strings.Repeat("v", bulkimport.MaxTakenValueBytes)
+	_, got, ok := decodeLanding(t, body(t, 1, map[string]any{"assume_taken": map[string]string{at: "C1"}}))
+	require.True(t, ok)
+	require.Contains(t, got.AssumeTaken, at)
+
+	rec, _, ok := decodeLanding(t, body(t, 1, map[string]any{"assume_taken": map[string]string{at + "v": "C1"}}))
+	require.False(t, ok)
+	require.Equal(t, map[string][]string{"assume_taken": {"too_long"}}, readProblem(t, rec).Errors)
+}

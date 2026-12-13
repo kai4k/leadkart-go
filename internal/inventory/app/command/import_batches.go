@@ -165,7 +165,13 @@ func (h ImportBatchesHandler) judge(ctx context.Context, c chunkMeta, req bulkim
 		}
 		refs = append(refs, makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.ManufacturerName)})
 	}
-	if err := h.clashes(ctx, c.tenantID, c.taken, req.Rows, res, drafts); err != nil {
+	taken, err := c.taken.Confirm(ctx, c.importID, func(ctx context.Context, keys []string) (map[string]bulkimport.Known, error) {
+		return h.known(ctx, c.tenantID, keys)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := h.clashes(ctx, c.tenantID, taken, req.Rows, res, drafts); err != nil {
 		return nil, nil, err
 	}
 	versioned, err := h.policy.ReadPolicy(ctx, c.tenantID)
@@ -325,8 +331,10 @@ func (h ImportBatchesHandler) clashes(ctx context.Context, tid tenant.ID, taken 
 		number := trimmed(r.BatchNumber)
 		k := batchNumberKey{product: trimmed(r.ProductKey), number: number}
 		id, ok := held[batch.NumberKey{ProductID: drafts[i].productID, BatchNumber: number}]
-		ok = ok && !drafts[i].assumed
-		if earlier := taken.First(bulkimport.KindBatches, k.taken(), ok); ok || earlier != nil {
+		if !ok || drafts[i].assumed {
+			id, ok = "", false
+		}
+		if earlier := taken.First(bulkimport.KindBatches, k.taken(), id.String()); ok || earlier != nil {
 			reason := bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: importFieldBatchNumber, Ref: earlier}
 			if ok {
 				reason.RecordID = id.String()

@@ -92,7 +92,7 @@ func (h ImportOpeningReceivablesHandler) Handle(ctx context.Context, cmd ImportO
 	c := receivableChunk{tenant: cmd.TenantID, actor: cmd.Actor, importID: cmd.Request.ImportID, rows: cmd.Request.Rows,
 		assume: cmd.Request.AssumeKeys, dryRun: cmd.Request.DryRun, fileName: cmd.Request.FileName,
 		lastChunk: cmd.Request.LastChunk, retry: cmd.Retry, chunkID: cmd.ChunkID,
-		taken: bulkimport.NewTaken(cmd.Request.DryRun, cmd.Request.AssumeTaken)}
+		taken: bulkimport.NewTaken(cmd.Request.DryRun && cmd.Retry == nil, cmd.Request.AssumeTaken)}
 	var skipped []bulkimport.SkippedRow // the released rows left in the inbox
 	if cmd.Retry != nil {
 		held, err := readHeld[ImportOpeningReceivableRow](ctx, h.held, cmd.TenantID, bulkimport.KindOpeningReceivables, cmd.Retry, cmd.Released)
@@ -134,6 +134,12 @@ func (h ImportOpeningReceivablesHandler) land(ctx context.Context, c receivableC
 	known, err := h.receivables.ListIDsBySourceKeys(ctx, c.tenant, keys)
 	if err != nil {
 		return bulkimport.LandingResult{}, fmt.Errorf("opening receivables import: known keys: %w", err)
+	}
+	// A commit names an earlier chunk's row only beside the entry this import posted under its key.
+	if c.taken, err = c.taken.Confirm(ctx, c.importID, func(ctx context.Context, keys []string) (map[string]bulkimport.Known, error) {
+		return h.receivables.ListIDsBySourceKeys(ctx, c.tenant, keys)
+	}); err != nil {
+		return bulkimport.LandingResult{}, fmt.Errorf("opening receivables import: %w", err)
 	}
 	rules, err := h.rules.CreditRules(ctx, c.tenant)
 	if err != nil {
@@ -267,7 +273,7 @@ func (h ImportOpeningReceivablesHandler) clashes(ctx context.Context, c receivab
 			recordID = posted[openingreceivable.KeyOf(b.partyID, b.kind, b.number, b.billDate)].String()
 		}
 		reason := bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: b.clashField(),
-			Ref: c.taken.First(bulkimport.KindOpeningReceivables, b.taken(), recordID != "")}
+			Ref: c.taken.First(bulkimport.KindOpeningReceivables, b.taken(), recordID)}
 		switch j, earlier := first[b.natural()]; {
 		case recordID != "":
 			reason.RecordID = recordID

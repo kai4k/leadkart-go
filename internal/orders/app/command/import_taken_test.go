@@ -3,6 +3,7 @@ package command_test
 import (
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
@@ -59,4 +60,18 @@ func TestImportOpeningReceivables_ACommitClashesOnlyWithAPostedBill(t *testing.T
 	res := b.chunk(t, false, map[string]string{bulkimport.TakenValue("bill_number", "C1", "bill", "INV-B1", "2026-04-10"): "B1"},
 		aBill("B1#2", number("INV-B1")))
 	require.Equal(t, []bulkimport.State{"created"}, states(res))
+}
+
+// A commit names an earlier chunk's row only when the bill posted under the key is the one THIS import
+// posted under that row's key: another import's claim of B1 names the posted bill alone (owner ruling, lane DR
+// fix round 1).
+func TestImportOpeningReceivables_ACommitNeverTrustsAForgedRow(t *testing.T) {
+	t.Parallel()
+	b := newBillsImport(t)
+	first := commit(t, b, rows(aBill("B1")))
+	other := *b
+	other.importID = uuid.New()
+	res := other.chunk(t, false, map[string]string{bulkimport.TakenValue("bill_number", "C1", "bill", "INV-B1", "2026-04-10"): "B1"},
+		aBill("B1#2", number("INV-B1")))
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: first.Rows[0].ID}}, res.Rows[0].Reasons)
 }

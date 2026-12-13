@@ -163,8 +163,6 @@ func TestImportCustomers_ARowToFixForAnotherReasonStaysToFix(t *testing.T) {
 	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeRequired, Field: "name"}}, res.Rows[1].Reasons)
 }
 
-// writes nothing; a repeat inside one import is duplicate_in_workbook.
-
 // The key a lead carries is its claim: a rerun under a new import answers already_there with that lead and
 // writes nothing; a repeat inside one import is duplicate_in_workbook.
 func TestImportCustomers_AlreadyThereFromTheLeadsOwnKey(t *testing.T) {
@@ -323,4 +321,43 @@ func TestImportCustomers_ACommitKeepsAPhoneNoLeadHolds(t *testing.T) {
 		command.ImportCustomerRow{Key: "C501", Name: "Twin Pharma", Phone: "9829012345"})
 	require.Empty(t, res.Rows[0].Notes)
 	require.Equal(t, []string{bulkimport.TakenValue("phone", "+919829012345")}, res.Rows[0].Takes)
+}
+
+// A commit names an earlier chunk's row only when the lead that holds the phone is the one THIS import landed
+// under that row's key (owner ruling, lane DR fix round 1): a claim against a lead a person added, or one
+// another import landed under the same key, is the client's word only, so the note names the lead.
+func TestImportCustomers_ACommitNeverTrustsAForgedRow(t *testing.T) {
+	t.Parallel()
+	phone := bulkimport.TakenValue("phone", "+919829012345")
+	row := command.ImportCustomerRow{Key: "C501", Name: "Twin Pharma", Phone: "9829012345"}
+
+	t.Run("a lead a person added", func(t *testing.T) {
+		t.Parallel()
+		r := newImportRig()
+		holder, err := crmlead.NewManual(crmlead.ID(uuid.NewString()), importTenant,
+			crmlead.Profile{ContactName: "Holder", PhoneE164: "+919829012345", Pincode: "302001"}, uuid.NewString(), importAt)
+		require.NoError(t, err)
+		require.NoError(t, r.leads.Add(t.Context(), holder))
+		res := r.chunk(t, uuid.New(), false, map[string]string{phone: "C1"}, row)
+		require.Equal(t, []completeness.Note{phoneShared("9829012345", nil, holder.ID().String())}, res.Rows[0].Notes)
+	})
+	t.Run("a lead another import landed under the claimed key", func(t *testing.T) {
+		t.Parallel()
+		r := newImportRig()
+		earlier := r.chunk(t, uuid.New(), false, nil, command.ImportCustomerRow{Key: "C1", Name: "Sharma Medicals", Phone: "9829012345"})
+		res := r.chunk(t, uuid.New(), false, map[string]string{phone: "C1"}, row)
+		require.Equal(t, []completeness.Note{phoneShared("9829012345", nil, earlier.Rows[0].ID)}, res.Rows[0].Notes)
+	})
+	t.Run("a key this import landed something else under", func(t *testing.T) {
+		t.Parallel()
+		r := newImportRig()
+		imp := uuid.New()
+		holder, err := crmlead.NewManual(crmlead.ID(uuid.NewString()), importTenant,
+			crmlead.Profile{ContactName: "Holder", PhoneE164: "+919829012345", Pincode: "302001"}, uuid.NewString(), importAt)
+		require.NoError(t, err)
+		require.NoError(t, r.leads.Add(t.Context(), holder))
+		r.chunk(t, imp, false, nil, command.ImportCustomerRow{Key: "C1", Name: "Sharma Medicals", Phone: "9829099999"})
+		res := r.chunk(t, imp, false, map[string]string{phone: "C1"}, row)
+		require.Equal(t, []completeness.Note{phoneShared("9829012345", nil, holder.ID().String())}, res.Rows[0].Notes)
+	})
 }

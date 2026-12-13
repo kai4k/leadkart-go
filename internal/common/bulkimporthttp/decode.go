@@ -133,13 +133,17 @@ func DecodeLanding[R any](w http.ResponseWriter, r *http.Request, newImportID fu
 }
 
 // assumeTakenError is the code of an assume_taken the request may not carry; "" when it is fine: over
-// [bulkimport.MaxAssumeTaken] values is too_many, an empty value or a source key no row can carry
-// ([bulkimport.SourceKeyCode]) invalid. A dry run and a commit may both carry it.
+// [bulkimport.MaxAssumeTaken] values is too_many, a value over [bulkimport.MaxTakenValueBytes] too_long, an
+// empty value or a source key no row can carry ([bulkimport.SourceKeyCode]) invalid. A dry run and a commit
+// may both carry it.
 func assumeTakenError(taken map[string]string) string {
 	if len(taken) > bulkimport.MaxAssumeTaken {
 		return bulkimport.CodeTooMany
 	}
 	for v, key := range taken {
+		if len(v) > bulkimport.MaxTakenValueBytes {
+			return bulkimport.CodeTooLong
+		}
 		if v == "" || bulkimport.SourceKeyCode(key) != "" {
 			return bulkimport.CodeInvalid
 		}

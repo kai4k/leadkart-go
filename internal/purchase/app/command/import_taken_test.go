@@ -21,11 +21,11 @@ func (r *payablesRig) chunk(t *testing.T, imp uuid.UUID, dryRun bool, taken map[
 	return res
 }
 
-func (r *importRig) chunk(t *testing.T, dryRun bool, taken map[string]string, rs ...command.ImportSupplierRow) bulkimport.LandingResult {
+func (r *importRig) chunk(t *testing.T, imp uuid.UUID, dryRun bool, taken map[string]string, rs ...command.ImportSupplierRow) bulkimport.LandingResult {
 	t.Helper()
 	res, err := r.h.Handle(t.Context(), command.ImportSuppliersCommand{TenantID: r.w.tenantID,
 		Actor:     bulkimport.Actor{MembershipID: uuid.MustParse(string(r.w.actor))},
-		Request:   bulkimport.LandingRequest[command.ImportSupplierRow]{DryRun: dryRun, ImportID: uuid.New(), FileName: "suppliers.xlsx", AssumeTaken: taken, Rows: rs},
+		Request:   bulkimport.LandingRequest[command.ImportSupplierRow]{DryRun: dryRun, ImportID: imp, FileName: "suppliers.xlsx", AssumeTaken: taken, Rows: rs},
 		CommandID: uuid.New()})
 	require.NoError(t, err)
 	return res
@@ -62,20 +62,41 @@ func TestImportOpeningPayables_ABillAnEarlierChunkTookNamesItsRow(t *testing.T) 
 func TestImportSuppliers_AGSTINAnEarlierChunkTookNamesItsRow(t *testing.T) {
 	t.Parallel()
 	r := newImportRig(t)
+	imp := uuid.New()
 	value := bulkimport.TakenValue("gstin", validGSTIN27)
-	first := r.chunk(t, true, nil, supplierRow("G1", "First", gstin(validGSTIN27), licences(drugLicence, "")))
+	first := r.chunk(t, imp, true, nil, supplierRow("G1", "First", gstin(validGSTIN27), licences(drugLicence, "")))
 	require.Equal(t, []string{value}, first.Rows[0].Takes)
-	inactive := r.chunk(t, true, nil, supplierRow("G0", "Gone", gstin(validGSTIN27), licences(drugLicence, ""), status("Inactive")))
+	inactive := r.chunk(t, imp, true, nil, supplierRow("G0", "Gone", gstin(validGSTIN27), licences(drugLicence, ""), status("Inactive")))
 	require.Empty(t, inactive.Rows[0].Takes)
 
 	taken := map[string]string{value: "G1"}
 	want := &bulkimport.Ref{Kind: bulkimport.KindSuppliers, SourceKey: "G1"}
 	later := []command.ImportSupplierRow{supplierRow("G2", "Second", gstin(validGSTIN27), licences(drugLicence, ""))}
-	dry := r.chunk(t, true, taken, later...)
+	dry := r.chunk(t, imp, true, taken, later...)
 	require.Equal(t, []bulkimport.State{"to_fix"}, states(dry))
 	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "gstin", Ref: want}}, dry.Rows[0].Reasons)
 
-	landed := r.chunk(t, false, nil, supplierRow("G1", "First", gstin(validGSTIN27), licences(drugLicence, "")))
-	res := r.chunk(t, false, taken, later...)
+	landed := r.chunk(t, imp, false, nil, supplierRow("G1", "First", gstin(validGSTIN27), licences(drugLicence, "")))
+	res := r.chunk(t, imp, false, taken, later...)
 	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "gstin", Ref: want, RecordID: landed.Rows[0].ID}}, res.Rows[0].Reasons)
+}
+
+// A commit names an earlier chunk's row only beside the record THIS import landed under that row's key
+// (owner ruling, lane DR fix round 1): a claim against another import's bill or supplier names the record alone.
+func TestImportOpeningPayables_ACommitNeverTrustsAForgedRow(t *testing.T) {
+	t.Parallel()
+	r := newPayablesRig(t)
+	landed := r.chunk(t, uuid.New(), false, nil, payable("B1", "S30"))
+	res := r.chunk(t, uuid.New(), false, map[string]string{bulkimport.TakenValue("bill_number", "S30", "bill", "INV-B1", "2026-10-01"): "B1"},
+		payable("B1#2", "S30", billNumber("INV-B1")))
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "bill_number", RecordID: landed.Rows[0].ID}}, res.Rows[0].Reasons)
+}
+
+func TestImportSuppliers_ACommitNeverTrustsAForgedRow(t *testing.T) {
+	t.Parallel()
+	r := newImportRig(t)
+	landed := r.chunk(t, uuid.New(), false, nil, supplierRow("G1", "First", gstin(validGSTIN27), licences(drugLicence, "")))
+	res := r.chunk(t, uuid.New(), false, map[string]string{bulkimport.TakenValue("gstin", validGSTIN27): "G1"},
+		supplierRow("G2", "Second", gstin(validGSTIN27), licences(drugLicence, "")))
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeClashesWith, Field: "gstin", RecordID: landed.Rows[0].ID}}, res.Rows[0].Reasons)
 }

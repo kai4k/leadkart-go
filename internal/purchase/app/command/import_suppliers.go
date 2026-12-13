@@ -190,16 +190,12 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 	for _, r := range rows {
 		keys = append(keys, r.Key)
 	}
-	there, err := h.suppliers.ListIDsBySourceKeys(ctx, tenantID, bulkimport.StorableKeys(keys))
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("import suppliers: known keys: %w", err)
-	}
 	// The record says the key is there, and which import landed it: Triage tells a repeat inside this import
 	// (duplicate_in_workbook, ADR 0081 rule 2) from a key an earlier import landed (already_there). On a
 	// retry TriageImport is the nil id, so a key the retried row's own import landed since is already there.
-	known := make(map[string]bulkimport.Known, len(there))
-	for k, r := range there {
-		known[k] = bulkimport.Known{RecordID: r.ID.String(), ImportID: r.ImportID}
+	known, err := h.known(ctx, tenantID, keys)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	out := bulkimport.Triage(bulkimport.KindSuppliers, bulkimport.TriageImport(req.ImportID, retry), rows, known, req.AssumeKeys[bulkimport.KindSuppliers])
 	drafts := make([]supplierDraft, len(rows))
@@ -220,7 +216,14 @@ func (h ImportSuppliersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 		return nil, nil, nil, fmt.Errorf("import suppliers: live gstins: %w", err)
 	}
 	clash := supplier.GSTINClashes(gstinDrafts, live)
-	earlierChunks(clash, gstinDrafts, live, bulkimport.NewTaken(req.DryRun && !retry, req.AssumeTaken))
+	taken, err := bulkimport.NewTaken(req.DryRun && !retry, req.AssumeTaken).Confirm(ctx, req.ImportID,
+		func(ctx context.Context, keys []string) (map[string]bulkimport.Known, error) {
+			return h.known(ctx, tenantID, keys)
+		})
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("import suppliers: %w", err)
+	}
+	earlierChunks(clash, gstinDrafts, live, taken)
 	var made []*supplier.Supplier
 	for i := range rows {
 		if out[i].State != "" {
@@ -279,6 +282,20 @@ func clashReason(c supplier.Clash) bulkimport.Reason {
 	return r
 }
 
+// known is the suppliers that carry keys, and the import that landed each: rule 3's lookup, and a commit's
+// check of the rows assume_taken names ([bulkimport.Taken.Confirm]).
+func (h ImportSuppliersHandler) known(ctx context.Context, tid tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
+	there, err := h.suppliers.ListIDsBySourceKeys(ctx, tid, bulkimport.StorableKeys(keys))
+	if err != nil {
+		return nil, fmt.Errorf("import suppliers: known keys: %w", err)
+	}
+	known := make(map[string]bulkimport.Known, len(there))
+	for k, r := range there {
+		known[k] = bulkimport.Known{RecordID: r.ID.String(), ImportID: r.ImportID}
+	}
+	return known, nil
+}
+
 // earlierChunks adds to clash the active drafts whose GSTIN an earlier chunk of the import took (taken): the
 // row that took it is their first, before any row of this chunk. A dry run landed nothing, so the GSTIN
 // clashes with that row; a commit names it beside the live supplier that holds the GSTIN, as the record
@@ -288,8 +305,8 @@ func earlierChunks(clash map[int]supplier.Clash, drafts []supplier.Draft, live m
 		if !d.Active || d.GSTIN == "" {
 			continue
 		}
-		id, held := live[d.GSTIN]
-		if earlier := taken.First(bulkimport.KindSuppliers, bulkimport.TakenValue(supplier.FieldGSTIN, d.GSTIN), held); earlier != nil {
+		id := live[d.GSTIN]
+		if earlier := taken.First(bulkimport.KindSuppliers, bulkimport.TakenValue(supplier.FieldGSTIN, d.GSTIN), id.String()); earlier != nil {
 			clash[i] = supplier.Clash{Live: id, FirstKey: earlier.SourceKey}
 		}
 	}

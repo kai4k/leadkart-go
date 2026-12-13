@@ -195,7 +195,13 @@ func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulki
 		drafts[i].sku = sku
 		refs = append(refs, makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.Manufacturer)})
 	}
-	if err := h.clashes(ctx, c.tenantID, c.taken, req.Rows, res, drafts); err != nil {
+	taken, err := c.taken.Confirm(ctx, c.importID, func(ctx context.Context, keys []string) (map[string]bulkimport.Known, error) {
+		return h.known(ctx, c.tenantID, keys)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := h.clashes(ctx, c.tenantID, taken, req.Rows, res, drafts); err != nil {
 		return nil, nil, err
 	}
 	versioned, err := h.policy.ReadPolicy(ctx, c.tenantID)
@@ -264,7 +270,7 @@ func (h ImportProductsHandler) clashes(ctx context.Context, tid tenant.ID, taken
 		}
 		sku := drafts[i].sku
 		id, ok := held[sku]
-		if earlier := taken.First(bulkimport.KindProducts, bulkimport.TakenValue(importFieldSKU, sku), ok); ok || earlier != nil {
+		if earlier := taken.First(bulkimport.KindProducts, bulkimport.TakenValue(importFieldSKU, sku), id.String()); ok || earlier != nil {
 			reason := bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: importFieldSKU, Ref: earlier}
 			if ok {
 				reason.RecordID = id.String()

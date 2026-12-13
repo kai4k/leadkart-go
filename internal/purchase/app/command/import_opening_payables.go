@@ -138,15 +138,11 @@ func (h ImportOpeningPayablesHandler) decide(ctx context.Context, cmd ImportOpen
 	for i, r := range rows {
 		keys[i] = r.Key
 	}
-	there, err := h.payables.ListIDsBySourceKeys(ctx, cmd.TenantID, bulkimport.StorableKeys(keys))
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("import opening payables: known keys: %w", err)
-	}
 	// The record says the key is there, and which import landed it: Triage tells a repeat inside this import
 	// (duplicate_in_workbook) from a key an earlier import landed (already_there).
-	known := make(map[string]bulkimport.Known, len(there))
-	for k, r := range there {
-		known[k] = bulkimport.Known{RecordID: r.ID.String(), ImportID: r.ImportID}
+	known, err := h.known(ctx, cmd.TenantID, keys)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	out := bulkimport.Triage(bulkimport.KindOpeningPayables, bulkimport.TriageImport(req.ImportID, retry), rows, known, req.AssumeKeys[bulkimport.KindOpeningPayables])
 	// The business day is the market's (its UTC offset is MARKET data, not a company setting: the policy's
@@ -162,7 +158,13 @@ func (h ImportOpeningPayablesHandler) decide(ctx context.Context, cmd ImportOpen
 	}
 	var made []*openingpayable.OpeningPayable
 	first := map[payableKey]int{}
-	taken := bulkimport.NewTaken(req.DryRun && !retry, req.AssumeTaken)
+	taken, err := bulkimport.NewTaken(req.DryRun && !retry, req.AssumeTaken).Confirm(ctx, req.ImportID,
+		func(ctx context.Context, keys []string) (map[string]bulkimport.Known, error) {
+			return h.known(ctx, cmd.TenantID, keys)
+		})
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("import opening payables: %w", err)
+	}
 	for i := range rows {
 		d, ok := drafts[i]
 		if !ok {
@@ -273,6 +275,20 @@ func (h ImportOpeningPayablesHandler) readPosted(ctx context.Context, tid tenant
 	return posted, terms, nil
 }
 
+// known is the entries that carry keys, and the import that landed each: rule 3's lookup, and a commit's
+// check of the rows assume_taken names ([bulkimport.Taken.Confirm]).
+func (h ImportOpeningPayablesHandler) known(ctx context.Context, tid tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
+	there, err := h.payables.ListIDsBySourceKeys(ctx, tid, bulkimport.StorableKeys(keys))
+	if err != nil {
+		return nil, fmt.Errorf("import opening payables: known keys: %w", err)
+	}
+	known := make(map[string]bulkimport.Known, len(there))
+	for k, r := range there {
+		known[k] = bulkimport.Known{RecordID: r.ID.String(), ImportID: r.ImportID}
+	}
+	return known, nil
+}
+
 // clashes is the natural-key rule for row i (final review I1): an entry already posted holds the key
 // (clashes_with naming that record, and the row of an earlier chunk of the import that took the key), an
 // earlier chunk of the import took it (a dry run: naming that row; [bulkimport.Taken.First]), or an earlier
@@ -284,7 +300,7 @@ func clashes(d *payableDraft, i int, first map[payableKey]int, posted map[openin
 	if d.supplierID != "" {
 		id, held = posted[openingpayable.KeyOf(d.supplierID, d.kind, d.number, d.billDate)]
 	}
-	if reason.Ref = taken.First(bulkimport.KindOpeningPayables, d.key().taken(d.clashField()), held); held || reason.Ref != nil {
+	if reason.Ref = taken.First(bulkimport.KindOpeningPayables, d.key().taken(d.clashField()), id.String()); held || reason.Ref != nil {
 		if held {
 			reason.RecordID = id.String()
 		}
