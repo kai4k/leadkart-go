@@ -11,3 +11,4 @@ cmd/internal/bridges/append_wiring.go:register(command)
 cmd/api/wire_names.go:orders.Queries.List.Handle
 cmd/api/wire_names.go:bridges.NewNames(command)
 cmd/api/wire_names.go:q.h.Queries.List.Handle
+cmd/internal/bridges/subs_wiring.go:Subs{command}

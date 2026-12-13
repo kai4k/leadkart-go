@@ -5,6 +5,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	invapp "github.com/leadkart/leadkart-go/internal/inventory/app"
+	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	crmquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
 )
 
@@ -40,3 +41,16 @@ func intoBridgeLater(a invapp.Application) {
 
 // A query handler handed to a bridge is the bridge's whole job.
 func queryIntoBridge(q crmquery.CustomerNamesHandler) { _ = bridges.NewNames(q) }
+
+type group struct{ ship, run any }
+
+// A handler stored in a struct field and run through the field.
+func viaField(ctx context.Context, g *group, a invapp.Application) error {
+	g.ship = a.Commands.ShipForDispatch
+	g.run = orderscommand.NewShipOrderHandler(nil)
+	_ = g.run.Handle(ctx, nil)
+	return g.ship.Handle(ctx, nil)
+}
+
+// A bridge received as a parameter is a bridge value too.
+func viaParam(p *bridges.Shipper, a invapp.Application) { p.S = a.Commands.ShipForDispatch }

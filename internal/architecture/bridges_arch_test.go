@@ -268,7 +268,8 @@ func TestArch_BridgesCallNoCommand(t *testing.T) {
 
 func checkBridgesCallNoCommand(t *testing.T, root, ext string) []finding {
 	t.Helper()
-	bridgeDecls := declaredNames(t, root, ext, bridgesDir)
+	// The bridges are the types and constructors of the bridge files; the wiring files declare the wiring's own helpers.
+	bridgeDecls := declaredNamesWhere(t, root, ext, bridgesDir, func(rel string) bool { return !strings.HasSuffix(rel, "_wiring.go") })
 	argTypes := map[string]map[string]bool{}
 	var out []finding
 	for _, dir := range []string{"cmd/api", "cmd/worker"} {
@@ -367,10 +368,10 @@ func handleArgTypes(t *testing.T, root, ext, dir string, cache map[string]map[st
 
 // wiringScope is what a function (with the package level) holds: the names bound to a command handler, and the
 // names bound to a bridge value.
-type wiringScope struct{ held, bridge map[string]bool }
+type wiringScope struct{ held, bridge, fields map[string]bool }
 
 func (s wiringScope) clone() wiringScope {
-	return wiringScope{held: maps.Clone(s.held), bridge: maps.Clone(s.bridge)}
+	return wiringScope{held: maps.Clone(s.held), bridge: maps.Clone(s.bridge), fields: maps.Clone(s.fields)}
 }
 
 // wiringRunsCommandFindings flags, in a wiring file, a command handler that runs or leaves wiring's hands:
@@ -475,6 +476,16 @@ func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]s
 						sc.held[nm.Name] = true
 					}
 				}
+				if t := v.Type; !isField[v] && t != nil {
+					if s, ok := t.(*ast.StarExpr); ok {
+						t = s.X
+					}
+					if toBridges(t) {
+						for _, nm := range v.Names {
+							sc.bridge[nm.Name] = true
+						}
+					}
+				}
 			case *ast.ValueSpec:
 				for i, nm := range v.Names {
 					if (v.Type != nil && handlerType(v.Type)) || (i < len(v.Values) && handlerValue(v.Values[i])) {
@@ -490,7 +501,11 @@ func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]s
 						continue
 					}
 					if handlerValue(rhs) {
-						sc.held[lastName(v.Lhs[i])] = true
+						if sel, ok := v.Lhs[i].(*ast.SelectorExpr); ok {
+							sc.fields[sel.Sel.Name] = true // a handler stored in a field: held under the field's name in this function
+						} else {
+							sc.held[lastName(v.Lhs[i])] = true
+						}
 					}
 					if bridgeValue(rhs) {
 						sc.bridge[lastName(v.Lhs[i])] = true
@@ -501,6 +516,7 @@ func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]s
 		})
 		delete(sc.held, "") // an assignment target with no name (an index, a call) holds nothing
 		delete(sc.bridge, "")
+		delete(sc.fields, "")
 	}
 	// holds reports a command handler (or an Application's Commands) in e: built or taken from Commands, a held
 	// name, a held struct field, or a member reached through a held name.
@@ -512,16 +528,30 @@ func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]s
 			return true
 		}
 		sel, ok := e.(*ast.SelectorExpr)
-		return ok && fieldHeld[sel.Sel.Name]
+		return ok && (fieldHeld[sel.Sel.Name] || sc.fields[sel.Sel.Name])
 	}
 	// holdsDeep is holds for e or any expression nested in it.
 	holdsDeep := func(e ast.Expr, sc wiringScope) bool {
 		found := false
 		ast.Inspect(e, func(n ast.Node) bool {
-			if x, ok := n.(ast.Expr); ok && !found && holds(x, sc) {
-				found = true
+			x, ok := n.(ast.Expr)
+			if !ok || found {
+				return !found
 			}
-			return !found
+			if holds(x, sc) {
+				found = true
+				return false
+			}
+			// A call into another package (a module's own subscriber, say) ends the hand-over: what it builds around the
+			// handler is that package's business, not a bridge.
+			if call, ok := x.(*ast.CallExpr); ok {
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+					if id, ok := sel.X.(*ast.Ident); ok && names[id.Name] != "" && names[id.Name] != goModule+bridgesDir {
+						return false
+					}
+				}
+			}
+			return true
 		})
 		return found
 	}
@@ -544,7 +574,7 @@ func wiringRunsCommandFindings(rel string, f *ast.File, bridgeDecls map[string]s
 		}
 		return true
 	})
-	pkg := wiringScope{held: map[string]bool{}, bridge: map[string]bool{}}
+	pkg := wiringScope{held: map[string]bool{}, bridge: map[string]bool{}, fields: map[string]bool{}}
 	for _, decl := range f.Decls {
 		if g, ok := decl.(*ast.GenDecl); ok {
 			collect(g, pkg)
@@ -678,9 +708,15 @@ func bridgeRuleUseFindings(t *testing.T, root, ext, rel string, f *ast.File, dec
 // declaredNames are the top-level names the production files of package dir declare, by kind.
 func declaredNames(t *testing.T, root, ext, dir string) map[string]string {
 	t.Helper()
+	return declaredNamesWhere(t, root, ext, dir, func(string) bool { return true })
+}
+
+// declaredNamesWhere is declaredNames over the files keep accepts.
+func declaredNamesWhere(t *testing.T, root, ext, dir string, keep func(rel string) bool) map[string]string {
+	t.Helper()
 	out := map[string]string{}
 	walkSources(t, root, dir, ext, false, func(rel string, src []byte) {
-		if path.Dir(rel) != dir {
+		if path.Dir(rel) != dir || !keep(rel) {
 			return
 		}
 		f := parseSource(t, rel, src)

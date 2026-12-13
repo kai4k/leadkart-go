@@ -16,3 +16,6 @@ cmd/internal/bridges/orders_wiring.go:h.Handle
 cmd/internal/bridges/chunk_lander.go:importscommand.ApplyChunk
 cmd/api/wire_leaks.go:b.S=command
 cmd/api/wire_leaks.go:bridges.NewWrapped(command)
+cmd/api/wire_leaks.go:g.ship.Handle
+cmd/api/wire_leaks.go:g.run.Handle
+cmd/api/wire_leaks.go:p.S=command
