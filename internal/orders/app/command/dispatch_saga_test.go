@@ -111,7 +111,7 @@ func TestStartDispatch_InvoicedOrderStartsAndAnswersItems(t *testing.T) {
 	require.Equal(t, cmd.AttemptID.String(), got.AttemptID.String())
 	require.Equal(t, cmd.ConsignmentNoteID, got.ConsignmentNoteID.String())
 	require.Equal(t, w.actor.String(), got.RequestedByMembership.String())
-	require.Equal(t, w.tid.String(), got.TenantIDString())
+	require.Equal(t, w.tid.String(), got.TenantID().String())
 }
 
 func TestStartDispatch_RefusalsChangeNoOrder(t *testing.T) {

@@ -253,11 +253,7 @@ func registerAccounts(ctx context.Context, tx pgx.Tx, rs []customeraccount.Regis
 	if err != nil {
 		return fmt.Errorf("customer accounts: registered event: %w", err)
 	}
-	tid, err := uuid.Parse(evt.TenantID)
-	if err != nil {
-		return fmt.Errorf("customer accounts: registered event tenant: %w", err)
-	}
-	return writeOutboxEvents(ctx, tx, tid, []integrationevents.Event{evt})
+	return writeOutboxEvents(ctx, tx, evt.TenantID(), []integrationevents.Event{evt})
 }
 
 // noValue is how a missing term or limit travels in the import arrays (the statement stores NULL).

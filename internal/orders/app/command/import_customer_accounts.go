@@ -281,6 +281,10 @@ func (h ImportCustomerAccountsHandler) write(ctx context.Context, c accountChunk
 			return fmt.Errorf("orders import: accounts: %w", err)
 		}
 	}
+	tid, err := uuid.Parse(c.tenant.String())
+	if err != nil {
+		return fmt.Errorf("orders import: tenant id: %w", err)
+	}
 	chunkID := c.chunkID
 	if chunkID == uuid.Nil {
 		chunkID = h.newChunkID()
@@ -292,7 +296,7 @@ func (h ImportCustomerAccountsHandler) write(ctx context.Context, c accountChunk
 		retried, chunk.Retry, chunk.CascadeKinds = bulkimport.RetriedRows(c.refs, rows), true, c.retry.CascadeKinds
 	}
 	evt := integrationevents.CustomerAccountsImportedV1{ChunkFacts: bulkimport.ChunkFactsOf(chunk, rows, holds, retried, chunkID, at),
-		TenantID: c.tenant.String(), LeadIDs: leadIDs}
+		TenantIDClaim: tid, LeadIDs: leadIDs}
 	if err := h.events.EnqueueInTx(ctx, evt); err != nil {
 		return fmt.Errorf("orders import: event: %w", err)
 	}

@@ -58,7 +58,7 @@ func TestApprovals_ARequestReachesTheNearestApproverOnce(t *testing.T) {
 	var asked []command.ApprovalAsk
 	sub := newApprovalSub(repo, fixedApprover{to: lead, asked: &asked})
 	evt := &ordersevents.ApprovalRequestedV1{
-		RequestID: uuid.NewString(), TenantID: tid, Kind: "discount", RequestedValue: 850, LimitAtRequest: 500,
+		RequestID: uuid.NewString(), TenantIDClaim: uuid.MustParse(tid), Kind: "discount", RequestedValue: 850, LimitAtRequest: 500,
 		Requester: rep.String(), RequesterRank: 50, Ref: "QT-0935", RequestedAtUTC: alertNow,
 	}
 	for range 2 {
@@ -91,7 +91,7 @@ func TestApprovals_AWriteOffRequestAndTheRefusals(t *testing.T) {
 	repo := notificationtest.NewFakeRepository()
 	tid, mgr := uuid.NewString(), membership.ID(ids.NewV7().String())
 	evt := &ordersevents.ApprovalRequestedV1{
-		RequestID: uuid.NewString(), TenantID: tid, Kind: "write_off", RequestedValue: 4550, LimitAtRequest: 0,
+		RequestID: uuid.NewString(), TenantIDClaim: uuid.MustParse(tid), Kind: "write_off", RequestedValue: 4550, LimitAtRequest: 0,
 		Requester: ids.NewV7().String(), RequesterRank: 50, Ref: "SO-1042", RequestedAtUTC: alertNow,
 	}
 	if err := newApprovalSub(repo, fixedApprover{to: mgr}).HandleRequested(t.Context(), evt); err != nil {
@@ -128,7 +128,7 @@ func TestApprovals_TheRequesterHearsTheDecision(t *testing.T) {
 	sub := newApprovalSub(repo, fixedApprover{})
 	decided := func(id, state, reason string) *ordersevents.ApprovalDecidedV1 {
 		return &ordersevents.ApprovalDecidedV1{
-			RequestID: id, TenantID: tid, Kind: "discount", State: state, RequestedValue: 800, Ref: "QT-0935",
+			RequestID: id, TenantIDClaim: uuid.MustParse(tid), Kind: "discount", State: state, RequestedValue: 800, Ref: "QT-0935",
 			Requester: rep.String(), DecidedBy: lead.String(), DecisionReason: reason, DecidedAtUTC: alertNow,
 		}
 	}

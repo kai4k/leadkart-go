@@ -60,7 +60,7 @@ func ApprovalHandlers(s *ApprovalSubscriber) []cqrs.EventHandler {
 // administrator with the permission and the limit) is logged and acknowledged: retrying cannot
 // make an approver appear.
 func (h *ApprovalSubscriber) HandleRequested(ctx context.Context, evt *ordersevents.ApprovalRequestedV1) error {
-	tid := tenant.ID(evt.TenantID)
+	tid := tenant.ID(evt.TenantIDClaim.String())
 	to, err := h.approvers.NearestApprover(ctx, command.ApprovalAsk{
 		TenantID: tid, Kind: evt.Kind, Requester: membership.ID(evt.Requester),
 		RequesterRank: evt.RequesterRank, Value: evt.RequestedValue,
@@ -70,7 +70,7 @@ func (h *ApprovalSubscriber) HandleRequested(ctx context.Context, evt *orderseve
 	}
 	if to == "" {
 		h.log.WarnContext(ctx, "notifications: an approval request has nobody who may decide it",
-			"tenant_id", evt.TenantID, "request_id", evt.RequestID, "kind", evt.Kind)
+			"tenant_id", evt.TenantIDClaim.String(), "request_id", evt.RequestID, "kind", evt.Kind)
 		return nil
 	}
 	what := approvalWhat(evt.Kind, evt.RequestedValue)
@@ -114,7 +114,7 @@ func (h *ApprovalSubscriber) HandleDecided(ctx context.Context, evt *ordersevent
 		return nil
 	}
 	_, err := h.create.Handle(ctx, command.CreateNotificationCommand{
-		TenantID: tenant.ID(evt.TenantID), RecipientMembershipID: membership.ID(evt.Requester),
+		TenantID: tenant.ID(evt.TenantIDClaim.String()), RecipientMembershipID: membership.ID(evt.Requester),
 		Category: notification.CategoryApprovalDecided, Title: title, Body: body,
 		SourceModule: "orders", SourceEntityType: SourceApprovalRequest, SourceEntityID: evt.RequestID,
 		DeepLink:              approvalLink("mine", evt.Kind, evt.RequestID),

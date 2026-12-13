@@ -337,6 +337,10 @@ func (h ImportOpeningReceivablesHandler) write(ctx context.Context, c receivable
 	if err != nil {
 		return err
 	}
+	tid, err := uuid.Parse(c.tenant.String())
+	if err != nil {
+		return fmt.Errorf("orders import: tenant id: %w", err)
+	}
 	chunkID := c.chunkID
 	if chunkID == uuid.Nil {
 		chunkID = h.newChunkID()
@@ -348,7 +352,7 @@ func (h ImportOpeningReceivablesHandler) write(ctx context.Context, c receivable
 		retried, chunk.Retry, chunk.CascadeKinds = bulkimport.RetriedRows(c.refs, rows), true, c.retry.CascadeKinds
 	}
 	evt := integrationevents.OpeningReceivablesImportedV1{ChunkFacts: bulkimport.ChunkFactsOf(chunk, rows, holds, retried, chunkID, at),
-		TenantID: c.tenant.String(), ReceivableIDs: receivableIDs}
+		TenantIDClaim: tid, ReceivableIDs: receivableIDs}
 	if err := h.events.EnqueueInTx(ctx, evt); err != nil {
 		return fmt.Errorf("opening receivables import: event: %w", err)
 	}

@@ -5,6 +5,8 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+
+	"github.com/google/uuid"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -45,7 +47,7 @@ func buildHandler(t *testing.T) (*subscribers.OrderPackedIngestor, *consignmentn
 func validEvent(tenantID, orderID string) ordersevents.OrderPackedV1 {
 	return ordersevents.OrderPackedV1{
 		OrderID:              orderID,
-		TenantID:             tenantID,
+		TenantIDClaim:        uuid.MustParse(tenantID),
 		CustomerLeadID:       ids.NewV7().String(),
 		BoxCount:             3,
 		WeightGrams:          7500,

@@ -44,7 +44,7 @@ func NewAutoInvoiceSubscriber(invoiceOrder command.InvoiceOrderHandler) *AutoInv
 // Handle is the typed cqrs handler for `orders.order_packed.v1`.
 func (h *AutoInvoiceSubscriber) Handle(ctx context.Context, evt *integrationevents.OrderPackedV1) error {
 	_, err := h.invoiceOrder.Handle(ctx, command.InvoiceOrderCommand{
-		TenantID:           tenant.ID(evt.TenantID),
+		TenantID:           tenant.ID(evt.TenantIDClaim.String()),
 		OrderID:            order.ID(evt.OrderID),
 		IssuedByMembership: membership.ID(evt.PackedByMembershipID),
 	})

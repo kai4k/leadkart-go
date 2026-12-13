@@ -317,7 +317,7 @@ func TestImportOpeningReceivables_ACommitHoldsToFixRowsAndEmitsOneEvent(t *testi
 	require.True(t, ok)
 	require.Equal(t, integrationevents.TopicOpeningReceivablesImportedV1, evt.Topic())
 	require.Equal(t, bulkimport.KindOpeningReceivables, evt.Kind)
-	require.Equal(t, custTenant.String(), evt.TenantID)
+	require.Equal(t, custTenant.String(), evt.TenantID().String())
 	require.Equal(t, 1, evt.Created)
 	require.Equal(t, 3, evt.Failed)
 	require.Equal(t, []bulkimport.Claim{{SourceKey: "B1", RecordID: res.Rows[0].ID}}, evt.Claims)

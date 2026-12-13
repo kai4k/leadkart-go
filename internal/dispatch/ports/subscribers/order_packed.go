@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -50,7 +52,7 @@ func NewOrderPackedIngestor(cmd command.CreateConsignmentNoteHandler) *OrderPack
 // routing + payload decode are owned by the EventProcessor (ADR 0067);
 // this is the business reaction only.
 func (h *OrderPackedIngestor) Handle(ctx context.Context, evt *ordersevents.OrderPackedV1) error {
-	if strings.TrimSpace(evt.OrderID) == "" || strings.TrimSpace(evt.TenantID) == "" {
+	if strings.TrimSpace(evt.OrderID) == "" || evt.TenantIDClaim == uuid.Nil {
 		// retry — defensively reject malformed payload (missing IDs).
 		// Producer-side bug; same rationale as decode failure.
 		return errors.New("dispatch subscribers: order_packed envelope missing tenant_id or order_id")
@@ -62,7 +64,7 @@ func (h *OrderPackedIngestor) Handle(ctx context.Context, evt *ordersevents.Orde
 		eta = &t
 	}
 	_, err := h.cmd.Handle(ctx, command.CreateConsignmentNoteCommand{
-		TenantID:              tenant.ID(evt.TenantID),
+		TenantID:              tenant.ID(evt.TenantIDClaim.String()),
 		OrderID:               consignmentnote.OrderID(evt.OrderID),
 		CustomerLeadID:        consignmentnote.LeadID(evt.CustomerLeadID),
 		CarrierName:           defaultCarrierName(evt.CarrierName),

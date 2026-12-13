@@ -1213,7 +1213,7 @@ func TestE2E_DispatchSaga_ALateOrReplayedOrderPackedChangesNoStock(t *testing.T)
 	// The same pack event delivered again.
 	if err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), reg.TenantID, func(ctx context.Context, tx pgx.Tx) error {
 		return messaging.PublishOutbox(ctx, tx, ordersevents.Topic, uuid.MustParse(reg.TenantID), []ordersevents.Event{ordersevents.OrderPackedV1{
-			OrderID: orderID, TenantID: reg.TenantID, BoxCount: 2, WeightGrams: 1500, CarrierName: "BlueDart",
+			OrderID: orderID, TenantIDClaim: uuid.MustParse(reg.TenantID), BoxCount: 2, WeightGrams: 1500, CarrierName: "BlueDart",
 			PackedAtUTC: time.Now().UTC(), PackedByMembershipID: reg.MembershipID,
 		}})
 	}); err != nil {
@@ -1319,7 +1319,7 @@ func TestE2E_DispatchSaga_OrdersRefusesACancelledOrderBeforeTheCancelReachesTheN
 	}
 
 	late.Store(false)
-	republish(t, r, ordersevents.Topic, ordersevents.OrderCancelledV1{OrderID: o.orderID, TenantID: r.tid, PriorState: "invoiced", Reason: "changed mind",
+	republish(t, r, ordersevents.Topic, ordersevents.OrderCancelledV1{OrderID: o.orderID, TenantIDClaim: uuid.MustParse(r.tid), PriorState: "invoiced", Reason: "changed mind",
 		CancelledAtUTC: time.Now().UTC(), CancelledByMembership: r.actor.String()})
 	if done := r.waitNote(t, o.noteID, "failed"); done.DispatchFailure != nil {
 		t.Fatalf("a failed note shows the dispatch failure %+v", done.DispatchFailure)

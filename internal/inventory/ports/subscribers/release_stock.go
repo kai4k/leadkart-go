@@ -39,7 +39,7 @@ func NewReleaseStockSubscriber(release command.ReleaseOrderStockHandler, log *sl
 // Handle is the typed cqrs handler for orders.order_cancelled.v1.
 func (h *ReleaseStockSubscriber) Handle(ctx context.Context, evt *ordersevents.OrderCancelledV1) error {
 	_, err := h.release.Handle(ctx, command.ReleaseOrderStockCommand{
-		TenantID:          tenant.ID(evt.TenantID),
+		TenantID:          tenant.ID(evt.TenantIDClaim.String()),
 		OrderID:           evt.OrderID,
 		ActorMembershipID: membership.ID(evt.CancelledByMembership),
 		Reason:            evt.Reason,

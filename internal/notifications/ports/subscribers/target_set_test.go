@@ -51,7 +51,7 @@ func TestTargetSet_TellsOnlyANewAmountToAnActiveMember(t *testing.T) {
 			sub := subscribers.NewTargetSetSubscriber(create, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			tid, member := uuid.NewString(), membership.ID(ids.NewV7().String())
 			evt := tc.evt
-			evt.TenantID, evt.MembershipID, evt.PlanID, evt.Period, evt.Version = tid, member.String(), uuid.NewString(), "2026-12", 1
+			evt.TenantIDClaim, evt.MembershipID, evt.PlanID, evt.Period, evt.Version = uuid.MustParse(tid), member.String(), uuid.NewString(), "2026-12", 1
 			require.NoError(t, sub.Handle(t.Context(), &evt))
 			page, err := repo.ListPageForRecipient(t.Context(), tenant.ID(tid), member, notification.ListFilter{}, pagination.Cursor{}, 10)
 			require.NoError(t, err)

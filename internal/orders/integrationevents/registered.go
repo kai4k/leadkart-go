@@ -14,7 +14,7 @@ import (
 // customer's terms makes. Source is `manual` or `import`; ImportID names the import (zero for
 // manual). Wire alias: `orders.customer_accounts_registered.v1`. Tenant-scoped.
 type CustomerAccountsRegisteredV1 struct {
-	TenantID      string                          `json:"tenant_id"`
+	TenantIDClaim uuid.UUID                       `json:"tenant_id"`
 	Source        string                          `json:"source"`
 	ImportID      uuid.UUID                       `json:"import_id,omitzero"`
 	Items         []CustomerAccountRegisteredItem `json:"items"`
@@ -35,8 +35,8 @@ func (CustomerAccountsRegisteredV1) Topic() string { return TopicCustomerAccount
 // OccurredAt returns when the accounts were made.
 func (e CustomerAccountsRegisteredV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
-// TenantIDString satisfies [TenantScoped].
-func (e CustomerAccountsRegisteredV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e CustomerAccountsRegisteredV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
 	_ TenantScoped = CustomerAccountsRegisteredV1{}
@@ -52,8 +52,12 @@ func CustomerAccountsRegistered(rs []customeraccount.Registered, at time.Time) (
 	if len(rs) == 0 {
 		return CustomerAccountsRegisteredV1{}, ErrNothingRegistered
 	}
+	tid, err := parseUUID("tenant_id", rs[0].TenantID.String())
+	if err != nil {
+		return CustomerAccountsRegisteredV1{}, err
+	}
 	e := CustomerAccountsRegisteredV1{
-		TenantID: rs[0].TenantID.String(), Source: string(rs[0].Source), ImportID: rs[0].Origin.ImportID,
+		TenantIDClaim: tid, Source: string(rs[0].Source), ImportID: rs[0].Origin.ImportID,
 		Items: make([]CustomerAccountRegisteredItem, 0, len(rs)), OccurredAtUTC: at.UTC(),
 	}
 	for _, r := range rs {

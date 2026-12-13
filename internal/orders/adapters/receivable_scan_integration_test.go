@@ -68,7 +68,7 @@ func TestReceivableScan_AlertsOncePerTierThroughTheOutbox(t *testing.T) {
 		}
 		var ev integrationevents.InvoiceDueSoonV1
 		require.NoError(t, json.Unmarshal(row.Message.Payload, &ev))
-		if ev.TenantID == tid.String() {
+		if ev.TenantID().String() == tid.String() {
 			seen = append(seen, ev)
 		}
 	}
@@ -106,7 +106,7 @@ func TestReceivableScan_AlertsAnOpeningBillOncePerTier(t *testing.T) {
 		}
 		var ev integrationevents.InvoiceDueSoonV1
 		require.NoError(t, json.Unmarshal(row.Message.Payload, &ev))
-		if ev.TenantID == tid.String() {
+		if ev.TenantID().String() == tid.String() {
 			soon = append(soon, ev)
 		}
 	}

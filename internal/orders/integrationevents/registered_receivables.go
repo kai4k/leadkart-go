@@ -12,7 +12,7 @@ import (
 // 2026-12-12 §4.8): an import chunk's entries. Source is `manual` or `import`; ImportID names the
 // import. Wire alias: `orders.opening_receivables_posted.v1`. Tenant-scoped.
 type OpeningReceivablesPostedV1 struct {
-	TenantID      string                        `json:"tenant_id"`
+	TenantIDClaim uuid.UUID                     `json:"tenant_id"`
 	Source        string                        `json:"source"`
 	ImportID      uuid.UUID                     `json:"import_id,omitzero"`
 	Items         []OpeningReceivablePostedItem `json:"items"`
@@ -35,8 +35,8 @@ func (OpeningReceivablesPostedV1) Topic() string { return TopicOpeningReceivable
 // OccurredAt returns when the entries were posted.
 func (e OpeningReceivablesPostedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
-// TenantIDString satisfies [TenantScoped].
-func (e OpeningReceivablesPostedV1) TenantIDString() string { return e.TenantID }
+// TenantID satisfies [TenantScoped].
+func (e OpeningReceivablesPostedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
 	_ TenantScoped = OpeningReceivablesPostedV1{}
@@ -49,8 +49,12 @@ func OpeningReceivablesPosted(rs []openingreceivable.Registered, at time.Time) (
 	if len(rs) == 0 {
 		return OpeningReceivablesPostedV1{}, ErrNothingRegistered
 	}
+	tid, err := parseUUID("tenant_id", rs[0].TenantID.String())
+	if err != nil {
+		return OpeningReceivablesPostedV1{}, err
+	}
 	e := OpeningReceivablesPostedV1{
-		TenantID: rs[0].TenantID.String(), Source: string(rs[0].Source), ImportID: rs[0].Origin.ImportID,
+		TenantIDClaim: tid, Source: string(rs[0].Source), ImportID: rs[0].Origin.ImportID,
 		Items: make([]OpeningReceivablePostedItem, 0, len(rs)), OccurredAtUTC: at.UTC(),
 	}
 	for _, r := range rs {
