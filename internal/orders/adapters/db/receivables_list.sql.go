@@ -201,7 +201,7 @@ AND    ($6::date   IS NULL OR r.due_on <= $6::date)
 AND    (NOT $7::boolean
         OR (r.document_kind = 'opening' AND r.invoice_number = ''
             AND (SELECT o.kind FROM orders.opening_receivables o
-                 WHERE o.id = r.opening_receivable_id AND o.tenant_id = r.tenant_id) = 'bill'))
+                 WHERE o.id = r.opening_receivable_id AND o.tenant_id = r.tenant_id) <> 'difference'))
 AND    (r.due_on, r.document_id) > ($8::date, $9::uuid)
 ORDER  BY r.due_on, r.document_id
 LIMIT  $10
@@ -255,9 +255,13 @@ type ListReceivablesPageRow struct {
 // idx_orders_receivables_tenant_open_due; the first page binds the low sentinel (-infinity, the nil uuid),
 // so the keyset is always a row comparison the walk starts from. The lead scope is bound as a uuid array
 // (restrict_leads false = the whole company). missing_bill_number narrows to the opening bills imported
-// without a number (?missing=bill_number, lane OA round 1): an opening row with no number whose entry is a
-// bill (a difference has none to miss), read by the entry's primary key for the rows the walk reaches (a
-// scalar subquery, so it stays a per-row probe and never becomes a join that costs the walk its order). The
+// without a number (?missing=bill_number, lane OA round 1): an open opening row with no number whose entry is a
+// bill (a difference has none to miss), walked in order through idx_orders_receivables_opening_no_number
+// (review N-2: the cost is the numberless openings', never the whole book's) and read by the entry's primary
+// key for the rows the walk reaches (a scalar subquery, so it stays a per-row probe and never becomes a join
+// that costs the walk its order). It is written "not a difference": the only other kind with no number, an
+// on-account receipt, is a credit and never open (outstanding >= 1), and the inequality's estimate keeps the
+// planner on the ordered walk where an equality's 0.5% default would read every numberless row and sort. The
 // filters are catch-all arms, so the reader plans it custom (pg.Transactor.JoinTxPgxTenantCustomPlans;
 // EXPLAIN-gated per filter shape, openings and credits seeded).
 func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPageParams) ([]ListReceivablesPageRow, error) {

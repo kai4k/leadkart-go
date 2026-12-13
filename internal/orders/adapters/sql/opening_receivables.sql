@@ -49,7 +49,7 @@ FOR    NO KEY UPDATE;
 
 -- name: FillOpeningReceivableNumber :execrows
 -- Fills the number of a bill imported without one (lane OA round 1, owner 2026-12-14): only a bill, only
--- an empty number (the domain's FillNumber decides; trg_orders_opening_receivables_fill_number holds the
+-- an empty number (the domain's FillNumber decides; trg_orders_opening_receivables_fill_only holds the
 -- database to it). A number another bill of the customer holds on that date is a unique violation of
 -- uq_orders_opening_receivables_bill.
 UPDATE orders.opening_receivables
