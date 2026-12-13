@@ -38,7 +38,7 @@ func (r *CrmLeadRepository) ListIDsByPendingOwners(ctx context.Context, tenantID
 	var out []crmlead.ID
 	err = r.inTenantTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		ids, err := r.q.WithTx(tx).ListCrmLeadIDsByPendingOwners(ctx, db.ListCrmLeadIDsByPendingOwnersParams{
-			TenantID: tid, Mobiles: notNilStrings(keys.Mobiles), Emails: notNilStrings(keys.Emails), RowLimit: int32(min(limit, 1<<30)),
+			TenantID: tid, Mobiles: notNilStrings(keys.Mobiles), Emails: notNilStrings(keys.Emails), RowLimit: int32(min(limit, 1<<30)), //nolint:gosec // clamped below 2^30
 		})
 		if err != nil {
 			return fmt.Errorf("crm lead repo: ids by pending owners: %w", err)
