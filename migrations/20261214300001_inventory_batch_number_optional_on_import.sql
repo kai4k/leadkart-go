@@ -33,7 +33,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM inventory.batches WHERE batch_number IS NULL) THEN
-        RAISE EXCEPTION 'migration 20261214100001 down: a batch has no batch number (roll forward instead)';
+        RAISE EXCEPTION 'migration 20261214300001 down: a batch has no batch number (roll forward instead)';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

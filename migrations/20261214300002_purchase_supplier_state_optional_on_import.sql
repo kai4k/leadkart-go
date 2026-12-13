@@ -32,7 +32,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM purchase.suppliers WHERE state_code = '') THEN
-        RAISE EXCEPTION 'migration 20261214100002 down: a supplier has no state (roll forward instead)';
+        RAISE EXCEPTION 'migration 20261214300002 down: a supplier has no state (roll forward instead)';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END
