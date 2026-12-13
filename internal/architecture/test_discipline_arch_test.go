@@ -1007,7 +1007,7 @@ func unguardedSkips(n ast.Node, guarded bool, fn func(*ast.CallExpr)) {
 				return false
 			}
 		case *ast.IfStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
-			if c != n && !guarded {
+			if c != n && !guarded && guards(c) {
 				unguardedSkips(c, true, fn)
 				return false
 			}
@@ -1018,6 +1018,33 @@ func unguardedSkips(n ast.Node, guarded bool, fn func(*ast.CallExpr)) {
 		}
 		return true
 	})
+}
+
+// guards reports whether a branch statement can keep its body from running: an if whose condition
+// is the constant true, or a switch or select whose only clause is default, always runs it.
+func guards(stmt ast.Node) bool {
+	var body *ast.BlockStmt
+	switch s := stmt.(type) {
+	case *ast.IfStmt:
+		cond, ok := ast.Unparen(s.Cond).(*ast.Ident)
+		return !ok || cond.Name != "true"
+	case *ast.SwitchStmt:
+		body = s.Body
+	case *ast.TypeSwitchStmt:
+		body = s.Body
+	case *ast.SelectStmt:
+		body = s.Body
+	}
+	if len(body.List) != 1 {
+		return true
+	}
+	switch cl := body.List[0].(type) {
+	case *ast.CaseClause:
+		return cl.List != nil
+	case *ast.CommClause:
+		return cl.Comm != nil
+	}
+	return true
 }
 
 // ----------------------------------------------------------------------------

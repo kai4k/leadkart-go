@@ -23,6 +23,43 @@ func TestSubtestSkips(t *testing.T) {
 	t.Run("a", func(t *testing.T) { t.SkipNow() })
 }
 
+// A constant-true if guards nothing.
+func TestIfTrue(t *testing.T) {
+	if true {
+		t.Skip("always")
+	}
+}
+
+// A switch or select whose only clause is default guards nothing.
+func TestSwitchDefault(t *testing.T) {
+	switch {
+	default:
+		t.Skip("always")
+	}
+}
+
+func TestTaggedSwitchDefault(t *testing.T) {
+	switch n := t.Name(); n {
+	default:
+		t.SkipNow()
+	}
+}
+
+func TestTypeSwitchDefault(t *testing.T) {
+	var v any = t
+	switch v.(type) {
+	default:
+		t.Skip("always")
+	}
+}
+
+func TestSelectDefault(t *testing.T) {
+	select {
+	default:
+		t.Skip("always")
+	}
+}
+
 // Guarded skips are fine.
 func TestGuarded(t *testing.T) {
 	if testing.Short() {
@@ -31,6 +68,20 @@ func TestGuarded(t *testing.T) {
 	switch {
 	case t.Name() == "":
 		t.Skip("never")
+	}
+	switch {
+	case testing.Short():
+	default:
+		t.Skip("long only")
+	}
+	done := make(chan struct{})
+	select {
+	case <-done:
+		t.Skip("closed")
+	default:
+	}
+	if !false && testing.Short() {
+		t.Skip("short")
 	}
 	if testing.Short() {
 		t.Run("b", func(t *testing.T) { t.Skip("short") })

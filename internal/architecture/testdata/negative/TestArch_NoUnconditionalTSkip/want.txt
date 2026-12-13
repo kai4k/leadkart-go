@@ -1,3 +1,8 @@
 internal/orders/adapters/explain_integration_test.go:TestPlaceholder_UsesIndex
 internal/orders/adapters/explain_integration_test.go:TestMarked
 internal/orders/adapters/explain_integration_test.go:TestSubtestSkips
+internal/orders/adapters/explain_integration_test.go:TestIfTrue
+internal/orders/adapters/explain_integration_test.go:TestSwitchDefault
+internal/orders/adapters/explain_integration_test.go:TestTaggedSwitchDefault
+internal/orders/adapters/explain_integration_test.go:TestTypeSwitchDefault
+internal/orders/adapters/explain_integration_test.go:TestSelectDefault
