@@ -604,8 +604,9 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"imports.inbox_rows": {"SELECT", "INSERT", "UPDATE"},
 		// the inbox projection's claimed keys are added once, never rewritten or deleted
 		"imports.claimed_keys": {"SELECT", "INSERT"},
-		// the opening balances are never deleted; an opening receivable is never rewritten (Task 9 H8)
-		"orders.opening_receivables": {"SELECT", "INSERT"},
+		// the opening balances are never deleted; an opening receivable is never rewritten but for a bill's
+		// missing number, filled once (Task 9 H8, lane OA)
+		"orders.opening_receivables": {"SELECT", "INSERT", "UPDATE"},
 		"purchase.opening_payables":  {"SELECT", "INSERT", "UPDATE"},
 		// Inventory's saga decision ledger: a request is decided once, never rewritten or deleted (design X4E §1)
 		"inventory.stock_requests": {"SELECT", "INSERT"},
