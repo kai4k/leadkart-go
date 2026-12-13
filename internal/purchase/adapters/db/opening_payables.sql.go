@@ -275,28 +275,31 @@ func (q *Queries) ListOpeningPayableIDsBySourceKeys(ctx context.Context, arg Lis
 	return items, nil
 }
 
-const updateOpeningPayableSettlement = `-- name: UpdateOpeningPayableSettlement :exec
+const updateOpeningPayable = `-- name: UpdateOpeningPayable :exec
 UPDATE purchase.opening_payables
 SET    paid_paise = $1, outstanding_paise = $2,
-       version = $3, updated_at = $4
-WHERE  tenant_id = $5
-AND    id        = $6
+       number = $3, version = $4, updated_at = $5
+WHERE  tenant_id = $6
+AND    id        = $7
 `
 
-type UpdateOpeningPayableSettlementParams struct {
+type UpdateOpeningPayableParams struct {
 	PaidPaise        int64
 	OutstandingPaise int64
+	Number           string
 	Version          int64
 	UpdatedAt        pgtype.Timestamptz
 	TenantID         pgtype.UUID
 	ID               pgtype.UUID
 }
 
-// Only the settlement moves.
-func (q *Queries) UpdateOpeningPayableSettlement(ctx context.Context, arg UpdateOpeningPayableSettlementParams) error {
-	_, err := q.db.Exec(ctx, updateOpeningPayableSettlement,
+// Only the settlement moves, and a bill's missing number is filled once (lane OA round 1; the trigger of
+// migration 20261214010002 refuses any other change).
+func (q *Queries) UpdateOpeningPayable(ctx context.Context, arg UpdateOpeningPayableParams) error {
+	_, err := q.db.Exec(ctx, updateOpeningPayable,
 		arg.PaidPaise,
 		arg.OutstandingPaise,
+		arg.Number,
 		arg.Version,
 		arg.UpdatedAt,
 		arg.TenantID,

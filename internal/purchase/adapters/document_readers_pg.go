@@ -15,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 )
 
 // ----- purchase orders ---------------------------------------------------------------
@@ -205,7 +206,8 @@ func (r BillReader) Payables(ctx context.Context, tenantID tenant.ID, f query.Pa
 	var rows []query.PayableRow
 	err = r.read(ctx, tenantID, func(q *db.Queries) error {
 		got, qerr := q.ListPayablesPage(ctx, db.ListPayablesPageParams{Today: pgconv.PgDate(f.Today), TenantID: tid, SupplierID: sid,
-			MinDaysPastDue: intPtr32(f.MinDays), MaxDaysPastDue: intPtr32(f.MaxDays), CursorDueOn: pgconv.PgDate(due), CursorID: cid, RowLimit: limit(p)})
+			MinDaysPastDue: intPtr32(f.MinDays), MaxDaysPastDue: intPtr32(f.MaxDays), CursorDueOn: pgconv.PgDate(due), CursorID: cid, RowLimit: limit(p),
+			MissingBillNumber: f.Missing == openingpayable.FieldBillNumber})
 		for _, x := range got {
 			rows = append(rows, query.PayableRow{Kind: x.Kind, ID: idStr(x.ID), Number: x.NumberSeq, SupplierID: idStr(x.SupplierID), SupplierName: x.SupplierName,
 				InvoiceNo: x.InvoiceNo, BillDate: pgconv.TimeFromPgDate(x.BillDate), DueOn: pgconv.TimeFromPgDate(x.DueOn), Review: x.Review,

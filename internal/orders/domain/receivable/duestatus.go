@@ -17,6 +17,10 @@ const (
 	StatusDueSoon  Status = "due_soon"
 	StatusDueToday Status = "due_today"
 	StatusOverdue  Status = "overdue"
+	// StatusOnAccount is an opening on-account receipt (lane OA, review M-2): a credit on the customer's
+	// account, never due and never paid. Only GET /orders/opening-receivables/{id} answers it; no list is
+	// filtered by it and no scan alerts on it.
+	StatusOnAccount Status = "on_account"
 )
 
 // IsValid reports whether s is a status a list may be filtered by (paid rows are never listed).

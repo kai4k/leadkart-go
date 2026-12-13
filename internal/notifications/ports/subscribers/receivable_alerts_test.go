@@ -142,3 +142,35 @@ func TestReceivableAlerts_AnOpeningReceivableOpensAsItself(t *testing.T) {
 	require.NotNil(t, soon, "an opening without a number is the opening balance: %v", byTitle)
 	require.Equal(t, notification.CategoryInvoiceDueSoon, soon.Category())
 }
+
+// Lane OA round 1 (concern 5): an opening bill imported without a number reads as a bill, named by its date,
+// never as the opening balance (the ledger difference keeps that name).
+func TestReceivableAlerts_AnOpeningBillWithoutANumberIsNamedByItsDate(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	tid := uuid.New()
+	acct := membership.ID(ids.NewV7().String())
+	sub := newReceivableSub(repo, fixedReceivableRecipients{accounts: []membership.ID{acct}})
+	billDate := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, sub.HandleOverdue(t.Context(), &ordersevents.InvoiceOverdueV1{
+		DocumentKind: "opening", OpeningReceivableID: uuid.NewString(), OpeningKind: "bill", BillDate: billDate, TenantIDClaim: tid,
+		CustomerLeadID: uuid.NewString(), DueOn: alertNow, DaysPastDue: 40, OutstandingPaise: 40000, ScannedAtUTC: alertNow,
+	}))
+	require.NoError(t, sub.HandleDueSoon(t.Context(), &ordersevents.InvoiceDueSoonV1{
+		DocumentKind: "opening", OpeningReceivableID: uuid.NewString(), OpeningKind: "bill", BillDate: billDate, TenantIDClaim: tid,
+		CustomerLeadID: uuid.NewString(), DueOn: alertNow, DaysToDue: 3, OutstandingPaise: 100, ScannedAtUTC: alertNow,
+	}))
+	require.NoError(t, sub.HandleDueSoon(t.Context(), &ordersevents.InvoiceDueSoonV1{
+		DocumentKind: "opening", OpeningReceivableID: uuid.NewString(), OpeningKind: "difference", TenantIDClaim: tid,
+		CustomerLeadID: uuid.NewString(), DueOn: alertNow, DaysToDue: 0, OutstandingPaise: 100, ScannedAtUTC: alertNow,
+	}))
+	titles := map[string]bool{}
+	for _, n := range inbox(t, repo, tid, acct) {
+		titles[n.Title()] = true
+	}
+	require.Equal(t, map[string]bool{
+		"Opening bill of 10 Apr 2026 (no number) is 40 days overdue": true,
+		"Opening bill of 10 Apr 2026 (no number) is due in 3 days":   true,
+		"Opening balance is due today":                               true,
+	}, titles)
+}

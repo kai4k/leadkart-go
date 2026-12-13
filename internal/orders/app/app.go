@@ -39,7 +39,9 @@ type Commands struct {
 	CompleteOrder      command.CompleteOrderHandler
 	CancelOrder        command.CancelOrderHandler
 	RecordPayment      command.RecordPaymentHandler
-	MintCreditNote     command.MintCreditNoteHandler
+	// FillOpeningReceivableNumber fills the number of an opening bill imported without one, once.
+	FillOpeningReceivableNumber command.FillOpeningReceivableNumberHandler
+	MintCreditNote              command.MintCreditNoteHandler
 	// SetTargets saves a month's sales-target plans (the grid).
 	SetTargets command.SetTargetsHandler
 	// RequestDiscountApproval asks for a quotation discount above the caller's limit.

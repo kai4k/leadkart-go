@@ -68,14 +68,16 @@ func (r *DueScanRepository) ListLateOrders(ctx context.Context, tenantID uuid.UU
 }
 
 // ListDueBills lists the company's bills with money owed due by until (overdue included), the open opening
-// payables among them (preflight M4).
+// payables among them (preflight M4), each with its bill date and its supplier's on-account payments not yet
+// applied; a numberless opening with its kind (lane OA round 1).
 func (r *DueScanRepository) ListDueBills(ctx context.Context, tenantID uuid.UUID, until time.Time) ([]jobs.DueBill, error) {
 	var out []jobs.DueBill
 	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := r.q.WithTx(tx).DueBillAlertRows(ctx, db.DueBillAlertRowsParams{TenantID: pgconv.PgUUID(tenantID), Until: pgconv.PgDate(until)})
 		for _, x := range rows {
 			b := jobs.DueBill{SupplierID: uuid.UUID(x.SupplierID.Bytes), SupplierName: x.SupplierName, InvoiceNo: x.InvoiceNo,
-				DueOn: pgconv.TimeFromPgDate(x.DueOn), OutstandingPaise: x.OutstandingPaise}
+				DueOn: pgconv.TimeFromPgDate(x.DueOn), OutstandingPaise: x.OutstandingPaise, OpeningKind: x.OpeningKind,
+				BillDate: pgconv.TimeFromPgDate(x.BillDate), SupplierOnAccountPaise: x.SupplierOnAccountPaise}
 			if x.Kind == query.PayableOpeningBill {
 				b.OpeningPayableID = uuid.UUID(x.ID.Bytes)
 			} else {

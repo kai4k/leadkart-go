@@ -1,6 +1,7 @@
 package openingreceivable_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -86,7 +87,7 @@ func TestNew_ABillWithoutANumberIsIncomplete(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, r.Number())
 		require.False(t, r.Key().Unique(), "without a number only its source key protects it")
-		require.Equal(t, completeness.GapsOf(completeness.KindOpeningBill, []string{"bill_number"}), r.MissingFields())
+		require.Equal(t, completeness.GapsOf(completeness.KindOpeningReceivable, []string{"bill_number"}), r.MissingFields())
 	}
 	numbered, err := openingreceivable.New(input())
 	require.NoError(t, err)
@@ -264,5 +265,43 @@ func TestCanTakePayment_RefusesAnOnAccountEntry(t *testing.T) {
 		o, err := openingreceivable.New(in)
 		require.NoError(t, err)
 		require.NoError(t, o.CanTakePayment())
+	}
+}
+
+// A bill imported without its number is filled once (owner 2026-12-14): the number is trimmed and held to
+// the import's rules; the same number again changes nothing; another is refused as already set (a number
+// is the old books' history, never changed); only a bill's number is filled.
+func TestFillNumber_FillsABillsMissingNumberOnce(t *testing.T) {
+	t.Parallel()
+	r, err := openingreceivable.New(input(kind("bill"), number("")))
+	require.NoError(t, err)
+	changed, err := r.FillNumber("  INV-7 ")
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, "INV-7", r.Number())
+	require.Empty(t, r.MissingFields())
+	require.True(t, r.Key().Unique())
+
+	changed, err = r.FillNumber("INV-7")
+	require.NoError(t, err)
+	require.False(t, changed, "the same number again changes nothing")
+	_, err = r.FillNumber("INV-8")
+	require.ErrorIs(t, err, completeness.ErrAlreadySet)
+	set, ok := errors.AsType[*completeness.AlreadySetError](err)
+	require.True(t, ok)
+	require.Equal(t, &completeness.AlreadySetError{Kind: completeness.KindOpeningReceivable, Fields: []string{"bill_number"}}, set)
+
+	for name, bad := range map[string]string{"empty": "", "blank": "   ", "over 100": strings.Repeat("9", 101), "a NUL": "INV\x00"} {
+		blank, err := openingreceivable.New(input(kind("bill"), number("")))
+		require.NoError(t, err)
+		_, err = blank.FillNumber(bad)
+		require.ErrorIs(t, err, openingreceivable.ErrInvalid, name)
+		require.Empty(t, blank.Number(), name)
+	}
+	for _, in := range []openingreceivable.NewInput{input(kind("difference"), number("")), onAccount(number(""))} {
+		o, err := openingreceivable.New(in)
+		require.NoError(t, err)
+		_, err = o.FillNumber("X-1")
+		require.ErrorIs(t, err, openingreceivable.ErrNotABill, string(in.Kind))
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -284,6 +285,37 @@ func TestDueScan_ListsAnOpenOpeningPayable(t *testing.T) {
 	require.Equal(t, int64(80_000), due[0].OutstandingPaise)
 }
 
+// A due opening bill without a number carries its kind and bill date, and every due row its supplier's
+// on-account payments not yet applied (lane OA round 1): the alert names the bill by its date and says so.
+func TestDueScan_CarriesANumberlessBillsDateAndTheSuppliersMoneyOnAccount(t *testing.T) {
+	b := newOpeningBooks(t)
+	billDate := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
+	o, err := openingpayable.New(openingpayable.NewInput{
+		ID: openingpayable.ID(ids.NewV7().String()), TenantID: b.tid, SupplierID: b.supplier.String(), Kind: openingpayable.KindBill,
+		BillDate: billDate, TermsDays: 30, OpenPaise: 30_000, ImportID: ids.NewV7().String(), Actor: b.actor, Now: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	require.NoError(t, b.openings.AddMany(t.Context(), b.tid, []*openingpayable.OpeningPayable{o}))
+	b.post(b.supplier, "OLD-7", "2026-05-20", 10_000)
+	_, err = b.onAccount(b.supplier, "PMT-1", "2026-03-05", -7_000)
+	require.NoError(t, err)
+	_, err = b.onAccount(b.supplier, "", "2026-03-06", -2_000)
+	require.NoError(t, err)
+	_, err = b.onAccount(b.newSupplier(), "", "2026-03-06", -4_000) // another supplier's
+	require.NoError(t, err)
+	repo := adapters.NewDueScanRepository(purchasePool(t), b.tx)
+
+	due, err := repo.ListDueBills(t.Context(), uuid.MustParse(b.tid.String()), time.Date(2026, 6, 20, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	require.Len(t, due, 2)
+	require.Equal(t, o.ID().String(), due[0].OpeningPayableID.String())
+	require.Equal(t, "bill", due[0].OpeningKind)
+	require.Equal(t, billDate, due[0].BillDate)
+	require.Equal(t, int64(9_000), due[0].SupplierOnAccountPaise)
+	require.Empty(t, due[1].OpeningKind, "a numbered bill is named by its number")
+	require.Equal(t, int64(9_000), due[1].SupplierOnAccountPaise)
+}
+
 // An opening payable is posted once per natural key (final review I1): a bill per (supplier, number,
 // bill date), a difference per supplier. ListIDsByKey answers the posted ones by key; a second entry of
 // a key is ErrDuplicate and posts nothing.
@@ -501,4 +533,43 @@ func TestOpeningPayables_BillsWithoutANumberAllStand(t *testing.T) {
 	outstanding, _, err := adapters.SupplierReader{Reader: b.reader}.Balance(t.Context(), b.tid, b.supplier.String())
 	require.NoError(t, err)
 	require.Equal(t, int64(60_000), outstanding, "both are owed")
+}
+
+// A bill imported without its number is filled once (lane OA round 1, owner 2026-12-14): a number the
+// supplier's bill of that date holds is ErrDuplicate and changes nothing; a free one is stored with a new
+// version, keys the bill from then on and is the payable's number; another number is refused.
+func TestOpeningPayables_ABillWithoutANumberIsFilledOnce(t *testing.T) {
+	b := newOpeningBooks(t)
+	billDate := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
+	bill := func(number string) *openingpayable.OpeningPayable {
+		o, err := openingpayable.New(openingpayable.NewInput{
+			ID: openingpayable.ID(ids.NewV7().String()), TenantID: b.tid, SupplierID: b.supplier.String(), Kind: openingpayable.KindBill,
+			Number: number, BillDate: billDate, TermsDays: 30, OpenPaise: 30_000, ImportID: ids.NewV7().String(), Actor: b.actor, Now: time.Now().UTC(),
+		})
+		require.NoError(t, err)
+		return o
+	}
+	numberless, taken := bill(""), bill("SB-9")
+	require.NoError(t, b.openings.AddMany(t.Context(), b.tid, []*openingpayable.OpeningPayable{numberless, taken}))
+	fill := func(number string) error {
+		return b.openings.UpdateByID(t.Context(), b.tid, numberless.ID(), func(o *openingpayable.OpeningPayable) (bool, error) {
+			return o.FillNumber(number, time.Now())
+		})
+	}
+
+	require.ErrorIs(t, fill("SB-9"), openingpayable.ErrDuplicate, "the supplier's bill SB-9 of that date")
+	got, err := b.openings.GetByID(t.Context(), b.tid, numberless.ID())
+	require.NoError(t, err)
+	require.Empty(t, got.Number(), "the refused fill changed nothing")
+
+	require.NoError(t, fill("SB-10"))
+	got, err = b.openings.GetByID(t.Context(), b.tid, numberless.ID())
+	require.NoError(t, err)
+	require.Equal(t, "SB-10", got.Number())
+	require.Greater(t, got.Version(), numberless.Version())
+	require.Empty(t, got.MissingFields())
+	keyed, err := b.openings.ListIDsByKey(t.Context(), b.tid, []openingpayable.Key{got.Key()})
+	require.NoError(t, err)
+	require.Equal(t, map[openingpayable.Key]openingpayable.ID{got.Key(): numberless.ID()}, keyed, "the number keys it now")
+	require.ErrorIs(t, fill("SB-11"), completeness.ErrAlreadySet)
 }

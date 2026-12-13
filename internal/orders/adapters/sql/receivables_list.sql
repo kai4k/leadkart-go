@@ -13,9 +13,12 @@
 -- document_kind test gates it (an invoice row reads nothing) instead of filtering the joined rows. Keyset on (due_on, document_id) through
 -- idx_orders_receivables_tenant_open_due; the first page binds the low sentinel (-infinity, the nil uuid),
 -- so the keyset is always a row comparison the walk starts from. The lead scope is bound as a uuid array
--- (restrict_leads false = the whole company). The filters are catch-all arms, so the reader plans it
--- custom (pg.Transactor.JoinTxPgxTenantCustomPlans; EXPLAIN-gated per filter shape, openings and credits
--- seeded).
+-- (restrict_leads false = the whole company). missing_bill_number narrows to the opening bills imported
+-- without a number (?missing=bill_number, lane OA round 1): an opening row with no number whose entry is a
+-- bill (a difference has none to miss), read by the entry's primary key for the rows the walk reaches (a
+-- scalar subquery, so it stays a per-row probe and never becomes a join that costs the walk its order). The
+-- filters are catch-all arms, so the reader plans it custom (pg.Transactor.JoinTxPgxTenantCustomPlans;
+-- EXPLAIN-gated per filter shape, openings and credits seeded).
 SELECT r.document_kind, r.document_id, r.invoice_id, r.order_id, r.opening_receivable_id, r.customer_lead_id, r.invoice_number,
        r.issued_at, r.due_on, r.billed_paise, r.received_paise, r.credited_paise, r.written_off_paise, r.charges_paise,
        (r.outstanding_paise - COALESCE(c.applied_paise, 0))::bigint AS outstanding_paise,
@@ -32,6 +35,10 @@ AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc
 AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR r.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
 AND    (sqlc.narg('due_from')::date IS NULL OR r.due_on >= sqlc.narg('due_from')::date)
 AND    (sqlc.narg('due_to')::date   IS NULL OR r.due_on <= sqlc.narg('due_to')::date)
+AND    (NOT sqlc.arg('missing_bill_number')::boolean
+        OR (r.document_kind = 'opening' AND r.invoice_number = ''
+            AND (SELECT o.kind FROM orders.opening_receivables o
+                 WHERE o.id = r.opening_receivable_id AND o.tenant_id = r.tenant_id) = 'bill'))
 AND    (r.due_on, r.document_id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid)
 ORDER  BY r.due_on, r.document_id
 LIMIT  sqlc.arg('row_limit');
@@ -103,9 +110,16 @@ WHERE  outstanding_paise >= 1;
 -- as in ListReceivablesPage); one they
 -- clear comes back at 0 and the job skips it, as it skips an invoice that cheques in hand or at the bank
 -- already cover (in_cheques_paise). Neither is a WHERE term: a column-to-column filter would turn the
--- index walk into a sort.
+-- index walk into a sort. An opening without a number carries its entry's kind (lane OA round 1: a bill
+-- imported without its number is named by its date, issued_at; the difference is the opening balance),
+-- read by the entry's key for those rows only.
 SELECT r.document_kind, r.document_id, r.order_id, r.customer_lead_id, r.invoice_number, r.due_on,
-       (r.outstanding_paise - COALESCE(c.applied_paise, 0))::bigint AS outstanding_paise, r.in_cheques_paise, r.alert_tier, r.alert_on
+       (r.outstanding_paise - COALESCE(c.applied_paise, 0))::bigint AS outstanding_paise, r.in_cheques_paise, r.alert_tier, r.alert_on,
+       r.issued_at,
+       (CASE WHEN r.document_kind = 'opening' AND r.invoice_number = ''
+             THEN COALESCE((SELECT o.kind FROM orders.opening_receivables o
+                            WHERE o.id = r.opening_receivable_id AND o.tenant_id = r.tenant_id), '')
+             ELSE '' END)::text AS opening_kind
 FROM   orders.receivables r
 LEFT   JOIN LATERAL (
          SELECT oc.applied_paise FROM orders.opening_cover(r.tenant_id, r.customer_lead_id) AS oc(document_id, applied_paise)

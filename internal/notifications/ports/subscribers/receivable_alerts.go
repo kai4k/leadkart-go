@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 
@@ -95,14 +96,19 @@ type dueRecord struct {
 	label, id, link, dueSoon, overdue string
 }
 
-func dueRecordOf(invoiceID, openingID, number string) dueRecord {
+// An opening is named by its old number; a bill imported without one by its date (lane OA round 1: it is a
+// bill, never the opening balance); the ledger difference is the opening balance.
+func dueRecordOf(invoiceID, openingID, number, openingKind string, billDate time.Time) dueRecord {
 	if openingID == "" {
 		return dueRecord{label: "Invoice " + number, id: invoiceID, link: "/payments/due/" + invoiceID,
 			dueSoon: SourceInvoiceDueSoon, overdue: SourceInvoiceOverdue}
 	}
 	label := "Opening balance"
-	if number != "" {
+	switch {
+	case number != "":
 		label = "Opening bill " + number
+	case openingKind == "bill":
+		label = "Opening bill of " + billDate.UTC().Format(alertDateLayout) + " (no number)"
 	}
 	return dueRecord{label: label, id: openingID, link: "/payments/due/opening/" + openingID,
 		dueSoon: SourceOpeningReceivableDueSoon, overdue: SourceOpeningReceivableOverdue}
@@ -110,7 +116,7 @@ func dueRecordOf(invoiceID, openingID, number string) dueRecord {
 
 // HandleDueSoon is the typed cqrs handler for orders.invoice_due_soon.v1.
 func (h *ReceivableAlertSubscriber) HandleDueSoon(ctx context.Context, evt *ordersevents.InvoiceDueSoonV1) error {
-	rec := dueRecordOf(evt.InvoiceID, evt.OpeningReceivableID, evt.InvoiceNumber)
+	rec := dueRecordOf(evt.InvoiceID, evt.OpeningReceivableID, evt.InvoiceNumber, evt.OpeningKind, evt.BillDate)
 	title := fmt.Sprintf("%s is due in %d days", rec.label, evt.DaysToDue)
 	if evt.DaysToDue == 0 {
 		title = rec.label + " is due today"
@@ -126,7 +132,7 @@ func (h *ReceivableAlertSubscriber) HandleDueSoon(ctx context.Context, evt *orde
 
 // HandleOverdue is the typed cqrs handler for orders.invoice_overdue.v1.
 func (h *ReceivableAlertSubscriber) HandleOverdue(ctx context.Context, evt *ordersevents.InvoiceOverdueV1) error {
-	rec := dueRecordOf(evt.InvoiceID, evt.OpeningReceivableID, evt.InvoiceNumber)
+	rec := dueRecordOf(evt.InvoiceID, evt.OpeningReceivableID, evt.InvoiceNumber, evt.OpeningKind, evt.BillDate)
 	return h.notify(ctx, tenant.ID(evt.TenantIDClaim.String()), evt.CustomerLeadID, true, command.CreateNotificationCommand{
 		Category:     notification.CategoryInvoiceOverdue,
 		Title:        fmt.Sprintf("%s is %d days overdue", rec.label, evt.DaysPastDue),

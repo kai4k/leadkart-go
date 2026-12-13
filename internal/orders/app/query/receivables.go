@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
@@ -79,6 +80,8 @@ type ReceivableFilter struct {
 	// sets it from the caller's lead scope.
 	RestrictToLeads bool
 	LeadIDs         []string
+	// MissingBillNumber narrows to the opening bills imported without a number (?missing=bill_number).
+	MissingBillNumber bool
 }
 
 // ReceivableReader is the read side of the receivables projection, declared with its consumer.
@@ -133,7 +136,14 @@ type ListReceivablesPageQuery struct {
 	// Customer is a starts-with match on the customer's contact name ("" = every customer).
 	Customer string
 	Scope    leadscope.Scope
+	// Missing narrows to the rows with that gap ("" = every row): bill_number, the opening bills imported
+	// without a number, the only gap a receivable has. Another value is [ErrInvalidMissingFilter].
+	Missing string
 }
+
+// ErrInvalidMissingFilter is a ?missing= value that names no gap of a receivable (HTTP 400
+// invalid_missing_filter, the code every module's ?missing= answers).
+var ErrInvalidMissingFilter = errors.New("orders query: invalid missing filter")
 
 // ListReceivablesPageHandler returns a keyset page of open receivables, oldest due date first.
 type ListReceivablesPageHandler struct {
@@ -163,6 +173,9 @@ func (h ListReceivablesPageHandler) Handle(ctx context.Context, q ListReceivable
 	if q.TenantID.IsZero() {
 		return pagination.Page[ReceivableView]{}, errors.New("orders list_receivables: tenant id required")
 	}
+	if q.Missing != "" && q.Missing != openingreceivable.FieldBillNumber {
+		return pagination.Page[ReceivableView]{}, fmt.Errorf("%w: %q", ErrInvalidMissingFilter, q.Missing)
+	}
 	today, soon, err := businessToday(ctx, h.policy, q.TenantID, h.now())
 	if err != nil {
 		return pagination.Page[ReceivableView]{}, fmt.Errorf("orders list_receivables: %w", err)
@@ -190,6 +203,7 @@ func (h ListReceivablesPageHandler) Handle(ctx context.Context, q ListReceivable
 	size := pagination.ClampPageSize(q.PageSize)
 	rows, err := h.rows.ListOpen(ctx, q.TenantID, ReceivableFilter{
 		CustomerLeadID: q.CustomerLeadID, DueFrom: from, DueTo: to, RestrictToLeads: restricted, LeadIDs: leadIDs,
+		MissingBillNumber: q.Missing == openingreceivable.FieldBillNumber,
 	}, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[ReceivableView]{}, fmt.Errorf("orders list_receivables: %w", err)

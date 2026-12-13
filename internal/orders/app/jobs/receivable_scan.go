@@ -45,7 +45,11 @@ type AlertCandidate struct {
 	CustomerLeadID      string
 	// InvoiceNumber is the invoice's number, or the opening's number in the old books (may be empty).
 	InvoiceNumber string
-	DueOn         time.Time
+	// OpeningKind and BillDate name an opening without a number (lane OA round 1): its kind (bill or
+	// difference) and its bill date; empty otherwise.
+	OpeningKind string
+	BillDate    time.Time
+	DueOn       time.Time
 	// OutstandingPaise is what is still owed; for an opening, what its customer's opening credits leave.
 	OutstandingPaise int64
 	// InChequesPaise is what cheques in hand or at the bank promise against it.
@@ -147,12 +151,12 @@ func (s *Scanner) alert(ctx context.Context, tid uuid.UUID, c AlertCandidate, to
 	var ev integrationevents.Event
 	if tier == receivable.TierOverdue {
 		ev = integrationevents.InvoiceOverdueV1{
-			DocumentKind: kind, InvoiceID: c.InvoiceID, OrderID: c.OrderID, OpeningReceivableID: c.OpeningReceivableID, TenantIDClaim: tid, CustomerLeadID: c.CustomerLeadID, InvoiceNumber: c.InvoiceNumber,
+			DocumentKind: kind, InvoiceID: c.InvoiceID, OrderID: c.OrderID, OpeningReceivableID: c.OpeningReceivableID, OpeningKind: c.OpeningKind, BillDate: c.BillDate, TenantIDClaim: tid, CustomerLeadID: c.CustomerLeadID, InvoiceNumber: c.InvoiceNumber,
 			DueOn: c.DueOn, DaysPastDue: receivable.DaysPastDue(c.DueOn, today), OutstandingPaise: c.OutstandingPaise, ScannedAtUTC: at,
 		}
 	} else {
 		ev = integrationevents.InvoiceDueSoonV1{
-			DocumentKind: kind, InvoiceID: c.InvoiceID, OrderID: c.OrderID, OpeningReceivableID: c.OpeningReceivableID, TenantIDClaim: tid, CustomerLeadID: c.CustomerLeadID, InvoiceNumber: c.InvoiceNumber,
+			DocumentKind: kind, InvoiceID: c.InvoiceID, OrderID: c.OrderID, OpeningReceivableID: c.OpeningReceivableID, OpeningKind: c.OpeningKind, BillDate: c.BillDate, TenantIDClaim: tid, CustomerLeadID: c.CustomerLeadID, InvoiceNumber: c.InvoiceNumber,
 			DueOn: c.DueOn, DaysToDue: int(c.DueOn.Sub(today).Hours() / 24), OutstandingPaise: c.OutstandingPaise, ScannedAtUTC: at,
 		}
 	}

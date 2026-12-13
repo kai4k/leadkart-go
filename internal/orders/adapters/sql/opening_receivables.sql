@@ -37,6 +37,28 @@ FROM   orders.opening_receivables
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
 
+-- name: GetOpeningReceivableForUpdate :one
+-- The entry a fill of its number reads and rewrites (lane OA round 1), locked FOR NO KEY UPDATE: the number
+-- is no key, so a payment's foreign-key share lock on the entry never waits for it.
+SELECT id, tenant_id, customer_lead_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise,
+       open_paise, import_id, created_at, created_by_membership_id, operator_person_id, source_key
+FROM   orders.opening_receivables
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    id        = sqlc.arg('id')
+FOR    NO KEY UPDATE;
+
+-- name: FillOpeningReceivableNumber :execrows
+-- Fills the number of a bill imported without one (lane OA round 1, owner 2026-12-14): only a bill, only
+-- an empty number (the domain's FillNumber decides; trg_orders_opening_receivables_fill_number holds the
+-- database to it). A number another bill of the customer holds on that date is a unique violation of
+-- uq_orders_opening_receivables_bill.
+UPDATE orders.opening_receivables
+SET    number    = sqlc.arg('number')
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    id        = sqlc.arg('id')
+AND    kind      = 'bill'
+AND    number    = '';
+
 -- name: OpeningReceivableBalance :one
 -- The opening's receivable as the projection keeps it (a primary-key probe), and the part of it the
 -- customer's opening credits cover, read-side, oldest first (preflight m16, orders.opening_cover over the

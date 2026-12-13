@@ -7,8 +7,11 @@
 //
 // It counts like a purchase bill in the payables list, the ageing, the supplier's statement and its
 // balance, and supplier payments (and advances applied later) are allocated to it. A negative open
-// amount is an advance the company paid: it stands on account in the supplier's balance, is never aged
-// and is never allocated to bills (ruling 16).
+// amount is an advance the company paid: it stands on account in the supplier's balance and is never
+// aged, and an on-account payment does the same. Unlike Orders' opening credit (package
+// openingreceivable, preflight m16), it covers none of the supplier's opening bills on the read side:
+// they are listed, aged and due in full, and their due alert says what stands on account (lane OA round
+// 1). Nothing is allocated from it to a bill (ruling 16); applying it is a later feature.
 //
 // The imported values are written once and never change (a released bill keeps them); like a bill row,
 // only the settlement (paid, outstanding) moves, under the row's lock, as payments are allocated.
@@ -401,7 +404,36 @@ func (o *OpeningPayable) MissingFields() []completeness.Gap { return MissingFiel
 // answers them once it is posted: what an import foretells of a row it has not built.
 func MissingFieldsOf(kind Kind, number string) []completeness.Gap {
 	if kind == KindBill && number == "" {
-		return completeness.GapsOf(completeness.KindOpeningBill, []string{FieldBillNumber})
+		return completeness.GapsOf(completeness.KindOpeningPayable, []string{FieldBillNumber})
 	}
 	return []completeness.Gap{}
+}
+
+// ErrNotABill is a fill of the number of an entry that is not a bill.
+var ErrNotABill = errors.New("openingpayable: only a bill's number is filled")
+
+// FillNumber fills the number of a bill imported without one (owner 2026-12-14: an admin completes the
+// imported gap), moving the version and the update time. The number is trimmed and held to the import's
+// rules ([ErrInvalid]: empty, over [MaxNumberChars] or holding U+0000). It is fill-only: a bill that has a
+// number keeps it (the old books' history), so another number is a [*completeness.AlreadySetError] and the
+// same one again changes nothing (changed false). An entry that is not a bill is [ErrNotABill]. Whether
+// the bill's (supplier, number, date) is free is the repository's to answer ([ErrDuplicate]).
+func (o *OpeningPayable) FillNumber(number string, now time.Time) (changed bool, err error) {
+	if o.kind != KindBill {
+		return false, fmt.Errorf("%w: %s is a %s", ErrNotABill, o.id, o.kind)
+	}
+	number, err = validate.Text(ErrInvalid, "number", number, MaxNumberChars, false)
+	if err != nil {
+		return false, err
+	}
+	switch o.number {
+	case number:
+		return false, nil
+	case "":
+		o.number = number
+		o.version++
+		o.updatedAt = now.UTC()
+		return true, nil
+	}
+	return false, &completeness.AlreadySetError{Kind: completeness.KindOpeningPayable, Fields: []string{FieldBillNumber}}
 }

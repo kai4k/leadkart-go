@@ -78,7 +78,7 @@ func TestE2E_WorkbookImport_OnAccountEntriesAndBillsWithoutANumber(t *testing.T)
 		}
 	}
 
-	noNumber := completeness.GapsOf(completeness.KindOpeningBill, []string{"bill_number"})
+	noNumber := completeness.GapsOf(completeness.KindOpeningReceivable, []string{"bill_number"})
 	notApplicable := []completeness.Note{{Field: "due_date", Code: "not_applicable", Original: "2026-04-14"},
 		{Field: "bill_amount", Code: "not_applicable", Original: "900"}}
 	for _, w := range []struct {

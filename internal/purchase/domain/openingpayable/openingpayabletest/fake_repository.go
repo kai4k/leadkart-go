@@ -103,6 +103,11 @@ func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id op
 	if err != nil || !persist {
 		return err
 	}
+	for other, o := range f.Store {
+		if other != id && o.TenantID() == tenantID && cp.Key().Unique() && o.Key() == cp.Key() {
+			return fmt.Errorf("openingpayabletest: entry %s: %w", id, openingpayable.ErrDuplicate)
+		}
+	}
 	f.Store[id] = &cp
 	return nil
 }

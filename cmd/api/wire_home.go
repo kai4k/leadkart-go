@@ -44,9 +44,11 @@ func wireHome(deps hostDeps) homeWiring {
 	approverQueue := identityquery.NewOldestDecidablePermissionRequestsHandler(tx,
 		identityadapters.NewPermissionRequestRepository(pool, tx), authorityReads, now)
 	dataCompleteness := homequery.NewCompletenessHandler(homequery.CompletenessDeps{
-		// The kinds are answered in this order: products and batches, suppliers, customers.
+		// The kinds are answered in this order: products and batches, suppliers, customers, then the opening
+		// bills customers owe and those owed to suppliers.
 		Counters: []homequery.CompletenessCounter{
 			inventoryadapters.NewCompletenessCounts(pool, tx), purchaseadapters.NewCompletenessCounts(pool, tx), crmadapters.NewCompletenessCounts(pool, tx),
+			ordersadapters.NewCompletenessCounts(pool, tx), purchaseadapters.NewOpeningPayableCompletenessCounts(pool, tx),
 		},
 		ToFix:   importsadapters.NewToFixCounts(pool, tx),
 		Company: bridges.NewCompanyGaps(tx),

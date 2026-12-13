@@ -27,9 +27,12 @@ const (
 	KindSupplier Kind = "supplier"
 	KindCustomer Kind = "customer"
 	KindCompany  Kind = "company"
-	// KindOpeningBill is an opening bill a company was owed or owed (orders.opening_receivables,
-	// purchase.opening_payables): its number may be missing (a MARG bill without one); it blocks nothing.
-	KindOpeningBill Kind = "opening_bill"
+	// KindOpeningReceivable is an opening bill a customer owed at the cut-over (orders.opening_receivables)
+	// and KindOpeningPayable one owed to a supplier (purchase.opening_payables): a bill's number may be
+	// missing (a MARG bill without one) and blocks nothing. Two kinds, one per module and list: a kind's
+	// counts are the rows its list's ?missing= filter opens (GET /orders/receivables, /purchase/payables).
+	KindOpeningReceivable Kind = "opening_receivable"
+	KindOpeningPayable    Kind = "opening_payable"
 )
 
 // Action is an action a missing field blocks.

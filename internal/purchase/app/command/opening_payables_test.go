@@ -2,9 +2,11 @@ package command_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
@@ -96,4 +98,38 @@ func TestRecordPaymentHandler_RefusesAnOnAccountEntry(t *testing.T) {
 		TenantID: w.tenantID, PaymentID: adv.PaymentID, Allocations: []payment.Allocation{{OpeningPayableID: o.ID().String(), AmountPaise: 10}}})
 	require.ErrorIs(t, err, openingpayable.ErrOnAccount)
 	require.EqualValues(t, -40000, w.openings.Store[o.ID()].OutstandingPaise())
+}
+
+// Lane OA round 1: an opening bill imported without a number is completed in the product. Its number is
+// filled once (a new version); a number already set is imported history, and a number the supplier's bill
+// of that date holds is a clash.
+func TestFillOpeningPayableNumberHandler_FillsABillsMissingNumberOnce(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.packingMaker("27")
+	post := func(number string) *openingpayable.OpeningPayable {
+		o, err := openingpayable.New(openingpayable.NewInput{
+			ID: openingpayable.ID(newID()), TenantID: w.tenantID, SupplierID: sup.String(), Kind: openingpayable.KindBill, Number: number,
+			BillDate: fixedNow.AddDate(0, -2, 0), TermsDays: 30, OpenPaise: 50000, ImportID: newID(), Actor: w.actor, Now: fixedNow,
+		})
+		require.NoError(t, err)
+		require.NoError(t, w.openings.AddMany(t.Context(), w.tenantID, []*openingpayable.OpeningPayable{o}))
+		return o
+	}
+	held, gap := post("OLD-1"), post("")
+	h := command.NewFillOpeningPayableNumberHandler(w.openings, func() time.Time { return fixedNow })
+	fill := func(id openingpayable.ID, number string) error {
+		return h.Handle(t.Context(), command.FillOpeningPayableNumberCommand{TenantID: w.tenantID, OpeningPayableID: id, Number: number})
+	}
+
+	require.ErrorIs(t, fill(gap.ID(), "OLD-1"), openingpayable.ErrDuplicate, "the supplier's bill of that date holds it")
+	require.ErrorIs(t, fill(gap.ID(), " "), openingpayable.ErrInvalid)
+	require.NoError(t, fill(gap.ID(), "OLD-2"))
+	require.Equal(t, "OLD-2", w.openings.Store[gap.ID()].Number())
+	version := w.openings.Store[gap.ID()].Version()
+	require.NoError(t, fill(gap.ID(), "OLD-2"), "the same number again changes nothing")
+	require.Equal(t, version, w.openings.Store[gap.ID()].Version())
+	require.ErrorIs(t, fill(gap.ID(), "OLD-3"), completeness.ErrAlreadySet)
+	require.ErrorIs(t, fill(held.ID(), "OLD-9"), completeness.ErrAlreadySet, "an imported number is history")
+	require.ErrorIs(t, fill(openingpayable.ID(newID()), "OLD-4"), openingpayable.ErrNotFound)
 }

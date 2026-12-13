@@ -17,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/purchaseorder"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -501,6 +502,9 @@ type PayablesFilter struct {
 	Today    time.Time
 	MinDays  *int
 	MaxDays  *int
+	// Missing narrows to the rows with that gap ("" = every row): bill_number, the opening bills imported
+	// without a number, the only gap a payable has. Another value is [ErrInvalidMissingFilter].
+	Missing string
 }
 
 // ResolveBucket sets MinDays and MaxDays from the bucket name; ok is false for an unknown bucket.
@@ -538,6 +542,9 @@ func (h ListPayablesHandler) Handle(ctx context.Context, q ListPayablesQuery) (p
 	f := q.Filter
 	if !f.ResolveBucket() {
 		return pagination.Page[PayableRow]{}, fmt.Errorf("%w: bucket", ErrInvalidFilter)
+	}
+	if f.Missing != "" && f.Missing != openingpayable.FieldBillNumber {
+		return pagination.Page[PayableRow]{}, fmt.Errorf("%w: missing", ErrInvalidMissingFilter)
 	}
 	return h.r.Payables(ctx, q.TenantID, f, q.Page)
 }

@@ -152,13 +152,17 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 		cursor pagination.Cursor
 		index  string
 		sorts  bool
+		also   []string
 	}{
-		{"the list as it opens", query.ReceivableFilter{}, pagination.Cursor{}, "idx_orders_receivables_tenant_open_due", false},
-		{"a later page", query.ReceivableFilter{}, pagination.Cursor{SortValue: today.AddDate(0, 0, -100), ID: uuid.NewString()}, "idx_orders_receivables_tenant_open_due", false},
-		{"an ageing bucket", query.ReceivableFilter{DueFrom: &agedFrom, DueTo: &agedTo}, pagination.Cursor{}, "idx_orders_receivables_tenant_open_due", false},
-		{"overdue", query.ReceivableFilter{DueTo: &yesterday}, pagination.Cursor{}, "idx_orders_receivables_tenant_open_due", false},
-		{"one customer", query.ReceivableFilter{CustomerLeadID: customers[0]}, pagination.Cursor{}, "idx_orders_receivables_customer", true},
-		{"a rep's scope", query.ReceivableFilter{RestrictToLeads: true, LeadIDs: customers}, pagination.Cursor{}, "idx_orders_receivables_customer", true},
+		{"the list as it opens", query.ReceivableFilter{}, pagination.Cursor{}, "idx_orders_receivables_tenant_open_due", false, nil},
+		{"a later page", query.ReceivableFilter{}, pagination.Cursor{SortValue: today.AddDate(0, 0, -100), ID: uuid.NewString()}, "idx_orders_receivables_tenant_open_due", false, nil},
+		{"an ageing bucket", query.ReceivableFilter{DueFrom: &agedFrom, DueTo: &agedTo}, pagination.Cursor{}, "idx_orders_receivables_tenant_open_due", false, nil},
+		{"overdue", query.ReceivableFilter{DueTo: &yesterday}, pagination.Cursor{}, "idx_orders_receivables_tenant_open_due", false, nil},
+		// the gaps: an imported bill without its number is rare (MARG keeps a few), so the company's open rows are
+		// read through the open-due index and the few without a number sorted, each probing its entry by its key
+		{"the bills without a number", query.ReceivableFilter{MissingBillNumber: true}, pagination.Cursor{}, "idx_orders_receivables_tenant_open_due", true, []string{"opening_receivables_pkey"}},
+		{"one customer", query.ReceivableFilter{CustomerLeadID: customers[0]}, pagination.Cursor{}, "idx_orders_receivables_customer", true, nil},
+		{"a rep's scope", query.ReceivableFilter{RestrictToLeads: true, LeadIDs: customers}, pagination.Cursor{}, "idx_orders_receivables_customer", true, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) { // arch-test:serial — shares one seeded table
@@ -170,7 +174,7 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 				bound = "" // the customer index holds no due date: the keyset filters the customer's rows
 			}
 			// the cover of the opening rows the page reaches: each through its customer's openings
-			requireIndexWalk(t, plan, c.index, bound, c.sorts, "idx_orders_receivables_openings")
+			requireIndexWalk(t, plan, c.index, bound, c.sorts, append([]string{"idx_orders_receivables_openings"}, c.also...)...)
 		})
 	}
 }

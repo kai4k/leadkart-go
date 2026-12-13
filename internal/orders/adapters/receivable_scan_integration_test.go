@@ -207,7 +207,9 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(ctx))
 			require.NoError(t, err)
-			require.Equal(t, []string{"idx_orders_receivables_openings", "idx_orders_receivables_tenant_open_due"}, pgtest.IndexNames(got), "%s %s plan reads another index:\n%s", tc.name, mode, got)
+			// the walk, the cover of the opening rows it reaches, and (lane OA round 1) the kind of an opening without
+			// a number, probed by the entry's key
+			require.Equal(t, []string{"idx_orders_receivables_openings", "idx_orders_receivables_tenant_open_due", "opening_receivables_pkey"}, pgtest.IndexNames(got), "%s %s plan reads another index:\n%s", tc.name, mode, got)
 			require.NotContains(t, got, `"Node Type": "Sort"`, "%s %s plan sorts instead of walking the index in order:\n%s", tc.name, mode, got)
 			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s %s plan scans the table:\n%s", tc.name, mode, got)
 		}

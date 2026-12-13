@@ -1,6 +1,7 @@
 package openingpayable_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -84,7 +85,7 @@ func TestNew_ABillWithoutANumberIsIncomplete(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, r.Number())
 		require.False(t, r.Key().Unique(), "without a number only its source key protects it")
-		require.Equal(t, completeness.GapsOf(completeness.KindOpeningBill, []string{"bill_number"}), r.MissingFields())
+		require.Equal(t, completeness.GapsOf(completeness.KindOpeningPayable, []string{"bill_number"}), r.MissingFields())
 	}
 	numbered, err := openingpayable.New(input())
 	require.NoError(t, err)
@@ -264,4 +265,47 @@ func TestApplyPayment_RefusesAnOnAccountEntry(t *testing.T) {
 	require.ErrorIs(t, p.ApplyPayment(100, date("2026-04-01")), openingpayable.ErrOnAccount)
 	require.Zero(t, p.PaidPaise())
 	require.Equal(t, int64(-50000), p.OutstandingPaise())
+}
+
+// A bill imported without its number is filled once (owner 2026-12-14): the number is trimmed and held to
+// the import's rules; the same number again changes nothing; another is refused as already set (a number
+// is the old books' history, never changed); only a bill's number is filled.
+func TestFillNumber_FillsABillsMissingNumberOnce(t *testing.T) {
+	t.Parallel()
+	at := date("2026-12-14")
+	p, err := openingpayable.New(input(kind("bill"), number("")))
+	require.NoError(t, err)
+	v := p.Version()
+	changed, err := p.FillNumber("  INV-7 ", at)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, "INV-7", p.Number())
+	require.Empty(t, p.MissingFields())
+	require.True(t, p.Key().Unique())
+	require.Equal(t, v+1, p.Version())
+	require.Equal(t, at, p.UpdatedAt())
+
+	changed, err = p.FillNumber("INV-7", at.AddDate(0, 0, 1))
+	require.NoError(t, err)
+	require.False(t, changed, "the same number again changes nothing")
+	require.Equal(t, v+1, p.Version())
+	_, err = p.FillNumber("INV-8", at)
+	require.ErrorIs(t, err, completeness.ErrAlreadySet)
+	set, ok := errors.AsType[*completeness.AlreadySetError](err)
+	require.True(t, ok)
+	require.Equal(t, &completeness.AlreadySetError{Kind: completeness.KindOpeningPayable, Fields: []string{"bill_number"}}, set)
+
+	for name, bad := range map[string]string{"empty": "", "blank": "   ", "over 100": strings.Repeat("9", 101), "a NUL": "INV\x00"} {
+		blank, err := openingpayable.New(input(kind("bill"), number("")))
+		require.NoError(t, err)
+		_, err = blank.FillNumber(bad, at)
+		require.ErrorIs(t, err, openingpayable.ErrInvalid, name)
+		require.Empty(t, blank.Number(), name)
+	}
+	for _, in := range []openingpayable.NewInput{input(kind("difference"), number("")), onAccount(number(""))} {
+		o, err := openingpayable.New(in)
+		require.NoError(t, err)
+		_, err = o.FillNumber("X-1", at)
+		require.ErrorIs(t, err, openingpayable.ErrNotABill, string(in.Kind))
+	}
 }

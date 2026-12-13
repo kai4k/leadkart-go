@@ -26,7 +26,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
-// OpeningReceivableRepository is the pgx/sqlc-backed [openingreceivable.Repository]. Append-only.
+// OpeningReceivableRepository is the pgx/sqlc-backed [openingreceivable.Repository]: entries are posted, and
+// a bill's missing number is filled (UpdateByID), never otherwise changed.
 // Tenant-scoped (TxScopeTenant semantics): statements filter tenant_id and the transaction binds the
 // tenant GUC from the explicit tenant id (WithinTxPgxTenant) so RLS holds.
 type OpeningReceivableRepository struct {
@@ -167,6 +168,51 @@ func (r *OpeningReceivableRepository) GetByID(ctx context.Context, tenantID tena
 	return out, err
 }
 
+// UpdateByID satisfies [openingreceivable.Repository]: the entry locked FOR NO KEY UPDATE, the mutator
+// run, and when it asks to persist the number written (a bill's fill, the one change an entry takes) and
+// its receivable refreshed, in one tenant transaction (or the caller's). A number another bill of the
+// customer holds on that date (uq_orders_opening_receivables_bill) is [openingreceivable.ErrDuplicate].
+func (r *OpeningReceivableRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id openingreceivable.ID, mutator func(*openingreceivable.OpeningReceivable) (bool, error)) error {
+	tp, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return err
+	}
+	oid, err := uuid.Parse(id.String())
+	if err != nil {
+		return openingreceivable.ErrNotFound
+	}
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		row, qerr := q.GetOpeningReceivableForUpdate(ctx, db.GetOpeningReceivableForUpdateParams{TenantID: tp, ID: pgconv.PgUUID(oid)})
+		if errors.Is(qerr, pgx.ErrNoRows) {
+			return openingreceivable.ErrNotFound
+		}
+		if qerr != nil {
+			return fmt.Errorf("orders repo: lock opening receivable: %w", qerr)
+		}
+		o := openingReceivableFromRow(row)
+		persist, merr := mutator(o)
+		if merr != nil || !persist {
+			return merr
+		}
+		n, uerr := q.FillOpeningReceivableNumber(ctx, db.FillOpeningReceivableNumberParams{Number: o.Number(), TenantID: tp, ID: pgconv.PgUUID(oid)})
+		var pgErr *pgconn.PgError
+		if errors.As(uerr, &pgErr) && pgErr.Code == pg.SQLStateUniqueViolation && pgErr.ConstraintName == "uq_orders_opening_receivables_bill" {
+			return fmt.Errorf("orders repo: fill opening receivable number: %w: %w", openingreceivable.ErrDuplicate, uerr)
+		}
+		if uerr != nil {
+			return fmt.Errorf("orders repo: fill opening receivable number: %w", uerr)
+		}
+		if n != 1 {
+			return fmt.Errorf("orders repo: fill opening receivable number: %d rows, want the one bill without a number", n)
+		}
+		return refreshOpeningReceivables(ctx, q, tp, []pgtype.UUID{pgconv.PgUUID(oid)})
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return run(ctx, tx)
+	}
+	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+}
 func openingReceivableFromRow(row db.OrdersOpeningReceivable) *openingreceivable.OpeningReceivable {
 	return openingreceivable.UnmarshalFromDB(openingreceivable.Snapshot{
 		ID: openingreceivable.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),

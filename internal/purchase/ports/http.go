@@ -33,7 +33,8 @@ type server struct {
 //	orders      purchase.orders.read / .manage
 //	receipts    purchase.orders.read (GET) / purchase.receipts.manage (POST; purchase.receipts.direct to post without an order)
 //	bills       purchase.bills.read / .manage (debit notes take .manage too)
-//	payments    purchase.payments.read / .record (payables take .read)
+//	payments    purchase.payments.read / .record (payables and opening payables take .read)
+//	opening payables: the fill of a bill's missing number takes purchase.suppliers.import
 //	materials   purchase.materials.read / .manage
 //	job work    purchase.jobwork.read / .manage
 //	summary     any purchase read permission
@@ -56,6 +57,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	s.receiptRoutes(mux, verifier, stampValidator)
 	s.billRoutes(mux, verifier, stampValidator)
 	s.paymentRoutes(mux, verifier, stampValidator)
+	s.openingPayableRoutes(mux, verifier, stampValidator)
 	s.debitNoteRoutes(mux, verifier, stampValidator)
 	s.jobWorkRoutes(mux, verifier, stampValidator)
 	summary := authn.RequireAnyPermission(verifier, stampValidator,

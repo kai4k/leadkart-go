@@ -144,7 +144,9 @@ func (r *OpeningPayableRepository) GetByID(ctx context.Context, tenantID tenant.
 }
 
 // UpdateByID satisfies [openingpayable.Repository]: the row locked FOR UPDATE, the mutator run, the
-// settlement written when it asks to. It joins the caller's transaction (a payment's).
+// settlement and the number (a bill's missing one, filled once) written when it asks to. It joins the
+// caller's transaction (a payment's). A filled number another bill of the supplier holds on that date
+// (uq_purchase_opening_payables_bill) is [openingpayable.ErrDuplicate].
 func (r *OpeningPayableRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id openingpayable.ID, mutator func(*openingpayable.OpeningPayable) (bool, error)) error {
 	key, err := openingPayableKey(tenantID, id)
 	if err != nil {
@@ -160,10 +162,14 @@ func (r *OpeningPayableRepository) UpdateByID(ctx context.Context, tenantID tena
 		},
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, o *openingpayable.OpeningPayable) error {
-			if perr := r.q.WithTx(tx).UpdateOpeningPayableSettlement(ctx, db.UpdateOpeningPayableSettlementParams{
-				PaidPaise: o.PaidPaise(), OutstandingPaise: o.OutstandingPaise(), Version: o.Version(),
+			perr := r.q.WithTx(tx).UpdateOpeningPayable(ctx, db.UpdateOpeningPayableParams{
+				PaidPaise: o.PaidPaise(), OutstandingPaise: o.OutstandingPaise(), Number: o.Number(), Version: o.Version(),
 				UpdatedAt: pgconv.PgRequiredTimestamp(o.UpdatedAt()), TenantID: key.TenantID, ID: key.ID,
-			}); perr != nil {
+			})
+			if isUnique(perr, "uq_purchase_opening_payables_bill") {
+				return fmt.Errorf("opening payable repo: update: %w: %w", openingpayable.ErrDuplicate, perr)
+			}
+			if perr != nil {
 				return fmt.Errorf("opening payable repo: update: %w", perr)
 			}
 			return nil

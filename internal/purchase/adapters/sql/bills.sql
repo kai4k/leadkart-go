@@ -70,7 +70,8 @@ LIMIT  sqlc.arg('row_limit');
 -- LeadKart number (0) and carries the old books' bill number as its invoice_no; an advance paid (outstanding
 -- below zero) is never listed. min_days_past_due / max_days_past_due bound an ageing bucket by days past
 -- due at today (negative = not yet due); a bucket of NULL bounds is open on that side. supplier_id NULL =
--- every supplier.
+-- every supplier. missing_bill_number narrows to the opening bills imported without a number (?missing=
+-- bill_number, lane OA round 1): no LeadKart bill misses its number, so the bills arm reads nothing.
 SELECT p.kind, p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.invoice_no, p.bill_date, p.due_on, p.review,
        p.total_paise, p.outstanding_paise,
        (sqlc.arg('today')::date - p.due_on)::integer AS days_past_due
@@ -80,6 +81,7 @@ FROM (
     FROM   purchase.bills b
     WHERE  b.tenant_id = sqlc.arg('tenant_id')
     AND    b.outstanding_paise > 0
+    AND    NOT sqlc.arg('missing_bill_number')::boolean
     AND    (sqlc.narg('supplier_id')::uuid IS NULL OR b.supplier_id = sqlc.narg('supplier_id')::uuid)
     AND    (sqlc.narg('min_days_past_due')::integer IS NULL OR (sqlc.arg('today')::date - b.due_on) >= sqlc.narg('min_days_past_due')::integer)
     AND    (sqlc.narg('max_days_past_due')::integer IS NULL OR (sqlc.arg('today')::date - b.due_on) <= sqlc.narg('max_days_past_due')::integer)
@@ -92,6 +94,7 @@ FROM (
     FROM   purchase.opening_payables o
     WHERE  o.tenant_id = sqlc.arg('tenant_id')
     AND    o.outstanding_paise > 0
+    AND    (NOT sqlc.arg('missing_bill_number')::boolean OR (o.kind = 'bill' AND o.number = ''))
     AND    (sqlc.narg('supplier_id')::uuid IS NULL OR o.supplier_id = sqlc.narg('supplier_id')::uuid)
     AND    (sqlc.narg('min_days_past_due')::integer IS NULL OR (sqlc.arg('today')::date - o.due_on) >= sqlc.narg('min_days_past_due')::integer)
     AND    (sqlc.narg('max_days_past_due')::integer IS NULL OR (sqlc.arg('today')::date - o.due_on) <= sqlc.narg('max_days_past_due')::integer)

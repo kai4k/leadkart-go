@@ -79,13 +79,19 @@ func (q *Queries) BillsHeldCount(ctx context.Context, tenantID pgtype.UUID) (int
 }
 
 const dueBillAlertRows = `-- name: DueBillAlertRows :many
-SELECT p.kind, p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.invoice_no, p.due_on, p.outstanding_paise
+SELECT p.kind, p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.invoice_no, p.due_on, p.outstanding_paise,
+       p.opening_kind, p.bill_date,
+       (SELECT COALESCE(-sum(a.outstanding_paise), 0)::bigint
+        FROM   purchase.opening_payables a
+        WHERE  a.tenant_id = $1 AND a.supplier_id = p.supplier_id AND a.kind = 'on_account') AS supplier_on_account_paise
 FROM (
-    SELECT 'bill'::text AS kind, b.id, b.number_seq, b.supplier_id, b.invoice_no, b.due_on, b.outstanding_paise
+    SELECT 'bill'::text AS kind, b.id, b.number_seq, b.supplier_id, b.invoice_no, b.due_on, b.outstanding_paise,
+           ''::text AS opening_kind, b.bill_date
     FROM   purchase.bills b
     WHERE  b.tenant_id = $1 AND b.outstanding_paise > 0 AND b.due_on <= $2::date
     UNION ALL
-    SELECT 'opening_bill'::text, o.id, 0::bigint, o.supplier_id, o.number, o.due_on, o.outstanding_paise
+    SELECT 'opening_bill'::text, o.id, 0::bigint, o.supplier_id, o.number, o.due_on, o.outstanding_paise,
+           CASE WHEN o.number = '' THEN o.kind ELSE '' END, o.bill_date
     FROM   purchase.opening_payables o
     WHERE  o.tenant_id = $1 AND o.outstanding_paise > 0 AND o.due_on <= $2::date
 ) p
@@ -99,20 +105,26 @@ type DueBillAlertRowsParams struct {
 }
 
 type DueBillAlertRowsRow struct {
-	Kind             string
-	ID               pgtype.UUID
-	NumberSeq        int64
-	SupplierID       pgtype.UUID
-	SupplierName     string
-	InvoiceNo        string
-	DueOn            pgtype.Date
-	OutstandingPaise int64
+	Kind                   string
+	ID                     pgtype.UUID
+	NumberSeq              int64
+	SupplierID             pgtype.UUID
+	SupplierName           string
+	InvoiceNo              string
+	DueOn                  pgtype.Date
+	OutstandingPaise       int64
+	OpeningKind            string
+	BillDate               pgtype.Date
+	SupplierOnAccountPaise int64
 }
 
 // The daily scan: what is owed and due by the window's end, overdue included: the bills with money owed
 // (idx_purchase_bills_payables) and the open opening payables (idx_purchase_opening_payables_payables;
 // preflight M4: the old books' open bills are reminded of too), kind `bill` or `opening_bill` (an opening
-// has no LeadKart number, 0, and its old number as invoice_no).
+// has no LeadKart number, 0, and its old number as invoice_no). An opening without a number carries its
+// kind (opening_kind: bill or difference; ” otherwise) and every row its bill date and the supplier's
+// on-account payments not yet applied, as a positive amount (idx_purchase_opening_payables_supplier;
+// lane OA round 1): the alert names a numberless bill by its date and says what was paid on account.
 func (q *Queries) DueBillAlertRows(ctx context.Context, arg DueBillAlertRowsParams) ([]DueBillAlertRowsRow, error) {
 	rows, err := q.db.Query(ctx, dueBillAlertRows, arg.TenantID, arg.Until)
 	if err != nil {
@@ -131,6 +143,9 @@ func (q *Queries) DueBillAlertRows(ctx context.Context, arg DueBillAlertRowsPara
 			&i.InvoiceNo,
 			&i.DueOn,
 			&i.OutstandingPaise,
+			&i.OpeningKind,
+			&i.BillDate,
+			&i.SupplierOnAccountPaise,
 		); err != nil {
 			return nil, err
 		}

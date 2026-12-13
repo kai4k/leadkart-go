@@ -50,10 +50,10 @@ func (k Key) Unique() bool { return k.Kind == KindDifference || k.Number != "" }
 // Key is the entry's natural key.
 func (o *OpeningReceivable) Key() Key { return KeyOf(o.customerLeadID, o.kind, o.number, o.billDate) }
 
-// Repository persists [OpeningReceivable] entries. APPEND-ONLY: an entry is posted once and never
-// changed or deleted (no UpdateByID); a mistake is answered by a new document.
-//
-// arch-test:append-only table=orders.opening_receivables — posted once by a workbook import (ADR 0063 §3, ADR 0081).
+// Repository persists [OpeningReceivable] entries. An entry is posted once and never deleted; the one
+// change it takes is the fill of a bill's missing number ([OpeningReceivable.FillNumber], owner
+// 2026-12-14), which the database holds to that alone (migration 20261214010002); a mistake is answered by
+// a new document.
 type Repository interface {
 	// AddMany posts the entries in one multi-row insert (ADR 0080: unnest, never COPY) and writes each
 	// one's receivable in the same transaction. Every entry belongs to tenantID. It joins the
@@ -63,6 +63,11 @@ type Repository interface {
 
 	// GetByID returns the entry or [ErrNotFound].
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*OpeningReceivable, error)
+
+	// UpdateByID runs mutator on the entry, locked, and stores it (its number, the one thing that changes)
+	// when the mutator asks to, with its receivable, in one transaction (TDL UpdateFn). No entry is
+	// [ErrNotFound]; a filled number another entry of the key holds is [ErrDuplicate], and nothing changes.
+	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, mutator func(*OpeningReceivable) (bool, error)) error
 
 	// ListIDsByKey answers the tenant's entries holding one of keys, by key (a key no entry holds is
 	// absent). It joins the transaction on ctx when there is one.

@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -146,7 +147,8 @@ func (s server) listPayables(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := s.a.Queries.ListPayables.Handle(r.Context(), query.ListPayablesQuery{TenantID: tid, Page: p,
-		Filter: query.PayablesFilter{Bucket: r.URL.Query().Get("bucket"), Supplier: supplierID, Today: today}})
+		Filter: query.PayablesFilter{Bucket: r.URL.Query().Get("bucket"), Supplier: supplierID, Today: today,
+			Missing: strings.TrimSpace(r.URL.Query().Get("missing"))}})
 	if err != nil {
 		s.fail(w, r, err, "list payables")
 		return

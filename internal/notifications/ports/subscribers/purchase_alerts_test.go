@@ -63,3 +63,30 @@ func TestPurchaseAlerts_ABillOpensItselfAndAnOpeningPayableThePayables(t *testin
 	require.True(t, ok)
 	require.Equal(t, notification.Target{Kind: notification.TargetPurchasePayables}, target)
 }
+
+// Lane OA round 1: an opening bill owed to a supplier, imported without a number, reads as a bill named by
+// its date (concern 5); and the due alert of a supplier who holds an on-account payment from the company
+// says so, the alert still raised (applying it to the bill is a later feature).
+func TestPurchaseAlerts_AnOpeningBillWithoutANumberAndMoneyPaidOnAccount(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	tid := uuid.New()
+	acct := membership.ID(ids.NewV7().String())
+	create := command.NewCreateNotificationHandler(repo, func() time.Time { return alertNow }, func() notification.ID { return notification.ID(ids.NewV7().String()) })
+	sub := subscribers.NewPurchaseAlertSubscriber(create, fixedPurchaseRecipients{people: []membership.ID{acct}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	require.NoError(t, sub.HandleBillDue(t.Context(), &purchaseevents.BillDueV1{Kind: purchaseevents.PayableOpeningBill, OpeningPayableID: uuid.New(),
+		OpeningKind: "bill", BillDate: time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC), TenantIDClaim: tid, SupplierName: "Carton Co",
+		DueOn: alertNow, DaysPastDue: 40, OutstandingPaise: 8000, SupplierOnAccountPaise: 2500, OccurredAtUTC: alertNow}))
+	require.NoError(t, sub.HandleBillDue(t.Context(), &purchaseevents.BillDueV1{Kind: purchaseevents.PayableBill, BillID: uuid.New(), TenantIDClaim: tid,
+		SupplierName: "Box Co", Number: "PB-0004", InvoiceNo: "BC-1", DueOn: alertNow, DaysPastDue: 2, OutstandingPaise: 5000, OccurredAtUTC: alertNow}))
+
+	bodies := map[string]string{}
+	for _, n := range inbox(t, repo, tid, acct) {
+		bodies[n.Title()] = n.Body()
+	}
+	require.Equal(t, map[string]string{
+		"Opening bill of 10 Apr 2026 (no number, Carton Co) is 40 days overdue": "Rs 80.00 is still owed. Rs 25.00 paid on account to this supplier is not yet applied.",
+		"PB-0004 (Box Co, BC-1) is 2 days overdue":                              "Rs 50.00 is still owed.",
+	}, bodies)
+}

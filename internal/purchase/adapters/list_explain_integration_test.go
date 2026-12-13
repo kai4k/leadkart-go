@@ -142,9 +142,13 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		{"sql/payments.sql", "ListDebitNotesPage", keyset(nil), []string{"idx_purchase_dn_tenant_created"}, nil},
 		{"sql/jobwork.sql", "ListJobworkChallansPage", keyset(map[string]any{"open_only": false}), []string{"idx_purchase_jw_tenant_created"}, nil},
 		{"sql/bills.sql", "ListPayablesPage", map[string]any{"tenant_id": tid, "today": time.Now().UTC(), "cursor_due_on": time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC),
-			"cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51},
+			"cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51, "missing_bill_number": false},
 			// each arm walks its own payables index to the page: the bills and the opening payables (Task 9)
 			[]string{"idx_purchase_bills_payables", "idx_purchase_opening_payables_payables"}, nil},
+		// ?missing=bill_number (lane OA round 1): only the opening arm reads, through its payables index
+		{"sql/bills.sql", "ListPayablesPage", map[string]any{"tenant_id": tid, "today": time.Now().UTC(), "cursor_due_on": time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC),
+			"cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51, "missing_bill_number": true},
+			[]string{"idx_purchase_opening_payables_payables"}, []string{"idx_purchase_bills_payables", "idx_purchase_opening_payables_payables"}},
 		// PUR-M13: the supplier-filtered lists, the payables of a supplier and of a bucket, and the module's other reads
 		{"sql/goods_receipts.sql", "ListGoodsReceiptsPage", keyset(map[string]any{"supplier_id": sup}),
 			[]string{"idx_purchase_grn_tenant_supplier_created"}, []string{"idx_purchase_grn_tenant_created"}},
@@ -159,7 +163,7 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		{"sql/payments.sql", "ListDebitNotesPage", keyset(map[string]any{"supplier_id": sup}),
 			[]string{"idx_purchase_dn_tenant_supplier_created"}, []string{"idx_purchase_dn_tenant_created"}},
 		{"sql/bills.sql", "ListPayablesPage", map[string]any{"tenant_id": tid, "today": time.Now().UTC(), "supplier_id": sup, "min_days_past_due": 1, "max_days_past_due": 15,
-			"cursor_due_on": time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC), "cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51},
+			"cursor_due_on": time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC), "cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51, "missing_bill_number": false},
 			[]string{"idx_purchase_bills_tenant_supplier_created", "idx_purchase_opening_payables_supplier"},
 			[]string{"idx_purchase_bills_payables", "idx_purchase_opening_payables_payables"}},
 		{"sql/bills.sql", "SupplierStatement", keyset(map[string]any{"supplier_id": sup}),

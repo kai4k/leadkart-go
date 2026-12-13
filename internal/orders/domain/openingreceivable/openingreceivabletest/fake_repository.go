@@ -121,3 +121,25 @@ func (f *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.
 func (f *FakeRepository) Registered() []openingreceivable.Registered {
 	return append([]openingreceivable.Registered(nil), f.events...)
 }
+
+// UpdateByID satisfies [openingreceivable.Repository]. The mutator runs on a copy, stored only when it asks
+// to persist, so a refusal leaves the stored entry as it was (a rollback); like the unique indexes, a key
+// another entry holds is [openingreceivable.ErrDuplicate].
+func (f *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id openingreceivable.ID, mutator func(*openingreceivable.OpeningReceivable) (bool, error)) error {
+	r, ok := f.Store[id]
+	if !ok || r.TenantID() != tenantID {
+		return openingreceivable.ErrNotFound
+	}
+	cp := *r
+	persist, err := mutator(&cp)
+	if err != nil || !persist {
+		return err
+	}
+	for other, o := range f.Store {
+		if other != id && o.TenantID() == tenantID && cp.Key().Unique() && o.Key() == cp.Key() {
+			return fmt.Errorf("openingreceivabletest: entry %s: %w", id, openingreceivable.ErrDuplicate)
+		}
+	}
+	f.Store[id] = &cp
+	return nil
+}

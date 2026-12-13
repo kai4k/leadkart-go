@@ -47,11 +47,12 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id')
 FOR    UPDATE;
 
--- name: UpdateOpeningPayableSettlement :exec
--- Only the settlement moves.
+-- name: UpdateOpeningPayable :exec
+-- Only the settlement moves, and a bill's missing number is filled once (lane OA round 1; the trigger of
+-- migration 20261214010002 refuses any other change).
 UPDATE purchase.opening_payables
 SET    paid_paise = sqlc.arg('paid_paise'), outstanding_paise = sqlc.arg('outstanding_paise'),
-       version = sqlc.arg('version'), updated_at = sqlc.arg('updated_at')
+       number = sqlc.arg('number'), version = sqlc.arg('version'), updated_at = sqlc.arg('updated_at')
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
 

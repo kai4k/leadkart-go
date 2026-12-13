@@ -11,6 +11,33 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const fillOpeningReceivableNumber = `-- name: FillOpeningReceivableNumber :execrows
+UPDATE orders.opening_receivables
+SET    number    = $1
+WHERE  tenant_id = $2
+AND    id        = $3
+AND    kind      = 'bill'
+AND    number    = ''
+`
+
+type FillOpeningReceivableNumberParams struct {
+	Number   string
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+}
+
+// Fills the number of a bill imported without one (lane OA round 1, owner 2026-12-14): only a bill, only
+// an empty number (the domain's FillNumber decides; trg_orders_opening_receivables_fill_number holds the
+// database to it). A number another bill of the customer holds on that date is a unique violation of
+// uq_orders_opening_receivables_bill.
+func (q *Queries) FillOpeningReceivableNumber(ctx context.Context, arg FillOpeningReceivableNumberParams) (int64, error) {
+	result, err := q.db.Exec(ctx, fillOpeningReceivableNumber, arg.Number, arg.TenantID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getOpeningReceivable = `-- name: GetOpeningReceivable :one
 SELECT id, tenant_id, customer_lead_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise,
        open_paise, import_id, created_at, created_by_membership_id, operator_person_id, source_key
@@ -26,6 +53,45 @@ type GetOpeningReceivableParams struct {
 
 func (q *Queries) GetOpeningReceivable(ctx context.Context, arg GetOpeningReceivableParams) (OrdersOpeningReceivable, error) {
 	row := q.db.QueryRow(ctx, getOpeningReceivable, arg.TenantID, arg.ID)
+	var i OrdersOpeningReceivable
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.CustomerLeadID,
+		&i.Kind,
+		&i.Number,
+		&i.BillDate,
+		&i.DueOn,
+		&i.TermsDays,
+		&i.BillAmountPaise,
+		&i.OpenPaise,
+		&i.ImportID,
+		&i.CreatedAt,
+		&i.CreatedByMembershipID,
+		&i.OperatorPersonID,
+		&i.SourceKey,
+	)
+	return i, err
+}
+
+const getOpeningReceivableForUpdate = `-- name: GetOpeningReceivableForUpdate :one
+SELECT id, tenant_id, customer_lead_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise,
+       open_paise, import_id, created_at, created_by_membership_id, operator_person_id, source_key
+FROM   orders.opening_receivables
+WHERE  tenant_id = $1
+AND    id        = $2
+FOR    NO KEY UPDATE
+`
+
+type GetOpeningReceivableForUpdateParams struct {
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+}
+
+// The entry a fill of its number reads and rewrites (lane OA round 1), locked FOR NO KEY UPDATE: the number
+// is no key, so a payment's foreign-key share lock on the entry never waits for it.
+func (q *Queries) GetOpeningReceivableForUpdate(ctx context.Context, arg GetOpeningReceivableForUpdateParams) (OrdersOpeningReceivable, error) {
+	row := q.db.QueryRow(ctx, getOpeningReceivableForUpdate, arg.TenantID, arg.ID)
 	var i OrdersOpeningReceivable
 	err := row.Scan(
 		&i.ID,

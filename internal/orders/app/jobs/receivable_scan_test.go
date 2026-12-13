@@ -196,3 +196,18 @@ func TestScanSchedule_Next(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// Lane OA round 1: an opening without a number carries its kind and its bill date, so the alert names a
+// bill imported without its number by its date (never as the opening balance).
+func TestScanTenant_AnOpeningWithoutANumberCarriesItsKindAndDate(t *testing.T) {
+	t.Parallel()
+	repo := &fakeRepo{rows: []jobs.AlertCandidate{
+		{OpeningReceivableID: "o1", OpeningKind: "bill", BillDate: day("2026-10-01"), DueOn: day("2026-12-05"), OutstandingPaise: 400, CustomerLeadID: "l1"},
+	}}
+	n, err := scanner(repo, 3, "2026-12-20T09:00:00Z").ScanTenant(t.Context(), uuid.New())
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	over := repo.emitted[0].(integrationevents.InvoiceOverdueV1)
+	require.Equal(t, "bill", over.OpeningKind)
+	require.Equal(t, day("2026-10-01"), over.BillDate)
+}
