@@ -29,7 +29,7 @@ import (
 // handleListTenantsByFilter serves GET /api/v1/tenants?slug=acme.
 //
 // Per ADR 0049 + ADR 0052 (Wave 9.1c): the one slug lookup (the by-slug
-// path-segment route is removed, ADR 0038). Stripe / Auth0 / GitHub canon:
+// path-segment route is removed, ADR 0049, ADR 0052). Stripe / Auth0 / GitHub canon:
 // "find by alternate key" uses
 // a query param on the listing endpoint and returns a list of 0-1
 // matches (NOT a 404). The frontend checks `result.tenants.length`.

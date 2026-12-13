@@ -88,7 +88,7 @@ func TestArch_RouteRegistration_NoConflicts(t *testing.T) {
 	ports.AddRoutes(mux, nil, app.Application{}, stubVerifier{}, stubStampValidator{})
 }
 
-// TestRoutes_TenantBySlugPathIsAbsent pins the removal of GET /tenants/by-slug/{slug} (ADR 0038, 0049):
+// TestRoutes_TenantBySlugPathIsAbsent pins the removal of GET /tenants/by-slug/{slug} (ADR 0049, 0052):
 // the canonical lookup is GET /tenants?slug=, so the path shape must match no route at all.
 func TestRoutes_TenantBySlugPathIsAbsent(t *testing.T) {
 	t.Parallel()

@@ -4,6 +4,8 @@
 **Date:** 2026-05-23
 **Extends:** ADR 0044 (enumeration safety), ADR 0049 (URL design rules)
 
+> **Removed in X7 (2026-12-13):** `GET /v1/tenants/by-slug/{slug}` is gone (no shim, pre-launch); `GET /v1/tenants?slug=` is the one slug lookup. The v0.2 to v0.4 lifecycle below is closed, and the `no-by-x-path-lookups` rule has zero matches and no exemption.
+
 ## Context
 
 ADR 0044 (Wave 3) shipped `GET /api/v1/tenants/by-slug/{slug}` with enumeration-safe 404 handler-inline authz to resolve a tenant by its human-readable slug. ADR 0049 (Wave 8) subsequently codified the URL design rule:

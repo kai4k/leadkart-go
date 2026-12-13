@@ -65,13 +65,13 @@ rules:
       ADR 0049: lookups by non-primary-key (slug, email, handle) MUST use
       query params (?slug=, ?email=), NOT path segments (/by-slug/{slug}).
       No path is exempt; new routes must follow the canonical shape.
-    severity: warn
+    severity: error
     given: $.paths
     then:
       field: '@key'
       function: pattern
       functionOptions:
-        notMatch: '/by-[^/]+/'
+        notMatch: '/by-[^/]+'
 
   # Per ADR 0046: all operations sit under /api/v1/* (no other prefix).
   # Catches accidental `/v1/...` or `/api/...` typos.

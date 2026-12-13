@@ -1207,10 +1207,10 @@ A goods receipt and a debit note that returns goods are sagas. Purchase saves th
 - **Notification category renamed `members_imported` to `members_added`** (also the source type; `GET /notifications` filter and the `category` enum in `openapi.yaml`). It covers a manual add as well as an import chunk, so the old name was wrong. The inbox's category copy keys on the new value. The topic `identity.members_imported.v1` is unchanged (import-only, the import log's fact). Pre-launch: no alias for the old value.
 - **A manager who adds their own report is no longer told of it** (both the manual and the import path): `identity.members_registered.v1` gains `created_by_membership_id` (absent on a system path), and the notice is skipped when that member is the manager. No HTTP shape changes.
 
-## 5w. `GET /tenants/by-slug/{slug}` removed (lane X7, branch `conf/lane-x7`; ADR 0038, ADR 0052)
+## 5w. `GET /tenants/by-slug/{slug}` removed (lane X7, branch `conf/lane-x7`; ADR 0049, ADR 0052)
 
 - **Removed:** `GET /api/v1/tenants/by-slug/{slug}`. It answers `404` (no route). The web must re-pin its generated client and resolve a slug through `GET /api/v1/tenants?slug=` (`200 {tenants: [0..1]}`; a company the caller may not read, or no company, is an empty list; a malformed slug is `400 invalid_slug`). Leadkart-web had no caller outside `src/lib/api/generated`.
-- **Same gate, one difference:** the list answers `403 forbidden` to a caller without `identity.tenants.view` / `platform.tenants.view` exactly as the removed route did. The removed route also made an operator reading a foreign company send `X-Tenant-Scope-Reason` and left a `platform.scope.read` row; the `?slug=` list never did (it is a platform-wide lookup the scope header ignores). To read a foreign company's profile with a reason and an audit row, use `GET /tenants/{tenantId}` inside the operator scope.
+- **Same gate, one difference:** the list answers `403 forbidden` to a caller without `identity.tenants.view` / `platform.tenants.view` exactly as the removed route did. The removed route also asked an operator for `X-Tenant-Scope-Reason` and left a `platform.scope.read` row. The `?slug=` list, like the platform directory `GET /platform/tenants` (which returns the same profile), is a platform-wide read: no reason, no row (ADR 0076 P4 covers requests run inside a company). The web's scope entry still asks the reason before it calls the lookup, and every read inside the scope carries it.
 
 ## 5. Not decided yet (do not build around these)
 

@@ -329,7 +329,6 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		"token-payment":          true,
 		"global-suspend":         true,
 		"lift-global-suspension": true,
-		"by-slug":                true,
 		"resend":                 true,
 		// Notifications inbox sub-actions per Stripe canon (POST
 		// /notifications/{id}/read). BRD §6.9.
@@ -406,7 +405,7 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 // Per ADR 0049: lookups by non-primary-key use query params (?slug=,
 // ?email=), not path segments (/by-slug/{slug}). Stripe / Auth0 canon.
 //
-// No path is exempt: the by-slug route was removed (ADR 0038).
+// No path is exempt: the by-slug route was removed (ADR 0049, ADR 0052; pre-launch, no shim).
 func TestArch_NoByXPathLookups(t *testing.T) {
 	t.Parallel()
 
@@ -600,11 +599,10 @@ func TestArch_PathParamNamingCanonical(t *testing.T) {
 			if regexp.MustCompile(`^[a-z][a-zA-Z0-9]*Id$`).MatchString(name) {
 				continue
 			}
-			// Accept singular naming for tightly-scoped sub-resources
-			// where context is obvious (e.g. `slug` in tenants/by-slug,
-			// `id` in nested /unverified-contacts/{id} is unambiguous
-			// within the platform sub-resource).
-			if name == "slug" || name == "id" {
+			// Accept the singular `id` for tightly-scoped sub-resources where
+			// context is obvious (e.g. nested /unverified-contacts/{id} is
+			// unambiguous within the platform sub-resource).
+			if name == "id" {
 				continue
 			}
 			violations = append(violations, violation{path: k, param: name})

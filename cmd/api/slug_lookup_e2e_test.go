@@ -4,7 +4,7 @@
 // context.WithTimeout(90s) internally; per-request HTTP uses t.Context().
 
 // GET /api/v1/tenants?slug= enumeration-safety matrix (the one slug lookup;
-// the /tenants/by-slug/{slug} path shape is removed, ADR 0038).
+// the /tenants/by-slug/{slug} path shape is removed, ADR 0049, 0052).
 //
 // Slugs are human-readable + guessable (the company name); the canonical
 // security property is that callers who lack access see an empty list,
