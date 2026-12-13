@@ -462,7 +462,7 @@ tasks:
       - task: docker:env
 
   docker:build:
-    desc: Build api + migrate images locally via docker buildx
+    desc: Build api, worker, migrate and bootstrap images locally via docker buildx
     deps: [docker:env]
     cmds:
       - docker compose --env-file docker/.env -f {{.COMPOSE_FILE}} --profile full build
@@ -474,7 +474,7 @@ tasks:
       - docker compose --env-file docker/.env -f {{.COMPOSE_FILE}} up -d
 
   docker:up:full:
-    desc: Start full stack (postgres + redis + migrate + api built locally)
+    desc: Start full stack (postgres + redis + migrate + bootstrap + api + worker built locally)
     deps: [docker:env]
     cmds:
       - docker compose --env-file docker/.env -f {{.COMPOSE_FILE}} --profile full up -d --build

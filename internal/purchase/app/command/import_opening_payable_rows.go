@@ -193,3 +193,12 @@ func (b payableRow) clashField() string {
 	}
 	return payableFieldBillNumber
 }
+
+// taken is the value a row of this natural key takes when it lands (rule 4): the field its clash names
+// (field) and the key, the supplier by its source key.
+func (k payableKey) taken(field string) string {
+	if k.kind != openingpayable.KindBill {
+		return bulkimport.TakenValue(field, k.party, string(k.kind))
+	}
+	return bulkimport.TakenValue(field, k.party, string(k.kind), k.number, k.billDate.Format(time.DateOnly))
+}

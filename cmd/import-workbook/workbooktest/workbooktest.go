@@ -57,10 +57,13 @@ const (
 	KeyBatchWaiting    = "B-WAITING"
 	KeyBatchFraction   = "B-FRACTION"
 	KeyCustomerNoName  = "C-NONAME"
+	// KeyCustomerPhoneClash repeats the first customer's mobile under its own key and name; it follows the
+	// customers directly, so with Customers = bulkimport.MaxRows it opens the sheet's second chunk.
+	KeyCustomerPhoneClash = "C-PHONECLASH"
+	KeyBillUnknownParty   = "OB-NOPARTY"
+	KeyBillDuplicate      = "OB-C0001-1" // repeats the first customer's first bill (Small and up)
 	// KeyCustomerNoOwner names an owner by a mobile no member holds: it lands unowned, waiting for that member.
-	KeyCustomerNoOwner  = "C-NOOWNER"
-	KeyBillUnknownParty = "OB-NOPARTY"
-	KeyBillDuplicate    = "OB-C0001-1" // repeats the first customer's first bill (Small and up)
+	KeyCustomerNoOwner = "C-NOOWNER"
 	// KeyBillSuffixed repeats the same bill under the key the MARG builder gives a repeated key (final
 	// review I1): another source key, the same party, number and date, so it clashes with the posted bill.
 	KeyBillSuffixed     = "OB-C0001-1#2"
@@ -85,6 +88,7 @@ func ProblemRows() []ProblemRow {
 		{Sheet: "Batches", SourceKey: KeyBatchWaiting, State: "to_fix", Code: "waiting_for", Field: "product_key"},
 		{Sheet: "Batches", SourceKey: KeyBatchFraction, State: "to_fix", Code: "not_whole", Field: "opening_stock"},
 		{Sheet: "Customers", SourceKey: KeyCustomerNoName, State: "to_fix", Code: "required", Field: "name"},
+		{Sheet: "Customers", SourceKey: KeyCustomerPhoneClash, State: "incomplete", Code: "phone_shared_blanked", Field: "phone"},
 		{Sheet: "Customers", SourceKey: KeyCustomerNoOwner, State: "incomplete", Code: "no_member", Field: "owner_mobile"},
 		{Sheet: "Open bills", SourceKey: KeyBillUnknownParty, State: "to_fix", Code: "waiting_for", Field: "party_key"},
 		// The one reason that names no field: it names the earlier row by its ref (BFF_API_CHANGES 5q).
@@ -150,6 +154,8 @@ type gen struct {
 	makers [][2]string
 	// productKeys are the products' keys, in order.
 	productKeys []string
+	// firstMobile is the first customer's mobile.
+	firstMobile string
 }
 
 func (g *gen) readMe() {
@@ -330,10 +336,18 @@ func (g *gen) customers(s workbook.Sheet, size Size) {
 		if size.Owners.Email != "" {
 			row["Owner email"] = size.Owners.Email
 		}
+		if i == 1 {
+			g.firstMobile, _ = row["Mobile"].(string)
+		}
 		g.put(s, row)
 	}
+	if size.Problems && size.Customers > 0 {
+		clash := g.customerRow(9002, KeyCustomerPhoneClash)
+		clash["Mobile"] = g.firstMobile
+		g.put(s, clash)
+	}
 	if size.Problems {
-		noOwner := g.customerRow(9002, KeyCustomerNoOwner)
+		noOwner := g.customerRow(9003, KeyCustomerNoOwner)
 		noOwner["Owner mobile"] = unheldOwnerMobile
 		g.put(s, noOwner)
 		row := g.customerRow(9001, KeyCustomerNoName)

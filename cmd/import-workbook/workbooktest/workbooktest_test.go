@@ -76,3 +76,24 @@ func TestBuild_ProblemsAddEachProblemRow(t *testing.T) {
 	require.Contains(t, warnings[0], "leading zero")
 	require.Contains(t, warnings[1], "formula")
 }
+
+// The customer whose phone repeats the first customer's follows the customers directly: with
+// Customers = bulkimport.MaxRows it is the first row of the sheet's second chunk.
+func TestBuild_APhoneClashRepeatsTheFirstCustomersMobileAfterTheCustomers(t *testing.T) {
+	t.Parallel()
+	size := workbooktest.Small
+	size.Problems = true
+	b := read(t, 1, size)
+	for _, s := range b.Sheets {
+		if s.Sheet.Name != "Customers" {
+			continue
+		}
+		clash := s.Rows[size.Customers]
+		require.Equal(t, workbooktest.KeyCustomerPhoneClash, clash.Members["source_key"])
+		require.NotEmpty(t, clash.Members["phone"])
+		require.Equal(t, s.Rows[0].Members["phone"], clash.Members["phone"])
+		require.NotEqual(t, s.Rows[0].Members["name"], clash.Members["name"])
+		return
+	}
+	t.Fatal("no Customers sheet")
+}

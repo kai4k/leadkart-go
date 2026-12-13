@@ -336,3 +336,22 @@ func TestResult_TheIDIsTheFirstKindsAlone(t *testing.T) {
 	require.Equal(t, "id-customer-1", cellOf(rows, 1, "LeadKart id"))
 	require.Empty(t, cellOf(rows, 2, "LeadKart id"), "the account's id is never shown")
 }
+
+// A note that names who kept a value (phone_shared_blanked) says so beside it: the workbook row, else the record.
+func TestResult_ANoteNamesWhoKeptTheValue(t *testing.T) {
+	t.Parallel()
+	customers := sheet("customers", keyed(2, "C", nil)...)
+	l := perKind{"customers": {
+		"C1": {State: bulkimport.StateIncomplete, Notes: []completeness.Note{{Field: "phone", Code: "phone_shared_blanked", Original: "9829012345",
+			RecordID: "0197a2c0-0000-7000-8000-000000000009"}}},
+		"C2": {State: bulkimport.StateIncomplete, Notes: []completeness.Note{{Field: "phone", Code: "phone_shared_blanked", Original: "9829012345",
+			Ref: &completeness.NoteRef{Kind: "customers", SourceKey: "C1"}}}},
+	}}
+	path := filepath.Join(t.TempDir(), "synthetic-v1.result.xlsx")
+	_, err := run.Import(t.Context(), l, &workbook.Book{Sheets: []workbook.SheetData{customers}},
+		run.Options{FileName: "synthetic-v1.xlsx", Out: &bytes.Buffer{}, ResultPath: path})
+	require.NoError(t, err)
+	rows := resultRows(t, path, "Customers")
+	require.Equal(t, `phone: phone_shared_blanked (was "9829012345") (record 0197a2c0-0000-7000-8000-000000000009)`, cellOf(rows, 1, "Notes from LeadKart"))
+	require.Equal(t, `phone: phone_shared_blanked (was "9829012345") (customers C1)`, cellOf(rows, 2, "Notes from LeadKart"))
+}

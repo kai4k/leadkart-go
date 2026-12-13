@@ -4060,7 +4060,8 @@ paths:
         `X-Command-Id` is required on a commit (400 `import_command_id_required`). Every chunk spends one token of the
         company's bulk import budget (429 `import_rate_limited` with `Retry-After`). A commit the company changed under
         (a SKU or key taken meanwhile) is 409 `import_conflict`, nothing written. A body over 1 MiB is 413
-        `import_chunk_too_large`. `assume_keys` (dry runs only) names keys earlier chunks of this run are taken to land.
+        `import_chunk_too_large`. `assume_keys` (dry runs only) names keys earlier chunks of this run are taken to land;
+        `assume_taken` (`BulkAssumeTaken`) the SKUs earlier chunks of this import took, each named by its row.
         A commit emits one `inventory.products_imported.v1` (the import log). Members holding `inventory.catalog.import`,
         or LeadKart staff inside the company's operator scope (the product then names the operator, not a member).
       x-required-permissions: [inventory.catalog.import]
@@ -4086,7 +4087,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows` or `assume_keys`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { description: "`unauthenticated`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { description: "`forbidden` (no `inventory.catalog.import`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -4139,7 +4140,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows` or `assume_keys`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { description: "`unauthenticated`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { description: "`forbidden` (no `inventory.catalog.import`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -6913,7 +6914,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows` or `assume_keys`) or `import_command_id_required` (a commit without `X-Command-Id`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required` (a commit without `X-Command-Id`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -7032,7 +7033,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows` or `assume_keys`) or `import_command_id_required` (a commit without `X-Command-Id`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required` (a commit without `X-Command-Id`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -8304,11 +8305,13 @@ paths:
         Every row ends in one state:
         - `created`: a customer lead, complete (`id`; none on a dry run).
         - `incomplete`: a customer lead missing a field the sheet may leave out (`phone`, `pincode`, `address`,
-          `state_code`, `owner`: nobody in the company holds its `owner_mobile` or `owner_email`, or the row names none); `missing_fields` names each. A customer whose owner a current member holds lands assigned to them (`assignee_membership_id`).
+          `state_code`, `owner`: nobody in the company holds its `owner_mobile` or `owner_email`, or the row names none); `missing_fields` names each. A customer whose owner a current member holds lands assigned to them (`assignee_membership_id`). A phone another customer keeps is left out too (one phone is one
+          customer, but an import never holds a row for its phone): the first to claim it keeps it, a lead of the
+          company or else the first row of the import (an earlier chunk's through `assume_taken`); a later row lands
+          without it, noted `phone_shared_blanked` on `phone` with `ref` (that row) or else `record_id` (that lead).
         - `already_there`: its source key was imported before; skipped, `id` names that lead.
         - `to_fix`: `reasons` say why; a commit holds the row in the Import inbox. `required` / `too_long` on
-          `source_key` or `name`; `duplicate_in_workbook` (the key on an earlier row; `ref` names it); `clashes_with`
-          on `phone` (a lead of the company holds it: `record_id`; or an earlier row of the chunk: `ref`).
+          `source_key` or `name`; `duplicate_in_workbook` (the key on an earlier row; `ref` names it).
 
         A commit is one transaction: its leads, the source keys they claim, its to-fix rows held in the inbox and one
         `crm.customers_imported.v1` event (the import log, `GET /imports?kind=customers`). A key or phone another import
@@ -8340,7 +8343,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows` or `assume_keys`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: "`import_conflict`: a key or phone was taken under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -9160,7 +9163,8 @@ paths:
         500 `rows`. A dry run may leave `import_id` out: Go mints it and answers it; every later chunk of the sheet,
         the commit included, sends it (a commit without one is 400, `errors: {import_id: [required]}`). `assume_keys`
         (dry runs only, at most 1,500 keys in all) are the keys the run takes as landed by earlier chunks of the
-        sheet: a repeat of one is `duplicate_in_workbook`.
+        sheet: a repeat of one is `duplicate_in_workbook`. `assume_taken` (`BulkAssumeTaken`) are the GSTINs earlier chunks
+        of this import took, each named by its row: an active row taking one again is `clashes_with` naming that row.
 
         Every row ends in one state, the answer is 200 `{import_id, results}` for a dry run and a commit alike, and a
         row problem never refuses the chunk:
@@ -9216,7 +9220,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows` or `assume_keys`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: "`import_conflict`: a key or GSTIN was taken under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -9357,7 +9361,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows` or `assume_keys`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: "`import_conflict`: a key or natural key was taken under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -12342,6 +12346,7 @@ components:
         file_name: { type: string, minLength: 1, maxLength: 255, description: "The file the rows came from (trimmed)." }
         last_chunk: { type: boolean, description: "This is the import's final chunk." }
         assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys this run takes as landed (the `customers` keys of earlier sheets, and earlier chunks of this one; a repeat is `duplicate_in_workbook`). At most 1,500 in all." }
+        assume_taken: { allOf: [{ $ref: '#/components/schemas/BulkAssumeTaken' }], description: "Accepted and ignored: a customer account takes no unique value (a repeat is a repeated `source_key`, which `assume_keys` covers)." }
         rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/CustomerAccountImportRow' } }
 
     BulkImportOpeningReceivablesRequest:
@@ -12354,6 +12359,7 @@ components:
         file_name: { type: string, minLength: 1, maxLength: 255, description: "The file the rows came from (trimmed)." }
         last_chunk: { type: boolean, description: "This is the import's final chunk." }
         assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys this run takes as landed (the `customer_accounts` keys the rows' `party_key` names, and earlier chunks of the sheet). At most 1,500 in all." }
+        assume_taken: { $ref: '#/components/schemas/BulkAssumeTaken' }
         rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/OpeningReceivableImportRow' } }
 
     CustomerImportRow:
@@ -12393,6 +12399,7 @@ components:
         file_name: { type: string, minLength: 1, maxLength: 255, description: "The file the rows came from (trimmed)." }
         last_chunk: { type: boolean, description: "This is the import's final chunk." }
         assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys the run takes as landed; at most 1,500 in all." }
+        assume_taken: { $ref: '#/components/schemas/BulkAssumeTaken' }
         rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/CustomerImportRow' } }
 
     CustomerAccountImportRow:
@@ -12514,6 +12521,14 @@ components:
         missing_fields: { type: array, items: { $ref: '#/components/schemas/MissingFieldGap' }, description: "An incomplete row's gaps." }
         reasons: { type: array, items: { $ref: '#/components/schemas/BulkLandingReason' }, description: "Why a row is to fix." }
         notes: { type: array, items: { $ref: '#/components/schemas/ImportNote' }, description: "Values Go left empty." }
+        takes: { type: array, items: { type: string }, description: "A created or incomplete row's unique values (a customer's phone, a supplier's GSTIN, a product's SKU, a batch number under its product, an opening bill's or difference's natural key), each an opaque string: a later chunk of the same import sends each back in `assume_taken` with this row's `source_key`, unless an earlier row took it. Never read it." }
+
+    BulkAssumeTaken:
+      type: object
+      maxProperties: 500
+      additionalProperties: { type: string, minLength: 1, maxLength: 200 }
+      propertyNames: { maxLength: 8192 }
+      description: "Dry runs and commits: the unique values earlier chunks of this import took (their answers' `takes`) that this chunk's rows take too, each mapped to the `source_key` of the row that took it first. A row of this chunk taking one is `to_fix` `clashes_with` naming that row in `ref`, as a repeat inside the chunk is (customers: a shared phone instead lands `incomplete` without it, noted `phone_shared_blanked` with `ref`): on a dry run always (nothing landed); on a commit only when the record that holds the value is the one THIS import landed under that `source_key` (the record decides), else the row names the record alone (`record_id`). At most 500 (`bulkimport.MaxAssumeTaken`, one per row of a full chunk); more is `400 import_request_invalid` `errors: {assume_taken: [too_many]}`, a value over 8 KiB (`bulkimport.MaxTakenValueBytes`) `[too_long]`, an empty value or a key no row can carry `[invalid]`. Optional: a client that sends none sees a repeat across chunks only on the commit, naming the record alone."
 
     BulkLandingReason:
       type: object
@@ -12533,11 +12548,19 @@ components:
     ImportNote:
       type: object
       required: [field, code]
-      description: A value an import left empty, and why.
+      description: "A value an import left empty, and why. `phone_shared_blanked` (customers): another customer kept the phone (one phone is one customer); the row landed without it, and `ref` or `record_id` names who kept it."
       properties:
         field: { type: string }
-        code: { type: string, enum: [invalid, too_long, invalid_characters, gst_rate_not_active, not_in_list, inactive, schedule_off, in_future, negative_stock_zeroed, expired_no_stock, no_member, owner_conflict], description: "`no_member`: no current member holds the customer's `owner_mobile` or `owner_email` yet (`original` masked: `****NNNN`, `r***@domain`); the customer waits unowned and is assigned when one does. `owner_conflict`: `owner_mobile` names another member than `owner_email`, which won." }
+        code: { type: string, enum: [invalid, too_long, invalid_characters, gst_rate_not_active, not_in_list, inactive, schedule_off, in_future, negative_stock_zeroed, expired_no_stock, phone_shared_blanked, no_member, owner_conflict], description: "`no_member`: no current member holds the customer's `owner_mobile` or `owner_email` yet (`original` masked: `****NNNN`, `r***@domain`); the customer waits unowned and is assigned when one does. `owner_conflict`: `owner_mobile` names another member than `owner_email`, which won." }
         original: { type: string, description: "The value as the file had it (absent for a value with invalid characters)." }
+        ref:
+          type: object
+          required: [kind, source_key]
+          description: "`phone_shared_blanked`: the workbook row that kept the value (an earlier row of this import). Absent when a record kept it (`record_id`)."
+          properties:
+            kind: { type: string }
+            source_key: { type: string }
+        record_id: { type: string, format: uuid, description: "`phone_shared_blanked`: the record that kept the value, when no row of this import did (`ref`)." }
 
     ActivateUsersRequest:
       type: object
@@ -13705,6 +13728,7 @@ components:
         file_name: { type: string, minLength: 1, maxLength: 255, description: "The file the rows came from (trimmed)." }
         last_chunk: { type: boolean, description: "This is the import's final chunk." }
         assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys the run takes as landed; at most 1,500 in all." }
+        assume_taken: { $ref: '#/components/schemas/BulkAssumeTaken' }
         rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/BulkImportSupplierRow' } }
 
     BulkImportSupplierRow:
@@ -13741,6 +13765,7 @@ components:
         file_name: { type: string, minLength: 1, maxLength: 255, description: "The file the rows came from (trimmed)." }
         last_chunk: { type: boolean, description: "This is the import's final chunk." }
         assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys the run takes as landed (the suppliers' keys of earlier sheets); at most 1,500 keys in all." }
+        assume_taken: { $ref: '#/components/schemas/BulkAssumeTaken' }
         rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/BulkImportOpeningPayableRow' } }
 
     BulkImportOpeningPayableRow:
@@ -13776,6 +13801,7 @@ components:
         file_name: { type: string, minLength: 1, maxLength: 255 }
         last_chunk: { type: boolean }
         assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys earlier chunks of this run are taken to land (at most 1500 in all)." }
+        assume_taken: { $ref: '#/components/schemas/BulkAssumeTaken' }
         rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/BulkImportProductRow' } }
 
     BulkImportProductRow:
@@ -13809,6 +13835,7 @@ components:
         file_name: { type: string, minLength: 1, maxLength: 255 }
         last_chunk: { type: boolean }
         assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys earlier chunks of this run are taken to land (products, batches; at most 1500 in all)." }
+        assume_taken: { $ref: '#/components/schemas/BulkAssumeTaken' }
         rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/BulkImportBatchRow' } }
 
     BulkImportBatchRow:
