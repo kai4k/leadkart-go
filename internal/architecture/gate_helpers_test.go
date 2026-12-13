@@ -145,6 +145,11 @@ func TestFailOnFindings_EveryRepoFindingFails(t *testing.T) {
 	if len(rec.errors) != 1 || len(rec.logs) != 2 {
 		t.Fatalf("two findings must fail the gate once and log both; got errors %q, logs %q", rec.errors, rec.logs)
 	}
+	var one recordingReporter
+	failOnFindings(&one, "TestArch_X", []finding{{key: "cmd/api/a.go", msg: "m"}})
+	if len(one.errors) != 1 || len(one.logs) != 1 {
+		t.Fatalf("a single finding must fail the gate; got errors %q, logs %q", one.errors, one.logs)
+	}
 	var clean recordingReporter
 	failOnFindings(&clean, "TestArch_X", nil)
 	if len(clean.errors) != 0 {
