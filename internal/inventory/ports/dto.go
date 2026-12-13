@@ -172,14 +172,15 @@ type ListProductsResponse struct {
 
 // BatchDto is the wire shape for a single Batch.
 type BatchDto struct {
-	ID          string `json:"id"`
-	ProductID   string `json:"product_id"`
-	TenantID    string `json:"tenant_id"`
-	BatchNumber string `json:"batch_number"`
-	// ManufactureDate, ExpiryMonth, ExpiryDate, ManufacturerName, ManufacturingLicenceNumber,
-	// MRPPaise and PurchasePricePaise are null when the batch has none (an import left them
-	// missing; PATCH /inventory/batches/{id} fills them once). A batch without an expiry takes
-	// stock in but is never reserved or sold; one without an MRP is never reserved.
+	ID        string `json:"id"`
+	ProductID string `json:"product_id"`
+	TenantID  string `json:"tenant_id"`
+	// BatchNumber, ManufactureDate, ExpiryMonth, ExpiryDate, ManufacturerName,
+	// ManufacturingLicenceNumber, MRPPaise and PurchasePricePaise are null when the batch has none
+	// (an import left them missing; PATCH /inventory/batches/{id} fills them once). A batch without
+	// its number or an expiry takes stock in but is never reserved or sold; one without an MRP is
+	// never reserved.
+	BatchNumber     *string    `json:"batch_number"`
 	ManufactureDate *time.Time `json:"manufacture_date"`
 	// ExpiryMonth is the printed month ("2027-03"); ExpiryDate is its last day.
 	ExpiryMonth                *string    `json:"expiry_month"`
@@ -219,6 +220,9 @@ type BatchDto struct {
 // value answers 422 field_already_set; the same value again changes nothing. Omitted members are
 // left alone.
 type FillBatchRequest struct {
+	// BatchNumber is unique per product: one another batch of the product has answers 409
+	// already_exists, as create does.
+	BatchNumber *string `json:"batch_number,omitzero"`
 	// Expiry is the month printed on the label ("2027-03"); the batch is valid through its last day.
 	Expiry                     *string    `json:"expiry,omitzero"`
 	ManufactureDate            *time.Time `json:"manufacture_date,omitzero"`

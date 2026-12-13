@@ -50,7 +50,7 @@ SELECT id, product_id, tenant_id, batch_number,
        import_id, source_key, pending_maker_key
 FROM   inventory.batches
 WHERE  product_id = $1
-AND    batch_number = $2;
+AND    batch_number = sqlc.arg(batch_number)::text;
 
 -- name: LockBatchForUpdate :one
 -- Pessimistic row-level lock for the UpdateByID path. Concurrent
@@ -70,9 +70,9 @@ UPDATE inventory.batches
 SET    quantity_on_hand = $2,
        version          = $3,
        updated_at       = $4,
-       batch_number     = $5,
-       manufacturer_name = $6,
-       manufacturing_licence_number = $7,
+       manufacturer_name = $5,
+       manufacturing_licence_number = $6,
+       batch_number     = sqlc.narg(batch_number),
        quantity_reserved = sqlc.arg(quantity_reserved),
        quantity_quarantined = sqlc.arg(quantity_quarantined),
        purchase_price_paise = sqlc.narg(purchase_price_paise),
@@ -121,7 +121,8 @@ LIMIT  sqlc.arg('limit');
 -- units (on hand minus reserved minus quarantined) are returned. A batch without
 -- an expiry (NULL) is never returned: it cannot be reserved or sold (the NULL
 -- comparison is false; IS NOT NULL says so). Nor is a batch without an MRP: the
--- invoice refuses it, so a reservation must not take it (preflight M12). Column order MUST match
+-- invoice refuses it, so a reservation must not take it (preflight M12), nor one without a batch number
+-- (an imported batch: the number is printed on the invoice, owner 2026-12-14). Column order MUST match
 -- inventory.batches so sqlc returns the db.InventoryBatch model.
 SELECT id, product_id, tenant_id, batch_number,
        manufacture_date, expiry_date,
@@ -139,6 +140,7 @@ AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
 AND    expiry_date IS NOT NULL
 AND    expiry_date >= sqlc.arg('min_sellable')::date
 AND    mrp_paise IS NOT NULL
+AND    batch_number IS NOT NULL
 ORDER  BY expiry_date ASC, id ASC;
 
 -- name: ListBatchesForExpiryScan :many
@@ -148,7 +150,7 @@ ORDER  BY expiry_date ASC, id ASC;
 -- common/expiry, the one rule; this query only narrows to batches with stock and
 -- an expiry (a batch without one, an imported batch, has nothing to alert on).
 -- $1 = tenant_id.
-SELECT b.id AS batch_id, b.product_id, b.batch_number, b.expiry_date,
+SELECT b.id AS batch_id, b.product_id, COALESCE(b.batch_number, '')::text AS batch_number, b.expiry_date,
        b.quantity_on_hand, b.quantity_reserved, b.quantity_quarantined,
        p.sku, p.name AS product_name, p.expiry_alert_threshold_days
 FROM   inventory.batches b
@@ -164,8 +166,8 @@ ORDER  BY b.expiry_date ASC, b.id ASC;
 -- ReorderScanJob workhorse. Per-tenant scan returning products where
 --   reorder_level > 0 AND
 --   SUM(sellable batches' on-hand units, quarantined excluded) < reorder_level
--- A sellable batch is one with expiry_date >= min_sellable (the one bound) and an MRP (FEFO
--- leaves a batch without one out, preflight M12).
+-- A sellable batch is one with expiry_date >= min_sellable (the one bound), an MRP and a batch number
+-- (FEFO leaves a batch without either out, preflight M12).
 -- LEFT JOIN so products with NO sellable stock still surface.
 -- $1 = tenant_id, min_sellable = common/expiry.MinSellableExpiry.
 SELECT p.id, p.sku, p.reorder_level,
@@ -177,6 +179,7 @@ LEFT JOIN inventory.batches b
     AND b.quantity_on_hand - b.quantity_quarantined > 0
     AND b.expiry_date >= sqlc.arg('min_sellable')::date
     AND b.mrp_paise IS NOT NULL
+    AND b.batch_number IS NOT NULL
 WHERE  p.tenant_id = $1
 AND    p.is_active
 AND    p.reorder_level > 0
@@ -185,9 +188,10 @@ HAVING COALESCE(SUM(b.quantity_on_hand - b.quantity_quarantined), 0) < p.reorder
 ORDER  BY p.id ASC;
 
 -- name: ListIncompleteBatchesForProduct :many
--- The product's batches FEFO leaves out only for a gap: free units, and no expiry, or a sellable
--- expiry but no MRP (imported batches). A reservation that falls short names the first as the gap
--- to fill (completeness.MissingError): a missing expiry before a missing MRP, then oldest first.
+-- The product's batches FEFO leaves out only for a gap: free units, and no batch number, or no expiry,
+-- or a sellable expiry but no MRP (imported batches). A reservation that falls short names the first as
+-- the gap to fill (completeness.MissingError): a missing batch number, then a missing expiry, before a
+-- missing MRP, then oldest first.
 -- Column order MUST match inventory.batches so sqlc returns the db.InventoryBatch model.
 SELECT id, product_id, tenant_id, batch_number,
        manufacture_date, expiry_date,
@@ -202,8 +206,8 @@ SELECT id, product_id, tenant_id, batch_number,
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
-AND    (expiry_date IS NULL OR (mrp_paise IS NULL AND expiry_date >= sqlc.arg('min_sellable')::date))
-ORDER  BY expiry_date IS NOT NULL, created_at ASC, id ASC;
+AND    (batch_number IS NULL OR expiry_date IS NULL OR (mrp_paise IS NULL AND expiry_date >= sqlc.arg('min_sellable')::date))
+ORDER  BY batch_number IS NOT NULL, expiry_date IS NOT NULL, created_at ASC, id ASC;
 
 -- name: InsertBatches :exec
 -- The workbook importer's batches (batch.NewImported): one multi-row statement for a chunk of ONE
@@ -212,7 +216,8 @@ ORDER  BY expiry_date IS NOT NULL, created_at ASC, id ASC;
 -- holds its opening stock already (quantity_on_hand at the version ApplyMovement left; 0 and 0 for
 -- none): the chunk posts that stock as one inbound movement in the same transaction
 -- (InsertStockMovements), as a hand-made batch is inserted holding its opening stock. A missing
--- optional value travels as the array's neutral element and is stored NULL: '' for the texts,
+-- optional value travels as the array's neutral element and is stored NULL: '' for the texts (the
+-- batch number too: MARG's "no batch" row),
 -- -1 for the amounts, NULL for the dates, the supplier and the author not set (exactly one of
 -- created_by_membership_id and operator_person_id is, ADR 0080). The composite foreign key refuses a
 -- product of another tenant; uq_batches_product_number a batch number the product already has.
@@ -222,7 +227,7 @@ INSERT INTO inventory.batches (
     supplier_id, created_by_membership_id, operator_person_id, import_id, source_key, pending_maker_key,
     quantity_on_hand, version, created_at, updated_at
 )
-SELECT u.id, u.product_id, sqlc.arg(tenant_id)::uuid, u.batch_number, u.manufacture_date, u.expiry_date,
+SELECT u.id, u.product_id, sqlc.arg(tenant_id)::uuid, NULLIF(u.batch_number, ''), u.manufacture_date, u.expiry_date,
        NULLIF(u.manufacturer_name, ''), NULLIF(u.manufacturing_licence_number, ''),
        NULLIF(u.mrp_paise, -1), NULLIF(u.purchase_price_paise, -1),
        u.supplier_id, u.created_by_membership_id, u.operator_person_id, u.import_id, NULLIF(u.source_key, ''), NULLIF(u.pending_maker_key, ''),
@@ -287,13 +292,13 @@ FOR UPDATE;
 -- UpdateBatchWithVersionCheck for many batches in one statement (the whole state of each): UPDATE ... FROM
 -- unnest. The rows are locked FOR UPDATE by ListBatchesForUpdate in the same transaction, so no other
 -- writer can move the version between the load and this write: the version predicate of the single-row
--- statement is not needed. Neutral elements stored NULL: '' for the maker name and licence and the
--- pending key, -1 for the amounts; the date and uuid arrays carry NULLs.
+-- statement is not needed. Neutral elements stored NULL: '' for the batch number, the maker name and
+-- licence and the pending key, -1 for the amounts; the date and uuid arrays carry NULLs.
 UPDATE inventory.batches b
 SET    quantity_on_hand             = u.quantity_on_hand,
        version                      = u.version,
        updated_at                   = u.updated_at,
-       batch_number                 = u.batch_number,
+       batch_number                 = NULLIF(u.batch_number, ''),
        manufacturer_name            = NULLIF(u.manufacturer_name, ''),
        manufacturing_licence_number = NULLIF(u.manufacturing_licence_number, ''),
        quantity_reserved            = u.quantity_reserved,

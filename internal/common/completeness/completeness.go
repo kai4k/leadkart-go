@@ -65,8 +65,10 @@ var gapTable = map[Kind]map[string][]Action{
 		"gst_rate": {ActionQuoting, ActionInvoicing, ActionPurchasing},
 	},
 	KindBatch: {
-		"expiry_date": {ActionSelling},
-		"mrp":         {ActionQuoting, ActionInvoicing},
+		// The number is printed on every pharma invoice: a batch without it is never reserved or sold.
+		"batch_number": {ActionSelling, ActionInvoicing},
+		"expiry_date":  {ActionSelling},
+		"mrp":          {ActionQuoting, ActionInvoicing},
 	},
 	KindSupplier: {
 		"drug_licence": {ActionReceivingGoods},

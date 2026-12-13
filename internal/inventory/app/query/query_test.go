@@ -505,36 +505,37 @@ func TestOrderHoldExpiry_NothingExpiredAndErrors(t *testing.T) {
 // ----- order hold MRP -------------------------------------------------------
 
 type fakeHeldMRP struct {
-	batch  *query.BatchRef
+	batch  *query.HeldGap
 	err    error
 	gotRef string
 }
 
-func (f *fakeHeldMRP) FirstHeldBatchWithoutMRP(_ context.Context, _ tenant.ID, ref string) (query.BatchRef, bool, error) {
+func (f *fakeHeldMRP) FirstHeldBatchMissingForInvoice(_ context.Context, _ tenant.ID, ref string) (query.HeldGap, bool, error) {
 	f.gotRef = ref
 	if f.batch == nil {
-		return query.BatchRef{}, false, f.err
+		return query.HeldGap{}, false, f.err
 	}
 	return *f.batch, true, f.err
 }
 
-// Ruling 9: the invoice asks for a held batch without an MRP; the reader's answer is passed on.
-func TestOrderHoldMRP_NamesTheHeldBatchWithoutAnMRP(t *testing.T) {
+// Ruling 9 and owner 2026-12-14: the invoice asks for a held batch without an MRP or a batch number; the
+// reader's answer (the batch and the field it misses) is passed on.
+func TestOrderHoldInvoiceGap_NamesTheHeldBatchAndTheFieldItMisses(t *testing.T) {
 	t.Parallel()
-	reader := &fakeHeldMRP{batch: &query.BatchRef{ID: "b1", Number: "NB24"}}
-	got, err := query.NewOrderHoldMRPHandler(reader).Handle(t.Context(), query.OrderHoldMRPQuery{TenantID: "t", OrderID: "order-1"})
-	if err != nil || got != (query.HeldWithoutMRP{Batch: query.BatchRef{ID: "b1", Number: "NB24"}, Found: true}) || reader.gotRef != "order-1" {
+	reader := &fakeHeldMRP{batch: &query.HeldGap{Batch: query.BatchRef{ID: "b1", Number: "NB24"}, Field: "batch_number"}}
+	got, err := query.NewOrderHoldInvoiceGapHandler(reader).Handle(t.Context(), query.OrderHoldInvoiceGapQuery{TenantID: "t", OrderID: "order-1"})
+	if err != nil || got != (query.HeldInvoiceGap{Batch: query.BatchRef{ID: "b1", Number: "NB24"}, Field: "batch_number", Found: true}) || reader.gotRef != "order-1" {
 		t.Fatalf("got %+v %v (asked %q); want NB24 for order-1", got, err, reader.gotRef)
 	}
-	if got, err := query.NewOrderHoldMRPHandler(&fakeHeldMRP{}).Handle(t.Context(), query.OrderHoldMRPQuery{TenantID: "t", OrderID: "o"}); err != nil || got.Found {
+	if got, err := query.NewOrderHoldInvoiceGapHandler(&fakeHeldMRP{}).Handle(t.Context(), query.OrderHoldInvoiceGapQuery{TenantID: "t", OrderID: "o"}); err != nil || got.Found {
 		t.Fatalf("every held batch has an MRP: got %+v, %v", got, err)
 	}
 	boom := errors.New("db down")
-	if _, err := query.NewOrderHoldMRPHandler(&fakeHeldMRP{err: boom}).Handle(t.Context(), query.OrderHoldMRPQuery{TenantID: "t", OrderID: "o"}); !errors.Is(err, boom) {
+	if _, err := query.NewOrderHoldInvoiceGapHandler(&fakeHeldMRP{err: boom}).Handle(t.Context(), query.OrderHoldInvoiceGapQuery{TenantID: "t", OrderID: "o"}); !errors.Is(err, boom) {
 		t.Fatalf("reader error lost: %v", err)
 	}
-	for _, q := range []query.OrderHoldMRPQuery{{OrderID: "o"}, {TenantID: "t"}} {
-		if _, err := query.NewOrderHoldMRPHandler(&fakeHeldMRP{}).Handle(t.Context(), q); err == nil {
+	for _, q := range []query.OrderHoldInvoiceGapQuery{{OrderID: "o"}, {TenantID: "t"}} {
+		if _, err := query.NewOrderHoldInvoiceGapHandler(&fakeHeldMRP{}).Handle(t.Context(), q); err == nil {
 			t.Fatalf("%+v: tenant and order required", q)
 		}
 	}
@@ -548,4 +549,27 @@ func (r *fakeBatchRepo) ListPendingMakerKeys(context.Context, tenant.ID, []batch
 }
 func (r *fakeBatchRepo) UpdateByIDs(context.Context, tenant.ID, []batch.ID, func(*batch.Batch) (bool, error)) error {
 	return nil
+}
+
+// A batch without its number is never sellable, whatever its expiry: its free units are unsellable.
+func TestGetBatchHandler_ABatchWithoutItsNumberIsNotSellable(t *testing.T) {
+	t.Parallel()
+	repo := newFakeBatchRepo()
+	tid := newTenantID(t)
+	id := batch.ID(ids.NewV7().String())
+	repo.batches[id] = batch.UnmarshalFromDB(batch.Snapshot{
+		ID: id, TenantID: tid, ProductID: product.ID(ids.NewV7().String()),
+		ExpiryDate: time.Date(2029, 1, 31, 0, 0, 0, 0, time.UTC), QuantityOnHand: 40,
+	})
+
+	got, err := query.NewGetBatchHandler(repo, policytest.Default(), clockAt(fixedNow)).Handle(t.Context(), query.GetBatchQuery{TenantID: tid, BatchID: id})
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if got.Sellable || got.QuantityAvailable != 0 || got.QuantityUnsellable != 40 {
+		t.Fatalf("sellable %v available %d unsellable %d; want false, 0, 40", got.Sellable, got.QuantityAvailable, got.QuantityUnsellable)
+	}
+	if !slices.Contains(got.MissingFields, batch.FieldBatchNumber) {
+		t.Fatalf("missing %v; want batch_number", got.MissingFields)
+	}
 }

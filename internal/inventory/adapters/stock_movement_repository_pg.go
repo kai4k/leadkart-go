@@ -239,26 +239,26 @@ func (r *StockMovementRepository) CountExpiredBatchesHeldByOrder(ctx context.Con
 	return n, err
 }
 
-// FirstHeldBatchWithoutMRP answers a batch the order still holds units on that carries no printed
-// MRP (the lowest batch number). Joins the ambient tx when present, else opens its own tenant-scoped
-// read tx. Satisfies query.HeldMRPReader.
-func (r *StockMovementRepository) FirstHeldBatchWithoutMRP(ctx context.Context, tenantID tenant.ID, orderRef string) (query.BatchRef, bool, error) {
+// FirstHeldBatchMissingForInvoice answers a batch the order still holds units on that misses its batch
+// number or its printed MRP, and that field (a missing number first, then the lowest batch number). Joins the ambient tx when present, else opens its own tenant-scoped
+// read tx. Satisfies query.HeldInvoiceGapReader.
+func (r *StockMovementRepository) FirstHeldBatchMissingForInvoice(ctx context.Context, tenantID tenant.ID, orderRef string) (query.HeldGap, bool, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
-		return query.BatchRef{}, false, fmt.Errorf("movement repo: parse tenant id: %w", err)
+		return query.HeldGap{}, false, fmt.Errorf("movement repo: parse tenant id: %w", err)
 	}
 	ref := orderRef
 	var (
-		out   query.BatchRef
+		out   query.HeldGap
 		found bool
 	)
 	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.q.WithTx(tx).FirstHeldBatchWithoutMRP(ctx, db.FirstHeldBatchWithoutMRPParams{TenantID: pgconv.PgUUID(tid), SourceReference: &ref})
+		rows, qerr := r.q.WithTx(tx).FirstHeldBatchMissingForInvoice(ctx, db.FirstHeldBatchMissingForInvoiceParams{TenantID: pgconv.PgUUID(tid), SourceReference: &ref})
 		if qerr != nil {
-			return fmt.Errorf("movement repo: held batch without mrp: %w", qerr)
+			return fmt.Errorf("movement repo: held batch missing for the invoice: %w", qerr)
 		}
 		if len(rows) > 0 {
-			out, found = query.BatchRef{ID: pgconv.UUIDFromPg(rows[0].ID).String(), Number: rows[0].BatchNumber}, true
+			out, found = query.HeldGap{Batch: query.BatchRef{ID: pgconv.UUIDFromPg(rows[0].ID).String(), Number: rows[0].BatchNumber}, Field: rows[0].MissingField}, true
 		}
 		return nil
 	})

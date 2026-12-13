@@ -43,7 +43,7 @@ type BatchView struct {
 	// Sellable is the one expiry rule applied to this batch today; LastSellableDay
 	// is the last day it may be sold; PastPrintedExpiry is the legal limit. A batch
 	// without an expiry is never sellable, has no last sellable day (zero) and is not
-	// past its printed expiry.
+	// past its printed expiry; one without its number is never sellable either.
 	Sellable          bool
 	LastSellableDay   time.Time
 	PastPrintedExpiry bool
@@ -55,7 +55,7 @@ type BatchView struct {
 // projectBatch maps the write aggregate to the flat read View — the
 // single source of truth for batch read projection.
 func projectBatch(b *batch.Batch, w batch.SaleWindow) BatchView {
-	sellable := b.HasExpiry() && w.IsSellable(b.ExpiryDate())
+	sellable := b.HasBatchNumber() && b.HasExpiry() && w.IsSellable(b.ExpiryDate())
 	bk := b.Buckets(sellable)
 	var lastSellable time.Time
 	if b.HasExpiry() {

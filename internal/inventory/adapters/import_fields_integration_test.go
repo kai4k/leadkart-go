@@ -264,7 +264,7 @@ func (r *stockRig) hold(t *testing.T, b *batch.Batch, ref string, typ batch.Move
 // Ruling 9: the invoice asks for a held batch without a printed MRP. A batch the order no longer holds
 // (released), another order's hold and a held batch with an MRP are never named; of two, the lowest
 // batch number is.
-func TestHeldStock_FirstHeldBatchWithoutMRP(t *testing.T) {
+func TestHeldStock_FirstHeldBatchMissingForInvoice(t *testing.T) {
 	rig := newStockRig(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	mrp := int64(25000)
@@ -278,16 +278,16 @@ func TestHeldStock_FirstHeldBatchWithoutMRP(t *testing.T) {
 	rig.hold(t, released, order, batch.MovementRelease, 5)
 	movements := adapters.NewStockMovementRepository(repoFixture(t), pg.NewTransactor(repoFixture(t)))
 
-	_, ok, err := movements.FirstHeldBatchWithoutMRP(rig.ctx, rig.tid, order)
+	_, ok, err := movements.FirstHeldBatchMissingForInvoice(rig.ctx, rig.tid, order)
 	require.NoError(t, err)
 	require.False(t, ok, "the held batch has an MRP; the one without was released")
 
 	rig.hold(t, noMRP, order, batch.MovementReservation, 5)
 	rig.hold(t, released, other, batch.MovementReservation, 5)
-	got, ok, err := movements.FirstHeldBatchWithoutMRP(rig.ctx, rig.tid, order)
+	got, ok, err := movements.FirstHeldBatchMissingForInvoice(rig.ctx, rig.tid, order)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, query.BatchRef{ID: noMRP.ID().String(), Number: noMRP.BatchNumber()}, got)
+	require.Equal(t, query.HeldGap{Batch: query.BatchRef{ID: noMRP.ID().String(), Number: noMRP.BatchNumber()}, Field: "mrp"}, got)
 }
 
 // Ruling 9: a product whose sellable batches all lack an MRP is answered MRPMissing (it is not

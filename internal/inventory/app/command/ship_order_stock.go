@@ -83,9 +83,9 @@ func (s shipStep) plan(ctx context.Context, tenantID tenant.ID, orderID string, 
 		if err != nil {
 			return shipPlan{}, fmt.Errorf("ship order stock: read batch %s: %w", o.BatchID, err)
 		}
-		if !b.HasExpiry() {
+		if gap := missingToSell(b); gap != nil {
 			// Unreachable through a reservation (one is refused on such a batch), kept as the rule.
-			return shipPlan{}, missingExpiry(b)
+			return shipPlan{}, gap
 		}
 		if w.IsPastPrintedExpiry(b.ExpiryDate()) {
 			return shipPlan{}, &holdFault{err: fmt.Errorf("%w: batch %s", batch.ErrExpired, o.BatchID), productID: o.ProductID.String(), batchID: o.BatchID.String()}
@@ -103,8 +103,8 @@ func (s shipStep) ship(ctx context.Context, tenantID tenant.ID, orderID string, 
 	for _, o := range plan.holds {
 		var releaseOnHand, shipOnHand int64
 		updErr := s.batches.UpdateByID(ctx, tenantID, o.BatchID, func(b *batch.Batch) (bool, error) {
-			if !b.HasExpiry() {
-				return false, missingExpiry(b)
+			if gap := missingToSell(b); gap != nil {
+				return false, gap
 			}
 			if merr := b.ApplyMovement(batch.MovementRelease, o.Quantity, now, plan.w.Today); merr != nil {
 				return false, merr

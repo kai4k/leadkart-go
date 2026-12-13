@@ -154,6 +154,12 @@ var ErrManufactureDateInFuture = errs.New(errs.KindInvalidInput, "batch", "manuf
 // expiry is filled (preflight M11).
 var ErrExpiryMissing = errs.New(errs.KindConflict, "batch", "batch has no expiry; it cannot be reserved or sold")
 
+// ErrBatchNumberMissing — the movement would reserve or sell units of a batch that has no batch number
+// (an imported batch: MARG's "no batch" row, owner 2026-12-14). The number is printed on every pharma
+// invoice, so nothing is reserved or shipped until a person sets it ([Batch.Fill]); its stock counts and
+// may be corrected, quarantined or written off meanwhile, as [ErrExpiryMissing].
+var ErrBatchNumberMissing = errs.New(errs.KindConflict, "batch", "batch has no batch number; it cannot be reserved or sold")
+
 // ErrConcurrencyConflict — the optimistic concurrency check failed:
 // another writer modified the batch between load + persist. Adapter
 // surfaces this; the application handler retries with the fresh row.
@@ -352,8 +358,22 @@ func (b *Batch) ProductID() product.ID { return b.productID }
 // TenantID returns the FK to [tenant.Tenant].
 func (b *Batch) TenantID() tenant.ID { return b.tenantID }
 
-// BatchNumber returns the manufacturer-supplied batch identifier.
+// BatchNumber returns the manufacturer-supplied batch identifier; "" only on an imported batch that
+// landed without one.
 func (b *Batch) BatchNumber() string { return b.batchNumber }
+
+// HasBatchNumber reports whether the batch carries its batch number; one without it takes stock in but
+// is never reserved or sold ([ErrBatchNumberMissing]).
+func (b *Batch) HasBatchNumber() bool { return b.batchNumber != "" }
+
+// Name is what a person knows the batch by: its batch number, or for an imported batch without one the
+// source key it landed under (MARG's <item>|<batch>|<expiry>|<mrp>), so a refusal still names it.
+func (b *Batch) Name() string {
+	if b.HasBatchNumber() {
+		return b.batchNumber
+	}
+	return b.origin.SourceKey
+}
 
 // ManufactureDate returns the date of manufacture (UTC, date-only semantics); the zero time when
 // the batch has none (it is optional on every batch).
@@ -505,6 +525,9 @@ func (b *Batch) IsPastPrintedExpiry(today time.Time) bool {
 func (b *Batch) ApplyMovement(movement MovementType, quantity int64, now, today time.Time) error {
 	if !movement.IsValid() {
 		return fmt.Errorf("%w: unknown movement type %q", ErrInvalid, movement)
+	}
+	if !b.HasBatchNumber() && sells(movement) {
+		return fmt.Errorf("%w: batch %s", ErrBatchNumberMissing, b.id)
 	}
 	if !b.HasExpiry() && sells(movement) {
 		return fmt.Errorf("%w: batch %s", ErrExpiryMissing, b.batchNumber)

@@ -71,7 +71,7 @@ LIMIT  sqlc.arg('limit');
 SELECT m.id, m.batch_id, m.product_id, m.tenant_id,
        m.type, m.quantity, m.quantity_on_hand_after,
        m.reason, m.actor_membership_id, m.source_reference,
-       m.occurred_at, m.operator_person_id, b.batch_number
+       m.occurred_at, m.operator_person_id, COALESCE(b.batch_number, '')::text AS batch_number
 FROM   inventory.stock_movements m
 JOIN   inventory.batches b ON b.id = m.batch_id AND b.tenant_id = m.tenant_id AND b.product_id = m.product_id
 WHERE  m.tenant_id = sqlc.arg('tenant_id')
@@ -145,15 +145,17 @@ AND    b.id IN (
                       END), 0) > 0
        );
 
--- name: FirstHeldBatchWithoutMRP :many
--- A batch the order still holds units on that carries no printed MRP (an imported batch): the
--- invoice prints each batch's MRP and checks the sale rate against it (Ruling 9), so Orders asks
--- this before it issues the invoice. Held is the rule of CountExpiredBatchesHeldByOrder. At most one
--- row, the lowest batch number, so the answer is stable.
-SELECT b.id, b.batch_number
+-- name: FirstHeldBatchMissingForInvoice :many
+-- A batch the order still holds units on that misses a field the invoice prints (an imported batch),
+-- and that field: its batch number (owner 2026-12-14), else its printed MRP (the invoice checks the sale
+-- rate against it, Ruling 9). Orders asks this before it issues the invoice. Held is the rule of
+-- CountExpiredBatchesHeldByOrder. At most one row, a missing number first, then the lowest batch number,
+-- so the answer is stable.
+SELECT b.id, COALESCE(b.batch_number, b.source_key, '')::text AS batch_number,
+       (CASE WHEN b.batch_number IS NULL THEN 'batch_number' ELSE 'mrp' END)::text AS missing_field
 FROM   inventory.batches b
 WHERE  b.tenant_id = $1
-AND    b.mrp_paise IS NULL
+AND    (b.batch_number IS NULL OR b.mrp_paise IS NULL)
 AND    b.id IN (
            SELECT m.batch_id
            FROM   inventory.stock_movements m
@@ -167,5 +169,5 @@ AND    b.id IN (
                           ELSE 0
                       END), 0) > 0
        )
-ORDER  BY b.batch_number, b.id
+ORDER  BY b.batch_number IS NOT NULL, b.batch_number, b.id
 LIMIT  1;

@@ -126,7 +126,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 	// an invoice is issued only on held batches with an MRP, by a company with its GSTIN and state, to a
 	// customer with a state, as each is recorded when it is issued (an imported record may lack one)
 	invoiceGuards := orderscommand.InvoiceOrderDeps{
-		Stock: stockGuard, MRP: bridges.HeldStockMRP{Held: inventoryquery.NewOrderHoldMRPHandler(heldStock)},
+		Stock: stockGuard, HeldGaps: bridges.HeldStockInvoiceGap{Held: inventoryquery.NewOrderHoldInvoiceGapHandler(heldStock)},
 		Parties: supplyStates, Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx),
 	}
 	// an order confirmed past a credit hold names its overrider (Identity's member directory, RCV-M27)

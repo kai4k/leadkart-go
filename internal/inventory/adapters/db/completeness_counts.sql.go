@@ -13,8 +13,9 @@ import (
 
 const completenessBatchCounts = `-- name: CompletenessBatchCounts :one
 SELECT count(*)::bigint AS records,
-       count(*) FILTER (WHERE b.expiry_date IS NULL OR b.mrp_paise IS NULL OR b.purchase_price_paise IS NULL
+       count(*) FILTER (WHERE b.batch_number IS NULL OR b.expiry_date IS NULL OR b.mrp_paise IS NULL OR b.purchase_price_paise IS NULL
                            OR b.manufacturer_name IS NULL OR b.manufacturing_licence_number IS NULL)::bigint AS incomplete,
+       count(DISTINCT b.product_id) FILTER (WHERE b.batch_number IS NULL)::bigint AS batch_number,
        count(DISTINCT b.product_id) FILTER (WHERE b.expiry_date IS NULL)::bigint AS expiry_date,
        count(DISTINCT b.product_id) FILTER (WHERE b.mrp_paise IS NULL)::bigint AS mrp,
        count(DISTINCT b.product_id) FILTER (WHERE b.purchase_price_paise IS NULL)::bigint AS purchase_price,
@@ -29,6 +30,7 @@ AND    p.is_active
 type CompletenessBatchCountsRow struct {
 	Records                    int64
 	Incomplete                 int64
+	BatchNumber                int64
 	ExpiryDate                 int64
 	Mrp                        int64
 	PurchasePrice              int64
@@ -47,6 +49,7 @@ func (q *Queries) CompletenessBatchCounts(ctx context.Context, tenantID pgtype.U
 	err := row.Scan(
 		&i.Records,
 		&i.Incomplete,
+		&i.BatchNumber,
 		&i.ExpiryDate,
 		&i.Mrp,
 		&i.PurchasePrice,

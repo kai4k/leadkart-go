@@ -65,53 +65,62 @@ type BatchRef struct {
 	Number string
 }
 
-// HeldMRPReader answers a batch an order still holds units on that carries no printed MRP.
-type HeldMRPReader interface {
-	FirstHeldBatchWithoutMRP(ctx context.Context, tenantID tenant.ID, orderRef string) (BatchRef, bool, error)
+// HeldGap is a batch an order holds that misses a field the invoice prints, and that field (batch_number or
+// mrp).
+type HeldGap struct {
+	Batch BatchRef
+	Field string
 }
 
-// OrderHoldMRPHandler answers Orders' pre-invoice question: does this order hold a batch without a
-// printed MRP (an imported batch)? The invoice prints each batch's MRP and checks the sale rate
-// against it, so such a batch is the gap that stops it (Ruling 9). The composition root binds Orders'
-// port to it; the read joins the invoice's transaction.
-type OrderHoldMRPHandler struct {
-	reader HeldMRPReader
+// HeldInvoiceGapReader answers a batch an order still holds units on that misses a field the invoice
+// prints: its batch number first, else its printed MRP.
+type HeldInvoiceGapReader interface {
+	FirstHeldBatchMissingForInvoice(ctx context.Context, tenantID tenant.ID, orderRef string) (HeldGap, bool, error)
 }
 
-// NewOrderHoldMRPHandler wires the handler.
-func NewOrderHoldMRPHandler(reader HeldMRPReader) OrderHoldMRPHandler {
+// OrderHoldInvoiceGapHandler answers Orders' pre-invoice question: does this order hold a batch without a
+// batch number (owner 2026-12-14: it is printed on every invoice) or a printed MRP (the sale rate is
+// checked against it, Ruling 9), an imported batch? Such a batch is the gap that stops the invoice. The
+// composition root binds Orders' port to it; the read joins the invoice's transaction.
+type OrderHoldInvoiceGapHandler struct {
+	reader HeldInvoiceGapReader
+}
+
+// NewOrderHoldInvoiceGapHandler wires the handler.
+func NewOrderHoldInvoiceGapHandler(reader HeldInvoiceGapReader) OrderHoldInvoiceGapHandler {
 	if reader == nil {
-		panic("query: NewOrderHoldMRPHandler reader required")
+		panic("query: NewOrderHoldInvoiceGapHandler reader required")
 	}
-	return OrderHoldMRPHandler{reader: reader}
+	return OrderHoldInvoiceGapHandler{reader: reader}
 }
 
-// OrderHoldMRPQuery is the input of [OrderHoldMRPHandler]: the company and the order (its id, the
+// OrderHoldInvoiceGapQuery is the input of [OrderHoldInvoiceGapHandler]: the company and the order (its id, the
 // movements' source reference).
-type OrderHoldMRPQuery struct {
+type OrderHoldInvoiceGapQuery struct {
 	TenantID tenant.ID
 	OrderID  string
 }
 
-// HeldWithoutMRP is the answer of [OrderHoldMRPHandler]: Found and the batch when the order holds
-// one without a printed MRP.
-type HeldWithoutMRP struct {
+// HeldInvoiceGap is the answer of [OrderHoldInvoiceGapHandler]: Found, the batch and the field it misses
+// when the order holds one without a batch number or a printed MRP.
+type HeldInvoiceGap struct {
 	Batch BatchRef
+	Field string
 	Found bool
 }
 
-// Handle answers the held batch without an MRP (the lowest batch number); Found is false when every
-// held batch has one, or the order holds nothing.
-func (h OrderHoldMRPHandler) Handle(ctx context.Context, q OrderHoldMRPQuery) (HeldWithoutMRP, error) {
+// Handle answers the held batch that misses a field the invoice prints (a missing batch number first,
+// then the lowest batch number); Found is false when every held batch has both, or the order holds nothing.
+func (h OrderHoldInvoiceGapHandler) Handle(ctx context.Context, q OrderHoldInvoiceGapQuery) (HeldInvoiceGap, error) {
 	if q.TenantID.IsZero() {
-		return HeldWithoutMRP{}, errors.New("order hold mrp: tenant id required")
+		return HeldInvoiceGap{}, errors.New("order hold invoice gap: tenant id required")
 	}
 	if q.OrderID == "" {
-		return HeldWithoutMRP{}, errors.New("order hold mrp: order id required")
+		return HeldInvoiceGap{}, errors.New("order hold invoice gap: order id required")
 	}
-	b, ok, err := h.reader.FirstHeldBatchWithoutMRP(ctx, q.TenantID, q.OrderID)
+	g, ok, err := h.reader.FirstHeldBatchMissingForInvoice(ctx, q.TenantID, q.OrderID)
 	if err != nil {
-		return HeldWithoutMRP{}, fmt.Errorf("order hold mrp: %w", err)
+		return HeldInvoiceGap{}, fmt.Errorf("order hold invoice gap: %w", err)
 	}
-	return HeldWithoutMRP{Batch: b, Found: ok}, nil
+	return HeldInvoiceGap{Batch: g.Batch, Field: g.Field, Found: ok}, nil
 }

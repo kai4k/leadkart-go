@@ -668,10 +668,11 @@ type InventoryAlertEmission struct {
 
 // Batch aggregate. Tenant-scoped, FORCE RLS. Composite-FK to products enforces same-tenant linkage. `version` column drives optimistic-concurrency retry.
 type InventoryBatch struct {
-	ID              pgtype.UUID
-	ProductID       pgtype.UUID
-	TenantID        pgtype.UUID
-	BatchNumber     string
+	ID        pgtype.UUID
+	ProductID pgtype.UUID
+	TenantID  pgtype.UUID
+	// The manufacturer's batch number, unique per product. NULL only on an imported batch that had none: it takes stock in but is never reserved or sold until the number is set.
+	BatchNumber     *string
 	ManufactureDate pgtype.Date
 	// Last day of the printed expiry month. NULL only on an imported batch that had none: such a batch takes stock in but is never reserved or sold.
 	ExpiryDate                 pgtype.Date

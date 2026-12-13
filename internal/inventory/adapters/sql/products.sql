@@ -97,8 +97,8 @@ LIMIT  sqlc.arg('limit');
 -- Read model for the product detail: the product row plus its stock buckets,
 -- in ONE statement (no per-product follow-up read). min_sellable is the ONE
 -- expiry bound (common/expiry.MinSellableExpiry): a batch is sellable exactly
--- when expiry_date >= min_sellable and it has an MRP; a batch without an expiry or an MRP (an
--- imported batch) is never sellable (FEFO leaves it out), so its free units are unsellable. The buckets sum to on-hand:
+-- when expiry_date >= min_sellable and it has an MRP and a batch number; a batch without an expiry, an
+-- MRP or a batch number (an imported batch) is never sellable (FEFO leaves it out), so its free units are unsellable. The buckets sum to on-hand:
 -- reserved + available + unsellable + quarantined. earliest_expiry is the
 -- soonest expiry among SELLABLE batches that hold stock; NULL when none does.
 -- RLS scopes both tables to the caller's tenant.
@@ -118,14 +118,15 @@ LEFT   JOIN LATERAL (
            SELECT SUM(b.quantity_on_hand)    AS stock_on_hand,
                   SUM(b.quantity_reserved)   AS stock_reserved,
                   SUM(b.quantity_quarantined) AS stock_quarantined,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL
                            THEN b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined ELSE 0 END) AS stock_available,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL THEN 0
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL THEN 0
                            ELSE b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined END) AS stock_unsellable,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL
                            THEN b.quantity_on_hand - b.quantity_quarantined ELSE 0 END) AS stock_sellable,
                   MIN(b.expiry_date) FILTER (WHERE b.expiry_date >= sqlc.arg('min_sellable')::date
                                               AND  b.mrp_paise IS NOT NULL
+                                              AND  b.batch_number IS NOT NULL
                                               AND  b.quantity_on_hand - b.quantity_quarantined > 0) AS earliest_expiry
            FROM   inventory.batches b
            WHERE  b.product_id = p.id
@@ -153,7 +154,7 @@ WHERE  p.id = sqlc.arg('id');
 --                        idx_batches_tenant_quarantined (C-7)
 --   missing              ''   a gap (completeness): a product field missing (dosage_form,
 --                        pack_size, hsn_code, gst_rate, drug_schedule), or batch.<field>: the
---                        product has a batch missing it (batch.expiry_date, batch.mrp,
+--                        product has a batch missing it (batch.batch_number, batch.expiry_date, batch.mrp,
 --                        batch.purchase_price, batch.manufacturer_name,
 --                        batch.manufacturing_licence_number). The port refuses any other value.
 --   expiring_filter      false; true = a sellable batch with stock whose LAST
@@ -162,8 +163,8 @@ WHERE  p.id = sqlc.arg('id');
 --                        (common/expiry.LatestExpiryBy(today + n days, N))
 --
 -- min_sellable is the ONE expiry bound (common/expiry.MinSellableExpiry): a
--- batch is sellable exactly when expiry_date >= min_sellable and it has an MRP (an imported
--- batch without either is never: FEFO leaves it out, preflight M12; its free units are
+-- batch is sellable exactly when expiry_date >= min_sellable and it has an MRP and a batch number (an
+-- imported batch without one is never: FEFO leaves it out, preflight M12; its free units are
 -- unsellable). The
 -- buckets sum to on-hand: reserved + available + unsellable + quarantined.
 SELECT p.id, p.tenant_id, p.sku, p.name, p.dosage_form, p.pack_size, p.hsn_code,
@@ -182,14 +183,15 @@ LEFT   JOIN LATERAL (
            SELECT SUM(b.quantity_on_hand)    AS stock_on_hand,
                   SUM(b.quantity_reserved)   AS stock_reserved,
                   SUM(b.quantity_quarantined) AS stock_quarantined,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL
                            THEN b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined ELSE 0 END) AS stock_available,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL THEN 0
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL THEN 0
                            ELSE b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined END) AS stock_unsellable,
-                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL
                            THEN b.quantity_on_hand - b.quantity_quarantined ELSE 0 END) AS stock_sellable,
                   MIN(b.expiry_date) FILTER (WHERE b.expiry_date >= sqlc.arg('min_sellable')::date
                                               AND  b.mrp_paise IS NOT NULL
+                                              AND  b.batch_number IS NOT NULL
                                               AND  b.quantity_on_hand - b.quantity_quarantined > 0) AS earliest_expiry
            FROM   inventory.batches b
            WHERE  b.product_id = p.id
@@ -231,6 +233,7 @@ AND    CASE sqlc.arg('missing')::text
                SELECT 1 FROM inventory.batches mb
                WHERE  mb.tenant_id = p.tenant_id AND mb.product_id = p.id
                AND    CASE sqlc.arg('missing')::text
+                          WHEN 'batch.batch_number'                 THEN mb.batch_number IS NULL
                           WHEN 'batch.expiry_date'                  THEN mb.expiry_date IS NULL
                           WHEN 'batch.mrp'                          THEN mb.mrp_paise IS NULL
                           WHEN 'batch.purchase_price'               THEN mb.purchase_price_paise IS NULL
@@ -247,7 +250,7 @@ LIMIT  sqlc.arg('limit');
 -- What the product master says each product sells for, for Orders' quotation pricing (price
 -- integrity: a quotation line's prices come from here, never from the caller). One statement for
 -- the whole quote. mrp_paise is the LOWEST printed MRP among the product's sellable batches — the
--- batches FEFO may allocate: free units (on hand less reserved less quarantined) and an expiry on
+-- batches FEFO may allocate: free units (on hand less reserved less quarantined), a batch number and an expiry on
 -- or after min_sellable, the one expiry bound (common/expiry.MinSellableExpiry) — so a rate that
 -- passes "sale <= MRP" here is at most the MRP of any pack that can ship (DPCO). 0 when the product
 -- has no sellable batch, or none of them carries an MRP (an imported batch); mrp_missing is the
@@ -271,6 +274,7 @@ LEFT   JOIN LATERAL (
            AND    sb.product_id  = p.id
            AND    sb.expiry_date >= sqlc.arg('min_sellable')::date
            AND    sb.quantity_on_hand - sb.quantity_reserved - sb.quantity_quarantined > 0
+           AND    sb.batch_number IS NOT NULL
        ) b ON true
 WHERE  p.tenant_id = sqlc.arg('tenant_id')
 AND    p.id = ANY(sqlc.arg('ids')::uuid[]);

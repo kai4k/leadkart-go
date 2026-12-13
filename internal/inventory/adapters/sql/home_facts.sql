@@ -11,7 +11,7 @@
 SELECT kind, batch_id, product_id, product_name, batch_number, expiry_date, quantity, total
 FROM (
     SELECT k.kind,
-           b.id AS batch_id, b.product_id, p.name AS product_name, b.batch_number, b.expiry_date,
+           b.id AS batch_id, b.product_id, p.name AS product_name, COALESCE(b.batch_number, '')::text AS batch_number, b.expiry_date,
            (b.quantity_on_hand - b.quantity_quarantined)::bigint AS quantity,
            (count(*) OVER (PARTITION BY k.kind))::bigint AS total,
            row_number() OVER (PARTITION BY k.kind ORDER BY b.expiry_date, b.id) AS rn
@@ -31,7 +31,7 @@ ORDER BY kind, rn;
 -- name: HomeStockHeld :many
 -- Batches with units set apart in quarantine ("not for sale"): the count in all and the
 -- first per_kind, soonest expiry first (idx_batches_tenant_held).
-SELECT b.id AS batch_id, b.product_id, p.name AS product_name, b.batch_number, b.expiry_date,
+SELECT b.id AS batch_id, b.product_id, p.name AS product_name, COALESCE(b.batch_number, '')::text AS batch_number, b.expiry_date,
        b.quantity_quarantined AS quantity,
        (count(*) OVER ())::bigint AS total
 FROM   inventory.batches b
@@ -43,7 +43,7 @@ LIMIT  sqlc.arg('per_kind');
 
 -- name: HomeStockLow :many
 -- Active products under their reorder level, counting only sellable units (on hand less
--- quarantined, expiry not before min_sellable, an MRP: what FEFO may reserve): how many in all and the lowest per_kind
+-- quarantined, expiry not before min_sellable, an MRP and a batch number: what FEFO may reserve): how many in all and the lowest per_kind
 -- first. Bounded by the products that carry a reorder level.
 SELECT product_id, product_name, stock_on_hand, reorder_level, total
 FROM (
@@ -57,6 +57,7 @@ FROM (
            AND b.quantity_on_hand - b.quantity_quarantined > 0
            AND b.expiry_date >= sqlc.arg('min_sellable')::date
            AND b.mrp_paise IS NOT NULL
+           AND b.batch_number IS NOT NULL
     WHERE  p.tenant_id = sqlc.arg('tenant_id')
     AND    p.is_active
     AND    p.reorder_level > 0

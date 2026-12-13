@@ -67,7 +67,7 @@ func TestIssueInvoice_CompanyWithoutState(t *testing.T) {
 // The place of supply is the buyer's recorded state, as it is when the invoice is issued.
 func TestIssueInvoice_BuyerWithoutState(t *testing.T) {
 	t.Parallel()
-	_, lead, err := issueWith(t, quotationtest.SupplyStates{NoCustomerState: true}, &fakeStockGuard{noMRP: &command.HeldBatch{ID: "b1", Number: "NB24"}})
+	_, lead, err := issueWith(t, quotationtest.SupplyStates{NoCustomerState: true}, &fakeStockGuard{noMRP: &command.HeldBatch{ID: "b1", Number: "NB24", Field: "mrp"}})
 	requireMissing(t, completeness.MissingError{Kind: completeness.KindCustomer, RecordID: lead, RecordName: quotationtest.CustomerName,
 		Field: "state_code", Action: completeness.ActionInvoicing}, err)
 }
@@ -76,7 +76,7 @@ func TestIssueInvoice_BuyerWithoutState(t *testing.T) {
 // and the sale rate is checked against it); it is named, before an expiry problem.
 func TestAllocate_BatchWithoutMRP(t *testing.T) {
 	t.Parallel()
-	stock := &fakeStockGuard{noMRP: &command.HeldBatch{ID: "b1", Number: "NB24"}, expired: true}
+	stock := &fakeStockGuard{noMRP: &command.HeldBatch{ID: "b1", Number: "NB24", Field: "mrp"}, expired: true}
 	_, _, err := issueWith(t, quotationtest.SupplyStates{}, stock)
 	requireMissing(t, completeness.MissingError{Kind: completeness.KindBatch, RecordID: "b1", RecordName: "NB24",
 		Field: "mrp", Action: completeness.ActionInvoicing}, err)
@@ -88,4 +88,14 @@ func TestIssueInvoice_CompleteRecordsIssue(t *testing.T) {
 	t.Parallel()
 	_, _, err := issueWith(t, quotationtest.SupplyStates{}, stockFresh())
 	require.NoError(t, err)
+}
+
+// Owner 2026-12-14: an imported batch without a batch number is never invoiced (the number is printed on
+// every pharma invoice); Inventory names the field the held batch misses, and the invoice refuses with it.
+func TestIssueInvoice_HeldBatchWithoutNumber(t *testing.T) {
+	t.Parallel()
+	stock := &fakeStockGuard{noMRP: &command.HeldBatch{ID: "b2", Number: "ITEM-1||2027-03|50.00", Field: "batch_number"}}
+	_, _, err := issueWith(t, quotationtest.SupplyStates{}, stock)
+	requireMissing(t, completeness.MissingError{Kind: completeness.KindBatch, RecordID: "b2", RecordName: "ITEM-1||2027-03|50.00",
+		Field: "batch_number", Action: completeness.ActionInvoicing}, err)
 }

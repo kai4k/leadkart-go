@@ -48,8 +48,8 @@ func (g *fakeStock) HoldsExpiredStock(context.Context, tenant.ID, order.ID) (boo
 	return g.expired, nil
 }
 
-// HeldBatchWithoutMRP: noMRP, else every held batch has its MRP.
-func (g *fakeStock) HeldBatchWithoutMRP(context.Context, tenant.ID, order.ID) (command.HeldBatch, bool, error) {
+// HeldBatchMissingForInvoice: noMRP, else every held batch has its MRP.
+func (g *fakeStock) HeldBatchMissingForInvoice(context.Context, tenant.ID, order.ID) (command.HeldBatch, bool, error) {
 	if g.noMRP != nil {
 		return *g.noMRP, true, nil
 	}
@@ -98,7 +98,7 @@ func newFixture(t *testing.T) *fixture {
 	newInvoiceID := func() invoice.ID { return invoice.ID(uuid.NewString()) }
 	newNoteID := func() creditnote.ID { return creditnote.ID(uuid.NewString()) }
 
-	invoiceOrder := command.NewInvoiceOrderHandler(uow, f.orders, f.invoices, alloc, command.InvoiceOrderDeps{Stock: f.stock, MRP: f.stock, Parties: quotationtest.SupplyStates{}, Terms: fakeTerms{}}, now, newInvoiceID)
+	invoiceOrder := command.NewInvoiceOrderHandler(uow, f.orders, f.invoices, alloc, command.InvoiceOrderDeps{Stock: f.stock, HeldGaps: f.stock, Parties: quotationtest.SupplyStates{}, Terms: fakeTerms{}}, now, newInvoiceID)
 	attach := command.NewAttachConsignmentHandler(f.orders)
 	deliver := command.NewMarkOrderDeliveredHandler(f.orders, now)
 	mint := command.NewMintCreditNoteHandler(uow, f.notes, f.invoices, f.orders, alloc, now, newNoteID)
@@ -345,7 +345,7 @@ func TestAutoInvoice_ReplayAcks(t *testing.T) {
 func TestAutoInvoice_MissingFieldIsNonRetryable(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.stock.noMRP = &command.HeldBatch{ID: uuid.NewString(), Number: "NB24"}
+	f.stock.noMRP = &command.HeldBatch{ID: uuid.NewString(), Number: "NB24", Field: "mrp"}
 	err := f.autoInvoice.Handle(t.Context(), &integrationevents.OrderPackedV1{
 		OrderID: f.orderID.String(), TenantIDClaim: uuid.MustParse(f.tenantID.String()),
 		BoxCount: 2, WeightGrams: 1500, CarrierName: "BlueDart",

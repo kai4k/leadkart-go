@@ -286,7 +286,7 @@ func (r *batchRows) add(p db.UpdateBatchWithVersionCheckParams) {
 	a.QuantitiesOnHand = append(a.QuantitiesOnHand, p.QuantityOnHand)
 	a.Versions = append(a.Versions, p.Version)
 	a.UpdatedAts = append(a.UpdatedAts, p.UpdatedAt)
-	a.BatchNumbers = append(a.BatchNumbers, p.BatchNumber)
+	a.BatchNumbers = append(a.BatchNumbers, derefText(p.BatchNumber))
 	a.ManufacturerNames = append(a.ManufacturerNames, derefText(p.ManufacturerName))
 	a.ManufacturingLicenceNumbers = append(a.ManufacturingLicenceNumbers, derefText(p.ManufacturingLicenceNumber))
 	a.QuantitiesReserved = append(a.QuantitiesReserved, p.QuantityReserved)

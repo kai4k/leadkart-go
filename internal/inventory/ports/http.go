@@ -660,7 +660,8 @@ func handleFillBatch(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		fill := batch.Fill{
-			MRPPaise: req.MRPPaise, PurchasePricePaise: req.PurchasePricePaise,
+			BatchNumber: req.BatchNumber,
+			MRPPaise:    req.MRPPaise, PurchasePricePaise: req.PurchasePricePaise,
 			ManufacturerName: req.ManufacturerName, ManufacturingLicenceNumber: req.ManufacturingLicenceNumber,
 			ManufactureDate: req.ManufactureDate,
 		}
@@ -682,6 +683,8 @@ func handleFillBatch(log *slog.Logger, a app.Application) http.Handler {
 			MapErr: func(w http.ResponseWriter, err error) {
 				switch {
 				case completenesshttp.WriteAlreadySet(w, err, batchFillMembers):
+				case errors.Is(err, batch.ErrBatchNumberTaken):
+					httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeAlreadyExists, "batch_number already exists for this product")
 				case errors.Is(err, batch.ErrManufactureDateInFuture):
 					httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
 						map[string][]string{"manufacture_date": {ruleInFuture}})
@@ -1015,7 +1018,7 @@ func batchViewToDto(v query.BatchView) BatchDto {
 		ID:                         v.ID,
 		ProductID:                  v.ProductID,
 		TenantID:                   v.TenantID,
-		BatchNumber:                v.BatchNumber,
+		BatchNumber:                textOrNil(v.BatchNumber),
 		ManufactureDate:            timeOrNil(v.ManufactureDate),
 		ExpiryMonth:                month,
 		ExpiryDate:                 timeOrNil(v.ExpiryDate),

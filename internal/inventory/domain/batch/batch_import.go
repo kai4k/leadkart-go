@@ -19,6 +19,10 @@ import (
 
 // The field codes of the batch gaps, in the order [Batch.MissingFields] lists them.
 const (
+	// FieldBatchNumber is missing only on an imported batch (MARG's "no batch" row, owner 2026-12-14): the
+	// number is printed on every invoice, so such a batch is never reserved or sold until a person sets
+	// it ([ErrBatchNumberMissing]).
+	FieldBatchNumber                = "batch_number"
 	FieldExpiryDate                 = "expiry_date"
 	FieldMRP                        = "mrp"
 	FieldPurchasePrice              = "purchase_price"
@@ -30,11 +34,11 @@ const (
 
 // GapFields is every field a batch may miss, in the order [Batch.MissingFields] lists them.
 func GapFields() []string {
-	return []string{FieldExpiryDate, FieldMRP, FieldPurchasePrice, FieldManufacturerName, FieldManufacturingLicenceNumber}
+	return []string{FieldBatchNumber, FieldExpiryDate, FieldMRP, FieldPurchasePrice, FieldManufacturerName, FieldManufacturingLicenceNumber}
 }
 
-// ImportSpec is one batch row of a workbook import, as the import handler read it. Only the
-// batch number is required.
+// ImportSpec is one batch row of a workbook import, as the import handler read it. Every printed
+// value may be missing, the batch number too.
 type ImportSpec struct {
 	BatchNumber string
 	// ExpiryDate is the last day of the printed month; ManufactureDate any day before it. The
@@ -102,8 +106,8 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 	return spec, notes
 }
 
-// NewImported constructs a batch a workbook import created: only the batch number is required, every
-// printed field may be missing ([Batch.MissingFields] names them); a value that is present must
+// NewImported constructs a batch a workbook import created: every printed field may be missing, the
+// batch number too ([Batch.MissingFields] names them); a value that is present must
 // be valid ([NormaliseImport] drops the invalid ones first). It starts with no stock (the import
 // takes the opening stock in as an inbound movement). It records no domain event: the import
 // emits one integration event per committed chunk, never one per batch. actor and operator are
@@ -122,10 +126,7 @@ func NewImported(id ID, productID product.ID, tenantID tenant.ID, actor membersh
 	if err := completeness.CheckAuthor(actor.String(), operator); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	bn := strings.TrimSpace(spec.BatchNumber)
-	if bn == "" {
-		return nil, fmt.Errorf("%w: batch_number required", ErrInvalid)
-	}
+	bn := strings.TrimSpace(spec.BatchNumber) // "" is a gap ([FieldBatchNumber]); one over its bound is invalid
 	var texts [3]string
 	for i, f := range []struct {
 		field, in string
@@ -194,6 +195,7 @@ func (b *Batch) MissingFields() []completeness.Gap {
 		field   string
 		missing bool
 	}{
+		{FieldBatchNumber, !b.HasBatchNumber()},
 		{FieldExpiryDate, !b.HasExpiry()},
 		{FieldMRP, !b.hasMRP},
 		{FieldPurchasePrice, !b.hasPurchasePrice},
@@ -209,6 +211,9 @@ func (b *Batch) MissingFields() []completeness.Gap {
 
 // Fill sets missing printed fields; nil leaves a field alone.
 type Fill struct {
+	// BatchNumber is set once on an imported batch that landed without one; unique per product (the
+	// repository answers [ErrBatchNumberTaken]).
+	BatchNumber                                  *string
 	ExpiryDate, ManufactureDate                  *time.Time
 	ManufacturerName, ManufacturingLicenceNumber *string
 	MRPPaise, PurchasePricePaise                 *int64
@@ -257,6 +262,7 @@ func (b *Batch) Fill(actorID membership.ID, f Fill, now time.Time) error {
 		dst      *string
 		maxChars int
 	}{
+		{FieldBatchNumber, f.BatchNumber, b.batchNumber, &next.batchNumber, BatchNumberMaxLen},
 		{FieldManufacturerName, f.ManufacturerName, b.manufacturerName, &next.manufacturerName, ManufacturerNameMaxLen},
 		{FieldManufacturingLicenceNumber, f.ManufacturingLicenceNumber, b.manufacturingLicenceNumber, &next.manufacturingLicenceNumber, ManufacturingLicenceMax},
 	} {

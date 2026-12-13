@@ -62,7 +62,7 @@ const homeStockExpiry = `-- name: HomeStockExpiry :many
 SELECT kind, batch_id, product_id, product_name, batch_number, expiry_date, quantity, total
 FROM (
     SELECT k.kind,
-           b.id AS batch_id, b.product_id, p.name AS product_name, b.batch_number, b.expiry_date,
+           b.id AS batch_id, b.product_id, p.name AS product_name, COALESCE(b.batch_number, '')::text AS batch_number, b.expiry_date,
            (b.quantity_on_hand - b.quantity_quarantined)::bigint AS quantity,
            (count(*) OVER (PARTITION BY k.kind))::bigint AS total,
            row_number() OVER (PARTITION BY k.kind ORDER BY b.expiry_date, b.id) AS rn
@@ -141,7 +141,7 @@ func (q *Queries) HomeStockExpiry(ctx context.Context, arg HomeStockExpiryParams
 }
 
 const homeStockHeld = `-- name: HomeStockHeld :many
-SELECT b.id AS batch_id, b.product_id, p.name AS product_name, b.batch_number, b.expiry_date,
+SELECT b.id AS batch_id, b.product_id, p.name AS product_name, COALESCE(b.batch_number, '')::text AS batch_number, b.expiry_date,
        b.quantity_quarantined AS quantity,
        (count(*) OVER ())::bigint AS total
 FROM   inventory.batches b
@@ -210,6 +210,7 @@ FROM (
            AND b.quantity_on_hand - b.quantity_quarantined > 0
            AND b.expiry_date >= $1::date
            AND b.mrp_paise IS NOT NULL
+           AND b.batch_number IS NOT NULL
     WHERE  p.tenant_id = $2
     AND    p.is_active
     AND    p.reorder_level > 0
@@ -235,7 +236,7 @@ type HomeStockLowRow struct {
 }
 
 // Active products under their reorder level, counting only sellable units (on hand less
-// quarantined, expiry not before min_sellable, an MRP: what FEFO may reserve): how many in all and the lowest per_kind
+// quarantined, expiry not before min_sellable, an MRP and a batch number: what FEFO may reserve): how many in all and the lowest per_kind
 // first. Bounded by the products that carry a reorder level.
 func (q *Queries) HomeStockLow(ctx context.Context, arg HomeStockLowParams) ([]HomeStockLowRow, error) {
 	rows, err := q.db.Query(ctx, homeStockLow, arg.MinSellable, arg.TenantID, arg.PerKind)

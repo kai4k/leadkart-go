@@ -132,7 +132,7 @@ func TestBatchDto_CarriesMissingFields(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &got))
 	require.JSONEq(t, `[{"field":"expiry_date","blocks":["selling"]}]`, string(got["missing_fields"]))
 	require.JSONEq(t, "true", string(got["incomplete"]))
-	for _, nullable := range []string{"manufacture_date", "expiry_month", "expiry_date", "manufacturer_name", "manufacturing_licence_number",
+	for _, nullable := range []string{"batch_number", "manufacture_date", "expiry_month", "expiry_date", "manufacturer_name", "manufacturing_licence_number",
 		"mrp_paise", "purchase_price_paise", "supplier_id", "last_sellable_day"} {
 		require.JSONEq(t, "null", string(got[nullable]), nullable)
 	}
@@ -144,4 +144,55 @@ func gapFields(gaps []completeness.Gap) []string {
 		out = append(out, g.Field)
 	}
 	return out
+}
+
+// The batch edit sets a number the import left missing, once; a number another batch of the
+// product has answers 409, as create does; a batch that has one refuses another.
+func TestInventoryHTTP_PatchBatchSetsAMissingNumber(t *testing.T) {
+	t.Parallel()
+	tid := uuid.NewString()
+	repo := batchtest.NewFakeRepository()
+	pid := product.ID(uuid.NewString())
+	at := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	numbered, err := batch.NewImported(batch.ID(uuid.NewString()), pid, tenant.ID(tid), "", uuid.New(),
+		bulkimport.Origin{ImportID: uuid.New(), SourceKey: "k1"}, batch.ImportSpec{BatchNumber: "NB1"}, at)
+	require.NoError(t, err)
+	numberless, err := batch.NewImported(batch.ID(uuid.NewString()), pid, tenant.ID(tid), "", uuid.New(),
+		bulkimport.Origin{ImportID: uuid.New(), SourceKey: "k2"}, batch.ImportSpec{}, at)
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(t.Context(), numbered))
+	require.NoError(t, repo.Add(t.Context(), numberless))
+	window := policytest.Default()
+	clock := func() time.Time { return at }
+	a := app.Application{
+		Commands: app.Commands{FillBatch: command.NewFillBatchHandler(repo, window, clock)},
+		Queries:  app.Queries{GetBatch: query.NewGetBatchHandler(repo, window, clock)},
+	}
+	manage, read := permission.IdentityPermissions.Inventory.Stock.Manage, permission.IdentityPermissions.Inventory.Stock.Read
+	patch := func(body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		r := importRequest(t, http.MethodPatch, "/", body, tid, manage, read)
+		r.SetPathValue("batchId", numberless.ID().String())
+		handleFillBatch(discardLog(), a).ServeHTTP(rec, r)
+		return rec
+	}
+
+	rec := patch(`{"batch_number":"NB1"}`)
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	var p struct{ Error string }
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
+	require.Equal(t, "already_exists", p.Error)
+
+	rec = patch(`{"batch_number":" NB2 "}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var dto BatchDto
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &dto))
+	require.NotNil(t, dto.BatchNumber)
+	require.Equal(t, "NB2", *dto.BatchNumber)
+	require.NotContains(t, gapFields(dto.MissingFields), "batch_number")
+
+	rec = patch(`{"batch_number":"NB3"}`)
+	require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
+	require.Equal(t, "field_already_set", p.Error)
 }
