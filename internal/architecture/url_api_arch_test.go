@@ -412,6 +412,7 @@ func TestArch_NoByXPathLookups(t *testing.T) {
 	t.Parallel()
 
 	byXRE := regexp.MustCompile(`/by-[a-z-]+/\{`)
+	// arch-relaxation: TestArch_NoByXPathLookups | /api/v1/tenants/by-slug/{slug} keeps its path shape for the v0.2 FE contract (ADR 0052; removal in v0.4+).
 	grandfathered := map[string]bool{
 		"/api/v1/tenants/by-slug/{slug}": true,
 	}
