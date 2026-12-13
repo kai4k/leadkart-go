@@ -67,7 +67,7 @@ func (r *ProductRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, 
 
 func (r *ProductRepository) updateOnTx(ctx context.Context, tx pgx.Tx, id product.ID, updateFn func(*product.Product) (bool, error)) error {
 	q := r.q.WithTx(tx)
-	p, err := loadProduct(ctx, q, id)
+	p, err := loadProductForUpdate(ctx, q, id)
 	if err != nil {
 		return err
 	}
@@ -171,6 +171,21 @@ func (r *ProductRepository) ListPage(ctx context.Context, tenantID tenant.ID, fi
 
 // ----- Helpers ---------------------------------------------------------------
 
+func loadProductForUpdate(ctx context.Context, q *db.Queries, id product.ID) (*product.Product, error) {
+	uid, err := uuid.Parse(id.String())
+	if err != nil {
+		return nil, fmt.Errorf("product repo: parse id %q: %w", id, err)
+	}
+	row, err := q.GetProductByIDForUpdate(ctx, pgconv.PgUUID(uid))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, product.ErrNotFound
+		}
+		return nil, fmt.Errorf("product repo: lock by id: %w", err)
+	}
+	return rowToProduct(db.InventoryProduct(row))
+}
+
 func loadProduct(ctx context.Context, q *db.Queries, id product.ID) (*product.Product, error) {
 	uid, err := uuid.Parse(id.String())
 	if err != nil {
@@ -251,11 +266,27 @@ func insertProductRow(ctx context.Context, q *db.Queries, p *product.Product) er
 }
 
 func persistProductState(ctx context.Context, q *db.Queries, p *product.Product) error {
+	arg, err := productUpdateParams(p)
+	if err != nil {
+		return err
+	}
+	err = q.UpdateProduct(ctx, arg)
+	if err != nil {
+		if isSKUUniqueViolation(err) {
+			return product.ErrSKUTaken
+		}
+		return fmt.Errorf("product repo: update: %w", err)
+	}
+	return nil
+}
+
+// productUpdateParams is the whole state of p as the UPDATE writes it.
+func productUpdateParams(p *product.Product) (db.UpdateProductParams, error) {
 	pid, err := uuid.Parse(p.ID().String())
 	if err != nil {
-		return fmt.Errorf("product repo: parse id: %w", err)
+		return db.UpdateProductParams{}, fmt.Errorf("product repo: parse id: %w", err)
 	}
-	err = q.UpdateProduct(ctx, db.UpdateProductParams{
+	return db.UpdateProductParams{
 		ID:           pgconv.PgUUID(pid),
 		Name:         p.Name(),
 		GstRateBps:   gstRateColumn(p),
@@ -276,14 +307,8 @@ func persistProductState(ctx context.Context, q *db.Queries, p *product.Product)
 		Composition:              p.Composition(),
 		StorageCondition:         p.StorageCondition(),
 		DrugScheduleClassID:      optionalUUID(p.DrugScheduleClassID()),
-	})
-	if err != nil {
-		if isSKUUniqueViolation(err) {
-			return product.ErrSKUTaken
-		}
-		return fmt.Errorf("product repo: update: %w", err)
-	}
-	return nil
+		PendingMakerKey:          pgconv.ZeroToNil(p.PendingMakerKey()),
+	}, nil
 }
 
 func rowToProduct(row db.InventoryProduct) (*product.Product, error) {
@@ -313,6 +338,7 @@ func rowToProduct(row db.InventoryProduct) (*product.Product, error) {
 		StorageCondition:         row.StorageCondition,
 		DrugScheduleClassID:      uuidString(row.DrugScheduleClassID),
 		Origin:                   originFromColumns(row.ImportID, row.SourceKey),
+		PendingMakerKey:          derefText(row.PendingMakerKey),
 		CreatedAt:                pgconv.TimeFromPg(row.CreatedAt),
 		UpdatedAt:                pgconv.TimeFromPg(row.UpdatedAt),
 	}), nil
@@ -468,7 +494,7 @@ func insertProductsParams(tenantID tenant.ID, ps []*product.Product) (db.InsertP
 		ExpiryAlertThresholdDays: make([]int32, 0, n), DefaultSaleRatePaise: make([]int64, 0, n),
 		Compositions: make([]string, 0, n), DrugScheduleClassIds: make([]pgtype.UUID, 0, n),
 		CreatedByMembershipIds: make([]pgtype.UUID, 0, n), OperatorPersonIds: make([]pgtype.UUID, 0, n),
-		ImportIds: make([]pgtype.UUID, 0, n), SourceKeys: make([]string, 0, n), CreatedAts: make([]pgtype.Timestamptz, 0, n),
+		ImportIds: make([]pgtype.UUID, 0, n), SourceKeys: make([]string, 0, n), PendingMakerKeys: make([]string, 0, n), CreatedAts: make([]pgtype.Timestamptz, 0, n),
 	}
 	var events []any
 	for _, p := range ps {
@@ -518,6 +544,7 @@ func insertProductsParams(tenantID tenant.ID, ps []*product.Product) (db.InsertP
 			key = *sourceKey
 		}
 		rows.SourceKeys = append(rows.SourceKeys, key)
+		rows.PendingMakerKeys = append(rows.PendingMakerKeys, p.PendingMakerKey())
 		rows.CreatedAts = append(rows.CreatedAts, pgconv.PgRequiredTimestamp(p.CreatedAt()))
 	}
 	return rows, events, nil
@@ -570,6 +597,36 @@ func (r *ProductRepository) ListIDsBySKU(ctx context.Context, tenantID tenant.ID
 		}
 		for _, row := range rows {
 			out[row.Sku] = product.ID(pgconv.UUIDFromPg(row.ID).String())
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListIDsByPendingMakerKeys satisfies [product.Repository]: the tenant's products waiting on one of keys
+// as their maker, grouped by key (oldest first), in the ambient unit of work or a tenant-scoped read of
+// its own.
+func (r *ProductRepository) ListIDsByPendingMakerKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string][]product.ID, error) {
+	out := make(map[string][]product.ID, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("product repo: %w", err)
+	}
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListProductIDsByPendingMakerKeys(ctx, db.ListProductIDsByPendingMakerKeysParams{TenantID: tid, Keys: keys})
+		if qerr != nil {
+			return fmt.Errorf("product repo: list ids by pending maker key: %w", qerr)
+		}
+		for _, row := range rows {
+			if row.PendingMakerKey != nil {
+				out[*row.PendingMakerKey] = append(out[*row.PendingMakerKey], product.ID(pgconv.UUIDFromPg(row.ID).String()))
+			}
 		}
 		return nil
 	})

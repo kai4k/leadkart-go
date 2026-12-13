@@ -33,6 +33,9 @@ type Commands struct {
 	// serves no import route.
 	ImportProducts *command.ImportProductsHandler
 	ImportBatches  *command.ImportBatchesHandler
+	// LinkMakers links the products that named a supplier as their maker before it landed, when it lands (the
+	// maker relink subscriber; ADR 0081/0084). Nil until the composition root wires it.
+	LinkMakers *command.LinkMakersHandler
 }
 
 // Queries aggregates all Inventory query handlers.

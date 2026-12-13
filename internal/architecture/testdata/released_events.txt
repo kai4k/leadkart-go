@@ -1018,6 +1018,7 @@ inventory.batches_imported.v1 retried[].waiting_for.source_key string required
 inventory.batches_imported.v1 retry boolean optional
 inventory.batches_imported.v1 tenant_id string required
 inventory.batches_registered.v1 $ object required
+inventory.batches_registered.v1 created_by_membership_id string optional
 inventory.batches_registered.v1 import_id string optional
 inventory.batches_registered.v1 items array required
 inventory.batches_registered.v1 items[] object required
@@ -1125,6 +1126,7 @@ inventory.products_imported.v1 retried[].waiting_for.source_key string required
 inventory.products_imported.v1 retry boolean optional
 inventory.products_imported.v1 tenant_id string required
 inventory.products_registered.v1 $ object required
+inventory.products_registered.v1 created_by_membership_id string optional
 inventory.products_registered.v1 import_id string optional
 inventory.products_registered.v1 items array required
 inventory.products_registered.v1 items[] object required

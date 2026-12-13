@@ -78,6 +78,21 @@ type Repository interface {
 	// landed it. An import reads it to find a row it already landed. Joins the ambient unit of work.
 	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]Keyed, error)
 
+	// ListIDsByPendingMakerKeys answers the products of the tenant still waiting on one of keys as the
+	// supplier source key their import named as the maker ([Product.PendingMakerKey]), grouped by key,
+	// oldest first. The maker relink reads it when a supplier lands. Joins the ambient unit of work.
+	ListIDsByPendingMakerKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string][]ID, error)
+
+	// ListPendingMakerKeys answers the distinct keys the products ids still wait on (none for a product that
+	// waits on nothing). Joins the ambient unit of work.
+	ListPendingMakerKeys(ctx context.Context, tenantID tenant.ID, ids []ID) ([]string, error)
+
+	// UpdateByIDs is [Repository.UpdateByID] for many products of the tenant in ONE transaction: it
+	// locks them (in id order), calls updateFn on each, persists the ones that answer (true, nil) in one
+	// round trip and drains their events together. (_, err) rolls back all. An id that is not the tenant's
+	// is skipped.
+	UpdateByIDs(ctx context.Context, tenantID tenant.ID, ids []ID, updateFn func(*Product) (bool, error)) error
+
 	// UpdateByID loads (scoped to tenantID), calls updateFn, and persists + emits events in one tx.
 	// updateFn returns (true, nil) to commit, (false, nil) to abort, (_, err) to roll back.
 	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, updateFn func(*Product) (bool, error)) error

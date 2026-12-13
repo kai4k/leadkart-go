@@ -331,11 +331,24 @@ func insertBatchRow(ctx context.Context, q *db.Queries, b *batch.Batch) error {
 // persistBatchState writes mutable Batch state with WHERE version=$expected
 // and bumps version. Returns rows-affected so the caller can detect 0 → conflict.
 func persistBatchState(ctx context.Context, q *db.Queries, b *batch.Batch, expectedVersion int64) (int64, error) {
+	arg, err := batchUpdateParams(b, expectedVersion)
+	if err != nil {
+		return 0, err
+	}
+	rowsAffected, err := q.UpdateBatchWithVersionCheck(ctx, arg)
+	if err != nil {
+		return 0, fmt.Errorf("batch repo: update: %w", err)
+	}
+	return rowsAffected, nil
+}
+
+// batchUpdateParams is the whole state of b as the versioned UPDATE writes it.
+func batchUpdateParams(b *batch.Batch, expectedVersion int64) (db.UpdateBatchWithVersionCheckParams, error) {
 	bid, err := uuid.Parse(b.ID().String())
 	if err != nil {
-		return 0, fmt.Errorf("batch repo: parse id: %w", err)
+		return db.UpdateBatchWithVersionCheckParams{}, fmt.Errorf("batch repo: parse id: %w", err)
 	}
-	rowsAffected, err := q.UpdateBatchWithVersionCheck(ctx, db.UpdateBatchWithVersionCheckParams{
+	return db.UpdateBatchWithVersionCheckParams{
 		ID:                         pgconv.PgUUID(bid),
 		QuantityOnHand:             b.QuantityOnHand(),
 		QuantityReserved:           b.QuantityReserved(),
@@ -350,11 +363,9 @@ func persistBatchState(ctx context.Context, q *db.Queries, b *batch.Batch, expec
 		ExpiryDate:                 pgconv.PgDate(b.ExpiryDate()),
 		ManufactureDate:            pgconv.PgDate(b.ManufactureDate()),
 		VersionExpected:            expectedVersion,
-	})
-	if err != nil {
-		return 0, fmt.Errorf("batch repo: update: %w", err)
-	}
-	return rowsAffected, nil
+		SupplierID:                 optionalUUID(b.SupplierID()),
+		PendingMakerKey:            pgconv.ZeroToNil(b.PendingMakerKey()),
+	}, nil
 }
 
 func drainBatchEvents(ctx context.Context, tx pgx.Tx, b *batch.Batch) error {
@@ -396,6 +407,7 @@ func rowToBatch(row db.InventoryBatch) (*batch.Batch, error) {
 		CreatedBy:                  membership.ID(uuidString(row.CreatedByMembershipID)),
 		OperatorPersonID:           pgconv.UUIDFromPg(row.OperatorPersonID),
 		Origin:                     originFromColumns(row.ImportID, row.SourceKey),
+		PendingMakerKey:            derefText(row.PendingMakerKey),
 		QuantityOnHand:             row.QuantityOnHand,
 		QuantityReserved:           row.QuantityReserved,
 		QuantityQuarantined:        row.QuantityQuarantined,
@@ -523,7 +535,7 @@ func insertBatchesParams(tenantID tenant.ID, bs []*batch.Batch) (db.InsertBatche
 		MrpPaise: make([]int64, 0, n), PurchasePricePaise: make([]int64, 0, n), SupplierIds: make([]pgtype.UUID, 0, n),
 		CreatedByMembershipIds: make([]pgtype.UUID, 0, n), OperatorPersonIds: make([]pgtype.UUID, 0, n),
 		QuantitiesOnHand: make([]int64, 0, n), Versions: make([]int64, 0, n),
-		ImportIds: make([]pgtype.UUID, 0, n), SourceKeys: make([]string, 0, n), CreatedAts: make([]pgtype.Timestamptz, 0, n),
+		ImportIds: make([]pgtype.UUID, 0, n), SourceKeys: make([]string, 0, n), PendingMakerKeys: make([]string, 0, n), CreatedAts: make([]pgtype.Timestamptz, 0, n),
 	}
 	var events []any
 	amount := func(v int64, ok bool) int64 {
@@ -574,6 +586,7 @@ func insertBatchesParams(tenantID tenant.ID, bs []*batch.Batch) (db.InsertBatche
 			key = *sourceKey
 		}
 		rows.SourceKeys = append(rows.SourceKeys, key)
+		rows.PendingMakerKeys = append(rows.PendingMakerKeys, b.PendingMakerKey())
 		rows.CreatedAts = append(rows.CreatedAts, pgconv.PgRequiredTimestamp(b.CreatedAt()))
 	}
 	return rows, events, nil

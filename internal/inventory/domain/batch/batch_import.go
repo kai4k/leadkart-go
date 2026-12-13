@@ -45,6 +45,9 @@ type ImportSpec struct {
 	ManufacturerName, ManufacturingLicenceNumber, SupplierID string
 	// MRPPaise and PurchasePricePaise are nil when the row has none.
 	MRPPaise, PurchasePricePaise *int64
+	// PendingMakerKey is the source key of the supplier the row named as its maker when that supplier had not
+	// landed: [Batch.LinkMaker] links it when it does. "" when the maker linked or none was named.
+	PendingMakerKey string
 }
 
 // NormaliseImport drops each invalid optional value of spec, noting it, and trims the text it
@@ -74,6 +77,12 @@ func NormaliseImport(spec ImportSpec) (ImportSpec, []completeness.Note) {
 	}
 	text(FieldManufacturerName, &spec.ManufacturerName, ManufacturerNameMaxLen)
 	text(FieldManufacturingLicenceNumber, &spec.ManufacturingLicenceNumber, ManufacturingLicenceMax)
+	// a key too long or with a NUL names no supplier: nothing to wait on, and no note
+	if k := strings.TrimSpace(spec.PendingMakerKey); textlimit.Chars("pending_maker_key", k, bulkimport.MaxSourceKeyRunes) != nil {
+		spec.PendingMakerKey = ""
+	} else {
+		spec.PendingMakerKey = k
+	}
 	if s := strings.TrimSpace(spec.SupplierID); s != "" {
 		if _, err := uuid.Parse(s); err != nil {
 			drop("supplier_id", completeness.NoteInvalid, spec.SupplierID)
@@ -147,7 +156,8 @@ func NewImported(id ID, productID product.ID, tenantID tenant.ID, actor membersh
 		id: id, productID: productID, tenantID: tenantID, batchNumber: texts[0],
 		manufactureDate: utcOrZero(spec.ManufactureDate), expiryDate: utcOrZero(spec.ExpiryDate),
 		manufacturerName: texts[1], manufacturingLicenceNumber: texts[2], supplierID: supplier,
-		createdBy: actor, operatorPersonID: operator, origin: origin,
+		pendingMakerKey: strings.TrimSpace(spec.PendingMakerKey),
+		createdBy:       actor, operatorPersonID: operator, origin: origin,
 		createdAt: now.UTC(), updatedAt: now.UTC(),
 	}
 	if err := checkMoney(spec.MRPPaise, spec.PurchasePricePaise); err != nil {
@@ -260,7 +270,12 @@ func (b *Batch) Fill(actorID membership.ID, f Fill, now time.Time) error {
 		if err := textlimit.Chars(t.field, v, t.maxChars); err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
-		note(t.field, t.cur != "", t.cur == v, func() { *t.dst = v })
+		note(t.field, t.cur != "", t.cur == v, func() {
+			*t.dst = v
+			if t.field == FieldManufacturerName {
+				next.pendingMakerKey = "" // a person named the maker; a licence alone does not
+			}
+		})
 	}
 	for _, m := range []struct {
 		field string
@@ -298,4 +313,54 @@ func (b *Batch) Fill(actorID membership.ID, f Fill, now time.Time) error {
 		Fields: filled, At: b.updatedAt,
 	})
 	return nil
+}
+
+// PendingMakerKey is the source key of the supplier an import named as this batch's maker before the
+// supplier landed; "" when the maker linked, a person named it, or the row named none.
+func (b *Batch) PendingMakerKey() string { return b.pendingMakerKey }
+
+// LinkMaker links the maker an import named, now that its supplier landed: when supplierKey is the key
+// the batch still waits on, it sets what [ImportSpec.Normalise] sets for a landed supplier, no more: the
+// supplier id (when none is set), the maker's name when the batch has none, and the manufacturing licence
+// only beside the same maker (no name, or the supplier's, case ignored), so a printed name or licence
+// stands. The wait ends. It is a no-op, never an error, for any other key and for a batch no key waits on
+// (made by hand, already linked, or whose maker name a person filled: [Batch.Fill] of the name ends the wait, of the licence alone does not), so a
+// redelivered event changes nothing and a hand edit always wins. A change bumps the version and records a
+// [FilledEvent] naming what was set, by actorID (empty for LeadKart staff). Reports whether the batch changed.
+func (b *Batch) LinkMaker(supplierKey string, maker MakerFacts, actorID membership.ID, now time.Time) (bool, error) {
+	if b.pendingMakerKey == "" || b.pendingMakerKey != supplierKey || maker.Link != MakerLanded {
+		return false, nil
+	}
+	name := strings.TrimSpace(maker.Name)
+	licence := strings.TrimSpace(maker.MfgLicence)
+	if err := textlimit.Chars(FieldManufacturerName, name, ManufacturerNameMaxLen); err != nil {
+		return false, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if err := textlimit.Chars(FieldManufacturingLicenceNumber, licence, ManufacturingLicenceMax); err != nil {
+		return false, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if err := validateUUID("supplier_id", maker.SupplierID); err != nil {
+		return false, err
+	}
+	var set []string
+	sameMaker := b.manufacturerName == "" || strings.EqualFold(b.manufacturerName, name)
+	if b.supplierID == "" {
+		b.supplierID = maker.SupplierID
+		set = append(set, "supplier_id")
+	}
+	if b.manufacturerName == "" && name != "" {
+		b.manufacturerName = name
+		set = append(set, FieldManufacturerName)
+	}
+	if sameMaker && b.manufacturingLicenceNumber == "" && licence != "" {
+		b.manufacturingLicenceNumber = licence
+		set = append(set, FieldManufacturingLicenceNumber)
+	}
+	b.pendingMakerKey = ""
+	b.version++
+	b.updatedAt = now.UTC()
+	if len(set) > 0 {
+		b.recordEvent(FilledEvent{BatchID: b.id, ProductID: b.productID, TenantID: b.tenantID, ActorID: actorID, Fields: set, At: b.updatedAt})
+	}
+	return true, nil
 }

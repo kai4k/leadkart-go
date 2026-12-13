@@ -131,6 +131,8 @@ func AuditMiddleware(writer *audit.Writer, log *slog.Logger) message.HandlerMidd
 	return func(h message.HandlerFunc) message.HandlerFunc {
 		return func(msg *message.Message) ([]*message.Message, error) {
 			start := time.Now()
+			ctx, slot := withAuditSlot(msg.Context())
+			msg.SetContext(ctx)
 			out, err := h(msg)
 			duration := time.Since(start)
 
@@ -142,6 +144,7 @@ func AuditMiddleware(writer *audit.Writer, log *slog.Logger) message.HandlerMidd
 				OccurredAtUTC: parseTimeHeader(msg.Metadata.Get(HeaderOccurredAt)),
 				Duration:      duration,
 				Succeeded:     err == nil,
+				Payload:       slot.read(),
 				// Per ADR 0056: propagate the RFC 8693 actor claim from
 				// Watermill metadata onto the audit row. Malformed
 				// UUIDs are dropped to uuid.Nil — audit-log outage MUST

@@ -82,5 +82,7 @@ func wireInventory(deps hostDeps) inventoryapp.Application {
 	importBatches := inventorycommand.NewImportBatchesHandler(tx, batches, products, movements, policyReplica, supplierFacts,
 		deps.HeldRows, inventoryadapters.NewOutboxEnqueuer(), time.Now, newBatchID, newMovementID, ids.NewV7)
 	inventory.Commands.ImportProducts, inventory.Commands.ImportBatches = &importProducts, &importBatches
+	linkMakers := inventorycommand.NewLinkMakersHandler(products, batches, supplierFacts, time.Now)
+	inventory.Commands.LinkMakers = &linkMakers
 	return inventory
 }

@@ -344,6 +344,10 @@ func (h ImportBatchesHandler) clashes(ctx context.Context, tid tenant.ID, rows [
 func (h ImportBatchesHandler) build(c chunkMeta, w batch.SaleWindow, r ImportBatchRow, maker func(makerRef) (SupplierFact, batch.MakerLink), d *batchDraft) ([]completeness.Note, error) {
 	printed, notes := batchSpec(r)
 	f, link := maker(makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.ManufacturerName)})
+	if link != batch.MakerLanded {
+		// the supplier it names has not landed: the batch waits on its key (as a product does, import_products.go)
+		printed.PendingMakerKey = trimmed(r.ManufacturerKey)
+	}
 	spec, dropped := printed.Normalise(batch.MakerFacts{Link: link, SupplierID: f.ID, Name: f.Name, MfgLicence: f.MfgLicence})
 	notes = append(notes, dropped...)
 	d.makerFills = spec.MakerFills

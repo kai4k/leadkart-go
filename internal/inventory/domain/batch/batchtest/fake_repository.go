@@ -41,6 +41,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -341,4 +342,63 @@ func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.
 		}
 	}
 	return out, nil
+}
+
+// ListIDsByPendingMakerKeys answers the tenant's batches waiting on one of keys, by key, in id order.
+func (r *FakeRepository) ListIDsByPendingMakerKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string][]batch.ID, error) {
+	want := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		want[k] = true
+	}
+	var waiting []*batch.Batch
+	for _, b := range r.Batches {
+		if b.TenantID() == tenantID && want[b.PendingMakerKey()] {
+			waiting = append(waiting, b)
+		}
+	}
+	slices.SortFunc(waiting, func(a, b *batch.Batch) int { return strings.Compare(a.ID().String(), b.ID().String()) })
+	out := map[string][]batch.ID{}
+	for _, b := range waiting {
+		out[b.PendingMakerKey()] = append(out[b.PendingMakerKey()], b.ID())
+	}
+	return out, nil
+}
+
+// ListPendingMakerKeys answers the distinct keys the batches ids still wait on.
+func (r *FakeRepository) ListPendingMakerKeys(_ context.Context, tenantID tenant.ID, ids []batch.ID) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	for _, id := range ids {
+		if b, ok := r.Batches[id]; ok && b.TenantID() == tenantID && b.PendingMakerKey() != "" && !seen[b.PendingMakerKey()] {
+			seen[b.PendingMakerKey()] = true
+			out = append(out, b.PendingMakerKey())
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// UpdateByIDs runs updateFn on each of the tenant's batches in ids (id order), as the SQL adapter does
+// in one transaction; an error stops at once (the SQL adapter rolls all back, the fake keeps what ran).
+func (r *FakeRepository) UpdateByIDs(_ context.Context, tenantID tenant.ID, ids []batch.ID, fn func(*batch.Batch) (bool, error)) error {
+	r.UpdateCalls++
+	if r.UpdateErr != nil {
+		return r.UpdateErr
+	}
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	for _, id := range sorted {
+		b, ok := r.Batches[id]
+		if !ok || b.TenantID() != tenantID {
+			continue
+		}
+		commit, err := fn(b)
+		if err != nil {
+			return err
+		}
+		if commit {
+			_ = b.PullEvents()
+		}
+	}
+	return nil
 }

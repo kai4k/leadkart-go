@@ -154,7 +154,10 @@ type Product struct {
 	// hasGSTRate is false for an imported product without a rate (gst_rate is missing).
 	hasGSTRate   bool
 	manufacturer string
-	isActive     bool
+	// pendingMakerKey is the source key of the supplier an import named as the maker before it landed; set by
+	// the import, cleared when [Product.LinkMaker] links it or a person sets the maker by hand. "" otherwise.
+	pendingMakerKey string
+	isActive        bool
 	// ownBrand is whether the company sells it under its own brand; nil when not known.
 	ownBrand                 *bool
 	reorderLevel             int
@@ -416,6 +419,7 @@ func (p *Product) Update(actorID membership.ID, spec UpdateSpec, now time.Time) 
 		}
 		if m != p.manufacturer {
 			p.manufacturer = m
+			p.pendingMakerKey = "" // a hand edit settles the maker for good
 			changed = append(changed, "manufacturer")
 		}
 	}
@@ -626,9 +630,11 @@ type Snapshot struct {
 	PackSize   string
 	HSNCode    string
 	// GSTRateBps is nil for a product without a rate.
-	GSTRateBps               *int
-	Manufacturer             string
-	IsActive                 bool
+	GSTRateBps   *int
+	Manufacturer string
+	IsActive     bool
+	// PendingMakerKey is the source key of an imported maker not yet linked; "" otherwise.
+	PendingMakerKey          string
 	ReorderLevel             int
 	ExpiryAlertThresholdDays int
 	ProductCategory          string
@@ -668,6 +674,7 @@ func UnmarshalFromDB(s Snapshot) *Product {
 		operatorPersonID:         s.OperatorPersonID,
 		origin:                   s.Origin,
 		manufacturer:             s.Manufacturer,
+		pendingMakerKey:          s.PendingMakerKey,
 		isActive:                 s.IsActive,
 		reorderLevel:             s.ReorderLevel,
 		expiryAlertThresholdDays: s.ExpiryAlertThresholdDays,

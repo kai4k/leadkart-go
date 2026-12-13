@@ -70,6 +70,12 @@ func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverR
 	// Inventory's own transaction (design 2026-12-12 section 4.2.3).
 	inventoryHeldReleasedSub := wireInventoryImports(deps, inventoryPolicyReplica)
 
+	// purchase.suppliers_imported.v1 -> the products that named a landed supplier as their maker are
+	// linked to it (Inventory changes its own products; Purchase never calls Inventory).
+	inventoryMakerRelinkSub := inventorysubscribers.NewMakerRelinkSubscriber(
+		inventorycommand.NewLinkMakersHandler(inventoryadapters.NewProductRepository(pool, tx), inventoryadapters.NewBatchRepository(pool, tx),
+			bridges.SupplierFacts{Suppliers: purchasequery.NewSupplierFactsHandler(purchaseadapters.NewReader(pool, tx))}, deps.Now), logger)
+
 	// Inventory expiry + reorder daily scans (BRD §6.5) — emit alert events
 	// for batches nearing expiry / products below reorder level.
 	inventoryAlertScan := inventoryadapters.NewAlertScanRepository(pool, tx)
@@ -83,7 +89,8 @@ func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverR
 		return moduleWiring{}, nil, fmt.Errorf("register inventory reorder scan worker: %w", err)
 	}
 	return moduleWiring{
-		handlers: inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub, inventoryHeldReleasedSub, inventoryDispatchStartedSub, inventoryReceiptRecordedSub, inventoryNoteRecordedSub),
+		handlers: append(inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub, inventoryHeldReleasedSub, inventoryDispatchStartedSub, inventoryReceiptRecordedSub, inventoryNoteRecordedSub),
+			inventorysubscribers.MakerRelinkHandlers(inventoryMakerRelinkSub)...),
 		// 00:30 at the market default offset, and at worker start; the ledger makes a re-run a no-op.
 		periodics: []*river.PeriodicJob{inventoryjobs.ExpiryPeriodicJob(), inventoryjobs.ReorderPeriodicJob()},
 	}, inventoryRescanEnqueuer, nil

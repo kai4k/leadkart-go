@@ -37,7 +37,7 @@ SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
        product_category,
        gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
        own_brand, operator_person_id,
-       import_id, source_key
+       import_id, source_key, pending_maker_key
 FROM   inventory.products
 WHERE  id = $1;
 
@@ -64,7 +64,8 @@ SET    name                        = $2,
        drug_schedule_class_id      = $15,
        dosage_form                 = sqlc.narg(dosage_form),
        pack_size                   = sqlc.narg(pack_size),
-       hsn_code                    = sqlc.narg(hsn_code)
+       hsn_code                    = sqlc.narg(hsn_code),
+       pending_maker_key           = sqlc.narg(pending_maker_key)
 WHERE  id = $1;
 
 -- name: ListProductsByTenantPage :many
@@ -80,7 +81,7 @@ SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
        product_category,
        gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
        own_brand, operator_person_id,
-       import_id, source_key
+       import_id, source_key, pending_maker_key
 FROM   inventory.products
 WHERE  tenant_id = $1
 AND    (NOT sqlc.arg(active_only)::boolean OR is_active = true)
@@ -303,13 +304,13 @@ INSERT INTO inventory.products (
     id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, gst_rate_id,
     manufacturer, is_active, own_brand, product_category, expiry_alert_threshold_days,
     default_sale_rate_paise, composition, drug_schedule_class_id, created_by_membership_id, operator_person_id,
-    import_id, source_key, created_at, updated_at
+    import_id, source_key, pending_maker_key, created_at, updated_at
 )
 SELECT u.id, sqlc.arg(tenant_id)::uuid, u.sku, u.name, NULLIF(u.dosage_form, ''), NULLIF(u.pack_size, ''),
        NULLIF(u.hsn_code, ''), NULLIF(u.gst_rate_bps, -1), u.gst_rate_id,
        u.manufacturer, u.is_active, NULLIF(u.own_brand, '')::boolean, u.product_category, u.expiry_alert_threshold_days,
        u.default_sale_rate_paise, u.composition, u.drug_schedule_class_id, u.created_by_membership_id, u.operator_person_id,
-       u.import_id, NULLIF(u.source_key, ''), u.created_at, u.created_at
+       u.import_id, NULLIF(u.source_key, ''), NULLIF(u.pending_maker_key, ''), u.created_at, u.created_at
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(skus)::text[]) AS sku,
                unnest(sqlc.arg(names)::text[]) AS name,
@@ -330,6 +331,7 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(operator_person_ids)::uuid[]) AS operator_person_id,
                unnest(sqlc.arg(import_ids)::uuid[]) AS import_id,
                unnest(sqlc.arg(source_keys)::text[]) AS source_key,
+               unnest(sqlc.arg(pending_maker_keys)::text[]) AS pending_maker_key,
                unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at) AS u;
 
 -- name: ListProductIDsBySKUs :many
@@ -367,3 +369,100 @@ CROSS  JOIN LATERAL (
     WHERE  tenant_id = sqlc.arg('tenant_id') AND id = x.id
     LIMIT  1
 ) p;
+
+-- name: ListProductIDsByPendingMakerKeys :many
+-- The products of the company still waiting on one of the supplier source keys asked (their import
+-- named the maker before its supplier landed): the relink of a landed supplier. Bounded by the keys a
+-- chunk lands; served by idx_products_pending_maker_key.
+SELECT id, pending_maker_key
+FROM   inventory.products
+WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
+AND    pending_maker_key = ANY(sqlc.arg(keys)::text[])
+ORDER  BY created_at, id;
+
+-- name: GetProductByIDForUpdate :one
+-- Column order MUST match GetProductByID. The row lock of the UpdateByID path (TDL UpdateFn): a
+-- concurrent read-modify-write of the product (a hand edit, the maker relink) waits here until the
+-- holder commits, so neither writes its stale copy over the other.
+SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
+       gst_rate_bps, manufacturer, is_active,
+       created_at, updated_at,
+       created_by_membership_id, reorder_level, expiry_alert_threshold_days,
+       product_category,
+       gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
+       own_brand, operator_person_id,
+       import_id, source_key, pending_maker_key
+FROM   inventory.products
+WHERE  id = $1
+FOR UPDATE;
+
+-- name: ListProductsForUpdate :many
+-- The products asked, locked in id order (one fixed order, so two writers of overlapping sets cannot
+-- deadlock): the load of UpdateByIDs. Column order MUST match GetProductByID.
+SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
+       gst_rate_bps, manufacturer, is_active,
+       created_at, updated_at,
+       created_by_membership_id, reorder_level, expiry_alert_threshold_days,
+       product_category,
+       gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
+       own_brand, operator_person_id,
+       import_id, source_key, pending_maker_key
+FROM   inventory.products
+WHERE  id = ANY(sqlc.arg(ids)::uuid[])
+ORDER  BY id
+FOR UPDATE;
+
+-- name: UpdateProductsMany :exec
+-- UpdateProduct for many products in one statement (the whole state of each, as UpdateProduct writes it):
+-- UPDATE ... FROM unnest, the pattern of InsertProducts. A missing optional value travels as the array's
+-- neutral element and is stored NULL: '' for dosage form, pack size, HSN and the pending maker key, -1 for
+-- the rate; the uuid array carries NULLs. The rows are locked FOR UPDATE by ListProductsForUpdate in the
+-- same transaction.
+UPDATE inventory.products p
+SET    name                        = u.name,
+       gst_rate_bps                = NULLIF(u.gst_rate_bps, -1),
+       manufacturer                = u.manufacturer,
+       is_active                   = u.is_active,
+       updated_at                  = u.updated_at,
+       reorder_level               = u.reorder_level,
+       expiry_alert_threshold_days = u.expiry_alert_threshold_days,
+       product_category            = u.product_category,
+       gst_rate_id                 = u.gst_rate_id,
+       default_sale_rate_paise     = u.default_sale_rate_paise,
+       generic_name                = u.generic_name,
+       composition                 = u.composition,
+       storage_condition           = u.storage_condition,
+       drug_schedule_class_id      = u.drug_schedule_class_id,
+       dosage_form                 = NULLIF(u.dosage_form, ''),
+       pack_size                   = NULLIF(u.pack_size, ''),
+       hsn_code                    = NULLIF(u.hsn_code, ''),
+       pending_maker_key           = NULLIF(u.pending_maker_key, '')
+FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
+               unnest(sqlc.arg(names)::text[]) AS name,
+               unnest(sqlc.arg(gst_rate_bps)::int[]) AS gst_rate_bps,
+               unnest(sqlc.arg(manufacturers)::text[]) AS manufacturer,
+               unnest(sqlc.arg(is_active)::boolean[]) AS is_active,
+               unnest(sqlc.arg(updated_ats)::timestamptz[]) AS updated_at,
+               unnest(sqlc.arg(reorder_levels)::int[]) AS reorder_level,
+               unnest(sqlc.arg(expiry_alert_threshold_days)::int[]) AS expiry_alert_threshold_days,
+               unnest(sqlc.arg(product_categories)::text[]) AS product_category,
+               unnest(sqlc.arg(gst_rate_ids)::uuid[]) AS gst_rate_id,
+               unnest(sqlc.arg(default_sale_rate_paise)::bigint[]) AS default_sale_rate_paise,
+               unnest(sqlc.arg(generic_names)::text[]) AS generic_name,
+               unnest(sqlc.arg(compositions)::text[]) AS composition,
+               unnest(sqlc.arg(storage_conditions)::text[]) AS storage_condition,
+               unnest(sqlc.arg(drug_schedule_class_ids)::uuid[]) AS drug_schedule_class_id,
+               unnest(sqlc.arg(dosage_forms)::text[]) AS dosage_form,
+               unnest(sqlc.arg(pack_sizes)::text[]) AS pack_size,
+               unnest(sqlc.arg(hsn_codes)::text[]) AS hsn_code,
+               unnest(sqlc.arg(pending_maker_keys)::text[]) AS pending_maker_key) AS u
+WHERE  p.id = u.id;
+
+-- name: ListPendingMakerKeysOfProducts :many
+-- The distinct keys the products asked still wait on (a chunk's own commit asks whether its products
+-- name a supplier that has landed meanwhile).
+SELECT DISTINCT pending_maker_key
+FROM   inventory.products
+WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
+AND    id = ANY(sqlc.arg(ids)::uuid[])
+AND    pending_maker_key IS NOT NULL;

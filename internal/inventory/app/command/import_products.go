@@ -217,6 +217,10 @@ func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulki
 		spec, notes := productSpec(versioned.Policy, r, drafts[i].sku)
 		if f, link := maker(makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.Manufacturer)}); link == batch.MakerLanded {
 			spec.Manufacturer = f.Name
+		} else {
+			// the supplier it names has not landed (its row is held, or it is not in the workbook yet): the
+			// product waits on its key, and the relink subscriber links it when that supplier lands
+			spec.PendingMakerKey = trimmed(r.ManufacturerKey)
 		}
 		spec, dropped := product.NormaliseImport(spec)
 		origin, err := bulkimport.NewOrigin(c.importID, r.Key)

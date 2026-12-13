@@ -215,6 +215,9 @@ type Batch struct {
 	// supplierID is the supplier an import resolved the manufacturer to; "" when none
 	// (a soft reference: the supplier lives in Purchase).
 	supplierID string
+	// pendingMakerKey is the source key of the supplier an import named as the maker before it landed; ended
+	// by [Batch.LinkMaker] or by a person naming the maker ([Batch.Fill]). "" otherwise.
+	pendingMakerKey string
 	// createdBy is the member who created the record (by hand or by import); operatorPersonID the
 	// LeadKart staff person who imported it inside operator scope (ADR 0080). Exactly one is set.
 	createdBy        membership.ID
@@ -685,6 +688,8 @@ type Snapshot struct {
 	MRPPaise           *int64
 	PurchasePricePaise *int64
 	SupplierID         string
+	// PendingMakerKey is the key of an imported maker not yet linked; "" otherwise.
+	PendingMakerKey string
 	// CreatedBy and OperatorPersonID are the author of an imported batch; both zero otherwise.
 	CreatedBy        membership.ID
 	OperatorPersonID uuid.UUID
@@ -711,6 +716,7 @@ func UnmarshalFromDB(s Snapshot) *Batch {
 		manufacturerName:           s.ManufacturerName,
 		manufacturingLicenceNumber: s.ManufacturingLicenceNumber,
 		supplierID:                 s.SupplierID,
+		pendingMakerKey:            s.PendingMakerKey,
 		createdBy:                  s.CreatedBy,
 		operatorPersonID:           s.OperatorPersonID,
 		origin:                     s.Origin,

@@ -70,10 +70,10 @@ func (r *ProductFactsReader) ProductNames(ctx context.Context, tenantID tenant.I
 }
 
 // uuidsOf is the ids that are UUIDs: any other cannot be a product of ours.
-func uuidsOf(ids []string) []pgtype.UUID {
+func uuidsOf[T ~string](ids []T) []pgtype.UUID {
 	out := make([]pgtype.UUID, 0, len(ids))
 	for _, s := range ids {
-		if u, err := uuid.Parse(s); err == nil {
+		if u, err := uuid.Parse(string(s)); err == nil {
 			out = append(out, pgconv.PgUUID(u))
 		}
 	}

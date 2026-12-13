@@ -330,3 +330,19 @@ func TestImportProducts_OffSlabPercentIsIncomplete(t *testing.T) {
 	_, has := w.stored(t, res.Rows[0].ID).GSTRateBps()
 	require.False(t, has)
 }
+
+func TestImportProducts_AMakerKeyNotYetLandedIsKeptToLinkLater(t *testing.T) {
+	t.Parallel()
+	medisun := command.SupplierFact{ID: uuid.NewString(), Name: "Medisun Labs"}
+	w := newProductWorld(t, commercepolicy.DrugScheduleOptional, medisun)
+	w.suppliers.keys["S1"] = medisun.ID
+	res := w.commit(t,
+		productRow("1001", "LANDED", gst("5"), maker("", "S1")),
+		productRow("1002", "HELD", gst("5"), maker("Printed Name", " S9 ")),
+		productRow("1003", "NO KEY", gst("5"), maker("Printed Name", "")))
+	require.Empty(t, w.stored(t, res.Rows[0].ID).PendingMakerKey(), "a maker that landed is linked: nothing waits")
+	held := w.stored(t, res.Rows[1].ID)
+	require.Equal(t, "S9", held.PendingMakerKey(), "the key the row named, trimmed")
+	require.Equal(t, "Printed Name", held.Manufacturer(), "the printed text stands until the supplier lands")
+	require.Empty(t, w.stored(t, res.Rows[2].ID).PendingMakerKey(), "a name alone has no key to wait on")
+}

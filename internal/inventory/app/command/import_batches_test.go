@@ -377,3 +377,22 @@ func TestImportBatches_UsesTheOneInboundRule(t *testing.T) {
 	require.Empty(t, w.movementsOf(res.Rows[0].ID))
 	require.Zero(t, w.stored(t, res.Rows[0].ID).QuantityOnHand())
 }
+
+func TestImportBatches_AMakerKeyNotYetLandedIsKeptToLinkLater(t *testing.T) {
+	t.Parallel()
+	medisun := command.SupplierFact{ID: uuid.NewString(), Name: "Medisun Labs", MfgLicence: "ML-1"}
+	w := newBatchWorld(t, medisun)
+	w.suppliers.keys["S1"] = medisun.ID
+	res := w.commit(t,
+		batchRow("B1", "1001", "NB1", batchMaker("", "S1", "")),
+		batchRow("B2", "1001", "NB2", batchMaker("", " S9 ", "")),
+		batchRow("B3", "1001", "NB3", batchMaker("Printed", "", "")))
+	require.Empty(t, w.stored(t, res.Rows[0].ID).PendingMakerKey(), "a maker that landed is linked: nothing waits")
+	require.Equal(t, medisun.ID, w.stored(t, res.Rows[0].ID).SupplierID())
+	held := w.stored(t, res.Rows[1].ID)
+	require.Equal(t, "S9", held.PendingMakerKey(), "the key the row named, trimmed")
+	require.Empty(t, held.SupplierID())
+	require.Empty(t, w.stored(t, res.Rows[2].ID).PendingMakerKey(), "a name alone has no key to wait on")
+}
+
+func fieldsOfBatch(b *batch.Batch) []string { return completeness.Fields(b.MissingFields()) }
