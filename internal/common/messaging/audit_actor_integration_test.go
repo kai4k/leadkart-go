@@ -134,3 +134,58 @@ func TestAuditMiddleware_FailureStoresAStableCodeNotTheRawError(t *testing.T) {
 		t.Fatalf("failure_reason leaks the raw error: %q", *failure)
 	}
 }
+
+// A handler names what it changed in the message's audit row: AnnotateAudit fills a slot the middleware
+// reads after the handler returns, so the row carries the handler's name and its details, and is told
+// apart from another module's row for the same message.
+func TestAuditMiddleware_CarriesWhatTheHandlerAnnotated(t *testing.T) {
+	pool := inboxFixture(t)
+	pubsub := gochannel.NewGoChannel(gochannel.Config{}, watermill.NewSlogLogger(silentLog()))
+	t.Cleanup(func() { _ = pubsub.Close() })
+	r, err := messaging.NewRouter(messaging.Deps{
+		Subscriber: pubsub, Publisher: pubsub, Logger: silentLog(),
+		IdempotencyInbox: messaging.NewIdempotentReceiver(pool),
+		AuditWriter:      audit.NewWriter(pool, silentLog(), time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now),
+		CloseTimeout:     2 * time.Second,
+		Retry:            messaging.RetryConfig{MaxRetries: 1, InitialInterval: 10 * time.Millisecond, MaxInterval: 50 * time.Millisecond, Multiplier: 2.0},
+	})
+	if err != nil {
+		t.Fatalf("NewRouter: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	r.AddSubscriber("annotated", "test.annotated.topic", func(ctx context.Context, _ string, _ *message.Message) error {
+		messaging.AnnotateAudit(ctx, "test.subscribers.Annotated", map[string]any{"changed": []string{"p1", "p2"}})
+		return nil
+	})
+	t.Cleanup(runRouter(t, r))
+
+	action := "test.annotated." + uuid.NewString() + ".v1"
+	msg := message.NewMessage(uuid.NewString(), []byte(`{}`))
+	msg.Metadata.Set(messaging.HeaderEventType, action)
+	if err := pubsub.Publish("test.annotated.topic", msg); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	waitAuditRow(t, pool, action)
+	row, _ := audittest.RowByAction(t, pool, action)
+	for _, want := range []string{`"handler"`, "test.subscribers.Annotated", `"changed"`, "p1", "p2"} {
+		if !strings.Contains(string(row.Payload), want) {
+			t.Fatalf("audit payload %s lacks %q", row.Payload, want)
+		}
+	}
+}
+
+func TestAuditMiddleware_AHandlerThatAnnotatesNothingLeavesNoPayload(t *testing.T) {
+	pool := inboxFixture(t)
+	pubsub := auditRouter(t, pool, "test.plain.topic", nil)
+	action := "test.plain." + uuid.NewString() + ".v1"
+	msg := message.NewMessage(uuid.NewString(), []byte(`{}`))
+	msg.Metadata.Set(messaging.HeaderEventType, action)
+	if err := pubsub.Publish("test.plain.topic", msg); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	waitAuditRow(t, pool, action)
+	if row, _ := audittest.RowByAction(t, pool, action); row.Payload != nil {
+		t.Fatalf("audit payload = %s, want none", row.Payload)
+	}
+}
