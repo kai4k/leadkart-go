@@ -1,0 +1,4 @@
+package command
+
+// TODO: one ticketless TODO is enough to fail: there is no budget.
+func ship() {}

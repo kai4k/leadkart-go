@@ -1,20 +1,19 @@
-// ratchet_test_helpers_test.go — the ratchet every conformance gate of the 2026-12-12 plan
-// starts in (Task 0.4).
+// gate_helpers_test.go — how a conformance gate of the 2026-12-12 plan runs (Task 0.4; strict since
+// Task X5).
 //
-// A ratcheted gate is a checker: it walks a tree and reports findings, each one a stable key
-// (a repo-relative slash path, optionally ":" and a symbol; never a line number, so an edit
-// that moves code does not churn the list). The gate runs the checker twice:
+// A gate is a checker: it walks a tree and reports findings, each one a stable key (a
+// repo-relative slash path, optionally ":" and a symbol; never a line number, so a fixture's
+// lists do not churn when code moves). The gate runs the checker twice:
 //
 //   - against its negative fixture, testdata/negative/<TestArch_Name>/, a small tree that
 //     mirrors the repo layout with sources named *.go.txt (so neither the Go tool nor the
 //     other gates' walkers ever read them); the checker must report every key the fixture's
 //     want.txt lists, and none its optional unwanted.txt lists (what the gate must allow);
-//   - against the repo, where a finding fails unless its key is listed in
-//     testdata/ratchet/<TestArch_Name>/<module>.txt (module = "cmd", "common" or the
-//     internal module's name).
+//   - against the repo, where every finding fails.
 //
-// The lists only shrink: TestArch_RatchetEntriesAreLive fails on a line that no longer names
-// a violation, so fixing one forces its line out in the same commit.
+// There is no ratchet, no known-findings file and no ceiling (Task X5): a gate the tree fails is
+// fixed in the code. The fixture lists are the proof that a gate bites and what it must allow,
+// never a list of tolerated repo findings.
 
 package architecture_test
 
@@ -36,7 +35,7 @@ import (
 // fixtureExt is the extension of a negative fixture's Go sources.
 const fixtureExt = ".go.txt"
 
-// finding is one violation a ratcheted gate reports.
+// finding is one violation a gate reports.
 type finding struct {
 	key string // stable: repo-relative slash path, optionally ":" + symbol
 	msg string // why, for the failure message
@@ -45,37 +44,34 @@ type finding struct {
 // gateCheck walks the tree at root, reading Go sources whose names end in ext.
 type gateCheck func(t *testing.T, root, ext string) []finding
 
-// ratchetedGates lists every ratcheted gate by its test name. TestArch_RatchetEntriesAreLive
-// re-runs each against the repo; a ratchet directory not named here fails.
-func ratchetedGates() map[string]gateCheck {
-	return map[string]gateCheck{
-		"TestArch_BridgesImportOnlyQueriesAndPorts":     checkBridgesImportOnlyQueriesAndPorts,
-		"TestArch_CmdHoldsNoSQL":                        checkCmdHoldsNoSQL,
-		"TestArch_BridgesLiveInOnePackage":              checkBridgesLiveInOnePackage,
-		"TestArch_CommonPackagesAreClassified":          checkCommonPackagesAreClassified,
-		"TestArch_KernelLeavesArePure":                  checkKernelLeavesArePure,
-		"TestArch_PortsOnlyHelpersImportedFromPorts":    checkPortsOnlyHelpersImportedFromPorts,
-		"TestArch_TDL_RepositoryGrammar":                checkRepositoryGrammar,
-		"TestArch_NoActionDiscriminatorInEvents":        checkNoActionDiscriminatorInEvents,
-		"TestArch_ImportableAggregatesRecordRegistered": checkImportableAggregatesRecordRegistered,
-		"TestArch_CatalogueIsForTheSchemaGateOnly":      checkCatalogueIsForTheSchemaGateOnly,
-		"TestArch_EventTypesLiveInIntegrationEvents":    checkEventTypesLiveInIntegrationEvents,
-		"TestArch_QueryHandlersReadThroughReadModels":   checkQueryHandlersReadThroughReadModels,
-		"TestArch_NoTimeNowInPorts":                     checkNoTimeNowInPorts,
-		"TestArch_NoNilNowDefault":                      checkNoNilNowDefault,
-		"TestArch_EveryDomainPackageHasTests":           checkEveryDomainPackageHasTests,
-		"TestArch_EveryHandlerHasTestFile":              checkEveryHandlerHasTestFile,
-		"TestArch_AppFilesUnder400Lines":                checkAppFilesUnder400Lines,
-		"TestArch_NoInfoLogOnHandlerSuccessPath":        checkNoInfoLogOnHandlerSuccessPath,
-	}
-}
-
-// runRatchetedGate proves the checker against its negative fixture, then holds the repo to
-// the gate's ratchet.
-func runRatchetedGate(t *testing.T, gate string, check gateCheck) {
+// runGate proves the checker against its negative fixture, then fails on every finding it
+// reports on the repo.
+func runGate(t *testing.T, gate string, check gateCheck) {
 	t.Helper()
 	t.Run("negative_fixture_fails", func(t *testing.T) { assertFixtureFindings(t, gate, check) })
-	enforceRatchet(t, gate, repoFindings(t, gate, check))
+	failOnFindings(t, gate, check(t, repoRoot(t), ".go"))
+}
+
+// reporter is the part of *testing.T a gate reports through.
+type reporter interface {
+	Helper()
+	Errorf(format string, args ...any)
+	Logf(format string, args ...any)
+}
+
+// failOnFindings fails once for the gate and logs every finding, sorted by key. Nothing is
+// tolerated: no list, file or count lets a repo finding pass.
+func failOnFindings(t reporter, gate string, got []finding) {
+	t.Helper()
+	if len(got) == 0 {
+		return
+	}
+	got = slices.Clone(got)
+	slices.SortFunc(got, func(a, b finding) int { return strings.Compare(a.key, b.key) })
+	t.Errorf("%s: %d violation(s); fix the code:", gate, len(got))
+	for _, f := range got {
+		t.Logf("  %s — %s", f.key, f.msg)
+	}
 }
 
 // assertFixtureFindings proves check against its negative fixture, testdata/negative/<gate>: it reports
@@ -91,30 +87,18 @@ func assertFixtureFindings(t *testing.T, gate string, check gateCheck) {
 	for _, f := range got {
 		reported[f.key] = true
 	}
-	for _, want := range ratchetLines(t, filepath.Join(dir, "want.txt")) {
+	for _, want := range fixtureLines(t, filepath.Join(dir, "want.txt")) {
 		if !reported[want] {
 			t.Errorf("%s misses the fixture violation %s (testdata/negative/%s/want.txt)", gate, want, gate)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, "unwanted.txt")); err == nil {
-		for _, ok := range ratchetLines(t, filepath.Join(dir, "unwanted.txt")) {
+		for _, ok := range fixtureLines(t, filepath.Join(dir, "unwanted.txt")) {
 			if reported[ok] {
 				t.Errorf("%s reports %s, which the fixture holds as allowed (testdata/negative/%s/unwanted.txt)", gate, ok, gate)
 			}
 		}
 	}
-}
-
-// repoFindingsByGate memoises each gate's findings on the repo: the gate and
-// TestArch_RatchetEntriesAreLive both need them, and nothing changes the tree while the suite runs.
-var repoFindingsByGate sync.Map // gate → func() []finding
-
-// repoFindings runs check on the repo once per gate; the first caller reports its errors.
-func repoFindings(t *testing.T, gate string, check gateCheck) []finding {
-	t.Helper()
-	root := repoRoot(t)
-	once, _ := repoFindingsByGate.LoadOrStore(gate, sync.OnceValue(func() []finding { return check(t, root, ".go") }))
-	return once.(func() []finding)()
 }
 
 // fixtureRoot returns testdata/negative/<gate>.
@@ -123,70 +107,9 @@ func fixtureRoot(t *testing.T, gate string) string {
 	return filepath.Join(internalDir(t), "architecture", "testdata", "negative", gate)
 }
 
-// ratchetRoot returns testdata/ratchet.
-func ratchetRoot(t *testing.T) string {
-	t.Helper()
-	return filepath.Join(internalDir(t), "architecture", "testdata", "ratchet")
-}
-
-// moduleOf names the ratchet file a key belongs to.
-func moduleOf(key string) string {
-	rel, _, _ := strings.Cut(key, ":")
-	parts := strings.Split(rel, "/")
-	switch {
-	case parts[0] == "cmd":
-		return "cmd"
-	case parts[0] == "internal" && len(parts) > 1:
-		return parts[1]
-	default:
-		return "root"
-	}
-}
-
-// enforceRatchet fails on every finding whose key its module's ratchet file does not list.
-func enforceRatchet(t *testing.T, gate string, got []finding) {
-	t.Helper()
-	allowed := loadRatchet(t, filepath.Join(ratchetRoot(t), gate))
-	var fresh []finding
-	for _, f := range got {
-		if !allowed[moduleOf(f.key)][f.key] {
-			fresh = append(fresh, f)
-		}
-	}
-	if len(fresh) == 0 {
-		return
-	}
-	slices.SortFunc(fresh, func(a, b finding) int { return strings.Compare(a.key, b.key) })
-	t.Errorf("%s: %d new violation(s); the ratchet only shrinks (testdata/ratchet/%s/<module>.txt), fix the code:", gate, len(fresh), gate)
-	for _, f := range fresh {
-		t.Logf("  %s — %s", f.key, f.msg)
-	}
-}
-
-// loadRatchet reads testdata/ratchet/<gate>/<module>.txt into module → key set. Blank lines
-// and lines starting with '#' are skipped. A missing directory is an empty ratchet.
-func loadRatchet(t *testing.T, dir string) map[string]map[string]bool {
-	t.Helper()
-	out := map[string]map[string]bool{}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return out
-	}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".txt") {
-			continue
-		}
-		mod := strings.TrimSuffix(e.Name(), ".txt")
-		out[mod] = map[string]bool{}
-		for _, k := range ratchetLines(t, filepath.Join(dir, e.Name())) {
-			out[mod][k] = true
-		}
-	}
-	return out
-}
-
-// ratchetLines returns the keys of one ratchet file.
-func ratchetLines(t *testing.T, path string) []string {
+// fixtureLines returns the keys of one fixture list (want.txt, unwanted.txt). Blank lines and
+// lines starting with '#' are skipped.
+func fixtureLines(t *testing.T, path string) []string {
 	t.Helper()
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -204,92 +127,28 @@ func ratchetLines(t *testing.T, path string) []string {
 	return out
 }
 
-// staleRatchetEntries returns every problem with the ratchet tree at root: a directory that
-// names no ratcheted gate, a file whose lines belong to another module, an empty file, a file
-// that names no owner, and a line that no longer names a finding.
-func staleRatchetEntries(t *testing.T, root string, current func(gate string) ([]finding, bool)) []string {
-	t.Helper()
-	var bad []string
-	gates, err := os.ReadDir(root)
-	if err != nil {
-		return nil
-	}
-	for _, g := range gates {
-		if !g.IsDir() {
-			bad = append(bad, g.Name()+": not a gate directory")
-			continue
-		}
-		got, ok := current(g.Name())
-		if !ok {
-			bad = append(bad, g.Name()+": names no ratcheted gate")
-			continue
-		}
-		live := map[string]bool{}
-		for _, f := range got {
-			live[f.key] = true
-		}
-		files, _ := os.ReadDir(filepath.Join(root, g.Name()))
-		for _, f := range files {
-			mod := strings.TrimSuffix(f.Name(), ".txt")
-			keys := ratchetLines(t, filepath.Join(root, g.Name(), f.Name()))
-			if len(keys) == 0 {
-				bad = append(bad, g.Name()+"/"+f.Name()+": empty; delete the file")
-			}
-			if !hasOwnerLine(t, filepath.Join(root, g.Name(), f.Name())) {
-				bad = append(bad, g.Name()+"/"+f.Name()+": no \"# Owner\" line naming the task that empties it")
-			}
-			for _, k := range keys {
-				switch {
-				case moduleOf(k) != mod:
-					bad = append(bad, g.Name()+"/"+f.Name()+": "+k+" belongs in "+moduleOf(k)+".txt")
-				case !live[k]:
-					bad = append(bad, g.Name()+"/"+f.Name()+": "+k+" no longer violates; delete the line")
-				}
-			}
-		}
-	}
-	slices.Sort(bad)
-	return bad
+// recordingReporter records what a gate reports, for the runner's own test.
+type recordingReporter struct{ errors, logs []string }
+
+func (*recordingReporter) Helper() {}
+func (r *recordingReporter) Errorf(format string, _ ...any) {
+	r.errors = append(r.errors, format)
 }
+func (r *recordingReporter) Logf(format string, _ ...any) { r.logs = append(r.logs, format) }
 
-// TestArch_RatchetEntriesAreLive fails on a ratchet line that no longer names a violation, on
-// a ratchet file that holds another module's keys, on a ratchet file with no owner, and on a directory that names no gate.
-func TestArch_RatchetEntriesAreLive(t *testing.T) {
+// TestFailOnFindings_EveryRepoFindingFails pins that the runner tolerates nothing: one finding
+// fails the gate, whatever lies under testdata/, and a clean tree passes.
+func TestFailOnFindings_EveryRepoFindingFails(t *testing.T) {
 	t.Parallel()
-	gates := ratchetedGates()
-
-	t.Run("negative_fixture_fails", func(t *testing.T) {
-		root := filepath.Join(fixtureRoot(t, "TestArch_RatchetEntriesAreLive"), "ratchet")
-		bad := staleRatchetEntries(t, root, func(gate string) ([]finding, bool) {
-			_, ok := gates[gate]
-			return nil, ok
-		})
-		for _, want := range []string{
-			"TestArch_NoSuchGate: names no ratcheted gate",
-			"TestArch_NoTimeNowInPorts/orders.txt: internal/orders/ports/gone.go no longer violates; delete the line",
-			"TestArch_NoTimeNowInPorts/orders.txt: internal/tasks/ports/http.go belongs in tasks.txt",
-			"TestArch_NoTimeNowInPorts/orders.txt: no \"# Owner\" line naming the task that empties it",
-		} {
-			if !slices.Contains(bad, want) {
-				t.Errorf("the fixture ratchet does not report %q; got %q", want, bad)
-			}
-		}
-		for _, b := range bad {
-			if strings.HasPrefix(b, "TestArch_NoTimeNowInPorts/tasks.txt: no ") {
-				t.Errorf("a file with an owner line is reported as ownerless: %q", b)
-			}
-		}
-	})
-
-	bad := staleRatchetEntries(t, ratchetRoot(t), func(gate string) ([]finding, bool) {
-		check, ok := gates[gate]
-		if !ok {
-			return nil, false
-		}
-		return repoFindings(t, gate, check), true
-	})
-	for _, b := range bad {
-		t.Errorf("testdata/ratchet/%s", b)
+	var rec recordingReporter
+	failOnFindings(&rec, "TestArch_X", []finding{{key: "internal/orders/ports/http.go", msg: "m"}, {key: "cmd/api/a.go", msg: "m"}})
+	if len(rec.errors) != 1 || len(rec.logs) != 2 {
+		t.Fatalf("two findings must fail the gate once and log both; got errors %q, logs %q", rec.errors, rec.logs)
+	}
+	var clean recordingReporter
+	failOnFindings(&clean, "TestArch_X", nil)
+	if len(clean.errors) != 0 {
+		t.Fatalf("no finding must pass; got %q", clean.errors)
 	}
 }
 
@@ -458,20 +317,4 @@ func internalModuleOf(p string) (mod, rest string, ok bool) {
 	}
 	mod, rest, _ = strings.Cut(tail, "/")
 	return mod, rest, true
-}
-
-// hasOwnerLine reports whether a ratchet file names the plan task that empties it, on a
-// comment line starting "# Owner".
-func hasOwnerLine(t *testing.T, path string) bool {
-	t.Helper()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read %s: %v", path, err)
-	}
-	for ln := range strings.Lines(string(raw)) {
-		if strings.HasPrefix(strings.TrimSpace(ln), "# Owner") {
-			return true
-		}
-	}
-	return false
 }

@@ -1,0 +1,4 @@
+// Package query is a fixture.
+package query
+
+type ListHandler struct{}

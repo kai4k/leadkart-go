@@ -728,8 +728,8 @@ func TestArch_AppDoesntImportPorts(t *testing.T) {
 func TestArch_DomainHasNoInfraImports(t *testing.T) {
 	t.Parallel()
 
-	// A leaf with an import finding (I/O, a driver, a non-leaf) is no leaf for a domain, ratcheted
-	// or not: the gate stays as strict as its old closed list of pure packages.
+	// A leaf with an import finding (I/O, a driver, a non-leaf) is no leaf for a domain
+	// (TestArch_KernelLeavesArePure fails on it too): the gate stays as strict as its old closed list of pure packages.
 	impure := impureKernelLeaves(t)
 
 	forbiddenPrefixes := map[string]string{

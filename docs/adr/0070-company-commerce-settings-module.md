@@ -118,4 +118,4 @@ Unit: `internal/common/commercepolicy`, `internal/companysettings/...`, `interna
 * `TestArch_AllRegisteredEventsSatisfyMarker` and `TestArch_AllRegisteredEventsHaveCanonicalAlias` (`internal/companysettings/integrationevents/arch_test.go`): every event is tenant-scoped and named `companysettings.<event>.v<N>`.
 * `TestArch_DomainHasNoInfraImports` (`internal/architecture/persistence_arch_test.go`): the aggregate imports only the shared pure packages (`commercepolicy` is on its allow-list).
 * `TestAppRoleHasPrivilegesOnEveryApplicationTable` (`internal/common/pg/migrations_test.go`, integration): the application role holds SELECT and INSERT only on `companysettings.policy_history`.
-* `TestAdminTierOnly_TheSetIsExactlyUsersCreateAndTheCompanySettingsWrites` and `TestSatisfies_CompanySettingsWritesAreAdminTierOnly` pin the Owner / Admin tier rule.
+* `TestAdminTierOnly_TheSetIsExactlyAddingUsersAndTheCompanySettingsWrites` and `TestSatisfies_CompanySettingsWritesAreAdminTierOnly` pin the Owner / Admin tier rule.

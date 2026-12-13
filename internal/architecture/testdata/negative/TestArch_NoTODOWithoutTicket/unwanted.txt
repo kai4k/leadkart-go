@@ -1,0 +1,2 @@
+internal/crm/domain/lead/lead.go
+internal/tasks/app/app_test.go

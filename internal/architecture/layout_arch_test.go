@@ -199,11 +199,11 @@ func TestArch_IntegrationTestSuffix(t *testing.T) {
 
 // TestArch_EveryHandlerHasTestFile asserts every *Handler struct in app/command/ and
 // app/query/ has a sibling *_test.go or is referenced from a test file in its package.
-// Ratcheted (Task 0.4): app/query joined the gate with its gaps listed.
+// app/query joined the gate at Task 0.4; strict since Task X5.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_EveryHandlerHasTestFile(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_EveryHandlerHasTestFile", checkEveryHandlerHasTestFile)
+	runGate(t, "TestArch_EveryHandlerHasTestFile", checkEveryHandlerHasTestFile)
 }
 
 func checkEveryHandlerHasTestFile(t *testing.T, root, ext string) []finding {
@@ -280,7 +280,7 @@ func firstHandlerName(body string) string {
 // held to it, as the kernel lists hold pg/rlstest and the other helpers.
 func TestArch_EveryDomainPackageHasTests(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_EveryDomainPackageHasTests", checkEveryDomainPackageHasTests)
+	runGate(t, "TestArch_EveryDomainPackageHasTests", checkEveryDomainPackageHasTests)
 }
 
 func checkEveryDomainPackageHasTests(t *testing.T, root, ext string) []finding {
@@ -318,7 +318,7 @@ const appFileLineBudget = 400
 // domain, and the handler that is left is orchestration.
 func TestArch_AppFilesUnder400Lines(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_AppFilesUnder400Lines", checkAppFilesUnder400Lines)
+	runGate(t, "TestArch_AppFilesUnder400Lines", checkAppFilesUnder400Lines)
 }
 
 func checkAppFilesUnder400Lines(t *testing.T, root, ext string) []finding {

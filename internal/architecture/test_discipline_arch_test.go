@@ -955,67 +955,69 @@ func TestArch_NoPgxImportInUnitTests(t *testing.T) {
 }
 
 // ----------------------------------------------------------------------------
-// TD13: TestArch_NoUnconditionalTSkipWithoutMarker
+// TD13: TestArch_NoUnconditionalTSkip
 // ----------------------------------------------------------------------------
 //
-// `t.Skip(...)` calls outside `if`/`switch` blocks indicate either
-// (a) a known violation that should be tracked in KNOWN_VIOLATIONS.md,
-// or (b) a test that should be deleted. Either way the call site needs
-// a marker (`known violation:` / `arch-test:`).
-func TestArch_NoUnconditionalTSkipWithoutMarker(t *testing.T) {
+// A `t.Skip` / `t.Skipf` / `t.SkipNow` that no `if`, `switch` or `select`
+// guards skips the test every time: delete the test or fix what it found.
+// Strict since Task X5: the old `known violation:` / `arch-test:` markers
+// no longer excuse one (there is no skip register), and a guard is read from
+// the syntax tree, not from an `if` on one of the three lines above.
+func TestArch_NoUnconditionalTSkip(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_NoUnconditionalTSkip", checkNoUnconditionalTSkip)
+}
 
-	type violation struct {
-		file string
-		line int
-	}
-	var violations []violation
-
-	walkGoFiles(t, repoRoot(t), true, func(path string, src []byte) {
-		slash := pathToSlash(path)
-		if !isTestFile(slash) || archTestFile(slash) {
-			return
-		}
-		// Also skip the meta arch test on the arch suite (handles its
-		// own skips).
-		text := string(src)
-		for i, ln := range strings.Split(text, "\n") {
-			if !strings.Contains(ln, "t.Skip(") && !strings.Contains(ln, "t.Skipf(") {
-				continue
+func checkNoUnconditionalTSkip(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	for _, top := range []string{"cmd", "internal", "scripts"} {
+		walkSources(t, root, top, ext, true, func(rel string, src []byte) {
+			if !strings.HasSuffix(rel, "_test.go") {
+				return
 			}
-			// Allow conditional skips — t.Skip after an `if` on the prior
-			// line is fine. Cheap heuristic: scan back 3 lines for `if `.
-			start := i - 3
-			if start < 0 {
-				start = 0
+			f := parseSource(t, rel, src)
+			if f == nil {
+				return
 			}
-			lines := strings.Split(text, "\n")
-			conditional := false
-			for j := start; j < i; j++ {
-				trim := strings.TrimSpace(lines[j])
-				if strings.HasPrefix(trim, "if ") || strings.HasPrefix(trim, "switch ") {
-					conditional = true
-					break
+			for _, decl := range f.Decls {
+				fd, ok := decl.(*ast.FuncDecl)
+				if !ok || fd.Body == nil {
+					continue
 				}
+				unguardedSkips(fd.Body, false, func(call *ast.CallExpr) {
+					out = append(out, finding{key: rel + ":" + fd.Name.Name, msg: "line " + itoa(lineAt(f, src, call.Pos())) + ": an unconditional skip; delete the test or fix what it found"})
+				})
 			}
-			if conditional {
-				continue
-			}
-			// Marker check — t.Skip(...) must mention `known violation:`
-			// or `arch-test:` in the message string.
-			if strings.Contains(ln, "known violation:") || strings.Contains(ln, "arch-test:") {
-				continue
-			}
-			violations = append(violations, violation{file: slash, line: i + 1})
-		}
-	})
-
-	if len(violations) > 0 {
-		t.Errorf("%d unconditional t.Skip(...) without `known violation:` / `arch-test:` marker — either delete the test or register the skip:", len(violations))
-		for _, v := range violations {
-			t.Logf("  %s:%d", v.file, v.line)
-		}
+		})
 	}
+	return out
+}
+
+// unguardedSkips calls fn for every Skip, Skipf or SkipNow call under n that no if, switch or select
+// guards; a function literal keeps the guard of where it is written.
+func unguardedSkips(n ast.Node, guarded bool, fn func(*ast.CallExpr)) {
+	ast.Inspect(n, func(c ast.Node) bool {
+		switch v := c.(type) {
+		case nil:
+			return false
+		case *ast.FuncLit:
+			if v != n {
+				unguardedSkips(v.Body, guarded, fn)
+				return false
+			}
+		case *ast.IfStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+			if c != n && !guarded {
+				unguardedSkips(c, true, fn)
+				return false
+			}
+		case *ast.CallExpr:
+			if sel, ok := v.Fun.(*ast.SelectorExpr); ok && !guarded && (sel.Sel.Name == "Skip" || sel.Sel.Name == "Skipf" || sel.Sel.Name == "SkipNow") {
+				fn(v)
+			}
+		}
+		return true
+	})
 }
 
 // ----------------------------------------------------------------------------

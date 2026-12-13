@@ -1,3 +1,5 @@
+// Package app holds the Tasks module Application facade: an Application{Commands, Queries} struct of
+// concrete handlers (TDL Wild Workouts layout) that the HTTP ports and the subscribers call.
 package app
 
 import (

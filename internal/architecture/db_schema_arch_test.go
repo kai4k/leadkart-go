@@ -26,8 +26,10 @@
 package architecture_test
 
 import (
+	"cmp"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -208,37 +210,161 @@ func TestArch_NoCrossSchemaJoins(t *testing.T) {
 // Test 68: TestArch_EveryTableHasPrimaryKey
 // ----------------------------------------------------------------------------
 //
-// Every CREATE TABLE contains PRIMARY KEY (column-level or
-// table-level). Without one, postgres queries can return duplicate
-// rows + replication ordering breaks.
+// Every table has a PRIMARY KEY once every migration has run. Without one,
+// postgres queries can return duplicate rows + replication ordering breaks.
+// The gate reads every statement of every Up section in order, not only the
+// CREATE TABLE text: a later `ALTER TABLE … DROP CONSTRAINT <pk>` (or a DROP
+// COLUMN of a key column) with no ADD PRIMARY KEY after it leaves the table
+// without a key (X4E-5 N-1, Task X5).
 func TestArch_EveryTableHasPrimaryKey(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_EveryTableHasPrimaryKey", checkEveryTableHasPrimaryKey)
+}
 
-	tableRE := regexp.MustCompile(`(?is)CREATE TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)\s*\((.*?)\);`)
+// tableKey is what the migrations leave of a table's primary key.
+type tableKey struct {
+	name    string   // the key constraint's name ("" when the table has no key)
+	columns []string // its columns
+	created string   // the migration that created the table
+	changed string   // the last migration that changed its key
+}
 
-	type violation struct {
-		file  string
-		table string
+var (
+	schemaTableName = `([a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)`
+	pkCreateRE      = regexp.MustCompile(`(?is)CREATE TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?` + schemaTableName + `\s*\((.*?)\);`)
+	pkAlterRE       = regexp.MustCompile(`(?is)ALTER TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?` + schemaTableName + `\s+(.*?);`)
+	pkDropTableRE   = regexp.MustCompile(`(?is)DROP TABLE\s+(?:IF\s+EXISTS\s+)?` + schemaTableName)
+	// pkActionRE reads the actions of one ALTER TABLE that touch its key, in order.
+	pkActionRE = regexp.MustCompile(`(?is)DROP\s+CONSTRAINT\s+(?:IF\s+EXISTS\s+)?(\w+)` +
+		`|ADD\s+(?:CONSTRAINT\s+(\w+)\s+)?PRIMARY\s+KEY\s*\(([^)]*)\)` +
+		`|RENAME\s+TO\s+(\w+)` +
+		`|RENAME\s+CONSTRAINT\s+(\w+)\s+TO\s+(\w+)` +
+		`|RENAME\s+(?:COLUMN\s+)?(\w+)\s+TO\s+(\w+)` +
+		`|DROP\s+(?:COLUMN\s+)?(?:IF\s+EXISTS\s+)?(\w+)`)
+	pkTableLevelRE = regexp.MustCompile(`(?is)(?:CONSTRAINT\s+(\w+)\s+)?PRIMARY\s+KEY\s*\(([^)]*)\)`)
+	pkInlineRE     = regexp.MustCompile(`(?is)(?:^|,)\s*"?(\w+)"?\s+[^,]*?\bPRIMARY\s+KEY\b`)
+	pkConstraintRE = regexp.MustCompile(`(?is)CONSTRAINT\s+(\w+)\s+[^,]*?\bPRIMARY\s+KEY\b`)
+)
+
+func checkEveryTableHasPrimaryKey(t *testing.T, root, _ string) []finding {
+	t.Helper()
+	tables := finalTableKeys(t, filepath.Join(root, "migrations"))
+	var out []finding
+	for table, k := range tables {
+		if k.name == "" {
+			out = append(out, finding{key: table, msg: "has no PRIMARY KEY once every migration has run (created in " + k.created + ", key last changed in " + k.changed + ")"})
+		}
 	}
-	var violations []violation
+	return out
+}
 
-	for _, m := range loadMigrations(t) {
-		for _, mm := range tableRE.FindAllStringSubmatch(m.text, -1) {
-			table := mm[1]
-			body := strings.ToUpper(mm[2])
-			if !strings.Contains(body, "PRIMARY KEY") {
-				violations = append(violations, violation{file: m.path, table: table})
+// finalTableKeys replays the Up section of every migration in dir, in filename order, and returns each
+// table that still exists with what is left of its primary key.
+func finalTableKeys(t *testing.T, dir string) map[string]*tableKey {
+	t.Helper()
+	entries, err := readDirSafe(dir)
+	if err != nil {
+		t.Fatalf("read %s: %v", dir, err)
+	}
+	tables := map[string]*tableKey{}
+	for _, e := range entries { // os.ReadDir sorts by name: goose's order
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+			continue
+		}
+		raw, err := readFileBytes(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatalf("read %s: %v", e.Name(), err)
+		}
+		up, _ := splitGooseUpDown(string(raw))
+		replayKeys(tables, e.Name(), stripSQLComments(up))
+	}
+	return tables
+}
+
+// replayKeys applies one migration's CREATE TABLE, ALTER TABLE and DROP TABLE statements, in the order they appear.
+func replayKeys(tables map[string]*tableKey, file, up string) {
+	type stmt struct {
+		at  int
+		run func()
+	}
+	var stmts []stmt
+	for _, m := range pkCreateRE.FindAllStringSubmatchIndex(up, -1) {
+		table, body := strings.ToLower(up[m[2]:m[3]]), up[m[4]:m[5]]
+		stmts = append(stmts, stmt{m[0], func() { tables[table] = createdKey(table, body, file) }})
+	}
+	for _, m := range pkDropTableRE.FindAllStringSubmatchIndex(up, -1) {
+		table := strings.ToLower(up[m[2]:m[3]])
+		stmts = append(stmts, stmt{m[0], func() { delete(tables, table) }})
+	}
+	for _, m := range pkAlterRE.FindAllStringSubmatchIndex(up, -1) {
+		table, actions := strings.ToLower(up[m[2]:m[3]]), up[m[4]:m[5]]
+		stmts = append(stmts, stmt{m[0], func() { alterKey(tables, table, actions, file) }})
+	}
+	slices.SortFunc(stmts, func(a, b stmt) int { return a.at - b.at })
+	for _, s := range stmts {
+		s.run()
+	}
+}
+
+// createdKey reads a CREATE TABLE body's primary key: a table-level PRIMARY KEY (…) or a column's own.
+func createdKey(table, body, file string) *tableKey {
+	k := &tableKey{created: file, changed: file}
+	_, short, _ := strings.Cut(table, ".")
+	if m := pkTableLevelRE.FindStringSubmatch(body); m != nil {
+		k.name, k.columns = cmp.Or(m[1], short+"_pkey"), keyColumns(m[2])
+	} else if m := pkInlineRE.FindStringSubmatch(body); m != nil {
+		k.name, k.columns = short+"_pkey", []string{strings.ToLower(m[1])}
+		if c := pkConstraintRE.FindStringSubmatch(body); c != nil {
+			k.name = c[1]
+		}
+	}
+	return k
+}
+
+// alterKey applies the key actions of one ALTER TABLE: a dropped key constraint or key column takes the key
+// away, an added PRIMARY KEY gives one, a rename moves the table.
+func alterKey(tables map[string]*tableKey, table, actions, file string) {
+	k, ok := tables[table]
+	if !ok {
+		return // a table this replay does not know (made outside a CREATE TABLE it reads)
+	}
+	for _, a := range pkActionRE.FindAllStringSubmatch(actions, -1) {
+		switch {
+		case a[1] != "": // DROP CONSTRAINT
+			if strings.EqualFold(a[1], k.name) {
+				k.name, k.columns, k.changed = "", nil, file
+			}
+		case a[3] != "": // ADD [CONSTRAINT n] PRIMARY KEY (…)
+			_, short, _ := strings.Cut(table, ".")
+			k.name, k.columns, k.changed = cmp.Or(a[2], short+"_pkey"), keyColumns(a[3]), file
+		case a[4] != "": // RENAME TO n
+			schema, _, _ := strings.Cut(table, ".")
+			delete(tables, table)
+			table = schema + "." + strings.ToLower(a[4])
+			tables[table] = k
+		case a[5] != "": // RENAME CONSTRAINT a TO b
+			if strings.EqualFold(a[5], k.name) {
+				k.name = a[6]
+			}
+		case a[7] != "": // RENAME [COLUMN] a TO b
+			if i := slices.Index(k.columns, strings.ToLower(a[7])); i >= 0 {
+				k.columns[i] = strings.ToLower(a[8])
+			}
+		case a[9] != "": // DROP [COLUMN] c
+			if k.name != "" && slices.Contains(k.columns, strings.ToLower(a[9])) {
+				k.name, k.columns, k.changed = "", nil, file
 			}
 		}
 	}
+}
 
-	if len(violations) > 0 {
-		t.Logf("MISSING PRIMARY KEY VIOLATIONS — %d", len(violations))
-		t.Logf("Every CREATE TABLE must declare a PRIMARY KEY.")
-		for _, v := range violations {
-			t.Errorf("%s — table %s has no PRIMARY KEY", v.file, v.table)
-		}
+// keyColumns splits a key's column list.
+func keyColumns(list string) []string {
+	var out []string
+	for c := range strings.SplitSeq(list, ",") {
+		out = append(out, strings.ToLower(strings.Trim(strings.TrimSpace(c), `"`)))
 	}
+	return out
 }
 
 // ----------------------------------------------------------------------------

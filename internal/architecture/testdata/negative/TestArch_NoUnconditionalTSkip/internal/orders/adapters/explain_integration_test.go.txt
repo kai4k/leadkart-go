@@ -1,0 +1,41 @@
+//go:build integration
+
+package adapters_test
+
+import "testing"
+
+// A placeholder: an `if` on one of the three lines above the skip fooled the old heuristic.
+func TestPlaceholder_UsesIndex(t *testing.T) {
+	const expectedIndex = "idx"
+	if expectedIndex == "" {
+		t.Fatal("empty")
+	}
+	t.Skip("known violation: lands in a follow-up")
+}
+
+// A marker no longer excuses a skip.
+func TestMarked(t *testing.T) {
+	t.Skipf("arch-test: %s", "parked")
+}
+
+// A subtest that always skips.
+func TestSubtestSkips(t *testing.T) {
+	t.Run("a", func(t *testing.T) { t.SkipNow() })
+}
+
+// Guarded skips are fine.
+func TestGuarded(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short")
+	}
+	switch {
+	case t.Name() == "":
+		t.Skip("never")
+	}
+	if testing.Short() {
+		t.Run("b", func(t *testing.T) { t.Skip("short") })
+	}
+}
+
+// A comment that mentions t.Skip("x") is no call.
+func TestComment(t *testing.T) {}

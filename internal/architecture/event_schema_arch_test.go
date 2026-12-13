@@ -355,7 +355,7 @@ func TestEventSchema_AddingAnOptionalFieldIsNotBreaking(t *testing.T) {
 // and for nothing else.
 func TestArch_CatalogueIsForTheSchemaGateOnly(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_CatalogueIsForTheSchemaGateOnly", checkCatalogueIsForTheSchemaGateOnly)
+	runGate(t, "TestArch_CatalogueIsForTheSchemaGateOnly", checkCatalogueIsForTheSchemaGateOnly)
 }
 
 func checkCatalogueIsForTheSchemaGateOnly(t *testing.T, root, ext string) []finding {
@@ -407,7 +407,7 @@ func TestGoldenState_ThePendingMarkerAndTheBaselineExcludeEachOther(t *testing.T
 // reflected by the schema gate, so it would stay unpinned (ADR 0082).
 func TestArch_EventTypesLiveInIntegrationEvents(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_EventTypesLiveInIntegrationEvents", checkEventTypesLiveInIntegrationEvents)
+	runGate(t, "TestArch_EventTypesLiveInIntegrationEvents", checkEventTypesLiveInIntegrationEvents)
 }
 
 func checkEventTypesLiveInIntegrationEvents(t *testing.T, root, ext string) []finding {

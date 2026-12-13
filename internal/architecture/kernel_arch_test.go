@@ -120,7 +120,7 @@ func commonPackageOf(imp string) (string, bool) {
 // no list, or on more than one.
 func TestArch_CommonPackagesAreClassified(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_CommonPackagesAreClassified", checkCommonPackagesAreClassified)
+	runGate(t, "TestArch_CommonPackagesAreClassified", checkCommonPackagesAreClassified)
 }
 
 func checkCommonPackagesAreClassified(t *testing.T, root, ext string) []finding {
@@ -157,7 +157,7 @@ func checkCommonPackagesAreClassified(t *testing.T, root, ext string) []finding 
 // here.
 func TestArch_KernelLeavesArePure(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_KernelLeavesArePure", checkKernelLeavesArePure)
+	runGate(t, "TestArch_KernelLeavesArePure", checkKernelLeavesArePure)
 }
 
 // leafIODenylist are stdlib packages that do I/O (or log): a kernel leaf never imports them.
@@ -300,7 +300,7 @@ func hasMethods(it *ast.InterfaceType) bool {
 // outside internal/*/ports and cmd.
 func TestArch_PortsOnlyHelpersImportedFromPorts(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_PortsOnlyHelpersImportedFromPorts", checkPortsOnlyHelpersImportedFromPorts)
+	runGate(t, "TestArch_PortsOnlyHelpersImportedFromPorts", checkPortsOnlyHelpersImportedFromPorts)
 }
 
 func checkPortsOnlyHelpersImportedFromPorts(t *testing.T, root, ext string) []finding {
@@ -343,7 +343,7 @@ func listKernel(m map[string]string) string {
 }
 
 // impureKernelLeaves are the kernel leaves (paths under internal/common) with an import
-// TestArch_KernelLeavesArePure refuses, ratcheted or not. An interface finding does not count: a
+// TestArch_KernelLeavesArePure refuses. An interface finding does not count: a
 // port declared in the wrong place is not I/O.
 func impureKernelLeaves(t *testing.T) map[string]bool {
 	t.Helper()

@@ -1,0 +1,5 @@
+docs/adr/0002-one-name-dangles.md:TestArch_Gone
+docs/adr/0003-an-e2e-name-dangles.md:TestE2E_Missing
+docs/adr/0004-a-pattern-matches-nothing.md:TestE2E_Nothing_*
+docs/adr/0005-the-section-names-nothing.md:names-no-test
+docs/adr/0006-grandfathered.md:no-state

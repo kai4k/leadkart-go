@@ -1,0 +1,4 @@
+package bridges
+
+// A bridge file (not *_wiring.go) holds a query and binds nothing: it never reaches the pool.
+func leadOwner(tx interface{ Pool() any }) any { return tx.Pool() }

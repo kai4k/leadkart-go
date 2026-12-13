@@ -23,9 +23,9 @@ const (
 // the aggregate: AttachConsignment no-ops on the same consignment at any later
 // state; MarkDelivered no-ops once deliveredAt is stamped.
 //
-// The order is dispatched by Dispatch's own transaction, not by these handlers
-// (review G2g): creating a consignment note only links it, and a delivered note
-// can exist only for an order that left `invoiced` in that same transaction. A
+// The order is dispatched by the dispatch saga (ADR 0086), not by these handlers
+// (review G2g): creating a consignment note only links it, and a note is delivered
+// only after the saga dispatched it, which moved its order past `invoiced`. A
 // delivered event for an order that is not dispatched is therefore a genuine
 // conflict (it errors → retry → durable DLQ: that needs a human), never something
 // to repair by invoicing or dispatching from here.

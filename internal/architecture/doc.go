@@ -63,20 +63,26 @@
 //
 // # Process discipline
 //
-// New ADRs MUST land with either:
+// Every Accepted ADR carries either:
 //
-//  1. A `## Fitness function` section naming a TestArch_* test, OR
+//  1. A `## Fitness function` section in which every named test exists
+//     (a `*` pattern matches at least one), OR
 //  2. The marker `**Fitness function:** convention-only — not
 //     mechanically expressible` with a 1-2 sentence rationale.
 //
-// Grandfathered ADRs carry `**Fitness function:** TBD — grandfathered`;
-// at most 5 at a time.
+// There is no grandfathered state (TestMeta_EveryAcceptedADRHasFitnessFunctionRef).
 //
-// # Skip discipline
+// # Strict gates (Task X5)
 //
-// Tests hitting invasive violations (>50 LOC fix) may
-// `t.Skip("known violation: <reason> — tracked in KNOWN_VIOLATIONS.md")`.
-// Cap: ≤ 25 skipped tests. Current: 15 of 207 skip.
+// Every gate fails on any finding: there is no ratchet, no known-findings
+// file, no ceiling and no skip register. A gate the tree fails is fixed in
+// the code. A gate proves it bites against its negative fixture
+// (testdata/negative/<Test>/, with want.txt and unwanted.txt); an
+// allowlist is a categorical relaxation with its rationale, recorded in
+// KNOWN_VIOLATIONS.md and never grown to make a gate pass.
+// TestArch_NoUnconditionalTSkip refuses a test that always skips. The one
+// pending state left is the event-schema baseline, which Task X6 records
+// (ADR 0082; KNOWN_VIOLATIONS.md).
 //
 // # Cited canon
 //

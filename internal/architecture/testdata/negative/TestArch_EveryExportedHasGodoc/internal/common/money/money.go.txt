@@ -1,0 +1,4 @@
+// Package money is a fixture: internal/common is not a module.
+package money
+
+type Paise int64

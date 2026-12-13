@@ -1,0 +1,7 @@
+docs/adr/0001-every-name-resolves.md:TestArch_Good
+docs/adr/0001-every-name-resolves.md:TestE2E_Flow_*
+docs/adr/0001-every-name-resolves.md:TestArch_Old
+docs/adr/0001-every-name-resolves.md:TestArch_Unrelated
+docs/adr/0002-one-name-dangles.md:TestArch_Good
+docs/adr/0007-convention-only.md:no-state
+docs/adr/0008-superseded.md:TestArch_Gone
