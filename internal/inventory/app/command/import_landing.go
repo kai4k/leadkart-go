@@ -80,6 +80,8 @@ type chunkMeta struct {
 	// retried are a retry's rows, in chunk order, and cascade the kinds its cascade may release.
 	retried []bulkimport.RowRef
 	cascade []bulkimport.Kind
+	// taken is what the earlier chunks of the import took (the request's assume_taken; none on a retry).
+	taken bulkimport.Taken
 }
 
 // author is the membership and operator person the chunk's records carry ([importDeps.begin]
@@ -95,7 +97,8 @@ func (c chunkMeta) author() (membership.ID, uuid.UUID) {
 // request's rows (checked by the handler).
 func metaOf[R any](tid tenant.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[R], commandID uuid.UUID, retry *bulkimport.RetryOf, chunkID uuid.UUID) chunkMeta {
 	c := chunkMeta{tenantID: tid, actor: actor, importID: req.ImportID, fileName: req.FileName,
-		dryRun: req.DryRun && retry == nil, lastChunk: req.LastChunk, retry: retry != nil, commandID: commandID, chunkID: chunkID}
+		dryRun: req.DryRun && retry == nil, lastChunk: req.LastChunk, retry: retry != nil, commandID: commandID, chunkID: chunkID,
+		taken: bulkimport.NewTaken(req.DryRun && retry == nil, req.AssumeTaken)}
 	if retry != nil {
 		c.retried, c.cascade = retry.Rows, retry.CascadeKinds
 	}

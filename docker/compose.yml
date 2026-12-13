@@ -3,7 +3,7 @@
 # Default (postgres + redis only — fast iteration with `air` on host):
 #   docker compose -f docker/compose.yml up -d
 #
-# Full stack (api + migrate built from local Dockerfile):
+# Full stack (migrate, bootstrap, api and worker built from local Dockerfile):
 #   docker compose -f docker/compose.yml --profile full up -d
 #
 # Stop:
@@ -12,7 +12,7 @@
 # Wipe volumes:
 #   docker compose -f docker/compose.yml down -v
 #
-# `profiles:` keep api/migrate opt-in — the typical inner-loop workflow
+# `profiles:` keep api/worker/migrate opt-in — the typical inner-loop workflow
 # is host-side `air` against containerized PG+Redis. Container-side api
 # is for verifying production wiring + the Dockerfile HEALTHCHECK.
 
@@ -208,6 +208,49 @@ services:
     restart: unless-stopped
     # Hardening per Docker security cheat sheet + CIS Docker §4:
     # distroless static base buys 90%, these flags close the rest.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  # ---- Worker: outbox forwarder + subscribers + River jobs ------------------
+  # Profile-gated like the api. Without it no integration event is delivered:
+  # a new company gets no GST rates, no import cascade runs, no email is
+  # recorded (docs/LOCAL_BACKEND.md section 7). Same image target as
+  # docker/compose.prod.yml. The admin listener (:9091) is not published to the
+  # host, so a host-run worker (section 7) never clashes with it; the
+  # healthcheck probes it from inside the container.
+  worker:
+    profiles: [full]
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: worker
+    container_name: leadkart-worker
+    environment:
+      # leadkart_app (non-owner), the same role and DSN as the api: row-level security is enforced.
+      LEADKART_POSTGRES__DSN: "${LEADKART_POSTGRES__DSN:-${LEADKART_OWNER__DSN:+${LEADKART_POSTGRES__DSN:?LEADKART_OWNER__DSN is set but LEADKART_POSTGRES__DSN is not: the worker would use the local container while migrate and bootstrap use your database. Set both or neither (docker/.env.example)}}postgres://leadkart_app:leadkart_app_dev_local_rotate_in_prod@postgres:5432/leadkart?sslmode=disable}"
+      LEADKART_REDIS__ADDR: "redis:6379"
+      LEADKART_LISTEN__WORKER_ADMIN: ":9091"
+      # The worker issues no token, but its config validator requires the JWT key
+      # (it also keys the phantom-login counter); the same values as the api.
+      LEADKART_JWT__KEY_ID: "${LEADKART_JWT__KEY_ID:?missing JWT key id; set in .env}"
+      LEADKART_JWT__SIGNING_KEY: "${LEADKART_JWT__SIGNING_KEY:?missing JWT signing key; set in .env}"
+    healthcheck:
+      # The binary is its own probe (distroless, no shell): GET /alive on :9091.
+      test: ["CMD", "/worker", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt:

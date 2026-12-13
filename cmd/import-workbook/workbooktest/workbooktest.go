@@ -43,16 +43,19 @@ type ProblemRow struct {
 
 // The problem rows' source keys.
 const (
-	KeySupplierNoState  = "S-NOSTATE"
-	KeyProductNoName    = "P-NONAME"
-	KeyProductSKUClash  = "P-SKUCLASH"
-	KeyProductRetired   = "P-GST12"
-	KeyProductNoHSN     = "P-NOHSN"
-	KeyBatchWaiting     = "B-WAITING"
-	KeyBatchFraction    = "B-FRACTION"
-	KeyCustomerNoName   = "C-NONAME"
-	KeyBillUnknownParty = "OB-NOPARTY"
-	KeyBillDuplicate    = "OB-C0001-1" // repeats the first customer's first bill (Small and up)
+	KeySupplierNoState = "S-NOSTATE"
+	KeyProductNoName   = "P-NONAME"
+	KeyProductSKUClash = "P-SKUCLASH"
+	KeyProductRetired  = "P-GST12"
+	KeyProductNoHSN    = "P-NOHSN"
+	KeyBatchWaiting    = "B-WAITING"
+	KeyBatchFraction   = "B-FRACTION"
+	KeyCustomerNoName  = "C-NONAME"
+	// KeyCustomerPhoneClash repeats the first customer's mobile under its own key and name; it follows the
+	// customers directly, so with Customers = bulkimport.MaxRows it opens the sheet's second chunk.
+	KeyCustomerPhoneClash = "C-PHONECLASH"
+	KeyBillUnknownParty   = "OB-NOPARTY"
+	KeyBillDuplicate      = "OB-C0001-1" // repeats the first customer's first bill (Small and up)
 	// KeyBillSuffixed repeats the same bill under the key the MARG builder gives a repeated key (final
 	// review I1): another source key, the same party, number and date, so it clashes with the posted bill.
 	KeyBillSuffixed     = "OB-C0001-1#2"
@@ -75,6 +78,7 @@ func ProblemRows() []ProblemRow {
 		{Sheet: "Batches", SourceKey: KeyBatchWaiting, State: "to_fix", Code: "waiting_for", Field: "product_key"},
 		{Sheet: "Batches", SourceKey: KeyBatchFraction, State: "to_fix", Code: "not_whole", Field: "opening_stock"},
 		{Sheet: "Customers", SourceKey: KeyCustomerNoName, State: "to_fix", Code: "required", Field: "name"},
+		{Sheet: "Customers", SourceKey: KeyCustomerPhoneClash, State: "incomplete", Code: "phone_shared_blanked", Field: "phone"},
 		{Sheet: "Open bills", SourceKey: KeyBillUnknownParty, State: "to_fix", Code: "waiting_for", Field: "party_key"},
 		// The one reason that names no field: it names the earlier row by its ref (BFF_API_CHANGES 5q).
 		{Sheet: "Open bills", SourceKey: KeyBillDuplicate, State: "to_fix", Code: "duplicate_in_workbook"},
@@ -139,6 +143,8 @@ type gen struct {
 	makers [][2]string
 	// productKeys are the products' keys, in order.
 	productKeys []string
+	// firstMobile is the first customer's mobile.
+	firstMobile string
 }
 
 func (g *gen) readMe() {
@@ -312,7 +318,16 @@ func (g *gen) customerRow(i int, key string) map[string]any {
 
 func (g *gen) customers(s workbook.Sheet, size Size) {
 	for i := 1; i <= size.Customers; i++ {
-		g.put(s, g.customerRow(i, fmt.Sprintf("C%04d", i)))
+		row := g.customerRow(i, fmt.Sprintf("C%04d", i))
+		if i == 1 {
+			g.firstMobile, _ = row["Mobile"].(string)
+		}
+		g.put(s, row)
+	}
+	if size.Problems && size.Customers > 0 {
+		clash := g.customerRow(9002, KeyCustomerPhoneClash)
+		clash["Mobile"] = g.firstMobile
+		g.put(s, clash)
 	}
 	if size.Problems {
 		row := g.customerRow(9001, KeyCustomerNoName)

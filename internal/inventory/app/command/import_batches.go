@@ -165,7 +165,13 @@ func (h ImportBatchesHandler) judge(ctx context.Context, c chunkMeta, req bulkim
 		}
 		refs = append(refs, makerRef{key: trimmed(r.ManufacturerKey), name: trimmed(r.ManufacturerName)})
 	}
-	if err := h.clashes(ctx, c.tenantID, req.Rows, res, drafts); err != nil {
+	taken, err := c.taken.Confirm(ctx, c.importID, func(ctx context.Context, keys []string) (map[string]bulkimport.Known, error) {
+		return h.known(ctx, c.tenantID, keys)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := h.clashes(ctx, c.tenantID, taken, req.Rows, res, drafts); err != nil {
 		return nil, nil, err
 	}
 	versioned, err := h.policy.ReadPolicy(ctx, c.tenantID)
@@ -191,6 +197,7 @@ func (h ImportBatchesHandler) judge(ctx context.Context, c chunkMeta, req bulkim
 		}
 		gaps := withoutFields(drafts[i].b.MissingFields(), drafts[i].makerFills)
 		res[i].State, res[i].ID, res[i].MissingFields, res[i].Notes = landedState(gaps), drafts[i].b.ID().String(), gaps, notes
+		res[i].Takes = []string{batchNumberKey{product: trimmed(r.ProductKey), number: trimmed(r.BatchNumber)}.taken()}
 	}
 	return res, drafts, nil
 }
@@ -300,8 +307,9 @@ func (h ImportBatchesHandler) parentAndStock(parents bulkimport.Parents, r Impor
 }
 
 // clashes marks to fix every row whose batch number its product already holds (rule 4) or an
-// earlier row of the chunk takes under the same product.
-func (h ImportBatchesHandler) clashes(ctx context.Context, tid tenant.ID, rows []ImportBatchRow, res []bulkimport.Landed, drafts []batchDraft) error {
+// earlier row of the chunk takes under the same product; a number an earlier chunk of the import took under
+// the same product key (taken) names that chunk's row too (beside the batch on a commit).
+func (h ImportBatchesHandler) clashes(ctx context.Context, tid tenant.ID, taken bulkimport.Taken, rows []ImportBatchRow, res []bulkimport.Landed, drafts []batchDraft) error {
 	var asked []batch.NumberKey
 	for i, r := range rows {
 		if res[i].State == "" && !drafts[i].assumed {
@@ -315,18 +323,25 @@ func (h ImportBatchesHandler) clashes(ctx context.Context, tid tenant.ID, rows [
 			return fmt.Errorf("read the held batch numbers: %w", err)
 		}
 	}
-	type chunkKey struct{ product, number string }
-	first := map[chunkKey]int{}
+	first := map[batchNumberKey]int{}
 	for i, r := range rows {
 		if res[i].State != "" {
 			continue
 		}
 		number := trimmed(r.BatchNumber)
-		if id, ok := held[batch.NumberKey{ProductID: drafts[i].productID, BatchNumber: number}]; ok && !drafts[i].assumed {
-			toFix(res, i, bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: importFieldBatchNumber, RecordID: id.String()})
+		k := batchNumberKey{product: trimmed(r.ProductKey), number: number}
+		id, ok := held[batch.NumberKey{ProductID: drafts[i].productID, BatchNumber: number}]
+		if !ok || drafts[i].assumed {
+			id, ok = "", false
+		}
+		if earlier := taken.First(bulkimport.KindBatches, k.taken(), id.String()); ok || earlier != nil {
+			reason := bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: importFieldBatchNumber, Ref: earlier}
+			if ok {
+				reason.RecordID = id.String()
+			}
+			toFix(res, i, reason)
 			continue
 		}
-		k := chunkKey{product: trimmed(r.ProductKey), number: number}
 		if j, ok := first[k]; ok {
 			toFix(res, i, bulkimport.Reason{Code: bulkimport.CodeClashesWith, Field: importFieldBatchNumber,
 				Ref: &bulkimport.Ref{Kind: bulkimport.KindBatches, SourceKey: rows[j].Key}})
@@ -437,4 +452,13 @@ func (h ImportBatchesHandler) write(ctx context.Context, c chunkMeta, res []bulk
 	return land(ctx, h.d, bulkimport.KindBatches, c, res, holds, func(f bulkimport.ChunkFacts, tid uuid.UUID, ids []uuid.UUID) integrationevents.Event {
 		return integrationevents.BatchesImportedV1{ChunkFacts: f, TenantIDClaim: tid, BatchIDs: ids}
 	})
+}
+
+// batchNumberKey is a batch number under its product, as the chunk compares its rows: by the product's
+// source key, which a dry run may only assume.
+type batchNumberKey struct{ product, number string }
+
+// taken is the value a batch that lands takes (rule 4): its number under its product key.
+func (k batchNumberKey) taken() string {
+	return bulkimport.TakenValue(importFieldBatchNumber, k.product, k.number)
 }

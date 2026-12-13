@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -78,7 +79,7 @@ func TestE2E_CustomersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 		{Key: "C3", Name: "Clash Co", Phone: "9829012345"},
 		{Key: "", Name: "No key"},
 	}
-	want := []bulkimport.State{"created", "incomplete", "to_fix", "to_fix"}
+	want := []bulkimport.State{"created", "incomplete", "incomplete", "to_fix"}
 
 	dry := sendCustomers(t, f, token, bulkimport.LandingRequest[crmcommand.ImportCustomerRow]{DryRun: true, FileName: "customers.xlsx", LastChunk: true, Rows: rows})
 	if dry.ImportID == uuid.Nil {
@@ -87,19 +88,26 @@ func TestE2E_CustomersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 	if got := landedStates(dry.Results); !slices.Equal(got, want) {
 		t.Fatalf("dry run states = %v, want %v", got, want)
 	}
-	if c := dry.Results[2].Reasons[0]; c.Code != "clashes_with" || c.Field != "phone" {
-		t.Fatalf("C3 reason = %+v, want clashes_with phone", c)
+	// C3 shares C1's phone: it lands without it (an import never holds a row for its phone), its note naming
+	// C1 by its row, on the dry run as on the commit.
+	wantBlanked := func(pass string, l bulkimport.Landed) {
+		t.Helper()
+		want := completeness.Note{Field: "phone", Code: "phone_shared_blanked", Original: "9829012345", Ref: &completeness.NoteRef{Kind: "customers", SourceKey: "C1"}}
+		if len(l.Notes) != 1 || !sameNote(l.Notes[0], want) {
+			t.Fatalf("%s: C3 notes = %+v, want %+v", pass, l.Notes, want)
+		}
+		if !slices.Contains(completeness.Fields(l.MissingFields), "phone") {
+			t.Fatalf("%s: C3 missing %v, want phone", pass, completeness.Fields(l.MissingFields))
+		}
 	}
-
-	if dry.Results[2].Reasons[0].RecordID != "" {
-		t.Fatalf("a dry run names no record for the phone repeat, got %q", dry.Results[2].Reasons[0].RecordID)
-	}
+	wantBlanked("dry run", dry.Results[2])
 
 	res := sendCustomers(t, f, token, bulkimport.LandingRequest[crmcommand.ImportCustomerRow]{ImportID: dry.ImportID, FileName: "customers.xlsx", LastChunk: true, Rows: rows})
 	if got := landedStates(res.Results); !slices.Equal(got, want) {
 		t.Fatalf("commit states = %v, want %v", got, want)
 	}
-	for _, i := range []int{0, 1} {
+	wantBlanked("commit", res.Results[2])
+	for _, i := range []int{0, 1, 2} {
 		if r := f.do(t, http.MethodGet, "/api/v1/crm/leads/"+res.Results[i].ID, token, nil); r.status != http.StatusOK {
 			t.Fatalf("GET lead %s = %d: %s", res.Results[i].ID, r.status, r.body)
 		}
@@ -116,14 +124,14 @@ func TestE2E_CustomersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 			Kind         string `json:"kind"`
 		}](t, r.body)
 		created = line.CreatedCount
-		return line.CreatedCount == 2 && line.Kind == "customers"
+		return line.CreatedCount == 3 && line.Kind == "customers"
 	})
-	if created != 2 {
-		t.Fatalf("log line created = %d, want 2", created)
+	if created != 3 {
+		t.Fatalf("log line created = %d, want 3", created)
 	}
 
-	// The chunk's holds (C3, the keyless row) reach the inbox through its event, asynchronously.
-	waitFor(t, "two open inbox rows of kind customers", func() bool {
+	// The chunk's hold (the keyless row) reaches the inbox through its event, asynchronously.
+	waitFor(t, "one open inbox row of kind customers", func() bool {
 		open, err := importsadapters.NewInboxRepository(f.Pool, pg.NewTransactor(f.Pool)).
 			ListByFilter(t.Context(), tenant.ID(owner.TenantID), importsinbox.Filter{Status: importsinbox.StatusOpen}, pagination.Cursor{}, 10)
 		if err != nil {
@@ -135,7 +143,7 @@ func TestE2E_CustomersBulk_DryRunThenCommitThenRerun(t *testing.T) {
 				n++
 			}
 		}
-		return n == 2
+		return n == 1
 	})
 
 	// A new run lands nothing twice: each landed row is already there under the lead it created.

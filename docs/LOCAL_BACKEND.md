@@ -38,7 +38,7 @@ LEADKART_ARGON2__QUEUE_TIMEOUT=10s
 # parked tab idles). Shorten it here only to test the idle path, for example 2m.
 # LEADKART_REFRESH__SLIDING_TTL=24h
 EOF
-task docker:up:full    # postgres:5432, redis:6379, migrate, bootstrap, api (:8080 public, :9090 admin)
+task docker:up:full    # postgres:5432, redis:6379, migrate, bootstrap, api (:8080 public, :9090 admin), worker
 sleep 8; curl -fsS http://localhost:9090/ready ; echo
 ```
 
@@ -52,7 +52,7 @@ trusted-proxy list, requires `LEADKART_IDENTITY__LOCKOUT_KEY`, and refuses a dat
 that owns its tables. The dev api logs one WARN about the missing lockout key; that is expected.
 
 The compose services are `postgres`, `redis`, `migrate` (runs once), `bootstrap` (runs
-once) and `api`. **There is no worker service in the dev compose file** (section 7).
+once), `api` and `worker` (section 7).
 
 ## 2. Trusted proxies: which address the api sees
 
@@ -265,14 +265,18 @@ with `Retry-After`; keep parallelism modest or pace it. After editing `docker/.e
 
 ## 7. The worker
 
-The dev compose file has no worker service (`docker/compose.prod.yml` does). Without a
-worker the api works for requests and responses, but **nothing asynchronous happens**:
+`task docker:up:full` starts the `worker` service (the same image target as
+`docker/compose.prod.yml`) after `migrate`, as the application role like the api. Its admin
+listener (`:9091`) stays inside the container: `docker ps` shows it `healthy` when
+`/worker -healthcheck` answers. `docker compose --env-file docker/.env -f docker/compose.yml
+logs -f worker` follows it. Without a worker the api works for requests and responses, but
+**nothing asynchronous happens**:
 
 - the outbox is never drained, so no integration event reaches its subscribers: no emails
   (password reset, email-change confirmation), no notifications, no read-model updates
   and none of the event-driven cascades (cache invalidation and the refresh-family
-  revocation backstop after a password change, initial lead credits for a new tenant,
-  the order, stock and dispatch subscribers);
+  revocation backstop after a password change, initial lead credits and GST rates for a
+  new tenant, the import cascades, the order, stock and dispatch subscribers);
 - River jobs do not run, including `identity.login_phantom_purge` (the phantom failed-login
   table then only grows; the api logs a WARN at boot when the outbox is stale and exposes
   `leadkart.outbox.oldest_unacked_age_seconds`).
@@ -281,8 +285,11 @@ Even with the worker, **no email is delivered**: it uses an in-memory recorder
 (`email.NewRecorder`) and logs `password reset email sent` without the token, so a reset
 flow cannot be completed locally.
 
-Run it on the host (config `LoadWorker` needs the database, Redis and the JWT key, which it
-also uses to key the phantom counter; it connects as the application role like the api):
+With the default stack (`task docker:up`, postgres and redis only, the `air` workflow) run
+the worker on the host instead (config `LoadWorker` needs the database, Redis and the JWT
+key, which it also uses to key the phantom counter; it connects as the application role
+like the api). With `task docker:up:full` the container already runs it; a second worker on
+the host only adds a competing consumer.
 
 ```bash
 go build -o tmp/worker.exe ./cmd/worker
@@ -325,7 +332,7 @@ task docker:wipe     # also delete the Postgres and Redis volumes: a clean slate
 ```
 
 After `docker:wipe` the next `task docker:up:full` migrates and bootstraps again and
-section 5 can be re-run. Stop the worker with Ctrl-C. Ports 8080, 9090, 5432 and 6379 are
+section 5 can be re-run. Stop a host-run worker with Ctrl-C. Ports 8080, 9090, 5432 and 6379 are
 free again after `docker:down`.
 
 ## 10. Troubleshooting (failures hit while validating this runbook)

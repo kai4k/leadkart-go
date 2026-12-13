@@ -68,6 +68,12 @@ type kindRun struct {
 	importID string
 	chunks   [][2]int
 	outcomes []client.Landed // by position in rows; State "" until the row is answered
+	// takes are the values each row takes, by position, as its chunk's first dry run answered them (before
+	// any assume_taken); taken is what the earlier chunks of the pass took (value to the source key of the
+	// row that took it first), and keyLen the longest encoded source key of the kind's rows.
+	takes  [][]string
+	taken  map[string]string
+	keyLen int
 }
 
 func newSheetRun(d workbook.SheetData) *sheetRun {
@@ -89,7 +95,12 @@ func newSheetRun(d workbook.SheetData) *sheetRun {
 		}
 	}
 	for _, k := range s.kinds {
-		k.outcomes = make([]client.Landed, len(k.rows))
+		k.outcomes, k.takes, k.taken = make([]client.Landed, len(k.rows)), make([][]string, len(k.rows)), map[string]string{}
+		for _, row := range k.payload {
+			if n, err := encodedLen(row[memberSourceKey]); err == nil && n > k.keyLen {
+				k.keyLen = n
+			}
+		}
 	}
 	return s
 }
@@ -107,9 +118,11 @@ func unrouted(member string, row map[string]string) client.Landed {
 // Import lands b. The dry runs go first, every sheet's kinds in link order, in chunks of at most
 // bulkimport.MaxRows rows and [MaxChunkBytes] bytes; each dry-run chunk assumes the parent keys its
 // rows link to that passed the earlier kinds' dry runs, and its own kind's keys that passed
-// earlier chunks and that it repeats. Then, unless opt.DryRun, the commits, with the same chunks
-// and import ids. A refused sheet is skipped and named. A failed dry run stops the run before any
-// commit; a failed commit stops it there (a re-run answers the landed rows already there). A commit
+// earlier chunks and that it repeats. A dry-run chunk whose rows take a value an earlier chunk took
+// (takes) is sent again carrying it (assume_taken), so its answer is the commit's ([kindRun.again]). Then,
+// unless opt.DryRun, the commits, with the same chunks and import ids, each carrying what the earlier
+// commits took that its rows take. A refused sheet is skipped and named. A failed dry run stops the run
+// before any commit; a failed commit stops it there (a re-run answers the landed rows already there). A commit
 // into a company whose settings are not seeded yet is refused before anything is sent (gstCheck).
 func Import(ctx context.Context, l Lander, b *workbook.Book, opt Options) ([]SheetSummary, error) {
 	runs := make([]*sheetRun, len(b.Sheets))
@@ -150,7 +163,7 @@ func dryRuns(ctx context.Context, l Lander, runs []*sheetRun, fileName string) e
 			}
 			kind := k.route.Kind
 			for start := 0; start < len(k.rows); {
-				req, end, err := k.nextChunk(start, fileName, passed)
+				req, end, err := k.nextChunk(start, len(k.rows), fileName, passed, nil)
 				if err != nil {
 					return fmt.Errorf("%w; nothing was written", err)
 				}
@@ -161,11 +174,15 @@ func dryRuns(ctx context.Context, l Lander, runs []*sheetRun, fileName string) e
 				if k.importID == "" {
 					k.importID = ans.ImportID
 				}
+				if end, err = k.again(ctx, l, start, end, fileName, passed); err != nil {
+					return fmt.Errorf("dry run of %s, rows %d to %d: %w; nothing was written", k.label(), k.number(start), k.number(end-1), err)
+				}
 				for i := start; i < end; i++ {
 					if st := k.outcomes[i].State; st == bulkimport.StateCreated || st == bulkimport.StateIncomplete {
 						addKey(passed, kind, k.payload[i][memberSourceKey])
 					}
 				}
+				k.keepTaken(start, end)
 				k.chunks = append(k.chunks, [2]int{start, end})
 				start = end
 			}
@@ -178,12 +195,15 @@ func commits(ctx context.Context, l Lander, runs []*sheetRun, fileName string) e
 	for _, s := range runs {
 		for _, k := range s.kinds {
 			clear(k.outcomes) // a row the commit does not reach has no outcome: the dry run's is not what landed
+			clear(k.taken)    // what the commits took, as they land
 			for n, c := range k.chunks {
-				req := client.Request{ImportID: k.importID, FileName: fileName, LastChunk: n == len(k.chunks)-1, Rows: k.payload[c[0]:c[1]]}
+				req := client.Request{ImportID: k.importID, FileName: fileName, LastChunk: n == len(k.chunks)-1, Rows: k.payload[c[0]:c[1]],
+					AssumeTaken: k.assumeTaken(c[0], c[1])}
 				if _, err := land(ctx, l, k, c[0], c[1], req); err != nil {
 					return fmt.Errorf("commit of %s, rows %d to %d: %w; the rows before were imported, run the workbook again to go on (they answer already there)",
 						k.label(), k.number(c[0]), k.number(c[1]-1), err)
 				}
+				k.keepTaken(c[0], c[1])
 			}
 		}
 	}
@@ -266,25 +286,35 @@ func assumes(kind string, row map[string]string, passed map[string]map[string]bo
 	return out
 }
 
-// nextChunk is the dry-run chunk of k from row position start: as many rows as fit [MaxChunkBytes] and
-// bulkimport.MaxRows (and their assume_keys within bulkimport.MaxAssumeKeys), with its end.
-func (k *kindRun) nextChunk(start int, fileName string, passed map[string]map[string]bool) (client.Request, int, error) {
+// nextChunk is the dry-run chunk of k from row position start, ending at limit at most: as many rows as fit
+// [MaxChunkBytes] and bulkimport.MaxRows (and their assume_keys within bulkimport.MaxAssumeKeys), with its
+// end. extra, when not nil, is what each row may add to the request besides (its bytes, and its values
+// within bulkimport.MaxAssumeTaken): the assume_taken it may send back ([kindRun.takenCost]).
+func (k *kindRun) nextChunk(start, limit int, fileName string, passed map[string]map[string]bool, extra func(p int) (bytes, values int)) (client.Request, int, error) {
 	kind := k.route.Kind
 	envelope, err := encodedLen(client.Request{DryRun: true, ImportID: "00000000-0000-0000-0000-000000000000", FileName: fileName, Rows: []map[string]string{}})
 	if err != nil {
 		return client.Request{}, 0, err
 	}
-	size, keys := envelope+len(`,"assume_keys":{}`), 0
+	size, keys, values := envelope+len(`,"assume_keys":{}`), 0, 0
+	if extra != nil {
+		size += len(`,"assume_taken":{}`)
+	}
 	held := map[string]map[string]bool{}
 	var order []assumed
 	end := start
-	for ; end < len(k.rows) && end-start < bulkimport.MaxRows; end++ {
+	for ; end < limit && end-start < bulkimport.MaxRows; end++ {
 		row := k.payload[end]
 		cost, err := encodedLen(row)
 		if err != nil {
 			return client.Request{}, 0, err
 		}
 		cost++ // the comma before it
+		vals := 0
+		if extra != nil {
+			b, v := extra(end)
+			cost, vals = cost+b, v
+		}
 		adds := assumes(kind, row, passed, held)
 		for _, a := range adds {
 			n, _ := encodedLen(a.key)
@@ -294,13 +324,13 @@ func (k *kindRun) nextChunk(start int, fileName string, passed map[string]map[st
 				cost += kn + len(`:[],`)
 			}
 		}
-		if size+cost >= MaxChunkBytes || keys+len(adds) > bulkimport.MaxAssumeKeys {
+		if size+cost >= MaxChunkBytes || keys+len(adds) > bulkimport.MaxAssumeKeys || values+vals > bulkimport.MaxAssumeTaken {
 			if end == start {
 				return client.Request{}, 0, fmt.Errorf("%s row %d is over the %d bytes one request may carry", k.sheet.data.Sheet.Name, k.number(end), MaxChunkBytes)
 			}
 			break
 		}
-		size, keys = size+cost, keys+len(adds)
+		size, keys, values = size+cost, keys+len(adds), values+vals
 		for _, a := range adds {
 			addKey(held, a.kind, a.key)
 			order = append(order, a)
