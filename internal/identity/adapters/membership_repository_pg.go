@@ -103,6 +103,9 @@ func (r *MembershipRepository) AddMany(ctx context.Context, tenantID tenant.ID, 
 			if isUniqueViolationOf(err, constraintMembershipsPersonTenant) {
 				return membership.ErrAlreadyMember
 			}
+			if isUniqueViolationOf(err, constraintMembershipsTenantMobile) {
+				return membership.ErrMobileTaken
+			}
 			return fmt.Errorf("membership repo: insert many: %w", err)
 		}
 		if len(roles.MembershipIds) > 0 {
@@ -125,7 +128,9 @@ func insertMembershipsParams(tenantID tenant.ID, ms []*membership.Membership) (d
 	rows := db.InsertMembershipsParams{
 		TenantID: tid, Ids: make([]pgtype.UUID, 0, n), PersonIds: make([]pgtype.UUID, 0, n), Statuses: make([]string, 0, n),
 		JoinedAts: make([]pgtype.Timestamptz, 0, n), CreatedBys: make([]pgtype.UUID, 0, n), ImportIds: make([]pgtype.UUID, 0, n),
-		ReportsTos: make([]pgtype.UUID, 0, n),
+		ReportsTos:        make([]pgtype.UUID, 0, n),
+		Mobiles:           make([]string, 0, n),
+		MobileSetByAdmins: make([]bool, 0, n),
 	}
 	roles := db.InsertRoleAssignmentsParams{TenantID: tid, AssignedAt: pgconv.PgRequiredTimestamp(time.Now().UTC())}
 	for _, m := range ms {
@@ -161,6 +166,8 @@ func insertMembershipsParams(tenantID tenant.ID, ms []*membership.Membership) (d
 		rows.CreatedBys = append(rows.CreatedBys, optional[0])
 		rows.ImportIds = append(rows.ImportIds, optional[1])
 		rows.ReportsTos = append(rows.ReportsTos, optional[2])
+		rows.Mobiles = append(rows.Mobiles, m.Mobile())
+		rows.MobileSetByAdmins = append(rows.MobileSetByAdmins, m.MobileSetByAdmin())
 		for _, rid := range m.RoleAssignments() {
 			ru, err := pgconv.ParseUUID("role id", rid.String())
 			if err != nil {
@@ -200,7 +207,7 @@ func (r *MembershipRepository) ListByEmails(ctx context.Context, tenantID tenant
 			rows = append(rows, db.IdentityTenantMembership{
 				ID: f.ID, PersonID: f.PersonID, TenantID: f.TenantID, Status: f.Status, JoinedAt: f.JoinedAt, LeftAt: f.LeftAt,
 				Designation: f.Designation, Department: f.Department, StatusMessage: f.StatusMessage, ReportsTo: f.ReportsTo,
-				CreatedByMembershipID: f.CreatedByMembershipID, ImportID: f.ImportID,
+				CreatedByMembershipID: f.CreatedByMembershipID, ImportID: f.ImportID, Mobile: f.Mobile, MobileSetByAdmin: f.MobileSetByAdmin,
 			})
 		}
 		hydrated, err := hydrateMemberships(ctx, q, rows)
@@ -995,10 +1002,15 @@ func insertMembershipRow(ctx context.Context, q *db.Queries, m *membership.Membe
 		JoinedAt:              pgconv.PgRequiredTimestamp(m.JoinedAt()),
 		CreatedByMembershipID: createdBy,
 		ImportID:              importID,
+		Mobile:                pgconv.ZeroToNil(m.Mobile()),
+		MobileSetByAdmin:      m.MobileSetByAdmin(),
 	})
 	if err != nil {
 		if isUniqueViolationOf(err, constraintMembershipsPersonTenant) {
 			return membership.ErrAlreadyMember
+		}
+		if isUniqueViolationOf(err, constraintMembershipsTenantMobile) {
+			return membership.ErrMobileTaken
 		}
 		return fmt.Errorf("membership repo: insert: %w", err)
 	}
@@ -1015,6 +1027,9 @@ func persistMembershipStatus(ctx context.Context, q *db.Queries, m *membership.M
 		Status: m.Status().String(),
 		LeftAt: pgconv.PgTimestamp(m.LeftAt()),
 	})
+	if isUniqueViolationOf(err, constraintMembershipsTenantMobile) {
+		return membership.ErrMobileTaken // a leaver back while another current member holds their number
+	}
 	if err != nil {
 		return fmt.Errorf("membership repo: update status: %w", err)
 	}
@@ -1108,6 +1123,8 @@ func rowToMembership(
 		ReportsTo:          reportsTo,
 		CreatedBy:          createdBy,
 		ImportID:           importID,
+		Mobile:             derefStr(row.Mobile),
+		MobileSetByAdmin:   row.MobileSetByAdmin,
 	}), nil
 }
 
@@ -1127,12 +1144,17 @@ func persistMembershipProfile(ctx context.Context, q *db.Queries, m *membership.
 		reportsTo = parsed
 	}
 	err = q.UpdateMembershipProfile(ctx, db.UpdateMembershipProfileParams{
-		ID:            pgconv.PgUUID(mid),
-		Designation:   m.Designation(),
-		Department:    m.Department(),
-		StatusMessage: m.StatusMessage(),
-		ReportsTo:     pgconv.PgUUIDOrNull(reportsTo),
+		ID:               pgconv.PgUUID(mid),
+		Designation:      m.Designation(),
+		Department:       m.Department(),
+		StatusMessage:    m.StatusMessage(),
+		ReportsTo:        pgconv.PgUUIDOrNull(reportsTo),
+		Mobile:           pgconv.ZeroToNil(m.Mobile()),
+		MobileSetByAdmin: m.MobileSetByAdmin(),
 	})
+	if isUniqueViolationOf(err, constraintMembershipsTenantMobile) {
+		return membership.ErrMobileTaken
+	}
 	if err != nil {
 		return fmt.Errorf("membership repo: update profile: %w", err)
 	}
@@ -1251,6 +1273,10 @@ func parseTenantIDForMembership(id tenant.ID) (uuid.UUID, error) {
 // constraintMembershipsPersonTenant is the unique index (migration 20260505000002) allowing ONE
 // membership per person per tenant, whatever its status. Any rename must update this constant.
 const constraintMembershipsPersonTenant = "uq_memberships_person_tenant"
+
+// constraintMembershipsTenantMobile is the partial unique index (migration 20261214200001) allowing ONE
+// member who has not left per (tenant, mobile): its violation is [membership.ErrMobileTaken].
+const constraintMembershipsTenantMobile = "uq_memberships_tenant_mobile"
 
 // ListForTenantPageByStatus satisfies [membership.Repository]. Active is the
 // ADR 0038 partial-index query unchanged; inactive, left and all read the tenant's own
@@ -1436,4 +1462,38 @@ func persistMembershipPerson(ctx context.Context, q *db.Queries, m *membership.M
 		return fmt.Errorf("membership repo: move to person: %w", err)
 	}
 	return nil
+}
+
+// ListCurrentByMobiles satisfies [membership.Repository]: one statement over the partial unique index,
+// the tenant an explicit predicate (the team import's unit of work is platform-scoped), joining the
+// ambient unit of work or a tenant-scoped transaction of its own.
+func (r *MembershipRepository) ListCurrentByMobiles(ctx context.Context, tenantID tenant.ID, mobiles []string) (map[string]membership.MobileHolder, error) {
+	out := map[string]membership.MobileHolder{}
+	asked := make([]string, 0, len(mobiles))
+	for _, m := range mobiles {
+		if m != "" {
+			asked = append(asked, m)
+		}
+	}
+	if len(asked) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("membership repo: current by mobiles: %w", err)
+	}
+	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).ListCurrentMembershipsByMobiles(ctx, db.ListCurrentMembershipsByMobilesParams{TenantID: tid, Mobiles: asked})
+		if err != nil {
+			return fmt.Errorf("membership repo: current by mobiles: %w", err)
+		}
+		for _, row := range rows {
+			out[row.Mobile] = membership.MobileHolder{ID: membership.ID(pgconv.UUIDFromPg(row.ID).String()), SetByAdmin: row.MobileSetByAdmin}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }

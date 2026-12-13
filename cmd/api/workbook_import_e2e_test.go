@@ -364,8 +364,8 @@ var wantFirstRun = map[string]sheetCounts{
 	lineOf("Suppliers", "suppliers"):            {Created: 20, ToFix: 1},                // S-NOSTATE
 	lineOf("Products", "products"):              {Created: 61, Incomplete: 2, ToFix: 2}, // P-GST12 (12% is off the seeded slabs), P-NOHSN; P-NONAME, P-SKUCLASH
 	lineOf("Batches", "batches"):                {Created: 121, ToFix: 2},               // B-WAITING, B-FRACTION
-	lineOf("Customers", "customers"):            {Created: 40, Incomplete: 1, ToFix: 1}, // C-PHONECLASH lands without the phone C0001 kept; C-NONAME
-	lineOf("Customers", "customer_accounts"):    {Created: 41, ToFix: 1},                // C-NONAME's account waits for its customer
+	lineOf("Customers", "customers"):            {Created: 40, Incomplete: 2, ToFix: 1}, // C-PHONECLASH lands without the phone C0001 kept, C-NOOWNER without an owner (its owner mobile is no member's); C-NONAME
+	lineOf("Customers", "customer_accounts"):    {Created: 42, ToFix: 1},                // C-NONAME's account waits for its customer
 	lineOf("Open bills", "opening_receivables"): {Created: 81, ToFix: 3},                // OB-NOPARTY, the second OB-C0001-1, OB-C0001-1#2
 	lineOf("Open bills", "opening_payables"):    {Created: 40},
 }
@@ -389,6 +389,7 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 	})
 	path := workbooktest.Write(t, workbooktest.Build(20261209, workbooktest.Size{
 		Suppliers: 20, Products: 60, BatchesPerProduct: 2, Customers: 40, BillsPerParty: 2, Problems: true,
+		Owners: workbooktest.Owners{Email: company.Email}, // the admin owns every customer: they land complete
 	}))
 	im := newImporter(t, f, company, path)
 	admin := company.AccessToken

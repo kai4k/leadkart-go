@@ -49,6 +49,9 @@ type CreateUserCommand struct {
 	ManagerID membership.ID
 	// ManagerReason is the optional why, kept with the first reporting-line history row.
 	ManagerReason string
+	// Mobile is the member's optional mobile as typed (blank for none): stored in E.164, unique among
+	// the company's current members (lane OW).
+	Mobile string
 
 	// Actor is the caller, built once by the port (authn.AuthorityFrom); the zero
 	// value denies. Owner ruling 2026-11-21: only the Administrator tier or above,
@@ -190,6 +193,9 @@ func (h CreateUserHandler) Handle(
 	if err := checkReason("manager_reason", cmd.ManagerReason); err != nil {
 		return CreateUserResult{}, err
 	}
+	if _, err := membership.ParseMobile(cmd.Mobile); err != nil {
+		return CreateUserResult{}, err
+	}
 	// Owner ruling 2026-11-21: only the Administrator tier or above (and platform
 	// operators) add users. The token's actor is asked first, before the tenant is
 	// read, the password hashed or the email looked up, so a caller below the tier
@@ -279,6 +285,10 @@ func (h CreateUserHandler) createInTx(ctx context.Context, cmd CreateUserCommand
 	}
 	m, err := h.newMembership(p.ID(), cmd.TenantID, cmd.CreatedByMembershipID, now)
 	if err != nil {
+		return CreateUserResult{}, err
+	}
+	// Whoever may create members is admin-equivalent (MayCreateMembers): the number is admin-set.
+	if err := m.ChangeMobile(cmd.Mobile, now); err != nil {
 		return CreateUserResult{}, err
 	}
 	// Every decision is made before the first write: a refused manager creates nobody.

@@ -29,6 +29,10 @@ type Repository interface {
 	// aggregate already carries its TenantID — no separate param needed.
 	Add(ctx context.Context, e *Entry) error
 
+	// AddMany persists the entries of one tenant in ONE statement (the owner relink and the import's owner
+	// assignments, lane OW), joining the ambient unit of work.
+	AddMany(ctx context.Context, tenantID tenant.ID, es []*Entry) error
+
 	// GetByID returns the entry from the supplied tenant or [ErrNotFound].
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Entry, error)
 

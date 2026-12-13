@@ -147,3 +147,53 @@ func rowToHistoryEntry(row db.CrmAssignmentHistory) *assignmenthistory.Entry {
 		BatchID:                uuidStringOrEmpty(row.BatchID),
 	})
 }
+
+// AddMany satisfies [assignmenthistory.Repository]: the entries of tenantID in ONE INSERT ... SELECT FROM
+// unnest (InsertAssignmentHistories), joining the transaction on ctx when there is one.
+func (r *AssignmentHistoryRepository) AddMany(ctx context.Context, tenantID tenant.ID, es []*assignmenthistory.Entry) error {
+	if len(es) == 0 {
+		return nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return fmt.Errorf("crm assignment_history repo: %w", err)
+	}
+	p := db.InsertAssignmentHistoriesParams{TenantID: tid}
+	for _, e := range es {
+		if e.TenantID() != tenantID {
+			return fmt.Errorf("crm assignment_history repo: an entry of %s in the batch of %s", e.TenantID(), tenantID)
+		}
+		id, err := pgconv.ParseUUID("id", e.ID().String())
+		if err != nil {
+			return fmt.Errorf("crm assignment_history repo: %w", err)
+		}
+		lid, err := pgconv.ParseUUID("lead id", e.LeadID().String())
+		if err != nil {
+			return fmt.Errorf("crm assignment_history repo: %w", err)
+		}
+		assignee, err := pgconv.ParseUUID("assignee", e.AssigneeMembershipID())
+		if err != nil {
+			return fmt.Errorf("crm assignment_history repo: %w", err)
+		}
+		p.Ids = append(p.Ids, id)
+		p.LeadIds = append(p.LeadIds, lid)
+		p.PreviousAssignees = append(p.PreviousAssignees, uuidParamOpt(e.PreviousAssignee()))
+		p.Assignees = append(p.Assignees, assignee)
+		p.AssignedBys = append(p.AssignedBys, uuidParamOpt(e.AssignedByMembershipID()))
+		p.Reasons = append(p.Reasons, e.Reason())
+		p.AssignedAts = append(p.AssignedAts, pgconv.PgRequiredTimestamp(e.AssignedAt()))
+		p.CreatedAts = append(p.CreatedAts, pgconv.PgRequiredTimestamp(e.CreatedAt()))
+		p.BatchIds = append(p.BatchIds, uuidParamOpt(e.BatchID()))
+		p.ActOperatorIds = append(p.ActOperatorIds, uuidParamOpt(e.ActOperatorID()))
+	}
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		if err := r.q.WithTx(tx).InsertAssignmentHistories(ctx, p); err != nil {
+			return fmt.Errorf("crm assignment_history repo: insert many: %w", err)
+		}
+		return nil
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return run(ctx, tx)
+	}
+	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+}

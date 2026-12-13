@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -50,6 +51,10 @@ type ImportCustomersHandler struct {
 	now        func() time.Time
 	newID      func() crmlead.ID
 	newChunkID func() uuid.UUID
+	// owners, history and newHistoryID are the owner step's (lane OW, [ImportCustomersHandler.WithOwners]).
+	owners       OwnerDirectory
+	history      assignmenthistory.Repository
+	newHistoryID func() assignmenthistory.ID
 }
 
 // NewImportCustomersHandler wires the handler; every dependency is required, and a nil now panics (M2).
@@ -89,6 +94,9 @@ func (h ImportCustomersHandler) land(ctx context.Context, cmd ImportCustomersCom
 		return nil, err
 	}
 	if err := h.leads.AddMany(ctx, cmd.TenantID, made); err != nil {
+		return nil, err
+	}
+	if err := h.recordOwners(ctx, cmd.TenantID, made, req.ImportID, now); err != nil {
 		return nil, err
 	}
 	chunk := bulkimport.Chunk{Tenant: tenancy.ID(cmd.TenantID.String()), Actor: cmd.Actor, ImportID: req.ImportID,
@@ -202,6 +210,9 @@ func (h ImportCustomersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 		if len(out[i].MissingFields) > 0 {
 			out[i].State = bulkimport.StateIncomplete
 		}
+	}
+	if err := h.settleOwners(ctx, tenantID, req, out, made, now); err != nil {
+		return nil, nil, nil, err
 	}
 	if retry {
 		return out, made, nil, nil

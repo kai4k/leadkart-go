@@ -152,7 +152,12 @@ type ProfileUpdatedEvent struct {
 	Designation   string
 	Department    string
 	StatusMessage string
-	At            time.Time
+	// MobileChanged: this update set, cleared or endorsed the member's mobile; MobileSetByAdmin: the number
+	// it holds now is admin-set ([Membership.MobileSetByAdmin]). Never the number itself (lane OW round 1,
+	// review I-1): a consumer re-reads it.
+	MobileChanged    bool
+	MobileSetByAdmin bool
+	At               time.Time
 }
 
 func (ProfileUpdatedEvent) isMembershipEvent() {}

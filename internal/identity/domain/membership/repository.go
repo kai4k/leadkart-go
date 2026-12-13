@@ -241,6 +241,15 @@ type Repository interface {
 	// hold has no entry. Powers the bulk import's depth rule for every existing manager of a
 	// chunk at once (ADR 0076 H8); the caller holds the tenant authority lock.
 	GetDepths(ctx context.Context, tenantID tenant.ID, ids []ID) (map[ID]int, error)
+
+	// ListCurrentByMobiles answers, for each of mobiles (E.164, [ParseMobile]) that a member of the
+	// tenant who has not left holds, that member's id: at most one per mobile (the partial unique index
+	// uq_memberships_tenant_mobile). A mobile no current member holds is absent; "" is ignored. One read
+	// whatever len(mobiles) is, joining the ambient unit of work. Powers the team import's clash check
+	// and the owner an imported customer names by its Owner mobile (lane OW).
+	// Each holder says whether the number is admin-set ([Membership.MobileSetByAdmin]): the clash check
+	// counts every holder; only an admin-set number names an owner (lane OW round 1).
+	ListCurrentByMobiles(ctx context.Context, tenantID tenant.ID, mobiles []string) (map[string]MobileHolder, error)
 }
 
 // StatusFilter selects which Memberships a tenant listing returns: the membership's own vocabulary,
