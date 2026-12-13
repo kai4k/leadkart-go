@@ -170,3 +170,73 @@ func (w *Writer) WriteStrict(ctx context.Context, e Entry) error {
 	)
 	return err
 }
+
+// WriteStrictMany is [Writer.WriteStrict] for several rows in ONE statement: all of them are written,
+// or none and the error. For a caller that owns the failure policy and must not pay one round trip a
+// row (the edge write audit's summary rows, review AUD N2-3). No rows is no statement.
+func (w *Writer) WriteStrictMany(ctx context.Context, entries []Entry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	n := len(entries)
+	var (
+		rowIDs     = make([]string, n)
+		actions    = make([]string, n)
+		users      = make([]*string, n)
+		tenants    = make([]*string, n)
+		corrs      = make([]*string, n)
+		occurred   = make([]time.Time, n)
+		durations  = make([]int64, n)
+		succeeded  = make([]bool, n)
+		failures   = make([]*string, n)
+		payloads   = make([]*string, n)
+		operators  = make([]*string, n)
+		sessions   = make([]*string, n)
+		actReasons = make([]*string, n)
+	)
+	for i, e := range entries {
+		if e.Action == "" {
+			return fmt.Errorf("%w: Entry.Action required", errInvalidEntry)
+		}
+		if e.OccurredAtUTC.IsZero() {
+			e.OccurredAtUTC = w.now()
+		}
+		rowIDs[i], actions[i], occurred[i] = ids.NewV7().String(), e.Action, e.OccurredAtUTC.UTC()
+		durations[i], succeeded[i] = e.Duration.Milliseconds(), e.Succeeded
+		users[i], tenants[i], corrs[i] = uuidText(e.UserID), uuidText(e.TenantID), uuidText(e.CorrelationID)
+		operators[i], sessions[i] = uuidText(e.ActOperatorID), uuidText(e.ActSessionID)
+		failures[i], actReasons[i] = nonEmpty(e.FailureReason), nonEmpty(e.ActReason)
+		if len(e.Payload) > 0 {
+			p := string(e.Payload)
+			payloads[i] = &p
+		}
+	}
+	_, err := w.pool.Exec(ctx, `
+		INSERT INTO common.audit_log_entry
+			(id, action, user_id, tenant_id, correlation_id,
+			 occurred_at_utc, duration_ms, succeeded, failure_reason, payload,
+			 act_operator_id, act_session_id, act_reason)
+		SELECT * FROM unnest(
+			$1::text[]::uuid[], $2::text[], $3::text[]::uuid[], $4::text[]::uuid[], $5::text[]::uuid[],
+			$6::timestamptz[], $7::bigint[], $8::boolean[], $9::text[], $10::text[]::jsonb[],
+			$11::text[]::uuid[], $12::text[]::uuid[], $13::text[])
+	`, rowIDs, actions, users, tenants, corrs, occurred, durations, succeeded, failures, payloads, operators, sessions, actReasons)
+	return err
+}
+
+// uuidText is id as text, or nil (SQL NULL) for uuid.Nil.
+func uuidText(id uuid.UUID) *string {
+	if id == uuid.Nil {
+		return nil
+	}
+	s := id.String()
+	return &s
+}
+
+// nonEmpty is s, or nil (SQL NULL) for "".
+func nonEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}

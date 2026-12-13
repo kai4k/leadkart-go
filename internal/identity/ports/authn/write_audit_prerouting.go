@@ -3,6 +3,7 @@ package authn
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +50,10 @@ const (
 	RefusalSuppressedBusy = "busy"
 )
 
+// SummaryRecorder writes the summary rows of the closed windows in ONE statement and answers its
+// error: on an error none is written, and their counts are carried to the next sweep.
+type SummaryRecorder func(ctx context.Context, rows []WriteRecord) error
+
 // RefusalAuditConfig wires [AuditRefusalsBeforeRouting]. Every member is required.
 type RefusalAuditConfig struct {
 	// Verifier checks the bearer's signature and expiry.
@@ -61,13 +66,23 @@ type RefusalAuditConfig struct {
 	RouteOf RouteOf
 	// Record writes a row.
 	Record WriteRecorder
+	// RecordSummaries writes a sweep's summary rows, all in one statement (review AUD N2-3).
+	RecordSummaries SummaryRecorder
 	// Anonymous counts a refused write with no current caller, by status.
 	Anonymous func(ctx context.Context, status int)
 	// Suppressed counts a verified caller's refused write left without a row, by reason
 	// ([RefusalSuppressedBudget], [RefusalSuppressedBusy]).
 	Suppressed func(ctx context.Context, reason string)
+	// SummariesDeferred counts the summary rows a failed sweep carried to the next one.
+	SummariesDeferred func(ctx context.Context, rows int)
 	// Now is the clock of the durations and the budget windows.
 	Now func() time.Time
+}
+
+// complete reports whether every member is set.
+func (cfg RefusalAuditConfig) complete() bool {
+	return cfg.Verifier != nil && cfg.Stamps != nil && cfg.RouteOf != nil && cfg.Record != nil && cfg.RecordSummaries != nil &&
+		cfg.Anonymous != nil && cfg.Suppressed != nil && cfg.SummariesDeferred != nil && cfg.Now != nil
 }
 
 // AuditRefusalsBeforeRouting records the writes the public chain refuses before they reach the API's
@@ -76,11 +91,15 @@ type RefusalAuditConfig struct {
 // bearer token verifies and whose caller is still current is one write row like any other (the route
 // it was for, its status and code, the caller the token names, with stage "before_routing").
 //
-// The stage sits before every limiter, so it is bounded itself (review AUD N-1): each person leaves at
-// most [RefusalRowsPerMinute] rows a window, the rest counted as suppressed and named by one summary
-// row (the window's last refusal with the suppressed count) written when the window has closed, at
-// the next refusal that finds it closed; at most [RefusalAuditConcurrency] rows are written at once,
-// and a refusal that finds no free slot is counted and dropped, never waits.
+// The stage sits before every limiter, so it is bounded itself (review AUD N-1, N2-1..N2-3): at most
+// [RefusalAuditConcurrency] refusals are judged and written at once, and one that finds no free slot is
+// counted and dropped, never waits. In its slot the caller's freshness is judged first: a caller no
+// longer current never reaches the budget. Each current person leaves at most [RefusalRowsPerMinute]
+// rows a window, the rest counted as suppressed. A closed window's suppressed refusals become ONE
+// summary row (the window's last refusal with the count, and no request's correlation: it is the
+// stage's own row), written by the sweep that runs once a window, with every other closed window's
+// summary, in one statement under one [AuditWriteTimeout]. A summary is never dropped: a sweep that
+// fails, or does not run, leaves it for the next.
 //
 // The deliberate exception (ADR 0087 decision 5): a refused write with no current caller (the
 // anonymous per-address 429 above all, a revoked or suspended person's token) leaves NO row, so a
@@ -88,13 +107,12 @@ type RefusalAuditConfig struct {
 // that names no route of the API is not a write of the API either way. Install it before the
 // limiters and idempotency.
 func AuditRefusalsBeforeRouting(cfg RefusalAuditConfig) func(http.Handler) http.Handler {
-	if cfg.Verifier == nil || cfg.Stamps == nil || cfg.RouteOf == nil || cfg.Record == nil || cfg.Anonymous == nil ||
-		cfg.Suppressed == nil || cfg.Now == nil {
-		panic("authn: AuditRefusalsBeforeRouting verifier, stamps, routes, recorder, counters and clock required")
+	if !cfg.complete() {
+		panic("authn: AuditRefusalsBeforeRouting verifier, stamps, routes, recorders, counters and clock required")
 	}
-	budget := &refusalBudget{limit: RefusalRowsPerMinute, window: refusalWindow, people: map[string]*personRefusals{}}
+	budget := &refusalBudget{limit: RefusalRowsPerMinute, window: refusalWindow, people: map[string]*personRefusals{}, pending: map[string]WriteRecord{}}
 	slots := make(chan struct{}, RefusalAuditConcurrency) // arch-test:bounded-justified — the named cap, 4
-	write := func(ctx context.Context, wr WriteRecord, fresh func() bool) {
+	audit := func(ctx context.Context, wr WriteRecord, claims *jwt.Claims, now time.Time) {
 		select {
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
@@ -102,11 +120,25 @@ func AuditRefusalsBeforeRouting(cfg RefusalAuditConfig) func(http.Handler) http.
 			cfg.Suppressed(ctx, RefusalSuppressedBusy)
 			return
 		}
-		if fresh != nil && !fresh() {
-			cfg.Anonymous(ctx, wr.Status)
+		if callerFreshness(ctx, cfg.Stamps, claims) != callerFresh {
+			cfg.Anonymous(ctx, wr.Status) // never reaches the budget, never a summary (review AUD N2-1)
 			return
 		}
-		record(ctx, func(ctx context.Context) { cfg.Record(ctx, wr) })
+		admitted, summaries := budget.admit(wr.PersonID, wr, now)
+		if admitted {
+			record(ctx, func(ctx context.Context) { cfg.Record(ctx, wr) })
+		} else {
+			cfg.Suppressed(ctx, RefusalSuppressedBudget)
+		}
+		if len(summaries) == 0 {
+			return
+		}
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), AuditWriteTimeout)
+		defer cancel()
+		if err := cfg.RecordSummaries(sctx, summaries); err != nil {
+			budget.carry(summaries)
+			cfg.SummariesDeferred(ctx, len(summaries))
+		}
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -125,36 +157,29 @@ func AuditRefusalsBeforeRouting(cfg RefusalAuditConfig) func(http.Handler) http.
 			if route == "" {
 				return
 			}
-			ctx := r.Context()
 			wr, claims, ok := verifiedRefusal(cfg.Verifier, r)
 			if !ok {
-				cfg.Anonymous(ctx, aw.status)
+				cfg.Anonymous(r.Context(), aw.status)
 				return
 			}
 			wr.Method, wr.Route, wr.Status, wr.Code = r.Method, route, aw.status, aw.code()
 			wr.CommandID, wr.BeforeRouting = commandIDOf(r), true
 			now := cfg.Now()
 			wr.Duration = now.Sub(started)
-			admitted, summaries := budget.admit(wr.PersonID, wr, now)
-			for _, s := range summaries {
-				write(ctx, s, nil)
-			}
-			if !admitted {
-				cfg.Suppressed(ctx, RefusalSuppressedBudget)
-				return
-			}
-			write(ctx, wr, func() bool { return callerFreshness(ctx, cfg.Stamps, claims) == callerFresh })
+			audit(r.Context(), wr, claims, now)
 		})
 	}
 }
 
-// refusalBudget counts each person's refused-before-routing rows per window. Memory is bounded by the
-// people refused in one window: closed windows are swept once a window.
+// refusalBudget counts each current person's refused-before-routing rows per window, and keeps the
+// closed windows' summaries until a sweep writes them. Memory is bounded by the people refused in one
+// window and the people with a summary still to write: closed windows are swept once a window.
 type refusalBudget struct {
 	mu        sync.Mutex
 	limit     int
 	window    time.Duration
 	people    map[string]*personRefusals
+	pending   map[string]WriteRecord // closed windows' summary rows not yet written, by person
 	lastSweep time.Time
 }
 
@@ -167,52 +192,68 @@ type personRefusals struct {
 	last       WriteRecord
 }
 
-// summary is the row naming a closed window's suppressed refusals: its last one, with the count.
-func (p *personRefusals) summary() (WriteRecord, bool) {
-	if p.suppressed == 0 {
-		return WriteRecord{}, false
-	}
-	s := p.last
-	s.Suppressed = p.suppressed
-	return s, true
-}
-
-// admit reports whether person may leave the row wr now, and hands back the summary rows of the
-// windows that have closed (this person's, and anyone's once a window).
+// admit reports whether person may leave the row wr now and, when the sweep is due (once a window),
+// hands back every summary row to write: every closed window's, and the ones a failed sweep carried.
 func (b *refusalBudget) admit(person string, wr WriteRecord, now time.Time) (bool, []WriteRecord) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var summaries []WriteRecord
 	closed := func(p *personRefusals) bool { return !now.Before(p.opened.Add(b.window)) }
+	if p := b.people[person]; p != nil && closed(p) {
+		b.close(person, p)
+	}
+	var due []WriteRecord
 	if !now.Before(b.lastSweep.Add(b.window)) {
 		for id, p := range b.people {
 			if closed(p) {
-				if s, ok := p.summary(); ok {
-					summaries = append(summaries, s)
-				}
-				delete(b.people, id)
+				b.close(id, p)
 			}
 		}
 		b.lastSweep = now
+		for _, s := range b.pending {
+			due = append(due, s)
+		}
+		clear(b.pending)
+		slices.SortFunc(due, func(a, b WriteRecord) int { return strings.Compare(a.PersonID, b.PersonID) })
 	}
 	p := b.people[person]
-	if p != nil && closed(p) {
-		if s, ok := p.summary(); ok {
-			summaries = append(summaries, s)
-		}
-		p = nil
-	}
 	if p == nil {
 		p = &personRefusals{opened: now}
 		b.people[person] = p
 	}
 	if p.rows < b.limit {
 		p.rows++
-		return true, summaries
+		return true, due
 	}
 	p.suppressed++
 	p.last = wr
-	return false, summaries
+	return false, due
+}
+
+// close ends person's window: its suppressed refusals join the person's summary row to write.
+func (b *refusalBudget) close(person string, p *personRefusals) {
+	delete(b.people, person)
+	if p.suppressed == 0 {
+		return
+	}
+	s := p.last
+	// the stage's own row: the window's last refusal by what it was and who, never a request's ids
+	// (review AUD N2-2)
+	s.CommandID, s.Duration = "", 0
+	s.Suppressed = p.suppressed + b.pending[person].Suppressed
+	b.pending[person] = s
+}
+
+// carry puts back the summary rows a sweep could not write: their counts wait for the next sweep.
+func (b *refusalBudget) carry(rows []WriteRecord) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, s := range rows {
+		if held, ok := b.pending[s.PersonID]; ok {
+			held.Suppressed += s.Suppressed // a newer window closed meanwhile: its row, both counts
+			s = held
+		}
+		b.pending[s.PersonID] = s
+	}
 }
 
 // verifiedRefusal is the caller of a refused request as its bearer token names it: the person, the

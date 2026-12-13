@@ -8,11 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
+	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
@@ -135,11 +137,13 @@ func TestRefusalAudit_CountsWhatTheBudgetSuppressesAndSummarisesIt(t *testing.T)
 	member.Subject = "0190a000-0000-7000-8000-0000000000f2"
 	member.SecurityStamp, member.FamilyID = "0190a000-0000-7000-8000-0000000000f3", "0190a000-0000-7000-8000-0000000000f4"
 	rows := &syncWriterFake{}
-	h := newRefusalAudit(rows, silentLogger(), mp.Meter("test"), claimsVerifier{member}, freshStamps{}, routes, func() time.Time { return at })(
-		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }))
+	h := httpmw.Correlation()(newRefusalAudit(rows, silentLogger(), mp.Meter("test"), claimsVerifier{member}, freshStamps{}, routes, func() time.Time { return at })(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) })))
 	send := func() {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/leads", strings.NewReader("{}"))
 		r.Header.Set("Authorization", "Bearer tok")
+		r.Header.Set("X-Correlation-ID", uuid.NewString()) // the client's, a different one each request
+		r.Header.Set("X-Command-Id", uuid.NewString())
 		h.ServeHTTP(httptest.NewRecorder(), r)
 	}
 	const extra = 7
@@ -153,9 +157,24 @@ func TestRefusalAudit_CountsWhatTheBudgetSuppressesAndSummarisesIt(t *testing.T)
 		t.Fatalf("suppressed counted %v, want %d for the budget", n, extra)
 	}
 	at = at.Add(time.Minute)
+	rows.mu.Lock()
+	rows.batches = 0
+	rows.mu.Unlock()
 	send()
 	got := rows.take()
-	if len(got) != 2 || writePayloadOf(t, got[0])["suppressed"] != float64(extra) {
-		t.Fatalf("after the window: %d rows (first %s), want the summary naming %d suppressed, then the new row", len(got), got[0].Payload, extra)
+	if len(got) != 2 {
+		t.Fatalf("after the window: %d rows, want the new row and the summary", len(got))
+	}
+	row, summary := got[0], got[1]
+	p := writePayloadOf(t, summary)
+	if p["suppressed"] != float64(extra) || rows.batches != 1 {
+		t.Fatalf("summary payload %v in %d batches, want %d suppressed, written as one batch", p, rows.batches, extra)
+	}
+	// review AUD N2-2: the summary is the stage's own row: no request's correlation, nothing the client chose
+	if summary.CorrelationID != uuid.Nil || p["client_supplied"] != nil || p["command_id"] != nil {
+		t.Errorf("summary correlation %s, payload %v; want no correlation id, no client_supplied, no command id", summary.CorrelationID, p)
+	}
+	if row.CorrelationID == uuid.Nil || writePayloadOf(t, row)["client_supplied"] == nil {
+		t.Errorf("the request's own row lost its correlation: %s %s", row.CorrelationID, row.Payload)
 	}
 }

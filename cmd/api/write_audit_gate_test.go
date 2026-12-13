@@ -30,6 +30,17 @@ import (
 type syncWriterFake struct {
 	mu   sync.Mutex
 	rows []audit.Entry
+	// batches counts the WriteStrictMany calls (each one statement)
+	batches int
+}
+
+// WriteStrictMany records a batch's rows, as one statement.
+func (f *syncWriterFake) WriteStrictMany(_ context.Context, es []audit.Entry) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.batches++
+	f.rows = append(f.rows, es...)
+	return nil
 }
 
 func (f *syncWriterFake) WriteStrict(_ context.Context, e audit.Entry) error {

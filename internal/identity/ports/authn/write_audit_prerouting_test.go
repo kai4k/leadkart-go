@@ -2,7 +2,9 @@ package authn_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -48,6 +50,46 @@ func (staleStamps) IsFresh(context.Context, string, string, string) (bool, bool,
 	return false, true, nil
 }
 
+// summaryLog records the sweeps' batches of summary rows; fail makes the next batches fail.
+type summaryLog struct {
+	mu       sync.Mutex
+	batches  [][]authn.WriteRecord
+	fail     int
+	deferred int
+}
+
+func (s *summaryLog) record(_ context.Context, rows []authn.WriteRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fail > 0 {
+		s.fail--
+		return errors.New("audit table unavailable")
+	}
+	s.batches = append(s.batches, slices.Clone(rows))
+	return nil
+}
+
+func (s *summaryLog) deferRows(_ context.Context, rows int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deferred += rows
+}
+
+// rows is every summary row written, in order.
+func (s *summaryLog) rows() []authn.WriteRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Concat(s.batches...)
+}
+
+// stalePeople reports the named people's stamps rotated (revoked, suspended, signed out), everyone
+// else current.
+type stalePeople map[string]bool
+
+func (s stalePeople) IsFresh(_ context.Context, personID, _, _ string) (bool, bool, error) {
+	return !s[personID], true, nil
+}
+
 // stepClock is a clock the test moves.
 type stepClock struct {
 	mu sync.Mutex
@@ -74,12 +116,24 @@ type preRouteWorld struct {
 	record authn.WriteRecorder
 	counts *refusalCounts
 	clock  *stepClock
+	// summaries records the sweeps (nil: discarded)
+	summaries *summaryLog
+	// people, when set, verifies each bearer as its own person (tokenPeople) instead of claims
+	people bool
 }
 
 func (w preRouteWorld) handler() http.Handler {
 	v := &fakeVerifier{claims: w.claims}
 	if w.claims == nil {
 		v = &fakeVerifier{err: http.ErrNoCookie}
+	}
+	var verifier authn.Verifier = v
+	if w.people {
+		verifier = tokenPeople{}
+	}
+	summaries := w.summaries
+	if summaries == nil {
+		summaries = &summaryLog{}
 	}
 	stamps := w.stamps
 	if stamps == nil {
@@ -116,8 +170,8 @@ func (w preRouteWorld) handler() http.Handler {
 		return pattern
 	}
 	return authn.AuditRefusalsBeforeRouting(authn.RefusalAuditConfig{
-		Verifier: v, Stamps: stamps, RouteOf: routeOf, Record: w.record, Anonymous: w.counts.anonymous,
-		Suppressed: w.counts.suppress, Now: clock.now,
+		Verifier: verifier, Stamps: stamps, RouteOf: routeOf, Record: w.record, RecordSummaries: summaries.record,
+		Anonymous: w.counts.anonymous, Suppressed: w.counts.suppress, SummariesDeferred: summaries.deferRows, Now: clock.now,
 	})(limiter(authn.AuditWrites(w.record, clock.now)(mux)))
 }
 
@@ -196,37 +250,127 @@ func TestAuditRefusalsBeforeRouting_AStaleCallerIsAnonymous(t *testing.T) {
 	}
 }
 
-// Review AUD N-1: one person's flood of refused writes leaves at most RefusalRowsPerMinute rows a
-// window; the rest are counted as suppressed, and ONE summary row (the last refusal, with the count)
-// lands once the window has closed, before the next window's first row.
+// Review AUD N-1, N2-2: one person's flood of refused writes leaves at most RefusalRowsPerMinute rows a
+// window; the rest are counted as suppressed, and ONE summary row (the last refusal by what and who,
+// with the count, and no request's command id or duration) is written by the sweep once the window has
+// closed.
 func TestAuditRefusalsBeforeRouting_AFloodSpendsABudgetAndLeavesOneSummary(t *testing.T) {
 	t.Parallel()
 	var rows writeLog
 	counts := &refusalCounts{}
+	summaries := &summaryLog{}
 	clock := &stepClock{at: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}
-	h := preRouteWorld{claims: withFreshness(memberClaims()), record: rows.record, counts: counts, clock: clock}.handler()
+	h := preRouteWorld{claims: withFreshness(memberClaims()), record: rows.record, counts: counts, clock: clock, summaries: summaries}.handler()
 	const flood = 50
 	for range flood {
-		serveAudit(t, h, refusedReq(t, "429"))
+		r := refusedReq(t, "429")
+		r.Header.Set("X-Command-Id", auditCommand)
+		serveAudit(t, h, r)
 		clock.advance(time.Second)
 	}
 	if len(rows.rows) != authn.RefusalRowsPerMinute || counts.suppressedFor(authn.RefusalSuppressedBudget) != flood-authn.RefusalRowsPerMinute {
 		t.Fatalf("a flood of %d left %d rows and suppressed %d, want %d rows and %d suppressed",
 			flood, len(rows.rows), counts.suppressedFor(authn.RefusalSuppressedBudget), authn.RefusalRowsPerMinute, flood-authn.RefusalRowsPerMinute)
 	}
+	if len(summaries.rows()) != 0 {
+		t.Fatalf("a summary before its window closed: %+v", summaries.rows())
+	}
 
 	clock.advance(time.Minute)
 	serveAudit(t, h, refusedReq(t, "422"))
-	if len(rows.rows) != authn.RefusalRowsPerMinute+2 {
-		t.Fatalf("after the window: %d rows, want the budget, one summary and the new row: %+v", len(rows.rows), rows.rows)
+	if len(rows.rows) != authn.RefusalRowsPerMinute+1 || rows.rows[authn.RefusalRowsPerMinute].Status != http.StatusUnprocessableEntity {
+		t.Fatalf("after the window: %d rows, want the budget and the new 422: %+v", len(rows.rows), rows.rows)
 	}
-	summary, next := rows.rows[authn.RefusalRowsPerMinute], rows.rows[authn.RefusalRowsPerMinute+1]
-	if summary.Suppressed != flood-authn.RefusalRowsPerMinute || summary.Status != http.StatusTooManyRequests || !summary.BeforeRouting ||
-		summary.PersonID != memberClaims().Subject {
-		t.Errorf("summary row = %+v, want the window's last 429 with %d suppressed", summary, flood-authn.RefusalRowsPerMinute)
+	got := summaries.rows()
+	if len(got) != 1 || got[0].Suppressed != flood-authn.RefusalRowsPerMinute || got[0].Status != http.StatusTooManyRequests ||
+		!got[0].BeforeRouting || got[0].PersonID != memberClaims().Subject || got[0].CommandID != "" || got[0].Duration != 0 {
+		t.Errorf("summary rows = %+v, want the window's last 429 with %d suppressed and no request's ids", got, flood-authn.RefusalRowsPerMinute)
 	}
-	if next.Suppressed != 0 || next.Status != http.StatusUnprocessableEntity {
-		t.Errorf("next window's row = %+v, want the 422 itself", next)
+}
+
+// Review AUD N2-1: a caller no longer current never touches the budget: a revoked token's 15 refusals
+// are 15 anonymous counts, nothing suppressed, and no summary row ever names its person, while a
+// current person's budget is untouched by them.
+func TestAuditRefusalsBeforeRouting_AStaleCallerNeverSpendsTheBudget(t *testing.T) {
+	t.Parallel()
+	var rows writeLog
+	counts := &refusalCounts{}
+	summaries := &summaryLog{}
+	clock := &stepClock{at: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}
+	const revoked = "0190a000-0000-7000-8000-000000000001"
+	h := preRouteWorld{people: true, stamps: stalePeople{revoked: true}, record: rows.record, counts: counts, clock: clock, summaries: summaries}.handler()
+	send := func(token string) {
+		r := refusedReq(t, "429")
+		r.Header.Set("Authorization", "Bearer "+token)
+		serveAudit(t, h, r)
+	}
+	for range 15 {
+		send("000000000001")
+	}
+	clock.advance(2 * time.Minute)
+	send("000000000001")
+	send("000000000002") // a current person's refusal runs the sweep
+	if len(rows.rows) != 1 || rows.rows[0].PersonID != "0190a000-0000-7000-8000-000000000002" {
+		t.Fatalf("rows = %+v, want only the current person's", rows.rows)
+	}
+	if len(summaries.rows()) != 0 || counts.suppressedFor(authn.RefusalSuppressedBudget) != 0 || len(counts.statuses) != 16 {
+		t.Fatalf("summaries %+v, suppressed %d, anonymous %d: want no summary, nothing suppressed, 16 anonymous",
+			summaries.rows(), counts.suppressedFor(authn.RefusalSuppressedBudget), len(counts.statuses))
+	}
+}
+
+// Review AUD N2-3: a sweep writes every closed window's summary in ONE batch, on one request: N people
+// over budget in a window are one call with N rows.
+func TestAuditRefusalsBeforeRouting_OneSweepIsOneBatch(t *testing.T) {
+	t.Parallel()
+	var rows writeLog
+	summaries := &summaryLog{}
+	clock := &stepClock{at: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}
+	h := preRouteWorld{people: true, record: rows.record, counts: &refusalCounts{}, clock: clock, summaries: summaries}.handler()
+	const people = 7
+	for p := range people {
+		for range authn.RefusalRowsPerMinute + 2 {
+			r := refusedReq(t, "429")
+			r.Header.Set("Authorization", "Bearer "+strconv.Itoa(100000000000+p))
+			serveAudit(t, h, r)
+		}
+	}
+	clock.advance(time.Minute)
+	r := refusedReq(t, "429")
+	r.Header.Set("Authorization", "Bearer 999999999999")
+	serveAudit(t, h, r)
+	if len(summaries.batches) != 1 || len(summaries.batches[0]) != people {
+		t.Fatalf("summary batches = %d (%v), want one batch of %d rows", len(summaries.batches), summaries.batches, people)
+	}
+	for _, s := range summaries.batches[0] {
+		if s.Suppressed != 2 {
+			t.Errorf("summary %+v, want 2 suppressed", s)
+		}
+	}
+}
+
+// Review AUD N2-2, N2-3: a summary is never lost, only delayed. A sweep whose batch fails carries its
+// counts (counted as deferred) to the next sweep, which writes them added to the next window's.
+func TestAuditRefusalsBeforeRouting_AFailedSweepCarriesItsCounts(t *testing.T) {
+	t.Parallel()
+	var rows writeLog
+	summaries := &summaryLog{fail: 1}
+	clock := &stepClock{at: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}
+	h := preRouteWorld{claims: withFreshness(memberClaims()), record: rows.record, counts: &refusalCounts{}, clock: clock, summaries: summaries}.handler()
+	window := func(refusals int) {
+		for range refusals {
+			serveAudit(t, h, refusedReq(t, "429"))
+		}
+		clock.advance(time.Minute)
+	}
+	window(authn.RefusalRowsPerMinute + 3)
+	window(authn.RefusalRowsPerMinute + 4) // its first refusal runs the failing sweep
+	if len(summaries.rows()) != 0 || summaries.deferred != 1 {
+		t.Fatalf("after the failed sweep: summaries %+v deferred %d, want none written and one deferred", summaries.rows(), summaries.deferred)
+	}
+	window(1)
+	if got := summaries.rows(); len(got) != 1 || got[0].Suppressed != 3+4 {
+		t.Fatalf("summaries = %+v, want one row carrying both windows' 7 suppressed", got)
 	}
 }
 
@@ -273,6 +417,7 @@ func TestAuditRefusalsBeforeRouting_NeverHoldsMoreThanItsSlots(t *testing.T) {
 		mux.Handle("PATCH /api/v1/things/{thingId}", http.NotFoundHandler())
 		h := authn.AuditRefusalsBeforeRouting(authn.RefusalAuditConfig{
 			Verifier: tokenPeople{}, Stamps: alwaysFresh{}, Record: rows.record, Anonymous: counts.anonymous,
+			RecordSummaries: (&summaryLog{}).record, SummariesDeferred: func(context.Context, int) {},
 			Suppressed: func(_ context.Context, reason string) { busy <- reason },
 			RouteOf:    func(r *http.Request) string { _, p := mux.Handler(r); return p },
 			Now:        (&stepClock{at: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}).now,
@@ -308,6 +453,65 @@ func TestAuditRefusalsBeforeRouting_NeverHoldsMoreThanItsSlots(t *testing.T) {
 		done.Wait()
 		if rows.max != authn.RefusalAuditConcurrency {
 			t.Fatalf("%d rows were written at once, want at most (and here exactly) %d", rows.max, authn.RefusalAuditConcurrency)
+		}
+	})
+}
+
+// slowStamps holds the stamp check of every person but fresh until released (each held check holds a
+// slot), then answers stale: those refusals never reach the budget.
+type slowStamps struct {
+	fresh   string
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (s slowStamps) IsFresh(_ context.Context, personID, _, _ string) (bool, bool, error) {
+	if personID == s.fresh {
+		return true, true, nil
+	}
+	s.entered <- struct{}{}
+	<-s.release
+	return false, true, nil
+}
+
+// Review AUD N2-2: a summary whose sweep is due while no slot is free is not dropped: the refusal that
+// finds no slot is counted busy and runs no sweep, and the next refusal that finds a slot writes the
+// summary with its whole count.
+func TestAuditRefusalsBeforeRouting_ASummaryWaitsForAFreeSlot(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const member = "0190a000-0000-7000-8000-000000000001"
+		clock := &stepClock{at: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}
+		summaries := &summaryLog{}
+		counts := &refusalCounts{}
+		var rows writeLog
+		stamps := slowStamps{fresh: member, entered: make(chan struct{}, authn.RefusalAuditConcurrency), release: make(chan struct{})}
+		h := preRouteWorld{people: true, stamps: stamps, record: rows.record, counts: counts, clock: clock, summaries: summaries}.handler()
+		send := func(token string) {
+			r := refusedReq(t, "429")
+			r.Header.Set("Authorization", "Bearer "+token)
+			serveAudit(t, h, r)
+		}
+		for range authn.RefusalRowsPerMinute + 5 {
+			send("000000000001")
+		}
+		clock.advance(time.Minute)
+
+		var done sync.WaitGroup
+		for i := range authn.RefusalAuditConcurrency {
+			done.Go(func() { send(strconv.Itoa(200000000000 + i)) })
+			<-stamps.entered
+		}
+		send("000000000001") // the sweep is due, but no slot is free
+		if counts.suppressedFor(authn.RefusalSuppressedBusy) != 1 || len(summaries.rows()) != 0 {
+			t.Fatalf("busy %d, summaries %+v: want the refusal counted busy and no sweep yet",
+				counts.suppressedFor(authn.RefusalSuppressedBusy), summaries.rows())
+		}
+		close(stamps.release)
+		done.Wait()
+		send("000000000001")
+		if got := summaries.rows(); len(got) != 1 || got[0].Suppressed != 5 || got[0].PersonID != member {
+			t.Fatalf("summaries = %+v, want the member's one summary of 5", got)
 		}
 	})
 }

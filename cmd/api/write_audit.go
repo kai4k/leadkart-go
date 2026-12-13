@@ -76,10 +76,21 @@ type writePayload struct {
 }
 
 func writeEntry(ctx context.Context, rec authn.WriteRecord) (audit.Entry, error) {
+	return rowEntry(rec, uuidOrNil(httpmw.CorrelationIDFromContext(ctx)), clientSupplied(ctx, rec))
+}
+
+// summaryEntry is the row of a before-routing summary (review AUD N2-2): the stage's own row, so it
+// carries no request's correlation id and nothing the client supplied, whichever request wrote it.
+func summaryEntry(rec authn.WriteRecord) (audit.Entry, error) {
+	return rowEntry(rec, uuid.Nil, nil)
+}
+
+// rowEntry is rec as its audit row, with the correlation it carries.
+func rowEntry(rec authn.WriteRecord, correlation uuid.UUID, supplied []string) (audit.Entry, error) {
 	payload, err := json.Marshal(writePayload{
 		Method: rec.Method, Route: rec.Route, PathIDs: rec.PathIDs, Status: rec.Status, Code: rec.Code, CommandID: rec.CommandID,
 		MembershipID: rec.MembershipID, OperatorMembershipID: rec.OperatorMembershipID, IsSuperUser: rec.IsSuperUser,
-		IsPlatform: rec.IsPlatform, Reason: rec.ScopeReason, Targets: rec.Targets, ClientSupplied: clientSupplied(ctx, rec),
+		IsPlatform: rec.IsPlatform, Reason: rec.ScopeReason, Targets: rec.Targets, ClientSupplied: supplied,
 		Stage: stageOf(rec), Suppressed: rec.Suppressed,
 	})
 	if err != nil {
@@ -94,7 +105,7 @@ func writeEntry(ctx context.Context, rec authn.WriteRecord) (audit.Entry, error)
 		Action:        action,
 		UserID:        uuidOrNil(rec.PersonID),
 		TenantID:      uuidOrNil(rec.TenantID),
-		CorrelationID: uuidOrNil(httpmw.CorrelationIDFromContext(ctx)),
+		CorrelationID: correlation,
 		Duration:      rec.Duration,
 		Succeeded:     succeeded,
 		Payload:       payload,
@@ -141,15 +152,54 @@ func stageOf(rec authn.WriteRecord) string {
 	return ""
 }
 
+// refusalAuditWriter writes rows one at a time and a batch in one statement, returning the database
+// error ([audit.Writer.WriteStrict], [audit.Writer.WriteStrictMany]).
+type refusalAuditWriter interface {
+	strictAuditWriter
+	WriteStrictMany(ctx context.Context, entries []audit.Entry) error
+}
+
+// newSummaryRecorder returns the recorder of the before-routing summary rows (review AUD N2-2, N2-3):
+// one sweep's rows in one statement, each without any request's correlation. A failed batch is logged
+// at ERROR and counted on leadkart.api.write_audit_write_failed like any row; the stage carries its
+// counts to the next sweep.
+func newSummaryRecorder(w refusalAuditWriter, log *slog.Logger, meter metric.Meter) authn.SummaryRecorder {
+	failures, err := meter.Int64Counter("leadkart.api.write_audit_write_failed",
+		metric.WithDescription("Edge write-audit rows that could not be written (ADR 0087); alert on any"))
+	if err != nil {
+		log.Error("write audit: cannot create the failure counter", "err", err)
+	}
+	return func(ctx context.Context, rows []authn.WriteRecord) error {
+		entries := make([]audit.Entry, 0, len(rows))
+		for _, rec := range rows {
+			e, err := summaryEntry(rec)
+			if err != nil {
+				return err
+			}
+			entries = append(entries, e)
+		}
+		err := w.WriteStrictMany(ctx, entries)
+		if err != nil {
+			log.ErrorContext(ctx, "write audit: summary rows not written, carried to the next sweep", "rows", len(rows), "err", err)
+			if failures != nil {
+				failures.Add(ctx, int64(len(rows)))
+			}
+		}
+		return err
+	}
+}
+
 // newRefusalAudit returns the public chain's audit of the writes it refuses before the mux (review AUD
-// I-2 and N-1, ADR 0087 decision 5): a verified, current caller's refused write is one api.write row
-// (stage before_routing) through the same recorder as every other write, within a per-person budget
-// and a cap on concurrent inserts; past either it increments
+// I-2, N-1 and N2-1..N2-3, ADR 0087 decision 5): a verified, current caller's refused write is one
+// api.write row (stage before_routing) through the same recorder as every other write, within a
+// per-person budget and a cap on concurrent inserts; past either it increments
 // leadkart.api.write_refused_before_routing_suppressed by reason (budget, busy). A refusal with no
 // current caller (no token, or a revoked, suspended or signed-out one, judged by stamps) leaves no row
 // and increments leadkart.api.write_refused_before_routing_anonymous by status, so a flood never
-// becomes a flood of rows. routes is the live mux's route table.
-func newRefusalAudit(w strictAuditWriter, log *slog.Logger, meter metric.Meter, verifier authn.Verifier, stamps authn.StampValidator,
+// becomes a flood of rows. The windows' summary rows are written a sweep at a time in one statement;
+// rows a failed sweep carried to the next increment leadkart.api.write_refused_before_routing_summary_deferred.
+// routes is the live mux's route table.
+func newRefusalAudit(w refusalAuditWriter, log *slog.Logger, meter metric.Meter, verifier authn.Verifier, stamps authn.StampValidator,
 	routes *routeIndex, now func() time.Time,
 ) httpmw.Middleware {
 	anonymous, err := meter.Int64Counter("leadkart.api.write_refused_before_routing_anonymous",
@@ -172,8 +222,19 @@ func newRefusalAudit(w strictAuditWriter, log *slog.Logger, meter metric.Meter, 
 			suppressed.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
 		}
 	}
+	deferredRows, err := meter.Int64Counter("leadkart.api.write_refused_before_routing_summary_deferred",
+		metric.WithDescription("Before-routing summary rows a failed sweep carried to the next one (ADR 0087 decision 5)"))
+	if err != nil {
+		log.Error("write audit: cannot create the deferred summary counter", "err", err)
+	}
+	deferSummaries := func(ctx context.Context, rows int) {
+		if deferredRows != nil {
+			deferredRows.Add(ctx, int64(rows))
+		}
+	}
 	return authn.AuditRefusalsBeforeRouting(authn.RefusalAuditConfig{
 		Verifier: verifier, Stamps: stamps, RouteOf: routes.route, Record: newWriteRecorder(w, log, meter),
-		Anonymous: count, Suppressed: suppress, Now: now,
+		RecordSummaries: newSummaryRecorder(w, log, meter), Anonymous: count, Suppressed: suppress,
+		SummariesDeferred: deferSummaries, Now: now,
 	})
 }
