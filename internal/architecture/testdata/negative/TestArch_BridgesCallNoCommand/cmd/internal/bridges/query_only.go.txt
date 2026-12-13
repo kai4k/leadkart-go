@@ -1,0 +1,6 @@
+// Fixture: a bridge that binds a query handler is allowed.
+package bridges
+
+import crmquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
+
+type CustomerNames struct{ q crmquery.CustomerNamesHandler }

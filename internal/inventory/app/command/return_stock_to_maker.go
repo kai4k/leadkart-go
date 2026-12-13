@@ -23,40 +23,13 @@ type ReturnStockToMakerCommand struct {
 	SourceReference string
 }
 
-// ReturnStockToMakerHandler is ONE STEP of the debit-note transaction: it owns no transaction (every
-// repository it calls joins the transaction in ctx; the composition-root bridge refuses a ctx with none).
-//
-// arch-test:idempotency-via-source-reference — a replayed debit note is stopped by its own number (the
-// note row is unique per company), never by this step.
-type ReturnStockToMakerHandler struct {
-	step returnStep
-}
-
-// returnStep is the one return of units to the maker: the handler above and the saga's
-// [ReturnDebitNoteGoodsHandler] both run it per batch.
+// returnStep is the one return of units to the maker: the saga's [ReturnDebitNoteGoodsHandler] runs it per batch.
 type returnStep struct {
 	batches       batch.Repository
 	movements     stockmovement.Repository
 	policy        PolicyReader
 	now           func() time.Time
 	newMovementID func() stockmovement.ID
-}
-
-// NewReturnStockToMakerHandler wires the handler. newMovementID and the clock are required.
-func NewReturnStockToMakerHandler(batches batch.Repository, movements stockmovement.Repository, policy PolicyReader, now func() time.Time, newMovementID func() stockmovement.ID) ReturnStockToMakerHandler {
-	if newMovementID == nil {
-		panic("command: NewReturnStockToMakerHandler newMovementID required")
-	}
-	if now == nil {
-		panic("command: NewReturnStockToMakerHandler now required")
-	}
-	return ReturnStockToMakerHandler{step: returnStep{batches: batches, movements: movements, policy: policy, now: now, newMovementID: newMovementID}}
-}
-
-// Handle writes the return_to_maker movement. batch.ErrNotFound for a missing batch;
-// batch.ErrInsufficientQuarantined when fewer units than asked are in quarantine.
-func (h ReturnStockToMakerHandler) Handle(ctx context.Context, cmd ReturnStockToMakerCommand) error {
-	return h.step.returnBatch(ctx, cmd)
 }
 
 func (h returnStep) returnBatch(ctx context.Context, cmd ReturnStockToMakerCommand) error {

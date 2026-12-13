@@ -457,8 +457,7 @@ func TestArch_MutatorsEmitEventsOnStateChange(t *testing.T) {
 		{"Batch", "applyQuarantineMovement"}: true, // the paired StockMovement row (quarantine, release_quarantine, write_off) is the event
 		{"Role", "ChangeHierarchyLevel"}:     true, // hierarchy edges aggregate owns the event surface (ADR 0058)
 		{"Order", "AttachInvoice"}:           true, // event emitted via advance(StateInvoiced, ...) per ADR 0063 §4 state-machine canon
-		{"Order", "AttachConsignment"}:       true, // links the note id only (state untouched); the order's row version tracks it, and the dispatched event is Order.MarkDispatched's
-		{"Order", "MarkDispatched"}:          true, // event emitted via advance(StateDispatched, ...) per ADR 0063 §4 state-machine canon
+		{"Order", "AttachConsignment"}:       true, // links the note id only (state untouched); the order's row version tracks it, and the dispatched event is Order.ConfirmDispatch's
 		{"Product", "applyCatalogueUpdates"}: true, // sub-applier of Update; the single UpdatedEvent is emitted by Update after merging changed-field sets
 		{"Product", "applyExtendedUpdates"}:  true, // sub-applier of Update; the single UpdatedEvent is emitted by Update after merging changed-field sets
 	}

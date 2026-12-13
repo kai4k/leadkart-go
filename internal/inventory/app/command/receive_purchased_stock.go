@@ -52,64 +52,7 @@ type ReceivePurchasedStockResult struct {
 	Warnings []string
 }
 
-// ReceivePurchasedStockHandler is ONE STEP of the goods-receipt transaction (ADR 0072 shape): it owns
-// no transaction. Every repository it calls joins the transaction in ctx, and the composition-root
-// bridge refuses a ctx that carries none, so stock never comes in without its receipt. (The saga's
-// [ReceiveGoodsReceiptHandler] runs the same step for every line of a receipt; the bridge goes at X4E-6.)
-//
-// A line is judged by [receiving.JudgeLine], the one rule the receipt judge shares. A new batch is built by
-// the one inbound step AddBatch uses ([inboundStep]): the same rules hold on both paths (manufacture date
-// not in the future, a valid spec, no stock into an expired batch). An existing batch takes the units at
-// the landed rate and re-costs to the weighted average.
-//
-// arch-test:idempotency-via-source-reference — a replayed receipt is stopped by its own number (the
-// receipt row is unique per company), never by this step.
-type ReceivePurchasedStockHandler struct {
-	step receiveStep
-}
-
-// NewReceivePurchasedStockHandler wires the handler. The ID factories and the clock are required.
-func NewReceivePurchasedStockHandler(products product.Repository, batches batch.Repository, movements stockmovement.Repository, policy PolicyReader, now func() time.Time, newBatchID func() batch.ID, newMovementID func() stockmovement.ID) ReceivePurchasedStockHandler {
-	if newBatchID == nil || newMovementID == nil {
-		panic("command: NewReceivePurchasedStockHandler ID factories required")
-	}
-	if now == nil {
-		panic("command: NewReceivePurchasedStockHandler now required")
-	}
-	return ReceivePurchasedStockHandler{step: receiveStep{products: products, batches: batches, movements: movements, policy: policy,
-		now: now, inbound: inboundStep{newBatchID: newBatchID, newMovementID: newMovementID}}}
-}
-
-// Handle receives the stock. Refusals: product.ErrNotFound / product.ErrInactive, batch.ErrInvalid
-// (a bad spec or quantity), batch.ErrManufactureDateInFuture, batch.ErrExpired (the batch is past its
-// printed expiry), [ErrBatchMismatch], [*MakerError] (a new batch whose maker is unknown or over its limit),
-// batch.ErrBatchNumberTaken (another receipt created the same new batch at the same moment). On any
-// error the caller's transaction rolls back.
-func (h ReceivePurchasedStockHandler) Handle(ctx context.Context, cmd ReceivePurchasedStockCommand) (ReceivePurchasedStockResult, error) {
-	if cmd.TenantID.IsZero() {
-		return ReceivePurchasedStockResult{}, fmt.Errorf("%w: tenant id required", batch.ErrInvalid)
-	}
-	if cmd.Quantity <= 0 {
-		return ReceivePurchasedStockResult{}, fmt.Errorf("%w: quantity must be > 0 (got %d)", batch.ErrInvalid, cmd.Quantity)
-	}
-	p, facts, err := h.step.lookup(ctx, cmd)
-	if err != nil {
-		return ReceivePurchasedStockResult{}, err
-	}
-	w, err := h.step.window(ctx, cmd.TenantID)
-	if err != nil {
-		return ReceivePurchasedStockResult{}, err
-	}
-	warnings, err := receiving.JudgeLine(facts, lineOf(cmd), w)
-	if err != nil {
-		return ReceivePurchasedStockResult{}, err
-	}
-	res, err := h.step.apply(ctx, p, cmd, w, facts.Batch != nil)
-	res.Warnings = warnings
-	return res, err
-}
-
-// receiveStep is the one receipt step both receipt handlers run: read what a line is judged against
+// receiveStep is the one receipt step the goods-receipt saga handler runs: read what a line is judged against
 // ([receiveStep.lookup]), then write it ([receiveStep.apply]). The caller judges between the two, so the
 // saga handler can judge every line before it writes any.
 type receiveStep struct {

@@ -159,9 +159,11 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	require.Equal(t, order.StateInvoiced, linked.State(), "linking the note is not a shipment")
 
 	// The goods leave (Dispatch's transaction) → dispatched.
-	dispatch := command.NewDispatchOrderHandler(orders, now)
-	require.NoError(t, dispatch.Handle(ctx, command.DispatchOrderCommand{
-		TenantID: tid, OrderID: orderID, ConsignmentNoteID: noteID, TransitionedByMembership: actor,
+	require.NoError(t, orders.UpdateByID(ctx, tid, orderID, func(o *order.Order) (bool, error) {
+		if err := o.StartDispatch(actor, now()); err != nil {
+			return false, err
+		}
+		return true, o.ConfirmDispatch(noteID, actor, now())
 	}))
 
 	// Delivered (saga) → delivered, then complete.

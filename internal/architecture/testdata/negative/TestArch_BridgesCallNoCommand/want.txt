@@ -1,5 +1,5 @@
 cmd/internal/bridges/customer_leads.go:crmcommand.ImportCustomersHandler
-cmd/internal/bridges/purchase_stock.go:OrderShipper.MarkOrderDispatched:no-tx-check
+cmd/internal/bridges/pg_importer.go:github.com/leadkart/leadkart-go/internal/common/pg
 cmd/api/wire_orders.go:a.Commands.Ship.Handle
 cmd/api/wire_orders.go:h.Handle
 cmd/worker/subscribers.go:r.ship.Handle

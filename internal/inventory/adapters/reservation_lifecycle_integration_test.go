@@ -23,18 +23,20 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest"
 )
 
 // reservationRig bundles the wired handlers + repos for a reservation test.
 type reservationRig struct {
-	ctx     context.Context
-	tid     tenant.ID
-	actor   membership.ID
-	batches *adapters.BatchRepository
-	reserve command.ReserveOrderStockHandler
-	release command.ReleaseOrderStockHandler
-	shipper command.ShipOrderStockHandler
-	tx      *pg.Transactor
+	ctx      context.Context
+	tid      tenant.ID
+	actor    membership.ID
+	batches  *adapters.BatchRepository
+	reserve  command.ReserveOrderStockHandler
+	release  command.ReleaseOrderStockHandler
+	shipper  command.ShipOrderForDispatchHandler
+	requests *adapters.StockRequestRepository
+	tx       *pg.Transactor
 }
 
 func newReservationRig(t *testing.T) reservationRig {
@@ -46,6 +48,7 @@ func newReservationRig(t *testing.T) reservationRig {
 	batches := adapters.NewBatchRepository(pool, tx)
 	movements := adapters.NewStockMovementRepository(pool, tx)
 	enq := adapters.NewOutboxEnqueuer()
+	requests := adapters.NewStockRequestRepository(pool, tx)
 	clk := func() time.Time { return fixedNow }
 	newMID := func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) }
 	return reservationRig{
@@ -55,22 +58,25 @@ func newReservationRig(t *testing.T) reservationRig {
 		batches: batches,
 		// movements satisfies both stockmovement.Repository (writer) and
 		// command.ReservationLedger (the outstanding-by-batch reads).
-		reserve: command.NewReserveOrderStockHandler(tx, batches, movements, movements, enq, policytest.Default(), clk, newMID),
-		release: command.NewReleaseOrderStockHandler(tx, batches, movements, movements, clk, newMID),
-		shipper: command.NewShipOrderStockHandler(batches, movements, movements, policytest.Default(), clk, newMID),
-		tx:      tx,
+		reserve:  command.NewReserveOrderStockHandler(tx, batches, movements, movements, enq, policytest.Default(), clk, newMID),
+		release:  command.NewReleaseOrderStockHandler(tx, batches, movements, movements, clk, newMID),
+		shipper:  command.NewShipOrderForDispatchHandler(tx, requests, batches, movements, movements, policytest.Default(), enq, clk, newMID),
+		requests: requests,
+		tx:       tx,
 	}
 }
 
-// ship runs the shipment the way Dispatch does: as one step of a transaction the caller owns.
-func (r reservationRig) ship(orderID string, expected ...command.ProductQuantity) (command.ShipOrderStockResult, error) {
-	var res command.ShipOrderStockResult
-	err := r.tx.WithinTx(r.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		var herr error
-		res, herr = r.shipper.Handle(ctx, command.ShipOrderStockCommand{TenantID: r.tid, OrderID: orderID, ActorMembershipID: r.actor, Expected: expected})
-		return herr
-	})
-	return res, err
+// ship asks for the shipment the way Orders does, as a dispatch request answered by Inventory, and returns
+// the decision the request ledger kept (done, or refused with its reason).
+func (r reservationRig) ship(t *testing.T, orderID string, expected ...command.ProductQuantity) *stockrequest.Request {
+	t.Helper()
+	id := uuid.New()
+	require.NoError(t, r.shipper.Handle(r.ctx, command.ShipOrderForDispatchCommand{
+		TenantID: r.tid, RequestID: id, OrderID: uuid.MustParse(orderID), ConsignmentNoteID: uuid.New(), Actor: r.actor, Expected: expected,
+	}))
+	decided, err := r.requests.GetByID(r.ctx, r.tid, stockrequest.ID(id.String()))
+	require.NoError(t, err)
+	return decided
 }
 
 // seedStockedBatch persists a product + a live batch carrying onHand units.
@@ -164,9 +170,7 @@ func TestReservationLifecycle_ReserveShipShipsStock(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	cres, err := rig.ship(orderID, command.ProductQuantity{ProductID: p.ID().String(), Quantity: 40})
-	require.NoError(t, err)
-	require.Equal(t, 1, cres.BatchCount)
+	require.Equal(t, stockrequest.OutcomeDone, rig.ship(t, orderID, command.ProductQuantity{ProductID: p.ID().String(), Quantity: 40}).Outcome())
 
 	got, err := rig.batches.GetByID(rig.ctx, rig.tid, b.ID())
 	require.NoError(t, err)
@@ -174,8 +178,9 @@ func TestReservationLifecycle_ReserveShipShipsStock(t *testing.T) {
 	require.Zero(t, got.QuantityReserved())
 
 	// A second shipment: nothing held → refused, on-hand stable.
-	_, err = rig.ship(orderID, command.ProductQuantity{ProductID: p.ID().String(), Quantity: 40})
-	require.ErrorIs(t, err, command.ErrOrderStockNotHeld)
+	refused := rig.ship(t, orderID, command.ProductQuantity{ProductID: p.ID().String(), Quantity: 40})
+	require.Equal(t, stockrequest.OutcomeRefused, refused.Outcome())
+	require.Equal(t, stockrequest.ReasonOrderStockNotHeld, refused.Reason())
 	got, err = rig.batches.GetByID(rig.ctx, rig.tid, b.ID())
 	require.NoError(t, err)
 	require.Equal(t, int64(60), got.QuantityOnHand())

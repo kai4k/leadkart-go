@@ -76,8 +76,7 @@ func canAdvance(cur, target State) bool {
 	case StatePacked:
 		return target == StateInvoiced
 	case StateInvoiced:
-		// invoiced to dispatched stays until X4E-6 removes MarkDispatched; the saga goes through dispatching.
-		return target == StateDispatching || target == StateDispatched
+		return target == StateDispatching
 	case StateDispatching:
 		return target == StateDispatched
 	case StateDispatched:

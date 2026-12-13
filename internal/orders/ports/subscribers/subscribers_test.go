@@ -177,8 +177,11 @@ func (f *fixture) invoiceAndDispatchNote(t *testing.T, noteID string) {
 		BoxCount: 2, WeightGrams: 1500, CarrierName: "BlueDart",
 		PackedAtUTC: now(), PackedByMembershipID: f.actor.String(),
 	}))
-	require.NoError(t, command.NewDispatchOrderHandler(f.orders, now).Handle(t.Context(), command.DispatchOrderCommand{
-		TenantID: f.tenantID, OrderID: f.orderID, ConsignmentNoteID: noteID, TransitionedByMembership: f.actor,
+	require.NoError(t, f.orders.UpdateByID(t.Context(), f.tenantID, f.orderID, func(o *order.Order) (bool, error) {
+		if err := o.StartDispatch(f.actor, now()); err != nil {
+			return false, err
+		}
+		return true, o.ConfirmDispatch(noteID, f.actor, now())
 	}))
 }
 

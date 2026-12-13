@@ -2,9 +2,8 @@
 //
 // A bridge lives only in cmd/internal/bridges and only converts types: it binds a consumer's
 // port to the owner module's query handler. Wiring (cmd/api, cmd/worker, bridges/*_wiring.go)
-// constructs and passes in; it holds no SQL and no port implementations. Writes across modules
-// happen only in the closed list of seam files, each method of which first proves it runs in
-// the caller's transaction.
+// constructs and passes in; it holds no SQL and no port implementations. No bridge runs a
+// command: cross-module work is a saga (ADR 0086), gated by TestArch_BridgesCallNoCommand.
 
 package architecture_test
 
@@ -12,12 +11,10 @@ import (
 	"go/ast"
 	"go/token"
 	"io/fs"
-	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,13 +22,6 @@ import (
 
 // bridgesDir is the one bridge package.
 const bridgesDir = "cmd/internal/bridges"
-
-// writeSeamFiles is the closed list of bridge files that may call another module's
-// app/command handler (ADR 0072 and its amendment). Final at Task X4.
-// arch-relaxation: TestArch_CrossModuleWriteSeamsAreClosed | The bridge files that may call another module's command handler: none is left (dispatch closed at X4E-4, goods receipt at X4E-5; both are sagas). The stale purchase_stock.go entry goes when X4E-6 makes the gate strict.
-var writeSeamFiles = map[string]string{
-	"purchase_stock.go": "PurchaseStock.ReceiveStock, ReturnStock (ADR 0072 amendment)",
-}
 
 // identitySharedKernel is the part of Identity every module may name.
 var identitySharedKernel = map[string]bool{
@@ -49,7 +39,7 @@ func isBridgeFile(rel string) bool {
 // TestArch_BridgesImportOnlyQueriesAndPorts fails when a bridge imports anything but query
 // handlers, the ports it satisfies, integration events, the identity shared kernel, domain
 // types, classified non-HTTP common packages and the stdlib (never pgx or database/sql), and
-// when a bridge outside the closed seams uses more of a domain/ or app/command package than its
+// when a bridge uses more of a domain/ or app/command package than its
 // published types: a type (a conversion included), a composite literal, a constant or an Err*
 // sentinel, never a function (design §4.1: a bridge never calls a domain rule).
 func TestArch_BridgesImportOnlyQueriesAndPorts(t *testing.T) {
@@ -74,9 +64,7 @@ func checkBridgesImportOnlyQueriesAndPorts(t *testing.T, root, ext string) []fin
 				out = append(out, finding{key: rel + ":" + imp, msg: why})
 			}
 		}
-		if writeSeamFiles[path.Base(rel)] == "" {
-			out = append(out, bridgeRuleUseFindings(t, root, ext, rel, f, decls)...)
-		}
+		out = append(out, bridgeRuleUseFindings(t, root, ext, rel, f, decls)...)
 	})
 	return out
 }
@@ -259,47 +247,24 @@ func recvTypeName(recv *ast.FieldList) string {
 	return "?"
 }
 
-// TestArch_CrossModuleWriteSeamsAreClosed fails when a bridge outside the closed seam list
-// names another module's app/command handler, when wiring (cmd/api, cmd/worker and
-// bridges/*_wiring.go) runs one (a .Handle call on a command handler: constructing it with its
-// New*Handler is wiring's job), and when a seam's exported method does not begin by proving it
-// runs in the caller's transaction (pg.RequireTx). It replaces the bridge
-// half of TestArch_DispatchStepsJoinTheDispatchTransaction: a seam method with no transaction
-// check at all is a finding no ratchet line lists.
-func TestArch_CrossModuleWriteSeamsAreClosed(t *testing.T) {
+// TestArch_BridgesCallNoCommand is the strict gate that no module's command runs from another
+// module (ADR 0086; cross-module work is a saga). It fails when a bridge names any module's
+// app/command *Handler, when a bridge imports internal/common/pg (a bridge joins no
+// transaction), and when wiring (cmd/api, cmd/worker and bridges/*_wiring.go) runs a command
+// (a .Handle call on a command handler: constructing one with its New*Handler is wiring's job).
+// It has no list, no ratchet and no relaxation: the negative fixture proves it can fail, and the
+// repo holds no finding.
+func TestArch_BridgesCallNoCommand(t *testing.T) {
 	t.Parallel()
-	runRatchetedGate(t, "TestArch_CrossModuleWriteSeamsAreClosed", checkCrossModuleWriteSeamsAreClosed)
-}
-
-// d1ClosedSeams named the cross-module writes the owner once kept in one transaction (design D1,
-// ADR 0072 amendment). Both left: the dispatch pair at X4E-4 and the goods-receipt pair at X4E-5, where
-// each became a saga. X4E-6 deletes this list and TestArch_D1ClosedSeamsAreLive with it. An entry that no
-// longer names a finding fails TestArch_D1ClosedSeamsAreLive.
-// arch-relaxation: TestArch_CrossModuleWriteSeamsAreClosed | Empty: the dispatch seams left at X4E-4 and the goods-receipt seams at X4E-5 (both are sagas); X4E-6 deletes this list with the gate made strict.
-var d1ClosedSeams = map[string]string{}
-
-// arch-test:no-negative-fixture (a liveness check of a named list against the repo)
-// TestArch_D1ClosedSeamsAreLive fails on a d1ClosedSeams entry the write-seam gate no longer reports.
-func TestArch_D1ClosedSeamsAreLive(t *testing.T) {
-	t.Parallel()
-	live := map[string]bool{}
-	for _, f := range crossModuleWriteSeamFindings(t, repoRoot(t), ".go") {
-		live[f.key] = true
-	}
-	for _, k := range slices.Sorted(maps.Keys(d1ClosedSeams)) {
-		if !live[k] {
-			t.Errorf("d1ClosedSeams: %s no longer names a finding; delete the entry", k)
-		}
+	t.Run("negative_fixture_fails", func(t *testing.T) {
+		assertFixtureFindings(t, "TestArch_BridgesCallNoCommand", checkBridgesCallNoCommand)
+	})
+	for _, f := range checkBridgesCallNoCommand(t, repoRoot(t), ".go") {
+		t.Errorf("%s: %s", f.key, f.msg)
 	}
 }
 
-// checkCrossModuleWriteSeamsAreClosed is the gate's findings less the named D1 seams.
-func checkCrossModuleWriteSeamsAreClosed(t *testing.T, root, ext string) []finding {
-	t.Helper()
-	return slices.DeleteFunc(crossModuleWriteSeamFindings(t, root, ext), func(f finding) bool { return d1ClosedSeams[f.key] != "" })
-}
-
-func crossModuleWriteSeamFindings(t *testing.T, root, ext string) []finding {
+func checkBridgesCallNoCommand(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	var out []finding
 	for _, dir := range []string{"cmd/api", "cmd/worker"} {
@@ -321,13 +286,13 @@ func crossModuleWriteSeamFindings(t *testing.T, root, ext string) []finding {
 			out = append(out, wiringRunsCommandFindings(rel, f)...)
 			return
 		}
-		seam := writeSeamFiles[path.Base(rel)] != ""
-		if seam {
-			out = append(out, seamTxFindings(rel, f)...)
-			return
-		}
 		names := importsByName(f)
 		seen := map[string]bool{}
+		for _, imp := range importPaths(f) {
+			if imp == goModule+"internal/common/pg" || strings.HasPrefix(imp, goModule+"internal/common/pg/") {
+				out = append(out, finding{key: rel + ":" + imp, msg: "a bridge never imports common/pg: it joins no transaction"})
+			}
+		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			sel, ok := n.(*ast.SelectorExpr)
 			if !ok || !strings.HasSuffix(sel.Sel.Name, "Handler") {
@@ -341,7 +306,7 @@ func crossModuleWriteSeamFindings(t *testing.T, root, ext string) []finding {
 				key := rel + ":" + x.Name + "." + sel.Sel.Name
 				if !seen[key] {
 					seen[key] = true
-					out = append(out, finding{key: key, msg: "only the closed seam files call another module's app/command"})
+					out = append(out, finding{key: key, msg: "a bridge never names a module's app/command handler; cross-module work is a saga (ADR 0086)"})
 				}
 			}
 			return true
@@ -350,44 +315,36 @@ func crossModuleWriteSeamFindings(t *testing.T, root, ext string) []finding {
 	return out
 }
 
-// seamTxFindings checks that every exported method of a seam file begins with pg.RequireTx.
-// A method that begins with the older pg.TxFromContext check yields a ":TxFromContext" key;
-// one that begins with neither yields ":no-tx-check".
-func seamTxFindings(rel string, f *ast.File) []finding {
-	var out []finding
-	for _, decl := range f.Decls {
-		fd, ok := decl.(*ast.FuncDecl)
-		if !ok || fd.Recv == nil || !fd.Name.IsExported() || fd.Body == nil {
-			continue
-		}
-		name := recvTypeName(fd.Recv) + "." + fd.Name.Name
-		first := ""
-		if len(fd.Body.List) > 0 {
-			ast.Inspect(fd.Body.List[0], func(n ast.Node) bool {
-				if call, ok := n.(*ast.CallExpr); ok {
-					if pkg, fn := callPkgAndName(call.Fun); pkg == "pg" && (fn == "RequireTx" || fn == "TxFromContext") && first == "" {
-						first = fn
-					}
-				}
-				return true
-			})
-		}
-		switch first {
-		case "RequireTx":
-		case "TxFromContext":
-			out = append(out, finding{key: rel + ":" + name + ":TxFromContext", msg: "a seam method begins with pg.RequireTx"})
-		default:
-			out = append(out, finding{key: rel + ":" + name + ":no-tx-check", msg: "a seam method begins with pg.RequireTx; this one runs outside the caller's transaction"})
+// assertFixtureFindings proves check against testdata/negative/<gate>: it reports every key in
+// want.txt and none in unwanted.txt.
+func assertFixtureFindings(t *testing.T, gate string, check gateCheck) {
+	t.Helper()
+	dir := fixtureRoot(t, gate)
+	got := check(t, dir, fixtureExt)
+	if len(got) == 0 {
+		t.Fatalf("%s reports nothing against testdata/negative/%s: the gate cannot fail", gate, gate)
+	}
+	reported := map[string]bool{}
+	for _, f := range got {
+		reported[f.key] = true
+	}
+	for _, want := range ratchetLines(t, filepath.Join(dir, "want.txt")) {
+		if !reported[want] {
+			t.Errorf("%s misses the fixture violation %s", gate, want)
 		}
 	}
-	return out
+	for _, ok := range ratchetLines(t, filepath.Join(dir, "unwanted.txt")) {
+		if reported[ok] {
+			t.Errorf("%s reports %s, which the fixture holds as allowed", gate, ok)
+		}
+	}
 }
 
 // wiringRunsCommandFindings flags every .Handle call in a wiring file on an app/command handler: a
 // receiver reached through an Application's Commands, or a name the file binds to a command handler
 // (a field, parameter or variable of a command package's *Handler type, or a value built by its
 // New*Handler or a *Handler literal). Constructing a handler is wiring; running one is a write, and
-// writes across modules run only in the closed seam files.
+// a cross-module write is a saga (ADR 0086).
 func wiringRunsCommandFindings(rel string, f *ast.File) []finding {
 	names := importsByName(f)
 	isCommandPkg := func(x ast.Expr) bool {
@@ -465,7 +422,7 @@ func wiringRunsCommandFindings(rel string, f *ast.File) []finding {
 		key := rel + ":" + exprString(sel.X) + ".Handle"
 		if !seen[key] {
 			seen[key] = true
-			out = append(out, finding{key: key, msg: "wiring constructs command handlers and never runs one; a cross-module write runs only in the closed seam files"})
+			out = append(out, finding{key: key, msg: "wiring constructs command handlers and never runs one; a cross-module write is a saga (ADR 0086)"})
 		}
 		return true
 	})

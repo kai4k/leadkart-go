@@ -52,7 +52,6 @@ func ratchetedGates() map[string]gateCheck {
 		"TestArch_BridgesImportOnlyQueriesAndPorts":     checkBridgesImportOnlyQueriesAndPorts,
 		"TestArch_CmdHoldsNoSQL":                        checkCmdHoldsNoSQL,
 		"TestArch_BridgesLiveInOnePackage":              checkBridgesLiveInOnePackage,
-		"TestArch_CrossModuleWriteSeamsAreClosed":       checkCrossModuleWriteSeamsAreClosed,
 		"TestArch_CommonPackagesAreClassified":          checkCommonPackagesAreClassified,
 		"TestArch_KernelLeavesArePure":                  checkKernelLeavesArePure,
 		"TestArch_PortsOnlyHelpersImportedFromPorts":    checkPortsOnlyHelpersImportedFromPorts,
