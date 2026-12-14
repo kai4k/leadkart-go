@@ -111,6 +111,39 @@ func TestRequireProbes_RefusesAnythingButAUniqueKeyProbe(t *testing.T) {
 	}
 }
 
+// an UPDATE of the logins it probes: the ModifyTable node names the table it writes, never a read
+func loginsUpdatePlan(scan string) string {
+	return `[{"Plan": {"Node Type": "ModifyTable", "Operation": "Update", "Relation Name": "membership_logins", "Plans": [
+		{"Node Type": "Nested Loop", "Plans": [
+			{"Node Type": "Function Scan"},
+			` + scan + `
+		]}
+	]}}]`
+}
+
+var loginKeys = UniqueKeys{Table: "identity.membership_logins", Column: "membership_id", Indexes: map[string][]string{
+	"membership_logins_pkey": {"membership_id"},
+}}
+
+func TestRequireProbes_AnUpdateIsJudgedByItsReadsNotByItsWrite(t *testing.T) {
+	for name, tc := range map[string]struct {
+		scan string
+		ok   bool
+	}{
+		"its rows probed by the key": {`{"Node Type": "Index Scan", "Relation Name": "membership_logins", "Index Name": "membership_logins_pkey", "Index Cond": "(membership_id = k.id)"}`, true},
+		"its rows scanned":           {`{"Node Type": "Seq Scan", "Relation Name": "membership_logins"}`, false},
+		"its rows read as a bitmap":  {`{"Node Type": "Bitmap Heap Scan", "Relation Name": "membership_logins", "Recheck Cond": "(membership_id = ANY (// a plan that reads the roles of the company by a plain index and then probes one role by a key
+))"}`, false},
+		"no read under the write":    {`{"Node Type": "Result"}`, false},
+	} {
+		f := &failures{TB: t}
+		loginKeys.RequireProbes(f, loginsUpdatePlan(tc.scan), name)
+		if (len(f.got) == 0) != tc.ok {
+			t.Errorf("%s: RequireProbes reported %q, want ok=%v", name, f.got, tc.ok)
+		}
+	}
+}
+
 // a plan that reads the roles of the company by a plain index and then probes one role by a key
 func rolesPlan(keyNode string) string {
 	return `[{"Plan": {"Node Type": "Nested Loop", "Plans": [

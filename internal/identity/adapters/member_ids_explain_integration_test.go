@@ -4,7 +4,6 @@ package adapters_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -95,7 +94,7 @@ func TestMemberIDReads_ProbeEachMemberBesideATail(t *testing.T) {
 		{"sql/member_roles.sql", "ListRolesOfMembers", nil, map[string]any{"tenant_id": tid, "member_ids": ids}, []pgtest.UniqueKeys{assignments, roles}},
 		{"sql/logins.sql", "RegisterLoginFailedLogins", nil, map[string]any{
 			"now": time.Now(), "max_failed": int32(5), "lock_secs": float64(900), "window_secs": float64(900), "membership_ids": ids[:3], // one person's logins, a handful
-		}, []pgtest.UniqueKeys{members}},
+		}, []pgtest.UniqueKeys{logins, members}},
 	} {
 		st := pgtest.ShippedStatement(t, tc.file, tc.name)
 		args := st.Args(t, tc.positional, tc.named)
@@ -116,28 +115,21 @@ func TestMemberIDReads_ProbeEachMemberBesideATail(t *testing.T) {
 				k.RequireProbes(t, got, what)
 			}
 			if tc.name == "RegisterLoginFailedLogins" {
-				requireLoginProbes(t, got, logins, what)
+				requireTwoLoginReads(t, got, what)
 			}
 		}
 	}
 }
 
-// requireLoginProbes requires the failed-login update to read membership_logins only by probes of its
-// key, as [pgtest.UniqueKeys.RequireProbes] does for a read: the UPDATE's ModifyTable node names the
-// table it writes, not a read, so RequireProbes cannot be pointed at the statement. Every scan of the
-// table (the locking probe of each named login, and the UPDATE's row of each) is an Index Scan of a
-// unique key whose condition fixes membership_id; at least the locking probe and the update's row.
-func requireLoginProbes(t *testing.T, plan string, logins pgtest.UniqueKeys, what string) {
+// requireTwoLoginReads requires the failed-login update to read membership_logins twice (RequireProbes
+// judges each read a probe of its key): the locking probe of each named login and the update's own row.
+func requireTwoLoginReads(t *testing.T, plan, what string) {
 	t.Helper()
-	scans := 0
+	reads := 0
 	pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
-		if n.Relation != "membership_logins" || n.NodeType == "ModifyTable" {
-			return
+		if n.Relation == "membership_logins" && n.NodeType != "ModifyTable" {
+			reads++
 		}
-		scans++
-		_, isKey := logins.Indexes[n.IndexName]
-		require.True(t, n.NodeType == "Index Scan" && isKey && strings.Contains(n.IndexCond, "membership_id = "),
-			"%s reads membership_logins by %s %q (%s), not a probe of its key:\n%s", what, n.NodeType, n.IndexName, n.IndexCond, plan)
 	})
-	require.GreaterOrEqual(t, scans, 2, "%s: the lock and the update each probe the key:\n%s", what, plan)
+	require.GreaterOrEqual(t, reads, 2, "%s: the lock and the update each probe the key:\n%s", what, plan)
 }

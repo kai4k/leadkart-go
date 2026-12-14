@@ -97,6 +97,9 @@ func UniqueKeysWith(t testing.TB, q Querier, table, column string) UniqueKeys {
 // probe: an Index Scan of one of the keys whose condition fixes, by equality, the column and every key
 // column before it, and at least one such read. A Seq Scan, a bitmap scan, a non-unique index or a key
 // walked without its column fixed all fail.
+//
+// An UPDATE or DELETE plan names its table on the ModifyTable node, which writes the rows its child scans
+// read: it is never a read, so it is not judged; the scans under it are.
 func (k UniqueKeys) RequireProbes(t testing.TB, plan, what string) {
 	t.Helper()
 	k.requireProbes(t, plan, what, true)
@@ -115,6 +118,9 @@ func (k UniqueKeys) requireProbes(t testing.TB, plan, what string, everyRead boo
 	relation := k.Table[strings.LastIndex(k.Table, ".")+1:]
 	reads := 0
 	ParsePlan(t, plan).Walk(func(n PlanNode) {
+		if n.NodeType == "ModifyTable" {
+			return // the write: its rows are judged where they are read
+		}
 		// an index name belongs to one table: a node that names a key reads the table through it (a
 		// Bitmap Index Scan names its index but not its table)
 		cols, throughKey := k.Indexes[n.IndexName]
