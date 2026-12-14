@@ -92,17 +92,27 @@ func (h ApplyCreditHandler) Handle(ctx context.Context, cmd ApplyCreditCommand) 
 // applicationDate is the accounting date of a write: appliedOn, or today when zero; after today is
 // creditapplication.ErrInvalid (the port answers date_in_future before this; this is the handler's own guard).
 func applicationDate(appliedOn, today time.Time) (time.Time, error) {
-	if today.IsZero() {
-		return time.Time{}, fmt.Errorf("%w: the business day is required", creditapplication.ErrInvalid)
+	day, err := businessDate(today, creditapplication.ErrInvalid)
+	if err != nil {
+		return time.Time{}, err
 	}
 	if appliedOn.IsZero() {
-		return dateOf(today), nil
+		return day, nil
 	}
-	if dateOf(appliedOn).After(dateOf(today)) {
+	if dateOf(appliedOn).After(day) {
 		return time.Time{}, fmt.Errorf("%w: applied_on %s is after the business day %s", creditapplication.ErrInvalid,
 			appliedOn.Format(time.DateOnly), today.Format(time.DateOnly))
 	}
 	return dateOf(appliedOn), nil
+}
+
+// businessDate is the calendar date of the business day today; a zero day is refused with the writer's invalid
+// sentinel.
+func businessDate(today time.Time, invalid error) (time.Time, error) {
+	if today.IsZero() {
+		return time.Time{}, fmt.Errorf("%w: the business day is required", invalid)
+	}
+	return dateOf(today), nil
 }
 
 // useSource locks the source and takes amount off its credit: of the party, not applied before its own date.

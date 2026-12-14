@@ -33,6 +33,9 @@ import (
 //  2. Then the targets, sorted bill before opening payable, each kind by target id bytewise ([settlementOrder]),
 //     each locked by its UpdateByID ([creditSettlement.apply], [creditSettlement.reverse]).
 //
+// A writer may take step 2 inside step 1's mutator ([CancelPaymentHandler] reverses the targets there, so the payment
+// is written once and its own fact reaches the outbox last); the source's lock is held either way, so the order stands.
+//
 // A reversal reads its application again once the source is locked, so two undoings of one application (two
 // reversals, or a reversal and the cancellation of its payment) queue on the source and the second finds it
 // reversed; the unique key on reverses_id is the backstop.

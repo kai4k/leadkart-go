@@ -26,10 +26,13 @@ type CancelPaymentCommand struct {
 	Today time.Time
 }
 
-// CancelPaymentHandler cancels a supplier payment in ONE tenant transaction, in the one lock order
-// ([creditSettlement]): the payment is locked, each of its live applications gives its amount back and the payment
-// is cancelled, then each target is locked and owes the amount again, and a reversal of each application is written
-// with its event. The payment keeps its number; its money no longer counts.
+// CancelPaymentHandler cancels a supplier payment in ONE tenant transaction, all of it under the payment's row lock
+// and in the one lock order ([creditSettlement]): inside the payment's UpdateByID its live applications give their
+// amounts back and the payment is cancelled (the payment checks the reason and the author, so every refusal is the
+// payment's own), then each target is locked and owes its amount again, then a reversal of each application is
+// written with its event. The payment is written once, when its mutator returns, and its Cancelled fact is drained
+// then: the outbox holds the bills' facts and the reversals before purchase.payment_cancelled.v1. The payment keeps
+// its number; its money no longer counts.
 type CancelPaymentHandler struct {
 	uow      pg.TenantUnitOfWork
 	apps     creditapplication.Repository
@@ -49,24 +52,24 @@ func NewCancelPaymentHandler(uow pg.TenantUnitOfWork, apps creditapplication.Rep
 }
 
 // Handle cancels the payment. Refusals: payment.ErrNotFound, payment.ErrAlreadyCancelled, payment.ErrInvalid (the
-// reason, the author); creditapplication.ErrInvalid (no business day). A refusal writes nothing.
+// reason, the author, no business day). A refusal writes nothing.
 func (h CancelPaymentHandler) Handle(ctx context.Context, cmd CancelPaymentCommand) error {
 	if err := requireTenant("cancel payment", cmd.TenantID); err != nil {
 		return err
 	}
-	if _, err := applicationDate(time.Time{}, cmd.Today); err != nil {
+	appliedOn, err := businessDate(cmd.Today, payment.ErrInvalid)
+	if err != nil {
 		return err
 	}
 	now := h.now()
 	return h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
-		var live []*creditapplication.Application
-		err := h.payments.UpdateByID(ctx, cmd.TenantID, cmd.PaymentID, func(p *payment.Payment) (bool, error) {
+		return h.payments.UpdateByID(ctx, cmd.TenantID, cmd.PaymentID, func(p *payment.Payment) (bool, error) {
 			if p.CancelledAt() != nil {
 				return false, fmt.Errorf("%w: %s", payment.ErrAlreadyCancelled, p.ID())
 			}
 			// read under the payment's lock: a reversal of one of its applications queues on the same lock
-			var err error
-			if live, err = h.apps.ListLiveBySource(ctx, cmd.TenantID, p.ID().String()); err != nil {
+			live, err := h.apps.ListLiveBySource(ctx, cmd.TenantID, p.ID().String())
+			if err != nil {
 				return false, err
 			}
 			for _, a := range live {
@@ -74,24 +77,24 @@ func (h CancelPaymentHandler) Handle(ctx context.Context, cmd CancelPaymentComma
 					return false, err
 				}
 			}
-			return true, p.Cancel(cmd.Reason, cmd.Author, now)
+			if err := p.Cancel(cmd.Reason, cmd.Author, now); err != nil {
+				return false, err
+			}
+			// the targets are locked while the payment's lock is held: payment first, then targets in settlement order
+			if err := h.settle.reverse(ctx, cmd.TenantID, live, now); err != nil {
+				return false, err
+			}
+			// the cancellation checked the reason and the author with the reversals' rules, so these refuse nothing new
+			for _, a := range live {
+				reversal, err := creditapplication.NewReversal(a, cmd.Reason, cmd.Author, appliedOn, now, h.newID())
+				if err != nil {
+					return false, err
+				}
+				if err := h.apps.Add(ctx, reversal); err != nil {
+					return false, err
+				}
+			}
+			return true, nil
 		})
-		if err != nil {
-			return err
-		}
-		if err := h.settle.reverse(ctx, cmd.TenantID, live, now); err != nil {
-			return err
-		}
-		// the cancellation checked the reason and the author with the reversals' rules, so these refuse nothing new
-		for _, a := range live {
-			reversal, err := creditapplication.NewReversal(a, cmd.Reason, cmd.Author, onBusinessDay(now, cmd.Today), h.newID())
-			if err != nil {
-				return err
-			}
-			if err := h.apps.Add(ctx, reversal); err != nil {
-				return err
-			}
-		}
-		return nil
 	})
 }

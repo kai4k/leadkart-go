@@ -9,17 +9,23 @@ package adapters_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
@@ -151,7 +157,9 @@ func TestReverseCreditApplication_RacingACancellationWritesOne(t *testing.T) {
 				_, err := b.reverseCredit(uow).Handle(ctx, b.reverseCmd(apps[0], "wrong bill"))
 				return err
 			}
-			cancel := func(uow pg.TenantUnitOfWork) error { return b.cancelPayment(uow).Handle(ctx, b.cancelCmd(p, "keyed twice")) }
+			cancel := func(uow pg.TenantUnitOfWork) error {
+				return b.cancelPayment(uow).Handle(ctx, b.cancelCmd(p, "keyed twice"))
+			}
 
 			if tc.reversalFirst {
 				reversed, cancelled := race(ctx, t, b, reverse, cancel)
@@ -196,4 +204,100 @@ func TestCancelPayment_RefusalWritesNothing(t *testing.T) {
 	require.Len(t, live, 1)
 	require.Empty(t, creditEventsOf[integrationevents.CreditApplicationReversedV1](t, b.tid))
 	require.Empty(t, creditEventsOf[integrationevents.PaymentCancelledV1](t, b.tid))
+}
+
+// tenantEventTypes is the event types of tid's purchase outbox rows, in outbox order.
+func tenantEventTypes(t *testing.T, tid tenant.ID) []string {
+	t.Helper()
+	var out []string
+	for _, r := range messagingtest.RowsForTopic(messagingtest.DrainOutbox(t.Context(), t, purchasePool(t)), integrationevents.Topic) {
+		var claim struct {
+			TenantID string `json:"tenant_id"`
+		}
+		require.NoError(t, json.Unmarshal(r.Message.Payload, &claim))
+		if claim.TenantID == tid.String() {
+			out = append(out, r.Message.Metadata.Get(messaging.HeaderEventType))
+		}
+	}
+	return out
+}
+
+// A cancellation's facts reach the outbox in the order they happened: each bill owes again, each application is
+// reversed, and only then is the payment cancelled (one payment write, its event drained last).
+func TestCancelPayment_OutboxOrdersThePaymentLast(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	p := b.paidAdvance(10_000)
+	b.appliedTo(p, []bill.ID{b.billOwing(1, 5_000), b.billOwing(2, 5_000)}, 3_000, 2_000)
+	before := len(tenantEventTypes(t, b.tid))
+
+	require.NoError(t, b.cancelPayment(b.tx).Handle(ctx, b.cancelCmd(p, "keyed twice")))
+
+	billReversed, appReversed := integrationevents.BillPaymentReversedV1{}.Topic(), integrationevents.CreditApplicationReversedV1{}.Topic()
+	require.Equal(t, []string{billReversed, billReversed, appReversed, appReversed, integrationevents.PaymentCancelledV1{}.Topic()},
+		tenantEventTypes(t, b.tid)[before:])
+}
+
+// Reversing a debit note's application through the real adapters: the note holds its credit again and the bill's
+// debit is put back (not a payment), both persisted.
+func TestReverseCreditApplication_DebitNotePersists(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	notes := adapters.NewDebitNoteRepository(purchasePool(t), b.tx)
+	note, err := debitnote.New(debitnote.NewInput{ID: debitnote.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor,
+		SupplierID: b.supplier.String(), Reason: debitnote.ReasonShort, Now: creditNow(),
+		Lines: []debitnote.LineInput{{Description: "short supply", Qty: 1, RatePaise: 4_000, GSTRateBps: 0}}})
+	require.NoError(t, err)
+	require.NoError(t, notes.Add(ctx, note))
+	owed := b.billOwing(1, 8_000)
+	// the note is dated today on the business clock, so the bound is a day past the wall clock
+	tomorrow := time.Now().UTC().AddDate(0, 0, 1)
+	require.NoError(t, b.applyCredit(b.tx).Handle(ctx, command.ApplyCreditCommand{TenantID: b.tid,
+		Author: creditapplication.Author{MembershipID: b.actor}, PartyID: b.supplier.String(), SourceKind: creditapplication.SourceDebitNote,
+		SourceID: note.ID().String(), Today: tomorrow,
+		Lines: []creditapplication.Line{{TargetKind: creditapplication.TargetBill, TargetID: owed.String(), AmountPaise: 3_000}}}))
+	live, err := adapters.NewCreditApplicationRepository(purchasePool(t), b.tx).ListLiveBySource(ctx, b.tid, note.ID().String())
+	require.NoError(t, err)
+	require.Len(t, live, 1)
+
+	source, err := b.reverseCredit(b.tx).Handle(ctx, b.reverseCmd(live[0].ID(), "wrong bill"))
+	require.NoError(t, err)
+
+	require.Equal(t, command.SourceRef{Kind: creditapplication.SourceDebitNote, ID: note.ID().String()}, source)
+	got, err := notes.GetByID(ctx, b.tid, note.ID())
+	require.NoError(t, err)
+	require.Equal(t, int64(4_000), got.UnappliedPaise())
+	bl, err := adapters.NewBillRepository(purchasePool(t), b.tx).GetByID(ctx, b.tid, owed)
+	require.NoError(t, err)
+	require.Zero(t, bl.Debited())
+	require.Zero(t, bl.Paid())
+	require.Equal(t, int64(8_000), bl.Outstanding())
+}
+
+// Reversing an opening credit's application to an opening bill through the real adapters: the credit's applied
+// amount and the bill's payment are back where they were, persisted (the opening guard lets applied_paise move).
+func TestReverseCreditApplication_OpeningCreditPersists(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	credit := b.post(b.supplier, "", "2026-04-01", -12_000)
+	owed := b.post(b.supplier, "OLD-1", "2026-05-10", 50_000)
+	require.NoError(t, b.applyCredit(b.tx).Handle(ctx, command.ApplyCreditCommand{TenantID: b.tid,
+		Author: creditapplication.Author{MembershipID: b.actor}, PartyID: b.supplier.String(), SourceKind: creditapplication.SourceOpening,
+		SourceID: credit.String(), Today: creditDay,
+		Lines: []creditapplication.Line{{TargetKind: creditapplication.TargetOpening, TargetID: owed.String(), AmountPaise: 5_000}}}))
+	live, err := adapters.NewCreditApplicationRepository(purchasePool(t), b.tx).ListLiveBySource(ctx, b.tid, credit.String())
+	require.NoError(t, err)
+	require.Len(t, live, 1)
+
+	_, err = b.reverseCredit(b.tx).Handle(ctx, b.reverseCmd(live[0].ID(), "wrong bill"))
+	require.NoError(t, err)
+
+	src, err := b.openings.GetByID(ctx, b.tid, credit)
+	require.NoError(t, err)
+	require.Zero(t, src.AppliedPaise())
+	require.Equal(t, int64(-12_000), src.OutstandingPaise())
+	tgt, err := b.openings.GetByID(ctx, b.tid, owed)
+	require.NoError(t, err)
+	require.Zero(t, tgt.PaidPaise())
+	require.Equal(t, int64(50_000), tgt.OutstandingPaise())
 }

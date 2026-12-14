@@ -2,6 +2,7 @@ package command_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 )
@@ -72,7 +74,10 @@ func TestReverseCreditApplication_PutsBothSidesBack(t *testing.T) {
 	require.EqualValues(t, 4000, w.payments.Payments[p].OnAccountPaise())
 	require.EqualValues(t, 2000, w.bills.Bills[b].Outstanding())
 
-	source, err := w.reverseHandler().Handle(t.Context(), w.reverseCmd(app, "  applied to the wrong bill "))
+	// the business day is a date of its own: past midnight in the company's zone while the clock's UTC date is the day before
+	cmd := w.reverseCmd(app, "  applied to the wrong bill ")
+	cmd.Today = creditToday.AddDate(0, 0, 1)
+	source, err := w.reverseHandler().Handle(t.Context(), cmd)
 	require.NoError(t, err)
 
 	require.Equal(t, command.SourceRef{Kind: creditapplication.SourcePayment, ID: p.String()}, source, "the port answers the source")
@@ -85,7 +90,7 @@ func TestReverseCreditApplication_PutsBothSidesBack(t *testing.T) {
 	require.Equal(t, "applied to the wrong bill", rev.Reason())
 	require.EqualValues(t, 6000, rev.AmountPaise())
 	require.Equal(t, b.String(), rev.TargetID())
-	require.Equal(t, creditToday, rev.AppliedOn(), "applied on the business day")
+	require.Equal(t, creditToday.AddDate(0, 0, 1), rev.AppliedOn(), "applied on the business day")
 	require.True(t, fixedNow.Equal(rev.CreatedAt()), "written at the clock's instant")
 	require.Equal(t, creditapplication.Author{MembershipID: w.actor}, rev.Author())
 	evs := reversedEvents(w.apps.Events)
@@ -229,19 +234,58 @@ func TestReverseCreditApplication_ReReadsUnderTheSourceLock(t *testing.T) {
 	require.Len(t, reversedEvents(w.apps.Events), 1)
 }
 
-// A reversal locks in the one settlement order: the source, then the target.
+type recordingNotes struct {
+	debitnote.Repository
+	log *lockLog
+}
+
+func (r recordingNotes) UpdateByID(ctx context.Context, tid tenant.ID, id debitnote.ID, fn func(*debitnote.DebitNote) (bool, error)) error {
+	r.log.locks = append(r.log.locks, "note "+id.String())
+	return r.Repository.UpdateByID(ctx, tid, id, fn)
+}
+
+// A reversal locks in the one settlement order whatever holds the credit: the source (a payment, a debit note, an
+// opening credit), then the target.
 func TestReverseCreditApplication_LocksTheSourceFirst(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t)
-	sup := newID()
-	p := w.advance(sup, 10000)
-	b := w.openBillOf(sup, 8000, bill.ReviewOK, "")
-	app := w.applied(sup, creditapplication.SourcePayment, p.String(), toBill(b.String(), 6000))[0]
-	log := &lockLog{}
-	h := command.NewReverseCreditApplicationHandler(w.uow, w.apps, recordingPayments{w.payments, log}, recordingBills{w.bills, log},
-		recordingOpenings{w.openings, log}, w.notes, clock, newAppID)
+	for _, tc := range []struct {
+		name string
+		// arrange applies credit of sup and answers the application and the locks a reversal takes, in order
+		arrange func(w *world, sup string) (creditapplication.ID, []string)
+	}{
+		{name: "a payment", arrange: func(w *world, sup string) (creditapplication.ID, []string) {
+			p := w.advance(sup, 10000)
+			b := w.openBillOf(sup, 8000, bill.ReviewOK, "")
+			return w.applied(sup, creditapplication.SourcePayment, p.String(), toBill(b.String(), 6000))[0],
+				[]string{"payment " + p.String(), "bill " + b.String()}
+		}},
+		{name: "a debit note", arrange: func(w *world, sup string) (creditapplication.ID, []string) {
+			note := w.shortNote(sup, 3000, "")
+			b := w.openBillOf(sup, 8000, bill.ReviewOK, "")
+			return w.applied(sup, creditapplication.SourceDebitNote, note.String(), toBill(b.String(), 3000))[0],
+				[]string{"note " + note.String(), "bill " + b.String()}
+		}},
+		{name: "an opening credit", arrange: func(w *world, sup string) (creditapplication.ID, []string) {
+			// the target sorts before the source: the source is still locked first
+			ids := []string{newID(), newID()}
+			slices.Sort(ids)
+			owed := w.openingOf(sup, openingpayable.KindBill, 7000, ids[0])
+			credit := w.openingOf(sup, openingpayable.KindOnAccount, -5000, ids[1])
+			return w.applied(sup, creditapplication.SourceOpening, credit.String(), toOpening(owed.String(), 5000))[0],
+				[]string{"opening " + credit.String(), "opening " + owed.String()}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			app, want := tc.arrange(w, newID())
+			log := &lockLog{}
+			h := command.NewReverseCreditApplicationHandler(w.uow, w.apps, recordingPayments{w.payments, log}, recordingBills{w.bills, log},
+				recordingOpenings{w.openings, log}, recordingNotes{w.notes, log}, clock, newAppID)
 
-	_, err := h.Handle(t.Context(), w.reverseCmd(app, "wrong bill"))
-	require.NoError(t, err)
-	require.Equal(t, []string{"payment " + p.String(), "bill " + b.String()}, log.locks)
+			_, err := h.Handle(t.Context(), w.reverseCmd(app, "wrong bill"))
+			require.NoError(t, err)
+			require.Equal(t, want, log.locks)
+		})
+	}
 }

@@ -64,12 +64,13 @@ func (h ReverseCreditApplicationHandler) Handle(ctx context.Context, cmd Reverse
 	if err := requireTenant("reverse credit application", cmd.TenantID); err != nil {
 		return SourceRef{}, err
 	}
-	if _, err := applicationDate(time.Time{}, cmd.Today); err != nil {
+	appliedOn, err := applicationDate(time.Time{}, cmd.Today)
+	if err != nil {
 		return SourceRef{}, err
 	}
 	now := h.now()
 	var source SourceRef
-	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+	err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
 		// read once to learn which source to lock; what is reversed is the read under that lock
 		seen, err := h.apps.GetByID(ctx, cmd.TenantID, cmd.ApplicationID)
 		if err != nil {
@@ -83,7 +84,7 @@ func (h ReverseCreditApplicationHandler) Handle(ctx context.Context, cmd Reverse
 			if gerr != nil {
 				return 0, gerr
 			}
-			r, rerr := creditapplication.NewReversal(fresh, cmd.Reason, cmd.Author, onBusinessDay(now, cmd.Today), h.newID())
+			r, rerr := creditapplication.NewReversal(fresh, cmd.Reason, cmd.Author, appliedOn, now, h.newID())
 			if rerr != nil {
 				return 0, rerr
 			}
@@ -133,12 +134,4 @@ func giveBack(undo func() (int64, error), restore func(amount int64) error) (boo
 		return false, err
 	}
 	return true, nil
-}
-
-// onBusinessDay is the instant now seen on the company's business day today: its wall-clock date is today and its
-// instant is now. It is the business clock creditapplication.NewReversal reads (applied_on is the date, created_at
-// the instant).
-func onBusinessDay(now, today time.Time) time.Time {
-	shift := dateOf(today).Sub(dateOf(now.UTC()))
-	return now.In(time.FixedZone("business day", int(shift/time.Second)))
 }

@@ -113,7 +113,7 @@ func TestCreditApplicationRepo_AddReadAndLive(t *testing.T) {
 	require.NoError(t, err)
 	// LeadKart staff undo it inside the company's operator scope: the reversal names the operator's person
 	operator := creditapplication.Author{OperatorPersonID: ids.NewV7().String()}
-	reversal, err := creditapplication.NewReversal(first, "applied to the wrong bill", operator, creditNow(), newApplicationID())
+	reversal, err := creditapplication.NewReversal(first, "applied to the wrong bill", operator, creditDay, creditNow(), newApplicationID())
 	require.NoError(t, err)
 	rev := reversal.Applications()[0]
 	require.NoError(t, repo.Add(ctx, reversal))
@@ -151,7 +151,7 @@ func TestCreditApplicationRepo_SecondReversalIsAlreadyReversed(t *testing.T) {
 	require.NoError(t, err)
 
 	reverse := func() *creditapplication.Batch {
-		r, rerr := creditapplication.NewReversal(app, "keyed twice", creditapplication.Author{MembershipID: b.actor}, creditNow(), newApplicationID())
+		r, rerr := creditapplication.NewReversal(app, "keyed twice", creditapplication.Author{MembershipID: b.actor}, creditDay, creditNow(), newApplicationID())
 		require.NoError(t, rerr)
 		return r
 	}

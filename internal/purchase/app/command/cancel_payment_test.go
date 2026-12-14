@@ -97,7 +97,7 @@ func TestCancelPayment_Twice(t *testing.T) {
 	require.Equal(t, "keyed twice", w.payments.Payments[p].CancelReason())
 }
 
-// Each refusal names its sentinel and adds no entry.
+// Each refusal names its sentinel, the payment's own (never the applications'), and adds no entry.
 func TestCancelPayment_Refusals(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -113,7 +113,7 @@ func TestCancelPayment_Refusals(t *testing.T) {
 				cmd.Author = creditapplication.Author{}
 				return cmd
 			}},
-		{name: "no business day", want: creditapplication.ErrInvalid,
+		{name: "no business day", want: payment.ErrInvalid,
 			cmd: func(w *world, p payment.ID) command.CancelPaymentCommand {
 				cmd := w.cancelCmd(p, "keyed twice")
 				cmd.Today = time.Time{}
@@ -134,6 +134,7 @@ func TestCancelPayment_Refusals(t *testing.T) {
 
 			err := w.cancelHandler().Handle(t.Context(), tc.cmd(w, p))
 			require.ErrorIs(t, err, tc.want)
+			require.NotErrorIs(t, err, creditapplication.ErrInvalid, "the cancellation refuses with one sentinel")
 			require.Len(t, w.apps.Rows, rows, "a refusal adds no entry")
 			require.Nil(t, w.payments.Payments[p].CancelledAt())
 		})

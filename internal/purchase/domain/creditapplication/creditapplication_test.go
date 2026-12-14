@@ -145,27 +145,32 @@ func applied(reversesID, reversedByID creditapplication.ID) *creditapplication.A
 
 func TestNewReversal_RefusesAReversalAndASecondReversal(t *testing.T) {
 	t.Parallel()
-	_, err := creditapplication.NewReversal(applied(newAppID(), ""), "undo", member(), now, newAppID())
+	_, err := creditapplication.NewReversal(applied(newAppID(), ""), "undo", member(), now, now, newAppID())
 	require.ErrorIs(t, err, creditapplication.ErrNotReversible, "a reversal is never reversed")
-	_, err = creditapplication.NewReversal(applied("", newAppID()), "undo", member(), now, newAppID())
+	_, err = creditapplication.NewReversal(applied("", newAppID()), "undo", member(), now, now, newAppID())
 	require.ErrorIs(t, err, creditapplication.ErrAlreadyReversed)
 
 	of := applied("", "")
 	for name, reason := range map[string]string{"blank": "  \t", "empty": "", "too long": strings.Repeat("é", 501)} {
-		_, err = creditapplication.NewReversal(of, reason, member(), now, newAppID())
+		_, err = creditapplication.NewReversal(of, reason, member(), now, now, newAppID())
 		require.ErrorIs(t, err, creditapplication.ErrInvalid, name)
 	}
-	_, err = creditapplication.NewReversal(of, "undo", creditapplication.Author{}, now, newAppID())
+	_, err = creditapplication.NewReversal(of, "undo", creditapplication.Author{}, now, now, newAppID())
 	require.ErrorIs(t, err, creditapplication.ErrInvalid, "no author")
-	_, err = creditapplication.NewReversal(of, "undo", member(), now, "r-1")
+	_, err = creditapplication.NewReversal(of, "undo", member(), now, now, "r-1")
 	require.ErrorIs(t, err, creditapplication.ErrInvalid, "an id that is no uuid")
-	_, err = creditapplication.NewReversal(of, strings.Repeat("é", 500), member(), now, newAppID())
+	_, err = creditapplication.NewReversal(of, strings.Repeat("é", 500), member(), now, now, newAppID())
 	require.NoError(t, err, "500 characters")
 
 	by := member()
 	id := newAppID()
-	day := time.Date(2026, 12, 16, 23, 30, 0, 0, time.FixedZone("IST", 5*3600+1800))
-	b, err := creditapplication.NewReversal(of, "  applied to the wrong bill ", by, day, id)
+	_, err = creditapplication.NewReversal(of, "undo", member(), time.Time{}, now, newAppID())
+	require.ErrorIs(t, err, creditapplication.ErrInvalid, "no applied_on")
+
+	// applied_on is the calendar date given (its wall-clock date); created_at is the instant, from another input
+	appliedOn := time.Date(2026, 12, 16, 23, 30, 0, 0, time.FixedZone("IST", 5*3600+1800))
+	at := time.Date(2026, 12, 18, 9, 15, 0, 0, time.UTC)
+	b, err := creditapplication.NewReversal(of, "  applied to the wrong bill ", by, appliedOn, at, id)
 	require.NoError(t, err)
 	require.Len(t, b.Applications(), 1)
 	r := b.Applications()[0]
@@ -180,7 +185,7 @@ func TestNewReversal_RefusesAReversalAndASecondReversal(t *testing.T) {
 	require.Equal(t, of.AmountPaise(), r.AmountPaise())
 	require.Equal(t, "applied to the wrong bill", r.Reason())
 	require.Equal(t, time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC), r.AppliedOn(), "the business day the caller passes")
-	require.Equal(t, day.UTC(), r.CreatedAt())
+	require.Equal(t, at, r.CreatedAt(), "the instant the caller passes")
 	require.Equal(t, by, r.Author())
 	require.Equal(t, of.AmountPaise(), b.TotalPaise())
 
@@ -190,7 +195,7 @@ func TestNewReversal_RefusesAReversalAndASecondReversal(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, creditapplication.Reversed{TenantID: of.TenantID(), ApplicationID: of.ID(), ReversalID: id, PartyID: of.PartyID(),
 		SourceKind: of.SourceKind(), SourceID: of.SourceID(), TargetKind: of.TargetKind(), TargetID: of.TargetID(),
-		AmountPaise: of.AmountPaise(), Reason: "applied to the wrong bill", At: day.UTC()}, ev)
+		AmountPaise: of.AmountPaise(), Reason: "applied to the wrong bill", At: at}, ev)
 }
 
 // The fake keeps the adapter's contract: one reversal per application, the live entries of a source, and
@@ -210,9 +215,9 @@ func TestFakeRepository_OneReversalPerApplication(t *testing.T) {
 
 	got, err := repo.GetByID(t.Context(), in.TenantID, first.ID())
 	require.NoError(t, err)
-	r1, err := creditapplication.NewReversal(got, "wrong bill", member(), now, newAppID())
+	r1, err := creditapplication.NewReversal(got, "wrong bill", member(), now, now, newAppID())
 	require.NoError(t, err)
-	r2, err := creditapplication.NewReversal(got, "wrong bill again", member(), now, newAppID())
+	r2, err := creditapplication.NewReversal(got, "wrong bill again", member(), now, now, newAppID())
 	require.NoError(t, err, "both read the application before either reversal was written")
 	require.NoError(t, repo.Add(t.Context(), r1))
 	require.ErrorIs(t, repo.Add(t.Context(), r2), creditapplication.ErrAlreadyReversed)

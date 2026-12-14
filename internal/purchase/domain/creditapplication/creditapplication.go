@@ -234,11 +234,12 @@ func (l Line) check(i int, sourceID string) error {
 }
 
 // NewReversal undoes the application of: an entry with the same party, source, target and amount, naming it,
-// with the reason (trimmed, 1 to [MaxReasonChars] characters) and author given. Its applied_on is the business
-// day now falls on (now's own wall-clock date: the caller passes the company's business clock). A reversal is
-// [ErrNotReversible]; an application already reversed is [ErrAlreadyReversed] (the repository rehydrates
-// ReversedByID and its unique key is the backstop of a race). It records [Reversed].
-func NewReversal(of *Application, reason string, author Author, now time.Time, id ID) (*Batch, error) {
+// with the reason (trimmed, 1 to [MaxReasonChars] characters) and author given. Its applied_on is the calendar
+// date appliedOn (its wall-clock date: the caller passes the company's business day) and its created_at the instant
+// now; both are required. A reversal is [ErrNotReversible]; an application already reversed is
+// [ErrAlreadyReversed] (the repository rehydrates ReversedByID and its unique key is the backstop of a race). It
+// records [Reversed].
+func NewReversal(of *Application, reason string, author Author, appliedOn, now time.Time, id ID) (*Batch, error) {
 	if of == nil {
 		return nil, fmt.Errorf("%w: nothing to reverse", ErrInvalid)
 	}
@@ -258,12 +259,12 @@ func NewReversal(of *Application, reason string, author Author, now time.Time, i
 	if err := validate.UUID(ErrInvalid, "id", id.String()); err != nil {
 		return nil, err
 	}
-	if now.IsZero() {
-		return nil, fmt.Errorf("%w: now is required", ErrInvalid)
+	if appliedOn.IsZero() || now.IsZero() {
+		return nil, fmt.Errorf("%w: applied_on and now are required", ErrInvalid)
 	}
 	r := &Application{id: id, tenantID: of.tenantID, partyID: of.partyID, sourceKind: of.sourceKind, sourceID: of.sourceID,
 		targetKind: of.targetKind, targetID: of.targetID, amount: of.amount, reversesID: of.id, reason: reason,
-		appliedOn: calendarDate(now), createdAt: now.UTC(), author: author}
+		appliedOn: calendarDate(appliedOn), createdAt: now.UTC(), author: author}
 	b := &Batch{apps: []*Application{r}}
 	b.recordEvent(Reversed{TenantID: r.tenantID, ApplicationID: of.id, ReversalID: r.id, PartyID: r.partyID, SourceKind: r.sourceKind,
 		SourceID: r.sourceID, TargetKind: r.targetKind, TargetID: r.targetID, AmountPaise: r.amount, Reason: r.reason, At: r.createdAt})
