@@ -21,6 +21,7 @@ func TestGapOf_TheGapTable(t *testing.T) {
 func TestGapOf_EveryRowOfTheTable(t *testing.T) {
 	t.Parallel()
 	quoteInvoice := []completeness.Action{completeness.ActionQuoting, completeness.ActionInvoicing}
+	none := []completeness.Action{} // blocks nothing: an empty list, never nil
 	cases := []struct {
 		kind   completeness.Kind
 		field  string
@@ -28,14 +29,14 @@ func TestGapOf_EveryRowOfTheTable(t *testing.T) {
 	}{
 		{completeness.KindProduct, "hsn_code", quoteInvoice},
 		{completeness.KindProduct, "gst_rate", []completeness.Action{completeness.ActionQuoting, completeness.ActionInvoicing, completeness.ActionPurchasing}},
-		{completeness.KindProduct, "dosage_form", nil},
-		{completeness.KindProduct, "pack_size", nil},
-		{completeness.KindProduct, "drug_schedule", nil},
+		{completeness.KindProduct, "dosage_form", none},
+		{completeness.KindProduct, "pack_size", none},
+		{completeness.KindProduct, "drug_schedule", none},
 		{completeness.KindBatch, "expiry_date", []completeness.Action{completeness.ActionSelling}},
 		{completeness.KindBatch, "mrp", quoteInvoice},
-		{completeness.KindBatch, "purchase_price", nil},
-		{completeness.KindBatch, "manufacturer_name", nil},
-		{completeness.KindBatch, "manufacturing_licence_number", nil},
+		{completeness.KindBatch, "purchase_price", none},
+		{completeness.KindBatch, "manufacturer_name", none},
+		{completeness.KindBatch, "manufacturing_licence_number", none},
 		{completeness.KindSupplier, "drug_licence", []completeness.Action{completeness.ActionReceivingGoods}},
 		{completeness.KindSupplier, "mfg_licence", []completeness.Action{completeness.ActionReceivingGoods}},
 		{completeness.KindCustomer, "phone", []completeness.Action{completeness.ActionCalling}},
@@ -44,12 +45,12 @@ func TestGapOf_EveryRowOfTheTable(t *testing.T) {
 		{completeness.KindCustomer, "state_code", quoteInvoice},
 		{completeness.KindCompany, "gstin", []completeness.Action{completeness.ActionQuoting, completeness.ActionInvoicing, completeness.ActionPurchasing}},
 		{completeness.KindCompany, "state", []completeness.Action{completeness.ActionInvoicing}},
-		{completeness.KindCompany, "pan", nil},
-		{completeness.KindCompany, "drug_licence", nil},
-		{completeness.KindCompany, "phone", nil},
-		{completeness.KindCompany, "address", nil},
-		{completeness.KindProduct, "colour", nil},
-		{completeness.KindBatch, "hsn_code", nil}, // a field of another kind blocks nothing here
+		{completeness.KindCompany, "pan", none},
+		{completeness.KindCompany, "drug_licence", none},
+		{completeness.KindCompany, "phone", none},
+		{completeness.KindCompany, "address", none},
+		{completeness.KindProduct, "colour", none},
+		{completeness.KindBatch, "hsn_code", none}, // a field of another kind blocks nothing here
 	}
 	for _, c := range cases {
 		t.Run(string(c.kind)+"."+c.field, func(t *testing.T) {
@@ -102,6 +103,17 @@ func TestGapsOf_NamesWhatEachFieldBlocksAndNeverNil(t *testing.T) {
 		{Field: "gst_rate", Blocks: []completeness.Action{completeness.ActionQuoting, completeness.ActionInvoicing, completeness.ActionPurchasing}},
 	}, gaps)
 	require.Equal(t, []completeness.Gap{}, completeness.GapsOf(completeness.KindBatch, nil))
+}
+
+// The import landing answers (crm, identity, inventory, purchase) build their gaps with GapOf one by one:
+// a field that blocks nothing must still answer "blocks": [] (the contract's required array), never null.
+func TestGapOf_AFieldThatBlocksNothingAnswersAnEmptyListNeverNull(t *testing.T) {
+	t.Parallel()
+	g := completeness.GapOf(completeness.KindProduct, "dosage_form")
+	require.NotNil(t, g.Blocks)
+	b, err := json.Marshal(g)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"field":"dosage_form","blocks":[]}`, string(b))
 }
 
 func TestGap_WireShape(t *testing.T) {
