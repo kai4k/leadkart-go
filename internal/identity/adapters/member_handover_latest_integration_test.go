@@ -103,9 +103,12 @@ func TestLatestMemberHandovers_UseTheirIndexesUnderCustomAndGenericPlans(t *test
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	seeded := `tenant_id IN (SELECT md5('hx' || g)::uuid FROM generate_series(0, 19) g)`
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.member_handover_retries", Where: seeded},
-		pgtest.Rows{Table: "identity.member_handover_results", Where: seeded},
-		pgtest.Rows{Table: "identity.member_handovers", Where: seeded})
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row of
+	// each table, copied from company 0
+	tail := pgtest.Tail{Seed: "hx", From: 20, To: 5019, Each: 1, Like: pgtest.Company("hx", 0)}
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.member_handover_retries", Where: seeded}, tail.Rows("identity.member_handover_retries"),
+		pgtest.Rows{Table: "identity.member_handover_results", Where: seeded}, tail.Rows("identity.member_handover_results"),
+		pgtest.Rows{Table: "identity.member_handovers", Where: seeded}, tail.Rows("identity.member_handovers"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// 20 companies x 1,500 handovers over 1,000 members each (a few left twice)
@@ -125,10 +128,8 @@ func TestLatestMemberHandovers_UseTheirIndexesUnderCustomAndGenericPlans(t *test
 		SELECT md5('hh' || g)::uuid, md5('hx' || (g % 20))::uuid, k, 'manager', 3, 0, now()
 		FROM generate_series(1, 30000) g, unnest(ARRAY['leads', 'tasks']) k`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE identity.member_handovers`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE identity.member_handover_results`)
-	require.NoError(t, err)
+	// the tail, then every table analysed
+	pgtest.SeedTail(t, owner, tail, "identity.member_handovers", "identity.member_handover_retries", "identity.member_handover_results")
 
 	var tenantID uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('hx0')::uuid`).Scan(&tenantID))

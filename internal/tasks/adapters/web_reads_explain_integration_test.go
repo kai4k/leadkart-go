@@ -30,7 +30,10 @@ func TestWorkItemWebReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// the rows, their pages and their statistics go back: the other plan gates of the package read the table
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "tasks.work_items", Where: "tenant_id IN (SELECT md5('wt' || g)::uuid FROM generate_series(0, 5) g)"})
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one task
+	tail := pgtest.Tail{Seed: "wt", From: 6, To: 5005, Each: 1, Like: pgtest.Company("wt", 0)}
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "tasks.work_items", Where: "tenant_id IN (SELECT md5('wt' || g)::uuid FROM generate_series(0, 5) g)"},
+		tail.Rows("tasks.work_items"))
 
 	// 6 companies x 10,000 tasks; 1 in 10 is open (the rest are finished), 3,000 leads
 	_, err = owner.Exec(ctx, `INSERT INTO tasks.work_items
@@ -41,8 +44,7 @@ func TestWorkItemWebReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T
 		       now() + (g || ' minutes')::interval, now(), md5('wb' || (g % 50))::uuid, md5('wl' || (g % 3000))::uuid
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE tasks.work_items`)
-	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, tail, "tasks.work_items") // and analysed
 	var tenantID, leadID uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('wt0')::uuid, md5('wl0')::uuid`).Scan(&tenantID, &leadID))
 

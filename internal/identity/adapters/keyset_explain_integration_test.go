@@ -91,10 +91,12 @@ func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
 		SELECT md5('ka' || g)::uuid, md5('kb' || g)::uuid, $1::uuid, 'active', now() - (g || ' minutes')::interval
 		FROM generate_series(1, 3000) g`, tn.ID().String())
 	require.NoError(t, err)
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one member
+	tail := pgtest.Tail{Seed: "kt", From: 20, To: 5019, Each: 1, Like: pgtest.Company("kt", 0)}
 	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.tenant_memberships", Where: `tenant_id IN (SELECT md5('kt' || g)::uuid FROM generate_series(0, 19) g)`},
-		pgtest.Rows{Table: "identity.tenant_memberships", Where: `id IN (SELECT md5('ka' || g)::uuid FROM generate_series(1, 3000) g)`})
-	_, err = owner.Exec(ctx, `ANALYZE identity.tenant_memberships`)
-	require.NoError(t, err)
+		pgtest.Rows{Table: "identity.tenant_memberships", Where: `id IN (SELECT md5('ka' || g)::uuid FROM generate_series(1, 3000) g)`},
+		tail.Rows("identity.tenant_memberships"))
+	pgtest.SeedTail(t, owner, tail, "identity.tenant_memberships") // and analysed
 
 	// EXPLAIN under RLS scope --------------------------------------------
 	st := pgtest.ShippedStatement(t, "sql/memberships.sql", "ListActiveMembershipsInTenantPage")

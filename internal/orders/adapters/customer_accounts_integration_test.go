@@ -186,7 +186,11 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	seeded := "tenant_id IN (SELECT md5('ca' || g)::uuid FROM generate_series(0, 4) g)"
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receivables", Where: seeded}, pgtest.Rows{Table: "orders.customer_accounts", Where: seeded})
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row of
+	// each table, copied from company 0
+	tail := pgtest.Tail{Seed: "ca", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ca", 0)}
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receivables", Where: seeded}, tail.Rows("orders.receivables"),
+		pgtest.Rows{Table: "orders.customer_accounts", Where: seeded}, tail.Rows("orders.customer_accounts"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
@@ -209,10 +213,7 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 		SELECT md5('ca' || (g % 5))::uuid, md5('cal' || g)::uuid, 30, 'auto', 1, gen_random_uuid(), gen_random_uuid(), now()
 		FROM generate_series(1, 2000) g`)
 	require.NoError(t, err)
-	for _, s := range []string{`ANALYZE orders.receivables`, `ANALYZE orders.customer_accounts`} {
-		_, err = owner.Exec(ctx, s)
-		require.NoError(t, err)
-	}
+	pgtest.SeedTail(t, owner, tail, "orders.receivables", "orders.customer_accounts") // and analysed
 	var tid string
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ca1')::uuid::text`).Scan(&tid))
 
@@ -348,8 +349,12 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	seeded := "tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g)"
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.payments", Where: seeded}, pgtest.Rows{Table: "orders.receivables", Where: seeded},
-		pgtest.Rows{Table: "orders.orders", Where: seeded})
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row of
+	// each table, copied from company 0
+	tail := pgtest.Tail{Seed: "ce", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ce", 0)}
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.payments", Where: seeded}, tail.Rows("orders.payments"),
+		pgtest.Rows{Table: "orders.receivables", Where: seeded}, tail.Rows("orders.receivables"),
+		pgtest.Rows{Table: "orders.orders", Where: seeded}, tail.Rows("orders.orders"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
@@ -382,10 +387,7 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 		SELECT gen_random_uuid(), o.tenant_id, o.id, 'full', 'upi', o.grand_total_paise, now(), now(), gen_random_uuid()
 		FROM orders.orders o WHERE o.tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g) AND o.state <> 'cancelled'`)
 	require.NoError(t, err)
-	for _, table := range []string{"orders.receivables", "orders.orders", "orders.payments"} {
-		_, err = owner.Exec(ctx, "ANALYZE "+table)
-		require.NoError(t, err)
-	}
+	pgtest.SeedTail(t, owner, tail, "orders.receivables", "orders.orders", "orders.payments") // and analysed
 	var tid, lead uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ce1')::uuid, md5('cl1')::uuid`).Scan(&tid, &lead))
 

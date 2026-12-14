@@ -164,7 +164,10 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// the seeded rows and pages go back: the Home's plan gates share the table
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receivables", Where: `tenant_id IN (SELECT md5('rs' || g)::uuid FROM generate_series(0, 4) g)`})
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one receivable
+	tail := pgtest.Tail{Seed: "rs", From: 5, To: 5004, Each: 1, Like: pgtest.Company("rs", 0)}
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receivables", Where: `tenant_id IN (SELECT md5('rs' || g)::uuid FROM generate_series(0, 4) g)`},
+		tail.Rows("orders.receivables"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
@@ -183,8 +186,7 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 		       CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
 		FROM generate_series(1, 25000) g`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE orders.receivables`)
-	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, tail, "orders.receivables") // and analysed
 	var tid uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('rs1')::uuid`).Scan(&tid))
 

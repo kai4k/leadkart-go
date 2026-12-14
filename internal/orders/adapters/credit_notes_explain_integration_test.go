@@ -27,7 +27,10 @@ func TestCreditNotesOfAnInvoice_UseTheirIndexUnderCustomAndGenericPlans(t *testi
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.credit_notes", Where: "tenant_id IN (SELECT md5('cn' || g)::uuid FROM generate_series(0, 4) g)"})
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one credit note
+	tail := pgtest.Tail{Seed: "cn", From: 5, To: 5004, Each: 1, Like: pgtest.Company("cn", 0)}
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.credit_notes", Where: "tenant_id IN (SELECT md5('cn' || g)::uuid FROM generate_series(0, 4) g)"},
+		tail.Rows("orders.credit_notes"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.credit_notes (id, tenant_id, invoice_id, number_kind, number_financial_year, number_seq, number_display,
@@ -38,8 +41,7 @@ func TestCreditNotesOfAnInvoice_UseTheirIndexUnderCustomAndGenericPlans(t *testi
 		       100, 0, 0, 0, 0, '[{"line": 0, "taxable_value_paise": 100}]'::jsonb
 		FROM generate_series(1, 30000) g`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE orders.credit_notes`)
-	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, tail, "orders.credit_notes") // and analysed
 	var tid, inv uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('cn0')::uuid, md5('ci5')::uuid`).Scan(&tid, &inv))
 
