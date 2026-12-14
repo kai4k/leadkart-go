@@ -312,6 +312,11 @@ type ListConsignmentNotesPageOfLeadsParams struct {
 // by the scope under a custom and a generic plan alike, never a walk of the company's keyset filtered by
 // lead, which a generic plan priced as a few rows beside a tail of small companies and which reads the
 // company's history until the scope's notes fill the page (lane ST). DISTINCT keeps "= ANY"'s de-duplication.
+// The cost of that bound (lane ST fix round 1, measured): a page reads up to row_limit notes of every lead
+// below the cursor, at most row_limit x |leads|. A rep's 40 leads: 320 notes, 446 buffers, under 1 ms. A dense
+// team of 3,000 leads (about 8 notes each, most of a 5,000-lead company): 24,000 notes, 33,000 buffers, 26 ms
+// per page, where the old custom plan walked the company's keyset 51 rows (5 buffers). Teams of thousands of
+// leads are a follow-up (for example the keyset walk when the scope is most of the company).
 func (q *Queries) ListConsignmentNotesPageOfLeads(ctx context.Context, arg ListConsignmentNotesPageOfLeadsParams) ([]DispatchConsignmentNote, error) {
 	rows, err := q.db.Query(ctx, listConsignmentNotesPageOfLeads,
 		arg.LeadIds,
