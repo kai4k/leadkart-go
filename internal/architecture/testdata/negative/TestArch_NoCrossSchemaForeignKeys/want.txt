@@ -1,0 +1,2 @@
+migrations/20260101000001_inline.sql:app.a->other.t
+migrations/20260101000002_alter.sql:app.b->other.t

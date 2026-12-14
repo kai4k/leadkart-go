@@ -9,6 +9,7 @@
 // Tests in this file:
 //   66. TestArch_OutboxTableSchema             (relocated from EDA)
 //   67. TestArch_NoCrossSchemaJoins            (relocated from EDA)
+//   67b. TestArch_NoCrossSchemaForeignKeys
 //   68. TestArch_EveryTableHasPrimaryKey
 //   69. TestArch_TimestampsAreTimestamptz
 //   70. TestArch_MoneyColumnsAreBigint
@@ -203,6 +204,128 @@ func TestArch_NoCrossSchemaJoins(t *testing.T) {
 		for _, v := range violations {
 			t.Errorf("%s — %s clause references schema %q", v.file, v.clause, v.schema)
 		}
+	}
+}
+
+// ----------------------------------------------------------------------------
+// Test 67b: TestArch_NoCrossSchemaForeignKeys
+// ----------------------------------------------------------------------------
+//
+// Each module's schema is treated as a separate database (owner decision
+// 2026-12-15; ADR 0001, ADR 0086). A foreign key cannot span databases, so no
+// migration may add a REFERENCES from one module's table to another module's.
+// The other module's id stays a plain column, kept consistent by events.
+// The eight references that exist today stay; they are dropped only if identity
+// is ever split out. The list may only shrink: a new pair fails, and so does
+// an entry no migration declares any more.
+func TestArch_NoCrossSchemaForeignKeys(t *testing.T) {
+	t.Parallel()
+	runGate(t, "TestArch_NoCrossSchemaForeignKeys", checkNoCrossSchemaForeignKeys)
+}
+
+// arch-relaxation: TestArch_NoCrossSchemaForeignKeys | The eight foreign keys to identity.tenants that predate the separate-database rule (owner 2026-12-15); dropped only if identity is split out, never extended.
+var knownCrossSchemaFKs = map[string]bool{
+	"migrations/20260603000001_inventory_init.sql:inventory.products->identity.tenants":                           true,
+	"migrations/20260605000002_inventory_reorder_and_refdata.sql:inventory.alert_emissions->identity.tenants":     true,
+	"migrations/20260605000007_notifications_init.sql:notifications.notifications->identity.tenants":              true,
+	"migrations/20261123000001_companysettings_init.sql:companysettings.commerce_policy->identity.tenants":        true,
+	"migrations/20261123000001_companysettings_init.sql:companysettings.gst_rates->identity.tenants":              true,
+	"migrations/20261123000001_companysettings_init.sql:companysettings.policy_history->identity.tenants":         true,
+	"migrations/20261130040006_companysettings_bank_accounts.sql:companysettings.bank_accounts->identity.tenants": true,
+	"migrations/20261212090003_inventory_stock_requests.sql:inventory.stock_requests->identity.tenants":           true,
+}
+
+var (
+	fkStatementTableRE = regexp.MustCompile(`(?is)^\s*(?:CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?|ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?)"?([a-z_][a-z0-9_]*)"?\."?([a-z_][a-z0-9_]*)"?`)
+	fkReferencesRE     = regexp.MustCompile(`(?is)\bREFERENCES\s+"?([a-z_][a-z0-9_]*)"?\."?([a-z_][a-z0-9_]*)"?`)
+	// fkSharedSchemas are no module's private schema (the same set TestArch_NoCrossSchemaJoins allows).
+	fkSharedSchemas = map[string]bool{"common": true, "shared": true, "public": true}
+)
+
+// crossSchemaFKs returns "src.table->ref.table" for every REFERENCES in the Up section of one migration
+// whose table sits in another module's schema than the table the statement creates or alters. Comments are
+// stripped and names compare case-insensitively.
+func crossSchemaFKs(migration string) []string {
+	up, _ := splitGooseUpDown(migration)
+	var out []string
+	for stmt := range strings.SplitSeq(stripSQLComments(up), ";") {
+		src := fkStatementTableRE.FindStringSubmatch(stmt)
+		if src == nil {
+			continue
+		}
+		srcSchema, srcTable := strings.ToLower(src[1]), strings.ToLower(src[2])
+		for _, ref := range fkReferencesRE.FindAllStringSubmatch(stmt, -1) {
+			refSchema, refTable := strings.ToLower(ref[1]), strings.ToLower(ref[2])
+			if refSchema == srcSchema || fkSharedSchemas[refSchema] {
+				continue
+			}
+			pair := srcSchema + "." + srcTable + "->" + refSchema + "." + refTable
+			if !slices.Contains(out, pair) {
+				out = append(out, pair)
+			}
+		}
+	}
+	return out
+}
+
+func checkNoCrossSchemaForeignKeys(t *testing.T, root, _ string) []finding {
+	t.Helper()
+	dir := filepath.Join(root, "migrations")
+	entries, err := readDirSafe(dir)
+	if err != nil {
+		t.Fatalf("read %s: %v", dir, err)
+	}
+	var out []finding
+	seen := map[string]bool{}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+			continue
+		}
+		raw, err := readFileBytes(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatalf("read %s: %v", e.Name(), err)
+		}
+		for _, pair := range crossSchemaFKs(string(raw)) {
+			key := "migrations/" + e.Name() + ":" + pair
+			seen[key] = true
+			if !knownCrossSchemaFKs[key] {
+				out = append(out, finding{key: key, msg: "a foreign key across module schemas. Each schema is a separate database (ADR 0001, ADR 0086): keep the other module's id as a plain column and follow it by events"})
+			}
+		}
+	}
+	if root == repoRoot(t) {
+		for key := range knownCrossSchemaFKs {
+			if !seen[key] {
+				out = append(out, finding{key: "stale:" + key, msg: "is in knownCrossSchemaFKs but no migration declares it; remove the entry"})
+			}
+		}
+	}
+	return out
+}
+
+// TestMeta_CrossSchemaFKParser pins what crossSchemaFKs reads.
+func TestMeta_CrossSchemaFKParser(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		sql  string
+		want []string
+	}{
+		{"inline reference", "-- +goose Up\nCREATE TABLE a.t (x uuid REFERENCES b.u(id));", []string{"a.t->b.u"}},
+		{"alter add constraint", "-- +goose Up\nALTER TABLE IF EXISTS ONLY a.t ADD CONSTRAINT fk FOREIGN KEY (x)\n REFERENCES B.U (id);", []string{"a.t->b.u"}},
+		{"same schema ignored", "-- +goose Up\nCREATE TABLE a.t (x uuid REFERENCES a.u(id));", nil},
+		{"shared schema ignored", "-- +goose Up\nCREATE TABLE a.t (x uuid REFERENCES common.u(id));", nil},
+		{"comment ignored", "-- +goose Up\nCREATE TABLE a.t (\n -- x uuid REFERENCES b.u(id),\n /* y REFERENCES b.v(id) */\n z int);", nil},
+		{"down section ignored", "-- +goose Up\nSELECT 1;\n-- +goose Down\nCREATE TABLE a.t (x uuid REFERENCES b.u(id));", nil},
+		{"two tables, one pair twice", "-- +goose Up\nCREATE TABLE a.t (x uuid REFERENCES b.u(id), y uuid REFERENCES b.u(id));\nCREATE TABLE a.s (x uuid REFERENCES c.v(id));", []string{"a.t->b.u", "a.s->c.v"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := crossSchemaFKs(tc.sql); !slices.Equal(got, tc.want) {
+				t.Errorf("crossSchemaFKs = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
