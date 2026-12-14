@@ -296,7 +296,8 @@ func (d *DebitNote) creditOnIssue() int64 {
 
 // UseCredit applies amount of the credit of an issued note that names no bill to the supplier's bills. A note
 // that is not issued or names a bill holds none ([creditapplication.ErrSourceNotCredit]); more than it holds is
-// [creditapplication.ErrExceedsCredit]; a non-positive amount is [ErrInvalid]. The application records the fact.
+// [creditapplication.ErrExceedsCredit]; a non-positive amount is [ErrInvalid]. It records no event: the
+// credit application is the fact (ADR 0083; the reasoning is payment.Payment.UseCredit's).
 func (d *DebitNote) UseCredit(amount int64, _ time.Time) error {
 	if err := checkUse(d, amount); err != nil {
 		return err
@@ -306,7 +307,7 @@ func (d *DebitNote) UseCredit(amount int64, _ time.Time) error {
 	return nil
 }
 
-// checkUse is the refusal of [DebitNote.UseCredit], or nil. It reads and changes nothing.
+// checkUse is the refusal of [DebitNote.UseCredit], or nil: a pure guard, the same shape as the payment's.
 func checkUse(d *DebitNote, amount int64) error {
 	switch {
 	case d.status != StatusIssued || d.billID != "":
@@ -320,8 +321,8 @@ func checkUse(d *DebitNote, amount int64) error {
 }
 
 // RestoreCredit gives the note back amount of its credit when an application of it is reversed. Only an issued
-// note that names no bill holds credit, and never more than its amount ([ErrInvalid]). The reversal records the
-// fact.
+// note that names no bill holds credit, and never more than its amount ([ErrInvalid]). It records no event: the
+// reversal is the fact (ADR 0083).
 func (d *DebitNote) RestoreCredit(amount int64, _ time.Time) error {
 	if d.status != StatusIssued || d.billID != "" || amount <= 0 || d.unapplied+amount > d.Amount() {
 		return fmt.Errorf("%w: %d given back to %d unapplied of %d", ErrInvalid, amount, d.unapplied, d.Amount())

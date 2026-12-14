@@ -137,7 +137,12 @@ func New(in NewInput) (*Payment, error) {
 
 // UseCredit takes amount off what the payment holds on account, for applications set against bills and opening
 // payables. A cancelled payment holds none ([creditapplication.ErrSourceNotCredit]); more than is on account is
-// [creditapplication.ErrExceedsCredit]; a non-positive amount is [ErrInvalid]. The application records the fact.
+// [creditapplication.ErrExceedsCredit]; a non-positive amount is [ErrInvalid].
+//
+// It records no event, and neither does [Payment.RestoreCredit]: the credit application written in the same
+// transaction records the fact (creditapplication.Applied, or Reversed for a restore), one event per fact (ADR
+// 0083), so an event here would be a second record of it. The refusal lives in [checkUse], a pure guard that reads
+// the payment and changes nothing; the method itself only moves the on-account amount and the version.
 func (p *Payment) UseCredit(amount int64, _ time.Time) error {
 	if err := checkUse(p, amount); err != nil {
 		return err
@@ -147,7 +152,8 @@ func (p *Payment) UseCredit(amount int64, _ time.Time) error {
 	return nil
 }
 
-// checkUse is the refusal of [Payment.UseCredit], or nil. It reads and changes nothing.
+// checkUse is the refusal of [Payment.UseCredit], or nil: pure validation, it reads the payment and changes
+// nothing (why the move records no event: [Payment.UseCredit]).
 func checkUse(p *Payment, amount int64) error {
 	switch {
 	case p.cancelledAt != nil:
@@ -161,7 +167,8 @@ func checkUse(p *Payment, amount int64) error {
 }
 
 // RestoreCredit puts amount back on account when an application of this payment is reversed. Never more is on
-// account than was paid ([ErrInvalid]). The reversal records the fact.
+// account than was paid ([ErrInvalid]). It records no event: the reversal written in the same transaction
+// (creditapplication.Reversed) is the fact (ADR 0083; see [Payment.UseCredit]).
 func (p *Payment) RestoreCredit(amount int64, _ time.Time) error {
 	if amount <= 0 || p.onAccount+amount > p.amount {
 		return fmt.Errorf("%w: %d on account of %d, %d given back", ErrInvalid, p.onAccount, p.amount, amount)

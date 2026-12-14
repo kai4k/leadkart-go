@@ -255,6 +255,8 @@ func (o *OpeningPayable) ReversePayment(amount int64, now time.Time) error {
 // supplier's bills: the outstanding rises toward zero and the applied amount counts it. An entry that owes, or
 // whose credit is used up, is [creditapplication.ErrSourceNotCredit]; more than is left is
 // [creditapplication.ErrExceedsCredit]; a non-positive amount is [ErrInvalid].
+// Like [OpeningPayable.ApplyPayment] it records no event: the credit application is the fact (ADR 0083; the
+// reasoning is payment.Payment.UseCredit's).
 func (o *OpeningPayable) UseCredit(amount int64, now time.Time) error {
 	if err := checkUse(o, amount); err != nil {
 		return err
@@ -265,7 +267,7 @@ func (o *OpeningPayable) UseCredit(amount int64, now time.Time) error {
 	return nil
 }
 
-// checkUse is the refusal of [OpeningPayable.UseCredit], or nil. It reads and changes nothing.
+// checkUse is the refusal of [OpeningPayable.UseCredit], or nil: a pure guard, the same shape as the payment's.
 func checkUse(o *OpeningPayable, amount int64) error {
 	switch {
 	case !o.IsCredit() || o.outstanding >= 0:
@@ -279,7 +281,7 @@ func checkUse(o *OpeningPayable, amount int64) error {
 }
 
 // RestoreCredit gives an opening credit back amount of what was applied from it, when that application is
-// reversed. More than was applied is [ErrInvalid].
+// reversed. More than was applied is [ErrInvalid]. It records no event: the reversal is the fact (ADR 0083).
 func (o *OpeningPayable) RestoreCredit(amount int64, now time.Time) error {
 	if amount <= 0 || amount > o.applied {
 		return fmt.Errorf("%w: %d given back of %d applied", ErrInvalid, amount, o.applied)
