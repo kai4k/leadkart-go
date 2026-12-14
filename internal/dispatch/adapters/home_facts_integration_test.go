@@ -164,10 +164,12 @@ func seedRealisticNotes(t *testing.T, tid string) (lead func(k int) string) {
 		      UNION ALL SELECT md5('do' || k)::uuid, 300, 60 FROM generate_series(1, 20) k) c
 		CROSS JOIN LATERAL generate_series(1, c.n) g`, tid, realisticNotes, realisticLeads)
 	require.NoError(t, err)
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one note
+	tail := pgtest.Tail{Seed: "dh", From: 1, To: 5000, Each: 1, Like: tid}
 	sharedPG.GiveBack(t, pgtest.Rows{Table: "dispatch.consignment_notes",
-		Where: `tenant_id = $1::uuid OR tenant_id IN (SELECT md5('do' || k)::uuid FROM generate_series(1, 20) k)`, Args: []any{tid}})
-	_, err = owner.Exec(ctx, "ANALYZE dispatch.consignment_notes")
-	require.NoError(t, err)
+		Where: `tenant_id = $1::uuid OR tenant_id IN (SELECT md5('do' || k)::uuid FROM generate_series(1, 20) k)`, Args: []any{tid}},
+		tail.Rows("dispatch.consignment_notes"))
+	pgtest.SeedTail(t, owner, tail, "dispatch.consignment_notes") // and analysed
 	return func(k int) string {
 		var id string
 		require.NoError(t, owner.QueryRow(ctx, `SELECT md5('dl' || $1::uuid || $2::text)::uuid::text`, tid, strconv.Itoa(k)).Scan(&id))
@@ -177,17 +179,17 @@ func seedRealisticNotes(t *testing.T, tid string) (lead func(k int) string) {
 
 // The Home statements as the application runs them, under RLS, planned custom and generic on a
 // realistic company, for every scope (RG1-C2 on RG2-I2's column), no `enable_*` switch set, a
-// sequential scan failing. The whole company lists its open notes through
-// idx_cn_tenant_status_created exactly, and counts them through it or the open-notes index (see
-// below). A scope (a rep's own: 30 of the company's 1,000
+// sequential scan failing, beside a tail of 5,000 small companies (lane ST). The whole company lists its
+// rows through the partial index of the rows' statuses in the listed order (bounded by its live work, the
+// open notes, and by the row limit; no Sort), and counts its open notes through idx_cn_tenant_status_created
+// or the open-notes index (see below). A scope (a rep's own: 30 of the company's 1,000
 // customers, 150 notes; a team's: 800) counts through exactly idx_cn_tenant_lead_open, the
 // partial index of the open notes by lead (review FG-M2: bounded by the scope's open queue,
 // about 1% of its history, under a custom and a generic plan alike; without it the generic
 // counts, which cannot see the lead array's size, walked every note the scope's leads ever had
-// and fetched each one's heap row to test the status), and lists its rows through that index
-// or the company's open notes (see below). The company keyset, idx_cn_tenant_lead_created (the
-// whole history), the (tenant, order) key or a sequential scan fails. A Sort over the rows
-// read is allowed: they are bounded.
+// and fetched each one's heap row to test the status), and lists its rows one lead at a time through
+// the lead's partial index of the rows' statuses in the listed order (no Sort per lead). The company
+// keyset, idx_cn_tenant_lead_created (the whole history), the (tenant, order) key or a sequential scan fails.
 func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 	pool := dispatchPool(t)
 	tid := uuid.NewString()
@@ -223,15 +225,18 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 			allow := tc.allow
 			if tc.ofLds {
 				name += "OfLeads"
-				// The row statements have two ways in, and the planner breaks the tie either way from one
-				// ANALYZE and one plan mode to the next: the scope's open notes (idx_cn_tenant_lead_open)
-				// or the company's open notes by status and age, filtered by lead (the pending keyset
-				// already walks them in the order the rows are listed, so it stops at the row limit).
-				// Both are bounded by open notes (about 1% of the history), never by a lead's whole
-				// history: idx_cn_tenant_lead_created, the company keyset and a sequential scan fail.
 				if base != "HomeDispatchCounts" {
-					allow = []string{"idx_cn_tenant_status_created", "idx_cn_tenant_lead_open"}
+					// A scope's rows read each lead's road or waiting notes by the lead, through the lead's partial
+					// index of those statuses in the listed order (lane ST, migration 20261214400004): bounded by the
+					// scope's open notes, never a walk of the company's open notes filtered by lead.
+					allow = map[string][]string{"HomeRoadRows": {"idx_cn_tenant_lead_road"}, "HomeWaitingRows": {"idx_cn_tenant_lead_waiting"}}[base]
 				}
+			}
+			if !tc.ofLds && base != "HomeDispatchCounts" {
+				// The whole company's rows walk the partial index of their own statuses in the order they are
+				// listed and stop at the row limit (lane ST, migration 20261214400004): bounded by the company's
+				// live work, its open notes, never its history; no Sort.
+				allow = map[string][]string{"HomeRoadRows": {"idx_cn_tenant_road_expected"}, "HomeWaitingRows": {"idx_cn_tenant_waiting_created"}}[base]
 			}
 			if !tc.ofLds && base == "HomeDispatchCounts" {
 				// The company's counts read exactly its open notes either way: through the status key, or
@@ -258,6 +263,22 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 				assert.True(t, len(read) == 1 && slices.Contains(allow, read[0]),
 					"%s, %s (%s) reads %v, want exactly one of %v", name, tc.scope, mode, read, allow)
 				assert.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s, %s (%s) seq-scans", name, tc.scope, mode)
+				switch {
+				case tc.ofLds && base != "HomeDispatchCounts":
+					// each lead's rows come in the listed order: the only Sort is the scope's rows' own
+					requireReadsPerLead(t, got, allow[0], 1, name+", "+tc.scope+" ("+mode+")")
+				case tc.ofLds:
+					// the scope's counts read the scope's leads: the company and the leads fixed in the index
+					// condition (lane ST: a list of leads read beside the tail), never the company's open notes
+					pgtest.ParsePlan(t, got).Walk(func(n pgtest.PlanNode) {
+						if n.IndexName != "" {
+							assert.Contains(t, n.IndexCond, "tenant_id = ", "%s, %s (%s) reads %s without the company fixed", name, tc.scope, mode, n.IndexName)
+							assert.Contains(t, n.IndexCond, "customer_lead_id = ", "%s, %s (%s) reads %s without the leads fixed", name, tc.scope, mode, n.IndexName)
+						}
+					})
+				case !tc.ofLds && base != "HomeDispatchCounts":
+					assert.NotContains(t, got, `"Node Type": "Sort"`, "%s, %s (%s) sorts the company's open notes instead of walking its index:\n%s", name, tc.scope, mode, got)
+				}
 			}
 		}
 	}

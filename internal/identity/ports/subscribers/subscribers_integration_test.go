@@ -120,7 +120,8 @@ func newFixture(t *testing.T) *fixture {
 
 func (fx *fixture) seedPerson(t *testing.T, addr string) *person.Person {
 	t.Helper()
-	e, err := email.New(addr)
+	// unique per run: the persons table outlives a test, so a fixed address is taken on the next run (-count=3)
+	e, err := email.New(ids.NewV7().String() + "-" + addr)
 	if err != nil {
 		t.Fatalf("email: %v", err)
 	}

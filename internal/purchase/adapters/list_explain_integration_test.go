@@ -32,9 +32,12 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	tables := []string{"bill_receipts", "purchase_orders", "goods_receipts", "item_last_purchases", "bills", "supplier_payments", "debit_notes", "jobwork_challans", "opening_payables", "suppliers", "materials"}
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row each
+	tail := pgtest.Tail{Seed: "pk", From: 5, To: 5004, Each: 1, Like: pgtest.Company("pk", 0)}
 	var seeded []pgtest.Rows
-	for _, table := range []string{"bill_receipts", "purchase_orders", "goods_receipts", "item_last_purchases", "bills", "supplier_payments", "debit_notes", "jobwork_challans", "opening_payables", "suppliers", "materials"} {
-		seeded = append(seeded, pgtest.Rows{Table: "purchase." + table, Where: `tenant_id IN (SELECT md5('pk' || g)::uuid FROM generate_series(0, 4) g)`})
+	for _, table := range tables {
+		seeded = append(seeded, pgtest.Rows{Table: "purchase." + table, Where: `tenant_id IN (SELECT md5('pk' || g)::uuid FROM generate_series(0, 4) g)`}, tail.Rows("purchase."+table))
 	}
 	sharedPG.GiveBack(t, seeded...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
@@ -100,9 +103,8 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		_, err = owner.Exec(ctx, s)
 		require.NoError(t, err)
 	}
-	for _, table := range []string{"bill_receipts", "purchase_orders", "goods_receipts", "item_last_purchases", "bills", "supplier_payments", "debit_notes", "jobwork_challans", "opening_payables", "suppliers", "materials"} {
-		_, err = owner.Exec(ctx, `ANALYZE purchase.`+table)
-		require.NoError(t, err)
+	for _, table := range tables {
+		pgtest.SeedTail(t, owner, tail, "purchase."+table) // and analysed
 	}
 	var tid, sup, item, grn string
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pk0')::uuid::text, md5('sup5')::uuid::text, md5('item5')::uuid::text, md5('grn5')::uuid::text`).Scan(&tid, &sup, &item, &grn))
@@ -155,9 +157,10 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		// a supplier's open receipts: its own (tenant, supplier) index under a custom plan, the open-receipts index generic
 		{"sql/goods_receipts.sql", "ListGoodsReceiptsToBillPage", keyset(map[string]any{"supplier_id": sup}),
 			[]string{"idx_purchase_grn_tenant_supplier_created"}, []string{"idx_purchase_grn_to_bill"}},
-		// a supplier's bills: the (tenant, supplier, invoice) key under a custom plan (a supplier has few bills)
+		// a supplier's bills: its (tenant, supplier) page index under a custom plan, walked to the page (the
+		// bills' unique key no longer leads with the supplier: migration 20261214400002)
 		{"sql/bills.sql", "ListBillsPage", keyset(map[string]any{"supplier_id": sup}),
-			[]string{"bills_tenant_id_supplier_id_invoice_key_fiscal_year_key"}, []string{"idx_purchase_bills_tenant_created"}},
+			[]string{"idx_purchase_bills_tenant_supplier_created"}, []string{"idx_purchase_bills_tenant_created"}},
 		{"sql/payments.sql", "ListSupplierPaymentsPage", keyset(map[string]any{"supplier_id": sup}),
 			[]string{"idx_purchase_payments_tenant_supplier_created"}, []string{"idx_purchase_payments_tenant_created"}},
 		{"sql/payments.sql", "ListDebitNotesPage", keyset(map[string]any{"supplier_id": sup}),
@@ -167,7 +170,7 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 			[]string{"idx_purchase_bills_tenant_supplier_created", "idx_purchase_opening_payables_supplier"},
 			[]string{"idx_purchase_bills_payables", "idx_purchase_opening_payables_payables"}},
 		{"sql/bills.sql", "SupplierStatement", keyset(map[string]any{"supplier_id": sup}),
-			[]string{"bills_tenant_id_supplier_id_invoice_key_fiscal_year_key", "idx_purchase_dn_tenant_supplier_created", "idx_purchase_opening_payables_supplier", "idx_purchase_payments_tenant_supplier_created"},
+			[]string{"idx_purchase_bills_tenant_supplier_created", "idx_purchase_dn_tenant_supplier_created", "idx_purchase_opening_payables_supplier", "idx_purchase_payments_tenant_supplier_created"},
 			[]string{"idx_purchase_bills_tenant_supplier_created", "idx_purchase_dn_tenant_supplier_created", "idx_purchase_opening_payables_supplier", "idx_purchase_payments_tenant_supplier_created"}},
 		{"sql/jobwork.sql", "Itc04Sent", map[string]any{"tenant_id": tid, "from_date": time.Now().UTC().AddDate(0, -1, 0), "to_date": time.Now().UTC(), "row_limit": 10001},
 			[]string{"idx_purchase_jw_tenant_date"}, nil},
@@ -198,7 +201,7 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		{"sql/goods_receipts.sql", "ListGoodsReceiptsPage", keyset(map[string]any{"number_seq": 4242}),
 			[]string{"goods_receipts_tenant_id_number_seq_key"}, []string{"idx_purchase_grn_tenant_created"}},
 		{"sql/bills.sql", "ListBillsPage", keyset(map[string]any{"restrict_suppliers": true, "supplier_ids": []string{sup}}),
-			[]string{"bills_tenant_id_supplier_id_invoice_key_fiscal_year_key"}, []string{"idx_purchase_bills_tenant_created"}},
+			[]string{"idx_purchase_bills_tenant_supplier_created"}, []string{"idx_purchase_bills_tenant_created"}},
 		{"sql/bills.sql", "ListBillsPage", keyset(map[string]any{"number_seq": 4242}),
 			[]string{"bills_tenant_id_number_seq_key"}, []string{"idx_purchase_bills_tenant_created"}},
 		{"sql/payments.sql", "ListDebitNotesPage", keyset(map[string]any{"restrict_suppliers": true, "supplier_ids": []string{sup}}),
@@ -247,7 +250,14 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 			if mode == "generic" && tc.wantGeneric != nil {
 				want = tc.wantGeneric
 			}
-			assert.Equal(t, want, drivingIndexes(got), "%s %s plan reads another index", tc.name, mode)
+			assert.Equal(t, want, drivingIndexes(got), "%s %s plan reads another index:\n%s", tc.name, mode, got)
+			if walksToThePage(tc.name, tc.named) {
+				// the open orders and the receipts to bill walk their partial index in the page's order and stop
+				// at the page (lane ST): never a Sort of the slice, or of the named suppliers' history, they read
+				pgtest.ParsePlan(t, got).Walk(func(n pgtest.PlanNode) {
+					assert.NotContains(t, []string{"Sort", "Incremental Sort"}, n.NodeType, "%s %s plan sorts what it read:\n%s", tc.name, mode, got)
+				})
+			}
 			for _, rel := range seqScanned(got) {
 				// the supplier master joined for its name is tens of rows per company; nothing else may be scanned
 				require.Equal(t, "suppliers", rel, "%s %s plan scans %s:\n%s", tc.name, mode, rel, got)
@@ -276,4 +286,11 @@ func drivingIndexes(plan string) []string {
 		}
 	}
 	return out
+}
+
+// walksToThePage reports whether a case is a page of the open orders or of the receipts to bill that is not
+// one document by its number: its plan walks the partial page index in order and stops at the page.
+func walksToThePage(name string, named map[string]any) bool {
+	_, byNumber := named["number_seq"]
+	return (name == "ListAwaitingOrdersPage" || name == "ListGoodsReceiptsToBillPage") && !byNumber
 }

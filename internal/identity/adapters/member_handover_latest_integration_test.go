@@ -171,6 +171,13 @@ func TestLatestMemberHandovers_UseTheirIndexesUnderCustomAndGenericPlans(t *test
 			require.NoError(t, err)
 			require.Equal(t, tc.indexes, pgtest.IndexNames(got), "%s (%s) plan:\n%s", tc.name, mode, got)
 			require.NotContains(t, got, "Seq Scan", "%s (%s) scans the table", tc.name, mode)
+			// each listed member / handover is a range of its own (lane ST): the key column is fixed in the
+			// index condition, never the company's rows filtered by it
+			pgtest.ParsePlan(t, got).Walk(func(n pgtest.PlanNode) {
+				if fixed, ok := map[string]string{"idx_member_handovers_member": "membership_id = ", "member_handover_results_pkey": "handover_id = ", "idx_member_handover_retries_handover": "handover_id = "}[n.IndexName]; ok {
+					require.Contains(t, n.IndexCond, fixed, "%s (%s) reads %s without its key fixed:\n%s", tc.name, mode, n.IndexName, got)
+				}
+			})
 		}
 	}
 }

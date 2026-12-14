@@ -38,7 +38,10 @@ func TestInbox_ReadsByParentAndIDUseTheirIndexes(t *testing.T) {
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "imports.inbox_rows", Where: `tenant_id IN (SELECT md5('ib' || g)::uuid FROM generate_series(0, 4) g)`})
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row
+	tail := pgtest.Tail{Seed: "ib", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ib", 0)}
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "imports.inbox_rows", Where: `tenant_id IN (SELECT md5('ib' || g)::uuid FROM generate_series(0, 4) g)`},
+		tail.Rows("imports.inbox_rows"))
 	_, err = owner.Exec(ctx, `INSERT INTO imports.inbox_rows (id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload,
 			reasons, waiting_for_kind, waiting_for_key, status, record_id, resolved_state, created_by_membership_id, created_at, updated_at)
 		SELECT gen_random_uuid(), md5('ib' || (g % 5))::uuid, md5('imp' || (g % 5))::uuid, md5('imp' || (g % 5))::uuid, 'batches', 'B' || g,
@@ -49,8 +52,7 @@ func TestInbox_ReadsByParentAndIDUseTheirIndexes(t *testing.T) {
 		       gen_random_uuid(), now() - (g || ' seconds')::interval, now()
 		FROM generate_series(1, 100000) g`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE imports.inbox_rows`)
-	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, tail, "imports.inbox_rows") // and analysed
 	var tid uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ib1')::uuid`).Scan(&tid))
 	var ids []string
@@ -99,6 +101,10 @@ func TestInbox_ReadsByParentAndIDUseTheirIndexes(t *testing.T) {
 				require.Contains(t, pgtest.IndexNames(got), idx, "%s %s plan misses its index:\n%s", tc.query, mode, got)
 			}
 			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s %s plan scans the table:\n%s", tc.query, mode, got)
+			if tc.query == "LockInboxRowsByIDs" {
+				pgtest.UniqueKeysWith(t, importsPool(t), "imports.inbox_rows", "id").RequireProbes(t, got, tc.query+" "+mode)
+				pgtest.RequireLocksInKeyOrder(t, got, tc.query+" "+mode)
+			}
 		}
 	}
 }
