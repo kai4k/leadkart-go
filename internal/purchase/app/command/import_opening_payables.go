@@ -8,8 +8,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -147,7 +145,7 @@ func (h ImportOpeningPayablesHandler) decide(ctx context.Context, cmd ImportOpen
 	out := bulkimport.Triage(bulkimport.KindOpeningPayables, bulkimport.TriageImport(req.ImportID, retry), rows, known, req.AssumeKeys[bulkimport.KindOpeningPayables])
 	// The business day is the market's (its UTC offset is MARKET data, not a company setting: the policy's
 	// default is every company's), as the bills route reads it.
-	today := expiry.BusinessDay(now, commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes)
+	today := businessDay(now)
 	drafts, err := h.link(ctx, cmd.TenantID, req, out, today)
 	if err != nil {
 		return nil, nil, nil, err

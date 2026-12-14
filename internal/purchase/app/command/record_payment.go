@@ -70,10 +70,16 @@ func NewRecordPaymentHandler(uow pg.TenantUnitOfWork, payments payment.Repositor
 		suppliers: suppliers, cash: cash, numbers: numbers, now: now, newID: newID, newAppID: newAppID}
 }
 
-// Handle records the payment. Refusals: creditapplication.ErrInvalid (the applications' shape), supplier.ErrNotFound,
-// payment.ErrInvalid (applications above the amount among them), and an application's refusal as a
-// *settlement.LineError ([creditSettlement.apply]: not_same_party, target_not_open, applied_before_document,
-// exceeds_outstanding, a target not found). A supplier switched off can still be paid: what is owed stays owed.
+// Handle records the payment. A supplier switched off can still be paid: what is owed stays owed. Refusals, in the
+// order they are met (the first one answers):
+//
+//  1. creditapplication.ErrInvalid: the applications' shape, checked before any row is read, so it answers even
+//     for a supplier that is not there;
+//  2. supplier.ErrNotFound;
+//  3. payment.ErrInvalid: the payment's own fields, or applications above its amount;
+//  4. an application's refusal as a *settlement.LineError, the lines met in the settlement order
+//     ([creditSettlement.apply]: not_same_party, target_not_open, applied_before_document, a target not found,
+//     exceeds_outstanding).
 func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentCommand) (RecordPaymentResult, error) {
 	if err := requireTenant("record payment", cmd.TenantID); err != nil {
 		return RecordPaymentResult{}, err

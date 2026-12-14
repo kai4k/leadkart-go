@@ -8,6 +8,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
 
 // A payment entered with its bills writes their applications in its transaction: one batch from the new payment,
@@ -49,4 +50,16 @@ func TestRecordPayment_NoApplicationsWritesNoBatch(t *testing.T) {
 	require.EqualValues(t, 10000, w.payments.Payments[out.PaymentID].OnAccountPaise(), "all of it is an advance on account")
 	require.Zero(t, w.apps.Batches)
 	require.Empty(t, w.apps.Rows)
+}
+
+// The applications' shape is refused before any row is read: a malformed application to a supplier that is not
+// there answers its shape, not the missing supplier (the order RecordPaymentHandler.Handle documents).
+func TestRecordPayment_ShapeIsRefusedBeforeTheSupplier(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, err := w.payHandler(0).Handle(t.Context(), w.pay(supplier.ID(newID()), 10000, payment.MethodNEFT, toBill("b-1", 10)))
+	require.ErrorIs(t, err, creditapplication.ErrInvalid)
+	require.NotErrorIs(t, err, supplier.ErrNotFound)
+	_, err = w.payHandler(0).Handle(t.Context(), w.pay(supplier.ID(newID()), 10000, payment.MethodNEFT, toBill(newID(), 10)))
+	require.ErrorIs(t, err, supplier.ErrNotFound, "a well-shaped application to a missing supplier answers the supplier")
 }

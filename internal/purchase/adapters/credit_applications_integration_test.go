@@ -13,6 +13,7 @@ package adapters_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -461,7 +462,10 @@ func (u holdingUoW) WithinTenantTx(ctx context.Context, tenantID string, fn func
 		if err := fn(ctx); err != nil {
 			return err
 		}
-		tx, _ := pg.TxFromContext(ctx)
+		tx, ok := pg.TxFromContext(ctx)
+		if !ok {
+			return errors.New("holdingUoW: no transaction on the context")
+		}
 		u.holder <- tx.Conn().PgConn().PID()
 		select { // a test that dies first cancels ctx, which rolls the transaction back
 		case <-u.release:
@@ -550,4 +554,64 @@ func TestApplyCredit_RefusalWritesNothing(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, live, "no row in credit_applications")
 	require.Empty(t, creditEventsOf[integrationevents.CreditAppliedV1](t, b.tid), "no outbox row")
+}
+
+// An opening credit applied to an opening bill through the real adapters: the credit's applied amount and the
+// bill's payment persist (the opening guard trigger lets applied_paise move, F2), and one application is written.
+func TestApplyCredit_OpeningCreditPersists(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	credit := b.post(b.supplier, "", "2026-04-01", -12_000)
+	owed := b.post(b.supplier, "OLD-1", "2026-05-10", 50_000)
+
+	require.NoError(t, b.applyCredit(b.tx).Handle(ctx, command.ApplyCreditCommand{TenantID: b.tid,
+		Author: creditapplication.Author{MembershipID: b.actor}, PartyID: b.supplier.String(), SourceKind: creditapplication.SourceOpening,
+		SourceID: credit.String(), Today: creditDay,
+		Lines: []creditapplication.Line{{TargetKind: creditapplication.TargetOpening, TargetID: owed.String(), AmountPaise: 5_000}}}))
+
+	src, err := b.openings.GetByID(ctx, b.tid, credit)
+	require.NoError(t, err)
+	require.Equal(t, int64(5_000), src.AppliedPaise())
+	require.Equal(t, int64(-7_000), src.OutstandingPaise())
+	tgt, err := b.openings.GetByID(ctx, b.tid, owed)
+	require.NoError(t, err)
+	require.Equal(t, int64(5_000), tgt.PaidPaise())
+	require.Equal(t, int64(45_000), tgt.OutstandingPaise())
+	live, err := adapters.NewCreditApplicationRepository(purchasePool(t), b.tx).ListLiveBySource(ctx, b.tid, credit.String())
+	require.NoError(t, err)
+	require.Len(t, live, 1)
+	require.Equal(t, creditapplication.SourceOpening, live[0].SourceKind())
+}
+
+// An issued debit note with no bill applied to a bill through the real adapters: the note's unapplied amount and the
+// bill's debit persist, and one application is written.
+func TestApplyCredit_DebitNotePersists(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	notes := adapters.NewDebitNoteRepository(purchasePool(t), b.tx)
+	note, err := debitnote.New(debitnote.NewInput{ID: debitnote.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor,
+		SupplierID: b.supplier.String(), Reason: debitnote.ReasonShort, Now: creditNow(),
+		Lines: []debitnote.LineInput{{Description: "short supply", Qty: 1, RatePaise: 4_000, GSTRateBps: 0}}})
+	require.NoError(t, err)
+	require.NoError(t, notes.Add(ctx, note))
+	owed := b.billOwing(1, 8_000)
+
+	// the note is dated today on the business clock, so the bound is a day past the wall clock
+	require.NoError(t, b.applyCredit(b.tx).Handle(ctx, command.ApplyCreditCommand{TenantID: b.tid,
+		Author: creditapplication.Author{MembershipID: b.actor}, PartyID: b.supplier.String(), SourceKind: creditapplication.SourceDebitNote,
+		SourceID: note.ID().String(), Today: time.Now().UTC().AddDate(0, 0, 1),
+		Lines: []creditapplication.Line{{TargetKind: creditapplication.TargetBill, TargetID: owed.String(), AmountPaise: 3_000}}}))
+
+	got, err := notes.GetByID(ctx, b.tid, note.ID())
+	require.NoError(t, err)
+	require.Equal(t, int64(1_000), got.UnappliedPaise())
+	bl, err := adapters.NewBillRepository(purchasePool(t), b.tx).GetByID(ctx, b.tid, owed)
+	require.NoError(t, err)
+	require.Equal(t, int64(3_000), bl.Debited())
+	require.Zero(t, bl.Paid())
+	require.Equal(t, int64(5_000), bl.Outstanding())
+	live, err := adapters.NewCreditApplicationRepository(purchasePool(t), b.tx).ListLiveBySource(ctx, b.tid, note.ID().String())
+	require.NoError(t, err)
+	require.Len(t, live, 1)
+	require.Equal(t, creditapplication.SourceDebitNote, live[0].SourceKind())
 }

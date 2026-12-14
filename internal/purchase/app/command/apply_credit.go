@@ -43,6 +43,7 @@ type ApplyCreditHandler struct {
 	uow      pg.TenantUnitOfWork
 	apps     creditapplication.Repository
 	payments payment.Repository
+	openings openingpayable.Repository
 	notes    debitnote.Repository
 	settle   creditSettlement
 	now      func() time.Time
@@ -54,7 +55,7 @@ func NewApplyCreditHandler(uow pg.TenantUnitOfWork, apps creditapplication.Repos
 	if now == nil || newID == nil {
 		panic("command: NewApplyCreditHandler now and newID are required")
 	}
-	return ApplyCreditHandler{uow: uow, apps: apps, payments: payments, notes: notes,
+	return ApplyCreditHandler{uow: uow, apps: apps, payments: payments, openings: openings, notes: notes,
 		settle: creditSettlement{bills: bills, openings: openings}, now: now, newID: newID}
 }
 
@@ -112,7 +113,7 @@ func (h ApplyCreditHandler) useSource(ctx context.Context, cmd ApplyCreditComman
 			return moveSource(cmd.PartyID, p.SupplierID(), appliedOn, p.PaidOn(), func() error { return p.UseCredit(amount, now) })
 		})
 	case creditapplication.SourceOpening:
-		return h.settle.openings.UpdateByID(ctx, cmd.TenantID, openingpayable.ID(cmd.SourceID), func(o *openingpayable.OpeningPayable) (bool, error) {
+		return h.openings.UpdateByID(ctx, cmd.TenantID, openingpayable.ID(cmd.SourceID), func(o *openingpayable.OpeningPayable) (bool, error) {
 			return moveSource(cmd.PartyID, o.SupplierID(), appliedOn, o.BillDate(), func() error { return o.UseCredit(amount, now) })
 		})
 	case creditapplication.SourceDebitNote:

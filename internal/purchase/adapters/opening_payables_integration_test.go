@@ -213,6 +213,11 @@ func TestRecordPayment_AllocatesToAnOpeningPayable(t *testing.T) {
 	stored, err := payments.GetByID(t.Context(), b.tid, out.PaymentID)
 	require.NoError(t, err)
 	require.Equal(t, int64(10_000), stored.OnAccountPaise())
+	atEntry, err := adapters.NewCreditApplicationRepository(pool, b.tx).ListLiveBySource(t.Context(), b.tid, out.PaymentID.String())
+	require.NoError(t, err)
+	require.Len(t, atEntry, 1, "the payment's application at entry is written in its transaction")
+	require.Equal(t, op.String(), atEntry[0].TargetID())
+	require.Equal(t, int64(30_000), atEntry[0].AmountPaise())
 
 	_, err = pay(b.supplier, 20_001, creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: op.String(), AmountPaise: 20_001})
 	require.ErrorIs(t, err, openingpayable.ErrExceedsOutstanding)
