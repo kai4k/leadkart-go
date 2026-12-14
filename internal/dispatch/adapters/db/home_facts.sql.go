@@ -68,21 +68,27 @@ func (q *Queries) HomeDispatchCounts(ctx context.Context, arg HomeDispatchCounts
 }
 
 const homeDispatchCountsOfLeads = `-- name: HomeDispatchCountsOfLeads :one
-SELECT (count(*) FILTER (WHERE status IN ('pending', 'dispatching', 'dispatch_failed')))::bigint AS to_send,
-       (count(*) FILTER (WHERE status IN ('pending', 'dispatching', 'dispatch_failed') AND created_at < $1::timestamptz))::bigint AS to_send_over,
-       (count(*) FILTER (WHERE status IN ('dispatched', 'in_transit')))::bigint AS on_road,
-       (count(*) FILTER (WHERE status IN ('dispatched', 'in_transit') AND expected_delivery_at < $2::timestamptz))::bigint AS late
-FROM   dispatch.consignment_notes
-WHERE  tenant_id = $3
-AND    customer_lead_id = ANY($4::uuid[])
-AND    status IN ('pending', 'dispatching', 'dispatch_failed', 'dispatched', 'in_transit')
+SELECT COALESCE(sum(c.to_send), 0)::bigint AS to_send,
+       COALESCE(sum(c.to_send_over), 0)::bigint AS to_send_over,
+       COALESCE(sum(c.on_road), 0)::bigint AS on_road,
+       COALESCE(sum(c.late), 0)::bigint AS late
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS lead_id) l
+CROSS  JOIN LATERAL (
+    SELECT count(*) FILTER (WHERE n.status IN ('pending', 'dispatching', 'dispatch_failed')) AS to_send,
+           count(*) FILTER (WHERE n.status IN ('pending', 'dispatching', 'dispatch_failed') AND n.created_at < $2::timestamptz) AS to_send_over,
+           count(*) FILTER (WHERE n.status IN ('dispatched', 'in_transit')) AS on_road,
+           count(*) FILTER (WHERE n.status IN ('dispatched', 'in_transit') AND n.expected_delivery_at < $3::timestamptz) AS late
+    FROM   dispatch.consignment_notes n
+    WHERE  n.tenant_id = $4::uuid
+    AND    n.customer_lead_id = l.lead_id
+    AND    n.status IN ('pending', 'dispatching', 'dispatch_failed', 'dispatched', 'in_transit')) c
 `
 
 type HomeDispatchCountsOfLeadsParams struct {
+	LeadIds    []pgtype.UUID
 	SendCutoff pgtype.Timestamptz
 	Now        pgtype.Timestamptz
 	TenantID   pgtype.UUID
-	LeadIds    []pgtype.UUID
 }
 
 type HomeDispatchCountsOfLeadsRow struct {
@@ -94,12 +100,17 @@ type HomeDispatchCountsOfLeadsRow struct {
 
 // HomeDispatchCounts inside a restricted scope: the notes of the given customer leads, through
 // idx_cn_tenant_lead_open (the company and the leads fixed): bounded by the scope's open notes.
+// Counted per lead (one range of the index each, the company and the lead fixed), then summed: an
+// aggregate per lead is never flattened into a join. As one count over `customer_lead_id = ANY($ids)`
+// the generic plan (the company priced at a few notes beside a long tail of small companies) read
+// the company's history through idx_cn_tenant_created_keyset on some runs (lane ST). DISTINCT keeps
+// "= ANY"'s de-duplication.
 func (q *Queries) HomeDispatchCountsOfLeads(ctx context.Context, arg HomeDispatchCountsOfLeadsParams) (HomeDispatchCountsOfLeadsRow, error) {
 	row := q.db.QueryRow(ctx, homeDispatchCountsOfLeads,
+		arg.LeadIds,
 		arg.SendCutoff,
 		arg.Now,
 		arg.TenantID,
-		arg.LeadIds,
 	)
 	var i HomeDispatchCountsOfLeadsRow
 	err := row.Scan(

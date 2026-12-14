@@ -31,14 +31,25 @@ AND    status IN ('pending', 'dispatching', 'dispatch_failed', 'dispatched', 'in
 -- name: HomeDispatchCountsOfLeads :one
 -- HomeDispatchCounts inside a restricted scope: the notes of the given customer leads, through
 -- idx_cn_tenant_lead_open (the company and the leads fixed): bounded by the scope's open notes.
-SELECT (count(*) FILTER (WHERE status IN ('pending', 'dispatching', 'dispatch_failed')))::bigint AS to_send,
-       (count(*) FILTER (WHERE status IN ('pending', 'dispatching', 'dispatch_failed') AND created_at < sqlc.arg('send_cutoff')::timestamptz))::bigint AS to_send_over,
-       (count(*) FILTER (WHERE status IN ('dispatched', 'in_transit')))::bigint AS on_road,
-       (count(*) FILTER (WHERE status IN ('dispatched', 'in_transit') AND expected_delivery_at < sqlc.arg('now')::timestamptz))::bigint AS late
-FROM   dispatch.consignment_notes
-WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[])
-AND    status IN ('pending', 'dispatching', 'dispatch_failed', 'dispatched', 'in_transit');
+-- Counted per lead (one range of the index each, the company and the lead fixed), then summed: an
+-- aggregate per lead is never flattened into a join. As one count over `customer_lead_id = ANY($ids)`
+-- the generic plan (the company priced at a few notes beside a long tail of small companies) read
+-- the company's history through idx_cn_tenant_created_keyset on some runs (lane ST). DISTINCT keeps
+-- "= ANY"'s de-duplication.
+SELECT COALESCE(sum(c.to_send), 0)::bigint AS to_send,
+       COALESCE(sum(c.to_send_over), 0)::bigint AS to_send_over,
+       COALESCE(sum(c.on_road), 0)::bigint AS on_road,
+       COALESCE(sum(c.late), 0)::bigint AS late
+FROM   (SELECT DISTINCT unnest(sqlc.arg('lead_ids')::uuid[]) AS lead_id) l
+CROSS  JOIN LATERAL (
+    SELECT count(*) FILTER (WHERE n.status IN ('pending', 'dispatching', 'dispatch_failed')) AS to_send,
+           count(*) FILTER (WHERE n.status IN ('pending', 'dispatching', 'dispatch_failed') AND n.created_at < sqlc.arg('send_cutoff')::timestamptz) AS to_send_over,
+           count(*) FILTER (WHERE n.status IN ('dispatched', 'in_transit')) AS on_road,
+           count(*) FILTER (WHERE n.status IN ('dispatched', 'in_transit') AND n.expected_delivery_at < sqlc.arg('now')::timestamptz) AS late
+    FROM   dispatch.consignment_notes n
+    WHERE  n.tenant_id = sqlc.arg('tenant_id')::uuid
+    AND    n.customer_lead_id = l.lead_id
+    AND    n.status IN ('pending', 'dispatching', 'dispatch_failed', 'dispatched', 'in_transit')) c;
 
 -- name: HomeRoadRows :many
 -- The notes on the road, the earliest expected delivery first (the late ones lead; notes
