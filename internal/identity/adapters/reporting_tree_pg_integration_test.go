@@ -357,9 +357,17 @@ func TestReportingTreePG_AncestorsOverACycleExcludeTheMemberAndReport(t *testing
 // condition fixes the id and every key column before it (pgtest.UniqueKeys, read from the catalogue,
 // not pinned by name: the start row's tenant_id AND id may be served by either unique key, equally
 // well, APR-M7), and the plan has no Seq Scan and no Hash Join (no read of the company's members as a set).
+// Beside a long tail of 5,000 one-member companies (lane CR): there a generic plan that joined each
+// manager on the company read it out of a Materialize of the company's members (idx_memberships_tenant).
 func TestReportingTreePG_AncestorsPlanReadsThePrimaryKey(t *testing.T) {
 	w := newTreeWorld(t)
 	root := w.seedBigTree(t, 5000)
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
+	tail := pgtest.Tail{Seed: "rt-tail", From: 1, To: 5000, Each: 1, Like: w.owner.TenantID}
+	sharedPG.GiveBack(t, tail.Rows("identity.tenant_memberships"))
+	pgtest.SeedTail(t, owner, tail, "identity.tenant_memberships")
 	nodes := w.subtree(t, w.owner.TenantID, root)
 	deepest := nodes[len(nodes)-1] // ordered by depth: a leaf of the deepest level
 	if got, err := w.reader.Ancestors(t.Context(), tenancy.ID(w.owner.TenantID), deepest.ID); err != nil || len(got) != deepest.Depth {
