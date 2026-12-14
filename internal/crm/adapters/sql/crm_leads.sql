@@ -631,35 +631,45 @@ LIMIT  sqlc.arg(row_limit)::int;
 -- The keys the given customers of the tenant still wait on, locked in id order (the relink resolves the
 -- owner of exactly the keys it then settles; one lock order with ListCrmLeadsForUpdate, which follows in
 -- the same transaction). A customer that waits on nobody is absent. tenant_id is bound on top of RLS.
-SELECT id, COALESCE(pending_owner_mobile, '')::text AS pending_owner_mobile, COALESCE(pending_owner_email, '')::text AS pending_owner_email
-FROM   crm.crm_leads
-WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
-  AND  id = ANY(sqlc.arg(ids)::uuid[])
-  AND  (pending_owner_mobile IS NOT NULL OR pending_owner_email IS NOT NULL)
-ORDER  BY id
-FOR UPDATE;
+-- One probe of the key per asked id, the ids sorted and distinct (a LATERAL that locks what it probes:
+-- the locks are taken in id order), the company checked outside the probe: as `tenant_id = $1 AND id =
+-- ANY($2)` the custom plan read the company's waiting customers through the pending-owner partial
+-- indexes beside a long tail of small companies (lane ST).
+SELECT l.id, COALESCE(l.pending_owner_mobile, '')::text AS pending_owner_mobile, COALESCE(l.pending_owner_email, '')::text AS pending_owner_email
+FROM   (SELECT DISTINCT unnest(sqlc.arg(ids)::uuid[]) AS id ORDER BY id) x
+CROSS  JOIN LATERAL (SELECT ld.id, ld.tenant_id, ld.pending_owner_mobile, ld.pending_owner_email
+                     FROM   crm.crm_leads ld
+                     WHERE  ld.id = x.id
+                       AND  (ld.pending_owner_mobile IS NOT NULL OR ld.pending_owner_email IS NOT NULL)
+                     FOR    UPDATE) l
+WHERE  l.tenant_id = sqlc.arg(tenant_id)::uuid
+ORDER  BY x.id;
 
 -- name: ListCrmLeadsForUpdate :many
 -- CrmLeadRepository.UpdateByIDs: the leads, locked in id order (one lock order for every batch writer). tenant_id
--- is bound on top of RLS.
-SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
-FROM   crm.crm_leads
-WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
-  AND  id = ANY(sqlc.arg(ids)::uuid[])
-ORDER  BY id
-FOR UPDATE;
+-- is bound on top of RLS. One probe of the key per asked id, locked where it is probed, the ids sorted and
+-- distinct, the company checked outside the probe (as ListPendingOwnersOfCrmLeads, lane ST).
+SELECT l.*
+FROM   (SELECT DISTINCT unnest(sqlc.arg(ids)::uuid[]) AS id ORDER BY id) x
+CROSS  JOIN LATERAL (
+    SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
+           stage, temperature,
+           contact_name, phone_e164, city, district, pincode,
+           business_type, medicine_system, order_value, buy_timeline,
+           has_drug_licence, has_gst, gst_verified,
+           product_ranges, dosage_forms, extra_profile,
+           assignee_membership_id, assigned_at,
+           converted_at, converted_by_membership_id,
+           lost_at, lost_by_membership_id, lost_reason,
+           created_at, created_by_membership_id, assignment_version,
+           profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
+           gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
+           pending_owner_mobile, pending_owner_email
+    FROM   crm.crm_leads ld
+    WHERE  ld.id = x.id
+    FOR    UPDATE) l
+WHERE  l.tenant_id = sqlc.arg(tenant_id)::uuid
+ORDER  BY x.id;
 
 -- name: UpdateCrmLeadOwners :exec
 -- CrmLeadRepository.UpdateByIDs: the owner columns of many leads in one statement (the relink changes

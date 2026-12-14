@@ -179,6 +179,9 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 
 	contacts := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListLeadContactsByIDs")
 	search := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByName")
+	// the relink's locked reads of a batch of customers (lane ST), one probe of the key per id like the contacts
+	pending := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListPendingOwnersOfCrmLeads")
+	forUpdate := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListCrmLeadsForUpdate")
 	scoped := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByNameAssignedTo")
 	// who holds leads (the sales targets' people): one probe per member of an index that starts
 	// with (tenant, assignee); the three such indexes answer it alike
@@ -218,6 +221,8 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 		also  func(t *testing.T, plan, what string)
 	}{
 		{"contacts", contacts, contacts.Args(t, nil, map[string]any{"tenant_id": tenantID, "lead_ids": page}), leadByIDKeys, probes},
+		{"pending owners, locked", pending, pending.Args(t, nil, map[string]any{"tenant_id": tenantID, "ids": page}), leadByIDKeys, probes},
+		{"leads for update", forUpdate, forUpdate.Args(t, nil, map[string]any{"tenant_id": tenantID, "ids": page}), leadByIDKeys, probes},
 		{"search, all scope", search, search.Args(t, []any{tenantID}, byName), []string{"idx_crm_leads_tenant_name_key"}, nil},
 		{"search, own scope", scoped, scoped.Args(t, nil, withMembers(team[:1])), []string{"idx_crm_leads_tenant_assignee_name_key"}, perMember},
 		{"search, team scope", scoped, scoped.Args(t, nil, withMembers(team)), []string{"idx_crm_leads_tenant_assignee_name_key"}, perMember},
