@@ -78,7 +78,6 @@ var refusals = []refusal{
 	{openingpayable.ErrNotFound, http.StatusNotFound, "opening_payable_not_found"},
 	{openingpayable.ErrExceedsOutstanding, http.StatusConflict, settlement.CodeExceedsOutstanding},
 	{payment.ErrNotFound, http.StatusNotFound, "payment_not_found"},
-	{payment.ErrAlreadyCancelled, http.StatusConflict, settlement.CodeAlreadyCancelled},
 	{creditapplication.ErrNotFound, http.StatusNotFound, "credit_application_not_found"},
 	{creditapplication.ErrExceedsCredit, http.StatusConflict, settlement.CodeExceedsCredit},
 	{creditapplication.ErrExceedsOutstanding, http.StatusConflict, settlement.CodeExceedsOutstanding},
@@ -88,6 +87,8 @@ var refusals = []refusal{
 	{creditapplication.ErrAlreadyReversed, http.StatusConflict, settlement.CodeAlreadyReversed},
 	{creditapplication.ErrNotReversible, http.StatusConflict, settlement.CodeReversalNotReversible},
 	{creditapplication.ErrAppliedBeforeDocument, http.StatusUnprocessableEntity, settlement.CodeAppliedBeforeDocument},
+	// after the apply-credit rows: a cancelled payment offered as a source is source_not_credit, its own refusal
+	{payment.ErrAlreadyCancelled, http.StatusConflict, settlement.CodeAlreadyCancelled},
 	{debitnote.ErrNotFound, http.StatusNotFound, "debit_note_not_found"},
 	{debitnote.ErrCreditNoteRecorded, http.StatusConflict, "credit_note_recorded"},
 	{jobwork.ErrNotFound, http.StatusNotFound, "job_work_not_found"},

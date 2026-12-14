@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -47,8 +48,21 @@ func (s server) recordPayment(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.notAfterToday(w, "paid_on", paidOn) {
 		return
 	}
-	out, err := s.a.Commands.RecordPayment.Handle(r.Context(), command.RecordPaymentCommand{TenantID: tid, Actor: actor, SupplierID: req.SupplierID,
-		AmountPaise: req.AmountPaise, Method: payment.Method(req.Method), Reference: req.Reference, PaidOn: paidOn, Applications: applicationLines(req.Applications)})
+	author, ok := creditAuthor(w, r)
+	if !ok {
+		return
+	}
+	supplierID, ok := bodyID(w, "supplier_id", req.SupplierID)
+	if !ok {
+		return
+	}
+	lines, ok := applicationLines(w, req.Applications)
+	if !ok {
+		return
+	}
+	out, err := s.a.Commands.RecordPayment.Handle(r.Context(), command.RecordPaymentCommand{TenantID: tid, Actor: actor, Author: author,
+		SupplierID: supplierID, AmountPaise: req.AmountPaise, Method: payment.Method(req.Method), Reference: req.Reference, PaidOn: paidOn,
+		Applications: lines})
 	if err != nil {
 		s.fail(w, r, err, "record payment")
 		return
@@ -172,12 +186,16 @@ func (s server) payablesAgeing(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, ageingDto(a))
 }
 
-// applicationLines maps the wire's application lines onto the command's; a target_kind outside bill | opening is refused by
-// the command (invalid_credit_application).
-func applicationLines(in []ApplicationLineDto) []creditapplication.Line {
+// applicationLines maps the wire's application lines onto the command's, each target id canonical ([bodyID], keyed
+// applications[i].target_id); a target_kind outside bill | opening is refused by the command (invalid_credit_application).
+func applicationLines(w http.ResponseWriter, in []ApplicationLineDto) ([]creditapplication.Line, bool) {
 	out := make([]creditapplication.Line, 0, len(in))
-	for _, a := range in {
-		out = append(out, creditapplication.Line{TargetKind: creditapplication.TargetKind(a.TargetKind), TargetID: a.TargetID, AmountPaise: a.AmountPaise})
+	for i, a := range in {
+		id, ok := bodyID(w, fmt.Sprintf("applications[%d].target_id", i), a.TargetID)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, creditapplication.Line{TargetKind: creditapplication.TargetKind(a.TargetKind), TargetID: id, AmountPaise: a.AmountPaise})
 	}
-	return out
+	return out, true
 }

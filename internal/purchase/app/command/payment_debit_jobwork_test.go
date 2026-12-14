@@ -34,7 +34,7 @@ func (w *world) billed() (supplier.ID, bill.ID) {
 }
 
 func (w *world) pay(sup supplier.ID, amount int64, method payment.Method, lines ...creditapplication.Line) command.RecordPaymentCommand {
-	return command.RecordPaymentCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), AmountPaise: amount, Method: method,
+	return command.RecordPaymentCommand{TenantID: w.tenantID, Actor: w.actor, Author: creditapplication.Author{MembershipID: w.actor}, SupplierID: sup.String(), AmountPaise: amount, Method: method,
 		Reference: "UTR1", PaidOn: fixedNow, Applications: lines}
 }
 

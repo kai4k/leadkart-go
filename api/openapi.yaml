@@ -10166,7 +10166,9 @@ paths:
         (`bill_not_found`, `opening_payable_not_found`). A refused line names itself:
         `errors["applications[i].amount_paise"]` or `errors["applications[i].target_id"]` = `[code]`, `i` the
         line's index in the request. At most 100 lines, distinct targets, each above 0 (422
-        `invalid_credit_application`); their sum at most the amount (422 `invalid_payment`). Cash above 10,000 rupees to one supplier in a day answers a
+        `invalid_credit_application`); their sum at most the amount (422 `invalid_payment`). An id that is no
+        UUID (`supplier_id`, a `target_id`) is 422 `validation_failed` with `errors.<field>: [invalid_id]`;
+        ids are compared canonical. Cash above 10,000 rupees to one supplier in a day answers a
         `cash_over_limit` warning, never a refusal (Income Tax Act s.40A(3)). A supplier switched off can
         still be paid. Gate `purchase.payments.record`.
       parameters:
@@ -10184,7 +10186,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`exceeds_outstanding`, `target_not_open`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_payment`, `invalid_credit_application`, `not_same_party`, `applied_before_document`, `date_in_future`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_payment`, `invalid_credit_application`, `not_same_party`, `applied_before_document`, `date_in_future`, `validation_failed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -10275,7 +10277,11 @@ paths:
         business day, bill `bill_date`); `applied_on` after the business day 422 `date_in_future`
         (`?as_of=` never moves it; omitted it is the business day); 1 to 100 lines, distinct targets, each
         above 0, a source never applied to itself 422 `invalid_credit_application`; an unknown source 404
-        (`payment_not_found`, `opening_payable_not_found`, `debit_note_not_found`). A refused line names
+        (`payment_not_found`, `opening_payable_not_found`, `debit_note_not_found`); an unknown target 404
+        `bill_not_found` or `opening_payable_not_found` on its line (`errors["applications[i].target_id"]`). An id
+        that is no UUID (`party_id`, `source_id`, a `target_id`) is 422 `validation_failed` with
+        `errors.<field>: [invalid_id]` (`applications[i].target_id` for a line); ids are compared canonical, so
+        an upper-case UUID names the same record. A refused line names
         itself: `errors["applications[i].amount_paise"]` or `errors["applications[i].target_id"]` = `[code]`,
         `i` the line's index in the request. A refusal writes nothing. Gate `purchase.payments.record`;
         answers the source as its GET (ADR 0074): a payment (`PurchasePayment`) or an opening payable
@@ -10305,7 +10311,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`exceeds_credit`, `exceeds_outstanding`, `target_not_open`, `source_not_credit`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`not_same_party`, `applied_before_document`, `date_in_future`, `invalid_credit_application`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`not_same_party`, `applied_before_document`, `date_in_future`, `invalid_credit_application`, `validation_failed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/credit-applications/{applicationId}/reversals:
@@ -16688,6 +16694,7 @@ components:
 
     PurchasePaymentRequest:
       type: object
+      additionalProperties: false
       required: [supplier_id, amount_paise, method, paid_on]
       properties:
         supplier_id: { type: string, format: uuid }

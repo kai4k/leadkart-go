@@ -110,6 +110,17 @@ func optionalID(w http.ResponseWriter, r *http.Request, name string) (string, bo
 	return id, true
 }
 
+// bodyID reads a UUID a body names, canonical (an upper-case id is the same record), answering 422 validation_failed
+// with errors[field] = [invalid_id] for anything else.
+func bodyID(w http.ResponseWriter, field, raw string) (string, bool) {
+	id, ok := authn.CanonicalID(raw)
+	if !ok {
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidationFailed, map[string][]string{field: {errCodeInvalidID}})
+		return "", false
+	}
+	return id, true
+}
+
 // decode reads a JSON body, answering 400 for malformed input. Unknown fields are refused: a typo in a
 // field name must not silently drop a quantity or a rate.
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {

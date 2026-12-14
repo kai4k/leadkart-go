@@ -63,12 +63,21 @@ type paymentRig struct {
 	payments *paymenttest.FakeRepository
 	bills    *billtest.FakeRepository
 	openings *openingpayabletest.FakeRepository
+	apps     *creditapplicationtest.FakeRepository
 }
 
 func newPaymentRig(t *testing.T) *paymentRig {
 	t.Helper()
+	return newPaymentRigAs(t, "")
+}
+
+// newPaymentRigAs is the rig served to LeadKart's operator person inside an impersonation session of the company
+// (the token's membership is the session's, not a member's), or to the member when operator is empty.
+func newPaymentRigAs(t *testing.T, operator string) *paymentRig {
+	t.Helper()
 	r := &paymentRig{now: time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC), tid: tenant.ID(uuid.NewString()), actor: membership.ID(uuid.NewString()),
-		payments: paymenttest.NewFakeRepository(), bills: billtest.NewFakeRepository(), openings: openingpayabletest.NewFakeRepository()}
+		payments: paymenttest.NewFakeRepository(), bills: billtest.NewFakeRepository(), openings: openingpayabletest.NewFakeRepository(),
+		apps: creditapplicationtest.NewFakeRepository()}
 	clock := func() time.Time { return r.now }
 	suppliers := suppliertest.NewFakeRepository()
 	sup, err := command.NewCreateSupplierHandler(suppliers, clock, func() supplier.ID { return supplier.ID(uuid.NewString()) }).
@@ -78,21 +87,31 @@ func newPaymentRig(t *testing.T) *paymentRig {
 		t.Fatal(err)
 	}
 	r.supplier = sup.SupplierID.String()
+	newAppID := func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) }
 	r.s = server{log: slog.New(slog.NewTextHandler(io.Discard, nil)), a: app.Application{Now: clock, Commands: app.Commands{
-		RecordPayment: command.NewRecordPaymentHandler(inlineUoW{}, r.payments, creditapplicationtest.NewFakeRepository(), r.bills, r.openings,
-			suppliers, nil, oneNumber{}, clock, func() payment.ID { return payment.ID(uuid.NewString()) },
-			func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) }),
+		RecordPayment: command.NewRecordPaymentHandler(inlineUoW{}, r.payments, r.apps, r.bills, r.openings,
+			suppliers, nil, oneNumber{}, clock, func() payment.ID { return payment.ID(uuid.NewString()) }, newAppID),
+		CancelPayment: command.NewCancelPaymentHandler(inlineUoW{}, r.apps, r.payments, r.bills, r.openings, clock, newAppID),
 	}}}
 	c := &jwt.Claims{MembershipID: r.actor.String(), TenantID: r.tid.String(), TenantSlug: "acme",
 		Permissions: []string{permission.IdentityPermissions.Purchase.Payments.Record}}
+	if operator != "" {
+		// an impersonation token: its membership is the session's, the actor claim names the operator person
+		c.MembershipID, c.Act = uuid.NewString(), &jwt.ActClaim{Sub: operator, SessionID: uuid.NewString(), Reason: "support ticket"}
+	}
 	r.ctx = tenancy.WithID(authn.WithClaims(t.Context(), c), tenancy.ID(r.tid.String()))
 	return r
 }
 
 // record posts a payment of 100 paise paid on paidOn with one application.
 func (r *paymentRig) record(paidOn string, line ApplicationLineDto) *httptest.ResponseRecorder {
-	body, _ := json.Marshal(PaymentRequest{SupplierID: r.supplier, AmountPaise: 100, Method: "neft", Reference: "UTR1", PaidOn: paidOn,
+	return r.post(PaymentRequest{SupplierID: r.supplier, AmountPaise: 100, Method: "neft", Reference: "UTR1", PaidOn: paidOn,
 		Applications: []ApplicationLineDto{line}})
+}
+
+// post posts the payment body.
+func (r *paymentRig) post(p PaymentRequest) *httptest.ResponseRecorder {
+	body, _ := json.Marshal(p)
 	req := httptest.NewRequestWithContext(r.ctx, http.MethodPost, "/", strings.NewReader(string(body)))
 	rec := httptest.NewRecorder()
 	r.s.recordPayment(rec, req)
@@ -218,5 +237,111 @@ func TestRefusals_LineErrors(t *testing.T) {
 		http.StatusUnprocessableEntity, errCodeValidationFailed, "")
 	if rec := send(&settlement.LineError{Index: 0, Field: "target_id", Err: errors.New("disk on fire")}); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("an unknown line error: %d %s, want 500", rec.Code, rec.Body.String())
+	}
+}
+
+// openBill stands a bill of the rig's supplier dated billed, owing outstanding.
+func (r *paymentRig) openBill(billed time.Time, outstanding int64) bill.ID {
+	id := bill.ID(uuid.NewString())
+	r.bills.Bills[id] = bill.UnmarshalFromDB(bill.Snapshot{ID: id, TenantID: r.tid, NumberSeq: 1, SupplierID: r.supplier, InvoiceNo: "INV/" + id.String()[28:],
+		BillDate: billed, DueOn: billed.AddDate(0, 0, 45), Review: bill.ReviewOK, Taxable: outstanding, Outstanding: outstanding,
+		CreatedAt: r.now, UpdatedAt: r.now, CreatedBy: r.actor})
+	return id
+}
+
+// Under impersonation the applications a payment makes at entry are authored by LeadKart's operator person, never
+// by the session's synthetic membership (the real-author rule; the credit routes stamp the same way).
+func TestRecordPayment_AnOperatorAuthorsTheApplicationsAtEntry(t *testing.T) {
+	t.Parallel()
+	operator := uuid.NewString()
+	r := newPaymentRigAs(t, operator)
+	b := r.openBill(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), 5000)
+
+	rec := r.record("2026-12-14", ApplicationLineDto{TargetKind: "bill", TargetID: b.String(), AmountPaise: 100})
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("record: %d %s", rec.Code, rec.Body.String())
+	}
+	if len(r.apps.Rows) != 1 {
+		t.Fatalf("%d applications at entry, want 1", len(r.apps.Rows))
+	}
+	for _, a := range r.apps.Rows {
+		if got := a.Author(); got.OperatorPersonID != operator || got.MembershipID != "" {
+			t.Fatalf("author %+v, want the operator person %s and no membership", got, operator)
+		}
+	}
+}
+
+// A cancellation under impersonation is authored by the operator person.
+func TestCancelPayment_AnOperatorIsTheAuthor(t *testing.T) {
+	t.Parallel()
+	operator := uuid.NewString()
+	r := newPaymentRigAs(t, operator)
+	p, err := payment.New(payment.NewInput{ID: payment.ID(uuid.NewString()), TenantID: r.tid, NumberSeq: 3, Actor: r.actor, SupplierID: r.supplier,
+		AmountPaise: 700, Method: payment.MethodNEFT, Reference: "UTR3", PaidOn: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC), Now: r.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.payments.Add(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(r.ctx, http.MethodPost, "/", strings.NewReader(`{"reason":"entered twice"}`))
+	req.SetPathValue("paymentId", p.ID().String())
+	rec := httptest.NewRecorder()
+
+	r.s.cancelPayment(rec, req)
+
+	if rec.Code != http.StatusNoContent { // the rig's caller may record but not read payments
+		t.Fatalf("cancel: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := r.payments.Payments[p.ID()].CancelledBy(); got.OperatorPersonID != operator || got.MembershipID != "" {
+		t.Fatalf("cancelled by %+v, want the operator person %s and no membership", got, operator)
+	}
+}
+
+// The ids of a payment's body are canonical before any comparison: an upper-case supplier and target are the
+// same records. A malformed one is 422 validation_failed naming its field.
+func TestRecordPayment_BodyIDsAreCanonical(t *testing.T) {
+	t.Parallel()
+	r := newPaymentRig(t)
+	b := r.openBill(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), 5000)
+
+	rec := r.post(PaymentRequest{SupplierID: strings.ToUpper(r.supplier), AmountPaise: 300, Method: "neft", Reference: "UTR9", PaidOn: "2026-12-14",
+		Applications: []ApplicationLineDto{{TargetKind: "bill", TargetID: strings.ToUpper(b.String()), AmountPaise: 300}}})
+
+	if rec.Code != http.StatusCreated || r.bills.Bills[b].Outstanding() != 4700 {
+		t.Fatalf("upper-case ids: %d %s, bill owes %d", rec.Code, rec.Body.String(), r.bills.Bills[b].Outstanding())
+	}
+	for field, req := range map[string]PaymentRequest{
+		"supplier_id": {SupplierID: "not-a-uuid", AmountPaise: 100, Method: "neft", PaidOn: "2026-12-14"},
+		"applications[1].target_id": {SupplierID: r.supplier, AmountPaise: 100, Method: "neft", PaidOn: "2026-12-14",
+			Applications: []ApplicationLineDto{{TargetKind: "bill", TargetID: b.String(), AmountPaise: 50}, {TargetKind: "bill", TargetID: "x", AmountPaise: 50}}},
+	} {
+		got := r.post(req)
+		var body struct {
+			Error  string              `json:"error"`
+			Errors map[string][]string `json:"errors"`
+		}
+		if err := json.Unmarshal(got.Body.Bytes(), &body); err != nil || got.Code != http.StatusUnprocessableEntity ||
+			body.Error != errCodeValidationFailed || len(body.Errors[field]) != 1 || body.Errors[field][0] != errCodeInvalidID {
+			t.Fatalf("malformed %s: %d %s, want 422 validation_failed with %s: [invalid_id]", field, got.Code, got.Body.String(), field)
+		}
+	}
+	if len(r.payments.Payments) != 1 {
+		t.Fatalf("%d payments, want only the upper-case one", len(r.payments.Payments))
+	}
+}
+
+// A cancelled payment offered as a source wraps both sentinels; the table answers the apply's own code,
+// source_not_credit, whatever order the rows are in.
+func TestRefusals_SourceNotCreditBeatsAlreadyCancelled(t *testing.T) {
+	t.Parallel()
+	for _, err := range []error{
+		fmt.Errorf("%w: %w", creditapplication.ErrSourceNotCredit, payment.ErrAlreadyCancelled),
+		fmt.Errorf("%w: %w", payment.ErrAlreadyCancelled, creditapplication.ErrSourceNotCredit),
+	} {
+		rec := httptest.NewRecorder()
+		writeRefusal(rec, slog.New(slog.NewTextHandler(io.Discard, nil)), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil), err, "test")
+		wantRefusal(t, err.Error(), rec, http.StatusConflict, settlement.CodeSourceNotCredit, "")
 	}
 }

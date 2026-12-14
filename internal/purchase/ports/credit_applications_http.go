@@ -49,9 +49,21 @@ func (s server) applyCredit(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.notAfterToday(w, "applied_on", appliedOn) {
 		return
 	}
-	src := command.SourceRef{Kind: creditapplication.SourceKind(req.SourceKind), ID: req.SourceID}
-	err := s.a.Commands.ApplyCredit.Handle(r.Context(), command.ApplyCreditCommand{TenantID: tid, Author: author, PartyID: req.PartyID,
-		SourceKind: src.Kind, SourceID: src.ID, AppliedOn: appliedOn, Today: businessToday(s.a.Now()), Lines: applicationLines(req.Applications)})
+	partyID, ok := bodyID(w, "party_id", req.PartyID)
+	if !ok {
+		return
+	}
+	sourceID, ok := bodyID(w, "source_id", req.SourceID)
+	if !ok {
+		return
+	}
+	lines, ok := applicationLines(w, req.Applications)
+	if !ok {
+		return
+	}
+	src := command.SourceRef{Kind: creditapplication.SourceKind(req.SourceKind), ID: sourceID}
+	err := s.a.Commands.ApplyCredit.Handle(r.Context(), command.ApplyCreditCommand{TenantID: tid, Author: author, PartyID: partyID,
+		SourceKind: src.Kind, SourceID: src.ID, AppliedOn: appliedOn, Today: businessToday(s.a.Now()), Lines: lines})
 	s.answerSource(w, r, tid, "apply credit", err, src)
 }
 

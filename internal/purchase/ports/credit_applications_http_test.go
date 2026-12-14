@@ -25,7 +25,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill/billtest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication/creditapplicationtest"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote/debitnotetest"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable/openingpayabletest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment/paymenttest"
@@ -61,6 +63,8 @@ type creditRig struct {
 	mux      *http.ServeMux
 	payments *paymenttest.FakeRepository
 	bills    *billtest.FakeRepository
+	openings *openingpayabletest.FakeRepository
+	notes    *debitnotetest.FakeRepository
 	apps     *creditapplicationtest.FakeRepository
 	supplier string
 }
@@ -68,8 +72,9 @@ type creditRig struct {
 func newCreditRig(t *testing.T, perms ...string) *creditRig {
 	t.Helper()
 	r := &creditRig{payments: paymenttest.NewFakeRepository(), bills: billtest.NewFakeRepository(),
+		openings: openingpayabletest.NewFakeRepository(), notes: debitnotetest.NewFakeRepository(),
 		apps: creditapplicationtest.NewFakeRepository(), supplier: uuid.NewString()}
-	openings, notes := openingpayabletest.NewFakeRepository(), debitnotetest.NewFakeRepository()
+	openings, notes := r.openings, r.notes
 	clock := func() time.Time { return creditNow }
 	newAppID := func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) }
 	names := supplierNames{r.supplier: "Sun Remedies"}
@@ -261,4 +266,88 @@ func TestPurchaseHTTP_CancelAnswersThePayment(t *testing.T) {
 	again := r.send(t, http.MethodPost, path, ports.ReasonRequest{Reason: "entered twice"})
 	require.Equal(t, http.StatusConflict, again.Code, again.Body.String())
 	require.Equal(t, settlement.CodeAlreadyCancelled, refusalOf(t, again).Error)
+}
+
+// openingCredit stands an on-account payment of the old books of the supplier, a credit of amount.
+func (r *creditRig) openingCredit(t *testing.T, amount int64) openingpayable.ID {
+	t.Helper()
+	o, err := openingpayable.New(openingpayable.NewInput{ID: openingpayable.ID(uuid.NewString()), TenantID: creditTenant, SupplierID: r.supplier,
+		Kind: openingpayable.KindOnAccount, Number: "ADV-1", BillDate: creditBilled, OpenPaise: -amount, ImportID: uuid.NewString(),
+		Actor: creditMember, Now: creditNow})
+	require.NoError(t, err)
+	require.NoError(t, r.openings.AddMany(t.Context(), creditTenant, []*openingpayable.OpeningPayable{o}))
+	return o.ID()
+}
+
+// shortNote issues at once a short-supply debit note of the supplier for amount that names no bill: credit to apply.
+func (r *creditRig) shortNote(t *testing.T, amount int64) debitnote.ID {
+	t.Helper()
+	d, err := debitnote.New(debitnote.NewInput{ID: debitnote.ID(uuid.NewString()), TenantID: creditTenant, NumberSeq: 2, Actor: creditMember,
+		SupplierID: r.supplier, Reason: debitnote.ReasonShort, Now: creditNow,
+		Lines: []debitnote.LineInput{{Description: "short supply", Qty: 1, RatePaise: amount, GSTRateBps: 0}}})
+	require.NoError(t, err)
+	require.NoError(t, r.notes.Add(t.Context(), d))
+	return d.ID()
+}
+
+// An opening credit and a bill-less debit note answer exactly as their own GETs, each under its own read gate: a
+// caller who reads payments but not bills gets 204 for a debit-note source.
+func TestPurchaseHTTP_ApplyAnswersEverySourceAsItsGet(t *testing.T) {
+	t.Parallel()
+	pu := permission.IdentityPermissions.Purchase
+	r := newCreditRig(t, pu.Payments.Record, pu.Payments.Read, pu.Bills.Read)
+	b := r.openBill(9000)
+
+	credit := r.openingCredit(t, 2000)
+	rec := r.send(t, http.MethodPost, "/api/v1/purchase/credit-applications", ports.CreditApplicationRequest{PartyID: r.supplier,
+		SourceKind: "opening", SourceID: credit.String(), Applications: []ports.ApplicationLineDto{toBillLine(b, 2000)}})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	get := r.send(t, http.MethodGet, "/api/v1/purchase/opening-payables/"+credit.String(), nil)
+	require.Equal(t, http.StatusOK, get.Code, get.Body.String())
+	require.Equal(t, get.Body.String(), rec.Body.String(), "the opening's answer is its GET's bytes")
+
+	note := r.shortNote(t, 3000)
+	rec = r.send(t, http.MethodPost, "/api/v1/purchase/credit-applications", ports.CreditApplicationRequest{PartyID: r.supplier,
+		SourceKind: "debit_note", SourceID: note.String(), Applications: []ports.ApplicationLineDto{toBillLine(b, 3000)}})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	get = r.send(t, http.MethodGet, "/api/v1/purchase/debit-notes/"+note.String(), nil)
+	require.Equal(t, http.StatusOK, get.Code, get.Body.String())
+	require.Equal(t, get.Body.String(), rec.Body.String(), "the debit note's answer is its GET's bytes")
+
+	// payments.read is not bills.read: the debit note is not this caller's to read
+	w := newCreditRig(t, pu.Payments.Record, pu.Payments.Read)
+	wb, wn := w.openBill(4000), w.shortNote(t, 1000)
+	rec = w.send(t, http.MethodPost, "/api/v1/purchase/credit-applications", ports.CreditApplicationRequest{PartyID: w.supplier,
+		SourceKind: "debit_note", SourceID: wn.String(), Applications: []ports.ApplicationLineDto{toBillLine(wb, 1000)}})
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	require.Empty(t, rec.Body.String())
+	require.Zero(t, w.notes.Notes[wn].UnappliedPaise(), "the 204 apply committed")
+}
+
+// The ids of the body are canonical before any comparison: an upper-case party, source and target apply. A
+// malformed one is 422 validation_failed naming its field, and nothing is written.
+func TestPurchaseHTTP_ApplyBodyIDsAreCanonical(t *testing.T) {
+	t.Parallel()
+	pu := permission.IdentityPermissions.Purchase
+	r := newCreditRig(t, pu.Payments.Record, pu.Payments.Read)
+	p := r.advance(t, 5000)
+	b := r.openBill(5000)
+
+	rec := r.send(t, http.MethodPost, "/api/v1/purchase/credit-applications", ports.CreditApplicationRequest{PartyID: strings.ToUpper(r.supplier),
+		SourceKind: "payment", SourceID: strings.ToUpper(p.String()),
+		Applications: []ports.ApplicationLineDto{{TargetKind: "bill", TargetID: strings.ToUpper(b.String()), AmountPaise: 1000}}})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.EqualValues(t, 4000, r.bills.Bills[b].Outstanding())
+
+	for field, req := range map[string]ports.CreditApplicationRequest{
+		"party_id":  {PartyID: "nope", SourceKind: "payment", SourceID: p.String(), Applications: []ports.ApplicationLineDto{toBillLine(b, 1)}},
+		"source_id": {PartyID: r.supplier, SourceKind: "payment", SourceID: "", Applications: []ports.ApplicationLineDto{toBillLine(b, 1)}},
+		"applications[0].target_id": {PartyID: r.supplier, SourceKind: "payment", SourceID: p.String(),
+			Applications: []ports.ApplicationLineDto{{TargetKind: "bill", TargetID: "b-1", AmountPaise: 1}}},
+	} {
+		got := r.send(t, http.MethodPost, "/api/v1/purchase/credit-applications", req)
+		require.Equal(t, http.StatusUnprocessableEntity, got.Code, "%s: %s", field, got.Body.String())
+		require.Equal(t, refusal{Error: "validation_failed", Errors: map[string][]string{field: {"invalid_id"}}}, refusalOf(t, got), field)
+	}
+	require.Equal(t, 1, r.apps.Batches, "only the upper-case apply wrote")
 }

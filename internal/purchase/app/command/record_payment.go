@@ -22,8 +22,13 @@ const WarningCashOverLimit = "cash_over_limit"
 
 // RecordPaymentCommand is the input of POST /purchase/payments.
 type RecordPaymentCommand struct {
-	TenantID    tenant.ID
-	Actor       membership.ID
+	TenantID tenant.ID
+	// Actor stamps the payment's creator and allocates its number (the membership of the token, as every purchase
+	// document is stamped).
+	Actor membership.ID
+	// Author authors the applications made at entry: a member, or LeadKart's operator person inside an impersonation
+	// session (the real author, as POST /credit-applications records it). Required when Applications are given.
+	Author      creditapplication.Author
 	SupplierID  string
 	AmountPaise int64
 	Method      payment.Method
@@ -132,11 +137,11 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 }
 
 // applications is the batch of the payment's applications at entry, shaped before any row is touched: source the
-// new payment, applied on the day it was paid, by the person entering it.
+// new payment, applied on the day it was paid, by its author (cmd.Author).
 func (h RecordPaymentHandler) applications(cmd RecordPaymentCommand, id payment.ID, now time.Time) (*creditapplication.Batch, error) {
 	return creditapplication.NewBatch(creditapplication.NewInput{TenantID: cmd.TenantID, PartyID: cmd.SupplierID,
 		SourceKind: creditapplication.SourcePayment, SourceID: id.String(), AppliedOn: cmd.PaidOn, Lines: cmd.Applications,
-		Author: creditapplication.Author{MembershipID: cmd.Actor}, Now: now, NewID: h.newAppID})
+		Author: cmd.Author, Now: now, NewID: h.newAppID})
 }
 
 // cashWarning names the s.40A(3) warning when this payment takes the day's cash to one supplier over the limit.

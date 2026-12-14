@@ -199,7 +199,7 @@ func TestRecordPayment_AllocatesToAnOpeningPayable(t *testing.T) {
 		adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader}, adapters.NewDocumentNumberAllocator(pool), time.Now,
 		func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID)
 	pay := func(sup supplier.ID, amount int64, lines ...creditapplication.Line) (command.RecordPaymentResult, error) {
-		return record.Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid, Actor: b.actor, SupplierID: sup.String(),
+		return record.Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid, Actor: b.actor, Author: creditapplication.Author{MembershipID: b.actor}, SupplierID: sup.String(),
 			AmountPaise: amount, Method: payment.MethodNEFT, PaidOn: time.Now().UTC(), Applications: lines})
 	}
 
@@ -506,7 +506,7 @@ func TestOpeningPayables_AnOnAccountPaymentIsACreditOnTheSuppliersAccount(t *tes
 	record := command.NewRecordPaymentHandler(b.tx, adapters.NewPaymentRepository(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
 		adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader},
 		adapters.NewDocumentNumberAllocator(pool), time.Now, func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID)
-	_, err = record.Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid, Actor: b.actor, SupplierID: b.supplier.String(),
+	_, err = record.Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid, Actor: b.actor, Author: creditapplication.Author{MembershipID: b.actor}, SupplierID: b.supplier.String(),
 		AmountPaise: 100, Method: payment.MethodNEFT, PaidOn: time.Now().UTC(),
 		Applications: []creditapplication.Line{{TargetKind: creditapplication.TargetOpening, TargetID: numbered.String(), AmountPaise: 100}}})
 	require.ErrorIs(t, err, creditapplication.ErrTargetNotOpen)
