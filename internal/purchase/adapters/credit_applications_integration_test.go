@@ -6,7 +6,8 @@
 // payments, debit notes and opening payables, with their events in the outbox, on real Postgres under RLS; applying
 // credit in one locked transaction (a second writer of one source queues on its row lock; a refused line writes nothing).
 // arch-test:raw-sql-justified — the plan gate seeds thousands of applications in one statement as the schema owner
-// (foreign keys off: the plan, not the document graph, is under test) and plans the SHIPPED statement text.
+// (foreign keys off: the plan, not the document graph, is under test) and plans the SHIPPED statement text; a
+// refused payment is proved unwritten by counting its rows directly.
 
 package adapters_test
 
@@ -25,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -746,8 +748,26 @@ func TestRecordPayment_RefusalWritesNothing(t *testing.T) {
 
 	require.Equal(t, int64(5_000), b.owed(first), "the bill settled before the refusal is as it was")
 	require.Equal(t, int64(3_000), b.owed(second))
-	_, onAccount, err := adapters.SupplierReader{Reader: b.reader}.Balance(t.Context(), b.tid, b.supplier.String())
-	require.NoError(t, err)
-	require.Zero(t, onAccount, "no payment row: its 1,999 left on account would count")
+	require.Zero(t, b.paymentRows(), "no payment row")
 	require.Empty(t, tenantEventTypes(t, b.tid)[before:], "no outbox row: not the payment's, a bill's or the applications'")
+
+	// the count sees a payment that was written: the same payment applied to nothing is one row
+	_, err = record.Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid, Actor: b.actor, Author: creditapplication.Author{MembershipID: b.actor},
+		SupplierID: b.supplier.String(), AmountPaise: 10_000, Method: payment.MethodNEFT, PaidOn: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)})
+	require.NoError(t, err)
+	require.Equal(t, 1, b.paymentRows(), "a recorded payment is one row")
+}
+
+// paymentRows counts the supplier's payment rows, cancelled or not, read in a transaction of the company.
+func (b openingBooks) paymentRows() int {
+	b.t.Helper()
+	ctx := b.t.Context()
+	dbtx, err := purchasePool(b.t).Begin(ctx)
+	require.NoError(b.t, err)
+	defer func() { _ = dbtx.Rollback(context.WithoutCancel(ctx)) }()
+	rlstest.SetSessionTenant(b.t, ctx, dbtx, b.tid.String())
+	var n int
+	require.NoError(b.t, dbtx.QueryRow(ctx, `SELECT count(*) FROM purchase.supplier_payments WHERE tenant_id = $1 AND supplier_id = $2`,
+		b.tid.String(), b.supplier.String()).Scan(&n))
+	return n
 }
