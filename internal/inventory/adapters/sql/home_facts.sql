@@ -3,14 +3,9 @@
 -- LIVE stock (partial indexes, migration 20261126100017) or by the catalogue, never by
 -- every batch ever received.
 --
--- A product named by a row is one probe of its key: a LATERAL that fixes only the product's
--- id, LIMIT 1 (exact: id is the key), and the company check outside it. The LIMIT keeps the
--- planner from flattening the probe into a join it may lead from the company's products, and
--- from pushing the company check into the probe, where a company-led index could serve it.
--- Both matter because the planner prices `tenant_id = <a parameter or an outer column>` at
--- 1 / n_distinct(tenant_id) of the table: beside a long tail of small companies (what a SaaS
--- table holds) that is a few rows, far below a real company, and a company-led index then
--- looks as cheap as the key (and reads the whole company).
+-- A product named by a row or an asked id is the product key probe (the module's one shape, described
+-- at ListProductFacts in products.sql): a LATERAL that fixes only the product's id, LIMIT 1, with the
+-- company check outside it.
 
 -- name: HomeStockExpiry :many
 -- Batches that still hold units not set apart and are expired (printed expiry before
@@ -36,7 +31,7 @@ FROM (
                LIMIT  1
            ) p
     WHERE  b.tenant_id = sqlc.arg('tenant_id')
-    AND    p.tenant_id = sqlc.arg('tenant_id')
+    AND    p.tenant_id = sqlc.arg('tenant_id')::uuid
     AND    b.quantity_on_hand - b.quantity_quarantined > 0
     AND    b.expiry_date <= sqlc.arg('horizon')::date
     AND    b.expiry_date <= sqlc.arg('today')::date + p.expiry_alert_threshold_days
@@ -58,7 +53,7 @@ CROSS  JOIN LATERAL (
     LIMIT  1
 ) p
 WHERE  b.tenant_id = sqlc.arg('tenant_id')
-AND    p.tenant_id = sqlc.arg('tenant_id')
+AND    p.tenant_id = sqlc.arg('tenant_id')::uuid
 AND    b.quantity_quarantined > 0
 ORDER  BY b.expiry_date, b.id
 LIMIT  sqlc.arg('per_kind');
@@ -93,19 +88,17 @@ LIMIT sqlc.arg('per_kind');
 
 -- name: HomeProductNames :many
 -- The names of the given products: a primary-key lookup per id, one call per Home, driven by
--- the ids, one key probe each: as `tenant_id = $1 AND id = ANY($2)` both plans walked the
+-- the ids, one product key probe each: as `tenant_id = $1 AND id = ANY($2)` both plans walked the
 -- company's whole range of idx_products_tenant_created_keyset with the ids as an index filter,
 -- as a plain join the generic plan hashed the company's products (review RG1-I4, both found by
 -- planning it on a realistic company), and with the company check inside the probe a generic
 -- plan beside a long tail of one-product companies served it from that keyset index.
-SELECT id, name
-FROM (
-    SELECT p.id, p.tenant_id, p.name
-    FROM   unnest(sqlc.arg('ids')::uuid[]) AS x(id)
-    CROSS  JOIN LATERAL (
-        SELECT id, tenant_id, name FROM inventory.products
-        WHERE  id = x.id
-        LIMIT  1
-    ) p
-) asked
-WHERE tenant_id = sqlc.arg('tenant_id');
+SELECT p.id, p.name
+FROM   unnest(sqlc.arg('ids')::uuid[]) AS x(id)
+CROSS  JOIN LATERAL (
+    SELECT pr.id, pr.tenant_id, pr.name
+    FROM   inventory.products pr
+    WHERE  pr.id = x.id
+    LIMIT  1
+) p
+WHERE  p.tenant_id = sqlc.arg('tenant_id')::uuid;

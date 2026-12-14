@@ -98,12 +98,38 @@ func seedOwner(t *testing.T, tenantSeed string, companies int, tables ...string)
 	return owner
 }
 
+// seedTail seeds, through a seedOwner connection, the long tail of small companies a plan gate plans
+// beside: companies md5(tenantSeed || k) for k in [from, to], each with productsEach products
+// md5(tenantSeed || 'tp' || k || '-' || g) and one sellable batch each md5(tenantSeed || 'tb' || k ||
+// '-' || g), g in [1, productsEach]. A SaaS table holds such a tail, and it is what flips a company-led
+// read: the planner prices "tenant_id = <a parameter or an outer column>" at 1 / n_distinct(tenant_id)
+// of the table, far below a real company's rows. seedOwner's give-back takes the tail back when to is
+// below its company count.
+func seedTail(t *testing.T, owner *pgx.Conn, tenantSeed string, from, to, productsEach int) {
+	t.Helper()
+	for _, stmt := range []string{
+		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps,
+			default_sale_rate_paise, created_at, updated_at, created_by_membership_id)
+		SELECT md5($1::text || 'tp' || k || '-' || g)::uuid, md5($1::text || k)::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 500,
+		       900, now() - (g || ' minutes')::interval, now(), gen_random_uuid()
+		FROM generate_series($2::int, $3::int) k CROSS JOIN generate_series(1, $4::int) g`,
+		`INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
+			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, created_by_membership_id)
+		SELECT md5($1::text || 'tb' || k || '-' || g)::uuid, md5($1::text || 'tp' || k || '-' || g)::uuid, md5($1::text || k)::uuid, 'LOT-' || g,
+		       DATE '2025-01-01', DATE '2027-06-30', 'Maker', 'LIC-1', 1000, 500, 100, now(), now(), gen_random_uuid()
+		FROM generate_series($2::int, $3::int) k CROSS JOIN generate_series(1, $4::int) g`,
+	} {
+		_, err := owner.Exec(t.Context(), stmt, tenantSeed, from, to, productsEach)
+		require.NoError(t, err, stmt)
+	}
+}
+
 // C-5: a product's ledger is a short walk of its own index, not a scan of the company's movements, under
 // a custom and a generic plan, beside a long tail of small companies (a tail of 5,000 one-product
 // companies was also measured green, 2026-12-14).
 func TestProductLedgerRead_UsesItsKeysetIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner := seedOwner(t, "lt", 206, "inventory.stock_movements", "inventory.batches")
+	owner := seedOwner(t, "lt", 206, "inventory.stock_movements", "inventory.batches", "inventory.products")
 	// 6 companies x 10 products x 1,000 movements, 3 batches per product
 	_, err := owner.Exec(ctx, `INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
 			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, created_by_membership_id)
@@ -126,15 +152,10 @@ func TestProductLedgerRead_UsesItsKeysetIndexUnderCustomAndGenericPlans(t *testi
 	require.NoError(t, err)
 	// beside a long tail of 200 small companies (md5('lt' || 6..205)): 3 products with one batch and 10
 	// movements each, so "tenant_id = $n" is priced at 1 / n_distinct of a SaaS table, not of six big ones
-	_, err = owner.Exec(ctx, `INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
-			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, created_by_membership_id)
-		SELECT md5('ltb' || k || '-' || g)::uuid, md5('ltp' || k || '-' || g)::uuid, md5('lt' || k)::uuid, 'LOT-' || g,
-		       DATE '2026-01-01', DATE '2028-01-31', 'Maker', 'LIC-1', 1000, 500, 100, now(), now(), gen_random_uuid()
-		FROM generate_series(6, 205) k CROSS JOIN generate_series(1, 3) g`)
-	require.NoError(t, err)
+	seedTail(t, owner, "lt", 6, 205, 3)
 	_, err = owner.Exec(ctx, `INSERT INTO inventory.stock_movements (id, batch_id, product_id, tenant_id, type, quantity, quantity_on_hand_after,
 			reason, actor_membership_id, occurred_at)
-		SELECT gen_random_uuid(), md5('ltb' || k || '-' || g)::uuid, md5('ltp' || k || '-' || g)::uuid, md5('lt' || k)::uuid,
+		SELECT gen_random_uuid(), md5('lttb' || k || '-' || g)::uuid, md5('lttp' || k || '-' || g)::uuid, md5('lt' || k)::uuid,
 		       'inbound', 1, 100, 'seed', gen_random_uuid(), now() - (m || ' minutes')::interval
 		FROM generate_series(6, 205) k CROSS JOIN generate_series(1, 3) g CROSS JOIN generate_series(1, 10) m`)
 	require.NoError(t, err)
@@ -175,17 +196,7 @@ func TestQuarantinedProductsRead_UsesThePartialIndexUnderCustomAndGenericPlans(t
 		FROM generate_series(1, 12000) g`)
 	require.NoError(t, err)
 	// beside a long tail of 200 small companies (md5('qt' || 6..205)): 3 products with one batch each
-	_, err = owner.Exec(ctx, `INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, created_at, updated_at, created_by_membership_id)
-		SELECT md5('qtp' || k || '-' || g)::uuid, md5('qt' || k)::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 500,
-		       now() - (g || ' minutes')::interval, now(), gen_random_uuid()
-		FROM generate_series(6, 205) k CROSS JOIN generate_series(1, 3) g`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
-			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, created_by_membership_id)
-		SELECT md5('qtb' || k || '-' || g)::uuid, md5('qtp' || k || '-' || g)::uuid, md5('qt' || k)::uuid, 'LOT-' || g,
-		       DATE '2026-01-01', DATE '2028-01-31', 'Maker', 'LIC-1', 1000, 500, 100, now(), now(), gen_random_uuid()
-		FROM generate_series(6, 205) k CROSS JOIN generate_series(1, 3) g`)
-	require.NoError(t, err)
+	seedTail(t, owner, "qt", 6, 205, 3)
 	_, err = owner.Exec(ctx, `ANALYZE inventory.products; ANALYZE inventory.batches`)
 	require.NoError(t, err)
 	var tenantID uuid.UUID

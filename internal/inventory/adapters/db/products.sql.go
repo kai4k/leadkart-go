@@ -552,10 +552,12 @@ const listProductFacts = `-- name: ListProductFacts :many
 SELECT p.id, p.name, p.hsn_code, p.gst_rate_bps, p.is_active
 FROM   unnest($1::uuid[]) AS x(id)
 CROSS  JOIN LATERAL (
-    SELECT id, name, hsn_code, gst_rate_bps, is_active FROM inventory.products
-    WHERE  tenant_id = $2 AND id = x.id
-    LIMIT  1
-) p
+           SELECT pr.id, pr.tenant_id, pr.name, pr.hsn_code, pr.gst_rate_bps, pr.is_active
+           FROM   inventory.products pr
+           WHERE  pr.id = x.id
+           LIMIT  1
+       ) p
+WHERE  p.tenant_id = $2::uuid
 `
 
 type ListProductFactsParams struct {
@@ -572,7 +574,28 @@ type ListProductFactsRow struct {
 }
 
 // What other modules ask of a set of products: name, HSN, whether the GST rate is set, active. Driven by the
-// ids, one primary-key probe each (as HomeProductNames), so the company's catalogue is never scanned.
+// ids, one product key probe each, so the company's catalogue is never scanned.
+//
+// The product key probe is the module's one shape for "the product a row or an asked id names" (this
+// statement, ListProductPrices; HomeStockExpiry, HomeStockHeld and HomeProductNames in home_facts.sql):
+//
+//	FROM   <the asked ids or the driving rows> x
+//	CROSS  JOIN LATERAL (
+//	           SELECT pr.… FROM inventory.products pr WHERE pr.id = x.<product id> LIMIT 1
+//	       ) p
+//	WHERE  p.tenant_id = sqlc.arg('tenant_id')::uuid
+//
+// The probe fixes only the product's id (LIMIT 1 is exact: id is the key); the company check sits
+// outside it. The LIMIT keeps the planner from flattening the probe into a join it may lead from the
+// company's products, and from pushing the company check into the probe, where a company-led index
+// could serve it. Both matter because the planner prices `tenant_id = <a parameter or an outer
+// column>` at 1 / n_distinct(tenant_id) of the table: beside a long tail of small companies (what a
+// SaaS table holds) that is a few rows, far below a real company, and a company-led index then looks
+// as cheap as the key and reads the whole company (with the company check inside the probe, a tail of
+// one-product companies served it from idx_products_tenant_created_keyset, lane HS). The `::uuid` lets
+// sqlc type the argument without resolving the lateral's alias, which it cannot after an unnest().
+// Gated by TestProductKeyProbes_HoldTheKeyBesideOneProductCompanies (this statement and
+// ListProductPrices) and TestHomeFacts_Statements_UseTheirOwnIndex.
 func (q *Queries) ListProductFacts(ctx context.Context, arg ListProductFactsParams) ([]ListProductFactsRow, error) {
 	rows, err := q.db.Query(ctx, listProductFacts, arg.Ids, arg.TenantID)
 	if err != nil {
@@ -730,9 +753,9 @@ SELECT p.id, p.sku, p.name, p.is_active, p.gst_rate_bps, p.default_sale_rate_pai
        p.hsn_code
 FROM   unnest($1::uuid[]) AS x(id)
 CROSS  JOIN LATERAL (
-           SELECT pk.id, pk.sku, pk.name, pk.is_active, pk.gst_rate_bps, pk.default_sale_rate_paise, pk.hsn_code
-           FROM   inventory.products pk
-           WHERE  pk.tenant_id = $2 AND pk.id = x.id
+           SELECT pr.id, pr.tenant_id, pr.sku, pr.name, pr.is_active, pr.gst_rate_bps, pr.default_sale_rate_paise, pr.hsn_code
+           FROM   inventory.products pr
+           WHERE  pr.id = x.id
            LIMIT  1
        ) p
 LEFT   JOIN LATERAL (
@@ -740,16 +763,17 @@ LEFT   JOIN LATERAL (
                   min((sb.id::text || sb.batch_number) COLLATE "C") FILTER (WHERE sb.mrp_paise IS NULL) AS no_mrp_batch
            FROM   inventory.batches sb
            WHERE  sb.product_id  = p.id
-           AND    sb.expiry_date >= $3::date
+           AND    sb.expiry_date >= $2::date
            AND    sb.quantity_on_hand - sb.quantity_reserved - sb.quantity_quarantined > 0
            AND    sb.batch_number IS NOT NULL
        ) b ON true
+WHERE  p.tenant_id = $3::uuid
 `
 
 type ListProductPricesParams struct {
 	Ids         []pgtype.UUID
-	TenantID    pgtype.UUID
 	MinSellable pgtype.Date
+	TenantID    pgtype.UUID
 }
 
 type ListProductPricesRow struct {
@@ -780,17 +804,14 @@ type ListProductPricesRow struct {
 // (product_id, then expiry_date bounded below by min_sellable); MIN and COUNT need no order.
 //
 // Every read is keyed by the quote, never by the company, so its cost is the quote's, whatever the
-// company's size: the planner prices "tenant_id = <a parameter or an outer column>" at 1 / n_distinct
-// of the table, which a long tail of small companies makes far below a big company's rows, and then a
-// company-led index (the products keyset, idx_batches_tenant_expiry) looks as cheap as the keys and
-// reads the whole company. So the products are driven by the quote's ids, one key probe each (as
-// ListProductFacts; the LIMIT, exact on a key, keeps the planner from flattening the probe into a
-// read of the company's catalogue), and the batches are found by product alone:
+// company's size: the products are the quote's ids, one product key probe each (ListProductFacts), and the
+// batches are found by product alone (a custom plan once ANDed each product's batches with
+// idx_batches_tenant_expiry, the company's sellable batches, through `sb.tenant_id = p.tenant_id`):
 // fk_batches_product_same_tenant makes every batch of the product the product's company's. Row
 // security still confines both reads. One row per id the company has (the caller sends distinct ids;
 // a repeated id would answer twice).
 func (q *Queries) ListProductPrices(ctx context.Context, arg ListProductPricesParams) ([]ListProductPricesRow, error) {
-	rows, err := q.db.Query(ctx, listProductPrices, arg.Ids, arg.TenantID, arg.MinSellable)
+	rows, err := q.db.Query(ctx, listProductPrices, arg.Ids, arg.MinSellable, arg.TenantID)
 	if err != nil {
 		return nil, err
 	}

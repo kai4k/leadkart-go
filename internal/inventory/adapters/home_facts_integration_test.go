@@ -117,11 +117,11 @@ func TestHomeFacts_StockAlerts_CountPerKind_AndNameTheFirstFew(t *testing.T) {
 // with a reorder level) with 20 batches each over three years of receipts, most of them sold out, one
 // product in five still holding a few units of older receipts (some expired, some inside the alert
 // threshold), a few held, beside twenty other companies of 100 products and a long tail of 5,000
-// one-product companies (what a SaaS table holds: sign-ups that never got past a first product), as
+// one-product companies (seedTail, one batch each: sign-ups that never got past a first product), as
 // the schema owner, and gathers the planner statistics as the owner does (the application role does
 // not own the tables, and PostgreSQL then skips its ANALYZE with only a warning). The tail is what
 // flips a company-led read: the planner prices "tenant_id = <a parameter or an outer column>" at
-// 1 / n_distinct(tenant_id) of the table, here ~1.5 products and ~30 batches, never the company's 300
+// 1 / n_distinct(tenant_id) of the table, here ~1.5 products and ~10 batches, never the company's 300
 // and 6,000, so a company-led index looks as cheap as a key (with a tail of 200 three-product companies
 // a product probe that also fixed the company still held its key; with this one it walked
 // idx_products_tenant_created_keyset). The companies are md5('io' || 0..5020), the company the gate
@@ -131,7 +131,7 @@ func seedRealisticStock(t *testing.T) (string, []string) {
 	t.Helper()
 	ctx := t.Context()
 	owner := seedOwner(t, "io", 5021, "inventory.batches", "inventory.products")
-	companies := `(SELECT md5('io' || k)::uuid AS id, CASE WHEN k = 0 THEN 300 WHEN k <= 20 THEN 100 ELSE 1 END AS n FROM generate_series(0, 5020) k)`
+	companies := `(SELECT md5('io' || k)::uuid AS id, CASE WHEN k = 0 THEN 300 ELSE 100 END AS n FROM generate_series(0, 20) k)`
 	for _, stmt := range []string{
 		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, reorder_level, created_at, updated_at, created_by_membership_id)
 		 SELECT md5('ip' || c.id || g)::uuid, c.id, 'SKU-' || g, 'Product ' || g, 'Tablet', '10', '3004', 500,
@@ -148,6 +148,7 @@ func seedRealisticStock(t *testing.T) (string, []string) {
 		_, err := owner.Exec(ctx, stmt)
 		require.NoError(t, err, stmt)
 	}
+	seedTail(t, owner, "io", 21, 5020, 1)
 	sharedPG.Analyze(t, "inventory.products", "inventory.batches")
 	var tid string
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('io0')::uuid::text`).Scan(&tid))

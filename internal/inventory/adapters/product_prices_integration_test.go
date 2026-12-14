@@ -96,22 +96,12 @@ func TestProductPrices_IsOneIndexedReadUnderCustomAndGenericPlans(t *testing.T) 
 		       DATE '2025-01-01', DATE '2026-01-31' + ((g % 5) * 6 || ' months')::interval, 'Maker', 'LIC-1',
 		       1000 + (g % 5) * 10, 500, 100, CASE WHEN g % 7 = 0 THEN 100 ELSE 0 END, now(), now(), gen_random_uuid()
 		FROM generate_series(5, 60004) g`,
-		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps,
-			default_sale_rate_paise, created_at, updated_at, created_by_membership_id)
-		SELECT md5('ptp' || k || '-' || g)::uuid, md5('pp' || k)::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 500,
-		       900, now() - (g || ' minutes')::interval, now(), gen_random_uuid()
-		FROM generate_series(6, 205) k CROSS JOIN generate_series(1, 3) g`,
-		`INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
-			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, created_by_membership_id)
-		SELECT md5('ptb' || k || '-' || g)::uuid, md5('ptp' || k || '-' || g)::uuid, md5('pp' || k)::uuid, 'LOT-' || g,
-		       DATE '2025-01-01', DATE '2027-06-30', 'Maker', 'LIC-1', 1000, 500, 100, now(), now(), gen_random_uuid()
-		FROM generate_series(6, 205) k CROSS JOIN generate_series(1, 3) g`,
-		`ANALYZE inventory.products`,
-		`ANALYZE inventory.batches`,
 	} {
 		_, err := owner.Exec(ctx, seed)
 		require.NoError(t, err)
 	}
+	seedTail(t, owner, "pp", 6, 205, 3)
+	sharedPG.Analyze(t, "inventory.products", "inventory.batches")
 	var tenantID uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pp0')::uuid`).Scan(&tenantID))
 	quote := make([]string, 0, 20)
@@ -120,12 +110,70 @@ func TestProductPrices_IsOneIndexedReadUnderCustomAndGenericPlans(t *testing.T) 
 		require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ppp' || $1::int)::uuid`, g).Scan(&id))
 		quote = append(quote, id.String())
 	}
-
-	productKeys := pgtest.UniqueKeysWith(t, sharedPG.Pool(), "inventory.products", "id")
-	st := pgtest.ShippedStatement(t, "sql/products.sql", "ListProductPrices")
-	args := st.Args(t, nil, map[string]any{
+	requireKeyProbePlans(t, tenantID, "ListProductPrices", map[string]any{
 		"tenant_id": tenantID, "ids": quote, "min_sellable": time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
-	})
+	}, productPricesBatchIndexes)
+}
+
+// The reads driven by a list of product ids (ListProductFacts, ListProductPrices) hold their key probe
+// beside the most hostile tail a SaaS table can hold: one company of 300 products beside 5,000
+// one-product companies (sign-ups that never got past a first product), so the planner prices the
+// company at about one product. With the company check inside the LIMIT 1 probe (`tenant_id = $n AND
+// id = x.id`), a generic plan then served the probe from idx_products_tenant_created_keyset, a walk of
+// the company's products with the id as an index filter (HomeProductNames flipped the same way, lane
+// HS); with the probe fixing only the id and the company checked outside it (the product key probe,
+// sql/home_facts.sql), no company-led index can serve it. Every products read is a unique-key probe, the
+// prices' batches come through idx_batches_product alone, no Seq Scan, no Sort.
+func TestProductKeyProbes_HoldTheKeyBesideOneProductCompanies(t *testing.T) {
+	ctx := t.Context()
+	// md5('pk0') is the company, md5('pk' || 1..5000) the tail: one give-back covers both
+	owner := seedOwner(t, "pk", 5001, "inventory.batches", "inventory.products")
+	for _, seed := range []string{
+		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps,
+			default_sale_rate_paise, created_at, updated_at, created_by_membership_id)
+		SELECT md5('pkp' || g)::uuid, md5('pk0')::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 500,
+		       900, now() - (g || ' minutes')::interval, now(), gen_random_uuid()
+		FROM generate_series(1, 300) g`,
+		`INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
+			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, created_by_membership_id)
+		SELECT md5('pkb' || g || '-' || k)::uuid, md5('pkp' || g)::uuid, md5('pk0')::uuid, 'LOT-' || g || '-' || k,
+		       DATE '2025-01-01', DATE '2026-01-31' + (k * 6 || ' months')::interval, 'Maker', 'LIC-1',
+		       1000 + k * 10, 500, 100, now(), now(), gen_random_uuid()
+		FROM generate_series(1, 300) g CROSS JOIN generate_series(0, 4) k`,
+	} {
+		_, err := owner.Exec(ctx, seed)
+		require.NoError(t, err)
+	}
+	seedTail(t, owner, "pk", 1, 5000, 1)
+	sharedPG.Analyze(t, "inventory.products", "inventory.batches")
+	var tenantID uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pk0')::uuid`).Scan(&tenantID))
+	rows, err := owner.Query(ctx, `SELECT md5('pkp' || g)::uuid::text FROM generate_series(15, 300, 15) g`)
+	require.NoError(t, err)
+	asked, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+
+	for name, others := range map[string][]string{
+		"ListProductFacts":  {},
+		"ListProductPrices": productPricesBatchIndexes,
+	} {
+		t.Run(name, func(t *testing.T) { // arch-test:serial — the statements share one seeded company
+			requireKeyProbePlans(t, tenantID, name, map[string]any{
+				"tenant_id": tenantID, "ids": asked, "min_sellable": time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
+			}, others)
+		})
+	}
+}
+
+// requireKeyProbePlans plans the products.sql statement name under a custom and a generic plan in the
+// company's session and requires every products read to be a unique-key probe of an asked id, the other
+// indexes to be exactly others, no Seq Scan and no Sort.
+func requireKeyProbePlans(t *testing.T, tenantID uuid.UUID, name string, named map[string]any, others []string) {
+	t.Helper()
+	ctx := t.Context()
+	productKeys := pgtest.UniqueKeysWith(t, sharedPG.Pool(), "inventory.products", "id")
+	st := pgtest.ShippedStatement(t, "sql/products.sql", name)
+	args := st.Args(t, nil, named)
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
@@ -136,14 +184,14 @@ func TestProductPrices_IsOneIndexedReadUnderCustomAndGenericPlans(t *testing.T) 
 		got, err := plan(tx)
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)
-		productKeys.RequireProbes(t, got, mode+" plan")
-		batchIndexes := slices.DeleteFunc(pgtest.IndexNames(got), func(name string) bool {
-			_, key := productKeys.Indexes[name]
+		productKeys.RequireProbes(t, got, name+" "+mode+" plan")
+		read := slices.DeleteFunc(pgtest.IndexNames(got), func(index string) bool {
+			_, key := productKeys.Indexes[index]
 			return key
 		})
-		require.Equal(t, productPricesBatchIndexes, batchIndexes, "%s plan reads other indexes:\n%s", mode, got)
-		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans a whole table:\n%s", mode, got)
-		require.NotContains(t, got, `"Node Type": "Sort"`, "%s plan sorts:\n%s", mode, got)
+		require.Equal(t, others, read, "%s %s plan reads other indexes:\n%s", name, mode, got)
+		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s %s plan scans a whole table:\n%s", name, mode, got)
+		require.NotContains(t, got, `"Node Type": "Sort"`, "%s %s plan sorts:\n%s", name, mode, got)
 	}
 }
 
