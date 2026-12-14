@@ -26,7 +26,8 @@ func TestMemberIDReads_ProbeEachMemberBesideATail(t *testing.T) {
 	w := newTreeWorld(t)
 	root := w.seedBigTree(t, 5000)
 	tid := w.owner.TenantID
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
