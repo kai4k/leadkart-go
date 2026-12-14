@@ -115,7 +115,10 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 	require.NoError(t, err)
 	// The rows land in the package's shared table, whose statistics every later plan gate reads: they go
 	// away with the test, and the statistics are gathered again without them.
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "dispatch.consignment_notes", Where: `tenant_id IN (SELECT md5('nt' || g)::uuid FROM generate_series(0, 5) g)`})
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one note
+	tail := pgtest.Tail{Seed: "nt", From: 6, To: 5005, Each: 1, Like: pgtest.Company("nt", 0)}
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "dispatch.consignment_notes", Where: `tenant_id IN (SELECT md5('nt' || g)::uuid FROM generate_series(0, 5) g)`},
+		tail.Rows("dispatch.consignment_notes"))
 	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id)
 		SELECT gen_random_uuid(), md5('nt0')::uuid, gen_random_uuid(), md5('nl' || (g % 5000))::uuid,
 		       (ARRAY['pending','dispatched','in_transit','delivered','failed'])[1 + g % 5], 'BlueDart', 1, 1000,
@@ -128,8 +131,7 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 		       now() - (g || ' minutes')::interval, gen_random_uuid()
 		FROM generate_series(1, 20000) g`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE dispatch.consignment_notes`)
-	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, tail, "dispatch.consignment_notes") // and analysed
 	var tenantID uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('nt0')::uuid`).Scan(&tenantID))
 	leads := func(n int) []string {
@@ -161,16 +163,13 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 	}{
 		{"all scope", company, page("", nil), "idx_cn_tenant_created_keyset", "idx_cn_tenant_created_keyset"},
 		{"all scope, by status", company, page("in_transit", nil), "idx_cn_tenant_status_created", "idx_cn_tenant_created_keyset"},
+		// A restricted scope reads each of its leads' newest notes through the lead index, at most a page of
+		// them, under a custom and a generic plan alike: bounded by the scope, never a walk of the company's
+		// keyset filtered by lead (lane ST: a generic plan priced that walk as a few rows beside the tail).
 		{"own scope", ofLeads, page("", own), "idx_cn_tenant_lead_created", "idx_cn_tenant_lead_created"},
-		// An open status (in transit) is inside idx_cn_tenant_lead_open's predicate, which a custom plan
-		// can prove: the page reads the scope's open notes only (review FG-M2, re-pinned on its merits).
-		// The generic plan cannot see the status, so it keeps the lead index.
 		{"own scope, by status", ofLeads, page("in_transit", own), "idx_cn_tenant_lead_open", "idx_cn_tenant_lead_created"},
-		// A team that holds most of the company's notes walks the company's keyset (or status keyset)
-		// and filters by lead: the page fills after a few dozen rows, cheaper than reading every note of
-		// 3,000 leads. The generic plan cannot see the array's size and keeps the lead index.
-		{"team scope", ofLeads, page("", team), "idx_cn_tenant_created_keyset", "idx_cn_tenant_lead_created"},
-		{"team scope, by status", ofLeads, page("in_transit", team), "idx_cn_tenant_status_created", "idx_cn_tenant_lead_created"},
+		{"team scope", ofLeads, page("", team), "idx_cn_tenant_lead_created", "idx_cn_tenant_lead_created"},
+		{"team scope, by status", ofLeads, page("in_transit", team), "idx_cn_tenant_lead_open", "idx_cn_tenant_lead_created"},
 	}
 	for _, tc := range cases {
 		args := tc.st.Args(t, nil, tc.named)
@@ -190,6 +189,38 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 			// the plan text binds the 3,000 ids of a team: name the indexes, not the whole plan
 			assert.Equal(t, []string{p.want}, pgtest.IndexNames(got), "%s (%s) reads another index than its own", tc.name, p.mode)
 			assert.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s (%s) scans the whole table", tc.name, p.mode)
+			if tc.st.SQL == ofLeads.SQL {
+				sorts := 1
+				if p.want != "idx_cn_tenant_lead_created" {
+					sorts = 2
+				}
+				requireReadsPerLead(t, got, p.want, sorts, tc.name+" ("+p.mode+")")
+			}
 		}
 	}
+}
+
+// requireReadsPerLead requires a restricted read to take the notes one lead at a time: every read of the
+// table an Index Scan of index fixing the company and the lead by equality. The page index
+// (idx_cn_tenant_lead_created) yields each lead's notes newest first, so a page's only Sort is its own over
+// the leads' rows; the open notes' indexes hold no order, so each lead's open rows are sorted too (wantSorts).
+func requireReadsPerLead(t *testing.T, plan, index string, wantSorts int, what string) {
+	t.Helper()
+	reads, sorts := 0, 0
+	pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+		if n.NodeType == "Sort" || n.NodeType == "Incremental Sort" {
+			sorts++
+		}
+		if n.Relation != "consignment_notes" && n.IndexName == "" {
+			return
+		}
+		reads++
+		assert.Equal(t, "Index Scan", n.NodeType, "%s reads the notes by %s %s, not one lead at a time", what, n.NodeType, n.IndexName)
+		assert.Equal(t, index, n.IndexName, "%s reads the notes through another index", what)
+		for _, col := range []string{"tenant_id = ", "customer_lead_id = "} {
+			assert.Contains(t, n.IndexCond, col, "%s reads %s without fixing %s", what, n.IndexName, col)
+		}
+	})
+	assert.Equal(t, 1, reads, "%s reads the notes once per lead, through one scan", what)
+	assert.Equal(t, wantSorts, sorts, "%s sorts what its index already orders", what)
 }

@@ -45,10 +45,13 @@ type HomeDispatchCountsRow struct {
 // (customer_lead_id, RG2-I2), so a restricted scope binds its lead ids in Dispatch's own
 // statement, like the C-3 list: no order lookup. Two statements per read, never one
 // `NOT $restrict OR ...` catch-all (a generic plan could not use the lead index behind it).
-// The whole company reads its open notes through idx_cn_tenant_status_created. A scope reads
-// either the company's open notes through it, filtered by lead (bounded by the open queue), or
-// the scope's notes through idx_cn_tenant_lead_created (bounded by the scope): the planner
-// breaks that tie per statistics, and the plan gate allows exactly those two, custom and generic.
+// The whole company counts its open notes (through idx_cn_tenant_status_created or idx_cn_tenant_lead_open:
+// both read exactly those) and lists its rows through
+// the partial index of each row's statuses, in the listed order (idx_cn_tenant_road_expected,
+// idx_cn_tenant_waiting_created): bounded by its live work, never its history. A scope counts its leads'
+// open notes through idx_cn_tenant_lead_open (the company and the leads fixed) and lists its rows by naming
+// each lead's road or waiting notes by the lead, in the listed order (idx_cn_tenant_lead_road, idx_cn_tenant_lead_waiting;
+// the company checked outside; lane ST).
 // What waits to be sent (a note still pending, being dispatched, or whose last attempt failed) and what is on the road, with how many of each are late: a waiting
 // note is late once it has waited past send_cutoff, a note on the road once its expected
 // delivery date is before now. The whole company.
@@ -89,7 +92,8 @@ type HomeDispatchCountsOfLeadsRow struct {
 	Late       int64
 }
 
-// HomeDispatchCounts inside a restricted scope: the notes of the given customer leads.
+// HomeDispatchCounts inside a restricted scope: the notes of the given customer leads, through
+// idx_cn_tenant_lead_open (the company and the leads fixed): bounded by the scope's open notes.
 func (q *Queries) HomeDispatchCountsOfLeads(ctx context.Context, arg HomeDispatchCountsOfLeadsParams) (HomeDispatchCountsOfLeadsRow, error) {
 	row := q.db.QueryRow(ctx, homeDispatchCountsOfLeads,
 		arg.SendCutoff,
@@ -166,18 +170,23 @@ func (q *Queries) HomeRoadRows(ctx context.Context, arg HomeRoadRowsParams) ([]H
 }
 
 const homeRoadRowsOfLeads = `-- name: HomeRoadRowsOfLeads :many
-SELECT id, order_id, customer_lead_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
-FROM   dispatch.consignment_notes
-WHERE  tenant_id = $1
-AND    customer_lead_id = ANY($2::uuid[])
-AND    status IN ('dispatched', 'in_transit')
-ORDER  BY expected_delivery_at ASC NULLS LAST, id
+SELECT n.id, n.order_id, n.customer_lead_id, n.carrier_name, n.docket_number, n.box_count, n.expected_delivery_at, n.dispatched_at, n.created_at
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS lead_id) l
+CROSS  JOIN LATERAL (
+         SELECT c.id, c.order_id, c.customer_lead_id, c.carrier_name, c.docket_number, c.box_count, c.expected_delivery_at, c.dispatched_at, c.created_at
+         FROM   dispatch.consignment_notes c
+         WHERE  c.tenant_id = $2
+         AND    c.customer_lead_id = l.lead_id
+         AND    c.status IN ('dispatched', 'in_transit')
+         ORDER  BY c.expected_delivery_at ASC NULLS LAST, c.id
+         LIMIT  $3) n
+ORDER  BY n.expected_delivery_at ASC NULLS LAST, n.id
 LIMIT  $3
 `
 
 type HomeRoadRowsOfLeadsParams struct {
-	TenantID pgtype.UUID
 	LeadIds  []pgtype.UUID
+	TenantID pgtype.UUID
 	RowLimit int32
 }
 
@@ -193,9 +202,13 @@ type HomeRoadRowsOfLeadsRow struct {
 	CreatedAt          pgtype.Timestamptz
 }
 
-// HomeRoadRows inside a restricted scope: the notes of the given customer leads.
+// HomeRoadRows inside a restricted scope: the notes of the given customer leads. Each lead's open notes are
+// named by the lead alone in a LATERAL (idx_cn_tenant_lead_road, walked in the listed order to at most row_limit;
+// the company is checked outside it, as a row named by its key is), and the rows are the earliest of those:
+// bounded by the scope's open notes under a custom and a generic plan alike, never a walk of the company's
+// road filtered by lead (lane ST). DISTINCT keeps "= ANY"'s de-duplication.
 func (q *Queries) HomeRoadRowsOfLeads(ctx context.Context, arg HomeRoadRowsOfLeadsParams) ([]HomeRoadRowsOfLeadsRow, error) {
-	rows, err := q.db.Query(ctx, homeRoadRowsOfLeads, arg.TenantID, arg.LeadIds, arg.RowLimit)
+	rows, err := q.db.Query(ctx, homeRoadRowsOfLeads, arg.LeadIds, arg.TenantID, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -282,18 +295,23 @@ func (q *Queries) HomeWaitingRows(ctx context.Context, arg HomeWaitingRowsParams
 }
 
 const homeWaitingRowsOfLeads = `-- name: HomeWaitingRowsOfLeads :many
-SELECT id, order_id, customer_lead_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
-FROM   dispatch.consignment_notes
-WHERE  tenant_id = $1
-AND    customer_lead_id = ANY($2::uuid[])
-AND    status IN ('pending', 'dispatching', 'dispatch_failed')
-ORDER  BY created_at, id
+SELECT n.id, n.order_id, n.customer_lead_id, n.carrier_name, n.docket_number, n.box_count, n.expected_delivery_at, n.dispatched_at, n.created_at
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS lead_id) l
+CROSS  JOIN LATERAL (
+         SELECT c.id, c.order_id, c.customer_lead_id, c.carrier_name, c.docket_number, c.box_count, c.expected_delivery_at, c.dispatched_at, c.created_at
+         FROM   dispatch.consignment_notes c
+         WHERE  c.tenant_id = $2
+         AND    c.customer_lead_id = l.lead_id
+         AND    c.status IN ('pending', 'dispatching', 'dispatch_failed')
+         ORDER  BY c.created_at, c.id
+         LIMIT  $3) n
+ORDER  BY n.created_at, n.id
 LIMIT  $3
 `
 
 type HomeWaitingRowsOfLeadsParams struct {
-	TenantID pgtype.UUID
 	LeadIds  []pgtype.UUID
+	TenantID pgtype.UUID
 	RowLimit int32
 }
 
@@ -309,9 +327,10 @@ type HomeWaitingRowsOfLeadsRow struct {
 	CreatedAt          pgtype.Timestamptz
 }
 
-// HomeWaitingRows inside a restricted scope: the notes of the given customer leads.
+// HomeWaitingRows inside a restricted scope: the notes of the given customer leads, read per lead through
+// idx_cn_tenant_lead_waiting as HomeRoadRowsOfLeads reads them (lane ST).
 func (q *Queries) HomeWaitingRowsOfLeads(ctx context.Context, arg HomeWaitingRowsOfLeadsParams) ([]HomeWaitingRowsOfLeadsRow, error) {
-	rows, err := q.db.Query(ctx, homeWaitingRowsOfLeads, arg.TenantID, arg.LeadIds, arg.RowLimit)
+	rows, err := q.db.Query(ctx, homeWaitingRowsOfLeads, arg.LeadIds, arg.TenantID, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}

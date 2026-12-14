@@ -8,10 +8,13 @@
 -- (customer_lead_id, RG2-I2), so a restricted scope binds its lead ids in Dispatch's own
 -- statement, like the C-3 list: no order lookup. Two statements per read, never one
 -- `NOT $restrict OR ...` catch-all (a generic plan could not use the lead index behind it).
--- The whole company reads its open notes through idx_cn_tenant_status_created. A scope reads
--- either the company's open notes through it, filtered by lead (bounded by the open queue), or
--- the scope's notes through idx_cn_tenant_lead_created (bounded by the scope): the planner
--- breaks that tie per statistics, and the plan gate allows exactly those two, custom and generic.
+-- The whole company counts its open notes (through idx_cn_tenant_status_created or idx_cn_tenant_lead_open:
+-- both read exactly those) and lists its rows through
+-- the partial index of each row's statuses, in the listed order (idx_cn_tenant_road_expected,
+-- idx_cn_tenant_waiting_created): bounded by its live work, never its history. A scope counts its leads'
+-- open notes through idx_cn_tenant_lead_open (the company and the leads fixed) and lists its rows one lead at
+-- a time, each lead's road or waiting notes in the listed order (idx_cn_tenant_lead_road,
+-- idx_cn_tenant_lead_waiting; lane ST).
 
 -- name: HomeDispatchCounts :one
 -- What waits to be sent (a note still pending, being dispatched, or whose last attempt failed) and what is on the road, with how many of each are late: a waiting
@@ -26,7 +29,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    status IN ('pending', 'dispatching', 'dispatch_failed', 'dispatched', 'in_transit');
 
 -- name: HomeDispatchCountsOfLeads :one
--- HomeDispatchCounts inside a restricted scope: the notes of the given customer leads.
+-- HomeDispatchCounts inside a restricted scope: the notes of the given customer leads, through
+-- idx_cn_tenant_lead_open (the company and the leads fixed): bounded by the scope's open notes.
 SELECT (count(*) FILTER (WHERE status IN ('pending', 'dispatching', 'dispatch_failed')))::bigint AS to_send,
        (count(*) FILTER (WHERE status IN ('pending', 'dispatching', 'dispatch_failed') AND created_at < sqlc.arg('send_cutoff')::timestamptz))::bigint AS to_send_over,
        (count(*) FILTER (WHERE status IN ('dispatched', 'in_transit')))::bigint AS on_road,
@@ -47,13 +51,22 @@ ORDER  BY expected_delivery_at ASC NULLS LAST, id
 LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeRoadRowsOfLeads :many
--- HomeRoadRows inside a restricted scope: the notes of the given customer leads.
-SELECT id, order_id, customer_lead_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
-FROM   dispatch.consignment_notes
-WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[])
-AND    status IN ('dispatched', 'in_transit')
-ORDER  BY expected_delivery_at ASC NULLS LAST, id
+-- HomeRoadRows inside a restricted scope: the notes of the given customer leads. Each lead's notes on the road
+-- are read in a LATERAL through idx_cn_tenant_lead_road, the lead's road in the listed order, at most row_limit
+-- of them, and the rows are the earliest of those: bounded by the scope's open notes under a custom and a
+-- generic plan alike, never a walk of the company's road filtered by lead (lane ST). DISTINCT keeps "= ANY"'s
+-- de-duplication.
+SELECT n.id, n.order_id, n.customer_lead_id, n.carrier_name, n.docket_number, n.box_count, n.expected_delivery_at, n.dispatched_at, n.created_at
+FROM   (SELECT DISTINCT unnest(sqlc.arg('lead_ids')::uuid[]) AS lead_id) l
+CROSS  JOIN LATERAL (
+         SELECT c.id, c.order_id, c.customer_lead_id, c.carrier_name, c.docket_number, c.box_count, c.expected_delivery_at, c.dispatched_at, c.created_at
+         FROM   dispatch.consignment_notes c
+         WHERE  c.tenant_id = sqlc.arg('tenant_id')
+         AND    c.customer_lead_id = l.lead_id
+         AND    c.status IN ('dispatched', 'in_transit')
+         ORDER  BY c.expected_delivery_at ASC NULLS LAST, c.id
+         LIMIT  sqlc.arg('row_limit')) n
+ORDER  BY n.expected_delivery_at ASC NULLS LAST, n.id
 LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeWaitingRows :many
@@ -66,11 +79,17 @@ ORDER  BY created_at, id
 LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeWaitingRowsOfLeads :many
--- HomeWaitingRows inside a restricted scope: the notes of the given customer leads.
-SELECT id, order_id, customer_lead_id, carrier_name, docket_number, box_count, expected_delivery_at, dispatched_at, created_at
-FROM   dispatch.consignment_notes
-WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[])
-AND    status IN ('pending', 'dispatching', 'dispatch_failed')
-ORDER  BY created_at, id
+-- HomeWaitingRows inside a restricted scope: the notes of the given customer leads, read per lead through
+-- idx_cn_tenant_lead_waiting as HomeRoadRowsOfLeads reads them (lane ST).
+SELECT n.id, n.order_id, n.customer_lead_id, n.carrier_name, n.docket_number, n.box_count, n.expected_delivery_at, n.dispatched_at, n.created_at
+FROM   (SELECT DISTINCT unnest(sqlc.arg('lead_ids')::uuid[]) AS lead_id) l
+CROSS  JOIN LATERAL (
+         SELECT c.id, c.order_id, c.customer_lead_id, c.carrier_name, c.docket_number, c.box_count, c.expected_delivery_at, c.dispatched_at, c.created_at
+         FROM   dispatch.consignment_notes c
+         WHERE  c.tenant_id = sqlc.arg('tenant_id')
+         AND    c.customer_lead_id = l.lead_id
+         AND    c.status IN ('pending', 'dispatching', 'dispatch_failed')
+         ORDER  BY c.created_at, c.id
+         LIMIT  sqlc.arg('row_limit')) n
+ORDER  BY n.created_at, n.id
 LIMIT  sqlc.arg('row_limit');
