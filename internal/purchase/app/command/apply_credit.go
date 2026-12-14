@@ -5,11 +5,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
@@ -128,7 +127,7 @@ func (h ApplyCreditHandler) useSource(ctx context.Context, cmd ApplyCreditComman
 		})
 	case creditapplication.SourceDebitNote:
 		return h.notes.UpdateByID(ctx, cmd.TenantID, debitnote.ID(cmd.SourceID), func(d *debitnote.DebitNote) (bool, error) {
-			return moveSource(cmd.PartyID, d.SupplierID(), appliedOn, businessDay(d.CreatedAt()), func() error { return d.UseCredit(amount, now) })
+			return moveSource(cmd.PartyID, d.SupplierID(), appliedOn, company.BusinessDay(d.CreatedAt()), func() error { return d.UseCredit(amount, now) })
 		})
 	}
 	return fmt.Errorf("%w: source_kind %q", creditapplication.ErrInvalid, cmd.SourceKind)
@@ -146,9 +145,4 @@ func moveSource(partyID, supplierID string, appliedOn, documentDate time.Time, u
 		return false, err
 	}
 	return true, nil
-}
-
-// businessDay is the company's business day at the instant t (the market's offset, as the bills route reads it).
-func businessDay(t time.Time) time.Time {
-	return expiry.BusinessDay(t, commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes)
 }

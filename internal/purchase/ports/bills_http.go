@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -14,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 )
 
 // billRoutes registers the supplier bills:
@@ -131,17 +130,11 @@ func (s server) listBills(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, listOf(page, billRowDto))
 }
 
-// businessToday is the business day of now: the date at the market default offset of the company policy
-// (commercepolicy's defaults, the one source of that number; IST for an Indian company).
-func businessToday(now time.Time) time.Time {
-	return expiry.BusinessDay(now, commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes)
-}
-
 // today is the day the payables are aged at: the business day, or the date the caller passes as ?as_of=.
 func (s server) today(w http.ResponseWriter, r *http.Request) (time.Time, bool) {
 	raw := r.URL.Query().Get("as_of")
 	if raw == "" {
-		return businessToday(s.a.Now()), true
+		return company.BusinessDay(s.a.Now()), true
 	}
 	d, ok := dateField(w, "as_of", raw)
 	return d, ok && !d.IsZero()
@@ -149,7 +142,7 @@ func (s server) today(w http.ResponseWriter, r *http.Request) (time.Time, bool) 
 
 // notAfterToday refuses a document date after the business day (PUR-M6): 422 date_in_future.
 func (s server) notAfterToday(w http.ResponseWriter, field string, d time.Time) bool {
-	if d.After(businessToday(s.a.Now())) {
+	if d.After(company.BusinessDay(s.a.Now())) {
 		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeDateInFuture, map[string][]string{field: {"after today"}})
 		return false
 	}

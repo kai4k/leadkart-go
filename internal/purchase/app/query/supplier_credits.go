@@ -6,9 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
@@ -70,7 +69,7 @@ func (h GetSupplierCreditsHandler) Handle(ctx context.Context, q GetSupplierCred
 	out := SupplierCredits{Credits: make([]SupplierCredit, 0, len(credits))}
 	for _, c := range credits {
 		if c.SourceKind == creditapplication.SourceDebitNote {
-			c.Date = businessDay(c.CreatedAt)
+			c.Date = company.BusinessDay(c.CreatedAt)
 		}
 		out.CreditToApplyPaise += c.AvailablePaise
 		out.Credits = append(out.Credits, c)
@@ -79,10 +78,4 @@ func (h GetSupplierCreditsHandler) Handle(ctx context.Context, q GetSupplierCred
 		return cmp.Or(a.Date.Compare(b.Date), cmp.Compare(a.SourceID, b.SourceID))
 	})
 	return out, nil
-}
-
-// businessDay is the company's business day at the instant t: the market offset of the company policy, the same
-// day the apply command dates a debit note by (its applied_before_document rule).
-func businessDay(t time.Time) time.Time {
-	return expiry.BusinessDay(t, commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes)
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 )
 
@@ -67,7 +68,7 @@ func (s server) applyCredit(w http.ResponseWriter, r *http.Request) {
 	}
 	src := command.SourceRef{Kind: creditapplication.SourceKind(req.SourceKind), ID: sourceID}
 	err := s.a.Commands.ApplyCredit.Handle(r.Context(), command.ApplyCreditCommand{TenantID: tid, Author: author, PartyID: partyID,
-		SourceKind: src.Kind, SourceID: src.ID, AppliedOn: appliedOn, Today: businessToday(s.a.Now()), Lines: lines})
+		SourceKind: src.Kind, SourceID: src.ID, AppliedOn: appliedOn, Today: company.BusinessDay(s.a.Now()), Lines: lines})
 	s.answerSource(w, r, tid, "apply credit", err, src)
 }
 
@@ -90,7 +91,7 @@ func (s server) reverseCreditApplication(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	src, err := s.a.Commands.ReverseCreditApplication.Handle(r.Context(), command.ReverseCreditApplicationCommand{TenantID: tid, Author: author,
-		ApplicationID: creditapplication.ID(id), Reason: req.Reason, Today: businessToday(s.a.Now())})
+		ApplicationID: creditapplication.ID(id), Reason: req.Reason, Today: company.BusinessDay(s.a.Now())})
 	s.answerSource(w, r, tid, "reverse credit application", err, src)
 }
 

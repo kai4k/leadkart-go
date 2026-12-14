@@ -25,7 +25,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -371,17 +370,7 @@ func TestCreditApplicationReads_UseTheirKeysUnderCustomAndGenericPlans(t *testin
 		}},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/credit_applications.sql", tc.name)
-		args := st.Args(t, nil, tc.named)
-		for mode, plan := range map[string]func(pgx.Tx) (string, error){
-			"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
-			"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
-		} {
-			dbtx, err := purchasePool(t).Begin(ctx)
-			require.NoError(t, err)
-			rlstest.SetSessionTenant(t, ctx, dbtx, tid)
-			got, err := plan(dbtx)
-			require.NoError(t, dbtx.Rollback(ctx))
-			require.NoError(t, err)
+		for mode, got := range planBoth(t, st, tid, st.Args(t, nil, tc.named)) {
 			what := tc.name + " " + mode
 			tc.check(t, got, what)
 			require.Empty(t, seqScanned(got), "%s scans sequentially:\n%s", what, got)

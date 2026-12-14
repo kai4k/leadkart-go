@@ -16,8 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/riverqueue/river"
 
-	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
-	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
 
@@ -71,12 +70,6 @@ type DueScanRepo interface {
 	EmitIfNew(ctx context.Context, tenantID uuid.UUID, kind string, subjectID uuid.UUID, key string, evt integrationevents.Event) (bool, error)
 }
 
-// businessDayOffsetMinutes is the business day the scan judges dates on: the market default of the
-// company policy (commercepolicy's defaults), the one source of that number.
-func businessDayOffsetMinutes() int {
-	return commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes
-}
-
 // Scanner raises the purchase alerts of one company.
 type Scanner struct {
 	repo DueScanRepo
@@ -94,7 +87,7 @@ func NewScanner(repo DueScanRepo, now func() time.Time) *Scanner {
 // Scan raises the late-order and due-bill alerts of one company, once per business day each.
 func (s *Scanner) Scan(ctx context.Context, tid uuid.UUID) (int, error) {
 	at := s.now().UTC()
-	today := expiry.BusinessDay(at, businessDayOffsetMinutes())
+	today := company.BusinessDay(at)
 	key := "day:" + today.Format(time.DateOnly)
 	late, err := s.repo.ListLateOrders(ctx, tid, today)
 	if err != nil {
@@ -189,7 +182,7 @@ type dailySchedule struct{}
 
 // Next returns the next 00:40 business-day time after t.
 func (dailySchedule) Next(t time.Time) time.Time {
-	loc := time.FixedZone("business", businessDayOffsetMinutes()*60)
+	loc := time.FixedZone("business", company.BusinessDayOffsetMinutes()*60)
 	l := t.In(loc)
 	next := time.Date(l.Year(), l.Month(), l.Day(), 0, 40, 0, 0, loc)
 	if !next.After(l) {

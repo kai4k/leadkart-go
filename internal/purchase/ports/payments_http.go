@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 )
@@ -107,7 +108,7 @@ func (s server) cancelPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := s.a.Commands.CancelPayment.Handle(r.Context(), command.CancelPaymentCommand{TenantID: tid, Author: author, PaymentID: payment.ID(id),
-		Reason: req.Reason, Today: businessToday(s.a.Now())})
+		Reason: req.Reason, Today: company.BusinessDay(s.a.Now())})
 	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Payments.Read, "cancel payment", err, func(ctx context.Context) (PaymentDto, error) {
 		return s.readPayment(ctx, tid, id)
 	})

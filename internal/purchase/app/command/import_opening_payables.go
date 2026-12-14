@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
@@ -145,7 +146,7 @@ func (h ImportOpeningPayablesHandler) decide(ctx context.Context, cmd ImportOpen
 	out := bulkimport.Triage(bulkimport.KindOpeningPayables, bulkimport.TriageImport(req.ImportID, retry), rows, known, req.AssumeKeys[bulkimport.KindOpeningPayables])
 	// The business day is the market's (its UTC offset is MARKET data, not a company setting: the policy's
 	// default is every company's), as the bills route reads it.
-	today := businessDay(now)
+	today := company.BusinessDay(now)
 	drafts, err := h.link(ctx, cmd.TenantID, req, out, today)
 	if err != nil {
 		return nil, nil, nil, err

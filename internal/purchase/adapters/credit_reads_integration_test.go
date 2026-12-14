@@ -183,3 +183,53 @@ func TestSupplierCredits_SumsEveryKindOfCredit(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, onAccount, got.CreditToApplyPaise, "the credit to apply is purchase.supplier_on_account_paise")
 }
+
+// A debit note written at 20:00 UTC on 30 November is dated 1 December, the company's business day (IST): the date
+// a supplier's credits show for it is the date the apply command holds an application against. Applied the day
+// before, it is refused applied_before_document; applied on the date shown, it lands.
+func TestSupplierCredits_ANotesDateIsTheDateTheApplyChecks(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	note := b.shortNote(1, time.Date(2026, 11, 30, 20, 0, 0, 0, time.UTC))
+	billID := b.billOwing(1, 50_000)
+
+	got, err := query.NewGetSupplierCreditsHandler(adapters.NewSupplierRepository(purchasePool(t), b.tx), adapters.CreditReader{Reader: b.reader}).
+		Handle(ctx, query.GetSupplierCreditsQuery{TenantID: b.tid, SupplierID: b.supplier})
+	require.NoError(t, err)
+	require.Len(t, got.Credits, 1)
+	shown := got.Credits[0].Date
+	require.Equal(t, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), shown, "the note's business day")
+
+	apply := func(on time.Time) error {
+		return b.applyCredit(b.tx).Handle(ctx, command.ApplyCreditCommand{TenantID: b.tid, Author: creditapplication.Author{MembershipID: b.actor},
+			PartyID: b.supplier.String(), SourceKind: creditapplication.SourceDebitNote, SourceID: note.ID().String(), AppliedOn: on, Today: creditDay,
+			Lines: []creditapplication.Line{{TargetKind: creditapplication.TargetBill, TargetID: billID.String(), AmountPaise: 1_000}}})
+	}
+	require.ErrorIs(t, apply(shown.AddDate(0, 0, -1)), creditapplication.ErrAppliedBeforeDocument, "the day before the date shown")
+	require.NoError(t, apply(shown), "on the date shown")
+}
+
+// An opening credit applied to a bill reads its own number as the source's (an on-account payment of the old
+// books, "PMT-3"), no series number, in each of the three lists.
+func TestCreditApplicationLists_AnOpeningCreditNamesItsNumber(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	opening, err := b.onAccount(b.supplier, "PMT-3", "2026-03-05", -2_000)
+	require.NoError(t, err)
+	billID := b.billOwing(1, 8_000)
+	require.NoError(t, b.applyCredit(b.tx).Handle(ctx, command.ApplyCreditCommand{TenantID: b.tid, Author: creditapplication.Author{MembershipID: b.actor},
+		PartyID: b.supplier.String(), SourceKind: creditapplication.SourceOpening, SourceID: opening.String(), Today: creditDay,
+		Lines: []creditapplication.Line{{TargetKind: creditapplication.TargetBill, TargetID: billID.String(), AmountPaise: 1_500}}}))
+
+	for _, f := range []query.CreditApplicationFilter{{PartyID: b.supplier.String()}, {SourceID: opening.String()}, {TargetID: billID.String()}} {
+		rows := b.creditList(f, query.Page{PageSize: 50}).Items
+		require.Len(t, rows, 1, "%+v", f)
+		got := rows[0]
+		require.Equal(t, creditapplication.SourceOpening, got.SourceKind)
+		require.Equal(t, opening.String(), got.SourceID)
+		require.Equal(t, "PMT-3", got.SourceRef, "the opening payable's own number")
+		require.Zero(t, got.SourceSeq, "an opening payable has no series number")
+		require.Contains(t, got.TargetRef, "INV/")
+		require.Equal(t, int64(1_500), got.AmountPaise)
+	}
+}

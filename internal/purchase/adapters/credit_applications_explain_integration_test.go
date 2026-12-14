@@ -18,7 +18,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 )
 
@@ -81,26 +80,6 @@ func creditGateRows(seed string, tail pgtest.Tail, tables ...string) []pgtest.Ro
 // copied from the gate's first company.
 func creditTail(seed string) pgtest.Tail {
 	return pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-}
-
-// planBoth plans st with args in a tenant transaction of tid, as a custom and as a generic plan.
-func planBoth(t *testing.T, st pgtest.Statement, tid string, args []any) map[string]string {
-	t.Helper()
-	ctx := t.Context()
-	out := map[string]string{}
-	for mode, plan := range map[string]func(pgx.Tx) (string, error){
-		"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
-		"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
-	} {
-		dbtx, err := purchasePool(t).Begin(ctx)
-		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, dbtx, tid)
-		got, err := plan(dbtx)
-		require.NoError(t, dbtx.Rollback(ctx))
-		require.NoError(t, err)
-		out[mode] = got
-	}
-	return out
 }
 
 // requireIndexReads requires every index read of the plan to be through one of want, each of them read, with
