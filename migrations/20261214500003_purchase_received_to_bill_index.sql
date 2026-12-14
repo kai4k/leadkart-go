@@ -8,7 +8,7 @@
 -- (TestPurchaseListPages_ReadTheirPageInOrder, red on a Filter in a walk). The index below carries the list's
 -- whole condition as its predicate, so every row the walk reads is one the page keeps; it replaces
 -- idx_purchase_grn_to_bill, which nothing else reads. A supplier's receipts to bill walk
--- idx_purchase_grn_supplier_received_to_bill (migration 20261214500002), the same predicate.
+-- idx_purchase_grn_supplier_received_to_bill (migration 20261214500001), the same predicate.
 --
 -- Pre-launch: plain CREATE INDEX, nothing to backfill.
 

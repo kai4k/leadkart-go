@@ -25,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 )
 
 // ADR 0038 for Purchase (lane PL, controller ruling 2026-12-14): every list reads its page through an index
@@ -37,8 +38,12 @@ import (
 //   - One supplier's documents, and a supplier search's, are walked a LIMIT 1 seek at a time down each
 //     supplier's index (a recursive walk, at most a page of steps a supplier; fix round 1, C-1): the planner
 //     prices one supplier's rows at its table frequency times the company's share, a few tens for a supplier
-//     with pages of them, and chose to read them all and sort them; a LIMIT 1 seek walks at any estimate. The
-//     only sort orders the walked keys (at most suppliers x page), and the page is read back by its keys.
+//     with pages of them, and chose to read them all and sort them. Each seek binds the supplier as a
+//     parameter, so every supplier shares one parameterised plan, priced at the average supplier's per-seek
+//     estimate: gated here at this seed's (1 row a seek) and in
+//     TestPurchaseSupplierSeeks_WalkAtDenserEstimates at a denser seed's (3 to 6 rows); a higher estimate
+//     favours the walk (the LIMIT discounts it). The only sort orders the walked keys (at most suppliers x
+//     page), and the page is read back by its keys.
 //   - No read covers the company's or a supplier's whole history to answer one page, and nothing is read by
 //     a sequential scan.
 //
@@ -159,92 +164,52 @@ func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
 	// pk0's other suppliers with documents and ten more
 	var broad []string
 	require.NoError(t, owner.QueryRow(ctx, `SELECT array_agg(md5('sup' || (1 + 5 * k))::uuid::text ORDER BY k) FROM generate_series(0, 49) k`).Scan(&broad))
-	farFuture := time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 	today := time.Now().UTC()
-	page := func(extra map[string]any) map[string]any {
-		m := map[string]any{"tenant_id": tid, "cursor_created_at": farFuture, "cursor_id": "ffffffff-ffff-ffff-ffff-ffffffffffff", "row_limit": 51}
-		for k, v := range extra {
-			m[k] = v
-		}
-		return m
-	}
-	payables := func(extra map[string]any) map[string]any {
-		m := map[string]any{"tenant_id": tid, "today": today, "cursor_due_on": time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC),
-			"cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51, "missing_bill_number": false}
-		for k, v := range extra {
-			m[k] = v
-		}
-		return m
-	}
+	page := func(extra map[string]any) map[string]any { return pageArgs(tid, extra) }
+	payables := func(extra map[string]any) map[string]any { return payablesArgs(tid, today, extra) }
 	suppliers := func(extra map[string]any) map[string]any {
 		return page(mergeArgs(map[string]any{"active_filter": "", "kind": "", "missing": "", "restrict_ids": false, "ids": []string{}}, extra))
 	}
-	const (
-		tenant   = "tenant_id = "
-		keyset   = "ROW(created_at, id) < "
-		bySup    = "supplier_id = "
-		byWorker = "job_worker_id = "
-		byNumber = "number_seq = "
-		dueAfter = "ROW(due_on, id) > "
-	)
-	// seeks is a walk of a supplier index, each step a LIMIT 1 seek bounded by terms, and the page read back by
-	// the document's key (pkey; "" when the walk carries its columns)
-	seeks := func(index, pkey string, terms ...string) reads {
-		r := reads{index: append([]string{tenant}, terms...)}
-		if pkey != "" {
-			r[pkey] = []string{"id = "}
-		}
-		return r
-	}
-	of := func(ids ...string) []string { return ids }
-	const (
-		poKey  = "purchase_orders_pkey"
-		grnKey = "goods_receipts_pkey"
-		billKy = "bills_pkey"
-		payKey = "supplier_payments_pkey"
-		dnKey  = "debit_notes_pkey"
-		jwKey  = "jobwork_challans_pkey"
-	)
 	cases := []listCase{
-		{"suppliers", "sql/suppliers.sql", "ListSuppliersPage", suppliers(nil), reads{"idx_purchase_suppliers_tenant_created": {tenant, keyset}}, walk},
+		{"suppliers", "sql/suppliers.sql", "ListSuppliersPage", suppliers(nil), reads{"idx_purchase_suppliers_tenant_created": {byTenant, keyset}}, walk},
 		{"suppliers named by a search", "sql/suppliers.sql", "ListSuppliersPage", suppliers(map[string]any{"restrict_ids": true, "ids": []string{big}}), reads{"suppliers_pkey": {"id = ANY"}}, bounded},
 		// a filter of the supplier list walks the company's suppliers in page order: the master list, which the pickers
 		// read whole (ListSupplierOptions), not a history; a kind reads its own rows (a rare kind is a few)
-		{"inactive suppliers", "sql/suppliers.sql", "ListSuppliersPage", suppliers(map[string]any{"active_filter": "inactive"}), reads{"idx_purchase_suppliers_tenant_created": {tenant, keyset}}, walk},
-		{"manufacturers", "sql/suppliers.sql", "ListSuppliersPage", suppliers(map[string]any{"kind": "manufacturer"}), reads{"idx_purchase_suppliers_tenant_kind_created": {tenant, "kind = "}}, bounded},
-		{"other suppliers", "sql/suppliers.sql", "ListSuppliersPage", suppliers(map[string]any{"kind": "other"}), reads{"idx_purchase_suppliers_tenant_created": {tenant, keyset}}, walk},
-		{"manufacturers without a licence", "sql/suppliers.sql", "ListSuppliersPage", suppliers(map[string]any{"missing": "mfg_licence"}), reads{"idx_purchase_suppliers_tenant_kind_created": {tenant, "kind = "}}, bounded},
-		{"suppliers without a state", "sql/suppliers.sql", "ListSuppliersPage", suppliers(map[string]any{"missing": "state"}), reads{"idx_purchase_suppliers_tenant_created": {tenant, keyset}}, walk},
-		{"materials", "sql/materials.sql", "ListMaterialsPage", page(map[string]any{"active_filter": ""}), reads{"idx_purchase_materials_tenant_created": {tenant, keyset}}, walk},
+		{"inactive suppliers", "sql/suppliers.sql", "ListSuppliersPage", suppliers(map[string]any{"active_filter": "inactive"}), reads{"idx_purchase_suppliers_tenant_created": {byTenant, keyset}}, walk},
+		{"manufacturers", "sql/suppliers.sql", "ListSuppliersPage", suppliers(map[string]any{"kind": "manufacturer"}), reads{"idx_purchase_suppliers_tenant_kind_created": {byTenant, "kind = "}}, bounded},
+		{"other suppliers", "sql/suppliers.sql", "ListSuppliersPage", suppliers(map[string]any{"kind": "other"}), reads{"idx_purchase_suppliers_tenant_created": {byTenant, keyset}}, walk},
+		{"manufacturers without a licence", "sql/suppliers.sql", "ListSuppliersPage", suppliers(map[string]any{"missing": "mfg_licence"}), reads{"idx_purchase_suppliers_tenant_kind_created": {byTenant, "kind = "}}, bounded},
+		{"suppliers without a state", "sql/suppliers.sql", "ListSuppliersPage", suppliers(map[string]any{"missing": "state"}), reads{"idx_purchase_suppliers_tenant_created": {byTenant, keyset}}, walk},
+		{"materials", "sql/materials.sql", "ListMaterialsPage", page(map[string]any{"active_filter": ""}), reads{"idx_purchase_materials_tenant_created": {byTenant, keyset}}, walk},
 
-		{"orders", "sql/purchase_orders.sql", "ListPurchaseOrdersPage", page(nil), reads{"idx_purchase_po_tenant_created": {tenant, keyset}}, walk},
-		{"orders in a common state", "sql/purchase_orders.sql", "ListPurchaseOrdersPage", page(map[string]any{"state": "received"}), reads{"idx_purchase_po_tenant_state_created": {tenant, "state = ", keyset}}, walk},
-		{"orders in a rare state", "sql/purchase_orders.sql", "ListPurchaseOrdersPage", page(map[string]any{"state": "cancelled"}), reads{"idx_purchase_po_tenant_state_created": {tenant, "state = "}}, bounded},
-		{"an order by its number", "sql/purchase_orders.sql", "ListPurchaseOrdersPage", page(map[string]any{"number_seq": 4240}), reads{"purchase_orders_tenant_id_number_seq_key": {tenant, byNumber}}, bounded},
-		{"orders awaiting goods", "sql/purchase_orders.sql", "ListAwaitingOrdersPage", page(nil), reads{"idx_purchase_po_awaiting_created": {tenant, keyset}}, walk},
-		{"an order awaiting goods by its number", "sql/purchase_orders.sql", "ListAwaitingOrdersPage", page(map[string]any{"number_seq": 4240}), reads{"purchase_orders_tenant_id_number_seq_key": {tenant, byNumber}}, bounded},
-		{"receipts", "sql/goods_receipts.sql", "ListGoodsReceiptsPage", page(nil), reads{"idx_purchase_grn_tenant_created": {tenant, keyset}}, walk},
-		{"a receipt by its number", "sql/goods_receipts.sql", "ListGoodsReceiptsPage", page(map[string]any{"number_seq": 4240}), reads{"goods_receipts_tenant_id_number_seq_key": {tenant, byNumber}}, bounded},
-		{"receipts to bill", "sql/goods_receipts.sql", "ListGoodsReceiptsToBillPage", page(nil), reads{"idx_purchase_grn_received_to_bill": {tenant, keyset}}, walk},
-		{"a receipt to bill by its number", "sql/goods_receipts.sql", "ListGoodsReceiptsToBillPage", page(map[string]any{"number_seq": 4240}), reads{"goods_receipts_tenant_id_number_seq_key": {tenant, byNumber}}, bounded},
-		{"bills", "sql/bills.sql", "ListBillsPage", page(nil), reads{"idx_purchase_bills_tenant_created": {tenant, keyset}}, walk},
-		{"a bill by its number", "sql/bills.sql", "ListBillsPage", page(map[string]any{"number_seq": 4240}), reads{"bills_tenant_id_number_seq_key": {tenant, byNumber}}, bounded},
-		{"payments", "sql/payments.sql", "ListSupplierPaymentsPage", page(nil), reads{"idx_purchase_payments_tenant_created": {tenant, keyset}}, walk},
-		{"debit notes", "sql/payments.sql", "ListDebitNotesPage", page(nil), reads{"idx_purchase_dn_tenant_created": {tenant, keyset}}, walk},
-		{"a debit note by its number", "sql/payments.sql", "ListDebitNotesPage", page(map[string]any{"number_seq": 4240}), reads{"debit_notes_tenant_id_number_seq_key": {tenant, byNumber}}, bounded},
-		{"challans", "sql/jobwork.sql", "ListJobworkChallansPage", page(map[string]any{"open_only": false}), reads{"idx_purchase_jw_tenant_created": {tenant, keyset}}, walk},
-		{"open challans", "sql/jobwork.sql", "ListJobworkChallansPage", page(map[string]any{"open_only": true}), reads{"idx_purchase_jw_open_created": {tenant, keyset}}, walk},
-		{"a challan by its number", "sql/jobwork.sql", "ListJobworkChallansPage", page(map[string]any{"open_only": false, "number_seq": 4240}), reads{"jobwork_challans_tenant_id_number_seq_key": {tenant, byNumber}}, bounded},
+		{"orders", "sql/purchase_orders.sql", "ListPurchaseOrdersPage", page(nil), reads{"idx_purchase_po_tenant_created": {byTenant, keyset}}, walk},
+		{"orders in a common state", "sql/purchase_orders.sql", "ListPurchaseOrdersPage", page(map[string]any{"state": "received"}), reads{"idx_purchase_po_tenant_state_created": {byTenant, "state = ", keyset}}, walk},
+		{"orders in a rare state", "sql/purchase_orders.sql", "ListPurchaseOrdersPage", page(map[string]any{"state": "cancelled"}), reads{"idx_purchase_po_tenant_state_created": {byTenant, "state = "}}, bounded},
+		{"an order by its number", "sql/purchase_orders.sql", "ListPurchaseOrdersPage", page(map[string]any{"number_seq": 4240}), reads{"purchase_orders_tenant_id_number_seq_key": {byTenant, byNumber}}, bounded},
+		{"orders awaiting goods", "sql/purchase_orders.sql", "ListAwaitingOrdersPage", page(nil), reads{"idx_purchase_po_awaiting_created": {byTenant, keyset}}, walk},
+		{"an order awaiting goods by its number", "sql/purchase_orders.sql", "ListAwaitingOrdersPage", page(map[string]any{"number_seq": 4240}), reads{"purchase_orders_tenant_id_number_seq_key": {byTenant, byNumber}}, bounded},
+		{"receipts", "sql/goods_receipts.sql", "ListGoodsReceiptsPage", page(nil), reads{"idx_purchase_grn_tenant_created": {byTenant, keyset}}, walk},
+		{"a receipt by its number", "sql/goods_receipts.sql", "ListGoodsReceiptsPage", page(map[string]any{"number_seq": 4240}), reads{"goods_receipts_tenant_id_number_seq_key": {byTenant, byNumber}}, bounded},
+		{"receipts to bill", "sql/goods_receipts.sql", "ListGoodsReceiptsToBillPage", page(nil), reads{"idx_purchase_grn_received_to_bill": {byTenant, keyset}}, walk},
+		{"a receipt to bill by its number", "sql/goods_receipts.sql", "ListGoodsReceiptsToBillPage", page(map[string]any{"number_seq": 4240}), reads{"goods_receipts_tenant_id_number_seq_key": {byTenant, byNumber}}, bounded},
+		{"bills", "sql/bills.sql", "ListBillsPage", page(nil), reads{"idx_purchase_bills_tenant_created": {byTenant, keyset}}, walk},
+		{"a bill by its number", "sql/bills.sql", "ListBillsPage", page(map[string]any{"number_seq": 4240}), reads{"bills_tenant_id_number_seq_key": {byTenant, byNumber}}, bounded},
+		{"payments", "sql/payments.sql", "ListSupplierPaymentsPage", page(nil), reads{"idx_purchase_payments_tenant_created": {byTenant, keyset}}, walk},
+		{"debit notes", "sql/payments.sql", "ListDebitNotesPage", page(nil), reads{"idx_purchase_dn_tenant_created": {byTenant, keyset}}, walk},
+		{"a debit note by its number", "sql/payments.sql", "ListDebitNotesPage", page(map[string]any{"number_seq": 4240}), reads{"debit_notes_tenant_id_number_seq_key": {byTenant, byNumber}}, bounded},
+		{"challans", "sql/jobwork.sql", "ListJobworkChallansPage", page(map[string]any{"open_only": false}), reads{"idx_purchase_jw_tenant_created": {byTenant, keyset}}, walk},
+		{"open challans", "sql/jobwork.sql", "ListJobworkChallansPage", page(map[string]any{"open_only": true}), reads{"idx_purchase_jw_open_created": {byTenant, keyset}}, walk},
+		{"a challan by its number", "sql/jobwork.sql", "ListJobworkChallansPage", page(map[string]any{"open_only": false, "number_seq": 4240}), reads{"jobwork_challans_tenant_id_number_seq_key": {byTenant, byNumber}}, bounded},
 
 		// each arm walks its own payables index to the page; the two pages merge in due-date order
 		{"payables", "sql/bills.sql", "ListPayablesPage", payables(nil),
-			reads{"idx_purchase_bills_payables": {tenant, dueAfter}, "idx_purchase_opening_payables_payables": {tenant, dueAfter}}, walk},
+			reads{"idx_purchase_bills_payables": {byTenant, dueAfter}, "idx_purchase_opening_payables_payables": {byTenant, dueAfter}}, walk},
 		// an ageing bucket is a due-date range of the payables index, not a filter over every open payable
 		{"payables 1 to 15 days past due", "sql/bills.sql", "ListPayablesPage", payables(map[string]any{"min_days_past_due": 1, "max_days_past_due": 15}),
-			reads{"idx_purchase_bills_payables": {tenant, "due_on >= ", "due_on <= ", dueAfter}, "idx_purchase_opening_payables_payables": {tenant, "due_on >= ", "due_on <= ", dueAfter}}, walk},
+			reads{"idx_purchase_bills_payables": {byTenant, "due_on >= ", "due_on <= ", dueAfter}, "idx_purchase_opening_payables_payables": {byTenant, "due_on >= ", "due_on <= ", dueAfter}}, walk},
 		// ?missing=bill_number: only the opening arm reads, through the partial index of the unnumbered bills
 		{"opening bills without a number", "sql/bills.sql", "ListPayablesPage", payables(map[string]any{"missing_bill_number": true}),
-			reads{"idx_purchase_opening_payables_unnumbered": {tenant, dueAfter}}, walk},
+			reads{"idx_purchase_opening_payables_unnumbered": {byTenant, dueAfter}}, walk},
 
 		// a broad supplier search (50 suppliers) walks each one a seek at a time; with a state or open only, each
 		// one's index of that state
@@ -260,44 +225,24 @@ func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
 
 		// ITC-04: an export of one period, bounded by its dates; its rows are the challans' lines, sorted
 		{"ITC-04 goods sent", "sql/jobwork.sql", "Itc04Sent", map[string]any{"tenant_id": tid, "from_date": today.AddDate(0, -1, 0), "to_date": today, "row_limit": 10001},
-			reads{"idx_purchase_jw_tenant_date": {tenant, "challan_date >= ", "challan_date <= "}}, bounded},
+			reads{"idx_purchase_jw_tenant_date": {byTenant, "challan_date >= ", "challan_date <= "}}, bounded},
 		{"ITC-04 goods received", "sql/jobwork.sql", "Itc04ReceivedRows", map[string]any{"tenant_id": tid, "from_date": today.AddDate(0, -1, 0), "to_date": today, "row_limit": 10001},
-			reads{"idx_purchase_jw_tenant_updated": {tenant, "updated_at >= "}}, bounded},
+			reads{"idx_purchase_jw_tenant_updated": {byTenant, "updated_at >= "}}, bounded},
 	}
 	// one supplier's documents, of every size (fix round 1, C-1): supbig (many pages), sup26 and sup76 (150
 	// documents a table, three pages, which the planner estimates at a few tens of rows), supfew (under a
-	// page); each is walked a LIMIT 1 seek at a time, whatever its estimate
+	// page); each is walked a LIMIT 1 seek at a time by one parameterised plan for every supplier, planned at
+	// the average supplier's per-seek estimate (TestPurchaseSupplierSeeks_WalkAtDenserEstimates plans the same
+	// cases at 2 to 10 rows a seek)
 	var mid26, mid76, num string
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('sup26')::uuid::text, md5('sup76')::uuid::text, md5('supnum')::uuid::text`).Scan(&mid26, &mid76, &num))
 	// ?missing=bill_number of one supplier (fix round 1b): the opening walk seeks the supplier's unnumbered
 	// bills by their own partial index, never past its numbered ones (supnum: 600 of them before its 3);
 	// the bills arm reads nothing
-	unnumbered := reads{"idx_purchase_opening_payables_supplier_unnumbered": {tenant, bySup, dueAfter}}
 	cases = append(cases, listCase{"payables without a bill number of supnum", "sql/bills.sql", "ListPayablesPageOfSupplier",
-		payables(map[string]any{"supplier_id": num, "missing_bill_number": true}), unnumbered, seek})
+		payables(map[string]any{"supplier_id": num, "missing_bill_number": true}), unnumberedReads(), seek})
 	for _, sup := range []struct{ name, id string }{{"large supbig", big}, {"mid-size sup26", mid26}, {"mid-size sup76", mid76}, {"small supfew", few}} {
-		cases = append(cases,
-			listCase{"payables without a bill number of the " + sup.name, "sql/bills.sql", "ListPayablesPageOfSupplier",
-				payables(map[string]any{"supplier_id": sup.id, "missing_bill_number": true}), unnumbered, seek},
-			listCase{"orders of the " + sup.name, "sql/purchase_orders.sql", "ListPurchaseOrdersPageOfSuppliers", page(map[string]any{"supplier_ids": of(sup.id)}), seeks("idx_purchase_po_tenant_supplier_created", poKey, bySup, keyset), seek},
-			listCase{"orders in a state of the " + sup.name, "sql/purchase_orders.sql", "ListPurchaseOrdersPageOfSuppliers", page(map[string]any{"state": "received", "supplier_ids": of(sup.id)}), seeks("idx_purchase_po_tenant_supplier_state_created", poKey, bySup, "state = ", keyset), seek},
-			listCase{"orders awaiting goods of the " + sup.name, "sql/purchase_orders.sql", "ListAwaitingOrdersPageOfSuppliers", page(map[string]any{"supplier_ids": of(sup.id)}), seeks("idx_purchase_po_supplier_awaiting", poKey, bySup, keyset), seek},
-			listCase{"receipts of the " + sup.name, "sql/goods_receipts.sql", "ListGoodsReceiptsPageOfSuppliers", page(map[string]any{"supplier_ids": of(sup.id)}), seeks("idx_purchase_grn_tenant_supplier_created", grnKey, bySup, keyset), seek},
-			listCase{"receipts to bill of the " + sup.name, "sql/goods_receipts.sql", "ListGoodsReceiptsToBillPageOfSuppliers", page(map[string]any{"supplier_ids": of(sup.id)}), seeks("idx_purchase_grn_supplier_received_to_bill", grnKey, bySup, keyset), seek},
-			listCase{"bills of the " + sup.name, "sql/bills.sql", "ListBillsPageOfSuppliers", page(map[string]any{"supplier_ids": of(sup.id)}), seeks("idx_purchase_bills_tenant_supplier_created", billKy, bySup, keyset), seek},
-			listCase{"payments of the " + sup.name, "sql/payments.sql", "ListSupplierPaymentsPageOfSuppliers", page(map[string]any{"supplier_ids": of(sup.id)}), seeks("idx_purchase_payments_tenant_supplier_created", payKey, bySup, keyset), seek},
-			listCase{"debit notes of the " + sup.name, "sql/payments.sql", "ListDebitNotesPageOfSuppliers", page(map[string]any{"supplier_ids": of(sup.id)}), seeks("idx_purchase_dn_tenant_supplier_created", dnKey, bySup, keyset), seek},
-			listCase{"challans of the " + sup.name, "sql/jobwork.sql", "ListJobworkChallansPageOfSuppliers", page(map[string]any{"open_only": false, "supplier_ids": of(sup.id)}), seeks("idx_purchase_jw_tenant_worker_created", jwKey, byWorker, keyset), seek},
-			listCase{"open challans of the " + sup.name, "sql/jobwork.sql", "ListJobworkChallansPageOfSuppliers", page(map[string]any{"open_only": true, "supplier_ids": of(sup.id)}), seeks("idx_purchase_jw_worker_open_created", jwKey, byWorker, keyset), seek},
-			listCase{"payables of the " + sup.name, "sql/bills.sql", "ListPayablesPageOfSupplier", payables(map[string]any{"supplier_id": sup.id}),
-				reads{"idx_purchase_bills_supplier_payables": {tenant, bySup, dueAfter}, "idx_purchase_opening_payables_supplier_payables": {tenant, bySup, dueAfter}}, seek},
-			listCase{"payables 1 to 15 days past due of the " + sup.name, "sql/bills.sql", "ListPayablesPageOfSupplier", payables(map[string]any{"supplier_id": sup.id, "min_days_past_due": 1, "max_days_past_due": 15}),
-				reads{"idx_purchase_bills_supplier_payables": {tenant, bySup, "due_on >= ", "due_on <= ", dueAfter}, "idx_purchase_opening_payables_supplier_payables": {tenant, bySup, "due_on >= ", "due_on <= ", dueAfter}}, seek},
-			// a supplier's ledger: each of its four documents walked a seek at a time, the four walks merged
-			listCase{"the statement of the " + sup.name, "sql/bills.sql", "SupplierStatement", page(map[string]any{"supplier_id": sup.id}),
-				reads{"idx_purchase_bills_tenant_supplier_created": {tenant, bySup, keyset}, "idx_purchase_payments_tenant_supplier_created": {tenant, bySup, keyset},
-					"idx_purchase_dn_supplier_statement": {tenant, bySup, keyset}, "idx_purchase_opening_payables_supplier": {tenant, bySup, keyset}}, seek},
-		)
+		cases = append(cases, supplierSeekCases(tid, today, sup.name, sup.id)...)
 	}
 	for _, tc := range cases {
 		requirePage(t, tc, planOf(t, tc, tid, false))
@@ -306,11 +251,11 @@ func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
 	cached := []listCase{
 		// the reorder suggestions probe the items' last purchases; the bills of a receipt probe the link and each bill
 		{"last purchases of items", "sql/summary.sql", "LastPurchasesOfItems", map[string]any{"tenant_id": tid, "kind": "product", "item_ids": []string{item}},
-			reads{"item_last_purchases_pkey": {tenant}}, bounded},
+			reads{"item_last_purchases_pkey": {byTenant}}, bounded},
 		{"bills of a receipt", "sql/bills.sql", "BillsOfReceipt", map[string]any{"tenant_id": tid, "grn_id": grn, "row_limit": 50},
-			reads{"bill_receipts_pkey": {tenant, "goods_receipt_id = "}, "bills_pkey": {"id = "}}, bounded},
+			reads{"bill_receipts_pkey": {byTenant, "goods_receipt_id = "}, "bills_pkey": {"id = "}}, bounded},
 		{"supplier ids by name", "sql/suppliers.sql", "SearchSupplierIDsByName", map[string]any{"tenant_id": tid, "name_prefix": "supplier 12", "row_limit": 51},
-			reads{"idx_purchase_suppliers_tenant_name_key": {tenant, "name_key >= "}}, walk},
+			reads{"idx_purchase_suppliers_tenant_name_key": {byTenant, "name_key >= "}}, walk},
 	}
 	for _, tc := range cached {
 		requirePage(t, tc, planOf(t, tc, tid, false))
@@ -582,11 +527,14 @@ func TestPurchaseListReaders_PlanCustom(t *testing.T) {
 	}
 }
 
-// TestPurchaseSupplierPages_ReadEveryDocumentOnce pins what the supplier walks answer (fix round 1, C-1): one
-// supplier's bills, a search's two suppliers' bills, one supplier's payables (bills and openings by due
-// date) and one job worker's open challans, paged small across many pages, are exactly the documents the
-// owner reads in page order (created_at ties broken by id), each once; a number searched inside a supplier's
-// list is that supplier's document or nothing.
+// TestPurchaseSupplierPages_ReadEveryDocumentOnce pins what the walks answer (fix rounds 1 and 1d), paged
+// small to the end: exactly the documents the owner reads, in page order (created_at or due_on ties broken
+// by id), each once. Read: one supplier's bills, a search's two suppliers' bills, a search inside and outside
+// a supplier, a number inside a supplier's list (its document or nothing); one supplier's statement (the four
+// walks merged: bills, payments, debit notes of every status, openings of every kind, created_at ties within
+// and across the kinds); payables, a bucket's and the bills without a number, of one supplier and of the
+// company; receipts and receipts to bill (every status and billing), of one supplier and of the company;
+// orders in a state and awaiting goods, of one supplier and of the company; one job worker's open challans.
 func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 	ctx := t.Context()
 	pool := purchasePool(t)
@@ -594,31 +542,66 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	var seeded []pgtest.Rows
-	for _, table := range []string{"bills", "opening_payables", "jobwork_challans", "suppliers"} {
+	for _, table := range []string{"bills", "supplier_payments", "debit_notes", "goods_receipts", "purchase_orders", "opening_payables", "jobwork_challans", "suppliers"} {
 		seeded = append(seeded, pgtest.Rows{Table: "purchase." + table, Where: `tenant_id = md5('pw0')::uuid`})
 	}
 	sharedPG.GiveBack(t, seeded...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
-	// three suppliers; document g is supplier g % 3's, two documents a minute (created_at ties)
-	const sup = `md5('pw' || (g % 3))::uuid`
+	// three suppliers; document g of every kind is supplier g % 3's, created two a minute from one fixed time
+	// (created_at ties within a kind, and across the kinds: bill g, payment g, debit note g and opening g
+	// share theirs); due dates around one fixed day (payables past due and not yet due)
+	const (
+		sup  = `md5('pw' || (g % 3))::uuid`
+		at   = `(timestamptz '2026-12-10 06:00:00+00' - ((g / 2) || ' minutes')::interval)`
+		day  = `date '2026-12-10'`
+		kind = `CASE WHEN g <= 3 THEN 'difference' WHEN g % 10 = 1 THEN 'on_account' ELSE 'bill' END`
+	)
 	for _, s := range []string{
 		`INSERT INTO purchase.suppliers (id, tenant_id, name, kind, state_code, is_active, version, created_at, updated_at, created_by_membership_id)
 		   SELECT md5('pw' || g)::uuid, md5('pw0')::uuid, 'Walk ' || g, 'other', '29', true, 0, now(), now(), gen_random_uuid() FROM generate_series(0, 2) g`,
 		`INSERT INTO purchase.bills (id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review, supplier_state, company_state,
 		        lines, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id)
-		   SELECT gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, 'W' || g, 'W' || g, '2026-27', current_date, current_date + (g % 17), 'ok', '29', '29',
+		   SELECT gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, 'W' || g, 'W' || g, '2026-27', ` + day + ` - 30, ` + day + ` + (g % 40) - 20, 'ok', '29', '29',
 		          '[]'::jsonb, 100, 0, 0, 0, 100, CASE WHEN g % 4 = 0 THEN 100 ELSE 0 END, 0, CASE WHEN g % 4 = 0 THEN 0 ELSE 100 END, 0,
-		          now() - ((g / 2) || ' minutes')::interval, now(), gen_random_uuid()
+		          ` + at + `, now(), gen_random_uuid()
 		   FROM generate_series(1, 150) g`,
+		`INSERT INTO purchase.supplier_payments (id, tenant_id, number_seq, supplier_id, amount_paise, method, paid_on, allocations, on_account_paise, created_at, created_by_membership_id)
+		   SELECT gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, 100, 'neft', ` + day + `, '[]'::jsonb, 0, ` + at + `, gen_random_uuid()
+		   FROM generate_series(1, 150) g`,
+		// every status: issued, pending against a bill, pending without one, failed (the statement keeps the first two)
+		`INSERT INTO purchase.debit_notes (id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id,
+		        status, bill_id, failure_code, failed_at, requested_at)
+		   SELECT gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, 'short', '[]'::jsonb, 100, 100, ` + at + `, gen_random_uuid(),
+		          (ARRAY['issued','pending','pending','failed'])[1 + (g / 3) % 4], CASE WHEN (g / 3) % 4 = 1 THEN gen_random_uuid() END,
+		          CASE WHEN (g / 3) % 4 = 3 THEN 'stock' ELSE '' END, CASE WHEN (g / 3) % 4 = 3 THEN ` + at + ` END, ` + at + `
+		   FROM generate_series(1, 150) g`,
+		// every status (received twice as often) and every billing
+		`INSERT INTO purchase.goods_receipts (id, tenant_id, number_seq, supplier_id, supplier_ref, received_on, billing, lines, version, created_at, created_by_membership_id,
+		        status, failure_code, failed_at, requested_at)
+		   SELECT gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, 'CH-' || g, ` + day + `, (ARRAY['unbilled','part_billed','billed'])[1 + (g / 12) % 3],
+		          jsonb_build_array(jsonb_build_object('item_id', md5('item' || g)::uuid::text, 'kind', 'product', 'rate_paise', 100)), 0, ` + at + `, gen_random_uuid(),
+		          (ARRAY['received','received','pending','failed'])[1 + (g / 3) % 4], CASE WHEN (g / 3) % 4 = 3 THEN 'stock' ELSE '' END,
+		          CASE WHEN (g / 3) % 4 = 3 THEN ` + at + ` END, ` + at + `
+		   FROM generate_series(1, 150) g`,
+		`INSERT INTO purchase.purchase_orders (id, tenant_id, number_seq, supplier_id, state, expected_on, lines, total_paise, version, created_at, updated_at, created_by_membership_id)
+		   SELECT gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, (ARRAY['draft','placed','part_received','received','cancelled'])[1 + (g / 3) % 5],
+		          ` + day + ` + g % 30, '[]'::jsonb, 100, 0, ` + at + `, now(), gen_random_uuid()
+		   FROM generate_series(1, 150) g`,
+		// every kind: a difference a supplier, advances on account, bills (one in four without its number, one in
+		// five settled)
 		`INSERT INTO purchase.opening_payables (id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, open_paise, paid_paise, outstanding_paise,
 		        import_id, version, created_at, updated_at, created_by_membership_id)
-		   SELECT gen_random_uuid(), md5('pw0')::uuid, ` + sup + `, 'bill', 'OLD' || g, current_date - 30, current_date + (g % 13) - 5, 30, 100, CASE WHEN g % 5 = 0 THEN 100 ELSE 0 END,
-		          CASE WHEN g % 5 = 0 THEN 0 ELSE 100 END, md5('pwimport')::uuid, 0, now() - (g || ' minutes')::interval, now(), gen_random_uuid()
-		   FROM generate_series(1, 90) g`,
+		   SELECT gen_random_uuid(), md5('pw0')::uuid, ` + sup + `, ` + kind + `,
+		          CASE WHEN g <= 3 OR g % 4 = 3 AND g % 10 <> 1 THEN '' WHEN g % 10 = 1 THEN 'OA' || g ELSE 'OLD' || g END,
+		          ` + day + ` - 30, CASE WHEN g % 10 = 1 AND g > 3 THEN ` + day + ` - 30 ELSE ` + day + ` + (g % 40) - 25 END,
+		          CASE WHEN g % 10 = 1 AND g > 3 THEN 0 ELSE 30 END, CASE WHEN g <= 3 OR g % 10 = 1 THEN -100 ELSE 100 END,
+		          CASE WHEN g % 5 = 0 THEN 100 ELSE 0 END, CASE WHEN g <= 3 OR g % 10 = 1 THEN -100 WHEN g % 5 = 0 THEN 0 ELSE 100 END,
+		          md5('pwimport')::uuid, 0, ` + at + `, now(), gen_random_uuid()
+		   FROM generate_series(1, 300) g`,
 		`INSERT INTO purchase.jobwork_challans (id, tenant_id, number_seq, job_worker_id, challan_date, state, lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
 		   SELECT gen_random_uuid(), md5('pw0')::uuid, g, ` + sup + `, current_date, (ARRAY['open','closed'])[1 + g % 2], '[]'::jsonb, 100, 0,
-		          now() - ((g / 2) || ' minutes')::interval, now(), gen_random_uuid()
+		          ` + at + `, now(), gen_random_uuid()
 		   FROM generate_series(1, 150) g`,
 	} {
 		_, err = owner.Exec(ctx, s)
@@ -653,20 +636,180 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 	require.Equal(t, want(`SELECT id::text FROM purchase.bills WHERE tenant_id = $1 AND number_seq = 7`, tidS), bills(b, query.Search{Number: 7}), "a number inside its supplier's list")
 	require.Empty(t, bills(a, query.Search{Number: 7}), "a number inside another supplier's list")
 
-	payables := collectPages(t, func(p query.Page) (pagination.Page[query.PayableRow], error) {
-		return adapters.BillReader{Reader: base}.Payables(ctx, tid, query.PayablesFilter{Supplier: a, Today: time.Now()}, p)
-	}, func(x query.PayableRow) string { return x.ID })
-	require.Equal(t, want(`SELECT id::text FROM (
-		    SELECT id, due_on FROM purchase.bills WHERE tenant_id = $1 AND supplier_id = $2 AND outstanding_paise > 0
+	// pages is the owner's answer to a list that spans pages (more than one page of 7)
+	pages := func(q string, args ...any) []string {
+		t.Helper()
+		ids := want(q, args...)
+		require.Greater(t, len(ids), 7, "the oracle spans pages")
+		return ids
+	}
+	// the seed ties created_at across the statement's kinds, so its merge is tested at the ties
+	var ties int
+	require.NoError(t, owner.QueryRow(ctx, `SELECT count(*) FROM (
+		    SELECT created_at FROM purchase.bills WHERE tenant_id = $1 AND supplier_id = $2
+		    INTERSECT SELECT created_at FROM purchase.supplier_payments WHERE tenant_id = $1 AND supplier_id = $2
+		    INTERSECT SELECT created_at FROM purchase.opening_payables WHERE tenant_id = $1 AND supplier_id = $2) x`, tidS, a).Scan(&ties))
+	require.Positive(t, ties, "the seed ties created_at across the statement's kinds")
+	statement := collectPages(t, func(p query.Page) (pagination.Page[query.LedgerRow], error) {
+		return adapters.StatementReader{Reader: base}.Statement(ctx, tid, a, p)
+	}, func(x query.LedgerRow) string { return x.DocID })
+	require.Equal(t, pages(`SELECT id::text FROM (
+		    SELECT id, created_at FROM purchase.bills WHERE tenant_id = $1 AND supplier_id = $2
+		    UNION ALL SELECT id, created_at FROM purchase.supplier_payments WHERE tenant_id = $1 AND supplier_id = $2
+		    UNION ALL SELECT id, created_at FROM purchase.debit_notes WHERE tenant_id = $1 AND supplier_id = $2
+		              AND (status = 'issued' OR (status = 'pending' AND bill_id IS NOT NULL))
+		    UNION ALL SELECT id, created_at FROM purchase.opening_payables WHERE tenant_id = $1 AND supplier_id = $2) d`+newest, tidS, a),
+		statement, "one supplier's statement")
+
+	// payables, by due date: a supplier's ($2) or the company's ($2 NULL), due between $3 and $4
+	today := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	payables := func(f query.PayablesFilter) []string {
+		f.Today = today
+		return collectPages(t, func(p query.Page) (pagination.Page[query.PayableRow], error) {
+			return adapters.BillReader{Reader: base}.Payables(ctx, tid, f, p)
+		}, func(x query.PayableRow) string { return x.ID })
+	}
+	const owed = `SELECT id::text FROM (
+		    SELECT id, due_on FROM purchase.bills WHERE tenant_id = $1 AND ($2::uuid IS NULL OR supplier_id = $2) AND outstanding_paise > 0
+		           AND due_on BETWEEN $3::date AND $4::date AND NOT $5::boolean
 		    UNION ALL
-		    SELECT id, due_on FROM purchase.opening_payables WHERE tenant_id = $1 AND supplier_id = $2 AND outstanding_paise > 0) p
-		  ORDER BY due_on, id`, tidS, a), payables, "one supplier's payables")
+		    SELECT id, due_on FROM purchase.opening_payables WHERE tenant_id = $1 AND ($2::uuid IS NULL OR supplier_id = $2) AND outstanding_paise > 0
+		           AND due_on BETWEEN $3::date AND $4::date AND (NOT $5::boolean OR (kind = 'bill' AND number = ''))) p
+		  ORDER BY due_on, id`
+	one, fifteen := 1, 15
+	for _, s := range []struct {
+		name     string
+		supplier any
+		of       string
+	}{{"one supplier's", a, a}, {"the company's", nil, ""}} {
+		require.Equal(t, pages(owed, tidS, s.supplier, "1900-01-01", "9999-01-01", false), payables(query.PayablesFilter{Supplier: s.of}), s.name+" payables")
+		require.Equal(t, pages(owed, tidS, s.supplier, "2026-11-25", "2026-12-09", false),
+			payables(query.PayablesFilter{Supplier: s.of, MinDays: &one, MaxDays: &fifteen}), s.name+" payables 1 to 15 days past due")
+		require.Equal(t, pages(owed, tidS, s.supplier, "1900-01-01", "9999-01-01", true),
+			payables(query.PayablesFilter{Supplier: s.of, Missing: openingpayable.FieldBillNumber}), s.name+" payables without a bill number")
+	}
+
+	// receipts and receipts to bill, orders in a state and awaiting goods: a supplier's ($2) or the company's
+	receipts := func(f query.ReceiptFilter) []string {
+		return collectPages(t, func(p query.Page) (pagination.Page[query.ReceiptRow], error) {
+			return adapters.ReceiptReader{Reader: base}.ListPage(ctx, tid, f, p)
+		}, func(x query.ReceiptRow) string { return x.ID })
+	}
+	orders := func(states []string, supplier string) []string {
+		return collectPages(t, func(p query.Page) (pagination.Page[query.OrderRow], error) {
+			return adapters.OrderReader{Reader: base}.ListPage(ctx, tid, states, supplier, p)
+		}, func(x query.OrderRow) string { return x.ID })
+	}
+	const ofEither = ` AND ($2::uuid IS NULL OR supplier_id = $2)`
+	for _, s := range []struct {
+		name     string
+		supplier any
+		of       string
+	}{{"one supplier's", a, a}, {"the company's", nil, ""}} {
+		require.Equal(t, pages(`SELECT id::text FROM purchase.goods_receipts WHERE tenant_id = $1`+ofEither+newest, tidS, s.supplier),
+			receipts(query.ReceiptFilter{Supplier: s.of}), s.name+" receipts")
+		require.Equal(t, pages(`SELECT id::text FROM purchase.goods_receipts WHERE tenant_id = $1`+ofEither+
+			` AND status = 'received' AND billing IN ('unbilled', 'part_billed')`+newest, tidS, s.supplier),
+			receipts(query.ReceiptFilter{ToBill: true, Supplier: s.of}), s.name+" receipts to bill")
+		require.Equal(t, pages(`SELECT id::text FROM purchase.purchase_orders WHERE tenant_id = $1`+ofEither+` AND state = 'received'`+newest, tidS, s.supplier),
+			orders([]string{"received"}, s.of), s.name+" orders received")
+		require.Equal(t, pages(`SELECT id::text FROM purchase.purchase_orders WHERE tenant_id = $1`+ofEither+` AND state IN ('placed', 'part_received')`+newest, tidS, s.supplier),
+			orders([]string{"placed", "part_received"}, s.of), s.name+" orders awaiting goods")
+	}
 
 	challans := collectPages(t, func(p query.Page) (pagination.Page[query.ChallanRow], error) {
 		return adapters.JobWorkReader{Reader: base}.ListPage(ctx, tid, true, a, p)
 	}, func(x query.ChallanRow) string { return x.ID })
 	require.Equal(t, want(`SELECT id::text FROM purchase.jobwork_challans WHERE tenant_id = $1 AND job_worker_id = $2 AND state = 'open'`+newest, tidS, a),
 		challans, "one job worker's open challans")
+}
+
+// TestPurchaseSupplierSeeks_WalkAtDenserEstimates plans every supplier's seek walk (supplierSeekCases) on a
+// denser seed (fix round 1d, N-1): 1,000 suppliers of 18 documents a table, so the planner prices each LIMIT 1
+// seek at 2 to 10 rows (the gate's seed prices it at 1). Each seek is one parameterised plan for every
+// supplier, planned at the average supplier's per-seek estimate; a higher estimate favours the walk (the
+// LIMIT discounts it), so the walk holds at the gate's estimate and at these.
+func TestPurchaseSupplierSeeks_WalkAtDenserEstimates(t *testing.T) {
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	tables := []string{"bills", "supplier_payments", "debit_notes", "goods_receipts", "purchase_orders", "opening_payables", "jobwork_challans", "suppliers"}
+	var seeded []pgtest.Rows
+	for _, table := range tables {
+		seeded = append(seeded, pgtest.Rows{Table: "purchase." + table, Where: `tenant_id = md5('pd0')::uuid OR tenant_id IN (SELECT md5('pdt' || g)::uuid FROM generate_series(0, 49) g)`})
+	}
+	sharedPG.GiveBack(t, seeded...)
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	// the suppliers of a SaaS table: pd0's and 20,000 of 50 other companies (the page's names are probed by key)
+	// document g is supplier g % 1000's; each supplier's documents split in halves by (g / 1000) % 2 (the to-bill,
+	// the open, the unnumbered, a state), its due dates over the 30 days before today
+	const (
+		sup  = `md5('pd' || (g % 1000))::uuid`
+		at   = `(timestamptz '2026-12-10 06:00:00+00' - (g || ' minutes')::interval)`
+		day  = `date '2026-12-10'`
+		half = `(g / 1000) % 2 = 0`
+		docs = ` FROM generate_series(1, 18000) g`
+	)
+	for _, s := range []string{
+		`INSERT INTO purchase.suppliers (id, tenant_id, name, kind, state_code, is_active, version, created_at, updated_at, created_by_membership_id)
+		   SELECT md5('pd' || g)::uuid, md5('pd0')::uuid, 'Dense ' || g, 'other', '29', true, 0, now(), now(), gen_random_uuid() FROM generate_series(0, 999) g
+		 UNION ALL
+		   SELECT md5('pdx' || g)::uuid, md5('pdt' || (g % 50))::uuid, 'Other ' || g, 'other', '29', true, 0, now(), now(), gen_random_uuid() FROM generate_series(1, 20000) g`,
+		`INSERT INTO purchase.bills (id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review, supplier_state, company_state,
+		        lines, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id)
+		   SELECT gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 'D' || g, 'D' || g, '2026-27', ` + day + ` - 60, ` + day + ` - g % 30, 'ok', '29', '29',
+		          '[]'::jsonb, 100, 0, 0, 0, 100, 0, 0, 100, 0, ` + at + `, now(), gen_random_uuid()` + docs,
+		`INSERT INTO purchase.supplier_payments (id, tenant_id, number_seq, supplier_id, amount_paise, method, paid_on, allocations, on_account_paise, created_at, created_by_membership_id)
+		   SELECT gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 100, 'neft', ` + day + `, '[]'::jsonb, 0, ` + at + `, gen_random_uuid()` + docs,
+		`INSERT INTO purchase.debit_notes (id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id, status, requested_at)
+		   SELECT gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 'short', '[]'::jsonb, 100, 100, ` + at + `, gen_random_uuid(), 'issued', ` + at + docs,
+		`INSERT INTO purchase.goods_receipts (id, tenant_id, number_seq, supplier_id, supplier_ref, received_on, billing, lines, version, created_at, created_by_membership_id, status, requested_at)
+		   SELECT gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, 'CH-' || g, ` + day + `, CASE WHEN ` + half + ` THEN 'unbilled' ELSE 'billed' END,
+		          jsonb_build_array(jsonb_build_object('item_id', md5('item' || g)::uuid::text, 'kind', 'product', 'rate_paise', 100)), 0, ` + at + `, gen_random_uuid(),
+		          'received', ` + at + docs,
+		`INSERT INTO purchase.purchase_orders (id, tenant_id, number_seq, supplier_id, state, expected_on, lines, total_paise, version, created_at, updated_at, created_by_membership_id)
+		   SELECT gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, CASE WHEN ` + half + ` THEN 'received' ELSE 'placed' END, ` + day + `, '[]'::jsonb, 100, 0, ` + at + `, now(), gen_random_uuid()` + docs,
+		`INSERT INTO purchase.opening_payables (id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, open_paise, paid_paise, outstanding_paise,
+		        import_id, version, created_at, updated_at, created_by_membership_id)
+		   SELECT gen_random_uuid(), md5('pd0')::uuid, ` + sup + `, 'bill', CASE WHEN ` + half + ` THEN '' ELSE 'D' || g END, ` + day + ` - 60, ` + day + ` - g % 30, 30, 100, 0, 100,
+		          md5('pdimport')::uuid, 0, ` + at + `, now(), gen_random_uuid()` + docs,
+		`INSERT INTO purchase.jobwork_challans (id, tenant_id, number_seq, job_worker_id, challan_date, state, lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
+		   SELECT gen_random_uuid(), md5('pd0')::uuid, g, ` + sup + `, ` + day + `, CASE WHEN ` + half + ` THEN 'open' ELSE 'closed' END, '[]'::jsonb, 100, 0, ` + at + `, now(), gen_random_uuid()` + docs,
+	} {
+		_, err = owner.Exec(ctx, s)
+		require.NoError(t, err)
+	}
+	for _, table := range tables {
+		_, err = owner.Exec(ctx, `ANALYZE purchase.`+table)
+		require.NoError(t, err)
+	}
+	var tid, id string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pd0')::uuid::text, md5('pd5')::uuid::text`).Scan(&tid, &id))
+	for _, tc := range supplierSeekCases(tid, time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC), "dense supplier pd5", id) {
+		plan := planOf(t, tc, tid, false)
+		requirePage(t, tc, plan)
+		estimates := seekEstimates(pgtest.ParsePlan(t, plan), pgtest.PlanNode{})
+		require.NotEmpty(t, estimates, "%s (%s) seeks nothing:\n%s", tc.name, tc.stmt, plan)
+		for _, rows := range estimates {
+			if rows < 2 || rows > 10 {
+				t.Errorf("%s (%s) prices a seek at %v rows, not the 2 to 10 this seed is for:\n%s", tc.name, tc.stmt, rows, plan)
+			}
+		}
+	}
+}
+
+// seekEstimates are the planner's rows of every LIMIT 1 seek under n (a supplier index read under a Limit).
+func seekEstimates(n, parent pgtest.PlanNode) []float64 {
+	var rows []float64
+	if n.IndexName != "" && !strings.HasSuffix(n.IndexName, "_pkey") && parent.NodeType == "Limit" {
+		rows = append(rows, n.PlanRows)
+	}
+	for _, c := range n.Plans {
+		rows = append(rows, seekEstimates(c, n)...)
+	}
+	return rows
 }
 
 // collectPages reads a list page by page (7 rows a page, many pages) and answers every row's id in order.
@@ -688,4 +831,83 @@ func collectPages[T any](t *testing.T, read func(query.Page) (pagination.Page[T]
 	}
 	t.Fatal("collectPages: more than 100 pages")
 	return nil
+}
+
+// The terms an Index Cond carries: the bound of its read.
+const (
+	byTenant = "tenant_id = "
+	keyset   = "ROW(created_at, id) < "
+	bySup    = "supplier_id = "
+	byWorker = "job_worker_id = "
+	byNumber = "number_seq = "
+	dueAfter = "ROW(due_on, id) > "
+)
+
+// The documents' keys, which a walked page is read back by.
+const (
+	poKey  = "purchase_orders_pkey"
+	grnKey = "goods_receipts_pkey"
+	billKy = "bills_pkey"
+	payKey = "supplier_payments_pkey"
+	dnKey  = "debit_notes_pkey"
+	jwKey  = "jobwork_challans_pkey"
+)
+
+// pageArgs are a list's first page (newest first) of company tid, with extra's arguments.
+func pageArgs(tid string, extra map[string]any) map[string]any {
+	return mergeArgs(map[string]any{"tenant_id": tid, "cursor_created_at": time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC),
+		"cursor_id": "ffffffff-ffff-ffff-ffff-ffffffffffff", "row_limit": 51}, extra)
+}
+
+// payablesArgs are the payables' first page (by due date) of company tid at today, with extra's arguments.
+func payablesArgs(tid string, today time.Time, extra map[string]any) map[string]any {
+	return mergeArgs(map[string]any{"tenant_id": tid, "today": today, "cursor_due_on": time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC),
+		"cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51, "missing_bill_number": false}, extra)
+}
+
+// seeks is a walk of a supplier index, each step a LIMIT 1 seek bounded by terms, and the page read back by
+// the document's key (pkey; "" when the walk carries its columns).
+func seeks(index, pkey string, terms ...string) reads {
+	r := reads{index: append([]string{byTenant}, terms...)}
+	if pkey != "" {
+		r[pkey] = []string{"id = "}
+	}
+	return r
+}
+
+// unnumberedReads is a supplier's ?missing=bill_number payables: the opening walk seeks the supplier's
+// unnumbered bills by their own partial index; the bills arm reads nothing.
+func unnumberedReads() reads {
+	return reads{"idx_purchase_opening_payables_supplier_unnumbered": {byTenant, bySup, dueAfter}}
+}
+
+// supplierSeekCases are one supplier's lists (id, named name) in company tid: every one a recursive walk
+// of LIMIT 1 seeks (fix round 1, C-1), the statement's four walks merged.
+func supplierSeekCases(tid string, today time.Time, name, id string) []listCase {
+	page := func(extra map[string]any) map[string]any { return pageArgs(tid, extra) }
+	payables := func(extra map[string]any) map[string]any { return payablesArgs(tid, today, extra) }
+	ids := []string{id}
+	unnumbered := unnumberedReads()
+	return []listCase{
+		listCase{"payables without a bill number of the " + name, "sql/bills.sql", "ListPayablesPageOfSupplier",
+			payables(map[string]any{"supplier_id": id, "missing_bill_number": true}), unnumbered, seek},
+		listCase{"orders of the " + name, "sql/purchase_orders.sql", "ListPurchaseOrdersPageOfSuppliers", page(map[string]any{"supplier_ids": ids}), seeks("idx_purchase_po_tenant_supplier_created", poKey, bySup, keyset), seek},
+		listCase{"orders in a state of the " + name, "sql/purchase_orders.sql", "ListPurchaseOrdersPageOfSuppliers", page(map[string]any{"state": "received", "supplier_ids": ids}), seeks("idx_purchase_po_tenant_supplier_state_created", poKey, bySup, "state = ", keyset), seek},
+		listCase{"orders awaiting goods of the " + name, "sql/purchase_orders.sql", "ListAwaitingOrdersPageOfSuppliers", page(map[string]any{"supplier_ids": ids}), seeks("idx_purchase_po_supplier_awaiting", poKey, bySup, keyset), seek},
+		listCase{"receipts of the " + name, "sql/goods_receipts.sql", "ListGoodsReceiptsPageOfSuppliers", page(map[string]any{"supplier_ids": ids}), seeks("idx_purchase_grn_tenant_supplier_created", grnKey, bySup, keyset), seek},
+		listCase{"receipts to bill of the " + name, "sql/goods_receipts.sql", "ListGoodsReceiptsToBillPageOfSuppliers", page(map[string]any{"supplier_ids": ids}), seeks("idx_purchase_grn_supplier_received_to_bill", grnKey, bySup, keyset), seek},
+		listCase{"bills of the " + name, "sql/bills.sql", "ListBillsPageOfSuppliers", page(map[string]any{"supplier_ids": ids}), seeks("idx_purchase_bills_tenant_supplier_created", billKy, bySup, keyset), seek},
+		listCase{"payments of the " + name, "sql/payments.sql", "ListSupplierPaymentsPageOfSuppliers", page(map[string]any{"supplier_ids": ids}), seeks("idx_purchase_payments_tenant_supplier_created", payKey, bySup, keyset), seek},
+		listCase{"debit notes of the " + name, "sql/payments.sql", "ListDebitNotesPageOfSuppliers", page(map[string]any{"supplier_ids": ids}), seeks("idx_purchase_dn_tenant_supplier_created", dnKey, bySup, keyset), seek},
+		listCase{"challans of the " + name, "sql/jobwork.sql", "ListJobworkChallansPageOfSuppliers", page(map[string]any{"open_only": false, "supplier_ids": ids}), seeks("idx_purchase_jw_tenant_worker_created", jwKey, byWorker, keyset), seek},
+		listCase{"open challans of the " + name, "sql/jobwork.sql", "ListJobworkChallansPageOfSuppliers", page(map[string]any{"open_only": true, "supplier_ids": ids}), seeks("idx_purchase_jw_worker_open_created", jwKey, byWorker, keyset), seek},
+		listCase{"payables of the " + name, "sql/bills.sql", "ListPayablesPageOfSupplier", payables(map[string]any{"supplier_id": id}),
+			reads{"idx_purchase_bills_supplier_payables": {byTenant, bySup, dueAfter}, "idx_purchase_opening_payables_supplier_payables": {byTenant, bySup, dueAfter}}, seek},
+		listCase{"payables 1 to 15 days past due of the " + name, "sql/bills.sql", "ListPayablesPageOfSupplier", payables(map[string]any{"supplier_id": id, "min_days_past_due": 1, "max_days_past_due": 15}),
+			reads{"idx_purchase_bills_supplier_payables": {byTenant, bySup, "due_on >= ", "due_on <= ", dueAfter}, "idx_purchase_opening_payables_supplier_payables": {byTenant, bySup, "due_on >= ", "due_on <= ", dueAfter}}, seek},
+		// a supplier's ledger: each of its four documents walked a seek at a time, the four walks merged
+		listCase{"the statement of the " + name, "sql/bills.sql", "SupplierStatement", page(map[string]any{"supplier_id": id}),
+			reads{"idx_purchase_bills_tenant_supplier_created": {byTenant, bySup, keyset}, "idx_purchase_payments_tenant_supplier_created": {byTenant, bySup, keyset},
+				"idx_purchase_dn_supplier_statement": {byTenant, bySup, keyset}, "idx_purchase_opening_payables_supplier": {byTenant, bySup, keyset}}, seek},
+	}
 }

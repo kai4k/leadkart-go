@@ -10,7 +10,7 @@
 -- index carries the list's own literal predicate, so it is bounded by the live set (the open orders, the
 -- receipts to bill, the open challans, the open payables), never by the history:
 --
---   goods receipts to bill, of a supplier   (tenant, supplier, created DESC, id DESC) WHERE billing open
+--   goods receipts to bill, of a supplier   (tenant, supplier, created DESC, id DESC) WHERE received, billing open
 --   orders awaiting goods, of a supplier    (tenant, supplier, created DESC, id DESC) WHERE placed / part received
 --   orders in a state                       (tenant, state, created DESC, id DESC)
 --   orders of a supplier in a state         (tenant, supplier, state, created DESC, id DESC)
@@ -35,8 +35,8 @@
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
-CREATE INDEX idx_purchase_grn_supplier_to_bill ON purchase.goods_receipts (tenant_id, supplier_id, created_at DESC, id DESC)
-    WHERE billing IN ('unbilled', 'part_billed');
+CREATE INDEX idx_purchase_grn_supplier_received_to_bill ON purchase.goods_receipts (tenant_id, supplier_id, created_at DESC, id DESC)
+    WHERE status = 'received' AND billing IN ('unbilled', 'part_billed');
 
 CREATE INDEX idx_purchase_po_supplier_awaiting ON purchase.purchase_orders (tenant_id, supplier_id, created_at DESC, id DESC)
     WHERE state IN ('placed', 'part_received');
@@ -81,5 +81,5 @@ DROP INDEX purchase.idx_purchase_jw_tenant_worker_created;
 DROP INDEX purchase.idx_purchase_po_tenant_supplier_state_created;
 DROP INDEX purchase.idx_purchase_po_tenant_state_created;
 DROP INDEX purchase.idx_purchase_po_supplier_awaiting;
-DROP INDEX purchase.idx_purchase_grn_supplier_to_bill;
+DROP INDEX purchase.idx_purchase_grn_supplier_received_to_bill;
 -- +goose StatementEnd

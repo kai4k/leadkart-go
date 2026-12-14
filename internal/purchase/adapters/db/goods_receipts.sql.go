@@ -465,9 +465,12 @@ type ListGoodsReceiptsPageOfSuppliersRow struct {
 // supplier; the page is the newest of the walked keys (one sort of at most suppliers x page keys), then read
 // by its keys. Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's rows at its table
 // frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
-// and sorts them. A LIMIT 1 seek walks, and every seek binds the supplier and its bound as parameters of a
-// LATERAL (the cursor behind OFFSET 0), so the walk is planned once for the average supplier: the same walk
-// for a supplier of any size, never its history.
+// and sorts them.
+// A LIMIT 1 seek walks: every seek binds the supplier and its bound as parameters of a LATERAL (the
+// cursor behind OFFSET 0), so every supplier shares one parameterised plan, priced at the average
+// supplier's per-seek estimate. That plan is gated at the seed's estimate (1 row a seek) and at a denser
+// seed's (3 to 6 rows, fix round 1d); a higher estimate favours the walk (the LIMIT discounts it).
+// A page never reads the supplier's history.
 func (q *Queries) ListGoodsReceiptsPageOfSuppliers(ctx context.Context, arg ListGoodsReceiptsPageOfSuppliersParams) ([]ListGoodsReceiptsPageOfSuppliersRow, error) {
 	rows, err := q.db.Query(ctx, listGoodsReceiptsPageOfSuppliers,
 		arg.RowLimit,
@@ -675,9 +678,12 @@ type ListGoodsReceiptsToBillPageOfSuppliersRow struct {
 // supplier; the page is the newest of the walked keys (one sort of at most suppliers x page keys), then read
 // by its keys. Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's rows at its table
 // frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
-// and sorts them. A LIMIT 1 seek walks, and every seek binds the supplier and its bound as parameters of a
-// LATERAL (the cursor behind OFFSET 0), so the walk is planned once for the average supplier: the same walk
-// for a supplier of any size, never its history.
+// and sorts them.
+// A LIMIT 1 seek walks: every seek binds the supplier and its bound as parameters of a LATERAL (the
+// cursor behind OFFSET 0), so every supplier shares one parameterised plan, priced at the average
+// supplier's per-seek estimate. That plan is gated at the seed's estimate (1 row a seek) and at a denser
+// seed's (3 to 6 rows, fix round 1d); a higher estimate favours the walk (the LIMIT discounts it).
+// A page never reads the supplier's history.
 func (q *Queries) ListGoodsReceiptsToBillPageOfSuppliers(ctx context.Context, arg ListGoodsReceiptsToBillPageOfSuppliersParams) ([]ListGoodsReceiptsToBillPageOfSuppliersRow, error) {
 	rows, err := q.db.Query(ctx, listGoodsReceiptsToBillPageOfSuppliers,
 		arg.RowLimit,
