@@ -50,8 +50,9 @@ const (
 	// TargetOpeningReceivable is an opening receivable, what a customer owed at the cut-over (preflight M4):
 	// ID is its id (GET /orders/opening-receivables/{id}).
 	TargetOpeningReceivable = "opening_receivable"
-	// TargetPurchasePayables is the purchase payables list (an opening payable's due alert).
-	TargetPurchasePayables = "purchase_payables"
+	// TargetOpeningPayable is an opening payable, what the company owed a supplier at the cut-over (preflight M4):
+	// ID is its id (GET /purchase/opening-payables/{id}).
+	TargetOpeningPayable = "opening_payable"
 )
 
 // TargetKinds is the closed list of kinds (the OpenAPI enum).
@@ -60,7 +61,7 @@ func TargetKinds() []string {
 		TargetLead, TargetLeads, TargetLeadBatch, TargetLeadHandover, TargetWorkItem, TargetTasks, TargetOrder, TargetInvoice,
 		TargetCheque, TargetApprovalRequest, TargetTargets, TargetBatch, TargetProduct, TargetPurchaseOrder,
 		TargetPurchaseBill, TargetTeam, TargetPermissionRequests, TargetAccount, TargetEmailChangeRequest,
-		TargetStaffEmailChangeRequest, TargetTeamMember, TargetOpeningReceivable, TargetPurchasePayables,
+		TargetStaffEmailChangeRequest, TargetTeamMember, TargetOpeningReceivable, TargetOpeningPayable,
 	}
 }
 
@@ -88,6 +89,7 @@ var recordKinds = map[string]string{
 	"member_signed_in_elsewhere":     TargetTeamMember,
 	"opening_receivable_due_soon":    TargetOpeningReceivable,
 	"opening_receivable_overdue":     TargetOpeningReceivable,
+	"purchase_opening_payable_due":   TargetOpeningPayable,
 }
 
 // pageKinds maps a source type that points at a page, not a record, to its kind.
@@ -101,7 +103,6 @@ var pageKinds = map[string]string{
 	"email_changed":                  TargetAccount,
 	"email_change_denied":            TargetAccount,
 	"members_added":                  TargetTeam,
-	"purchase_opening_payable_due":   TargetPurchasePayables,
 }
 
 // TargetOf derives the target from a notification's source type and id; ok is false for a source the
