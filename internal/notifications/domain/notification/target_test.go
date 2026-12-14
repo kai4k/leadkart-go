@@ -35,6 +35,7 @@ func TestTargetOf(t *testing.T) {
 		"handover admin: no member id": {"member_handover_admin", id, notification.Target{Kind: "team"}, true},
 		"new manager: no member id":    {"member_handover_report", id, notification.Target{Kind: "team"}, true},
 		"approver":                     {"member_handover_approver", id, notification.Target{Kind: "permission_requests"}, true},
+		"opening payable due, dated":   {"purchase_opening_payable_due", id + ":2026-11-30", notification.Target{Kind: "opening_payable", ID: id}, true},
 		"target set: the month page":   {"target_plan", id + "@3", notification.Target{Kind: "targets"}, true},
 		"an id that is not a uuid":     {"order", "SO-1", notification.Target{Kind: "order"}, true},
 		"a manual notice":              {"", "", notification.Target{}, false},

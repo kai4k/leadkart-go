@@ -32,7 +32,7 @@ func (f fixedPurchaseRecipients) PaymentAlertRecipients(context.Context, tenant.
 
 // A bill coming due opens the bill; an opening payable from the old books (preflight M4) opens
 // its own page, /purchase/payables/opening/{id}; its alert, in the same category, names the old bill.
-func TestPurchaseAlerts_ABillOpensItselfAndAnOpeningPayableThePayables(t *testing.T) {
+func TestPurchaseAlerts_ABillOpensItselfAndAnOpeningPayableItself(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
 	tid := uuid.New()
@@ -62,7 +62,7 @@ func TestPurchaseAlerts_ABillOpensItselfAndAnOpeningPayableThePayables(t *testin
 	require.Equal(t, notification.CategoryPurchaseBillDue, o.Category())
 	target, ok = o.Target()
 	require.True(t, ok)
-	require.Equal(t, notification.Target{Kind: notification.TargetPurchasePayables}, target)
+	require.Equal(t, notification.Target{Kind: notification.TargetOpeningPayable, ID: opening.String()}, target)
 	require.Equal(t, "/purchase/payables/opening/"+opening.String(), o.DeepLink(), "the web opens an opening payable at /purchase/payables/opening/{id}")
 }
 
