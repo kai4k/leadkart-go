@@ -668,7 +668,8 @@ type ListGoodsReceiptsToBillPageOfSuppliersRow struct {
 }
 
 // ListGoodsReceiptsToBillPage of one supplier (the supplier filter) or of the suppliers a search named (at most
-// query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_grn_supplier_to_bill,
+// query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_grn_supplier_received_to_bill
+// (its predicate is this list's whole filter, so a seek never reads past a pending or failed receipt: fix round 1b),
 // every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
 // supplier; the page is the newest of the walked keys (one sort of at most suppliers x page keys), then read
 // by its keys. Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's rows at its table

@@ -152,7 +152,9 @@ LIMIT  sqlc.arg('row_limit');
 
 -- name: ListPayablesPageOfSupplier :many
 -- ListPayablesPage of one supplier (same rows, filters and keyset): each arm is a recursive walk down the
--- supplier's idx_purchase_bills_supplier_payables / idx_purchase_opening_payables_supplier_payables, every
+-- supplier's idx_purchase_bills_supplier_payables / idx_purchase_opening_payables_supplier_payables (the
+-- opening bills without a number: idx_purchase_opening_payables_supplier_unnumbered, whose predicate is that
+-- filter, so a seek never reads past a numbered bill: fix round 1b), every
 -- step a LIMIT 1 seek after the previous payable (the first after the cursor), at most a page of steps an
 -- arm; the page is the first of the two walks by due date (one sort of at most two pages), then named. Why
 -- this shape (lane PL fix round 1, C-1): the planner prices one supplier's payables at its table frequency
@@ -346,7 +348,9 @@ payment_walk AS (
     WHERE  w.n < sqlc.arg('row_limit')::integer
 )
 ,
--- a debit note is dated on the business day it was issued (IST, the market default), not the UTC day
+-- a debit note is dated on the business day it was issued (IST, the market default), not the UTC day; the
+-- walk seeks idx_purchase_dn_supplier_statement, whose predicate is the status below, so a seek never reads
+-- past a debit note the ledger skips (fix round 1b)
 debit_note_walk AS (
     SELECT x.*, 1 AS n
     FROM   (SELECT sqlc.arg('supplier_id')::uuid AS supplier_id, sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c

@@ -19,6 +19,8 @@ type PlanNode struct {
 	Relation  string `json:"Relation Name"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
 	IndexName string `json:"Index Name"`    //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
 	IndexCond string `json:"Index Cond"`    //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	// Filter is a condition checked on each row the node read, after the index bounded the read.
+	Filter string `json:"Filter"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
 	// OneTimeFilter is a Result node's constant condition ("false": the branch reads nothing).
 	OneTimeFilter string `json:"One-Time Filter"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
 	// Parent is how the node feeds its parent ("Outer", "Inner", "InitPlan" for a CTE's plan, ...).
