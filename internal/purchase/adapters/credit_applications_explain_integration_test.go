@@ -153,6 +153,7 @@ func TestCreditApplicationLists_UseTheirIndexUnderCustomAndGenericPlans(t *testi
 	var party, source, target string
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'sup1')::uuid::text, md5($1::text || 'pay0')::uuid::text, md5($1::text || 'bill15002')::uuid::text`,
 		seed).Scan(&party, &source, &target))
+	reversal := pgtest.UniqueKeysWith(t, purchasePool(t), "purchase.credit_applications", "reverses_id")
 	docKeys := map[string]pgtest.UniqueKeys{}
 	keyIndexes := map[string]bool{}
 	for _, table := range creditDocumentTables {
@@ -173,7 +174,7 @@ func TestCreditApplicationLists_UseTheirIndexUnderCustomAndGenericPlans(t *testi
 		{"ListCreditApplicationsByTarget", "idx_purchase_credit_apps_target", "target_id", firstPage("target_id", target)},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/credit_applications.sql", tc.name)
-		for mode, plan := range planBoth(t, st, tid, st.Args(t, nil, tc.named)) {
+		for mode, plan := range st.PlanBoth(t, purchasePool(t), tid, st.Args(t, nil, tc.named)...) {
 			what := tc.name + " " + mode
 			// the credit_applications reads: the list's own index to the page, the reversal key per row; the
 			// documents' keys are the probes RequireProbes pins below
@@ -194,7 +195,7 @@ func TestCreditApplicationLists_UseTheirIndexUnderCustomAndGenericPlans(t *testi
 					require.Contains(t, n.IndexCond, "ROW(created_at, id) < ROW(", "%s reads past the page: the keyset is no boundary of %s:\n%s", what, tc.index, plan)
 				}
 			})
-			requireReversalProbe(t, plan, what)
+			reversal.RequireKeyReadsToProbe(t, plan, what)
 			for _, table := range creditDocumentTables {
 				docKeys[table].RequireProbes(t, plan, what)
 			}
@@ -234,8 +235,8 @@ func TestSupplierCredits_ReadsThePartialIndexes(t *testing.T) {
 
 	list := pgtest.ShippedStatement(t, "sql/payments.sql", "ListSupplierCredits")
 	for name, plans := range map[string]map[string]string{
-		"ListSupplierCredits":       planBoth(t, list, tid, list.Args(t, nil, map[string]any{"tenant_id": tid, "supplier_id": sup})),
-		"supplier_on_account_paise": planBoth(t, pgtest.Statement{SQL: body}, tid, []any{tid, sup}),
+		"ListSupplierCredits":       list.PlanBoth(t, purchasePool(t), tid, list.Args(t, nil, map[string]any{"tenant_id": tid, "supplier_id": sup})...),
+		"supplier_on_account_paise": pgtest.Statement{SQL: body}.PlanBoth(t, purchasePool(t), tid, tid, sup),
 	} {
 		for mode, plan := range plans {
 			requireIndexReads(t, plan, name+" "+mode, want, "tenant_id", "supplier_id")

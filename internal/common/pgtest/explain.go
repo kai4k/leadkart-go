@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 )
 
 var (
@@ -147,6 +149,40 @@ func (s Statement) GenericPlan(ctx context.Context, tx pgx.Tx, args ...any) (str
 		return "", errors.Join(explainErr, fmt.Errorf("pgtest: deallocate: %w", err))
 	}
 	return raw, explainErr
+}
+
+// Beginner is a pool or a connection: what opens the transaction a plan is read in.
+type Beginner interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+// PlanBoth returns the statement's custom and generic plans (keys "custom" and "generic"), each read in its
+// own transaction of db scoped to the company tenantID and rolled back, so a gate checks both plans a
+// statement runs under with the row security production runs it under.
+func (s Statement) PlanBoth(t testing.TB, db Beginner, tenantID string, args ...any) map[string]string {
+	t.Helper()
+	ctx := t.Context()
+	out := map[string]string{}
+	for mode, plan := range map[string]func(pgx.Tx) (string, error){
+		"custom":  func(tx pgx.Tx) (string, error) { return s.Plan(ctx, tx, args...) },
+		"generic": func(tx pgx.Tx) (string, error) { return s.GenericPlan(ctx, tx, args...) },
+	} {
+		tx, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatalf("pgtest: PlanBoth: begin: %v", err)
+			return nil
+		}
+		rlstest.SetSessionTenant(t, ctx, tx, tenantID)
+		got, err := plan(tx)
+		if rerr := tx.Rollback(ctx); rerr != nil {
+			t.Fatalf("pgtest: PlanBoth: rollback: %v", rerr)
+		}
+		if err != nil {
+			t.Fatalf("pgtest: PlanBoth: %s plan: %v", mode, err)
+		}
+		out[mode] = got
+	}
+	return out
 }
 
 // explainUnderSavepoint runs one EXPLAIN under a savepoint of tx, rolled back whatever the outcome.

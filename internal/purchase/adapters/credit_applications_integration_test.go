@@ -352,6 +352,7 @@ func TestCreditApplicationReads_UseTheirKeysUnderCustomAndGenericPlans(t *testin
 	var tid, app, source string
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('cpk0')::uuid::text, md5('ca10')::uuid::text, md5('src10')::uuid::text`).Scan(&tid, &app, &source))
 	byID := pgtest.UniqueKeysWith(t, purchasePool(t), "purchase.credit_applications", "id")
+	reversal := pgtest.UniqueKeysWith(t, purchasePool(t), "purchase.credit_applications", "reverses_id")
 
 	for _, tc := range []struct {
 		name  string
@@ -361,38 +362,21 @@ func TestCreditApplicationReads_UseTheirKeysUnderCustomAndGenericPlans(t *testin
 		{"GetCreditApplication", map[string]any{"tenant_id": tid, "id": app}, func(t *testing.T, plan, what string) {
 			t.Helper()
 			byID.RequireKeyReadsToProbe(t, plan, what)
-			requireReversalProbe(t, plan, what)
+			reversal.RequireKeyReadsToProbe(t, plan, what)
 		}},
 		{"ListLiveCreditApplicationsBySource", map[string]any{"tenant_id": tid, "source_id": source}, func(t *testing.T, plan, what string) {
 			t.Helper()
 			require.Contains(t, pgtest.IndexNames(plan), "idx_purchase_credit_apps_source", "%s reads the source's entries through its index:\n%s", what, plan)
-			requireReversalProbe(t, plan, what)
+			reversal.RequireKeyReadsToProbe(t, plan, what)
 		}},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/credit_applications.sql", tc.name)
-		for mode, got := range planBoth(t, st, tid, st.Args(t, nil, tc.named)) {
+		for mode, got := range st.PlanBoth(t, purchasePool(t), tid, st.Args(t, nil, tc.named)...) {
 			what := tc.name + " " + mode
 			tc.check(t, got, what)
 			require.Empty(t, seqScanned(got), "%s scans sequentially:\n%s", what, got)
 		}
 	}
-}
-
-// requireReversalProbe requires the plan to look an entry's reversal up through uq_purchase_credit_applications_reverses
-// with both key columns fixed by equality, and through nothing else. The key's two columns are all the anti-join
-// reads, so the probe may be index-only (pgtest.UniqueKeys.RequireProbes takes only an Index Scan).
-func requireReversalProbe(t *testing.T, plan, what string) {
-	t.Helper()
-	probes := 0
-	pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
-		if n.IndexName != "uq_purchase_credit_applications_reverses" {
-			return
-		}
-		probes++
-		require.Contains(t, []string{"Index Scan", "Index Only Scan"}, n.NodeType, "%s probes the reversal key by %s:\n%s", what, n.NodeType, plan)
-		require.Regexp(t, `\btenant_id = .*\breverses_id = `, n.IndexCond, "%s walks the reversal key without both columns fixed:\n%s", what, plan)
-	})
-	require.Positive(t, probes, "%s never probes the reversal key:\n%s", what, plan)
 }
 
 // creditDay is the business day of the apply-credit integration tests: the documents are dated before it.

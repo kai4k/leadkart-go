@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 )
 
@@ -235,7 +234,7 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 			[]string{"idx_purchase_jw_tenant_created"}, nil},
 	} {
 		st := pgtest.ShippedStatement(t, tc.file, tc.name)
-		for mode, got := range planBoth(t, st, tid, st.Args(t, nil, tc.named)) {
+		for mode, got := range st.PlanBoth(t, purchasePool(t), tid, st.Args(t, nil, tc.named)...) {
 			want := tc.want
 			if mode == "generic" && tc.wantGeneric != nil {
 				want = tc.wantGeneric
@@ -254,26 +253,6 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 			}
 		}
 	}
-}
-
-// planBoth plans st with args in a tenant transaction of tid, as a custom and as a generic plan.
-func planBoth(t *testing.T, st pgtest.Statement, tid string, args []any) map[string]string {
-	t.Helper()
-	ctx := t.Context()
-	out := map[string]string{}
-	for mode, plan := range map[string]func(pgx.Tx) (string, error){
-		"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
-		"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
-	} {
-		dbtx, err := purchasePool(t).Begin(ctx)
-		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, dbtx, tid)
-		got, err := plan(dbtx)
-		require.NoError(t, dbtx.Rollback(ctx))
-		require.NoError(t, err)
-		out[mode] = got
-	}
-	return out
 }
 
 var seqScanRE = regexp.MustCompile(`(?s)"Node Type": "Seq Scan",.*?"Relation Name": "(\w+)"`)

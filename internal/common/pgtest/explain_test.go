@@ -120,6 +120,47 @@ func TestRequireProbes_RefusesAnythingButAUniqueKeyProbe(t *testing.T) {
 	}
 }
 
+var reversalKeys = UniqueKeys{Table: "purchase.credit_applications", Column: "reverses_id", Indexes: map[string][]string{
+	"uq_purchase_credit_applications_reverses": {"tenant_id", "reverses_id"},
+}}
+
+// a plan that reads an entry by its primary key and looks its reversal up through the reversal key
+func reversalPlan(keyNode string) string {
+	return `[{"Plan": {"Node Type": "Nested Loop", "Plans": [
+		{"Node Type": "Index Scan", "Relation Name": "credit_applications", "Index Name": "credit_applications_pkey", "Index Cond": "(id = $2)"},
+		` + keyNode + `
+	]}}]`
+}
+
+// An Index Only Scan of a unique key whose every key column is fixed by equality reads at most the one row a
+// probe reads: it is the same probe. Anything less (a range, a column left open) walks the key.
+func TestRequireKeyReadsToProbe_AcceptsAnIndexOnlyScanWithEveryKeyColumnFixed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		keyNode string
+		reason  string // the refusal's reason; empty when the plan is accepted
+	}{
+		"an index only scan with every key column fixed": {`{"Node Type": "Index Only Scan", "Relation Name": "credit_applications", "Index Name": "uq_purchase_credit_applications_reverses", "Index Cond": "((tenant_id = $1) AND (reverses_id = a.id))"}`, ""},
+		"an index only scan of a range":                  {`{"Node Type": "Index Only Scan", "Relation Name": "credit_applications", "Index Name": "uq_purchase_credit_applications_reverses", "Index Cond": "((tenant_id = $1) AND (reverses_id > a.id))"}`, "without fixing reverses_id"},
+		"an index only scan with the company open":       {`{"Node Type": "Index Only Scan", "Relation Name": "credit_applications", "Index Name": "uq_purchase_credit_applications_reverses", "Index Cond": "(reverses_id = a.id)"}`, "without fixing tenant_id"},
+		"a sequential scan":                              {`{"Node Type": "Seq Scan", "Relation Name": "credit_applications"}`, "never reads credit_applications"},
+	} {
+		f := &failures{TB: t}
+		reversalKeys.RequireKeyReadsToProbe(f, reversalPlan(tc.keyNode), name)
+		switch {
+		case tc.reason == "" && len(f.got) != 0:
+			t.Errorf("%s: RequireKeyReadsToProbe reported %q, want it accepted", name, f.got)
+		case tc.reason != "" && (len(f.got) != 1 || !strings.Contains(f.got[0], tc.reason)):
+			t.Errorf("%s: RequireKeyReadsToProbe reported %q, want one failure naming %q", name, f.got, tc.reason)
+		}
+	}
+	// read as every read of the table, the sequential scan is the refusal itself
+	f := &failures{TB: t}
+	reversalKeys.RequireProbes(f, `[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "credit_applications"}}]`, "a sequential scan")
+	if len(f.got) != 1 || !strings.Contains(f.got[0], "by Seq Scan") {
+		t.Errorf("a sequential scan: RequireProbes reported %q, want a refusal naming the Seq Scan", f.got)
+	}
+}
+
 // an UPDATE of the logins it probes: the ModifyTable node names the table it writes, never a read
 func loginsUpdatePlan(scan string) string {
 	return `[{"Plan": {"Node Type": "ModifyTable", "Operation": "Update", "Relation Name": "membership_logins", "Plans": [

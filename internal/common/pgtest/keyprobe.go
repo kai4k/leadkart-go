@@ -95,8 +95,10 @@ func UniqueKeysWith(t testing.TB, q Querier, table, column string) UniqueKeys {
 
 // RequireProbes requires every read of the table in an EXPLAIN (FORMAT JSON) plan to be a unique-key
 // probe: an Index Scan of one of the keys whose condition fixes, by equality, the column and every key
-// column before it, and at least one such read. A Seq Scan, a bitmap scan, a non-unique index or a key
-// walked without its column fixed all fail.
+// column before it, or an Index Only Scan of one whose condition fixes every key column by equality (it
+// reads at most the one row the probe reads: the same probe), and at least one such read. A Seq Scan, a
+// bitmap scan, a non-unique index, a key walked without its column fixed, or an Index Only Scan of a range
+// or with a key column open all fail.
 //
 // An UPDATE or DELETE plan names its table on the ModifyTable node, which writes the rows its child scans
 // read: it is never a read, so it is not judged; the scans under it are.
@@ -128,11 +130,16 @@ func (k UniqueKeys) requireProbes(t testing.TB, plan, what string, everyRead boo
 			return
 		}
 		reads++
-		if n.NodeType != "Index Scan" || !throughKey {
+		fixed := cols[:slices.Index(cols, k.Column)+1] // an Index Scan: the column and every key column before it
+		switch {
+		case throughKey && n.NodeType == "Index Scan":
+		case throughKey && n.NodeType == "Index Only Scan":
+			fixed = cols // the same probe only when every key column is fixed: at most the one row
+		default:
 			t.Errorf("%s reads %s by %s %q, not a probe of a unique key on %s %v:\n%s", what, relation, n.NodeType, n.IndexName, k.Column, k.Indexes, plan)
 			return
 		}
-		for _, col := range cols[:slices.Index(cols, k.Column)+1] {
+		for _, col := range fixed {
 			if !regexp.MustCompile(`\b` + regexp.QuoteMeta(col) + ` = `).MatchString(n.IndexCond) {
 				t.Errorf("%s probes %s through %s without fixing %s (Index Cond %q):\n%s", what, relation, n.IndexName, col, n.IndexCond, plan)
 			}
