@@ -72,14 +72,22 @@ var refusals = []refusal{
 	{command.ErrReceiptNotReceived, http.StatusConflict, "receipt_not_received"},
 	{bill.ErrNotFound, http.StatusNotFound, "bill_not_found"},
 	{bill.ErrDuplicate, http.StatusConflict, "duplicate_bill"},
-	{bill.ErrExceedsOutstanding, http.StatusConflict, "exceeds_outstanding"},
-	{bill.ErrNeedsReview, http.StatusConflict, "bill_needs_review"},
+	{bill.ErrExceedsOutstanding, http.StatusConflict, settlement.CodeExceedsOutstanding},
 	{bill.ErrNothingToAccept, http.StatusConflict, "no_variance_to_accept"},
 	{bill.ErrOwnBill, http.StatusForbidden, "own_bill"},
 	{openingpayable.ErrNotFound, http.StatusNotFound, "opening_payable_not_found"},
-	{openingpayable.ErrExceedsOutstanding, http.StatusConflict, "exceeds_outstanding"},
-	{creditapplication.ErrTargetNotOpen, http.StatusConflict, settlement.CodeTargetNotOpen},
+	{openingpayable.ErrExceedsOutstanding, http.StatusConflict, settlement.CodeExceedsOutstanding},
 	{payment.ErrNotFound, http.StatusNotFound, "payment_not_found"},
+	{payment.ErrAlreadyCancelled, http.StatusConflict, settlement.CodeAlreadyCancelled},
+	{creditapplication.ErrNotFound, http.StatusNotFound, "credit_application_not_found"},
+	{creditapplication.ErrExceedsCredit, http.StatusConflict, settlement.CodeExceedsCredit},
+	{creditapplication.ErrExceedsOutstanding, http.StatusConflict, settlement.CodeExceedsOutstanding},
+	{creditapplication.ErrNotSameParty, http.StatusUnprocessableEntity, settlement.CodeNotSameParty},
+	{creditapplication.ErrTargetNotOpen, http.StatusConflict, settlement.CodeTargetNotOpen},
+	{creditapplication.ErrSourceNotCredit, http.StatusConflict, settlement.CodeSourceNotCredit},
+	{creditapplication.ErrAlreadyReversed, http.StatusConflict, settlement.CodeAlreadyReversed},
+	{creditapplication.ErrNotReversible, http.StatusConflict, settlement.CodeReversalNotReversible},
+	{creditapplication.ErrAppliedBeforeDocument, http.StatusUnprocessableEntity, settlement.CodeAppliedBeforeDocument},
 	{debitnote.ErrNotFound, http.StatusNotFound, "debit_note_not_found"},
 	{debitnote.ErrCreditNoteRecorded, http.StatusConflict, "credit_note_recorded"},
 	{jobwork.ErrNotFound, http.StatusNotFound, "job_work_not_found"},
@@ -97,6 +105,7 @@ var refusals = []refusal{
 	{bill.ErrInvalid, http.StatusUnprocessableEntity, "invalid_bill"},
 	{openingpayable.ErrInvalid, http.StatusUnprocessableEntity, "invalid_opening_payable"},
 	{payment.ErrInvalid, http.StatusUnprocessableEntity, "invalid_payment"},
+	{creditapplication.ErrInvalid, http.StatusUnprocessableEntity, "invalid_credit_application"},
 	{debitnote.ErrInvalid, http.StatusUnprocessableEntity, "invalid_debit_note"},
 	{jobwork.ErrInvalid, http.StatusUnprocessableEntity, "invalid_job_work"},
 }
@@ -110,11 +119,9 @@ func writeRefusal(w http.ResponseWriter, log *slog.Logger, r *http.Request, err 
 	if completenesshttp.WriteProblem(w, err) { // a product without a GST rate (H2), a company without a GSTIN (M5), a supplier without a licence it needs (c2)
 		return
 	}
-	for _, f := range refusals {
-		if errors.Is(err, f.target) {
-			httpanswer.WriteProblem(w, f.status, f.code, err.Error())
-			return
-		}
+	if f, ok := refusalFor(err); ok {
+		httpanswer.WriteProblem(w, f.status, f.code, err.Error())
+		return
 	}
 	if te, ok := textlimit.Of(err); ok {
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
@@ -122,6 +129,16 @@ func writeRefusal(w http.ResponseWriter, log *slog.Logger, r *http.Request, err 
 	}
 	log.ErrorContext(r.Context(), "purchase: "+op, "err", err)
 	httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
+}
+
+// refusalFor is the first row of [refusals] whose sentinel err wraps.
+func refusalFor(err error) (refusal, bool) {
+	for _, f := range refusals {
+		if errors.Is(err, f.target) {
+			return f, true
+		}
+	}
+	return refusal{}, false
 }
 
 // TotalMismatchProblem is the 422 invoice_total_mismatch answer: the RFC 9457 body with both totals, so
@@ -137,6 +154,16 @@ type TotalMismatchProblem struct {
 // writeExtendedRefusal answers the refusals whose body carries members of its own (RFC 9457
 // extensions); it reports whether it answered.
 func writeExtendedRefusal(w http.ResponseWriter, err error) bool {
+	// first: a line's refusal wraps a sentinel the table knows, and the table would answer it without the line
+	if le, ok := errors.AsType[*settlement.LineError](err); ok {
+		f, known := refusalFor(le.Err)
+		if !known {
+			return false
+		}
+		httpanswer.WriteFieldProblem(w, f.status, f.code, err.Error(),
+			map[string][]string{fmt.Sprintf("applications[%d].%s", le.Index, le.Field): {f.code}})
+		return true
+	}
 	var mm *bill.TotalMismatchError
 	if errors.As(err, &mm) {
 		const code = "invoice_total_mismatch"

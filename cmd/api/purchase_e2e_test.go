@@ -11,7 +11,7 @@
 
 // The Purchase module end to end on a real Postgres: a goods receipt moves the order at once and Inventory's
 // stock in by event (the saga), a bill splits the GST, a payment settles named bills, a debit note sends
-// quarantined stock back, and each attack (over-receipt, a bill entered twice, an over-allocation) writes
+// quarantined stock back, and each attack (over-receipt, a bill entered twice, an over-application) writes
 // nothing.
 
 package main
@@ -53,7 +53,12 @@ type purchaseRig struct {
 
 func newPurchaseRig(t *testing.T) purchaseRig {
 	t.Helper()
-	f := newE2EFixture(t)
+	return purchaseRigOn(t, newE2EFixture(t))
+}
+
+// purchaseRigOn is the rig on the fixture f (newPurchaseRig's own, or one served through main's public chain).
+func purchaseRigOn(t *testing.T, f e2eFixture) purchaseRig {
+	t.Helper()
 	reg := f.registerAndLogin(t, "purchase")
 	r := purchaseRig{f: f, tok: reg.AccessToken, reg: reg}
 	startPurchaseSagaStack(t, f.Pool) // Inventory answers the receipts and returns on the production outbox and router
@@ -246,13 +251,14 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 		t.Fatalf("over-billing: %d %v, want 409 over_billed", st, out)
 	}
 
-	// the payment settles the bill by name; an over-allocation writes nothing
-	payment := func(amount, alloc int64) purchaseports.PaymentRequest {
+	// the payment settles the bill by name (a credit application from it); an over-application writes nothing
+	payment := func(amount, applied int64) purchaseports.PaymentRequest {
 		return purchaseports.PaymentRequest{SupplierID: r.supplierID, AmountPaise: amount, Method: "neft", Reference: "UTR1", PaidOn: billReq.BillDate,
-			Allocations: []purchaseports.AllocationDto{{BillID: bill, AmountPaise: alloc}}}
+			Applications: []purchaseports.ApplicationLineDto{{TargetKind: "bill", TargetID: bill, AmountPaise: applied}}}
 	}
-	if st, out = r.post(t, "/payments", payment(300000, 210001)); st != http.StatusConflict || codeOf(out) != "exceeds_outstanding" {
-		t.Fatalf("over-allocation: %d %v, want 409 exceeds_outstanding", st, out)
+	st, out = r.post(t, "/payments", payment(300000, 210001))
+	if errs, _ := out["errors"].(map[string]any); st != http.StatusConflict || codeOf(out) != "exceeds_outstanding" || errs["applications[0].amount_paise"] == nil {
+		t.Fatalf("over-application: %d %v, want 409 exceeds_outstanding naming applications[0].amount_paise", st, out)
 	}
 	if got := r.get(t, "/bills/"+bill)["outstanding_paise"].(float64); got != 210000 {
 		t.Fatalf("a refused payment changed the bill to %v", got)

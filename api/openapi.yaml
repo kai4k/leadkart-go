@@ -10156,14 +10156,19 @@ paths:
       tags: [purchase]
       summary: Record a supplier payment
       description: |
-        Allocated bill by bill; what is not allocated stays on account (an advance). Each allocation is
-        checked against the bill's outstanding amount under the bill's lock (409 `exceeds_outstanding`),
-        and a bill held for a rate variance takes none (409 `bill_needs_review`). An allocation may name an
-        opening payable (`opening_payable_id`: what was owed at the cut-over to LeadKart) instead of a bill:
-        it is settled the same way under its lock (404 `opening_payable_not_found`; one that owes nothing, an
-        advance paid or an on-account payment of the old books, takes nothing, 409 `target_not_open`). Cash above 10,000 rupees
-        to one supplier in a day answers a `cash_over_limit` warning, never a refusal (Income Tax Act
-        s.40A(3)). A supplier switched off can still be paid. Gate `purchase.payments.record`.
+        `applications` set the payment against bills and opening payables at once, each a credit
+        application from it (`target_kind` `bill`, or `opening`: what was owed at the cut-over to LeadKart);
+        what is not applied stays on account and is applied later through `POST /purchase/credit-applications`.
+        Each line is settled under its target's lock: at most what it owes (409 `exceeds_outstanding`), a
+        target that owes nothing it may be settled for (paid, a bill held for a rate variance, an opening that
+        is a credit itself) takes none (409 `target_not_open`), a target of another supplier is 422
+        `not_same_party`, one dated after `paid_on` is 422 `applied_before_document`, an unknown one is 404
+        (`bill_not_found`, `opening_payable_not_found`). A refused line names itself:
+        `errors["applications[i].amount_paise"]` or `errors["applications[i].target_id"]` = `[code]`, `i` the
+        line's index in the request. At most 100 lines, distinct targets, each above 0 (422
+        `invalid_credit_application`); their sum at most the amount (422 `invalid_payment`). Cash above 10,000 rupees to one supplier in a day answers a
+        `cash_over_limit` warning, never a refusal (Income Tax Act s.40A(3)). A supplier switched off can
+        still be paid. Gate `purchase.payments.record`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -10178,8 +10183,8 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`exceeds_outstanding`, `bill_needs_review`, `target_not_open`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_payment`, `supplier_mismatch`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`exceeds_outstanding`, `target_not_open`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_payment`, `invalid_credit_application`, `not_same_party`, `applied_before_document`, `date_in_future`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -10215,6 +10220,132 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/payments/{paymentId}/cancellations:
+    post:
+      tags: [purchase]
+      summary: Cancel a supplier payment entered by mistake
+      description: |
+        In one transaction every live credit application from the payment is reversed with the `reason`
+        (its bills and opening payables owe again; an application already undone stays as it is) and the
+        payment is cancelled: it keeps its number, answers `cancelled_at` and `cancel_reason`, and its money
+        no longer counts (it leaves the supplier's `on_account_paise` and is no source of credit, 409
+        `source_not_credit`). No field is ever edited: a wrong payment is cancelled and a new one recorded.
+        A second cancel is 409 `already_cancelled`; an unknown payment 404 `payment_not_found`; a reason
+        empty or over 500 characters 422 `invalid_payment`. Gate `purchase.payments.record`; answers the
+        payment as its GET to a holder of `purchase.payments.read`, else 204 (ADR 0074).
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: paymentId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PurchaseReasonRequest' }
+      responses:
+        '200': { description: The payment as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchasePayment' } } } }
+        '204': { description: Written; the caller may not read payments }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`already_cancelled`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_payment`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/credit-applications:
+    post:
+      tags: [purchase]
+      summary: Apply a supplier's credit to what the company owes it
+      description: |
+        Sets a source's credit against bills and opening payables of the same supplier (`party_id`), in one
+        transaction: the source is locked first, then each target (bills, then opening payables, each in id
+        order). Sources (`source_kind`): `payment` (its `on_account_paise`; a cancelled payment holds none),
+        `opening` (an opening payable below zero: an advance or an on-account payment of the old books) and
+        `debit_note` (an `issued` note that names no bill: its `unapplied_paise`); anything else holds no
+        credit, 409 `source_not_credit`. Targets (`target_kind`): `bill` (`review: ok`, owing) and `opening`
+        (a bill or difference that owes). An application from a debit note counts as debited on a bill, one
+        from a payment or an opening credit as paid. Refusals: more than the source holds 409
+        `exceeds_credit`; more than a target owes 409 `exceeds_outstanding`; a target that owes nothing it
+        may be settled for (paid, held for a rate variance, a credit itself) 409 `target_not_open`; the source
+        or a target of another supplier 422 `not_same_party`; `applied_on` before the source's or a target's
+        document date 422 `applied_before_document` (payment `paid_on`, opening `bill_date`, debit note its
+        business day, bill `bill_date`); `applied_on` after the business day 422 `date_in_future`
+        (`?as_of=` never moves it; omitted it is the business day); 1 to 100 lines, distinct targets, each
+        above 0, a source never applied to itself 422 `invalid_credit_application`; an unknown source 404
+        (`payment_not_found`, `opening_payable_not_found`, `debit_note_not_found`). A refused line names
+        itself: `errors["applications[i].amount_paise"]` or `errors["applications[i].target_id"]` = `[code]`,
+        `i` the line's index in the request. A refusal writes nothing. Gate `purchase.payments.record`;
+        answers the source as its GET (ADR 0074): a payment (`PurchasePayment`) or an opening payable
+        (`OpeningPayableDto`) to a holder of `purchase.payments.read`, a debit note (`PurchaseDebitNote`) to
+        a holder of `purchase.bills.read`, else 204.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PurchaseCreditApplicationRequest' }
+      responses:
+        '200':
+          description: The source as its GET returns it, by `source_kind`
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/PurchasePayment'
+                  - $ref: '#/components/schemas/OpeningPayableDto'
+                  - $ref: '#/components/schemas/PurchaseDebitNote'
+        '204': { description: Written; the caller may not read the source }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`exceeds_credit`, `exceeds_outstanding`, `target_not_open`, `source_not_credit`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`not_same_party`, `applied_before_document`, `date_in_future`, `invalid_credit_application`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/credit-applications/{applicationId}/reversals:
+    post:
+      tags: [purchase]
+      summary: Undo a credit application
+      description: |
+        Undoes one application by a reversing entry (never a delete or an edit): the same supplier, source,
+        target and amount, the `reason`, dated the business day. The source holds the credit again and the
+        target owes it again, whatever was paid on it since (it is never refused for that). An application is
+        undone once: a second time is 409 `already_reversed`; a reversal is never undone itself, 409
+        `reversal_not_reversible`; an unknown application 404 `credit_application_not_found`; a reason empty
+        or over 500 characters 422 `invalid_credit_application`. Gate `purchase.payments.record`; answers the
+        source as its GET, as `POST /purchase/credit-applications` does (ADR 0074).
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: applicationId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PurchaseReasonRequest' }
+      responses:
+        '200':
+          description: The source as its GET returns it, by its kind
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/PurchasePayment'
+                  - $ref: '#/components/schemas/OpeningPayableDto'
+                  - $ref: '#/components/schemas/PurchaseDebitNote'
+        '204': { description: Written; the caller may not read the source }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`already_reversed`, `reversal_not_reversible`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_credit_application`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/reorder-suggestions:
@@ -15420,7 +15551,7 @@ components:
 
     OpeningPayableDto:
       type: object
-      required: [id, supplier_id, supplier_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, paid_paise, outstanding_paise, import_id, version, created_at, updated_at, missing_fields]
+      required: [id, supplier_id, supplier_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, paid_paise, outstanding_paise, applied_paise, import_id, version, created_at, updated_at, missing_fields]
       description: 'What the company owed a supplier at the cut-over to LeadKart, imported from its old books (lane OA round 1).'
       properties:
         id:                { type: string, format: uuid }
@@ -15433,8 +15564,9 @@ components:
         terms_days:        { type: integer, minimum: 0, maximum: 365 }
         bill_amount_paise: { type: [integer, 'null'], format: int64, description: The bill's full amount when the old books had it (information only). }
         open_paise:        { type: integer, format: int64, description: 'Open at the cut-over; negative is an advance or an on-account payment (a credit).' }
-        paid_paise:        { type: integer, format: int64, minimum: 0, description: Supplier payments allocated to it. }
-        outstanding_paise: { type: integer, format: int64, description: 'open − paid; negative for a credit.' }
+        paid_paise:        { type: integer, format: int64, minimum: 0, description: 'Credit applied to it (supplier payments, opening credits, debit notes).' }
+        outstanding_paise: { type: integer, format: int64, description: 'open − paid + applied; negative for a credit not yet applied.' }
+        applied_paise:     { type: integer, format: int64, minimum: 0, description: 'Of a credit (open below zero): what is applied from it to bills and opening bills (POST /purchase/credit-applications, `source_kind: opening`); 0 for any other.' }
         import_id:         { type: string, format: uuid }
         version:           { type: integer, format: int64, minimum: 1 }
         created_at:        { type: string, format: date-time }
@@ -16533,14 +16665,26 @@ components:
           allOf:
             - $ref: '#/components/schemas/PurchaseBucket'
 
-    PurchaseAllocation:
+    PurchaseApplicationLine:
       type: object
-      description: 'Set against a bill (`bill_id`) or an opening payable (`opening_payable_id`, what was owed at the cut-over); exactly one.'
-      required: [amount_paise]
+      additionalProperties: false
+      description: 'One credit application asked for: an amount set against a bill (`target_kind: bill`) or an opening payable that owes (`target_kind: opening`, what was owed at the cut-over).'
+      required: [target_kind, target_id, amount_paise]
       properties:
-        bill_id: { type: string, format: uuid }
-        opening_payable_id: { type: string, format: uuid }
+        target_kind: { type: string, enum: [bill, opening] }
+        target_id: { type: string, format: uuid }
         amount_paise: { type: integer, format: int64, minimum: 1 }
+
+    PurchaseCreditApplicationRequest:
+      type: object
+      additionalProperties: false
+      required: [party_id, source_kind, source_id, applications]
+      properties:
+        party_id: { type: string, format: uuid, description: The supplier of the source and of every target. }
+        source_kind: { type: string, enum: [payment, opening, debit_note] }
+        source_id: { type: string, format: uuid }
+        applied_on: { type: string, format: date, description: 'Defaults to the business day; never after it, never before the source''s or a target''s document date.' }
+        applications: { type: array, minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/PurchaseApplicationLine' } }
 
     PurchasePaymentRequest:
       type: object
@@ -16551,11 +16695,11 @@ components:
         method: { type: string, enum: [neft, rtgs, upi, cheque, cash] }
         reference: { type: string, maxLength: 100 }
         paid_on: { type: string, format: date }
-        allocations: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/PurchaseAllocation' } }
+        applications: { type: array, maxItems: 100, description: 'What the payment settles at once (credit applications from it, dated `paid_on`); the rest is on account.', items: { $ref: '#/components/schemas/PurchaseApplicationLine' } }
 
     PurchasePayment:
       type: object
-      required: [id, number, supplier_id, supplier_name, amount_paise, method, reference, paid_on, allocations, on_account_paise, created_at]
+      required: [id, number, supplier_id, supplier_name, amount_paise, method, reference, paid_on, on_account_paise, applied_paise, cancelled_at, cancel_reason, created_at]
       properties:
         id: { type: string, format: uuid }
         number: { type: string, example: PAY-0004 }
@@ -16565,8 +16709,10 @@ components:
         method: { type: string }
         reference: { type: string }
         paid_on: { type: string, format: date }
-        allocations: { type: array, description: "Always empty: what a payment settles is its credit applications, entries of their own.", items: { $ref: '#/components/schemas/PurchaseAllocation' } }
-        on_account_paise: { type: integer, format: int64 }
+        on_account_paise: { type: integer, format: int64, description: 'Not applied to any bill or opening payable: credit to apply.' }
+        applied_paise: { type: integer, format: int64, description: 'What its live credit applications settle: amount − on account (0 once cancelled).' }
+        cancelled_at: { type: [string, 'null'], format: date-time, description: 'Set when the payment was cancelled (kept with its number, its money no longer counted); null while it stands.' }
+        cancel_reason: { type: string, description: 'Why it was cancelled; empty while it stands.' }
         created_at: { type: string, format: date-time }
 
     PurchasePaymentPage:
@@ -16647,7 +16793,7 @@ components:
 
     PurchaseDebitNote:
       type: object
-      required: [id, number, supplier_id, supplier_name, reason, supplier_credit_ref, lines, amount_paise, created_at, status, stalled]
+      required: [id, number, supplier_id, supplier_name, reason, supplier_credit_ref, lines, amount_paise, unapplied_paise, created_at, status, stalled]
       properties:
         id: { type: string, format: uuid }
         number: { type: string, example: DN-0002 }
@@ -16662,6 +16808,7 @@ components:
         sgst_paise: { type: integer, format: int64 }
         igst_paise: { type: integer, format: int64 }
         amount_paise: { type: integer, format: int64, description: 'The value with GST, what comes off the bill' }
+        unapplied_paise: { type: integer, format: int64, minimum: 0, description: 'The credit an issued note that names no bill still holds to apply (POST /purchase/credit-applications, `source_kind: debit_note`); 0 for any other note.' }
         version: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }
         status: { type: string, enum: [pending, issued, failed], description: "A goods return waits for Inventory (pending): it already lowers its bill; a failed note restores the bill and is final. short and rate_difference notes are issued at once." }

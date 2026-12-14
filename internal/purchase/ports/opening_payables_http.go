@@ -38,6 +38,7 @@ type OpeningPayableDto struct {
 	OpenPaise        int64              `json:"open_paise"`
 	PaidPaise        int64              `json:"paid_paise"`
 	OutstandingPaise int64              `json:"outstanding_paise"`
+	AppliedPaise     int64              `json:"applied_paise"`
 	ImportID         string             `json:"import_id"`
 	Version          int64              `json:"version"`
 	CreatedAt        time.Time          `json:"created_at"`
@@ -56,7 +57,7 @@ func openingPayableDto(v query.OpeningPayableView) OpeningPayableDto {
 	return OpeningPayableDto{
 		ID: o.ID().String(), SupplierID: o.SupplierID(), SupplierName: v.SupplierName, Kind: string(o.Kind()), Number: o.Number(),
 		BillDate: day(o.BillDate()), DueOn: day(o.DueOn()), TermsDays: o.TermsDays(), BillAmountPaise: o.BillAmountPaise(),
-		OpenPaise: o.OpenPaise(), PaidPaise: o.PaidPaise(), OutstandingPaise: o.OutstandingPaise(), ImportID: o.ImportID(),
+		OpenPaise: o.OpenPaise(), PaidPaise: o.PaidPaise(), OutstandingPaise: o.OutstandingPaise(), AppliedPaise: o.AppliedPaise(), ImportID: o.ImportID(),
 		Version: o.Version(), CreatedAt: o.CreatedAt(), UpdatedAt: o.UpdatedAt(), MissingFields: o.MissingFields(),
 	}
 }

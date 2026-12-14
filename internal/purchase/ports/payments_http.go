@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -18,6 +19,7 @@ import (
 //	POST /api/v1/purchase/payments                  record a payment, applied bill by bill (the rest is on account)
 //	GET  /api/v1/purchase/payments                  list (keyset; ?supplier_id=)
 //	GET  /api/v1/purchase/payments/{paymentId}      read
+//	POST /api/v1/purchase/payments/{paymentId}/cancellations   cancel a payment entered by mistake (its live applications reversed)
 //	GET  /api/v1/purchase/payables                  what is owed, by due date (?bucket=not_due|1_15|16_30|31_60|over_60&supplier_id=&as_of=)
 //	GET  /api/v1/purchase/payables/ageing-buckets   the company's payables by days past due
 func (s server) paymentRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
@@ -27,6 +29,7 @@ func (s server) paymentRoutes(mux *http.ServeMux, verifier authn.Verifier, valid
 	mux.Handle("POST /api/v1/purchase/payments", record(http.HandlerFunc(s.recordPayment)))
 	mux.Handle("GET /api/v1/purchase/payments", read(http.HandlerFunc(s.listPayments)))
 	mux.Handle("GET /api/v1/purchase/payments/{paymentId}", read(http.HandlerFunc(s.getPayment)))
+	mux.Handle("POST /api/v1/purchase/payments/{paymentId}/cancellations", record(http.HandlerFunc(s.cancelPayment)))
 	mux.Handle("GET /api/v1/purchase/payables", read(http.HandlerFunc(s.listPayables)))
 	mux.Handle("GET /api/v1/purchase/payables/ageing-buckets", read(http.HandlerFunc(s.payablesAgeing)))
 }
@@ -45,7 +48,7 @@ func (s server) recordPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := s.a.Commands.RecordPayment.Handle(r.Context(), command.RecordPaymentCommand{TenantID: tid, Actor: actor, SupplierID: req.SupplierID,
-		AmountPaise: req.AmountPaise, Method: payment.Method(req.Method), Reference: req.Reference, PaidOn: paidOn, Applications: applicationLines(req.Allocations)})
+		AmountPaise: req.AmountPaise, Method: payment.Method(req.Method), Reference: req.Reference, PaidOn: paidOn, Applications: applicationLines(req.Applications)})
 	if err != nil {
 		s.fail(w, r, err, "record payment")
 		return
@@ -62,7 +65,7 @@ func (s server) getPayment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	v, err := s.readPayment(r, tid, id)
+	v, err := s.readPayment(r.Context(), tid, id)
 	if err != nil {
 		s.fail(w, r, err, "get payment")
 		return
@@ -70,8 +73,34 @@ func (s server) getPayment(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, v)
 }
 
-func (s server) readPayment(r *http.Request, tid tenant.ID, id string) (PaymentDto, error) {
-	v, err := s.a.Queries.GetPayment.Handle(r.Context(), query.GetPaymentQuery{TenantID: tid, PaymentID: payment.ID(id)})
+// cancelPayment cancels a payment entered by mistake: its live applications are reversed with the reason, and it keeps
+// its number. It answers the payment as its GET to a holder of purchase.payments.read, else 204 (ADR 0074).
+func (s server) cancelPayment(w http.ResponseWriter, r *http.Request) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	author, ok := creditAuthor(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "paymentId")
+	if !ok {
+		return
+	}
+	var req ReasonRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	err := s.a.Commands.CancelPayment.Handle(r.Context(), command.CancelPaymentCommand{TenantID: tid, Author: author, PaymentID: payment.ID(id),
+		Reason: req.Reason, Today: businessToday(s.a.Now())})
+	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Payments.Read, "cancel payment", err, func(ctx context.Context) (PaymentDto, error) {
+		return s.readPayment(ctx, tid, id)
+	})
+}
+
+func (s server) readPayment(ctx context.Context, tid tenant.ID, id string) (PaymentDto, error) {
+	v, err := s.a.Queries.GetPayment.Handle(ctx, query.GetPaymentQuery{TenantID: tid, PaymentID: payment.ID(id)})
 	if err != nil {
 		return PaymentDto{}, err
 	}
@@ -143,19 +172,12 @@ func (s server) payablesAgeing(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, ageingDto(a))
 }
 
-// applicationLines maps the wire's allocations onto application lines: an allocation names a bill or an opening
-// payable, exactly one; one naming neither or both has no target kind, which the command refuses.
-func applicationLines(in []AllocationDto) []creditapplication.Line {
+// applicationLines maps the wire's application lines onto the command's; a target_kind outside bill | opening is refused by
+// the command (invalid_credit_application).
+func applicationLines(in []ApplicationLineDto) []creditapplication.Line {
 	out := make([]creditapplication.Line, 0, len(in))
 	for _, a := range in {
-		l := creditapplication.Line{TargetID: a.BillID + a.OpeningPayableID, AmountPaise: a.AmountPaise}
-		switch {
-		case a.BillID != "" && a.OpeningPayableID == "":
-			l.TargetKind = creditapplication.TargetBill
-		case a.OpeningPayableID != "" && a.BillID == "":
-			l.TargetKind = creditapplication.TargetOpening
-		}
-		out = append(out, l)
+		out = append(out, creditapplication.Line{TargetKind: creditapplication.TargetKind(a.TargetKind), TargetID: a.TargetID, AmountPaise: a.AmountPaise})
 	}
 	return out
 }

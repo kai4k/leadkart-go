@@ -217,8 +217,9 @@ func ageingDto(a query.Ageing) AgeingDto {
 func paymentDto(v query.PaymentView) PaymentDto {
 	p := v.Payment
 	return PaymentDto{ID: p.ID().String(), Number: number(docnumber.KindPayment, p.NumberSeq()), SupplierID: p.SupplierID(), SupplierName: v.SupplierName,
-		AmountPaise: p.AmountPaise(), Method: string(p.Method()), Reference: p.Reference(), PaidOn: day(p.PaidOn()), Allocations: []AllocationDto{},
-		OnAccountPaise: p.OnAccountPaise(), CreatedAt: p.CreatedAt()}
+		AmountPaise: p.AmountPaise(), Method: string(p.Method()), Reference: p.Reference(), PaidOn: day(p.PaidOn()),
+		OnAccountPaise: p.OnAccountPaise(), AppliedPaise: p.AmountPaise() - p.OnAccountPaise(), CancelledAt: p.CancelledAt(), CancelReason: p.CancelReason(),
+		CreatedAt: p.CreatedAt()}
 }
 
 func paymentRowDto(r query.PaymentRow) PaymentRowDto {
@@ -237,7 +238,7 @@ func debitNoteDto(v query.DebitNoteView, now time.Time) DebitNoteDto {
 	cgst, sgst, igst := d.Heads()
 	return DebitNoteDto{ID: d.ID().String(), Number: number(docnumber.KindDebitNote, d.NumberSeq()), SupplierID: d.SupplierID(), SupplierName: v.SupplierName,
 		BillID: d.BillID(), Reason: string(d.Reason()), SupplierCreditRef: d.SupplierCreditRef(), Lines: lines, TaxablePaise: d.Taxable(),
-		CGSTPaise: cgst, SGSTPaise: sgst, IGSTPaise: igst, AmountPaise: d.Amount(), Version: d.Version(), CreatedAt: d.CreatedAt(),
+		CGSTPaise: cgst, SGSTPaise: sgst, IGSTPaise: igst, AmountPaise: d.Amount(), UnappliedPaise: d.UnappliedPaise(), Version: d.Version(), CreatedAt: d.CreatedAt(),
 		Status: string(d.Status()), Stalled: messaging.SagaStalled(d.Status() == debitnote.StatusPending, d.RequestedAt(), now), Failure: debitNoteFailure(d.Status(), d.Failure(), d.FailedAt())}
 }
 
