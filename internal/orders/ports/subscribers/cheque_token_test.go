@@ -33,9 +33,10 @@ func TestChequeTokenSubscriber_TakesAndReturnsTheToken(t *testing.T) {
 		CreatedByMembershipID: membership.ID(actor), Now: now(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within})
 	require.NoError(t, err)
 	require.NoError(t, orders.Add(t.Context(), o))
+	payments := paymenttest.NewFakeRepository()
 	s := subscribers.NewChequeTokenSubscriber(
-		command.NewTakeChequeTokenHandler(fakeUoW{}, orders, paymenttest.NewFakeRepository(), now),
-		command.NewReturnChequeTokenHandler(orders, now))
+		command.NewTakeChequeTokenHandler(fakeUoW{}, orders, payments, now),
+		command.NewReturnChequeTokenHandler(fakeUoW{}, orders, payments, now))
 
 	paid := &integrationevents.OrderPaidByChequeV1{TenantIDClaim: tid, OrderID: o.ID().String(), PaymentID: uuid.NewString(),
 		ChequeID: uuid.NewString(), Presentation: 1, AmountPaise: 25000, ByMembershipID: actor, PaidAtUTC: now()}

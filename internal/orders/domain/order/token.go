@@ -95,3 +95,24 @@ func (o *Order) ReopenToken(ref TokenRef, actor membership.ID, now time.Time) (b
 	})
 	return true, nil
 }
+
+// MoveToken hands the token from to other live money, to: the money that paid it was returned, but the order holds other
+// money that pays it, so it stays token_paid and only the ref changes. An order that is not token_paid with ref from
+// is left alone and false is returned (a redelivery, or a token paid by other money).
+func (o *Order) MoveToken(from, to TokenRef, actor membership.ID, now time.Time) (bool, error) {
+	if err := to.validate(); err != nil {
+		return false, err
+	}
+	if to == from {
+		return false, fmt.Errorf("%w: a token moves to other money", ErrInvalid)
+	}
+	if o.state != StateTokenPaid || from.IsZero() || o.tokenRef != from {
+		return false, nil
+	}
+	if actor == "" || now.IsZero() {
+		return false, fmt.Errorf("%w: actor and now required", ErrInvalid)
+	}
+	o.tokenRef = to
+	o.recordEvent(TokenMovedEvent{OrderID: o.id, TenantID: o.tenantID, Prior: from, Token: to, MovedAt: now, MovedByMembership: actor})
+	return true, nil
+}

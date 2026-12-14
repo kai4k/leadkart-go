@@ -57,3 +57,16 @@ type CancelledEvent struct {
 }
 
 func (CancelledEvent) isOrderEvent() {}
+
+// TokenMovedEvent fires when the money that paid the order's token was returned but other live money of the order pays
+// it: the order stays token_paid and its token ref moves from Prior to Token.
+type TokenMovedEvent struct {
+	OrderID           ID
+	TenantID          tenant.ID
+	Prior             TokenRef
+	Token             TokenRef
+	MovedAt           time.Time
+	MovedByMembership membership.ID
+}
+
+func (TokenMovedEvent) isOrderEvent() {}

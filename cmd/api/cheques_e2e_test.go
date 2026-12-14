@@ -115,7 +115,7 @@ func TestE2E_Cheques_LogDepositClear_AndWhoMayDoWhat(t *testing.T) {
 // takes the money back, and the order gives the token back the same way.
 func TestE2E_ChequeTokenAdvancesTheOrderByEvent(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
-	startStockStack(t, f.Pool)
+	startOrderEventStack(t, f.Pool)
 	owner := f.registerAndLogin(t, "cheque-token")
 	lead := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
 	_, orderID := f.quoteAndOrder(t, owner.AccessToken, lead)

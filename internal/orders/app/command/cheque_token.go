@@ -85,28 +85,75 @@ type ReturnChequeTokenCommand struct {
 	By        membership.ID
 }
 
-// ReturnChequeTokenHandler gives a token back when the cheque line that paid it was returned: token_paid with that
-// ref → quotation_approved. An order whose token is other money, or that has moved on, is left alone.
+// ReturnChequeTokenHandler gives a token back when the cheque line that paid it was returned. When the order holds
+// other live cheque money (a full payment of a cheque line no cheque_return reverses), that money pays the token: the
+// ref moves to the oldest such payment and the order stays token_paid. Only with none does the order go back to
+// quotation_approved. An order whose token is other money, or that has moved on, is left alone.
 type ReturnChequeTokenHandler struct {
-	orders order.Repository
-	now    func() time.Time
+	uow      pg.UnitOfWork
+	orders   order.Repository
+	payments payment.Repository
+	now      func() time.Time
 }
 
 // NewReturnChequeTokenHandler wires the handler.
-func NewReturnChequeTokenHandler(orders order.Repository, now func() time.Time) ReturnChequeTokenHandler {
-	if orders == nil || now == nil {
+func NewReturnChequeTokenHandler(uow pg.UnitOfWork, orders order.Repository, payments payment.Repository, now func() time.Time) ReturnChequeTokenHandler {
+	if uow == nil || orders == nil || payments == nil || now == nil {
 		panic("command: NewReturnChequeTokenHandler requires every dependency")
 	}
-	return ReturnChequeTokenHandler{orders: orders, now: now}
+	return ReturnChequeTokenHandler{uow: uow, orders: orders, payments: payments, now: now}
 }
 
-// Handle reopens the token under the order's lock; any other order is a no-op.
+// Handle decides under the order's lock: the payments are read in the same transaction (no money lock, nothing waits),
+// so the live money it hands the token to is the money committed before it.
 func (h ReturnChequeTokenHandler) Handle(ctx context.Context, cmd ReturnChequeTokenCommand) error {
-	ref := order.TokenRef{Kind: order.TokenChequePayment, ID: cmd.PaymentID.String()}
-	if err := h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
-		return o.ReopenToken(ref, cmd.By, h.now().UTC())
-	}); err != nil {
+	returned := order.TokenRef{Kind: order.TokenChequePayment, ID: cmd.PaymentID.String()}
+	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		return h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
+			if ref, has := o.TokenRef(); !has || ref != returned || o.State() != order.StateTokenPaid {
+				return false, nil
+			}
+			paid, err := h.payments.ListByOrder(ctx, cmd.TenantID, cmd.OrderID)
+			if err != nil {
+				return false, fmt.Errorf("read the order's payments: %w", err)
+			}
+			now := h.now().UTC()
+			if next, ok := oldestLiveChequePayment(paid, cmd.PaymentID); ok {
+				return o.MoveToken(returned, order.TokenRef{Kind: order.TokenChequePayment, ID: next.String()}, cmd.By, now)
+			}
+			return o.ReopenToken(returned, cmd.By, now)
+		})
+	})
+	if err != nil {
 		return fmt.Errorf("orders return_cheque_token: %w", err)
 	}
 	return nil
+}
+
+// oldestLiveChequePayment is the order's oldest cleared cheque payment (a full payment with a cheque) that no
+// cheque_return of the same cheque and presentation reverses, other than except, by its time then its id.
+func oldestLiveChequePayment(paid []*payment.Payment, except payment.ID) (payment.ID, bool) {
+	type line struct {
+		cheque       string
+		presentation int
+	}
+	returned := map[line]bool{}
+	for _, p := range paid {
+		if p.Kind() == payment.KindChequeReturn {
+			returned[line{p.ChequeID(), p.ChequePresentation()}] = true
+		}
+	}
+	var best *payment.Payment
+	for _, p := range paid {
+		if p.Kind() != payment.KindFull || p.ChequeID() == "" || p.ID() == except || returned[line{p.ChequeID(), p.ChequePresentation()}] {
+			continue
+		}
+		if best == nil || p.ReceivedAt().Before(best.ReceivedAt()) || (p.ReceivedAt().Equal(best.ReceivedAt()) && p.ID() < best.ID()) {
+			best = p
+		}
+	}
+	if best == nil {
+		return "", false
+	}
+	return best.ID(), true
 }

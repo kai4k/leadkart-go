@@ -448,7 +448,7 @@ func TestChequeToken_TheOrderTakesTheClearedLineByItsRef(t *testing.T) {
 	clear := command.NewClearChequeHandler(tx, cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
 	bounce := command.NewBounceChequeHandler(tx, cheques, payments, orders, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
 	take := command.NewTakeChequeTokenHandler(tx, orders, payments, time.Now)
-	giveBack := command.NewReturnChequeTokenHandler(orders, time.Now)
+	giveBack := command.NewReturnChequeTokenHandler(tx, orders, payments, time.Now)
 	cleared := func(number string, oid order.ID) (cheque.ID, payment.ID) {
 		id, err := record.Handle(ctx, command.RecordChequeCommand{
 			TenantID: tid, CustomerLeadID: lead, Number: number, DraweeBank: "HDFC Bank", DrawerName: "Verma Pharma",
@@ -496,4 +496,80 @@ func TestChequeToken_TheOrderTakesTheClearedLineByItsRef(t *testing.T) {
 	o, err = orders.GetByID(ctx, tid, second)
 	require.NoError(t, err)
 	require.Equal(t, order.StateQuotationApproved, o.State(), "a returned cheque never pays the token")
+}
+
+// On real Postgres: the token cheque bounces while another cleared cheque of the order is live, so the token moves to
+// it (token_payment_id is rewritten, orders.order_token_moved.v1 is in the outbox) and the order stays token_paid.
+func TestChequeToken_AnotherLivePaymentKeepsTheToken(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	cheques := adapters.NewChequeRepository(pool, tx)
+	policy := adapters.NewPolicyReplicaRepository(pool, tx)
+	payments := adapters.NewPaymentRepository(pool, tx)
+	orders := adapters.NewOrderRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	invID := seedInvoiceGraph(t, tx, tid, actor)
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
+	require.NoError(t, err)
+	invoiced, err := orders.GetByID(ctx, tid, inv.OrderID())
+	require.NoError(t, err)
+	lead := invoiced.CustomerLeadID().String()
+	o, err := order.New(order.NewInput{NumberSeq: nextDocSeq(), ID: order.ID(uuid.NewString()), TenantID: tid,
+		ApprovedQuotationID: quotation.ID(uuid.NewString()), CustomerLeadID: quotation.CustomerLeadID(lead),
+		ConfirmedItems: []quotation.LineItem{sampleLineItem()}, CreatedByMembershipID: actor, Now: nowUTC(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within})
+	require.NoError(t, err)
+	require.NoError(t, orders.Add(ctx, o))
+	oid := o.ID()
+
+	today := expiry.BusinessDay(time.Now(), 330)
+	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
+	record := command.NewRecordChequeHandler(cheques, orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
+	deposit := command.NewDepositChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, time.Now)
+	clear := command.NewClearChequeHandler(tx, cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
+	bounce := command.NewBounceChequeHandler(tx, cheques, payments, orders, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
+	take := command.NewTakeChequeTokenHandler(tx, orders, payments, time.Now)
+	giveBack := command.NewReturnChequeTokenHandler(tx, orders, payments, time.Now)
+	cleared := func(number string) (cheque.ID, payment.ID) {
+		id, err := record.Handle(ctx, command.RecordChequeCommand{
+			TenantID: tid, CustomerLeadID: lead, Number: number, DraweeBank: "HDFC Bank", DrawerName: "Verma Pharma",
+			AmountPaise: 25000, ChequeDate: today, Allocations: []command.AllocationInput{{OrderID: oid.String(), AmountPaise: 25000}}, By: actor,
+		})
+		require.NoError(t, err)
+		require.NoError(t, deposit.Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
+		require.NoError(t, clear.Handle(ctx, command.ClearChequeCommand{TenantID: tid, ChequeID: id, By: actor}))
+		paid := paidByChequeEvents(t, pool, id.String())
+		require.Len(t, paid, 1)
+		pid := payment.ID(paid[0])
+		require.NoError(t, take.Handle(ctx, command.TakeChequeTokenCommand{TenantID: tid, OrderID: oid, PaymentID: pid, ChequeID: id.String(), Presentation: 1, By: actor}))
+		return id, pid
+	}
+	tokenCheque, tokenPay := cleared("008101")
+	_, otherPay := cleared("008102")
+
+	require.NoError(t, bounce.Handle(ctx, command.BounceChequeCommand{TenantID: tid, ChequeID: tokenCheque, Reason: cheque.ReasonInsufficientFunds, By: actor}))
+	require.NoError(t, giveBack.Handle(ctx, command.ReturnChequeTokenCommand{TenantID: tid, OrderID: oid, PaymentID: tokenPay, By: actor}))
+	got, err := orders.GetByID(ctx, tid, oid)
+	require.NoError(t, err)
+	require.Equal(t, order.StateTokenPaid, got.State(), "the other live cheque money keeps the token")
+	ref, has := got.TokenRef()
+	require.True(t, has)
+	require.Equal(t, order.TokenRef{Kind: order.TokenChequePayment, ID: otherPay.String()}, ref, "token_payment_id now names it")
+
+	var moved []integrationevents.OrderTokenMovedV1
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, pool) {
+		if row.Message.Metadata.Get(messaging.HeaderEventType) != integrationevents.TopicOrderTokenMovedV1 {
+			continue
+		}
+		var ev integrationevents.OrderTokenMovedV1
+		require.NoError(t, json.Unmarshal(row.Message.Payload, &ev))
+		if ev.OrderID == oid.String() {
+			moved = append(moved, ev)
+		}
+	}
+	require.Len(t, moved, 1, "one event for the move")
+	require.Equal(t, tokenPay.String(), moved[0].PriorTokenID)
+	require.Equal(t, otherPay.String(), moved[0].TokenID)
+	require.Equal(t, string(order.TokenChequePayment), moved[0].TokenKind)
 }

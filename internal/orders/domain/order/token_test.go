@@ -114,3 +114,49 @@ func TestOrder_ReopenTokenOnlyForItsRef(t *testing.T) {
 	require.False(t, changed)
 	require.Equal(t, order.StateTokenPaid, byHand.State())
 }
+
+// When the money that paid the token is returned but other live money of the order can pay it, the token moves to that
+// money: the order stays token_paid, the ref changes, and one event says so. Only the ref that paid it moves it.
+func TestOrder_MoveTokenOnlyFromItsRef(t *testing.T) {
+	t.Parallel()
+	actor := membership.ID(ids.NewV7().String())
+	at := fixedNow().Add(time.Hour)
+
+	o, err := order.New(sampleNewInput(t))
+	require.NoError(t, err)
+	from, to := chequeRef(), chequeRef()
+
+	moved, err := o.MoveToken(from, to, actor, at)
+	require.NoError(t, err)
+	require.False(t, moved, "an order with no token has none to move")
+
+	require.NoError(t, o.RecordToken(from, actor, at))
+	_ = o.PullEvents()
+
+	moved, err = o.MoveToken(chequeRef(), to, actor, at)
+	require.NoError(t, err)
+	require.False(t, moved, "another ref moves nothing")
+
+	_, err = o.MoveToken(from, order.TokenRef{Kind: order.TokenChequePayment}, actor, at)
+	require.ErrorIs(t, err, order.ErrInvalid, "a token moves to named money")
+	_, err = o.MoveToken(from, from, actor, at)
+	require.ErrorIs(t, err, order.ErrInvalid, "a token moves to other money")
+
+	moved, err = o.MoveToken(from, to, actor, at)
+	require.NoError(t, err)
+	require.True(t, moved)
+	require.Equal(t, order.StateTokenPaid, o.State(), "the order keeps its token")
+	got, _ := o.TokenRef()
+	require.Equal(t, to, got)
+	evs := o.PullEvents()
+	require.Len(t, evs, 1)
+	ev, ok := evs[0].(order.TokenMovedEvent)
+	require.True(t, ok)
+	require.Equal(t, from, ev.Prior)
+	require.Equal(t, to, ev.Token)
+	require.Equal(t, actor, ev.MovedByMembership)
+
+	moved, err = o.MoveToken(from, chequeRef(), actor, at)
+	require.NoError(t, err)
+	require.False(t, moved, "a redelivered move finds the ref already moved")
+}

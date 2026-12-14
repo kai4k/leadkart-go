@@ -94,7 +94,7 @@ func TestE2E_CustomerAccount_SetReadAndWhoMay(t *testing.T) {
 
 func TestE2E_BankAccountsAndDepositSlips_MakeDepositClear(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
-	startStockStack(t, f.Pool) // the cheque token: the order takes the cleared cheque by event
+	startOrderEventStack(t, f.Pool) // the cheque token: the order takes the cleared cheque by event
 	owner := f.registerAndLogin(t, "slips")
 	lead := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
 	_, orderID := f.quoteAndOrder(t, owner.AccessToken, lead)

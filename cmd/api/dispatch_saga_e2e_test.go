@@ -97,7 +97,7 @@ func newTxRigWith(t *testing.T, name string, opts fulfilmentOptions) txRig {
 func newTxRigOn(t *testing.T, f e2eFixture, reg registeredTenant, pool *pgxpool.Pool, opts fulfilmentOptions) txRig {
 	t.Helper()
 	rec := &busRecorder{}
-	opts.keep = stockStackHandler
+	opts.keep = orderEventStackHandler
 	opts.extra = rec.handlers()
 	stack := startFulfilmentStackWith(t, pool, opts)
 	return txRig{f: f, tid: reg.TenantID, actor: membership.ID(reg.MembershipID), tok: reg.AccessToken, stack: stack, bus: rec}
@@ -146,7 +146,7 @@ func line(productID, _ string) ordersports.QuotationLineRequest {
 
 // readyOrder takes an order of the given lines to the point where the goods are still in the
 // warehouse: confirmed and reserved (one hold per batch in batches), packed, invoiced, its
-// consignment note created and pending. The stock stack reserves; nothing else runs on its own.
+// consignment note created and pending. The order event stack reserves; nothing else runs on its own.
 func (r txRig) readyOrder(t *testing.T, items []ordersports.QuotationLineRequest, batches []string) readyOrder {
 	t.Helper()
 	return r.orderWithNote(t, items, batches, true)

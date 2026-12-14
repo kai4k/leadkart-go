@@ -50,7 +50,7 @@ func (r *chequeRig) take(t *testing.T, e integrationevents.OrderPaidByChequeV1) 
 // giveBack hands a returned event to the order, as its subscriber does.
 func (r *chequeRig) giveBack(t *testing.T, e integrationevents.ChequePaymentReturnedV1) {
 	t.Helper()
-	h := command.NewReturnChequeTokenHandler(r.orders, r.clock())
+	h := command.NewReturnChequeTokenHandler(fakeUoW{}, r.orders, r.payments, r.clock())
 	require.NoError(t, h.Handle(t.Context(), command.ReturnChequeTokenCommand{
 		TenantID: tenant.ID(e.TenantIDClaim.String()), OrderID: order.ID(e.OrderID), PaymentID: payment.ID(e.PaymentID),
 		By: membership.ID(e.ByMembershipID),
@@ -192,9 +192,69 @@ func TestTakeChequeToken_CancelledOrderIsANoOp(t *testing.T) {
 	}))
 	r.take(t, r.paidEvents()[0])
 	require.Equal(t, order.StateCancelled, r.orderState(t))
+}
 
+// An order that does not exist is a fault, not a refusal: the error reaches the subscriber (which dead-letters it).
+func TestTakeChequeToken_UnknownOrderIsNotFound(t *testing.T) {
+	t.Parallel()
+	r := newChequeRig(t)
 	h := command.NewTakeChequeTokenHandler(fakeUoW{}, r.orders, r.payments, r.clock())
 	require.ErrorIs(t, h.Handle(t.Context(), command.TakeChequeTokenCommand{TenantID: r.tid, OrderID: order.ID(uuid.NewString()),
-		PaymentID: payment.ID(uuid.NewString()), ChequeID: uuid.NewString(), Presentation: 1, By: r.actor}), order.ErrNotFound,
-		"an order that does not exist is a fault, not a refusal")
+		PaymentID: payment.ID(uuid.NewString()), ChequeID: uuid.NewString(), Presentation: 1, By: r.actor}), order.ErrNotFound)
+}
+
+// The token cheque bounces while other cleared cheque money of the order is live: the token moves to the oldest live
+// payment (by its time, then id) and the order stays token_paid, with one moved event. Only when no live cheque payment
+// is left does the order wait for its token again.
+func TestReturnChequeToken_AnotherLivePaymentKeepsTheToken(t *testing.T) {
+	t.Parallel()
+	r := newChequeRig(t)
+	token := r.clearedCheque(t, "004641", 25000)
+	r.take(t, r.paidEvents()[0])
+	older := r.clearedCheque(t, "004642", 10000) // cleared today
+	r.today = r.today.AddDate(0, 0, 1)
+	newer := r.clearedCheque(t, "004643", 10000) // cleared the next day
+	paid := r.paidEvents()
+	require.Len(t, paid, 3)
+	olderPay := paid[1].PaymentID
+	r.take(t, paid[1])
+	r.take(t, paid[2])
+	require.Equal(t, order.StateTokenPaid, r.orderState(t))
+
+	bounceAndGiveBack := func(id cheque.ID) {
+		t.Helper()
+		require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds, By: r.actor}))
+		returned := r.returnedEvents()
+		before := len(r.orders.DrainedEvents)
+		r.giveBack(t, returned[len(returned)-1])
+		r.giveBack(t, returned[len(returned)-1]) // a redelivery changes nothing more
+		require.LessOrEqual(t, len(r.orders.DrainedEvents), before+1, "one event per fact")
+	}
+	ref := func() string {
+		t.Helper()
+		o, err := r.orders.GetByID(t.Context(), r.tid, r.orderID)
+		require.NoError(t, err)
+		got, has := o.TokenRef()
+		if !has {
+			return ""
+		}
+		require.Equal(t, order.TokenChequePayment, got.Kind)
+		return got.ID
+	}
+
+	drained := len(r.orders.DrainedEvents)
+	bounceAndGiveBack(token)
+	require.Equal(t, order.StateTokenPaid, r.orderState(t), "the other live cheque money keeps the token")
+	require.Equal(t, olderPay, ref(), "the oldest live payment takes the token")
+	require.Len(t, r.orders.DrainedEvents, drained+1)
+	moved, ok := r.orders.DrainedEvents[drained].(order.TokenMovedEvent)
+	require.True(t, ok, "the move is recorded")
+	require.Equal(t, olderPay, moved.Token.ID)
+
+	bounceAndGiveBack(newer) // not the token's cheque: nothing moves
+	require.Equal(t, olderPay, ref())
+
+	bounceAndGiveBack(older) // the newer one was returned too: no live cheque money is left
+	require.Equal(t, order.StateQuotationApproved, r.orderState(t))
+	require.Empty(t, ref())
 }

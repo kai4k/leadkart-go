@@ -54,6 +54,17 @@ func FromDomainEvent(d any) (Event, error) {
 			CancelledByMembership: actor.String(),
 		}, nil
 
+	case order.TokenMovedEvent:
+		tID, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, err
+		}
+		return OrderTokenMovedV1{
+			TenantIDClaim: tID, OrderID: e.OrderID.String(),
+			PriorTokenKind: string(e.Prior.Kind), PriorTokenID: e.Prior.ID, TokenKind: string(e.Token.Kind), TokenID: e.Token.ID,
+			ByMembershipID: e.MovedByMembership.String(), MovedAtUTC: e.MovedAt.UTC(),
+		}, nil
+
 	// CreatedEvent + AdvancedEvent carry no cross-module payload on their own —
 	// the enriched OrderConfirmedV1 / OrderPackedV1 are published by the
 	// confirming / packing commands. Suppress the bare events.

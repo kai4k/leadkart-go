@@ -1521,6 +1521,15 @@ orders.order_paid_by_cheque.v1 paid_at_utc string required
 orders.order_paid_by_cheque.v1 payment_id string required
 orders.order_paid_by_cheque.v1 presentation integer required
 orders.order_paid_by_cheque.v1 tenant_id string required
+orders.order_token_moved.v1 $ object required
+orders.order_token_moved.v1 by_membership_id string required
+orders.order_token_moved.v1 moved_at_utc string required
+orders.order_token_moved.v1 order_id string required
+orders.order_token_moved.v1 prior_token_id string required
+orders.order_token_moved.v1 prior_token_kind string required
+orders.order_token_moved.v1 tenant_id string required
+orders.order_token_moved.v1 token_id string required
+orders.order_token_moved.v1 token_kind string required
 orders.target_plan_set.v1 $ object required
 orders.target_plan_set.v1 changed_by_membership_id string required
 orders.target_plan_set.v1 member_active boolean required

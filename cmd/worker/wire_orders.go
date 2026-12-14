@@ -86,9 +86,10 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 
 	// The cheque token (apply credit plan 2 T2): a money write never moves an order; the order takes a cleared cheque line
 	// as its token, or gives it back, in its own transaction.
+	ordersPayments := ordersadapters.NewPaymentRepository(pool, tx)
 	ordersChequeTokenSub := orderssubscribers.NewChequeTokenSubscriber(
-		orderscommand.NewTakeChequeTokenHandler(tx, ordersOrderRepo, ordersadapters.NewPaymentRepository(pool, tx), time.Now),
-		orderscommand.NewReturnChequeTokenHandler(ordersOrderRepo, time.Now))
+		orderscommand.NewTakeChequeTokenHandler(tx, ordersOrderRepo, ordersPayments, time.Now),
+		orderscommand.NewReturnChequeTokenHandler(tx, ordersOrderRepo, ordersPayments, time.Now))
 
 	// Orders: the receivable scan raises the due-soon and overdue alerts (design invoice-due-dates).
 	if err := river.AddWorkerSafely(workers, ordersjobs.NewReceivableScanWorker(ordersadapters.NewReceivableScanRepository(pool, tx), ordersPolicyReplica, logger, time.Now)); err != nil {
