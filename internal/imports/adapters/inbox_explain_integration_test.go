@@ -103,7 +103,7 @@ func TestInbox_ReadsByParentAndIDUseTheirIndexes(t *testing.T) {
 			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s %s plan scans the table:\n%s", tc.query, mode, got)
 			if tc.query == "LockInboxRowsByIDs" {
 				pgtest.UniqueKeysWith(t, importsPool(t), "imports.inbox_rows", "id").RequireProbes(t, got, tc.query+" "+mode)
-				requireLocksInIDOrder(t, got, mode)
+				pgtest.RequireLocksInKeyOrder(t, got, tc.query+" "+mode)
 			}
 		}
 	}
@@ -155,29 +155,4 @@ func TestInbox_ListOpenTwinsUsesTheTwinIndex(t *testing.T) {
 		require.Contains(t, pgtest.IndexNames(got), "uq_imports_inbox_rows_open_twin", "%s plan misses the twin index:\n%s", mode, got)
 		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans the table:\n%s", mode, got)
 	}
-}
-
-// requireLocksInIDOrder requires LockInboxRowsByIDs to lock each row where it probes it, in the order of the
-// sorted ids: a Nested Loop whose outer side sorts the asked ids and holds no lock, and whose inner side holds
-// the plan's one LockRows (a nested loop keeps its outer order, so the rows are locked in id order and two
-// writers never deadlock on one another), with no Sort above it that would hide a different lock order.
-func requireLocksInIDOrder(t *testing.T, plan, mode string) {
-	t.Helper()
-	count := func(n pgtest.PlanNode, nodeType string) int {
-		c := 0
-		n.Walk(func(m pgtest.PlanNode) {
-			if m.NodeType == nodeType {
-				c++
-			}
-		})
-		return c
-	}
-	root := pgtest.ParsePlan(t, plan)
-	require.Equal(t, "Nested Loop", root.NodeType, "LockInboxRowsByIDs %s plan does not probe one id at a time:\n%s", mode, plan)
-	require.Len(t, root.Plans, 2)
-	outer, inner := root.Plans[0], root.Plans[1]
-	require.Positive(t, count(outer, "Sort"), "LockInboxRowsByIDs %s plan does not sort the ids it locks:\n%s", mode, plan)
-	require.Zero(t, count(outer, "LockRows"), "LockInboxRowsByIDs %s plan locks before it orders the ids:\n%s", mode, plan)
-	require.Equal(t, 1, count(inner, "LockRows"), "LockInboxRowsByIDs %s plan does not lock where it probes:\n%s", mode, plan)
-	require.Equal(t, 1, count(root, "LockRows"), "LockInboxRowsByIDs %s plan locks twice:\n%s", mode, plan)
 }

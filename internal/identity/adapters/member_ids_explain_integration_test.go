@@ -116,6 +116,7 @@ func TestMemberIDReads_ProbeEachMemberBesideATail(t *testing.T) {
 			}
 			if tc.name == "RegisterLoginFailedLogins" {
 				requireTwoLoginReads(t, got, what)
+				pgtest.RequireLocksInKeyOrder(t, got, what)
 			}
 		}
 	}
