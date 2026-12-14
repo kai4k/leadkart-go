@@ -157,10 +157,7 @@ func inGlobalOrder(fields []FieldCompleteness, kinds []KindCompleteness) []Field
 
 // blocksOf is what a missing field blocks, from the one gap table; never nil.
 func blocksOf(kind completeness.Kind, field string) []completeness.Action {
-	if b := completeness.GapOf(kind, field).Blocks; b != nil {
-		return b
-	}
-	return []completeness.Action{}
+	return completeness.GapOf(kind, field).Blocks
 }
 
 // blockingFirst orders a field that blocks an action before one that blocks none.

@@ -97,23 +97,23 @@ var gapTable = map[Kind]map[string][]Action{
 }
 
 // GapOf is the gap of a missing field of a record of kind: the field and what it blocks, from
-// the one table. A field the table does not list blocks nothing (Blocks is nil). The Blocks
-// slice is the caller's own.
+// the one table. A field the table does not list blocks nothing: Blocks is empty, never nil, so
+// every gap answers "blocks": [] on the wire (the contract's required array). The Blocks slice is
+// the caller's own.
 func GapOf(kind Kind, field string) Gap {
-	return Gap{Field: field, Blocks: slices.Clone(gapTable[kind][field])}
+	blocks := slices.Clone(gapTable[kind][field])
+	if blocks == nil {
+		blocks = []Action{}
+	}
+	return Gap{Field: field, Blocks: blocks}
 }
 
 // GapsOf is the gaps of a record's missing fields, in their order, each naming what it blocks:
-// the missing_fields member of a record DTO. Never nil, and no Blocks is nil (a field that blocks
-// nothing answers "blocks": []).
+// the missing_fields member of a record DTO. Never nil.
 func GapsOf(kind Kind, fields []string) []Gap {
 	out := make([]Gap, 0, len(fields))
 	for _, f := range fields {
-		g := GapOf(kind, f)
-		if g.Blocks == nil {
-			g.Blocks = []Action{}
-		}
-		out = append(out, g)
+		out = append(out, GapOf(kind, f))
 	}
 	return out
 }
