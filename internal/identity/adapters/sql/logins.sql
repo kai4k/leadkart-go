@@ -122,6 +122,9 @@ ORDER  BY marked.membership_id;
 -- the window has elapsed. prev_locked_until tells the login this attempt actually locked (its
 -- lock event is written once the attempt's outcome is known, fix round 3, N4); person_id and
 -- tenant_id are its owner.
+-- Each named login is locked by one probe of its key (a LATERAL per id, the ids sorted and distinct,
+-- so the locks are taken in membership order): as `membership_id = ANY($ids) ORDER BY membership_id
+-- FOR NO KEY UPDATE` the plans read the key as a bitmap of the list and sorted it (lane ST).
 UPDATE identity.membership_logins l
 SET    failed_login_count   = c.cnt,
        last_failed_login_at = sqlc.arg(now)::timestamptz,
@@ -141,10 +144,12 @@ FROM (
                cur.last_failed_login_at AS prev_last,
                (cur.last_failed_login_at IS NOT NULL
                 AND cur.last_failed_login_at < sqlc.arg(now)::timestamptz - (sqlc.arg(window_secs)::float8 * interval '1 second')) AS elapsed
-        FROM   identity.membership_logins AS cur
-        WHERE  cur.membership_id = ANY(sqlc.arg(membership_ids)::uuid[])
-        ORDER  BY cur.membership_id
-        FOR NO KEY UPDATE OF cur
+        FROM   (SELECT DISTINCT unnest(sqlc.arg(membership_ids)::uuid[]) AS id ORDER BY id) k
+        CROSS  JOIN LATERAL (SELECT y.membership_id, y.locked_until, y.failed_login_count, y.last_failed_login_at
+                             FROM   identity.membership_logins y
+                             WHERE  y.membership_id = k.id
+                             FOR    NO KEY UPDATE) cur
+        ORDER  BY k.id
     ) s
 ) c
 JOIN   identity.tenant_memberships m ON m.id = c.membership_id

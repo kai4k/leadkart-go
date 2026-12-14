@@ -175,14 +175,20 @@ func (q *Queries) GetMembershipByIDForUpdate(ctx context.Context, id pgtype.UUID
 const getMembershipDepths = `-- name: GetMembershipDepths :many
 WITH RECURSIVE up AS (
     SELECT m.id AS start_id, m.reports_to AS above, 0 AS depth
-    FROM   identity.tenant_memberships m
-    WHERE  m.tenant_id = $1::uuid
-      AND  m.id = ANY($2::uuid[])
+    FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id) x
+    CROSS  JOIN LATERAL (SELECT y.id, y.tenant_id, y.reports_to
+                         FROM   identity.tenant_memberships y
+                         WHERE  y.id = x.id
+                         LIMIT  1) m
+    WHERE  m.tenant_id = $2::uuid
   UNION ALL
     SELECT u.start_id, p.reports_to, u.depth + 1
     FROM   up u
-    JOIN   identity.tenant_memberships p ON p.id = u.above AND p.tenant_id = $1::uuid
-    WHERE  u.depth <= $3::int
+    CROSS  JOIN LATERAL (SELECT y.tenant_id, y.reports_to
+                         FROM   identity.tenant_memberships y
+                         WHERE  y.id = u.above
+                         LIMIT  1) p
+    WHERE  u.depth <= $3::int AND p.tenant_id = $2::uuid
 )
 SELECT start_id::uuid AS membership_id, MAX(depth)::int AS depth
 FROM   up
@@ -190,8 +196,8 @@ GROUP  BY start_id
 `
 
 type GetMembershipDepthsParams struct {
-	TenantID pgtype.UUID
 	Ids      []pgtype.UUID
+	TenantID pgtype.UUID
 	MaxDepth int32
 }
 
@@ -206,8 +212,13 @@ type GetMembershipDepthsRow struct {
 // than the cap, or a loop written by raw SQL, answers cap + 1 and the caller refuses it. A
 // reports_to naming no member of the tenant ends the walk. tenant_id is bound explicitly on top
 // of RLS.
+// Each asked member and each manager on the way up is one probe of the key alone (`LIMIT 1`, exact:
+// id is the key), the company checked outside it: written as `tenant_id = $1 AND id = ANY($2)` and
+// joined on `p.tenant_id = $1`, a generic plan priced the company at 1 / n_distinct(tenant_id) (about
+// one member beside a long tail of small companies) and read the company's members
+// (idx_memberships_tenant) for the start and at every level (lane ST).
 func (q *Queries) GetMembershipDepths(ctx context.Context, arg GetMembershipDepthsParams) ([]GetMembershipDepthsRow, error) {
-	rows, err := q.db.Query(ctx, getMembershipDepths, arg.TenantID, arg.Ids, arg.MaxDepth)
+	rows, err := q.db.Query(ctx, getMembershipDepths, arg.Ids, arg.TenantID, arg.MaxDepth)
 	if err != nil {
 		return nil, err
 	}
@@ -843,15 +854,18 @@ func (q *Queries) ListCurrentRefsForPersons(ctx context.Context, personIds []pgt
 
 const listMemberNames = `-- name: ListMemberNames :many
 SELECT m.id AS membership_id, m.status, p.first_name, p.last_name
-FROM   identity.tenant_memberships m
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id) x
+CROSS  JOIN LATERAL (SELECT y.id, y.tenant_id, y.status, y.person_id
+                     FROM   identity.tenant_memberships y
+                     WHERE  y.id = x.id
+                     LIMIT  1) m
 JOIN   identity.persons p ON p.id = m.person_id
-WHERE  m.tenant_id = $1::uuid
-  AND  m.id = ANY($2::uuid[])
+WHERE  m.tenant_id = $2::uuid
 `
 
 type ListMemberNamesParams struct {
-	TenantID pgtype.UUID
 	Ids      []pgtype.UUID
+	TenantID pgtype.UUID
 }
 
 type ListMemberNamesRow struct {
@@ -866,8 +880,11 @@ type ListMemberNamesRow struct {
 // Nothing else is selected: no email, phone, person id, designation. tenant_id is bound
 // explicitly on top of RLS, so an id of another company is simply absent. A primary-key probe
 // per id.
+// The probe is of the key alone (`LIMIT 1`, exact: id is the key), the company checked outside it: as
+// `tenant_id = $1 AND id = ANY($2)` a generic plan priced the company at about one member beside a long
+// tail of small companies and read its members (idx_memberships_tenant) with the ids as a filter (lane ST).
 func (q *Queries) ListMemberNames(ctx context.Context, arg ListMemberNamesParams) ([]ListMemberNamesRow, error) {
-	rows, err := q.db.Query(ctx, listMemberNames, arg.TenantID, arg.Ids)
+	rows, err := q.db.Query(ctx, listMemberNames, arg.Ids, arg.TenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -966,17 +983,24 @@ func (q *Queries) ListMembershipsByEmailsInTenant(ctx context.Context, arg ListM
 }
 
 const listMembershipsByIDs = `-- name: ListMembershipsByIDs :many
-SELECT id, person_id, tenant_id, status, joined_at, left_at,
-       designation, department, status_message, reports_to,
-       created_by_membership_id, import_id, mobile, mobile_set_by_admin
-FROM   identity.tenant_memberships
-WHERE  id = ANY($1::uuid[])
-ORDER  BY joined_at, id
+SELECT m.id, m.person_id, m.tenant_id, m.status, m.joined_at, m.left_at,
+       m.designation, m.department, m.status_message, m.reports_to,
+       m.created_by_membership_id, m.import_id, m.mobile, m.mobile_set_by_admin
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id) x
+CROSS  JOIN LATERAL (SELECT y.id, y.person_id, y.tenant_id, y.status, y.joined_at, y.left_at,
+                            y.designation, y.department, y.status_message, y.reports_to,
+                            y.created_by_membership_id, y.import_id, y.mobile, y.mobile_set_by_admin
+                     FROM   identity.tenant_memberships y
+                     WHERE  y.id = x.id
+                     LIMIT  1) m
+ORDER  BY m.joined_at, m.id
 `
 
 // A batch read of memberships by id (RLS scopes them to the transaction's
 // tenant); an id with no row is simply absent. Powers the approver queue, which
 // projects each distinct requester once.
+// One probe of the key per asked id (`m.id = x.id LIMIT 1`, exact: id is the key): as `id = ANY($1)`
+// the plans read the key as a bitmap of the whole list (lane ST: every list-of-ids read probes each id).
 func (q *Queries) ListMembershipsByIDs(ctx context.Context, dollar_1 []pgtype.UUID) ([]IdentityTenantMembership, error) {
 	rows, err := q.db.Query(ctx, listMembershipsByIDs, dollar_1)
 	if err != nil {
@@ -1449,14 +1473,15 @@ func (q *Queries) ListPermissionOverridesByMembership(ctx context.Context, membe
 }
 
 const listPermissionOverridesByMemberships = `-- name: ListPermissionOverridesByMemberships :many
-SELECT membership_id, permission_name, kind, tenant_id, updated_at, expires_at
-FROM   identity.membership_permission_overrides
-WHERE  membership_id = ANY($1::uuid[])
-ORDER  BY membership_id, permission_name
+SELECT o.membership_id, o.permission_name, o.kind, o.tenant_id, o.updated_at, o.expires_at
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id) x
+JOIN   identity.membership_permission_overrides o ON o.membership_id = x.id
+ORDER  BY o.membership_id, o.permission_name
 `
 
 // The permission overrides of many memberships in one statement (see
 // ListRoleAssignmentsByMemberships).
+// Each asked membership is one range of the primary key (membership_id, permission_name).
 func (q *Queries) ListPermissionOverridesByMemberships(ctx context.Context, ids []pgtype.UUID) ([]IdentityMembershipPermissionOverride, error) {
 	rows, err := q.db.Query(ctx, listPermissionOverridesByMemberships, ids)
 	if err != nil {
@@ -1524,10 +1549,10 @@ func (q *Queries) ListRoleAssignmentsByMembership(ctx context.Context, membershi
 }
 
 const listRoleAssignmentsByMemberships = `-- name: ListRoleAssignmentsByMemberships :many
-SELECT membership_id, role_id, tenant_id, assigned_at
-FROM   identity.role_assignments
-WHERE  membership_id = ANY($1::uuid[])
-ORDER  BY membership_id, assigned_at, role_id
+SELECT ra.membership_id, ra.role_id, ra.tenant_id, ra.assigned_at
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id) x
+JOIN   identity.role_assignments ra ON ra.membership_id = x.id
+ORDER  BY ra.membership_id, ra.assigned_at, ra.role_id
 `
 
 type ListRoleAssignmentsByMembershipsRow struct {
@@ -1539,6 +1564,9 @@ type ListRoleAssignmentsByMembershipsRow struct {
 
 // The role assignments of many memberships in one statement: a list hydrates every row's roles at
 // once, never one read per row. Grouped by membership, then as ListRoleAssignmentsByMembership.
+// Each asked membership is one range of the primary key (membership_id, role_id) (lane ST: every
+// list-of-ids read probes each id; as `membership_id = ANY($1)` the plans read the key as a bitmap of
+// the whole list).
 func (q *Queries) ListRoleAssignmentsByMemberships(ctx context.Context, ids []pgtype.UUID) ([]ListRoleAssignmentsByMembershipsRow, error) {
 	rows, err := q.db.Query(ctx, listRoleAssignmentsByMemberships, ids)
 	if err != nil {
