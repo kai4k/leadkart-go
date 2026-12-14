@@ -28,6 +28,10 @@ func TestCancelledPayment_CountsInNoStatement(t *testing.T) {
 	paidOn := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 	insert := func(seq int, cancelled bool) string {
 		id := ids.NewV7().String()
+		onAccount := int64(0)
+		if cancelled {
+			onAccount = 700000
+		}
 		cols, vals := "", ""
 		if cancelled {
 			cols, vals = ", cancelled_at, cancel_reason, cancelled_by_membership_id", ", now(), 'keyed twice', $7"
@@ -35,7 +39,7 @@ func TestCancelledPayment_CountsInNoStatement(t *testing.T) {
 		require.NoError(t, b.tx.WithinTxPgxTenant(t.Context(), b.tid.String(), func(ctx context.Context, tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, `INSERT INTO purchase.supplier_payments (id, tenant_id, number_seq, supplier_id, amount_paise, method, paid_on,
 				on_account_paise, created_at, created_by_membership_id`+cols+`) VALUES ($1, $2, $3, $4, 700000, 'cash', $5, $6, now(), $7`+vals+`)`,
-				id, b.tid.String(), seq, b.supplier.String(), paidOn, map[bool]int64{true: 700000, false: 0}[cancelled], b.actor.String())
+				id, b.tid.String(), seq, b.supplier.String(), paidOn, onAccount, b.actor.String())
 			return err
 		}))
 		return id

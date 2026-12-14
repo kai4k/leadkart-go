@@ -16,6 +16,8 @@
 -- +goose Up
 -- +goose StatementBegin
 
+SET LOCAL lock_timeout = '5s';
+
 CREATE TABLE purchase.credit_applications (
     id                       uuid        NOT NULL,
     tenant_id                uuid        NOT NULL,
@@ -77,7 +79,7 @@ CREATE INDEX idx_purchase_payments_supplier_on_account
 -- ---- debit notes: the credit not yet applied -------------------------------------------------------
 
 ALTER TABLE purchase.debit_notes
-    ADD COLUMN unapplied_paise bigint NOT NULL DEFAULT 0 CHECK (unapplied_paise >= 0 AND unapplied_paise <= amount_paise),
+    ADD COLUMN unapplied_paise bigint NOT NULL DEFAULT 0 CONSTRAINT purchase_debit_notes_unapplied_range_check CHECK (unapplied_paise >= 0 AND unapplied_paise <= amount_paise),
     ADD CONSTRAINT purchase_debit_notes_unapplied_check CHECK (unapplied_paise = 0 OR (bill_id IS NULL AND status = 'issued'));
 
 CREATE INDEX idx_purchase_dn_supplier_unapplied

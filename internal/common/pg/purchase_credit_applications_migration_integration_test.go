@@ -36,6 +36,22 @@ func newCreditFixture(ctx context.Context, t *testing.T, db *sql.DB) creditFixtu
 	return f
 }
 
+// ownerErr runs q as the owner with the foreign keys skipped and answers its failure, so a CHECK is reached
+// and not the key in front of it.
+func ownerErr(ctx context.Context, t *testing.T, db *sql.DB, q string, args ...any) error {
+	t.Helper()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = tx.ExecContext(ctx, q, args...)
+	return err
+}
+
 // ownerRow runs q with the foreign keys skipped (the rows' other parents are not the point).
 func ownerRow(ctx context.Context, t *testing.T, db *sql.DB, q string, args ...any) {
 	t.Helper()
@@ -93,7 +109,7 @@ func (f creditFixture) issuedNote(ctx context.Context, t *testing.T, db *sql.DB,
 	return id
 }
 
-// sqlState runs q in its own transaction as leadkart_app inside the tenant and answers the failure's SQLSTATE
+// appStatementState runs q in its own transaction as leadkart_app inside the tenant and answers the failure's SQLSTATE
 // ("" when it passed). The transaction is rolled back, so each statement meets a clean table.
 func appStatementState(ctx context.Context, t *testing.T, conn *pgx.Conn, tenant, q string, args ...any) (string, string) {
 	t.Helper()
@@ -109,12 +125,7 @@ func appStatementState(ctx context.Context, t *testing.T, conn *pgx.Conn, tenant
 	if err == nil {
 		return "", ""
 	}
-	if pe, ok := err.(interface{ SQLState() string }); ok { //nolint:errorlint // pgconn.PgError carries it
-		msg := err.Error()
-		return pe.SQLState(), msg
-	}
-	t.Fatalf("not a database error: %v", err)
-	return "", ""
+	return stateOf(t, err), err.Error()
 }
 
 const insertApplication = `INSERT INTO purchase.credit_applications (id, tenant_id, party_id, source_kind, source_id, target_kind, target_id,
@@ -161,19 +172,19 @@ func TestPurchaseCreditApplicationsMigration_AppendOnlyAndChecks(t *testing.T) {
 		return appStatementState(ctx, t, conn, f.tenant, insertApplication, id, f.tenant, f.supplier, src, tgt, rev, reason, by, operator)
 	}
 	for _, c := range []struct {
-		name, want string
-		got        func() (string, string)
+		name, want, constraint string
+		got                    func() (string, string)
 	}{
-		{"UPDATE is refused to the role", "42501", func() (string, string) {
+		{"UPDATE is refused to the role", "42501", "", func() (string, string) {
 			return appStatementState(ctx, t, conn, f.tenant, `UPDATE purchase.credit_applications SET amount_paise = 1 WHERE id = $1`, first)
 		}},
-		{"DELETE is refused to the role", "42501", func() (string, string) {
+		{"DELETE is refused to the role", "42501", "", func() (string, string) {
 			return appStatementState(ctx, t, conn, f.tenant, `DELETE FROM purchase.credit_applications WHERE id = $1`, first)
 		}},
-		{"a reversal with a reason passes", "", func() (string, string) {
+		{"a reversal with a reason passes", "", "", func() (string, string) {
 			return reversal(uuid.NewString(), first, "keyed twice", by, nil)
 		}},
-		{"a second row naming the same reverses_id", "23505", func() (string, string) {
+		{"a second row naming the same reverses_id", "23505", "uq_purchase_credit_applications_reverses", func() (string, string) {
 			tx, err := conn.Begin(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -186,25 +197,21 @@ func TestPurchaseCreditApplicationsMigration_AppendOnlyAndChecks(t *testing.T) {
 				t.Fatalf("first reversal: %v", err)
 			}
 			_, err = tx.Exec(ctx, insertApplication, uuid.NewString(), f.tenant, f.supplier, src, tgt, first, "two", by, nil)
-			return stateOf(t, err), ""
+			return stateOf(t, err), err.Error()
 		}},
-		{"a reversal without a reason", "23514", func() (string, string) { return reversal(uuid.NewString(), first, "", by, nil) }},
-		{"a reason without a reversal", "23514", func() (string, string) { return reversal(uuid.NewString(), "", "why", by, nil) }},
-		{"a reversal of nothing", "23503", func() (string, string) { return reversal(uuid.NewString(), uuid.NewString(), "r", by, nil) }},
-		{"both authors", "23514", func() (string, string) { return reversal(uuid.NewString(), "", "", by, uuid.NewString()) }},
-		{"no author", "23514", func() (string, string) { return reversal(uuid.NewString(), "", "", "", nil) }},
-		{"a source applied to itself", "23514", func() (string, string) {
+		{"a reversal without a reason", "23514", "purchase_credit_applications_reversal_reason_check", func() (string, string) { return reversal(uuid.NewString(), first, "", by, nil) }},
+		{"a reason without a reversal", "23514", "purchase_credit_applications_reversal_reason_check", func() (string, string) { return reversal(uuid.NewString(), "", "why", by, nil) }},
+		{"a reversal of nothing", "23503", "fk_purchase_credit_applications_reverses", func() (string, string) { return reversal(uuid.NewString(), uuid.NewString(), "r", by, nil) }},
+		{"both authors", "23514", "purchase_credit_applications_author_check", func() (string, string) { return reversal(uuid.NewString(), "", "", by, uuid.NewString()) }},
+		{"no author", "23514", "purchase_credit_applications_author_check", func() (string, string) { return reversal(uuid.NewString(), "", "", "", nil) }},
+		{"a source applied to itself", "23514", "purchase_credit_applications_distinct_check", func() (string, string) {
 			return appStatementState(ctx, t, conn, f.tenant, insertApplication, uuid.NewString(), f.tenant, f.supplier, src, src, nil, "", by, nil)
 		}},
 	} {
 		got, msg := c.got()
-		if got != c.want {
-			t.Errorf("%s: SQLSTATE %q (%s), want %q", c.name, got, msg, c.want)
+		if got != c.want || !strings.Contains(msg, c.constraint) {
+			t.Errorf("%s: SQLSTATE %q (%s), want %q naming %q", c.name, got, msg, c.want, c.constraint)
 		}
-	}
-	// the cases that fail on a CHECK name which one
-	if _, msg := reversal(uuid.NewString(), first, "", by, nil); !strings.Contains(msg, "purchase_credit_applications_reversal_reason_check") {
-		t.Errorf("a reversal without a reason: %q, want the reason CHECK", msg)
 	}
 }
 
@@ -238,7 +245,7 @@ func TestPurchaseCreditApplicationsMigration_OpeningAppliedAddsUp(t *testing.T) 
 		t.Errorf("applied without its outstanding: %v, want purchase_opening_payables_adds_up_check", err)
 	}
 	_, err = db.ExecContext(ctx, `UPDATE purchase.opening_payables SET open_paise = -1 WHERE id = $1`, credit)
-	if err == nil || !strings.Contains(err.Error(), "SQLSTATE 23514") {
+	if err == nil || !strings.Contains(err.Error(), "imported values are written once") {
 		t.Errorf("an imported value: %v, want the trigger's refusal", err)
 	}
 }
@@ -281,13 +288,19 @@ func TestPurchaseCreditApplicationsMigration_StoredColumnChecks(t *testing.T) {
 		t.Errorf("cancelled while part applied: %v", err)
 	}
 	note := f.issuedNote(ctx, t, db, 1000, 0)
-	_, err = db.ExecContext(ctx, `UPDATE purchase.debit_notes SET unapplied_paise = 1001 WHERE id = $1`, note)
-	if err == nil || !strings.Contains(err.Error(), "SQLSTATE 23514") {
-		t.Errorf("unapplied above the amount: %v", err)
-	}
-	_, err = db.ExecContext(ctx, `UPDATE purchase.debit_notes SET bill_id = $2, unapplied_paise = 10 WHERE id = $1`, note, uuid.NewString())
-	if err == nil {
-		t.Errorf("unapplied on a note that names a bill: want a refusal")
+	for _, c := range []struct{ name, set string }{
+		{"unapplied above the amount", `unapplied_paise = 1001`},
+		{"unapplied on a note that names a bill", `bill_id = gen_random_uuid(), unapplied_paise = 10`},
+		{"unapplied on a note that is not issued", `status = 'pending', unapplied_paise = 10`},
+	} {
+		err := ownerErr(ctx, t, db, `UPDATE purchase.debit_notes SET `+c.set+` WHERE id = $1`, note)
+		want := "purchase_debit_notes_unapplied_check"
+		if c.name == "unapplied above the amount" {
+			want = "purchase_debit_notes_unapplied_range_check"
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %s", c.name, err, want)
+		}
 	}
 }
 
@@ -305,6 +318,14 @@ func TestPurchaseCreditApplicationsMigration_DownRefusesWithRows(t *testing.T) {
 	}
 	// the guard refused before anything moved: the Down runs once the table is empty
 	exec(ctx, t, db, `DELETE FROM purchase.credit_applications`)
+
+	// a cancelled payment alone refuses it too: dropping its columns would count its money again
+	f.payment(ctx, t, db, 5000, 5000, true)
+	err = goose.DownToContext(ctx, db, dir, beforeCreditApplications)
+	if err == nil || !strings.Contains(err.Error(), "SQLSTATE P0001") {
+		t.Fatalf("down while a cancelled payment exists: %v, want the guard's refusal", err)
+	}
+	exec(ctx, t, db, `DELETE FROM purchase.supplier_payments`)
 	if err := goose.DownToContext(ctx, db, dir, beforeCreditApplications); err != nil {
 		t.Fatalf("down once empty: %v", err)
 	}
