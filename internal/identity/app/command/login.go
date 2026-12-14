@@ -139,9 +139,9 @@ type LoginHandler struct {
 	newFamilyID func() refreshtoken.FamilyID
 
 	// dummyHash flattens timing: every branch pads its verifies to [signInVerifyFloor] with it
-	// (fix round 1, I2). Computed once at handler construction — Argon2id verify takes
-	// ~50-200ms, so a branch with fewer verifies would answer measurably faster and let an
-	// attacker enumerate registered emails, or count a person's logins.
+	// (ADR 0079, owner ruling 2026-12-14). Computed once at handler construction — Argon2id
+	// verify takes ~50-200ms, so a branch with no verify would answer measurably faster and let
+	// an attacker enumerate registered emails.
 	dummyHash string
 
 	// phantom is the lockout counter for attempts with no usable account.
@@ -306,8 +306,8 @@ func (h LoginHandler) opener() sessionOpener {
 //  9. Issue JWT with per-Membership claims and the login's stamp read under that lock.
 //
 // Every branch takes the same steps in the same order and runs max([signInVerifyFloor], N)
-// Argon2id verifies, N the logins tried, padding with the dummy hash (fix round 1, I2): only a
-// person in more than [signInVerifyFloor] companies costs more, as ADR 0079's amendment records.
+// Argon2id verifies, N the logins tried, padding with the dummy hash: a person in more than
+// [signInVerifyFloor] company costs more, as ADR 0079's owner ruling of 2026-12-14 records.
 func (h LoginHandler) Handle(ctx context.Context, cmd LoginCommand) (LoginResult, error) {
 	v, err := h.resolveAndVerify(ctx, cmd)
 	if err != nil {

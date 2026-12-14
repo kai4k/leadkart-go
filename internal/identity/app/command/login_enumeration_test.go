@@ -387,8 +387,8 @@ func TestLogin_RealAccounts_NeverTouchThePhantomCounter(t *testing.T) {
 }
 
 // Timing parity by structure: every failure branch costs exactly the verify floor
-// ([command.SignInVerifyFloor] argon2 verifies, fix round 1 I2), and only the wrong-password
-// branches verify against the real hash.
+// ([command.SignInVerifyFloor] argon2 verifies, ADR 0079 owner ruling 2026-12-14), and
+// only the wrong-password branches verify against the real hash.
 func TestLogin_EveryFailureBranchRunsTheVerifyFloor_RealHashOnlyForWrongPasswords(t *testing.T) {
 	t.Parallel()
 	const plain = "the-real-password"
