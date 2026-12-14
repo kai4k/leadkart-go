@@ -568,6 +568,7 @@ CROSS  JOIN LATERAL (
         FROM   orders.orders o
         WHERE  o.tenant_id = $3::uuid
         AND    o.state = s.state
+        AND    o.state IN ('confirmed', 'packed', 'invoiced', 'dispatching', 'dispatched')
         AND    (NOT $4::boolean OR o.customer_lead_id = ANY($5::uuid[]))
     ) pipeline
 ) q
@@ -605,6 +606,10 @@ type HomeQueuesRow struct {
 // company priced at a few rows beside the long tail of small companies) walked the
 // narrowest company-led index, uq_orders_orders_tenant_number, over every order the
 // company ever placed.
+// The queues are the pipeline's states (the ones the CASE below dates); the literal list is the predicate
+// of idx_orders_orders_tenant_pipeline, which only this statement can read: a rep's queue fixes the company,
+// the state and the scope's leads in its index condition, so it reads the scope's orders in the state, never
+// its history (lane ST fix round 1, migration 20261214400005). Another asked state answers nothing.
 func (q *Queries) HomeQueues(ctx context.Context, arg HomeQueuesParams) ([]HomeQueuesRow, error) {
 	rows, err := q.db.Query(ctx, homeQueues,
 		arg.States,

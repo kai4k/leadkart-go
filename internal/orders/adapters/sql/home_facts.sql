@@ -33,6 +33,10 @@ GROUP  BY state;
 -- company priced at a few rows beside the long tail of small companies) walked the
 -- narrowest company-led index, uq_orders_orders_tenant_number, over every order the
 -- company ever placed.
+-- The queues are the pipeline's states (the ones the CASE below dates); the literal list is the predicate
+-- of idx_orders_orders_tenant_pipeline, which only this statement can read: a rep's queue fixes the company,
+-- the state and the scope's leads in its index condition, so it reads the scope's orders in the state, never
+-- its history (lane ST fix round 1, migration 20261214400005). Another asked state answers nothing.
 SELECT q.id, q.number_seq, q.customer_lead_id, q.state, q.grand_total_paise, q.item_count, q.at, q.total, q.over_cutoff
 FROM   (SELECT DISTINCT unnest(sqlc.arg('states')::text[]) AS state) s
 CROSS  JOIN LATERAL (
@@ -55,6 +59,7 @@ CROSS  JOIN LATERAL (
         FROM   orders.orders o
         WHERE  o.tenant_id = sqlc.arg('tenant_id')::uuid
         AND    o.state = s.state
+        AND    o.state IN ('confirmed', 'packed', 'invoiced', 'dispatching', 'dispatched')
         AND    (NOT sqlc.arg('restrict_leads')::boolean OR o.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
     ) pipeline
 ) q
