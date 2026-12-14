@@ -19,7 +19,7 @@
 --   * orders.advance_refunds: money on account paid back to the customer (RFD-0001), from one receipt, maybe at an
 --     order's cancel; a wrong one is reversed by an unnumbered row with a reason (ruling Q6), once. Append-only.
 --   * orders.order_cancel_settlements: the money side of an order's cancel (ADR 0086 §2), one row per order: none,
---     keep as advance or refund, with what was kept and refunded. Append-only.
+--     keep as advance or refund, with what was kept and refunded, or failed with why (moving nothing). Append-only.
 --     Both take SELECT and INSERT policies; 20261215010002 takes UPDATE and DELETE from the application role.
 --   * orders.receivables gains applied_in_paise (credit set against the document) and applied_out_paise (the
 --     document's own credit used); the adds-up CHECK widens to them. idx_orders_receivables_tenant_credits is rebuilt
@@ -99,6 +99,8 @@ CREATE TABLE orders.receipts (
                AND (cancelled_at IS NULL) = (cancel_reason = '')),
     CONSTRAINT orders_receipts_cancelled_whole_check
         CHECK (cancelled_at IS NULL OR (on_account_paise = amount_paise AND refunded_paise = 0)),
+    -- a cancelled receipt keeps no order waiting: its earmark is released first
+    CONSTRAINT orders_receipts_cancelled_earmark_check CHECK (cancelled_at IS NULL OR earmark NOT IN ('pending', 'held')),
     CONSTRAINT fk_orders_receipts_order FOREIGN KEY (tenant_id, order_id) REFERENCES orders.orders (tenant_id, id),
     CONSTRAINT fk_orders_receipts_from_order FOREIGN KEY (tenant_id, from_order_id) REFERENCES orders.orders (tenant_id, id)
 );
@@ -166,6 +168,7 @@ CREATE TABLE orders.credit_applications (
     CONSTRAINT orders_credit_applications_author_check CHECK (num_nonnulls(created_by_membership_id, operator_person_id) = 1),
     CONSTRAINT orders_credit_applications_distinct_check CHECK (source_id <> target_id),
     CONSTRAINT orders_credit_applications_reversal_reason_check CHECK ((reverses_id IS NULL) = (reason = '')),
+    CONSTRAINT orders_credit_applications_not_self_check CHECK (reverses_id <> id),
     CONSTRAINT uq_orders_credit_applications_reverses UNIQUE (tenant_id, reverses_id),
     CONSTRAINT fk_orders_credit_applications_reverses FOREIGN KEY (tenant_id, reverses_id)
         REFERENCES orders.credit_applications (tenant_id, id)
@@ -220,6 +223,7 @@ CREATE TABLE orders.advance_refunds (
     CONSTRAINT orders_advance_refunds_reversal_check
         CHECK ((reverses_id IS NULL) = (reason = '') AND (reverses_id IS NULL) = (number_seq IS NOT NULL)
                AND (number_seq IS NULL OR number_seq > 0)),
+    CONSTRAINT orders_advance_refunds_not_self_check CHECK (reverses_id <> id),
     CONSTRAINT orders_advance_refunds_author_check CHECK (num_nonnulls(created_by_membership_id, operator_person_id) = 1),
     CONSTRAINT fk_orders_advance_refunds_receipt FOREIGN KEY (tenant_id, receipt_id) REFERENCES orders.receipts (tenant_id, id),
     CONSTRAINT fk_orders_advance_refunds_order FOREIGN KEY (tenant_id, order_id) REFERENCES orders.orders (tenant_id, id),
@@ -252,6 +256,10 @@ CREATE TABLE orders.order_cancel_settlements (
     kept_paise               bigint      NOT NULL CHECK (kept_paise >= 0),
     refunded_paise           bigint      NOT NULL CHECK (refunded_paise >= 0),
     settled_at               timestamptz NOT NULL,
+    -- a cancel whose money could not be settled as chosen is recorded failed, with why (F18)
+    outcome                  text        NOT NULL DEFAULT 'settled' CHECK (outcome IN ('settled', 'failed')),
+    failure_reason           text        NOT NULL DEFAULT ''
+        CHECK (failure_reason IN ('', 'refund_dated_before_money', 'refund_exceeds_credit')),
     -- the member who cancelled, or the LeadKart operator's person inside the company's operator scope (ADR 0080)
     created_by_membership_id uuid        NULL,
     operator_person_id       uuid        NULL,
@@ -263,6 +271,9 @@ CREATE TABLE orders.order_cancel_settlements (
         CHECK ((money <> 'keep_as_advance' OR refunded_paise = 0)
                AND (money <> 'refund' OR kept_paise = 0)
                AND (money <> 'none' OR (kept_paise = 0 AND refunded_paise = 0))),
+    -- a failed settlement says why and keeps and refunds nothing; a settled one gives no reason
+    CONSTRAINT orders_order_cancel_settlements_outcome_check
+        CHECK ((outcome = 'failed') = (failure_reason <> '') AND (outcome = 'settled' OR (kept_paise = 0 AND refunded_paise = 0))),
     CONSTRAINT orders_order_cancel_settlements_author_check CHECK (num_nonnulls(created_by_membership_id, operator_person_id) = 1),
     CONSTRAINT fk_orders_order_cancel_settlements_order FOREIGN KEY (tenant_id, order_id) REFERENCES orders.orders (tenant_id, id)
 );
@@ -276,7 +287,7 @@ CREATE POLICY orders_order_cancel_settlements_insert ON orders.order_cancel_sett
     FOR INSERT WITH CHECK (tenant_id = app.current_tenant() OR app.is_platform());
 
 COMMENT ON TABLE orders.order_cancel_settlements IS
-    'The money side of an order''s cancel (ADR 0086 §2), one row per order: none, keep_as_advance or refund, with what was kept and refunded. Append-only.';
+    'The money side of an order''s cancel (ADR 0086 §2), one row per order: none, keep_as_advance or refund, with what was kept and refunded; outcome failed (with failure_reason) when it could not be settled as chosen. Append-only.';
 
 -- ---- the receivables projection: what applications moved ------------------------------------------------
 

@@ -1126,7 +1126,7 @@ type OrdersOrder struct {
 	RoundOffPaise int64
 }
 
-// The money side of an order's cancel (ADR 0086 §2), one row per order: none, keep_as_advance or refund, with what was kept and refunded. Append-only.
+// The money side of an order's cancel (ADR 0086 §2), one row per order: none, keep_as_advance or refund, with what was kept and refunded; outcome failed (with failure_reason) when it could not be settled as chosen. Append-only.
 type OrdersOrderCancelSettlement struct {
 	TenantID              pgtype.UUID
 	OrderID               pgtype.UUID
@@ -1134,6 +1134,8 @@ type OrdersOrderCancelSettlement struct {
 	KeptPaise             int64
 	RefundedPaise         int64
 	SettledAt             pgtype.Timestamptz
+	Outcome               string
+	FailureReason         string
 	CreatedByMembershipID pgtype.UUID
 	OperatorPersonID      pgtype.UUID
 }
