@@ -199,11 +199,13 @@ jobs:
           - { name: identity,       pkg: ./internal/identity/... }
           - { name: inventory,      pkg: ./internal/inventory/... }
           - { name: common,         pkg: ./internal/common/... }
-          - { name: cmd-api-1,      pkg: ./cmd/api/..., slice: '1', slices: '5' }
-          - { name: cmd-api-2,      pkg: ./cmd/api/..., slice: '2', slices: '5' }
-          - { name: cmd-api-3,      pkg: ./cmd/api/..., slice: '3', slices: '5' }
-          - { name: cmd-api-4,      pkg: ./cmd/api/..., slice: '4', slices: '5' }
-          - { name: cmd-api-5,      pkg: ./cmd/api/..., slice: '5', slices: '5' }
+          - { name: cmd-api-1,      pkg: ./cmd/api/..., slice: '1', slices: '7' }
+          - { name: cmd-api-2,      pkg: ./cmd/api/..., slice: '2', slices: '7' }
+          - { name: cmd-api-3,      pkg: ./cmd/api/..., slice: '3', slices: '7' }
+          - { name: cmd-api-4,      pkg: ./cmd/api/..., slice: '4', slices: '7' }
+          - { name: cmd-api-5,      pkg: ./cmd/api/..., slice: '5', slices: '7' }
+          - { name: cmd-api-6,      pkg: ./cmd/api/..., slice: '6', slices: '7' }
+          - { name: cmd-api-7,      pkg: ./cmd/api/..., slice: '7', slices: '7' }
           - { name: platform,       pkg: ./internal/platform/... }
           - { name: crm,            pkg: ./internal/crm/... }
           - { name: orders,         pkg: ./internal/orders/... }
