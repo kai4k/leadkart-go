@@ -89,8 +89,9 @@ ORDER  BY p.created_at DESC, p.id DESC;
 
 -- name: ListGoodsReceiptsToBillPage :many
 -- The receipts a bill has not fully taken ("receipts pending for bill"), newest first, keyset on
--- (created_at, id) DESC. The literal billing predicate is the partial index's own: the list walks
--- idx_purchase_grn_to_bill to the page (lane PL), bounded by the open receipts, never by the receipt history.
+-- (created_at, id) DESC. The literal status and billing predicate is the partial index's own (fix round 1c:
+-- no Filter, so the walk never reads past a pending or failed receipt left unbilled): the list walks
+-- idx_purchase_grn_received_to_bill to the page (lane PL), bounded by the open receipts, never by the history.
 -- number_seq is the search by number (a key probe). One supplier, or the suppliers a search named, read
 -- ListGoodsReceiptsToBillPageOfSuppliers.
 SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_order_id, g.supplier_ref, g.received_on,

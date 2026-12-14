@@ -56,8 +56,9 @@ import (
 // (received) and a rare one (cancelled, 30 orders); and supnum, 600 open opening bills with their number and
 // 3 without, due last: its unnumbered page is 3 rows past 600 that are not (fix round 1b).
 //
-// A seek reads only rows it keeps: every filter of a LIMIT 1 seek is a bound of its index (Index Cond) or
-// the index's own predicate, never a Filter, so one seek never walks past rows the page skips.
+// A seek or a walk reads only rows it keeps: every filter is a bound of its index (Index Cond) or the
+// index's own predicate, never a Filter, so no read passes rows the page skips (fix rounds 1b, 1c). The
+// master data lists (masterData) are exempt by the controller's ruling of round 1c.
 func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
@@ -224,7 +225,7 @@ func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
 		{"an order awaiting goods by its number", "sql/purchase_orders.sql", "ListAwaitingOrdersPage", page(map[string]any{"number_seq": 4240}), reads{"purchase_orders_tenant_id_number_seq_key": {tenant, byNumber}}, bounded},
 		{"receipts", "sql/goods_receipts.sql", "ListGoodsReceiptsPage", page(nil), reads{"idx_purchase_grn_tenant_created": {tenant, keyset}}, walk},
 		{"a receipt by its number", "sql/goods_receipts.sql", "ListGoodsReceiptsPage", page(map[string]any{"number_seq": 4240}), reads{"goods_receipts_tenant_id_number_seq_key": {tenant, byNumber}}, bounded},
-		{"receipts to bill", "sql/goods_receipts.sql", "ListGoodsReceiptsToBillPage", page(nil), reads{"idx_purchase_grn_to_bill": {tenant, keyset}}, walk},
+		{"receipts to bill", "sql/goods_receipts.sql", "ListGoodsReceiptsToBillPage", page(nil), reads{"idx_purchase_grn_received_to_bill": {tenant, keyset}}, walk},
 		{"a receipt to bill by its number", "sql/goods_receipts.sql", "ListGoodsReceiptsToBillPage", page(map[string]any{"number_seq": 4240}), reads{"goods_receipts_tenant_id_number_seq_key": {tenant, byNumber}}, bounded},
 		{"bills", "sql/bills.sql", "ListBillsPage", page(nil), reads{"idx_purchase_bills_tenant_created": {tenant, keyset}}, walk},
 		{"a bill by its number", "sql/bills.sql", "ListBillsPage", page(map[string]any{"number_seq": 4240}), reads{"bills_tenant_id_number_seq_key": {tenant, byNumber}}, bounded},
@@ -400,8 +401,8 @@ func requirePage(t *testing.T, tc listCase, plan string) {
 			if tc.shape == seek && !strings.HasSuffix(n.IndexName, "_pkey") && parent.NodeType != "Limit" {
 				t.Errorf("%s (%s) reads %s under a %s, not a LIMIT 1 seek:\n%s", tc.name, tc.stmt, n.IndexName, parent.NodeType, plan)
 			}
-			if tc.shape == seek && strings.Replace(n.Filter, tenantPolicy, "", 1) != "" {
-				t.Errorf("%s (%s) seeks %s past rows it drops (Filter %q): one seek is bounded by the history, not the page:\n%s",
+			if (tc.shape == seek || tc.shape == walk) && !slices.Contains(masterData, tc.stmt) && strings.Replace(n.Filter, tenantPolicy, "", 1) != "" {
+				t.Errorf("%s (%s) reads %s past rows it drops (Filter %q): the read is bounded by the history, not the page:\n%s",
 					tc.name, tc.stmt, n.IndexName, n.Filter, plan)
 			}
 		}
@@ -438,6 +439,11 @@ var namesItsSupplier = []string{
 // drops no row of a read already bounded by tenant_id = the tenant (the transaction's app.tenant_id).
 const tenantPolicy = "((tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid) OR " +
 	"(COALESCE(NULLIF(current_setting('app.is_platform'::text, true), ''::text), 'false'::text))::boolean)"
+
+// masterData are the lists of master data, whose filters (inactive, a kind, a gap) may stay Filters on the
+// walk: the read is bounded by the company's suppliers, never by its documents' history, and the pickers read
+// that list whole (controller ruling, lane PL round 1c).
+var masterData = []string{"ListSuppliersPage"}
 
 // sortsNothing is a sort over a branch the plan proved empty (a Result whose one-time filter is false): the
 // payables arm of the bills when the page asks for the opening bills without a number.
