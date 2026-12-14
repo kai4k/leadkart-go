@@ -204,14 +204,16 @@ func TestGiveBack_ReportsADeleteThatRemovedNothing(t *testing.T) {
 }
 
 // A tail copy renames every uuid column per company (so the copied tables still reference each other),
-// moves tenant_id to the tail company and keeps every other value.
+// moves tenant_id to the tail company, keeps every other value, and spreads the companies over the
+// template company's rows in turn.
 func TestTailInsert_RenamesTheKeysPerCompanyAndKeepsTheRest(t *testing.T) {
 	got := tailInsert("crm.reminders", []tailColumn{{"id", true}, {"tenant_id", true}, {"lead_id", true}, {"due_at", false}})
 	for _, want := range []string{
 		`INSERT INTO crm.reminders ("id", "tenant_id", "lead_id", "due_at")`,
 		`SELECT md5($1::text || k || '-' || s."id"::text)::uuid, md5($1::text || k)::uuid, md5($1::text || k || '-' || s."lead_id"::text)::uuid, s."due_at"`,
-		`FROM (SELECT * FROM crm.reminders WHERE tenant_id = $4::uuid ORDER BY ctid LIMIT $5) s`,
-		`CROSS JOIN generate_series($2::int, $3::int) k`,
+		`FROM generate_series($2::int, $3::int) k CROSS JOIN generate_series(0, $5::int - 1) g`,
+		`JOIN (SELECT *, row_number() OVER (ORDER BY ctid) - 1 AS tail_row FROM crm.reminders WHERE tenant_id = $4::uuid) s`,
+		`ON s.tail_row = (k::bigint * $5 + g) % $6::bigint`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("tailInsert =\n%s\nwant it to contain\n%s", got, want)

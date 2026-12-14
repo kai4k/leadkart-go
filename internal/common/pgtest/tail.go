@@ -40,11 +40,14 @@ func (tl Tail) Rows(table string) Rows {
 type TailOwner interface {
 	Querier
 	execer
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 // SeedTail fills each table, through the schema owner's connection, with the tail: for every company of
-// the tail, a copy of the first tail.Each rows (by physical order) of the company tail.Like, which the
-// gate has already seeded. Every uuid column but tenant_id is renamed per company, md5(Seed || k || '-'
+// the tail, a copy of tail.Each rows of the company tail.Like, which the gate has already seeded:
+// company k copies Like's rows k * Each .. k * Each + Each - 1 (by physical order, modulo the rows Like
+// holds), so the tail's values are spread like the company's, never one row repeated into a hot value
+// (a phone every tail company shared skewed the phone's statistics a gate planned on). Every uuid column but tenant_id is renamed per company, md5(Seed || k || '-'
 // || value), so a copied row keys its own lead, product or member and the references between the copied
 // tables still meet; tenant_id becomes the tail company. Identity, serial and generated columns take
 // their defaults. Foreign keys and triggers are off for the session (session_replication_role =
@@ -61,20 +64,24 @@ func SeedTail(t testing.TB, owner TailOwner, tail Tail, tables ...string) {
 	}
 	want := int64(tail.Each) * int64(tail.To-tail.From+1)
 	for _, table := range tables {
+		var held int64
+		if err := owner.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE tenant_id = $1::uuid`, tail.Like).Scan(&held); err != nil || held < int64(tail.Each) {
+			t.Fatalf("pgtest.SeedTail %s: company %s holds %d rows, the tail copies %d per company (%v)", table, tail.Like, held, tail.Each, err)
+			return
+		}
 		cols, err := tailColumns(ctx, owner, table)
 		if err != nil {
 			t.Fatalf("pgtest.SeedTail %s: %v", table, err)
 			return
 		}
 		stmt := tailInsert(table, cols)
-		tag, err := owner.Exec(ctx, stmt, tail.Seed, tail.From, tail.To, tail.Like, tail.Each)
+		tag, err := owner.Exec(ctx, stmt, tail.Seed, tail.From, tail.To, tail.Like, tail.Each, held)
 		if err != nil {
 			t.Fatalf("pgtest.SeedTail %s: %v\n%s", table, err, stmt)
 			return
 		}
 		if tag.RowsAffected() != want {
-			t.Fatalf("pgtest.SeedTail %s: copied %d rows, want %d (%d per company): company %s holds fewer than %d",
-				table, tag.RowsAffected(), want, tail.Each, tail.Like, tail.Each)
+			t.Fatalf("pgtest.SeedTail %s: copied %d rows, want %d (%d per company)", table, tag.RowsAffected(), want, tail.Each)
 			return
 		}
 		if _, err := owner.Exec(ctx, "ANALYZE "+table); err != nil {
@@ -111,8 +118,8 @@ func tailColumns(ctx context.Context, q Querier, table string) ([]tailColumn, er
 	})
 }
 
-// tailInsert is the copy of the company $4's first $5 rows of table into every company md5($1 || k),
-// k in [$2, $3].
+// tailInsert is the copy of the company $4's rows of table ($6 of them) into every company md5($1 || k),
+// k in [$2, $3], $5 each: company k takes rows k * $5 + g, g in [0, $5), modulo $6.
 func tailInsert(table string, cols []tailColumn) string {
 	names := make([]string, 0, len(cols))
 	values := make([]string, 0, len(cols))
@@ -130,8 +137,9 @@ func tailInsert(table string, cols []tailColumn) string {
 	}
 	return `INSERT INTO ` + table + ` (` + strings.Join(names, ", ") + `)
 		SELECT ` + strings.Join(values, ", ") + `
-		FROM (SELECT * FROM ` + table + ` WHERE tenant_id = $4::uuid ORDER BY ctid LIMIT $5) s
-		CROSS JOIN generate_series($2::int, $3::int) k`
+		FROM generate_series($2::int, $3::int) k CROSS JOIN generate_series(0, $5::int - 1) g
+		JOIN (SELECT *, row_number() OVER (ORDER BY ctid) - 1 AS tail_row FROM ` + table + ` WHERE tenant_id = $4::uuid) s
+		  ON s.tail_row = (k::bigint * $5 + g) % $6::bigint`
 }
 
 // Company is the company md5(seed || k) as uuid text: the naming of a tail's companies, and of the
