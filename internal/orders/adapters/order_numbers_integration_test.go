@@ -79,6 +79,9 @@ func TestOrderNumbers_UseThePrimaryKeyUnderCustomAndGenericPlans(t *testing.T) {
 	}
 	require.NoError(t, rows.Err())
 
+	// every read of an order is a probe of its key, (tenant_id, id) both fixed: orders_pkey walked by the
+	// company alone is the whole company, the walk the statement exists to avoid
+	keys := pgtest.UniqueKeysWith(t, ordersPool(t), "orders.orders", "id")
 	st := pgtest.ShippedStatement(t, "sql/orders.sql", "ListOrderNumbersByIDs")
 	args := st.Args(t, nil, map[string]any{"tenant_id": tid.String(), "order_ids": page})
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
@@ -92,6 +95,7 @@ func TestOrderNumbers_UseThePrimaryKeyUnderCustomAndGenericPlans(t *testing.T) {
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)
 		assert.Equal(t, []string{"orders_pkey"}, pgtest.IndexNames(got), "%s plan reads another index than the primary key", mode)
+		keys.RequireProbes(t, got, mode+" ListOrderNumbersByIDs")
 		assert.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans the table", mode)
 	}
 }
