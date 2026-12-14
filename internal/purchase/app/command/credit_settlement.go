@@ -56,7 +56,10 @@ import (
 // credit row used up, or a bill paid in full, stays in its class.
 //
 // Every writer takes its locks in one order: its credit rows first (one source, or plan 3's credit openings in id
-// order), then its owing rows in [settlementOrder]. Two rules keep each lock in its class:
+// order), then its owing rows in [settlementOrder]. The credit class has no order across its tables, and needs
+// none: no writer holds credit rows of two different tables (one payment, one debit note, or one or more opening
+// payables). A writer that would hold a payment and a debit note, say, must first give the credit class one order
+// across its tables, here, before it takes the second. Two rules keep each lock in its class:
 //
 //   - A target lock is only ever taken on an owing row. A bill is never a source (credit lives only in payments,
 //     opening credits and debit notes), so every bill named is an owing row. An opening named as a target is read
@@ -70,9 +73,11 @@ import (
 // A payment entered with its applications is a new row, which no other writer can wait on.
 //
 // So every writer that waits while holding a lock takes its locks in one strictly increasing order: credit before
-// owing, then each class's own order. In a cycle of waits each writer would wait for a row ordered after every row
-// it holds, a row the next writer in the cycle holds while it waits for a later one; following the cycle round, a
-// row would be ordered after itself. No cycle can form. A row whose class a writer could not know before locking it
+// owing, then each class's own order. "Strictly" counts only the locks a writer waits for: it may take again a lock
+// it already holds (a cancellation whose payment has two applications against one bill locks that bill twice), and
+// that never waits, since a transaction's row lock does not block the same transaction. In a cycle of waits each
+// writer would wait for a row ordered after every row it holds, a row the next writer in the cycle holds while it
+// waits for a later one; following the cycle round, a row would be ordered after itself. No cycle can form. A row whose class a writer could not know before locking it
 // would break this, which is why the class is decided from the unchanging columns before the lock.
 //
 // Outside this file, [FailDebitNoteHandler] locks a note and then its bill: credit before owing, the same order.
