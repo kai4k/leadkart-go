@@ -55,11 +55,19 @@ func (s server) sendJobWork(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.notAfterToday(w, "challan_date", date) {
 		return
 	}
-	lines := make([]command.JobWorkLine, 0, len(req.Lines))
-	for _, l := range req.Lines {
-		lines = append(lines, command.JobWorkLine{MaterialID: l.MaterialID, QtySent: l.QtySent, ValuePaise: l.ValuePaise})
+	workerID, ok := bodyID(w, "job_worker_id", req.JobWorkerID)
+	if !ok {
+		return
 	}
-	out, err := s.a.Commands.SendJobWork.Handle(r.Context(), command.SendJobWorkCommand{TenantID: tid, Actor: actor, JobWorkerID: req.JobWorkerID,
+	lines := make([]command.JobWorkLine, 0, len(req.Lines))
+	for i, l := range req.Lines {
+		materialID, ok := bodyID(w, lineField(i, "material_id"), l.MaterialID)
+		if !ok {
+			return
+		}
+		lines = append(lines, command.JobWorkLine{MaterialID: materialID, QtySent: l.QtySent, ValuePaise: l.ValuePaise})
+	}
+	out, err := s.a.Commands.SendJobWork.Handle(r.Context(), command.SendJobWorkCommand{TenantID: tid, Actor: actor, JobWorkerID: workerID,
 		ChallanDate: date, Purpose: req.Purpose, Lines: lines})
 	if err != nil {
 		s.fail(w, r, err, "send job work")
@@ -108,13 +116,17 @@ func (s server) receiveJobWork(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	grnID, ok := optionalBodyID(w, "grn_id", req.GRNID)
+	if !ok {
+		return
+	}
 	lines := make([]jobwork.ReceiptLine, 0, len(req.Lines))
 	for _, l := range req.Lines {
 		lines = append(lines, jobwork.ReceiptLine{LineNo: l.LineNo, QtyReturned: l.QtyReturned, QtyConsumed: l.QtyConsumed, QtyLost: l.QtyLost})
 	}
 	_, err := s.a.Commands.ReceiveJobWork.Handle(r.Context(), command.ReceiveJobWorkCommand{TenantID: tid, Actor: actor, ChallanID: jobwork.ID(id),
 		ReceivedOn: on, ChallanRef: req.ChallanRef, ChallanDate: jwDate, NatureOfJobWork: req.NatureOfJobWork, Lines: lines,
-		FGDescription: req.FGDescription, FGQty: req.FGQty, GRNID: req.GRNID})
+		FGDescription: req.FGDescription, FGQty: req.FGQty, GRNID: grnID})
 	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.JobWork.Read, "receive job work", err, func(ctx context.Context) (ChallanDto, error) {
 		return s.readChallan(ctx, tid, id)
 	})

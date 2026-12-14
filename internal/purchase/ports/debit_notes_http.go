@@ -47,13 +47,29 @@ func (s server) issueDebitNote(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
+	supplierID, ok := bodyID(w, "supplier_id", req.SupplierID)
+	if !ok {
+		return
+	}
+	billID, ok := optionalBodyID(w, "bill_id", req.BillID)
+	if !ok {
+		return
+	}
 	lines := make([]command.DebitNoteLine, 0, len(req.Lines))
-	for _, l := range req.Lines {
-		lines = append(lines, command.DebitNoteLine{BatchID: l.BatchID, ProductID: l.ProductID, BillLineNo: l.BillLineNo,
+	for i, l := range req.Lines {
+		batchID, ok := optionalBodyID(w, lineField(i, "batch_id"), l.BatchID)
+		if !ok {
+			return
+		}
+		productID, ok := optionalBodyID(w, lineField(i, "product_id"), l.ProductID)
+		if !ok {
+			return
+		}
+		lines = append(lines, command.DebitNoteLine{BatchID: batchID, ProductID: productID, BillLineNo: l.BillLineNo,
 			Description: l.Description, Qty: l.Qty, RatePaise: l.RatePaise})
 	}
-	out, err := s.a.Commands.IssueDebitNote.Handle(r.Context(), command.IssueDebitNoteCommand{TenantID: tid, Actor: actor, SupplierID: req.SupplierID,
-		BillID: req.BillID, Reason: debitnote.Reason(req.Reason), Lines: lines})
+	out, err := s.a.Commands.IssueDebitNote.Handle(r.Context(), command.IssueDebitNoteCommand{TenantID: tid, Actor: actor, SupplierID: supplierID,
+		BillID: billID, Reason: debitnote.Reason(req.Reason), Lines: lines})
 	if err != nil {
 		s.fail(w, r, err, "issue debit note")
 		return

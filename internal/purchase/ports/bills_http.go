@@ -64,11 +64,19 @@ func (s server) postBill(w http.ResponseWriter, r *http.Request) {
 		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, "invalid_bill", map[string][]string{"invoice_total_paise": {"required"}})
 		return
 	}
-	lines := make([]command.BillLine, 0, len(req.Lines))
-	for _, l := range req.Lines {
-		lines = append(lines, command.BillLine{GRNID: l.GRNID, GRNLineNo: l.GRNLineNo, Qty: l.Qty, RatePaise: l.RatePaise})
+	supplierID, ok := bodyID(w, "supplier_id", req.SupplierID)
+	if !ok {
+		return
 	}
-	out, err := s.a.Commands.PostBill.Handle(r.Context(), command.PostBillCommand{TenantID: tid, Actor: actor, SupplierID: req.SupplierID,
+	lines := make([]command.BillLine, 0, len(req.Lines))
+	for i, l := range req.Lines {
+		grnID, ok := bodyID(w, lineField(i, "grn_id"), l.GRNID)
+		if !ok {
+			return
+		}
+		lines = append(lines, command.BillLine{GRNID: grnID, GRNLineNo: l.GRNLineNo, Qty: l.Qty, RatePaise: l.RatePaise})
+	}
+	out, err := s.a.Commands.PostBill.Handle(r.Context(), command.PostBillCommand{TenantID: tid, Actor: actor, SupplierID: supplierID,
 		InvoiceNo: req.InvoiceNo, BillDate: billDate, ITCEligible: itc, InvoiceTotalPaise: *req.InvoiceTotalPaise, Lines: lines})
 	if err != nil {
 		s.fail(w, r, err, "post bill")

@@ -636,6 +636,120 @@ func TestE2E_Purchase_TheSupplierKindRulesHoldOnEveryEdit(t *testing.T) {
 	}
 }
 
+// Body ids are read the same way on every purchase write (BFF 5ad): an upper-case UUID names the same record on
+// an order, a receipt, a bill, a debit note and a job-work challan, and one that is no UUID is 422
+// validation_failed naming its field (lines[i].<field> for a line), nothing written.
+func TestE2E_Purchase_BodyIDsAreCanonical(t *testing.T) {
+	r := newPurchaseRig(t)
+	up := strings.ToUpper
+	supplier, product := up(r.supplierID), up(r.productID)
+
+	st, out := r.post(t, "/orders", purchaseports.PurchaseOrderRequest{SupplierID: supplier, Lines: []purchaseports.POLineRequest{
+		{Kind: "product", ItemID: product, OrderedQty: 20, RatePaise: 5000}}})
+	if st != http.StatusCreated {
+		t.Fatalf("order with upper-case ids: %d %v", st, out)
+	}
+	po, _ := out["id"].(string)
+	if order := r.get(t, "/orders/"+po); order["supplier_id"] != r.supplierID {
+		t.Fatalf("order supplier %v, want %s", order["supplier_id"], r.supplierID)
+	}
+	if st, out = r.post(t, "/orders/"+po+"/placements", nil); st != http.StatusOK {
+		t.Fatalf("place order: %d %v", st, out)
+	}
+
+	// a receipt against the order: the order's supplier and line item compare equal to the upper-case ones
+	receipt := r.receipt(up(po), 20, 0, 0)
+	receipt.SupplierID, receipt.Lines[0].ItemID = supplier, product
+	if st, out = r.post(t, "/goods-receipts", receipt); st != http.StatusCreated {
+		t.Fatalf("receipt with upper-case ids: %d %v", st, out)
+	}
+	grn, _ := out["id"].(string)
+	batchID, _, _ := r.batchOf(t, grn)
+
+	// a bill of the receipt (20 x 50.00 + 5% IGST = 1,050.00)
+	total := int64(105000)
+	if st, out = r.post(t, "/bills", purchaseports.BillRequest{SupplierID: supplier, InvoiceNo: "INV/ID-1", BillDate: receipt.ReceivedOn,
+		InvoiceTotalPaise: &total, Lines: []purchaseports.BillLineRequest{{GRNID: up(grn), GRNLineNo: 1, Qty: 20}}}); st != http.StatusCreated {
+		t.Fatalf("bill with upper-case ids: %d %v", st, out)
+	}
+	bill, _ := out["id"].(string)
+
+	// a debit note naming the bill, the product and a quarantined batch
+	if mv := r.f.authedJSON(t, http.MethodPost, "/api/v1/inventory/batches/"+batchID+"/movements", r.tok,
+		invports.LogMovementRequest{Type: "quarantine", Quantity: 2, Reason: "broken seal"}); mv.status != http.StatusCreated {
+		t.Fatalf("quarantine: %d %s", mv.status, mv.body)
+	}
+	if st, out = r.post(t, "/debit-notes", purchaseports.DebitNoteRequest{SupplierID: supplier, BillID: up(bill), Reason: "damaged",
+		Lines: []purchaseports.DebitNoteLineRequest{{ProductID: product, BatchID: up(batchID), Qty: 2}}}); st != http.StatusCreated {
+		t.Fatalf("debit note with upper-case ids: %d %v", st, out)
+	}
+	note, _ := out["id"].(string)
+	if got := r.waitStatus(t, "/debit-notes/"+note, "issued"); got["bill_id"] != bill || got["supplier_id"] != r.supplierID {
+		t.Fatalf("debit note names bill %v supplier %v, want %s and %s", got["bill_id"], got["supplier_id"], bill, r.supplierID)
+	}
+
+	// a job-work challan to the supplier of a packing material
+	if st, out = r.post(t, "/materials", purchaseports.MaterialRequest{Name: ptr("Carton 5x5"), Unit: ptr("nos"), HSN: ptr("4819"), GSTRateBps: intPtr(1800)}); st != http.StatusCreated {
+		t.Fatalf("create material: %d %v", st, out)
+	}
+	mat, _ := out["id"].(string)
+	if st, out = r.post(t, "/materials/"+mat+"/adjustments", purchaseports.MaterialAdjustRequest{Delta: 100, Reason: "opening stock"}); st != http.StatusOK {
+		t.Fatalf("opening stock: %d %v", st, out)
+	}
+	if st, out = r.post(t, "/job-work-challans", purchaseports.ChallanRequest{JobWorkerID: supplier, ChallanDate: receipt.ReceivedOn, Purpose: "packing",
+		Lines: []purchaseports.ChallanLineRequest{{MaterialID: up(mat), QtySent: 10, ValuePaise: 1000}}}); st != http.StatusCreated {
+		t.Fatalf("challan with upper-case ids: %d %v", st, out)
+	}
+	challan, _ := out["id"].(string)
+
+	// a malformed id: 422 on its field, before anything is written
+	day := receipt.ReceivedOn
+	poLine := func(item string) []purchaseports.POLineRequest {
+		return []purchaseports.POLineRequest{{Kind: "product", ItemID: item, OrderedQty: 1, RatePaise: 100}}
+	}
+	badReceipt := func(edit func(*purchaseports.GoodsReceiptRequest)) purchaseports.GoodsReceiptRequest {
+		req := r.receipt(po, 1, 0, 0)
+		edit(&req)
+		return req
+	}
+	billLines := []purchaseports.BillLineRequest{{GRNID: grn, GRNLineNo: 1, Qty: 1}}
+	for _, tc := range []struct {
+		path, field string
+		body        any
+	}{
+		{"/orders", "supplier_id", purchaseports.PurchaseOrderRequest{SupplierID: "not-a-uuid", Lines: poLine(r.productID)}},
+		{"/orders", "lines[0].item_id", purchaseports.PurchaseOrderRequest{SupplierID: r.supplierID, Lines: poLine("x")}},
+		{"/goods-receipts", "supplier_id", badReceipt(func(g *purchaseports.GoodsReceiptRequest) { g.SupplierID = "x" })},
+		{"/goods-receipts", "purchase_order_id", badReceipt(func(g *purchaseports.GoodsReceiptRequest) { g.PurchaseOrderID = "x" })},
+		{"/goods-receipts", "lines[0].item_id", badReceipt(func(g *purchaseports.GoodsReceiptRequest) { g.Lines[0].ItemID = "x" })},
+		{"/bills", "supplier_id", purchaseports.BillRequest{SupplierID: "x", InvoiceNo: "INV/ID-2", BillDate: day, InvoiceTotalPaise: &total, Lines: billLines}},
+		{"/bills", "lines[0].grn_id", purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/ID-2", BillDate: day, InvoiceTotalPaise: &total,
+			Lines: []purchaseports.BillLineRequest{{GRNID: "x", GRNLineNo: 1, Qty: 1}}}},
+		{"/debit-notes", "supplier_id", purchaseports.DebitNoteRequest{SupplierID: "x", Reason: "damaged",
+			Lines: []purchaseports.DebitNoteLineRequest{{BatchID: batchID, Qty: 1}}}},
+		{"/debit-notes", "bill_id", purchaseports.DebitNoteRequest{SupplierID: r.supplierID, BillID: "x", Reason: "short",
+			Lines: []purchaseports.DebitNoteLineRequest{{BillLineNo: 1, Qty: 1}}}},
+		{"/debit-notes", "lines[0].batch_id", purchaseports.DebitNoteRequest{SupplierID: r.supplierID, Reason: "damaged",
+			Lines: []purchaseports.DebitNoteLineRequest{{BatchID: "x", Qty: 1}}}},
+		{"/debit-notes", "lines[0].product_id", purchaseports.DebitNoteRequest{SupplierID: r.supplierID, Reason: "damaged",
+			Lines: []purchaseports.DebitNoteLineRequest{{BatchID: batchID, ProductID: "x", Qty: 1}}}},
+		{"/job-work-challans", "job_worker_id", purchaseports.ChallanRequest{JobWorkerID: "x", ChallanDate: day, Purpose: "packing",
+			Lines: []purchaseports.ChallanLineRequest{{MaterialID: mat, QtySent: 1, ValuePaise: 100}}}},
+		{"/job-work-challans", "lines[0].material_id", purchaseports.ChallanRequest{JobWorkerID: r.supplierID, ChallanDate: day, Purpose: "packing",
+			Lines: []purchaseports.ChallanLineRequest{{MaterialID: "x", QtySent: 1, ValuePaise: 100}}}},
+		{"/job-work-challans/" + challan + "/receipts", "grn_id", purchaseports.ChallanReceiptRequest{ReceivedOn: day, ChallanRef: "JWC-1",
+			FGDescription: "Tab X", FGQty: 1, GRNID: "x", Lines: []purchaseports.ChallanReceiptLineDto{{LineNo: 1, QtyReturned: 1}}}},
+	} {
+		st, out := r.post(t, tc.path, tc.body)
+		wantPurchaseFieldError(t, "POST "+tc.path+" with a malformed "+tc.field, st, out, tc.field, "invalid_id")
+	}
+	for _, list := range []string{"/orders", "/goods-receipts", "/bills", "/debit-notes", "/job-work-challans"} {
+		if items, _ := r.get(t, list)["items"].([]any); len(items) != 1 {
+			t.Fatalf("GET %s: %d documents, want only the one with upper-case ids", list, len(items))
+		}
+	}
+}
+
 // wantPurchaseFieldError asserts 422 validation_failed with errors[key] = [code].
 func wantPurchaseFieldError(t *testing.T, what string, st int, out map[string]any, key, code string) {
 	t.Helper()

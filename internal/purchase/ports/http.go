@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -119,6 +120,19 @@ func bodyID(w http.ResponseWriter, field, raw string) (string, bool) {
 		return "", false
 	}
 	return id, true
+}
+
+// optionalBodyID is [bodyID] for an id the body may leave out: an empty one stays empty.
+func optionalBodyID(w http.ResponseWriter, field, raw string) (string, bool) {
+	if raw == "" {
+		return "", true
+	}
+	return bodyID(w, field, raw)
+}
+
+// lineField names a field of line i of a body's lines (lines[i].field), as a refusal keys it.
+func lineField(i int, field string) string {
+	return "lines[" + strconv.Itoa(i) + "]." + field
 }
 
 // decode reads a JSON body, answering 400 for malformed input. Unknown fields are refused: a typo in a
