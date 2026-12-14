@@ -267,6 +267,15 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 				case tc.ofLds && base != "HomeDispatchCounts":
 					// each lead's rows come in the listed order: the only Sort is the scope's rows' own
 					requireReadsPerLead(t, got, allow[0], 1, name+", "+tc.scope+" ("+mode+")")
+				case tc.ofLds:
+					// the scope's counts read the scope's leads: the company and the leads fixed in the index
+					// condition (lane ST: a list of leads read beside the tail), never the company's open notes
+					pgtest.ParsePlan(t, got).Walk(func(n pgtest.PlanNode) {
+						if n.IndexName != "" {
+							assert.Contains(t, n.IndexCond, "tenant_id = ", "%s, %s (%s) reads %s without the company fixed", name, tc.scope, mode, n.IndexName)
+							assert.Contains(t, n.IndexCond, "customer_lead_id = ", "%s, %s (%s) reads %s without the leads fixed", name, tc.scope, mode, n.IndexName)
+						}
+					})
 				case !tc.ofLds && base != "HomeDispatchCounts":
 					assert.NotContains(t, got, `"Node Type": "Sort"`, "%s, %s (%s) sorts the company's open notes instead of walking its index:\n%s", name, tc.scope, mode, got)
 				}
