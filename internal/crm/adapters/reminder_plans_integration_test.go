@@ -38,8 +38,9 @@ func seedReminderCompanies(t *testing.T, prefix, reminders string) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	companies := "tenant_id IN (SELECT md5($1::text ||'t' || g)::uuid FROM generate_series(0, 5) g)"
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.reminders", Where: companies, Args: []any{prefix}},
-		pgtest.Rows{Table: "crm.crm_leads", Where: companies, Args: []any{prefix}})
+	tail := crmTail(prefix+"t", 6)
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.reminders", Where: companies, Args: []any{prefix}}, tail.Rows("crm.reminders"),
+		pgtest.Rows{Table: "crm.crm_leads", Where: companies, Args: []any{prefix}}, tail.Rows("crm.crm_leads"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, created_at)
@@ -49,7 +50,8 @@ func seedReminderCompanies(t *testing.T, prefix, reminders string) {
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, reminders, prefix)
 	require.NoError(t, err)
-	sharedPG.Analyze(t, "crm.crm_leads", "crm.reminders")
+	// beside the long tail of one-lead companies (crmTail), which also gathers both tables' statistics
+	pgtest.SeedTail(t, owner, tail, "crm.crm_leads", "crm.reminders")
 }
 
 func TestPendingRemindersList_TenantPredicateKeepsAnIndexUnderCustomAndGenericPlans(t *testing.T) {

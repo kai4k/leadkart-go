@@ -34,7 +34,9 @@ func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 	// 20 companies x 100 leads, 20 rows per lead in each table. Foreign keys are skipped for the bulk
 	// seed. The rows go back after, with their pages and statistics.
 	seeded := `tenant_id IN (SELECT md5('t' || g)::uuid FROM generate_series(0, 19) g)`
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.call_logs", Where: seeded}, pgtest.Rows{Table: "crm.assignment_history", Where: seeded})
+	tail := crmTail("t", 20)
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.call_logs", Where: seeded}, tail.Rows("crm.call_logs"),
+		pgtest.Rows{Table: "crm.assignment_history", Where: seeded}, tail.Rows("crm.assignment_history"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO crm.call_logs (id, tenant_id, lead_id, outcome, logged_by_membership_id, logged_at)
@@ -47,8 +49,8 @@ func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 		       md5('m' || (g % 7))::uuid, md5('m' || (g % 5))::uuid, now() - (g || ' minutes')::interval
 		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE crm.call_logs; ANALYZE crm.assignment_history`)
-	require.NoError(t, err)
+	// beside the long tail of one-row companies (crmTail), which also gathers both tables' statistics
+	pgtest.SeedTail(t, owner, tail, "crm.call_logs", "crm.assignment_history")
 
 	// g = 20 lands in company 0, lead 20
 	var tenantID, leadID uuid.UUID

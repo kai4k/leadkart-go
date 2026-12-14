@@ -39,9 +39,10 @@ func seedHandoverBook(t *testing.T, seed string) (company, batch, leaver uuid.UU
 	require.NoError(t, err)
 	// the seed goes back with its pages and statistics: the plan gates that run later see the tables as they were
 	seeded := `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.reminders", Where: seeded, Args: []any{seed}},
-		pgtest.Rows{Table: "crm.assignment_history", Where: seeded, Args: []any{seed}},
-		pgtest.Rows{Table: "crm.crm_leads", Where: seeded, Args: []any{seed}})
+	tail := crmTail(seed, 6)
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.reminders", Where: seeded, Args: []any{seed}}, tail.Rows("crm.reminders"),
+		pgtest.Rows{Table: "crm.assignment_history", Where: seeded, Args: []any{seed}}, tail.Rows("crm.assignment_history"),
+		pgtest.Rows{Table: "crm.crm_leads", Where: seeded, Args: []any{seed}}, tail.Rows("crm.crm_leads"))
 	t.Cleanup(func() {
 		done := context.WithoutCancel(ctx)
 		_ = owner.Close(done)
@@ -67,10 +68,8 @@ func seedHandoverBook(t *testing.T, seed string) (company, batch, leaver uuid.UU
 		       'manual', 'pending', now() + (g || ' minutes')::interval, now()
 		FROM generate_series(1, 30000) g`, seed)
 	require.NoError(t, err)
-	for _, table := range []string{"crm.crm_leads", "crm.assignment_history", "crm.reminders"} {
-		_, err = owner.Exec(ctx, `ANALYZE `+table)
-		require.NoError(t, err)
-	}
+	// beside the long tail of one-lead companies (crmTail), which also gathers the three tables' statistics
+	pgtest.SeedTail(t, owner, tail, "crm.crm_leads", "crm.assignment_history", "crm.reminders")
 	for i := range 5 {
 		var c uuid.UUID
 		require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'assignee' || $2::int)::uuid`, seed, i*6).Scan(&c))

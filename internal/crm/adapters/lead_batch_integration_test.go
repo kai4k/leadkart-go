@@ -49,12 +49,11 @@ func seedBatchBook(t *testing.T, owner *pgx.Conn, seed string) (company uuid.UUI
 		            WHEN g % 3 = 0 THEN md5($1::text || 'bulk' || (g / 300))::uuid END
 		FROM generate_series(1, 60000) g`, seed)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE crm.assignment_history`)
-	require.NoError(t, err)
-	// the history goes back with its leads (crmSeedOwner gives the leads back)
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.assignment_history", Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`, Args: []any{seed}})
+	// the history goes back with its leads (crmSeedOwner gives the leads back), the tail's with it
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.assignment_history", Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`, Args: []any{seed}},
+		crmTail(seed, 6).Rows("crm.assignment_history"))
+	// beside the long tail of one-lead companies (crmTail), which also gathers both tables' statistics
+	pgtest.SeedTail(t, owner, crmTail(seed, 6), "crm.crm_leads", "crm.assignment_history")
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || '0')::uuid, md5($1::text || 'handover')::uuid`, seed).Scan(&company, &batch))
 	return company, batch
 }

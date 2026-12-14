@@ -100,6 +100,7 @@ func TestUnassignedLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *te
 		       now() - (g || ' minutes')::interval
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, crmTail("pt", 6), "crm.crm_leads")
 	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
 	require.NoError(t, err)
 	var tenantID uuid.UUID
@@ -131,15 +132,16 @@ func TestUnassignedLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *te
 }
 
 // crmSeedOwner opens the owner connection a plan gate seeds leads through; the leads of the six
-// md5(seed || 0..5) companies are deleted when the test ends and the table re-analysed, so later gates
-// plan against their own statistics (RG2-M9).
+// md5(seed || 0..5) companies and of their tail (crmTail(seed, 6)) are deleted when the test ends and
+// the table re-analysed, so later gates plan against their own statistics (RG2-M9).
 func crmSeedOwner(t *testing.T, seed string) *pgx.Conn {
 	t.Helper()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`, Args: []any{seed}})
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`, Args: []any{seed}},
+		crmTail(seed, 6).Rows("crm.crm_leads"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	return owner
@@ -158,6 +160,7 @@ func TestManualLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *testin
 		       md5('ma' || (g % 40))::uuid, now() - (g || ' minutes')::interval
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, crmTail("ms", 6), "crm.crm_leads")
 	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
 	require.NoError(t, err)
 
@@ -201,4 +204,14 @@ func TestManualLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *testin
 			}
 		}
 	}
+}
+
+// crmTail is the long tail of small companies every crm plan gate plans beside (lane CR): 5,000
+// companies md5(seed || k), k in [from, from + 4,999], each holding one row of every table the gate
+// reads, copied from its company md5(seed || 0). A SaaS table holds such a tail, and the planner prices
+// "tenant_id = <a parameter or an outer column>" at 1 / n_distinct(tenant_id) of the table: beside a
+// few big companies alone a company-led read looks as dear as it is, beside the tail it looks as cheap
+// as a key (HomeReminderRows walked the company's leads once per reminder).
+func crmTail(seed string, from int) pgtest.Tail {
+	return pgtest.Tail{Seed: seed, From: from, To: from + 4999, Each: 1, Like: pgtest.Company(seed, 0)}
 }

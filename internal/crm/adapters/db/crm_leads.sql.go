@@ -1403,15 +1403,18 @@ func (q *Queries) ListCustomerCrmLeadsPage(ctx context.Context, arg ListCustomer
 }
 
 const listLeadContactsByIDs = `-- name: ListLeadContactsByIDs :many
-SELECT id, contact_name, city, phone_e164
-FROM   crm.crm_leads
-WHERE  tenant_id = $1
-  AND  id = ANY($2::uuid[])
+SELECT l.id, l.contact_name, l.city, l.phone_e164
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id) x
+CROSS  JOIN LATERAL (SELECT ld.id, ld.tenant_id, ld.contact_name, ld.city, ld.phone_e164
+                     FROM   crm.crm_leads ld
+                     WHERE  ld.id = x.id
+                     LIMIT  1) l
+WHERE  l.tenant_id = $2::uuid
 `
 
 type ListLeadContactsByIDsParams struct {
-	TenantID pgtype.UUID
 	LeadIds  []pgtype.UUID
+	TenantID pgtype.UUID
 }
 
 type ListLeadContactsByIDsRow struct {
@@ -1422,9 +1425,14 @@ type ListLeadContactsByIDsRow struct {
 }
 
 // The contact of each lead of a page of orders, quotations or consignment notes, or of a Home (LB-7,
-// RW2-2, RG2-M8: the one batched lead read), in one read: primary-key lookups.
+// RW2-2, RG2-M8: the one batched lead read), in one read: one probe of the key per asked lead (`ld.id
+// = x.id LIMIT 1`, exact: id is the key), the company checked outside the probe. Written as
+// `tenant_id = $1 AND id = ANY($2)`, a generic plan priced the company at 1 / n_distinct(tenant_id) of
+// the table (about one lead beside a long tail of small companies) and walked the company's leads
+// through idx_crm_leads_tenant_stage_created with the ids as an index filter (lane CR). The asked ids
+// are taken once each, as `id = ANY` took them; an unknown or another company's id answers nothing.
 func (q *Queries) ListLeadContactsByIDs(ctx context.Context, arg ListLeadContactsByIDsParams) ([]ListLeadContactsByIDsRow, error) {
-	rows, err := q.db.Query(ctx, listLeadContactsByIDs, arg.TenantID, arg.LeadIds)
+	rows, err := q.db.Query(ctx, listLeadContactsByIDs, arg.LeadIds, arg.TenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -1930,30 +1938,41 @@ func (q *Queries) SearchLeadIDsByName(ctx context.Context, arg SearchLeadIDsByNa
 }
 
 const searchLeadIDsByNameAssignedTo = `-- name: SearchLeadIDsByNameAssignedTo :many
-SELECT id
-FROM   crm.crm_leads
-WHERE  tenant_id = $1
-  AND  assignee_membership_id = ANY($2::uuid[])
-  AND  contact_name_key >= lower($3::text)
-  AND  contact_name_key <  (lower($3::text) || chr(1114111))
+SELECT l.id
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id) m
+CROSS  JOIN LATERAL (SELECT ld.id
+                     FROM   crm.crm_leads ld
+                     WHERE  ld.tenant_id = $2::uuid
+                       AND  ld.assignee_membership_id = m.id
+                       AND  ld.contact_name_key >= lower($3::text)
+                       AND  ld.contact_name_key <  (lower($3::text) || chr(1114111))
+                     ORDER  BY ld.contact_name_key
+                     LIMIT  $4::int) l
 LIMIT  $4::int
 `
 
 type SearchLeadIDsByNameAssignedToParams struct {
-	TenantID   pgtype.UUID
 	Assignees  []pgtype.UUID
+	TenantID   pgtype.UUID
 	NamePrefix string
 	RowLimit   int32
 }
 
 // SearchLeadIDsByName inside a restricted lead scope (own or team, RG2-I1): only the leads assigned to
 // one of the scope's members. The scope is applied here, not after, so the caller's cap counts only
-// the leads they may see. Served by idx_crm_leads_tenant_assignee_name_key: the company, then each
-// member, then the same name-key range, so the read touches only in-scope matches.
+// the leads they may see. Served by idx_crm_leads_tenant_assignee_name_key, one walk per member (each
+// asked member once, as `= ANY` took them): the company, the member, then the same name-key range, so
+// the read touches only in-scope matches. Written as one `assignee_membership_id = ANY($2)` read, a
+// generic plan priced the company at 1 / n_distinct(tenant_id) of the table (about one lead beside a
+// long tail of small companies) and walked the company's whole name range through
+// idx_crm_leads_tenant_name_key, the members a filter (lane CR). Each member's walk is in name order,
+// the order its index gives: without it, a generic plan priced every (tenant, assignee) index at one
+// row and took the smallest, idx_crm_leads_tenant_assignee, a walk of the member's whole book. Which
+// of more than row_limit matches come back was never fixed (no ORDER BY outside), and is not now.
 func (q *Queries) SearchLeadIDsByNameAssignedTo(ctx context.Context, arg SearchLeadIDsByNameAssignedToParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, searchLeadIDsByNameAssignedTo,
-		arg.TenantID,
 		arg.Assignees,
+		arg.TenantID,
 		arg.NamePrefix,
 		arg.RowLimit,
 	)

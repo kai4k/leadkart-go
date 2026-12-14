@@ -145,11 +145,20 @@ WHERE  id = $1;
 
 -- name: ListLeadContactsByIDs :many
 -- The contact of each lead of a page of orders, quotations or consignment notes, or of a Home (LB-7,
--- RW2-2, RG2-M8: the one batched lead read), in one read: primary-key lookups.
-SELECT id, contact_name, city, phone_e164
-FROM   crm.crm_leads
-WHERE  tenant_id = $1
-  AND  id = ANY(sqlc.arg('lead_ids')::uuid[]);
+-- RW2-2, RG2-M8: the one batched lead read), in one read: one probe of the key per asked lead (`ld.id
+-- = x.id LIMIT 1`, exact: id is the key), the company checked outside the probe. Written as
+-- `tenant_id = $1 AND id = ANY($2)`, a generic plan priced the company at 1 / n_distinct(tenant_id) of
+-- the table (about one lead beside a long tail of small companies) and walked the company's leads
+-- through idx_crm_leads_tenant_stage_created with the ids as an index filter (lane CR). The asked ids
+-- are taken once each, as `id = ANY` took them; an unknown or another company's id answers nothing.
+SELECT l.id, l.contact_name, l.city, l.phone_e164
+FROM   (SELECT DISTINCT unnest(sqlc.arg('lead_ids')::uuid[]) AS id) x
+CROSS  JOIN LATERAL (SELECT ld.id, ld.tenant_id, ld.contact_name, ld.city, ld.phone_e164
+                     FROM   crm.crm_leads ld
+                     WHERE  ld.id = x.id
+                     LIMIT  1) l
+WHERE  l.tenant_id = sqlc.arg('tenant_id')::uuid;
+
 
 -- name: GetLeadAddressFacts :many
 -- What a dispatch needs of a customer lead's address (workbook importer: an imported customer may
@@ -182,15 +191,27 @@ LIMIT  sqlc.arg('row_limit')::int;
 -- name: SearchLeadIDsByNameAssignedTo :many
 -- SearchLeadIDsByName inside a restricted lead scope (own or team, RG2-I1): only the leads assigned to
 -- one of the scope's members. The scope is applied here, not after, so the caller's cap counts only
--- the leads they may see. Served by idx_crm_leads_tenant_assignee_name_key: the company, then each
--- member, then the same name-key range, so the read touches only in-scope matches.
-SELECT id
-FROM   crm.crm_leads
-WHERE  tenant_id = $1
-  AND  assignee_membership_id = ANY(sqlc.arg('assignees')::uuid[])
-  AND  contact_name_key >= lower(sqlc.arg('name_prefix')::text)
-  AND  contact_name_key <  (lower(sqlc.arg('name_prefix')::text) || chr(1114111))
+-- the leads they may see. Served by idx_crm_leads_tenant_assignee_name_key, one walk per member (each
+-- asked member once, as `= ANY` took them): the company, the member, then the same name-key range, so
+-- the read touches only in-scope matches. Written as one `assignee_membership_id = ANY($2)` read, a
+-- generic plan priced the company at 1 / n_distinct(tenant_id) of the table (about one lead beside a
+-- long tail of small companies) and walked the company's whole name range through
+-- idx_crm_leads_tenant_name_key, the members a filter (lane CR). Each member's walk is in name order,
+-- the order its index gives: without it, a generic plan priced every (tenant, assignee) index at one
+-- row and took the smallest, idx_crm_leads_tenant_assignee, a walk of the member's whole book. Which
+-- of more than row_limit matches come back was never fixed (no ORDER BY outside), and is not now.
+SELECT l.id
+FROM   (SELECT DISTINCT unnest(sqlc.arg('assignees')::uuid[]) AS id) m
+CROSS  JOIN LATERAL (SELECT ld.id
+                     FROM   crm.crm_leads ld
+                     WHERE  ld.tenant_id = sqlc.arg('tenant_id')::uuid
+                       AND  ld.assignee_membership_id = m.id
+                       AND  ld.contact_name_key >= lower(sqlc.arg('name_prefix')::text)
+                       AND  ld.contact_name_key <  (lower(sqlc.arg('name_prefix')::text) || chr(1114111))
+                     ORDER  BY ld.contact_name_key
+                     LIMIT  sqlc.arg('row_limit')::int) l
 LIMIT  sqlc.arg('row_limit')::int;
+
 
 -- name: FindLeadHoldingPhone :one
 -- The company's lead that already holds a phone, the oldest first, other than `except` (the lead being
