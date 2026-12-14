@@ -10,9 +10,8 @@
 package adapters_test
 
 import (
-	"context"
 	"fmt"
-	"strings"
+	"slices"
 	"testing"
 	"time"
 
@@ -115,23 +114,25 @@ func TestHomeFacts_StockAlerts_CountPerKind_AndNameTheFirstFew(t *testing.T) {
 }
 
 // seedRealisticStock fills a company's catalogue the way a real one looks: 300 products (one in ten
-// with a reorder level) with 20 batches each over three years of receipts, most of them sold out,
-// a few held, beside twenty other companies of 100 products, as the schema owner, and gathers the
-// planner statistics as the owner does (the application role does not own the tables, and
-// PostgreSQL then skips its ANALYZE with only a warning). The rows, their pages and their statistics go back with the test. It
-// returns five of the company's products, the names a Home row asks for.
-func seedRealisticStock(t *testing.T, tid string) []string {
+// with a reorder level) with 20 batches each over three years of receipts, most of them sold out, one
+// product in five still holding a few units of older receipts (some expired, some inside the alert
+// threshold), a few held, beside twenty other companies of 100 products and a long tail of 5,000
+// one-product companies (what a SaaS table holds: sign-ups that never got past a first product), as
+// the schema owner, and gathers the planner statistics as the owner does (the application role does
+// not own the tables, and PostgreSQL then skips its ANALYZE with only a warning). The tail is what
+// flips a company-led read: the planner prices "tenant_id = <a parameter or an outer column>" at
+// 1 / n_distinct(tenant_id) of the table, here ~1.5 products and ~30 batches, never the company's 300
+// and 6,000, so a company-led index looks as cheap as a key (with a tail of 200 three-product companies
+// a product probe that also fixed the company still held its key; with this one it walked
+// idx_products_tenant_created_keyset). The companies are md5('io' || 0..5020), the company the gate
+// reads is md5('io0'); the rows, their pages and their statistics go back with the test (seedOwner, one
+// give-back). It returns the company and five of its products, the names a Home row asks for.
+func seedRealisticStock(t *testing.T) (string, []string) {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	companies := `(SELECT $1::uuid AS id, 300 AS n UNION ALL SELECT md5('io' || k)::uuid, 100 FROM generate_series(1, 20) k)`
-	seeded := `tenant_id = $1::uuid OR tenant_id IN (SELECT md5('io' || k)::uuid FROM generate_series(1, 20) k)`
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "inventory.batches", Where: seeded, Args: []any{tid}},
-		pgtest.Rows{Table: "inventory.products", Where: seeded, Args: []any{tid}})
+	owner := seedOwner(t, "io", 5021, "inventory.batches", "inventory.products")
+	companies := `(SELECT md5('io' || k)::uuid AS id, CASE WHEN k = 0 THEN 300 WHEN k <= 20 THEN 100 ELSE 1 END AS n FROM generate_series(0, 5020) k)`
 	for _, stmt := range []string{
-		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
 		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, reorder_level, created_at, updated_at, created_by_membership_id)
 		 SELECT md5('ip' || c.id || g)::uuid, c.id, 'SKU-' || g, 'Product ' || g, 'Tablet', '10', '3004', 500,
 		        CASE WHEN g % 10 = 0 THEN 500 ELSE 0 END, timestamptz '2024-01-01', timestamptz '2024-01-01', gen_random_uuid()
@@ -140,34 +141,37 @@ func seedRealisticStock(t *testing.T, tid string) []string {
 		                                manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, quantity_quarantined, created_at, updated_at, created_by_membership_id)
 		 SELECT gen_random_uuid(), md5('ip' || c.id || g)::uuid, c.id, 'B' || g || '-' || k, date '2024-01-01' + k * 50,
 		        (date_trunc('month', date '2025-06-01' + k * 50 + (g % 40)) + interval '1 month - 1 day')::date, 'Acme', 'ML-1', 1000, 500,
-		        CASE WHEN k > 17 THEN 50 ELSE 0 END, CASE WHEN k = 20 AND g % 25 = 0 THEN 10 ELSE 0 END,
+		        CASE WHEN k > 17 THEN 50 WHEN k >= 10 AND g % 5 = 0 THEN 5 ELSE 0 END, CASE WHEN k = 20 AND g % 25 = 0 THEN 10 ELSE 0 END,
 		        timestamptz '2024-01-01', timestamptz '2024-01-01', gen_random_uuid()
 		 FROM ` + companies + ` c CROSS JOIN LATERAL generate_series(1, c.n) g CROSS JOIN generate_series(1, 20) k`,
 	} {
-		var args []any
-		if strings.Contains(stmt, "$1") {
-			args = append(args, tid)
-		}
-		_, err = owner.Exec(ctx, stmt, args...)
+		_, err := owner.Exec(ctx, stmt)
 		require.NoError(t, err, stmt)
 	}
 	sharedPG.Analyze(t, "inventory.products", "inventory.batches")
+	var tid string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('io0')::uuid::text`).Scan(&tid))
 	rows, err := owner.Query(ctx, `SELECT md5('ip' || $1::uuid || g)::uuid::text FROM generate_series(1, 5) g`, tid)
 	require.NoError(t, err)
 	products, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
-	return products
+	return tid, products
 }
 
 // The Home statements as the application runs them, under RLS, planned custom and generic on a
-// realistic company (review RG1-I4): each is served by its own index exactly, no `enable_*` switch
-// is set, and a sequential scan fails. The expiry and held lists walk their partial indexes of the
-// LIVE stock (migration 20261126100017), never every batch ever received; low stock reads the
-// products that carry a reorder level; the names are one primary-key probe per asked product.
+// realistic company beside a long tail of small ones (review RG1-I4; seedRealisticStock): each reads
+// exactly its own indexes, no `enable_*` switch is set, and a sequential scan fails. The expiry and held
+// lists are driven by their partial indexes of the LIVE stock (migration 20261126100017), never every
+// batch ever received, and name each row's product by one unique-key probe (pgtest.RequireProbes: the
+// key is a property, products_pkey and uq_products_id_tenant tie on B-tree height), never a read of the
+// company's catalogue; low stock is driven by the products that carry a reorder level and reads each
+// one's batches by its product id alone; the names are one key probe per asked product. Under the tail a
+// generic plan once led the expiry list from the company's products and ANDed each one's batches with
+// the company's whole stocked range (and low stock each product's batches likewise): an index name the
+// plan merely contains proves nothing, so every index a plan reads is accounted for.
 func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 	pool := repoFixture(t)
-	tid := ids.NewV7().String()
-	products := seedRealisticStock(t, tid)
+	tid, products := seedRealisticStock(t)
 
 	named := map[string]any{
 		"tenant_id": tid, "today": time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC),
@@ -179,20 +183,21 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 	// product filter): the planner breaks that tie either way from one ANALYZE to the next, and both
 	// read only the held rows. Low stock is driven by the products that carry a reorder level
 	// (idx_products_tenant_reorder_enabled) and reads each one's batches by its product id (the
-	// probe's index differs between the plans; its key must be the product). A product name is one
-	// probe of either unique key on the product id.
+	// probe's index differs between the plans; its key must be the product, never the company).
 	held := []string{"idx_batches_tenant_held", "idx_batches_tenant_quarantined"}
-	productKeys := []string{"products_pkey", "uq_products_id_tenant"}
+	byProduct := []string{"idx_batches_product", "uq_batches_product_number"}
+	productKeys := pgtest.UniqueKeysWith(t, pool, "inventory.products", "id")
 	for _, g := range []struct {
 		name      string
-		indexes   []string
-		condition string   // an index condition the plan must carry, both modes
+		probes    bool     // every products read is a unique-key probe (and the keys are not listed below)
+		indexes   []string // each of these indexes
 		oneOf     []string // at least one of these indexes
+		condition string   // an index condition the plan must carry, both modes
 	}{
-		{name: "HomeStockExpiry", indexes: []string{"idx_batches_tenant_expiry_stocked"}},
-		{name: "HomeStockHeld", oneOf: held},
-		{name: "HomeStockLow", indexes: []string{"idx_products_tenant_reorder_enabled"}, condition: `(product_id = p.id)`},
-		{name: "HomeProductNames", oneOf: productKeys},
+		{name: "HomeStockExpiry", probes: true, indexes: []string{"idx_batches_tenant_expiry_stocked"}},
+		{name: "HomeStockHeld", probes: true, oneOf: held},
+		{name: "HomeStockLow", indexes: []string{"idx_products_tenant_reorder_enabled"}, oneOf: byProduct, condition: `(product_id = p.id)`},
+		{name: "HomeProductNames", probes: true},
 	} {
 		// arch-test:serial — the cases share one seeded company.
 		t.Run(g.name, func(t *testing.T) {
@@ -207,17 +212,29 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 				got, perr := plan(tx)
 				require.NoError(t, tx.Rollback(t.Context()))
 				require.NoError(t, perr)
+				read := pgtest.IndexNames(got)
+				if g.probes {
+					productKeys.RequireProbes(t, got, g.name+" ("+mode+")")
+					read = slices.DeleteFunc(read, func(name string) bool {
+						_, key := productKeys.Indexes[name]
+						return key
+					})
+				}
 				for _, index := range g.indexes {
-					require.Contains(t, got, `"Index Name": "`+index+`"`, "%s (%s) does not use %s:\n%s", g.name, mode, index, got)
+					require.Contains(t, read, index, "%s (%s) does not use %s:\n%s", g.name, mode, index, got)
+				}
+				if g.oneOf != nil {
+					require.True(t, slices.ContainsFunc(g.oneOf, func(index string) bool { return slices.Contains(read, index) }),
+						"%s (%s) uses none of %v:\n%s", g.name, mode, g.oneOf, got)
+				}
+				for _, index := range read {
+					require.True(t, slices.Contains(g.indexes, index) || slices.Contains(g.oneOf, index),
+						"%s (%s) reads %s, not its own indexes:\n%s", g.name, mode, index, got)
 				}
 				if g.condition != "" {
 					require.Contains(t, got, g.condition, "%s (%s) does not read the batches by product:\n%s", g.name, mode, got)
 				}
-				if g.oneOf != nil {
-					require.True(t, strings.Contains(got, `"Index Name": "`+g.oneOf[0]+`"`) || strings.Contains(got, `"Index Name": "`+g.oneOf[1]+`"`),
-						"%s (%s) uses neither %v:\n%s", g.name, mode, g.oneOf, got)
-				}
-				require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s (%s) seq-scans:\n%s", g.name, mode, got)
+				require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s (%s) seq-scans:\n%s", g.name, mode, got)
 			}
 		})
 	}
