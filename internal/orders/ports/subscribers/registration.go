@@ -68,7 +68,8 @@ func ChequeTokenHandlers(s *ChequeTokenSubscriber) []cqrs.EventHandler {
 		// Replay-safe: under the order's lock the take checks the order still waits for its token and that the line was
 		// not returned (a cheque_return of the same cheque and presentation), so a late take never pays a returned cheque.
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerTakeChequeToken, s.HandleTake)),
-		// Replay-safe: the return reopens only a token_paid order whose token is that very payment; any other is left alone.
+		// Replay-safe: the return acts only on a token_paid order whose token is that very payment (it moves the token to
+		// the order's oldest other live cheque payment, or reopens the order when there is none); any other is left alone.
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerReturnChequeToken, s.HandleReturn)),
 	}
 }
