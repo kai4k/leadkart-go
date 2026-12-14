@@ -29,8 +29,8 @@ import (
 // seedChequeCompanies makes 5 companies of 20,000 cheques each (mostly cleared or handed back, as in
 // life: the cheques in play are a small part of the register) and returns company 1's id. Each company's
 // cheques are spread over its own 4,000 customers, 5 each in 5 states, as a company of many customers is: no
-// list of most common (company, customer) pairs can hold the pairs, so the planner prices a scope as
-// production does, through the functional dependency (lane ST fix round 1b).
+// list of most common (company, customer) pairs could hold the pairs, so the planner prices a scope as it
+// would in production (lane ST fix round 1b).
 func seedChequeCompanies(t *testing.T) (*pgx.Conn, uuid.UUID) {
 	t.Helper()
 	ctx := t.Context()
