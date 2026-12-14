@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 )
@@ -189,7 +190,7 @@ func TestApplyPayment_Refusals(t *testing.T) {
 
 	advance, err := openingpayable.New(input(open(-40000)))
 	require.NoError(t, err)
-	require.ErrorIs(t, advance.ApplyPayment(100, now), openingpayable.ErrExceedsOutstanding, "an advance owes nothing to pay")
+	require.ErrorIs(t, advance.ApplyPayment(100, now), creditapplication.ErrTargetNotOpen, "an advance owes nothing to pay")
 }
 
 // An import LeadKart staff run inside the company's operator scope has no membership there: the entry
@@ -256,13 +257,13 @@ func TestNew_OnAccountRefusals(t *testing.T) {
 	}
 }
 
-// A payment is never allocated to an on-account entry: it is a credit on the supplier's account (applying
-// it to a bill after the cut-over is a later feature).
+// A payment is never set against an on-account entry: it is a credit on the supplier's account, a source
+// of credit, never a target.
 func TestApplyPayment_RefusesAnOnAccountEntry(t *testing.T) {
 	t.Parallel()
 	p, err := openingpayable.New(onAccount())
 	require.NoError(t, err)
-	require.ErrorIs(t, p.ApplyPayment(100, date("2026-04-01")), openingpayable.ErrOnAccount)
+	require.ErrorIs(t, p.ApplyPayment(100, date("2026-04-01")), creditapplication.ErrTargetNotOpen)
 	require.Zero(t, p.PaidPaise())
 	require.Equal(t, int64(-50000), p.OutstandingPaise())
 }
@@ -308,4 +309,79 @@ func TestFillNumber_FillsABillsMissingNumberOnce(t *testing.T) {
 		_, err = o.FillNumber("X-1", at)
 		require.ErrorIs(t, err, openingpayable.ErrNotABill, string(in.Kind))
 	}
+}
+
+// An opening credit (open below zero: an on-account payment, or a negative bill or difference) is a source:
+// using it raises its outstanding toward zero and counts what was applied; restoring undoes that. What owes
+// is no source.
+func TestOpeningPayable_CreditUseAndRestore(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	for name, in := range map[string]openingpayable.NewInput{
+		"on account":       onAccount(open(-10000)),
+		"a negative bill":  input(open(-10000)),
+		"a negative diff.": input(kind("difference"), number(""), open(-10000)),
+	} {
+		c, err := openingpayable.New(in)
+		require.NoError(t, err, name)
+		c.PullEvents()
+		require.NoError(t, c.UseCredit(4000, at), name)
+		require.EqualValues(t, -6000, c.OutstandingPaise(), name)
+		require.EqualValues(t, 4000, c.AppliedPaise(), name)
+		require.EqualValues(t, 1, c.Version(), name)
+		require.Equal(t, at, c.UpdatedAt(), name)
+		require.ErrorIs(t, c.UseCredit(6001, at), creditapplication.ErrExceedsCredit, name)
+		require.ErrorIs(t, c.UseCredit(0, at), openingpayable.ErrInvalid, name)
+		require.ErrorIs(t, c.RestoreCredit(4001, at), openingpayable.ErrInvalid, "more than was applied: "+name)
+		require.NoError(t, c.RestoreCredit(4000, at), name)
+		require.EqualValues(t, -10000, c.OutstandingPaise(), name)
+		require.Zero(t, c.AppliedPaise(), name)
+		require.Equal(t, c.OpenPaise()-c.PaidPaise()+c.AppliedPaise(), c.OutstandingPaise(), "adds up: "+name)
+		require.NoError(t, c.UseCredit(10000, at), "the whole credit: "+name)
+		require.ErrorIs(t, c.UseCredit(1, at), creditapplication.ErrSourceNotCredit, "nothing left: "+name)
+		require.Empty(t, c.PullEvents(), "the application records the fact: "+name)
+	}
+
+	owed, err := openingpayable.New(input(open(5000)))
+	require.NoError(t, err)
+	require.ErrorIs(t, owed.UseCredit(1, at), creditapplication.ErrSourceNotCredit)
+	require.EqualValues(t, 5000, owed.OutstandingPaise())
+
+	stored := openingpayable.UnmarshalFromDB(openingpayable.Snapshot{ID: "0193a1b2-0000-7000-8000-000000000001", Kind: openingpayable.KindOnAccount,
+		OpenPaise: -10000, AppliedPaise: 3000, OutstandingPaise: -7000})
+	require.EqualValues(t, 3000, stored.AppliedPaise())
+}
+
+// Only an opening bill or difference that still owes is a target: an on-account entry, a negative bill and
+// one paid in full are not open.
+func TestOpeningPayable_ApplyPaymentRefusesWhatIsNotOpen(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	paid, err := openingpayable.New(input(open(5000)))
+	require.NoError(t, err)
+	require.NoError(t, paid.ApplyPayment(5000, at))
+	negative, err := openingpayable.New(input(open(-5000)))
+	require.NoError(t, err)
+	onAcc, err := openingpayable.New(onAccount())
+	require.NoError(t, err)
+	for name, o := range map[string]*openingpayable.OpeningPayable{"on_account kind": onAcc, "negative bill": negative, "outstanding 0": paid} {
+		before := o.OutstandingPaise()
+		require.ErrorIs(t, o.ApplyPayment(100, at), creditapplication.ErrTargetNotOpen, name)
+		require.Equal(t, before, o.OutstandingPaise(), name)
+	}
+}
+
+func TestOpeningPayable_ReversePayment(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	o, err := openingpayable.New(input(open(5000)))
+	require.NoError(t, err)
+	require.NoError(t, o.ApplyPayment(3000, at))
+	require.NoError(t, o.ApplyPayment(2000, at), "settled by something else since")
+	require.NoError(t, o.ReversePayment(3000, at))
+	require.EqualValues(t, 2000, o.PaidPaise())
+	require.EqualValues(t, 3000, o.OutstandingPaise())
+	require.ErrorIs(t, o.ReversePayment(2001, at), openingpayable.ErrInvalid, "more than was paid")
+	require.ErrorIs(t, o.ReversePayment(0, at), openingpayable.ErrInvalid)
+	require.EqualValues(t, 2000, o.PaidPaise())
 }

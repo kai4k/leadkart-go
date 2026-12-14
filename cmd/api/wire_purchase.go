@@ -82,7 +82,6 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 			PostBill:                 purchasecommand.NewPostBillHandler(tx, bills, receipts, orders, suppliers, company, numbers, limits, now, newBillID),
 			AcceptBillVariance:       purchasecommand.NewAcceptBillVarianceHandler(bills, now),
 			RecordPayment:            purchasecommand.NewRecordPaymentHandler(tx, payments, bills, openingPayables, suppliers, paymentReader, numbers, now, newPaymentID),
-			ApplyAdvance:             purchasecommand.NewApplyAdvanceHandler(tx, payments, bills, openingPayables, now),
 			FillOpeningPayableNumber: purchasecommand.NewFillOpeningPayableNumberHandler(openingPayables, now),
 			IssueDebitNote:           purchasecommand.NewIssueDebitNoteHandler(tx, notes, bills, receipts, suppliers, company, quarantine, numbers, now, newNoteID),
 			RecordCreditNote:         purchasecommand.NewRecordCreditNoteHandler(notes, now),

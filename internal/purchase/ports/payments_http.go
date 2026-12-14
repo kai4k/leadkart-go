@@ -1,7 +1,6 @@
 package ports
 
 import (
-	"context"
 	"net/http"
 	"strings"
 
@@ -10,12 +9,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 )
 
 // paymentRoutes registers supplier payments and the payables:
 //
-//	POST /api/v1/purchase/payments                  record a payment, allocated bill by bill (the rest is on account)
+//	POST /api/v1/purchase/payments                  record a payment, applied bill by bill (the rest is on account)
 //	GET  /api/v1/purchase/payments                  list (keyset; ?supplier_id=)
 //	GET  /api/v1/purchase/payments/{paymentId}      read
 //	GET  /api/v1/purchase/payables                  what is owed, by due date (?bucket=not_due|1_15|16_30|31_60|over_60&supplier_id=&as_of=)
@@ -27,7 +27,6 @@ func (s server) paymentRoutes(mux *http.ServeMux, verifier authn.Verifier, valid
 	mux.Handle("POST /api/v1/purchase/payments", record(http.HandlerFunc(s.recordPayment)))
 	mux.Handle("GET /api/v1/purchase/payments", read(http.HandlerFunc(s.listPayments)))
 	mux.Handle("GET /api/v1/purchase/payments/{paymentId}", read(http.HandlerFunc(s.getPayment)))
-	mux.Handle("POST /api/v1/purchase/payments/{paymentId}/allocations", record(http.HandlerFunc(s.applyAdvance)))
 	mux.Handle("GET /api/v1/purchase/payables", read(http.HandlerFunc(s.listPayables)))
 	mux.Handle("GET /api/v1/purchase/payables/ageing-buckets", read(http.HandlerFunc(s.payablesAgeing)))
 }
@@ -45,12 +44,8 @@ func (s server) recordPayment(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.notAfterToday(w, "paid_on", paidOn) {
 		return
 	}
-	allocs := make([]payment.Allocation, 0, len(req.Allocations))
-	for _, a := range req.Allocations {
-		allocs = append(allocs, payment.Allocation{BillID: a.BillID, OpeningPayableID: a.OpeningPayableID, AmountPaise: a.AmountPaise})
-	}
 	out, err := s.a.Commands.RecordPayment.Handle(r.Context(), command.RecordPaymentCommand{TenantID: tid, Actor: actor, SupplierID: req.SupplierID,
-		AmountPaise: req.AmountPaise, Method: payment.Method(req.Method), Reference: req.Reference, PaidOn: paidOn, Allocations: allocs})
+		AmountPaise: req.AmountPaise, Method: payment.Method(req.Method), Reference: req.Reference, PaidOn: paidOn, Applications: applicationLines(req.Allocations)})
 	if err != nil {
 		s.fail(w, r, err, "record payment")
 		return
@@ -73,31 +68,6 @@ func (s server) getPayment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeOK(w, v)
-}
-
-// applyAdvance sets money a payment holds on account against bills of its supplier (PUR-I23) and answers
-// the payment (ADR 0074).
-func (s server) applyAdvance(w http.ResponseWriter, r *http.Request) {
-	_, tid, ok := actorTenant(w, r)
-	if !ok {
-		return
-	}
-	id, ok := pathID(w, r, "paymentId")
-	if !ok {
-		return
-	}
-	var req AdvanceAllocationRequest
-	if !decode(w, r, &req) {
-		return
-	}
-	allocs := make([]payment.Allocation, 0, len(req.Allocations))
-	for _, a := range req.Allocations {
-		allocs = append(allocs, payment.Allocation{BillID: a.BillID, OpeningPayableID: a.OpeningPayableID, AmountPaise: a.AmountPaise})
-	}
-	_, err := s.a.Commands.ApplyAdvance.Handle(r.Context(), command.ApplyAdvanceCommand{TenantID: tid, PaymentID: payment.ID(id), Allocations: allocs})
-	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Payments.Read, "apply advance", err, func(_ context.Context) (PaymentDto, error) {
-		return s.readPayment(r, tid, id)
-	})
 }
 
 func (s server) readPayment(r *http.Request, tid tenant.ID, id string) (PaymentDto, error) {
@@ -171,4 +141,21 @@ func (s server) payablesAgeing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeOK(w, ageingDto(a))
+}
+
+// applicationLines maps the wire's allocations onto application lines: an allocation names a bill or an opening
+// payable, exactly one; one naming neither or both has no target kind, which the command refuses.
+func applicationLines(in []AllocationDto) []creditapplication.Line {
+	out := make([]creditapplication.Line, 0, len(in))
+	for _, a := range in {
+		l := creditapplication.Line{TargetID: a.BillID + a.OpeningPayableID, AmountPaise: a.AmountPaise}
+		switch {
+		case a.BillID != "" && a.OpeningPayableID == "":
+			l.TargetKind = creditapplication.TargetBill
+		case a.OpeningPayableID != "" && a.BillID == "":
+			l.TargetKind = creditapplication.TargetOpening
+		}
+		out = append(out, l)
+	}
+	return out
 }

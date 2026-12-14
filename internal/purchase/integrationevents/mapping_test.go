@@ -64,7 +64,6 @@ func TestFromDomainEvent_MapsEveryFactToItsTopic(t *testing.T) {
 		{debitnote.Failed{NoteID: debitnote.ID(newID()), TenantID: tid, NumberSeq: 3, Failure: debitnote.Failure{Code: debitnote.FailureBatchNotFound}, RequestedBy: membership.ID(newID()), At: at}, "purchase.debit_note_failed.v1"},
 		{openingpayable.Registered{PayableID: openingpayable.ID(newID()), TenantID: tid, SupplierID: sup, OpenPaise: 5, At: at}, "purchase.opening_payables_posted.v1"},
 		{payment.Recorded{PaymentID: payment.ID(newID()), TenantID: tid, SupplierID: sup, AmountPaise: 5, At: at}, "purchase.supplier_paid.v1"},
-		{payment.AdvanceApplied{PaymentID: payment.ID(newID()), TenantID: tid, SupplierID: sup, AmountPaise: 5, At: at}, "purchase.advance_applied.v1"},
 		{debitnote.Issued{NoteID: debitnote.ID(newID()), TenantID: tid, SupplierID: sup, At: at}, "purchase.debit_note_issued.v1"},
 		{debitnote.CreditNoteRecorded{NoteID: debitnote.ID(newID()), TenantID: tid, SupplierID: sup, At: at}, "purchase.credit_note_recorded.v1"},
 		{jobwork.Sent{ChallanID: jobwork.ID(newID()), TenantID: tid, JobWorkerID: sup, At: at}, "purchase.job_work_sent.v1"},

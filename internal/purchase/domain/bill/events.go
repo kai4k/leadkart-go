@@ -62,3 +62,15 @@ type DebitReversed struct {
 }
 
 func (DebitReversed) isBillEvent() {}
+
+// PaymentReversed — an amount a payment or an opening credit had settled was put back on the bill's outstanding
+// (the application was reversed).
+type PaymentReversed struct {
+	BillID      ID
+	TenantID    tenant.ID
+	SupplierID  string
+	AmountPaise int64
+	At          time.Time
+}
+
+func (PaymentReversed) isBillEvent() {}

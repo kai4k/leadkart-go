@@ -8,10 +8,12 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
@@ -76,9 +78,8 @@ var refusals = []refusal{
 	{bill.ErrOwnBill, http.StatusForbidden, "own_bill"},
 	{openingpayable.ErrNotFound, http.StatusNotFound, "opening_payable_not_found"},
 	{openingpayable.ErrExceedsOutstanding, http.StatusConflict, "exceeds_outstanding"},
-	{openingpayable.ErrOnAccount, http.StatusConflict, "on_account_not_payable"},
+	{creditapplication.ErrTargetNotOpen, http.StatusConflict, settlement.CodeTargetNotOpen},
 	{payment.ErrNotFound, http.StatusNotFound, "payment_not_found"},
-	{payment.ErrExceedsOnAccount, http.StatusConflict, "exceeds_on_account"},
 	{debitnote.ErrNotFound, http.StatusNotFound, "debit_note_not_found"},
 	{debitnote.ErrCreditNoteRecorded, http.StatusConflict, "credit_note_recorded"},
 	{jobwork.ErrNotFound, http.StatusNotFound, "job_work_not_found"},

@@ -8,6 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -39,44 +40,27 @@ func TestRecordPaymentHandler_AllocatesToAnOpeningPayable(t *testing.T) {
 	h := w.payHandler(0)
 
 	out, err := h.Handle(t.Context(), w.pay(sup, 100000, payment.MethodNEFT,
-		payment.Allocation{OpeningPayableID: op.String(), AmountPaise: 30000}, payment.Allocation{BillID: b.String(), AmountPaise: 60000}))
+		toOpening(op.String(), 30000), toBill(b.String(), 60000)))
 	require.NoError(t, err)
 	require.EqualValues(t, 20000, w.openings.Store[op].OutstandingPaise())
 	require.EqualValues(t, 150000, w.bills.Bills[b].Outstanding())
 	require.EqualValues(t, 10000, w.payments.Payments[out.PaymentID].OnAccountPaise())
 
-	_, err = h.Handle(t.Context(), w.pay(sup, 20001, payment.MethodNEFT, payment.Allocation{OpeningPayableID: op.String(), AmountPaise: 20001}))
+	_, err = h.Handle(t.Context(), w.pay(sup, 20001, payment.MethodNEFT, toOpening(op.String(), 20001)))
 	require.ErrorIs(t, err, openingpayable.ErrExceedsOutstanding)
-	_, err = h.Handle(t.Context(), w.pay(sup, 10, payment.MethodNEFT, payment.Allocation{OpeningPayableID: newID(), AmountPaise: 10}))
+	_, err = h.Handle(t.Context(), w.pay(sup, 10, payment.MethodNEFT, toOpening(newID(), 10)))
 	require.ErrorIs(t, err, openingpayable.ErrNotFound)
 	other := w.packingMaker("27")
-	_, err = h.Handle(t.Context(), w.pay(other, 10, payment.MethodNEFT, payment.Allocation{OpeningPayableID: op.String(), AmountPaise: 10}))
+	_, err = h.Handle(t.Context(), w.pay(other, 10, payment.MethodNEFT, toOpening(op.String(), 10)))
 	require.ErrorIs(t, err, command.ErrBillNotOfSupplier)
 	advance := w.openingOwed(sup, -40000)
-	_, err = h.Handle(t.Context(), w.pay(sup, 10, payment.MethodNEFT, payment.Allocation{OpeningPayableID: advance.String(), AmountPaise: 10}))
-	require.ErrorIs(t, err, openingpayable.ErrExceedsOutstanding, "an advance paid owes nothing")
+	_, err = h.Handle(t.Context(), w.pay(sup, 10, payment.MethodNEFT, toOpening(advance.String(), 10)))
+	require.ErrorIs(t, err, creditapplication.ErrTargetNotOpen, "an advance paid owes nothing")
 	require.Len(t, w.payments.Payments, 1, "no payment row for a refused allocation")
 }
 
-// Money held on account is set against an opening payable too.
-func TestApplyAdvanceHandler_SettlesAnOpeningPayable(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	sup := w.manufacturer("27AAAPL1234C1Z5")
-	op := w.openingOwed(sup, 50000)
-	adv, err := w.payHandler(0).Handle(t.Context(), w.pay(sup, 80000, payment.MethodNEFT))
-	require.NoError(t, err)
-	h := command.NewApplyAdvanceHandler(w.uow, w.payments, w.bills, w.openings, clock)
-
-	_, err = h.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: w.tenantID, PaymentID: adv.PaymentID,
-		Allocations: []payment.Allocation{{OpeningPayableID: op.String(), AmountPaise: 50000}}})
-	require.NoError(t, err)
-	require.Zero(t, w.openings.Store[op].OutstandingPaise())
-	require.EqualValues(t, 30000, w.payments.Payments[adv.PaymentID].OnAccountPaise())
-}
-
-// An on-account payment of the old books is a credit on the supplier's account: no payment, and no advance
-// applied, is ever allocated to it (applying it to a bill after the cut-over is a later feature).
+// An on-account payment of the old books is a credit on the supplier's account: a source of credit, never a
+// target; no payment is ever applied to it.
 func TestRecordPaymentHandler_RefusesAnOnAccountEntry(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -88,15 +72,9 @@ func TestRecordPaymentHandler_RefusesAnOnAccountEntry(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, w.openings.AddMany(t.Context(), w.tenantID, []*openingpayable.OpeningPayable{o}))
 
-	_, err = w.payHandler(0).Handle(t.Context(), w.pay(sup, 10, payment.MethodNEFT, payment.Allocation{OpeningPayableID: o.ID().String(), AmountPaise: 10}))
-	require.ErrorIs(t, err, openingpayable.ErrOnAccount)
+	_, err = w.payHandler(0).Handle(t.Context(), w.pay(sup, 10, payment.MethodNEFT, toOpening(o.ID().String(), 10)))
+	require.ErrorIs(t, err, creditapplication.ErrTargetNotOpen)
 	require.Empty(t, w.payments.Payments, "no payment row for a refused allocation")
-
-	adv, err := w.payHandler(0).Handle(t.Context(), w.pay(sup, 80000, payment.MethodNEFT))
-	require.NoError(t, err)
-	_, err = command.NewApplyAdvanceHandler(w.uow, w.payments, w.bills, w.openings, clock).Handle(t.Context(), command.ApplyAdvanceCommand{
-		TenantID: w.tenantID, PaymentID: adv.PaymentID, Allocations: []payment.Allocation{{OpeningPayableID: o.ID().String(), AmountPaise: 10}}})
-	require.ErrorIs(t, err, openingpayable.ErrOnAccount)
 	require.EqualValues(t, -40000, w.openings.Store[o.ID()].OutstandingPaise())
 }
 

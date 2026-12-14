@@ -10160,9 +10160,8 @@ paths:
         checked against the bill's outstanding amount under the bill's lock (409 `exceeds_outstanding`),
         and a bill held for a rate variance takes none (409 `bill_needs_review`). An allocation may name an
         opening payable (`opening_payable_id`: what was owed at the cut-over to LeadKart) instead of a bill:
-        it is settled the same way under its lock (404 `opening_payable_not_found`; an advance paid takes
-        nothing, 409 `exceeds_outstanding`; an on-account payment of the old books takes nothing, 409
-        `on_account_not_payable`). Cash above 10,000 rupees
+        it is settled the same way under its lock (404 `opening_payable_not_found`; one that owes nothing, an
+        advance paid or an on-account payment of the old books, takes nothing, 409 `target_not_open`). Cash above 10,000 rupees
         to one supplier in a day answers a `cash_over_limit` warning, never a refusal (Income Tax Act
         s.40A(3)). A supplier switched off can still be paid. Gate `purchase.payments.record`.
       parameters:
@@ -10179,7 +10178,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`exceeds_outstanding`, `bill_needs_review`, `on_account_not_payable`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`exceeds_outstanding`, `bill_needs_review`, `target_not_open`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`invalid_payment`, `supplier_mismatch`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -10216,42 +10215,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '429': { $ref: '#/components/responses/TooManyRequests' }
-        '500': { $ref: '#/components/responses/InternalServerError' }
-  /api/v1/purchase/payments/{paymentId}/allocations:
-    post:
-      tags: [purchase]
-      summary: Apply an on-account advance to bills
-      description: |
-        Sets money the payment holds on account against bills of its supplier (Tally's Agst Ref from On
-        Account). One transaction: the payment is locked first (the sum is at most `on_account_paise`,
-        else 409 `exceeds_on_account`), then each bill in id order (at most what it owes, else 409
-        `exceeds_outstanding`; a held bill takes none, 409 `bill_needs_review`); an allocation may name an
-        opening payable (`opening_payable_id`) instead, settled after the bills, in id order. An on-account payment
-        of the old books takes none (409 `on_account_not_payable`). Gate
-        `purchase.payments.record`; answers the payment to a holder of `purchase.payments.read` (ADR 0074).
-      parameters:
-        - { $ref: '#/components/parameters/XCommandId' }
-        - { name: paymentId, in: path, required: true, schema: { type: string, format: uuid } }
-        - $ref: '#/components/parameters/XTenantId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [allocations]
-              properties:
-                allocations: { type: array, minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/PurchaseAllocation' } }
-      responses:
-        '200': { description: The payment as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchasePayment' } } } }
-        '204': { description: Written; the caller may not read payments }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`exceeds_on_account`, `exceeds_outstanding`, `bill_needs_review`, `on_account_not_payable`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_payment`, `supplier_mismatch`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/reorder-suggestions:
@@ -16602,7 +16565,7 @@ components:
         method: { type: string }
         reference: { type: string }
         paid_on: { type: string, format: date }
-        allocations: { type: array, items: { $ref: '#/components/schemas/PurchaseAllocation' } }
+        allocations: { type: array, description: "Always empty: what a payment settles is its credit applications, entries of their own.", items: { $ref: '#/components/schemas/PurchaseAllocation' } }
         on_account_paise: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }
 

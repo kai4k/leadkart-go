@@ -1,9 +1,12 @@
-// Package payment owns the [Payment] aggregate (supplier payment, PAY-0001): money paid to a supplier,
-// allocated bill by bill (Tally's "Agst Ref"). What is not allocated stays "on account", an advance
-// to set against a later bill.
+// Package payment owns the [Payment] aggregate (supplier payment, PAY-0001): money paid to a supplier. Part of it
+// may be set against bills and opening payables when it is entered, and the rest later (Tally's "Agst Ref"): each
+// such setting is a credit application (package creditapplication). What is not applied stays "on account", an
+// advance to set against a later bill.
 //
-// A payment is written once and never edited. The handler checks each allocation against the bill's
-// outstanding amount under the bill's row lock; this aggregate checks the payment's own arithmetic.
+// A payment's facts are written once and never edited. Only its on-account amount moves, under the payment's row
+// lock, as its credit is applied ([Payment.UseCredit]) or an application is reversed ([Payment.RestoreCredit]). A
+// payment entered by mistake is cancelled ([Payment.Cancel]) once all its applications are reversed: it keeps its
+// number, and its money no longer counts.
 package payment
 
 import (
@@ -13,18 +16,24 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
-// ErrInvalid is the sentinel for constructor invariant violations (422).
-var ErrInvalid = errors.New("payment: invalid")
+// Sentinels.
+var (
+	// ErrInvalid is the sentinel for constructor and mutator invariant violations (422).
+	ErrInvalid = errors.New("payment: invalid")
+	// ErrAlreadyCancelled — the payment is cancelled already (409 already_cancelled).
+	ErrAlreadyCancelled = errors.New("payment: already cancelled")
+)
 
 // CashWarningPaise is the cash a company may pay one supplier in a day before the payment draws a
 // warning: Income Tax Act s.40A(3) disallows cash payments above 10,000 rupees a day to one person.
 const CashWarningPaise = 10_000 * 100
 
-// MaxAllocations bounds a document.
-const MaxAllocations = 100
+// MaxCancelReasonChars bounds a cancellation's reason (the CHECK of purchase.supplier_payments.cancel_reason).
+const MaxCancelReasonChars = 500
 
 // ID is the payment primary key (UUIDv7).
 type ID string
@@ -53,26 +62,6 @@ func (m Method) IsValid() bool {
 	return false
 }
 
-// Allocation is the part of a payment set against one bill, or against one opening payable (what was
-// owed to the supplier at the cut-over to LeadKart, workbook importer): exactly one of BillID and
-// OpeningPayableID is set.
-type Allocation struct {
-	BillID           string `json:"bill_id,omitzero"`
-	OpeningPayableID string `json:"opening_payable_id,omitzero"`
-	AmountPaise      int64  `json:"amount_paise"`
-}
-
-// IsOpening reports an allocation to an opening payable.
-func (a Allocation) IsOpening() bool { return a.OpeningPayableID != "" }
-
-// target is what the allocation settles, unique across both kinds.
-func (a Allocation) target() string {
-	if a.IsOpening() {
-		return "opening:" + a.OpeningPayableID
-	}
-	return "bill:" + a.BillID
-}
-
 // NewInput is the constructor input.
 type NewInput struct {
 	ID          ID
@@ -84,30 +73,34 @@ type NewInput struct {
 	Method      Method
 	Reference   string
 	PaidOn      time.Time
-	Allocations []Allocation
-	Now         time.Time
+	// AppliedPaise is what the entry sets against bills and opening payables at once (the sum of its
+	// applications), 0 to AmountPaise; the rest is on account.
+	AppliedPaise int64
+	Now          time.Time
 }
 
 // Payment is the aggregate root.
 type Payment struct {
-	id          ID
-	tenantID    tenant.ID
-	numberSeq   int64
-	supplierID  string
-	amount      int64
-	method      Method
-	reference   string
-	paidOn      time.Time
-	allocations []Allocation
-	onAccount   int64
-	version     int64
-	createdAt   time.Time
-	createdBy   membership.ID
-	events      []Event
+	id           ID
+	tenantID     tenant.ID
+	numberSeq    int64
+	supplierID   string
+	amount       int64
+	method       Method
+	reference    string
+	paidOn       time.Time
+	onAccount    int64
+	cancelledAt  *time.Time
+	cancelReason string
+	cancelledBy  membership.ID
+	version      int64
+	createdAt    time.Time
+	createdBy    membership.ID
+	events       []Event
 }
 
-// New constructs a payment: the allocations are distinct bills or opening payables, each positive, and sum to at most
-// the amount; the rest is on account.
+// New constructs a payment: what its applications take at entry (AppliedPaise) is 0 to the amount; the rest is on
+// account.
 func New(in NewInput) (*Payment, error) {
 	if err := validate.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
 		return nil, err
@@ -131,86 +124,76 @@ func New(in NewInput) (*Payment, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(in.Allocations) > MaxAllocations {
-		return nil, fmt.Errorf("%w: at most %d allocations", ErrInvalid, MaxAllocations)
-	}
-	allocated, err := checkAllocations(in.Allocations)
-	if err != nil {
-		return nil, err
-	}
-	if allocated > in.AmountPaise {
-		return nil, fmt.Errorf("%w: allocations (%d) exceed the payment (%d)", ErrInvalid, allocated, in.AmountPaise)
+	if in.AppliedPaise < 0 || in.AppliedPaise > in.AmountPaise {
+		return nil, fmt.Errorf("%w: applied (%d) is 0 to the payment (%d)", ErrInvalid, in.AppliedPaise, in.AmountPaise)
 	}
 	now := in.Now.UTC()
 	p := &Payment{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, amount: in.AmountPaise,
-		method: in.Method, reference: ref, paidOn: in.PaidOn.UTC(), allocations: append([]Allocation(nil), in.Allocations...),
-		onAccount: in.AmountPaise - allocated, createdAt: now, createdBy: in.Actor}
+		method: in.Method, reference: ref, paidOn: in.PaidOn.UTC(), onAccount: in.AmountPaise - in.AppliedPaise,
+		createdAt: now, createdBy: in.Actor}
 	p.recordEvent(Recorded{PaymentID: p.id, TenantID: p.tenantID, SupplierID: p.supplierID, AmountPaise: p.amount, At: now})
 	return p, nil
 }
 
-func checkAllocations(as []Allocation) (int64, error) {
-	var sum int64
-	seen := map[string]bool{}
-	for _, a := range as {
-		if (a.BillID == "") == (a.OpeningPayableID == "") {
-			return 0, fmt.Errorf("%w: an allocation names a bill or an opening payable, exactly one", ErrInvalid)
-		}
-		if err := validate.UUID(ErrInvalid, "allocation target", a.BillID+a.OpeningPayableID); err != nil {
-			return 0, err
-		}
-		if err := validate.Positive(ErrInvalid, "allocation amount_paise", a.AmountPaise); err != nil {
-			return 0, err
-		}
-		if seen[a.target()] {
-			return 0, fmt.Errorf("%w: %s is allocated twice", ErrInvalid, a.target())
-		}
-		seen[a.target()] = true
-		sum += a.AmountPaise
-	}
-	return sum, nil
-}
-
-// ApplyAdvance sets money held on account against bills (Tally's Agst Ref from On Account): each
-// allocation joins the payment's allocations (a bill already allocated gets more), and the on-account
-// amount comes down by their sum. More than is on account is [ErrExceedsOnAccount]. The bills themselves
-// are settled by the handler under their row locks.
-func (p *Payment) ApplyAdvance(as []Allocation, now time.Time) error {
-	if len(as) == 0 || len(p.allocations)+len(as) > MaxAllocations {
-		return fmt.Errorf("%w: between 1 allocation and %d in all", ErrInvalid, MaxAllocations)
-	}
-	sum, err := checkAllocations(as)
-	if err != nil {
+// UseCredit takes amount off what the payment holds on account, for applications set against bills and opening
+// payables. A cancelled payment holds none ([creditapplication.ErrSourceNotCredit]); more than is on account is
+// [creditapplication.ErrExceedsCredit]; a non-positive amount is [ErrInvalid]. The application records the fact.
+func (p *Payment) UseCredit(amount int64, _ time.Time) error {
+	if err := checkUse(p, amount); err != nil {
 		return err
 	}
-	if sum > p.onAccount {
-		return fmt.Errorf("%w: %d on account, %d asked", ErrExceedsOnAccount, p.onAccount, sum)
-	}
-	p.allocations = mergeAllocations(p.allocations, as)
-	p.onAccount -= sum
+	p.onAccount -= amount
 	p.version++
-	p.recordEvent(AdvanceApplied{PaymentID: p.id, TenantID: p.tenantID, SupplierID: p.supplierID, AmountPaise: sum, At: now.UTC()})
 	return nil
 }
 
-// ErrExceedsOnAccount — an advance applied beyond what the payment holds on account (409).
-var ErrExceedsOnAccount = errors.New("payment: more than the amount held on account")
-
-func mergeAllocations(have, add []Allocation) []Allocation {
-	out := append([]Allocation(nil), have...)
-	for _, a := range add {
-		merged := false
-		for i := range out {
-			if out[i].target() == a.target() {
-				out[i].AmountPaise += a.AmountPaise
-				merged = true
-			}
-		}
-		if !merged {
-			out = append(out, a)
-		}
+// checkUse is the refusal of [Payment.UseCredit], or nil. It reads and changes nothing.
+func checkUse(p *Payment, amount int64) error {
+	switch {
+	case p.cancelledAt != nil:
+		return fmt.Errorf("%w: payment %s is cancelled", creditapplication.ErrSourceNotCredit, p.id)
+	case amount <= 0:
+		return fmt.Errorf("%w: amount must be > 0", ErrInvalid)
+	case amount > p.onAccount:
+		return fmt.Errorf("%w: %d on account, %d asked", creditapplication.ErrExceedsCredit, p.onAccount, amount)
 	}
-	return out
+	return nil
+}
+
+// RestoreCredit puts amount back on account when an application of this payment is reversed. Never more is on
+// account than was paid ([ErrInvalid]). The reversal records the fact.
+func (p *Payment) RestoreCredit(amount int64, _ time.Time) error {
+	if amount <= 0 || p.onAccount+amount > p.amount {
+		return fmt.Errorf("%w: %d on account of %d, %d given back", ErrInvalid, p.onAccount, p.amount, amount)
+	}
+	p.onAccount += amount
+	p.version++
+	return nil
+}
+
+// Cancel marks a payment entered by mistake cancelled: it keeps its number, and its money no longer counts. Only
+// a payment none of whose money is applied may be cancelled (its applications are reversed first, else
+// [ErrInvalid]); a second cancel is [ErrAlreadyCancelled]. The reason is trimmed, 1 to [MaxCancelReasonChars]
+// characters. It records [Cancelled].
+func (p *Payment) Cancel(reason string, by membership.ID, now time.Time) error {
+	if p.cancelledAt != nil {
+		return fmt.Errorf("%w: %s", ErrAlreadyCancelled, p.id)
+	}
+	if p.onAccount != p.amount {
+		return fmt.Errorf("%w: %d of %d is applied: reverse its applications first", ErrInvalid, p.amount-p.onAccount, p.amount)
+	}
+	reason, err := validate.Text(ErrInvalid, "reason", reason, MaxCancelReasonChars, false)
+	if err != nil {
+		return err
+	}
+	if err := validate.UUID(ErrInvalid, "cancelled_by", by.String()); err != nil {
+		return err
+	}
+	at := now.UTC()
+	p.cancelledAt, p.cancelReason, p.cancelledBy = &at, reason, by
+	p.version++
+	p.recordEvent(Cancelled{PaymentID: p.id, TenantID: p.tenantID, SupplierID: p.supplierID, AmountPaise: p.amount, Reason: reason, At: at})
+	return nil
 }
 
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
@@ -223,18 +206,29 @@ type Snapshot struct {
 	Method      Method
 	Reference   string
 	PaidOn      time.Time
-	Allocations []Allocation
 	OnAccount   int64
-	Version     int64
-	CreatedAt   time.Time
-	CreatedBy   membership.ID
+	// CancelledAt is nil while the payment stands; CancelReason and CancelledBy are set with it.
+	CancelledAt  *time.Time
+	CancelReason string
+	CancelledBy  membership.ID
+	Version      int64
+	CreatedAt    time.Time
+	CreatedBy    membership.ID
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *Payment {
 	return &Payment{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, amount: s.AmountPaise,
-		method: s.Method, reference: s.Reference, paidOn: s.PaidOn, allocations: s.Allocations, onAccount: s.OnAccount,
-		version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
+		method: s.Method, reference: s.Reference, paidOn: s.PaidOn, onAccount: s.OnAccount, cancelledAt: copyTime(s.CancelledAt),
+		cancelReason: s.CancelReason, cancelledBy: s.CancelledBy, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
+}
+
+func copyTime(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	c := *t
+	return &c
 }
 
 // Version is the optimistic-concurrency token.
@@ -264,11 +258,17 @@ func (p *Payment) Reference() string { return p.reference }
 // PaidOn returns the payment date.
 func (p *Payment) PaidOn() time.Time { return p.paidOn }
 
-// Allocations returns a copy of the bill-wise allocations.
-func (p *Payment) Allocations() []Allocation { return append([]Allocation(nil), p.allocations...) }
-
 // OnAccountPaise is the part not set against a bill (an advance).
 func (p *Payment) OnAccountPaise() int64 { return p.onAccount }
+
+// CancelledAt returns a copy of when the payment was cancelled, or nil while it stands.
+func (p *Payment) CancelledAt() *time.Time { return copyTime(p.cancelledAt) }
+
+// CancelReason returns why the payment was cancelled, or "".
+func (p *Payment) CancelReason() string { return p.cancelReason }
+
+// CancelledBy returns the member who cancelled the payment, or "".
+func (p *Payment) CancelledBy() membership.ID { return p.cancelledBy }
 
 // CreatedAt returns the creation instant.
 func (p *Payment) CreatedAt() time.Time { return p.createdAt }

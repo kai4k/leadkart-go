@@ -37,7 +37,6 @@ type Commands struct {
 	PostBill              command.PostBillHandler
 	AcceptBillVariance    command.AcceptBillVarianceHandler
 	RecordPayment         command.RecordPaymentHandler
-	ApplyAdvance          command.ApplyAdvanceHandler
 	// FillOpeningPayableNumber fills the number of an opening bill imported without one, once.
 	FillOpeningPayableNumber command.FillOpeningPayableNumberHandler
 	IssueDebitNote           command.IssueDebitNoteHandler

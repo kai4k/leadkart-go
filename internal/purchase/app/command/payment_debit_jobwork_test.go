@@ -6,12 +6,15 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
@@ -30,9 +33,9 @@ func (w *world) billed() (supplier.ID, bill.ID) {
 	return sup, out.BillID
 }
 
-func (w *world) pay(sup supplier.ID, amount int64, method payment.Method, allocs ...payment.Allocation) command.RecordPaymentCommand {
+func (w *world) pay(sup supplier.ID, amount int64, method payment.Method, lines ...creditapplication.Line) command.RecordPaymentCommand {
 	return command.RecordPaymentCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), AmountPaise: amount, Method: method,
-		Reference: "UTR1", PaidOn: fixedNow, Allocations: allocs}
+		Reference: "UTR1", PaidOn: fixedNow, Applications: lines}
 }
 
 func TestRecordPaymentHandler_BillWiseAllocationAndAdvance(t *testing.T) {
@@ -41,7 +44,7 @@ func TestRecordPaymentHandler_BillWiseAllocationAndAdvance(t *testing.T) {
 	sup, b := w.billed()
 	h := w.payHandler(0)
 
-	out, err := h.Handle(t.Context(), w.pay(sup, 300000, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 100000}))
+	out, err := h.Handle(t.Context(), w.pay(sup, 300000, payment.MethodNEFT, toBill(b.String(), 100000)))
 	require.NoError(t, err)
 	require.Equal(t, "PAY-0001", out.Number)
 	require.EqualValues(t, 110000, w.bills.Bills[b].Outstanding())
@@ -53,14 +56,14 @@ func TestRecordPaymentHandler_NeverMoreThanTheBillOwes(t *testing.T) {
 	w := newWorld(t)
 	sup, b := w.billed()
 	h := w.payHandler(0)
-	_, err := h.Handle(t.Context(), w.pay(sup, 210001, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 210001}))
+	_, err := h.Handle(t.Context(), w.pay(sup, 210001, payment.MethodNEFT, toBill(b.String(), 210001)))
 	require.ErrorIs(t, err, bill.ErrExceedsOutstanding)
 	require.EqualValues(t, 210000, w.bills.Bills[b].Outstanding())
 	require.Empty(t, w.payments.Payments, "no payment row for a refused allocation")
 
-	_, err = h.Handle(t.Context(), w.pay(sup, 210000, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 210000}))
+	_, err = h.Handle(t.Context(), w.pay(sup, 210000, payment.MethodNEFT, toBill(b.String(), 210000)))
 	require.NoError(t, err)
-	_, err = h.Handle(t.Context(), w.pay(sup, 1, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 1}))
+	_, err = h.Handle(t.Context(), w.pay(sup, 1, payment.MethodNEFT, toBill(b.String(), 1)))
 	require.ErrorIs(t, err, bill.ErrExceedsOutstanding, "a settled bill takes nothing more")
 }
 
@@ -74,11 +77,11 @@ func TestRecordPaymentHandler_Refusals(t *testing.T) {
 	other := w.packingMaker("27")
 	h := w.payHandler(0)
 
-	_, err = h.Handle(t.Context(), w.pay(other, 100, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 100}))
+	_, err = h.Handle(t.Context(), w.pay(other, 100, payment.MethodNEFT, toBill(b.String(), 100)))
 	require.ErrorIs(t, err, command.ErrBillNotOfSupplier)
-	_, err = h.Handle(t.Context(), w.pay(sup, 100, payment.MethodNEFT, payment.Allocation{BillID: newID(), AmountPaise: 100}))
+	_, err = h.Handle(t.Context(), w.pay(sup, 100, payment.MethodNEFT, toBill(newID(), 100)))
 	require.ErrorIs(t, err, bill.ErrNotFound)
-	_, err = h.Handle(t.Context(), w.pay(sup, 50, payment.MethodNEFT, payment.Allocation{BillID: b.String(), AmountPaise: 100}))
+	_, err = h.Handle(t.Context(), w.pay(sup, 50, payment.MethodNEFT, toBill(b.String(), 100)))
 	require.ErrorIs(t, err, payment.ErrInvalid, "allocations above the payment")
 	_, err = h.Handle(t.Context(), w.pay(supplier.ID(newID()), 100, payment.MethodNEFT))
 	require.ErrorIs(t, err, supplier.ErrNotFound)
@@ -88,41 +91,46 @@ func TestRecordPaymentHandler_Refusals(t *testing.T) {
 	heldCmd.InvoiceNo = "INV/0099"
 	held, err := w.billHandler("29").Handle(t.Context(), heldCmd)
 	require.NoError(t, err)
-	_, err = h.Handle(t.Context(), w.pay(sup, 100, payment.MethodNEFT, payment.Allocation{BillID: held.BillID.String(), AmountPaise: 100}))
+	_, err = h.Handle(t.Context(), w.pay(sup, 100, payment.MethodNEFT, toBill(held.BillID.String(), 100)))
 	require.ErrorIs(t, err, bill.ErrNeedsReview)
 }
 
-// PUR-I23: an advance paid on account settles a later bill; never more than is on account or than the
-// bill owes, never a bill of another supplier.
-func TestApplyAdvanceHandler_SettlesALaterBill(t *testing.T) {
+func toBill(id string, amount int64) creditapplication.Line {
+	return creditapplication.Line{TargetKind: creditapplication.TargetBill, TargetID: id, AmountPaise: amount}
+}
+
+func toOpening(id string, amount int64) creditapplication.Line {
+	return creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: id, AmountPaise: amount}
+}
+
+// The applications a payment is entered with are each of a known target kind (the wire names a bill or an
+// opening payable, exactly one), a uuid and a positive amount, no target twice and at most
+// settlement.MaxApplications; anything else is refused before a row is touched.
+func TestRecordPaymentHandler_ApplicationsOfTheWrongShape(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	sup, b := w.billed() // owes 210000
-	adv, err := w.payHandler(0).Handle(t.Context(), w.pay(sup, 300000, payment.MethodNEFT))
-	require.NoError(t, err)
-	h := command.NewApplyAdvanceHandler(w.uow, w.payments, w.bills, w.openings, clock)
+	sup, b := w.billed()
+	h := w.payHandler(0)
+	tooMany := make([]creditapplication.Line, settlement.MaxApplications+1)
+	for i := range tooMany {
+		tooMany[i] = toBill(newID(), 1)
+	}
+	for name, lines := range map[string][]creditapplication.Line{
+		"no target kind":    {{TargetID: b.String(), AmountPaise: 10}},
+		"not a uuid":        {toBill("b-1", 10)},
+		"nothing applied":   {toBill(b.String(), 0)},
+		"one bill twice":    {toBill(b.String(), 10), toBill(b.String(), 10)},
+		"too many":          tooMany,
+		"a negative amount": {toBill(b.String(), -10)},
+	} {
+		_, err := h.Handle(t.Context(), w.pay(sup, 100000, payment.MethodNEFT, lines...))
+		require.ErrorIs(t, err, payment.ErrInvalid, name)
+	}
+	require.EqualValues(t, 210000, w.bills.Bills[b].Outstanding())
+	require.Empty(t, w.payments.Payments)
 
-	_, err = h.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: w.tenantID, PaymentID: adv.PaymentID,
-		Allocations: []payment.Allocation{{BillID: b.String(), AmountPaise: 210001}}})
-	require.ErrorIs(t, err, bill.ErrExceedsOutstanding)
-	_, err = h.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: w.tenantID, PaymentID: adv.PaymentID,
-		Allocations: []payment.Allocation{{BillID: b.String(), AmountPaise: 300001}}})
-	require.ErrorIs(t, err, payment.ErrExceedsOnAccount)
-
-	_, err = h.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: w.tenantID, PaymentID: payment.ID(newID()),
-		Allocations: []payment.Allocation{{BillID: b.String(), AmountPaise: 1}}})
-	require.ErrorIs(t, err, payment.ErrNotFound)
-
-	fresh := newWorld(t)
-	fsup, fb := fresh.billed()
-	fadv, err := fresh.payHandler(0).Handle(t.Context(), fresh.pay(fsup, 300000, payment.MethodNEFT))
-	require.NoError(t, err)
-	fh := command.NewApplyAdvanceHandler(fresh.uow, fresh.payments, fresh.bills, fresh.openings, clock)
-	_, err = fh.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: fresh.tenantID, PaymentID: fadv.PaymentID,
-		Allocations: []payment.Allocation{{BillID: fb.String(), AmountPaise: 210000}}})
-	require.NoError(t, err)
-	require.Zero(t, fresh.bills.Bills[fb].Outstanding())
-	require.EqualValues(t, 90000, fresh.payments.Payments[fadv.PaymentID].OnAccountPaise())
+	_, err := h.Handle(t.Context(), w.pay(sup, 100000, payment.MethodNEFT, toBill(b.String(), 10), toOpening(b.String(), 10)))
+	require.ErrorIs(t, err, openingpayable.ErrNotFound, "a bill and an opening of one id are two targets")
 }
 
 func TestRecordPaymentHandler_CashOverTheLimitWarns(t *testing.T) {
@@ -130,7 +138,7 @@ func TestRecordPaymentHandler_CashOverTheLimitWarns(t *testing.T) {
 	w := newWorld(t)
 	sup, b := w.billed()
 	// 9,000 rupees already paid in cash today; this payment takes the day over 10,000
-	out, err := w.payHandler(900000).Handle(t.Context(), w.pay(sup, 150000, payment.MethodCash, payment.Allocation{BillID: b.String(), AmountPaise: 150000}))
+	out, err := w.payHandler(900000).Handle(t.Context(), w.pay(sup, 150000, payment.MethodCash, toBill(b.String(), 150000)))
 	require.NoError(t, err)
 	require.Equal(t, []string{command.WarningCashOverLimit}, out.Warnings, "a warning, never a refusal")
 

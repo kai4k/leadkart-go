@@ -6,15 +6,15 @@
 // supplier's account, never a bill, never paid.
 //
 // It counts like a purchase bill in the payables list, the ageing, the supplier's statement and its
-// balance, and supplier payments (and advances applied later) are allocated to it. A negative open
-// amount is an advance the company paid: it stands on account in the supplier's balance and is never
-// aged, and an on-account payment does the same. Unlike Orders' opening credit (package
-// openingreceivable, preflight m16), it covers none of the supplier's opening bills on the read side:
-// they are listed, aged and due in full, and their due alert says what stands on account (lane OA round
-// 1). Nothing is allocated from it to a bill (ruling 16); applying it is a later feature.
+// balance, and supplier credit (a payment, an opening credit, a bill-less debit note) is applied to it
+// while it still owes ([OpeningPayable.ApplyPayment]). A negative open amount is an advance the company
+// paid: it stands on account in the supplier's balance and is never aged, and an on-account payment does
+// the same. Such an opening credit is itself a source of credit, applied to the supplier's bills and opening
+// bills ([OpeningPayable.UseCredit], apply-credit spec 2026-12-14); until it is, it covers none of them on
+// the read side: they are listed, aged and due in full, and their due alert says what stands on account.
 //
 // The imported values are written once and never change (a released bill keeps them); like a bill row,
-// only the settlement (paid, outstanding) moves, under the row's lock, as payments are allocated.
+// only the settlement (paid, applied, outstanding = open - paid + applied) moves, under the row's lock.
 package openingpayable
 
 import (
@@ -26,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
@@ -33,11 +34,8 @@ import (
 var (
 	// ErrInvalid is a constructor or payment refusal (422).
 	ErrInvalid = errors.New("openingpayable: invalid")
-	// ErrExceedsOutstanding — a payment larger than what is still owed; an advance owes nothing (409).
+	// ErrExceedsOutstanding — a payment larger than what is still owed (409).
 	ErrExceedsOutstanding = errors.New("openingpayable: more than the outstanding amount")
-	// ErrOnAccount — a payment allocated to an on-account entry (409): it is a credit on the supplier's
-	// account, and applying it to a bill after the cut-over is a later feature.
-	ErrOnAccount = errors.New("openingpayable: an on-account entry takes no payment")
 )
 
 // Limits mirroring the CHECK constraints of purchase.opening_payables.
@@ -112,6 +110,7 @@ type OpeningPayable struct {
 	billAmountPaise *int64
 	openPaise       int64
 	paid            int64
+	applied         int64
 	outstanding     int64
 	importID        string
 	version         int64
@@ -215,28 +214,86 @@ func calendarDate(t time.Time) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
 
-// ApplyPayment takes a payment allocation off what is still owed. More than is owed, or anything on
-// an advance (it owes nothing), is [ErrExceedsOutstanding]; a non-positive amount is [ErrInvalid]; any
-// payment of an on-account entry is [ErrOnAccount].
+// ApplyPayment takes an application of supplier credit (a payment or an opening credit) off what is still owed.
+// Only an open entry takes one: a bill or a difference that still owes; an on-account entry, a credit and an
+// entry paid in full are [creditapplication.ErrTargetNotOpen]. More than is owed is [ErrExceedsOutstanding]; a
+// non-positive amount is [ErrInvalid].
 //
-// It records no domain event, as Orders' opening receivable records none (T9 review m5): the allocating
-// payment's own Recorded or AdvanceApplied event is the event of this change, in the same
-// transaction, and nothing consumes a per-payable settlement event.
+// Neither it nor the other settlement moves below record a domain event, as Orders' opening receivable records
+// none (T9 review m5): the credit application's own Applied or Reversed event is the event of this change, in the
+// same transaction, and nothing consumes a per-payable settlement event.
 func (o *OpeningPayable) ApplyPayment(amount int64, now time.Time) error {
-	if o.kind == KindOnAccount {
-		return fmt.Errorf("%w: %s", ErrOnAccount, o.id)
+	if o.kind == KindOnAccount || o.outstanding <= 0 {
+		return fmt.Errorf("%w: opening payable %s owes nothing (%s, %d outstanding)", creditapplication.ErrTargetNotOpen, o.id, o.kind, o.outstanding)
 	}
 	if err := validate.Positive(ErrInvalid, "amount_paise", amount); err != nil {
 		return err
 	}
 	if amount > o.outstanding {
-		return fmt.Errorf("%w: %d owed, %d asked", ErrExceedsOutstanding, max(o.outstanding, 0), amount)
+		return fmt.Errorf("%w: %d owed, %d asked", ErrExceedsOutstanding, o.outstanding, amount)
 	}
 	o.paid += amount
 	o.outstanding -= amount
+	o.touch(now)
+	return nil
+}
+
+// ReversePayment puts back on what is owed an amount an application had paid, when that application is
+// reversed. It refuses only an amount the entry was never paid ([ErrInvalid]): for one it was paid it never
+// refuses, whatever was paid since.
+func (o *OpeningPayable) ReversePayment(amount int64, now time.Time) error {
+	if amount <= 0 || amount > o.paid {
+		return fmt.Errorf("%w: %d asked back of %d paid", ErrInvalid, amount, o.paid)
+	}
+	o.paid -= amount
+	o.outstanding += amount
+	o.touch(now)
+	return nil
+}
+
+// UseCredit applies amount of an opening credit (an entry imported below zero, with credit left) to the
+// supplier's bills: the outstanding rises toward zero and the applied amount counts it. An entry that owes, or
+// whose credit is used up, is [creditapplication.ErrSourceNotCredit]; more than is left is
+// [creditapplication.ErrExceedsCredit]; a non-positive amount is [ErrInvalid].
+func (o *OpeningPayable) UseCredit(amount int64, now time.Time) error {
+	if err := checkUse(o, amount); err != nil {
+		return err
+	}
+	o.applied += amount
+	o.outstanding += amount
+	o.touch(now)
+	return nil
+}
+
+// checkUse is the refusal of [OpeningPayable.UseCredit], or nil. It reads and changes nothing.
+func checkUse(o *OpeningPayable, amount int64) error {
+	switch {
+	case !o.IsCredit() || o.outstanding >= 0:
+		return fmt.Errorf("%w: opening payable %s holds no credit (%d outstanding)", creditapplication.ErrSourceNotCredit, o.id, o.outstanding)
+	case amount <= 0:
+		return fmt.Errorf("%w: amount must be > 0", ErrInvalid)
+	case amount > -o.outstanding:
+		return fmt.Errorf("%w: %d of credit left, %d asked", creditapplication.ErrExceedsCredit, -o.outstanding, amount)
+	}
+	return nil
+}
+
+// RestoreCredit gives an opening credit back amount of what was applied from it, when that application is
+// reversed. More than was applied is [ErrInvalid].
+func (o *OpeningPayable) RestoreCredit(amount int64, now time.Time) error {
+	if amount <= 0 || amount > o.applied {
+		return fmt.Errorf("%w: %d given back of %d applied", ErrInvalid, amount, o.applied)
+	}
+	o.applied -= amount
+	o.outstanding -= amount
+	o.touch(now)
+	return nil
+}
+
+// touch moves the version and the update time of a settlement change.
+func (o *OpeningPayable) touch(now time.Time) {
 	o.version++
 	o.updatedAt = now.UTC()
-	return nil
 }
 
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
@@ -252,6 +309,7 @@ type Snapshot struct {
 	BillAmountPaise  *int64
 	OpenPaise        int64
 	PaidPaise        int64
+	AppliedPaise     int64
 	OutstandingPaise int64
 	ImportID         string
 	Version          int64
@@ -268,7 +326,7 @@ func UnmarshalFromDB(s Snapshot) *OpeningPayable {
 	return &OpeningPayable{
 		id: s.ID, tenantID: s.TenantID, supplierID: s.SupplierID, kind: s.Kind, number: s.Number,
 		billDate: s.BillDate, dueOn: s.DueOn, termsDays: s.TermsDays, billAmountPaise: s.BillAmountPaise,
-		openPaise: s.OpenPaise, paid: s.PaidPaise, outstanding: s.OutstandingPaise, importID: s.ImportID,
+		openPaise: s.OpenPaise, paid: s.PaidPaise, applied: s.AppliedPaise, outstanding: s.OutstandingPaise, importID: s.ImportID,
 		version: s.Version, createdAt: s.CreatedAt, updatedAt: s.UpdatedAt, createdBy: s.CreatedBy,
 		operatorPerson: s.OperatorPerson, origin: s.Origin,
 	}
@@ -316,7 +374,11 @@ func (o *OpeningPayable) OpenPaise() int64 { return o.openPaise }
 // PaidPaise returns what payments have taken off it since.
 func (o *OpeningPayable) PaidPaise() int64 { return o.paid }
 
-// OutstandingPaise returns what is still owed (open less paid); negative for an advance.
+// AppliedPaise returns what was applied from an opening credit to the supplier's bills since.
+func (o *OpeningPayable) AppliedPaise() int64 { return o.applied }
+
+// OutstandingPaise returns what is still owed (open less paid, plus what was applied of a
+// credit); negative for the credit left of an advance.
 func (o *OpeningPayable) OutstandingPaise() int64 { return o.outstanding }
 
 // ImportID returns the import that posted it.

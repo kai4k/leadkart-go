@@ -21,7 +21,8 @@
 //     round-off line and the bill owes exactly the invoice total ([ErrTotalMismatch] otherwise).
 //   - The due date is the bill date plus the supplier's terms, capped at 45 days for a micro or small
 //     supplier (MSMED Act s.15; Income Tax s.43B(h)).
-//   - outstanding = total - paid - debited, never below zero; payments and debit notes lower it.
+//   - outstanding = total - paid - debited, never below zero; payments and debit notes lower it, and the
+//     reversal of one ([Bill.ReversePayment], [Bill.ReverseDebit]) raises it again.
 package bill
 
 import (
@@ -409,6 +410,21 @@ func (b *Bill) ApplyDebit(amount int64, now time.Time) error {
 	b.debited += amount
 	b.touch(now)
 	b.recordEvent(Debited{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, At: b.updatedAt})
+	return nil
+}
+
+// ReversePayment puts back on what is owed an amount a payment or an opening credit settled, when that
+// application is reversed. It refuses only an amount the bill was never paid ([ErrInvalid]): for one it was paid
+// it never refuses, whatever was paid or debited since (it only raises the outstanding). A held bill takes it
+// back too. It records [PaymentReversed].
+func (b *Bill) ReversePayment(amount int64, now time.Time) error {
+	if amount <= 0 || amount > b.paid {
+		return fmt.Errorf("%w: %d asked back of %d paid", ErrInvalid, amount, b.paid)
+	}
+	b.paid -= amount
+	b.outstanding += amount
+	b.touch(now)
+	b.recordEvent(PaymentReversed{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, AmountPaise: amount, At: b.updatedAt})
 	return nil
 }
 

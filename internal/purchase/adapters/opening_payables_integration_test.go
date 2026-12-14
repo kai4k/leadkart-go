@@ -26,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
@@ -197,12 +198,12 @@ func TestRecordPayment_AllocatesToAnOpeningPayable(t *testing.T) {
 	record := command.NewRecordPaymentHandler(b.tx, payments, bills, b.openings, adapters.NewSupplierRepository(pool, b.tx),
 		adapters.PaymentReader{Reader: b.reader}, adapters.NewDocumentNumberAllocator(pool), time.Now,
 		func() payment.ID { return payment.ID(ids.NewV7().String()) })
-	pay := func(sup supplier.ID, amount int64, allocs ...payment.Allocation) (command.RecordPaymentResult, error) {
+	pay := func(sup supplier.ID, amount int64, lines ...creditapplication.Line) (command.RecordPaymentResult, error) {
 		return record.Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid, Actor: b.actor, SupplierID: sup.String(),
-			AmountPaise: amount, Method: payment.MethodNEFT, PaidOn: time.Now().UTC(), Allocations: allocs})
+			AmountPaise: amount, Method: payment.MethodNEFT, PaidOn: time.Now().UTC(), Applications: lines})
 	}
 
-	out, err := pay(b.supplier, 40_000, payment.Allocation{OpeningPayableID: op.String(), AmountPaise: 30_000})
+	out, err := pay(b.supplier, 40_000, creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: op.String(), AmountPaise: 30_000})
 	require.NoError(t, err)
 	got, err := b.openings.GetByID(t.Context(), b.tid, op)
 	require.NoError(t, err)
@@ -213,29 +214,22 @@ func TestRecordPayment_AllocatesToAnOpeningPayable(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(10_000), stored.OnAccountPaise())
 
-	_, err = pay(b.supplier, 20_001, payment.Allocation{OpeningPayableID: op.String(), AmountPaise: 20_001})
+	_, err = pay(b.supplier, 20_001, creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: op.String(), AmountPaise: 20_001})
 	require.ErrorIs(t, err, openingpayable.ErrExceedsOutstanding)
-	_, err = pay(b.supplier, 1, payment.Allocation{OpeningPayableID: advance.String(), AmountPaise: 1})
-	require.ErrorIs(t, err, openingpayable.ErrExceedsOutstanding, "an advance paid owes nothing")
-	_, err = pay(b.newSupplier(), 1, payment.Allocation{OpeningPayableID: op.String(), AmountPaise: 1})
+	_, err = pay(b.supplier, 1, creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: advance.String(), AmountPaise: 1})
+	require.ErrorIs(t, err, creditapplication.ErrTargetNotOpen, "an advance paid owes nothing")
+	_, err = pay(b.newSupplier(), 1, creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: op.String(), AmountPaise: 1})
 	require.ErrorIs(t, err, command.ErrBillNotOfSupplier)
-	_, err = pay(b.supplier, 1, payment.Allocation{OpeningPayableID: ids.NewV7().String(), AmountPaise: 1})
+	_, err = pay(b.supplier, 1, creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: ids.NewV7().String(), AmountPaise: 1})
 	require.ErrorIs(t, err, openingpayable.ErrNotFound)
 	got, err = b.openings.GetByID(t.Context(), b.tid, op)
 	require.NoError(t, err)
 	require.Equal(t, int64(20_000), got.OutstandingPaise(), "nothing written by a refusal")
 
-	apply := command.NewApplyAdvanceHandler(b.tx, payments, bills, b.openings, time.Now)
-	_, err = apply.Handle(t.Context(), command.ApplyAdvanceCommand{TenantID: b.tid, PaymentID: out.PaymentID,
-		Allocations: []payment.Allocation{{OpeningPayableID: op.String(), AmountPaise: 10_000}}})
-	require.NoError(t, err)
-	got, err = b.openings.GetByID(t.Context(), b.tid, op)
-	require.NoError(t, err)
-	require.Equal(t, int64(10_000), got.OutstandingPaise())
 	outstanding, onAccount, err := adapters.SupplierReader{Reader: b.reader}.Balance(t.Context(), b.tid, b.supplier.String())
 	require.NoError(t, err)
-	require.Equal(t, int64(10_000), outstanding)
-	require.Equal(t, int64(12_000), onAccount, "the payment's advance is used up; the opening advance stays")
+	require.Equal(t, int64(20_000), outstanding)
+	require.Equal(t, int64(22_000), onAccount, "the payment's advance and the opening advance both stand on account")
 }
 
 // An import LeadKart staff run inside the company's operator scope names the operator's person, not a
@@ -508,8 +502,8 @@ func TestOpeningPayables_AnOnAccountPaymentIsACreditOnTheSuppliersAccount(t *tes
 		func() payment.ID { return payment.ID(ids.NewV7().String()) })
 	_, err = record.Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid, Actor: b.actor, SupplierID: b.supplier.String(),
 		AmountPaise: 100, Method: payment.MethodNEFT, PaidOn: time.Now().UTC(),
-		Allocations: []payment.Allocation{{OpeningPayableID: numbered.String(), AmountPaise: 100}}})
-	require.ErrorIs(t, err, openingpayable.ErrOnAccount)
+		Applications: []creditapplication.Line{{TargetKind: creditapplication.TargetOpening, TargetID: numbered.String(), AmountPaise: 100}}})
+	require.ErrorIs(t, err, creditapplication.ErrTargetNotOpen)
 	stored, err := b.openings.GetByID(t.Context(), b.tid, numbered)
 	require.NoError(t, err)
 	require.Equal(t, int64(-7_000), stored.OutstandingPaise(), "nothing written by a refusal")

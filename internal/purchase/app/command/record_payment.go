@@ -8,13 +8,16 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	settlementrule "github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
 // WarningCashOverLimit is returned (never an error) when cash paid to one supplier in a day goes above
@@ -30,9 +33,9 @@ type RecordPaymentCommand struct {
 	Method      payment.Method
 	Reference   string
 	PaidOn      time.Time
-	// Allocations set the payment against named bills and opening payables; what is left is an advance on
-	// account.
-	Allocations []payment.Allocation
+	// Applications set the payment against named bills and opening payables as it is entered; what is left is
+	// an advance on account.
+	Applications []creditapplication.Line
 }
 
 // RecordPaymentResult carries the payment's id, its number and any warning.
@@ -42,8 +45,8 @@ type RecordPaymentResult struct {
 	Warnings  []string
 }
 
-// RecordPaymentHandler records a supplier payment: ONE tenant transaction, each allocated bill and opening
-// payable locked in the one settlement order ([settle]), each allocation checked against what it still owes
+// RecordPaymentHandler records a supplier payment: ONE tenant transaction, each bill and opening payable it is
+// applied to locked in the one settlement order ([settle]), each application checked against what it still owes
 // under that lock (so two payments racing for one bill cannot both take it), then the payment row.
 type RecordPaymentHandler struct {
 	uow       pg.TenantUnitOfWork
@@ -70,7 +73,8 @@ func NewRecordPaymentHandler(uow pg.TenantUnitOfWork, payments payment.Repositor
 
 // Handle records the payment. Refusals: supplier.ErrNotFound, payment.ErrInvalid, bill.ErrNotFound,
 // openingpayable.ErrNotFound, ErrBillNotOfSupplier, bill.ErrExceedsOutstanding,
-// openingpayable.ErrExceedsOutstanding, bill.ErrNeedsReview. A supplier switched off can
+// openingpayable.ErrExceedsOutstanding, bill.ErrNeedsReview, creditapplication.ErrTargetNotOpen (an opening that
+// owes nothing). A supplier switched off can
 // still be paid: what is owed stays owed.
 func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentCommand) (RecordPaymentResult, error) {
 	if err := requireTenant("record payment", cmd.TenantID); err != nil {
@@ -89,8 +93,12 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 		if err != nil {
 			return fmt.Errorf("record payment: %w", err)
 		}
+		applied, err := appliedPaise(cmd.Applications)
+		if err != nil {
+			return err
+		}
 		p, err := payment.New(payment.NewInput{ID: h.newID(), TenantID: cmd.TenantID, NumberSeq: seq, Actor: cmd.Actor, SupplierID: cmd.SupplierID,
-			AmountPaise: cmd.AmountPaise, Method: cmd.Method, Reference: cmd.Reference, PaidOn: cmd.PaidOn, Allocations: cmd.Allocations, Now: h.now()})
+			AmountPaise: cmd.AmountPaise, Method: cmd.Method, Reference: cmd.Reference, PaidOn: cmd.PaidOn, AppliedPaise: applied, Now: h.now()})
 		if err != nil {
 			return err
 		}
@@ -106,39 +114,68 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 	return out, err
 }
 
-// settle takes each allocation off its bill or opening payable.
-func (h RecordPaymentHandler) settle(ctx context.Context, cmd RecordPaymentCommand) error {
-	return settlement{h.bills, h.openings}.settle(ctx, cmd.TenantID, cmd.SupplierID, cmd.Allocations, h.now())
+// appliedPaise is what the applications take of the payment: their sum, once each is of a known target kind,
+// a uuid and a positive amount, no target twice and at most settlementrule.MaxApplications of them
+// (payment.ErrInvalid otherwise).
+func appliedPaise(lines []creditapplication.Line) (int64, error) {
+	if len(lines) > settlementrule.MaxApplications {
+		return 0, fmt.Errorf("%w: at most %d applications", payment.ErrInvalid, settlementrule.MaxApplications)
+	}
+	var sum int64
+	seen := make(map[creditapplication.Line]bool, len(lines))
+	for i, l := range lines {
+		if !l.TargetKind.IsValid() {
+			return 0, fmt.Errorf("%w: applications[%d] names a bill or an opening payable, exactly one", payment.ErrInvalid, i)
+		}
+		if err := validate.UUID(payment.ErrInvalid, fmt.Sprintf("applications[%d] target", i), l.TargetID); err != nil {
+			return 0, err
+		}
+		if err := validate.Positive(payment.ErrInvalid, fmt.Sprintf("applications[%d] amount_paise", i), l.AmountPaise); err != nil {
+			return 0, err
+		}
+		target := creditapplication.Line{TargetKind: l.TargetKind, TargetID: l.TargetID}
+		if seen[target] {
+			return 0, fmt.Errorf("%w: %s %s is applied to twice", payment.ErrInvalid, l.TargetKind, l.TargetID)
+		}
+		seen[target] = true
+		sum += l.AmountPaise
+	}
+	return sum, nil
 }
 
-// settlement settles a payment's allocations: the purchase bills and the opening payables they name.
+// settle takes each application off its bill or opening payable.
+func (h RecordPaymentHandler) settle(ctx context.Context, cmd RecordPaymentCommand) error {
+	return settlement{h.bills, h.openings}.settle(ctx, cmd.TenantID, cmd.SupplierID, cmd.Applications, h.now())
+}
+
+// settlement settles a payment's applications: the purchase bills and the opening payables they name.
 type settlement struct {
 	bills    bill.Repository
 	openings openingpayable.Repository
 }
 
-// settle takes each allocation off its bill or opening payable under that row's lock: the bills in id
+// settle takes each application off its bill or opening payable under that row's lock: the bills in id
 // order, then the opening payables in id order (the one lock order of every payment write). A bill or an
-// opening of another supplier is ErrBillNotOfSupplier; a held bill is bill.ErrNeedsReview; more than it
-// owes is bill.ErrExceedsOutstanding or openingpayable.ErrExceedsOutstanding (an advance the company paid
-// owes nothing).
-func (s settlement) settle(ctx context.Context, tenantID tenant.ID, supplierID string, in []payment.Allocation, now time.Time) error {
-	allocs := slices.Clone(in)
-	slices.SortFunc(allocs, func(a, b payment.Allocation) int {
-		return cmp.Or(cmp.Compare(lockRank(a), lockRank(b)), compareStrings(a.BillID+a.OpeningPayableID, b.BillID+b.OpeningPayableID))
+// opening of another supplier is ErrBillNotOfSupplier; a held bill is bill.ErrNeedsReview; an opening that
+// owes nothing is creditapplication.ErrTargetNotOpen; more than it owes is bill.ErrExceedsOutstanding or
+// openingpayable.ErrExceedsOutstanding.
+func (s settlement) settle(ctx context.Context, tenantID tenant.ID, supplierID string, in []creditapplication.Line, now time.Time) error {
+	lines := slices.Clone(in)
+	slices.SortFunc(lines, func(a, b creditapplication.Line) int {
+		return cmp.Or(cmp.Compare(lockRank(a), lockRank(b)), compareStrings(a.TargetID, b.TargetID))
 	})
-	for _, a := range allocs {
+	for _, a := range lines {
 		var err error
-		if a.IsOpening() {
-			err = s.openings.UpdateByID(ctx, tenantID, openingpayable.ID(a.OpeningPayableID), func(o *openingpayable.OpeningPayable) (bool, error) {
+		if a.TargetKind == creditapplication.TargetOpening {
+			err = s.openings.UpdateByID(ctx, tenantID, openingpayable.ID(a.TargetID), func(o *openingpayable.OpeningPayable) (bool, error) {
 				if o.SupplierID() != supplierID {
-					return false, fmt.Errorf("%w: opening payable %s", ErrBillNotOfSupplier, a.OpeningPayableID)
+					return false, fmt.Errorf("%w: opening payable %s", ErrBillNotOfSupplier, a.TargetID)
 				}
 				merr := o.ApplyPayment(a.AmountPaise, now)
 				return merr == nil, merr
 			})
 		} else {
-			err = s.bills.UpdateByID(ctx, tenantID, bill.ID(a.BillID), func(b *bill.Bill) (bool, error) {
+			err = s.bills.UpdateByID(ctx, tenantID, bill.ID(a.TargetID), func(b *bill.Bill) (bool, error) {
 				if b.SupplierID() != supplierID {
 					return false, ErrBillNotOfSupplier
 				}
@@ -154,8 +191,8 @@ func (s settlement) settle(ctx context.Context, tenantID tenant.ID, supplierID s
 }
 
 // lockRank puts the bills before the opening payables in the lock order.
-func lockRank(a payment.Allocation) int {
-	if a.IsOpening() {
+func lockRank(a creditapplication.Line) int {
+	if a.TargetKind == creditapplication.TargetOpening {
 		return 1
 	}
 	return 0

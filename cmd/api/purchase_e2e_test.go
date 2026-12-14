@@ -305,21 +305,6 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 		t.Fatalf("statement has %d rows, want 3 (a bill, a payment, a debit note): %v", len(led), led)
 	}
 
-	// PUR-I23: the advance held on account (150000) settles the rest of the bill; never more than is held
-	pays, _ := r.get(t, "/payments")["items"].([]any)
-	payID, _ := pays[0].(map[string]any)["id"].(string)
-	if st, out = r.post(t, "/payments/"+payID+"/allocations", purchaseports.AdvanceAllocationRequest{
-		Allocations: []purchaseports.AllocationDto{{BillID: bill, AmountPaise: 57501}}}); st != http.StatusConflict || codeOf(out) != "exceeds_outstanding" {
-		t.Fatalf("advance over the bill: %d %v", st, out)
-	}
-	if st, out = r.post(t, "/payments/"+payID+"/allocations", purchaseports.AdvanceAllocationRequest{
-		Allocations: []purchaseports.AllocationDto{{BillID: bill, AmountPaise: 57500}}}); st != http.StatusOK || out["on_account_paise"].(float64) != 92500 {
-		t.Fatalf("apply advance: %d %v", st, out)
-	}
-	if got := r.get(t, "/bills/"+bill)["outstanding_paise"].(float64); got != 0 {
-		t.Fatalf("outstanding after the advance %v, want 0", got)
-	}
-
 	// PUR-I21: the reorder suggestions answer (the product has no reorder level here: nothing to order)
 	if items, ok := r.get(t, "/reorder-suggestions")["items"].([]any); !ok || len(items) != 0 {
 		t.Fatalf("reorder suggestions: %v", items)

@@ -184,10 +184,6 @@ func fromPaymentNoteAndJobWork(d any) (ev Event, ok bool, err error) {
 		ev, err = mapDoc(e.PaymentID.String(), e.TenantID.String(), e.SupplierID, func(id, t, s uuid.UUID) Event {
 			return SupplierPaidV1{PaymentID: id, TenantIDClaim: t, SupplierID: s, AmountPaise: e.AmountPaise, OccurredAtUTC: e.At.UTC()}
 		})
-	case payment.AdvanceApplied:
-		ev, err = mapDoc(e.PaymentID.String(), e.TenantID.String(), e.SupplierID, func(id, t, s uuid.UUID) Event {
-			return AdvanceAppliedV1{PaymentID: id, TenantIDClaim: t, SupplierID: s, AmountPaise: e.AmountPaise, OccurredAtUTC: e.At.UTC()}
-		})
 	case debitnote.Recorded:
 		ev, err = debitNoteRecorded(e)
 	case debitnote.Failed:
