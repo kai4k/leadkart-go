@@ -52,8 +52,11 @@ func TestOrderNumbers_UseThePrimaryKeyUnderCustomAndGenericPlans(t *testing.T) {
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
-	// the seeded pages go back too: the Home's plan gates share the table
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.orders", Where: "tenant_id IN (SELECT md5('on' || g)::uuid FROM generate_series(0, 4) g)"})
+	// the seeded pages go back too: the Home's plan gates share the table. Beside the five companies, a
+	// long tail of 5,000 one-order companies (md5('on' || 5..5004), lane CR): there a generic plan of
+	// `tenant_id = $1 AND id = ANY($2)` walked the company's orders through idx_orders_orders_tenant_created.
+	tail := pgtest.Tail{Seed: "on", From: 5, To: 5004, Each: 1, Like: pgtest.Company("on", 0)}
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.orders", Where: "tenant_id IN (SELECT md5('on' || g)::uuid FROM generate_series(0, 4) g)"}, tail.Rows("orders.orders"))
 	_, err = owner.Exec(ctx, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, created_at, created_by_membership_id, number_seq, seller_membership_id,
 		                           company_state_code, place_of_supply, round_off_rule)
 		SELECT gen_random_uuid(), CASE WHEN g <= 30000 THEN md5('on0')::uuid ELSE md5('on' || (1 + g % 4))::uuid END,
@@ -61,6 +64,7 @@ func TestOrderNumbers_UseThePrimaryKeyUnderCustomAndGenericPlans(t *testing.T) {
 		       '29', '29', false
 		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, tail, "orders.orders")
 	_, err = owner.Exec(ctx, `ANALYZE orders.orders`)
 	require.NoError(t, err)
 	var tid uuid.UUID

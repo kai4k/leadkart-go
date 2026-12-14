@@ -83,12 +83,20 @@ UPDATE orders.orders SET
 WHERE id = $1;
 
 -- name: ListOrderNumbersByIDs :many
--- The human number of each order of a page of consignment notes (RW2-2), in one read: primary-key
--- lookups on (tenant_id, id).
-SELECT id, number_seq
-FROM   orders.orders
-WHERE  tenant_id = sqlc.arg('tenant_id')
-  AND  id = ANY(sqlc.arg('order_ids')::uuid[]);
+-- The human number of each order of a page of consignment notes (RW2-2), in one read: one probe of the
+-- primary key (tenant_id, id) per asked order (`LIMIT 1`, exact: it is the key), each asked id once,
+-- as `id = ANY` took them. Written as `tenant_id = $1 AND id = ANY($2)`, a generic plan priced the
+-- company at 1 / n_distinct(tenant_id) of the table (a few orders beside a long tail of small
+-- companies) and walked the company's orders through idx_orders_orders_tenant_created with the ids
+-- as an index filter (lane CR). The key leads with the company, so the company stays inside the probe.
+SELECT o.id, o.number_seq
+FROM   (SELECT DISTINCT unnest(sqlc.arg('order_ids')::uuid[]) AS id) x
+CROSS  JOIN LATERAL (SELECT oo.id, oo.number_seq
+                     FROM   orders.orders oo
+                     WHERE  oo.tenant_id = sqlc.arg('tenant_id')::uuid
+                       AND  oo.id = x.id
+                     LIMIT  1) o;
+
 
 -- name: ListOrdersPage :many
 -- Read model for the order list. Keyset on (created_at, id) DESC per ADR 0038.
