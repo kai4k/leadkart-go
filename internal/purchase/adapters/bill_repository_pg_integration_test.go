@@ -21,6 +21,7 @@ import (
 // The same supplier invoice entered twice in a fiscal year is bill.ErrDuplicate: the repository names the
 // unique key the insert breaks (migration 20261214400002 reordered it, invoice before supplier). The same
 // invoice number from another supplier is another bill.
+// SQL-contract: the unique key uq_purchase_bills_tenant_invoice_supplier raises the 23505 the repository maps to bill.ErrDuplicate.
 func TestBillRepository_TheSameSupplierInvoiceTwiceIsADuplicate(t *testing.T) {
 	b := newOpeningBooks(t)
 	repo := adapters.NewBillRepository(purchasePool(t), b.tx)
