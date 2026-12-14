@@ -257,6 +257,12 @@ CREATE TABLE orders.order_cancel_settlements (
     operator_person_id       uuid        NULL,
 
     PRIMARY KEY (tenant_id, order_id),
+    -- the choice decides which amount may be above zero: keep as advance refunds nothing, refund keeps nothing, none
+    -- does neither
+    CONSTRAINT orders_order_cancel_settlements_amounts_check
+        CHECK ((money <> 'keep_as_advance' OR refunded_paise = 0)
+               AND (money <> 'refund' OR kept_paise = 0)
+               AND (money <> 'none' OR (kept_paise = 0 AND refunded_paise = 0))),
     CONSTRAINT orders_order_cancel_settlements_author_check CHECK (num_nonnulls(created_by_membership_id, operator_person_id) = 1),
     CONSTRAINT fk_orders_order_cancel_settlements_order FOREIGN KEY (tenant_id, order_id) REFERENCES orders.orders (tenant_id, id)
 );
@@ -310,7 +316,10 @@ ALTER TABLE orders.payments
     ADD CONSTRAINT payments_method_check
         CHECK (method IN ('upi', 'neft', 'rtgs', 'imps', 'cheque', 'cash', 'card_offline', 'order_transfer')),
     ADD CONSTRAINT orders_payments_transfer_check
-        CHECK ((kind = 'transfer_out') = (method = 'order_transfer') AND (kind <> 'transfer_out' OR cheque_id IS NULL));
+        CHECK ((kind = 'transfer_out') = (method = 'order_transfer') AND (kind <> 'transfer_out' OR cheque_id IS NULL)),
+    -- a transfer carries no external reference, so uq_orders_payments_external_reference (WHERE external_reference
+    -- <> '') never sees one
+    ADD CONSTRAINT orders_payments_transfer_reference_check CHECK (kind <> 'transfer_out' OR external_reference = '');
 
 -- ---- what stands to one customer's credit ----------------------------------------------------------------
 -- Each sum spells its partial index's predicate: the receipts' money on account (not cancelled, not pending or held
@@ -350,6 +359,7 @@ DROP FUNCTION IF EXISTS orders.customer_credit_to_apply_paise(uuid, uuid);
 -- Back to the kinds and methods the previous migrations left. NOT VALID: a row written under the wider lists stays as
 -- it is (nothing is deleted); new rows meet the narrower lists.
 ALTER TABLE orders.payments
+    DROP CONSTRAINT orders_payments_transfer_reference_check,
     DROP CONSTRAINT orders_payments_transfer_check,
     DROP CONSTRAINT payments_method_check,
     ADD CONSTRAINT payments_method_check CHECK (method IN ('upi', 'neft', 'rtgs', 'imps', 'cheque', 'cash', 'card_offline')) NOT VALID,

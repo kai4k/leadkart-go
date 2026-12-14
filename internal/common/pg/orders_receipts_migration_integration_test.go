@@ -379,13 +379,16 @@ const insertCancelSettlement = `INSERT INTO orders.order_cancel_settlements (ten
 	created_by_membership_id, operator_person_id) VALUES ($1, $2, $3, $4, $5, now(), $6, $7)`
 
 // An order's cancel settles its money once (ADR 0086 §2): one row per order, append-only for the role; what is kept
-// and refunded is never below zero; the choice is none, keep as advance or refund; one author; the order exists.
+// and refunded is never below zero; the choice is none, keep as advance or refund, and it decides which amount may be
+// above zero (keep as advance: nothing refunded; refund: nothing kept; none: neither); one author; the order exists.
 func TestOrdersCancelSettlementsMigration_OnePerOrder(t *testing.T) {
 	ctx, db, conn := receiptsDB(t)
 	tenant, order, by := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	ownerRow(ctx, t, db, insertCancelSettlement, tenant, order, "keep_as_advance", 5000, 0, by, nil)
 	ownerRow(ctx, t, db, insertCancelSettlement, tenant, uuid.NewString(), "refund", 0, 5000, nil, uuid.NewString())
 	ownerRow(ctx, t, db, insertCancelSettlement, tenant, uuid.NewString(), "none", 0, 0, by, nil)
+	ownerRow(ctx, t, db, insertCancelSettlement, tenant, uuid.NewString(), "keep_as_advance", 0, 0, by, nil)
+	ownerRow(ctx, t, db, insertCancelSettlement, tenant, uuid.NewString(), "refund", 0, 0, by, nil)
 	for _, c := range []struct {
 		name, want, constraint string
 		args                   []any
@@ -396,6 +399,10 @@ func TestOrdersCancelSettlementsMigration_OnePerOrder(t *testing.T) {
 		{"less than nothing refunded", "23514", "order_cancel_settlements_refunded_paise_check", []any{tenant, uuid.NewString(), "refund", 0, -1, by, nil}},
 		{"two authors", "23514", "orders_order_cancel_settlements_author_check", []any{tenant, uuid.NewString(), "none", 0, 0, by, uuid.NewString()}},
 		{"no author", "23514", "orders_order_cancel_settlements_author_check", []any{tenant, uuid.NewString(), "none", 0, 0, nil, nil}},
+		{"kept as advance and refunded", "23514", "orders_order_cancel_settlements_amounts_check", []any{tenant, uuid.NewString(), "keep_as_advance", 5000, 1, by, nil}},
+		{"refunded and kept", "23514", "orders_order_cancel_settlements_amounts_check", []any{tenant, uuid.NewString(), "refund", 1, 5000, by, nil}},
+		{"nothing to settle yet kept", "23514", "orders_order_cancel_settlements_amounts_check", []any{tenant, uuid.NewString(), "none", 1, 0, by, nil}},
+		{"nothing to settle yet refunded", "23514", "orders_order_cancel_settlements_amounts_check", []any{tenant, uuid.NewString(), "none", 0, 1, by, nil}},
 	} {
 		requireRefused(t, c.name, ownerErr(ctx, t, db, insertCancelSettlement, c.args...), c.want, c.constraint)
 	}
@@ -482,26 +489,37 @@ func TestOrdersPaymentsMigration_PaysAnOrderOnly(t *testing.T) {
 }
 
 const insertTransferPayment = `INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at,
-	recorded_by_membership_id, cheque_id) VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), $1, $2, 100, now(), now(),
-	gen_random_uuid(), $3)`
+	recorded_by_membership_id, cheque_id, external_reference) VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), $1, $2, 100, now(), now(),
+	gen_random_uuid(), $3, $4)`
 
 // An order's money moved to another order (ruling Q3) leaves it as a transfer_out payment by order_transfer, and only
-// such a payment is an order transfer; a cheque never carries one.
+// such a payment is an order transfer; a cheque never carries one. A transfer carries no external reference, so the
+// company's unique reference index never sees one.
 func TestOrdersPaymentsMigration_TransferOut(t *testing.T) {
 	ctx, db, _ := openingMigrationDB(t, ordersReceiptsKept)
-	if err := ownerErr(ctx, t, db, insertTransferPayment, "transfer_out", "order_transfer", nil); err != nil {
-		t.Errorf("a transfer out by order transfer: %v, want accepted", err)
+	for _, c := range []struct {
+		name                            string
+		kind, method, cheque, reference any
+	}{
+		{"a transfer out by order transfer", "transfer_out", "order_transfer", nil, ""},
+		{"a second one, also without a reference", "transfer_out", "order_transfer", nil, ""},
+		{"a full payment with its reference", "full", "neft", nil, "UTR-1"},
+	} {
+		if err := ownerErr(ctx, t, db, insertTransferPayment, c.kind, c.method, c.cheque, c.reference); err != nil {
+			t.Errorf("%s: %v, want accepted", c.name, err)
+		}
 	}
 	for _, c := range []struct {
-		name, constraint     string
-		kind, method, cheque any
+		name, constraint                string
+		kind, method, cheque, reference any
 	}{
-		{"a transfer out by upi", "orders_payments_transfer_check", "transfer_out", "upi", nil},
-		{"a full payment by order transfer", "orders_payments_transfer_check", "full", "order_transfer", nil},
-		{"a transfer out on a cheque", "orders_payments_transfer_check", "transfer_out", "order_transfer", uuid.NewString()},
-		{"a kind outside the list", "payments_kind_check", "transfer_in", "neft", nil},
+		{"a transfer out by upi", "orders_payments_transfer_check", "transfer_out", "upi", nil, ""},
+		{"a full payment by order transfer", "orders_payments_transfer_check", "full", "order_transfer", nil, ""},
+		{"a transfer out on a cheque", "orders_payments_transfer_check", "transfer_out", "order_transfer", uuid.NewString(), ""},
+		{"a transfer out with a reference", "orders_payments_transfer_reference_check", "transfer_out", "order_transfer", nil, "SO-0007"},
+		{"a kind outside the list", "payments_kind_check", "transfer_in", "neft", nil, ""},
 	} {
-		requireRefused(t, c.name, ownerErr(ctx, t, db, insertTransferPayment, c.kind, c.method, c.cheque), "23514", c.constraint)
+		requireRefused(t, c.name, ownerErr(ctx, t, db, insertTransferPayment, c.kind, c.method, c.cheque, c.reference), "23514", c.constraint)
 	}
 }
 
