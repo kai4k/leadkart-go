@@ -6484,15 +6484,15 @@ paths:
   /api/v1/orders/opening-receivables/{openingReceivableId}:
     get:
       tags: [orders]
-      summary: One opening receivable with its payments
+      summary: One opening receivable
       description: |
         What a customer owed at the cut-over to LeadKart, imported from the old books (workbook
         importer): one open bill (`kind: bill`) or the ledger difference (`kind: difference`). With what
         was received against it, the part the customer's opening credits cover (`credit_applied_paise`,
-        oldest first, read-side), what is still owed, the due status on the business date and its
-        payments. A negative `open_paise` is an opening credit (an advance received): never aged, no
-        `bucket`. Unknown, or its customer outside the caller's lead scope: 404
-        `opening_receivable_not_found`. Gate `orders.payments.read`.
+        oldest first, read-side), what is still owed and the due status on the business date. A
+        negative `open_paise` is an opening credit (an advance received): never aged, no `bucket`.
+        Unknown, or its customer outside the caller's lead scope: 404 `opening_receivable_not_found`.
+        Gate `orders.payments.read`.
       x-required-permissions: [orders.payments.read]
       parameters:
         - { $ref: '#/components/parameters/OpeningReceivableId' }
@@ -6548,42 +6548,6 @@ paths:
         '404': { description: "`opening_receivable_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: '`bill_number_taken` (`errors.bill_number: [bill_number_taken]`): the customer''s bill of that date has this number.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: '`field_already_set` (`errors.bill_number: [field_already_set]`) or `validation_failed` (`errors.bill_number`: `required`, `invalid`, `not_a_bill`).', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '500': { $ref: '#/components/responses/InternalServerError' }
-
-  /api/v1/orders/opening-receivables/{openingReceivableId}/payments:
-    post:
-      tags: [orders]
-      summary: Record a receipt against an opening receivable
-      description: |
-        Kinds `full` (a receipt) and `refund` only, never by cheque (ruling 17: an opening receivable
-        takes payments, not cheque allocations). The receivable's outstanding moves in the same
-        transaction. Unknown, or its customer outside the caller's lead scope: 404
-        `opening_receivable_not_found`, nothing written. An on-account receipt is a credit on the customer's
-        account, never paid: 409 `on_account_not_payable`, nothing written (applying it to a bill is a later
-        feature). Gate `orders.payments.record`.
-      x-required-permissions: [orders.payments.record]
-      parameters:
-        - { $ref: '#/components/parameters/OpeningReceivableId' }
-        - { $ref: '#/components/parameters/XCommandId' }
-        - $ref: '#/components/parameters/XTenantId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/RecordPaymentRequest' }
-      responses:
-        '429': { $ref: '#/components/responses/TooManyRequests' }
-        '201':
-          description: Recorded (the new payment id)
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/RecordPaymentResponse' }
-        '400': { description: "`invalid_opening_receivable_id`, or a malformed body", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
-        '404': { description: "`opening_receivable_not_found`; nothing is written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '409': { description: "`payment_duplicate_reference`; `on_account_not_payable` (an on-account receipt takes no payment)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`validation_failed` (a token or cheque payment, or another validation); `external_reference_too_long`, `notes_too_long` and the invalid-character codes as for an order's payment", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/invoices/{invoiceId}/due-date-changes:
@@ -15532,12 +15496,10 @@ components:
 
     PaymentDto:
       type: object
-      description: '`order_id` or `opening_receivable_id` names what the receipt pays; exactly one is present.'
-      required: [id, kind, method, amount_paise, received_at]
+      required: [id, order_id, kind, method, amount_paise, received_at]
       properties:
         id:                 { type: string, format: uuid }
         order_id:           { type: string, format: uuid }
-        opening_receivable_id: { type: string, format: uuid }
         kind:               { type: string, enum: [token, full, refund, cheque_return], description: '`cheque_return` is a cleared cheque that came back late; it counts negative and is written by the cheque bounce, never recorded by hand.' }
         method:             { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline] }
         amount_paise:       { type: integer, format: int64 }
@@ -15581,7 +15543,7 @@ components:
 
     OpeningReceivableDto:
       type: object
-      required: [id, customer_lead_id, customer_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, received_paise, credit_applied_paise, outstanding_paise, status, days_past_due, import_id, created_at, payments, missing_fields]
+      required: [id, customer_lead_id, customer_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, received_paise, credit_applied_paise, outstanding_paise, status, days_past_due, import_id, created_at, missing_fields]
       properties:
         id:                   { type: string, format: uuid }
         customer_lead_id:     { type: string, format: uuid }
@@ -15594,7 +15556,7 @@ components:
         terms_days:           { type: integer, minimum: 0, maximum: 365 }
         bill_amount_paise:    { type: [integer, 'null'], format: int64, description: The bill's full amount when the old books had it (information only). }
         open_paise:           { type: integer, format: int64, description: 'Open at the cut-over; negative is an opening credit (an advance received).' }
-        received_paise:       { type: integer, format: int64, description: Payments received less refunds. }
+        received_paise:       { type: integer, format: int64, description: Received against it. }
         credit_applied_paise: { type: integer, format: int64, minimum: 0, description: 'The part the customer''s opening credits cover, oldest first, read-side.' }
         outstanding_paise:    { type: integer, format: int64, description: 'open − received − credit_applied; negative for an unused credit.' }
         status:               { type: string, enum: [paid, not_due, due_soon, due_today, overdue, on_account], description: '`on_account` for an on-account receipt (label it On account): a credit, never due.' }
@@ -15602,7 +15564,6 @@ components:
         bucket:               { type: string, enum: [not_due, 1-30, 31-60, 61-90, 90+], description: 'Absent for a credit: it is never aged.' }
         import_id:            { type: string, format: uuid }
         created_at:           { type: string, format: date-time }
-        payments:             { type: array, items: { $ref: '#/components/schemas/PaymentDto' } }
         missing_fields:       { type: array, items: { $ref: '#/components/schemas/MissingFieldGap' }, description: 'What the import left missing: `bill_number` for a bill imported without one (it blocks nothing; fill it with PATCH). Empty otherwise.' }
 
     OpeningPayableDto:

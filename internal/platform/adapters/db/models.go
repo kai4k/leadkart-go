@@ -878,6 +878,24 @@ type OrdersChequeReturn struct {
 	ChargedOrderID        pgtype.UUID
 }
 
+// Customer credit set against what is owed, one row per application or reversal. Append-only: net effect +amount, a reversal -amount (reverses_id, unique). Never rewritten or deleted.
+type OrdersCreditApplication struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	PartyID               pgtype.UUID
+	SourceKind            string
+	SourceID              pgtype.UUID
+	TargetKind            string
+	TargetID              pgtype.UUID
+	AmountPaise           int64
+	ReversesID            pgtype.UUID
+	Reason                string
+	AppliedOn             pgtype.Date
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+}
+
 // CreditNote aggregate per BRD §A-014. Append-only; credit_note (post-delivery) stacks, cancellation_note (pre-delivery) at most one per invoice.
 type OrdersCreditNote struct {
 	ID                   pgtype.UUID
@@ -1103,7 +1121,6 @@ type OrdersPayment struct {
 	RecordedByMembershipID pgtype.UUID
 	ChequeID               pgtype.UUID
 	ChequePresentation     *int32
-	OpeningReceivableID    pgtype.UUID
 }
 
 type OrdersPaymentReminderLog struct {
@@ -1142,6 +1159,29 @@ type OrdersQuotation struct {
 	CreditTermsDays        *int32
 }
 
+// Customer money received (RCT-0001), with or without bills. on_account_paise is what is not yet set against a bill; an earmark holds it for an order's invoice (its token). Cancelled whole, never edited or deleted.
+type OrdersReceipt struct {
+	ID                          pgtype.UUID
+	TenantID                    pgtype.UUID
+	NumberSeq                   int64
+	CustomerLeadID              pgtype.UUID
+	AmountPaise                 int64
+	Method                      string
+	Reference                   string
+	ReceivedOn                  pgtype.Date
+	Notes                       string
+	OnAccountPaise              int64
+	OrderID                     pgtype.UUID
+	Earmark                     string
+	Version                     int64
+	CreatedAt                   pgtype.Timestamptz
+	CreatedByMembershipID       pgtype.UUID
+	CancelledAt                 pgtype.Timestamptz
+	CancelReason                string
+	CancelledByMembershipID     pgtype.UUID
+	CancelledByOperatorPersonID pgtype.UUID
+}
+
 // What customers owe, one row per invoice: billed, received (payments less refunds), credited and outstanding. A projection written in the transaction of the invoice, payment or credit note that changes it; read by the Home summary.
 type OrdersReceivable struct {
 	TenantID              pgtype.UUID
@@ -1170,6 +1210,10 @@ type OrdersReceivable struct {
 	DocumentKind string
 	// The invoice or the opening receivable the row is for, generated.
 	DocumentID pgtype.UUID
+	// Customer credit set against this document: its net applications as the target.
+	AppliedInPaise int64
+	// This document's own credit used (an opening credit or an overpaid invoice): its net applications as the source.
+	AppliedOutPaise int64
 }
 
 // What a member billed: one row per invoice line and per credit note (negative), pre-tax. A projection written in the transaction that issues the document; read by the sales-target roll-up and the Home sales numbers.

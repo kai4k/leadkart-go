@@ -77,26 +77,21 @@ AND    id        = sqlc.arg('invoice_id');
 
 -- name: RefreshOpeningReceivable :exec
 -- Recomputes the receivable of each named opening receivable (migration 20261210040001) from its source
--- rows, in the transaction of the openings' insert or of a payment of one (bounded: each opening's own
--- payments, through idx_orders_payments_tenant_opening_received): outstanding = open - net payments
--- (refunds negative). An opening takes no credit note, write-off, bounce charge or cheque, so those stay
--- 0 and the row adds up (orders_receivables_adds_up_check); a negative open amount (a credit) stays
--- negative until refunded. The bill date is the row's issue instant: midnight UTC of it, whatever the
--- session's time zone. The number is the opening's: a bill's number filled later (lane OA round 1) is
--- the receivable's from the fill's own refresh.
+-- row, in the transaction of the openings' insert or of a fill of a bill's number: outstanding = open. An
+-- opening takes no payment (money for it is a receipt applied to it: migration 20261215010001), credit
+-- note, write-off, bounce charge or cheque, so those stay 0 and the row adds up
+-- (orders_receivables_adds_up_check); a negative open amount (a credit) stays negative. The bill date is
+-- the row's issue instant: midnight UTC of it, whatever the session's time zone. The number is the
+-- opening's: a bill's number filled later (lane OA round 1) is the receivable's from the fill's own refresh.
 INSERT INTO orders.receivables (
     tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at, due_on,
     billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, in_cheques_paise,
     outstanding_paise, updated_at, created_by_membership_id, operator_person_id
 )
 SELECT r.tenant_id, r.id, r.customer_lead_id, r.number, (r.bill_date::timestamp AT TIME ZONE 'UTC'), r.due_on,
-       r.open_paise, pay.net, 0, 0, 0, 0,
-       r.open_paise - pay.net, now(), r.created_by_membership_id, r.operator_person_id
+       r.open_paise, 0, 0, 0, 0, 0,
+       r.open_paise, now(), r.created_by_membership_id, r.operator_person_id
 FROM   orders.opening_receivables r
-CROSS  JOIN LATERAL (
-         SELECT COALESCE(SUM(CASE WHEN p.kind = 'refund' THEN -p.amount_paise ELSE p.amount_paise END), 0)::bigint AS net
-         FROM   orders.payments p
-         WHERE  p.tenant_id = r.tenant_id AND p.opening_receivable_id = r.id) pay
 WHERE  r.tenant_id = sqlc.arg('tenant_id')
 AND    r.id = ANY(sqlc.arg('ids')::uuid[])
 ON CONFLICT (tenant_id, document_kind, document_id) DO UPDATE SET
@@ -104,14 +99,3 @@ ON CONFLICT (tenant_id, document_kind, document_id) DO UPDATE SET
     received_paise    = EXCLUDED.received_paise,
     outstanding_paise = EXCLUDED.outstanding_paise,
     updated_at        = EXCLUDED.updated_at;
-
--- name: LockOpeningReceivable :one
--- Serialises the payments of ONE opening receivable (each recomputes the receivable from a new snapshot
--- after its insert): its receivable row, locked FOR NO KEY UPDATE like an order's (the opening itself is
--- never updated, so it has no UPDATE policy to lock under). No row: no such opening in the company.
-SELECT customer_lead_id
-FROM   orders.receivables
-WHERE  tenant_id     = sqlc.arg('tenant_id')
-AND    document_kind = 'opening'
-AND    document_id   = sqlc.arg('opening_receivable_id')
-FOR    NO KEY UPDATE;

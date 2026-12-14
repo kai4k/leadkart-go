@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
@@ -21,9 +20,8 @@ var ErrAlreadyExistsForExternalReference = errors.New("payment: already exists f
 //
 // arch-test:append-only table=orders.payments — each receipt is a new row, a refund is a new row (ADR 0063 §3).
 type Repository interface {
-	// Add persists a new payment and refreshes the receivable of the order or opening receivable it
-	// pays, in one transaction, returning
-	// [ErrAlreadyExistsForExternalReference] on a duplicate ExternalReference.
+	// Add persists a new payment and refreshes the receivable of the order it pays, in one
+	// transaction, returning [ErrAlreadyExistsForExternalReference] on a duplicate ExternalReference.
 	Add(ctx context.Context, p *Payment) error
 
 	// GetByID returns the aggregate or [ErrNotFound].
@@ -32,8 +30,4 @@ type Repository interface {
 	// ListByOrder returns the order's payments in receipt order; empty, not
 	// error, when none.
 	ListByOrder(ctx context.Context, tenantID tenant.ID, orderID order.ID) ([]*Payment, error)
-
-	// ListByOpeningReceivable returns the opening receivable's payments in receipt order; empty, not
-	// error, when none.
-	ListByOpeningReceivable(ctx context.Context, tenantID tenant.ID, id openingreceivable.ID) ([]*Payment, error)
 }

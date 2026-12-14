@@ -30,8 +30,8 @@ type OpeningFiguresReader interface {
 	OpeningFigures(ctx context.Context, tenantID tenant.ID, id openingreceivable.ID) (OpeningFigures, error)
 }
 
-// OpeningReceivableView is one opening receivable: its imported values, its figures, the due status
-// derived on the company's business date, and its payments, oldest first.
+// OpeningReceivableView is one opening receivable: its imported values, its figures and the due status
+// derived on the company's business date.
 type OpeningReceivableView struct {
 	ID                string
 	CustomerLeadID    string
@@ -57,8 +57,6 @@ type OpeningReceivableView struct {
 	Status      receivable.Status
 	DaysPastDue int
 	Bucket      receivable.Bucket
-
-	Payments []PaymentView
 }
 
 // GetOpeningReceivableQuery selects one opening receivable under the caller's lead scope.
@@ -72,7 +70,6 @@ type GetOpeningReceivableQuery struct {
 type GetOpeningReceivableHandler struct {
 	openings  OpeningReceivableLoader
 	figures   OpeningFiguresReader
-	payments  PaymentReadModel
 	leads     LeadSource
 	customers customerNames
 	policy    PolicyReader
@@ -81,18 +78,17 @@ type GetOpeningReceivableHandler struct {
 
 // NewGetOpeningReceivableHandler wires the handler (WithPolicy required: the due status is derived on
 // the company's business date).
-func NewGetOpeningReceivableHandler(openings OpeningReceivableLoader, figures OpeningFiguresReader, payments PaymentReadModel,
-	leads LeadSource, opts ...Option,
+func NewGetOpeningReceivableHandler(openings OpeningReceivableLoader, figures OpeningFiguresReader, leads LeadSource, opts ...Option,
 ) GetOpeningReceivableHandler {
-	if openings == nil || figures == nil || payments == nil || leads == nil {
-		panic("query: NewGetOpeningReceivableHandler openings, figures, payments and leads required")
+	if openings == nil || figures == nil || leads == nil {
+		panic("query: NewGetOpeningReceivableHandler openings, figures and leads required")
 	}
 	st := newSettings(opts)
 	if st.policy == nil {
 		panic("query: NewGetOpeningReceivableHandler needs WithPolicy")
 	}
 	return GetOpeningReceivableHandler{
-		openings: openings, figures: figures, payments: payments, leads: leads,
+		openings: openings, figures: figures, leads: leads,
 		customers: customerNames{st.customers}, policy: st.policy, now: st.now,
 	}
 }
@@ -108,10 +104,6 @@ func (h GetOpeningReceivableHandler) Handle(ctx context.Context, q GetOpeningRec
 	if err != nil {
 		return OpeningReceivableView{}, fmt.Errorf("orders get_opening_receivable: figures: %w", err)
 	}
-	ps, err := h.payments.ListByOpeningReceivable(ctx, q.TenantID, q.ID)
-	if err != nil {
-		return OpeningReceivableView{}, fmt.Errorf("orders get_opening_receivable: payments: %w", err)
-	}
 	today, soon, err := businessToday(ctx, h.policy, q.TenantID, h.now())
 	if err != nil {
 		return OpeningReceivableView{}, fmt.Errorf("orders get_opening_receivable: %w", err)
@@ -122,7 +114,7 @@ func (h GetOpeningReceivableHandler) Handle(ctx context.Context, q GetOpeningRec
 		BillDate: o.BillDate(), DueOn: o.DueOn(), TermsDays: o.TermsDays(), BillAmountPaise: o.BillAmountPaise(),
 		OpenPaise: o.OpenPaise(), ReceivedPaise: f.ReceivedPaise, CreditAppliedPaise: f.CreditAppliedPaise,
 		OutstandingPaise: owed, ImportID: o.ImportID(), CreatedAt: o.CreatedAt(), MissingFields: completeness.Fields(o.MissingFields()),
-		Status: receivable.StatusOf(o.DueOn(), owed, today, soon), Payments: make([]PaymentView, 0, len(ps)),
+		Status: receivable.StatusOf(o.DueOn(), owed, today, soon),
 	}
 	if o.Kind() == openingreceivable.KindOnAccount { // a credit on the account, never a paid bill (review M-2)
 		v.Status = receivable.StatusOnAccount
@@ -130,9 +122,6 @@ func (h GetOpeningReceivableHandler) Handle(ctx context.Context, q GetOpeningRec
 	if !o.IsCredit() { // a credit is never aged (ruling 16)
 		v.DaysPastDue = receivable.DaysPastDue(o.DueOn(), today)
 		v.Bucket = receivable.BucketOf(v.DaysPastDue)
-	}
-	for _, p := range ps {
-		v.Payments = append(v.Payments, paymentViewOf(p))
 	}
 	one := []OpeningReceivableView{v}
 	if err := fill(ctx, h.customers, q.TenantID, one,
@@ -144,13 +133,6 @@ func (h GetOpeningReceivableHandler) Handle(ctx context.Context, q GetOpeningRec
 		return OpeningReceivableView{}, fmt.Errorf("orders get_opening_receivable: %w", err)
 	}
 	return one[0], nil
-}
-
-// InScope is the light probe a payment runs first: the opening and the lead scope only.
-// [openingreceivable.ErrNotFound] when unknown or out of scope.
-func (h GetOpeningReceivableHandler) InScope(ctx context.Context, q GetOpeningReceivableQuery) error {
-	_, err := h.visible(ctx, q)
-	return err
 }
 
 func (h GetOpeningReceivableHandler) visible(ctx context.Context, q GetOpeningReceivableQuery) (*openingreceivable.OpeningReceivable, error) {

@@ -157,15 +157,10 @@ WHERE  p.tenant_id = $2
 AND    p.kind <> 'refund'
 AND    p.received_at >= $3::timestamptz
 AND    p.received_at <  $4::timestamptz
-AND    (NOT $5::boolean
-        OR EXISTS (
+AND    (NOT $5::boolean OR EXISTS (
            SELECT 1 FROM orders.orders o
            WHERE  o.tenant_id = p.tenant_id AND o.id = p.order_id
-           AND    o.customer_lead_id = ANY($6::uuid[]))
-        OR EXISTS (
-           SELECT 1 FROM orders.receivables r
-           WHERE  r.tenant_id = p.tenant_id AND r.document_kind = 'opening' AND r.document_id = p.opening_receivable_id
-           AND    r.customer_lead_id = ANY($6::uuid[])))
+           AND    o.customer_lead_id = ANY($6::uuid[])))
 GROUP  BY 1
 ORDER  BY 1
 `
@@ -193,8 +188,7 @@ type HomeCollectedByDayRow struct {
 // day_zero is the first instant of a business day, and a payment's day is the whole days
 // since it (a fixed UTC offset has 24-hour days). No timestamptz is cast to a date, so the
 // database session's TimeZone never matters (review RG1-I5).
-// A receipt against an opening receivable (migration 20261210040001) is a collection like any other; in a
-// scope its customer is the one its receivable row names (a primary-key probe of the projection).
+// Every payment pays an order (migration 20261215010001: payments of opening receivables retired).
 func (q *Queries) HomeCollectedByDay(ctx context.Context, arg HomeCollectedByDayParams) ([]HomeCollectedByDayRow, error) {
 	rows, err := q.db.Query(ctx, homeCollectedByDay,
 		arg.DayZero,
@@ -860,11 +854,9 @@ func (q *Queries) HomeRecentOrdersOfLeads(ctx context.Context, arg HomeRecentOrd
 }
 
 const homeRecentPayments = `-- name: HomeRecentPayments :many
-SELECT p.id, COALESCE(o.customer_lead_id, r.customer_lead_id)::uuid AS customer_lead_id, p.amount_paise, p.received_at
+SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
 FROM   orders.payments p
-LEFT   JOIN orders.orders o ON o.tenant_id = p.tenant_id AND o.id = p.order_id
-LEFT   JOIN orders.receivables r
-       ON r.tenant_id = p.tenant_id AND r.document_kind = 'opening' AND r.document_id = p.opening_receivable_id
+JOIN   orders.orders   o ON o.tenant_id = p.tenant_id AND o.id = p.order_id
 WHERE  p.tenant_id = $1
 AND    p.kind NOT IN ('refund', 'cheque_return')
 ORDER  BY p.received_at DESC, p.id DESC
@@ -884,8 +876,7 @@ type HomeRecentPaymentsRow struct {
 }
 
 // The newest payments received in the whole company: idx_orders_payments_tenant_received,
-// newest first, then a primary-key lookup of each of the few orders for its customer, or of the
-// receivable of an opening receivable a receipt paid (migration 20261210040001).
+// newest first, then a primary-key lookup of each of the few orders for its customer.
 func (q *Queries) HomeRecentPayments(ctx context.Context, arg HomeRecentPaymentsParams) ([]HomeRecentPaymentsRow, error) {
 	rows, err := q.db.Query(ctx, homeRecentPayments, arg.TenantID, arg.RowLimit)
 	if err != nil {
@@ -915,24 +906,14 @@ const homeRecentPaymentsOfLeads = `-- name: HomeRecentPaymentsOfLeads :many
 SELECT x.id, x.customer_lead_id, x.amount_paise, x.received_at
 FROM   unnest($1::uuid[]) AS l(id)
 CROSS  JOIN LATERAL (
-    (SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
-     FROM   orders.orders o
-     JOIN   orders.payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
-     WHERE  o.tenant_id = $2
-     AND    o.customer_lead_id = l.id
-     AND    p.kind NOT IN ('refund', 'cheque_return')
-     ORDER  BY p.received_at DESC, p.id DESC
-     LIMIT  $3)
-    UNION ALL
-    (SELECT p.id, r.customer_lead_id, p.amount_paise, p.received_at
-     FROM   orders.receivables r
-     JOIN   orders.payments p ON p.tenant_id = r.tenant_id AND p.opening_receivable_id = r.document_id
-     WHERE  r.customer_lead_id = l.id
-     AND    r.tenant_id = $2
-     AND    r.document_kind = 'opening'
-     AND    p.kind NOT IN ('refund', 'cheque_return')
-     ORDER  BY p.received_at DESC, p.id DESC
-     LIMIT  $3)
+    SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
+    FROM   orders.orders o
+    JOIN   orders.payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
+    WHERE  o.tenant_id = $2
+    AND    o.customer_lead_id = l.id
+    AND    p.kind NOT IN ('refund', 'cheque_return')
+    ORDER  BY p.received_at DESC, p.id DESC
+    LIMIT  $3
 ) x
 ORDER  BY x.received_at DESC, x.id DESC
 LIMIT  $3
@@ -955,10 +936,7 @@ type HomeRecentPaymentsOfLeadsRow struct {
 // (idx_orders_orders_tenant_lead_created) and their payments
 // (idx_orders_payments_tenant_order_received), its newest row_limit; then the newest row_limit
 // of those. Per lead, so the planner can never trade it for a walk of the company's newest
-// payments filtered row by row (review RG1-I3): the cost is bounded by the scope's own orders. Each lead
-// also reaches the receipts of its opening receivables (migration 20261210040001): its rows of the
-// projection (idx_orders_receivables_customer) and their payments
-// (idx_orders_payments_tenant_opening_received).
+// payments filtered row by row (review RG1-I3): the cost is bounded by the scope's own orders.
 func (q *Queries) HomeRecentPaymentsOfLeads(ctx context.Context, arg HomeRecentPaymentsOfLeadsParams) ([]HomeRecentPaymentsOfLeadsRow, error) {
 	rows, err := q.db.Query(ctx, homeRecentPaymentsOfLeads, arg.LeadIds, arg.TenantID, arg.RowLimit)
 	if err != nil {

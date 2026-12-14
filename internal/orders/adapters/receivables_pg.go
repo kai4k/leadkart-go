@@ -9,14 +9,11 @@ package adapters
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 )
 
 // lockOrderForReceivable serialises the projection writers of one order.
@@ -45,23 +42,10 @@ func orderOfInvoice(ctx context.Context, q *db.Queries, tenantID, invoiceID pgty
 }
 
 // refreshOpeningReceivables recomputes the receivable of each named opening receivable after it was
-// posted or one of them was paid.
+// posted or a bill's number was filled.
 func refreshOpeningReceivables(ctx context.Context, q *db.Queries, tenantID pgtype.UUID, ids []pgtype.UUID) error {
 	if err := q.RefreshOpeningReceivable(ctx, db.RefreshOpeningReceivableParams{TenantID: tenantID, Ids: ids}); err != nil {
 		return fmt.Errorf("orders repo: refresh opening receivable: %w", err)
-	}
-	return nil
-}
-
-// lockOpeningReceivable serialises the payments of one opening receivable: its receivable row, FOR NO
-// KEY UPDATE. No row is [openingreceivable.ErrNotFound]: the opening does not exist in the company.
-func lockOpeningReceivable(ctx context.Context, q *db.Queries, tenantID, id pgtype.UUID) error {
-	_, err := q.LockOpeningReceivable(ctx, db.LockOpeningReceivableParams{TenantID: tenantID, OpeningReceivableID: id})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return openingreceivable.ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("orders repo: lock opening receivable: %w", err)
 	}
 	return nil
 }

@@ -305,16 +305,14 @@ type RecordPaymentResponse struct {
 }
 
 // PaymentDto is one row in the payments list.
-// order_id or opening_receivable_id names what the receipt pays (exactly one is set).
 type PaymentDto struct {
-	ID                  string    `json:"id"`
-	OrderID             string    `json:"order_id,omitzero"`
-	OpeningReceivableID string    `json:"opening_receivable_id,omitzero"`
-	Kind                string    `json:"kind"`
-	Method              string    `json:"method"`
-	AmountPaise         int64     `json:"amount_paise"`
-	ExternalReference   string    `json:"external_reference,omitzero"`
-	ReceivedAt          time.Time `json:"received_at"`
+	ID                string    `json:"id"`
+	OrderID           string    `json:"order_id"`
+	Kind              string    `json:"kind"`
+	Method            string    `json:"method"`
+	AmountPaise       int64     `json:"amount_paise"`
+	ExternalReference string    `json:"external_reference,omitzero"`
+	ReceivedAt        time.Time `json:"received_at"`
 }
 
 // ListPaymentsResponse wraps the payments list.
@@ -393,26 +391,25 @@ type ReceivableDto struct {
 // names a bill imported without its number (bill_number; PATCH fills it once). An on-account receipt's status
 // is on_account: a credit, never due and never paid.
 type OpeningReceivableDto struct {
-	ID                 string       `json:"id"`
-	CustomerLeadID     string       `json:"customer_lead_id"`
-	CustomerName       string       `json:"customer_name"`
-	CustomerPhoneE164  string       `json:"customer_phone_e164,omitzero"`
-	Kind               string       `json:"kind"`
-	Number             string       `json:"number"`
-	BillDate           string       `json:"bill_date"`
-	DueOn              string       `json:"due_on"`
-	TermsDays          int          `json:"terms_days"`
-	BillAmountPaise    *int64       `json:"bill_amount_paise"`
-	OpenPaise          int64        `json:"open_paise"`
-	ReceivedPaise      int64        `json:"received_paise"`
-	CreditAppliedPaise int64        `json:"credit_applied_paise"`
-	OutstandingPaise   int64        `json:"outstanding_paise"`
-	Status             string       `json:"status"`
-	DaysPastDue        int          `json:"days_past_due"`
-	Bucket             string       `json:"bucket,omitzero"`
-	ImportID           string       `json:"import_id"`
-	CreatedAt          time.Time    `json:"created_at"`
-	Payments           []PaymentDto `json:"payments"`
+	ID                 string    `json:"id"`
+	CustomerLeadID     string    `json:"customer_lead_id"`
+	CustomerName       string    `json:"customer_name"`
+	CustomerPhoneE164  string    `json:"customer_phone_e164,omitzero"`
+	Kind               string    `json:"kind"`
+	Number             string    `json:"number"`
+	BillDate           string    `json:"bill_date"`
+	DueOn              string    `json:"due_on"`
+	TermsDays          int       `json:"terms_days"`
+	BillAmountPaise    *int64    `json:"bill_amount_paise"`
+	OpenPaise          int64     `json:"open_paise"`
+	ReceivedPaise      int64     `json:"received_paise"`
+	CreditAppliedPaise int64     `json:"credit_applied_paise"`
+	OutstandingPaise   int64     `json:"outstanding_paise"`
+	Status             string    `json:"status"`
+	DaysPastDue        int       `json:"days_past_due"`
+	Bucket             string    `json:"bucket,omitzero"`
+	ImportID           string    `json:"import_id"`
+	CreatedAt          time.Time `json:"created_at"`
 	// MissingFields is the entry's gaps; never null.
 	MissingFields []completeness.Gap `json:"missing_fields"`
 }

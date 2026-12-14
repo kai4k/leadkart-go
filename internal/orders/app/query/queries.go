@@ -165,15 +165,13 @@ func taxLinesView(lines []invoice.TaxLine) []TaxLineView {
 
 // PaymentView is the read projection of a Payment aggregate.
 type PaymentView struct {
-	ID string
-	// OrderID or OpeningReceivableID is what the receipt pays (exactly one is set).
-	OrderID             string
-	OpeningReceivableID string
-	Kind                string
-	Method              string
-	AmountPaise         int64
-	ExternalReference   string
-	ReceivedAt          time.Time
+	ID                string
+	OrderID           string
+	Kind              string
+	Method            string
+	AmountPaise       int64
+	ExternalReference string
+	ReceivedAt        time.Time
 }
 
 func lineItemsView(items []quotation.LineItem) []LineItemView {
@@ -389,12 +387,12 @@ type ListPaymentsByOrderQuery struct {
 // ListPaymentsByOrderHandler runs the payments read.
 type ListPaymentsByOrderHandler struct {
 	orders   OrderLoader
-	payments PaymentReadModel
+	payments PaymentLoader
 	leads    LeadSource
 }
 
 // NewListPaymentsByOrderHandler wires the handler.
-func NewListPaymentsByOrderHandler(orders OrderLoader, payments PaymentReadModel, leads LeadSource) ListPaymentsByOrderHandler {
+func NewListPaymentsByOrderHandler(orders OrderLoader, payments PaymentLoader, leads LeadSource) ListPaymentsByOrderHandler {
 	if orders == nil || payments == nil || leads == nil {
 		panic("query: NewListPaymentsByOrderHandler orders, payments and leads required")
 	}
@@ -421,7 +419,7 @@ func (h ListPaymentsByOrderHandler) Handle(ctx context.Context, q ListPaymentsBy
 // paymentViewOf maps a Payment aggregate to its read model.
 func paymentViewOf(p *payment.Payment) PaymentView {
 	return PaymentView{
-		ID: p.ID().String(), OrderID: p.OrderID().String(), OpeningReceivableID: p.OpeningReceivableID().String(),
+		ID: p.ID().String(), OrderID: p.OrderID().String(),
 		Kind: p.Kind().String(), Method: p.Method().String(), AmountPaise: p.AmountPaise(),
 		ExternalReference: p.ExternalReference(), ReceivedAt: p.ReceivedAt(),
 	}

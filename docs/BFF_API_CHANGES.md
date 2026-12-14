@@ -1305,6 +1305,15 @@ A supplier's credit (money a payment holds on account, an opening credit importe
   - Doc fix: `/purchase/suppliers/{supplierId}/ledger-entries` was documented as gated `purchase.suppliers.read`; its gate is (and was) `purchase.bills.read` or `purchase.payments.read`.
 - **What the web must do.** Send `applications` with `target_kind` from the payment form; replace "apply advance" with `POST /purchase/credit-applications` (offer a source's credit against the supplier's open bills, oldest first), refresh from the answer (204: refetch nothing, show saved); offer Undo on an application (`/reversals`, ask a reason) and Cancel on a payment (`/cancellations`, ask a reason); show a cancelled payment struck through with its reason, and `applied_paise` / `on_account_paise` on it; switch on the codes above and map `errors["applications[i]...."]` to the line. List a source's, a target's or a supplier's applications from `GET /purchase/credit-applications` (offer Undo on a row without `reversed_by_id` that reverses nothing), and offer a supplier's credits from `GET /purchase/suppliers/{supplierId}/credits`.
 
+## 5ae. Apply credit on the customer side: receipts and credit applications (branch `feat/apply-credit-orders`, 2026-12-15; apply-credit spec, owner approved 2026-12-14)
+
+A customer's money is about to be recorded as receipts and set against invoices and opening bills by credit applications, as 5ad does for suppliers. The routes follow in later commits of this branch; the first one retires the hand payment on an opening receivable (pre-launch, no shim):
+
+- **Breaking: `POST /orders/opening-receivables/{openingReceivableId}/payments` is retired** (now 404). An opening bill is settled by applying a receipt or a credit to it, never by a payment row of its own.
+- **`PaymentDto` loses `opening_receivable_id`**; `order_id` is required again (a payment always pays an order).
+- **`OpeningReceivableDto` loses `payments`.** `received_paise` stays; it is 0 until credit applications land.
+- **Retired code.** `on_account_not_payable` is no longer answered by any orders route (purchase retired it in 5ad).
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

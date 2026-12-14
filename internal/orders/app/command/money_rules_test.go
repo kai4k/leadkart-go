@@ -20,8 +20,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable/openingreceivabletest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -243,7 +241,7 @@ func TestRecordPayment_TokenKindIsRefused(t *testing.T) {
 	t.Parallel()
 	tid := tenant.ID(uuid.NewString())
 	payments := paymenttest.NewFakeRepository()
-	h := command.NewRecordPaymentHandler(ordertest.NewFakeRepository(), openingreceivabletest.NewFakeRepository(), payments, now, payID)
+	h := command.NewRecordPaymentHandler(ordertest.NewFakeRepository(), payments, now, payID)
 
 	_, err := h.Handle(t.Context(), command.RecordPaymentCommand{
 		TenantID: tid, OrderID: oID(), Kind: string(payment.KindToken), Method: "upi", AmountPaise: 100,
@@ -262,7 +260,7 @@ func TestRecordPayment_UnknownOrderIsRefusedAndWritesNothing(t *testing.T) {
 	orders := ordertest.NewFakeRepository()
 	payments := paymenttest.NewFakeRepository()
 	otherTenantsOrder := seedOrderRow(t, orders, tenant.ID(uuid.NewString()))
-	h := command.NewRecordPaymentHandler(orders, openingreceivabletest.NewFakeRepository(), payments, now, payID)
+	h := command.NewRecordPaymentHandler(orders, payments, now, payID)
 
 	for name, orderID := range map[string]order.ID{"unknown id": oID(), "another tenant's order": otherTenantsOrder} {
 		_, err := h.Handle(t.Context(), command.RecordPaymentCommand{
@@ -270,70 +268,6 @@ func TestRecordPayment_UnknownOrderIsRefusedAndWritesNothing(t *testing.T) {
 			RecordedByMembership: membership.ID(uuid.NewString()),
 		})
 		require.ErrorIs(t, err, order.ErrNotFound, name)
-	}
-	require.Empty(t, payments.Store)
-}
-
-// An opening receivable takes receipts like an invoice's order (ruling 17): the payment names the
-// opening, never an order; an unknown opening (or another company's) is refused and nothing is written.
-func TestRecordPayment_AgainstAnOpeningReceivable_Unit(t *testing.T) {
-	t.Parallel()
-	tid := tenant.ID(uuid.NewString())
-	openings := openingreceivabletest.NewFakeRepository()
-	payments := paymenttest.NewFakeRepository()
-	o, err := openingreceivable.New(openingreceivable.NewInput{
-		ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: uuid.NewString(), Kind: openingreceivable.KindBill,
-		Number: "OLD-1", BillDate: now(), OpenPaise: 250000, ImportID: uuid.NewString(), Actor: membership.ID(uuid.NewString()), Now: now(),
-	})
-	require.NoError(t, err)
-	require.NoError(t, openings.AddMany(t.Context(), tid, []*openingreceivable.OpeningReceivable{o}))
-	h := command.NewRecordPaymentHandler(ordertest.NewFakeRepository(), openings, payments, now, payID)
-
-	res, err := h.Handle(t.Context(), command.RecordPaymentCommand{
-		TenantID: tid, OpeningReceivableID: o.ID(), Kind: "full", Method: "neft", AmountPaise: 100000,
-		RecordedByMembership: membership.ID(uuid.NewString()),
-	})
-	require.NoError(t, err)
-	got := payments.Store[res.PaymentID]
-	require.Equal(t, o.ID(), got.OpeningReceivableID())
-	require.Empty(t, got.OrderID())
-
-	for name, cmd := range map[string]command.RecordPaymentCommand{
-		"unknown opening":           {TenantID: tid, OpeningReceivableID: openingreceivable.ID(uuid.NewString())},
-		"another company's opening": {TenantID: tenant.ID(uuid.NewString()), OpeningReceivableID: o.ID()},
-	} {
-		cmd.Kind, cmd.Method, cmd.AmountPaise, cmd.RecordedByMembership = "full", "upi", 100, membership.ID(uuid.NewString())
-		_, err := h.Handle(t.Context(), cmd)
-		require.ErrorIs(t, err, openingreceivable.ErrNotFound, name)
-	}
-	_, err = h.Handle(t.Context(), command.RecordPaymentCommand{
-		TenantID: tid, OrderID: oID(), OpeningReceivableID: o.ID(), Kind: "full", Method: "upi", AmountPaise: 100,
-		RecordedByMembership: membership.ID(uuid.NewString()),
-	})
-	require.ErrorIs(t, err, payment.ErrInvalid, "a payment pays an order or an opening, never both")
-	require.Len(t, payments.Store, 1)
-}
-
-// An on-account receipt of the old books is a credit on the customer's account: no receipt or refund is
-// ever allocated to it (applying it to a bill after the cut-over is a later feature); nothing is written.
-func TestRecordPayment_RefusesAnOnAccountReceipt_Unit(t *testing.T) {
-	t.Parallel()
-	tid := tenant.ID(uuid.NewString())
-	openings := openingreceivabletest.NewFakeRepository()
-	payments := paymenttest.NewFakeRepository()
-	o, err := openingreceivable.New(openingreceivable.NewInput{
-		ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: uuid.NewString(), Kind: openingreceivable.KindOnAccount,
-		BillDate: now(), OpenPaise: -250000, ImportID: uuid.NewString(), Actor: membership.ID(uuid.NewString()), Now: now(),
-	})
-	require.NoError(t, err)
-	require.NoError(t, openings.AddMany(t.Context(), tid, []*openingreceivable.OpeningReceivable{o}))
-	h := command.NewRecordPaymentHandler(ordertest.NewFakeRepository(), openings, payments, now, payID)
-	for _, kind := range []string{"full", "refund"} {
-		_, err := h.Handle(t.Context(), command.RecordPaymentCommand{
-			TenantID: tid, OpeningReceivableID: o.ID(), Kind: kind, Method: "neft", AmountPaise: 100,
-			RecordedByMembership: membership.ID(uuid.NewString()),
-		})
-		require.ErrorIs(t, err, openingreceivable.ErrOnAccount, kind)
 	}
 	require.Empty(t, payments.Store)
 }

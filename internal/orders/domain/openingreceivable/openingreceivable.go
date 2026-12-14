@@ -69,10 +69,6 @@ const (
 // IsValid reports whether k is in the closed set.
 func (k Kind) IsValid() bool { return k == KindBill || k == KindDifference || k == KindOnAccount }
 
-// ErrOnAccount is a payment allocated to an on-account entry (409): it is a credit on the customer's
-// account, and applying it to a bill after the cut-over is a later feature.
-var ErrOnAccount = errors.New("openingreceivable: an on-account entry takes no payment")
-
 // NewInput is the constructor input.
 type NewInput struct {
 	ID             ID
@@ -211,15 +207,6 @@ func checkOnAccount(in NewInput) error {
 		return fmt.Errorf("%w: an on-account receipt is a credit: open_paise must be below zero", ErrInvalid)
 	case !in.DueOn.IsZero() || in.TermsDays != 0 || in.BillAmountPaise != nil:
 		return fmt.Errorf("%w: an on-account receipt has no due date, terms or bill amount", ErrInvalid)
-	}
-	return nil
-}
-
-// CanTakePayment reports whether a payment may be allocated to the entry: never to an on-account
-// receipt ([ErrOnAccount]); a bill, a difference and an opening credit take one (ruling 17).
-func (o *OpeningReceivable) CanTakePayment() error {
-	if o.kind == KindOnAccount {
-		return fmt.Errorf("%w: %s", ErrOnAccount, o.id)
 	}
 	return nil
 }

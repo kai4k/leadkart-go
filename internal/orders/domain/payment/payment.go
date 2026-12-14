@@ -1,7 +1,6 @@
 // Package payment owns the [Payment] aggregate: the immutable receipt for a
-// single payment event against an order or an opening receivable (BRD §6.4, ADR 0063;
-// workbook importer ruling 17: an opening receivable takes receipts and refunds, never a cheque's
-// clearance).
+// single payment event against an order (BRD §6.4, ADR 0063). Money for an opening receivable is a
+// receipt applied to it (apply credit), never a payment.
 //
 // Kinds (see [Kind]): "token" (upfront deposit, BRD §6.4 step 4), "full"
 // (balance at completion, step 10), "refund" (returned post-cancellation,
@@ -25,7 +24,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
@@ -130,7 +128,6 @@ type Payment struct {
 	id                   ID
 	tenantID             tenant.ID
 	orderID              order.ID
-	openingReceivableID  openingreceivable.ID
 	kind                 Kind
 	method               Method
 	amountPaise          int64
@@ -145,12 +142,9 @@ type Payment struct {
 
 // NewInput is the ctor input.
 type NewInput struct {
-	ID       ID
-	TenantID tenant.ID
-	OrderID  order.ID
-	// OpeningReceivableID is the opening receivable the receipt pays instead of an order: exactly one of
-	// OrderID and OpeningReceivableID is set.
-	OpeningReceivableID  openingreceivable.ID
+	ID                   ID
+	TenantID             tenant.ID
+	OrderID              order.ID
 	Kind                 Kind
 	Method               Method
 	AmountPaise          int64
@@ -174,8 +168,8 @@ func New(in NewInput) (*Payment, error) {
 	if in.TenantID == "" {
 		return nil, fmt.Errorf("%w: tenant_id required", ErrInvalid)
 	}
-	if err := checkTarget(in); err != nil {
-		return nil, err
+	if in.OrderID == "" {
+		return nil, fmt.Errorf("%w: order_id required", ErrInvalid)
 	}
 	if !in.Kind.IsValid() {
 		return nil, fmt.Errorf("%w: kind %q not in catalogue", ErrInvalid, in.Kind)
@@ -215,7 +209,6 @@ func New(in NewInput) (*Payment, error) {
 		id:                   in.ID,
 		tenantID:             in.TenantID,
 		orderID:              in.OrderID,
-		openingReceivableID:  in.OpeningReceivableID,
 		kind:                 in.Kind,
 		method:               in.Method,
 		amountPaise:          in.AmountPaise,
@@ -234,7 +227,6 @@ type Snapshot struct {
 	ID                   ID
 	TenantID             tenant.ID
 	OrderID              order.ID
-	OpeningReceivableID  openingreceivable.ID
 	Kind                 Kind
 	Method               Method
 	AmountPaise          int64
@@ -253,7 +245,6 @@ func UnmarshalFromDB(s Snapshot) *Payment {
 		id:                   s.ID,
 		tenantID:             s.TenantID,
 		orderID:              s.OrderID,
-		openingReceivableID:  s.OpeningReceivableID,
 		kind:                 s.Kind,
 		method:               s.Method,
 		amountPaise:          s.AmountPaise,
@@ -281,11 +272,8 @@ func (p *Payment) ID() ID { return p.id }
 // TenantID returns the owning tenant.
 func (p *Payment) TenantID() tenant.ID { return p.tenantID }
 
-// OrderID returns the linked order ("" for a receipt against an opening receivable).
+// OrderID returns the linked order.
 func (p *Payment) OrderID() order.ID { return p.orderID }
-
-// OpeningReceivableID returns the opening receivable the receipt pays ("" for an order's payment).
-func (p *Payment) OpeningReceivableID() openingreceivable.ID { return p.openingReceivableID }
 
 // Kind returns the payment class.
 func (p *Payment) Kind() Kind { return p.kind }
@@ -311,20 +299,3 @@ func (p *Payment) RecordedAt() time.Time { return p.recordedAt }
 
 // RecordedByMembership returns the operator.
 func (p *Payment) RecordedByMembership() membership.ID { return p.recordedByMembership }
-
-// checkTarget refuses a payment that names no target or both: it pays an order, or an opening
-// receivable. A payment of an opening is a receipt (full) or a refund, never a token, a cheque return
-// or a cheque's clearance (ruling 17: openings take payments, not cheque allocations).
-func checkTarget(in NewInput) error {
-	switch {
-	case (in.OrderID == "") == (in.OpeningReceivableID == ""):
-		return fmt.Errorf("%w: exactly one of order_id and opening_receivable_id", ErrInvalid)
-	case in.OpeningReceivableID == "":
-		return nil
-	case in.Kind != KindFull && in.Kind != KindRefund:
-		return fmt.Errorf("%w: an opening receivable takes a full payment or a refund, not %q", ErrInvalid, in.Kind)
-	case in.ChequeID != "":
-		return fmt.Errorf("%w: an opening receivable takes no cheque clearance", ErrInvalid)
-	}
-	return nil
-}

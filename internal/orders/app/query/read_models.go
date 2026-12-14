@@ -37,10 +37,9 @@ type InvoiceLoader interface {
 	GetByOrderID(ctx context.Context, tenantID tenant.ID, orderID order.ID) (*invoice.Invoice, error)
 }
 
-// PaymentReadModel lists the payments an order or an opening receivable took.
-type PaymentReadModel interface {
+// PaymentLoader lists the payments an order took.
+type PaymentLoader interface {
 	ListByOrder(ctx context.Context, tenantID tenant.ID, orderID order.ID) ([]*payment.Payment, error)
-	ListByOpeningReceivable(ctx context.Context, tenantID tenant.ID, id openingreceivable.ID) ([]*payment.Payment, error)
 }
 
 // CreditNoteLoader lists the credit notes of an invoice.

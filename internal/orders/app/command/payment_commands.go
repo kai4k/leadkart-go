@@ -8,7 +8,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 )
@@ -19,14 +18,11 @@ import (
 var ErrTokenPaymentRoute = errors.New("orders record_payment: token payments go through the token-payment route")
 
 // RecordPaymentCommand records a balance / full / refund receipt against an
-// order (the token receipt has its own command that also advances the order),
-// or against an opening receivable (ruling 17: openings take payments).
+// order (the token receipt has its own command that also advances the order).
 // Append-only — no order transition.
 type RecordPaymentCommand struct {
-	TenantID tenant.ID
-	// OrderID or OpeningReceivableID names what the receipt pays: exactly one.
+	TenantID             tenant.ID
 	OrderID              order.ID
-	OpeningReceivableID  openingreceivable.ID
 	Kind                 string
 	Method               string
 	AmountPaise          int64
@@ -44,28 +40,25 @@ type RecordPaymentResult struct {
 // RecordPaymentHandler records a payment receipt.
 type RecordPaymentHandler struct {
 	orders       order.Repository
-	openings     openingreceivable.Repository
 	payments     payment.Repository
 	now          func() time.Time
 	newPaymentID func() payment.ID
 }
 
-// NewRecordPaymentHandler wires the handler. orders and openings answer one question only:
-// does the order (or the opening receivable) exist in the caller's tenant.
-func NewRecordPaymentHandler(orders order.Repository, openings openingreceivable.Repository, payments payment.Repository, now func() time.Time, newPaymentID func() payment.ID) RecordPaymentHandler {
+// NewRecordPaymentHandler wires the handler. orders answers one question only:
+// does the order exist in the caller's tenant.
+func NewRecordPaymentHandler(orders order.Repository, payments payment.Repository, now func() time.Time, newPaymentID func() payment.ID) RecordPaymentHandler {
 	if now == nil {
 		panic("NewRecordPaymentHandler requires a clock")
 	}
-	return RecordPaymentHandler{orders: orders, openings: openings, payments: payments, now: now, newPaymentID: newPaymentID}
+	return RecordPaymentHandler{orders: orders, payments: payments, now: now, newPaymentID: newPaymentID}
 }
 
 // Handle records the payment, returning [payment.ErrAlreadyExistsForExternalReference]
-// on a duplicate external reference (webhook idempotency), [order.ErrNotFound]
-// when the order does not exist in the tenant, and [openingreceivable.ErrNotFound]
-// when the opening receivable does not, [openingreceivable.ErrOnAccount] when it is an on-account
-// receipt (it takes no payment): the read answers the typed 404 before the
-// insert (the foreign keys are only the last guard). An order or an opening is
-// never deleted, so the read needs no lock and no shared transaction with the insert.
+// on a duplicate external reference (webhook idempotency) and [order.ErrNotFound]
+// when the order does not exist in the tenant: the read answers the typed 404 before
+// the insert (the foreign key is only the last guard). An order is never deleted, so
+// the read needs no lock and no shared transaction with the insert.
 func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentCommand) (RecordPaymentResult, error) {
 	if cmd.TenantID == "" {
 		return RecordPaymentResult{}, errors.New("orders record_payment: tenant id required")
@@ -77,7 +70,7 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 		// a cheque_return is written by a cheque's bounce after clearance, never recorded by hand
 		return RecordPaymentResult{}, fmt.Errorf("orders record_payment: %w: kind %q is written by the cheque bounce", payment.ErrInvalid, cmd.Kind)
 	}
-	if err := h.requireTarget(ctx, cmd); err != nil {
+	if _, err := h.orders.GetByID(ctx, cmd.TenantID, cmd.OrderID); err != nil {
 		return RecordPaymentResult{}, fmt.Errorf("orders record_payment: %w", err)
 	}
 	received := cmd.ReceivedAt
@@ -88,7 +81,6 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 		ID:                   h.newPaymentID(),
 		TenantID:             cmd.TenantID,
 		OrderID:              cmd.OrderID,
-		OpeningReceivableID:  cmd.OpeningReceivableID,
 		Kind:                 payment.Kind(cmd.Kind),
 		Method:               payment.Method(cmd.Method),
 		AmountPaise:          cmd.AmountPaise,
@@ -105,23 +97,4 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 		return RecordPaymentResult{}, fmt.Errorf("orders record_payment: %w", err)
 	}
 	return RecordPaymentResult{PaymentID: p.ID()}, nil
-}
-
-// requireTarget reads what the receipt pays: the order, or the opening receivable. Naming both or
-// neither is the payment's own refusal ([payment.ErrInvalid]), so it is left to the aggregate. An
-// on-account receipt takes no payment ([openingreceivable.ErrOnAccount]).
-func (h RecordPaymentHandler) requireTarget(ctx context.Context, cmd RecordPaymentCommand) error {
-	switch {
-	case (cmd.OrderID == "") == (cmd.OpeningReceivableID == ""):
-		return nil
-	case cmd.OpeningReceivableID != "":
-		o, err := h.openings.GetByID(ctx, cmd.TenantID, cmd.OpeningReceivableID)
-		if err != nil {
-			return err
-		}
-		return o.CanTakePayment() // never an on-account receipt
-	default:
-		_, err := h.orders.GetByID(ctx, cmd.TenantID, cmd.OrderID)
-		return err
-	}
 }
