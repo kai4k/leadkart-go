@@ -49,9 +49,9 @@ type HomeDispatchCountsRow struct {
 // both read exactly those) and lists its rows through
 // the partial index of each row's statuses, in the listed order (idx_cn_tenant_road_expected,
 // idx_cn_tenant_waiting_created): bounded by its live work, never its history. A scope counts its leads'
-// open notes through idx_cn_tenant_lead_open (the company and the leads fixed) and lists its rows by naming
-// each lead's road or waiting notes by the lead, in the listed order (idx_cn_tenant_lead_road, idx_cn_tenant_lead_waiting;
-// the company checked outside; lane ST).
+// open notes through idx_cn_tenant_lead_open (the company and the leads fixed) and lists its rows one lead at
+// a time, each lead's road or waiting notes in the listed order (idx_cn_tenant_lead_road,
+// idx_cn_tenant_lead_waiting; lane ST).
 // What waits to be sent (a note still pending, being dispatched, or whose last attempt failed) and what is on the road, with how many of each are late: a waiting
 // note is late once it has waited past send_cutoff, a note on the road once its expected
 // delivery date is before now. The whole company.
@@ -202,11 +202,11 @@ type HomeRoadRowsOfLeadsRow struct {
 	CreatedAt          pgtype.Timestamptz
 }
 
-// HomeRoadRows inside a restricted scope: the notes of the given customer leads. Each lead's open notes are
-// named by the lead alone in a LATERAL (idx_cn_tenant_lead_road, walked in the listed order to at most row_limit;
-// the company is checked outside it, as a row named by its key is), and the rows are the earliest of those:
-// bounded by the scope's open notes under a custom and a generic plan alike, never a walk of the company's
-// road filtered by lead (lane ST). DISTINCT keeps "= ANY"'s de-duplication.
+// HomeRoadRows inside a restricted scope: the notes of the given customer leads. Each lead's notes on the road
+// are read in a LATERAL through idx_cn_tenant_lead_road, the lead's road in the listed order, at most row_limit
+// of them, and the rows are the earliest of those: bounded by the scope's open notes under a custom and a
+// generic plan alike, never a walk of the company's road filtered by lead (lane ST). DISTINCT keeps "= ANY"'s
+// de-duplication.
 func (q *Queries) HomeRoadRowsOfLeads(ctx context.Context, arg HomeRoadRowsOfLeadsParams) ([]HomeRoadRowsOfLeadsRow, error) {
 	rows, err := q.db.Query(ctx, homeRoadRowsOfLeads, arg.LeadIds, arg.TenantID, arg.RowLimit)
 	if err != nil {
