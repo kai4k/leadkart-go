@@ -12,10 +12,20 @@
 --     (idx_orders_cheques_tenant_state), the Home's live work.
 --
 -- A requester and a customer belong to one company, so the column determines tenant_id: the functional dependency
--- and the most common pairs let the planner price the set as its own rows. A company's customers are many and
--- alike (hundreds of leads each with its cheque history), more than the default 100 most common pairs hold, so
--- the cheques' statistic keeps 1,000. Proven by TestApprovalBoxes_UseTheirIndexesUnderCustomAndGenericPlans and
--- TestHomeCheques_Statements_UseTheirIndexes beside a tail of 5,000 companies.
+-- and the most common pairs let the planner price the set as its own rows.
+--
+-- The cheques' statistic keeps 500 most common pairs (lane ST fix round 1, measured, not assumed). The gate's seed
+-- is 5 companies of 20,000 cheques over 100 customers each: 500 heavy (company, customer) pairs. A rep's totals
+-- then choose between near equals (the scope's cheque history, about 8,000, against the company's cheques in play,
+-- about 4,000), and only exact pair counts keep the choice: the default 100 pairs failed the gate 8 runs in 10, 250
+-- pairs 1 in 20, 500 pairs none in 30 (and 1,000, the first value, none in 9). The cost: ANALYZE samples 300 rows
+-- per unit of the largest statistics target on the table, so every ANALYZE and autovacuum ANALYZE of orders.cheques
+-- now samples 150,000 rows instead of 30,000 and keeps a 500-entry list per statistic. In production, among many
+-- companies of hundreds of customers each, no such list holds the pairs: the planner prices a scope through the
+-- functional dependency, which the gate cannot model, and the restricted Home totals may then read the scope's
+-- cheque history (bounded by the scope) where the seed reads the cheques in play. Proven by
+-- TestApprovalBoxes_UseTheirIndexesUnderCustomAndGenericPlans and TestHomeCheques_Statements_UseTheirIndexes beside
+-- a tail of 5,000 companies.
 --
 -- Statistics, not data: nothing is backfilled. They are gathered by ANALYZE; in production autovacuum's ANALYZE
 -- keeps them, as it keeps the column statistics.
@@ -29,7 +39,7 @@ CREATE STATISTICS orders.st_approval_requests_tenant_requester (dependencies, mc
 
 CREATE STATISTICS orders.st_cheques_tenant_customer (dependencies, mcv)
     ON tenant_id, customer_lead_id FROM orders.cheques;
-ALTER STATISTICS orders.st_cheques_tenant_customer SET STATISTICS 1000;
+ALTER STATISTICS orders.st_cheques_tenant_customer SET STATISTICS 500;
 -- +goose StatementEnd
 
 -- +goose Down
