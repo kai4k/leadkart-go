@@ -385,8 +385,8 @@ type ReceivableDto struct {
 
 // OpeningReceivableDto is one opening receivable (GET /orders/opening-receivables/{id}): what the customer
 // owed at the cut-over, from the old books, with what was received since and what is still owed after
-// the cover of the customer's opening credits (credit_applied_paise, preflight m16), the due status on the
-// business date and its payments. A credit (open_paise < 0) has no bucket: it is never aged.
+// the cover of the customer's opening credits (credit_applied_paise, preflight m16) and the due status on
+// the business date. A credit (open_paise < 0) has no bucket: it is never aged.
 // customer_phone_e164 is absent for a customer imported without a phone (workbook importer). missing_fields
 // names a bill imported without its number (bill_number; PATCH fills it once). An on-account receipt's status
 // is on_account: a credit, never due and never paid.

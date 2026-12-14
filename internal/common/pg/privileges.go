@@ -100,10 +100,12 @@ func TablePrivilegeExceptions() map[string][]string {
 		"inventory.stock_requests": {"SELECT", "INSERT"},
 		// An application of credit is never rewritten or deleted: an undo is a reversal row (ADR 0071, apply credit).
 		"purchase.credit_applications": {"SELECT", "INSERT"},
-		// A receipt is cancelled, never deleted; an application of customer credit is never rewritten or deleted
-		// (ADR 0071, apply credit).
-		"orders.receipts":            {"SELECT", "INSERT", "UPDATE"},
-		"orders.credit_applications": {"SELECT", "INSERT"},
+		// A receipt is cancelled, never deleted; an application of customer credit, an advance refund and an order's cancel
+		// settlement are never rewritten or deleted (ADR 0071, apply credit).
+		"orders.receipts":                 {"SELECT", "INSERT", "UPDATE"},
+		"orders.credit_applications":      {"SELECT", "INSERT"},
+		"orders.advance_refunds":          {"SELECT", "INSERT"},
+		"orders.order_cancel_settlements": {"SELECT", "INSERT"},
 	}
 }
 

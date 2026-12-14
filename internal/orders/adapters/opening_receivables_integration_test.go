@@ -220,8 +220,10 @@ func TestReceivables_OpeningCreditCoversTheOldestOpeningsFirst(t *testing.T) {
 	}
 }
 
-// Review m4: an overpaid order is ignored as it always has been. It is not refused; the excess is not a
-// credit: it nets nothing, covers no opening, and the overpaid invoice is neither listed nor aged.
+// Review m4: an overpaid order is not refused, and the interim readers (the receivables list, exposure, the
+// accounts list, the Home) ignore its excess: it nets nothing, covers no opening, and the overpaid invoice is
+// neither listed nor aged. That holds until T11/T12 move these readers to orders.customer_credit_to_apply_paise,
+// which counts an overpaid invoice (outstanding below zero) as credit to apply.
 func TestRecordPayment_AnOverpaidOrderCoversNoOpening(t *testing.T) {
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)

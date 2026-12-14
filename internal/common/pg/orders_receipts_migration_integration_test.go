@@ -46,16 +46,16 @@ var receiptSeq atomic.Int64
 
 // receiptRow is one receipt's values a test varies; the rest are fixed and valid.
 type receiptRow struct {
-	tenant, customer   string
-	amount, onAccount  int64
-	order              any // uuid text, or nil
-	earmark, reference string
-	method             string
+	tenant, customer            string
+	amount, onAccount, refunded int64
+	order, from                 any // uuid text, or nil
+	earmark, reason, reference  string
+	method                      string
 }
 
 const insertReceipt = `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, reference, received_on,
-	on_account_paise, order_id, earmark, created_at, created_by_membership_id)
-	VALUES ($1, $2, $3, $4, $5, $6, $7, '2026-12-14', $8, $9, $10, now(), $11)`
+	on_account_paise, refunded_paise, order_id, from_order_id, earmark, earmark_reason, created_at, created_by_membership_id)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, '2026-12-14', $8, $9, $10, $11, $12, $13, now(), $14)`
 
 func (r receiptRow) args(id string) []any {
 	earmark, method := r.earmark, r.method
@@ -65,7 +65,8 @@ func (r receiptRow) args(id string) []any {
 	if method == "" {
 		method = "neft"
 	}
-	return []any{id, r.tenant, receiptSeq.Add(1), r.customer, r.amount, method, r.reference, r.onAccount, r.order, earmark, uuid.NewString()}
+	return []any{id, r.tenant, receiptSeq.Add(1), r.customer, r.amount, method, r.reference, r.onAccount, r.refunded, r.order, r.from,
+		earmark, r.reason, uuid.NewString()}
 }
 
 // add writes the receipt as the owner (foreign keys skipped: the order it names is not the point) and returns its id.
@@ -76,28 +77,32 @@ func (r receiptRow) add(ctx context.Context, t *testing.T, db *sql.DB) string {
 	return id
 }
 
-// refused writes the receipt as the owner with the foreign keys skipped and answers the failure.
-func (r receiptRow) refused(ctx context.Context, t *testing.T, db *sql.DB) error {
+// insertErr writes the receipt as the owner with the foreign keys skipped and answers the outcome: nil when accepted.
+func (r receiptRow) insertErr(ctx context.Context, t *testing.T, db *sql.DB) error {
 	t.Helper()
 	return ownerErr(ctx, t, db, insertReceipt, r.args(uuid.NewString())...)
 }
 
-// requireRefused fails unless err is the SQLSTATE want naming constraint.
+// requireRefused fails unless err is the SQLSTATE want naming constraint (quoted, as Postgres names it: a name that
+// is the tail of another never matches it).
 func requireRefused(t *testing.T, what string, err error, want, constraint string) {
 	t.Helper()
 	if err == nil {
 		t.Errorf("%s: accepted, want SQLSTATE %s naming %s", what, want, constraint)
 		return
 	}
-	if got := stateOf(t, err); got != want || !strings.Contains(err.Error(), constraint) {
+	if got := stateOf(t, err); got != want || !strings.Contains(err.Error(), `"`+constraint+`"`) {
 		t.Errorf("%s: SQLSTATE %s (%v), want %s naming %s", what, got, err, want, constraint)
 	}
 }
 
-// A receipt's stored settlement holds its arithmetic: what is on account is 0..amount; an earmark names an order and
-// an order is named only by an earmark; a held earmark keeps the whole amount; a cancelled receipt is whole and
-// carries a reason and exactly one author (a member, or the operator's person: ADR 0080). A non-empty reference is
-// the company's once. The application role may insert and update a receipt, never delete one (ADR 0071).
+// A receipt's stored settlement holds its arithmetic: what is on account and what is refunded never exceed the
+// amount; an earmark names an order and an order is named only by an earmark; a pending or held earmark keeps the
+// whole amount; a released one says why, and only it; an order transfer names the order it came from and is never a
+// token; a cancelled receipt is whole, unrefunded, and carries a reason and exactly one author (a member, or the
+// operator's person: ADR 0080). A non-empty reference is the company's once, except a transfer's (the source order's
+// number may repeat). The application role may insert and update a receipt, never delete one (ADR 0071). The number
+// series takes `receipt` and `refund`, and no unknown kind.
 func TestOrdersReceiptsMigration_ReceiptChecks(t *testing.T) {
 	ctx, db, conn := receiptsDB(t)
 	tenant, customer, order := uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -112,32 +117,64 @@ func TestOrdersReceiptsMigration_ReceiptChecks(t *testing.T) {
 		name, want, constraint string
 		row                    receiptRow
 	}{
-		{"held with less than the whole on account", "23514", "orders_receipts_held_whole_check",
+		{"held with less than the whole on account", "23514", "orders_receipts_earmarked_whole_check",
 			with(func(r *receiptRow) { r.order, r.earmark, r.onAccount = order, "held", 3000 })},
+		{"pending with less than the whole on account", "23514", "orders_receipts_earmarked_whole_check",
+			with(func(r *receiptRow) { r.order, r.earmark, r.onAccount = order, "pending", 3000 })},
 		{"an order without an earmark", "23514", "orders_receipts_earmark_order_check", with(func(r *receiptRow) { r.order = order })},
 		{"an earmark without an order", "23514", "orders_receipts_earmark_order_check", with(func(r *receiptRow) { r.earmark = "applied" })},
+		{"released without a reason", "23514", "orders_receipts_earmark_reason_check",
+			with(func(r *receiptRow) { r.order, r.earmark = order, "released" })},
+		{"a reason on a held receipt", "23514", "orders_receipts_earmark_reason_check",
+			with(func(r *receiptRow) { r.order, r.earmark, r.reason = order, "held", "order_cancelled" })},
+		{"a reason outside the list", "23514", "receipts_earmark_reason_check",
+			with(func(r *receiptRow) { r.order, r.earmark, r.reason = order, "released", "changed_mind" })},
 		{"more on account than the amount", "23514", "orders_receipts_on_account_check", with(func(r *receiptRow) { r.onAccount = 8001 })},
 		{"less than nothing on account", "23514", "orders_receipts_on_account_check", with(func(r *receiptRow) { r.onAccount = -1 })},
+		{"on account and refunded above the amount", "23514", "orders_receipts_on_account_check",
+			with(func(r *receiptRow) { r.onAccount, r.refunded = 5000, 4000 })},
+		{"less than nothing refunded", "23514", "orders_receipts_on_account_check", with(func(r *receiptRow) { r.onAccount, r.refunded = 0, -1 })},
 		{"a cheque (it goes to the register)", "23514", "receipts_method_check", with(func(r *receiptRow) { r.method = "cheque" })},
-		{"an earmark outside the list", "23514", "receipts_earmark_check", with(func(r *receiptRow) { r.order, r.earmark = order, "token" })},
+		{"an earmark outside the list", "23514", "receipts_earmark_check", with(func(r *receiptRow) { r.order, r.earmark = order, "lifted" })},
+		{"an order transfer from no order", "23514", "orders_receipts_transfer_check", with(func(r *receiptRow) { r.method = "order_transfer" })},
+		{"a upi receipt from an order", "23514", "orders_receipts_transfer_check", with(func(r *receiptRow) { r.method, r.from = "upi", order })},
+		{"an order transfer as a token", "23514", "orders_receipts_transfer_check",
+			with(func(r *receiptRow) {
+				r.method, r.from, r.order, r.earmark = "order_transfer", uuid.NewString(), order, "pending"
+			})},
 	} {
-		requireRefused(t, c.name, c.row.refused(ctx, t, db), c.want, c.constraint)
+		requireRefused(t, c.name, c.row.insertErr(ctx, t, db), c.want, c.constraint)
 	}
-	for _, ok := range []receiptRow{
+	for _, accepted := range []receiptRow{
+		with(func(r *receiptRow) { r.order, r.earmark = order, "pending" }),
 		with(func(r *receiptRow) { r.order, r.earmark = order, "held" }),
 		with(func(r *receiptRow) { r.order, r.earmark, r.onAccount = order, "applied", 0 }),
-		with(func(r *receiptRow) { r.order, r.earmark = order, "lifted" }),
+		with(func(r *receiptRow) { r.order, r.earmark, r.reason = order, "released", "order_cancelled" }),
+		with(func(r *receiptRow) { r.order, r.earmark, r.reason = order, "released", "token_already_recorded" }),
+		with(func(r *receiptRow) { r.order, r.earmark, r.reason = order, "released", "order_not_awaiting_token" }),
+		with(func(r *receiptRow) { r.order, r.earmark, r.reason = order, "released", "receipt_cancelled" }),
 		with(func(r *receiptRow) { r.onAccount = 0 }),
+		with(func(r *receiptRow) { r.onAccount, r.refunded = 5000, 3000 }),
+		with(func(r *receiptRow) { r.method, r.from = "order_transfer", order }),
 	} {
-		if err := ok.refused(ctx, t, db); err != nil {
-			t.Errorf("%+v: %v, want accepted", ok, err)
+		if err := accepted.insertErr(ctx, t, db); err != nil {
+			t.Errorf("%+v: %v, want accepted", accepted, err)
 		}
 	}
 
-	// a reference is the company's once when not empty; empty ones never clash; another company's is its own
+	// a reference is the company's once when not empty; empty ones never clash; another company's is its own; a
+	// transfer's repeats (it is the source order's number)
 	ref := with(func(r *receiptRow) { r.reference = "UTR-1" })
 	ref.add(ctx, t, db)
-	requireRefused(t, "a reference the company used", ref.refused(ctx, t, db), "23505", "uq_orders_receipts_reference")
+	requireRefused(t, "a reference the company used", ref.insertErr(ctx, t, db), "23505", "uq_orders_receipts_reference")
+	upi := with(func(r *receiptRow) { r.method, r.reference = "upi", "UPI-9" })
+	upi.add(ctx, t, db)
+	requireRefused(t, "a upi reference the company used", upi.insertErr(ctx, t, db), "23505", "uq_orders_receipts_reference")
+	transfer := with(func(r *receiptRow) { r.method, r.from, r.reference = "order_transfer", order, "SO-0007" })
+	transfer.add(ctx, t, db)
+	if err := transfer.insertErr(ctx, t, db); err != nil {
+		t.Errorf("two order transfers with one reference: %v, want accepted", err)
+	}
 	base.add(ctx, t, db)
 	base.add(ctx, t, db)
 	with(func(r *receiptRow) { r.tenant, r.reference = uuid.NewString(), "UTR-1" }).add(ctx, t, db)
@@ -147,7 +184,16 @@ func TestOrdersReceiptsMigration_ReceiptChecks(t *testing.T) {
 	again[2] = numbered[2]
 	requireRefused(t, "a number the company used", ownerErr(ctx, t, db, insertReceipt, again...), "23505", "uq_orders_receipts_number")
 
-	// cancellation: a reason and exactly one author once cancelled, neither while it stands; whole when cancelled
+	// the number series: a receipt's and a refund's are kept; an unknown kind is refused
+	for _, kind := range []string{"receipt", "refund"} {
+		if err := ownerErr(ctx, t, db, `INSERT INTO orders.document_number_sequences (tenant_id, kind, last_used) VALUES ($1, $2, 1)`, tenant, kind); err != nil {
+			t.Errorf("a %s sequence: %v, want accepted", kind, err)
+		}
+	}
+	requireRefused(t, "an unknown sequence kind", ownerErr(ctx, t, db, `INSERT INTO orders.document_number_sequences (tenant_id, kind) VALUES ($1, 'bogus')`, tenant),
+		"23514", "document_number_sequences_kind_check")
+
+	// cancellation: a reason and exactly one author once cancelled, neither while it stands; whole and unrefunded
 	whole := base.add(ctx, t, db)
 	for _, c := range []struct{ name, set string }{
 		{"cancelled with no author or reason", `cancelled_at = now()`},
@@ -161,9 +207,13 @@ func TestOrdersReceiptsMigration_ReceiptChecks(t *testing.T) {
 		_, err := db.ExecContext(ctx, `UPDATE orders.receipts SET `+c.set+` WHERE id = $1`, whole)
 		requireRefused(t, c.name, err, "23514", "orders_receipts_cancelled_check")
 	}
+	const cancel = `UPDATE orders.receipts SET cancelled_at = now(), cancel_reason = 'x', cancelled_by_membership_id = gen_random_uuid() WHERE id = $1`
 	part := with(func(r *receiptRow) { r.onAccount = 3000 }).add(ctx, t, db)
-	_, err := db.ExecContext(ctx, `UPDATE orders.receipts SET cancelled_at = now(), cancel_reason = 'x', cancelled_by_membership_id = gen_random_uuid() WHERE id = $1`, part)
+	_, err := db.ExecContext(ctx, cancel, part)
 	requireRefused(t, "cancelled while part applied", err, "23514", "orders_receipts_cancelled_whole_check")
+	refunded := with(func(r *receiptRow) { r.onAccount, r.refunded = 7999, 1 }).add(ctx, t, db)
+	_, err = db.ExecContext(ctx, cancel, refunded)
+	requireRefused(t, "cancelled while part refunded", err, "23514", "orders_receipts_cancelled_whole_check")
 	if _, err := db.ExecContext(ctx, `UPDATE orders.receipts SET cancelled_at = now(), cancel_reason = 'keyed twice',
 		cancelled_by_operator_person_id = gen_random_uuid() WHERE id = $1`, whole); err != nil {
 		t.Errorf("cancelled by the operator person: %v", err)
@@ -186,6 +236,10 @@ func TestOrdersReceiptsMigration_ReceiptChecks(t *testing.T) {
 	got, msg := appStatementState(ctx, t, conn, tenant, insertReceipt, with(func(r *receiptRow) { r.order, r.earmark = order, "held" }).args(uuid.NewString())...)
 	if got != "23503" || !strings.Contains(msg, "fk_orders_receipts_order") {
 		t.Errorf("an earmark naming no order: SQLSTATE %q (%s), want 23503 fk_orders_receipts_order", got, msg)
+	}
+	got, msg = appStatementState(ctx, t, conn, tenant, insertReceipt, with(func(r *receiptRow) { r.method, r.from = "order_transfer", order }).args(uuid.NewString())...)
+	if got != "23503" || !strings.Contains(msg, "fk_orders_receipts_from_order") {
+		t.Errorf("a transfer from no order: SQLSTATE %q (%s), want 23503 fk_orders_receipts_from_order", got, msg)
 	}
 }
 
@@ -270,6 +324,95 @@ func TestOrdersCreditApplicationsMigration_AppendOnly(t *testing.T) {
 	}
 }
 
+const insertAdvanceRefund = `INSERT INTO orders.advance_refunds (id, tenant_id, number_seq, customer_lead_id, receipt_id, amount_paise, method,
+	paid_on, reverses_id, reason, created_at, created_by_membership_id, operator_person_id)
+	VALUES ($1, $2, $3, $4, $5, 100, $6, '2026-12-14', $7, $8, now(), $9, $10)`
+
+// An advance refund (money on account paid back) is append-only: the role inserts and reads, never updates or
+// deletes. A refund is numbered (RFD) and carries no reason; its reversal is not numbered, names the refund and says
+// why, and a refund is reversed once. One author; any method a refund is paid by (a cheque too, never an order
+// transfer); the receipt it pays back exists.
+func TestOrdersAdvanceRefundsMigration_AppendOnly(t *testing.T) {
+	ctx, db, conn := receiptsDB(t)
+	tenant, customer, receipt, by := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	row := func(id string, number any, method string, reverses any, reason string, member, operator any) []any {
+		return []any{id, tenant, number, customer, receipt, method, reverses, reason, member, operator}
+	}
+	refund := uuid.NewString()
+	ownerRow(ctx, t, db, insertAdvanceRefund, row(refund, 1, "neft", nil, "", by, nil)...)
+	ownerRow(ctx, t, db, insertAdvanceRefund, row(uuid.NewString(), 2, "cheque", nil, "", nil, uuid.NewString())...)
+	ownerRow(ctx, t, db, insertAdvanceRefund, row(uuid.NewString(), nil, "neft", refund, "paid twice", by, nil)...)
+
+	for _, c := range []struct {
+		name, want, constraint string
+		args                   []any
+	}{
+		{"a number the company used", "23505", "uq_orders_advance_refunds_number", row(uuid.NewString(), 1, "neft", nil, "", by, nil)},
+		{"a second reversal of one refund", "23505", "uq_orders_advance_refunds_reverses", row(uuid.NewString(), nil, "neft", refund, "again", by, nil)},
+		{"a reversal with a number", "23514", "orders_advance_refunds_reversal_check", row(uuid.NewString(), 3, "neft", uuid.NewString(), "r", by, nil)},
+		{"a reversal without a reason", "23514", "orders_advance_refunds_reversal_check", row(uuid.NewString(), nil, "neft", uuid.NewString(), "", by, nil)},
+		{"a refund without a number", "23514", "orders_advance_refunds_reversal_check", row(uuid.NewString(), nil, "neft", nil, "", by, nil)},
+		{"a reason on a refund", "23514", "orders_advance_refunds_reversal_check", row(uuid.NewString(), 4, "neft", nil, "why", by, nil)},
+		{"a number of zero", "23514", "orders_advance_refunds_reversal_check", row(uuid.NewString(), 0, "neft", nil, "", by, nil)},
+		{"two authors", "23514", "orders_advance_refunds_author_check", row(uuid.NewString(), 5, "neft", nil, "", by, uuid.NewString())},
+		{"no author", "23514", "orders_advance_refunds_author_check", row(uuid.NewString(), 6, "neft", nil, "", nil, nil)},
+		{"an order transfer", "23514", "advance_refunds_method_check", row(uuid.NewString(), 7, "order_transfer", nil, "", by, nil)},
+	} {
+		requireRefused(t, c.name, ownerErr(ctx, t, db, insertAdvanceRefund, c.args...), c.want, c.constraint)
+	}
+
+	for _, c := range []struct{ name, want, constraint, q string }{
+		{"UPDATE as the role", "42501", "", `UPDATE orders.advance_refunds SET reason = 'x' WHERE id = $1`},
+		{"DELETE as the role", "42501", "", `DELETE FROM orders.advance_refunds WHERE id = $1`},
+	} {
+		if got, msg := appStatementState(ctx, t, conn, tenant, c.q, refund); got != c.want {
+			t.Errorf("%s: SQLSTATE %q (%s), want %q", c.name, got, msg, c.want)
+		}
+	}
+	got, msg := appStatementState(ctx, t, conn, tenant, insertAdvanceRefund, row(uuid.NewString(), 8, "neft", nil, "", by, nil)...)
+	if got != "23503" || !strings.Contains(msg, "fk_orders_advance_refunds_receipt") {
+		t.Errorf("a refund of no receipt: SQLSTATE %q (%s), want 23503 fk_orders_advance_refunds_receipt", got, msg)
+	}
+}
+
+const insertCancelSettlement = `INSERT INTO orders.order_cancel_settlements (tenant_id, order_id, money, kept_paise, refunded_paise, settled_at,
+	created_by_membership_id, operator_person_id) VALUES ($1, $2, $3, $4, $5, now(), $6, $7)`
+
+// An order's cancel settles its money once (ADR 0086 §2): one row per order, append-only for the role; what is kept
+// and refunded is never below zero; the choice is none, keep as advance or refund; one author; the order exists.
+func TestOrdersCancelSettlementsMigration_OnePerOrder(t *testing.T) {
+	ctx, db, conn := receiptsDB(t)
+	tenant, order, by := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	ownerRow(ctx, t, db, insertCancelSettlement, tenant, order, "keep_as_advance", 5000, 0, by, nil)
+	ownerRow(ctx, t, db, insertCancelSettlement, tenant, uuid.NewString(), "refund", 0, 5000, nil, uuid.NewString())
+	ownerRow(ctx, t, db, insertCancelSettlement, tenant, uuid.NewString(), "none", 0, 0, by, nil)
+	for _, c := range []struct {
+		name, want, constraint string
+		args                   []any
+	}{
+		{"a second settlement of one order", "23505", "order_cancel_settlements_pkey", []any{tenant, order, "refund", 0, 5000, by, nil}},
+		{"a choice outside the list", "23514", "order_cancel_settlements_money_check", []any{tenant, uuid.NewString(), "split", 0, 0, by, nil}},
+		{"less than nothing kept", "23514", "order_cancel_settlements_kept_paise_check", []any{tenant, uuid.NewString(), "keep_as_advance", -1, 0, by, nil}},
+		{"less than nothing refunded", "23514", "order_cancel_settlements_refunded_paise_check", []any{tenant, uuid.NewString(), "refund", 0, -1, by, nil}},
+		{"two authors", "23514", "orders_order_cancel_settlements_author_check", []any{tenant, uuid.NewString(), "none", 0, 0, by, uuid.NewString()}},
+		{"no author", "23514", "orders_order_cancel_settlements_author_check", []any{tenant, uuid.NewString(), "none", 0, 0, nil, nil}},
+	} {
+		requireRefused(t, c.name, ownerErr(ctx, t, db, insertCancelSettlement, c.args...), c.want, c.constraint)
+	}
+	for _, c := range []struct{ name, want, q string }{
+		{"UPDATE as the role", "42501", `UPDATE orders.order_cancel_settlements SET kept_paise = 0 WHERE order_id = $1`},
+		{"DELETE as the role", "42501", `DELETE FROM orders.order_cancel_settlements WHERE order_id = $1`},
+	} {
+		if got, msg := appStatementState(ctx, t, conn, tenant, c.q, order); got != c.want {
+			t.Errorf("%s: SQLSTATE %q (%s), want %q", c.name, got, msg, c.want)
+		}
+	}
+	got, msg := appStatementState(ctx, t, conn, tenant, insertCancelSettlement, tenant, uuid.NewString(), "none", 0, 0, by, nil)
+	if got != "23503" || !strings.Contains(msg, "fk_orders_order_cancel_settlements_order") {
+		t.Errorf("a settlement of no order: SQLSTATE %q (%s), want 23503 fk_orders_order_cancel_settlements_order", got, msg)
+	}
+}
+
 // insertReceivable is one invoice's (or, with $5 NULL and $6 set, one opening's) receivable row, as the owner.
 const insertReceivable = `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, opening_receivable_id, customer_lead_id, invoice_number,
 	issued_at, due_on, billed_paise, received_paise, credited_paise, applied_in_paise, applied_out_paise, outstanding_paise, created_by_membership_id)
@@ -338,6 +481,30 @@ func TestOrdersPaymentsMigration_PaysAnOrderOnly(t *testing.T) {
 	}
 }
 
+const insertTransferPayment = `INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at,
+	recorded_by_membership_id, cheque_id) VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), $1, $2, 100, now(), now(),
+	gen_random_uuid(), $3)`
+
+// An order's money moved to another order (ruling Q3) leaves it as a transfer_out payment by order_transfer, and only
+// such a payment is an order transfer; a cheque never carries one.
+func TestOrdersPaymentsMigration_TransferOut(t *testing.T) {
+	ctx, db, _ := openingMigrationDB(t, ordersReceiptsKept)
+	if err := ownerErr(ctx, t, db, insertTransferPayment, "transfer_out", "order_transfer", nil); err != nil {
+		t.Errorf("a transfer out by order transfer: %v, want accepted", err)
+	}
+	for _, c := range []struct {
+		name, constraint     string
+		kind, method, cheque any
+	}{
+		{"a transfer out by upi", "orders_payments_transfer_check", "transfer_out", "upi", nil},
+		{"a full payment by order transfer", "orders_payments_transfer_check", "full", "order_transfer", nil},
+		{"a transfer out on a cheque", "orders_payments_transfer_check", "transfer_out", "order_transfer", uuid.NewString()},
+		{"a kind outside the list", "payments_kind_check", "transfer_in", "neft", nil},
+	} {
+		requireRefused(t, c.name, ownerErr(ctx, t, db, insertTransferPayment, c.kind, c.method, c.cheque), "23514", c.constraint)
+	}
+}
+
 // Pre-launch, a database is recreated, never backfilled: the Up refuses while a payment names an opening receivable,
 // and changes nothing; once none does, it runs.
 func TestOrdersReceiptsMigration_UpRefusesPaymentsOnOpenings(t *testing.T) {
@@ -361,24 +528,36 @@ func TestOrdersReceiptsMigration_UpRefusesPaymentsOnOpenings(t *testing.T) {
 	}
 }
 
-// A rollback never destroys business records (ADR 0071): the Down refuses while a receipt or an application exists,
-// and runs on an empty schema, which then migrates up again.
+// A rollback never destroys business records (ADR 0071): the Down refuses while a receipt, an application, an advance
+// refund or a cancel settlement exists, and runs on an empty schema, which then migrates up again.
 func TestOrdersReceiptsMigration_DownRefusesWithRows(t *testing.T) {
 	ctx, db, dir := openingMigrationDB(t, ordersReceiptsKept)
-	tenant := uuid.NewString()
-	receiptRow{tenant: tenant, customer: uuid.NewString(), amount: 100, onAccount: 100}.add(ctx, t, db)
-	err := goose.DownToContext(ctx, db, dir, beforeOrdersReceipts)
-	if err == nil || !strings.Contains(err.Error(), "SQLSTATE P0001") {
-		t.Fatalf("down while a receipt exists: %v, want the guard's refusal", err)
+	tenant, by := uuid.NewString(), uuid.NewString()
+	for _, c := range []struct {
+		table string
+		add   func()
+	}{
+		{"orders.receipts", func() {
+			receiptRow{tenant: tenant, customer: uuid.NewString(), amount: 100, onAccount: 100}.add(ctx, t, db)
+		}},
+		{"orders.credit_applications", func() {
+			ownerRow(ctx, t, db, insertOrdersApplication, uuid.NewString(), tenant, uuid.NewString(), "opening", uuid.NewString(), "invoice",
+				uuid.NewString(), nil, "", by, nil)
+		}},
+		{"orders.advance_refunds", func() {
+			ownerRow(ctx, t, db, insertAdvanceRefund, uuid.NewString(), tenant, 1, uuid.NewString(), uuid.NewString(), "neft", nil, "", by, nil)
+		}},
+		{"orders.order_cancel_settlements", func() {
+			ownerRow(ctx, t, db, insertCancelSettlement, tenant, uuid.NewString(), "none", 0, 0, by, nil)
+		}},
+	} {
+		c.add()
+		err := goose.DownToContext(ctx, db, dir, beforeOrdersReceipts)
+		if err == nil || !strings.Contains(err.Error(), "SQLSTATE P0001") {
+			t.Fatalf("down while a row of %s exists: %v, want the guard's refusal", c.table, err)
+		}
+		exec(ctx, t, db, `DELETE FROM `+c.table)
 	}
-	exec(ctx, t, db, `DELETE FROM orders.receipts`)
-	ownerRow(ctx, t, db, insertOrdersApplication, uuid.NewString(), tenant, uuid.NewString(), "opening", uuid.NewString(), "invoice", uuid.NewString(),
-		nil, "", uuid.NewString(), nil)
-	err = goose.DownToContext(ctx, db, dir, beforeOrdersReceipts)
-	if err == nil || !strings.Contains(err.Error(), "SQLSTATE P0001") {
-		t.Fatalf("down while an application exists: %v, want the guard's refusal", err)
-	}
-	exec(ctx, t, db, `DELETE FROM orders.credit_applications`)
 	if err := goose.DownToContext(ctx, db, dir, beforeOrdersReceipts); err != nil {
 		t.Fatalf("down once empty: %v", err)
 	}
@@ -387,9 +566,9 @@ func TestOrdersReceiptsMigration_DownRefusesWithRows(t *testing.T) {
 	}
 }
 
-// A customer's credit to apply is its receipts' money on account (not cancelled, not held for an order) and the
-// credit of its receivables below zero (an opening credit, an overpaid invoice); another customer's, or another
-// company's, never counts.
+// A customer's credit to apply is its receipts' money on account (not cancelled, not pending or held for an order; a
+// released earmark's money is the customer's again) and the credit of its receivables below zero (an opening credit,
+// an overpaid invoice); another customer's, or another company's, never counts.
 func TestOrdersCreditToApply_SumsReceiptsAndCredits(t *testing.T) {
 	ctx, db, _ := openingMigrationDB(t, ordersReceiptsKept)
 	tenant, customer, order := uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -398,8 +577,14 @@ func TestOrdersCreditToApply_SumsReceiptsAndCredits(t *testing.T) {
 	r.amount, r.onAccount = 8000, 3000
 	r.add(ctx, t, db) // 3000 on account
 	r = mine
+	r.amount, r.onAccount, r.order, r.earmark = 4000, 4000, order, "pending"
+	r.add(ctx, t, db) // a token awaiting its order: not credit to apply
+	r = mine
 	r.amount, r.onAccount, r.order, r.earmark = 5000, 5000, order, "held"
 	r.add(ctx, t, db) // held for its order: not credit to apply
+	r = mine
+	r.amount, r.onAccount, r.order, r.earmark, r.reason = 1000, 1000, order, "released", "order_cancelled"
+	r.add(ctx, t, db) // released by the order's cancel: 1000 on account
 	r = mine
 	r.amount, r.onAccount = 4000, 4000
 	cancelled := r.add(ctx, t, db)
@@ -425,8 +610,8 @@ func TestOrdersCreditToApply_SumsReceiptsAndCredits(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT orders.customer_credit_to_apply_paise($1, $2)`, tenant, customer).Scan(&got); err != nil {
 		t.Fatal(err)
 	}
-	if got != 5700 {
-		t.Errorf("customer_credit_to_apply_paise = %d, want 5700 (3000 on account + 2000 opening credit + 700 overpaid)", got)
+	if got != 6700 {
+		t.Errorf("customer_credit_to_apply_paise = %d, want 6700 (3000 on account + 1000 released + 2000 opening credit + 700 overpaid)", got)
 	}
 	if err := db.QueryRowContext(ctx, `SELECT orders.customer_credit_to_apply_paise($1, $2)`, tenant, uuid.NewString()).Scan(&got); err != nil {
 		t.Fatal(err)
@@ -463,8 +648,9 @@ func TestOrdersCreditToApply_ReadsThePartialIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 5 companies md5(seed || k), 30,000 rows of each table over 200 customers md5(seed || 'lead' || j) (a customer is
-	// one company's): receipts (one in ten with money on account, one in fifty cancelled, one in twenty-five held for
-	// an order), receivables (one in ten an overpaid invoice, one in twenty an opening credit, the rest owed or paid).
+	// one company's): receipts (one in ten with money on account, one in fifty cancelled, one in fifty held and one in
+	// fifty pending for an order), receivables (one in ten an overpaid invoice, one in twenty an opening credit, the
+	// rest owed or paid).
 	for _, s := range []string{
 		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id, earmark,
 		        created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id)
@@ -472,7 +658,7 @@ func TestOrdersCreditToApply_ReadsThePartialIndexes(t *testing.T) {
 		          current_date - (g % 300),
 		          CASE WHEN g % 10 = 0 OR g % 50 = 7 OR g % 25 = 3 THEN 100 ELSE 0 END,
 		          CASE WHEN g % 25 = 3 THEN md5($1::text || 'ord' || g)::uuid END,
-		          CASE WHEN g % 25 = 3 THEN 'held' ELSE 'none' END,
+		          CASE WHEN g % 50 = 3 THEN 'held' WHEN g % 50 = 28 THEN 'pending' ELSE 'none' END,
 		          now() - (g || ' minutes')::interval, gen_random_uuid(),
 		          CASE WHEN g % 50 = 7 THEN now() END, CASE WHEN g % 50 = 7 THEN 'keyed twice' ELSE '' END, CASE WHEN g % 50 = 7 THEN gen_random_uuid() END
 		   FROM generate_series(0, 29999) g`,

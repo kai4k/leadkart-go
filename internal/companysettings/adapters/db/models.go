@@ -800,6 +800,26 @@ type NotificationsNotification struct {
 	DismissedAt           pgtype.Timestamptz
 }
 
+// Money on account paid back to a customer (RFD-0001), from one receipt. Append-only: a wrong refund is reversed by an unnumbered row with a reason (reverses_id, unique). Never rewritten or deleted.
+type OrdersAdvanceRefund struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	NumberSeq             *int64
+	CustomerLeadID        pgtype.UUID
+	ReceiptID             pgtype.UUID
+	OrderID               pgtype.UUID
+	AmountPaise           int64
+	Method                string
+	Reference             string
+	PaidOn                pgtype.Date
+	Notes                 string
+	ReversesID            pgtype.UUID
+	Reason                string
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+}
+
 // Discount and write-off approval requests: pending -> approved | rejected | withdrawn | superseded. requested_value / limit_at_request are bps (discount) or paise (write_off). The decider is never the requester.
 type OrdersApprovalRequest struct {
 	ID                    pgtype.UUID
@@ -1106,6 +1126,18 @@ type OrdersOrder struct {
 	RoundOffPaise int64
 }
 
+// The money side of an order's cancel (ADR 0086 §2), one row per order: none, keep_as_advance or refund, with what was kept and refunded. Append-only.
+type OrdersOrderCancelSettlement struct {
+	TenantID              pgtype.UUID
+	OrderID               pgtype.UUID
+	Money                 string
+	KeptPaise             int64
+	RefundedPaise         int64
+	SettledAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+}
+
 // Payment aggregate per BRD §6.4. Append-only receipts ledger; external_reference unique per tenant for webhook idempotency.
 type OrdersPayment struct {
 	ID                     pgtype.UUID
@@ -1159,7 +1191,7 @@ type OrdersQuotation struct {
 	CreditTermsDays        *int32
 }
 
-// Customer money received (RCT-0001), with or without bills. on_account_paise is what is not yet set against a bill; an earmark holds it for an order's invoice (its token). Cancelled whole, never edited or deleted.
+// Customer money received (RCT-0001), with or without bills. on_account_paise is what is not yet set against a bill, refunded_paise what was paid back; an earmark keeps it for an order (its token: pending, held, applied or released with a reason). order_transfer: money moved from another order. Cancelled whole, never edited or deleted.
 type OrdersReceipt struct {
 	ID                          pgtype.UUID
 	TenantID                    pgtype.UUID
@@ -1167,12 +1199,15 @@ type OrdersReceipt struct {
 	CustomerLeadID              pgtype.UUID
 	AmountPaise                 int64
 	Method                      string
+	FromOrderID                 pgtype.UUID
 	Reference                   string
 	ReceivedOn                  pgtype.Date
 	Notes                       string
 	OnAccountPaise              int64
+	RefundedPaise               int64
 	OrderID                     pgtype.UUID
 	Earmark                     string
+	EarmarkReason               string
 	Version                     int64
 	CreatedAt                   pgtype.Timestamptz
 	CreatedByMembershipID       pgtype.UUID
