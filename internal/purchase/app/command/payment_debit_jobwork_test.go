@@ -60,7 +60,8 @@ func TestRecordPaymentHandler_NeverMoreThanTheBillOwes(t *testing.T) {
 	requireLineError(t, err, 0, "amount_paise", creditapplication.ErrExceedsOutstanding)
 	require.ErrorIs(t, err, bill.ErrExceedsOutstanding, "the bill's own refusal is kept as the cause")
 	require.EqualValues(t, 210000, w.bills.Bills[b].Outstanding())
-	require.Empty(t, w.payments.Payments, "no payment row for a refused allocation")
+	// that a refusal writes no payment is TestRecordPayment_RefusalWritesNothing's to prove: the payment is written
+	// before its lines are settled, and these fakes have no rollback (ruling F7)
 
 	_, err = h.Handle(t.Context(), w.pay(sup, 210000, payment.MethodNEFT, toBill(b.String(), 210000)))
 	require.NoError(t, err)

@@ -137,8 +137,9 @@ func wantRefusal(t *testing.T, what string, rec *httptest.ResponseRecorder, stat
 }
 
 // A payment set against an opening that owes nothing, an on-account payment of the old books or an advance
-// imported below zero, answers 409 target_not_open on the wire (the apply-credit vocabulary) naming the line, and
-// no payment is written.
+// imported below zero, answers 409 target_not_open on the wire (the apply-credit vocabulary) naming the line. That
+// the refusal writes nothing is TestRecordPayment_RefusalWritesNothing's to prove (integration): the fakes under
+// inlineUoW have no rollback, and the payment is written before its lines are settled (ruling F7).
 func TestRecordPayment_AnOpeningThatOwesNothingIs409TargetNotOpen(t *testing.T) {
 	t.Parallel()
 	r := newPaymentRig(t)
@@ -163,13 +164,11 @@ func TestRecordPayment_AnOpeningThatOwesNothingIs409TargetNotOpen(t *testing.T) 
 
 		wantRefusal(t, name, rec, http.StatusConflict, settlement.CodeTargetNotOpen, "applications[0].target_id")
 	}
-	if len(r.payments.Payments) != 0 {
-		t.Fatalf("a refused payment wrote %d rows", len(r.payments.Payments))
-	}
 }
 
 // A payment entered with an application to a bill dated after its paid_on is 422 applied_before_document naming
-// the line: money paid on the 10th cannot settle a bill of the 12th as of the 10th. Nothing is written.
+// the line: money paid on the 10th cannot settle a bill of the 12th as of the 10th. The bill is untouched; that the
+// payment is not written either is TestRecordPayment_RefusalWritesNothing's to prove (the fakes have no rollback).
 func TestRecordPayment_ABillDatedAfterThePaymentIs422AppliedBeforeDocument(t *testing.T) {
 	t.Parallel()
 	r := newPaymentRig(t)
@@ -182,8 +181,8 @@ func TestRecordPayment_ABillDatedAfterThePaymentIs422AppliedBeforeDocument(t *te
 	rec := r.record("2026-12-10", ApplicationLineDto{TargetKind: "bill", TargetID: id.String(), AmountPaise: 100})
 
 	wantRefusal(t, "a bill after the payment", rec, http.StatusUnprocessableEntity, settlement.CodeAppliedBeforeDocument, "applications[0].target_id")
-	if len(r.payments.Payments) != 0 || r.bills.Bills[id].Outstanding() != 5000 {
-		t.Fatalf("a refused payment wrote %d payments, bill outstanding %d", len(r.payments.Payments), r.bills.Bills[id].Outstanding())
+	if r.bills.Bills[id].Outstanding() != 5000 {
+		t.Fatalf("a refused payment left the bill outstanding %d", r.bills.Bills[id].Outstanding())
 	}
 }
 

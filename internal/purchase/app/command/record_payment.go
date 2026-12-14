@@ -119,10 +119,12 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 		if err != nil {
 			return err
 		}
-		if err := h.settle.apply(ctx, cmd.TenantID, cmd.SupplierID, false, cmd.PaidOn, cmd.Applications, now); err != nil {
+		// the payment first, so its fact reaches the outbox before the bills it pays (cause, then effect); a new row
+		// no other writer can wait on, so the lock order is untouched, and a refused line rolls it back
+		if err := h.payments.Add(ctx, p); err != nil {
 			return err
 		}
-		if err := h.payments.Add(ctx, p); err != nil {
+		if err := h.settle.apply(ctx, cmd.TenantID, cmd.SupplierID, false, cmd.PaidOn, cmd.Applications, now); err != nil {
 			return err
 		}
 		if batch != nil {

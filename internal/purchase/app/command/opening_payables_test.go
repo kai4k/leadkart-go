@@ -56,7 +56,8 @@ func TestRecordPaymentHandler_AllocatesToAnOpeningPayable(t *testing.T) {
 	advance := w.openingOwed(sup, -40000)
 	_, err = h.Handle(t.Context(), w.pay(sup, 10, payment.MethodNEFT, toOpening(advance.String(), 10)))
 	require.ErrorIs(t, err, creditapplication.ErrTargetNotOpen, "an advance paid owes nothing")
-	require.Len(t, w.payments.Payments, 1, "no payment row for a refused allocation")
+	// that a refusal writes no payment is TestRecordPayment_RefusalWritesNothing's to prove: the payment is written
+	// before its lines are settled, and these fakes have no rollback (ruling F7)
 }
 
 // An on-account payment of the old books is a credit on the supplier's account: a source of credit, never a
@@ -74,7 +75,8 @@ func TestRecordPaymentHandler_RefusesAnOnAccountEntry(t *testing.T) {
 
 	_, err = w.payHandler(0).Handle(t.Context(), w.pay(sup, 10, payment.MethodNEFT, toOpening(o.ID().String(), 10)))
 	require.ErrorIs(t, err, creditapplication.ErrTargetNotOpen)
-	require.Empty(t, w.payments.Payments, "no payment row for a refused allocation")
+	// that a refusal writes no payment is TestRecordPayment_RefusalWritesNothing's to prove: the payment is written
+	// before its lines are settled, and these fakes have no rollback (ruling F7)
 	require.EqualValues(t, -40000, w.openings.Store[o.ID()].OutstandingPaise())
 }
 

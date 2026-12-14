@@ -684,3 +684,58 @@ func TestApplyCredit_ACreditOpeningNamedAsATargetNeverDeadlocksItsOwnApply(t *te
 	require.Equal(t, int64(10_000), b.onAccountOf(p), "writer A's refusal wrote nothing")
 	require.Equal(t, int64(5_000), b.owed(x), "only writer B's 3,000 settled the bill")
 }
+
+// M1 (final review): a payment entered with its applications reaches the outbox cause before effect: the payment
+// is recorded first, then each bill it pays in full, then its applications.
+func TestRecordPayment_OutboxOrdersThePaymentFirst(t *testing.T) {
+	b := newOpeningBooks(t)
+	pool := purchasePool(t)
+	first, second := b.billOwing(1, 5_000), b.billOwing(2, 5_000)
+	before := len(tenantEventTypes(t, b.tid))
+	record := command.NewRecordPaymentHandler(b.tx, adapters.NewPaymentRepository(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
+		adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader},
+		adapters.NewDocumentNumberAllocator(pool), time.Now, func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID)
+
+	_, err := record.Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid, Actor: b.actor, Author: creditapplication.Author{MembershipID: b.actor},
+		SupplierID: b.supplier.String(), AmountPaise: 10_000, Method: payment.MethodNEFT, PaidOn: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		Applications: []creditapplication.Line{
+			{TargetKind: creditapplication.TargetBill, TargetID: first.String(), AmountPaise: 5_000},
+			{TargetKind: creditapplication.TargetBill, TargetID: second.String(), AmountPaise: 5_000},
+		}})
+	require.NoError(t, err)
+
+	billPaid := integrationevents.BillPaidV1{}.Topic()
+	require.Equal(t, []string{integrationevents.SupplierPaidV1{}.Topic(), billPaid, billPaid, integrationevents.CreditAppliedV1{}.Topic()},
+		tenantEventTypes(t, b.tid)[before:])
+}
+
+// A payment entered with applications whose second line is refused (more than its bill owes) writes nothing: the
+// payment, written before its lines are settled, the first bill, settled before the refusal, the applications and
+// the outbox all stay as they were (the transaction rolls back).
+func TestRecordPayment_RefusalWritesNothing(t *testing.T) {
+	b := newOpeningBooks(t)
+	pool := purchasePool(t)
+	first, second := b.billOwing(1, 5_000), b.billOwing(2, 3_000)
+	before := len(tenantEventTypes(t, b.tid))
+	record := command.NewRecordPaymentHandler(b.tx, adapters.NewPaymentRepository(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
+		adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader},
+		adapters.NewDocumentNumberAllocator(pool), time.Now, func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID)
+
+	_, err := record.Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid, Actor: b.actor, Author: creditapplication.Author{MembershipID: b.actor},
+		SupplierID: b.supplier.String(), AmountPaise: 10_000, Method: payment.MethodNEFT, PaidOn: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		Applications: []creditapplication.Line{
+			{TargetKind: creditapplication.TargetBill, TargetID: first.String(), AmountPaise: 5_000},
+			{TargetKind: creditapplication.TargetBill, TargetID: second.String(), AmountPaise: 3_001},
+		}})
+	var le *settlement.LineError
+	require.ErrorAs(t, err, &le)
+	require.Equal(t, 1, le.Index)
+	require.ErrorIs(t, err, creditapplication.ErrExceedsOutstanding)
+
+	require.Equal(t, int64(5_000), b.owed(first), "the bill settled before the refusal is as it was")
+	require.Equal(t, int64(3_000), b.owed(second))
+	_, onAccount, err := adapters.SupplierReader{Reader: b.reader}.Balance(t.Context(), b.tid, b.supplier.String())
+	require.NoError(t, err)
+	require.Zero(t, onAccount, "no payment row: its 1,999 left on account would count")
+	require.Empty(t, tenantEventTypes(t, b.tid)[before:], "no outbox row: not the payment's, a bill's or the applications'")
+}
