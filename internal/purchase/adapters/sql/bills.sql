@@ -49,58 +49,75 @@ UPDATE purchase.bills SET review = $2, paid_paise = $3, debited_paise = $4, outs
 WHERE id = $1;
 
 -- name: ListBillsPage :many
--- The bill list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
--- number_seq is the search by number (a key probe); a search that names two or more suppliers reads
--- ListBillsPageOfSuppliers. The reader plans it with its values (readList), so the optional filters fold
--- away and the page walks idx_purchase_bills_tenant_created, or a supplier's
--- idx_purchase_bills_tenant_supplier_created, to the page (lane PL).
+-- The bill list of the company, newest first, keyset on (created_at, id) DESC: the page walks
+-- idx_purchase_bills_tenant_created (lane PL). number_seq is the search by number (a key probe). One
+-- supplier, or the suppliers a search named, read ListBillsPageOfSuppliers.
 SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.bill_date, b.due_on, b.review,
        b.total_paise, b.outstanding_paise, b.created_at
 FROM   purchase.bills b
 JOIN   purchase.suppliers s ON s.id = b.supplier_id
 WHERE  b.tenant_id = sqlc.arg('tenant_id')
-AND    (sqlc.narg('supplier_id')::uuid IS NULL OR b.supplier_id = sqlc.narg('supplier_id')::uuid)
 AND    (sqlc.narg('number_seq')::bigint IS NULL OR b.number_seq = sqlc.narg('number_seq')::bigint)
 AND    (b.created_at, b.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY b.created_at DESC, b.id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ListBillsPageOfSuppliers :many
--- ListBillsPage for the suppliers a search named (two or more, at most query.MaxSearchSuppliers): each
--- supplier's bills walk idx_purchase_bills_tenant_supplier_created to a page (a LATERAL with LIMIT), and the
--- page is the newest of those, one sort of at most (suppliers x page) rows: never the suppliers' whole
--- history, whatever the planner estimates of them (lane PL).
-SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.bill_date, b.due_on, b.review,
-       b.total_paise, b.outstanding_paise, b.created_at
-FROM   (SELECT DISTINCT unnest(sqlc.arg('supplier_ids')::uuid[]) AS supplier_id) f
-CROSS  JOIN LATERAL (
-         SELECT x.id, x.number_seq, x.supplier_id, x.invoice_no, x.bill_date, x.due_on, x.review,
-                x.total_paise, x.outstanding_paise, x.created_at
-         FROM   purchase.bills x
-         WHERE  x.tenant_id = sqlc.arg('tenant_id')
-         AND    x.supplier_id = f.supplier_id
-         AND    (x.created_at, x.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
-         ORDER  BY x.created_at DESC, x.id DESC
-         LIMIT  sqlc.arg('row_limit')) b
-JOIN   purchase.suppliers s ON s.id = b.supplier_id
-ORDER  BY b.created_at DESC, b.id DESC
-LIMIT  sqlc.arg('row_limit');
+-- ListBillsPage of one supplier (the supplier filter) or of the suppliers a search named (at most
+-- query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_bills_tenant_supplier_created,
+-- every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
+-- supplier; the page is the newest of the walked keys (one sort of at most suppliers x page keys), then read
+-- by its keys. Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's rows at its table
+-- frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
+-- and sorts them. A LIMIT 1 seek walks, and every seek binds the supplier and its bound as parameters of a
+-- LATERAL (the cursor behind OFFSET 0), so the walk is planned once for the average supplier: the same walk
+-- for a supplier of any size, never its history.
+WITH RECURSIVE walk AS (
+    SELECT x.supplier_id AS supplier_id, x.id, x.created_at, 1 AS n
+    FROM   (SELECT DISTINCT unnest(sqlc.arg('supplier_ids')::uuid[]) AS supplier_id) f
+    CROSS  JOIN (SELECT sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.bills y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id')
+             AND    y.supplier_id = f.supplier_id
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.supplier_id, x.id, x.created_at, w.n + 1
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.bills y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id')
+             AND    y.supplier_id = w.supplier_id
+             AND    (y.created_at, y.id) < (w.created_at, w.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < sqlc.arg('row_limit')::integer
+)
+SELECT t.id, t.number_seq, t.supplier_id, s.name AS supplier_name, t.invoice_no, t.bill_date, t.due_on, t.review,
+       t.total_paise, t.outstanding_paise, t.created_at
+FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id DESC LIMIT sqlc.arg('row_limit')::integer) p
+JOIN   purchase.bills t ON t.id = p.id
+JOIN   purchase.suppliers s ON s.id = t.supplier_id
+ORDER  BY p.created_at DESC, p.id DESC;
 
 -- name: ListPayablesPage :many
 -- What is owed, by due date then id (keyset): the open bills and the open opening payables, what the
 -- company owed at the cut-over (migration 20261210040002), each arm walking its own index to the page (its
 -- own ORDER BY and LIMIT) and the two pages merged in due-date order. The reader plans it with its values
 -- (readList), so each filter folds into its own index (lane PL): the company idx_purchase_bills_payables and
--- idx_purchase_opening_payables_payables; a supplier idx_purchase_bills_supplier_payables and
--- idx_purchase_opening_payables_supplier_payables; the opening bills without a number
--- idx_purchase_opening_payables_unnumbered. kind is `bill` or `opening_bill`; an opening has no LeadKart
--- number (0) and carries the old books' bill number as its invoice_no; an advance paid (outstanding below
--- zero) is never listed. min_days_past_due / max_days_past_due bound an ageing bucket by days past due at
--- today (negative = not yet due), written as a due-date range of the index (due_on <= today - min, due_on >=
--- today - max) so a bucket reads its own dates, never every open payable; a bucket of NULL bounds is open on
--- that side. supplier_id NULL = every supplier. missing_bill_number narrows to the opening bills imported
--- without a number (?missing=bill_number, lane OA round 1): no LeadKart bill misses its number, so the bills
--- arm reads nothing.
+-- idx_purchase_opening_payables_payables; the opening bills without a number
+-- idx_purchase_opening_payables_unnumbered. One supplier's payables read ListPayablesPageOfSupplier. kind is
+-- `bill` or `opening_bill`; an opening has no LeadKart number (0) and carries the old books' bill number as
+-- its invoice_no; an advance paid (outstanding below zero) is never listed. min_days_past_due /
+-- max_days_past_due bound an ageing bucket by days past due at today (negative = not yet due), written as a
+-- due-date range of the index (due_on <= today - min, due_on >= today - max) so a bucket reads its own dates,
+-- never every open payable; a bucket of NULL bounds is open on that side. missing_bill_number narrows to the
+-- opening bills imported without a number (?missing=bill_number, lane OA round 1): no LeadKart bill misses
+-- its number, so the bills arm reads nothing.
 SELECT p.kind, p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.invoice_no, p.bill_date, p.due_on, p.review,
        p.total_paise, p.outstanding_paise,
        (sqlc.arg('today')::date - p.due_on)::integer AS days_past_due
@@ -111,7 +128,6 @@ FROM (
     WHERE  b.tenant_id = sqlc.arg('tenant_id')
     AND    b.outstanding_paise > 0
     AND    NOT sqlc.arg('missing_bill_number')::boolean
-    AND    (sqlc.narg('supplier_id')::uuid IS NULL OR b.supplier_id = sqlc.narg('supplier_id')::uuid)
     AND    (sqlc.narg('min_days_past_due')::integer IS NULL OR b.due_on <= sqlc.arg('today')::date - sqlc.narg('min_days_past_due')::integer)
     AND    (sqlc.narg('max_days_past_due')::integer IS NULL OR b.due_on >= sqlc.arg('today')::date - sqlc.narg('max_days_past_due')::integer)
     AND    (b.due_on, b.id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid)
@@ -124,7 +140,6 @@ FROM (
     WHERE  o.tenant_id = sqlc.arg('tenant_id')
     AND    o.outstanding_paise > 0
     AND    (NOT sqlc.arg('missing_bill_number')::boolean OR (o.kind = 'bill' AND o.number = ''))
-    AND    (sqlc.narg('supplier_id')::uuid IS NULL OR o.supplier_id = sqlc.narg('supplier_id')::uuid)
     AND    (sqlc.narg('min_days_past_due')::integer IS NULL OR o.due_on <= sqlc.arg('today')::date - sqlc.narg('min_days_past_due')::integer)
     AND    (sqlc.narg('max_days_past_due')::integer IS NULL OR o.due_on >= sqlc.arg('today')::date - sqlc.narg('max_days_past_due')::integer)
     AND    (o.due_on, o.id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid)
@@ -134,6 +149,97 @@ FROM (
 JOIN   purchase.suppliers s ON s.id = p.supplier_id
 ORDER  BY p.due_on, p.id
 LIMIT  sqlc.arg('row_limit');
+
+-- name: ListPayablesPageOfSupplier :many
+-- ListPayablesPage of one supplier (same rows, filters and keyset): each arm is a recursive walk down the
+-- supplier's idx_purchase_bills_supplier_payables / idx_purchase_opening_payables_supplier_payables, every
+-- step a LIMIT 1 seek after the previous payable (the first after the cursor), at most a page of steps an
+-- arm; the page is the first of the two walks by due date (one sort of at most two pages), then named. Why
+-- this shape (lane PL fix round 1, C-1): the planner prices one supplier's payables at its table frequency
+-- times the company's share, a few tens for a supplier with pages of them, and then reads them all and sorts
+-- them. A LIMIT 1 seek walks, and every seek binds the supplier and its bound as parameters of a LATERAL (the
+-- cursor behind OFFSET 0), so the walk is planned once for the average supplier: the same walk for a
+-- supplier of any size, never its history.
+WITH RECURSIVE
+bill_walk AS (
+    SELECT x.*, 1 AS n
+    FROM   (SELECT sqlc.arg('supplier_id')::uuid AS supplier_id, sqlc.arg('cursor_due_on')::date AS due_on, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.id, y.number_seq, y.supplier_id, y.invoice_no, y.bill_date, y.due_on, y.review, y.total_paise, y.outstanding_paise
+             FROM   purchase.bills y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = c.supplier_id
+             AND    y.outstanding_paise > 0
+             AND    NOT sqlc.arg('missing_bill_number')::boolean
+             AND    (sqlc.narg('min_days_past_due')::integer IS NULL OR y.due_on <= sqlc.arg('today')::date - sqlc.narg('min_days_past_due')::integer)
+             AND    (sqlc.narg('max_days_past_due')::integer IS NULL OR y.due_on >= sqlc.arg('today')::date - sqlc.narg('max_days_past_due')::integer)
+             AND    (y.due_on, y.id) > (c.due_on, c.id)
+             ORDER  BY y.due_on, y.id
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.*, w.n + 1
+    FROM   bill_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.id, y.number_seq, y.supplier_id, y.invoice_no, y.bill_date, y.due_on, y.review, y.total_paise, y.outstanding_paise
+             FROM   purchase.bills y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = w.supplier_id
+             AND    y.outstanding_paise > 0
+             AND    NOT sqlc.arg('missing_bill_number')::boolean
+             AND    (sqlc.narg('min_days_past_due')::integer IS NULL OR y.due_on <= sqlc.arg('today')::date - sqlc.narg('min_days_past_due')::integer)
+             AND    (sqlc.narg('max_days_past_due')::integer IS NULL OR y.due_on >= sqlc.arg('today')::date - sqlc.narg('max_days_past_due')::integer)
+             AND    (y.due_on, y.id) > (w.due_on, w.id)
+             ORDER  BY y.due_on, y.id
+             LIMIT  1) x
+    WHERE  w.n < sqlc.arg('row_limit')::integer
+)
+,
+opening_walk AS (
+    SELECT x.*, 1 AS n
+    FROM   (SELECT sqlc.arg('supplier_id')::uuid AS supplier_id, sqlc.arg('cursor_due_on')::date AS due_on, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.id, y.supplier_id, y.number, y.bill_date, y.due_on, COALESCE(y.bill_amount_paise, y.open_paise) AS total_paise, y.outstanding_paise
+             FROM   purchase.opening_payables y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = c.supplier_id
+             AND    y.outstanding_paise > 0
+             AND    (NOT sqlc.arg('missing_bill_number')::boolean OR (y.kind = 'bill' AND y.number = ''))
+             AND    (sqlc.narg('min_days_past_due')::integer IS NULL OR y.due_on <= sqlc.arg('today')::date - sqlc.narg('min_days_past_due')::integer)
+             AND    (sqlc.narg('max_days_past_due')::integer IS NULL OR y.due_on >= sqlc.arg('today')::date - sqlc.narg('max_days_past_due')::integer)
+             AND    (y.due_on, y.id) > (c.due_on, c.id)
+             ORDER  BY y.due_on, y.id
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.*, w.n + 1
+    FROM   opening_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.id, y.supplier_id, y.number, y.bill_date, y.due_on, COALESCE(y.bill_amount_paise, y.open_paise) AS total_paise, y.outstanding_paise
+             FROM   purchase.opening_payables y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = w.supplier_id
+             AND    y.outstanding_paise > 0
+             AND    (NOT sqlc.arg('missing_bill_number')::boolean OR (y.kind = 'bill' AND y.number = ''))
+             AND    (sqlc.narg('min_days_past_due')::integer IS NULL OR y.due_on <= sqlc.arg('today')::date - sqlc.narg('min_days_past_due')::integer)
+             AND    (sqlc.narg('max_days_past_due')::integer IS NULL OR y.due_on >= sqlc.arg('today')::date - sqlc.narg('max_days_past_due')::integer)
+             AND    (y.due_on, y.id) > (w.due_on, w.id)
+             ORDER  BY y.due_on, y.id
+             LIMIT  1) x
+    WHERE  w.n < sqlc.arg('row_limit')::integer
+)
+SELECT p.kind, p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.invoice_no, p.bill_date, p.due_on, p.review,
+       p.total_paise, p.outstanding_paise,
+       (sqlc.arg('today')::date - p.due_on)::integer AS days_past_due
+FROM (
+    SELECT k.* FROM (
+        SELECT 'bill'::text AS kind, w.id, w.number_seq, w.supplier_id, w.invoice_no, w.bill_date, w.due_on, w.review,
+               w.total_paise, w.outstanding_paise
+        FROM   bill_walk w
+        UNION ALL
+        SELECT 'opening_bill'::text, w.id, 0::bigint, w.supplier_id, w.number, w.bill_date, w.due_on, 'ok'::text,
+               w.total_paise, w.outstanding_paise
+        FROM   opening_walk w
+    ) k
+    ORDER  BY k.due_on, k.id
+    LIMIT  sqlc.arg('row_limit')::integer
+) p
+JOIN   purchase.suppliers s ON s.id = p.supplier_id
+ORDER  BY p.due_on, p.id;
 
 -- name: PayablesAgeing :one
 -- The whole company's payables by days past due at today: not yet due, 1-15, 16-30, 31-60, over 60. The open
@@ -181,44 +287,130 @@ LIMIT  sqlc.arg('row_limit');
 -- cut-over (`opening_bill`, migration 20261210040002: what was owed is a credit, an advance paid a debit;
 -- `opening_on_account`, an on-account payment of the old books, migration 20261214210001: a debit;
 -- doc_number is the old books' bill or voucher number, empty for the other documents), newest first, keyset
--- on (created_at, id) DESC. Each of the four documents walks its (tenant, supplier, created_at) index to a
--- page below the cursor (its own ORDER BY and LIMIT), and the page is the newest of those four pages: a page
--- reads at most four pages of the supplier's documents, never the supplier's whole ledger (lane PL).
+-- on (created_at, id) DESC. Each of the four documents is a recursive walk down its (tenant, supplier,
+-- created_at) index, every step a LIMIT 1 seek after the previous document (the first after the cursor), at
+-- most a page of steps a document; the page is the newest of those four walks (one sort of at most four
+-- pages). Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's documents at its table
+-- frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
+-- and sorts them. A LIMIT 1 seek walks, and every seek binds the supplier and its bound as parameters of a
+-- LATERAL (the cursor behind OFFSET 0), so the walk is planned once for the average supplier: the same walk
+-- for a supplier of any size; a page reads at most four pages, never the supplier's ledger.
+WITH RECURSIVE
+bill_walk AS (
+    SELECT x.*, 1 AS n
+    FROM   (SELECT sqlc.arg('supplier_id')::uuid AS supplier_id, sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'bill'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number, y.bill_date AS doc_date,
+                    0::bigint AS debit_paise, y.total_paise AS credit_paise, y.created_at
+             FROM   purchase.bills y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = c.supplier_id
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.*, w.n + 1
+    FROM   bill_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'bill'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number, y.bill_date AS doc_date,
+                    0::bigint AS debit_paise, y.total_paise AS credit_paise, y.created_at
+             FROM   purchase.bills y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = w.supplier_id
+             AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < sqlc.arg('row_limit')::integer
+)
+,
+payment_walk AS (
+    SELECT x.*, 1 AS n
+    FROM   (SELECT sqlc.arg('supplier_id')::uuid AS supplier_id, sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'payment'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number, y.paid_on AS doc_date,
+                    y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
+             FROM   purchase.supplier_payments y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = c.supplier_id
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.*, w.n + 1
+    FROM   payment_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'payment'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number, y.paid_on AS doc_date,
+                    y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
+             FROM   purchase.supplier_payments y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = w.supplier_id
+             AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < sqlc.arg('row_limit')::integer
+)
+,
+-- a debit note is dated on the business day it was issued (IST, the market default), not the UTC day
+debit_note_walk AS (
+    SELECT x.*, 1 AS n
+    FROM   (SELECT sqlc.arg('supplier_id')::uuid AS supplier_id, sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'debit_note'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    (y.created_at AT TIME ZONE 'Asia/Kolkata')::date AS doc_date, y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
+             FROM   purchase.debit_notes y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = c.supplier_id
+             AND    (y.status = 'issued' OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.*, w.n + 1
+    FROM   debit_note_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'debit_note'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    (y.created_at AT TIME ZONE 'Asia/Kolkata')::date AS doc_date, y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
+             FROM   purchase.debit_notes y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = w.supplier_id
+             AND    (y.status = 'issued' OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
+             AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < sqlc.arg('row_limit')::integer
+)
+,
+opening_walk AS (
+    SELECT x.*, 1 AS n
+    FROM   (SELECT sqlc.arg('supplier_id')::uuid AS supplier_id, sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, CASE WHEN y.kind = 'on_account' THEN 'opening_on_account' ELSE 'opening_bill' END::text AS kind, y.id AS doc_id,
+                    0::bigint AS number_seq, y.number AS doc_number, y.bill_date AS doc_date,
+                    GREATEST(-y.open_paise, 0)::bigint AS debit_paise, GREATEST(y.open_paise, 0)::bigint AS credit_paise, y.created_at
+             FROM   purchase.opening_payables y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = c.supplier_id
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.*, w.n + 1
+    FROM   opening_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, CASE WHEN y.kind = 'on_account' THEN 'opening_on_account' ELSE 'opening_bill' END::text AS kind, y.id AS doc_id,
+                    0::bigint AS number_seq, y.number AS doc_number, y.bill_date AS doc_date,
+                    GREATEST(-y.open_paise, 0)::bigint AS debit_paise, GREATEST(y.open_paise, 0)::bigint AS credit_paise, y.created_at
+             FROM   purchase.opening_payables y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = w.supplier_id
+             AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < sqlc.arg('row_limit')::integer
+)
 SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM (
-    (SELECT 'bill'::text AS kind, b.id AS doc_id, b.number_seq, ''::text AS doc_number, b.bill_date AS doc_date,
-           0::bigint AS debit_paise, b.total_paise AS credit_paise, b.created_at
-    FROM   purchase.bills b
-    WHERE  b.tenant_id = sqlc.arg('tenant_id') AND b.supplier_id = sqlc.arg('supplier_id')
-    AND    (b.created_at, b.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
-    ORDER  BY b.created_at DESC, b.id DESC
-    LIMIT  sqlc.arg('row_limit'))
+    SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM bill_walk
     UNION ALL
-    (SELECT 'payment'::text, p.id, p.number_seq, ''::text, p.paid_on, p.amount_paise, 0::bigint, p.created_at
-    FROM   purchase.supplier_payments p
-    WHERE  p.tenant_id = sqlc.arg('tenant_id') AND p.supplier_id = sqlc.arg('supplier_id')
-    AND    (p.created_at, p.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
-    ORDER  BY p.created_at DESC, p.id DESC
-    LIMIT  sqlc.arg('row_limit'))
+    SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM payment_walk
     UNION ALL
-    -- a debit note is dated on the business day it was issued (IST, the market default), not the UTC day
-    (SELECT 'debit_note'::text, d.id, d.number_seq, ''::text, (d.created_at AT TIME ZONE 'Asia/Kolkata')::date, d.amount_paise, 0::bigint, d.created_at
-    FROM   purchase.debit_notes d
-    WHERE  d.tenant_id = sqlc.arg('tenant_id') AND d.supplier_id = sqlc.arg('supplier_id')
-    AND    (d.status = 'issued' OR (d.status = 'pending' AND d.bill_id IS NOT NULL))
-    AND    (d.created_at, d.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
-    ORDER  BY d.created_at DESC, d.id DESC
-    LIMIT  sqlc.arg('row_limit'))
+    SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM debit_note_walk
     UNION ALL
-    (SELECT CASE WHEN o.kind = 'on_account' THEN 'opening_on_account' ELSE 'opening_bill' END::text, o.id, 0::bigint, o.number, o.bill_date,
-           GREATEST(-o.open_paise, 0)::bigint, GREATEST(o.open_paise, 0)::bigint, o.created_at
-    FROM   purchase.opening_payables o
-    WHERE  o.tenant_id = sqlc.arg('tenant_id') AND o.supplier_id = sqlc.arg('supplier_id')
-    AND    (o.created_at, o.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
-    ORDER  BY o.created_at DESC, o.id DESC
-    LIMIT  sqlc.arg('row_limit'))
+    SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM opening_walk
 ) AS ledger
 ORDER  BY created_at DESC, doc_id DESC
-LIMIT  sqlc.arg('row_limit');
+LIMIT  sqlc.arg('row_limit')::integer;
 
 -- name: SupplierBalance :one
 -- What the company owes one supplier: the outstanding amount of its bills and of its open opening payables

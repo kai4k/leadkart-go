@@ -392,17 +392,15 @@ FROM   purchase.jobwork_challans c
 JOIN   purchase.suppliers s ON s.id = c.job_worker_id
 WHERE  c.tenant_id = $1
 AND    (NOT $2::boolean OR c.state = 'open')
-AND    ($3::uuid IS NULL OR c.job_worker_id = $3::uuid)
-AND    ($4::bigint IS NULL OR c.number_seq = $4::bigint)
-AND    (c.created_at, c.id) < ($5::timestamptz, $6::uuid)
+AND    ($3::bigint IS NULL OR c.number_seq = $3::bigint)
+AND    (c.created_at, c.id) < ($4::timestamptz, $5::uuid)
 ORDER  BY c.created_at DESC, c.id DESC
-LIMIT  $7
+LIMIT  $6
 `
 
 type ListJobworkChallansPageParams struct {
 	TenantID        pgtype.UUID
 	OpenOnly        bool
-	JobWorkerID     pgtype.UUID
 	NumberSeq       *int64
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
@@ -420,18 +418,16 @@ type ListJobworkChallansPageRow struct {
 	CreatedAt       pgtype.Timestamptz
 }
 
-// The challan list, newest first, keyset on (created_at, id) DESC. open_only = true lists the challans
-// that still have material with the job worker. job_worker_id NULL = every job worker. number_seq is the
-// search by number (a key probe); a search that names two or more job workers reads
-// ListJobworkChallansPageOfSuppliers. The reader plans it with its values (readList), so the optional
-// filters fold away and each walks its own index to the page (lane PL): the company
-// idx_purchase_jw_tenant_created, the open challans idx_purchase_jw_open_created, a job worker
-// idx_purchase_jw_tenant_worker_created, a job worker's open challans idx_purchase_jw_worker_open_created.
+// The challan list of the company, newest first, keyset on (created_at, id) DESC. open_only = true lists the
+// challans that still have material with the job worker. The reader plans it with its values (readList), so
+// the optional filter folds away and each walks its own index to the page (lane PL): the company
+// idx_purchase_jw_tenant_created, the open challans idx_purchase_jw_open_created. number_seq is the search by
+// number (a key probe). One job worker, or the job workers a search named, read
+// ListJobworkChallansPageOfSuppliers.
 func (q *Queries) ListJobworkChallansPage(ctx context.Context, arg ListJobworkChallansPageParams) ([]ListJobworkChallansPageRow, error) {
 	rows, err := q.db.Query(ctx, listJobworkChallansPage,
 		arg.TenantID,
 		arg.OpenOnly,
-		arg.JobWorkerID,
 		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
@@ -465,29 +461,47 @@ func (q *Queries) ListJobworkChallansPage(ctx context.Context, arg ListJobworkCh
 }
 
 const listJobworkChallansPageOfSuppliers = `-- name: ListJobworkChallansPageOfSuppliers :many
-SELECT c.id, c.number_seq, c.job_worker_id, s.name AS job_worker_name, c.challan_date, c.state, c.total_value_paise, c.created_at
-FROM   (SELECT DISTINCT unnest($1::uuid[]) AS supplier_id) f
-CROSS  JOIN LATERAL (
-         SELECT x.id, x.number_seq, x.job_worker_id, x.challan_date, x.state, x.total_value_paise, x.created_at
-         FROM   purchase.jobwork_challans x
-         WHERE  x.tenant_id = $2
-         AND    x.job_worker_id = f.supplier_id
-         AND    (NOT $3::boolean OR x.state = 'open')
-         AND    (x.created_at, x.id) < ($4::timestamptz, $5::uuid)
-         ORDER  BY x.created_at DESC, x.id DESC
-         LIMIT  $6) c
-JOIN   purchase.suppliers s ON s.id = c.job_worker_id
-ORDER  BY c.created_at DESC, c.id DESC
-LIMIT  $6
+WITH RECURSIVE walk AS (
+    SELECT x.job_worker_id AS supplier_id, x.id, x.created_at, 1 AS n
+    FROM   (SELECT DISTINCT unnest($2::uuid[]) AS supplier_id) f
+    CROSS  JOIN (SELECT $3::timestamptz AS created_at, $4::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.job_worker_id, y.id, y.created_at
+             FROM   purchase.jobwork_challans y
+             WHERE  y.tenant_id = $5
+             AND    y.job_worker_id = f.supplier_id
+             AND    (NOT $6::boolean OR y.state = 'open')
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.job_worker_id, x.id, x.created_at, w.n + 1
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.job_worker_id, y.id, y.created_at
+             FROM   purchase.jobwork_challans y
+             WHERE  y.tenant_id = $5
+             AND    y.job_worker_id = w.supplier_id
+             AND    (NOT $6::boolean OR y.state = 'open')
+             AND    (y.created_at, y.id) < (w.created_at, w.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < $1::integer
+)
+SELECT t.id, t.number_seq, t.job_worker_id, s.name AS job_worker_name, t.challan_date, t.state, t.total_value_paise, t.created_at
+FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id DESC LIMIT $1::integer) p
+JOIN   purchase.jobwork_challans t ON t.id = p.id
+JOIN   purchase.suppliers s ON s.id = t.job_worker_id
+ORDER  BY p.created_at DESC, p.id DESC
 `
 
 type ListJobworkChallansPageOfSuppliersParams struct {
+	RowLimit        int32
 	SupplierIds     []pgtype.UUID
-	TenantID        pgtype.UUID
-	OpenOnly        bool
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
-	RowLimit        int32
+	TenantID        pgtype.UUID
+	OpenOnly        bool
 }
 
 type ListJobworkChallansPageOfSuppliersRow struct {
@@ -501,18 +515,24 @@ type ListJobworkChallansPageOfSuppliersRow struct {
 	CreatedAt       pgtype.Timestamptz
 }
 
-// ListJobworkChallansPage for the job workers a search named (two or more, at most
-// query.MaxSearchSuppliers): each one's challans walk idx_purchase_jw_tenant_worker_created (open only:
-// idx_purchase_jw_worker_open_created) to a page (a LATERAL with LIMIT), and the page is the newest of those,
-// one sort of at most (job workers x page) rows: never their whole history (lane PL).
+// ListJobworkChallansPage of one supplier (the supplier filter) or of the suppliers a search named (at most
+// query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_jw_tenant_worker_created (open only:
+// idx_purchase_jw_worker_open_created),
+// every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
+// supplier; the page is the newest of the walked keys (one sort of at most suppliers x page keys), then read
+// by its keys. Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's rows at its table
+// frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
+// and sorts them. A LIMIT 1 seek walks, and every seek binds the supplier and its bound as parameters of a
+// LATERAL (the cursor behind OFFSET 0), so the walk is planned once for the average supplier: the same walk
+// for a supplier of any size, never its history.
 func (q *Queries) ListJobworkChallansPageOfSuppliers(ctx context.Context, arg ListJobworkChallansPageOfSuppliersParams) ([]ListJobworkChallansPageOfSuppliersRow, error) {
 	rows, err := q.db.Query(ctx, listJobworkChallansPageOfSuppliers,
+		arg.RowLimit,
 		arg.SupplierIds,
-		arg.TenantID,
-		arg.OpenOnly,
 		arg.CursorCreatedAt,
 		arg.CursorID,
-		arg.RowLimit,
+		arg.TenantID,
+		arg.OpenOnly,
 	)
 	if err != nil {
 		return nil, err

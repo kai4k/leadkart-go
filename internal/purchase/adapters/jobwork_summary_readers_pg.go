@@ -21,29 +21,15 @@ type JobWorkReader struct{ *Reader }
 
 var _ query.JobWorkReader = JobWorkReader{}
 
-// ListPage lists job-work challans, newest first. A search that named two or more job workers walks each
-// one's challans to the page.
+// ListPage lists job-work challans, newest first.
 func (r JobWorkReader) ListPage(ctx context.Context, tenantID tenant.ID, openOnly bool, jobWorkerID string, p query.Page) (pagination.Page[query.ChallanRow], error) {
 	sc, err := scopeOf(jobWorkerID, p.Search)
 	if err != nil {
 		return pagination.Page[query.ChallanRow]{}, err
 	}
 	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.ChallanRow, error) {
-		var rows []db.ListJobworkChallansPageRow
-		var qerr error
-		switch {
-		case sc.empty:
-		case sc.suppliers != nil:
-			var got []db.ListJobworkChallansPageOfSuppliersRow
-			got, qerr = q.ListJobworkChallansPageOfSuppliers(ctx, db.ListJobworkChallansPageOfSuppliersParams{SupplierIds: sc.suppliers, TenantID: tid, OpenOnly: openOnly,
-				CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
-			rows = convertRows(got, func(x db.ListJobworkChallansPageOfSuppliersRow) db.ListJobworkChallansPageRow {
-				return db.ListJobworkChallansPageRow(x)
-			})
-		default:
-			rows, qerr = q.ListJobworkChallansPage(ctx, db.ListJobworkChallansPageParams{TenantID: tid, OpenOnly: openOnly, JobWorkerID: sc.supplier,
-				NumberSeq: sc.number, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
-		}
+		rows, qerr := challanRows(ctx, q, sc, openOnly, tid, at, id, limit(p))
+		rows = ofSupplier(rows, sc.numberOf, func(x db.ListJobworkChallansPageRow) pgtype.UUID { return x.JobWorkerID })
 		out := make([]query.ChallanRow, 0, len(rows))
 		for _, x := range rows {
 			out = append(out, query.ChallanRow{ID: idStr(x.ID), Number: x.NumberSeq, JobWorkerID: idStr(x.JobWorkerID), JobWorkerName: x.JobWorkerName,
@@ -51,6 +37,25 @@ func (r JobWorkReader) ListPage(ctx context.Context, tenantID tenant.ID, openOnl
 		}
 		return out, qerr
 	}, func(x query.ChallanRow) pagination.Cursor { return pagination.Cursor{SortValue: x.CreatedAt, ID: x.ID} })
+}
+
+// challanRows reads one page of challans through the statement of its scope: one job worker, or the job
+// workers a search named, are walked a seek at a time (ListJobworkChallansPageOfSuppliers).
+func challanRows(ctx context.Context, q *db.Queries, sc listScope, openOnly bool,
+	tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID, n int32) ([]db.ListJobworkChallansPageRow, error) {
+	switch {
+	case sc.empty:
+		return nil, nil
+	case sc.suppliers != nil:
+		got, err := q.ListJobworkChallansPageOfSuppliers(ctx, db.ListJobworkChallansPageOfSuppliersParams{SupplierIds: sc.suppliers, TenantID: tid,
+			OpenOnly: openOnly, CursorCreatedAt: at, CursorID: id, RowLimit: n})
+		return convertRows(got, func(x db.ListJobworkChallansPageOfSuppliersRow) db.ListJobworkChallansPageRow {
+			return db.ListJobworkChallansPageRow(x)
+		}), err
+	default:
+		return q.ListJobworkChallansPage(ctx, db.ListJobworkChallansPageParams{TenantID: tid, OpenOnly: openOnly, NumberSeq: sc.number,
+			CursorCreatedAt: at, CursorID: id, RowLimit: n})
+	}
 }
 
 // Balances reads what is with each job worker, per material.

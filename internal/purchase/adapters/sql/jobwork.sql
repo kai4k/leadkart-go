@@ -24,43 +24,65 @@ UPDATE purchase.jobwork_challans SET state = $2, lines = $3, receipts = $4, vers
 WHERE id = $1;
 
 -- name: ListJobworkChallansPage :many
--- The challan list, newest first, keyset on (created_at, id) DESC. open_only = true lists the challans
--- that still have material with the job worker. job_worker_id NULL = every job worker. number_seq is the
--- search by number (a key probe); a search that names two or more job workers reads
--- ListJobworkChallansPageOfSuppliers. The reader plans it with its values (readList), so the optional
--- filters fold away and each walks its own index to the page (lane PL): the company
--- idx_purchase_jw_tenant_created, the open challans idx_purchase_jw_open_created, a job worker
--- idx_purchase_jw_tenant_worker_created, a job worker's open challans idx_purchase_jw_worker_open_created.
+-- The challan list of the company, newest first, keyset on (created_at, id) DESC. open_only = true lists the
+-- challans that still have material with the job worker. The reader plans it with its values (readList), so
+-- the optional filter folds away and each walks its own index to the page (lane PL): the company
+-- idx_purchase_jw_tenant_created, the open challans idx_purchase_jw_open_created. number_seq is the search by
+-- number (a key probe). One job worker, or the job workers a search named, read
+-- ListJobworkChallansPageOfSuppliers.
 SELECT c.id, c.number_seq, c.job_worker_id, s.name AS job_worker_name, c.challan_date, c.state, c.total_value_paise, c.created_at
 FROM   purchase.jobwork_challans c
 JOIN   purchase.suppliers s ON s.id = c.job_worker_id
 WHERE  c.tenant_id = sqlc.arg('tenant_id')
 AND    (NOT sqlc.arg('open_only')::boolean OR c.state = 'open')
-AND    (sqlc.narg('job_worker_id')::uuid IS NULL OR c.job_worker_id = sqlc.narg('job_worker_id')::uuid)
 AND    (sqlc.narg('number_seq')::bigint IS NULL OR c.number_seq = sqlc.narg('number_seq')::bigint)
 AND    (c.created_at, c.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY c.created_at DESC, c.id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ListJobworkChallansPageOfSuppliers :many
--- ListJobworkChallansPage for the job workers a search named (two or more, at most
--- query.MaxSearchSuppliers): each one's challans walk idx_purchase_jw_tenant_worker_created (open only:
--- idx_purchase_jw_worker_open_created) to a page (a LATERAL with LIMIT), and the page is the newest of those,
--- one sort of at most (job workers x page) rows: never their whole history (lane PL).
-SELECT c.id, c.number_seq, c.job_worker_id, s.name AS job_worker_name, c.challan_date, c.state, c.total_value_paise, c.created_at
-FROM   (SELECT DISTINCT unnest(sqlc.arg('supplier_ids')::uuid[]) AS supplier_id) f
-CROSS  JOIN LATERAL (
-         SELECT x.id, x.number_seq, x.job_worker_id, x.challan_date, x.state, x.total_value_paise, x.created_at
-         FROM   purchase.jobwork_challans x
-         WHERE  x.tenant_id = sqlc.arg('tenant_id')
-         AND    x.job_worker_id = f.supplier_id
-         AND    (NOT sqlc.arg('open_only')::boolean OR x.state = 'open')
-         AND    (x.created_at, x.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
-         ORDER  BY x.created_at DESC, x.id DESC
-         LIMIT  sqlc.arg('row_limit')) c
-JOIN   purchase.suppliers s ON s.id = c.job_worker_id
-ORDER  BY c.created_at DESC, c.id DESC
-LIMIT  sqlc.arg('row_limit');
+-- ListJobworkChallansPage of one supplier (the supplier filter) or of the suppliers a search named (at most
+-- query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_jw_tenant_worker_created (open only:
+-- idx_purchase_jw_worker_open_created),
+-- every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
+-- supplier; the page is the newest of the walked keys (one sort of at most suppliers x page keys), then read
+-- by its keys. Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's rows at its table
+-- frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
+-- and sorts them. A LIMIT 1 seek walks, and every seek binds the supplier and its bound as parameters of a
+-- LATERAL (the cursor behind OFFSET 0), so the walk is planned once for the average supplier: the same walk
+-- for a supplier of any size, never its history.
+WITH RECURSIVE walk AS (
+    SELECT x.job_worker_id AS supplier_id, x.id, x.created_at, 1 AS n
+    FROM   (SELECT DISTINCT unnest(sqlc.arg('supplier_ids')::uuid[]) AS supplier_id) f
+    CROSS  JOIN (SELECT sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.job_worker_id, y.id, y.created_at
+             FROM   purchase.jobwork_challans y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id')
+             AND    y.job_worker_id = f.supplier_id
+             AND    (NOT sqlc.arg('open_only')::boolean OR y.state = 'open')
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.job_worker_id, x.id, x.created_at, w.n + 1
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.job_worker_id, y.id, y.created_at
+             FROM   purchase.jobwork_challans y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id')
+             AND    y.job_worker_id = w.supplier_id
+             AND    (NOT sqlc.arg('open_only')::boolean OR y.state = 'open')
+             AND    (y.created_at, y.id) < (w.created_at, w.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < sqlc.arg('row_limit')::integer
+)
+SELECT t.id, t.number_seq, t.job_worker_id, s.name AS job_worker_name, t.challan_date, t.state, t.total_value_paise, t.created_at
+FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id DESC LIMIT sqlc.arg('row_limit')::integer) p
+JOIN   purchase.jobwork_challans t ON t.id = p.id
+JOIN   purchase.suppliers s ON s.id = t.job_worker_id
+ORDER  BY p.created_at DESC, p.id DESC;
 
 -- name: JobworkBalances :many
 -- What is with each job worker, per material: sent, returned, consumed and the balance, over the open

@@ -122,16 +122,14 @@ FROM   purchase.purchase_orders o
 JOIN   purchase.suppliers s ON s.id = o.supplier_id
 WHERE  o.tenant_id = $1
 AND    o.state IN ('placed', 'part_received')
-AND    ($2::uuid IS NULL OR o.supplier_id = $2::uuid)
-AND    ($3::bigint IS NULL OR o.number_seq = $3::bigint)
-AND    (o.created_at, o.id) < ($4::timestamptz, $5::uuid)
+AND    ($2::bigint IS NULL OR o.number_seq = $2::bigint)
+AND    (o.created_at, o.id) < ($3::timestamptz, $4::uuid)
 ORDER  BY o.created_at DESC, o.id DESC
-LIMIT  $6
+LIMIT  $5
 `
 
 type ListAwaitingOrdersPageParams struct {
 	TenantID        pgtype.UUID
-	SupplierID      pgtype.UUID
 	NumberSeq       *int64
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
@@ -150,15 +148,13 @@ type ListAwaitingOrdersPageRow struct {
 }
 
 // The orders awaiting goods (placed or part received), newest first, keyset on (created_at, id) DESC.
-// The literal state predicate is the partial indexes' own: the list walks idx_purchase_po_awaiting_created,
-// and one supplier's list idx_purchase_po_supplier_awaiting, to the page (lane PL), bounded by the open
-// orders, never by the company's order history. The reader plans it with its values (readList), so the
-// optional filters fold away. number_seq is the search by number (a key probe); a search that names two or
-// more suppliers reads ListAwaitingOrdersPageOfSuppliers.
+// The literal state predicate is the partial index's own: the list walks idx_purchase_po_awaiting_created to
+// the page (lane PL), bounded by the open orders, never by the company's order history. number_seq is the
+// search by number (a key probe). One supplier, or the suppliers a search named, read
+// ListAwaitingOrdersPageOfSuppliers.
 func (q *Queries) ListAwaitingOrdersPage(ctx context.Context, arg ListAwaitingOrdersPageParams) ([]ListAwaitingOrdersPageRow, error) {
 	rows, err := q.db.Query(ctx, listAwaitingOrdersPage,
 		arg.TenantID,
-		arg.SupplierID,
 		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
@@ -192,28 +188,46 @@ func (q *Queries) ListAwaitingOrdersPage(ctx context.Context, arg ListAwaitingOr
 }
 
 const listAwaitingOrdersPageOfSuppliers = `-- name: ListAwaitingOrdersPageOfSuppliers :many
-SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.state, o.expected_on, o.total_paise, o.created_at
-FROM   (SELECT DISTINCT unnest($1::uuid[]) AS supplier_id) f
-CROSS  JOIN LATERAL (
-         SELECT x.id, x.number_seq, x.supplier_id, x.state, x.expected_on, x.total_paise, x.created_at
-         FROM   purchase.purchase_orders x
-         WHERE  x.tenant_id = $2
-         AND    x.supplier_id = f.supplier_id
-         AND    x.state IN ('placed', 'part_received')
-         AND    (x.created_at, x.id) < ($3::timestamptz, $4::uuid)
-         ORDER  BY x.created_at DESC, x.id DESC
-         LIMIT  $5) o
-JOIN   purchase.suppliers s ON s.id = o.supplier_id
-ORDER  BY o.created_at DESC, o.id DESC
-LIMIT  $5
+WITH RECURSIVE walk AS (
+    SELECT x.supplier_id AS supplier_id, x.id, x.created_at, 1 AS n
+    FROM   (SELECT DISTINCT unnest($2::uuid[]) AS supplier_id) f
+    CROSS  JOIN (SELECT $3::timestamptz AS created_at, $4::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.purchase_orders y
+             WHERE  y.tenant_id = $5
+             AND    y.supplier_id = f.supplier_id
+             AND    y.state IN ('placed', 'part_received')
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.supplier_id, x.id, x.created_at, w.n + 1
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.purchase_orders y
+             WHERE  y.tenant_id = $5
+             AND    y.supplier_id = w.supplier_id
+             AND    y.state IN ('placed', 'part_received')
+             AND    (y.created_at, y.id) < (w.created_at, w.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < $1::integer
+)
+SELECT t.id, t.number_seq, t.supplier_id, s.name AS supplier_name, t.state, t.expected_on, t.total_paise, t.created_at
+FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id DESC LIMIT $1::integer) p
+JOIN   purchase.purchase_orders t ON t.id = p.id
+JOIN   purchase.suppliers s ON s.id = t.supplier_id
+ORDER  BY p.created_at DESC, p.id DESC
 `
 
 type ListAwaitingOrdersPageOfSuppliersParams struct {
+	RowLimit        int32
 	SupplierIds     []pgtype.UUID
-	TenantID        pgtype.UUID
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
-	RowLimit        int32
+	TenantID        pgtype.UUID
 }
 
 type ListAwaitingOrdersPageOfSuppliersRow struct {
@@ -227,17 +241,22 @@ type ListAwaitingOrdersPageOfSuppliersRow struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
-// ListAwaitingOrdersPage for the suppliers a search named (two or more, at most query.MaxSearchSuppliers):
-// each supplier's open orders walk idx_purchase_po_supplier_awaiting to a page (a LATERAL with LIMIT), and
-// the page is the newest of those, one sort of at most (suppliers x page) rows: never the suppliers' whole
-// history, whatever the planner estimates of them (lane PL).
+// ListAwaitingOrdersPage of one supplier (the supplier filter) or of the suppliers a search named (at most
+// query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_po_supplier_awaiting,
+// every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
+// supplier; the page is the newest of the walked keys (one sort of at most suppliers x page keys), then read
+// by its keys. Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's rows at its table
+// frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
+// and sorts them. A LIMIT 1 seek walks, and every seek binds the supplier and its bound as parameters of a
+// LATERAL (the cursor behind OFFSET 0), so the walk is planned once for the average supplier: the same walk
+// for a supplier of any size, never its history.
 func (q *Queries) ListAwaitingOrdersPageOfSuppliers(ctx context.Context, arg ListAwaitingOrdersPageOfSuppliersParams) ([]ListAwaitingOrdersPageOfSuppliersRow, error) {
 	rows, err := q.db.Query(ctx, listAwaitingOrdersPageOfSuppliers,
+		arg.RowLimit,
 		arg.SupplierIds,
-		arg.TenantID,
 		arg.CursorCreatedAt,
 		arg.CursorID,
-		arg.RowLimit,
+		arg.TenantID,
 	)
 	if err != nil {
 		return nil, err
@@ -272,17 +291,15 @@ FROM   purchase.purchase_orders o
 JOIN   purchase.suppliers s ON s.id = o.supplier_id
 WHERE  o.tenant_id = $1
 AND    ($2::text IS NULL OR o.state = $2::text)
-AND    ($3::uuid IS NULL OR o.supplier_id = $3::uuid)
-AND    ($4::bigint IS NULL OR o.number_seq = $4::bigint)
-AND    (o.created_at, o.id) < ($5::timestamptz, $6::uuid)
+AND    ($3::bigint IS NULL OR o.number_seq = $3::bigint)
+AND    (o.created_at, o.id) < ($4::timestamptz, $5::uuid)
 ORDER  BY o.created_at DESC, o.id DESC
-LIMIT  $7
+LIMIT  $6
 `
 
 type ListPurchaseOrdersPageParams struct {
 	TenantID        pgtype.UUID
 	State           *string
-	SupplierID      pgtype.UUID
 	NumberSeq       *int64
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
@@ -300,19 +317,16 @@ type ListPurchaseOrdersPageRow struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
-// The order list, newest first, keyset on (created_at, id) DESC. state NULL = every state, else one state
-// (the views; the awaiting view reads ListAwaitingOrdersPage; one value, not an array: an index walks one
-// state in page order, never a set of them). supplier_id NULL = every supplier. number_seq
-// is the search by number (a key probe); a search that names two or more suppliers reads
-// ListPurchaseOrdersPageOfSuppliers. The reader plans it with its values (readList), so the optional filters
-// fold away and each filter walks its own index to the page (lane PL): the company
-// idx_purchase_po_tenant_created, a state idx_purchase_po_tenant_state_created, a supplier
-// idx_purchase_po_tenant_supplier_created, a supplier in a state idx_purchase_po_tenant_supplier_state_created.
+// The order list of the company, newest first, keyset on (created_at, id) DESC. state NULL = every state,
+// else one state (the views; the awaiting view reads ListAwaitingOrdersPage; one value, not an array: an
+// index walks one state in page order, never a set of them). The reader plans it with its values (readList),
+// so the optional filters fold away and each walks its own index to the page (lane PL): the company
+// idx_purchase_po_tenant_created, a state idx_purchase_po_tenant_state_created. number_seq is the search by
+// number (a key probe). One supplier, or the suppliers a search named, read ListPurchaseOrdersPageOfSuppliers.
 func (q *Queries) ListPurchaseOrdersPage(ctx context.Context, arg ListPurchaseOrdersPageParams) ([]ListPurchaseOrdersPageRow, error) {
 	rows, err := q.db.Query(ctx, listPurchaseOrdersPage,
 		arg.TenantID,
 		arg.State,
-		arg.SupplierID,
 		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
@@ -346,29 +360,47 @@ func (q *Queries) ListPurchaseOrdersPage(ctx context.Context, arg ListPurchaseOr
 }
 
 const listPurchaseOrdersPageOfSuppliers = `-- name: ListPurchaseOrdersPageOfSuppliers :many
-SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.state, o.expected_on, o.total_paise, o.created_at
-FROM   (SELECT DISTINCT unnest($1::uuid[]) AS supplier_id) f
-CROSS  JOIN LATERAL (
-         SELECT x.id, x.number_seq, x.supplier_id, x.state, x.expected_on, x.total_paise, x.created_at
-         FROM   purchase.purchase_orders x
-         WHERE  x.tenant_id = $2
-         AND    x.supplier_id = f.supplier_id
-         AND    ($3::text IS NULL OR x.state = $3::text)
-         AND    (x.created_at, x.id) < ($4::timestamptz, $5::uuid)
-         ORDER  BY x.created_at DESC, x.id DESC
-         LIMIT  $6) o
-JOIN   purchase.suppliers s ON s.id = o.supplier_id
-ORDER  BY o.created_at DESC, o.id DESC
-LIMIT  $6
+WITH RECURSIVE walk AS (
+    SELECT x.supplier_id AS supplier_id, x.id, x.created_at, 1 AS n
+    FROM   (SELECT DISTINCT unnest($2::uuid[]) AS supplier_id) f
+    CROSS  JOIN (SELECT $3::timestamptz AS created_at, $4::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.purchase_orders y
+             WHERE  y.tenant_id = $5
+             AND    y.supplier_id = f.supplier_id
+             AND    ($6::text IS NULL OR y.state = $6::text)
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.supplier_id, x.id, x.created_at, w.n + 1
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.purchase_orders y
+             WHERE  y.tenant_id = $5
+             AND    y.supplier_id = w.supplier_id
+             AND    ($6::text IS NULL OR y.state = $6::text)
+             AND    (y.created_at, y.id) < (w.created_at, w.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < $1::integer
+)
+SELECT t.id, t.number_seq, t.supplier_id, s.name AS supplier_name, t.state, t.expected_on, t.total_paise, t.created_at
+FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id DESC LIMIT $1::integer) p
+JOIN   purchase.purchase_orders t ON t.id = p.id
+JOIN   purchase.suppliers s ON s.id = t.supplier_id
+ORDER  BY p.created_at DESC, p.id DESC
 `
 
 type ListPurchaseOrdersPageOfSuppliersParams struct {
+	RowLimit        int32
 	SupplierIds     []pgtype.UUID
-	TenantID        pgtype.UUID
-	State           *string
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
-	RowLimit        int32
+	TenantID        pgtype.UUID
+	State           *string
 }
 
 type ListPurchaseOrdersPageOfSuppliersRow struct {
@@ -382,17 +414,24 @@ type ListPurchaseOrdersPageOfSuppliersRow struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
-// ListPurchaseOrdersPage for the suppliers a search named (two or more, at most query.MaxSearchSuppliers):
-// each supplier's orders walk its index to a page (a LATERAL with LIMIT), and the page is the newest of
-// those, one sort of at most (suppliers x page) rows: never the suppliers' whole history (lane PL).
+// ListPurchaseOrdersPage of one supplier (the supplier filter) or of the suppliers a search named (at most
+// query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_po_tenant_supplier_created (in a state:
+// idx_purchase_po_tenant_supplier_state_created),
+// every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
+// supplier; the page is the newest of the walked keys (one sort of at most suppliers x page keys), then read
+// by its keys. Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's rows at its table
+// frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
+// and sorts them. A LIMIT 1 seek walks, and every seek binds the supplier and its bound as parameters of a
+// LATERAL (the cursor behind OFFSET 0), so the walk is planned once for the average supplier: the same walk
+// for a supplier of any size, never its history.
 func (q *Queries) ListPurchaseOrdersPageOfSuppliers(ctx context.Context, arg ListPurchaseOrdersPageOfSuppliersParams) ([]ListPurchaseOrdersPageOfSuppliersRow, error) {
 	rows, err := q.db.Query(ctx, listPurchaseOrdersPageOfSuppliers,
+		arg.RowLimit,
 		arg.SupplierIds,
-		arg.TenantID,
-		arg.State,
 		arg.CursorCreatedAt,
 		arg.CursorID,
-		arg.RowLimit,
+		arg.TenantID,
+		arg.State,
 	)
 	if err != nil {
 		return nil, err

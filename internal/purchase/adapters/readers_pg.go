@@ -172,16 +172,19 @@ func searchParams(s query.Search) (restrict bool, ids []pgtype.UUID, number *int
 	return true, ids, number, nil
 }
 
-// listScope is what one document list read binds for its supplier filter and its search (lane PL): one
-// supplier (or none) and a number for the list's own statement, which walks the (tenant, supplier) index to
-// the page; or the two or more suppliers a search named, for the list's OfSuppliers statement, which walks
-// each one's index to the page and merges the pages (never the suppliers' whole history). empty: no
-// document can match (a search that named no supplier, or none that the supplier filter keeps). A search
-// is a number or suppliers, never both ([query.Search]).
+// listScope is what one document list read binds for its supplier filter and its search (lane PL):
+//   - suppliers: the supplier filter, or the suppliers a search named, for the list's OfSuppliers statement,
+//     which walks each one's index a LIMIT 1 seek at a time (fix round 1, C-1: never a supplier's history);
+//   - number: the search by number, a key probe of the list's own statement; numberOf keeps its document
+//     only when it is that supplier's (a number searched inside one supplier's list);
+//   - neither: the company's page, the list's own statement;
+//   - empty: no document can match (a search that named no supplier, or none that the filter keeps).
+//
+// A search is a number or suppliers, never both ([query.Search]).
 type listScope struct {
-	supplier  pgtype.UUID
 	suppliers []pgtype.UUID
 	number    *int64
+	numberOf  pgtype.UUID
 	empty     bool
 }
 
@@ -195,20 +198,33 @@ func scopeOf(supplierFilter string, s query.Search) (listScope, error) {
 	if err != nil {
 		return listScope{}, err
 	}
-	sc := listScope{supplier: sid, number: number}
+	sc := listScope{number: number}
 	switch {
+	case number != nil:
+		sc.numberOf = sid
 	case !restrict:
+		if sid.Valid {
+			sc.suppliers = []pgtype.UUID{sid}
+		}
 	case sid.Valid:
 		// a search inside one supplier's list: that supplier, if the search named it
 		sc.empty = !slices.Contains(ids, sid)
+		sc.suppliers = []pgtype.UUID{sid}
 	case len(ids) == 0:
 		sc.empty = true
-	case len(ids) == 1:
-		sc.supplier = ids[0]
 	default:
 		sc.suppliers = ids
 	}
 	return sc, nil
+}
+
+// ofSupplier keeps the rows of supplier, every row when it is not set: a number probe inside one supplier's
+// list (at most one row).
+func ofSupplier[T any](rows []T, supplier pgtype.UUID, of func(T) pgtype.UUID) []T { // arch-test:bare-any-generic — a row filter.
+	if !supplier.Valid {
+		return rows
+	}
+	return slices.DeleteFunc(rows, func(x T) bool { return of(x) != supplier })
 }
 
 // SupplierNames answers the display names of the given suppliers.

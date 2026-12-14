@@ -25,16 +25,58 @@ UPDATE purchase.supplier_payments SET allocations = $2, on_account_paise = $3, v
 WHERE id = $1;
 
 -- name: ListSupplierPaymentsPage :many
--- The payment list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
+-- The payment list of the company, newest first, keyset on (created_at, id) DESC. One supplier's payments
+-- read ListSupplierPaymentsPageOfSuppliers.
 SELECT p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.amount_paise, p.method, p.reference, p.paid_on,
        p.on_account_paise, p.created_at
 FROM   purchase.supplier_payments p
 JOIN   purchase.suppliers s ON s.id = p.supplier_id
 WHERE  p.tenant_id = sqlc.arg('tenant_id')
-AND    (sqlc.narg('supplier_id')::uuid IS NULL OR p.supplier_id = sqlc.narg('supplier_id')::uuid)
 AND    (p.created_at, p.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY p.created_at DESC, p.id DESC
 LIMIT  sqlc.arg('row_limit');
+
+-- name: ListSupplierPaymentsPageOfSuppliers :many
+-- ListSupplierPaymentsPage of one supplier (the supplier filter) or of the suppliers a search named (at most
+-- query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_payments_tenant_supplier_created,
+-- every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
+-- supplier; the page is the newest of the walked keys (one sort of at most suppliers x page keys), then read
+-- by its keys. Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's rows at its table
+-- frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
+-- and sorts them. A LIMIT 1 seek walks, and every seek binds the supplier and its bound as parameters of a
+-- LATERAL (the cursor behind OFFSET 0), so the walk is planned once for the average supplier: the same walk
+-- for a supplier of any size, never its history.
+WITH RECURSIVE walk AS (
+    SELECT x.supplier_id AS supplier_id, x.id, x.created_at, 1 AS n
+    FROM   (SELECT DISTINCT unnest(sqlc.arg('supplier_ids')::uuid[]) AS supplier_id) f
+    CROSS  JOIN (SELECT sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.supplier_payments y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id')
+             AND    y.supplier_id = f.supplier_id
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.supplier_id, x.id, x.created_at, w.n + 1
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.supplier_payments y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id')
+             AND    y.supplier_id = w.supplier_id
+             AND    (y.created_at, y.id) < (w.created_at, w.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < sqlc.arg('row_limit')::integer
+)
+SELECT t.id, t.number_seq, t.supplier_id, s.name AS supplier_name, t.amount_paise, t.method, t.reference, t.paid_on,
+       t.on_account_paise, t.created_at
+FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id DESC LIMIT sqlc.arg('row_limit')::integer) p
+JOIN   purchase.supplier_payments t ON t.id = p.id
+JOIN   purchase.suppliers s ON s.id = t.supplier_id
+ORDER  BY p.created_at DESC, p.id DESC;
 
 -- name: CashPaidToSupplierOn :one
 -- Cash already paid to one supplier on a date (Income Tax Act s.40A(3): above 10,000 rupees a day draws a warning).
@@ -74,39 +116,57 @@ UPDATE purchase.debit_notes SET supplier_credit_ref = $2, version = $3, status =
 WHERE id = $1;
 
 -- name: ListDebitNotesPage :many
--- The debit-note list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
--- number_seq is the search by number (a key probe); a search that names two or more suppliers reads
--- ListDebitNotesPageOfSuppliers. The reader plans it with its values (readList), so the optional filters
--- fold away and the page walks idx_purchase_dn_tenant_created, or a supplier's
--- idx_purchase_dn_tenant_supplier_created, to the page (lane PL).
+-- The debit-note list of the company, newest first, keyset on (created_at, id) DESC: the page walks
+-- idx_purchase_dn_tenant_created (lane PL). number_seq is the search by number (a key probe). One supplier,
+-- or the suppliers a search named, read ListDebitNotesPageOfSuppliers.
 SELECT d.id, d.number_seq, d.supplier_id, s.name AS supplier_name, d.bill_id, d.reason, d.supplier_credit_ref,
        d.amount_paise, d.created_at, d.status, d.failure_code, d.failure_batch_id, d.failed_at, d.requested_at
 FROM   purchase.debit_notes d
 JOIN   purchase.suppliers s ON s.id = d.supplier_id
 WHERE  d.tenant_id = sqlc.arg('tenant_id')
-AND    (sqlc.narg('supplier_id')::uuid IS NULL OR d.supplier_id = sqlc.narg('supplier_id')::uuid)
 AND    (sqlc.narg('number_seq')::bigint IS NULL OR d.number_seq = sqlc.narg('number_seq')::bigint)
 AND    (d.created_at, d.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY d.created_at DESC, d.id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ListDebitNotesPageOfSuppliers :many
--- ListDebitNotesPage for the suppliers a search named (two or more, at most query.MaxSearchSuppliers): each
--- supplier's debit notes walk idx_purchase_dn_tenant_supplier_created to a page (a LATERAL with LIMIT), and
--- the page is the newest of those, one sort of at most (suppliers x page) rows: never the suppliers' whole
--- history (lane PL).
-SELECT d.id, d.number_seq, d.supplier_id, s.name AS supplier_name, d.bill_id, d.reason, d.supplier_credit_ref,
-       d.amount_paise, d.created_at, d.status, d.failure_code, d.failure_batch_id, d.failed_at, d.requested_at
-FROM   (SELECT DISTINCT unnest(sqlc.arg('supplier_ids')::uuid[]) AS supplier_id) f
-CROSS  JOIN LATERAL (
-         SELECT x.id, x.number_seq, x.supplier_id, x.bill_id, x.reason, x.supplier_credit_ref,
-                x.amount_paise, x.created_at, x.status, x.failure_code, x.failure_batch_id, x.failed_at, x.requested_at
-         FROM   purchase.debit_notes x
-         WHERE  x.tenant_id = sqlc.arg('tenant_id')
-         AND    x.supplier_id = f.supplier_id
-         AND    (x.created_at, x.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
-         ORDER  BY x.created_at DESC, x.id DESC
-         LIMIT  sqlc.arg('row_limit')) d
-JOIN   purchase.suppliers s ON s.id = d.supplier_id
-ORDER  BY d.created_at DESC, d.id DESC
-LIMIT  sqlc.arg('row_limit');
+-- ListDebitNotesPage of one supplier (the supplier filter) or of the suppliers a search named (at most
+-- query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_dn_tenant_supplier_created,
+-- every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
+-- supplier; the page is the newest of the walked keys (one sort of at most suppliers x page keys), then read
+-- by its keys. Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's rows at its table
+-- frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
+-- and sorts them. A LIMIT 1 seek walks, and every seek binds the supplier and its bound as parameters of a
+-- LATERAL (the cursor behind OFFSET 0), so the walk is planned once for the average supplier: the same walk
+-- for a supplier of any size, never its history.
+WITH RECURSIVE walk AS (
+    SELECT x.supplier_id AS supplier_id, x.id, x.created_at, 1 AS n
+    FROM   (SELECT DISTINCT unnest(sqlc.arg('supplier_ids')::uuid[]) AS supplier_id) f
+    CROSS  JOIN (SELECT sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.debit_notes y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id')
+             AND    y.supplier_id = f.supplier_id
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.supplier_id, x.id, x.created_at, w.n + 1
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.debit_notes y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id')
+             AND    y.supplier_id = w.supplier_id
+             AND    (y.created_at, y.id) < (w.created_at, w.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < sqlc.arg('row_limit')::integer
+)
+SELECT t.id, t.number_seq, t.supplier_id, s.name AS supplier_name, t.bill_id, t.reason, t.supplier_credit_ref,
+       t.amount_paise, t.created_at, t.status, t.failure_code, t.failure_batch_id, t.failed_at, t.requested_at
+FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id DESC LIMIT sqlc.arg('row_limit')::integer) p
+JOIN   purchase.debit_notes t ON t.id = p.id
+JOIN   purchase.suppliers s ON s.id = t.supplier_id
+ORDER  BY p.created_at DESC, p.id DESC;
