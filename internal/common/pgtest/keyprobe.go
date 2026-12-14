@@ -94,11 +94,12 @@ func UniqueKeysWith(t testing.TB, q Querier, table, column string) UniqueKeys {
 }
 
 // RequireProbes requires every read of the table in an EXPLAIN (FORMAT JSON) plan to be a unique-key
-// probe: an Index Scan of one of the keys whose condition fixes, by equality, the column and every key
-// column before it, or an Index Only Scan of one whose condition fixes every key column by equality (it
-// reads at most the one row the probe reads: the same probe), and at least one such read. A Seq Scan, a
-// bitmap scan, a non-unique index, a key walked without its column fixed, or an Index Only Scan of a range
-// or with a key column open all fail.
+// probe: an Index Scan of one of the keys whose condition fixes, by a scalar equality, the column and
+// every key column before it, or an Index Only Scan of one whose condition fixes every key column by a scalar
+// equality (it reads at most the one row the probe reads: the same probe), and at least one such read. A Seq
+// Scan, a bitmap scan, a non-unique index, a key walked without its column fixed, a key column compared with an
+// array (`= ANY (...)`: a multi-key read, one row per element), or an Index Only Scan of a range or with a key
+// column open all fail.
 //
 // An UPDATE or DELETE plan names its table on the ModifyTable node, which writes the rows its child scans
 // read: it is never a read, so it is not judged; the scans under it are.
@@ -140,7 +141,7 @@ func (k UniqueKeys) requireProbes(t testing.TB, plan, what string, everyRead boo
 			return
 		}
 		for _, col := range fixed {
-			if !regexp.MustCompile(`\b` + regexp.QuoteMeta(col) + ` = `).MatchString(n.IndexCond) {
+			if !fixesByEquality(n.IndexCond, col) {
 				t.Errorf("%s probes %s through %s without fixing %s (Index Cond %q):\n%s", what, relation, n.IndexName, col, n.IndexCond, plan)
 			}
 		}
@@ -148,4 +149,16 @@ func (k UniqueKeys) requireProbes(t testing.TB, plan, what string, everyRead boo
 	if reads == 0 {
 		t.Errorf("%s never reads %s:\n%s", what, relation, plan)
 	}
+}
+
+// fixesByEquality reports whether an Index Cond fixes col by a scalar equality (`col = $1`, `col = m.id`): the one
+// value a probe reads. `col = ANY (...)` and `col = ALL (...)` compare col with an array, one key per element (a
+// multi-key read), so they fix nothing; nor does a range.
+func fixesByEquality(cond, col string) bool {
+	for _, m := range regexp.MustCompile(`\b`+regexp.QuoteMeta(col)+` = ((?:ANY|ALL) ?\()?`).FindAllStringSubmatch(cond, -1) {
+		if m[1] == "" {
+			return true
+		}
+	}
+	return false
 }
