@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 )
 
 // ADR 0038 for Purchase: every keyset list reads its own index under a custom and a generic plan, with
@@ -168,7 +169,7 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 			"cursor_due_on": time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC), "cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51, "missing_bill_number": false},
 			[]string{"idx_purchase_bills_tenant_supplier_created", "idx_purchase_opening_payables_supplier"},
 			[]string{"idx_purchase_bills_payables", "idx_purchase_opening_payables_payables"}},
-		{"sql/bills.sql", "SupplierStatement", keyset(map[string]any{"supplier_id": sup}),
+		{"sql/bills.sql", "SupplierStatement", keyset(map[string]any{"supplier_id": sup, "business_day_offset_minutes": company.BusinessDayOffsetMinutes()}),
 			[]string{"idx_purchase_bills_tenant_supplier_created", "idx_purchase_dn_tenant_supplier_created", "idx_purchase_opening_payables_supplier", "idx_purchase_payments_tenant_supplier_created"},
 			[]string{"idx_purchase_bills_tenant_supplier_created", "idx_purchase_dn_tenant_supplier_created", "idx_purchase_opening_payables_supplier", "idx_purchase_payments_tenant_supplier_created"}},
 		{"sql/jobwork.sql", "Itc04Sent", map[string]any{"tenant_id": tid, "from_date": time.Now().UTC().AddDate(0, -1, 0), "to_date": time.Now().UTC(), "row_limit": 10001},

@@ -596,8 +596,11 @@ SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise
     FROM   purchase.supplier_payments p
     WHERE  p.tenant_id = $1 AND p.supplier_id = $2 AND p.cancelled_at IS NULL
     UNION ALL
-    -- a debit note is dated on the business day it was issued (IST, the market default), not the UTC day
-    SELECT 'debit_note'::text, d.id, d.number_seq, ''::text, (d.created_at AT TIME ZONE 'Asia/Kolkata')::date, d.amount_paise, 0::bigint, d.created_at
+    -- a debit note is dated on the business day it was issued: its UTC instant at the company's offset
+    -- (company.BusinessDay, the one rule; Go passes its BusinessDayOffsetMinutes), not the UTC day nor a zone of SQL's
+    SELECT 'debit_note'::text, d.id, d.number_seq, ''::text,
+           ((d.created_at AT TIME ZONE 'UTC') + make_interval(mins => $3::int))::date,
+           d.amount_paise, 0::bigint, d.created_at
     FROM   purchase.debit_notes d
     WHERE  d.tenant_id = $1 AND d.supplier_id = $2
     AND    (d.status = 'issued' OR (d.status = 'pending' AND d.bill_id IS NOT NULL))
@@ -607,17 +610,18 @@ SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise
     FROM   purchase.opening_payables o
     WHERE  o.tenant_id = $1 AND o.supplier_id = $2
 ) AS ledger
-WHERE  (created_at, doc_id) < ($3::timestamptz, $4::uuid)
+WHERE  (created_at, doc_id) < ($4::timestamptz, $5::uuid)
 ORDER  BY created_at DESC, doc_id DESC
-LIMIT  $5
+LIMIT  $6
 `
 
 type SupplierStatementParams struct {
-	TenantID        pgtype.UUID
-	SupplierID      pgtype.UUID
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	RowLimit        int32
+	TenantID                 pgtype.UUID
+	SupplierID               pgtype.UUID
+	BusinessDayOffsetMinutes int32
+	CursorCreatedAt          pgtype.Timestamptz
+	CursorID                 pgtype.UUID
+	RowLimit                 int32
 }
 
 type SupplierStatementRow struct {
@@ -640,6 +644,7 @@ func (q *Queries) SupplierStatement(ctx context.Context, arg SupplierStatementPa
 	rows, err := q.db.Query(ctx, supplierStatement,
 		arg.TenantID,
 		arg.SupplierID,
+		arg.BusinessDayOffsetMinutes,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,

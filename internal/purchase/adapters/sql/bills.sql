@@ -163,8 +163,11 @@ SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise
     FROM   purchase.supplier_payments p
     WHERE  p.tenant_id = sqlc.arg('tenant_id') AND p.supplier_id = sqlc.arg('supplier_id') AND p.cancelled_at IS NULL
     UNION ALL
-    -- a debit note is dated on the business day it was issued (IST, the market default), not the UTC day
-    SELECT 'debit_note'::text, d.id, d.number_seq, ''::text, (d.created_at AT TIME ZONE 'Asia/Kolkata')::date, d.amount_paise, 0::bigint, d.created_at
+    -- a debit note is dated on the business day it was issued: its UTC instant at the company's offset
+    -- (company.BusinessDay, the one rule; Go passes its BusinessDayOffsetMinutes), not the UTC day nor a zone of SQL's
+    SELECT 'debit_note'::text, d.id, d.number_seq, ''::text,
+           ((d.created_at AT TIME ZONE 'UTC') + make_interval(mins => sqlc.arg('business_day_offset_minutes')::int))::date,
+           d.amount_paise, 0::bigint, d.created_at
     FROM   purchase.debit_notes d
     WHERE  d.tenant_id = sqlc.arg('tenant_id') AND d.supplier_id = sqlc.arg('supplier_id')
     AND    (d.status = 'issued' OR (d.status = 'pending' AND d.bill_id IS NOT NULL))
