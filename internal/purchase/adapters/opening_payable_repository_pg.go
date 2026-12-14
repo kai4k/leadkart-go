@@ -163,7 +163,7 @@ func (r *OpeningPayableRepository) UpdateByID(ctx context.Context, tenantID tena
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, o *openingpayable.OpeningPayable) error {
 			perr := r.q.WithTx(tx).UpdateOpeningPayable(ctx, db.UpdateOpeningPayableParams{
-				PaidPaise: o.PaidPaise(), OutstandingPaise: o.OutstandingPaise(), Number: o.Number(), Version: o.Version(),
+				PaidPaise: o.PaidPaise(), AppliedPaise: o.AppliedPaise(), OutstandingPaise: o.OutstandingPaise(), Number: o.Number(), Version: o.Version(),
 				UpdatedAt: pgconv.PgRequiredTimestamp(o.UpdatedAt()), TenantID: key.TenantID, ID: key.ID,
 			})
 			if isUnique(perr, "uq_purchase_opening_payables_bill") {
@@ -208,7 +208,7 @@ func openingPayableFromRow(row db.PurchaseOpeningPayable) *openingpayable.Openin
 		ID: openingpayable.ID(idStr(row.ID)), TenantID: tenant.ID(idStr(row.TenantID)), SupplierID: idStr(row.SupplierID),
 		Kind: openingpayable.Kind(row.Kind), Number: row.Number, BillDate: pgconv.TimeFromPgDate(row.BillDate),
 		DueOn: pgconv.TimeFromPgDate(row.DueOn), TermsDays: int(row.TermsDays), BillAmountPaise: row.BillAmountPaise,
-		OpenPaise: row.OpenPaise, PaidPaise: row.PaidPaise, OutstandingPaise: row.OutstandingPaise, ImportID: idStr(row.ImportID),
+		OpenPaise: row.OpenPaise, PaidPaise: row.PaidPaise, AppliedPaise: row.AppliedPaise, OutstandingPaise: row.OutstandingPaise, ImportID: idStr(row.ImportID),
 		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 		CreatedBy: membership.ID(optional(row.CreatedByMembershipID)), OperatorPerson: optional(row.OperatorPersonID),
 		Origin: openingPayableOrigin(row),

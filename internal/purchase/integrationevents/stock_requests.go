@@ -154,7 +154,11 @@ var (
 	_              = register(POReceiptReversedV1{})
 )
 
-// BillDebitReversedV1 — a failed debit note's amount was put back on the bill's outstanding (the compensation of the debit lock). Wire alias `purchase.bill_debit_reversed.v1`. Tenant-scoped.
+// BillDebitReversedV1 — a debit put back on a bill (failed note or undone application): a debit note's amount
+// went back onto the bill's outstanding, either because the note failed (the compensation of the debit lock) or
+// because the application of a bill-less note's credit to the bill was reversed (apply-credit spec 2026-12-14;
+// that undoing is also purchase.credit_application_reversed.v1). NoteID is the note either way. Wire alias
+// `purchase.bill_debit_reversed.v1`. Tenant-scoped.
 type BillDebitReversedV1 struct {
 	BillID        uuid.UUID `json:"bill_id"`
 	NoteID        uuid.UUID `json:"note_id"`

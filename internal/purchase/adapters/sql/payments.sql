@@ -20,8 +20,10 @@ WHERE  id = $1
 FOR UPDATE;
 
 -- name: UpdateSupplierPayment :exec
--- What moves on a payment: the money held on account (set against bills as credit is applied).
-UPDATE purchase.supplier_payments SET on_account_paise = $2, version = $3
+-- What moves on a payment: the money held on account (set against bills as credit is applied, given back as an
+-- application is reversed) and its cancellation (when, why, by whom; all NULL or '' while it stands).
+UPDATE purchase.supplier_payments SET on_account_paise = $2, version = $3, cancelled_at = $4, cancel_reason = $5,
+       cancelled_by_membership_id = $6
 WHERE id = $1;
 
 -- name: ListSupplierPaymentsPage :many
@@ -50,8 +52,8 @@ AND    cancelled_at IS NULL;
 INSERT INTO purchase.debit_notes (
     id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
     taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-    status, failure_code, failure_batch_id, failed_at, requested_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21);
+    status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22);
 
 -- name: GetDebitNoteByID :one
 SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
@@ -69,9 +71,10 @@ WHERE  id = $1
 FOR UPDATE;
 
 -- name: UpdateDebitNote :exec
--- What moves after a note is issued: the supplier's credit-note number, and the saga (status, failure, the request time).
+-- What moves after a note is issued: the supplier's credit-note number, the saga (status, failure, the request time)
+-- and the credit a bill-less issued note still holds to apply (unapplied_paise).
 UPDATE purchase.debit_notes SET supplier_credit_ref = $2, version = $3, status = $4, failure_code = $5, failure_batch_id = $6,
-       failed_at = $7, requested_at = $8
+       failed_at = $7, requested_at = $8, unapplied_paise = $9
 WHERE id = $1;
 
 -- name: ListDebitNotesPage :many

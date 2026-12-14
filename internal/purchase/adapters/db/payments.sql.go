@@ -177,8 +177,8 @@ const insertDebitNote = `-- name: InsertDebitNote :exec
 INSERT INTO purchase.debit_notes (
     id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
     taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-    status, failure_code, failure_batch_id, failed_at, requested_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+    status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
 `
 
 type InsertDebitNoteParams struct {
@@ -203,6 +203,7 @@ type InsertDebitNoteParams struct {
 	FailureBatchID        string
 	FailedAt              pgtype.Timestamptz
 	RequestedAt           pgtype.Timestamptz
+	UnappliedPaise        int64
 }
 
 func (q *Queries) InsertDebitNote(ctx context.Context, arg InsertDebitNoteParams) error {
@@ -228,6 +229,7 @@ func (q *Queries) InsertDebitNote(ctx context.Context, arg InsertDebitNoteParams
 		arg.FailureBatchID,
 		arg.FailedAt,
 		arg.RequestedAt,
+		arg.UnappliedPaise,
 	)
 	return err
 }
@@ -432,7 +434,7 @@ func (q *Queries) ListSupplierPaymentsPage(ctx context.Context, arg ListSupplier
 
 const updateDebitNote = `-- name: UpdateDebitNote :exec
 UPDATE purchase.debit_notes SET supplier_credit_ref = $2, version = $3, status = $4, failure_code = $5, failure_batch_id = $6,
-       failed_at = $7, requested_at = $8
+       failed_at = $7, requested_at = $8, unapplied_paise = $9
 WHERE id = $1
 `
 
@@ -445,9 +447,11 @@ type UpdateDebitNoteParams struct {
 	FailureBatchID    string
 	FailedAt          pgtype.Timestamptz
 	RequestedAt       pgtype.Timestamptz
+	UnappliedPaise    int64
 }
 
-// What moves after a note is issued: the supplier's credit-note number, and the saga (status, failure, the request time).
+// What moves after a note is issued: the supplier's credit-note number, the saga (status, failure, the request time)
+// and the credit a bill-less issued note still holds to apply (unapplied_paise).
 func (q *Queries) UpdateDebitNote(ctx context.Context, arg UpdateDebitNoteParams) error {
 	_, err := q.db.Exec(ctx, updateDebitNote,
 		arg.ID,
@@ -458,23 +462,36 @@ func (q *Queries) UpdateDebitNote(ctx context.Context, arg UpdateDebitNoteParams
 		arg.FailureBatchID,
 		arg.FailedAt,
 		arg.RequestedAt,
+		arg.UnappliedPaise,
 	)
 	return err
 }
 
 const updateSupplierPayment = `-- name: UpdateSupplierPayment :exec
-UPDATE purchase.supplier_payments SET on_account_paise = $2, version = $3
+UPDATE purchase.supplier_payments SET on_account_paise = $2, version = $3, cancelled_at = $4, cancel_reason = $5,
+       cancelled_by_membership_id = $6
 WHERE id = $1
 `
 
 type UpdateSupplierPaymentParams struct {
-	ID             pgtype.UUID
-	OnAccountPaise int64
-	Version        int64
+	ID                      pgtype.UUID
+	OnAccountPaise          int64
+	Version                 int64
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            string
+	CancelledByMembershipID pgtype.UUID
 }
 
-// What moves on a payment: the money held on account (set against bills as credit is applied).
+// What moves on a payment: the money held on account (set against bills as credit is applied, given back as an
+// application is reversed) and its cancellation (when, why, by whom; all NULL or ” while it stands).
 func (q *Queries) UpdateSupplierPayment(ctx context.Context, arg UpdateSupplierPaymentParams) error {
-	_, err := q.db.Exec(ctx, updateSupplierPayment, arg.ID, arg.OnAccountPaise, arg.Version)
+	_, err := q.db.Exec(ctx, updateSupplierPayment,
+		arg.ID,
+		arg.OnAccountPaise,
+		arg.Version,
+		arg.CancelledAt,
+		arg.CancelReason,
+		arg.CancelledByMembershipID,
+	)
 	return err
 }

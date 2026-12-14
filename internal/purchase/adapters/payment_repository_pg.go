@@ -77,7 +77,8 @@ func (r *PaymentRepository) GetByID(ctx context.Context, tenantID tenant.ID, id 
 	return out, err
 }
 
-// UpdateByID row-locks the payment, runs mutator and persists what moved with its events.
+// UpdateByID row-locks the payment, runs mutator and persists what moved (the money on account, the
+// cancellation, the version) with its events.
 func (r *PaymentRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id payment.ID, mutator func(*payment.Payment) (bool, error)) error {
 	uid, err := parseID("payment id", id.String())
 	if err != nil {
@@ -93,8 +94,13 @@ func (r *PaymentRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, 
 		},
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, p *payment.Payment) error {
+			cancelledBy, perr := optionalUUID("cancelled_by", p.CancelledBy().String())
+			if perr != nil {
+				return perr
+			}
 			if perr := r.q.WithTx(tx).UpdateSupplierPayment(ctx, db.UpdateSupplierPaymentParams{
 				ID: pgconv.PgUUID(uid), OnAccountPaise: p.OnAccountPaise(), Version: p.Version(),
+				CancelledAt: pgconv.PgTimestampPtr(p.CancelledAt()), CancelReason: p.CancelReason(), CancelledByMembershipID: cancelledBy,
 			}); perr != nil {
 				return fmt.Errorf("payment repo: update: %w", perr)
 			}
@@ -115,6 +121,7 @@ func rowToPayment(row db.PurchaseSupplierPayment) (*payment.Payment, error) {
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), AmountPaise: row.AmountPaise,
 		Method: payment.Method(row.Method), Reference: row.Reference, PaidOn: pgconv.TimeFromPgDate(row.PaidOn),
 		OnAccount: row.OnAccountPaise, Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
-		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CreatedBy:   membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CancelledAt: pgconv.TimePtrFromPg(row.CancelledAt), CancelReason: row.CancelReason, CancelledBy: optionalMembership(row.CancelledByMembershipID),
 	}), nil
 }

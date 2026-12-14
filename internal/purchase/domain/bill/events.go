@@ -51,7 +51,8 @@ type Debited struct {
 
 func (Debited) isBillEvent() {}
 
-// DebitReversed — the debit of a failed debit note was put back on the bill's outstanding.
+// DebitReversed — a debit put back on the bill (failed note or undone application): a debit note's amount went
+// back onto the outstanding, because the note failed or because the application of its credit was reversed.
 type DebitReversed struct {
 	BillID      ID
 	TenantID    tenant.ID

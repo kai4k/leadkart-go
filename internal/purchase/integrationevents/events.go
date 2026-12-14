@@ -551,28 +551,121 @@ var _ = register(SupplierPaidV1{})
 
 var _ TenantScoped = SupplierPaidV1{}
 
-// AdvanceAppliedV1 — money a supplier held on account was set against bills (AmountPaise is the amount
-// applied). Wire alias `purchase.advance_applied.v1`.
-type AdvanceAppliedV1 struct {
-	PaymentID     uuid.UUID `json:"payment_id"`
+// PaymentCancelledV1 — a payment entered by mistake was cancelled: it keeps its number, and its money
+// (AmountPaise) no longer counts (apply-credit spec 2026-12-14). Wire alias `purchase.payment_cancelled.v1`.
+type PaymentCancelledV1 struct {
 	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	PaymentID     uuid.UUID `json:"payment_id"`
+	SupplierID    uuid.UUID `json:"supplier_id"`
+	AmountPaise   int64     `json:"amount_paise"`
+	Reason        string    `json:"reason"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (PaymentCancelledV1) Topic() string { return "purchase.payment_cancelled.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e PaymentCancelledV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e PaymentCancelledV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = PaymentCancelledV1{}
+	_              = register(PaymentCancelledV1{})
+)
+
+// CreditAppliedItem is one application of a [CreditAppliedV1]: an amount set against one target (TargetKind
+// `bill` or `opening`).
+type CreditAppliedItem struct {
+	ApplicationID uuid.UUID `json:"application_id"`
+	TargetKind    string    `json:"target_kind"`
+	TargetID      uuid.UUID `json:"target_id"`
+	AmountPaise   int64     `json:"amount_paise"`
+}
+
+// CreditAppliedV1 — credit one source of a supplier held was set against what the company owed that supplier
+// (apply-credit spec 2026-12-14): SourceKind `payment` (money on account), `opening` (an opening credit) or
+// `debit_note` (an issued note that names no bill); one event per write, its applications as Items in the
+// order the write named them. Wire alias `purchase.credit_applied.v1`.
+type CreditAppliedV1 struct {
+	TenantIDClaim uuid.UUID           `json:"tenant_id"`
+	SupplierID    uuid.UUID           `json:"supplier_id"`
+	SourceKind    string              `json:"source_kind"`
+	SourceID      uuid.UUID           `json:"source_id"`
+	Items         []CreditAppliedItem `json:"items"`
+	OccurredAtUTC time.Time           `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (CreditAppliedV1) Topic() string { return "purchase.credit_applied.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e CreditAppliedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e CreditAppliedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = CreditAppliedV1{}
+	_              = register(CreditAppliedV1{})
+)
+
+// CreditApplicationReversedV1 — an application of credit was undone (apply-credit spec 2026-12-14): its
+// amount went back to the source and onto the target again. ReversalID is the entry that undid
+// ApplicationID; Reason is why. Wire alias `purchase.credit_application_reversed.v1`.
+type CreditApplicationReversedV1 struct {
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	SupplierID    uuid.UUID `json:"supplier_id"`
+	ApplicationID uuid.UUID `json:"application_id"`
+	ReversalID    uuid.UUID `json:"reversal_id"`
+	SourceKind    string    `json:"source_kind"`
+	SourceID      uuid.UUID `json:"source_id"`
+	TargetKind    string    `json:"target_kind"`
+	TargetID      uuid.UUID `json:"target_id"`
+	AmountPaise   int64     `json:"amount_paise"`
+	Reason        string    `json:"reason"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (CreditApplicationReversedV1) Topic() string { return "purchase.credit_application_reversed.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e CreditApplicationReversedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e CreditApplicationReversedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = CreditApplicationReversedV1{}
+	_              = register(CreditApplicationReversedV1{})
+)
+
+// BillPaymentReversedV1 — an amount a payment or an opening credit had settled on a bill was put back on its
+// outstanding: the bill's own fact when an application is reversed (ADR 0083), never purchase.bill_paid.v1.
+// Wire alias `purchase.bill_payment_reversed.v1`.
+type BillPaymentReversedV1 struct {
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	BillID        uuid.UUID `json:"bill_id"`
 	SupplierID    uuid.UUID `json:"supplier_id"`
 	AmountPaise   int64     `json:"amount_paise"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.
-func (AdvanceAppliedV1) Topic() string { return "purchase.advance_applied.v1" }
+func (BillPaymentReversedV1) Topic() string { return "purchase.bill_payment_reversed.v1" }
 
 // OccurredAt returns the domain timestamp.
-func (e AdvanceAppliedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+func (e BillPaymentReversedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
 // TenantID satisfies [TenantScoped].
-func (e AdvanceAppliedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+func (e BillPaymentReversedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
-	_ TenantScoped = AdvanceAppliedV1{}
-	_              = register(AdvanceAppliedV1{})
+	_ TenantScoped = BillPaymentReversedV1{}
+	_              = register(BillPaymentReversedV1{})
 )
 
 // OrderOverdueV1 — the daily scan: a placed or part-received purchase order is past its expected date

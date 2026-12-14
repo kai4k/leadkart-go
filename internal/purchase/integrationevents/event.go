@@ -9,8 +9,10 @@
 //   - purchase.material_{registered,updated,deactivated,reactivated,stock_moved}.v1
 //   - purchase.po_{drafted,edited,placed,received,short_closed,cancelled}.v1
 //   - purchase.goods_received.v1, purchase.goods_receipt_billed.v1
-//   - purchase.bill_{posted,variance_accepted,paid,debited}.v1
-//   - purchase.supplier_paid.v1, purchase.advance_applied.v1
+//   - purchase.bill_{posted,variance_accepted,paid,debited,payment_reversed,debit_reversed}.v1
+//   - purchase.supplier_paid.v1, purchase.payment_cancelled.v1
+//   - purchase.credit_applied.v1, purchase.credit_application_reversed.v1 — a supplier's credit (money on
+//     account, an opening credit, a bill-less debit note) set against what is owed, and its undoing
 //   - purchase.debit_note_issued.v1, purchase.credit_note_recorded.v1
 //   - purchase.job_work_{sent,received}.v1
 //   - purchase.order_overdue.v1, purchase.bill_due.v1 — the daily scan
