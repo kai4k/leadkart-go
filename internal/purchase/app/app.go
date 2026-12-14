@@ -74,6 +74,10 @@ type Queries struct {
 	PayablesAgeing        query.PayablesAgeingHandler
 	ListPayments          query.ListPaymentsHandler
 	GetPayment            query.GetPaymentHandler
+	// ListCreditApplications lists a supplier's, a source's or a target's credit applications and reversals.
+	ListCreditApplications query.ListCreditApplicationsHandler
+	// GetSupplierCredits reads what stands to the company's credit with a supplier, to apply.
+	GetSupplierCredits query.GetSupplierCreditsHandler
 	// GetOpeningPayable reads one opening payable (what the company owed a supplier at the cut-over).
 	GetOpeningPayable  query.GetOpeningPayableHandler
 	ListDebitNotes     query.ListDebitNotesHandler

@@ -9611,7 +9611,7 @@ paths:
     get:
       tags: [purchase]
       summary: A supplier's statement
-      description: Its bills (credit), payments and debit notes (debit), newest first (keyset). Gate `purchase.suppliers.read`.
+      description: Its bills (credit), payments and debit notes (debit), newest first (keyset). Gate `purchase.bills.read` or `purchase.payments.read`.
       parameters:
         - { name: supplierId, in: path, required: true, schema: { type: string, format: uuid } }
         - { $ref: '#/components/parameters/Cursor' }
@@ -9619,6 +9619,29 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: A page of ledger rows, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseLedgerPage' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/suppliers/{supplierId}/credits:
+    get:
+      tags: [purchase]
+      summary: A supplier's credits to apply
+      description: |
+        What stands to the company's credit with the supplier, still to apply: its payments' money on account (a
+        cancelled payment holds none), its opening payables below zero (an advance or an on-account payment of the
+        old books) and its issued debit notes that name no bill with credit not yet applied. One row per credit,
+        oldest `date` first (a payment's `paid_on`, an opening payable's bill date, a debit note's business day);
+        `credit_to_apply_paise` is their sum, the supplier's `on_account_paise`. `number`: `PAY-0001` or `DN-0001` in
+        the company series, an opening payable's own number (maybe empty). Gate `purchase.bills.read` or
+        `purchase.payments.read` (money, as the statement; not the supplier master's read).
+      parameters:
+        - { name: supplierId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: The supplier's credits, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseSupplierCredits' } } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -10192,7 +10215,7 @@ paths:
     get:
       tags: [purchase]
       summary: List supplier payments
-      description: Newest first (keyset). Gate `purchase.payments.read`.
+      description: Newest first (keyset). A cancelled payment stays listed, with its `cancelled_at`. Gate `purchase.payments.read`.
       parameters:
         - name: supplier_id
           in: query
@@ -10312,6 +10335,33 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`exceeds_credit`, `exceeds_outstanding`, `target_not_open`, `source_not_credit`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`not_same_party`, `applied_before_document`, `date_in_future`, `invalid_credit_application`, `validation_failed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    get:
+      tags: [purchase]
+      summary: List credit applications
+      description: |
+        One supplier's credit applications and their reversals (`party_id`), one source's (`source_id`: a payment,
+        an opening credit or a debit note) or one target's (`target_id`: a bill or an opening payable), newest first
+        (keyset on `created_at`, `id`). Exactly one of the three filters: none, or more than one, is 400
+        `invalid_filter`; an id that is no UUID is 400 `invalid_id`; ids are read canonical. A reversal names the
+        application it undoes (`reverses_id`), and the application names its reversal (`reversed_by_id`).
+        `source_number` and `target_number` are the documents' numbers as people know them: `PAY-0001` and
+        `DN-0001` in the company series, a bill's invoice number, an opening payable's own number (maybe empty).
+        The author is the member (`created_by_membership_id`) or LeadKart support (`created_by_support: true`, an
+        operator inside the company's operator scope, never named). Gate `purchase.payments.read`.
+      parameters:
+        - { name: party_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: source_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: target_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: A page of credit applications, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseCreditApplicationPage' } } } }
+        '400': { description: "`invalid_filter` — not exactly one of `party_id`, `source_id`, `target_id`; `invalid_id` — a filter that is no UUID; `invalid_cursor`; `invalid_page_size` — `page_size` is not a positive integer", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/credit-applications/{applicationId}/reversals:
@@ -16671,6 +16721,59 @@ components:
           allOf:
             - $ref: '#/components/schemas/PurchaseBucket'
 
+    PurchaseCreditApplicationPage:
+      type: object
+      additionalProperties: false
+      required: [items, has_more]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/PurchaseCreditApplication' }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+
+    PurchaseCreditApplication:
+      type: object
+      additionalProperties: false
+      description: 'One credit application (a supplier''s credit set against a bill or an opening payable), or a reversal undoing one (`reverses_id`). Its net effect is `+amount_paise`, a reversal''s `-amount_paise`.'
+      required: [id, party_id, source_kind, source_id, source_number, target_kind, target_id, target_number, amount_paise, applied_on, reason, created_at, created_by_support]
+      properties:
+        id: { type: string, format: uuid }
+        party_id: { type: string, format: uuid, description: The supplier. }
+        source_kind: { type: string, enum: [payment, opening, debit_note] }
+        source_id: { type: string, format: uuid }
+        source_number: { type: string, example: PAY-0004, description: '`PAY-0001` or `DN-0001` in the company series; an opening payable''s own number (maybe empty).' }
+        target_kind: { type: string, enum: [bill, opening] }
+        target_id: { type: string, format: uuid }
+        target_number: { type: string, description: 'A bill''s invoice number, or an opening payable''s own number (maybe empty).' }
+        amount_paise: { type: integer, format: int64, minimum: 1 }
+        applied_on: { type: string, format: date }
+        reverses_id: { type: string, format: uuid, description: 'Set on a reversal: the application it undoes.' }
+        reversed_by_id: { type: string, format: uuid, description: 'Set on an application that was undone: its reversal.' }
+        reason: { type: string, description: 'Why a reversal undid its application; empty on an application.' }
+        created_at: { type: string, format: date-time }
+        created_by_membership_id: { type: string, format: uuid, description: 'The member who wrote it; absent when LeadKart support did.' }
+        created_by_support: { type: boolean, description: 'Written by LeadKart support inside the company''s operator scope (the person is never named).' }
+
+    PurchaseSupplierCredits:
+      type: object
+      additionalProperties: false
+      required: [credit_to_apply_paise, credits]
+      properties:
+        credit_to_apply_paise: { type: integer, format: int64, description: 'The sum of the credits: the supplier''s `on_account_paise`.' }
+        credits:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [source_kind, source_id, number, date, available_paise]
+            properties:
+              source_kind: { type: string, enum: [payment, opening, debit_note] }
+              source_id: { type: string, format: uuid }
+              number: { type: string, description: '`PAY-0001` or `DN-0001` in the company series; an opening payable''s own number (maybe empty).' }
+              date: { type: string, format: date, description: 'A payment''s `paid_on`, an opening payable''s bill date, a debit note''s business day.' }
+              available_paise: { type: integer, format: int64, minimum: 1, description: 'What it still holds to apply.' }
+
     PurchaseApplicationLine:
       type: object
       additionalProperties: false
@@ -16730,7 +16833,7 @@ components:
           type: array
           items:
             type: object
-            required: [id, number, supplier_id, supplier_name, amount_paise, method, reference, paid_on, on_account_paise, created_at]
+            required: [id, number, supplier_id, supplier_name, amount_paise, method, reference, paid_on, on_account_paise, created_at, cancelled_at]
             properties:
               id: { type: string, format: uuid }
               number: { type: string }
@@ -16742,6 +16845,7 @@ components:
               paid_on: { type: string, format: date }
               on_account_paise: { type: integer, format: int64 }
               created_at: { type: string, format: date-time }
+              cancelled_at: { type: [string, 'null'], format: date-time, description: 'Set when the payment was cancelled: it stays listed with its number, its money no longer counted; null while it stands.' }
         has_more: { type: boolean }
         next_cursor: { type: string }
 

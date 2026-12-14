@@ -50,6 +50,7 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 	noteReader := purchaseadapters.DebitNoteReader{Reader: base}
 	jobWorkReader := purchaseadapters.JobWorkReader{Reader: base}
 	statementReader := purchaseadapters.StatementReader{Reader: base}
+	creditReader := purchaseadapters.CreditReader{Reader: base}
 
 	// what Purchase asks Inventory, bound to Purchase's ports: the catalogue, the judgement of a receipt's lines before it
 	// is posted, and the units a batch holds in quarantine. The stock itself moves by event (design X4E).
@@ -122,6 +123,9 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 			JobWorkBalances:       purchasequery.NewJobWorkBalancesHandler(jobWorkReader),
 			Itc04:                 purchasequery.NewItc04Handler(jobWorkReader, company),
 			Summary:               purchasequery.NewSummaryHandler(purchaseadapters.NewSummaryReader(base)),
+			// the credit reads (apply-credit spec 2026-12-14)
+			ListCreditApplications: purchasequery.NewListCreditApplicationsHandler(creditReader),
+			GetSupplierCredits:     purchasequery.NewGetSupplierCreditsHandler(suppliers, creditReader),
 			ReorderSuggestions: purchasequery.NewReorderSuggestionsHandler(bridges.NewPurchaseLowStock(tx),
 				purchaseadapters.ReorderReader{Reader: base}),
 		},

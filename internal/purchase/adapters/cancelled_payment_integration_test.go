@@ -52,3 +52,25 @@ func TestCancelledPayment_CountsInNoStatement(t *testing.T) {
 	}
 	require.Equal(t, []string{live}, docs, "the cancelled payment %s is not on the statement", cancelled)
 }
+
+// A cancelled payment stays in the payment list, newest first like any other, marked with when it was cancelled;
+// a payment that stands has no cancelled_at.
+func TestCancelledPayment_StaysInTheListMarkedCancelled(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	standing := b.paid(b.supplier, 1, 3_000, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+	cancelled := b.paid(b.supplier, 2, 5_000, time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC))
+	at := creditNow()
+	require.NoError(t, adapters.NewPaymentRepository(purchasePool(t), b.tx).UpdateByID(ctx, b.tid, cancelled, func(p *payment.Payment) (bool, error) {
+		return true, p.Cancel("keyed twice", creditapplication.Author{MembershipID: b.actor}, at)
+	}))
+
+	page, err := adapters.PaymentReader{Reader: b.reader}.ListPage(ctx, b.tid, "", query.Page{PageSize: 50})
+	require.NoError(t, err)
+	require.Len(t, page.Items, 2)
+	require.Equal(t, cancelled.String(), page.Items[0].ID)
+	require.NotNil(t, page.Items[0].CancelledAt)
+	require.True(t, at.Equal(*page.Items[0].CancelledAt), "cancelled at %s, read %s", at, page.Items[0].CancelledAt)
+	require.Equal(t, standing.String(), page.Items[1].ID)
+	require.Nil(t, page.Items[1].CancelledAt)
+}

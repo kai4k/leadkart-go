@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 )
 
@@ -21,13 +22,16 @@ import (
 //
 //	POST /api/v1/purchase/credit-applications                                  apply a source's credit to bills and opening payables
 //	POST /api/v1/purchase/credit-applications/{applicationId}/reversals        undo one application by a reversing entry
+//	GET  /api/v1/purchase/credit-applications?party_id=|source_id=|target_id=   list (keyset, newest first; purchase.payments.read)
 //
-// Both answer the source as its GET (ADR 0074): a payment or an opening payable to a holder of
+// Both writes answer the source as its GET (ADR 0074): a payment or an opening payable to a holder of
 // purchase.payments.read, a debit note to a holder of purchase.bills.read, else 204.
 func (s server) creditApplicationRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
 	record := authn.RequirePermission(verifier, validator, permission.IdentityPermissions.Purchase.Payments.Record)
 	mux.Handle("POST /api/v1/purchase/credit-applications", record(http.HandlerFunc(s.applyCredit)))
 	mux.Handle("POST /api/v1/purchase/credit-applications/{applicationId}/reversals", record(http.HandlerFunc(s.reverseCreditApplication)))
+	read := authn.RequirePermission(verifier, validator, permission.IdentityPermissions.Purchase.Payments.Read)
+	mux.Handle("GET /api/v1/purchase/credit-applications", read(http.HandlerFunc(s.listCreditApplications)))
 }
 
 // applyCredit applies the source's credit to the lines in one transaction. applied_on, when given, is never after
@@ -88,6 +92,35 @@ func (s server) reverseCreditApplication(w http.ResponseWriter, r *http.Request)
 	src, err := s.a.Commands.ReverseCreditApplication.Handle(r.Context(), command.ReverseCreditApplicationCommand{TenantID: tid, Author: author,
 		ApplicationID: creditapplication.ID(id), Reason: req.Reason, Today: businessToday(s.a.Now())})
 	s.answerSource(w, r, tid, "reverse credit application", err, src)
+}
+
+// listCreditApplications lists one supplier's, source's or target's credit applications and reversals, newest first:
+// exactly one of party_id, source_id and target_id (400 invalid_filter); an id that is no UUID is 400 invalid_id (the
+// purchase query-id convention, [optionalID]), and an id is read canonical.
+func (s server) listCreditApplications(w http.ResponseWriter, r *http.Request) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	p, ok := pageQuery(w, r)
+	if !ok {
+		return
+	}
+	var f query.CreditApplicationFilter
+	for _, q := range []struct {
+		name string
+		dst  *string
+	}{{"party_id", &f.PartyID}, {"source_id", &f.SourceID}, {"target_id", &f.TargetID}} {
+		if *q.dst, ok = optionalID(w, r, q.name); !ok {
+			return
+		}
+	}
+	page, err := s.a.Queries.ListCreditApplications.Handle(r.Context(), query.ListCreditApplicationsQuery{TenantID: tid, Filter: f, Page: p})
+	if err != nil {
+		s.fail(w, r, err, "list credit applications")
+		return
+	}
+	writeOK(w, listOf(page, creditApplicationDto))
 }
 
 // answerSource answers a write on a source's credit (ADR 0074): the source as its own GET answers it, to a caller

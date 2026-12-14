@@ -549,6 +549,8 @@ type PaymentRowDto struct {
 	PaidOn         string    `json:"paid_on"`
 	OnAccountPaise int64     `json:"on_account_paise"`
 	CreatedAt      time.Time `json:"created_at"`
+	// CancelledAt is set once the payment was cancelled: it stays listed, its money no longer counted; null while it stands.
+	CancelledAt *time.Time `json:"cancelled_at"`
 }
 
 // PaymentRequest is the body of POST /payments: the payment and what it settles at once (credit applications
@@ -844,4 +846,45 @@ type SummaryDto struct {
 	Ageing                *AgeingDto             `json:"ageing,omitzero"`
 	Awaiting              *[]PurchaseOrderRowDto `json:"awaiting,omitzero"`
 	Due                   *[]PayableRowDto       `json:"due,omitzero"`
+}
+
+// CreditApplicationDto is one entry of the credit-application list: an application of a supplier's credit to a bill
+// or an opening payable, or a reversal (reverses_id) undoing one. source_number and target_number are the documents'
+// numbers as people know them: PAY-0001 and DN-0001 in the company series, a bill's invoice number, an opening
+// payable's own number (maybe empty). The author is the member (created_by_membership_id), or LeadKart support
+// (created_by_support, the operator person inside the company's operator scope, never named).
+type CreditApplicationDto struct {
+	ID                    string    `json:"id"`
+	PartyID               string    `json:"party_id"`
+	SourceKind            string    `json:"source_kind"`
+	SourceID              string    `json:"source_id"`
+	SourceNumber          string    `json:"source_number"`
+	TargetKind            string    `json:"target_kind"`
+	TargetID              string    `json:"target_id"`
+	TargetNumber          string    `json:"target_number"`
+	AmountPaise           int64     `json:"amount_paise"`
+	AppliedOn             string    `json:"applied_on"`
+	ReversesID            string    `json:"reverses_id,omitzero"`
+	ReversedByID          string    `json:"reversed_by_id,omitzero"`
+	Reason                string    `json:"reason"`
+	CreatedAt             time.Time `json:"created_at"`
+	CreatedByMembershipID string    `json:"created_by_membership_id,omitzero"`
+	CreatedBySupport      bool      `json:"created_by_support"`
+}
+
+// SupplierCreditDto is one credit of a supplier still to apply: a payment's money on account, an opening payable
+// below zero, or an issued debit note that names no bill.
+type SupplierCreditDto struct {
+	SourceKind     string `json:"source_kind"`
+	SourceID       string `json:"source_id"`
+	Number         string `json:"number"`
+	Date           string `json:"date"`
+	AvailablePaise int64  `json:"available_paise"`
+}
+
+// SupplierCreditsDto is what stands to the company's credit with a supplier: its credits, oldest date first, and
+// their sum (the supplier's on_account_paise).
+type SupplierCreditsDto struct {
+	CreditToApplyPaise int64               `json:"credit_to_apply_paise"`
+	Credits            []SupplierCreditDto `json:"credits"`
 }

@@ -121,6 +121,309 @@ func (q *Queries) InsertCreditApplications(ctx context.Context, arg InsertCredit
 	return err
 }
 
+const listCreditApplicationsByParty = `-- name: ListCreditApplicationsByParty :many
+
+SELECT page.id, page.party_id, page.source_kind, page.source_id, page.target_kind, page.target_id, page.amount_paise, page.reverses_id,
+       page.reason, page.applied_on, page.created_at, page.created_by_membership_id, page.operator_person_id,
+       (SELECT r.id FROM purchase.credit_applications r WHERE r.tenant_id = page.tenant_id AND r.reverses_id = page.id) AS reversed_by_id,
+       coalesce(CASE page.source_kind
+           WHEN 'payment'    THEN (SELECT p.number_seq FROM purchase.supplier_payments p WHERE p.id = page.source_id AND p.tenant_id = page.tenant_id)
+           WHEN 'debit_note' THEN (SELECT d.number_seq FROM purchase.debit_notes d WHERE d.id = page.source_id AND d.tenant_id = page.tenant_id)
+       END, 0)::bigint AS source_seq,
+       coalesce(CASE page.source_kind
+           WHEN 'opening' THEN (SELECT o.number FROM purchase.opening_payables o WHERE o.id = page.source_id AND o.tenant_id = page.tenant_id)
+       END, '')::text AS source_ref,
+       coalesce(CASE page.target_kind
+           WHEN 'bill'    THEN (SELECT b.invoice_no FROM purchase.bills b WHERE b.id = page.target_id AND b.tenant_id = page.tenant_id)
+           WHEN 'opening' THEN (SELECT o.number FROM purchase.opening_payables o WHERE o.id = page.target_id AND o.tenant_id = page.tenant_id)
+       END, '')::text AS target_ref
+FROM   (SELECT a.id, a.tenant_id, a.party_id, a.source_kind, a.source_id, a.target_kind, a.target_id, a.amount_paise, a.reverses_id, a.reason,
+               a.applied_on, a.created_at, a.created_by_membership_id, a.operator_person_id
+        FROM   purchase.credit_applications a
+        WHERE  a.tenant_id = $1
+        AND    a.party_id  = $2
+        AND    (a.created_at, a.id) < ($3::timestamptz, $4::uuid)
+        ORDER  BY a.created_at DESC, a.id DESC
+        LIMIT  $5) page
+ORDER  BY page.created_at DESC, page.id DESC
+`
+
+type ListCreditApplicationsByPartyParams struct {
+	TenantID        pgtype.UUID
+	PartyID         pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListCreditApplicationsByPartyRow struct {
+	ID                    pgtype.UUID
+	PartyID               pgtype.UUID
+	SourceKind            string
+	SourceID              pgtype.UUID
+	TargetKind            string
+	TargetID              pgtype.UUID
+	AmountPaise           int64
+	ReversesID            pgtype.UUID
+	Reason                string
+	AppliedOn             pgtype.Date
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+	ReversedByID          pgtype.UUID
+	SourceSeq             int64
+	SourceRef             string
+	TargetRef             string
+}
+
+// The credit-application lists (GET /purchase/credit-applications): a supplier's entries, a source's or a target's,
+// newest first, keyset on (created_at, id) DESC. Three statements, one plan each, each walking its own index
+// (idx_purchase_credit_apps_party / _source / _target) and stopping at the page (LIMIT inside the page subquery).
+// Only then does each row of the page read what it shows, each by a key: the entry reversing it
+// (uq_purchase_credit_applications_reverses), and the number of its source and of its target from that document's
+// primary key, the one kind the row names (a CASE evaluates only its branch's sub-select): a payment's or a debit
+// note's series number (source_seq), an opening payable's own number (source_ref), a bill's invoice number or an
+// opening payable's number (target_ref). A page reads at most a page of each document table, never a company's.
+func (q *Queries) ListCreditApplicationsByParty(ctx context.Context, arg ListCreditApplicationsByPartyParams) ([]ListCreditApplicationsByPartyRow, error) {
+	rows, err := q.db.Query(ctx, listCreditApplicationsByParty,
+		arg.TenantID,
+		arg.PartyID,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCreditApplicationsByPartyRow
+	for rows.Next() {
+		var i ListCreditApplicationsByPartyRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PartyID,
+			&i.SourceKind,
+			&i.SourceID,
+			&i.TargetKind,
+			&i.TargetID,
+			&i.AmountPaise,
+			&i.ReversesID,
+			&i.Reason,
+			&i.AppliedOn,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.OperatorPersonID,
+			&i.ReversedByID,
+			&i.SourceSeq,
+			&i.SourceRef,
+			&i.TargetRef,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCreditApplicationsBySource = `-- name: ListCreditApplicationsBySource :many
+SELECT page.id, page.party_id, page.source_kind, page.source_id, page.target_kind, page.target_id, page.amount_paise, page.reverses_id,
+       page.reason, page.applied_on, page.created_at, page.created_by_membership_id, page.operator_person_id,
+       (SELECT r.id FROM purchase.credit_applications r WHERE r.tenant_id = page.tenant_id AND r.reverses_id = page.id) AS reversed_by_id,
+       coalesce(CASE page.source_kind
+           WHEN 'payment'    THEN (SELECT p.number_seq FROM purchase.supplier_payments p WHERE p.id = page.source_id AND p.tenant_id = page.tenant_id)
+           WHEN 'debit_note' THEN (SELECT d.number_seq FROM purchase.debit_notes d WHERE d.id = page.source_id AND d.tenant_id = page.tenant_id)
+       END, 0)::bigint AS source_seq,
+       coalesce(CASE page.source_kind
+           WHEN 'opening' THEN (SELECT o.number FROM purchase.opening_payables o WHERE o.id = page.source_id AND o.tenant_id = page.tenant_id)
+       END, '')::text AS source_ref,
+       coalesce(CASE page.target_kind
+           WHEN 'bill'    THEN (SELECT b.invoice_no FROM purchase.bills b WHERE b.id = page.target_id AND b.tenant_id = page.tenant_id)
+           WHEN 'opening' THEN (SELECT o.number FROM purchase.opening_payables o WHERE o.id = page.target_id AND o.tenant_id = page.tenant_id)
+       END, '')::text AS target_ref
+FROM   (SELECT a.id, a.tenant_id, a.party_id, a.source_kind, a.source_id, a.target_kind, a.target_id, a.amount_paise, a.reverses_id, a.reason,
+               a.applied_on, a.created_at, a.created_by_membership_id, a.operator_person_id
+        FROM   purchase.credit_applications a
+        WHERE  a.tenant_id = $1
+        AND    a.source_id = $2
+        AND    (a.created_at, a.id) < ($3::timestamptz, $4::uuid)
+        ORDER  BY a.created_at DESC, a.id DESC
+        LIMIT  $5) page
+ORDER  BY page.created_at DESC, page.id DESC
+`
+
+type ListCreditApplicationsBySourceParams struct {
+	TenantID        pgtype.UUID
+	SourceID        pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListCreditApplicationsBySourceRow struct {
+	ID                    pgtype.UUID
+	PartyID               pgtype.UUID
+	SourceKind            string
+	SourceID              pgtype.UUID
+	TargetKind            string
+	TargetID              pgtype.UUID
+	AmountPaise           int64
+	ReversesID            pgtype.UUID
+	Reason                string
+	AppliedOn             pgtype.Date
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+	ReversedByID          pgtype.UUID
+	SourceSeq             int64
+	SourceRef             string
+	TargetRef             string
+}
+
+func (q *Queries) ListCreditApplicationsBySource(ctx context.Context, arg ListCreditApplicationsBySourceParams) ([]ListCreditApplicationsBySourceRow, error) {
+	rows, err := q.db.Query(ctx, listCreditApplicationsBySource,
+		arg.TenantID,
+		arg.SourceID,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCreditApplicationsBySourceRow
+	for rows.Next() {
+		var i ListCreditApplicationsBySourceRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PartyID,
+			&i.SourceKind,
+			&i.SourceID,
+			&i.TargetKind,
+			&i.TargetID,
+			&i.AmountPaise,
+			&i.ReversesID,
+			&i.Reason,
+			&i.AppliedOn,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.OperatorPersonID,
+			&i.ReversedByID,
+			&i.SourceSeq,
+			&i.SourceRef,
+			&i.TargetRef,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCreditApplicationsByTarget = `-- name: ListCreditApplicationsByTarget :many
+SELECT page.id, page.party_id, page.source_kind, page.source_id, page.target_kind, page.target_id, page.amount_paise, page.reverses_id,
+       page.reason, page.applied_on, page.created_at, page.created_by_membership_id, page.operator_person_id,
+       (SELECT r.id FROM purchase.credit_applications r WHERE r.tenant_id = page.tenant_id AND r.reverses_id = page.id) AS reversed_by_id,
+       coalesce(CASE page.source_kind
+           WHEN 'payment'    THEN (SELECT p.number_seq FROM purchase.supplier_payments p WHERE p.id = page.source_id AND p.tenant_id = page.tenant_id)
+           WHEN 'debit_note' THEN (SELECT d.number_seq FROM purchase.debit_notes d WHERE d.id = page.source_id AND d.tenant_id = page.tenant_id)
+       END, 0)::bigint AS source_seq,
+       coalesce(CASE page.source_kind
+           WHEN 'opening' THEN (SELECT o.number FROM purchase.opening_payables o WHERE o.id = page.source_id AND o.tenant_id = page.tenant_id)
+       END, '')::text AS source_ref,
+       coalesce(CASE page.target_kind
+           WHEN 'bill'    THEN (SELECT b.invoice_no FROM purchase.bills b WHERE b.id = page.target_id AND b.tenant_id = page.tenant_id)
+           WHEN 'opening' THEN (SELECT o.number FROM purchase.opening_payables o WHERE o.id = page.target_id AND o.tenant_id = page.tenant_id)
+       END, '')::text AS target_ref
+FROM   (SELECT a.id, a.tenant_id, a.party_id, a.source_kind, a.source_id, a.target_kind, a.target_id, a.amount_paise, a.reverses_id, a.reason,
+               a.applied_on, a.created_at, a.created_by_membership_id, a.operator_person_id
+        FROM   purchase.credit_applications a
+        WHERE  a.tenant_id = $1
+        AND    a.target_id = $2
+        AND    (a.created_at, a.id) < ($3::timestamptz, $4::uuid)
+        ORDER  BY a.created_at DESC, a.id DESC
+        LIMIT  $5) page
+ORDER  BY page.created_at DESC, page.id DESC
+`
+
+type ListCreditApplicationsByTargetParams struct {
+	TenantID        pgtype.UUID
+	TargetID        pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListCreditApplicationsByTargetRow struct {
+	ID                    pgtype.UUID
+	PartyID               pgtype.UUID
+	SourceKind            string
+	SourceID              pgtype.UUID
+	TargetKind            string
+	TargetID              pgtype.UUID
+	AmountPaise           int64
+	ReversesID            pgtype.UUID
+	Reason                string
+	AppliedOn             pgtype.Date
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+	ReversedByID          pgtype.UUID
+	SourceSeq             int64
+	SourceRef             string
+	TargetRef             string
+}
+
+func (q *Queries) ListCreditApplicationsByTarget(ctx context.Context, arg ListCreditApplicationsByTargetParams) ([]ListCreditApplicationsByTargetRow, error) {
+	rows, err := q.db.Query(ctx, listCreditApplicationsByTarget,
+		arg.TenantID,
+		arg.TargetID,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCreditApplicationsByTargetRow
+	for rows.Next() {
+		var i ListCreditApplicationsByTargetRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PartyID,
+			&i.SourceKind,
+			&i.SourceID,
+			&i.TargetKind,
+			&i.TargetID,
+			&i.AmountPaise,
+			&i.ReversesID,
+			&i.Reason,
+			&i.AppliedOn,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.OperatorPersonID,
+			&i.ReversedByID,
+			&i.SourceSeq,
+			&i.SourceRef,
+			&i.TargetRef,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLiveCreditApplicationsBySource = `-- name: ListLiveCreditApplicationsBySource :many
 SELECT a.id, a.tenant_id, a.party_id, a.source_kind, a.source_id, a.target_kind, a.target_id, a.amount_paise, a.reverses_id,
        a.reason, a.applied_on, a.created_at, a.created_by_membership_id, a.operator_person_id

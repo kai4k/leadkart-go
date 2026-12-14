@@ -365,9 +365,74 @@ func (q *Queries) ListDebitNotesPage(ctx context.Context, arg ListDebitNotesPage
 	return items, nil
 }
 
+const listSupplierCredits = `-- name: ListSupplierCredits :many
+SELECT 'payment'::text AS source_kind, p.id AS source_id, p.number_seq, ''::text AS number, p.paid_on AS doc_on, p.created_at,
+       p.on_account_paise AS available_paise
+FROM   purchase.supplier_payments p
+WHERE  p.tenant_id = $1 AND p.supplier_id = $2 AND p.on_account_paise > 0 AND p.cancelled_at IS NULL
+UNION ALL
+SELECT 'opening', o.id, 0, o.number, o.bill_date, o.created_at, -o.outstanding_paise
+FROM   purchase.opening_payables o
+WHERE  o.tenant_id = $1 AND o.supplier_id = $2 AND o.outstanding_paise < 0
+UNION ALL
+SELECT 'debit_note', d.id, d.number_seq, '', NULL, d.created_at, d.unapplied_paise
+FROM   purchase.debit_notes d
+WHERE  d.tenant_id = $1 AND d.supplier_id = $2 AND d.unapplied_paise > 0
+`
+
+type ListSupplierCreditsParams struct {
+	TenantID   pgtype.UUID
+	SupplierID pgtype.UUID
+}
+
+type ListSupplierCreditsRow struct {
+	SourceKind     string
+	SourceID       pgtype.UUID
+	NumberSeq      int64
+	Number         string
+	DocOn          pgtype.Date
+	CreatedAt      pgtype.Timestamptz
+	AvailablePaise int64
+}
+
+// What stands to the company's credit with one supplier, one row per credit still to apply (apply-credit spec
+// 2026-12-14): its payments' money on account (not cancelled), its opening payables below zero, its issued debit notes
+// that name no bill with credit not yet applied. The same three sets purchase.supplier_on_account_paise sums, each
+// read through its partial index (idx_purchase_payments_supplier_on_account, idx_purchase_opening_payables_supplier_credit,
+// idx_purchase_dn_supplier_unapplied): the live credits only, never the supplier's history. A payment is dated paid_on,
+// an opening payable bill_date; a note by its business day, which the caller reads from created_at (doc_on NULL). In no
+// order: the caller sorts the live set.
+func (q *Queries) ListSupplierCredits(ctx context.Context, arg ListSupplierCreditsParams) ([]ListSupplierCreditsRow, error) {
+	rows, err := q.db.Query(ctx, listSupplierCredits, arg.TenantID, arg.SupplierID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSupplierCreditsRow
+	for rows.Next() {
+		var i ListSupplierCreditsRow
+		if err := rows.Scan(
+			&i.SourceKind,
+			&i.SourceID,
+			&i.NumberSeq,
+			&i.Number,
+			&i.DocOn,
+			&i.CreatedAt,
+			&i.AvailablePaise,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSupplierPaymentsPage = `-- name: ListSupplierPaymentsPage :many
 SELECT p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.amount_paise, p.method, p.reference, p.paid_on,
-       p.on_account_paise, p.created_at
+       p.on_account_paise, p.created_at, p.cancelled_at
 FROM   purchase.supplier_payments p
 JOIN   purchase.suppliers s ON s.id = p.supplier_id
 WHERE  p.tenant_id = $1
@@ -396,9 +461,11 @@ type ListSupplierPaymentsPageRow struct {
 	PaidOn         pgtype.Date
 	OnAccountPaise int64
 	CreatedAt      pgtype.Timestamptz
+	CancelledAt    pgtype.Timestamptz
 }
 
-// The payment list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
+// The payment list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier. A cancelled payment
+// stays listed with its cancelled_at (kept with its number, its money no longer counted).
 func (q *Queries) ListSupplierPaymentsPage(ctx context.Context, arg ListSupplierPaymentsPageParams) ([]ListSupplierPaymentsPageRow, error) {
 	rows, err := q.db.Query(ctx, listSupplierPaymentsPage,
 		arg.TenantID,
@@ -425,6 +492,7 @@ func (q *Queries) ListSupplierPaymentsPage(ctx context.Context, arg ListSupplier
 			&i.PaidOn,
 			&i.OnAccountPaise,
 			&i.CreatedAt,
+			&i.CancelledAt,
 		); err != nil {
 			return nil, err
 		}
