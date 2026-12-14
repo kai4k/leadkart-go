@@ -9,12 +9,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 )
 
-// Fix round 1, I2: constant work. Every sign-in branch, success and failure alike, runs
-// max(SignInVerifyFloor, N) password verifies, N the logins the password was tried on, padding
-// with the dummy hash. The counting verifier sees every call; the outcome is not the point here.
-func TestLogin_EveryBranchRunsTheVerifyFloor(t *testing.T) {
+// ADR 0079, owner ruling 2026-12-14 (supersedes fix round 1 I2's floor of three): every sign-in
+// branch, success and failure alike, runs max(1, N) password verifies, N the logins the password
+// was tried on; only a branch with no login to try (an unknown email) pads with the dummy hash. The
+// counts are literal: the floor is one. The counting verifier sees every call; the outcome is not
+// the point here.
+func TestLogin_EveryBranchRunsOneVerifyPerLogin(t *testing.T) {
 	t.Parallel()
-	const k = command.SignInVerifyFloor
 	switchOffB := func(t *testing.T, w twoCompanies) {
 		t.Helper()
 		w.setPassword(t, w.mB, "b-own-password")
@@ -46,12 +47,12 @@ func TestLogin_EveryBranchRunsTheVerifyFloor(t *testing.T) {
 		{"unknown email", nil, func(twoCompanies) email.Address {
 			a, _ := email.New("nobody-floor@flow.test")
 			return a
-		}, choicePassword, k},
-		{"one login, right password", oneLogin, nil, choicePassword, k},
-		{"one login, wrong password", oneLogin, nil, "wrong", k},
-		{"two logins, right password (a choice)", nil, nil, choicePassword, k},
-		{"two logins, wrong password", nil, nil, "wrong", k},
-		{"only a switched-off login matched", switchOffB, nil, "b-own-password", k},
+		}, choicePassword, 1},
+		{"one login, right password", oneLogin, nil, choicePassword, 1},
+		{"one login, wrong password", oneLogin, nil, "wrong", 1},
+		{"two logins, right password (a choice)", nil, nil, choicePassword, 2},
+		{"two logins, wrong password", nil, nil, "wrong", 2},
+		{"only a switched-off login matched", switchOffB, nil, "b-own-password", 2},
 		{"five logins, right password", joinMore(3), nil, choicePassword, 5},
 		{"five logins, wrong password", joinMore(3), nil, "wrong", 5},
 	} {

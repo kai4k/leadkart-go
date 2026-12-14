@@ -15,12 +15,15 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 )
 
-// signInVerifyFloor is K, the fewest Argon2id verifies any sign-in attempt runs (ADR 0079
-// amendment, fix round 1, I2): an unknown email, a person with one login, several, none with a
-// password, a locked or switched-off one, an over-long password all pad to it with the dummy
-// hash, so the time of an answer does not tell how many companies an email has, nor whether it
-// exists. Only a person in more than K companies costs more (one verify per login).
-const signInVerifyFloor = 3
+// signInVerifyFloor is K, the fewest Argon2id verifies any sign-in attempt runs: one (ADR 0079,
+// owner ruling 2026-12-14, superseding fix round 1 I2's three). An attempt runs one verify per
+// login it is tried on, the dummy hash standing in for a login that may not be checked (locked,
+// over-long password), and a branch with no login to try (an unknown email, a person with no
+// password) runs one dummy verify, so the time of an answer does not tell whether an email
+// exists. It does tell, roughly, how many companies an email has (a person in N companies costs
+// N verifies): the ruling's accepted cost, for one Argon2id check per ordinary sign-in, which
+// lets a burst of sign-ins through the production gate.
+const signInVerifyFloor = 1
 
 // resolveAndVerify covers the lookup, the lockout, the password check and the
 // account-state gates.
@@ -45,8 +48,8 @@ const signInVerifyFloor = 3
 // max([signInVerifyFloor], N) password verifies (the real hash of each login not locked,
 // the dummy hash for an unknown email, a terminal Person, a locked login, an over-long
 // password and the padding).
-// The branches cannot be told apart by count, status, body, header or concurrency
-// behaviour. The clock is read once, at the registration, on every branch, so
+// Branches with the same N cannot be told apart by count, status, body, header or
+// concurrency behaviour; N itself shows in the time (ADR 0079, owner ruling 2026-12-14). The clock is read once, at the registration, on every branch, so
 // Retry-After and the lock length match to the second. A window allows at most
 // MaxFailedLogins real verifies per login: the attempts registered before its lock,
 // the last of which is the one that locks.
@@ -178,7 +181,7 @@ func (h LoginHandler) verifyRegistered(ctx context.Context, cmd LoginCommand, v 
 // matching verifies password against the login of each candidate that open admits and answers
 // those it matched; a candidate open refuses, and every candidate of an over-long password (it
 // cannot be a stored one), costs a dummy verify instead. It then pads with dummy verifies up to
-// [signInVerifyFloor] (fix round 1, I2), so every branch costs max(K, candidates) verifies. The
+// [signInVerifyFloor] (ADR 0079, owner ruling 2026-12-14), so every branch costs max(K, candidates) verifies. The
 // caller holds the attempt's gate slot.
 func (h LoginHandler) matching(ctx context.Context, password string, oversize bool, candidates []signin.Candidate, open func(signin.Candidate) bool) ([]signin.Candidate, error) {
 	var matched []signin.Candidate

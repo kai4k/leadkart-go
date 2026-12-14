@@ -68,7 +68,7 @@ func handlerWith(t *testing.T, router command.AuthRouter, persons person.Reposit
 
 // Every branch that has no real hash to check runs its one verify against the
 // handler's dummy hash WITH THE PASSWORD THE CALLER SENT, [command.SignInVerifyFloor] times
-// (fix round 1, I2): a verify of some other
+// (ADR 0079, owner ruling 2026-12-14): a verify of some other
 // string would be cheaper or costlier and tell the branches apart. Counting the
 // calls (the sibling test) cannot catch that; the arguments can.
 func TestLogin_DummyVerifyUsesTheDummyHashAndTheSuppliedPassword(t *testing.T) {
