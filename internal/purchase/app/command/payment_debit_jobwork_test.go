@@ -20,8 +20,8 @@ import (
 )
 
 func (w *world) payHandler(cashAlready int64) command.RecordPaymentHandler {
-	return command.NewRecordPaymentHandler(w.uow, w.payments, w.bills, w.openings, w.suppliers, fakeCash{paid: cashAlready}, w.nums, clock,
-		func() payment.ID { return payment.ID(newID()) })
+	return command.NewRecordPaymentHandler(w.uow, w.payments, w.apps, w.bills, w.openings, w.suppliers, fakeCash{paid: cashAlready}, w.nums, clock,
+		func() payment.ID { return payment.ID(newID()) }, newAppID)
 }
 
 // billed posts a bill of 40 units (taxable 200000 + 5% = 210000) and returns it.
@@ -57,14 +57,15 @@ func TestRecordPaymentHandler_NeverMoreThanTheBillOwes(t *testing.T) {
 	sup, b := w.billed()
 	h := w.payHandler(0)
 	_, err := h.Handle(t.Context(), w.pay(sup, 210001, payment.MethodNEFT, toBill(b.String(), 210001)))
-	require.ErrorIs(t, err, bill.ErrExceedsOutstanding)
+	requireLineError(t, err, 0, "amount_paise", creditapplication.ErrExceedsOutstanding)
+	require.ErrorIs(t, err, bill.ErrExceedsOutstanding, "the bill's own refusal is kept as the cause")
 	require.EqualValues(t, 210000, w.bills.Bills[b].Outstanding())
 	require.Empty(t, w.payments.Payments, "no payment row for a refused allocation")
 
 	_, err = h.Handle(t.Context(), w.pay(sup, 210000, payment.MethodNEFT, toBill(b.String(), 210000)))
 	require.NoError(t, err)
 	_, err = h.Handle(t.Context(), w.pay(sup, 1, payment.MethodNEFT, toBill(b.String(), 1)))
-	require.ErrorIs(t, err, bill.ErrExceedsOutstanding, "a settled bill takes nothing more")
+	requireLineError(t, err, 0, "target_id", creditapplication.ErrTargetNotOpen) // a settled bill takes nothing more
 }
 
 func TestRecordPaymentHandler_Refusals(t *testing.T) {
@@ -78,9 +79,9 @@ func TestRecordPaymentHandler_Refusals(t *testing.T) {
 	h := w.payHandler(0)
 
 	_, err = h.Handle(t.Context(), w.pay(other, 100, payment.MethodNEFT, toBill(b.String(), 100)))
-	require.ErrorIs(t, err, command.ErrBillNotOfSupplier)
+	requireLineError(t, err, 0, "target_id", creditapplication.ErrNotSameParty)
 	_, err = h.Handle(t.Context(), w.pay(sup, 100, payment.MethodNEFT, toBill(newID(), 100)))
-	require.ErrorIs(t, err, bill.ErrNotFound)
+	requireLineError(t, err, 0, "target_id", bill.ErrNotFound)
 	_, err = h.Handle(t.Context(), w.pay(sup, 50, payment.MethodNEFT, toBill(b.String(), 100)))
 	require.ErrorIs(t, err, payment.ErrInvalid, "allocations above the payment")
 	_, err = h.Handle(t.Context(), w.pay(supplier.ID(newID()), 100, payment.MethodNEFT))
@@ -92,7 +93,9 @@ func TestRecordPaymentHandler_Refusals(t *testing.T) {
 	held, err := w.billHandler("29").Handle(t.Context(), heldCmd)
 	require.NoError(t, err)
 	_, err = h.Handle(t.Context(), w.pay(sup, 100, payment.MethodNEFT, toBill(held.BillID.String(), 100)))
-	require.ErrorIs(t, err, bill.ErrNeedsReview)
+	requireLineError(t, err, 0, "target_id", creditapplication.ErrTargetNotOpen)
+	require.NotErrorIs(t, err, bill.ErrNeedsReview, "a held bill answers target_not_open in an application")
+	require.Empty(t, w.apps.Rows)
 }
 
 func toBill(id string, amount int64) creditapplication.Line {
@@ -124,7 +127,7 @@ func TestRecordPaymentHandler_ApplicationsOfTheWrongShape(t *testing.T) {
 		"a negative amount": {toBill(b.String(), -10)},
 	} {
 		_, err := h.Handle(t.Context(), w.pay(sup, 100000, payment.MethodNEFT, lines...))
-		require.ErrorIs(t, err, payment.ErrInvalid, name)
+		require.ErrorIs(t, err, creditapplication.ErrInvalid, name)
 	}
 	require.EqualValues(t, 210000, w.bills.Bills[b].Outstanding())
 	require.Empty(t, w.payments.Payments)

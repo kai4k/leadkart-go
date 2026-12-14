@@ -3,7 +3,8 @@
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
 // arch-test:sql-contract — credit applications (append-only, one reversal per application) and the stored credit of
-// payments, debit notes and opening payables, with their events in the outbox, on real Postgres under RLS.
+// payments, debit notes and opening payables, with their events in the outbox, on real Postgres under RLS; applying
+// credit in one locked transaction (a second writer of one source queues on its row lock; a refused line writes nothing).
 // arch-test:raw-sql-justified — the plan gate seeds thousands of applications in one statement as the schema owner
 // (foreign keys off: the plan, not the document graph, is under test) and plans the SHIPPED statement text.
 
@@ -12,6 +13,7 @@ package adapters_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -21,13 +23,18 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
@@ -378,4 +385,169 @@ func requireReversalProbe(t *testing.T, plan, what string) {
 		require.Regexp(t, `\btenant_id = .*\breverses_id = `, n.IndexCond, "%s walks the reversal key without both columns fixed:\n%s", what, plan)
 	})
 	require.Positive(t, probes, "%s never probes the reversal key:\n%s", what, plan)
+}
+
+// creditDay is the business day of the apply-credit integration tests: the documents are dated before it.
+var creditDay = time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+
+// applyCredit is the apply handler over the real adapters, its transactions run by uow.
+func (b openingBooks) applyCredit(uow pg.TenantUnitOfWork) command.ApplyCreditHandler {
+	pool := purchasePool(b.t)
+	return command.NewApplyCreditHandler(uow, adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),
+		adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewDebitNoteRepository(pool, b.tx), time.Now, newApplicationID)
+}
+
+// applyPayment is the command applying payment p of b's supplier to lines on the business day.
+func (b openingBooks) applyPayment(p payment.ID, lines ...creditapplication.Line) command.ApplyCreditCommand {
+	return command.ApplyCreditCommand{TenantID: b.tid, Author: creditapplication.Author{MembershipID: b.actor}, PartyID: b.supplier.String(),
+		SourceKind: creditapplication.SourcePayment, SourceID: p.String(), Today: creditDay, Lines: lines}
+}
+
+// paidAdvance records a payment of amount to b's supplier on 2026-12-01, all of it on account.
+func (b openingBooks) paidAdvance(amount int64) payment.ID {
+	b.t.Helper()
+	p, err := payment.New(payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor,
+		SupplierID: b.supplier.String(), AmountPaise: amount, Method: payment.MethodNEFT, PaidOn: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		Now: creditNow()})
+	require.NoError(b.t, err)
+	require.NoError(b.t, adapters.NewPaymentRepository(purchasePool(b.t), b.tx).Add(b.t.Context(), p))
+	return p.ID()
+}
+
+// billOwing posts bill number seq of b's supplier, dated 2026-11-20, owing owed (one material line, no GST),
+// over the receipt it bills.
+func (b openingBooks) billOwing(seq, owed int64) bill.ID {
+	b.t.Helper()
+	billDate := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	grn, err := goodsreceipt.New(goodsreceipt.NewInput{ID: goodsreceipt.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: seq, Actor: b.actor,
+		SupplierID: b.supplier.String(), SupplierRef: "DC-1", ReceivedOn: billDate, Now: creditNow(),
+		Lines: []goodsreceipt.LineInput{{Kind: goodsreceipt.LineMaterial, ItemID: ids.NewV7().String(), RatePaise: owed, ReceivedQty: 1}}})
+	require.NoError(b.t, err)
+	require.NoError(b.t, adapters.NewGoodsReceiptRepository(purchasePool(b.t), b.tx).Add(b.t.Context(), grn))
+	bl, err := bill.New(bill.NewInput{ID: bill.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: seq, Actor: b.actor,
+		SupplierID: b.supplier.String(), InvoiceNo: "INV/" + ids.NewV7().String()[28:], BillDate: billDate, InvoiceTotalPaise: owed,
+		Terms: bill.Terms{SupplierState: "29", CompanyState: "29", PaymentTermsDays: 30, InvoiceTotalTolerancePaise: 100},
+		Lines: []bill.LineInput{{GRNID: grn.ID().String(), GRNLineNo: 1, Kind: "material", ItemID: ids.NewV7().String(), Qty: 1, RatePaise: owed, ReferenceRatePaise: owed}},
+		Now:   creditNow()})
+	require.NoError(b.t, err)
+	require.NoError(b.t, adapters.NewBillRepository(purchasePool(b.t), b.tx).Add(b.t.Context(), bl))
+	return bl.ID()
+}
+
+func (b openingBooks) owed(id bill.ID) int64 {
+	b.t.Helper()
+	got, err := adapters.NewBillRepository(purchasePool(b.t), b.tx).GetByID(b.t.Context(), b.tid, id)
+	require.NoError(b.t, err)
+	return got.Outstanding()
+}
+
+func (b openingBooks) onAccountOf(id payment.ID) int64 {
+	b.t.Helper()
+	got, err := adapters.NewPaymentRepository(purchasePool(b.t), b.tx).GetByID(b.t.Context(), b.tid, id)
+	require.NoError(b.t, err)
+	return got.OnAccountPaise()
+}
+
+// holdingUoW runs a write in a tenant transaction and, once the write has done its work, holds the transaction
+// open (its row locks held) until release closes: it hands its backend pid to holder first.
+type holdingUoW struct {
+	tx      *pg.Transactor
+	holder  chan<- uint32
+	release <-chan struct{}
+}
+
+func (u holdingUoW) WithinTenantTx(ctx context.Context, tenantID string, fn func(ctx context.Context) error) error {
+	return u.tx.WithinTenantTx(ctx, tenantID, func(ctx context.Context) error {
+		if err := fn(ctx); err != nil {
+			return err
+		}
+		tx, _ := pg.TxFromContext(ctx)
+		u.holder <- tx.Conn().PgConn().PID()
+		select { // a test that dies first cancels ctx, which rolls the transaction back
+		case <-u.release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+}
+
+// Review Focus 1: two people apply one payment's money on account at once, 6,000 each of 10,000. The second waits
+// on the payment's row lock (it is queued behind the first, as Postgres reports it), then finds 4,000 left and is
+// refused exceeds_credit; the money on account never goes below zero and its bill is untouched.
+func TestApplyCredit_ConcurrentWritersOfOneSourceQueue(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	p := b.paidAdvance(10_000)
+	firstBill, secondBill := b.billOwing(1, 8_000), b.billOwing(2, 8_000)
+
+	holder, release := make(chan uint32, 1), make(chan struct{})
+	firstDone := make(chan error, 1)
+	go func() {
+		firstDone <- b.applyCredit(holdingUoW{tx: b.tx, holder: holder, release: release}).Handle(ctx,
+			b.applyPayment(p, creditapplication.Line{TargetKind: creditapplication.TargetBill, TargetID: firstBill.String(), AmountPaise: 6_000}))
+	}()
+	var pid uint32
+	select {
+	case pid = <-holder:
+	case err := <-firstDone:
+		t.Fatalf("the first writer ended before holding its locks: %v", err)
+	}
+
+	proceeded := make(chan struct{})
+	secondDone := make(chan error, 1)
+	go func() {
+		err := b.applyCredit(b.tx).Handle(ctx,
+			b.applyPayment(p, creditapplication.Line{TargetKind: creditapplication.TargetBill, TargetID: secondBill.String(), AmountPaise: 6_000}))
+		close(proceeded)
+		secondDone <- err
+	}()
+	if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), "%purchase.supplier_payments%FOR UPDATE%", pid, proceeded); err != nil {
+		close(release)
+		t.Fatalf("the second writer must queue behind the first's lock on the payment: %v", err)
+	}
+	close(release)
+	require.NoError(t, <-firstDone)
+	require.ErrorIs(t, <-secondDone, creditapplication.ErrExceedsCredit)
+
+	require.Equal(t, int64(4_000), b.onAccountOf(p))
+	require.Equal(t, int64(2_000), b.owed(firstBill))
+	require.Equal(t, int64(8_000), b.owed(secondBill), "the refused write left its bill as it was")
+	live, err := adapters.NewCreditApplicationRepository(purchasePool(t), b.tx).ListLiveBySource(ctx, b.tid, p.String())
+	require.NoError(t, err)
+	require.Len(t, live, 1)
+	require.Len(t, creditEventsOf[integrationevents.CreditAppliedV1](t, b.tid), 1)
+}
+
+// A write of three applications whose second line is refused (more than its bill owes) writes nothing: the first
+// bill, settled under its lock before the refusal, the payment's money on account, the applications and the outbox
+// all stay as they were (the transaction rolls back).
+func TestApplyCredit_RefusalWritesNothing(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	p := b.paidAdvance(10_000)
+	bills := []bill.ID{b.billOwing(1, 3_000), b.billOwing(2, 3_000), b.billOwing(3, 3_000)}
+	slices.Sort(bills) // the refused line is locked after the first one is settled
+
+	err := b.applyCredit(b.tx).Handle(ctx, b.applyPayment(p,
+		creditapplication.Line{TargetKind: creditapplication.TargetBill, TargetID: bills[0].String(), AmountPaise: 3_000},
+		creditapplication.Line{TargetKind: creditapplication.TargetBill, TargetID: bills[1].String(), AmountPaise: 3_001},
+		creditapplication.Line{TargetKind: creditapplication.TargetBill, TargetID: bills[2].String(), AmountPaise: 1_000}))
+	var le *settlement.LineError
+	require.ErrorAs(t, err, &le)
+	require.Equal(t, 1, le.Index)
+	require.Equal(t, "amount_paise", le.Field)
+	require.ErrorIs(t, err, creditapplication.ErrExceedsOutstanding)
+
+	require.Equal(t, int64(10_000), b.onAccountOf(p))
+	for _, id := range bills {
+		got, gerr := adapters.NewBillRepository(purchasePool(t), b.tx).GetByID(ctx, b.tid, id)
+		require.NoError(t, gerr)
+		require.Zero(t, got.Paid(), "bill %s", id)
+		require.Zero(t, got.Version(), "bill %s", id)
+	}
+	live, err := adapters.NewCreditApplicationRepository(purchasePool(t), b.tx).ListLiveBySource(ctx, b.tid, p.String())
+	require.NoError(t, err)
+	require.Empty(t, live, "no row in credit_applications")
+	require.Empty(t, creditEventsOf[integrationevents.CreditAppliedV1](t, b.tid), "no outbox row")
 }

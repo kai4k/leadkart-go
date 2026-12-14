@@ -1,0 +1,143 @@
+package command
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
+)
+
+// ApplyCreditCommand is the input of POST /purchase/credit-applications: set credit a supplier's source holds
+// against the supplier's bills and opening bills.
+type ApplyCreditCommand struct {
+	TenantID tenant.ID
+	// Author is who applies it: a member, or LeadKart's operator person inside the company's operator scope.
+	Author creditapplication.Author
+	// PartyID is the supplier both the source and every target belong to.
+	PartyID    string
+	SourceKind creditapplication.SourceKind
+	SourceID   string
+	// AppliedOn is the accounting date of the applications; zero is Today. Never after Today, never before the
+	// source's or a target's document date.
+	AppliedOn time.Time
+	// Today is the company's business day (the port's business clock).
+	Today time.Time
+	Lines []creditapplication.Line
+}
+
+// ApplyCreditHandler applies a supplier's credit (a payment's money on account, an opening credit or an issued
+// debit note with no bill) to the supplier's bills and opening bills, in ONE tenant transaction: the source is
+// locked and gives up the lines' sum, then each target is locked and settled in the one settlement order
+// ([creditSettlement]), then the applications are written with their event. Two writes of one source queue on its
+// row lock, so its credit never goes below zero.
+type ApplyCreditHandler struct {
+	uow      pg.TenantUnitOfWork
+	apps     creditapplication.Repository
+	payments payment.Repository
+	notes    debitnote.Repository
+	settle   creditSettlement
+	now      func() time.Time
+	newID    func() creditapplication.ID
+}
+
+// NewApplyCreditHandler wires the handler; now and newID are required.
+func NewApplyCreditHandler(uow pg.TenantUnitOfWork, apps creditapplication.Repository, payments payment.Repository, bills bill.Repository, openings openingpayable.Repository, notes debitnote.Repository, now func() time.Time, newID func() creditapplication.ID) ApplyCreditHandler {
+	if now == nil || newID == nil {
+		panic("command: NewApplyCreditHandler now and newID are required")
+	}
+	return ApplyCreditHandler{uow: uow, apps: apps, payments: payments, notes: notes,
+		settle: creditSettlement{bills: bills, openings: openings}, now: now, newID: newID}
+}
+
+// Handle applies the credit. Refusals: creditapplication.ErrInvalid (the lines' shape, an unknown source, applied
+// after Today); payment.ErrNotFound, openingpayable.ErrNotFound, debitnote.ErrNotFound (the source);
+// creditapplication.ErrNotSameParty (the source is of another supplier), ErrAppliedBeforeDocument (before the
+// source's date), ErrSourceNotCredit, ErrExceedsCredit; and a line's refusal as a *settlement.LineError
+// ([creditSettlement.apply]). A refusal writes nothing.
+func (h ApplyCreditHandler) Handle(ctx context.Context, cmd ApplyCreditCommand) error {
+	if err := requireTenant("apply credit", cmd.TenantID); err != nil {
+		return err
+	}
+	appliedOn, err := applicationDate(cmd.AppliedOn, cmd.Today)
+	if err != nil {
+		return err
+	}
+	now := h.now()
+	batch, err := creditapplication.NewBatch(creditapplication.NewInput{TenantID: cmd.TenantID, PartyID: cmd.PartyID, SourceKind: cmd.SourceKind,
+		SourceID: cmd.SourceID, AppliedOn: appliedOn, Lines: cmd.Lines, Author: cmd.Author, Now: now, NewID: h.newID})
+	if err != nil {
+		return err
+	}
+	return h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		if err := h.useSource(ctx, cmd, appliedOn, batch.TotalPaise(), now); err != nil {
+			return err
+		}
+		if err := h.settle.apply(ctx, cmd.TenantID, cmd.PartyID, cmd.SourceKind == creditapplication.SourceDebitNote, appliedOn, cmd.Lines, now); err != nil {
+			return err
+		}
+		return h.apps.Add(ctx, batch)
+	})
+}
+
+// applicationDate is the accounting date of a write: appliedOn, or today when zero; after today is
+// creditapplication.ErrInvalid (the port answers date_in_future before this; this is the handler's own guard).
+func applicationDate(appliedOn, today time.Time) (time.Time, error) {
+	if today.IsZero() {
+		return time.Time{}, fmt.Errorf("%w: the business day is required", creditapplication.ErrInvalid)
+	}
+	if appliedOn.IsZero() {
+		return dateOf(today), nil
+	}
+	if dateOf(appliedOn).After(dateOf(today)) {
+		return time.Time{}, fmt.Errorf("%w: applied_on %s is after the business day %s", creditapplication.ErrInvalid,
+			appliedOn.Format(time.DateOnly), today.Format(time.DateOnly))
+	}
+	return dateOf(appliedOn), nil
+}
+
+// useSource locks the source and takes amount off its credit: of the party, not applied before its own date.
+func (h ApplyCreditHandler) useSource(ctx context.Context, cmd ApplyCreditCommand, appliedOn time.Time, amount int64, now time.Time) error {
+	switch cmd.SourceKind {
+	case creditapplication.SourcePayment:
+		return h.payments.UpdateByID(ctx, cmd.TenantID, payment.ID(cmd.SourceID), func(p *payment.Payment) (bool, error) {
+			return moveSource(cmd.PartyID, p.SupplierID(), appliedOn, p.PaidOn(), func() error { return p.UseCredit(amount, now) })
+		})
+	case creditapplication.SourceOpening:
+		return h.settle.openings.UpdateByID(ctx, cmd.TenantID, openingpayable.ID(cmd.SourceID), func(o *openingpayable.OpeningPayable) (bool, error) {
+			return moveSource(cmd.PartyID, o.SupplierID(), appliedOn, o.BillDate(), func() error { return o.UseCredit(amount, now) })
+		})
+	case creditapplication.SourceDebitNote:
+		return h.notes.UpdateByID(ctx, cmd.TenantID, debitnote.ID(cmd.SourceID), func(d *debitnote.DebitNote) (bool, error) {
+			return moveSource(cmd.PartyID, d.SupplierID(), appliedOn, businessDay(d.CreatedAt()), func() error { return d.UseCredit(amount, now) })
+		})
+	}
+	return fmt.Errorf("%w: source_kind %q", creditapplication.ErrInvalid, cmd.SourceKind)
+}
+
+// moveSource is a source's mutator: the party, then the document date, then the move itself (use).
+func moveSource(partyID, supplierID string, appliedOn, documentDate time.Time, use func() error) (bool, error) {
+	if supplierID != partyID {
+		return false, fmt.Errorf("%w: the source is of supplier %s", creditapplication.ErrNotSameParty, supplierID)
+	}
+	if err := appliedNotBefore(appliedOn, documentDate); err != nil {
+		return false, err
+	}
+	if err := use(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// businessDay is the company's business day at the instant t (the market's offset, as the bills route reads it).
+func businessDay(t time.Time) time.Time {
+	return expiry.BusinessDay(t, commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes)
+}

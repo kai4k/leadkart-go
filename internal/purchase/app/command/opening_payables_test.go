@@ -52,7 +52,7 @@ func TestRecordPaymentHandler_AllocatesToAnOpeningPayable(t *testing.T) {
 	require.ErrorIs(t, err, openingpayable.ErrNotFound)
 	other := w.packingMaker("27")
 	_, err = h.Handle(t.Context(), w.pay(other, 10, payment.MethodNEFT, toOpening(op.String(), 10)))
-	require.ErrorIs(t, err, command.ErrBillNotOfSupplier)
+	requireLineError(t, err, 0, "target_id", creditapplication.ErrNotSameParty)
 	advance := w.openingOwed(sup, -40000)
 	_, err = h.Handle(t.Context(), w.pay(sup, 10, payment.MethodNEFT, toOpening(advance.String(), 10)))
 	require.ErrorIs(t, err, creditapplication.ErrTargetNotOpen, "an advance paid owes nothing")

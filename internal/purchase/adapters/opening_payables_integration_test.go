@@ -195,9 +195,9 @@ func TestRecordPayment_AllocatesToAnOpeningPayable(t *testing.T) {
 	pool := purchasePool(t)
 	payments := adapters.NewPaymentRepository(pool, b.tx)
 	bills := adapters.NewBillRepository(pool, b.tx)
-	record := command.NewRecordPaymentHandler(b.tx, payments, bills, b.openings, adapters.NewSupplierRepository(pool, b.tx),
-		adapters.PaymentReader{Reader: b.reader}, adapters.NewDocumentNumberAllocator(pool), time.Now,
-		func() payment.ID { return payment.ID(ids.NewV7().String()) })
+	record := command.NewRecordPaymentHandler(b.tx, payments, adapters.NewCreditApplicationRepository(pool, b.tx), bills, b.openings,
+		adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader}, adapters.NewDocumentNumberAllocator(pool), time.Now,
+		func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID)
 	pay := func(sup supplier.ID, amount int64, lines ...creditapplication.Line) (command.RecordPaymentResult, error) {
 		return record.Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid, Actor: b.actor, SupplierID: sup.String(),
 			AmountPaise: amount, Method: payment.MethodNEFT, PaidOn: time.Now().UTC(), Applications: lines})
@@ -219,7 +219,7 @@ func TestRecordPayment_AllocatesToAnOpeningPayable(t *testing.T) {
 	_, err = pay(b.supplier, 1, creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: advance.String(), AmountPaise: 1})
 	require.ErrorIs(t, err, creditapplication.ErrTargetNotOpen, "an advance paid owes nothing")
 	_, err = pay(b.newSupplier(), 1, creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: op.String(), AmountPaise: 1})
-	require.ErrorIs(t, err, command.ErrBillNotOfSupplier)
+	require.ErrorIs(t, err, creditapplication.ErrNotSameParty)
 	_, err = pay(b.supplier, 1, creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: ids.NewV7().String(), AmountPaise: 1})
 	require.ErrorIs(t, err, openingpayable.ErrNotFound)
 	got, err = b.openings.GetByID(t.Context(), b.tid, op)
@@ -299,10 +299,11 @@ func TestDueScan_CarriesANumberlessBillsDateAndTheSuppliersMoneyOnAccount(t *tes
 	require.NoError(t, err)
 	b.post(b.supplier, "", "2026-04-01", -15_000) // an opening advance
 	pool := purchasePool(t)
-	_, err = command.NewRecordPaymentHandler(b.tx, adapters.NewPaymentRepository(pool, b.tx), adapters.NewBillRepository(pool, b.tx), b.openings,
-		adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader}, adapters.NewDocumentNumberAllocator(pool), time.Now,
-		func() payment.ID { return payment.ID(ids.NewV7().String()) }).Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid,
-		Actor: b.actor, SupplierID: b.supplier.String(), AmountPaise: 6_000, Method: payment.MethodNEFT, PaidOn: time.Now().UTC()}) // an advance, applied to nothing
+	_, err = command.NewRecordPaymentHandler(b.tx, adapters.NewPaymentRepository(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
+		adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader},
+		adapters.NewDocumentNumberAllocator(pool), time.Now, func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID).
+		Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid,
+			Actor: b.actor, SupplierID: b.supplier.String(), AmountPaise: 6_000, Method: payment.MethodNEFT, PaidOn: time.Now().UTC()}) // an advance, applied to nothing
 	require.NoError(t, err)
 	_, onAccount, err := adapters.SupplierReader{Reader: b.reader}.Balance(t.Context(), b.tid, b.supplier.String())
 	require.NoError(t, err)
@@ -497,9 +498,9 @@ func TestOpeningPayables_AnOnAccountPaymentIsACreditOnTheSuppliersAccount(t *tes
 	require.Equal(t, map[string]int{query.PayableOpeningBill: 1, query.LedgerOpeningOnAccount: 5}, kinds)
 
 	pool := purchasePool(t)
-	record := command.NewRecordPaymentHandler(b.tx, adapters.NewPaymentRepository(pool, b.tx), adapters.NewBillRepository(pool, b.tx), b.openings,
-		adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader}, adapters.NewDocumentNumberAllocator(pool), time.Now,
-		func() payment.ID { return payment.ID(ids.NewV7().String()) })
+	record := command.NewRecordPaymentHandler(b.tx, adapters.NewPaymentRepository(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
+		adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader},
+		adapters.NewDocumentNumberAllocator(pool), time.Now, func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID)
 	_, err = record.Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid, Actor: b.actor, SupplierID: b.supplier.String(),
 		AmountPaise: 100, Method: payment.MethodNEFT, PaidOn: time.Now().UTC(),
 		Applications: []creditapplication.Line{{TargetKind: creditapplication.TargetOpening, TargetID: numbered.String(), AmountPaise: 100}}})

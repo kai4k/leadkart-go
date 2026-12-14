@@ -37,6 +37,9 @@ type Commands struct {
 	PostBill              command.PostBillHandler
 	AcceptBillVariance    command.AcceptBillVarianceHandler
 	RecordPayment         command.RecordPaymentHandler
+	// ApplyCredit sets a supplier's credit (money on account, an opening credit, a debit note with no bill) against
+	// its bills and opening bills.
+	ApplyCredit command.ApplyCreditHandler
 	// FillOpeningPayableNumber fills the number of an opening bill imported without one, once.
 	FillOpeningPayableNumber command.FillOpeningPayableNumberHandler
 	IssueDebitNote           command.IssueDebitNoteHandler

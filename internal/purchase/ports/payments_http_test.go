@@ -23,6 +23,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill/billtest"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication/creditapplicationtest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable/openingpayabletest"
@@ -78,8 +80,9 @@ func TestRecordPayment_AnOpeningThatOwesNothingIs409TargetNotOpen(t *testing.T) 
 	}
 	payments := paymenttest.NewFakeRepository()
 	s := server{log: slog.New(slog.NewTextHandler(io.Discard, nil)), a: app.Application{Now: clock, Commands: app.Commands{
-		RecordPayment: command.NewRecordPaymentHandler(inlineUoW{}, payments, billtest.NewFakeRepository(), openings, suppliers, nil,
-			oneNumber{}, clock, func() payment.ID { return payment.ID(uuid.NewString()) }),
+		RecordPayment: command.NewRecordPaymentHandler(inlineUoW{}, payments, creditapplicationtest.NewFakeRepository(), billtest.NewFakeRepository(), openings,
+			suppliers, nil, oneNumber{}, clock, func() payment.ID { return payment.ID(uuid.NewString()) },
+			func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) }),
 	}}}
 	c := &jwt.Claims{MembershipID: actor.String(), TenantID: tid.String(), TenantSlug: "acme",
 		Permissions: []string{permission.IdentityPermissions.Purchase.Payments.Record}}

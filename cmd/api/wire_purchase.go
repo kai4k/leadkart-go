@@ -11,6 +11,7 @@ import (
 	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	purchasequery "github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
@@ -33,6 +34,7 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 	receipts := purchaseadapters.NewGoodsReceiptRepository(pool, tx)
 	bills := purchaseadapters.NewBillRepository(pool, tx)
 	payments := purchaseadapters.NewPaymentRepository(pool, tx)
+	creditApplications := purchaseadapters.NewCreditApplicationRepository(pool, tx)
 	openingPayables := purchaseadapters.NewOpeningPayableRepository(pool, tx)
 	notes := purchaseadapters.NewDebitNoteRepository(pool, tx)
 	challans := purchaseadapters.NewJobWorkRepository(pool, tx)
@@ -66,6 +68,7 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 	newBillID := func() bill.ID { return bill.ID(ids.NewV7().String()) }
 	newPaymentID := func() payment.ID { return payment.ID(ids.NewV7().String()) }
 	newNoteID := func() debitnote.ID { return debitnote.ID(ids.NewV7().String()) }
+	newApplicationID := func() creditapplication.ID { return creditapplication.ID(ids.NewV7().String()) }
 	newChallanID := func() jobwork.ID { return jobwork.ID(ids.NewV7().String()) }
 	newLedgerID := func() string { return ids.NewV7().String() }
 
@@ -81,7 +84,8 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 			PostGoodsReceipt:         purchasecommand.NewPostGoodsReceiptHandler(tx, receipts, orders, suppliers, materials, catalogue, judge, numbers, limits, now, newReceiptID, newLedgerID),
 			PostBill:                 purchasecommand.NewPostBillHandler(tx, bills, receipts, orders, suppliers, company, numbers, limits, now, newBillID),
 			AcceptBillVariance:       purchasecommand.NewAcceptBillVarianceHandler(bills, now),
-			RecordPayment:            purchasecommand.NewRecordPaymentHandler(tx, payments, bills, openingPayables, suppliers, paymentReader, numbers, now, newPaymentID),
+			RecordPayment:            purchasecommand.NewRecordPaymentHandler(tx, payments, creditApplications, bills, openingPayables, suppliers, paymentReader, numbers, now, newPaymentID, newApplicationID),
+			ApplyCredit:              purchasecommand.NewApplyCreditHandler(tx, creditApplications, payments, bills, openingPayables, notes, now, newApplicationID),
 			FillOpeningPayableNumber: purchasecommand.NewFillOpeningPayableNumberHandler(openingPayables, now),
 			IssueDebitNote:           purchasecommand.NewIssueDebitNoteHandler(tx, notes, bills, receipts, suppliers, company, quarantine, numbers, now, newNoteID),
 			RecordCreditNote:         purchasecommand.NewRecordCreditNoteHandler(notes, now),
