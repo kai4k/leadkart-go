@@ -41,6 +41,21 @@
 			"left_paise": 0
 		},
 		{
+			"name": "ids compare bytewise: uppercase before lowercase before multi-byte",
+			"credit_paise": 25,
+			"bills": [
+				{ "id": "é", "due_on": "2026-03-01", "bill_date": "2026-01-01", "outstanding_paise": 10 },
+				{ "id": "a", "due_on": "2026-03-01", "bill_date": "2026-01-01", "outstanding_paise": 10 },
+				{ "id": "B", "due_on": "2026-03-01", "bill_date": "2026-01-01", "outstanding_paise": 10 }
+			],
+			"want": [
+				{ "id": "B", "amount_paise": 10 },
+				{ "id": "a", "amount_paise": 10 },
+				{ "id": "é", "amount_paise": 5 }
+			],
+			"left_paise": 0
+		},
+		{
 			"name": "credit beyond every bill: the rest on account",
 			"credit_paise": 500000,
 			"bills": [

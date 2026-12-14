@@ -50,8 +50,14 @@ func TestOldestFirst_SharedCases(t *testing.T) {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.Cases) < 8 {
-		t.Fatalf("case table has %d cases", len(f.Cases))
+	got := map[string]bool{}
+	for _, c := range f.Cases {
+		got[c.Name] = true
+	}
+	for _, name := range requiredCases {
+		if !got[name] {
+			t.Errorf("case table lacks the required case %q (truncated file?)", name)
+		}
 	}
 	for _, c := range f.Cases {
 		t.Run(c.Name, func(t *testing.T) {
@@ -108,5 +114,39 @@ func TestLineError_UnwrapsAndNamesTheLine(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "applications[2].amount_paise") {
 		t.Errorf("Error() = %q", err.Error())
+	}
+}
+
+// requiredCases are the case names the web and Orders read; a truncated file fails here.
+var requiredCases = []string{
+	"credit covers the older bill whole and part of the next",
+	"same due date: the older bill date first",
+	"same due and bill date: id order",
+	"ids compare bytewise: uppercase before lowercase before multi-byte",
+	"credit beyond every bill: the rest on account",
+	"no credit takes nothing",
+	"negative credit takes nothing",
+	"a bill owing nothing is skipped",
+	"no bills",
+}
+
+// TestCodes_AreTheWireVocabulary pins the refusal strings the web and Orders read.
+func TestCodes_AreTheWireVocabulary(t *testing.T) {
+	t.Parallel()
+	for got, want := range map[string]string{
+		settlement.CodeExceedsCredit:         "exceeds_credit",
+		settlement.CodeExceedsOutstanding:    "exceeds_outstanding",
+		settlement.CodeNotSameParty:          "not_same_party",
+		settlement.CodeTargetNotOpen:         "target_not_open",
+		settlement.CodeSourceNotCredit:       "source_not_credit",
+		settlement.CodeAlreadyReversed:       "already_reversed",
+		settlement.CodeReversalNotReversible: "reversal_not_reversible",
+		settlement.CodeAppliedBeforeDocument: "applied_before_document",
+		settlement.CodeAlreadyCancelled:      "already_cancelled",
+		settlement.CodeNothingToApply:        "nothing_to_apply",
+	} {
+		if got != want {
+			t.Errorf("code = %q, want %q", got, want)
+		}
 	}
 }
