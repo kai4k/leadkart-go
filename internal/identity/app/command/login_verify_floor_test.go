@@ -2,20 +2,40 @@ package command_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ADR 0079, owner ruling 2026-12-14 (supersedes fix round 1 I2's floor of three): every sign-in
 // branch, success and failure alike, runs max(1, N) password verifies, N the logins the password
-// was tried on; only a branch with no login to try (an unknown email) pads with the dummy hash. The
-// counts are literal: the floor is one. The counting verifier sees every call; the outcome is not
-// the point here.
+// was tried on; only a branch with no login to try (an unknown email, a person with no password)
+// pads with the dummy hash. A login that may not be checked (locked, an over-long password) and a
+// terminal person's logins still cost one verify each, so their own loops keep N in step with the
+// rest. The counts are literal: the floor is one. The counting verifier sees every call; the
+// outcome is not the point here.
 func TestLogin_EveryBranchRunsOneVerifyPerLogin(t *testing.T) {
 	t.Parallel()
+	suspend := func(t *testing.T, w twoCompanies) {
+		t.Helper()
+		p := w.person
+		entry := w.rig.router.byEmail[p.Email()]
+		entry.p = person.UnmarshalFromDB(person.Snapshot{
+			ID: p.ID(), Email: p.Email(), FirstName: p.FirstName(), LastName: p.LastName(),
+			IsActive: true, IsGloballySuspended: true, GlobalSuspensionReason: "fraud review",
+			GloballySuspendedAt: testNow, CreatedAt: p.CreatedAt(),
+		})
+		w.rig.router.byEmail[p.Email()] = entry
+	}
+	lockB := func(t *testing.T, w twoCompanies) {
+		t.Helper()
+		failLogin(t, w.rig.logins, w.mB, person.MaxFailedLogins)
+	}
 	switchOffB := func(t *testing.T, w twoCompanies) {
 		t.Helper()
 		w.setPassword(t, w.mB, "b-own-password")
@@ -53,6 +73,9 @@ func TestLogin_EveryBranchRunsOneVerifyPerLogin(t *testing.T) {
 		{"two logins, right password (a choice)", nil, nil, choicePassword, 2},
 		{"two logins, wrong password", nil, nil, "wrong", 2},
 		{"only a switched-off login matched", switchOffB, nil, "b-own-password", 2},
+		{"two logins, terminal person", suspend, nil, choicePassword, 2},
+		{"two logins, one locked (wrong password)", lockB, nil, "wrong", 2},
+		{"two logins, over-long password", nil, nil, strings.Repeat("x", tenant.MaxPasswordBytes+1), 2},
 		{"five logins, right password", joinMore(3), nil, choicePassword, 5},
 		{"five logins, wrong password", joinMore(3), nil, "wrong", 5},
 	} {

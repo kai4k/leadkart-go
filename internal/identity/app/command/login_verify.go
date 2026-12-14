@@ -49,7 +49,8 @@ const signInVerifyFloor = 1
 // the dummy hash for an unknown email, a terminal Person, a locked login, an over-long
 // password and the padding).
 // Branches with the same N cannot be told apart by count, status, body, header or
-// concurrency behaviour; N itself shows in the time (ADR 0079, owner ruling 2026-12-14). The clock is read once, at the registration, on every branch, so
+// concurrency behaviour; N itself shows in the time (ADR 0079, owner ruling
+// 2026-12-14). The clock is read once, at the registration, on every branch, so
 // Retry-After and the lock length match to the second. A window allows at most
 // MaxFailedLogins real verifies per login: the attempts registered before its lock,
 // the last of which is the one that locks.
@@ -181,8 +182,8 @@ func (h LoginHandler) verifyRegistered(ctx context.Context, cmd LoginCommand, v 
 // matching verifies password against the login of each candidate that open admits and answers
 // those it matched; a candidate open refuses, and every candidate of an over-long password (it
 // cannot be a stored one), costs a dummy verify instead. It then pads with dummy verifies up to
-// [signInVerifyFloor] (ADR 0079, owner ruling 2026-12-14), so every branch costs max(K, candidates) verifies. The
-// caller holds the attempt's gate slot.
+// [signInVerifyFloor] (ADR 0079, owner ruling 2026-12-14), so every branch costs
+// max(K, candidates) verifies. The caller holds the attempt's gate slot.
 func (h LoginHandler) matching(ctx context.Context, password string, oversize bool, candidates []signin.Candidate, open func(signin.Candidate) bool) ([]signin.Candidate, error) {
 	var matched []signin.Candidate
 	for _, c := range candidates {
