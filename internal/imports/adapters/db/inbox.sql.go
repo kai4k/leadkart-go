@@ -693,25 +693,37 @@ func (q *Queries) ListOpenInboxTwins(ctx context.Context, arg ListOpenInboxTwins
 }
 
 const lockInboxRowsByIDs = `-- name: LockInboxRowsByIDs :many
-SELECT id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload, reasons, waiting_for_kind,
-       waiting_for_key, status, record_id, resolved_state, dismiss_reason, dismissed_by_membership_id,
-       dismissed_by_operator_person_id, created_by_membership_id, operator_person_id, created_at, updated_at, version,
-       edited_by_membership_id, edited_by_operator_person_id, edited_at
-FROM   imports.inbox_rows
-WHERE  tenant_id = $1 AND id = ANY($2::uuid[])
-ORDER  BY id
-FOR UPDATE
+SELECT r.id, r.tenant_id, r.import_id, r.last_import_id, r.kind, r.source_key, r.fingerprint, r.payload, r.reasons, r.waiting_for_kind,
+       r.waiting_for_key, r.status, r.record_id, r.resolved_state, r.dismiss_reason, r.dismissed_by_membership_id,
+       r.dismissed_by_operator_person_id, r.created_by_membership_id, r.operator_person_id, r.created_at, r.updated_at, r.version,
+       r.edited_by_membership_id, r.edited_by_operator_person_id, r.edited_at
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id ORDER BY id) x
+CROSS  JOIN LATERAL (
+         SELECT ir.id, ir.tenant_id, ir.import_id, ir.last_import_id, ir.kind, ir.source_key, ir.fingerprint, ir.payload, ir.reasons, ir.waiting_for_kind,
+                ir.waiting_for_key, ir.status, ir.record_id, ir.resolved_state, ir.dismiss_reason, ir.dismissed_by_membership_id,
+                ir.dismissed_by_operator_person_id, ir.created_by_membership_id, ir.operator_person_id, ir.created_at, ir.updated_at, ir.version,
+                ir.edited_by_membership_id, ir.edited_by_operator_person_id, ir.edited_at
+         FROM   imports.inbox_rows ir
+         WHERE  ir.id = x.id
+         FOR    UPDATE) r
+WHERE  r.tenant_id = $2::uuid
+ORDER  BY x.id
 `
 
 type LockInboxRowsByIDsParams struct {
-	TenantID pgtype.UUID
 	Ids      []pgtype.UUID
+	TenantID pgtype.UUID
 }
 
 // The rows with any of the ids (at most one chunk's worth), row-locked in id order (two writers never
-// deadlock on one another); served by the primary key.
+// deadlock on one another). Each row is named by its key alone and locked there (a sub-SELECT FOR UPDATE
+// per id, taken in id order: the ids are sorted before the probes, and a nested loop keeps its outer order),
+// the company checked outside it, as a row named by its key is: written as `tenant_id = $1 AND id = ANY($2)`,
+// a generic plan priced the company at 1 / n_distinct(tenant_id) beside a long tail of small companies and
+// walked the company's rows through idx_imports_inbox_rows_tenant_created with the ids as a filter, under
+// the lock (lane ST). The ids are taken once each, as `id = ANY` took them.
 func (q *Queries) LockInboxRowsByIDs(ctx context.Context, arg LockInboxRowsByIDsParams) ([]ImportsInboxRow, error) {
-	rows, err := q.db.Query(ctx, lockInboxRowsByIDs, arg.TenantID, arg.Ids)
+	rows, err := q.db.Query(ctx, lockInboxRowsByIDs, arg.Ids, arg.TenantID)
 	if err != nil {
 		return nil, err
 	}
