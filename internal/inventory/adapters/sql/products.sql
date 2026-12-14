@@ -260,25 +260,39 @@ LIMIT  sqlc.arg('limit');
 -- oldest (UUIDv7). MIN over the id text (36 characters, byte order) with the number appended keeps
 -- the pair together without a sort. The lateral is one product's batches through idx_batches_product
 -- (product_id, then expiry_date bounded below by min_sellable); MIN and COUNT need no order.
+--
+-- Every read is keyed by the quote, never by the company, so its cost is the quote's, whatever the
+-- company's size: the planner prices "tenant_id = <a parameter or an outer column>" at 1 / n_distinct
+-- of the table, which a long tail of small companies makes far below a big company's rows, and then a
+-- company-led index (the products keyset, idx_batches_tenant_expiry) looks as cheap as the keys and
+-- reads the whole company. So the products are driven by the quote's ids, one key probe each (as
+-- ListProductFacts; the LIMIT, exact on a key, keeps the planner from flattening the probe into a
+-- read of the company's catalogue), and the batches are found by product alone:
+-- fk_batches_product_same_tenant makes every batch of the product the product's company's. Row
+-- security still confines both reads. One row per id the company has (the caller sends distinct ids;
+-- a repeated id would answer twice).
 SELECT p.id, p.sku, p.name, p.is_active, p.gst_rate_bps, p.default_sale_rate_paise,
        COALESCE(b.mrp_paise, 0)::bigint AS mrp_paise,
        (b.sellable > 0 AND b.mrp_paise IS NULL)::boolean AS mrp_missing,
        COALESCE(left(b.no_mrp_batch, 36), '')::text AS no_mrp_batch_id,
        COALESCE(substr(b.no_mrp_batch, 37), '')::text AS no_mrp_batch_number,
        p.hsn_code
-FROM   inventory.products p
+FROM   unnest(sqlc.arg('ids')::uuid[]) AS x(id)
+CROSS  JOIN LATERAL (
+           SELECT pk.id, pk.sku, pk.name, pk.is_active, pk.gst_rate_bps, pk.default_sale_rate_paise, pk.hsn_code
+           FROM   inventory.products pk
+           WHERE  pk.tenant_id = sqlc.arg('tenant_id') AND pk.id = x.id
+           LIMIT  1
+       ) p
 LEFT   JOIN LATERAL (
            SELECT min(sb.mrp_paise) AS mrp_paise, count(*) AS sellable,
                   min((sb.id::text || sb.batch_number) COLLATE "C") FILTER (WHERE sb.mrp_paise IS NULL) AS no_mrp_batch
            FROM   inventory.batches sb
-           WHERE  sb.tenant_id   = p.tenant_id
-           AND    sb.product_id  = p.id
+           WHERE  sb.product_id  = p.id
            AND    sb.expiry_date >= sqlc.arg('min_sellable')::date
            AND    sb.quantity_on_hand - sb.quantity_reserved - sb.quantity_quarantined > 0
            AND    sb.batch_number IS NOT NULL
-       ) b ON true
-WHERE  p.tenant_id = sqlc.arg('tenant_id')
-AND    p.id = ANY(sqlc.arg('ids')::uuid[]);
+       ) b ON true;
 
 -- name: CountProductsWithScheduleClass :one
 -- How many products carry a drug schedule class (any class). The company

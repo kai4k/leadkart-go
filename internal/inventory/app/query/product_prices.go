@@ -39,7 +39,8 @@ type ProductPrice struct {
 }
 
 // ProductPriceReader reads the prices of a set of products in one statement; minSellable is the
-// one expiry bound (a batch is sellable exactly when its expiry is on or after it).
+// one expiry bound (a batch is sellable exactly when its expiry is on or after it). The ids are
+// distinct: the read answers one row per id it is given, so a repeated id would answer twice.
 type ProductPriceReader interface {
 	ProductPrices(ctx context.Context, tenantID tenant.ID, ids []string, minSellable time.Time) ([]ProductPrice, error)
 }

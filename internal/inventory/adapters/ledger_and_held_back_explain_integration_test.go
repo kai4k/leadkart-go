@@ -80,8 +80,9 @@ func ledgerIndexes(t *testing.T, mode string, got []string) {
 
 // seedOwner opens the owner connection a plan gate seeds through, and gives what it seeded (matched by
 // tenant) back when the test ends, with its pages and statistics: the rows land in the package's shared
-// tables, whose statistics every later gate reads (RG2-M9).
-func seedOwner(t *testing.T, tenantSeed string, tables ...string) *pgx.Conn {
+// tables, whose statistics every later gate reads (RG2-M9). The gate's companies are md5(tenantSeed || g)
+// for g in [0, companies), so one give-back (one DELETE and one VACUUM FULL per table) covers them all.
+func seedOwner(t *testing.T, tenantSeed string, companies int, tables ...string) *pgx.Conn {
 	t.Helper()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
@@ -89,7 +90,7 @@ func seedOwner(t *testing.T, tenantSeed string, tables ...string) *pgx.Conn {
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	seeded := make([]pgtest.Rows, 0, len(tables))
 	for _, table := range tables {
-		seeded = append(seeded, pgtest.Rows{Table: table, Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`, Args: []any{tenantSeed}})
+		seeded = append(seeded, pgtest.Rows{Table: table, Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, $2::int - 1) g)`, Args: []any{tenantSeed, companies}})
 	}
 	sharedPG.GiveBack(t, seeded...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
@@ -101,7 +102,7 @@ func seedOwner(t *testing.T, tenantSeed string, tables ...string) *pgx.Conn {
 // a custom and a generic plan.
 func TestProductLedgerRead_UsesItsKeysetIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner := seedOwner(t, "lt", "inventory.stock_movements", "inventory.batches")
+	owner := seedOwner(t, "lt", 6, "inventory.stock_movements", "inventory.batches")
 	// 6 companies x 10 products x 1,000 movements, 3 batches per product
 	_, err := owner.Exec(ctx, `INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
 			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, created_by_membership_id)
@@ -144,7 +145,7 @@ func TestProductLedgerRead_UsesItsKeysetIndexUnderCustomAndGenericPlans(t *testi
 // never a scan of the company's batches from the start.
 func TestQuarantinedProductsRead_UsesThePartialIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner := seedOwner(t, "qt", "inventory.batches", "inventory.products")
+	owner := seedOwner(t, "qt", 6, "inventory.batches", "inventory.products")
 	// 6 companies x 2,000 products with one batch each; one product in 100 holds quarantined units
 	_, err := owner.Exec(ctx, `INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, created_at, updated_at, created_by_membership_id)
 		SELECT md5('qp' || g)::uuid, md5('qt' || (g % 6))::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 500,
