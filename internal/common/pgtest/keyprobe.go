@@ -15,11 +15,19 @@ import (
 
 // PlanNode is the part of an EXPLAIN (FORMAT JSON) node a plan gate reads.
 type PlanNode struct {
-	NodeType  string     `json:"Node Type"`     //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
-	Relation  string     `json:"Relation Name"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
-	IndexName string     `json:"Index Name"`    //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
-	IndexCond string     `json:"Index Cond"`    //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
-	Plans     []PlanNode `json:"Plans"`         //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	NodeType  string `json:"Node Type"`     //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	Relation  string `json:"Relation Name"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	IndexName string `json:"Index Name"`    //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	IndexCond string `json:"Index Cond"`    //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	// PlanRows is the planner's estimate of the rows the node answers.
+	PlanRows float64 `json:"Plan Rows"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	// Filter is a condition checked on each row the node read, after the index bounded the read.
+	Filter string `json:"Filter"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	// OneTimeFilter is a Result node's constant condition ("false": the branch reads nothing).
+	OneTimeFilter string `json:"One-Time Filter"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	// Parent is how the node feeds its parent ("Outer", "Inner", "InitPlan" for a CTE's plan, ...).
+	Parent string     `json:"Parent Relationship"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	Plans  []PlanNode `json:"Plans"`               //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
 }
 
 // Walk visits n and every node beneath it, depth first.

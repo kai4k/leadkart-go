@@ -606,7 +606,8 @@ type ListSuppliersPageRow struct {
 // missing ” = no filter, else a supplier gap (supplier.GapFields, supplier.Presence): the state an imported
 // supplier came without (state_code ”), or a licence the kind needs and an imported supplier lacks
 // (drug_licence: a manufacturer or a trading supplier; mfg_licence: a manufacturer); the port refuses any
-// other value.
+// other value. Its filters may stay Filters of the walk: suppliers are master data, the read is bounded by the
+// company's supplier count, never by document history (controller ruling, lane PL round 1c).
 func (q *Queries) ListSuppliersPage(ctx context.Context, arg ListSuppliersPageParams) ([]ListSuppliersPageRow, error) {
 	rows, err := q.db.Query(ctx, listSuppliersPage,
 		arg.TenantID,

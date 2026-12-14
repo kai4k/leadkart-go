@@ -44,7 +44,8 @@ WHERE id = $1;
 -- missing '' = no filter, else a supplier gap (supplier.GapFields, supplier.Presence): the state an imported
 -- supplier came without (state_code ''), or a licence the kind needs and an imported supplier lacks
 -- (drug_licence: a manufacturer or a trading supplier; mfg_licence: a manufacturer); the port refuses any
--- other value.
+-- other value. Its filters may stay Filters of the walk: suppliers are master data, the read is bounded by the
+-- company's supplier count, never by document history (controller ruling, lane PL round 1c).
 SELECT id, name, kind, gstin, state_code, phone, payment_terms_days, msme_category, is_active, created_at,
        drug_licence, mfg_licence
 FROM   purchase.suppliers

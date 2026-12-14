@@ -273,23 +273,18 @@ SELECT d.id, d.number_seq, d.supplier_id, s.name AS supplier_name, d.bill_id, d.
 FROM   purchase.debit_notes d
 JOIN   purchase.suppliers s ON s.id = d.supplier_id
 WHERE  d.tenant_id = $1
-AND    ($2::uuid IS NULL OR d.supplier_id = $2::uuid)
-AND    (NOT $3::boolean OR d.supplier_id = ANY($4::uuid[]))
-AND    ($5::bigint IS NULL OR d.number_seq = $5::bigint)
-AND    (d.created_at, d.id) < ($6::timestamptz, $7::uuid)
+AND    ($2::bigint IS NULL OR d.number_seq = $2::bigint)
+AND    (d.created_at, d.id) < ($3::timestamptz, $4::uuid)
 ORDER  BY d.created_at DESC, d.id DESC
-LIMIT  $8
+LIMIT  $5
 `
 
 type ListDebitNotesPageParams struct {
-	TenantID          pgtype.UUID
-	SupplierID        pgtype.UUID
-	RestrictSuppliers bool
-	SupplierIds       []pgtype.UUID
-	NumberSeq         *int64
-	CursorCreatedAt   pgtype.Timestamptz
-	CursorID          pgtype.UUID
-	RowLimit          int32
+	TenantID        pgtype.UUID
+	NumberSeq       *int64
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
 }
 
 type ListDebitNotesPageRow struct {
@@ -309,13 +304,12 @@ type ListDebitNotesPageRow struct {
 	RequestedAt       pgtype.Timestamptz
 }
 
-// The debit-note list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
+// The debit-note list of the company, newest first, keyset on (created_at, id) DESC: the page walks
+// idx_purchase_dn_tenant_created (lane PL). number_seq is the search by number (a key probe). One supplier,
+// or the suppliers a search named, read ListDebitNotesPageOfSuppliers.
 func (q *Queries) ListDebitNotesPage(ctx context.Context, arg ListDebitNotesPageParams) ([]ListDebitNotesPageRow, error) {
 	rows, err := q.db.Query(ctx, listDebitNotesPage,
 		arg.TenantID,
-		arg.SupplierID,
-		arg.RestrictSuppliers,
-		arg.SupplierIds,
 		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
@@ -354,21 +348,131 @@ func (q *Queries) ListDebitNotesPage(ctx context.Context, arg ListDebitNotesPage
 	return items, nil
 }
 
+const listDebitNotesPageOfSuppliers = `-- name: ListDebitNotesPageOfSuppliers :many
+WITH RECURSIVE walk AS (
+    SELECT x.supplier_id AS supplier_id, x.id, x.created_at, 1 AS n
+    FROM   (SELECT DISTINCT unnest($2::uuid[]) AS supplier_id) f
+    CROSS  JOIN (SELECT $3::timestamptz AS created_at, $4::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.debit_notes y
+             WHERE  y.tenant_id = $5
+             AND    y.supplier_id = f.supplier_id
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.supplier_id, x.id, x.created_at, w.n + 1
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.debit_notes y
+             WHERE  y.tenant_id = $5
+             AND    y.supplier_id = w.supplier_id
+             AND    (y.created_at, y.id) < (w.created_at, w.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < $1::integer
+)
+SELECT t.id, t.number_seq, t.supplier_id, s.name AS supplier_name, t.bill_id, t.reason, t.supplier_credit_ref,
+       t.amount_paise, t.created_at, t.status, t.failure_code, t.failure_batch_id, t.failed_at, t.requested_at
+FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id DESC LIMIT $1::integer) p
+JOIN   purchase.debit_notes t ON t.id = p.id
+JOIN   purchase.suppliers s ON s.id = t.supplier_id
+ORDER  BY p.created_at DESC, p.id DESC
+`
+
+type ListDebitNotesPageOfSuppliersParams struct {
+	RowLimit        int32
+	SupplierIds     []pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	TenantID        pgtype.UUID
+}
+
+type ListDebitNotesPageOfSuppliersRow struct {
+	ID                pgtype.UUID
+	NumberSeq         int64
+	SupplierID        pgtype.UUID
+	SupplierName      string
+	BillID            pgtype.UUID
+	Reason            string
+	SupplierCreditRef string
+	AmountPaise       int64
+	CreatedAt         pgtype.Timestamptz
+	Status            string
+	FailureCode       string
+	FailureBatchID    string
+	FailedAt          pgtype.Timestamptz
+	RequestedAt       pgtype.Timestamptz
+}
+
+// ListDebitNotesPage of one supplier (the supplier filter) or of the suppliers a search named (at most
+// query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_dn_tenant_supplier_created,
+// every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
+// supplier; the page is the newest of the walked keys (one sort of at most suppliers x page keys), then read
+// by its keys. Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's rows at its table
+// frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
+// and sorts them.
+// A LIMIT 1 seek walks: every seek binds the supplier and its bound as parameters of a LATERAL (the
+// cursor behind OFFSET 0), so every supplier shares one parameterised plan, priced at the average
+// supplier's per-seek estimate. That plan is gated at the seed's estimate (1 row a seek) and at a denser
+// seed's (3 to 6 rows, fix round 1d); a higher estimate favours the walk (the LIMIT discounts it).
+// A page never reads the supplier's history.
+func (q *Queries) ListDebitNotesPageOfSuppliers(ctx context.Context, arg ListDebitNotesPageOfSuppliersParams) ([]ListDebitNotesPageOfSuppliersRow, error) {
+	rows, err := q.db.Query(ctx, listDebitNotesPageOfSuppliers,
+		arg.RowLimit,
+		arg.SupplierIds,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.TenantID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDebitNotesPageOfSuppliersRow
+	for rows.Next() {
+		var i ListDebitNotesPageOfSuppliersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.BillID,
+			&i.Reason,
+			&i.SupplierCreditRef,
+			&i.AmountPaise,
+			&i.CreatedAt,
+			&i.Status,
+			&i.FailureCode,
+			&i.FailureBatchID,
+			&i.FailedAt,
+			&i.RequestedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSupplierPaymentsPage = `-- name: ListSupplierPaymentsPage :many
 SELECT p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.amount_paise, p.method, p.reference, p.paid_on,
        p.on_account_paise, p.created_at
 FROM   purchase.supplier_payments p
 JOIN   purchase.suppliers s ON s.id = p.supplier_id
 WHERE  p.tenant_id = $1
-AND    ($2::uuid IS NULL OR p.supplier_id = $2::uuid)
-AND    (p.created_at, p.id) < ($3::timestamptz, $4::uuid)
+AND    (p.created_at, p.id) < ($2::timestamptz, $3::uuid)
 ORDER  BY p.created_at DESC, p.id DESC
-LIMIT  $5
+LIMIT  $4
 `
 
 type ListSupplierPaymentsPageParams struct {
 	TenantID        pgtype.UUID
-	SupplierID      pgtype.UUID
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	RowLimit        int32
@@ -387,11 +491,11 @@ type ListSupplierPaymentsPageRow struct {
 	CreatedAt      pgtype.Timestamptz
 }
 
-// The payment list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
+// The payment list of the company, newest first, keyset on (created_at, id) DESC. One supplier's payments
+// read ListSupplierPaymentsPageOfSuppliers.
 func (q *Queries) ListSupplierPaymentsPage(ctx context.Context, arg ListSupplierPaymentsPageParams) ([]ListSupplierPaymentsPageRow, error) {
 	rows, err := q.db.Query(ctx, listSupplierPaymentsPage,
 		arg.TenantID,
-		arg.SupplierID,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,
@@ -403,6 +507,110 @@ func (q *Queries) ListSupplierPaymentsPage(ctx context.Context, arg ListSupplier
 	var items []ListSupplierPaymentsPageRow
 	for rows.Next() {
 		var i ListSupplierPaymentsPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.AmountPaise,
+			&i.Method,
+			&i.Reference,
+			&i.PaidOn,
+			&i.OnAccountPaise,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSupplierPaymentsPageOfSuppliers = `-- name: ListSupplierPaymentsPageOfSuppliers :many
+WITH RECURSIVE walk AS (
+    SELECT x.supplier_id AS supplier_id, x.id, x.created_at, 1 AS n
+    FROM   (SELECT DISTINCT unnest($2::uuid[]) AS supplier_id) f
+    CROSS  JOIN (SELECT $3::timestamptz AS created_at, $4::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.supplier_payments y
+             WHERE  y.tenant_id = $5
+             AND    y.supplier_id = f.supplier_id
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.supplier_id, x.id, x.created_at, w.n + 1
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.supplier_payments y
+             WHERE  y.tenant_id = $5
+             AND    y.supplier_id = w.supplier_id
+             AND    (y.created_at, y.id) < (w.created_at, w.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < $1::integer
+)
+SELECT t.id, t.number_seq, t.supplier_id, s.name AS supplier_name, t.amount_paise, t.method, t.reference, t.paid_on,
+       t.on_account_paise, t.created_at
+FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id DESC LIMIT $1::integer) p
+JOIN   purchase.supplier_payments t ON t.id = p.id
+JOIN   purchase.suppliers s ON s.id = t.supplier_id
+ORDER  BY p.created_at DESC, p.id DESC
+`
+
+type ListSupplierPaymentsPageOfSuppliersParams struct {
+	RowLimit        int32
+	SupplierIds     []pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	TenantID        pgtype.UUID
+}
+
+type ListSupplierPaymentsPageOfSuppliersRow struct {
+	ID             pgtype.UUID
+	NumberSeq      int64
+	SupplierID     pgtype.UUID
+	SupplierName   string
+	AmountPaise    int64
+	Method         string
+	Reference      string
+	PaidOn         pgtype.Date
+	OnAccountPaise int64
+	CreatedAt      pgtype.Timestamptz
+}
+
+// ListSupplierPaymentsPage of one supplier (the supplier filter) or of the suppliers a search named (at most
+// query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_payments_tenant_supplier_created,
+// every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
+// supplier; the page is the newest of the walked keys (one sort of at most suppliers x page keys), then read
+// by its keys. Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's rows at its table
+// frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
+// and sorts them.
+// A LIMIT 1 seek walks: every seek binds the supplier and its bound as parameters of a LATERAL (the
+// cursor behind OFFSET 0), so every supplier shares one parameterised plan, priced at the average
+// supplier's per-seek estimate. That plan is gated at the seed's estimate (1 row a seek) and at a denser
+// seed's (3 to 6 rows, fix round 1d); a higher estimate favours the walk (the LIMIT discounts it).
+// A page never reads the supplier's history.
+func (q *Queries) ListSupplierPaymentsPageOfSuppliers(ctx context.Context, arg ListSupplierPaymentsPageOfSuppliersParams) ([]ListSupplierPaymentsPageOfSuppliersRow, error) {
+	rows, err := q.db.Query(ctx, listSupplierPaymentsPageOfSuppliers,
+		arg.RowLimit,
+		arg.SupplierIds,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.TenantID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSupplierPaymentsPageOfSuppliersRow
+	for rows.Next() {
+		var i ListSupplierPaymentsPageOfSuppliersRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.NumberSeq,

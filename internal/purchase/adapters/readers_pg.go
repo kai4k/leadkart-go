@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -40,6 +41,20 @@ var (
 // read runs fn on a tenant-scoped transaction (joining the caller's).
 func (r *Reader) read(ctx context.Context, tenantID tenant.ID, fn func(q *db.Queries) error) error {
 	return r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(_ context.Context, tx pgx.Tx) error {
+		return fn(r.q.WithTx(tx))
+	})
+}
+
+// readList runs a list read (a page of documents, the payables, the ITC-04 export) like [Reader.read], planned
+// with its real values: the transaction sets plan_cache_mode = force_custom_plan, as the orders lists do
+// ([pg.Transactor.JoinTxPgxTenantCustomPlans]). Each list reads its page through an index keyed by its filter,
+// then its page order; only a plan that sees the company, the supplier or the state knows whether that set
+// spans many pages (walk the index to the page) or is smaller than one (read it whole and sort it). A
+// generic plan prices every company at a few rows beside the long tail of small ones, and then a bitmap read
+// of the company's history and a sort costs a hair under the walk (lane PL). Pinned by
+// TestPurchaseListReaders_PlanCustom; the plan gates plan the custom plan, the one these reads run.
+func (r *Reader) readList(ctx context.Context, tenantID tenant.ID, fn func(q *db.Queries) error) error {
+	return r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(_ context.Context, tx pgx.Tx) error {
 		return fn(r.q.WithTx(tx))
 	})
 }
@@ -105,7 +120,7 @@ func readKeyset[T any](ctx context.Context, r *Reader, tenantID tenant.ID, p que
 		return pagination.Page[T]{}, err
 	}
 	var rows []T
-	err = r.read(ctx, tenantID, func(q *db.Queries) error {
+	err = r.readList(ctx, tenantID, func(q *db.Queries) error {
 		var ferr error
 		rows, ferr = fetch(q, tid, at, id)
 		return ferr
@@ -155,6 +170,61 @@ func searchParams(s query.Search) (restrict bool, ids []pgtype.UUID, number *int
 		ids = append(ids, pgconv.PgUUID(u))
 	}
 	return true, ids, number, nil
+}
+
+// listScope is what one document list read binds for its supplier filter and its search (lane PL):
+//   - suppliers: the supplier filter, or the suppliers a search named, for the list's OfSuppliers statement,
+//     which walks each one's index a LIMIT 1 seek at a time (fix round 1, C-1: never a supplier's history);
+//   - number: the search by number, a key probe of the list's own statement; numberOf keeps its document
+//     only when it is that supplier's (a number searched inside one supplier's list);
+//   - neither: the company's page, the list's own statement;
+//   - empty: no document can match (a search that named no supplier, or none that the filter keeps).
+//
+// A search is a number or suppliers, never both ([query.Search]).
+type listScope struct {
+	suppliers []pgtype.UUID
+	number    *int64
+	numberOf  pgtype.UUID
+	empty     bool
+}
+
+// scopeOf resolves a list's supplier filter ("" = none) and its search into a [listScope].
+func scopeOf(supplierFilter string, s query.Search) (listScope, error) {
+	sid, err := optUUID(supplierFilter)
+	if err != nil {
+		return listScope{}, err
+	}
+	restrict, ids, number, err := searchParams(s)
+	if err != nil {
+		return listScope{}, err
+	}
+	sc := listScope{number: number}
+	switch {
+	case number != nil:
+		sc.numberOf = sid
+	case !restrict:
+		if sid.Valid {
+			sc.suppliers = []pgtype.UUID{sid}
+		}
+	case sid.Valid:
+		// a search inside one supplier's list: that supplier, if the search named it
+		sc.empty = !slices.Contains(ids, sid)
+		sc.suppliers = []pgtype.UUID{sid}
+	case len(ids) == 0:
+		sc.empty = true
+	default:
+		sc.suppliers = ids
+	}
+	return sc, nil
+}
+
+// ofSupplier keeps the rows of supplier, every row when it is not set: a number probe inside one supplier's
+// list (at most one row).
+func ofSupplier[T any](rows []T, supplier pgtype.UUID, of func(T) pgtype.UUID) []T { // arch-test:bare-any-generic — a row filter.
+	if !supplier.Valid {
+		return rows
+	}
+	return slices.DeleteFunc(rows, func(x T) bool { return of(x) != supplier })
 }
 
 // SupplierNames answers the display names of the given suppliers.
@@ -362,4 +432,14 @@ func (r *Reader) SupplierFactsByKeys(ctx context.Context, tenantID tenant.ID, ke
 		return qerr
 	})
 	return out, err
+}
+
+// convertRows maps one statement's rows to another's of the same shape (a list's OfSuppliers statement
+// answers the columns of the list's own).
+func convertRows[F, T any](in []F, conv func(F) T) []T { // arch-test:bare-any-generic — a row mapper.
+	out := make([]T, 0, len(in))
+	for _, x := range in {
+		out = append(out, conv(x))
+	}
+	return out
 }
