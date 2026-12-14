@@ -33,7 +33,7 @@ FROM   (SELECT unnest(sqlc.arg('ids')::uuid[])                AS id,
 
 -- name: GetOpeningPayable :one
 SELECT id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise,
-       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key
+       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key, applied_paise
 FROM   purchase.opening_payables
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
@@ -41,7 +41,7 @@ AND    id        = sqlc.arg('id');
 -- name: GetOpeningPayableForUpdate :one
 -- The row a payment allocation settles, locked so two payments racing for it queue.
 SELECT id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise,
-       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key
+       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key, applied_paise
 FROM   purchase.opening_payables
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id')

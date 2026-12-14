@@ -73,8 +73,8 @@ func TestPurchaseKeysetLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.
 		   SELECT md5('pk' || (g % 5))::uuid, 'product', md5('item' || g)::uuid, md5('sup' || (1 + g % 200))::uuid, 100, current_date,
 		          gen_random_uuid(), 0, now(), gen_random_uuid()
 		   FROM generate_series(1, 30000) g`,
-		`INSERT INTO purchase.supplier_payments (id, tenant_id, number_seq, supplier_id, amount_paise, method, paid_on, allocations, on_account_paise, created_at, created_by_membership_id)
-		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, md5('sup' || (1 + g % 200))::uuid, 100, 'neft', current_date, '[]'::jsonb, 0,
+		`INSERT INTO purchase.supplier_payments (id, tenant_id, number_seq, supplier_id, amount_paise, method, paid_on, on_account_paise, created_at, created_by_membership_id)
+		   SELECT gen_random_uuid(), md5('pk' || (g % 5))::uuid, g, md5('sup' || (1 + g % 200))::uuid, 100, 'neft', current_date, 0,
 		          now() - (g || ' minutes')::interval, gen_random_uuid()
 		   FROM generate_series(1, 30000) g`,
 		`INSERT INTO purchase.debit_notes (id, tenant_id, number_seq, supplier_id, reason, lines, taxable_paise, amount_paise, created_at, created_by_membership_id, status, requested_at)

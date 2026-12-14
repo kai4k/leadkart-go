@@ -594,7 +594,7 @@ SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise
     UNION ALL
     SELECT 'payment'::text, p.id, p.number_seq, ''::text, p.paid_on, p.amount_paise, 0::bigint, p.created_at
     FROM   purchase.supplier_payments p
-    WHERE  p.tenant_id = $1 AND p.supplier_id = $2
+    WHERE  p.tenant_id = $1 AND p.supplier_id = $2 AND p.cancelled_at IS NULL
     UNION ALL
     -- a debit note is dated on the business day it was issued (IST, the market default), not the UTC day
     SELECT 'debit_note'::text, d.id, d.number_seq, ''::text, (d.created_at AT TIME ZONE 'Asia/Kolkata')::date, d.amount_paise, 0::bigint, d.created_at

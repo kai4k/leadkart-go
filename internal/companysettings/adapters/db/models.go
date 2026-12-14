@@ -1394,6 +1394,24 @@ type PurchaseBillReceipt struct {
 	CreatedByMembershipID pgtype.UUID
 }
 
+// Supplier credit set against what is owed, one row per application or reversal. Append-only: net effect +amount, a reversal -amount (reverses_id, unique). Never rewritten or deleted.
+type PurchaseCreditApplication struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	PartyID               pgtype.UUID
+	SourceKind            string
+	SourceID              pgtype.UUID
+	TargetKind            string
+	TargetID              pgtype.UUID
+	AmountPaise           int64
+	ReversesID            pgtype.UUID
+	Reason                string
+	AppliedOn             pgtype.Date
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+}
+
 type PurchaseDebitNote struct {
 	ID                    pgtype.UUID
 	TenantID              pgtype.UUID
@@ -1417,6 +1435,7 @@ type PurchaseDebitNote struct {
 	FailureBatchID string
 	FailedAt       pgtype.Timestamptz
 	RequestedAt    pgtype.Timestamptz
+	UnappliedPaise int64
 }
 
 type PurchaseDocumentCounter struct {
@@ -1541,7 +1560,8 @@ type PurchaseOpeningPayable struct {
 	CreatedByMembershipID pgtype.UUID
 	OperatorPersonID      pgtype.UUID
 	// The key of the workbook row the entry was landed from; NULL for one posted without a key. Unique per company.
-	SourceKey *string
+	SourceKey    *string
+	AppliedPaise int64
 }
 
 // Event-fed replica of the company commerce policy (ADR 0070 D6, G4). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.
@@ -1602,19 +1622,21 @@ type PurchaseSupplier struct {
 }
 
 type PurchaseSupplierPayment struct {
-	ID                    pgtype.UUID
-	TenantID              pgtype.UUID
-	NumberSeq             int64
-	SupplierID            pgtype.UUID
-	AmountPaise           int64
-	Method                string
-	Reference             string
-	PaidOn                pgtype.Date
-	Allocations           []byte
-	OnAccountPaise        int64
-	Version               int64
-	CreatedAt             pgtype.Timestamptz
-	CreatedByMembershipID pgtype.UUID
+	ID                      pgtype.UUID
+	TenantID                pgtype.UUID
+	NumberSeq               int64
+	SupplierID              pgtype.UUID
+	AmountPaise             int64
+	Method                  string
+	Reference               string
+	PaidOn                  pgtype.Date
+	OnAccountPaise          int64
+	Version                 int64
+	CreatedAt               pgtype.Timestamptz
+	CreatedByMembershipID   pgtype.UUID
+	CancelledAt             pgtype.Timestamptz
+	CancelReason            string
+	CancelledByMembershipID pgtype.UUID
 }
 
 // Reference data from BRD Appendix C.5: a suggested GST rate (basis points) per ProductCategory. NOT applied to a product: the rate is the company GST rate entry the product names. Read-only for tenants; SuperAdmin write endpoint TODO.

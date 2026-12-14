@@ -211,7 +211,7 @@ func TestRecordPayment_AllocatesToAnOpeningPayable(t *testing.T) {
 	require.Equal(t, int64(1), got.Version())
 	stored, err := payments.GetByID(t.Context(), b.tid, out.PaymentID)
 	require.NoError(t, err)
-	require.Equal(t, []payment.Allocation{{OpeningPayableID: op.String(), AmountPaise: 30_000}}, stored.Allocations())
+	// the allocations are no longer stored on the payment (apply-credit: the applications table replaces them)
 	require.Equal(t, int64(10_000), stored.OnAccountPaise())
 
 	_, err = pay(b.supplier, 20_001, payment.Allocation{OpeningPayableID: op.String(), AmountPaise: 20_001})
