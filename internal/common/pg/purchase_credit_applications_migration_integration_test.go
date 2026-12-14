@@ -197,6 +197,9 @@ func TestPurchaseCreditApplicationsMigration_AppendOnlyAndChecks(t *testing.T) {
 				t.Fatalf("first reversal: %v", err)
 			}
 			_, err = tx.Exec(ctx, insertApplication, uuid.NewString(), f.tenant, f.supplier, src, tgt, first, "two", by, nil)
+			if err == nil {
+				return "", "the second reversal was accepted"
+			}
 			return stateOf(t, err), err.Error()
 		}},
 		{"a reversal without a reason", "23514", "purchase_credit_applications_reversal_reason_check", func() (string, string) { return reversal(uuid.NewString(), first, "", by, nil) }},
