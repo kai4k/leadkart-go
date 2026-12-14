@@ -30,24 +30,73 @@ UPDATE purchase.goods_receipts SET billing = $2, lines = $3, version = $4, statu
 WHERE id = $1;
 
 -- name: ListGoodsReceiptsPage :many
--- The receipt list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
+-- The receipt list of the company, newest first, keyset on (created_at, id) DESC: the page walks
+-- idx_purchase_grn_tenant_created (lane PL). number_seq is the search by number (a key probe). One
+-- supplier, or the suppliers a search named, read ListGoodsReceiptsPageOfSuppliers.
 SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_order_id, g.supplier_ref, g.received_on,
        g.billing, g.created_at, g.status, g.failure_code, g.failure_line_no, g.failure_field, g.failure_field_code,
        g.failed_at, g.requested_at
 FROM   purchase.goods_receipts g
 JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = sqlc.arg('tenant_id')
-AND    (sqlc.narg('supplier_id')::uuid IS NULL OR g.supplier_id = sqlc.narg('supplier_id')::uuid)
-AND    (NOT sqlc.arg('restrict_suppliers')::boolean OR g.supplier_id = ANY(sqlc.arg('supplier_ids')::uuid[]))
 AND    (sqlc.narg('number_seq')::bigint IS NULL OR g.number_seq = sqlc.narg('number_seq')::bigint)
 AND    (g.created_at, g.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY g.created_at DESC, g.id DESC
 LIMIT  sqlc.arg('row_limit');
 
+-- name: ListGoodsReceiptsPageOfSuppliers :many
+-- ListGoodsReceiptsPage of one supplier (the supplier filter) or of the suppliers a search named (at most
+-- query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_grn_tenant_supplier_created,
+-- every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
+-- supplier; the page is the newest of the walked keys (one sort of at most suppliers x page keys), then read
+-- by its keys. Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's rows at its table
+-- frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
+-- and sorts them.
+-- A LIMIT 1 seek walks: every seek binds the supplier and its bound as parameters of a LATERAL (the
+-- cursor behind OFFSET 0), so every supplier shares one parameterised plan, priced at the average
+-- supplier's per-seek estimate. That plan is gated at the seed's estimate (1 row a seek) and at a denser
+-- seed's (3 to 6 rows, fix round 1d); a higher estimate favours the walk (the LIMIT discounts it).
+-- A page never reads the supplier's history.
+WITH RECURSIVE walk AS (
+    SELECT x.supplier_id AS supplier_id, x.id, x.created_at, 1 AS n
+    FROM   (SELECT DISTINCT unnest(sqlc.arg('supplier_ids')::uuid[]) AS supplier_id) f
+    CROSS  JOIN (SELECT sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.goods_receipts y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id')
+             AND    y.supplier_id = f.supplier_id
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.supplier_id, x.id, x.created_at, w.n + 1
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.goods_receipts y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id')
+             AND    y.supplier_id = w.supplier_id
+             AND    (y.created_at, y.id) < (w.created_at, w.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < sqlc.arg('row_limit')::integer
+)
+SELECT t.id, t.number_seq, t.supplier_id, s.name AS supplier_name, t.purchase_order_id, t.supplier_ref, t.received_on,
+       t.billing, t.created_at, t.status, t.failure_code, t.failure_line_no, t.failure_field, t.failure_field_code,
+       t.failed_at, t.requested_at
+FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id DESC LIMIT sqlc.arg('row_limit')::integer) p
+JOIN   purchase.goods_receipts t ON t.id = p.id
+JOIN   purchase.suppliers s ON s.id = t.supplier_id
+ORDER  BY p.created_at DESC, p.id DESC;
+
 -- name: ListGoodsReceiptsToBillPage :many
 -- The receipts a bill has not fully taken ("receipts pending for bill"), newest first, keyset on
--- (created_at, id) DESC. The literal billing predicate is the partial index's own (idx_purchase_grn_to_bill),
--- so the list is bounded by the open receipts, never by the company's receipt history.
+-- (created_at, id) DESC. The literal status and billing predicate is the partial index's own (fix round 1c:
+-- no Filter, so the walk never reads past a pending or failed receipt left unbilled): the list walks
+-- idx_purchase_grn_received_to_bill to the page (lane PL), bounded by the open receipts, never by the history.
+-- number_seq is the search by number (a key probe). One supplier, or the suppliers a search named, read
+-- ListGoodsReceiptsToBillPageOfSuppliers.
 SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_order_id, g.supplier_ref, g.received_on,
        g.billing, g.created_at, g.status, g.failure_code, g.failure_line_no, g.failure_field, g.failure_field_code,
        g.failed_at, g.requested_at
@@ -55,13 +104,62 @@ FROM   purchase.goods_receipts g
 JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = sqlc.arg('tenant_id')
 AND    g.status = 'received'
-    AND    g.billing IN ('unbilled', 'part_billed')
-AND    (sqlc.narg('supplier_id')::uuid IS NULL OR g.supplier_id = sqlc.narg('supplier_id')::uuid)
-AND    (NOT sqlc.arg('restrict_suppliers')::boolean OR g.supplier_id = ANY(sqlc.arg('supplier_ids')::uuid[]))
+AND    g.billing IN ('unbilled', 'part_billed')
 AND    (sqlc.narg('number_seq')::bigint IS NULL OR g.number_seq = sqlc.narg('number_seq')::bigint)
 AND    (g.created_at, g.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY g.created_at DESC, g.id DESC
 LIMIT  sqlc.arg('row_limit');
+
+-- name: ListGoodsReceiptsToBillPageOfSuppliers :many
+-- ListGoodsReceiptsToBillPage of one supplier (the supplier filter) or of the suppliers a search named (at most
+-- query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_grn_supplier_received_to_bill
+-- (its predicate is this list's whole filter, so a seek never reads past a pending or failed receipt: fix round 1b),
+-- every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
+-- supplier; the page is the newest of the walked keys (one sort of at most suppliers x page keys), then read
+-- by its keys. Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's rows at its table
+-- frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
+-- and sorts them.
+-- A LIMIT 1 seek walks: every seek binds the supplier and its bound as parameters of a LATERAL (the
+-- cursor behind OFFSET 0), so every supplier shares one parameterised plan, priced at the average
+-- supplier's per-seek estimate. That plan is gated at the seed's estimate (1 row a seek) and at a denser
+-- seed's (3 to 6 rows, fix round 1d); a higher estimate favours the walk (the LIMIT discounts it).
+-- A page never reads the supplier's history.
+WITH RECURSIVE walk AS (
+    SELECT x.supplier_id AS supplier_id, x.id, x.created_at, 1 AS n
+    FROM   (SELECT DISTINCT unnest(sqlc.arg('supplier_ids')::uuid[]) AS supplier_id) f
+    CROSS  JOIN (SELECT sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.goods_receipts y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id')
+             AND    y.supplier_id = f.supplier_id
+             AND    y.status = 'received'
+             AND    y.billing IN ('unbilled', 'part_billed')
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.supplier_id, x.id, x.created_at, w.n + 1
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.goods_receipts y
+             WHERE  y.tenant_id = sqlc.arg('tenant_id')
+             AND    y.supplier_id = w.supplier_id
+             AND    y.status = 'received'
+             AND    y.billing IN ('unbilled', 'part_billed')
+             AND    (y.created_at, y.id) < (w.created_at, w.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < sqlc.arg('row_limit')::integer
+)
+SELECT t.id, t.number_seq, t.supplier_id, s.name AS supplier_name, t.purchase_order_id, t.supplier_ref, t.received_on,
+       t.billing, t.created_at, t.status, t.failure_code, t.failure_line_no, t.failure_field, t.failure_field_code,
+       t.failed_at, t.requested_at
+FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id DESC LIMIT sqlc.arg('row_limit')::integer) p
+JOIN   purchase.goods_receipts t ON t.id = p.id
+JOIN   purchase.suppliers s ON s.id = t.supplier_id
+ORDER  BY p.created_at DESC, p.id DESC;
 
 -- name: InsertGoodsReceiptKey :exec
 -- One delivered line of a receipt; the partial unique index uq_purchase_grn_keys_live (tenant, supplier, challan, line, live keys only) is the duplicate guard.

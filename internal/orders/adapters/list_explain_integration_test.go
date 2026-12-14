@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -55,7 +56,8 @@ func TestListReaders_PlanCustom(t *testing.T) {
 				if err := read(ctx); err != nil {
 					return err
 				}
-				tx, _ := pg.TxFromContext(ctx)
+				tx, ok := pg.TxFromContext(ctx)
+				require.True(t, ok, "the read runs inside the tenant transaction")
 				return tx.QueryRow(ctx, `SELECT current_setting('plan_cache_mode')`).Scan(&mode)
 			}); err != nil {
 				t.Fatalf("read: %v", err)

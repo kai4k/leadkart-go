@@ -68,7 +68,7 @@ func handlerWith(t *testing.T, router command.AuthRouter, persons person.Reposit
 
 // Every branch that has no real hash to check runs its one verify against the
 // handler's dummy hash WITH THE PASSWORD THE CALLER SENT, [command.SignInVerifyFloor] times
-// (fix round 1, I2): a verify of some other
+// (ADR 0079, owner ruling 2026-12-14): a verify of some other
 // string would be cheaper or costlier and tell the branches apart. Counting the
 // calls (the sibling test) cannot catch that; the arguments can.
 func TestLogin_DummyVerifyUsesTheDummyHashAndTheSuppliedPassword(t *testing.T) {
@@ -140,14 +140,11 @@ func TestLogin_WrongPasswordVerifiesTheSuppliedPasswordAgainstTheRealHash(t *tes
 			if _, err := h.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: "WRONG-5"}); !errors.Is(err, command.ErrInvalidCredentials) {
 				t.Fatalf("err = %v", err)
 			}
+			// One login: exactly one verify, against its real hash, and no padding (the floor is
+			// one, ADR 0079 owner ruling 2026-12-14).
 			got := spy.snapshot()
-			if len(got) != command.SignInVerifyFloor || got[0].password != "WRONG-5" || got[0].encoded != hash {
-				t.Fatalf("verify calls = %+v", got)
-			}
-			for _, v := range got[1:] {
-				if v.password != "WRONG-5" || v.encoded == hash {
-					t.Fatalf("padding verify %+v, want the dummy hash", v)
-				}
+			if len(got) != 1 || got[0].password != "WRONG-5" || got[0].encoded != hash {
+				t.Fatalf("verify calls = %+v, want exactly one, the supplied password against the real hash", got)
 			}
 		})
 	}

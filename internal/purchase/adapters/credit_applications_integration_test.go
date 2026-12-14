@@ -374,9 +374,21 @@ func TestCreditApplicationReads_UseTheirKeysUnderCustomAndGenericPlans(t *testin
 		for mode, got := range st.PlanBoth(t, purchasePool(t), tid, st.Args(t, nil, tc.named)...) {
 			what := tc.name + " " + mode
 			tc.check(t, got, what)
-			require.Empty(t, seqScanned(got), "%s scans sequentially:\n%s", what, got)
+			require.Empty(t, seqScanned(t, got), "%s scans sequentially:\n%s", what, got)
 		}
 	}
+}
+
+// seqScanned names the relations a plan scans sequentially.
+func seqScanned(t *testing.T, plan string) []string {
+	t.Helper()
+	var out []string
+	pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+		if n.NodeType == "Seq Scan" {
+			out = append(out, n.Relation)
+		}
+	})
+	return out
 }
 
 // creditDay is the business day of the apply-credit integration tests: the documents are dated before it.

@@ -302,23 +302,18 @@ SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no,
 FROM   purchase.bills b
 JOIN   purchase.suppliers s ON s.id = b.supplier_id
 WHERE  b.tenant_id = $1
-AND    ($2::uuid IS NULL OR b.supplier_id = $2::uuid)
-AND    (NOT $3::boolean OR b.supplier_id = ANY($4::uuid[]))
-AND    ($5::bigint IS NULL OR b.number_seq = $5::bigint)
-AND    (b.created_at, b.id) < ($6::timestamptz, $7::uuid)
+AND    ($2::bigint IS NULL OR b.number_seq = $2::bigint)
+AND    (b.created_at, b.id) < ($3::timestamptz, $4::uuid)
 ORDER  BY b.created_at DESC, b.id DESC
-LIMIT  $8
+LIMIT  $5
 `
 
 type ListBillsPageParams struct {
-	TenantID          pgtype.UUID
-	SupplierID        pgtype.UUID
-	RestrictSuppliers bool
-	SupplierIds       []pgtype.UUID
-	NumberSeq         *int64
-	CursorCreatedAt   pgtype.Timestamptz
-	CursorID          pgtype.UUID
-	RowLimit          int32
+	TenantID        pgtype.UUID
+	NumberSeq       *int64
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
 }
 
 type ListBillsPageRow struct {
@@ -335,13 +330,12 @@ type ListBillsPageRow struct {
 	CreatedAt        pgtype.Timestamptz
 }
 
-// The bill list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
+// The bill list of the company, newest first, keyset on (created_at, id) DESC: the page walks
+// idx_purchase_bills_tenant_created (lane PL). number_seq is the search by number (a key probe). One
+// supplier, or the suppliers a search named, read ListBillsPageOfSuppliers.
 func (q *Queries) ListBillsPage(ctx context.Context, arg ListBillsPageParams) ([]ListBillsPageRow, error) {
 	rows, err := q.db.Query(ctx, listBillsPage,
 		arg.TenantID,
-		arg.SupplierID,
-		arg.RestrictSuppliers,
-		arg.SupplierIds,
 		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
@@ -377,6 +371,112 @@ func (q *Queries) ListBillsPage(ctx context.Context, arg ListBillsPageParams) ([
 	return items, nil
 }
 
+const listBillsPageOfSuppliers = `-- name: ListBillsPageOfSuppliers :many
+WITH RECURSIVE walk AS (
+    SELECT x.supplier_id AS supplier_id, x.id, x.created_at, 1 AS n
+    FROM   (SELECT DISTINCT unnest($2::uuid[]) AS supplier_id) f
+    CROSS  JOIN (SELECT $3::timestamptz AS created_at, $4::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.bills y
+             WHERE  y.tenant_id = $5
+             AND    y.supplier_id = f.supplier_id
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.supplier_id, x.id, x.created_at, w.n + 1
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, y.id, y.created_at
+             FROM   purchase.bills y
+             WHERE  y.tenant_id = $5
+             AND    y.supplier_id = w.supplier_id
+             AND    (y.created_at, y.id) < (w.created_at, w.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < $1::integer
+)
+SELECT t.id, t.number_seq, t.supplier_id, s.name AS supplier_name, t.invoice_no, t.bill_date, t.due_on, t.review,
+       t.total_paise, t.outstanding_paise, t.created_at
+FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id DESC LIMIT $1::integer) p
+JOIN   purchase.bills t ON t.id = p.id
+JOIN   purchase.suppliers s ON s.id = t.supplier_id
+ORDER  BY p.created_at DESC, p.id DESC
+`
+
+type ListBillsPageOfSuppliersParams struct {
+	RowLimit        int32
+	SupplierIds     []pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	TenantID        pgtype.UUID
+}
+
+type ListBillsPageOfSuppliersRow struct {
+	ID               pgtype.UUID
+	NumberSeq        int64
+	SupplierID       pgtype.UUID
+	SupplierName     string
+	InvoiceNo        string
+	BillDate         pgtype.Date
+	DueOn            pgtype.Date
+	Review           string
+	TotalPaise       int64
+	OutstandingPaise int64
+	CreatedAt        pgtype.Timestamptz
+}
+
+// ListBillsPage of one supplier (the supplier filter) or of the suppliers a search named (at most
+// query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_bills_tenant_supplier_created,
+// every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
+// supplier; the page is the newest of the walked keys (one sort of at most suppliers x page keys), then read
+// by its keys. Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's rows at its table
+// frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
+// and sorts them.
+// A LIMIT 1 seek walks: every seek binds the supplier and its bound as parameters of a LATERAL (the
+// cursor behind OFFSET 0), so every supplier shares one parameterised plan, priced at the average
+// supplier's per-seek estimate. That plan is gated at the seed's estimate (1 row a seek) and at a denser
+// seed's (3 to 6 rows, fix round 1d); a higher estimate favours the walk (the LIMIT discounts it).
+// A page never reads the supplier's history.
+func (q *Queries) ListBillsPageOfSuppliers(ctx context.Context, arg ListBillsPageOfSuppliersParams) ([]ListBillsPageOfSuppliersRow, error) {
+	rows, err := q.db.Query(ctx, listBillsPageOfSuppliers,
+		arg.RowLimit,
+		arg.SupplierIds,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.TenantID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBillsPageOfSuppliersRow
+	for rows.Next() {
+		var i ListBillsPageOfSuppliersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.InvoiceNo,
+			&i.BillDate,
+			&i.DueOn,
+			&i.Review,
+			&i.TotalPaise,
+			&i.OutstandingPaise,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPayablesPage = `-- name: ListPayablesPage :many
 SELECT p.kind, p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.invoice_no, p.bill_date, p.due_on, p.review,
        p.total_paise, p.outstanding_paise,
@@ -388,12 +488,11 @@ FROM (
     WHERE  b.tenant_id = $2
     AND    b.outstanding_paise > 0
     AND    NOT $3::boolean
-    AND    ($4::uuid IS NULL OR b.supplier_id = $4::uuid)
-    AND    ($5::integer IS NULL OR ($1::date - b.due_on) >= $5::integer)
-    AND    ($6::integer IS NULL OR ($1::date - b.due_on) <= $6::integer)
-    AND    (b.due_on, b.id) > ($7::date, $8::uuid)
+    AND    ($4::integer IS NULL OR b.due_on <= $1::date - $4::integer)
+    AND    ($5::integer IS NULL OR b.due_on >= $1::date - $5::integer)
+    AND    (b.due_on, b.id) > ($6::date, $7::uuid)
     ORDER  BY b.due_on, b.id
-    LIMIT  $9)
+    LIMIT  $8)
     UNION ALL
     (SELECT 'opening_bill'::text, o.id, 0::bigint, o.supplier_id, o.number, o.bill_date, o.due_on, 'ok'::text,
            COALESCE(o.bill_amount_paise, o.open_paise), o.outstanding_paise
@@ -401,23 +500,21 @@ FROM (
     WHERE  o.tenant_id = $2
     AND    o.outstanding_paise > 0
     AND    (NOT $3::boolean OR (o.kind = 'bill' AND o.number = ''))
-    AND    ($4::uuid IS NULL OR o.supplier_id = $4::uuid)
-    AND    ($5::integer IS NULL OR ($1::date - o.due_on) >= $5::integer)
-    AND    ($6::integer IS NULL OR ($1::date - o.due_on) <= $6::integer)
-    AND    (o.due_on, o.id) > ($7::date, $8::uuid)
+    AND    ($4::integer IS NULL OR o.due_on <= $1::date - $4::integer)
+    AND    ($5::integer IS NULL OR o.due_on >= $1::date - $5::integer)
+    AND    (o.due_on, o.id) > ($6::date, $7::uuid)
     ORDER  BY o.due_on, o.id
-    LIMIT  $9)
+    LIMIT  $8)
 ) p
 JOIN   purchase.suppliers s ON s.id = p.supplier_id
 ORDER  BY p.due_on, p.id
-LIMIT  $9
+LIMIT  $8
 `
 
 type ListPayablesPageParams struct {
 	Today             pgtype.Date
 	TenantID          pgtype.UUID
 	MissingBillNumber bool
-	SupplierID        pgtype.UUID
 	MinDaysPastDue    *int32
 	MaxDaysPastDue    *int32
 	CursorDueOn       pgtype.Date
@@ -440,21 +537,24 @@ type ListPayablesPageRow struct {
 	DaysPastDue      int32
 }
 
-// What is owed, by due date then id (keyset): the open bills (idx_purchase_bills_payables) and the open
-// opening payables, what the company owed at the cut-over (idx_purchase_opening_payables_payables;
-// migration 20261210040002), each arm walking its own index to the page (its own ORDER BY and LIMIT) and the
-// two pages merged in due-date order. kind is `bill` or `opening_bill`; an opening has no
-// LeadKart number (0) and carries the old books' bill number as its invoice_no; an advance paid (outstanding
-// below zero) is never listed. min_days_past_due / max_days_past_due bound an ageing bucket by days past
-// due at today (negative = not yet due); a bucket of NULL bounds is open on that side. supplier_id NULL =
-// every supplier. missing_bill_number narrows to the opening bills imported without a number (?missing=
-// bill_number, lane OA round 1): no LeadKart bill misses its number, so the bills arm reads nothing.
+// What is owed, by due date then id (keyset): the open bills and the open opening payables, what the
+// company owed at the cut-over (migration 20261210040002), each arm walking its own index to the page (its
+// own ORDER BY and LIMIT) and the two pages merged in due-date order. The reader plans it with its values
+// (readList), so each filter folds into its own index (lane PL): the company idx_purchase_bills_payables and
+// idx_purchase_opening_payables_payables; the opening bills without a number
+// idx_purchase_opening_payables_unnumbered. One supplier's payables read ListPayablesPageOfSupplier. kind is
+// `bill` or `opening_bill`; an opening has no LeadKart number (0) and carries the old books' bill number as
+// its invoice_no; an advance paid (outstanding below zero) is never listed. min_days_past_due /
+// max_days_past_due bound an ageing bucket by days past due at today (negative = not yet due), written as a
+// due-date range of the index (due_on <= today - min, due_on >= today - max) so a bucket reads its own dates,
+// never every open payable; a bucket of NULL bounds is open on that side. missing_bill_number narrows to the
+// opening bills imported without a number (?missing=bill_number, lane OA round 1): no LeadKart bill misses
+// its number, so the bills arm reads nothing.
 func (q *Queries) ListPayablesPage(ctx context.Context, arg ListPayablesPageParams) ([]ListPayablesPageRow, error) {
 	rows, err := q.db.Query(ctx, listPayablesPage,
 		arg.Today,
 		arg.TenantID,
 		arg.MissingBillNumber,
-		arg.SupplierID,
 		arg.MinDaysPastDue,
 		arg.MaxDaysPastDue,
 		arg.CursorDueOn,
@@ -468,6 +568,173 @@ func (q *Queries) ListPayablesPage(ctx context.Context, arg ListPayablesPagePara
 	var items []ListPayablesPageRow
 	for rows.Next() {
 		var i ListPayablesPageRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.InvoiceNo,
+			&i.BillDate,
+			&i.DueOn,
+			&i.Review,
+			&i.TotalPaise,
+			&i.OutstandingPaise,
+			&i.DaysPastDue,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPayablesPageOfSupplier = `-- name: ListPayablesPageOfSupplier :many
+WITH RECURSIVE
+bill_walk AS (
+    SELECT x.id, x.number_seq, x.supplier_id, x.invoice_no, x.bill_date, x.due_on, x.review, x.total_paise, x.outstanding_paise, 1 AS n
+    FROM   (SELECT $3::uuid AS supplier_id, $4::date AS due_on, $5::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.id, y.number_seq, y.supplier_id, y.invoice_no, y.bill_date, y.due_on, y.review, y.total_paise, y.outstanding_paise
+             FROM   purchase.bills y
+             WHERE  y.tenant_id = $6 AND y.supplier_id = c.supplier_id
+             AND    y.outstanding_paise > 0
+             AND    NOT $7::boolean
+             AND    ($8::integer IS NULL OR y.due_on <= $1::date - $8::integer)
+             AND    ($9::integer IS NULL OR y.due_on >= $1::date - $9::integer)
+             AND    (y.due_on, y.id) > (c.due_on, c.id)
+             ORDER  BY y.due_on, y.id
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.id, x.number_seq, x.supplier_id, x.invoice_no, x.bill_date, x.due_on, x.review, x.total_paise, x.outstanding_paise, w.n + 1
+    FROM   bill_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.id, y.number_seq, y.supplier_id, y.invoice_no, y.bill_date, y.due_on, y.review, y.total_paise, y.outstanding_paise
+             FROM   purchase.bills y
+             WHERE  y.tenant_id = $6 AND y.supplier_id = w.supplier_id
+             AND    y.outstanding_paise > 0
+             AND    NOT $7::boolean
+             AND    ($8::integer IS NULL OR y.due_on <= $1::date - $8::integer)
+             AND    ($9::integer IS NULL OR y.due_on >= $1::date - $9::integer)
+             AND    (y.due_on, y.id) > (w.due_on, w.id)
+             ORDER  BY y.due_on, y.id
+             LIMIT  1) x
+    WHERE  w.n < $2::integer
+)
+,
+opening_walk AS (
+    SELECT x.id, x.supplier_id, x.number, x.bill_date, x.due_on, x.total_paise, x.outstanding_paise, 1 AS n
+    FROM   (SELECT $3::uuid AS supplier_id, $4::date AS due_on, $5::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.id, y.supplier_id, y.number, y.bill_date, y.due_on, COALESCE(y.bill_amount_paise, y.open_paise) AS total_paise, y.outstanding_paise
+             FROM   purchase.opening_payables y
+             WHERE  y.tenant_id = $6 AND y.supplier_id = c.supplier_id
+             AND    y.outstanding_paise > 0
+             AND    (NOT $7::boolean OR (y.kind = 'bill' AND y.number = ''))
+             AND    ($8::integer IS NULL OR y.due_on <= $1::date - $8::integer)
+             AND    ($9::integer IS NULL OR y.due_on >= $1::date - $9::integer)
+             AND    (y.due_on, y.id) > (c.due_on, c.id)
+             ORDER  BY y.due_on, y.id
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.id, x.supplier_id, x.number, x.bill_date, x.due_on, x.total_paise, x.outstanding_paise, w.n + 1
+    FROM   opening_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.id, y.supplier_id, y.number, y.bill_date, y.due_on, COALESCE(y.bill_amount_paise, y.open_paise) AS total_paise, y.outstanding_paise
+             FROM   purchase.opening_payables y
+             WHERE  y.tenant_id = $6 AND y.supplier_id = w.supplier_id
+             AND    y.outstanding_paise > 0
+             AND    (NOT $7::boolean OR (y.kind = 'bill' AND y.number = ''))
+             AND    ($8::integer IS NULL OR y.due_on <= $1::date - $8::integer)
+             AND    ($9::integer IS NULL OR y.due_on >= $1::date - $9::integer)
+             AND    (y.due_on, y.id) > (w.due_on, w.id)
+             ORDER  BY y.due_on, y.id
+             LIMIT  1) x
+    WHERE  w.n < $2::integer
+)
+SELECT p.kind, p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.invoice_no, p.bill_date, p.due_on, p.review,
+       p.total_paise, p.outstanding_paise,
+       ($1::date - p.due_on)::integer AS days_past_due
+FROM (
+    SELECT k.kind, k.id, k.number_seq, k.supplier_id, k.invoice_no, k.bill_date, k.due_on, k.review, k.total_paise, k.outstanding_paise FROM (
+        SELECT 'bill'::text AS kind, w.id, w.number_seq, w.supplier_id, w.invoice_no, w.bill_date, w.due_on, w.review,
+               w.total_paise, w.outstanding_paise
+        FROM   bill_walk w
+        UNION ALL
+        SELECT 'opening_bill'::text, w.id, 0::bigint, w.supplier_id, w.number, w.bill_date, w.due_on, 'ok'::text,
+               w.total_paise, w.outstanding_paise
+        FROM   opening_walk w
+    ) k
+    ORDER  BY k.due_on, k.id
+    LIMIT  $2::integer
+) p
+JOIN   purchase.suppliers s ON s.id = p.supplier_id
+ORDER  BY p.due_on, p.id
+`
+
+type ListPayablesPageOfSupplierParams struct {
+	Today             pgtype.Date
+	RowLimit          int32
+	SupplierID        pgtype.UUID
+	CursorDueOn       pgtype.Date
+	CursorID          pgtype.UUID
+	TenantID          pgtype.UUID
+	MissingBillNumber bool
+	MinDaysPastDue    *int32
+	MaxDaysPastDue    *int32
+}
+
+type ListPayablesPageOfSupplierRow struct {
+	Kind             string
+	ID               pgtype.UUID
+	NumberSeq        int64
+	SupplierID       pgtype.UUID
+	SupplierName     string
+	InvoiceNo        string
+	BillDate         pgtype.Date
+	DueOn            pgtype.Date
+	Review           string
+	TotalPaise       int64
+	OutstandingPaise int64
+	DaysPastDue      int32
+}
+
+// ListPayablesPage of one supplier (same rows, filters and keyset): each arm is a recursive walk down the
+// supplier's idx_purchase_bills_supplier_payables / idx_purchase_opening_payables_supplier_payables (the
+// opening bills without a number: idx_purchase_opening_payables_supplier_unnumbered, whose predicate is that
+// filter, so a seek never reads past a numbered bill: fix round 1b), every
+// step a LIMIT 1 seek after the previous payable (the first after the cursor), at most a page of steps an
+// arm; the page is the first of the two walks by due date (one sort of at most two pages), then named. Why
+// this shape (lane PL fix round 1, C-1): the planner prices one supplier's payables at its table frequency
+// times the company's share, a few tens for a supplier with pages of them, and then reads them all and sorts
+// them.
+// A LIMIT 1 seek walks: every seek binds the supplier and its bound as parameters of a LATERAL (the
+// cursor behind OFFSET 0), so every supplier shares one parameterised plan, priced at the average
+// supplier's per-seek estimate. That plan is gated at the seed's estimate (1 row a seek) and at a denser
+// seed's (3 to 6 rows, fix round 1d); a higher estimate favours the walk (the LIMIT discounts it).
+// A page never reads the supplier's history.
+func (q *Queries) ListPayablesPageOfSupplier(ctx context.Context, arg ListPayablesPageOfSupplierParams) ([]ListPayablesPageOfSupplierRow, error) {
+	rows, err := q.db.Query(ctx, listPayablesPageOfSupplier,
+		arg.Today,
+		arg.RowLimit,
+		arg.SupplierID,
+		arg.CursorDueOn,
+		arg.CursorID,
+		arg.TenantID,
+		arg.MissingBillNumber,
+		arg.MinDaysPastDue,
+		arg.MaxDaysPastDue,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPayablesPageOfSupplierRow
+	for rows.Next() {
+		var i ListPayablesPageOfSupplierRow
 		if err := rows.Scan(
 			&i.Kind,
 			&i.ID,
@@ -586,42 +853,134 @@ func (q *Queries) SupplierBalance(ctx context.Context, arg SupplierBalanceParams
 }
 
 const supplierStatement = `-- name: SupplierStatement :many
+WITH RECURSIVE
+bill_walk AS (
+    SELECT x.supplier_id, x.kind, x.doc_id, x.number_seq, x.doc_number, x.doc_date, x.debit_paise, x.credit_paise, x.created_at, 1 AS n
+    FROM   (SELECT $2::uuid AS supplier_id, $3::timestamptz AS created_at, $4::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'bill'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number, y.bill_date AS doc_date,
+                    0::bigint AS debit_paise, y.total_paise AS credit_paise, y.created_at
+             FROM   purchase.bills y
+             WHERE  y.tenant_id = $5 AND y.supplier_id = c.supplier_id
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.supplier_id, x.kind, x.doc_id, x.number_seq, x.doc_number, x.doc_date, x.debit_paise, x.credit_paise, x.created_at, w.n + 1
+    FROM   bill_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'bill'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number, y.bill_date AS doc_date,
+                    0::bigint AS debit_paise, y.total_paise AS credit_paise, y.created_at
+             FROM   purchase.bills y
+             WHERE  y.tenant_id = $5 AND y.supplier_id = w.supplier_id
+             AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < $1::integer
+)
+,
+payment_walk AS (
+    SELECT x.supplier_id, x.kind, x.doc_id, x.number_seq, x.doc_number, x.doc_date, x.debit_paise, x.credit_paise, x.created_at, 1 AS n
+    FROM   (SELECT $2::uuid AS supplier_id, $3::timestamptz AS created_at, $4::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'payment'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number, y.paid_on AS doc_date,
+                    y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
+             FROM   purchase.supplier_payments y
+             WHERE  y.tenant_id = $5 AND y.supplier_id = c.supplier_id
+             AND    y.cancelled_at IS NULL
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.supplier_id, x.kind, x.doc_id, x.number_seq, x.doc_number, x.doc_date, x.debit_paise, x.credit_paise, x.created_at, w.n + 1
+    FROM   payment_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'payment'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number, y.paid_on AS doc_date,
+                    y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
+             FROM   purchase.supplier_payments y
+             WHERE  y.tenant_id = $5 AND y.supplier_id = w.supplier_id
+             AND    y.cancelled_at IS NULL
+             AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < $1::integer
+)
+,
+debit_note_walk AS (
+    SELECT x.supplier_id, x.kind, x.doc_id, x.number_seq, x.doc_number, x.doc_date, x.debit_paise, x.credit_paise, x.created_at, 1 AS n
+    FROM   (SELECT $2::uuid AS supplier_id, $3::timestamptz AS created_at, $4::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'debit_note'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    ((y.created_at AT TIME ZONE 'UTC') + make_interval(mins => $6::int))::date AS doc_date,
+                    y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
+             FROM   purchase.debit_notes y
+             WHERE  y.tenant_id = $5 AND y.supplier_id = c.supplier_id
+             AND    (y.status = 'issued' OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.supplier_id, x.kind, x.doc_id, x.number_seq, x.doc_number, x.doc_date, x.debit_paise, x.credit_paise, x.created_at, w.n + 1
+    FROM   debit_note_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, 'debit_note'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
+                    ((y.created_at AT TIME ZONE 'UTC') + make_interval(mins => $6::int))::date AS doc_date,
+                    y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
+             FROM   purchase.debit_notes y
+             WHERE  y.tenant_id = $5 AND y.supplier_id = w.supplier_id
+             AND    (y.status = 'issued' OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
+             AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < $1::integer
+)
+,
+opening_walk AS (
+    SELECT x.supplier_id, x.kind, x.doc_id, x.number_seq, x.doc_number, x.doc_date, x.debit_paise, x.credit_paise, x.created_at, 1 AS n
+    FROM   (SELECT $2::uuid AS supplier_id, $3::timestamptz AS created_at, $4::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, CASE WHEN y.kind = 'on_account' THEN 'opening_on_account' ELSE 'opening_bill' END::text AS kind, y.id AS doc_id,
+                    0::bigint AS number_seq, y.number AS doc_number, y.bill_date AS doc_date,
+                    GREATEST(-y.open_paise, 0)::bigint AS debit_paise, GREATEST(y.open_paise, 0)::bigint AS credit_paise, y.created_at
+             FROM   purchase.opening_payables y
+             WHERE  y.tenant_id = $5 AND y.supplier_id = c.supplier_id
+             AND    (y.created_at, y.id) < (c.created_at, c.id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.supplier_id, x.kind, x.doc_id, x.number_seq, x.doc_number, x.doc_date, x.debit_paise, x.credit_paise, x.created_at, w.n + 1
+    FROM   opening_walk w
+    CROSS  JOIN LATERAL (
+             SELECT y.supplier_id, CASE WHEN y.kind = 'on_account' THEN 'opening_on_account' ELSE 'opening_bill' END::text AS kind, y.id AS doc_id,
+                    0::bigint AS number_seq, y.number AS doc_number, y.bill_date AS doc_date,
+                    GREATEST(-y.open_paise, 0)::bigint AS debit_paise, GREATEST(y.open_paise, 0)::bigint AS credit_paise, y.created_at
+             FROM   purchase.opening_payables y
+             WHERE  y.tenant_id = $5 AND y.supplier_id = w.supplier_id
+             AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
+             ORDER  BY y.created_at DESC, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < $1::integer
+)
 SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM (
-    SELECT 'bill'::text AS kind, b.id AS doc_id, b.number_seq, ''::text AS doc_number, b.bill_date AS doc_date,
-           0::bigint AS debit_paise, b.total_paise AS credit_paise, b.created_at
-    FROM   purchase.bills b
-    WHERE  b.tenant_id = $1 AND b.supplier_id = $2
+    SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM bill_walk
     UNION ALL
-    SELECT 'payment'::text, p.id, p.number_seq, ''::text, p.paid_on, p.amount_paise, 0::bigint, p.created_at
-    FROM   purchase.supplier_payments p
-    WHERE  p.tenant_id = $1 AND p.supplier_id = $2 AND p.cancelled_at IS NULL
+    SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM payment_walk
     UNION ALL
-    -- a debit note is dated on the business day it was issued: its UTC instant at the company's offset
-    -- (company.BusinessDay, the one rule; Go passes its BusinessDayOffsetMinutes), not the UTC day nor a zone of SQL's
-    SELECT 'debit_note'::text, d.id, d.number_seq, ''::text,
-           ((d.created_at AT TIME ZONE 'UTC') + make_interval(mins => $3::int))::date,
-           d.amount_paise, 0::bigint, d.created_at
-    FROM   purchase.debit_notes d
-    WHERE  d.tenant_id = $1 AND d.supplier_id = $2
-    AND    (d.status = 'issued' OR (d.status = 'pending' AND d.bill_id IS NOT NULL))
+    SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM debit_note_walk
     UNION ALL
-    SELECT CASE WHEN o.kind = 'on_account' THEN 'opening_on_account' ELSE 'opening_bill' END::text, o.id, 0::bigint, o.number, o.bill_date,
-           GREATEST(-o.open_paise, 0)::bigint, GREATEST(o.open_paise, 0)::bigint, o.created_at
-    FROM   purchase.opening_payables o
-    WHERE  o.tenant_id = $1 AND o.supplier_id = $2
+    SELECT kind, doc_id, number_seq, doc_number, doc_date, debit_paise, credit_paise, created_at FROM opening_walk
 ) AS ledger
-WHERE  (created_at, doc_id) < ($4::timestamptz, $5::uuid)
 ORDER  BY created_at DESC, doc_id DESC
-LIMIT  $6
+LIMIT  $1::integer
 `
 
 type SupplierStatementParams struct {
-	TenantID                 pgtype.UUID
+	RowLimit                 int32
 	SupplierID               pgtype.UUID
-	BusinessDayOffsetMinutes int32
 	CursorCreatedAt          pgtype.Timestamptz
 	CursorID                 pgtype.UUID
-	RowLimit                 int32
+	TenantID                 pgtype.UUID
+	BusinessDayOffsetMinutes int32
 }
 
 type SupplierStatementRow struct {
@@ -638,16 +997,33 @@ type SupplierStatementRow struct {
 // One supplier's ledger: bills (credit), payments and debit notes (debit), and the opening payables of the
 // cut-over (`opening_bill`, migration 20261210040002: what was owed is a credit, an advance paid a debit;
 // `opening_on_account`, an on-account payment of the old books, migration 20261214210001: a debit;
-// doc_number is the old books' bill or voucher number, empty for the other documents), newest first. A UNION of the
-// four documents, each served by its (tenant, supplier, created_at) index.
+// doc_number is the old books' bill or voucher number, empty for the other documents), newest first, keyset
+// on (created_at, id) DESC. Each of the four documents is a recursive walk down its (tenant, supplier,
+// created_at) index, every step a LIMIT 1 seek after the previous document (the first after the cursor), at
+// most a page of steps a document; the page is the newest of those four walks (one sort of at most four
+// pages). Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's documents at its table
+// frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
+// and sorts them.
+// A LIMIT 1 seek walks: every seek binds the supplier and its bound as parameters of a LATERAL (the
+// cursor behind OFFSET 0), so every supplier shares one parameterised plan, priced at the average
+// supplier's per-seek estimate. That plan is gated at the seed's estimate (1 row a seek) and at a denser
+// seed's (3 to 6 rows, fix round 1d); a higher estimate favours the walk (the LIMIT discounts it).
+// A page reads at most four pages, never the supplier's ledger.
+// a cancelled payment is kept on the payment list but leaves the ledger (its money no longer counted); the
+// walk seeks idx_purchase_payments_supplier_statement, whose predicate is that condition, so a seek never
+// reads past a payment the ledger skips (as the debit notes below)
+// a debit note is dated on the business day it was issued: its UTC instant at the company's offset
+// (company.BusinessDay, the one rule; Go passes its BusinessDayOffsetMinutes), not the UTC day nor a zone of
+// SQL's own; the walk seeks idx_purchase_dn_supplier_statement, whose predicate is the status below, so a
+// seek never reads past a debit note the ledger skips (fix round 1b)
 func (q *Queries) SupplierStatement(ctx context.Context, arg SupplierStatementParams) ([]SupplierStatementRow, error) {
 	rows, err := q.db.Query(ctx, supplierStatement,
-		arg.TenantID,
+		arg.RowLimit,
 		arg.SupplierID,
-		arg.BusinessDayOffsetMinutes,
 		arg.CursorCreatedAt,
 		arg.CursorID,
-		arg.RowLimit,
+		arg.TenantID,
+		arg.BusinessDayOffsetMinutes,
 	)
 	if err != nil {
 		return nil, err
