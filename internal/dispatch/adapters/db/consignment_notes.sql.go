@@ -271,23 +271,32 @@ func (q *Queries) ListConsignmentNotesPage(ctx context.Context, arg ListConsignm
 }
 
 const listConsignmentNotesPageOfLeads = `-- name: ListConsignmentNotesPageOfLeads :many
-SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
-       box_count, weight_grams, expected_delivery_at,
-       dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id, customer_lead_id,
-       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
-FROM   dispatch.consignment_notes
-WHERE  tenant_id = $1
-AND    customer_lead_id = ANY($2::uuid[])
-AND    ($3::text = '' OR status = $3)
-AND    (created_at, id) < ($4::timestamptz, $5::uuid)
-ORDER  BY created_at DESC, id DESC
+SELECT n.id, n.tenant_id, n.order_id, n.status, n.carrier_name, n.docket_number,
+       n.box_count, n.weight_grams, n.expected_delivery_at,
+       n.dispatched_at, n.in_transit_at, n.delivered_at, n.failed_at, n.failure_reason,
+       n.created_at, n.created_by_membership_id, n.customer_lead_id,
+       n.dispatch_attempt_id, n.dispatch_requested_at, n.dispatch_requested_by, n.dispatch_failure_code, n.dispatch_failed_at
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS lead_id) l
+CROSS  JOIN LATERAL (
+         SELECT c.id, c.tenant_id, c.order_id, c.status, c.carrier_name, c.docket_number,
+                c.box_count, c.weight_grams, c.expected_delivery_at,
+                c.dispatched_at, c.in_transit_at, c.delivered_at, c.failed_at, c.failure_reason,
+                c.created_at, c.created_by_membership_id, c.customer_lead_id,
+                c.dispatch_attempt_id, c.dispatch_requested_at, c.dispatch_requested_by, c.dispatch_failure_code, c.dispatch_failed_at
+         FROM   dispatch.consignment_notes c
+         WHERE  c.tenant_id = $2
+         AND    c.customer_lead_id = l.lead_id
+         AND    ($3::text = '' OR c.status = $3)
+         AND    (c.created_at, c.id) < ($4::timestamptz, $5::uuid)
+         ORDER  BY c.created_at DESC, c.id DESC
+         LIMIT  $6) n
+ORDER  BY n.created_at DESC, n.id DESC
 LIMIT  $6
 `
 
 type ListConsignmentNotesPageOfLeadsParams struct {
-	TenantID        pgtype.UUID
 	LeadIds         []pgtype.UUID
+	TenantID        pgtype.UUID
 	Status          string
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
@@ -298,13 +307,20 @@ type ListConsignmentNotesPageOfLeadsParams struct {
 // whose order's customer lead is one of the scope's leads (RG2-I2). The lead ids are the ones the
 // orders lists bind (bounded by the scope, never by the company's order history), and the note keeps
 // its order's lead in customer_lead_id, so no order id is read or bound. Same keyset and status filter
-// as ListConsignmentNotesPage. The plan test pins, per scope, idx_cn_tenant_lead_created (an own scope;
-// every generic plan) or, for a team holding most of the company's notes, the company's keyset walk
-// filtered by lead (custom plan): both bounded by the scope, never by the company's order history.
+// as ListConsignmentNotesPage. Each lead's newest notes are read through idx_cn_tenant_lead_created,
+// at most a page of them (a LATERAL with LIMIT), and the page is the newest of those: the read is bounded
+// by the scope under a custom and a generic plan alike, never a walk of the company's keyset filtered by
+// lead, which a generic plan priced as a few rows beside a tail of small companies and which reads the
+// company's history until the scope's notes fill the page (lane ST). DISTINCT keeps "= ANY"'s de-duplication.
+// The cost of that bound (lane ST fix round 1, measured): a page reads up to row_limit notes of every lead
+// below the cursor, at most row_limit x |leads|. A rep's 40 leads: 320 notes, 446 buffers, under 1 ms. A dense
+// team of 3,000 leads (about 8 notes each, most of a 5,000-lead company): 24,000 notes, 33,000 buffers, 26 ms
+// per page, where the old custom plan walked the company's keyset 51 rows (5 buffers). Teams of thousands of
+// leads are a follow-up (for example the keyset walk when the scope is most of the company).
 func (q *Queries) ListConsignmentNotesPageOfLeads(ctx context.Context, arg ListConsignmentNotesPageOfLeadsParams) ([]DispatchConsignmentNote, error) {
 	rows, err := q.db.Query(ctx, listConsignmentNotesPageOfLeads,
-		arg.TenantID,
 		arg.LeadIds,
+		arg.TenantID,
 		arg.Status,
 		arg.CursorCreatedAt,
 		arg.CursorID,

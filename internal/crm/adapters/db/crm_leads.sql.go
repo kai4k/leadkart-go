@@ -983,35 +983,42 @@ func (q *Queries) ListCrmLeadIDsBySourceKeys(ctx context.Context, arg ListCrmLea
 }
 
 const listCrmLeadsForUpdate = `-- name: ListCrmLeadsForUpdate :many
-SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
-FROM   crm.crm_leads
-WHERE  tenant_id = $1::uuid
-  AND  id = ANY($2::uuid[])
-ORDER  BY id
-FOR UPDATE
+SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id ORDER BY id) x
+CROSS  JOIN LATERAL (
+    SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
+           stage, temperature,
+           contact_name, phone_e164, city, district, pincode,
+           business_type, medicine_system, order_value, buy_timeline,
+           has_drug_licence, has_gst, gst_verified,
+           product_ranges, dosage_forms, extra_profile,
+           assignee_membership_id, assigned_at,
+           converted_at, converted_by_membership_id,
+           lost_at, lost_by_membership_id, lost_reason,
+           created_at, created_by_membership_id, assignment_version,
+           profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
+           gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
+           pending_owner_mobile, pending_owner_email
+    FROM   crm.crm_leads ld
+    WHERE  ld.id = x.id
+    FOR    UPDATE) l
+WHERE  l.tenant_id = $2::uuid
+ORDER  BY x.id
 `
 
 type ListCrmLeadsForUpdateParams struct {
-	TenantID pgtype.UUID
 	Ids      []pgtype.UUID
+	TenantID pgtype.UUID
 }
 
 // CrmLeadRepository.UpdateByIDs: the leads, locked in id order (one lock order for every batch writer). tenant_id
-// is bound on top of RLS.
+// is bound on top of RLS. One probe of the key per asked id, locked where it is probed, the ids sorted and
+// distinct, the company checked outside the probe (as ListPendingOwnersOfCrmLeads, lane ST).
+// Row security keeps the lock in the company: the probe locks by id alone, and the caller runs in its company's
+// tenant transaction, whose RLS hides another company's row from the probe, so a foreign id is never locked
+// (a platform session, which RLS lets through, would lock it until commit and drop it; none calls this).
 func (q *Queries) ListCrmLeadsForUpdate(ctx context.Context, arg ListCrmLeadsForUpdateParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listCrmLeadsForUpdate, arg.TenantID, arg.Ids)
+	rows, err := q.db.Query(ctx, listCrmLeadsForUpdate, arg.Ids, arg.TenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -1695,18 +1702,20 @@ func (q *Queries) ListMembersHoldingLeads(ctx context.Context, arg ListMembersHo
 }
 
 const listPendingOwnersOfCrmLeads = `-- name: ListPendingOwnersOfCrmLeads :many
-SELECT id, COALESCE(pending_owner_mobile, '')::text AS pending_owner_mobile, COALESCE(pending_owner_email, '')::text AS pending_owner_email
-FROM   crm.crm_leads
-WHERE  tenant_id = $1::uuid
-  AND  id = ANY($2::uuid[])
-  AND  (pending_owner_mobile IS NOT NULL OR pending_owner_email IS NOT NULL)
-ORDER  BY id
-FOR UPDATE
+SELECT l.id, COALESCE(l.pending_owner_mobile, '')::text AS pending_owner_mobile, COALESCE(l.pending_owner_email, '')::text AS pending_owner_email
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id ORDER BY id) x
+CROSS  JOIN LATERAL (SELECT ld.id, ld.tenant_id, ld.pending_owner_mobile, ld.pending_owner_email
+                     FROM   crm.crm_leads ld
+                     WHERE  ld.id = x.id
+                       AND  (ld.pending_owner_mobile IS NOT NULL OR ld.pending_owner_email IS NOT NULL)
+                     FOR    UPDATE) l
+WHERE  l.tenant_id = $2::uuid
+ORDER  BY x.id
 `
 
 type ListPendingOwnersOfCrmLeadsParams struct {
-	TenantID pgtype.UUID
 	Ids      []pgtype.UUID
+	TenantID pgtype.UUID
 }
 
 type ListPendingOwnersOfCrmLeadsRow struct {
@@ -1718,8 +1727,15 @@ type ListPendingOwnersOfCrmLeadsRow struct {
 // The keys the given customers of the tenant still wait on, locked in id order (the relink resolves the
 // owner of exactly the keys it then settles; one lock order with ListCrmLeadsForUpdate, which follows in
 // the same transaction). A customer that waits on nobody is absent. tenant_id is bound on top of RLS.
+// One probe of the key per asked id, the ids sorted and distinct (a LATERAL that locks what it probes:
+// the locks are taken in id order), the company checked outside the probe: as `tenant_id = $1 AND id =
+// ANY($2)` the custom plan read the company's waiting customers through the pending-owner partial
+// indexes beside a long tail of small companies (lane ST).
+// Row security keeps the lock in the company: the probe locks by id alone, and the caller runs in its company's
+// tenant transaction, whose RLS hides another company's row from the probe, so a foreign id is never locked
+// (a platform session, which RLS lets through, would lock it until commit and drop it; none calls this).
 func (q *Queries) ListPendingOwnersOfCrmLeads(ctx context.Context, arg ListPendingOwnersOfCrmLeadsParams) ([]ListPendingOwnersOfCrmLeadsRow, error) {
-	rows, err := q.db.Query(ctx, listPendingOwnersOfCrmLeads, arg.TenantID, arg.Ids)
+	rows, err := q.db.Query(ctx, listPendingOwnersOfCrmLeads, arg.Ids, arg.TenantID)
 	if err != nil {
 		return nil, err
 	}

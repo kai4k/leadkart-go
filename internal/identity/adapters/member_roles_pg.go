@@ -54,7 +54,7 @@ func (r *MemberRolesPG) ListMembersWithRoles(ctx context.Context, tenantID tenan
 	var out []query.MemberWithRoles
 	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		rows, qerr := q.ListMembersForRanking(ctx, db.ListMembersForRankingParams{TenantID: pgconv.PgUUID(tid), AllMembers: all, Ids: asked})
+		rows, qerr := membersForRanking(ctx, q, pgconv.PgUUID(tid), all, asked)
 		if qerr != nil {
 			return qerr
 		}
@@ -93,6 +93,23 @@ func (r *MemberRolesPG) ListMembersWithRoles(ctx context.Context, tenantID tenan
 	})
 	if err != nil {
 		return nil, fmt.Errorf("member roles: %w", err)
+	}
+	return out, nil
+}
+
+// membersForRanking reads the whole company (all) or the asked members: two statements, so the asked
+// ids are probed by key under any plan (lane ST).
+func membersForRanking(ctx context.Context, q *db.Queries, tid pgtype.UUID, all bool, asked []pgtype.UUID) ([]db.ListMembersForRankingRow, error) {
+	if !all {
+		return q.ListMembersForRanking(ctx, db.ListMembersForRankingParams{TenantID: tid, Ids: asked})
+	}
+	rows, err := q.ListAllMembersForRanking(ctx, tid)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]db.ListMembersForRankingRow, len(rows))
+	for i, row := range rows {
+		out[i] = db.ListMembersForRankingRow(row)
 	}
 	return out, nil
 }

@@ -23,7 +23,7 @@ WHERE  id = $1;
 
 -- name: BillInvoiceExists :one
 -- Is the supplier's invoice already entered in the fiscal year? Served by the unique key
--- (tenant_id, supplier_id, invoice_key, fiscal_year); the insert's own unique violation is the final guard.
+-- (tenant_id, invoice_key, fiscal_year, supplier_id); the insert's own unique violation is the final guard.
 SELECT EXISTS (
     SELECT 1
     FROM   purchase.bills

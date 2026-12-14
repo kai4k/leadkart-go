@@ -30,7 +30,7 @@ type BillInvoiceExistsParams struct {
 }
 
 // Is the supplier's invoice already entered in the fiscal year? Served by the unique key
-// (tenant_id, supplier_id, invoice_key, fiscal_year); the insert's own unique violation is the final guard.
+// (tenant_id, invoice_key, fiscal_year, supplier_id); the insert's own unique violation is the final guard.
 func (q *Queries) BillInvoiceExists(ctx context.Context, arg BillInvoiceExistsParams) (bool, error) {
 	row := q.db.QueryRow(ctx, billInvoiceExists,
 		arg.TenantID,

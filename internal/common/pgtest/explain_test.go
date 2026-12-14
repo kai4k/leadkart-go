@@ -120,6 +120,42 @@ func TestRequireProbes_RefusesAnythingButAUniqueKeyProbe(t *testing.T) {
 	}
 }
 
+// an UPDATE of the logins it probes: the ModifyTable node names the table it writes, never a read
+func loginsUpdatePlan(scan string) string {
+	return `[{"Plan": {"Node Type": "ModifyTable", "Operation": "Update", "Relation Name": "membership_logins", "Plans": [
+		{"Node Type": "Nested Loop", "Plans": [
+			{"Node Type": "Function Scan"},
+			` + scan + `
+		]}
+	]}}]`
+}
+
+var loginKeys = UniqueKeys{Table: "identity.membership_logins", Column: "membership_id", Indexes: map[string][]string{
+	"membership_logins_pkey": {"membership_id"},
+}}
+
+// Each refusal is one failure that names its reason, so a plan that does not parse cannot pass as refused.
+func TestRequireProbes_AnUpdateIsJudgedByItsReadsNotByItsWrite(t *testing.T) {
+	for name, tc := range map[string]struct {
+		scan   string
+		reason string // the refusal's reason; empty when the plan is accepted
+	}{
+		"its rows probed by the key": {`{"Node Type": "Index Scan", "Relation Name": "membership_logins", "Index Name": "membership_logins_pkey", "Index Cond": "(membership_id = k.id)"}`, ""},
+		"its rows scanned":           {`{"Node Type": "Seq Scan", "Relation Name": "membership_logins"}`, "reads membership_logins by Seq Scan"},
+		"its rows read as a bitmap":  {`{"Node Type": "Bitmap Heap Scan", "Relation Name": "membership_logins", "Recheck Cond": "(membership_id = ANY ('{11111111-1111-1111-1111-111111111111}'::uuid[]))"}`, "reads membership_logins by Bitmap Heap Scan"},
+		"no read under the write":    {`{"Node Type": "Result"}`, "never reads membership_logins"},
+	} {
+		f := &failures{TB: t}
+		loginKeys.RequireProbes(f, loginsUpdatePlan(tc.scan), name)
+		switch {
+		case tc.reason == "" && len(f.got) != 0:
+			t.Errorf("%s: RequireProbes reported %q, want it accepted", name, f.got)
+		case tc.reason != "" && (len(f.got) != 1 || !strings.Contains(f.got[0], tc.reason)):
+			t.Errorf("%s: RequireProbes reported %q, want one failure naming %q", name, f.got, tc.reason)
+		}
+	}
+}
+
 // a plan that reads the roles of the company by a plain index and then probes one role by a key
 func rolesPlan(keyNode string) string {
 	return `[{"Plan": {"Node Type": "Nested Loop", "Plans": [
@@ -226,6 +262,53 @@ func TestTailInsert_RenamesTheKeysPerCompanyAndKeepsTheRest(t *testing.T) {
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("tailInsert =\n%s\nwant it to contain\n%s", got, want)
+		}
+	}
+}
+
+// a nested loop over a list of keys: outer is the loop's outer side, inner its inner side
+func lockLoop(outer, inner string) string {
+	return `{"Node Type": "Nested Loop", "Plans": [` + outer + `, ` + inner + `]}`
+}
+
+// a plan whose root is node
+func planOf(node string) string { return `[{"Plan": ` + node + `}]` }
+
+func lockPlan(outer, inner string) string { return planOf(lockLoop(outer, inner)) }
+
+const (
+	sortedKeys   = `{"Node Type": "Unique", "Plans": [{"Node Type": "Sort", "Plans": [{"Node Type": "ProjectSet", "Plans": [{"Node Type": "Result"}]}]}]}`
+	unsortedKeys = `{"Node Type": "ProjectSet", "Plans": [{"Node Type": "Result"}]}`
+	lockedProbe  = `{"Node Type": "Subquery Scan", "Plans": [{"Node Type": "LockRows", "Plans": [{"Node Type": "Index Scan", "Relation Name": "inbox_rows", "Index Name": "inbox_rows_pkey", "Index Cond": "(id = x.id)"}]}]}`
+)
+
+func TestRequireLocksInKeyOrder_AcceptsOneLockPerProbeInSortedKeyOrder(t *testing.T) {
+	for name, plan := range map[string]string{
+		"a lock per probe":           lockPlan(sortedKeys, lockedProbe),
+		"under an UPDATE and a join": planOf(`{"Node Type": "ModifyTable", "Plans": [{"Node Type": "Hash Join", "Plans": [` + lockLoop(sortedKeys, lockedProbe) + `, {"Node Type": "Hash"}]}]}`),
+		"with a final sort":          planOf(`{"Node Type": "Sort", "Plans": [` + lockLoop(sortedKeys, lockedProbe) + `]}`),
+	} {
+		f := &failures{TB: t}
+		RequireLocksInKeyOrder(f, plan, name)
+		if len(f.got) != 0 {
+			t.Errorf("%s: RequireLocksInKeyOrder reported %q", name, f.got)
+		}
+	}
+}
+
+func TestRequireLocksInKeyOrder_RefusesAnyOtherLockOrder(t *testing.T) {
+	for name, plan := range map[string]string{
+		"the keys unsorted":        lockPlan(unsortedKeys, lockedProbe),
+		"a lock of the sorted set": `[{"Plan": {"Node Type": "LockRows", "Plans": [{"Node Type": "Sort", "Plans": [{"Node Type": "Bitmap Heap Scan", "Relation Name": "inbox_rows"}]}]}}]`,
+		"the inner side hashed":    lockPlan(sortedKeys, `{"Node Type": "Hash", "Plans": [`+lockedProbe+`]}`),
+		"a lock on the outer side": lockPlan(`{"Node Type": "LockRows", "Plans": [`+sortedKeys+`]}`, `{"Node Type": "Index Scan"}`),
+		"two locks":                lockPlan(`{"Node Type": "LockRows", "Plans": [`+sortedKeys+`]}`, lockedProbe),
+		"no lock":                  lockPlan(sortedKeys, `{"Node Type": "Index Scan"}`),
+	} {
+		f := &failures{TB: t}
+		RequireLocksInKeyOrder(f, plan, name)
+		if len(f.got) == 0 {
+			t.Errorf("%s: RequireLocksInKeyOrder accepted\n%s", name, plan)
 		}
 	}
 }

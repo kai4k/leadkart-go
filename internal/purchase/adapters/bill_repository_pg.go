@@ -31,8 +31,8 @@ func NewBillRepository(pool *pgxpool.Pool, tx *pg.Transactor) *BillRepository {
 
 var _ bill.Repository = (*BillRepository)(nil)
 
-// uqBillInvoice is the unique (tenant, supplier, invoice_key, fiscal_year) constraint.
-const uqBillInvoice = "bills_tenant_id_supplier_id_invoice_key_fiscal_year_key"
+// uqBillInvoice is the unique (tenant, invoice_key, fiscal_year, supplier) constraint (migration 20261214400002).
+const uqBillInvoice = "uq_purchase_bills_tenant_invoice_supplier"
 
 // Add persists a new bill and drains its events; joins the surrounding transaction. The same supplier
 // invoice entered twice in a fiscal year is [bill.ErrDuplicate].

@@ -11,19 +11,69 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const listMembersForRanking = `-- name: ListMembersForRanking :many
+const listAllMembersForRanking = `-- name: ListAllMembersForRanking :many
 SELECT m.id, m.person_id, p.first_name, p.last_name, m.status, m.reports_to
 FROM   identity.tenant_memberships m
 JOIN   identity.persons p ON p.id = m.person_id
 WHERE  m.tenant_id = $1::uuid
-  AND  ($2::boolean OR m.id = ANY($3::uuid[]))
+ORDER  BY m.id
+`
+
+type ListAllMembersForRankingRow struct {
+	ID        pgtype.UUID
+	PersonID  pgtype.UUID
+	FirstName string
+	LastName  string
+	Status    string
+	ReportsTo pgtype.UUID
+}
+
+// Every member of ONE tenant a rank is read for (the sales targets grid of the whole company): who
+// they are, their status and manager; the company's members by idx_memberships_tenant. tenant_id is
+// bound explicitly on top of RLS. The rank is NOT computed here: the adapter hands each member's
+// live roles to authority.RankOf, the one rule (ADR 0069).
+func (q *Queries) ListAllMembersForRanking(ctx context.Context, tenantID pgtype.UUID) ([]ListAllMembersForRankingRow, error) {
+	rows, err := q.db.Query(ctx, listAllMembersForRanking, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAllMembersForRankingRow
+	for rows.Next() {
+		var i ListAllMembersForRankingRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PersonID,
+			&i.FirstName,
+			&i.LastName,
+			&i.Status,
+			&i.ReportsTo,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMembersForRanking = `-- name: ListMembersForRanking :many
+SELECT m.id, m.person_id, p.first_name, p.last_name, m.status, m.reports_to
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id) x
+CROSS  JOIN LATERAL (SELECT y.id, y.tenant_id, y.person_id, y.status, y.reports_to
+                     FROM   identity.tenant_memberships y
+                     WHERE  y.id = x.id
+                     LIMIT  1) m
+JOIN   identity.persons p ON p.id = m.person_id
+WHERE  m.tenant_id = $2::uuid
 ORDER  BY m.id
 `
 
 type ListMembersForRankingParams struct {
-	TenantID   pgtype.UUID
-	AllMembers bool
-	Ids        []pgtype.UUID
+	Ids      []pgtype.UUID
+	TenantID pgtype.UUID
 }
 
 type ListMembersForRankingRow struct {
@@ -35,11 +85,13 @@ type ListMembersForRankingRow struct {
 	ReportsTo pgtype.UUID
 }
 
-// The members of ONE tenant a rank is read for (the sales targets grid): who they are, their
-// status and manager. tenant_id is bound explicitly on top of RLS. The rank is NOT computed here:
-// the adapter hands each member's live roles to authority.RankOf, the one rule (ADR 0069).
+// The members of ONE tenant among ids a rank is read for, as ListAllMembersForRanking: one probe of
+// the key per asked id (`LIMIT 1`, exact: id is the key), the company checked outside it. One
+// statement for both, `all_members OR id = ANY(ids)`, could not probe the ids under a generic plan:
+// it read the company's members (idx_memberships_tenant) beside a long tail of small companies
+// (lane ST), so the whole company is a statement of its own.
 func (q *Queries) ListMembersForRanking(ctx context.Context, arg ListMembersForRankingParams) ([]ListMembersForRankingRow, error) {
-	rows, err := q.db.Query(ctx, listMembersForRanking, arg.TenantID, arg.AllMembers, arg.Ids)
+	rows, err := q.db.Query(ctx, listMembersForRanking, arg.Ids, arg.TenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -68,16 +120,20 @@ func (q *Queries) ListMembersForRanking(ctx context.Context, arg ListMembersForR
 const listRolesOfMembers = `-- name: ListRolesOfMembers :many
 SELECT ra.membership_id, r.id AS role_id, r.name, r.is_system_default, r.is_super_admin,
        r.hierarchy_level, r.is_active
-FROM   identity.role_assignments ra
-JOIN   identity.roles r ON r.id = ra.role_id AND r.tenant_id = ra.tenant_id
-WHERE  ra.tenant_id = $1::uuid
-  AND  ra.membership_id = ANY($2::uuid[])
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id) x
+JOIN   identity.role_assignments ra ON ra.membership_id = x.id
+CROSS  JOIN LATERAL (SELECT y.id, y.tenant_id, y.name, y.is_system_default, y.is_super_admin,
+                            y.hierarchy_level, y.is_active
+                     FROM   identity.roles y
+                     WHERE  y.id = ra.role_id
+                     LIMIT  1) r
+WHERE  r.tenant_id = $2::uuid
 ORDER  BY ra.membership_id, r.id
 `
 
 type ListRolesOfMembersParams struct {
-	TenantID  pgtype.UUID
 	MemberIds []pgtype.UUID
+	TenantID  pgtype.UUID
 }
 
 type ListRolesOfMembersRow struct {
@@ -91,9 +147,14 @@ type ListRolesOfMembersRow struct {
 }
 
 // The roles (live or not: the rank rule skips an inactive one) assigned to each of the members of
-// ONE tenant among ids.
+// ONE tenant among ids: each member's assignments by the primary key (membership_id, role_id), each
+// role by a probe of its key alone (`LIMIT 1`, exact), the company checked on the role (an
+// assignment's tenant is its role's, fk_role_assignments_role_same_tenant). Written with
+// `ra.tenant_id = $1 AND ra.membership_id = ANY($2)`, the plans read the company's assignments
+// (idx_role_assignments_tenant, generic) or the role's holders (idx_role_assignments_role, custom)
+// beside a long tail of small companies (lane ST).
 func (q *Queries) ListRolesOfMembers(ctx context.Context, arg ListRolesOfMembersParams) ([]ListRolesOfMembersRow, error) {
-	rows, err := q.db.Query(ctx, listRolesOfMembers, arg.TenantID, arg.MemberIds)
+	rows, err := q.db.Query(ctx, listRolesOfMembers, arg.MemberIds, arg.TenantID)
 	if err != nil {
 		return nil, err
 	}
