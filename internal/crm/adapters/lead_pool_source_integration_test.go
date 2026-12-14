@@ -131,17 +131,25 @@ func TestUnassignedLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *te
 	}
 }
 
-// crmSeedOwner opens the owner connection a plan gate seeds leads through; the leads of the six
-// md5(seed || 0..5) companies and of their tail (crmTail(seed, 6)) are deleted when the test ends and
-// the table re-analysed, so later gates plan against their own statistics (RG2-M9).
-func crmSeedOwner(t *testing.T, seed string) *pgx.Conn {
+// crmSeedOwner opens the owner connection a plan gate seeds leads through; the rows of tables
+// (crm.crm_leads when none is named) of the six md5(seed || 0..5) companies and of their tail
+// (crmTail(seed, 6)) are deleted in the gate's one give-back when the test ends and the tables
+// re-analysed, so later gates plan against their own statistics (RG2-M9).
+func crmSeedOwner(t *testing.T, seed string, tables ...string) *pgx.Conn {
 	t.Helper()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`, Args: []any{seed}},
-		crmTail(seed, 6).Rows("crm.crm_leads"))
+	if len(tables) == 0 {
+		tables = []string{"crm.crm_leads"}
+	}
+	back := make([]pgtest.Rows, 0, 2*len(tables))
+	for _, table := range tables {
+		back = append(back, pgtest.Rows{Table: table, Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`, Args: []any{seed}},
+			crmTail(seed, 6).Rows(table))
+	}
+	sharedPG.GiveBack(t, back...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	return owner

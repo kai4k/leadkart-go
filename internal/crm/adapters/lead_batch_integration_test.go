@@ -32,7 +32,9 @@ import (
 // forgot the company would find them. A third of the other rows came in by the 200 earlier bulk moves
 // of about 100 leads each, as in a company that has run for a while: with one batch id in the whole
 // table, a generic plan priced any batch at every batched row, and read the company's leads first
-// in about one run in eight. It returns company 0 and the batch id.
+// in about one run in eight. It returns company 0 and the batch id. The owner comes from
+// crmSeedOwner(seed, crm.crm_leads, crm.assignment_history): one give-back takes both tables back,
+// the tail's rows with them.
 func seedBatchBook(t *testing.T, owner *pgx.Conn, seed string) (company uuid.UUID, batch uuid.UUID) {
 	t.Helper()
 	ctx := t.Context()
@@ -49,9 +51,6 @@ func seedBatchBook(t *testing.T, owner *pgx.Conn, seed string) (company uuid.UUI
 		            WHEN g % 3 = 0 THEN md5($1::text || 'bulk' || (g / 300))::uuid END
 		FROM generate_series(1, 60000) g`, seed)
 	require.NoError(t, err)
-	// the history goes back with its leads (crmSeedOwner gives the leads back), the tail's with it
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.assignment_history", Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`, Args: []any{seed}},
-		crmTail(seed, 6).Rows("crm.assignment_history"))
 	// beside the long tail of one-lead companies (crmTail), which also gathers both tables' statistics
 	pgtest.SeedTail(t, owner, crmTail(seed, 6), "crm.crm_leads", "crm.assignment_history")
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || '0')::uuid, md5($1::text || 'handover')::uuid`, seed).Scan(&company, &batch))
@@ -64,7 +63,7 @@ func seedBatchBook(t *testing.T, owner *pgx.Conn, seed string) (company uuid.UUI
 func TestLeadRepository_ListByBatch(t *testing.T) {
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
-	owner := crmSeedOwner(t, "lb")
+	owner := crmSeedOwner(t, "lb", "crm.crm_leads", "crm.assignment_history")
 	company, batch := seedBatchBook(t, owner, "lb")
 	tid := tenant.ID(company.String())
 	tctx := withTenantCtxFromString(t.Context(), tid.String())
@@ -106,7 +105,7 @@ func TestLeadRepository_ListByBatch(t *testing.T) {
 // whose history is mostly single assignments.
 func TestBatchLeadsRead_UsesTheBatchIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner := crmSeedOwner(t, "bt")
+	owner := crmSeedOwner(t, "bt", "crm.crm_leads", "crm.assignment_history")
 	company, batch := seedBatchBook(t, owner, "bt")
 
 	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListBatchCrmLeadsPage")
