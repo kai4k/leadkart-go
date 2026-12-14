@@ -11,6 +11,7 @@ package adapters_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -243,6 +244,12 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		seeded.Table = table
 		giveBack = append(giveBack, seeded)
 	}
+	// the long tail of small companies beside them: the generic plan prices the company at 1 / n_distinct(tenant_id)
+	tail := pgtest.Tail{Seed: "ht", From: 1, To: 5000, Each: 1, Like: tid.String()}
+	tailed := []string{"orders.orders"}
+	for _, table := range tailed {
+		giveBack = append(giveBack, tail.Rows(table))
+	}
 	sharedPG.GiveBack(t, giveBack...)
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
@@ -310,6 +317,7 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		_, err = owner.Exec(ctx, "ANALYZE "+table)
 		require.NoError(t, err)
 	}
+	pgtest.SeedTail(t, owner, tail, tailed...)
 }
 
 // planIndexes lists the indexes a JSON plan reads (for a failure message).
@@ -381,24 +389,37 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 	// (tenant, number) index, the narrowest index of orders.orders, is never chosen here, so it needs
 	// no exception. No `enable_*` switch is set; a sequential scan fails.
 	//
-	// A scope on the month reads (state counts, top products, sales by seller) is one shape per plan:
-	// the custom plan folds `NOT restrict_leads OR ...` and reads the scope's leads in the month
-	// through the lead index (bounded by the scope); the generic plan keeps the month range. Both
-	// are pinned exactly.
+	// A scope on the month reads (state counts, top products, sales by seller) and on the queues is
+	// one shape per plan: the custom plan folds `NOT restrict_leads OR ...` and reads the scope's
+	// leads through the lead index (bounded by the scope; a queue probes them once per asked state);
+	// the generic plan keeps the month range or the state. Both are pinned exactly. The orders sit
+	// beside a long tail of 5,000 small companies (lane ST): the generic plan prices the company at
+	// 1 / n_distinct(tenant_id), so a read the company alone bounds looks as cheap as the month.
 	type gate struct {
 		indexes    []string
 		generic    []string // the generic plan's indexes, when they differ from the custom plan's
 		restricted bool     // planned with the rep's scope
 		noSort     bool
+		// joins: the statement also reads the rows its payments name, by their keys, so its own
+		// indexes must be among those it reads; every other statement reads exactly its own
+		joins bool
 	}
 	month, byLead := []string{"idx_orders_orders_tenant_created"}, []string{"idx_orders_orders_tenant_lead_created"}
+	queue := []string{"idx_orders_orders_tenant_state_created"}
+	// What bounds the Home's aggregates and queues where they read these indexes: the month is the
+	// range of the tenant/created index, a queue is one state of the tenant/state/created one (the
+	// live work, never the history: with the company priced at a few rows beside the long tail of
+	// small companies, the generic plans read these indexes by the company alone, the whole history,
+	// until the statements were reshaped). Index Cond carries the bound, so the read is that range.
+	bounds := map[string]string{"idx_orders_orders_tenant_created": "(created_at >= ", "idx_orders_orders_tenant_state_created": "(state = "}
+	bounded := map[string]bool{"HomeOrderStateCounts": true, "HomeQueues": true, "HomeSalesBySeller": true, "HomeTopProducts": true}
 	gates := map[string][]gate{
 		"HomeOrderStateCounts":      {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
-		"HomeQueues":                {{indexes: []string{"idx_orders_orders_tenant_state_created"}}, {indexes: []string{"idx_orders_orders_tenant_state_created"}, restricted: true}},
+		"HomeQueues":                {{indexes: queue}, {indexes: byLead, generic: queue, restricted: true}},
 		"HomeRecentOrders":          {{indexes: month, noSort: true}},
 		"HomeRecentOrdersOfLeads":   {{indexes: byLead, restricted: true}},
-		"HomeRecentPayments":        {{indexes: []string{"idx_orders_payments_tenant_received"}, noSort: true}},
-		"HomeRecentPaymentsOfLeads": {{indexes: []string{"idx_orders_orders_tenant_lead_created", "idx_orders_payments_tenant_order_received"}, restricted: true}},
+		"HomeRecentPayments":        {{indexes: []string{"idx_orders_payments_tenant_received"}, noSort: true, joins: true}},
+		"HomeRecentPaymentsOfLeads": {{indexes: []string{"idx_orders_orders_tenant_lead_created", "idx_orders_payments_tenant_order_received"}, restricted: true, joins: true}},
 		"HomeTopProducts":           {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
 		"HomeSalesBySeller":         {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
 		"HomeReceivablesTotals": {
@@ -414,7 +435,7 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 			{indexes: []string{"idx_orders_receivables_tenant_open_due", "idx_orders_receivables_openings"}, noSort: true},
 			{indexes: []string{"idx_orders_receivables_tenant_open_due", "idx_orders_receivables_openings"}, restricted: true, noSort: true},
 		},
-		"HomeCollectedByDay": {{indexes: []string{"idx_orders_payments_tenant_received"}}, {indexes: []string{"idx_orders_payments_tenant_received"}, restricted: true}},
+		"HomeCollectedByDay": {{indexes: []string{"idx_orders_payments_tenant_received"}, joins: true}, {indexes: []string{"idx_orders_payments_tenant_received"}, restricted: true, joins: true}},
 		"HomeOrderCustomers": {{indexes: []string{"orders_pkey"}}, {indexes: []string{"orders_pkey"}, restricted: true}},
 	}
 	// The ledger and sales-target statements: by the ledger's or the orders' own indexes, never a
@@ -458,8 +479,19 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 				if mode == "generic" && g.generic != nil {
 					want = g.generic
 				}
-				for _, index := range want {
-					require.Contains(t, got, `"Index Name": "`+index+`"`, "%s does not use %s (it uses %v):\n%s", what, index, planIndexes(got), got)
+				if g.joins {
+					for _, index := range want {
+						require.Contains(t, got, `"Index Name": "`+index+`"`, "%s does not use %s (it uses %v):\n%s", what, index, planIndexes(got), got)
+					}
+				} else {
+					require.Equal(t, slices.Sorted(slices.Values(want)), pgtest.IndexNames(got), "%s reads other indexes than its own:\n%s", what, got)
+				}
+				if bounded[name] {
+					pgtest.ParsePlan(t, got).Walk(func(n pgtest.PlanNode) {
+						if bound, ok := bounds[n.IndexName]; ok {
+							require.Contains(t, n.IndexCond, bound, "%s reads %s past its bound:\n%s", what, n.IndexName, got)
+						}
+					})
 				}
 				if g.noSort {
 					require.NotContains(t, got, `"Node Type": "Sort"`, "%s sorts instead of walking its index in order:\n%s", what, got)

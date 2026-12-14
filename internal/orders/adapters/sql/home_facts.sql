@@ -5,47 +5,61 @@
 -- the whole company, true limits to orders of the given customer leads.
 
 -- name: HomeOrderStateCounts :many
--- Orders placed in [placed_from, placed_to) by state: served by
--- idx_orders_orders_tenant_created (the month is a short range of that index).
+-- Orders placed in [placed_from, placed_to) by state: the month's orders first (one range
+-- of idx_orders_orders_tenant_created), then counted. As one grouped read, the generic
+-- plan (which prices the company at 1 / n_distinct(tenant_id), a few rows beside the long
+-- tail of small companies) took idx_orders_orders_tenant_state_created for its order by
+-- state and read the company's whole history with the month as an index filter. The month
+-- is materialised so the count is over the month, whatever order it comes in.
+WITH placed AS MATERIALIZED (
+    SELECT state
+    FROM   orders.orders
+    WHERE  tenant_id = sqlc.arg('tenant_id')
+    AND    created_at >= sqlc.arg('placed_from')::timestamptz
+    AND    created_at <  sqlc.arg('placed_to')::timestamptz
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+)
 SELECT state, count(*)::bigint AS orders
-FROM   orders.orders
-WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    created_at >= sqlc.arg('placed_from')::timestamptz
-AND    created_at <  sqlc.arg('placed_to')::timestamptz
-AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+FROM   placed
 GROUP  BY state;
 
 -- name: HomeQueues :many
 -- The queues of the open pipeline (confirmed, packed, invoiced, dispatched ...): for each
 -- asked state its size, how many are older than the cut-off, and its oldest per_state
--- orders, in ONE statement. Served by idx_orders_orders_tenant_state_created (one range
--- per state); the open pipeline is small by nature (an order leaves it when it completes).
-SELECT id, number_seq, customer_lead_id, state, grand_total_paise, item_count, at, total, over_cutoff
-FROM (
+-- orders, in ONE statement. One range of idx_orders_orders_tenant_state_created per asked
+-- state (the company checked inside each probe): the open pipeline is small by nature (an
+-- order leaves it when it completes), so the read is bounded by the company's live work,
+-- never its history. As `state = ANY($states)` over the company, the generic plan (the
+-- company priced at a few rows beside the long tail of small companies) walked the
+-- narrowest company-led index, uq_orders_orders_tenant_number, over every order the
+-- company ever placed.
+SELECT q.id, q.number_seq, q.customer_lead_id, q.state, q.grand_total_paise, q.item_count, q.at, q.total, q.over_cutoff
+FROM   (SELECT DISTINCT unnest(sqlc.arg('states')::text[]) AS state) s
+CROSS  JOIN LATERAL (
     SELECT id, number_seq, customer_lead_id, state, grand_total_paise,
            jsonb_array_length(confirmed_items)::bigint AS item_count,
            at,
-           (count(*) OVER (PARTITION BY state))::bigint AS total,
-           (count(*) FILTER (WHERE at < sqlc.arg('cutoff')::timestamptz) OVER (PARTITION BY state))::bigint AS over_cutoff,
-           row_number() OVER (PARTITION BY state ORDER BY at, id) AS rn
+           (count(*) OVER ())::bigint AS total,
+           (count(*) FILTER (WHERE at < sqlc.arg('cutoff')::timestamptz) OVER ())::bigint AS over_cutoff,
+           row_number() OVER (ORDER BY at, id) AS rn
     FROM (
-        SELECT id, number_seq, customer_lead_id, state, grand_total_paise, confirmed_items,
-               (CASE state
-                    WHEN 'confirmed'  THEN COALESCE(confirmed_at, created_at)
-                    WHEN 'packed'     THEN COALESCE(packed_at, created_at)
-                    WHEN 'invoiced'   THEN COALESCE(invoiced_at, created_at)
-                    WHEN 'dispatching' THEN COALESCE(invoiced_at, created_at)
-                    WHEN 'dispatched' THEN COALESCE(dispatched_at, created_at)
-                    ELSE created_at
+        SELECT o.id, o.number_seq, o.customer_lead_id, o.state, o.grand_total_paise, o.confirmed_items,
+               (CASE o.state
+                    WHEN 'confirmed'  THEN COALESCE(o.confirmed_at, o.created_at)
+                    WHEN 'packed'     THEN COALESCE(o.packed_at, o.created_at)
+                    WHEN 'invoiced'   THEN COALESCE(o.invoiced_at, o.created_at)
+                    WHEN 'dispatching' THEN COALESCE(o.invoiced_at, o.created_at)
+                    WHEN 'dispatched' THEN COALESCE(o.dispatched_at, o.created_at)
+                    ELSE o.created_at
                 END)::timestamptz AS at
-        FROM   orders.orders
-        WHERE  tenant_id = sqlc.arg('tenant_id')
-        AND    state = ANY(sqlc.arg('states')::text[])
-        AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+        FROM   orders.orders o
+        WHERE  o.tenant_id = sqlc.arg('tenant_id')::uuid
+        AND    o.state = s.state
+        AND    (NOT sqlc.arg('restrict_leads')::boolean OR o.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
     ) pipeline
-) ranked
-WHERE rn <= sqlc.arg('per_state')::int
-ORDER BY state, rn;
+) q
+WHERE  q.rn <= sqlc.arg('per_state')::int
+ORDER  BY q.state, q.rn;
 
 -- name: HomeReceivablesTotals :one
 -- What is owed, from the receivables projection (the rows still owed only, through
@@ -229,13 +243,21 @@ CROSS  JOIN LATERAL (
 -- What each team member's orders of the month sold for, best first: the value of the lines
 -- before tax (subtotal_paise = quantity x sale price summed), the measure HomeTopProducts uses,
 -- so the team numbers and the top-products bars of one month compare (review RG1-M9).
+-- The month's orders first (one range of idx_orders_orders_tenant_created), then summed per
+-- seller: as one grouped read the generic plan took idx_orders_orders_tenant_seller_created
+-- for its order by seller and read the company's whole history with the month as an index
+-- filter (see HomeOrderStateCounts).
+WITH placed AS MATERIALIZED (
+    SELECT seller_membership_id, subtotal_paise
+    FROM   orders.orders
+    WHERE  tenant_id = sqlc.arg('tenant_id')
+    AND    created_at >= sqlc.arg('placed_from')::timestamptz
+    AND    created_at <  sqlc.arg('placed_to')::timestamptz
+    AND    state <> 'cancelled'
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+)
 SELECT seller_membership_id, (sum(subtotal_paise))::bigint AS sold_paise
-FROM   orders.orders
-WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    created_at >= sqlc.arg('placed_from')::timestamptz
-AND    created_at <  sqlc.arg('placed_to')::timestamptz
-AND    state <> 'cancelled'
-AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+FROM   placed
 GROUP  BY seller_membership_id
 ORDER  BY sold_paise DESC, seller_membership_id
 LIMIT  sqlc.arg('row_limit');
