@@ -35,6 +35,7 @@ import (
 	invports "github.com/leadkart/leadkart-go/internal/inventory/ports"
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	purchasecompany "github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
@@ -85,6 +86,14 @@ func purchaseRigOn(t *testing.T, f e2eFixture) purchaseRig {
 
 func ptr(s string) *string { return &s }
 func intPtr(n int) *int    { return &n }
+
+// purchaseDay is the company's business day now, by Purchase's one rule (company.BusinessDay): the day a write
+// defaults to and judges "not after today" by. The purchase tests date their documents from it, never from the
+// UTC date, which is the day before from 18:30 UTC.
+func purchaseDay() time.Time { return purchasecompany.BusinessDay(time.Now()) }
+
+// purchaseToday is [purchaseDay] on the wire (YYYY-MM-DD).
+func purchaseToday() string { return purchaseDay().Format(time.DateOnly) }
 
 func (r purchaseRig) post(t *testing.T, path string, body any) (int, map[string]any) {
 	t.Helper()
@@ -138,8 +147,8 @@ func (r purchaseRig) placedOrder(t *testing.T) string {
 }
 
 func (r purchaseRig) receipt(poID string, qty, free, rejected int64) purchaseports.GoodsReceiptRequest {
-	exp := expiry.MonthEnd(time.Now().UTC().Year(), time.Now().UTC().Month()+18).Format(time.DateOnly)
-	return purchaseports.GoodsReceiptRequest{SupplierID: r.supplierID, PurchaseOrderID: poID, SupplierRef: "CH-1", ReceivedOn: time.Now().UTC().Format(time.DateOnly),
+	exp := expiry.MonthEnd(purchaseDay().Year(), purchaseDay().Month()+18).Format(time.DateOnly)
+	return purchaseports.GoodsReceiptRequest{SupplierID: r.supplierID, PurchaseOrderID: poID, SupplierRef: "CH-1", ReceivedOn: purchaseToday(),
 		Lines: []purchaseports.ReceiptLineRequest{{Kind: "product", ItemID: r.productID, POLineNo: 1, BatchNumber: "LOT-1", MfgDate: "2026-01-15",
 			ExpiryDate: exp, MRPPaise: 12000, ReceivedQty: qty, FreeQty: free, RejectedQty: rejected}}}
 }
@@ -194,7 +203,7 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 	// a manufacture date after today is refused by the batch rule (422, never a 500)
 	future := r.receipt(po, 1, 0, 0)
 	future.SupplierRef, future.Lines[0].BatchNumber = "CH-5", "LOT-FUTURE"
-	future.Lines[0].MfgDate = time.Now().UTC().AddDate(0, 1, 0).Format(time.DateOnly)
+	future.Lines[0].MfgDate = purchaseDay().AddDate(0, 1, 0).Format(time.DateOnly)
 	if st, out = r.post(t, "/goods-receipts", future); st != http.StatusUnprocessableEntity || codeOf(out) != "invalid_batch" {
 		t.Fatalf("future mfg: %d %v, want 422 invalid_batch", st, out)
 	}
@@ -204,14 +213,14 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 	// the batch number names ONE batch: another expiry is refused, not merged
 	bad := r.receipt(po, 1, 0, 0)
 	bad.SupplierRef = "CH-2"
-	bad.Lines[0].ExpiryDate = expiry.MonthEnd(time.Now().UTC().Year()+3, 1).Format(time.DateOnly)
+	bad.Lines[0].ExpiryDate = expiry.MonthEnd(purchaseDay().Year()+3, 1).Format(time.DateOnly)
 	if st, out = r.post(t, "/goods-receipts", bad); st != http.StatusConflict || codeOf(out) != "batch_mismatch" {
 		t.Fatalf("batch mismatch: %d %v, want 409 batch_mismatch", st, out)
 	}
 
 	// the bill: 40 units, inter-state (supplier 27, company 29) so IGST; 40 x 50.00 + 5% = 2,100.00
 	invoiceTotal := int64(210000)
-	billReq := purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/0042", BillDate: time.Now().UTC().Format(time.DateOnly),
+	billReq := purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/0042", BillDate: purchaseToday(),
 		InvoiceTotalPaise: &invoiceTotal, Lines: []purchaseports.BillLineRequest{{GRNID: grn, GRNLineNo: 1, Qty: 40}}}
 	// attack: an invoice total more than a rupee off the lines is refused with both numbers
 	wrong := billReq
@@ -332,7 +341,7 @@ func TestE2E_Purchase_PackingMaterialJobWorkAndITC04(t *testing.T) {
 		t.Fatalf("opening stock: %d %v", st, out)
 	}
 
-	today := time.Now().UTC().Format(time.DateOnly)
+	today := purchaseToday()
 	send := purchaseports.ChallanRequest{JobWorkerID: r.supplierID, ChallanDate: today, Purpose: "packing of LOT-1",
 		Lines: []purchaseports.ChallanLineRequest{{MaterialID: mat, QtySent: 400, ValuePaise: 80000}}}
 	st, out = r.post(t, "/job-work-challans", send)
@@ -453,9 +462,9 @@ func TestE2E_Purchase_GoodsReceiptAndDebitNote_SettleOnAOneConnectionPool(t *tes
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	exp := expiry.MonthEnd(time.Now().UTC().Year(), time.Now().UTC().Month()+18)
+	exp := expiry.MonthEnd(purchaseDay().Year(), purchaseDay().Month()+18)
 	got, err := app.Commands.PostGoodsReceipt.Handle(ctx, purchasecommand.PostGoodsReceiptCommand{TenantID: tenant.ID(r.reg.TenantID), Actor: membership.ID(r.reg.MembershipID),
-		SupplierID: r.supplierID, SupplierRef: "INV-1C", ReceivedOn: time.Now().UTC(), Lines: []purchasecommand.ReceiptLine{{
+		SupplierID: r.supplierID, SupplierRef: "INV-1C", ReceivedOn: purchaseDay(), Lines: []purchasecommand.ReceiptLine{{
 			Kind: goodsreceipt.LineProduct, ItemID: r.productID, BatchNumber: "LOT-1C", MfgDate: time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC), ExpiryDate: exp,
 			MRPPaise: 9000, RatePaise: 4000, ReceivedQty: 20}}})
 	if err != nil {
@@ -468,7 +477,7 @@ func TestE2E_Purchase_GoodsReceiptAndDebitNote_SettleOnAOneConnectionPool(t *tes
 	// receipt row are taken in one transaction on the one connection
 	stack.pause()
 	failed, err := app.Commands.PostGoodsReceipt.Handle(ctx, purchasecommand.PostGoodsReceiptCommand{TenantID: tenant.ID(r.reg.TenantID), Actor: membership.ID(r.reg.MembershipID),
-		SupplierID: r.supplierID, SupplierRef: "INV-2C", ReceivedOn: time.Now().UTC(), Lines: []purchasecommand.ReceiptLine{{
+		SupplierID: r.supplierID, SupplierRef: "INV-2C", ReceivedOn: purchaseDay(), Lines: []purchasecommand.ReceiptLine{{
 			Kind: goodsreceipt.LineProduct, ItemID: r.productID, BatchNumber: "LOT-2C", MfgDate: time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC), ExpiryDate: exp,
 			MRPPaise: 9000, RatePaise: 4000, ReceivedQty: 5}}})
 	if err != nil {
@@ -490,7 +499,7 @@ func TestE2E_Purchase_GoodsReceiptAndDebitNote_SettleOnAOneConnectionPool(t *tes
 	// a goods return on the one connection: the quarantine read runs before the transaction, never inside it
 	batchID, _, _ := r.batchOf(t, got.ReceiptID.String())
 	total := int64(84000) // 20 x 40.00 + 5% IGST
-	st, out := r.post(t, "/bills", purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/1C", BillDate: time.Now().UTC().Format(time.DateOnly),
+	st, out := r.post(t, "/bills", purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/1C", BillDate: purchaseToday(),
 		InvoiceTotalPaise: &total, Lines: []purchaseports.BillLineRequest{{GRNID: got.ReceiptID.String(), GRNLineNo: 1, Qty: 20}}})
 	if st != http.StatusCreated {
 		t.Fatalf("post bill: %d %v", st, out)
@@ -508,7 +517,7 @@ func TestE2E_Purchase_GoodsReceiptAndDebitNote_SettleOnAOneConnectionPool(t *tes
 	r.waitStatus(t, "/debit-notes/"+note.NoteID.String(), "issued")
 	// a refusal gives the connection back too
 	_, err = app.Commands.PostGoodsReceipt.Handle(ctx, purchasecommand.PostGoodsReceiptCommand{TenantID: tenant.ID(r.reg.TenantID), Actor: membership.ID(r.reg.MembershipID),
-		SupplierID: ids.NewV7().String(), SupplierRef: "X", ReceivedOn: time.Now().UTC(), Lines: []purchasecommand.ReceiptLine{{Kind: goodsreceipt.LineProduct, ItemID: r.productID, ReceivedQty: 1}}})
+		SupplierID: ids.NewV7().String(), SupplierRef: "X", ReceivedOn: purchaseDay(), Lines: []purchasecommand.ReceiptLine{{Kind: goodsreceipt.LineProduct, ItemID: r.productID, ReceivedQty: 1}}})
 	if err == nil || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a receipt from an unknown supplier: %v, want a refusal (not a deadline)", err)
 	}

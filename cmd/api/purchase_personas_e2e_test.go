@@ -17,7 +17,6 @@ package main
 import (
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -66,7 +65,7 @@ func (r purchaseRig) heldBill(t *testing.T, enteredBy string) (grn, bill string)
 	// 10 x 54.00 = 540.00, IGST 5% = 27.00 (supplier 27, company 29)
 	total := int64(54000 + 2700)
 	b := r.as(t, enteredBy, http.MethodPost, "/bills", purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "HELD-1",
-		BillDate: time.Now().UTC().Format(time.DateOnly), InvoiceTotalPaise: &total,
+		BillDate: purchaseToday(), InvoiceTotalPaise: &total,
 		Lines: []purchaseports.BillLineRequest{{GRNID: grn, GRNLineNo: 1, Qty: 10, RatePaise: &rate}}})
 	wantStatus(t, "held bill", b, http.StatusCreated, "")
 	bill, _ = invObj(t, b.body)["id"].(string)
@@ -151,7 +150,7 @@ func TestE2E_Purchase_CrossTenantIsNotFound(t *testing.T) {
 	if st, out = a.post(t, "/materials/"+mat+"/adjustments", purchaseports.MaterialAdjustRequest{Delta: 100, Reason: "opening"}); st != http.StatusOK {
 		t.Fatalf("stock: %d %v", st, out)
 	}
-	st, out = a.post(t, "/job-work-challans", purchaseports.ChallanRequest{JobWorkerID: a.supplierID, ChallanDate: time.Now().UTC().Format(time.DateOnly),
+	st, out = a.post(t, "/job-work-challans", purchaseports.ChallanRequest{JobWorkerID: a.supplierID, ChallanDate: purchaseToday(),
 		Lines: []purchaseports.ChallanLineRequest{{MaterialID: mat, QtySent: 10, ValuePaise: 1000}}})
 	if st != http.StatusCreated {
 		t.Fatalf("challan: %d %v", st, out)
@@ -166,7 +165,7 @@ func TestE2E_Purchase_CrossTenantIsNotFound(t *testing.T) {
 	}
 	wantStatus(t, "release another company's bill", b.as(t, b.tok, http.MethodPost, "/bills/"+bill+"/variance-acceptances", nil), http.StatusNotFound, "bill_not_found")
 	wantStatus(t, "receive on another company's challan", b.as(t, b.tok, http.MethodPost, "/job-work-challans/"+challan+"/receipts",
-		purchaseports.ChallanReceiptRequest{ReceivedOn: time.Now().UTC().Format(time.DateOnly), ChallanRef: "X",
+		purchaseports.ChallanReceiptRequest{ReceivedOn: purchaseToday(), ChallanRef: "X",
 			Lines: []purchaseports.ChallanReceiptLineDto{{LineNo: 1, QtyReturned: 1}}}), http.StatusNotFound, "job_work_not_found")
 	if got := a.get(t, "/bills/"+bill)["review"]; got != "needs_review" {
 		t.Fatalf("another company changed the bill: %v", got)

@@ -50,7 +50,7 @@ func (r purchaseRig) creditBills(t *testing.T, qtys ...int64) (grn string, bills
 	for i, q := range qtys {
 		total := q * 5250
 		st, out := r.post(t, "/bills", purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "CR/" + strconv.Itoa(i+1),
-			BillDate: time.Now().UTC().Format(time.DateOnly), InvoiceTotalPaise: &total,
+			BillDate: purchaseToday(), InvoiceTotalPaise: &total,
 			Lines: []purchaseports.BillLineRequest{{GRNID: grn, GRNLineNo: 1, Qty: q}}})
 		if st != http.StatusCreated {
 			t.Fatalf("bill %d: %d %v", i+1, st, out)
@@ -65,7 +65,7 @@ func (r purchaseRig) creditBills(t *testing.T, qtys ...int64) (grn string, bills
 func (r purchaseRig) pay(t *testing.T, amount int64, apps ...purchaseports.ApplicationLineDto) string {
 	t.Helper()
 	st, out := r.post(t, "/payments", purchaseports.PaymentRequest{SupplierID: r.supplierID, AmountPaise: amount, Method: "neft",
-		Reference: "UTR-" + uuid.NewString()[:8], PaidOn: time.Now().UTC().Format(time.DateOnly), Applications: apps})
+		Reference: "UTR-" + uuid.NewString()[:8], PaidOn: purchaseToday(), Applications: apps})
 	if st != http.StatusCreated {
 		t.Fatalf("pay %d: %d %v", amount, st, out)
 	}
@@ -172,7 +172,7 @@ func TestE2E_PurchaseCreditApplications_PaymentOnAccountThenApplyThenUndo(t *tes
 	}
 	// an application dated after the business day is refused by the port
 	future := r.applyFrom("payment", p, toBill(b, 100))
-	future.AppliedOn = time.Now().UTC().AddDate(0, 0, 3).Format(time.DateOnly)
+	future.AppliedOn = purchaseDay().AddDate(0, 0, 3).Format(time.DateOnly)
 	if st, out = r.post(t, "/credit-applications", future); st != http.StatusUnprocessableEntity || codeOf(out) != "date_in_future" {
 		t.Fatalf("future applied_on: %d %v, want 422 date_in_future", st, out)
 	}
@@ -183,7 +183,7 @@ func TestE2E_PurchaseCreditApplications_PaymentOnAccountThenApplyThenUndo(t *tes
 func TestE2E_PurchaseCreditApplications_ImportedOpeningCreditAndBilllessDebitNote(t *testing.T) {
 	r := newPurchaseRig(t)
 	tid := tenant.ID(r.reg.TenantID)
-	billed := time.Now().UTC().AddDate(0, -2, 0)
+	billed := purchaseDay().AddDate(0, -2, 0)
 	opening := func(kind openingpayable.Kind, open int64, number string, terms int) string {
 		o, err := openingpayable.New(openingpayable.NewInput{ID: openingpayable.ID(uuid.NewString()), TenantID: tid, SupplierID: r.supplierID,
 			Kind: kind, Number: number, BillDate: billed, TermsDays: terms, OpenPaise: open, ImportID: uuid.NewString(),
