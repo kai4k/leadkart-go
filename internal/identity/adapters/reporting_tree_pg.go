@@ -83,41 +83,58 @@ FROM   up u
 ORDER  BY u.depth
 `
 
-// reportingEffectiveManagerSQL walks UP from one member and returns the nearest active member above
-// (H5); when none is active it falls back to an active Company Owner of the company.
-const reportingEffectiveManagerSQL = `
+// ReportingEffectiveManagerSQL walks UP from one member and returns the nearest active member above
+// (H5); when none is active it falls back to an active Company Owner of the company. Each level reads
+// its manager row whole (id, status, reports_to) by a probe of the key alone, the company checked
+// outside it, as ReportingAncestorsSQL does: joined back on `m.id = u.id AND m.tenant_id = $1`, a
+// generic plan priced the company at 1 / n_distinct(tenant_id) (about one member beside a long tail
+// of small companies) and read the company's members (idx_memberships_tenant) at every level, for the
+// status and for the cap (lane ST). The fallback starts from the company's Company Owner role (its
+// (tenant_id, name) key), its holders by idx_role_assignments_role, each holder a key probe: the
+// assignment's tenant is the role's and the member's (fk_role_assignments_role_same_tenant, the
+// (membership_id, tenant_id) key), so the company's members are never read as a set. A manager
+// outside the company ends the walk. Exported for the plan gate, which plans this exact text.
+const ReportingEffectiveManagerSQL = `
 WITH RECURSIVE up AS (
-    SELECT m.reports_to AS id, 1 AS hops
+    SELECT a.id, a.status, a.reports_to, 1 AS hops
     FROM   identity.tenant_memberships m
-    WHERE  m.tenant_id = $1 AND m.id = $2 AND m.reports_to IS NOT NULL
+    CROSS  JOIN LATERAL (SELECT x.id, x.tenant_id, x.status, x.reports_to
+                         FROM   identity.tenant_memberships x
+                         WHERE  x.id = m.reports_to
+                         LIMIT  1) a
+    WHERE  m.tenant_id = $1 AND m.id = $2 AND a.tenant_id = $1
   UNION ALL
-    SELECT m.reports_to, u.hops + 1
+    SELECT a.id, a.status, a.reports_to, u.hops + 1
     FROM   up u
-    JOIN   identity.tenant_memberships m ON m.id = u.id AND m.tenant_id = $1
-    WHERE  m.reports_to IS NOT NULL AND u.hops < $3::int
+    CROSS  JOIN LATERAL (SELECT x.id, x.tenant_id, x.status, x.reports_to
+                         FROM   identity.tenant_memberships x
+                         WHERE  x.id = u.reports_to
+                         LIMIT  1) a
+    WHERE  u.hops < $3::int AND a.tenant_id = $1
 ) CYCLE id SET is_cycle USING path
 SELECT (
     SELECT id FROM (
-        SELECT m.id, u.hops AS rank
+        SELECT u.id, u.hops AS rank
         FROM   up u
-        JOIN   identity.tenant_memberships m ON m.id = u.id AND m.tenant_id = $1
-        WHERE  NOT u.is_cycle AND m.id <> $2 AND m.status = 'active'
+        WHERE  NOT u.is_cycle AND u.id <> $2 AND u.status = 'active'
       UNION ALL
-        SELECT m.id, $3::int + 1 AS rank
-        FROM   identity.tenant_memberships m
-        JOIN   identity.role_assignments ra ON ra.membership_id = m.id AND ra.tenant_id = m.tenant_id
-        JOIN   identity.roles r ON r.id = ra.role_id AND r.tenant_id = m.tenant_id
-        WHERE  m.tenant_id = $1 AND m.status = 'active' AND m.id <> $2
-          AND  r.is_system_default AND NOT r.is_super_admin AND r.name = 'Company Owner' AND r.is_active
+        SELECT o.id, $3::int + 1 AS rank
+        FROM   identity.roles r
+        JOIN   identity.role_assignments ra ON ra.role_id = r.id
+        CROSS  JOIN LATERAL (SELECT x.id, x.tenant_id, x.status
+                             FROM   identity.tenant_memberships x
+                             WHERE  x.id = ra.membership_id
+                             LIMIT  1) o
+        WHERE  r.tenant_id = $1 AND r.name = 'Company Owner'
+          AND  r.is_system_default AND NOT r.is_super_admin AND r.is_active
+          AND  o.tenant_id = $1 AND o.status = 'active' AND o.id <> $2
     ) found
     ORDER  BY rank, id
     LIMIT  1
 ) AS id,
 EXISTS (SELECT 1 FROM up WHERE is_cycle) AS is_cycle,
 (NOT EXISTS (SELECT 1 FROM up WHERE is_cycle)
- AND EXISTS (SELECT 1 FROM up u2
-             JOIN identity.tenant_memberships m2 ON m2.id = u2.id AND m2.tenant_id = $1
-             WHERE u2.hops >= $3::int AND m2.reports_to IS NOT NULL)) AS capped
+ AND EXISTS (SELECT 1 FROM up u2 WHERE u2.hops >= $3::int AND u2.reports_to IS NOT NULL)) AS capped
 `
 
 // ReportingTreePG reads the reporting tree on Postgres: Subtree, Ancestors, EffectiveManager,
@@ -302,7 +319,7 @@ func (r *ReportingTreePG) EffectiveManager(ctx context.Context, tenantID tenancy
 	var isCycle, capped bool
 	err = r.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		var id pgtype.UUID
-		qerr := tx.QueryRow(ctx, reportingEffectiveManagerSQL, tid, mid, int32(hierarchy.MaxReportingDepth)).Scan(&id, &isCycle, &capped)
+		qerr := tx.QueryRow(ctx, ReportingEffectiveManagerSQL, tid, mid, int32(hierarchy.MaxReportingDepth)).Scan(&id, &isCycle, &capped)
 		if errors.Is(qerr, pgx.ErrNoRows) {
 			return membership.ErrNotFound // no member here: nobody manages them
 		}

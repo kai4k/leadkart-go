@@ -395,6 +395,56 @@ func TestReportingTreePG_AncestorsPlanReadsThePrimaryKey(t *testing.T) {
 	}
 }
 
+// The plan gate of the effective manager (lane ST): over a 5,000-member company beside a long tail of
+// 5,000 small companies, both the custom and the generic plan read identity.tenant_memberships only by
+// unique-key probes on the member id (the walk up, each manager's status, the cap check), never the
+// company's members as a set, and read no table by a sequential scan.
+func TestReportingTreePG_EffectiveManagerPlanReadsThePrimaryKey(t *testing.T) {
+	w := newTreeWorld(t)
+	root := w.seedBigTree(t, 5000)
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
+	tail := pgtest.Tail{Seed: "em-tail", From: 1, To: 5000, Each: 1, Like: w.owner.TenantID}
+	tables := []string{"identity.tenant_memberships", "identity.roles", "identity.role_assignments"}
+	var giveBack []pgtest.Rows
+	for _, table := range tables {
+		giveBack = append(giveBack, tail.Rows(table))
+	}
+	sharedPG.GiveBack(t, giveBack...)
+	pgtest.SeedTail(t, owner, tail, tables...)
+	nodes := w.subtree(t, w.owner.TenantID, root)
+	deepest := nodes[len(nodes)-1]
+	if _, err := w.reader.EffectiveManager(t.Context(), tenancy.ID(w.owner.TenantID), deepest.ID); err != nil {
+		t.Fatalf("EffectiveManager of a depth-%d leaf: %v", deepest.Depth, err)
+	}
+	memberKeys := pgtest.UniqueKeysWith(t, w.pool, "identity.tenant_memberships", "id")
+
+	st := pgtest.Statement{SQL: adapters.ReportingEffectiveManagerSQL}
+	args := []any{w.owner.TenantID, deepest.ID, int32(hierarchy.MaxReportingDepth)}
+	for mode, plan := range map[string]func(pgx.Tx) (string, error){
+		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, args...) },
+		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, args...) },
+	} {
+		var got string
+		err := pg.NewTransactor(w.pool).WithinTxPgxTenant(t.Context(), w.owner.TenantID, func(_ context.Context, tx pgx.Tx) error {
+			var perr error
+			got, perr = plan(tx)
+			return perr
+		})
+		require.NoError(t, err)
+		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan of the effective manager scans a table:\n%s", mode, got)
+		require.NotContains(t, got, `"Node Type": "Hash Join"`, "%s plan of the effective manager hashes a set:\n%s", mode, got)
+		memberKeys.RequireProbes(t, got, mode+" plan of the effective manager")
+		// the fallback reads the Company Owner role's holders by the role, never the company's assignments
+		pgtest.ParsePlan(t, got).Walk(func(n pgtest.PlanNode) {
+			if n.Relation == "role_assignments" {
+				require.Contains(t, n.IndexCond, "role_id = ", "%s plan of the effective manager reads role_assignments by %s:\n%s", mode, n.IndexName, got)
+			}
+		})
+	}
+}
+
 // H-6, H-7, H-8: the guards. The trigger is the second line of defence; the read must still
 // terminate when it is bypassed.
 func TestReportingTreePG_GuardsAgainstCyclesAndDepth(t *testing.T) {
