@@ -36,25 +36,25 @@ func (tl Tail) Rows(table string) Rows {
 	}
 }
 
-// TailOwner is the schema owner's connection a tail is seeded through.
-type TailOwner interface {
-	Querier
-	execer
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
-
 // SeedTail fills each table, through the schema owner's connection, with the tail: for every company of
 // the tail, a copy of tail.Each rows of the company tail.Like, which the gate has already seeded:
 // company k copies Like's rows k * Each .. k * Each + Each - 1 (by physical order, modulo the rows Like
 // holds), so the tail's values are spread like the company's, never one row repeated into a hot value
-// (a phone every tail company shared skewed the phone's statistics a gate planned on). Every uuid column but tenant_id is renamed per company, md5(Seed || k || '-'
-// || value), so a copied row keys its own lead, product or member and the references between the copied
-// tables still meet; tenant_id becomes the tail company. Identity, serial and generated columns take
-// their defaults. Foreign keys and triggers are off for the session (session_replication_role =
-// replica): the rows are the statistics, not the graph. The tables are analysed after, as the owner.
-// The gate's give-back takes the rows back through [Tail.Rows]; SeedTail fails the test when a table
-// does not get Each rows per company.
-func SeedTail(t testing.TB, owner TailOwner, tail Tail, tables ...string) {
+// (a phone every tail company shared skewed the phone's statistics a gate planned on). NULLs stay NULL.
+//
+// Every uuid column but tenant_id is renamed per company, md5(Seed || k || '-' || value): the renamed
+// keys are unique per company and consistent within a row, so a copied row keys its own lead, product
+// or member. Each table is copied by its own row order, so across tables a renamed reference meets a
+// copied row only when the row it names was copied into the same company; most child rows of a tail
+// dangle. A gate that needs joined statistics (children per parent) copies the children of the copied
+// parents itself. tenant_id becomes the tail company. Identity, serial and generated columns take
+// their defaults.
+//
+// Foreign keys and triggers are off for the session (session_replication_role = replica): the rows are
+// the statistics, not the graph. That is a session setting, so owner is one connection, never a pool.
+// The tables are analysed after, as the owner. The gate's give-back takes the rows back through
+// [Tail.Rows]; SeedTail fails the test when a table does not get Each rows per company.
+func SeedTail(t testing.TB, owner *pgx.Conn, tail Tail, tables ...string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), ownerWorkLimit)
 	defer cancel()
