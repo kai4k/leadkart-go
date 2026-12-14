@@ -117,6 +117,10 @@ func TestRequireProbes_OnlyAScalarEqualityFixesAKeyColumn(t *testing.T) {
 		"= ALL ($1)":                    {membershipsPlan("Index Scan", "tenant_memberships_pkey", "(id = ALL ($1))"), "without fixing id"},
 		"the prefix = ANY ($1)":         {membershipsPlan("Index Scan", "uq_memberships_tenant_id", "((tenant_id = ANY ($1)) AND (id = $2))"), "without fixing tenant_id"},
 		"the column = ANY, prefix = $1": {membershipsPlan("Index Scan", "uq_memberships_tenant_id", "((tenant_id = $1) AND (id = ANY ($2)))"), "without fixing id"},
+		// EXPLAIN (FORMAT JSON) prints the scanned relation's columns bare and another relation's qualified, so a
+		// qualified `m.id = ...` is not this read's column, whatever its name
+		"another relation's id = $3":        {membershipsPlan("Index Scan", "uq_memberships_tenant_id", "((tenant_id = $1) AND (id = ANY ($2)) AND (is_owner = (m.id = $3)))"), "without fixing id"},
+		"another relation's tenant_id = $1": {membershipsPlan("Index Scan", "uq_memberships_tenant_id", "((tenant_id = ANY ($1)) AND (id = $2) AND (is_owner = (m.tenant_id = $3)))"), "without fixing tenant_id"},
 	} {
 		f := &failures{TB: t}
 		membershipKeys.RequireProbes(f, tc.plan, name)

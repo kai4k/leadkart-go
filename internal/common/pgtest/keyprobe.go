@@ -161,9 +161,11 @@ func (k UniqueKeys) requireProbes(t testing.TB, plan, what string, everyRead boo
 
 // fixesByEquality reports whether an Index Cond fixes col by a scalar equality (`col = $1`, `col = m.id`): the one
 // value a probe reads. `col = ANY (...)` and `col = ALL (...)` compare col with an array, one key per element (a
-// multi-key read), so they fix nothing; nor does a range.
+// multi-key read), so they fix nothing; nor does a range. Only the bare column counts: EXPLAIN (FORMAT JSON), not
+// VERBOSE, prints the scanned relation's columns bare and another relation's qualified (`m.id`), so a qualified
+// `x.col = ...` in the same Index Cond is some other relation's column, whatever its name.
 func fixesByEquality(cond, col string) bool {
-	for _, m := range regexp.MustCompile(`\b`+regexp.QuoteMeta(col)+` = ((?:ANY|ALL) ?\()?`).FindAllStringSubmatch(cond, -1) {
+	for _, m := range regexp.MustCompile(`(?:^|[^.\w])`+regexp.QuoteMeta(col)+` = ((?:ANY|ALL) ?\()?`).FindAllStringSubmatch(cond, -1) {
 		if m[1] == "" {
 			return true
 		}
