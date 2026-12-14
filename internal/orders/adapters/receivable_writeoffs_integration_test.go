@@ -69,7 +69,7 @@ func TestReceivables_AWriteOffSettlesTheBalance(t *testing.T) {
 		Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: chequeID}))
 	charge := int64(250)
 	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
-	require.NoError(t, command.NewBounceChequeHandler(tx, cheques, adapters.NewPaymentRepository(pool, tx), adapters.NewOrderRepository(pool, tx), policy, time.Now, newPayID).
+	require.NoError(t, command.NewBounceChequeHandler(tx, cheques, adapters.NewPaymentRepository(pool, tx), adapters.NewOrderRepository(pool, tx), adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID).
 		Handle(ctx, command.BounceChequeCommand{TenantID: tid, ChequeID: chequeID, Reason: cheque.ReasonInsufficientFunds, CustomerChargePaise: &charge}))
 
 	got, err := balances.ReceivableOf(ctx, tid, invID.String())

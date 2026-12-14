@@ -94,14 +94,15 @@ func (r *PaymentRepository) GetByID(ctx context.Context, tenantID tenant.ID, id 
 	return out, nil
 }
 
-// ListByOrder returns the order's payments in receipt order.
+// ListByOrder returns the order's payments in receipt order. It joins the caller's transaction when there is one (a
+// cheque token reads them under the order's lock): a second connection inside a transaction is the trap ADR 0072 named.
 func (r *PaymentRepository) ListByOrder(ctx context.Context, tenantID tenant.ID, orderID order.ID) ([]*payment.Payment, error) {
 	oid, err := uuid.Parse(orderID.String())
 	if err != nil {
 		return nil, fmt.Errorf("orders repo: parse order id %q: %w", orderID, err)
 	}
 	var out []*payment.Payment
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		rows, gerr := r.q.WithTx(tx).ListPaymentsByOrder(ctx, pgconv.PgUUID(oid))
 		if gerr != nil {
 			return fmt.Errorf("orders repo: list payments: %w", gerr)

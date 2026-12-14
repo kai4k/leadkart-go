@@ -20,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment/paymenttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
+	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
 type chequeRig struct {
@@ -31,11 +32,13 @@ type chequeRig struct {
 	cheques  *chequetest.FakeRepository
 	payments *paymenttest.FakeRepository
 	slips    *depositsliptest.FakeRepository
-	today    time.Time
-	record   command.RecordChequeHandler
-	deposit  command.DepositChequeHandler
-	clear    command.ClearChequeHandler
-	bounce   command.BounceChequeHandler
+	// events is the outbox of the money transactions (the paid and returned cheque lines)
+	events  *fakeEnqueuer
+	today   time.Time
+	record  command.RecordChequeHandler
+	deposit command.DepositChequeHandler
+	clear   command.ClearChequeHandler
+	bounce  command.BounceChequeHandler
 	// represent takes a bounced cheque back into hand
 	represent command.RepresentChequeHandler
 }
@@ -45,7 +48,7 @@ func newChequeRig(t *testing.T) *chequeRig {
 	r := &chequeRig{
 		tid: tenant.ID(uuid.NewString()), actor: membership.ID(uuid.NewString()), lead: uuid.NewString(),
 		orders: ordertest.NewFakeRepository(), cheques: chequetest.NewFakeRepository(), payments: paymenttest.NewFakeRepository(),
-		slips: depositsliptest.NewFakeRepository(),
+		slips: depositsliptest.NewFakeRepository(), events: &fakeEnqueuer{},
 		today: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC),
 	}
 	o, err := order.New(order.NewInput{NumberSeq: 1, ID: order.ID(uuid.NewString()), TenantID: r.tid,
@@ -62,8 +65,8 @@ func newChequeRig(t *testing.T) *chequeRig {
 	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
 	company := terms30()
 	company.bounceCharge = 5000
-	r.clear = command.NewClearChequeHandler(fakeUoW{}, r.cheques, r.payments, r.orders, terms30(), clock, newPayID)
-	r.bounce = command.NewBounceChequeHandler(fakeUoW{}, r.cheques, r.payments, r.orders, company, clock, newPayID)
+	r.clear = command.NewClearChequeHandler(fakeUoW{}, r.cheques, r.payments, r.events, terms30(), clock, newPayID)
+	r.bounce = command.NewBounceChequeHandler(fakeUoW{}, r.cheques, r.payments, r.orders, r.events, company, clock, newPayID)
 	r.represent = command.NewRepresentChequeHandler(r.cheques, terms30(), clock)
 	return r
 }
@@ -154,7 +157,7 @@ func TestCheque_BounceAfterClearanceReversesThePayments(t *testing.T) {
 		kinds[p.Kind()] += p.AmountPaise()
 		require.Equal(t, 1, p.ChequePresentation())
 	}
-	require.EqualValues(t, 60000, kinds[payment.KindToken], "the order had no token payment yet, so the cheque paid it")
+	require.EqualValues(t, 60000, kinds[payment.KindFull], "a cleared cheque line is a full payment")
 	require.EqualValues(t, 60000, kinds[payment.KindChequeReturn], "the reversal is the same amount, positive, kind cheque_return")
 
 	require.NoError(t, r.represent.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
@@ -166,52 +169,63 @@ func TestCheque_BounceAfterClearanceReversesThePayments(t *testing.T) {
 	for _, p := range got {
 		if p.ChequePresentation() == 2 {
 			second++
-			require.Equal(t, payment.KindToken, p.Kind(), "the bounce took the token back, so the second clearance pays it again")
+			require.Equal(t, payment.KindFull, p.Kind())
 		}
 	}
 	require.Equal(t, 1, second)
 }
 
-// An allocation to an order with no token payment yet is a TOKEN payment: clearing the cheque moves the
-// order from quotation_approved to token_paid, like the token route does.
-func TestCheque_ClearingATokenChequeAdvancesTheOrder(t *testing.T) {
+// A money write moves no order (one aggregate per transaction): clearing a cheque over two orders writes one full
+// payment per line and records one orders.order_paid_by_cheque.v1 per line in the same transaction; the orders, one of
+// them still waiting for its token, are untouched until they take the event in their own transaction.
+func TestClearCheque_WritesFullAndPublishesOnePaidEventPerLine(t *testing.T) {
 	t.Parallel()
 	r := newChequeRig(t)
-	id, err := r.record.Handle(t.Context(), r.newCmd("004525", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 25000}))
+	second := r.addOrder(t)
+	id, err := r.record.Handle(t.Context(), r.newCmd("004525",
+		command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 25000}, command.AllocationInput{OrderID: second.String(), AmountPaise: 75000}))
 	require.NoError(t, err)
 	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
-	o, _ := r.orders.GetByID(t.Context(), r.tid, r.orderID)
-	require.Equal(t, order.StateQuotationApproved, o.State(), "a cheque in the bank does not pay the token")
+	require.Empty(t, r.paidEvents(), "a cheque in the bank pays nothing")
+	drained := len(r.orders.DrainedEvents)
 
 	require.NoError(t, r.clear.Handle(t.Context(), command.ClearChequeCommand{TenantID: r.tid, ChequeID: id, By: r.actor}))
-	o, _ = r.orders.GetByID(t.Context(), r.tid, r.orderID)
-	require.Equal(t, order.StateTokenPaid, o.State())
-	got, _ := r.payments.ListByOrder(t.Context(), r.tid, r.orderID)
-	require.Len(t, got, 1)
-	require.Equal(t, payment.KindToken, got[0].Kind())
-}
+	paid := r.paidEvents()
+	require.Len(t, paid, 2)
+	byOrder := map[string]integrationevents.OrderPaidByChequeV1{}
+	for _, e := range paid {
+		byOrder[e.OrderID] = e
+	}
+	for oid, amount := range map[order.ID]int64{r.orderID: 25000, second: 75000} {
+		got, err := r.payments.ListByOrder(t.Context(), r.tid, oid)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		require.Equal(t, payment.KindFull, got[0].Kind(), "a cleared line is always a full payment")
+		e := byOrder[oid.String()]
+		require.Equal(t, got[0].ID().String(), e.PaymentID, "the event names the payment the line wrote")
+		require.Equal(t, id.String(), e.ChequeID)
+		require.Equal(t, 1, e.Presentation)
+		require.Equal(t, amount, e.AmountPaise)
+		require.Equal(t, r.tid.String(), e.TenantIDClaim.String())
+		require.Equal(t, r.actor.String(), e.ByMembershipID)
+		require.False(t, e.PaidAtUTC.IsZero())
+		o, err := r.orders.GetByID(t.Context(), r.tid, oid)
+		require.NoError(t, err)
+		require.Equal(t, order.StateQuotationApproved, o.State(), "the orders are untouched")
+	}
+	require.Len(t, r.orders.DrainedEvents, drained, "no order event in the money transaction")
 
-// A TOKEN cheque that bounces after clearance takes the token back: the order leaves token_paid for
-// quotation_approved, and clearing the re-presented cheque advances it again.
-func TestCheque_TokenChequeBouncingAfterClearanceReopensTheToken(t *testing.T) {
-	t.Parallel()
-	r := newChequeRig(t)
-	id, err := r.record.Handle(t.Context(), r.newCmd("004526", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 25000}))
-	require.NoError(t, err)
-	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
-	require.NoError(t, r.clear.Handle(t.Context(), command.ClearChequeCommand{TenantID: r.tid, ChequeID: id, By: r.actor}))
-	o, _ := r.orders.GetByID(t.Context(), r.tid, r.orderID)
-	require.Equal(t, order.StateTokenPaid, o.State())
-
+	// the bounce takes each line back and records one returned event per line, naming the cleared payment
 	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds, By: r.actor}))
-	o, _ = r.orders.GetByID(t.Context(), r.tid, r.orderID)
-	require.Equal(t, order.StateQuotationApproved, o.State(), "the token was taken back")
-
-	require.NoError(t, r.represent.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
-	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
-	require.NoError(t, r.clear.Handle(t.Context(), command.ClearChequeCommand{TenantID: r.tid, ChequeID: id, By: r.actor}))
-	o, _ = r.orders.GetByID(t.Context(), r.tid, r.orderID)
-	require.Equal(t, order.StateTokenPaid, o.State(), "the second clearance pays the token again")
+	returned := r.returnedEvents()
+	require.Len(t, returned, 2)
+	for _, e := range returned {
+		require.Equal(t, byOrder[e.OrderID].PaymentID, e.PaymentID)
+		require.Equal(t, id.String(), e.ChequeID)
+		require.Equal(t, 1, e.Presentation)
+		require.False(t, e.ReturnedAtUTC.IsZero())
+	}
+	require.Len(t, r.orders.DrainedEvents, drained, "the bounce moves no order either")
 }
 
 // A cheque that paid the balance of an order already past its token leaves the order's state alone.
@@ -256,7 +270,7 @@ func TestCheque_ClearedRestIsAllocatedAndPaidAtOnce(t *testing.T) {
 
 	second := r.addOrder(t)
 	other := membership.ID(uuid.NewString())
-	set := command.NewSetChequeAllocationsHandler(fakeUoW{}, r.cheques, r.payments, r.orders, terms30(), r.clock(), func() payment.ID { return payment.ID(uuid.NewString()) })
+	set := command.NewSetChequeAllocationsHandler(fakeUoW{}, r.cheques, r.payments, r.orders, r.events, terms30(), r.clock(), func() payment.ID { return payment.ID(uuid.NewString()) })
 	require.ErrorIs(t, set.Handle(t.Context(), command.SetChequeAllocationsCommand{TenantID: r.tid, ChequeID: id, By: other,
 		Allocations: []command.AllocationInput{{OrderID: r.orderID.String(), AmountPaise: 50000}}}), cheque.ErrClearedLineFixed)
 	require.NoError(t, set.Handle(t.Context(), command.SetChequeAllocationsCommand{TenantID: r.tid, ChequeID: id, By: other,

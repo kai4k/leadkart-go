@@ -1,0 +1,97 @@
+package order
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+)
+
+// TokenKind names what paid an order's token: a receipt earmarked to it (the token saga) or a cleared cheque line.
+type TokenKind string
+
+// The token kinds. Wire-stable: the column the ref is stored in follows the kind.
+const (
+	TokenReceipt       TokenKind = "receipt"
+	TokenChequePayment TokenKind = "cheque_payment"
+)
+
+// TokenRef names the money that paid an order's token: the receipt, or the cheque line's payment. An order takes one
+// token, by its ref, so a redelivered token is known and a second one is refused.
+type TokenRef struct {
+	Kind TokenKind
+	ID   string
+}
+
+// IsZero reports whether the ref is unset (no token, or a token taken by hand, which names no money).
+func (r TokenRef) IsZero() bool { return r.Kind == "" && r.ID == "" }
+
+func (r TokenRef) validate() error {
+	if r.Kind != TokenReceipt && r.Kind != TokenChequePayment {
+		return fmt.Errorf("%w: token kind %q", ErrInvalid, r.Kind)
+	}
+	if r.ID == "" {
+		return fmt.Errorf("%w: token ref id required", ErrInvalid)
+	}
+	return nil
+}
+
+// TokenRef returns the money that paid the order's token, and false when there is none (no token yet, or one
+// taken by hand).
+func (o *Order) TokenRef() (TokenRef, bool) { return o.tokenRef, !o.tokenRef.IsZero() }
+
+// RecordToken takes ref as the order's token: quotation_approved → token_paid, remembering the ref. The same ref again
+// is a no-op (a redelivery); a token_paid order with another ref, or one taken by hand, is [ErrTokenAlreadyRecorded];
+// a cancelled order is [ErrCancelled]; any other state is [ErrNotAwaitingToken].
+func (o *Order) RecordToken(ref TokenRef, actor membership.ID, now time.Time) error {
+	if taken, err := tokenTaken(o.state, o.tokenRef, ref); taken || err != nil {
+		return err
+	}
+	if err := o.advance(StateTokenPaid, actor, now); err != nil {
+		return err
+	}
+	o.tokenRef = ref
+	return nil
+}
+
+// tokenTaken decides a token of ref for an order in state holding held: true when it is already taken (the same ref, a
+// redelivery), an error when the order refuses it, and false with no error when the order is waiting for it.
+func tokenTaken(state State, held, ref TokenRef) (bool, error) {
+	if err := ref.validate(); err != nil {
+		return false, err
+	}
+	switch state {
+	case StateQuotationApproved:
+		return false, nil
+	case StateTokenPaid:
+		if held == ref {
+			return true, nil
+		}
+		return false, ErrTokenAlreadyRecorded
+	case StateCancelled:
+		return false, ErrCancelled
+	}
+	return false, fmt.Errorf("%w: the order is %s", ErrNotAwaitingToken, state)
+}
+
+// ReopenToken takes the token ref paid back: token_paid → quotation_approved, clearing the ref, when the money that
+// paid it was returned (a cheque that bounced after it cleared). Any other state, or a token paid by other money, is
+// left alone and false is returned.
+func (o *Order) ReopenToken(ref TokenRef, actor membership.ID, now time.Time) (bool, error) {
+	if o.state != StateTokenPaid || ref.IsZero() || o.tokenRef != ref {
+		return false, nil
+	}
+	if actor == "" {
+		return false, fmt.Errorf("%w: actor required", ErrInvalid)
+	}
+	if now.IsZero() {
+		return false, fmt.Errorf("%w: now required", ErrInvalid)
+	}
+	o.state = StateQuotationApproved
+	o.tokenRef = TokenRef{}
+	o.recordEvent(AdvancedEvent{
+		OrderID: o.id, TenantID: o.tenantID, PriorState: StateTokenPaid, NewState: StateQuotationApproved,
+		TransitionedAt: now, TransitionedByMembership: actor,
+	})
+	return true, nil
+}

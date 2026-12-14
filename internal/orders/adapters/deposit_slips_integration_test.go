@@ -70,7 +70,7 @@ func TestDepositSlip_LifecycleAndTheOneOpenSlipRule(t *testing.T) {
 
 	create := command.NewCreateDepositSlipHandler(tx, slips, cheques, fixedBank{id: bank}, adapters.NewDocumentNumberAllocator(pool), time.Now, func() depositslip.ID { return depositslip.ID(uuid.NewString()) })
 	deposit := command.NewDepositSlipHandler(tx, slips, cheques, policy, time.Now)
-	clear := command.NewClearDepositSlipHandler(tx, slips, command.NewClearChequeHandler(tx, cheques, payments, orders, policy, time.Now, func() payment.ID { return payment.ID(uuid.NewString()) }))
+	clear := command.NewClearDepositSlipHandler(tx, slips, command.NewClearChequeHandler(tx, cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, func() payment.ID { return payment.ID(uuid.NewString()) }))
 
 	id, err := create.Handle(ctx, command.CreateDepositSlipCommand{TenantID: tid, BankAccountID: bank, ChequeIDs: []string{a.String(), b.String()}, By: actor})
 	require.NoError(t, err)

@@ -31,6 +31,8 @@ import (
 //	dispatch.consignment_dispatch_requested.v1 → the dispatch decision (locks the order, asks Inventory)
 //	inventory.order_stock_shipped.v1  → the order dispatched
 //	inventory.order_stock_ship_refused.v1 → the order back to invoiced
+//	orders.order_paid_by_cheque.v1    → a waiting order takes the cleared cheque line as its token
+//	orders.cheque_payment_returned.v1 → the order gives back the token that line paid
 func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
 	ordersOrderRepo := ordersadapters.NewOrderRepository(pool, tx)
@@ -82,12 +84,19 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 		func() string { return ids.NewV7().String() }, ids.NewV7)
 	ordersHeldRowsReleasedSub := orderssubscribers.NewHeldRowsReleasedSubscriber(&ordersImportAccounts, &ordersImportReceivables, logger)
 
+	// The cheque token (apply credit plan 2 T2): a money write never moves an order; the order takes a cleared cheque line
+	// as its token, or gives it back, in its own transaction.
+	ordersChequeTokenSub := orderssubscribers.NewChequeTokenSubscriber(
+		orderscommand.NewTakeChequeTokenHandler(tx, ordersOrderRepo, ordersadapters.NewPaymentRepository(pool, tx), time.Now),
+		orderscommand.NewReturnChequeTokenHandler(ordersOrderRepo, time.Now))
+
 	// Orders: the receivable scan raises the due-soon and overdue alerts (design invoice-due-dates).
 	if err := river.AddWorkerSafely(workers, ordersjobs.NewReceivableScanWorker(ordersadapters.NewReceivableScanRepository(pool, tx), ordersPolicyReplica, logger, time.Now)); err != nil {
 		return moduleWiring{}, fmt.Errorf("register orders receivable scan worker: %w", err)
 	}
 	return moduleWiring{
-		handlers:  append(orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub, ordersHeldRowsReleasedSub), orderssubscribers.DispatchSagaHandlers(ordersDispatchSagaSub)...),
+		handlers: append(append(orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub, ordersHeldRowsReleasedSub),
+			orderssubscribers.DispatchSagaHandlers(ordersDispatchSagaSub)...), orderssubscribers.ChequeTokenHandlers(ordersChequeTokenSub)...),
 		periodics: []*river.PeriodicJob{ordersjobs.ReceivableScanPeriodicJob()},
 	}, nil
 }

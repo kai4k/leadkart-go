@@ -91,7 +91,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 	// Company settings own the bank accounts a slip is paid into; Orders cannot read that schema, so the
 	// composition root binds the port to the company settings query.
 	bankAccountQuery := companysettingsquery.NewGetBankAccountHandler(companysettingsadapters.NewBankAccountRepository(pool, tx))
-	clearCheque := orderscommand.NewClearChequeHandler(tx, cheques, payments, orders, policyReplica, now, newPaymentID)
+	clearCheque := orderscommand.NewClearChequeHandler(tx, cheques, payments, enqueuer, policyReplica, now, newPaymentID)
 
 	// Which orders a caller sees follows the lead's assignee and the reporting hierarchy
 	// (leadscope, ADR 0075); both live in other modules, so the composition root answers them.
@@ -162,10 +162,10 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 
 			RecordCheque:         orderscommand.NewRecordChequeHandler(cheques, orders, policyReplica, now, newChequeID),
 			RecordChequeSeries:   orderscommand.NewRecordChequeSeriesHandler(tx, cheques, orders, policyReplica, now, newChequeID),
-			SetChequeAllocations: orderscommand.NewSetChequeAllocationsHandler(tx, cheques, payments, orders, policyReplica, now, newPaymentID),
+			SetChequeAllocations: orderscommand.NewSetChequeAllocationsHandler(tx, cheques, payments, orders, enqueuer, policyReplica, now, newPaymentID),
 			DepositCheque:        orderscommand.NewDepositChequeHandler(tx, cheques, depositSlips, policyReplica, now),
 			ClearCheque:          clearCheque,
-			BounceCheque:         orderscommand.NewBounceChequeHandler(tx, cheques, payments, orders, policyReplica, now, newPaymentID),
+			BounceCheque:         orderscommand.NewBounceChequeHandler(tx, cheques, payments, orders, enqueuer, policyReplica, now, newPaymentID),
 			RepresentCheque:      orderscommand.NewRepresentChequeHandler(cheques, policyReplica, now),
 			ReturnCheque:         orderscommand.NewReturnChequeHandler(tx, cheques, depositSlips, policyReplica, now),
 			ChequeNotice:         orderscommand.NewChequeNoticeHandler(cheques, policyReplica, now),

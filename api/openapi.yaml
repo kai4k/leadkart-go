@@ -15500,7 +15500,7 @@ components:
       properties:
         id:                 { type: string, format: uuid }
         order_id:           { type: string, format: uuid }
-        kind:               { type: string, enum: [token, full, refund, cheque_return], description: '`cheque_return` is a cleared cheque that came back late; it counts negative and is written by the cheque bounce, never recorded by hand.' }
+        kind:               { type: string, enum: [token, full, refund, cheque_return], description: 'A cleared cheque line is always `full`; an order waiting for its token takes it as its token a moment after the clearance (by event). `cheque_return` is a cleared cheque that came back late; it counts negative and is written by the cheque bounce, never recorded by hand.' }
         method:             { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline] }
         amount_paise:       { type: integer, format: int64 }
         external_reference: { type: string }

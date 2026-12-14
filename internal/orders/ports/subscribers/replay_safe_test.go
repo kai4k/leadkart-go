@@ -38,3 +38,17 @@ func TestDispatchSagaHandlers_AreReplaySafe(t *testing.T) {
 	require.Equal(t, "orders.subscribers.OrderStockShipRefused", subscribers.HandlerOrderStockShipRefused)
 	require.Empty(t, subscribers.DispatchSagaHandlers(nil))
 }
+
+// Apply credit plan 2 T2 (F5, F12): both cheque token handlers are replay-safe once the take checks, under the order's
+// lock, that the line was not returned; the return reopens only the token that very payment paid.
+func TestChequeTokenHandlers_AreReplaySafe(t *testing.T) {
+	t.Parallel()
+	handlers := subscribers.ChequeTokenHandlers(&subscribers.ChequeTokenSubscriber{})
+
+	require.ElementsMatch(t,
+		[]string{subscribers.HandlerTakeChequeToken, subscribers.HandlerReturnChequeToken},
+		messaging.ReplaySafeHandlerNames(handlers))
+	require.Equal(t, "orders.subscribers.TakeChequeToken", subscribers.HandlerTakeChequeToken)
+	require.Equal(t, "orders.subscribers.ReturnChequeToken", subscribers.HandlerReturnChequeToken)
+	require.Empty(t, subscribers.ChequeTokenHandlers(nil))
+}

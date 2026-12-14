@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -16,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
 // ErrAllocationOrder is returned when an allocation names an order that is not the cheque
@@ -291,10 +294,10 @@ type SetChequeAllocationsHandler struct {
 }
 
 // NewSetChequeAllocationsHandler wires the handler.
-func NewSetChequeAllocationsHandler(uow pg.UnitOfWork, cheques cheque.Repository, payments payment.Repository, orders order.Repository, terms InvoiceTermsReader, now func() time.Time, newPaymentID func() payment.ID) SetChequeAllocationsHandler {
+func NewSetChequeAllocationsHandler(uow pg.UnitOfWork, cheques cheque.Repository, payments payment.Repository, orders order.Repository, events OutboxEnqueuer, terms InvoiceTermsReader, now func() time.Time, newPaymentID func() payment.ID) SetChequeAllocationsHandler {
 	return SetChequeAllocationsHandler{
 		uow: uow, cheques: cheques, orders: orders,
-		pay: clearanceWriter{payments: payments, orders: orders, newPayID: newPaymentID}, clock: newChequeClock(terms, now),
+		pay: newClearanceWriter(payments, events, newPaymentID), clock: newChequeClock(terms, now),
 	}
 }
 
@@ -430,9 +433,9 @@ func (h DepositChequeHandler) Handle(ctx context.Context, cmd ChequeDayCommand) 
 // ClearChequeHandler marks a deposited cheque as money: it writes one payment per allocation in
 // the same transaction as the state change (orders.cheques.reconcile).
 //
-// An allocation to an order that has not yet had its token payment (quotation_approved) is a TOKEN
-// payment: it runs the order's token transition (quotation_approved to token_paid) like the token
-// route does. Every other allocation is a balance payment.
+// A money write moves no order (one aggregate per transaction, owner 2026-12-15): every cleared line is a full
+// payment, and the transaction records one orders.order_paid_by_cheque.v1 per line. An order still waiting for its
+// token takes the line as its token in its own transaction ([TakeChequeTokenHandler]).
 type ClearChequeHandler struct {
 	uow     pg.UnitOfWork
 	cheques cheque.Repository
@@ -441,37 +444,38 @@ type ClearChequeHandler struct {
 }
 
 // NewClearChequeHandler wires the handler.
-func NewClearChequeHandler(uow pg.UnitOfWork, cheques cheque.Repository, payments payment.Repository, orders order.Repository, terms InvoiceTermsReader, now func() time.Time, newPaymentID func() payment.ID) ClearChequeHandler {
-	return ClearChequeHandler{uow: uow, cheques: cheques, pay: clearanceWriter{payments: payments, orders: orders, newPayID: newPaymentID}, clock: newChequeClock(terms, now)}
+func NewClearChequeHandler(uow pg.UnitOfWork, cheques cheque.Repository, payments payment.Repository, events OutboxEnqueuer, terms InvoiceTermsReader, now func() time.Time, newPaymentID func() payment.ID) ClearChequeHandler {
+	return ClearChequeHandler{uow: uow, cheques: cheques, pay: newClearanceWriter(payments, events, newPaymentID), clock: newChequeClock(terms, now)}
 }
 
-// clearanceWriter writes the payments a cleared cheque makes: one per allocated line.
+// clearanceWriter writes the payments a cleared cheque makes: one full payment per allocated line, each with its
+// orders.order_paid_by_cheque.v1.
 type clearanceWriter struct {
 	payments payment.Repository
-	orders   order.Repository
+	events   OutboxEnqueuer
 	newPayID func() payment.ID
+}
+
+func newClearanceWriter(payments payment.Repository, events OutboxEnqueuer, newPaymentID func() payment.ID) clearanceWriter {
+	if events == nil {
+		panic("command: the cheque clearance needs the outbox (the paid events)")
+	}
+	return clearanceWriter{payments: payments, events: events, newPayID: newPaymentID}
 }
 
 // write writes the payments of lines of cheque c (all its lines when it just cleared; the lines added to
 // its unallocated rest after clearance), orders in id order so two cheques over the same orders queue
-// instead of deadlocking.
+// instead of deadlocking, and records one paid event per line in the same transaction.
 func (h clearanceWriter) write(ctx context.Context, tid tenant.ID, c *cheque.Cheque, lines []cheque.Allocation, by membership.ID, received, now time.Time) error {
+	tenantUUID, err := uuid.Parse(tid.String())
+	if err != nil {
+		return fmt.Errorf("parse the tenant id: %w", err)
+	}
 	allocs := slices.Clone(lines)
 	slices.SortFunc(allocs, func(a, b cheque.Allocation) int { return strings.Compare(a.OrderID, b.OrderID) })
 	for _, a := range allocs {
-		// the order row is locked first (every payment writer takes it): a token allocation advances it
-		kind := payment.KindFull
-		if err := h.orders.UpdateByID(ctx, tid, order.ID(a.OrderID), func(o *order.Order) (bool, error) {
-			if o.State() != order.StateQuotationApproved {
-				return false, nil
-			}
-			kind = payment.KindToken
-			return true, o.RecordTokenPayment(by, now)
-		}); err != nil {
-			return fmt.Errorf("read or advance the order a cheque pays: %w", err)
-		}
 		p, err := payment.New(payment.NewInput{
-			ID: h.newPayID(), TenantID: tid, OrderID: order.ID(a.OrderID), Kind: kind,
+			ID: h.newPayID(), TenantID: tid, OrderID: order.ID(a.OrderID), Kind: payment.KindFull,
 			Method: payment.MethodCheque, AmountPaise: a.AmountPaise, Notes: "Cheque " + c.Number() + ", " + c.DraweeBank(),
 			ReceivedAt: received, RecordedAt: now, RecordedByMembership: by, ChequeID: c.ID().String(), ChequePresentation: c.Presentations(),
 		})
@@ -480,6 +484,12 @@ func (h clearanceWriter) write(ctx context.Context, tid tenant.ID, c *cheque.Che
 		}
 		if err := h.payments.Add(ctx, p); err != nil {
 			return err
+		}
+		if err := h.events.EnqueueInTx(ctx, integrationevents.OrderPaidByChequeV1{
+			TenantIDClaim: tenantUUID, OrderID: a.OrderID, PaymentID: p.ID().String(), ChequeID: c.ID().String(),
+			Presentation: c.Presentations(), AmountPaise: a.AmountPaise, ByMembershipID: by.String(), PaidAtUTC: now,
+		}); err != nil {
+			return fmt.Errorf("record the paid cheque line: %w", err)
 		}
 	}
 	return nil
@@ -566,14 +576,18 @@ type BounceChequeHandler struct {
 	cheques  cheque.Repository
 	payments payment.Repository
 	orders   order.Repository
+	events   OutboxEnqueuer
 	policy   ChequePolicyReader
 	clock    chequeClock
 	newPayID func() payment.ID
 }
 
 // NewBounceChequeHandler wires the handler.
-func NewBounceChequeHandler(uow pg.UnitOfWork, cheques cheque.Repository, payments payment.Repository, orders order.Repository, policy ChequePolicyReader, now func() time.Time, newPaymentID func() payment.ID) BounceChequeHandler {
-	return BounceChequeHandler{uow: uow, cheques: cheques, payments: payments, orders: orders, policy: policy, clock: newChequeClock(policy, now), newPayID: newPaymentID}
+func NewBounceChequeHandler(uow pg.UnitOfWork, cheques cheque.Repository, payments payment.Repository, orders order.Repository, events OutboxEnqueuer, policy ChequePolicyReader, now func() time.Time, newPaymentID func() payment.ID) BounceChequeHandler {
+	if events == nil {
+		panic("command: the cheque bounce needs the outbox (the returned events)")
+	}
+	return BounceChequeHandler{uow: uow, cheques: cheques, payments: payments, orders: orders, events: events, policy: policy, clock: newChequeClock(policy, now), newPayID: newPaymentID}
 }
 
 // Handle records the return facts; the legal clock is derived from them on read.
@@ -670,30 +684,23 @@ func (h BounceChequeHandler) customerCharge(ctx context.Context, cmd BounceChequ
 }
 
 // reverseClearance writes one cheque_return payment per allocation of the presentation that cleared,
-// in order id order (the clearance's own order).
+// in order id order (the clearance's own order), and records one orders.cheque_payment_returned.v1 per line naming
+// the cleared payment it takes back: an order whose token that payment paid gives it back in its own transaction
+// ([ReturnChequeTokenHandler]). The money write moves no order.
 func (h BounceChequeHandler) reverseClearance(ctx context.Context, cmd BounceChequeCommand, c *cheque.Cheque, allocs []cheque.Allocation, presentation int, on, now time.Time) error {
+	tenantUUID, err := uuid.Parse(cmd.TenantID.String())
+	if err != nil {
+		return fmt.Errorf("parse the tenant id: %w", err)
+	}
 	slices.SortFunc(allocs, func(a, b cheque.Allocation) int { return strings.Compare(a.OrderID, b.OrderID) })
 	received := on
 	if received.After(now) {
 		received = now
 	}
 	for _, a := range allocs {
-		// the order row is locked first (every payment writer takes it). When this presentation's payment
-		// was the TOKEN, the order leaves token_paid again.
-		paid, err := h.payments.ListByOrder(ctx, cmd.TenantID, order.ID(a.OrderID))
+		cleared, err := h.clearedPayment(ctx, cmd.TenantID, order.ID(a.OrderID), c.ID(), presentation)
 		if err != nil {
-			return fmt.Errorf("read the payments a cheque made: %w", err)
-		}
-		wasToken := slices.ContainsFunc(paid, func(p *payment.Payment) bool {
-			return p.Kind() == payment.KindToken && p.ChequeID() == c.ID().String() && p.ChequePresentation() == presentation
-		})
-		if err := h.orders.UpdateByID(ctx, cmd.TenantID, order.ID(a.OrderID), func(o *order.Order) (bool, error) {
-			if !wasToken {
-				return false, nil
-			}
-			return o.ReopenToken(cmd.By, now)
-		}); err != nil {
-			return fmt.Errorf("take back the token an order was paid: %w", err)
+			return err
 		}
 		p, err := payment.New(payment.NewInput{
 			ID: h.newPayID(), TenantID: cmd.TenantID, OrderID: order.ID(a.OrderID), Kind: payment.KindChequeReturn,
@@ -706,8 +713,29 @@ func (h BounceChequeHandler) reverseClearance(ctx context.Context, cmd BounceChe
 		if err := h.payments.Add(ctx, p); err != nil {
 			return err
 		}
+		if err := h.events.EnqueueInTx(ctx, integrationevents.ChequePaymentReturnedV1{
+			TenantIDClaim: tenantUUID, OrderID: a.OrderID, PaymentID: cleared.String(), ChequeID: c.ID().String(),
+			Presentation: presentation, ByMembershipID: cmd.By.String(), ReturnedAtUTC: now,
+		}); err != nil {
+			return fmt.Errorf("record the returned cheque line: %w", err)
+		}
 	}
 	return nil
+}
+
+// clearedPayment is the payment the cleared presentation of cheque id wrote to the order (one per order: a cheque
+// allocates an order once). None is a broken ledger, never a refusal.
+func (h BounceChequeHandler) clearedPayment(ctx context.Context, tid tenant.ID, oid order.ID, id cheque.ID, presentation int) (payment.ID, error) {
+	paid, err := h.payments.ListByOrder(ctx, tid, oid)
+	if err != nil {
+		return "", fmt.Errorf("read the payments a cheque made: %w", err)
+	}
+	for _, p := range paid {
+		if p.ChequeID() == id.String() && p.ChequePresentation() == presentation && p.Kind() != payment.KindChequeReturn {
+			return p.ID(), nil
+		}
+	}
+	return "", fmt.Errorf("orders cheque: the cleared payment of cheque %s presentation %d on order %s is missing", id, presentation, oid)
 }
 
 // RepresentChequeHandler takes a bounced cheque back into hand (orders.cheques.reconcile).

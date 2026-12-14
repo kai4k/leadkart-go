@@ -40,10 +40,17 @@ var ErrInvalid = errors.New("order: invalid")
 // MaxCancellationReasonChars mirrors the CHECK on orders.orders.cancellation_reason.
 const MaxCancellationReasonChars = 1000
 
-// ErrTokenAlreadyRecorded is returned by [Order.RecordTokenPayment]'s callers
-// that must not record a second token receipt: the order is already past
-// quotation_approved because its token was taken. Map to HTTP 409.
+// ErrTokenAlreadyRecorded is returned by [Order.RecordToken] for a token_paid order whose token is other money (or
+// was taken by hand), and by [Order.RecordTokenPayment]'s callers that must not record a second token receipt: the
+// order is already past quotation_approved because its token was taken. Map to HTTP 409.
 var ErrTokenAlreadyRecorded = errors.New("order: token payment already recorded")
+
+// ErrCancelled is returned by [Order.RecordToken] for a cancelled order: it takes no token.
+var ErrCancelled = errors.New("order: the order is cancelled")
+
+// ErrNotAwaitingToken is returned by [Order.RecordToken] for an order past its token (confirmed or later) that never
+// took this one: its token was settled another way.
+var ErrNotAwaitingToken = errors.New("order: the order is not waiting for its token")
 
 // ErrInvalidTransition is returned for a mutator against a terminal state or an
 // illegal (cur, target) edge. Map to HTTP 409.
@@ -107,6 +114,9 @@ type Order struct {
 	creditOverrideBy     membership.ID
 	creditOverrideReason string
 	creditOverrideAt     *time.Time
+
+	// tokenRef is the money that paid the token (zero: no token yet, or one taken by hand).
+	tokenRef TokenRef
 
 	events []Event
 }
@@ -267,6 +277,8 @@ type Snapshot struct {
 	CreditOverrideBy      membership.ID
 	CreditOverrideReason  string
 	CreditOverrideAt      *time.Time
+	// TokenRef is the money that paid the token, zero when there is none.
+	TokenRef TokenRef
 }
 
 // UnmarshalFromDB rehydrates the aggregate without re-validating. Adapter only.
@@ -300,6 +312,7 @@ func UnmarshalFromDB(s Snapshot) *Order {
 		creditOverrideBy:      s.CreditOverrideBy,
 		creditOverrideReason:  s.CreditOverrideReason,
 		creditOverrideAt:      s.CreditOverrideAt,
+		tokenRef:              s.TokenRef,
 	}
 }
 
@@ -414,27 +427,6 @@ func (o *Order) CancellationReason() string { return o.cancellationReason }
 // RecordTokenPayment transitions quotation_approved → token_paid. Idempotent on self.
 func (o *Order) RecordTokenPayment(actor membership.ID, now time.Time) error {
 	return o.advance(StateTokenPaid, actor, now)
-}
-
-// ReopenToken takes a token payment back: token_paid → quotation_approved, when the cheque that paid
-// the token bounced after it cleared. Any other state is left alone (the order has moved on, or never
-// had the token) and false is returned.
-func (o *Order) ReopenToken(actor membership.ID, now time.Time) (bool, error) {
-	if o.state != StateTokenPaid {
-		return false, nil
-	}
-	if actor == "" {
-		return false, fmt.Errorf("%w: actor required", ErrInvalid)
-	}
-	if now.IsZero() {
-		return false, fmt.Errorf("%w: now required", ErrInvalid)
-	}
-	o.state = StateQuotationApproved
-	o.recordEvent(AdvancedEvent{
-		OrderID: o.id, TenantID: o.tenantID, PriorState: StateTokenPaid, NewState: StateQuotationApproved,
-		TransitionedAt: now, TransitionedByMembership: actor,
-	})
-	return true, nil
 }
 
 // Confirm transitions token_paid → confirmed, stamping confirmedAt. Idempotent

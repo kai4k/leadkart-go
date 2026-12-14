@@ -156,11 +156,17 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 		orderscommand.NewConfirmDispatchHandler(tx, orderRepo, dispatchRequests, dispatchOutbox, time.Now),
 		orderscommand.NewReverseDispatchHandler(tx, orderRepo, dispatchRequests, dispatchOutbox, time.Now))
 
+	// The cheque token: a cleared cheque line is the order's token, taken (and given back) in the order's own transaction.
+	chequeToken := orderssubscribers.NewChequeTokenSubscriber(
+		orderscommand.NewTakeChequeTokenHandler(tx, orderRepo, ordersadapters.NewPaymentRepository(pool, tx), time.Now),
+		orderscommand.NewReturnChequeTokenHandler(orderRepo, time.Now))
+
 	var handlers []cqrs.EventHandler
 	handlers = append(handlers, inventorysubscribers.Handlers(reserve, release, nil, nil, shipStarted, nil, nil)...)
 	handlers = append(handlers, dispatchsubscribers.Handlers(dispatchPacked, dispatchCancelled)...)
 	handlers = append(handlers, dispatchsubscribers.DispatchOutcomeHandlers(dispatchOutcome)...)
 	handlers = append(handlers, orderssubscribers.DispatchSagaHandlers(ordersSaga)...)
+	handlers = append(handlers, orderssubscribers.ChequeTokenHandlers(chequeToken)...)
 	handlers = append(handlers, orderssubscribers.Handlers(
 		orderssubscribers.NewAutoInvoiceSubscriber(invoiceOrder),
 		orderssubscribers.NewConsignmentCreatedSubscriber(attach, log), nil, nil, nil, nil)...)

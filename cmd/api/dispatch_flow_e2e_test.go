@@ -131,7 +131,8 @@ var stockStacks sync.Map
 var stockRecorders sync.Map
 
 // stockStackHandler is the set of handlers the stock stack runs: the stock pair, the dispatch saga's five
-// steps, and the note's compensation for a cancelled order.
+// steps, the note's compensation for a cancelled order, and the cheque token (an order takes a cleared cheque line as
+// its token by event).
 func stockStackHandler(name string) bool {
 	return slices.Contains([]string{
 		inventorysubscribers.HandlerReserveStock, inventorysubscribers.HandlerReleaseStock,
@@ -139,6 +140,7 @@ func stockStackHandler(name string) bool {
 		orderssubscribers.HandlerDispatchRequested, orderssubscribers.HandlerOrderStockShipped, orderssubscribers.HandlerOrderStockShipRefused,
 		dispatchsubscribers.HandlerOrderDispatched, dispatchsubscribers.HandlerOrderDispatchRefused,
 		dispatchsubscribers.HandlerOrderCancelled,
+		orderssubscribers.HandlerTakeChequeToken, orderssubscribers.HandlerReturnChequeToken,
 	}, name)
 }
 

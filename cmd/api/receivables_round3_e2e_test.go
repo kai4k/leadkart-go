@@ -94,6 +94,7 @@ func TestE2E_CustomerAccount_SetReadAndWhoMay(t *testing.T) {
 
 func TestE2E_BankAccountsAndDepositSlips_MakeDepositClear(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
+	startStockStack(t, f.Pool) // the cheque token: the order takes the cleared cheque by event
 	owner := f.registerAndLogin(t, "slips")
 	lead := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
 	_, orderID := f.quoteAndOrder(t, owner.AccessToken, lead)
@@ -189,14 +190,15 @@ func TestE2E_BankAccountsAndDepositSlips_MakeDepositClear(t *testing.T) {
 	}
 	pr := f.authedJSON(t, http.MethodGet, "/api/v1/orders/orders/"+orderID+"/payments", owner.AccessToken, nil)
 	var pays ordersports.ListPaymentsResponse
-	if pr.status != http.StatusOK || json.Unmarshal(pr.body, &pays) != nil || len(pays.Payments) != 1 || pays.Payments[0].Kind != "token" || pays.Payments[0].AmountPaise != 60000 {
-		t.Fatalf("payments after clearance: %d %s (the order had no token payment: the cheque pays it)", pr.status, pr.body)
+	if pr.status != http.StatusOK || json.Unmarshal(pr.body, &pays) != nil || len(pays.Payments) != 1 || pays.Payments[0].Kind != "full" || pays.Payments[0].AmountPaise != 60000 {
+		t.Fatalf("payments after clearance: %d %s (a cleared cheque line is a full payment)", pr.status, pr.body)
 	}
-	od := f.authedJSON(t, http.MethodGet, "/api/v1/orders/orders/"+orderID, owner.AccessToken, nil)
-	var ord ordersports.OrderDto
-	if od.status != http.StatusOK || json.Unmarshal(od.body, &ord) != nil || ord.State != "token_paid" {
-		t.Fatalf("order after a token cheque clears: %d %s", od.status, od.body)
-	}
+	// the order had no token: it takes the cleared line as its token by event, in its own transaction
+	waitFor(t, "the order takes the cleared cheque as its token", func() bool {
+		var ord ordersports.OrderDto
+		od := f.authedJSON(t, http.MethodGet, "/api/v1/orders/orders/"+orderID, owner.AccessToken, nil)
+		return od.status == http.StatusOK && json.Unmarshal(od.body, &ord) == nil && ord.State == "token_paid"
+	})
 
 	// the slip list
 	sl := f.authedJSON(t, http.MethodGet, "/api/v1/orders/deposit-slips", owner.AccessToken, nil)

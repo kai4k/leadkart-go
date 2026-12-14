@@ -1313,6 +1313,7 @@ A customer's money is about to be recorded as receipts and set against invoices 
 - **`PaymentDto` loses `opening_receivable_id`**; `order_id` is required again (a payment always pays an order).
 - **`OpeningReceivableDto` loses `payments`.** `received_paise` stays; it is 0 until credit applications land.
 - **Retired code.** `on_account_not_payable` is no longer answered by any orders route (purchase retired it in 5ad).
+- **Breaking: a cheque token moves its order by event.** A money write no longer moves an order (one aggregate per transaction, owner 2026-12-15). Clearing a cheque (`POST /orders/cheques/{id}/clearances`, a deposit slip's clearance, or `PUT /orders/cheques/{id}/allocations` on a cleared cheque's rest) writes every line as a `kind: full` payment, never `token`, and answers with the order still `quotation_approved`. An order waiting for its token takes the line as its token a moment later, in its own transaction, and moves to `token_paid`; the web refetches the order (or polls it briefly) instead of reading the new state from the clearance's answer. A bounce after clearance likewise answers at once, and the order whose token that line paid goes back to `quotation_approved` a moment later; a line that only paid the balance leaves the order as it is. This supersedes round 3's "Token allocation" above (no `kind: token` from a cheque). The order remembers which cheque line paid its token (not exposed yet).
 
 ## 5. Not decided yet (do not build around these)
 

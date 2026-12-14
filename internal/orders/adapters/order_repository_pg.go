@@ -242,6 +242,10 @@ func updateOrderParams(o *order.Order) (db.UpdateOrderParams, error) {
 	if err != nil {
 		return db.UpdateOrderParams{}, fmt.Errorf("orders repo: parse order id: %w", err)
 	}
+	receipt, payment, err := tokenRefToPg(o)
+	if err != nil {
+		return db.UpdateOrderParams{}, err
+	}
 	return db.UpdateOrderParams{
 		ID:                           pgconv.PgUUID(oid),
 		State:                        o.State().String(),
@@ -259,7 +263,37 @@ func updateOrderParams(o *order.Order) (db.UpdateOrderParams, error) {
 		CreditOverrideByMembershipID: overrideByToPg(o),
 		CreditOverrideReason:         overrideReasonToPg(o),
 		CreditOverrideAt:             pgconv.PgTimestampPtr(overrideAt(o)),
+		TokenReceiptID:               receipt,
+		TokenPaymentID:               payment,
 	}, nil
+}
+
+// tokenRefToPg is the order's token ref as its two columns (receipt, payment): the one of the ref's kind is set, both
+// are NULL when there is none.
+func tokenRefToPg(o *order.Order) (receipt, payment pgtype.UUID, err error) {
+	ref, ok := o.TokenRef()
+	if !ok {
+		return pgtype.UUID{}, pgtype.UUID{}, nil
+	}
+	id, err := uuid.Parse(ref.ID)
+	if err != nil {
+		return pgtype.UUID{}, pgtype.UUID{}, fmt.Errorf("orders repo: parse token ref %q: %w", ref.ID, err)
+	}
+	if ref.Kind == order.TokenReceipt {
+		return pgconv.PgUUID(id), pgtype.UUID{}, nil
+	}
+	return pgtype.UUID{}, pgconv.PgUUID(id), nil
+}
+
+// tokenRefFromPg is the token ref the two columns name (at most one is set, a CHECK), zero when neither is.
+func tokenRefFromPg(receipt, payment pgtype.UUID) order.TokenRef {
+	switch {
+	case receipt.Valid:
+		return order.TokenRef{Kind: order.TokenReceipt, ID: stringFromPgUUID(receipt)}
+	case payment.Valid:
+		return order.TokenRef{Kind: order.TokenChequePayment, ID: stringFromPgUUID(payment)}
+	}
+	return order.TokenRef{}
 }
 
 func termsFromPg(p *int32) *int {
@@ -337,6 +371,7 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 		CreditOverrideBy:      membership.ID(stringFromPgUUID(row.CreditOverrideByMembershipID)),
 		CreditOverrideReason:  strFromPtr(row.CreditOverrideReason),
 		CreditOverrideAt:      pgconv.TimePtrFromPg(row.CreditOverrideAt),
+		TokenRef:              tokenRefFromPg(row.TokenReceiptID, row.TokenPaymentID),
 	}), nil
 }
 

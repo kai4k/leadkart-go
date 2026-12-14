@@ -27,7 +27,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
-       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+       token_receipt_id, token_payment_id
 FROM   orders.orders
 WHERE  id = $1;
 
@@ -40,7 +41,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
-       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+       token_receipt_id, token_payment_id
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id = ANY(sqlc.arg('ids')::uuid[])
@@ -56,7 +58,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
-       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+       token_receipt_id, token_payment_id
 FROM   orders.orders
 WHERE  id = $1
 FOR UPDATE;
@@ -79,7 +82,9 @@ UPDATE orders.orders SET
     credit_terms_days   = $13,
     credit_override_by_membership_id = $14,
     credit_override_reason = $15,
-    credit_override_at  = $16
+    credit_override_at  = $16,
+    token_receipt_id    = $17,
+    token_payment_id    = $18
 WHERE id = $1;
 
 -- name: ListOrderNumbersByIDs :many
@@ -114,7 +119,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
-       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+       token_receipt_id, token_payment_id
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))

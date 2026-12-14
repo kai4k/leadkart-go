@@ -1119,11 +1119,13 @@ type OrdersOrder struct {
 	// GST state code of the customer (the state recorded on the lead), frozen from the approved quotation revision; never inferred.
 	PlaceOfSupply string
 	// Whether the company rounded the document total to the rupee (invoice.round_off = nearest_rupee) when the revision was made.
-	RoundOffRule  bool
-	CgstPaise     int64
-	SgstPaise     int64
-	IgstPaise     int64
-	RoundOffPaise int64
+	RoundOffRule   bool
+	CgstPaise      int64
+	SgstPaise      int64
+	IgstPaise      int64
+	RoundOffPaise  int64
+	TokenReceiptID pgtype.UUID
+	TokenPaymentID pgtype.UUID
 }
 
 // The money side of an order's cancel (ADR 0086 §2), one row per order: none, keep_as_advance or refund, with what was kept and refunded; outcome failed (with failure_reason) when it could not be settled as chosen. Append-only.
