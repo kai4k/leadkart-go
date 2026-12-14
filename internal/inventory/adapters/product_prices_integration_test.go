@@ -100,7 +100,7 @@ func TestProductPrices_IsOneIndexedReadUnderCustomAndGenericPlans(t *testing.T) 
 		_, err := owner.Exec(ctx, seed)
 		require.NoError(t, err)
 	}
-	seedTail(t, owner, "pp", 6, 205, 3)
+	pgtest.SeedTail(t, owner, pgtest.Tail{Seed: "pp", From: 6, To: 205, Each: 3, Like: pgtest.Company("pp", 0)}, "inventory.products", "inventory.batches")
 	sharedPG.Analyze(t, "inventory.products", "inventory.batches")
 	var tenantID uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pp0')::uuid`).Scan(&tenantID))
@@ -144,7 +144,7 @@ func TestProductKeyProbes_HoldTheKeyBesideOneProductCompanies(t *testing.T) {
 		_, err := owner.Exec(ctx, seed)
 		require.NoError(t, err)
 	}
-	seedTail(t, owner, "pk", 1, 5000, 1)
+	pgtest.SeedTail(t, owner, pgtest.Tail{Seed: "pk", From: 1, To: 5000, Each: 1, Like: pgtest.Company("pk", 0)}, "inventory.products", "inventory.batches")
 	sharedPG.Analyze(t, "inventory.products", "inventory.batches")
 	var tenantID uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pk0')::uuid`).Scan(&tenantID))

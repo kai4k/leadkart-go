@@ -98,15 +98,17 @@ func seedRealisticPeople(t *testing.T, tid string) []string {
 		_, err = owner.Exec(ctx, stmt, args...)
 		require.NoError(t, err, stmt)
 	}
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one member
+	tail := pgtest.Tail{Seed: "htx", From: 1, To: 5000, Each: 1, Like: tid}
 	// the rows, their pages, their B-tree heights and their statistics go back with the test
 	sharedPG.GiveBack(t,
 		pgtest.Rows{Table: "identity.tenant_memberships", Where: `id IN (SELECT md5('hm' || c.k || '-' || g)::uuid FROM
 			(SELECT 0 AS k, 3000 AS n UNION ALL SELECT k, 200 FROM generate_series(1, 20) k) c CROSS JOIN LATERAL generate_series(1, c.n) g)`},
-		pgtest.Rows{Table: "identity.persons", Where: "email LIKE 'hp%@home.test'"})
-	for _, table := range []string{"identity.persons", "identity.tenant_memberships"} {
-		_, err = owner.Exec(ctx, "ANALYZE "+table)
-		require.NoError(t, err)
-	}
+		pgtest.Rows{Table: "identity.persons", Where: "email LIKE 'hp%@home.test'"},
+		tail.Rows("identity.tenant_memberships"))
+	_, err = owner.Exec(ctx, "ANALYZE identity.persons")
+	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, tail, "identity.tenant_memberships") // and analysed
 	memberIDs := make([]string, 0, 5)
 	for g := 1; g <= 5; g++ {
 		var id string

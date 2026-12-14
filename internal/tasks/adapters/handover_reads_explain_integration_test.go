@@ -35,9 +35,12 @@ func seedHandoverTasks(t *testing.T, seed string) (company, batch, leaver uuid.U
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	seeded := `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "tasks.work_item_assignment_history", Where: seeded, Args: []any{seed}},
-		pgtest.Rows{Table: "tasks.lead_owner", Where: seeded, Args: []any{seed}},
-		pgtest.Rows{Table: "tasks.work_items", Where: seeded, Args: []any{seed}})
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row of
+	// each table, copied from company 0
+	tail := pgtest.Tail{Seed: seed, From: 6, To: 5005, Each: 1, Like: pgtest.Company(seed, 0)}
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "tasks.work_item_assignment_history", Where: seeded, Args: []any{seed}}, tail.Rows("tasks.work_item_assignment_history"),
+		pgtest.Rows{Table: "tasks.lead_owner", Where: seeded, Args: []any{seed}}, tail.Rows("tasks.lead_owner"),
+		pgtest.Rows{Table: "tasks.work_items", Where: seeded, Args: []any{seed}}, tail.Rows("tasks.work_items"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || '0')::uuid, md5($1::text || 'batch')::uuid, md5($1::text || 'leaver')::uuid`, seed).Scan(&company, &batch, &leaver))
@@ -74,10 +77,7 @@ func seedHandoverTasks(t *testing.T, seed string) (company, batch, leaver uuid.U
 		       now() - (g || ' minutes')::interval
 		FROM generate_series(1, 60000) g`, seed)
 	require.NoError(t, err)
-	for _, table := range []string{"tasks.work_items", "tasks.lead_owner", "tasks.work_item_assignment_history"} {
-		_, err = owner.Exec(ctx, `ANALYZE `+table)
-		require.NoError(t, err)
-	}
+	pgtest.SeedTail(t, owner, tail, "tasks.work_items", "tasks.lead_owner", "tasks.work_item_assignment_history") // and analysed
 	for i := range 5 {
 		var c uuid.UUID
 		require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'to' || $2::int)::uuid`, seed, i*30).Scan(&c)) // open tasks in company 0

@@ -37,9 +37,11 @@ func TestDirectorySearch_StaysInsideTheCompanyUnderCustomAndGenericPlans(t *test
 	// The rows land in the package's shared tables, whose pages, B-tree heights and statistics every later
 	// plan gate reads: they go back with the test.
 	companies := "tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g)"
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one member
+	tail := pgtest.Tail{Seed: "dt", From: 6, To: 5005, Each: 1, Like: pgtest.Company("dt", 0)}
 	sharedPG.GiveBack(t,
-		pgtest.Rows{Table: "identity.role_assignments", Where: companies},
-		pgtest.Rows{Table: "identity.tenant_memberships", Where: companies},
+		pgtest.Rows{Table: "identity.role_assignments", Where: companies}, tail.Rows("identity.role_assignments"),
+		pgtest.Rows{Table: "identity.tenant_memberships", Where: companies}, tail.Rows("identity.tenant_memberships"),
 		pgtest.Rows{Table: "identity.persons", Where: "id IN (SELECT md5('dp' || g)::uuid FROM generate_series(1, 300000) g)"})
 	// 6 companies x 600 members, among 300,000 people of the platform (a person is global: most have no
 	// membership here, which is what makes a scan of the persons table the thing to rule out)
@@ -58,8 +60,9 @@ func TestDirectorySearch_StaysInsideTheCompanyUnderCustomAndGenericPlans(t *test
 		SELECT md5('dm' || g)::uuid, md5('dr' || (g % 6) || '-' || (g % 8))::uuid, md5('dt' || (g % 6))::uuid, now()
 		FROM generate_series(1, 3600) g`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE identity.persons; ANALYZE identity.tenant_memberships; ANALYZE identity.role_assignments`)
+	_, err = owner.Exec(ctx, `ANALYZE identity.persons`)
 	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, tail, "identity.tenant_memberships", "identity.role_assignments") // and analysed
 	var tenantID uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('dt0')::uuid`).Scan(&tenantID))
 

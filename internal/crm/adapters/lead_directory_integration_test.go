@@ -147,7 +147,8 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 	require.NoError(t, err)
 	// The rows land in the package's shared table, whose statistics every later plan gate reads: they go
 	// away with the test, and the statistics are gathered again without them.
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: `tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g)`})
+	tail := crmTail("dt", 6)
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: `tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g)`}, tail.Rows("crm.crm_leads"))
 	// 6 companies x 50,000 leads, each company's leads spread over its 50 members (member k works in
 	// company k % 6), so a rep holds about 1,000 leads and a sixteenth of them start with "store a".
 	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, created_at)
@@ -155,8 +156,8 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 		       '+9197' || lpad(g::text, 8, '0'), md5('dm' || (g % 300))::uuid, now() - (g || ' minutes')::interval
 		FROM generate_series(1, 300000) g`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
-	require.NoError(t, err)
+	// beside the long tail of one-lead companies (crmTail), which also gathers the statistics
+	pgtest.SeedTail(t, owner, tail, "crm.crm_leads")
 	var tenantID uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('dt0')::uuid`).Scan(&tenantID))
 	// a page's worth of customers (the orders and notes lists name 50 rows with one read)
@@ -186,20 +187,41 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 	byName := map[string]any{"name_prefix": "Store A", "row_limit": 2001}
 	withMembers := func(members []string) map[string]any {
 		named := maps.Clone(byName)
-		named["assignees"] = members
+		named["assignees"], named["tenant_id"] = members, tenantID
 		return named
+	}
+	// the contacts read each asked lead by a probe of one of its keys, never the company's leads
+	leadKeys := pgtest.UniqueKeysWith(t, sharedPG.Pool(), "crm.crm_leads", "id")
+	probes := func(t *testing.T, plan, what string) { t.Helper(); leadKeys.RequireProbes(t, plan, what) }
+	// the scoped search walks each member's own leads in name order from the prefix and stops at the
+	// limit: company and member fixed in the index condition, never a sort of what it found
+	perMember := func(t *testing.T, plan, what string) {
+		t.Helper()
+		walks := 0
+		pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+			require.NotContains(t, n.NodeType, "Sort", "%s sorts what it found, the walk no longer stops at the limit:\n%s", what, plan)
+			if n.Relation != "crm_leads" {
+				return
+			}
+			walks++
+			require.Equal(t, "idx_crm_leads_tenant_assignee_name_key", n.IndexName, "%s reads leads by %s %q, not each member's name walk:\n%s", what, n.NodeType, n.IndexName, plan)
+			require.Contains(t, n.IndexCond, "tenant_id = ", "%s walks the index without the company fixed:\n%s", what, plan)
+			require.Contains(t, n.IndexCond, "assignee_membership_id = ", "%s walks the index without the member fixed:\n%s", what, plan)
+		})
+		require.Positive(t, walks, "%s reads no lead:\n%s", what, plan)
 	}
 	cases := []struct {
 		name  string
 		st    pgtest.Statement
 		args  []any
 		index []string // the only index the plan may read (exactly one of these), under both plans
+		also  func(t *testing.T, plan, what string)
 	}{
-		{"contacts", contacts, contacts.Args(t, []any{tenantID}, map[string]any{"lead_ids": page}), leadByIDKeys},
-		{"search, all scope", search, search.Args(t, []any{tenantID}, byName), []string{"idx_crm_leads_tenant_name_key"}},
-		{"search, own scope", scoped, scoped.Args(t, []any{tenantID}, withMembers(team[:1])), []string{"idx_crm_leads_tenant_assignee_name_key"}},
-		{"search, team scope", scoped, scoped.Args(t, []any{tenantID}, withMembers(team)), []string{"idx_crm_leads_tenant_assignee_name_key"}},
-		{"lead owners of a team", owners, owners.Args(t, nil, map[string]any{"tenant_id": tenantID, "member_ids": team}), byAssignee},
+		{"contacts", contacts, contacts.Args(t, nil, map[string]any{"tenant_id": tenantID, "lead_ids": page}), leadByIDKeys, probes},
+		{"search, all scope", search, search.Args(t, []any{tenantID}, byName), []string{"idx_crm_leads_tenant_name_key"}, nil},
+		{"search, own scope", scoped, scoped.Args(t, nil, withMembers(team[:1])), []string{"idx_crm_leads_tenant_assignee_name_key"}, perMember},
+		{"search, team scope", scoped, scoped.Args(t, nil, withMembers(team)), []string{"idx_crm_leads_tenant_assignee_name_key"}, perMember},
+		{"lead owners of a team", owners, owners.Args(t, nil, map[string]any{"tenant_id": tenantID, "member_ids": team}), byAssignee, nil},
 	}
 	for _, tc := range cases {
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
@@ -212,6 +234,9 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 			got, err := plan(tx)
 			require.NoError(t, tx.Rollback(ctx))
 			require.NoError(t, err)
+			if tc.also != nil {
+				tc.also(t, got, tc.name+" "+mode)
+			}
 			read := pgtest.IndexNames(got)
 			require.Len(t, read, 1, "%s %s plan reads %v, want exactly one of %v:\n%s", tc.name, mode, read, tc.index, got)
 			require.Contains(t, tc.index, read[0], "%s %s plan reads another index than its own:\n%s", tc.name, mode, got)

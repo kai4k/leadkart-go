@@ -292,15 +292,18 @@ func (q *Queries) InsertOrder(ctx context.Context, arg InsertOrderParams) error 
 }
 
 const listOrderNumbersByIDs = `-- name: ListOrderNumbersByIDs :many
-SELECT id, number_seq
-FROM   orders.orders
-WHERE  tenant_id = $1
-  AND  id = ANY($2::uuid[])
+SELECT o.id, o.number_seq
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id) x
+CROSS  JOIN LATERAL (SELECT oo.id, oo.number_seq
+                     FROM   orders.orders oo
+                     WHERE  oo.tenant_id = $2::uuid
+                       AND  oo.id = x.id
+                     LIMIT  1) o
 `
 
 type ListOrderNumbersByIDsParams struct {
-	TenantID pgtype.UUID
 	OrderIds []pgtype.UUID
+	TenantID pgtype.UUID
 }
 
 type ListOrderNumbersByIDsRow struct {
@@ -308,10 +311,14 @@ type ListOrderNumbersByIDsRow struct {
 	NumberSeq int64
 }
 
-// The human number of each order of a page of consignment notes (RW2-2), in one read: primary-key
-// lookups on (tenant_id, id).
+// The human number of each order of a page of consignment notes (RW2-2), in one read: one probe of the
+// primary key (tenant_id, id) per asked order (`LIMIT 1`, exact: it is the key), each asked id once,
+// as `id = ANY` took them. Written as `tenant_id = $1 AND id = ANY($2)`, a generic plan priced the
+// company at 1 / n_distinct(tenant_id) of the table (a few orders beside a long tail of small
+// companies) and walked the company's orders through idx_orders_orders_tenant_created with the ids
+// as an index filter (lane CR). The key leads with the company, so the company stays inside the probe.
 func (q *Queries) ListOrderNumbersByIDs(ctx context.Context, arg ListOrderNumbersByIDsParams) ([]ListOrderNumbersByIDsRow, error) {
-	rows, err := q.db.Query(ctx, listOrderNumbersByIDs, arg.TenantID, arg.OrderIds)
+	rows, err := q.db.Query(ctx, listOrderNumbersByIDs, arg.OrderIds, arg.TenantID)
 	if err != nil {
 		return nil, err
 	}

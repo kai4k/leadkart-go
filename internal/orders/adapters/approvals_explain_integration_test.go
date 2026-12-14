@@ -28,7 +28,10 @@ func TestWriteOffPage_UsesTheOrderIndexUnderCustomAndGenericPlans(t *testing.T) 
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.write_offs", Where: "tenant_id IN (SELECT md5('wo' || g)::uuid FROM generate_series(0, 4) g)"})
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one write-off
+	tail := pgtest.Tail{Seed: "wo", From: 5, To: 5004, Each: 1, Like: pgtest.Company("wo", 0)}
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.write_offs", Where: "tenant_id IN (SELECT md5('wo' || g)::uuid FROM generate_series(0, 4) g)"},
+		tail.Rows("orders.write_offs"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.write_offs (id, tenant_id, order_id, invoice_id, number_seq, amount_paise, reason,
@@ -37,8 +40,7 @@ func TestWriteOffPage_UsesTheOrderIndexUnderCustomAndGenericPlans(t *testing.T) 
 		       g, 4500, 'short payment', md5('wom' || (g % 50))::uuid, now() - (g || ' minutes')::interval
 		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE orders.write_offs`)
-	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, tail, "orders.write_offs") // and analysed
 	var tid, oid uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('wo0')::uuid, md5('wor5')::uuid`).Scan(&tid, &oid))
 

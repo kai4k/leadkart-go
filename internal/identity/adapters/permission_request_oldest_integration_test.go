@@ -95,6 +95,9 @@ func TestListOldestPendingPermissionRequests_ReadsOneWindowThroughThePendingInde
 		_, err = owner.Exec(ctx, sql)
 		require.NoError(t, err)
 	}
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row of
+	// each table, copied from the company
+	tail := pgtest.Tail{Seed: "opx", From: 1, To: 5000, Each: 1, Like: company.String()}
 	// the rows, their pages, their B-tree heights and their statistics go back with the test
 	sharedPG.GiveBack(t,
 		pgtest.Rows{Table: "identity.role_assignments", Where: `membership_id IN (SELECT md5('opcm' || g)::uuid FROM generate_series(1, 3000) g)
@@ -103,7 +106,9 @@ func TestListOldestPendingPermissionRequests_ReadsOneWindowThroughThePendingInde
 			   FROM (SELECT 'c' AS t UNION ALL SELECT g::text FROM generate_series(0, 19) g) ts, generate_series(1, 6) k)`},
 		pgtest.Rows{Table: "identity.permission_requests", Where: `id IN (SELECT md5('opc' || g)::uuid FROM generate_series(1, 3300) g)
 			   OR id IN (SELECT md5('opo' || g)::uuid FROM generate_series(1, 60000) g)`},
-		pgtest.Rows{Table: "identity.tenant_memberships", Where: `id IN (SELECT md5('opcm' || g)::uuid FROM generate_series(1, 3000) g)`})
+		pgtest.Rows{Table: "identity.tenant_memberships", Where: `id IN (SELECT md5('opcm' || g)::uuid FROM generate_series(1, 3000) g)`},
+		tail.Rows("identity.permission_requests"), tail.Rows("identity.tenant_memberships"), tail.Rows("identity.roles"), tail.Rows("identity.role_assignments"))
+	pgtest.SeedTail(t, owner, tail, "identity.permission_requests", "identity.tenant_memberships", "identity.roles", "identity.role_assignments")
 
 	tid := tenant.ID(company.String())
 	reqs := adapters.NewPermissionRequestRepository(pool, pg.NewTransactor(pool))

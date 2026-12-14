@@ -158,6 +158,7 @@ func TestCustomerLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *test
 		       now() - (g || ' minutes')::interval
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, crmTail("cu", 6), "crm.crm_leads")
 	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
 	require.NoError(t, err)
 	var tenantID uuid.UUID
@@ -294,6 +295,7 @@ func TestLeadsHoldingPhones_UsesThePhoneIndexUnderCustomAndGenericPlans(t *testi
 		       '+9197' || lpad((g % 100000000)::text, 8, '0'), now() - (g || ' minutes')::interval
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, crmTail("hp", 6), "crm.crm_leads")
 	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
 	require.NoError(t, err)
 	var tenantID uuid.UUID

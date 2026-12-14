@@ -117,7 +117,7 @@ func TestHomeFacts_StockAlerts_CountPerKind_AndNameTheFirstFew(t *testing.T) {
 // with a reorder level) with 20 batches each over three years of receipts, most of them sold out, one
 // product in five still holding a few units of older receipts (some expired, some inside the alert
 // threshold), a few held, beside twenty other companies of 100 products and a long tail of 5,000
-// one-product companies (seedTail, one batch each: sign-ups that never got past a first product), as
+// one-product companies (pgtest.SeedTail, one batch each: sign-ups that never got past a first product), as
 // the schema owner, and gathers the planner statistics as the owner does (the application role does
 // not own the tables, and PostgreSQL then skips its ANALYZE with only a warning). The tail is what
 // flips a company-led read: the planner prices "tenant_id = <a parameter or an outer column>" at
@@ -148,7 +148,7 @@ func seedRealisticStock(t *testing.T) (string, []string) {
 		_, err := owner.Exec(ctx, stmt)
 		require.NoError(t, err, stmt)
 	}
-	seedTail(t, owner, "io", 21, 5020, 1)
+	pgtest.SeedTail(t, owner, pgtest.Tail{Seed: "io", From: 21, To: 5020, Each: 1, Like: pgtest.Company("io", 0)}, "inventory.products", "inventory.batches")
 	sharedPG.Analyze(t, "inventory.products", "inventory.batches")
 	var tid string
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('io0')::uuid::text`).Scan(&tid))

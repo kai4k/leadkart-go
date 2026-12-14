@@ -9,6 +9,7 @@ package adapters_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -107,7 +108,11 @@ func seedRealisticReminders(t *testing.T, tid string, now time.Time) string {
 		require.NoError(t, err, stmt)
 	}
 	seeded := `tenant_id = $1::uuid OR tenant_id IN (SELECT md5('ho' || k)::uuid FROM generate_series(1, 20) k)`
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.reminders", Where: seeded, Args: []any{tid}}, pgtest.Rows{Table: "crm.crm_leads", Where: seeded, Args: []any{tid}})
+	// beside a long tail of 5,000 one-lead companies (md5('ho' || 21..5020)), each with one reminder
+	tail := pgtest.Tail{Seed: "ho", From: 21, To: 5020, Each: 1, Like: tid}
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.reminders", Where: seeded, Args: []any{tid}}, tail.Rows("crm.reminders"),
+		pgtest.Rows{Table: "crm.crm_leads", Where: seeded, Args: []any{tid}}, tail.Rows("crm.crm_leads"))
+	pgtest.SeedTail(t, owner, tail, "crm.crm_leads", "crm.reminders")
 	for _, table := range []string{"crm.crm_leads", "crm.reminders"} {
 		_, err = owner.Exec(ctx, "ANALYZE "+table)
 		require.NoError(t, err)
@@ -118,11 +123,14 @@ func seedRealisticReminders(t *testing.T, tid string, now time.Time) string {
 }
 
 // The Home statements as the application runs them, under RLS, planned custom and generic on a
-// realistic company (review RG1-I4): each is served by its own index exactly, no `enable_*` switch
-// is set, and a sequential scan fails. The caller's reminders walk the partial
-// idx_crm_reminders_pending_assignee_due (their own open backlog) in due order (no Sort), each
-// row's lead a probe of uq_crm_leads_id_tenant. The Home names its leads through the shared lead
-// directory (`ListLeadContactsByIDs`, RG2-M8), gated in lead_directory_integration_test.go.
+// realistic company beside a long tail of one-lead companies (review RG1-I4; lane CR): each is served
+// by its own index exactly, no `enable_*` switch is set, and a sequential scan fails. The caller's
+// reminders walk the partial idx_crm_reminders_pending_assignee_due (their own open backlog) with the
+// company fixed, in due order (no Sort), and every read of a row's lead is one probe of a unique key on
+// its id: never a walk of the company's leads, which a generic plan took while the lead was joined on
+// the company (the planner prices a company at 1 / n_distinct(tenant_id) of the table, about one lead
+// beside the tail). The Home names its leads through the shared lead directory
+// (`ListLeadContactsByIDs`, RG2-M8), gated in lead_directory_integration_test.go.
 func TestHomeReminders_Statements_UseTheirOwnIndex(t *testing.T) {
 	pool := crmRepoFixture(t)
 	tid := uuid.NewString()
@@ -133,41 +141,46 @@ func TestHomeReminders_Statements_UseTheirOwnIndex(t *testing.T) {
 		"tenant_id": tid, "assignee": me, "now": now, "day_end": now.Add(13 * time.Hour), "cutoff": now.AddDate(0, 0, -1),
 		"row_limit": int32(3),
 	}
-	// A row's lead is one probe by id, by one of exactly the two unique keys on it (leadByIDKeys, the
-	// same pair the lead directory's gate accepts).
-	reminders, leadKeys := "idx_crm_reminders_pending_assignee_due", leadByIDKeys
+	const reminders = "idx_crm_reminders_pending_assignee_due"
+	leadKeys := pgtest.UniqueKeysWith(t, pool, "crm.crm_leads", "id")
 	for _, g := range []struct {
-		file, name string
-		indexes    []string
-		leadProbe  bool
-		noSort     bool
+		name      string
+		leadProbe bool
 	}{
-		{"sql/home_reminders.sql", "HomeReminderCounts", []string{reminders}, false, false},
-		{"sql/home_reminders.sql", "HomeReminderRows", []string{reminders}, true, true},
-		{"sql/home_reminders.sql", "HomeNextReminder", []string{reminders}, true, true},
+		{"HomeReminderCounts", false},
+		{"HomeReminderRows", true},
+		{"HomeNextReminder", true},
 	} {
-		st := pgtest.ShippedStatement(t, g.file, g.name)
-		for mode, plan := range map[string]func(pgx.Tx) (string, error){
-			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, st.Args(t, nil, named)...) },
-			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, st.Args(t, nil, named)...) },
-		} {
-			tx, berr := pool.Begin(t.Context())
-			require.NoError(t, berr)
-			rlstest.SetSessionTenant(t, t.Context(), tx, tid)
-			got, perr := plan(tx)
-			require.NoError(t, tx.Rollback(t.Context()))
-			require.NoError(t, perr)
-			for _, index := range g.indexes {
-				require.Contains(t, got, `"Index Name": "`+index+`"`, "%s (%s) does not use %s:\n%s", g.name, mode, index, got)
+		t.Run(g.name, func(t *testing.T) {
+			t.Parallel()
+			st := pgtest.ShippedStatement(t, "sql/home_reminders.sql", g.name)
+			for mode, plan := range map[string]func(pgx.Tx) (string, error){
+				"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, st.Args(t, nil, named)...) },
+				"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, st.Args(t, nil, named)...) },
+			} {
+				tx, berr := pool.Begin(t.Context())
+				require.NoError(t, berr)
+				rlstest.SetSessionTenant(t, t.Context(), tx, tid)
+				got, perr := plan(tx)
+				require.NoError(t, tx.Rollback(t.Context()))
+				require.NoError(t, perr)
+				what := g.name + " (" + mode + ")"
+				read := slices.DeleteFunc(pgtest.IndexNames(got), func(index string) bool {
+					_, key := leadKeys.Indexes[index]
+					return key
+				})
+				require.Equal(t, []string{reminders}, read, "%s reads other indexes than its own:\n%s", what, got)
+				pgtest.ParsePlan(t, got).Walk(func(n pgtest.PlanNode) {
+					if n.IndexName == reminders {
+						require.Contains(t, n.IndexCond, "tenant_id = ", "%s reads %s without the company fixed:\n%s", what, reminders, got)
+					}
+				})
+				if g.leadProbe {
+					leadKeys.RequireProbes(t, got, what)
+					require.NotContains(t, got, `"Node Type": "Sort"`, "%s sorts instead of walking its index in order:\n%s", what, got)
+				}
+				require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s seq-scans:\n%s", what, got)
 			}
-			if g.leadProbe {
-				require.True(t, strings.Contains(got, `"Index Name": "`+leadKeys[0]+`"`) || strings.Contains(got, `"Index Name": "`+leadKeys[1]+`"`),
-					"%s (%s) does not probe the lead by a unique key on its id:\n%s", g.name, mode, got)
-			}
-			if g.noSort {
-				require.NotContains(t, got, `"Node Type": "Sort"`, "%s (%s) sorts instead of walking its index in order:\n%s", g.name, mode, got)
-			}
-			require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s (%s) seq-scans:\n%s", g.name, mode, got)
-		}
+		})
 	}
 }
