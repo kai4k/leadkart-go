@@ -41,14 +41,41 @@ import (
 // reversed; the unique key on reverses_id is the backstop.
 //
 // A bulk caller that settles many of one party's documents in one transaction (the import's "apply oldest first
-// for every party", plan 3) locks the party's credit openings in id order, then its bill openings in id order.
+// for every party", plan 3) locks the party's credit openings in id order, then its bill openings in id order; it
+// decides each opening's class from open_paise before it takes that opening's lock, as below.
 //
-// Why this cannot deadlock: a document is a source only while it holds credit (money on account, an opening
-// below zero, an issued debit note with no bill) and a target only while it owes (outstanding above zero). A write
-// never moves a row across that line (a source gives credit up to zero, a target takes payment down to zero, and
-// a reversal moves each back on its own side), so every row is in the same class for every writer. Every writer
-// takes its credit rows before any owing row, and the rows of each class in the same total order; two writers
-// therefore always queue for shared rows in the same order, and no cycle of waits can form.
+// # Why this cannot deadlock
+//
+// The claim covers the row locks these writers take on payments, debit notes, bills and opening payables.
+//
+// Every such row has one class, read from columns that never change, so every writer agrees on it at every
+// moment: the credit class is every payment, every debit note and every opening payable with open_paise below
+// zero (an on-account entry always is one, by its CHECK); the owing class is every bill and every opening payable
+// with open_paise above zero (open_paise is never zero, by its CHECK). An opening's open_paise, kind and supplier
+// are written once (the opening guard trigger). The class says what a row may ever be, not what it holds now: a
+// credit row used up, or a bill paid in full, stays in its class.
+//
+// Every writer takes its locks in one order: its credit rows first (one source, or plan 3's credit openings in id
+// order), then its owing rows in [settlementOrder]. Two rules keep each lock in its class:
+//
+//   - A target lock is only ever taken on an owing row. A bill is never a source (credit lives only in payments,
+//     opening credits and debit notes), so every bill named is an owing row. An opening named as a target is read
+//     unlocked first and refused target_not_open when it is a credit ([creditSettlement.settleOpening]): its lock
+//     is never taken. A reversal locks the targets of applications, each an owing row when it was applied, and a
+//     class never changes.
+//   - A source lock is taken as the writer's first lock. When the request names an owing row as its source (an
+//     opening that owes, named as a credit), that row's lock is taken out of class, but the writer holds nothing
+//     else and its source refuses at once (source_not_credit): it never waits while holding a lock.
+//
+// A payment entered with its applications is a new row, which no other writer can wait on.
+//
+// So every writer that waits while holding a lock takes its locks in one strictly increasing order: credit before
+// owing, then each class's own order. In a cycle of waits each writer would wait for a row ordered after every row
+// it holds, a row the next writer in the cycle holds while it waits for a later one; following the cycle round, a
+// row would be ordered after itself. No cycle can form. A row whose class a writer could not know before locking it
+// would break this, which is why the class is decided from the unchanging columns before the lock.
+//
+// Outside this file, [FailDebitNoteHandler] locks a note and then its bill: credit before owing, the same order.
 type creditSettlement struct {
 	bills    bill.Repository
 	openings openingpayable.Repository
@@ -59,8 +86,9 @@ type creditSettlement struct {
 // with a [*settlement.LineError] carrying the line's index in the request (not in the lock order):
 //
 //   - a target of another supplier: target_id, [creditapplication.ErrNotSameParty];
-//   - a bill held for review or owing nothing, an opening payable that owes nothing: target_id,
-//     [creditapplication.ErrTargetNotOpen] (a held bill answers this here, never bill.ErrNeedsReview);
+//   - a bill held for review or owing nothing, an opening payable that is a credit (refused before its lock and
+//     before its date is read) or owes nothing: target_id, [creditapplication.ErrTargetNotOpen] (a held bill
+//     answers this here, never bill.ErrNeedsReview);
 //   - applied before the target's bill date: target_id, [creditapplication.ErrAppliedBeforeDocument];
 //   - a target that is not there: target_id, bill.ErrNotFound or openingpayable.ErrNotFound;
 //   - more than the target owes: amount_paise, [creditapplication.ErrExceedsOutstanding] wrapping the target's own
@@ -106,13 +134,24 @@ func (s creditSettlement) settleBill(ctx context.Context, tid tenant.ID, partyID
 	return missingTarget(i, err, bill.ErrNotFound)
 }
 
-// settleOpening sets line i against its opening payable under the entry's lock; the entry itself refuses one that
-// owes nothing.
+// settleOpening sets line i against its opening payable. The entry's supplier and class come first, from an
+// unlocked read: both are columns that never change (the opening guard trigger refuses it), so the read cannot be
+// stale. A credit (open_paise below zero; an on-account payment always is one, by its CHECK) is a source, never a
+// target: it is refused target_not_open here and its lock is never taken (the lock order, [creditSettlement]). An
+// entry that owes is then locked; under its lock the entry itself refuses one that owes nothing any more.
 func (s creditSettlement) settleOpening(ctx context.Context, tid tenant.ID, partyID string, appliedOn time.Time, i int, l creditapplication.Line, now time.Time) error {
-	err := s.openings.UpdateByID(ctx, tid, openingpayable.ID(l.TargetID), func(o *openingpayable.OpeningPayable) (bool, error) {
-		if err := sameParty(i, partyID, o.SupplierID()); err != nil {
-			return false, err
-		}
+	seen, err := s.openings.GetByID(ctx, tid, openingpayable.ID(l.TargetID))
+	if err != nil {
+		return missingTarget(i, err, openingpayable.ErrNotFound)
+	}
+	if err := sameParty(i, partyID, seen.SupplierID()); err != nil {
+		return err
+	}
+	if seen.IsCredit() {
+		return &settlement.LineError{Index: i, Field: "target_id",
+			Err: fmt.Errorf("%w: opening payable %s is a credit (%s, %d open)", creditapplication.ErrTargetNotOpen, seen.ID(), seen.Kind(), seen.OpenPaise())}
+	}
+	err = s.openings.UpdateByID(ctx, tid, openingpayable.ID(l.TargetID), func(o *openingpayable.OpeningPayable) (bool, error) {
 		if err := notBefore(i, appliedOn, o.BillDate()); err != nil {
 			return false, err
 		}

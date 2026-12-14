@@ -606,3 +606,81 @@ func TestApplyCredit_DebitNotePersists(t *testing.T) {
 	require.Len(t, live, 1)
 	require.Equal(t, creditapplication.SourceDebitNote, live[0].SourceKind())
 }
+
+// pausingBills is a bill repository whose writer stops before it locks a bill: it hands its backend pid to held (the
+// rows it locked before stay held) and goes on once resume closes.
+type pausingBills struct {
+	bill.Repository
+	held   chan<- uint32
+	resume <-chan struct{}
+}
+
+func (r pausingBills) UpdateByID(ctx context.Context, tid tenant.ID, id bill.ID, fn func(*bill.Bill) (bool, error)) error {
+	tx, ok := pg.TxFromContext(ctx)
+	if !ok {
+		return errors.New("pausingBills: no transaction on the context")
+	}
+	r.held <- tx.Conn().PgConn().PID()
+	select { // a test that dies first cancels ctx, which rolls the transaction back
+	case <-r.resume:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return r.Repository.UpdateByID(ctx, tid, id, fn)
+}
+
+// I1 (final review): writer A applies a payment to bill X and also names the opening credit O as a target, while
+// writer B applies O itself to X. B locks O (its source) and is held before X; A locks its payment and X, then meets
+// O. A credit opening is no target (its class is fixed by columns that never change), so A refuses it from an
+// unlocked read without queuing on B's lock, rolls back and frees X; B then settles X. Were O locked as A's target, A
+// would queue behind B while holding X, B would queue behind A for X, and Postgres would abort one of them (40P01).
+func TestApplyCredit_ACreditOpeningNamedAsATargetNeverDeadlocksItsOwnApply(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	pool := purchasePool(t)
+	p := b.paidAdvance(10_000)
+	x := b.billOwing(1, 8_000)
+	o := b.post(b.supplier, "", "2026-04-01", -5_000) // an opening advance (a credit)
+
+	held, resume := make(chan uint32, 1), make(chan struct{})
+	bDone := make(chan error, 1)
+	go func() {
+		writerB := command.NewApplyCreditHandler(b.tx, adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),
+			pausingBills{Repository: adapters.NewBillRepository(pool, b.tx), held: held, resume: resume}, b.openings,
+			adapters.NewDebitNoteRepository(pool, b.tx), time.Now, newApplicationID)
+		bDone <- writerB.Handle(ctx, command.ApplyCreditCommand{TenantID: b.tid, Author: creditapplication.Author{MembershipID: b.actor},
+			PartyID: b.supplier.String(), SourceKind: creditapplication.SourceOpening, SourceID: o.String(), Today: creditDay,
+			Lines: []creditapplication.Line{{TargetKind: creditapplication.TargetBill, TargetID: x.String(), AmountPaise: 3_000}}})
+	}()
+	var holderB uint32
+	select {
+	case holderB = <-held:
+	case err := <-bDone:
+		t.Fatalf("writer B ended before it held its source: %v", err)
+	}
+
+	aEnded := make(chan struct{})
+	aDone := make(chan error, 1)
+	go func() {
+		err := b.applyCredit(b.tx).Handle(ctx, b.applyPayment(p,
+			creditapplication.Line{TargetKind: creditapplication.TargetBill, TargetID: x.String(), AmountPaise: 1_000},
+			creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: o.String(), AmountPaise: 1_000}))
+		close(aEnded)
+		aDone <- err
+	}()
+	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), "%purchase.opening_payables%FOR%UPDATE%", holderB, aEnded)
+	close(resume)
+	errA, errB := <-aDone, <-bDone
+
+	require.False(t, pg.IsDeadlock(errA), "writer A was aborted as a deadlock victim: %v", errA)
+	require.False(t, pg.IsDeadlock(errB), "writer B was aborted as a deadlock victim: %v", errB)
+	require.ErrorIs(t, queued, pgtest.ErrWriterProceeded, "writer A must never queue on the credit opening B holds")
+	var le *settlement.LineError
+	require.ErrorAs(t, errA, &le)
+	require.Equal(t, 1, le.Index)
+	require.Equal(t, "target_id", le.Field)
+	require.ErrorIs(t, errA, creditapplication.ErrTargetNotOpen)
+	require.NoError(t, errB)
+	require.Equal(t, int64(10_000), b.onAccountOf(p), "writer A's refusal wrote nothing")
+	require.Equal(t, int64(5_000), b.owed(x), "only writer B's 3,000 settled the bill")
+}

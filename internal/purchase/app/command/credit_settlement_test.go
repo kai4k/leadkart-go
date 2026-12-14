@@ -70,3 +70,35 @@ func TestApplyCredit_LocksTargetsInSettlementOrder(t *testing.T) {
 
 	require.Equal(t, []string{"payment " + p.String(), "bill " + b2.String(), "bill " + b9.String(), "opening " + o1.String()}, log.locks)
 }
+
+// A credit opening (an on-account payment, or an entry imported below zero) holds credit by columns that never
+// change, so it is never a target: named as one it is refused target_not_open from an unlocked read and never
+// locked, ahead of its date (named with an applied_on before it, it still answers target_not_open). Only a row the
+// request can use as a target joins the lock order after the source.
+func TestApplyCredit_ACreditOpeningNamedAsATargetIsNeverLocked(t *testing.T) {
+	t.Parallel()
+	for name, kind := range map[string]openingpayable.Kind{
+		"an on-account payment": openingpayable.KindOnAccount,
+		"an opening advance":    openingpayable.KindBill,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			sup := newID()
+			credit := w.openingOn(sup, kind, -3000, "", creditToday)
+			b := w.openBillOf(sup, 9000, bill.ReviewOK, "")
+			p := w.advance(sup, 10000)
+			log := &lockLog{}
+			h := command.NewApplyCreditHandler(w.uow, w.apps, recordingPayments{w.payments, log}, recordingBills{w.bills, log},
+				recordingOpenings{w.openings, log}, w.notes, clock, newAppID)
+			cmd := w.applyCmd(sup, creditapplication.SourcePayment, p.String(), toBill(b.String(), 1000), toOpening(credit.String(), 1000))
+			cmd.AppliedOn = creditToday.AddDate(0, 0, -1) // before the credit's own date: the class answers first
+
+			err := h.Handle(t.Context(), cmd)
+
+			require.NotContains(t, log.locks, "opening "+credit.String(), "a credit opening is never locked as a target")
+			requireLineError(t, err, 1, "target_id", creditapplication.ErrTargetNotOpen)
+			require.Equal(t, []string{"payment " + p.String(), "bill " + b.String()}, log.locks)
+		})
+	}
+}
