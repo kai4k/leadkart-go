@@ -159,7 +159,9 @@ func TestFlow_RegisterLoginRefreshLogout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("slug: %v", err)
 	}
-	adminEmail, _ := email.New("alice@flow.test")
+	// unique per run: the persons outlive a test, so a fixed address joins a second company on the next run
+	// (-count=3) and login then asks to choose one
+	adminEmail, _ := email.New("alice-" + ids.NewV7().String() + "@flow.test")
 	regOut, err := register.Handle(ctx, command.RegisterTenantCommand{
 		Slug:           registerSlug,
 		LegalName:      "Acme Flow Pharma Pvt Ltd",
@@ -409,7 +411,7 @@ func TestE2E_LoginThenRequirePermissionGate(t *testing.T) {
 	// 1. Onboard. CompanyOwner auto-assigned, carrying Meta.TenantAdmin.
 	full := ids.NewV7().String()
 	registerSlug, _ := slug.New("e2e-gate-" + full[len(full)-8:])
-	adminEmail, _ := email.New("e2e-gate@flow.test")
+	adminEmail, _ := email.New("e2e-gate-" + ids.NewV7().String() + "@flow.test") // unique per run, as above
 	if _, err := register.Handle(ctx, command.RegisterTenantCommand{
 		Slug:           registerSlug,
 		LegalName:      "E2E Gate Pharma Pvt Ltd",
