@@ -125,21 +125,24 @@ var loginKeys = UniqueKeys{Table: "identity.membership_logins", Column: "members
 	"membership_logins_pkey": {"membership_id"},
 }}
 
+// Each refusal is one failure that names its reason, so a plan that does not parse cannot pass as refused.
 func TestRequireProbes_AnUpdateIsJudgedByItsReadsNotByItsWrite(t *testing.T) {
 	for name, tc := range map[string]struct {
-		scan string
-		ok   bool
+		scan   string
+		reason string // the refusal's reason; empty when the plan is accepted
 	}{
-		"its rows probed by the key": {`{"Node Type": "Index Scan", "Relation Name": "membership_logins", "Index Name": "membership_logins_pkey", "Index Cond": "(membership_id = k.id)"}`, true},
-		"its rows scanned":           {`{"Node Type": "Seq Scan", "Relation Name": "membership_logins"}`, false},
-		"its rows read as a bitmap": {`{"Node Type": "Bitmap Heap Scan", "Relation Name": "membership_logins", "Recheck Cond": "(membership_id = ANY (// a plan that reads the roles of the company by a plain index and then probes one role by a key
-))"}`, false},
-		"no read under the write": {`{"Node Type": "Result"}`, false},
+		"its rows probed by the key": {`{"Node Type": "Index Scan", "Relation Name": "membership_logins", "Index Name": "membership_logins_pkey", "Index Cond": "(membership_id = k.id)"}`, ""},
+		"its rows scanned":           {`{"Node Type": "Seq Scan", "Relation Name": "membership_logins"}`, "reads membership_logins by Seq Scan"},
+		"its rows read as a bitmap":  {`{"Node Type": "Bitmap Heap Scan", "Relation Name": "membership_logins", "Recheck Cond": "(membership_id = ANY ('{11111111-1111-1111-1111-111111111111}'::uuid[]))"}`, "reads membership_logins by Bitmap Heap Scan"},
+		"no read under the write":    {`{"Node Type": "Result"}`, "never reads membership_logins"},
 	} {
 		f := &failures{TB: t}
 		loginKeys.RequireProbes(f, loginsUpdatePlan(tc.scan), name)
-		if (len(f.got) == 0) != tc.ok {
-			t.Errorf("%s: RequireProbes reported %q, want ok=%v", name, f.got, tc.ok)
+		switch {
+		case tc.reason == "" && len(f.got) != 0:
+			t.Errorf("%s: RequireProbes reported %q, want it accepted", name, f.got)
+		case tc.reason != "" && (len(f.got) != 1 || !strings.Contains(f.got[0], tc.reason)):
+			t.Errorf("%s: RequireProbes reported %q, want one failure naming %q", name, f.got, tc.reason)
 		}
 	}
 }
