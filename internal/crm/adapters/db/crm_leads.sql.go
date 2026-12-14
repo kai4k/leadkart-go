@@ -1014,6 +1014,9 @@ type ListCrmLeadsForUpdateParams struct {
 // CrmLeadRepository.UpdateByIDs: the leads, locked in id order (one lock order for every batch writer). tenant_id
 // is bound on top of RLS. One probe of the key per asked id, locked where it is probed, the ids sorted and
 // distinct, the company checked outside the probe (as ListPendingOwnersOfCrmLeads, lane ST).
+// Row security keeps the lock in the company: the probe locks by id alone, and the caller runs in its company's
+// tenant transaction, whose RLS hides another company's row from the probe, so a foreign id is never locked
+// (a platform session, which RLS lets through, would lock it until commit and drop it; none calls this).
 func (q *Queries) ListCrmLeadsForUpdate(ctx context.Context, arg ListCrmLeadsForUpdateParams) ([]CrmCrmLead, error) {
 	rows, err := q.db.Query(ctx, listCrmLeadsForUpdate, arg.Ids, arg.TenantID)
 	if err != nil {
@@ -1728,6 +1731,9 @@ type ListPendingOwnersOfCrmLeadsRow struct {
 // the locks are taken in id order), the company checked outside the probe: as `tenant_id = $1 AND id =
 // ANY($2)` the custom plan read the company's waiting customers through the pending-owner partial
 // indexes beside a long tail of small companies (lane ST).
+// Row security keeps the lock in the company: the probe locks by id alone, and the caller runs in its company's
+// tenant transaction, whose RLS hides another company's row from the probe, so a foreign id is never locked
+// (a platform session, which RLS lets through, would lock it until commit and drop it; none calls this).
 func (q *Queries) ListPendingOwnersOfCrmLeads(ctx context.Context, arg ListPendingOwnersOfCrmLeadsParams) ([]ListPendingOwnersOfCrmLeadsRow, error) {
 	rows, err := q.db.Query(ctx, listPendingOwnersOfCrmLeads, arg.Ids, arg.TenantID)
 	if err != nil {

@@ -635,6 +635,9 @@ LIMIT  sqlc.arg(row_limit)::int;
 -- the locks are taken in id order), the company checked outside the probe: as `tenant_id = $1 AND id =
 -- ANY($2)` the custom plan read the company's waiting customers through the pending-owner partial
 -- indexes beside a long tail of small companies (lane ST).
+-- Row security keeps the lock in the company: the probe locks by id alone, and the caller runs in its company's
+-- tenant transaction, whose RLS hides another company's row from the probe, so a foreign id is never locked
+-- (a platform session, which RLS lets through, would lock it until commit and drop it; none calls this).
 SELECT l.id, COALESCE(l.pending_owner_mobile, '')::text AS pending_owner_mobile, COALESCE(l.pending_owner_email, '')::text AS pending_owner_email
 FROM   (SELECT DISTINCT unnest(sqlc.arg(ids)::uuid[]) AS id ORDER BY id) x
 CROSS  JOIN LATERAL (SELECT ld.id, ld.tenant_id, ld.pending_owner_mobile, ld.pending_owner_email
@@ -649,6 +652,9 @@ ORDER  BY x.id;
 -- CrmLeadRepository.UpdateByIDs: the leads, locked in id order (one lock order for every batch writer). tenant_id
 -- is bound on top of RLS. One probe of the key per asked id, locked where it is probed, the ids sorted and
 -- distinct, the company checked outside the probe (as ListPendingOwnersOfCrmLeads, lane ST).
+-- Row security keeps the lock in the company: the probe locks by id alone, and the caller runs in its company's
+-- tenant transaction, whose RLS hides another company's row from the probe, so a foreign id is never locked
+-- (a platform session, which RLS lets through, would lock it until commit and drop it; none calls this).
 SELECT l.*
 FROM   (SELECT DISTINCT unnest(sqlc.arg(ids)::uuid[]) AS id ORDER BY id) x
 CROSS  JOIN LATERAL (

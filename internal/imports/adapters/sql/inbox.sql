@@ -136,6 +136,9 @@ ORDER  BY created_at, id;
 -- a generic plan priced the company at 1 / n_distinct(tenant_id) beside a long tail of small companies and
 -- walked the company's rows through idx_imports_inbox_rows_tenant_created with the ids as a filter, under
 -- the lock (lane ST). The ids are taken once each, as `id = ANY` took them.
+-- Row security keeps the lock in the company: the probe locks by id alone, and the caller runs in its company's
+-- tenant transaction, whose RLS hides another company's row from the probe, so a foreign id is never locked
+-- (a platform session, which RLS lets through, would lock it until commit and drop it; none calls this).
 SELECT r.id, r.tenant_id, r.import_id, r.last_import_id, r.kind, r.source_key, r.fingerprint, r.payload, r.reasons, r.waiting_for_kind,
        r.waiting_for_key, r.status, r.record_id, r.resolved_state, r.dismiss_reason, r.dismissed_by_membership_id,
        r.dismissed_by_operator_person_id, r.created_by_membership_id, r.operator_person_id, r.created_at, r.updated_at, r.version,

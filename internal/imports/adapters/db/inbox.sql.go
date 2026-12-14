@@ -722,6 +722,9 @@ type LockInboxRowsByIDsParams struct {
 // a generic plan priced the company at 1 / n_distinct(tenant_id) beside a long tail of small companies and
 // walked the company's rows through idx_imports_inbox_rows_tenant_created with the ids as a filter, under
 // the lock (lane ST). The ids are taken once each, as `id = ANY` took them.
+// Row security keeps the lock in the company: the probe locks by id alone, and the caller runs in its company's
+// tenant transaction, whose RLS hides another company's row from the probe, so a foreign id is never locked
+// (a platform session, which RLS lets through, would lock it until commit and drop it; none calls this).
 func (q *Queries) LockInboxRowsByIDs(ctx context.Context, arg LockInboxRowsByIDsParams) ([]ImportsInboxRow, error) {
 	rows, err := q.db.Query(ctx, lockInboxRowsByIDs, arg.Ids, arg.TenantID)
 	if err != nil {
