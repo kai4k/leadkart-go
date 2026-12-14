@@ -6,3 +6,12 @@ var (
 	ListPageParams        = listPageParams
 	ReceivablesPageParams = receivablesPageParams
 )
+
+// PipelineQueueStates are the states the Home's queues read, for the test that holds them to HomeQueues' literal.
+func PipelineQueueStates() []string {
+	out := make([]string, 0, len(pipelineQueueStates))
+	for _, s := range pipelineQueueStates {
+		out = append(out, s.String())
+	}
+	return out
+}

@@ -8,6 +8,7 @@ package adapters
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,6 +27,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
 // HomeFacts is the pgx/sqlc-backed answer to the Home's OrdersFacts port.
@@ -102,8 +104,20 @@ func (h *HomeFacts) StateCounts(ctx context.Context, tenantID tenancy.ID, r home
 	})
 }
 
-// Queues satisfies the Home's OrdersFacts port.
+// pipelineQueueStates are the order states HomeQueues reads: its literal, the predicate of
+// idx_orders_orders_tenant_pipeline. Another state would answer an empty queue, so Queues refuses it.
+var pipelineQueueStates = []order.State{
+	order.StateConfirmed, order.StatePacked, order.StateInvoiced, order.StateDispatching, order.StateDispatched,
+}
+
+// Queues satisfies the Home's OrdersFacts port. A state outside the pipeline is refused before
+// the statement runs: HomeQueues would answer it empty, as if no order waited there.
 func (h *HomeFacts) Queues(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, cutoff time.Time, states []string, perState int) (map[string]homefacts.WaitingOrders, error) {
+	for _, s := range states {
+		if !slices.Contains(pipelineQueueStates, order.State(s)) {
+			return nil, fmt.Errorf("orders home: queues: %q is not a pipeline state (%v)", s, pipelineQueueStates)
+		}
+	}
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) (map[string]homefacts.WaitingOrders, error) {
 		rows, err := q.HomeQueues(ctx, db.HomeQueuesParams{
 			Cutoff: pgconv.PgRequiredTimestamp(cutoff), TenantID: s.tenant, States: states,

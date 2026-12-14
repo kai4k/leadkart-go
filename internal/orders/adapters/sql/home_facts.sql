@@ -36,7 +36,8 @@ GROUP  BY state;
 -- The queues are the pipeline's states (the ones the CASE below dates); the literal list is the predicate
 -- of idx_orders_orders_tenant_pipeline, which only this statement can read: a rep's queue fixes the company,
 -- the state and the scope's leads in its index condition, so it reads the scope's orders in the state, never
--- its history (lane ST fix round 1, migration 20261214400005). Another asked state answers nothing.
+-- its history (lane ST fix round 1, migration 20261214400005). Another state would answer
+-- nothing, so the adapter (HomeFacts.Queues) refuses it before this statement runs.
 SELECT q.id, q.number_seq, q.customer_lead_id, q.state, q.grand_total_paise, q.item_count, q.at, q.total, q.over_cutoff
 FROM   (SELECT DISTINCT unnest(sqlc.arg('states')::text[]) AS state) s
 CROSS  JOIN LATERAL (

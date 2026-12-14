@@ -614,7 +614,8 @@ type HomeQueuesRow struct {
 // The queues are the pipeline's states (the ones the CASE below dates); the literal list is the predicate
 // of idx_orders_orders_tenant_pipeline, which only this statement can read: a rep's queue fixes the company,
 // the state and the scope's leads in its index condition, so it reads the scope's orders in the state, never
-// its history (lane ST fix round 1, migration 20261214400005). Another asked state answers nothing.
+// its history (lane ST fix round 1, migration 20261214400005). Another state would answer
+// nothing, so the adapter (HomeFacts.Queues) refuses it before this statement runs.
 func (q *Queries) HomeQueues(ctx context.Context, arg HomeQueuesParams) ([]HomeQueuesRow, error) {
 	rows, err := q.db.Query(ctx, homeQueues,
 		arg.States,
