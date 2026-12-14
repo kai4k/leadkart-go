@@ -483,7 +483,7 @@ type UpdateSupplierPaymentParams struct {
 }
 
 // What moves on a payment: the money held on account (set against bills as credit is applied, given back as an
-// application is reversed) and its cancellation (when, why, by whom; all NULL or ” while it stands).
+// application is reversed) and its cancellation (when, why, by whom; all NULL or empty while it stands).
 func (q *Queries) UpdateSupplierPayment(ctx context.Context, arg UpdateSupplierPaymentParams) error {
 	_, err := q.db.Exec(ctx, updateSupplierPayment,
 		arg.ID,

@@ -21,7 +21,7 @@ FOR UPDATE;
 
 -- name: UpdateSupplierPayment :exec
 -- What moves on a payment: the money held on account (set against bills as credit is applied, given back as an
--- application is reversed) and its cancellation (when, why, by whom; all NULL or '' while it stands).
+-- application is reversed) and its cancellation (when, why, by whom; all NULL or empty while it stands).
 UPDATE purchase.supplier_payments SET on_account_paise = $2, version = $3, cancelled_at = $4, cancel_reason = $5,
        cancelled_by_membership_id = $6
 WHERE id = $1;

@@ -198,19 +198,13 @@ func openingPayableLookupErr(err error) error {
 }
 
 func openingPayableFromRow(row db.PurchaseOpeningPayable) *openingpayable.OpeningPayable {
-	optional := func(u pgtype.UUID) string {
-		if !u.Valid {
-			return ""
-		}
-		return pgconv.UUIDFromPg(u).String()
-	}
 	return openingpayable.UnmarshalFromDB(openingpayable.Snapshot{
 		ID: openingpayable.ID(idStr(row.ID)), TenantID: tenant.ID(idStr(row.TenantID)), SupplierID: idStr(row.SupplierID),
 		Kind: openingpayable.Kind(row.Kind), Number: row.Number, BillDate: pgconv.TimeFromPgDate(row.BillDate),
 		DueOn: pgconv.TimeFromPgDate(row.DueOn), TermsDays: int(row.TermsDays), BillAmountPaise: row.BillAmountPaise,
 		OpenPaise: row.OpenPaise, PaidPaise: row.PaidPaise, AppliedPaise: row.AppliedPaise, OutstandingPaise: row.OutstandingPaise, ImportID: idStr(row.ImportID),
 		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
-		CreatedBy: membership.ID(optional(row.CreatedByMembershipID)), OperatorPerson: optional(row.OperatorPersonID),
+		CreatedBy: membership.ID(optionalID(row.CreatedByMembershipID)), OperatorPerson: optionalID(row.OperatorPersonID),
 		Origin: openingPayableOrigin(row),
 	})
 }

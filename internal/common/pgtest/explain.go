@@ -20,6 +20,7 @@ import (
 var (
 	sqlcNamed      = regexp.MustCompile(`sqlc\.(n?)arg\('?(\w+)'?\)`) // sqlc takes the name bare or quoted
 	sqlcPositional = regexp.MustCompile(`\$(\d+)`)
+	sqlcEmbed      = regexp.MustCompile(`sqlc\.embed\((\w+)\)`) // a joined table's whole row, as sqlc expands it
 )
 
 // Statement is one sqlc query read from a module's .sql file with every sqlc.arg / sqlc.narg macro
@@ -39,7 +40,7 @@ type namedArg struct {
 
 // ShippedStatement reads the sqlc query called name out of file (a path relative to the test's package
 // directory). Positional $n placeholders keep their number; named macros take the next numbers in order
-// of first appearance, as sqlc numbers them.
+// of first appearance, as sqlc numbers them; sqlc.embed(alias) becomes alias.*.
 func ShippedStatement(t testing.TB, file, name string) Statement {
 	t.Helper()
 	raw, err := os.ReadFile(file)
@@ -66,6 +67,7 @@ func ShippedStatement(t testing.TB, file, name string) Statement {
 }
 
 func numberPlaceholders(sql string) Statement {
+	sql = sqlcEmbed.ReplaceAllString(sql, "$1.*")
 	st := Statement{named: map[string]namedArg{}}
 	for _, m := range sqlcPositional.FindAllStringSubmatch(sql, -1) {
 		n, _ := strconv.Atoi(m[1])

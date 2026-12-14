@@ -124,10 +124,7 @@ func (r *CreditApplicationRepository) GetByID(ctx context.Context, tenantID tena
 		if qerr != nil {
 			return fmt.Errorf("credit application repo: get: %w", qerr)
 		}
-		out = creditApplicationFromRow(db.PurchaseCreditApplication{ID: row.ID, TenantID: row.TenantID, PartyID: row.PartyID,
-			SourceKind: row.SourceKind, SourceID: row.SourceID, TargetKind: row.TargetKind, TargetID: row.TargetID, AmountPaise: row.AmountPaise,
-			ReversesID: row.ReversesID, Reason: row.Reason, AppliedOn: row.AppliedOn, CreatedAt: row.CreatedAt,
-			CreatedByMembershipID: row.CreatedByMembershipID, OperatorPersonID: row.OperatorPersonID}, row.ReversedByID)
+		out = creditApplicationFromRow(row.PurchaseCreditApplication, row.ReversedByID)
 		return nil
 	})
 	return out, err
@@ -163,19 +160,13 @@ func (r *CreditApplicationRepository) ListLiveBySource(ctx context.Context, tena
 
 // creditApplicationFromRow rehydrates an entry; reversedBy is its reversal's id, or NULL while it stands.
 func creditApplicationFromRow(row db.PurchaseCreditApplication, reversedBy pgtype.UUID) *creditapplication.Application {
-	optional := func(u pgtype.UUID) string {
-		if !u.Valid {
-			return ""
-		}
-		return idStr(u)
-	}
 	return creditapplication.UnmarshalFromDB(creditapplication.Snapshot{
 		ID: creditapplication.ID(idStr(row.ID)), TenantID: tenant.ID(idStr(row.TenantID)), PartyID: idStr(row.PartyID),
 		SourceKind: creditapplication.SourceKind(row.SourceKind), SourceID: idStr(row.SourceID),
 		TargetKind: creditapplication.TargetKind(row.TargetKind), TargetID: idStr(row.TargetID), AmountPaise: row.AmountPaise,
-		ReversesID: creditapplication.ID(optional(row.ReversesID)), Reason: row.Reason, AppliedOn: pgconv.TimeFromPgDate(row.AppliedOn),
+		ReversesID: creditapplication.ID(optionalID(row.ReversesID)), Reason: row.Reason, AppliedOn: pgconv.TimeFromPgDate(row.AppliedOn),
 		CreatedAt:    pgconv.TimeFromPg(row.CreatedAt),
-		Author:       creditapplication.Author{MembershipID: membership.ID(optional(row.CreatedByMembershipID)), OperatorPersonID: optional(row.OperatorPersonID)},
-		ReversedByID: creditapplication.ID(optional(reversedBy)),
+		Author:       creditapplication.Author{MembershipID: membership.ID(optionalID(row.CreatedByMembershipID)), OperatorPersonID: optionalID(row.OperatorPersonID)},
+		ReversedByID: creditapplication.ID(optionalID(reversedBy)),
 	})
 }

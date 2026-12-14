@@ -179,10 +179,7 @@ func billLookupErr(err error) error {
 
 // optionalMembership is a nullable membership column as the domain holds an optional author: "" for NULL.
 func optionalMembership(p pgtype.UUID) membership.ID {
-	if !p.Valid {
-		return ""
-	}
-	return membership.ID(pgconv.UUIDFromPg(p).String())
+	return membership.ID(optionalID(p))
 }
 
 func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {

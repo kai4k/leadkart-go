@@ -65,6 +65,15 @@ func TestShippedStatement_NumbersBareAndQuotedMacros(t *testing.T) {
 	}
 }
 
+// sqlc.embed(alias) selects the whole row of a joined table (sqlc expands it to that table's columns); the gate
+// plans it as alias.*, which reads the same row
+func TestShippedStatement_ExpandsEmbedToTheAliasRow(t *testing.T) {
+	st := numberPlaceholders(`SELECT sqlc.embed(a), r.id AS reversed_by_id FROM t a LEFT JOIN t r ON r.of = a.id WHERE a.id = sqlc.arg('id')`)
+	if want := `SELECT a.*, r.id AS reversed_by_id FROM t a LEFT JOIN t r ON r.of = a.id WHERE a.id = $1`; st.SQL != want {
+		t.Fatalf("numbered\n%s\nwant\n%s", st.SQL, want)
+	}
+}
+
 // a plan of two reads of the memberships table: the first through keyAt, the second through the primary key
 func membershipsPlan(nodeType, keyAt, cond string) string {
 	return `[{"Plan": {"Node Type": "Nested Loop", "Plans": [

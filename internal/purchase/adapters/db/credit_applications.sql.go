@@ -12,8 +12,7 @@ import (
 )
 
 const getCreditApplication = `-- name: GetCreditApplication :one
-SELECT a.id, a.tenant_id, a.party_id, a.source_kind, a.source_id, a.target_kind, a.target_id, a.amount_paise, a.reverses_id,
-       a.reason, a.applied_on, a.created_at, a.created_by_membership_id, a.operator_person_id, r.id AS reversed_by_id
+SELECT a.id, a.tenant_id, a.party_id, a.source_kind, a.source_id, a.target_kind, a.target_id, a.amount_paise, a.reverses_id, a.reason, a.applied_on, a.created_at, a.created_by_membership_id, a.operator_person_id, r.id AS reversed_by_id
 FROM   purchase.credit_applications a
 LEFT   JOIN purchase.credit_applications r ON r.tenant_id = a.tenant_id AND r.reverses_id = a.id
 WHERE  a.tenant_id = $1
@@ -26,21 +25,8 @@ type GetCreditApplicationParams struct {
 }
 
 type GetCreditApplicationRow struct {
-	ID                    pgtype.UUID
-	TenantID              pgtype.UUID
-	PartyID               pgtype.UUID
-	SourceKind            string
-	SourceID              pgtype.UUID
-	TargetKind            string
-	TargetID              pgtype.UUID
-	AmountPaise           int64
-	ReversesID            pgtype.UUID
-	Reason                string
-	AppliedOn             pgtype.Date
-	CreatedAt             pgtype.Timestamptz
-	CreatedByMembershipID pgtype.UUID
-	OperatorPersonID      pgtype.UUID
-	ReversedByID          pgtype.UUID
+	PurchaseCreditApplication PurchaseCreditApplication
+	ReversedByID              pgtype.UUID
 }
 
 // One entry by its key, with the id of the entry reversing it (NULL while it stands), found through
@@ -49,20 +35,20 @@ func (q *Queries) GetCreditApplication(ctx context.Context, arg GetCreditApplica
 	row := q.db.QueryRow(ctx, getCreditApplication, arg.TenantID, arg.ID)
 	var i GetCreditApplicationRow
 	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.PartyID,
-		&i.SourceKind,
-		&i.SourceID,
-		&i.TargetKind,
-		&i.TargetID,
-		&i.AmountPaise,
-		&i.ReversesID,
-		&i.Reason,
-		&i.AppliedOn,
-		&i.CreatedAt,
-		&i.CreatedByMembershipID,
-		&i.OperatorPersonID,
+		&i.PurchaseCreditApplication.ID,
+		&i.PurchaseCreditApplication.TenantID,
+		&i.PurchaseCreditApplication.PartyID,
+		&i.PurchaseCreditApplication.SourceKind,
+		&i.PurchaseCreditApplication.SourceID,
+		&i.PurchaseCreditApplication.TargetKind,
+		&i.PurchaseCreditApplication.TargetID,
+		&i.PurchaseCreditApplication.AmountPaise,
+		&i.PurchaseCreditApplication.ReversesID,
+		&i.PurchaseCreditApplication.Reason,
+		&i.PurchaseCreditApplication.AppliedOn,
+		&i.PurchaseCreditApplication.CreatedAt,
+		&i.PurchaseCreditApplication.CreatedByMembershipID,
+		&i.PurchaseCreditApplication.OperatorPersonID,
 		&i.ReversedByID,
 	)
 	return i, err

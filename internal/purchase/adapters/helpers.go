@@ -134,3 +134,11 @@ func isUnique(err error, name string) bool {
 	}
 	return name == "" || pgErr.ConstraintName == name
 }
+
+// optionalID maps a nullable uuid column to its string, or "" for NULL.
+func optionalID(u pgtype.UUID) string {
+	if !u.Valid {
+		return ""
+	}
+	return pgconv.UUIDFromPg(u).String()
+}

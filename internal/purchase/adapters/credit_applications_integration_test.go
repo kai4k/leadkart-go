@@ -157,7 +157,7 @@ func TestCreditApplicationRepo_SecondReversalIsAlreadyReversed(t *testing.T) {
 	got, err := repo.GetByID(ctx, b.tid, app.ID())
 	require.NoError(t, err)
 	require.Equal(t, first.Applications()[0].ID(), got.ReversedByID())
-	require.Len(t, creditEventsOf[integrationevents.CreditApplicationReversedV1](t, b.tid, "purchase.credit_application_reversed.v1"), 1)
+	require.Len(t, creditEventsOf[integrationevents.CreditApplicationReversedV1](t, b.tid), 1)
 }
 
 // One write of three applications is one purchase.credit_applied.v1, its items in the order the write named them.
@@ -169,7 +169,7 @@ func TestCreditApplicationRepo_AddDrainsOneOutboxRow(t *testing.T) {
 	written := batch.Applications()
 	require.NoError(t, repo.Add(t.Context(), batch))
 
-	got := creditEventsOf[integrationevents.CreditAppliedV1](t, b.tid, "purchase.credit_applied.v1")
+	got := creditEventsOf[integrationevents.CreditAppliedV1](t, b.tid)
 	require.Len(t, got, 1)
 	ev := got[0]
 	require.Equal(t, b.supplier.String(), ev.SupplierID.String())
@@ -184,12 +184,13 @@ func TestCreditApplicationRepo_AddDrainsOneOutboxRow(t *testing.T) {
 	}
 }
 
-// creditEventsOf decodes the outbox rows of one event type that belong to tid.
-func creditEventsOf[E integrationevents.TenantScoped](t *testing.T, tid tenant.ID, eventType string) []E {
+// creditEventsOf decodes the outbox rows of E's topic that belong to tid.
+func creditEventsOf[E integrationevents.TenantScoped](t *testing.T, tid tenant.ID) []E {
 	t.Helper()
+	var zero E
 	var out []E
 	for _, r := range messagingtest.RowsForTopic(messagingtest.DrainOutbox(t.Context(), t, purchasePool(t)), integrationevents.Topic) {
-		if r.Message.Metadata.Get(messaging.HeaderEventType) != eventType {
+		if r.Message.Metadata.Get(messaging.HeaderEventType) != zero.Topic() {
 			continue
 		}
 		var ev E
@@ -231,7 +232,7 @@ func TestPaymentRepo_CancellationRoundTrips(t *testing.T) {
 
 	err = payments.UpdateByID(ctx, b.tid, p.ID(), func(p *payment.Payment) (bool, error) { return true, p.Cancel("again", by, now) })
 	require.ErrorIs(t, err, payment.ErrAlreadyCancelled)
-	events := creditEventsOf[integrationevents.PaymentCancelledV1](t, b.tid, "purchase.payment_cancelled.v1")
+	events := creditEventsOf[integrationevents.PaymentCancelledV1](t, b.tid)
 	require.Len(t, events, 1)
 	require.Equal(t, p.ID().String(), events[0].PaymentID.String())
 	require.Equal(t, "keyed twice", events[0].Reason)

@@ -30,8 +30,7 @@ FROM   (SELECT unnest(sqlc.arg('ids')::uuid[])                  AS id,
 -- name: GetCreditApplication :one
 -- One entry by its key, with the id of the entry reversing it (NULL while it stands), found through
 -- uq_purchase_credit_applications_reverses.
-SELECT a.id, a.tenant_id, a.party_id, a.source_kind, a.source_id, a.target_kind, a.target_id, a.amount_paise, a.reverses_id,
-       a.reason, a.applied_on, a.created_at, a.created_by_membership_id, a.operator_person_id, r.id AS reversed_by_id
+SELECT sqlc.embed(a), r.id AS reversed_by_id
 FROM   purchase.credit_applications a
 LEFT   JOIN purchase.credit_applications r ON r.tenant_id = a.tenant_id AND r.reverses_id = a.id
 WHERE  a.tenant_id = sqlc.arg('tenant_id')
