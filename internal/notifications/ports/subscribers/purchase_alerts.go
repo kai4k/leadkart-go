@@ -81,8 +81,8 @@ func (h *PurchaseAlertSubscriber) HandleBillDue(ctx context.Context, evt *purcha
 	if err != nil {
 		return fmt.Errorf("notifications purchase alert: recipients: %w", err)
 	}
-	// a purchase bill opens as itself; an opening payable from the old books (preflight M4) has no page of
-	// its own, so it opens the payables list
+	// a purchase bill opens as itself; an opening payable from the old books (preflight M4) opens as itself,
+	// at /purchase/payables/opening/{id}, beside the payables list
 	label := fmt.Sprintf("%s (%s, %s)", evt.Number, evt.SupplierName, evt.InvoiceNo)
 	source, entity, link := SourcePurchaseBillDue, evt.BillID, "/purchase/bills/"+evt.BillID.String()
 	if evt.OpeningPayableID != uuid.Nil {
@@ -94,7 +94,7 @@ func (h *PurchaseAlertSubscriber) HandleBillDue(ctx context.Context, evt *purcha
 		default:
 			label = "The opening balance of " + evt.SupplierName
 		}
-		source, entity, link = SourcePurchaseOpeningPayableDue, evt.OpeningPayableID, "/purchase/payables"
+		source, entity, link = SourcePurchaseOpeningPayableDue, evt.OpeningPayableID, "/purchase/payables/opening/"+evt.OpeningPayableID.String()
 	}
 	title := fmt.Sprintf("%s is due on %s", label, evt.DueOn.UTC().Format(alertDateLayout))
 	if evt.DaysPastDue > 0 {

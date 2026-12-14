@@ -30,8 +30,8 @@ func (f fixedPurchaseRecipients) PaymentAlertRecipients(context.Context, tenant.
 	return f.people, nil
 }
 
-// A bill coming due opens the bill; an opening payable from the old books (preflight M4) has no page of
-// its own, so its alert, in the same category, opens the payables list and names the old bill.
+// A bill coming due opens the bill; an opening payable from the old books (preflight M4) opens
+// its own page, /purchase/payables/opening/{id}; its alert, in the same category, names the old bill.
 func TestPurchaseAlerts_ABillOpensItselfAndAnOpeningPayableThePayables(t *testing.T) {
 	t.Parallel()
 	repo := notificationtest.NewFakeRepository()
@@ -41,9 +41,10 @@ func TestPurchaseAlerts_ABillOpensItselfAndAnOpeningPayableThePayables(t *testin
 	sub := subscribers.NewPurchaseAlertSubscriber(create, fixedPurchaseRecipients{people: []membership.ID{acct}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	bill := uuid.New()
+	opening := uuid.New()
 	require.NoError(t, sub.HandleBillDue(t.Context(), &purchaseevents.BillDueV1{Kind: purchaseevents.PayableBill, BillID: bill, TenantIDClaim: tid,
 		SupplierName: "Carton Co", Number: "PB-0003", InvoiceNo: "CC-11", DueOn: alertNow, DaysPastDue: 2, OutstandingPaise: 5000, OccurredAtUTC: alertNow}))
-	require.NoError(t, sub.HandleBillDue(t.Context(), &purchaseevents.BillDueV1{Kind: purchaseevents.PayableOpeningBill, OpeningPayableID: uuid.New(), TenantIDClaim: tid,
+	require.NoError(t, sub.HandleBillDue(t.Context(), &purchaseevents.BillDueV1{Kind: purchaseevents.PayableOpeningBill, OpeningPayableID: opening, TenantIDClaim: tid,
 		SupplierName: "Carton Co", InvoiceNo: "OLD-7", DueOn: alertNow, DaysPastDue: 40, OutstandingPaise: 8000, OccurredAtUTC: alertNow}))
 
 	byTitle := map[string]*notification.Notification{}
@@ -62,6 +63,7 @@ func TestPurchaseAlerts_ABillOpensItselfAndAnOpeningPayableThePayables(t *testin
 	target, ok = o.Target()
 	require.True(t, ok)
 	require.Equal(t, notification.Target{Kind: notification.TargetPurchasePayables}, target)
+	require.Equal(t, "/purchase/payables/opening/"+opening.String(), o.DeepLink(), "the web opens an opening payable at /purchase/payables/opening/{id}")
 }
 
 // Lane OA round 1: an opening bill owed to a supplier, imported without a number, reads as a bill named by
