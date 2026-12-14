@@ -393,23 +393,20 @@ JOIN   purchase.suppliers s ON s.id = c.job_worker_id
 WHERE  c.tenant_id = $1
 AND    (NOT $2::boolean OR c.state = 'open')
 AND    ($3::uuid IS NULL OR c.job_worker_id = $3::uuid)
-AND    (NOT $4::boolean OR c.job_worker_id = ANY($5::uuid[]))
-AND    ($6::bigint IS NULL OR c.number_seq = $6::bigint)
-AND    (c.created_at, c.id) < ($7::timestamptz, $8::uuid)
+AND    ($4::bigint IS NULL OR c.number_seq = $4::bigint)
+AND    (c.created_at, c.id) < ($5::timestamptz, $6::uuid)
 ORDER  BY c.created_at DESC, c.id DESC
-LIMIT  $9
+LIMIT  $7
 `
 
 type ListJobworkChallansPageParams struct {
-	TenantID          pgtype.UUID
-	OpenOnly          bool
-	JobWorkerID       pgtype.UUID
-	RestrictSuppliers bool
-	SupplierIds       []pgtype.UUID
-	NumberSeq         *int64
-	CursorCreatedAt   pgtype.Timestamptz
-	CursorID          pgtype.UUID
-	RowLimit          int32
+	TenantID        pgtype.UUID
+	OpenOnly        bool
+	JobWorkerID     pgtype.UUID
+	NumberSeq       *int64
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
 }
 
 type ListJobworkChallansPageRow struct {
@@ -424,14 +421,17 @@ type ListJobworkChallansPageRow struct {
 }
 
 // The challan list, newest first, keyset on (created_at, id) DESC. open_only = true lists the challans
-// that still have material with the job worker. job_worker_id NULL = every job worker.
+// that still have material with the job worker. job_worker_id NULL = every job worker. number_seq is the
+// search by number (a key probe); a search that names two or more job workers reads
+// ListJobworkChallansPageOfSuppliers. The reader plans it with its values (readList), so the optional
+// filters fold away and each walks its own index to the page (lane PL): the company
+// idx_purchase_jw_tenant_created, the open challans idx_purchase_jw_open_created, a job worker
+// idx_purchase_jw_tenant_worker_created, a job worker's open challans idx_purchase_jw_worker_open_created.
 func (q *Queries) ListJobworkChallansPage(ctx context.Context, arg ListJobworkChallansPageParams) ([]ListJobworkChallansPageRow, error) {
 	rows, err := q.db.Query(ctx, listJobworkChallansPage,
 		arg.TenantID,
 		arg.OpenOnly,
 		arg.JobWorkerID,
-		arg.RestrictSuppliers,
-		arg.SupplierIds,
 		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
@@ -444,6 +444,83 @@ func (q *Queries) ListJobworkChallansPage(ctx context.Context, arg ListJobworkCh
 	var items []ListJobworkChallansPageRow
 	for rows.Next() {
 		var i ListJobworkChallansPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.JobWorkerID,
+			&i.JobWorkerName,
+			&i.ChallanDate,
+			&i.State,
+			&i.TotalValuePaise,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listJobworkChallansPageOfSuppliers = `-- name: ListJobworkChallansPageOfSuppliers :many
+SELECT c.id, c.number_seq, c.job_worker_id, s.name AS job_worker_name, c.challan_date, c.state, c.total_value_paise, c.created_at
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS supplier_id) f
+CROSS  JOIN LATERAL (
+         SELECT x.id, x.number_seq, x.job_worker_id, x.challan_date, x.state, x.total_value_paise, x.created_at
+         FROM   purchase.jobwork_challans x
+         WHERE  x.tenant_id = $2
+         AND    x.job_worker_id = f.supplier_id
+         AND    (NOT $3::boolean OR x.state = 'open')
+         AND    (x.created_at, x.id) < ($4::timestamptz, $5::uuid)
+         ORDER  BY x.created_at DESC, x.id DESC
+         LIMIT  $6) c
+JOIN   purchase.suppliers s ON s.id = c.job_worker_id
+ORDER  BY c.created_at DESC, c.id DESC
+LIMIT  $6
+`
+
+type ListJobworkChallansPageOfSuppliersParams struct {
+	SupplierIds     []pgtype.UUID
+	TenantID        pgtype.UUID
+	OpenOnly        bool
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListJobworkChallansPageOfSuppliersRow struct {
+	ID              pgtype.UUID
+	NumberSeq       int64
+	JobWorkerID     pgtype.UUID
+	JobWorkerName   string
+	ChallanDate     pgtype.Date
+	State           string
+	TotalValuePaise int64
+	CreatedAt       pgtype.Timestamptz
+}
+
+// ListJobworkChallansPage for the job workers a search named (two or more, at most
+// query.MaxSearchSuppliers): each one's challans walk idx_purchase_jw_tenant_worker_created (open only:
+// idx_purchase_jw_worker_open_created) to a page (a LATERAL with LIMIT), and the page is the newest of those,
+// one sort of at most (job workers x page) rows: never their whole history (lane PL).
+func (q *Queries) ListJobworkChallansPageOfSuppliers(ctx context.Context, arg ListJobworkChallansPageOfSuppliersParams) ([]ListJobworkChallansPageOfSuppliersRow, error) {
+	rows, err := q.db.Query(ctx, listJobworkChallansPageOfSuppliers,
+		arg.SupplierIds,
+		arg.TenantID,
+		arg.OpenOnly,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListJobworkChallansPageOfSuppliersRow
+	for rows.Next() {
+		var i ListJobworkChallansPageOfSuppliersRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.NumberSeq,

@@ -319,22 +319,19 @@ FROM   purchase.goods_receipts g
 JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = $1
 AND    ($2::uuid IS NULL OR g.supplier_id = $2::uuid)
-AND    (NOT $3::boolean OR g.supplier_id = ANY($4::uuid[]))
-AND    ($5::bigint IS NULL OR g.number_seq = $5::bigint)
-AND    (g.created_at, g.id) < ($6::timestamptz, $7::uuid)
+AND    ($3::bigint IS NULL OR g.number_seq = $3::bigint)
+AND    (g.created_at, g.id) < ($4::timestamptz, $5::uuid)
 ORDER  BY g.created_at DESC, g.id DESC
-LIMIT  $8
+LIMIT  $6
 `
 
 type ListGoodsReceiptsPageParams struct {
-	TenantID          pgtype.UUID
-	SupplierID        pgtype.UUID
-	RestrictSuppliers bool
-	SupplierIds       []pgtype.UUID
-	NumberSeq         *int64
-	CursorCreatedAt   pgtype.Timestamptz
-	CursorID          pgtype.UUID
-	RowLimit          int32
+	TenantID        pgtype.UUID
+	SupplierID      pgtype.UUID
+	NumberSeq       *int64
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
 }
 
 type ListGoodsReceiptsPageRow struct {
@@ -357,12 +354,14 @@ type ListGoodsReceiptsPageRow struct {
 }
 
 // The receipt list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
+// number_seq is the search by number (a key probe); a search that names two or more suppliers reads
+// ListGoodsReceiptsPageOfSuppliers. The reader plans it with its values (readList), so the optional filters
+// fold away and the page walks idx_purchase_grn_tenant_created, or a supplier's
+// idx_purchase_grn_tenant_supplier_created, to the page (lane PL).
 func (q *Queries) ListGoodsReceiptsPage(ctx context.Context, arg ListGoodsReceiptsPageParams) ([]ListGoodsReceiptsPageRow, error) {
 	rows, err := q.db.Query(ctx, listGoodsReceiptsPage,
 		arg.TenantID,
 		arg.SupplierID,
-		arg.RestrictSuppliers,
-		arg.SupplierIds,
 		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
@@ -403,6 +402,100 @@ func (q *Queries) ListGoodsReceiptsPage(ctx context.Context, arg ListGoodsReceip
 	return items, nil
 }
 
+const listGoodsReceiptsPageOfSuppliers = `-- name: ListGoodsReceiptsPageOfSuppliers :many
+SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_order_id, g.supplier_ref, g.received_on,
+       g.billing, g.created_at, g.status, g.failure_code, g.failure_line_no, g.failure_field, g.failure_field_code,
+       g.failed_at, g.requested_at
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS supplier_id) f
+CROSS  JOIN LATERAL (
+         SELECT x.id, x.number_seq, x.supplier_id, x.purchase_order_id, x.supplier_ref, x.received_on,
+                x.billing, x.created_at, x.status, x.failure_code, x.failure_line_no, x.failure_field, x.failure_field_code,
+                x.failed_at, x.requested_at
+         FROM   purchase.goods_receipts x
+         WHERE  x.tenant_id = $2
+         AND    x.supplier_id = f.supplier_id
+         AND    (x.created_at, x.id) < ($3::timestamptz, $4::uuid)
+         ORDER  BY x.created_at DESC, x.id DESC
+         LIMIT  $5) g
+JOIN   purchase.suppliers s ON s.id = g.supplier_id
+ORDER  BY g.created_at DESC, g.id DESC
+LIMIT  $5
+`
+
+type ListGoodsReceiptsPageOfSuppliersParams struct {
+	SupplierIds     []pgtype.UUID
+	TenantID        pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListGoodsReceiptsPageOfSuppliersRow struct {
+	ID               pgtype.UUID
+	NumberSeq        int64
+	SupplierID       pgtype.UUID
+	SupplierName     string
+	PurchaseOrderID  pgtype.UUID
+	SupplierRef      string
+	ReceivedOn       pgtype.Date
+	Billing          string
+	CreatedAt        pgtype.Timestamptz
+	Status           string
+	FailureCode      string
+	FailureLineNo    int32
+	FailureField     string
+	FailureFieldCode string
+	FailedAt         pgtype.Timestamptz
+	RequestedAt      pgtype.Timestamptz
+}
+
+// ListGoodsReceiptsPage for the suppliers a search named (two or more, at most query.MaxSearchSuppliers):
+// each supplier's receipts walk idx_purchase_grn_tenant_supplier_created to a page (a LATERAL with LIMIT),
+// and the page is the newest of those, one sort of at most (suppliers x page) rows: never the suppliers'
+// whole history (lane PL).
+func (q *Queries) ListGoodsReceiptsPageOfSuppliers(ctx context.Context, arg ListGoodsReceiptsPageOfSuppliersParams) ([]ListGoodsReceiptsPageOfSuppliersRow, error) {
+	rows, err := q.db.Query(ctx, listGoodsReceiptsPageOfSuppliers,
+		arg.SupplierIds,
+		arg.TenantID,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListGoodsReceiptsPageOfSuppliersRow
+	for rows.Next() {
+		var i ListGoodsReceiptsPageOfSuppliersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.PurchaseOrderID,
+			&i.SupplierRef,
+			&i.ReceivedOn,
+			&i.Billing,
+			&i.CreatedAt,
+			&i.Status,
+			&i.FailureCode,
+			&i.FailureLineNo,
+			&i.FailureField,
+			&i.FailureFieldCode,
+			&i.FailedAt,
+			&i.RequestedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGoodsReceiptsToBillPage = `-- name: ListGoodsReceiptsToBillPage :many
 SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_order_id, g.supplier_ref, g.received_on,
        g.billing, g.created_at, g.status, g.failure_code, g.failure_line_no, g.failure_field, g.failure_field_code,
@@ -411,24 +504,21 @@ FROM   purchase.goods_receipts g
 JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = $1
 AND    g.status = 'received'
-    AND    g.billing IN ('unbilled', 'part_billed')
+AND    g.billing IN ('unbilled', 'part_billed')
 AND    ($2::uuid IS NULL OR g.supplier_id = $2::uuid)
-AND    (NOT $3::boolean OR g.supplier_id = ANY($4::uuid[]))
-AND    ($5::bigint IS NULL OR g.number_seq = $5::bigint)
-AND    (g.created_at, g.id) < ($6::timestamptz, $7::uuid)
+AND    ($3::bigint IS NULL OR g.number_seq = $3::bigint)
+AND    (g.created_at, g.id) < ($4::timestamptz, $5::uuid)
 ORDER  BY g.created_at DESC, g.id DESC
-LIMIT  $8
+LIMIT  $6
 `
 
 type ListGoodsReceiptsToBillPageParams struct {
-	TenantID          pgtype.UUID
-	SupplierID        pgtype.UUID
-	RestrictSuppliers bool
-	SupplierIds       []pgtype.UUID
-	NumberSeq         *int64
-	CursorCreatedAt   pgtype.Timestamptz
-	CursorID          pgtype.UUID
-	RowLimit          int32
+	TenantID        pgtype.UUID
+	SupplierID      pgtype.UUID
+	NumberSeq       *int64
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
 }
 
 type ListGoodsReceiptsToBillPageRow struct {
@@ -451,14 +541,15 @@ type ListGoodsReceiptsToBillPageRow struct {
 }
 
 // The receipts a bill has not fully taken ("receipts pending for bill"), newest first, keyset on
-// (created_at, id) DESC. The literal billing predicate is the partial index's own (idx_purchase_grn_to_bill),
-// so the list is bounded by the open receipts, never by the company's receipt history.
+// (created_at, id) DESC. The literal billing predicate is the partial indexes' own: the list walks
+// idx_purchase_grn_to_bill, and one supplier's list idx_purchase_grn_supplier_to_bill, to the page (lane PL),
+// bounded by the open receipts, never by the receipt history. The reader plans it with its values
+// (readList). number_seq is the search by number (a key probe); a search that names two or more suppliers
+// reads ListGoodsReceiptsToBillPageOfSuppliers.
 func (q *Queries) ListGoodsReceiptsToBillPage(ctx context.Context, arg ListGoodsReceiptsToBillPageParams) ([]ListGoodsReceiptsToBillPageRow, error) {
 	rows, err := q.db.Query(ctx, listGoodsReceiptsToBillPage,
 		arg.TenantID,
 		arg.SupplierID,
-		arg.RestrictSuppliers,
-		arg.SupplierIds,
 		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
@@ -471,6 +562,102 @@ func (q *Queries) ListGoodsReceiptsToBillPage(ctx context.Context, arg ListGoods
 	var items []ListGoodsReceiptsToBillPageRow
 	for rows.Next() {
 		var i ListGoodsReceiptsToBillPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.PurchaseOrderID,
+			&i.SupplierRef,
+			&i.ReceivedOn,
+			&i.Billing,
+			&i.CreatedAt,
+			&i.Status,
+			&i.FailureCode,
+			&i.FailureLineNo,
+			&i.FailureField,
+			&i.FailureFieldCode,
+			&i.FailedAt,
+			&i.RequestedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGoodsReceiptsToBillPageOfSuppliers = `-- name: ListGoodsReceiptsToBillPageOfSuppliers :many
+SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_order_id, g.supplier_ref, g.received_on,
+       g.billing, g.created_at, g.status, g.failure_code, g.failure_line_no, g.failure_field, g.failure_field_code,
+       g.failed_at, g.requested_at
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS supplier_id) f
+CROSS  JOIN LATERAL (
+         SELECT x.id, x.number_seq, x.supplier_id, x.purchase_order_id, x.supplier_ref, x.received_on,
+                x.billing, x.created_at, x.status, x.failure_code, x.failure_line_no, x.failure_field, x.failure_field_code,
+                x.failed_at, x.requested_at
+         FROM   purchase.goods_receipts x
+         WHERE  x.tenant_id = $2
+         AND    x.supplier_id = f.supplier_id
+         AND    x.status = 'received'
+         AND    x.billing IN ('unbilled', 'part_billed')
+         AND    (x.created_at, x.id) < ($3::timestamptz, $4::uuid)
+         ORDER  BY x.created_at DESC, x.id DESC
+         LIMIT  $5) g
+JOIN   purchase.suppliers s ON s.id = g.supplier_id
+ORDER  BY g.created_at DESC, g.id DESC
+LIMIT  $5
+`
+
+type ListGoodsReceiptsToBillPageOfSuppliersParams struct {
+	SupplierIds     []pgtype.UUID
+	TenantID        pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListGoodsReceiptsToBillPageOfSuppliersRow struct {
+	ID               pgtype.UUID
+	NumberSeq        int64
+	SupplierID       pgtype.UUID
+	SupplierName     string
+	PurchaseOrderID  pgtype.UUID
+	SupplierRef      string
+	ReceivedOn       pgtype.Date
+	Billing          string
+	CreatedAt        pgtype.Timestamptz
+	Status           string
+	FailureCode      string
+	FailureLineNo    int32
+	FailureField     string
+	FailureFieldCode string
+	FailedAt         pgtype.Timestamptz
+	RequestedAt      pgtype.Timestamptz
+}
+
+// ListGoodsReceiptsToBillPage for the suppliers a search named (two or more, at most
+// query.MaxSearchSuppliers): each supplier's open receipts walk idx_purchase_grn_supplier_to_bill to a page
+// (a LATERAL with LIMIT), and the page is the newest of those, one sort of at most (suppliers x page) rows:
+// never the suppliers' whole history (lane PL).
+func (q *Queries) ListGoodsReceiptsToBillPageOfSuppliers(ctx context.Context, arg ListGoodsReceiptsToBillPageOfSuppliersParams) ([]ListGoodsReceiptsToBillPageOfSuppliersRow, error) {
+	rows, err := q.db.Query(ctx, listGoodsReceiptsToBillPageOfSuppliers,
+		arg.SupplierIds,
+		arg.TenantID,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListGoodsReceiptsToBillPageOfSuppliersRow
+	for rows.Next() {
+		var i ListGoodsReceiptsToBillPageOfSuppliersRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.NumberSeq,

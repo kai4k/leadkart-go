@@ -75,14 +75,38 @@ WHERE id = $1;
 
 -- name: ListDebitNotesPage :many
 -- The debit-note list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
+-- number_seq is the search by number (a key probe); a search that names two or more suppliers reads
+-- ListDebitNotesPageOfSuppliers. The reader plans it with its values (readList), so the optional filters
+-- fold away and the page walks idx_purchase_dn_tenant_created, or a supplier's
+-- idx_purchase_dn_tenant_supplier_created, to the page (lane PL).
 SELECT d.id, d.number_seq, d.supplier_id, s.name AS supplier_name, d.bill_id, d.reason, d.supplier_credit_ref,
        d.amount_paise, d.created_at, d.status, d.failure_code, d.failure_batch_id, d.failed_at, d.requested_at
 FROM   purchase.debit_notes d
 JOIN   purchase.suppliers s ON s.id = d.supplier_id
 WHERE  d.tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.narg('supplier_id')::uuid IS NULL OR d.supplier_id = sqlc.narg('supplier_id')::uuid)
-AND    (NOT sqlc.arg('restrict_suppliers')::boolean OR d.supplier_id = ANY(sqlc.arg('supplier_ids')::uuid[]))
 AND    (sqlc.narg('number_seq')::bigint IS NULL OR d.number_seq = sqlc.narg('number_seq')::bigint)
 AND    (d.created_at, d.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY d.created_at DESC, d.id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListDebitNotesPageOfSuppliers :many
+-- ListDebitNotesPage for the suppliers a search named (two or more, at most query.MaxSearchSuppliers): each
+-- supplier's debit notes walk idx_purchase_dn_tenant_supplier_created to a page (a LATERAL with LIMIT), and
+-- the page is the newest of those, one sort of at most (suppliers x page) rows: never the suppliers' whole
+-- history (lane PL).
+SELECT d.id, d.number_seq, d.supplier_id, s.name AS supplier_name, d.bill_id, d.reason, d.supplier_credit_ref,
+       d.amount_paise, d.created_at, d.status, d.failure_code, d.failure_batch_id, d.failed_at, d.requested_at
+FROM   (SELECT DISTINCT unnest(sqlc.arg('supplier_ids')::uuid[]) AS supplier_id) f
+CROSS  JOIN LATERAL (
+         SELECT x.id, x.number_seq, x.supplier_id, x.bill_id, x.reason, x.supplier_credit_ref,
+                x.amount_paise, x.created_at, x.status, x.failure_code, x.failure_batch_id, x.failed_at, x.requested_at
+         FROM   purchase.debit_notes x
+         WHERE  x.tenant_id = sqlc.arg('tenant_id')
+         AND    x.supplier_id = f.supplier_id
+         AND    (x.created_at, x.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+         ORDER  BY x.created_at DESC, x.id DESC
+         LIMIT  sqlc.arg('row_limit')) d
+JOIN   purchase.suppliers s ON s.id = d.supplier_id
 ORDER  BY d.created_at DESC, d.id DESC
 LIMIT  sqlc.arg('row_limit');

@@ -123,22 +123,19 @@ JOIN   purchase.suppliers s ON s.id = o.supplier_id
 WHERE  o.tenant_id = $1
 AND    o.state IN ('placed', 'part_received')
 AND    ($2::uuid IS NULL OR o.supplier_id = $2::uuid)
-AND    (NOT $3::boolean OR o.supplier_id = ANY($4::uuid[]))
-AND    ($5::bigint IS NULL OR o.number_seq = $5::bigint)
-AND    (o.created_at, o.id) < ($6::timestamptz, $7::uuid)
+AND    ($3::bigint IS NULL OR o.number_seq = $3::bigint)
+AND    (o.created_at, o.id) < ($4::timestamptz, $5::uuid)
 ORDER  BY o.created_at DESC, o.id DESC
-LIMIT  $8
+LIMIT  $6
 `
 
 type ListAwaitingOrdersPageParams struct {
-	TenantID          pgtype.UUID
-	SupplierID        pgtype.UUID
-	RestrictSuppliers bool
-	SupplierIds       []pgtype.UUID
-	NumberSeq         *int64
-	CursorCreatedAt   pgtype.Timestamptz
-	CursorID          pgtype.UUID
-	RowLimit          int32
+	TenantID        pgtype.UUID
+	SupplierID      pgtype.UUID
+	NumberSeq       *int64
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
 }
 
 type ListAwaitingOrdersPageRow struct {
@@ -153,14 +150,15 @@ type ListAwaitingOrdersPageRow struct {
 }
 
 // The orders awaiting goods (placed or part received), newest first, keyset on (created_at, id) DESC.
-// The literal state predicate is the partial index's own (idx_purchase_po_awaiting_created): the list is
-// bounded by the open orders, never by the company's order history.
+// The literal state predicate is the partial indexes' own: the list walks idx_purchase_po_awaiting_created,
+// and one supplier's list idx_purchase_po_supplier_awaiting, to the page (lane PL), bounded by the open
+// orders, never by the company's order history. The reader plans it with its values (readList), so the
+// optional filters fold away. number_seq is the search by number (a key probe); a search that names two or
+// more suppliers reads ListAwaitingOrdersPageOfSuppliers.
 func (q *Queries) ListAwaitingOrdersPage(ctx context.Context, arg ListAwaitingOrdersPageParams) ([]ListAwaitingOrdersPageRow, error) {
 	rows, err := q.db.Query(ctx, listAwaitingOrdersPage,
 		arg.TenantID,
 		arg.SupplierID,
-		arg.RestrictSuppliers,
-		arg.SupplierIds,
 		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
@@ -193,30 +191,102 @@ func (q *Queries) ListAwaitingOrdersPage(ctx context.Context, arg ListAwaitingOr
 	return items, nil
 }
 
+const listAwaitingOrdersPageOfSuppliers = `-- name: ListAwaitingOrdersPageOfSuppliers :many
+SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.state, o.expected_on, o.total_paise, o.created_at
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS supplier_id) f
+CROSS  JOIN LATERAL (
+         SELECT x.id, x.number_seq, x.supplier_id, x.state, x.expected_on, x.total_paise, x.created_at
+         FROM   purchase.purchase_orders x
+         WHERE  x.tenant_id = $2
+         AND    x.supplier_id = f.supplier_id
+         AND    x.state IN ('placed', 'part_received')
+         AND    (x.created_at, x.id) < ($3::timestamptz, $4::uuid)
+         ORDER  BY x.created_at DESC, x.id DESC
+         LIMIT  $5) o
+JOIN   purchase.suppliers s ON s.id = o.supplier_id
+ORDER  BY o.created_at DESC, o.id DESC
+LIMIT  $5
+`
+
+type ListAwaitingOrdersPageOfSuppliersParams struct {
+	SupplierIds     []pgtype.UUID
+	TenantID        pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListAwaitingOrdersPageOfSuppliersRow struct {
+	ID           pgtype.UUID
+	NumberSeq    int64
+	SupplierID   pgtype.UUID
+	SupplierName string
+	State        string
+	ExpectedOn   pgtype.Date
+	TotalPaise   int64
+	CreatedAt    pgtype.Timestamptz
+}
+
+// ListAwaitingOrdersPage for the suppliers a search named (two or more, at most query.MaxSearchSuppliers):
+// each supplier's open orders walk idx_purchase_po_supplier_awaiting to a page (a LATERAL with LIMIT), and
+// the page is the newest of those, one sort of at most (suppliers x page) rows: never the suppliers' whole
+// history, whatever the planner estimates of them (lane PL).
+func (q *Queries) ListAwaitingOrdersPageOfSuppliers(ctx context.Context, arg ListAwaitingOrdersPageOfSuppliersParams) ([]ListAwaitingOrdersPageOfSuppliersRow, error) {
+	rows, err := q.db.Query(ctx, listAwaitingOrdersPageOfSuppliers,
+		arg.SupplierIds,
+		arg.TenantID,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAwaitingOrdersPageOfSuppliersRow
+	for rows.Next() {
+		var i ListAwaitingOrdersPageOfSuppliersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.State,
+			&i.ExpectedOn,
+			&i.TotalPaise,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPurchaseOrdersPage = `-- name: ListPurchaseOrdersPage :many
 SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.state, o.expected_on, o.total_paise, o.created_at
 FROM   purchase.purchase_orders o
 JOIN   purchase.suppliers s ON s.id = o.supplier_id
 WHERE  o.tenant_id = $1
-AND    (cardinality($2::text[]) = 0 OR o.state = ANY($2::text[]))
+AND    ($2::text IS NULL OR o.state = $2::text)
 AND    ($3::uuid IS NULL OR o.supplier_id = $3::uuid)
-AND    (NOT $4::boolean OR o.supplier_id = ANY($5::uuid[]))
-AND    ($6::bigint IS NULL OR o.number_seq = $6::bigint)
-AND    (o.created_at, o.id) < ($7::timestamptz, $8::uuid)
+AND    ($4::bigint IS NULL OR o.number_seq = $4::bigint)
+AND    (o.created_at, o.id) < ($5::timestamptz, $6::uuid)
 ORDER  BY o.created_at DESC, o.id DESC
-LIMIT  $9
+LIMIT  $7
 `
 
 type ListPurchaseOrdersPageParams struct {
-	TenantID          pgtype.UUID
-	States            []string
-	SupplierID        pgtype.UUID
-	RestrictSuppliers bool
-	SupplierIds       []pgtype.UUID
-	NumberSeq         *int64
-	CursorCreatedAt   pgtype.Timestamptz
-	CursorID          pgtype.UUID
-	RowLimit          int32
+	TenantID        pgtype.UUID
+	State           *string
+	SupplierID      pgtype.UUID
+	NumberSeq       *int64
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
 }
 
 type ListPurchaseOrdersPageRow struct {
@@ -230,18 +300,19 @@ type ListPurchaseOrdersPageRow struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
-// The order list, newest first, keyset on (created_at, id) DESC. states empty = every state; the
-// "awaiting receipt" view passes placed + part_received. supplier_id NULL = every supplier. The two
-// optional filters stay catch-all terms: the plan test runs the shipped text under both plan modes.
-// The search (`q`): restrict_suppliers narrows to the suppliers whose name starts with it
-// (SearchSupplierIDsByName), number_seq to the one document it names; both off = no search.
+// The order list, newest first, keyset on (created_at, id) DESC. state NULL = every state, else one state
+// (the views; the awaiting view reads ListAwaitingOrdersPage; one value, not an array: an index walks one
+// state in page order, never a set of them). supplier_id NULL = every supplier. number_seq
+// is the search by number (a key probe); a search that names two or more suppliers reads
+// ListPurchaseOrdersPageOfSuppliers. The reader plans it with its values (readList), so the optional filters
+// fold away and each filter walks its own index to the page (lane PL): the company
+// idx_purchase_po_tenant_created, a state idx_purchase_po_tenant_state_created, a supplier
+// idx_purchase_po_tenant_supplier_created, a supplier in a state idx_purchase_po_tenant_supplier_state_created.
 func (q *Queries) ListPurchaseOrdersPage(ctx context.Context, arg ListPurchaseOrdersPageParams) ([]ListPurchaseOrdersPageRow, error) {
 	rows, err := q.db.Query(ctx, listPurchaseOrdersPage,
 		arg.TenantID,
-		arg.States,
+		arg.State,
 		arg.SupplierID,
-		arg.RestrictSuppliers,
-		arg.SupplierIds,
 		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
@@ -254,6 +325,82 @@ func (q *Queries) ListPurchaseOrdersPage(ctx context.Context, arg ListPurchaseOr
 	var items []ListPurchaseOrdersPageRow
 	for rows.Next() {
 		var i ListPurchaseOrdersPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.State,
+			&i.ExpectedOn,
+			&i.TotalPaise,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPurchaseOrdersPageOfSuppliers = `-- name: ListPurchaseOrdersPageOfSuppliers :many
+SELECT o.id, o.number_seq, o.supplier_id, s.name AS supplier_name, o.state, o.expected_on, o.total_paise, o.created_at
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS supplier_id) f
+CROSS  JOIN LATERAL (
+         SELECT x.id, x.number_seq, x.supplier_id, x.state, x.expected_on, x.total_paise, x.created_at
+         FROM   purchase.purchase_orders x
+         WHERE  x.tenant_id = $2
+         AND    x.supplier_id = f.supplier_id
+         AND    ($3::text IS NULL OR x.state = $3::text)
+         AND    (x.created_at, x.id) < ($4::timestamptz, $5::uuid)
+         ORDER  BY x.created_at DESC, x.id DESC
+         LIMIT  $6) o
+JOIN   purchase.suppliers s ON s.id = o.supplier_id
+ORDER  BY o.created_at DESC, o.id DESC
+LIMIT  $6
+`
+
+type ListPurchaseOrdersPageOfSuppliersParams struct {
+	SupplierIds     []pgtype.UUID
+	TenantID        pgtype.UUID
+	State           *string
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListPurchaseOrdersPageOfSuppliersRow struct {
+	ID           pgtype.UUID
+	NumberSeq    int64
+	SupplierID   pgtype.UUID
+	SupplierName string
+	State        string
+	ExpectedOn   pgtype.Date
+	TotalPaise   int64
+	CreatedAt    pgtype.Timestamptz
+}
+
+// ListPurchaseOrdersPage for the suppliers a search named (two or more, at most query.MaxSearchSuppliers):
+// each supplier's orders walk its index to a page (a LATERAL with LIMIT), and the page is the newest of
+// those, one sort of at most (suppliers x page) rows: never the suppliers' whole history (lane PL).
+func (q *Queries) ListPurchaseOrdersPageOfSuppliers(ctx context.Context, arg ListPurchaseOrdersPageOfSuppliersParams) ([]ListPurchaseOrdersPageOfSuppliersRow, error) {
+	rows, err := q.db.Query(ctx, listPurchaseOrdersPageOfSuppliers,
+		arg.SupplierIds,
+		arg.TenantID,
+		arg.State,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPurchaseOrdersPageOfSuppliersRow
+	for rows.Next() {
+		var i ListPurchaseOrdersPageOfSuppliersRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.NumberSeq,

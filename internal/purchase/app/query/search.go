@@ -12,9 +12,9 @@ import (
 // The purchase lists' search box (`q`, PUR-I24): the text is a document number of the list's kind
 // (PO-0012, po12, 12) or the start of a supplier's name (the CRM lead search's rule, LB-10: starts
 // with, any case). The name is matched first against the company's suppliers (an index range, at most
-// MaxSearchSuppliers of them); the list then reads those suppliers' documents through its existing
-// (tenant, supplier) index and sorts them for the page. A page's cost is therefore bounded by the
-// documents of at most MaxSearchSuppliers suppliers, not by the company's history (GOR-M9: the bound
+// MaxSearchSuppliers of them); the list then walks each of those suppliers' (tenant, supplier) index to
+// the page and merges the pages (lane PL). A page's cost is therefore bounded by a page of each of at
+// most MaxSearchSuppliers suppliers, not by their history or the company's (GOR-M9: the bound
 // was 500 suppliers, which a two-letter prefix could reach and turn into most of the history; at 50 a
 // broad prefix is refused early and the plan gates run at the cap).
 

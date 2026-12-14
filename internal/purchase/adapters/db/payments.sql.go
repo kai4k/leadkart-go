@@ -274,22 +274,19 @@ FROM   purchase.debit_notes d
 JOIN   purchase.suppliers s ON s.id = d.supplier_id
 WHERE  d.tenant_id = $1
 AND    ($2::uuid IS NULL OR d.supplier_id = $2::uuid)
-AND    (NOT $3::boolean OR d.supplier_id = ANY($4::uuid[]))
-AND    ($5::bigint IS NULL OR d.number_seq = $5::bigint)
-AND    (d.created_at, d.id) < ($6::timestamptz, $7::uuid)
+AND    ($3::bigint IS NULL OR d.number_seq = $3::bigint)
+AND    (d.created_at, d.id) < ($4::timestamptz, $5::uuid)
 ORDER  BY d.created_at DESC, d.id DESC
-LIMIT  $8
+LIMIT  $6
 `
 
 type ListDebitNotesPageParams struct {
-	TenantID          pgtype.UUID
-	SupplierID        pgtype.UUID
-	RestrictSuppliers bool
-	SupplierIds       []pgtype.UUID
-	NumberSeq         *int64
-	CursorCreatedAt   pgtype.Timestamptz
-	CursorID          pgtype.UUID
-	RowLimit          int32
+	TenantID        pgtype.UUID
+	SupplierID      pgtype.UUID
+	NumberSeq       *int64
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
 }
 
 type ListDebitNotesPageRow struct {
@@ -310,12 +307,14 @@ type ListDebitNotesPageRow struct {
 }
 
 // The debit-note list, newest first, keyset on (created_at, id) DESC. supplier_id NULL = every supplier.
+// number_seq is the search by number (a key probe); a search that names two or more suppliers reads
+// ListDebitNotesPageOfSuppliers. The reader plans it with its values (readList), so the optional filters
+// fold away and the page walks idx_purchase_dn_tenant_created, or a supplier's
+// idx_purchase_dn_tenant_supplier_created, to the page (lane PL).
 func (q *Queries) ListDebitNotesPage(ctx context.Context, arg ListDebitNotesPageParams) ([]ListDebitNotesPageRow, error) {
 	rows, err := q.db.Query(ctx, listDebitNotesPage,
 		arg.TenantID,
 		arg.SupplierID,
-		arg.RestrictSuppliers,
-		arg.SupplierIds,
 		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
@@ -328,6 +327,94 @@ func (q *Queries) ListDebitNotesPage(ctx context.Context, arg ListDebitNotesPage
 	var items []ListDebitNotesPageRow
 	for rows.Next() {
 		var i ListDebitNotesPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.BillID,
+			&i.Reason,
+			&i.SupplierCreditRef,
+			&i.AmountPaise,
+			&i.CreatedAt,
+			&i.Status,
+			&i.FailureCode,
+			&i.FailureBatchID,
+			&i.FailedAt,
+			&i.RequestedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDebitNotesPageOfSuppliers = `-- name: ListDebitNotesPageOfSuppliers :many
+SELECT d.id, d.number_seq, d.supplier_id, s.name AS supplier_name, d.bill_id, d.reason, d.supplier_credit_ref,
+       d.amount_paise, d.created_at, d.status, d.failure_code, d.failure_batch_id, d.failed_at, d.requested_at
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS supplier_id) f
+CROSS  JOIN LATERAL (
+         SELECT x.id, x.number_seq, x.supplier_id, x.bill_id, x.reason, x.supplier_credit_ref,
+                x.amount_paise, x.created_at, x.status, x.failure_code, x.failure_batch_id, x.failed_at, x.requested_at
+         FROM   purchase.debit_notes x
+         WHERE  x.tenant_id = $2
+         AND    x.supplier_id = f.supplier_id
+         AND    (x.created_at, x.id) < ($3::timestamptz, $4::uuid)
+         ORDER  BY x.created_at DESC, x.id DESC
+         LIMIT  $5) d
+JOIN   purchase.suppliers s ON s.id = d.supplier_id
+ORDER  BY d.created_at DESC, d.id DESC
+LIMIT  $5
+`
+
+type ListDebitNotesPageOfSuppliersParams struct {
+	SupplierIds     []pgtype.UUID
+	TenantID        pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListDebitNotesPageOfSuppliersRow struct {
+	ID                pgtype.UUID
+	NumberSeq         int64
+	SupplierID        pgtype.UUID
+	SupplierName      string
+	BillID            pgtype.UUID
+	Reason            string
+	SupplierCreditRef string
+	AmountPaise       int64
+	CreatedAt         pgtype.Timestamptz
+	Status            string
+	FailureCode       string
+	FailureBatchID    string
+	FailedAt          pgtype.Timestamptz
+	RequestedAt       pgtype.Timestamptz
+}
+
+// ListDebitNotesPage for the suppliers a search named (two or more, at most query.MaxSearchSuppliers): each
+// supplier's debit notes walk idx_purchase_dn_tenant_supplier_created to a page (a LATERAL with LIMIT), and
+// the page is the newest of those, one sort of at most (suppliers x page) rows: never the suppliers' whole
+// history (lane PL).
+func (q *Queries) ListDebitNotesPageOfSuppliers(ctx context.Context, arg ListDebitNotesPageOfSuppliersParams) ([]ListDebitNotesPageOfSuppliersRow, error) {
+	rows, err := q.db.Query(ctx, listDebitNotesPageOfSuppliers,
+		arg.SupplierIds,
+		arg.TenantID,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDebitNotesPageOfSuppliersRow
+	for rows.Next() {
+		var i ListDebitNotesPageOfSuppliersRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.NumberSeq,

@@ -25,16 +25,40 @@ WHERE id = $1;
 
 -- name: ListJobworkChallansPage :many
 -- The challan list, newest first, keyset on (created_at, id) DESC. open_only = true lists the challans
--- that still have material with the job worker. job_worker_id NULL = every job worker.
+-- that still have material with the job worker. job_worker_id NULL = every job worker. number_seq is the
+-- search by number (a key probe); a search that names two or more job workers reads
+-- ListJobworkChallansPageOfSuppliers. The reader plans it with its values (readList), so the optional
+-- filters fold away and each walks its own index to the page (lane PL): the company
+-- idx_purchase_jw_tenant_created, the open challans idx_purchase_jw_open_created, a job worker
+-- idx_purchase_jw_tenant_worker_created, a job worker's open challans idx_purchase_jw_worker_open_created.
 SELECT c.id, c.number_seq, c.job_worker_id, s.name AS job_worker_name, c.challan_date, c.state, c.total_value_paise, c.created_at
 FROM   purchase.jobwork_challans c
 JOIN   purchase.suppliers s ON s.id = c.job_worker_id
 WHERE  c.tenant_id = sqlc.arg('tenant_id')
 AND    (NOT sqlc.arg('open_only')::boolean OR c.state = 'open')
 AND    (sqlc.narg('job_worker_id')::uuid IS NULL OR c.job_worker_id = sqlc.narg('job_worker_id')::uuid)
-AND    (NOT sqlc.arg('restrict_suppliers')::boolean OR c.job_worker_id = ANY(sqlc.arg('supplier_ids')::uuid[]))
 AND    (sqlc.narg('number_seq')::bigint IS NULL OR c.number_seq = sqlc.narg('number_seq')::bigint)
 AND    (c.created_at, c.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY c.created_at DESC, c.id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListJobworkChallansPageOfSuppliers :many
+-- ListJobworkChallansPage for the job workers a search named (two or more, at most
+-- query.MaxSearchSuppliers): each one's challans walk idx_purchase_jw_tenant_worker_created (open only:
+-- idx_purchase_jw_worker_open_created) to a page (a LATERAL with LIMIT), and the page is the newest of those,
+-- one sort of at most (job workers x page) rows: never their whole history (lane PL).
+SELECT c.id, c.number_seq, c.job_worker_id, s.name AS job_worker_name, c.challan_date, c.state, c.total_value_paise, c.created_at
+FROM   (SELECT DISTINCT unnest(sqlc.arg('supplier_ids')::uuid[]) AS supplier_id) f
+CROSS  JOIN LATERAL (
+         SELECT x.id, x.number_seq, x.job_worker_id, x.challan_date, x.state, x.total_value_paise, x.created_at
+         FROM   purchase.jobwork_challans x
+         WHERE  x.tenant_id = sqlc.arg('tenant_id')
+         AND    x.job_worker_id = f.supplier_id
+         AND    (NOT sqlc.arg('open_only')::boolean OR x.state = 'open')
+         AND    (x.created_at, x.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+         ORDER  BY x.created_at DESC, x.id DESC
+         LIMIT  sqlc.arg('row_limit')) c
+JOIN   purchase.suppliers s ON s.id = c.job_worker_id
 ORDER  BY c.created_at DESC, c.id DESC
 LIMIT  sqlc.arg('row_limit');
 

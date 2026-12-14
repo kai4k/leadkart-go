@@ -21,19 +21,29 @@ type JobWorkReader struct{ *Reader }
 
 var _ query.JobWorkReader = JobWorkReader{}
 
-// ListPage lists job-work challans, newest first.
+// ListPage lists job-work challans, newest first. A search that named two or more job workers walks each
+// one's challans to the page.
 func (r JobWorkReader) ListPage(ctx context.Context, tenantID tenant.ID, openOnly bool, jobWorkerID string, p query.Page) (pagination.Page[query.ChallanRow], error) {
-	wid, err := optUUID(jobWorkerID)
-	if err != nil {
-		return pagination.Page[query.ChallanRow]{}, err
-	}
-	restrict, ids, number, err := searchParams(p.Search)
+	sc, err := scopeOf(jobWorkerID, p.Search)
 	if err != nil {
 		return pagination.Page[query.ChallanRow]{}, err
 	}
 	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.ChallanRow, error) {
-		rows, qerr := q.ListJobworkChallansPage(ctx, db.ListJobworkChallansPageParams{TenantID: tid, OpenOnly: openOnly, JobWorkerID: wid,
-			RestrictSuppliers: restrict, SupplierIds: ids, NumberSeq: number, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+		var rows []db.ListJobworkChallansPageRow
+		var qerr error
+		switch {
+		case sc.empty:
+		case sc.suppliers != nil:
+			var got []db.ListJobworkChallansPageOfSuppliersRow
+			got, qerr = q.ListJobworkChallansPageOfSuppliers(ctx, db.ListJobworkChallansPageOfSuppliersParams{SupplierIds: sc.suppliers, TenantID: tid, OpenOnly: openOnly,
+				CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+			rows = convertRows(got, func(x db.ListJobworkChallansPageOfSuppliersRow) db.ListJobworkChallansPageRow {
+				return db.ListJobworkChallansPageRow(x)
+			})
+		default:
+			rows, qerr = q.ListJobworkChallansPage(ctx, db.ListJobworkChallansPageParams{TenantID: tid, OpenOnly: openOnly, JobWorkerID: sc.supplier,
+				NumberSeq: sc.number, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
+		}
 		out := make([]query.ChallanRow, 0, len(rows))
 		for _, x := range rows {
 			out = append(out, query.ChallanRow{ID: idStr(x.ID), Number: x.NumberSeq, JobWorkerID: idStr(x.JobWorkerID), JobWorkerName: x.JobWorkerName,
@@ -76,7 +86,7 @@ func (r JobWorkReader) Itc04(ctx context.Context, tenantID tenant.ID, from, to t
 	out := query.Itc04{From: from, To: to, Sent: []query.Itc04Sent{}, Received: []query.Itc04Received{}}
 	// one row more than the bound: a period that does not fit is refused, never cut
 	probe := int32(limit + 1) //nolint:gosec // bounded by query.MaxItc04Rows
-	err = r.read(ctx, tenantID, func(q *db.Queries) error {
+	err = r.readList(ctx, tenantID, func(q *db.Queries) error {
 		sent, qerr := q.Itc04Sent(ctx, db.Itc04SentParams{TenantID: tid, FromDate: pgconv.PgDate(from), ToDate: pgconv.PgDate(to), RowLimit: probe})
 		if qerr != nil {
 			return qerr
