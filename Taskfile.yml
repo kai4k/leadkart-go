@@ -216,6 +216,11 @@ tasks:
     cmds:
       - gofmt -w .
 
+  fmt:check:
+    desc: Fail when any Go file is not gofmt-formatted (CI verifies, never rewrites)
+    cmds:
+      - cmd: 'files="$(gofmt -l .)"; if [ -n "$files" ]; then echo "gofmt needed:"; echo "$files"; exit 1; fi'
+
   vet:
     desc: Run go vet
     cmds:
@@ -244,9 +249,10 @@ tasks:
       - go generate ./...
 
   ci:
-    desc: Fast pre-push gate (vet + lint + test + arch + integration-compile + bootstrap seed integration + vuln + build). No CGO needed; the bootstrap seed run needs Docker.
+    desc: Fast pre-push gate (vet + fmt check + lint + test + arch + integration-compile + bootstrap seed integration + vuln + build). No CGO needed; the bootstrap seed run needs Docker.
     cmds:
       - task: vet
+      - task: fmt:check
       - task: lint
       - task: test
       - task: test:arch
@@ -259,6 +265,7 @@ tasks:
     desc: CI's race-detector pass (matches the GH Actions unit job exactly). Requires CGO + gcc.
     cmds:
       - task: vet
+      - task: fmt:check
       - task: lint
       - task: test:race
       - task: test:arch
