@@ -33,7 +33,7 @@ FROM   (SELECT unnest(sqlc.arg('ids')::uuid[])                AS id,
 
 -- name: GetOpeningPayable :one
 SELECT id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise,
-       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key
+       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key, applied_paise
 FROM   purchase.opening_payables
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
@@ -41,17 +41,17 @@ AND    id        = sqlc.arg('id');
 -- name: GetOpeningPayableForUpdate :one
 -- The row a payment allocation settles, locked so two payments racing for it queue.
 SELECT id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise,
-       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key
+       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key, applied_paise
 FROM   purchase.opening_payables
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id')
 FOR    UPDATE;
 
 -- name: UpdateOpeningPayable :exec
--- Only the settlement moves, and a bill's missing number is filled once (lane OA round 1; the trigger of
--- migration 20261214210002 refuses any other change).
+-- Only the settlement moves (paid, applied from an opening credit, outstanding), and a bill's missing number is
+-- filled once (lane OA round 1; the trigger of migrations 20261214210002 and 20261215000001 refuses any other change).
 UPDATE purchase.opening_payables
-SET    paid_paise = sqlc.arg('paid_paise'), outstanding_paise = sqlc.arg('outstanding_paise'),
+SET    paid_paise = sqlc.arg('paid_paise'), applied_paise = sqlc.arg('applied_paise'), outstanding_paise = sqlc.arg('outstanding_paise'),
        number = sqlc.arg('number'), version = sqlc.arg('version'), updated_at = sqlc.arg('updated_at')
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');

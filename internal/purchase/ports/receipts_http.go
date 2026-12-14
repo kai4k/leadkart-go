@@ -36,10 +36,11 @@ func (s server) readReceipt(ctx context.Context, tid tenant.ID, id string) (Good
 	return receiptDto(v, s.a.Now()), nil
 }
 
-// receiptLines turns the request lines into the command's, answering 400 for a malformed date.
+// receiptLines turns the request lines into the command's, answering 400 for a malformed date and 422 for a
+// malformed item id ([bodyID]).
 func receiptLines(w http.ResponseWriter, in []ReceiptLineRequest) ([]command.ReceiptLine, bool) {
 	out := make([]command.ReceiptLine, 0, len(in))
-	for _, l := range in {
+	for i, l := range in {
 		mfg, ok := dateField(w, "mfg_date", l.MfgDate)
 		if !ok {
 			return nil, false
@@ -48,7 +49,11 @@ func receiptLines(w http.ResponseWriter, in []ReceiptLineRequest) ([]command.Rec
 		if !ok {
 			return nil, false
 		}
-		out = append(out, command.ReceiptLine{Kind: goodsreceipt.LineKind(l.Kind), ItemID: l.ItemID, POLineNo: l.POLineNo, BatchNumber: l.BatchNumber,
+		itemID, ok := bodyID(w, lineField(i, "item_id"), l.ItemID)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, command.ReceiptLine{Kind: goodsreceipt.LineKind(l.Kind), ItemID: itemID, POLineNo: l.POLineNo, BatchNumber: l.BatchNumber,
 			MfgDate: mfg, ExpiryDate: exp, MRPPaise: l.MRPPaise, RatePaise: l.RatePaise, ReceivedQty: l.ReceivedQty, FreeQty: l.FreeQty, RejectedQty: l.RejectedQty,
 			ManufacturerName: l.ManufacturerName, ManufacturingLicenceNumber: l.ManufacturingLicenceNumber})
 	}
@@ -73,12 +78,20 @@ func (s server) postReceipt(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.notAfterToday(w, "received_on", receivedOn) {
 		return
 	}
+	supplierID, ok := bodyID(w, "supplier_id", req.SupplierID)
+	if !ok {
+		return
+	}
+	orderID, ok := optionalBodyID(w, "purchase_order_id", req.PurchaseOrderID)
+	if !ok {
+		return
+	}
 	lines, ok := receiptLines(w, req.Lines)
 	if !ok {
 		return
 	}
-	out, err := s.a.Commands.PostGoodsReceipt.Handle(r.Context(), command.PostGoodsReceiptCommand{TenantID: tid, Actor: actor, SupplierID: req.SupplierID,
-		PurchaseOrderID: req.PurchaseOrderID, SupplierRef: req.SupplierRef, ReceivedOn: receivedOn, Notes: req.Notes, Lines: lines})
+	out, err := s.a.Commands.PostGoodsReceipt.Handle(r.Context(), command.PostGoodsReceiptCommand{TenantID: tid, Actor: actor, SupplierID: supplierID,
+		PurchaseOrderID: orderID, SupplierRef: req.SupplierRef, ReceivedOn: receivedOn, Notes: req.Notes, Lines: lines})
 	if err != nil {
 		s.fail(w, r, err, "post goods receipt")
 		return

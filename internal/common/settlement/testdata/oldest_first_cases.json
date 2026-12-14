@@ -1,0 +1,108 @@
+{
+	"rule": "open bills by due_on, then bill_date, then id; each takes min(left, outstanding); the rest stays on account",
+	"cases": [
+		{
+			"name": "credit covers the older bill whole and part of the next",
+			"credit_paise": 100000,
+			"bills": [
+				{ "id": "b2", "due_on": "2026-02-10", "bill_date": "2026-01-10", "outstanding_paise": 80000 },
+				{ "id": "b1", "due_on": "2026-01-10", "bill_date": "2025-12-10", "outstanding_paise": 60000 }
+			],
+			"want": [
+				{ "id": "b1", "amount_paise": 60000 },
+				{ "id": "b2", "amount_paise": 40000 }
+			],
+			"left_paise": 0
+		},
+		{
+			"name": "same due date: the older bill date first",
+			"credit_paise": 50000,
+			"bills": [
+				{ "id": "late", "due_on": "2026-03-01", "bill_date": "2026-01-05", "outstanding_paise": 30000 },
+				{ "id": "early", "due_on": "2026-03-01", "bill_date": "2026-01-01", "outstanding_paise": 30000 }
+			],
+			"want": [
+				{ "id": "early", "amount_paise": 30000 },
+				{ "id": "late", "amount_paise": 20000 }
+			],
+			"left_paise": 0
+		},
+		{
+			"name": "same due and bill date: id order",
+			"credit_paise": 15000,
+			"bills": [
+				{ "id": "b", "due_on": "2026-03-01", "bill_date": "2026-01-01", "outstanding_paise": 10000 },
+				{ "id": "a", "due_on": "2026-03-01", "bill_date": "2026-01-01", "outstanding_paise": 10000 }
+			],
+			"want": [
+				{ "id": "a", "amount_paise": 10000 },
+				{ "id": "b", "amount_paise": 5000 }
+			],
+			"left_paise": 0
+		},
+		{
+			"name": "ids compare bytewise: uppercase before lowercase before multi-byte",
+			"credit_paise": 25,
+			"bills": [
+				{ "id": "é", "due_on": "2026-03-01", "bill_date": "2026-01-01", "outstanding_paise": 10 },
+				{ "id": "a", "due_on": "2026-03-01", "bill_date": "2026-01-01", "outstanding_paise": 10 },
+				{ "id": "B", "due_on": "2026-03-01", "bill_date": "2026-01-01", "outstanding_paise": 10 }
+			],
+			"want": [
+				{ "id": "B", "amount_paise": 10 },
+				{ "id": "a", "amount_paise": 10 },
+				{ "id": "é", "amount_paise": 5 }
+			],
+			"left_paise": 0
+		},
+		{
+			"name": "credit beyond every bill: the rest on account",
+			"credit_paise": 500000,
+			"bills": [
+				{ "id": "b1", "due_on": "2026-01-10", "bill_date": "2025-12-10", "outstanding_paise": 100000 },
+				{ "id": "b2", "due_on": "2026-02-10", "bill_date": "2026-01-10", "outstanding_paise": 80000 }
+			],
+			"want": [
+				{ "id": "b1", "amount_paise": 100000 },
+				{ "id": "b2", "amount_paise": 80000 }
+			],
+			"left_paise": 320000
+		},
+		{
+			"name": "no credit takes nothing",
+			"credit_paise": 0,
+			"bills": [
+				{ "id": "b1", "due_on": "2026-01-10", "bill_date": "2025-12-10", "outstanding_paise": 100000 }
+			],
+			"want": [],
+			"left_paise": 0
+		},
+		{
+			"name": "negative credit takes nothing",
+			"credit_paise": -5,
+			"bills": [
+				{ "id": "b1", "due_on": "2026-01-10", "bill_date": "2025-12-10", "outstanding_paise": 100000 }
+			],
+			"want": [],
+			"left_paise": 0
+		},
+		{
+			"name": "a bill owing nothing is skipped",
+			"credit_paise": 10000,
+			"bills": [
+				{ "id": "z0", "due_on": "2026-01-01", "bill_date": "2025-12-01", "outstanding_paise": 0 },
+				{ "id": "z1", "due_on": "2026-01-02", "bill_date": "2025-12-01", "outstanding_paise": -100 },
+				{ "id": "b1", "due_on": "2026-01-10", "bill_date": "2025-12-10", "outstanding_paise": 4000 }
+			],
+			"want": [{ "id": "b1", "amount_paise": 4000 }],
+			"left_paise": 6000
+		},
+		{
+			"name": "no bills",
+			"credit_paise": 1000,
+			"bills": [],
+			"want": [],
+			"left_paise": 1000
+		}
+	]
+}

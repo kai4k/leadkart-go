@@ -18,6 +18,7 @@ WHERE  tenant_id = $1
 AND    supplier_id = $2
 AND    paid_on = $3::date
 AND    method = 'cash'
+AND    cancelled_at IS NULL
 `
 
 type CashPaidToSupplierOnParams struct {
@@ -26,7 +27,7 @@ type CashPaidToSupplierOnParams struct {
 	PaidOn     pgtype.Date
 }
 
-// Cash already paid to one supplier on a date (Income Tax Act s.40A(3): above 10,000 rupees a day draws a warning).
+// Cash already paid to one supplier on a date (Income Tax Act s.40A(3): above 10,000 rupees a day draws a warning); a cancelled payment's cash does not count.
 func (q *Queries) CashPaidToSupplierOn(ctx context.Context, arg CashPaidToSupplierOnParams) (int64, error) {
 	row := q.db.QueryRow(ctx, cashPaidToSupplierOn, arg.TenantID, arg.SupplierID, arg.PaidOn)
 	var cash_paise int64
@@ -37,7 +38,7 @@ func (q *Queries) CashPaidToSupplierOn(ctx context.Context, arg CashPaidToSuppli
 const getDebitNoteByID = `-- name: GetDebitNoteByID :one
 SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
        taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-       status, failure_code, failure_batch_id, failed_at, requested_at
+       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise
 FROM   purchase.debit_notes
 WHERE  id = $1
 `
@@ -67,6 +68,7 @@ func (q *Queries) GetDebitNoteByID(ctx context.Context, id pgtype.UUID) (Purchas
 		&i.FailureBatchID,
 		&i.FailedAt,
 		&i.RequestedAt,
+		&i.UnappliedPaise,
 	)
 	return i, err
 }
@@ -74,7 +76,7 @@ func (q *Queries) GetDebitNoteByID(ctx context.Context, id pgtype.UUID) (Purchas
 const getDebitNoteByIDForUpdate = `-- name: GetDebitNoteByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
        taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-       status, failure_code, failure_batch_id, failed_at, requested_at
+       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise
 FROM   purchase.debit_notes
 WHERE  id = $1
 FOR UPDATE
@@ -105,13 +107,15 @@ func (q *Queries) GetDebitNoteByIDForUpdate(ctx context.Context, id pgtype.UUID)
 		&i.FailureBatchID,
 		&i.FailedAt,
 		&i.RequestedAt,
+		&i.UnappliedPaise,
 	)
 	return i, err
 }
 
 const getSupplierPaymentByID = `-- name: GetSupplierPaymentByID :one
-SELECT id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on, allocations,
-       on_account_paise, version, created_at, created_by_membership_id
+SELECT id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on,
+       on_account_paise, version, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id,
+       cancelled_by_operator_person_id
 FROM   purchase.supplier_payments
 WHERE  id = $1
 `
@@ -128,18 +132,22 @@ func (q *Queries) GetSupplierPaymentByID(ctx context.Context, id pgtype.UUID) (P
 		&i.Method,
 		&i.Reference,
 		&i.PaidOn,
-		&i.Allocations,
 		&i.OnAccountPaise,
 		&i.Version,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
+		&i.CancelledAt,
+		&i.CancelReason,
+		&i.CancelledByMembershipID,
+		&i.CancelledByOperatorPersonID,
 	)
 	return i, err
 }
 
 const getSupplierPaymentByIDForUpdate = `-- name: GetSupplierPaymentByIDForUpdate :one
-SELECT id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on, allocations,
-       on_account_paise, version, created_at, created_by_membership_id
+SELECT id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on,
+       on_account_paise, version, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id,
+       cancelled_by_operator_person_id
 FROM   purchase.supplier_payments
 WHERE  id = $1
 FOR UPDATE
@@ -157,11 +165,14 @@ func (q *Queries) GetSupplierPaymentByIDForUpdate(ctx context.Context, id pgtype
 		&i.Method,
 		&i.Reference,
 		&i.PaidOn,
-		&i.Allocations,
 		&i.OnAccountPaise,
 		&i.Version,
 		&i.CreatedAt,
 		&i.CreatedByMembershipID,
+		&i.CancelledAt,
+		&i.CancelReason,
+		&i.CancelledByMembershipID,
+		&i.CancelledByOperatorPersonID,
 	)
 	return i, err
 }
@@ -170,8 +181,8 @@ const insertDebitNote = `-- name: InsertDebitNote :exec
 INSERT INTO purchase.debit_notes (
     id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
     taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-    status, failure_code, failure_batch_id, failed_at, requested_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+    status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
 `
 
 type InsertDebitNoteParams struct {
@@ -196,6 +207,7 @@ type InsertDebitNoteParams struct {
 	FailureBatchID        string
 	FailedAt              pgtype.Timestamptz
 	RequestedAt           pgtype.Timestamptz
+	UnappliedPaise        int64
 }
 
 func (q *Queries) InsertDebitNote(ctx context.Context, arg InsertDebitNoteParams) error {
@@ -221,6 +233,7 @@ func (q *Queries) InsertDebitNote(ctx context.Context, arg InsertDebitNoteParams
 		arg.FailureBatchID,
 		arg.FailedAt,
 		arg.RequestedAt,
+		arg.UnappliedPaise,
 	)
 	return err
 }
@@ -228,9 +241,9 @@ func (q *Queries) InsertDebitNote(ctx context.Context, arg InsertDebitNoteParams
 const insertSupplierPayment = `-- name: InsertSupplierPayment :exec
 
 INSERT INTO purchase.supplier_payments (
-    id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on, allocations,
+    id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on,
     on_account_paise, created_at, created_by_membership_id
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 `
 
 type InsertSupplierPaymentParams struct {
@@ -242,7 +255,6 @@ type InsertSupplierPaymentParams struct {
 	Method                string
 	Reference             string
 	PaidOn                pgtype.Date
-	Allocations           []byte
 	OnAccountPaise        int64
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
@@ -259,7 +271,6 @@ func (q *Queries) InsertSupplierPayment(ctx context.Context, arg InsertSupplierP
 		arg.Method,
 		arg.Reference,
 		arg.PaidOn,
-		arg.Allocations,
 		arg.OnAccountPaise,
 		arg.CreatedAt,
 		arg.CreatedByMembershipID,
@@ -460,9 +471,74 @@ func (q *Queries) ListDebitNotesPageOfSuppliers(ctx context.Context, arg ListDeb
 	return items, nil
 }
 
+const listSupplierCredits = `-- name: ListSupplierCredits :many
+SELECT 'payment'::text AS source_kind, p.id AS source_id, p.number_seq, ''::text AS number, p.paid_on AS doc_on, p.created_at,
+       p.on_account_paise AS available_paise
+FROM   purchase.supplier_payments p
+WHERE  p.tenant_id = $1 AND p.supplier_id = $2 AND p.on_account_paise > 0 AND p.cancelled_at IS NULL
+UNION ALL
+SELECT 'opening', o.id, 0, o.number, o.bill_date, o.created_at, -o.outstanding_paise
+FROM   purchase.opening_payables o
+WHERE  o.tenant_id = $1 AND o.supplier_id = $2 AND o.outstanding_paise < 0
+UNION ALL
+SELECT 'debit_note', d.id, d.number_seq, '', NULL, d.created_at, d.unapplied_paise
+FROM   purchase.debit_notes d
+WHERE  d.tenant_id = $1 AND d.supplier_id = $2 AND d.unapplied_paise > 0
+`
+
+type ListSupplierCreditsParams struct {
+	TenantID   pgtype.UUID
+	SupplierID pgtype.UUID
+}
+
+type ListSupplierCreditsRow struct {
+	SourceKind     string
+	SourceID       pgtype.UUID
+	NumberSeq      int64
+	Number         string
+	DocOn          pgtype.Date
+	CreatedAt      pgtype.Timestamptz
+	AvailablePaise int64
+}
+
+// What stands to the company's credit with one supplier, one row per credit still to apply (apply-credit spec
+// 2026-12-14): its payments' money on account (not cancelled), its opening payables below zero, its issued debit notes
+// that name no bill with credit not yet applied. The same three sets purchase.supplier_on_account_paise sums, each
+// read through its partial index (idx_purchase_payments_supplier_on_account, idx_purchase_opening_payables_supplier_credit,
+// idx_purchase_dn_supplier_unapplied): the live credits only, never the supplier's history. A payment is dated paid_on,
+// an opening payable bill_date; a note by its business day, which the caller reads from created_at (doc_on NULL). In no
+// order: the caller sorts the live set.
+func (q *Queries) ListSupplierCredits(ctx context.Context, arg ListSupplierCreditsParams) ([]ListSupplierCreditsRow, error) {
+	rows, err := q.db.Query(ctx, listSupplierCredits, arg.TenantID, arg.SupplierID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSupplierCreditsRow
+	for rows.Next() {
+		var i ListSupplierCreditsRow
+		if err := rows.Scan(
+			&i.SourceKind,
+			&i.SourceID,
+			&i.NumberSeq,
+			&i.Number,
+			&i.DocOn,
+			&i.CreatedAt,
+			&i.AvailablePaise,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSupplierPaymentsPage = `-- name: ListSupplierPaymentsPage :many
 SELECT p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.amount_paise, p.method, p.reference, p.paid_on,
-       p.on_account_paise, p.created_at
+       p.on_account_paise, p.created_at, p.cancelled_at
 FROM   purchase.supplier_payments p
 JOIN   purchase.suppliers s ON s.id = p.supplier_id
 WHERE  p.tenant_id = $1
@@ -489,10 +565,12 @@ type ListSupplierPaymentsPageRow struct {
 	PaidOn         pgtype.Date
 	OnAccountPaise int64
 	CreatedAt      pgtype.Timestamptz
+	CancelledAt    pgtype.Timestamptz
 }
 
 // The payment list of the company, newest first, keyset on (created_at, id) DESC. One supplier's payments
-// read ListSupplierPaymentsPageOfSuppliers.
+// read ListSupplierPaymentsPageOfSuppliers. A cancelled payment stays listed with its cancelled_at (kept with its
+// number, its money no longer counted).
 func (q *Queries) ListSupplierPaymentsPage(ctx context.Context, arg ListSupplierPaymentsPageParams) ([]ListSupplierPaymentsPageRow, error) {
 	rows, err := q.db.Query(ctx, listSupplierPaymentsPage,
 		arg.TenantID,
@@ -518,6 +596,7 @@ func (q *Queries) ListSupplierPaymentsPage(ctx context.Context, arg ListSupplier
 			&i.PaidOn,
 			&i.OnAccountPaise,
 			&i.CreatedAt,
+			&i.CancelledAt,
 		); err != nil {
 			return nil, err
 		}
@@ -556,7 +635,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < $1::integer
 )
 SELECT t.id, t.number_seq, t.supplier_id, s.name AS supplier_name, t.amount_paise, t.method, t.reference, t.paid_on,
-       t.on_account_paise, t.created_at
+       t.on_account_paise, t.created_at, t.cancelled_at
 FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id DESC LIMIT $1::integer) p
 JOIN   purchase.supplier_payments t ON t.id = p.id
 JOIN   purchase.suppliers s ON s.id = t.supplier_id
@@ -582,6 +661,7 @@ type ListSupplierPaymentsPageOfSuppliersRow struct {
 	PaidOn         pgtype.Date
 	OnAccountPaise int64
 	CreatedAt      pgtype.Timestamptz
+	CancelledAt    pgtype.Timestamptz
 }
 
 // ListSupplierPaymentsPage of one supplier (the supplier filter) or of the suppliers a search named (at most
@@ -622,6 +702,7 @@ func (q *Queries) ListSupplierPaymentsPageOfSuppliers(ctx context.Context, arg L
 			&i.PaidOn,
 			&i.OnAccountPaise,
 			&i.CreatedAt,
+			&i.CancelledAt,
 		); err != nil {
 			return nil, err
 		}
@@ -635,7 +716,7 @@ func (q *Queries) ListSupplierPaymentsPageOfSuppliers(ctx context.Context, arg L
 
 const updateDebitNote = `-- name: UpdateDebitNote :exec
 UPDATE purchase.debit_notes SET supplier_credit_ref = $2, version = $3, status = $4, failure_code = $5, failure_batch_id = $6,
-       failed_at = $7, requested_at = $8
+       failed_at = $7, requested_at = $8, unapplied_paise = $9
 WHERE id = $1
 `
 
@@ -648,9 +729,11 @@ type UpdateDebitNoteParams struct {
 	FailureBatchID    string
 	FailedAt          pgtype.Timestamptz
 	RequestedAt       pgtype.Timestamptz
+	UnappliedPaise    int64
 }
 
-// What moves after a note is issued: the supplier's credit-note number, and the saga (status, failure, the request time).
+// What moves after a note is issued: the supplier's credit-note number, the saga (status, failure, the request time)
+// and the credit a bill-less issued note still holds to apply (unapplied_paise).
 func (q *Queries) UpdateDebitNote(ctx context.Context, arg UpdateDebitNoteParams) error {
 	_, err := q.db.Exec(ctx, updateDebitNote,
 		arg.ID,
@@ -661,29 +744,39 @@ func (q *Queries) UpdateDebitNote(ctx context.Context, arg UpdateDebitNoteParams
 		arg.FailureBatchID,
 		arg.FailedAt,
 		arg.RequestedAt,
+		arg.UnappliedPaise,
 	)
 	return err
 }
 
-const updateSupplierPaymentAllocations = `-- name: UpdateSupplierPaymentAllocations :exec
-UPDATE purchase.supplier_payments SET allocations = $2, on_account_paise = $3, version = $4
+const updateSupplierPayment = `-- name: UpdateSupplierPayment :exec
+UPDATE purchase.supplier_payments SET on_account_paise = $2, version = $3, cancelled_at = $4, cancel_reason = $5,
+       cancelled_by_membership_id = $6, cancelled_by_operator_person_id = $7
 WHERE id = $1
 `
 
-type UpdateSupplierPaymentAllocationsParams struct {
-	ID             pgtype.UUID
-	Allocations    []byte
-	OnAccountPaise int64
-	Version        int64
+type UpdateSupplierPaymentParams struct {
+	ID                          pgtype.UUID
+	OnAccountPaise              int64
+	Version                     int64
+	CancelledAt                 pgtype.Timestamptz
+	CancelReason                string
+	CancelledByMembershipID     pgtype.UUID
+	CancelledByOperatorPersonID pgtype.UUID
 }
 
-// Only the allocations move: money held on account set against bills.
-func (q *Queries) UpdateSupplierPaymentAllocations(ctx context.Context, arg UpdateSupplierPaymentAllocationsParams) error {
-	_, err := q.db.Exec(ctx, updateSupplierPaymentAllocations,
+// What moves on a payment: the money held on account (set against bills as credit is applied, given back as an
+// application is reversed) and its cancellation (when, why, and by whom: a member or the operator person; all NULL or
+// empty while it stands).
+func (q *Queries) UpdateSupplierPayment(ctx context.Context, arg UpdateSupplierPaymentParams) error {
+	_, err := q.db.Exec(ctx, updateSupplierPayment,
 		arg.ID,
-		arg.Allocations,
 		arg.OnAccountPaise,
 		arg.Version,
+		arg.CancelledAt,
+		arg.CancelReason,
+		arg.CancelledByMembershipID,
+		arg.CancelledByOperatorPersonID,
 	)
 	return err
 }

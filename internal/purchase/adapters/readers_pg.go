@@ -17,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
 
@@ -77,6 +78,12 @@ func keysetDesc(p query.Page) (pgtype.Timestamptz, pgtype.UUID, error) {
 // limit is the row limit of a keyset page: one more than the page, to see whether there is a next.
 func limit(p query.Page) int32 {
 	return int32(p.PageSize + 1) //nolint:gosec // page size clamped to MaxPageSize (200)
+}
+
+// businessDayOffset is the company's business-day offset (company.BusinessDayOffsetMinutes) as a statement takes it,
+// so a date SQL computes is the date company.BusinessDay gives in Go: the one rule, never a zone of SQL's own.
+func businessDayOffset() int32 {
+	return int32(company.BusinessDayOffsetMinutes()) //nolint:gosec // a civil offset, within expiry.MinOffsetMinutes..MaxOffsetMinutes
 }
 
 // optUUID maps an optional id filter ("" = none) to the driver's nullable uuid.

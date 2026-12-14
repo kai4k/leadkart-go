@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
@@ -64,7 +65,6 @@ func TestFromDomainEvent_MapsEveryFactToItsTopic(t *testing.T) {
 		{debitnote.Failed{NoteID: debitnote.ID(newID()), TenantID: tid, NumberSeq: 3, Failure: debitnote.Failure{Code: debitnote.FailureBatchNotFound}, RequestedBy: membership.ID(newID()), At: at}, "purchase.debit_note_failed.v1"},
 		{openingpayable.Registered{PayableID: openingpayable.ID(newID()), TenantID: tid, SupplierID: sup, OpenPaise: 5, At: at}, "purchase.opening_payables_posted.v1"},
 		{payment.Recorded{PaymentID: payment.ID(newID()), TenantID: tid, SupplierID: sup, AmountPaise: 5, At: at}, "purchase.supplier_paid.v1"},
-		{payment.AdvanceApplied{PaymentID: payment.ID(newID()), TenantID: tid, SupplierID: sup, AmountPaise: 5, At: at}, "purchase.advance_applied.v1"},
 		{debitnote.Issued{NoteID: debitnote.ID(newID()), TenantID: tid, SupplierID: sup, At: at}, "purchase.debit_note_issued.v1"},
 		{debitnote.CreditNoteRecorded{NoteID: debitnote.ID(newID()), TenantID: tid, SupplierID: sup, At: at}, "purchase.credit_note_recorded.v1"},
 		{jobwork.Sent{ChallanID: jobwork.ID(newID()), TenantID: tid, JobWorkerID: sup, At: at}, "purchase.job_work_sent.v1"},
@@ -190,4 +190,57 @@ func TestFromDomainEvent_TheRequestsCarryWhatInventoryDecidesOn(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 840, got.(integrationevents.BillDebitReversedV1).AmountPaise)
 	require.Equal(t, uuid.MustParse(batchB), got.(integrationevents.BillDebitReversedV1).NoteID)
+}
+
+// Apply credit (spec 2026-12-14): each fact has its own topic, and its payload names what moved. A write's
+// applications are one event of N items, in the order the write named them; the bill's payment reversed is its own
+// fact, never purchase.bill_paid.v1.
+func TestMapping_CreditEvents(t *testing.T) {
+	t.Parallel()
+	tid, sup, src := tenant.ID(newID()), newID(), newID()
+	appA, appB, rev := creditapplication.ID(newID()), creditapplication.ID(newID()), creditapplication.ID(newID())
+	billID, openingID, payID := newID(), newID(), payment.ID(newID())
+
+	got, err := integrationevents.FromDomainEvent(creditapplication.Applied{TenantID: tid, PartyID: sup, SourceKind: creditapplication.SourcePayment,
+		SourceID: src, Items: []creditapplication.AppliedItem{
+			{ApplicationID: appA, TargetKind: creditapplication.TargetBill, TargetID: billID, AmountPaise: 3_000},
+			{ApplicationID: appB, TargetKind: creditapplication.TargetOpening, TargetID: openingID, AmountPaise: 700},
+		}, At: at})
+	require.NoError(t, err)
+	require.Equal(t, "purchase.credit_applied.v1", got.Topic())
+	require.Equal(t, integrationevents.CreditAppliedV1{TenantIDClaim: uuid.MustParse(tid.String()), SupplierID: uuid.MustParse(sup), SourceKind: "payment",
+		SourceID: uuid.MustParse(src), Items: []integrationevents.CreditAppliedItem{
+			{ApplicationID: uuid.MustParse(appA.String()), TargetKind: "bill", TargetID: uuid.MustParse(billID), AmountPaise: 3_000},
+			{ApplicationID: uuid.MustParse(appB.String()), TargetKind: "opening", TargetID: uuid.MustParse(openingID), AmountPaise: 700},
+		}, OccurredAtUTC: at}, got)
+
+	got, err = integrationevents.FromDomainEvent(creditapplication.Reversed{TenantID: tid, ApplicationID: appA, ReversalID: rev, PartyID: sup,
+		SourceKind: creditapplication.SourceDebitNote, SourceID: src, TargetKind: creditapplication.TargetBill, TargetID: billID, AmountPaise: 3_000,
+		Reason: "applied to the wrong bill", At: at})
+	require.NoError(t, err)
+	require.Equal(t, "purchase.credit_application_reversed.v1", got.Topic())
+	require.Equal(t, integrationevents.CreditApplicationReversedV1{TenantIDClaim: uuid.MustParse(tid.String()), SupplierID: uuid.MustParse(sup),
+		ApplicationID: uuid.MustParse(appA.String()), ReversalID: uuid.MustParse(rev.String()), SourceKind: "debit_note", SourceID: uuid.MustParse(src),
+		TargetKind: "bill", TargetID: uuid.MustParse(billID), AmountPaise: 3_000, Reason: "applied to the wrong bill", OccurredAtUTC: at}, got)
+
+	got, err = integrationevents.FromDomainEvent(payment.Cancelled{PaymentID: payID, TenantID: tid, SupplierID: sup, AmountPaise: 9_000,
+		Reason: "keyed twice", At: at})
+	require.NoError(t, err)
+	require.Equal(t, "purchase.payment_cancelled.v1", got.Topic())
+	require.Equal(t, integrationevents.PaymentCancelledV1{TenantIDClaim: uuid.MustParse(tid.String()), PaymentID: uuid.MustParse(payID.String()),
+		SupplierID: uuid.MustParse(sup), AmountPaise: 9_000, Reason: "keyed twice", OccurredAtUTC: at}, got)
+
+	got, err = integrationevents.FromDomainEvent(bill.PaymentReversed{BillID: bill.ID(billID), TenantID: tid, SupplierID: sup, AmountPaise: 3_000, At: at})
+	require.NoError(t, err)
+	require.Equal(t, "purchase.bill_payment_reversed.v1", got.Topic())
+	require.Equal(t, integrationevents.BillPaymentReversedV1{TenantIDClaim: uuid.MustParse(tid.String()), BillID: uuid.MustParse(billID),
+		SupplierID: uuid.MustParse(sup), AmountPaise: 3_000, OccurredAtUTC: at}, got)
+
+	_, err = integrationevents.FromDomainEvent(creditapplication.Applied{TenantID: tid, PartyID: sup, SourceKind: creditapplication.SourcePayment,
+		SourceID: src, Items: []creditapplication.AppliedItem{{ApplicationID: "nope", TargetKind: creditapplication.TargetBill, TargetID: billID, AmountPaise: 1}}, At: at})
+	require.ErrorIs(t, err, integrationevents.ErrInvalidUUID, "an item's malformed id is refused, never published")
+
+	for _, e := range integrationevents.Catalogue() {
+		require.NotEqual(t, "purchase.advance_applied.v1", e.Topic(), "retired under ADR 0082: its fact is purchase.credit_applied.v1")
+	}
 }

@@ -179,7 +179,7 @@ func TestE2E_GoodsReceiptSaga_ReceivedTakesStockIn(t *testing.T) {
 
 	// a batch printed to expire this month (the default stop) is received with Inventory's warning, never refused
 	req := r.receipt(po, 60, 6, 3)
-	req.Lines[0].ExpiryDate = expiry.MonthEnd(time.Now().UTC().Year(), time.Now().UTC().Month()).Format(time.DateOnly)
+	req.Lines[0].ExpiryDate = expiry.MonthEnd(purchaseDay().Year(), purchaseDay().Month()).Format(time.DateOnly)
 	st, ans := r.post(t, "/goods-receipts", req)
 	if st != http.StatusCreated || ans["status"] != "pending" {
 		t.Fatalf("post receipt: %d %v, want 201 pending", st, ans)
@@ -252,7 +252,7 @@ func TestE2E_GoodsReceiptSaga_APendingReceiptIsNotBillable(t *testing.T) {
 	stack.pause()
 	grn := r.postReceipt(t, r.receipt(po, 40, 0, 0), "pending")
 	total := int64(210000)
-	bill := purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/9001", BillDate: time.Now().UTC().Format(time.DateOnly),
+	bill := purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/9001", BillDate: purchaseToday(),
 		InvoiceTotalPaise: &total, Lines: []purchaseports.BillLineRequest{{GRNID: grn, GRNLineNo: 1, Qty: 40}}}
 	if st, out := r.post(t, "/bills", bill); st != http.StatusConflict || codeOf(out) != "receipt_not_received" {
 		t.Fatalf("bill on a pending receipt: %d %v, want 409 receipt_not_received", st, out)
@@ -274,7 +274,7 @@ func TestE2E_GoodsReceiptSaga_AMaterialOnlyReceiptIsReceivedAtOnce(t *testing.T)
 		t.Fatalf("create material: %d %v", st, mat)
 	}
 	materialID, _ := mat["id"].(string)
-	req := purchaseports.GoodsReceiptRequest{SupplierID: r.supplierID, SupplierRef: "CH-M1", ReceivedOn: time.Now().UTC().Format(time.DateOnly),
+	req := purchaseports.GoodsReceiptRequest{SupplierID: r.supplierID, SupplierRef: "CH-M1", ReceivedOn: purchaseToday(),
 		Lines: []purchaseports.ReceiptLineRequest{{Kind: "material", ItemID: materialID, ReceivedQty: 300, RatePaise: 200}}}
 	// no medicine line takes units: nothing to ask Inventory, so the receipt is received in the same answer
 	grn := r.postReceipt(t, req, "received")
@@ -314,7 +314,7 @@ func TestE2E_GoodsReceiptSaga_LineRefusalsStayImmediate(t *testing.T) {
 	po := r.placedOrder(t)
 
 	future := r.receipt(po, 5, 0, 0)
-	future.Lines[0].MfgDate = time.Now().UTC().AddDate(0, 1, 0).Format(time.DateOnly)
+	future.Lines[0].MfgDate = purchaseDay().AddDate(0, 1, 0).Format(time.DateOnly)
 	if st, out := r.post(t, "/goods-receipts", future); st != http.StatusUnprocessableEntity || codeOf(out) != "invalid_batch" {
 		t.Fatalf("future manufacture date: %d %v, want an immediate 422 invalid_batch", st, out)
 	}
@@ -362,7 +362,7 @@ func (r purchaseRig) billedBatch(t *testing.T) (batchID, billID string) {
 	r.waitStatus(t, "/goods-receipts/"+grn, "received")
 	batchID, _, _ = r.batchOf(t, grn)
 	total := int64(210000)
-	st, out := r.post(t, "/bills", purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/0042", BillDate: time.Now().UTC().Format(time.DateOnly),
+	st, out := r.post(t, "/bills", purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/0042", BillDate: purchaseToday(),
 		InvoiceTotalPaise: &total, Lines: []purchaseports.BillLineRequest{{GRNID: grn, GRNLineNo: 1, Qty: 40}}})
 	if st != http.StatusCreated {
 		t.Fatalf("post bill: %d %v", st, out)
@@ -526,7 +526,7 @@ func TestE2E_GoodsReceiptSaga_AFailedReceiptReleasesItsDelivery(t *testing.T) {
 	stack.pause()
 	a, b := r.receipt(po, 30, 0, 0), r.receipt(po, 30, 0, 0)
 	a.SupplierRef, b.SupplierRef = "CH-A", "CH-B"
-	b.Lines[0].ExpiryDate = expiry.MonthEnd(time.Now().UTC().Year()+3, 1).Format(time.DateOnly)
+	b.Lines[0].ExpiryDate = expiry.MonthEnd(purchaseDay().Year()+3, 1).Format(time.DateOnly)
 	idA, idB := r.postReceipt(t, a, "pending"), r.postReceipt(t, b, "pending")
 	if st, out := r.post(t, "/goods-receipts", b); st != http.StatusConflict || codeOf(out) != "duplicate_receipt" {
 		t.Fatalf("same delivery while pending: %d %v, want 409 duplicate_receipt", st, out)

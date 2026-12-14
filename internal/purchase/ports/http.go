@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -33,7 +34,8 @@ type server struct {
 //	orders      purchase.orders.read / .manage
 //	receipts    purchase.orders.read (GET) / purchase.receipts.manage (POST; purchase.receipts.direct to post without an order)
 //	bills       purchase.bills.read / .manage (debit notes take .manage too)
-//	payments    purchase.payments.read / .record (payables and opening payables take .read)
+//	payments    purchase.payments.read / .record (payables and opening payables take .read); credit applications, their
+//	            reversals and payment cancellations take .record
 //	opening payables: the fill of a bill's missing number takes purchase.suppliers.import
 //	materials   purchase.materials.read / .manage
 //	job work    purchase.jobwork.read / .manage
@@ -57,6 +59,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	s.receiptRoutes(mux, verifier, stampValidator)
 	s.billRoutes(mux, verifier, stampValidator)
 	s.paymentRoutes(mux, verifier, stampValidator)
+	s.creditApplicationRoutes(mux, verifier, stampValidator)
 	s.openingPayableRoutes(mux, verifier, stampValidator)
 	s.debitNoteRoutes(mux, verifier, stampValidator)
 	s.jobWorkRoutes(mux, verifier, stampValidator)
@@ -106,6 +109,30 @@ func optionalID(w http.ResponseWriter, r *http.Request, name string) (string, bo
 		return "", false
 	}
 	return id, true
+}
+
+// bodyID reads a UUID a body names, canonical (an upper-case id is the same record), answering 422 validation_failed
+// with errors[field] = [invalid_id] for anything else.
+func bodyID(w http.ResponseWriter, field, raw string) (string, bool) {
+	id, ok := authn.CanonicalID(raw)
+	if !ok {
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidationFailed, map[string][]string{field: {errCodeInvalidID}})
+		return "", false
+	}
+	return id, true
+}
+
+// optionalBodyID is [bodyID] for an id the body may leave out: an empty one stays empty.
+func optionalBodyID(w http.ResponseWriter, field, raw string) (string, bool) {
+	if raw == "" {
+		return "", true
+	}
+	return bodyID(w, field, raw)
+}
+
+// lineField names a field of line i of a body's lines (lines[i].field), as a refusal keys it.
+func lineField(i int, field string) string {
+	return "lines[" + strconv.Itoa(i) + "]." + field
 }
 
 // decode reads a JSON body, answering 400 for malformed input. Unknown fields are refused: a typo in a

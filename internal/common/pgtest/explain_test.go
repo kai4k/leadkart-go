@@ -65,6 +65,15 @@ func TestShippedStatement_NumbersBareAndQuotedMacros(t *testing.T) {
 	}
 }
 
+// sqlc.embed(alias) selects the whole row of a joined table (sqlc expands it to that table's columns); the gate
+// plans it as alias.*, which reads the same row
+func TestShippedStatement_ExpandsEmbedToTheAliasRow(t *testing.T) {
+	st := numberPlaceholders(`SELECT sqlc.embed(a), r.id AS reversed_by_id FROM t a LEFT JOIN t r ON r.of = a.id WHERE a.id = sqlc.arg('id')`)
+	if want := `SELECT a.*, r.id AS reversed_by_id FROM t a LEFT JOIN t r ON r.of = a.id WHERE a.id = $1`; st.SQL != want {
+		t.Fatalf("numbered\n%s\nwant\n%s", st.SQL, want)
+	}
+}
+
 // a plan of two reads of the memberships table: the first through keyAt, the second through the primary key
 func membershipsPlan(nodeType, keyAt, cond string) string {
 	return `[{"Plan": {"Node Type": "Nested Loop", "Plans": [
@@ -82,7 +91,7 @@ var membershipKeys = UniqueKeys{Table: "identity.tenant_memberships", Column: "i
 func TestRequireProbes_AcceptsAProbeOfAnyUniqueKeyThatFixesTheColumn(t *testing.T) {
 	for name, plan := range map[string]string{
 		"the primary key":                    membershipsPlan("Index Scan", "tenant_memberships_pkey", "(id = $2)"),
-		"a key leading with the column":      membershipsPlan("Index Scan", "uq_memberships_id_tenant", "(id = ANY ($1))"),
+		"a key leading with the column":      membershipsPlan("Index Scan", "uq_memberships_id_tenant", "(id = $1)"),
 		"a key whose prefix is fixed before": membershipsPlan("Index Scan", "uq_memberships_tenant_id", "((tenant_id = $1) AND (id = $2))"),
 	} {
 		f := &failures{TB: t}
@@ -93,6 +102,42 @@ func TestRequireProbes_AcceptsAProbeOfAnyUniqueKeyThatFixesTheColumn(t *testing.
 	}
 }
 
+// A probe fixes a key column by a scalar equality: `col = $1`, `col = m.reports_to`. `col = ANY (...)` compares it
+// with an array and reads one row per element, a multi-key read, so it fixes nothing, on an Index Scan and on an
+// Index Only Scan alike (final review of apply credit 1, keyprobe). Each refusal is one failure naming its column.
+func TestRequireProbes_OnlyAScalarEqualityFixesAKeyColumn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		plan   string
+		reason string // the refusal's reason; empty when the plan is accepted
+	}{
+		"= $1":                          {membershipsPlan("Index Scan", "tenant_memberships_pkey", "(id = $1)"), ""},
+		"= a column of the outer":       {membershipsPlan("Index Scan", "tenant_memberships_pkey", "(id = m.reports_to)"), ""},
+		"= ANY ($1)":                    {membershipsPlan("Index Scan", "tenant_memberships_pkey", "(id = ANY ($1))"), "without fixing id"},
+		"= ANY of a literal array":      {membershipsPlan("Index Scan", "tenant_memberships_pkey", "(id = ANY ('{11111111-1111-1111-1111-111111111111}'::uuid[]))"), "without fixing id"},
+		"= ALL ($1)":                    {membershipsPlan("Index Scan", "tenant_memberships_pkey", "(id = ALL ($1))"), "without fixing id"},
+		"the prefix = ANY ($1)":         {membershipsPlan("Index Scan", "uq_memberships_tenant_id", "((tenant_id = ANY ($1)) AND (id = $2))"), "without fixing tenant_id"},
+		"the column = ANY, prefix = $1": {membershipsPlan("Index Scan", "uq_memberships_tenant_id", "((tenant_id = $1) AND (id = ANY ($2)))"), "without fixing id"},
+		// EXPLAIN (FORMAT JSON) prints the scanned relation's columns bare and another relation's qualified, so a
+		// qualified `m.id = ...` is not this read's column, whatever its name
+		"another relation's id = $3":        {membershipsPlan("Index Scan", "uq_memberships_tenant_id", "((tenant_id = $1) AND (id = ANY ($2)) AND (is_owner = (m.id = $3)))"), "without fixing id"},
+		"another relation's tenant_id = $1": {membershipsPlan("Index Scan", "uq_memberships_tenant_id", "((tenant_id = ANY ($1)) AND (id = $2) AND (is_owner = (m.tenant_id = $3)))"), "without fixing tenant_id"},
+	} {
+		f := &failures{TB: t}
+		membershipKeys.RequireProbes(f, tc.plan, name)
+		switch {
+		case tc.reason == "" && len(f.got) != 0:
+			t.Errorf("%s: RequireProbes reported %q, want it accepted", name, f.got)
+		case tc.reason != "" && (len(f.got) != 1 || !strings.Contains(f.got[0], tc.reason)):
+			t.Errorf("%s: RequireProbes reported %q, want one failure naming %q", name, f.got, tc.reason)
+		}
+	}
+	// an Index Only Scan of the whole key reads at most one row only when each key column is a scalar
+	f := &failures{TB: t}
+	reversalKeys.RequireKeyReadsToProbe(f, reversalPlan(`{"Node Type": "Index Only Scan", "Relation Name": "credit_applications", "Index Name": "uq_purchase_credit_applications_reverses", "Index Cond": "((tenant_id = $1) AND (reverses_id = ANY ($2)))"}`), "an index only scan of many keys")
+	if len(f.got) != 1 || !strings.Contains(f.got[0], "without fixing reverses_id") {
+		t.Errorf("an index only scan of many keys: RequireKeyReadsToProbe reported %q, want one failure naming reverses_id", f.got)
+	}
+}
 func TestRequireProbes_RefusesAnythingButAUniqueKeyProbe(t *testing.T) {
 	for name, plan := range map[string]string{
 		"a sequential scan":              membershipsPlan("Seq Scan", "", ""),
@@ -108,6 +153,47 @@ func TestRequireProbes_RefusesAnythingButAUniqueKeyProbe(t *testing.T) {
 		if len(f.got) == 0 {
 			t.Errorf("%s: RequireProbes accepted\n%s", name, plan)
 		}
+	}
+}
+
+var reversalKeys = UniqueKeys{Table: "purchase.credit_applications", Column: "reverses_id", Indexes: map[string][]string{
+	"uq_purchase_credit_applications_reverses": {"tenant_id", "reverses_id"},
+}}
+
+// a plan that reads an entry by its primary key and looks its reversal up through the reversal key
+func reversalPlan(keyNode string) string {
+	return `[{"Plan": {"Node Type": "Nested Loop", "Plans": [
+		{"Node Type": "Index Scan", "Relation Name": "credit_applications", "Index Name": "credit_applications_pkey", "Index Cond": "(id = $2)"},
+		` + keyNode + `
+	]}}]`
+}
+
+// An Index Only Scan of a unique key whose every key column is fixed by equality reads at most the one row a
+// probe reads: it is the same probe. Anything less (a range, a column left open) walks the key.
+func TestRequireKeyReadsToProbe_AcceptsAnIndexOnlyScanWithEveryKeyColumnFixed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		keyNode string
+		reason  string // the refusal's reason; empty when the plan is accepted
+	}{
+		"an index only scan with every key column fixed": {`{"Node Type": "Index Only Scan", "Relation Name": "credit_applications", "Index Name": "uq_purchase_credit_applications_reverses", "Index Cond": "((tenant_id = $1) AND (reverses_id = a.id))"}`, ""},
+		"an index only scan of a range":                  {`{"Node Type": "Index Only Scan", "Relation Name": "credit_applications", "Index Name": "uq_purchase_credit_applications_reverses", "Index Cond": "((tenant_id = $1) AND (reverses_id > a.id))"}`, "without fixing reverses_id"},
+		"an index only scan with the company open":       {`{"Node Type": "Index Only Scan", "Relation Name": "credit_applications", "Index Name": "uq_purchase_credit_applications_reverses", "Index Cond": "(reverses_id = a.id)"}`, "without fixing tenant_id"},
+		"a sequential scan":                              {`{"Node Type": "Seq Scan", "Relation Name": "credit_applications"}`, "never reads credit_applications"},
+	} {
+		f := &failures{TB: t}
+		reversalKeys.RequireKeyReadsToProbe(f, reversalPlan(tc.keyNode), name)
+		switch {
+		case tc.reason == "" && len(f.got) != 0:
+			t.Errorf("%s: RequireKeyReadsToProbe reported %q, want it accepted", name, f.got)
+		case tc.reason != "" && (len(f.got) != 1 || !strings.Contains(f.got[0], tc.reason)):
+			t.Errorf("%s: RequireKeyReadsToProbe reported %q, want one failure naming %q", name, f.got, tc.reason)
+		}
+	}
+	// read as every read of the table, the sequential scan is the refusal itself
+	f := &failures{TB: t}
+	reversalKeys.RequireProbes(f, `[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "credit_applications"}}]`, "a sequential scan")
+	if len(f.got) != 1 || !strings.Contains(f.got[0], "by Seq Scan") {
+		t.Errorf("a sequential scan: RequireProbes reported %q, want a refusal naming the Seq Scan", f.got)
 	}
 }
 

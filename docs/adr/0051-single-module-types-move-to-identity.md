@@ -148,6 +148,7 @@ The conformance redesign (design §4.9, I1, I2) closes `internal/common`: every 
 - `indianfy`: Indian number and name formatting
 - `refdata/pincode`: the pincode table
 - `leadcontact`: the `Contact` value Orders, Dispatch and Home read (its ports moved to their consumers)
+- `settlement`: the oldest-first settlement rule and the apply-credit refusal vocabulary, co-used by Orders and Purchase (apply-credit spec 2026-12-14)
 
 **Kernel protocols** (a shared algorithm the kernel consumes through an interface it declares; Shared Kernel co-owned by the modules named, Vernon IDDD ch. 13):
 - `handover`: ADR 0077; identity, crm, tasks

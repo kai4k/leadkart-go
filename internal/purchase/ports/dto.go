@@ -267,7 +267,8 @@ type PurchaseOrderRequest struct {
 	Lines      []POLineRequest `json:"lines"`
 }
 
-// ReasonRequest is the body of the cancel and short-close routes.
+// ReasonRequest is the body of the routes that take only why: an order's cancel and short-close, a credit
+// application's reversal and a payment's cancellation.
 type ReasonRequest struct {
 	Reason string `json:"reason"`
 }
@@ -497,27 +498,43 @@ type BillRequest struct {
 
 // ----- payments ---------------------------------------------------------------------------
 
-// AllocationDto is the part of a payment set against one bill or one opening payable (what was owed at
-// the cut-over): exactly one of bill_id and opening_payable_id.
-type AllocationDto struct {
-	BillID           string `json:"bill_id,omitzero"`
-	OpeningPayableID string `json:"opening_payable_id,omitzero"`
-	AmountPaise      int64  `json:"amount_paise"`
+// ApplicationLineDto is one credit application asked for: an amount of the source's credit set against one
+// target, a bill (target_kind "bill") or an opening payable that owes (target_kind "opening", what was owed at the
+// cut-over).
+type ApplicationLineDto struct {
+	TargetKind  string `json:"target_kind"`
+	TargetID    string `json:"target_id"`
+	AmountPaise int64  `json:"amount_paise"`
 }
 
-// PaymentDto is the wire shape of a supplier payment.
+// CreditApplicationRequest is the body of POST /credit-applications: set a supplier's credit (source_kind
+// "payment": its money on account; "opening": an opening credit; "debit_note": an issued note that names no bill)
+// against what the company owes that supplier. applied_on (YYYY-MM-DD) defaults to the business day.
+type CreditApplicationRequest struct {
+	PartyID      string               `json:"party_id"`
+	SourceKind   string               `json:"source_kind"`
+	SourceID     string               `json:"source_id"`
+	AppliedOn    string               `json:"applied_on"`
+	Applications []ApplicationLineDto `json:"applications"`
+}
+
+// PaymentDto is the wire shape of a supplier payment. applied_paise is what its credit applications set against
+// bills and opening payables (amount - on account); a cancelled payment keeps its number, with cancelled_at and
+// cancel_reason, and its money no longer counts.
 type PaymentDto struct {
-	ID             string          `json:"id"`
-	Number         string          `json:"number"`
-	SupplierID     string          `json:"supplier_id"`
-	SupplierName   string          `json:"supplier_name"`
-	AmountPaise    int64           `json:"amount_paise"`
-	Method         string          `json:"method"`
-	Reference      string          `json:"reference"`
-	PaidOn         string          `json:"paid_on"`
-	Allocations    []AllocationDto `json:"allocations"`
-	OnAccountPaise int64           `json:"on_account_paise"`
-	CreatedAt      time.Time       `json:"created_at"`
+	ID             string     `json:"id"`
+	Number         string     `json:"number"`
+	SupplierID     string     `json:"supplier_id"`
+	SupplierName   string     `json:"supplier_name"`
+	AmountPaise    int64      `json:"amount_paise"`
+	Method         string     `json:"method"`
+	Reference      string     `json:"reference"`
+	PaidOn         string     `json:"paid_on"`
+	OnAccountPaise int64      `json:"on_account_paise"`
+	AppliedPaise   int64      `json:"applied_paise"`
+	CancelledAt    *time.Time `json:"cancelled_at"`
+	CancelReason   string     `json:"cancel_reason"`
+	CreatedAt      time.Time  `json:"created_at"`
 }
 
 // PaymentRowDto is one line of the payment list.
@@ -532,22 +549,19 @@ type PaymentRowDto struct {
 	PaidOn         string    `json:"paid_on"`
 	OnAccountPaise int64     `json:"on_account_paise"`
 	CreatedAt      time.Time `json:"created_at"`
+	// CancelledAt is set once the payment was cancelled: it stays listed, its money no longer counted; null while it stands.
+	CancelledAt *time.Time `json:"cancelled_at"`
 }
 
-// PaymentRequest is the body of POST /payments.
+// PaymentRequest is the body of POST /payments: the payment and what it settles at once (credit applications
+// from it); the rest is on account.
 type PaymentRequest struct {
-	SupplierID  string          `json:"supplier_id"`
-	AmountPaise int64           `json:"amount_paise"`
-	Method      string          `json:"method"`
-	Reference   string          `json:"reference"`
-	PaidOn      string          `json:"paid_on"`
-	Allocations []AllocationDto `json:"allocations"`
-}
-
-// AdvanceAllocationRequest is the body of POST /payments/{id}/allocations: money the payment holds on
-// account set against bills of its supplier.
-type AdvanceAllocationRequest struct {
-	Allocations []AllocationDto `json:"allocations"`
+	SupplierID   string               `json:"supplier_id"`
+	AmountPaise  int64                `json:"amount_paise"`
+	Method       string               `json:"method"`
+	Reference    string               `json:"reference"`
+	PaidOn       string               `json:"paid_on"`
+	Applications []ApplicationLineDto `json:"applications"`
 }
 
 // ----- debit notes -----------------------------------------------------------------------
@@ -586,8 +600,10 @@ type DebitNoteDto struct {
 	SGSTPaise         int64              `json:"sgst_paise"`
 	IGSTPaise         int64              `json:"igst_paise"`
 	AmountPaise       int64              `json:"amount_paise"`
-	Version           int64              `json:"version"`
-	CreatedAt         time.Time          `json:"created_at"`
+	// UnappliedPaise is the credit an issued note that names no bill still holds to apply (0 for any other note).
+	UnappliedPaise int64     `json:"unapplied_paise"`
+	Version        int64     `json:"version"`
+	CreatedAt      time.Time `json:"created_at"`
 	// the saga: pending | issued | failed; a short or rate_difference note is issued at once
 	Status  string               `json:"status"`
 	Stalled bool                 `json:"stalled"`
@@ -830,4 +846,45 @@ type SummaryDto struct {
 	Ageing                *AgeingDto             `json:"ageing,omitzero"`
 	Awaiting              *[]PurchaseOrderRowDto `json:"awaiting,omitzero"`
 	Due                   *[]PayableRowDto       `json:"due,omitzero"`
+}
+
+// CreditApplicationDto is one entry of the credit-application list: an application of a supplier's credit to a bill
+// or an opening payable, or a reversal (reverses_id) undoing one. source_number and target_number are the documents'
+// numbers as people know them: PAY-0001 and DN-0001 in the company series, a bill's invoice number, an opening
+// payable's own number (maybe empty). The author is the member (created_by_membership_id), or LeadKart support
+// (created_by_support, the operator person inside the company's operator scope, never named).
+type CreditApplicationDto struct {
+	ID                    string    `json:"id"`
+	PartyID               string    `json:"party_id"`
+	SourceKind            string    `json:"source_kind"`
+	SourceID              string    `json:"source_id"`
+	SourceNumber          string    `json:"source_number"`
+	TargetKind            string    `json:"target_kind"`
+	TargetID              string    `json:"target_id"`
+	TargetNumber          string    `json:"target_number"`
+	AmountPaise           int64     `json:"amount_paise"`
+	AppliedOn             string    `json:"applied_on"`
+	ReversesID            string    `json:"reverses_id,omitzero"`
+	ReversedByID          string    `json:"reversed_by_id,omitzero"`
+	Reason                string    `json:"reason"`
+	CreatedAt             time.Time `json:"created_at"`
+	CreatedByMembershipID string    `json:"created_by_membership_id,omitzero"`
+	CreatedBySupport      bool      `json:"created_by_support"`
+}
+
+// SupplierCreditDto is one credit of a supplier still to apply: a payment's money on account, an opening payable
+// below zero, or an issued debit note that names no bill.
+type SupplierCreditDto struct {
+	SourceKind     string `json:"source_kind"`
+	SourceID       string `json:"source_id"`
+	Number         string `json:"number"`
+	Date           string `json:"date"`
+	AvailablePaise int64  `json:"available_paise"`
+}
+
+// SupplierCreditsDto is what stands to the company's credit with a supplier: its credits, oldest date first, and
+// their sum (the supplier's on_account_paise).
+type SupplierCreditsDto struct {
+	CreditToApplyPaise int64               `json:"credit_to_apply_paise"`
+	Credits            []SupplierCreditDto `json:"credits"`
 }

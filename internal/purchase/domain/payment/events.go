@@ -22,13 +22,15 @@ type Recorded struct {
 
 func (Recorded) isPaymentEvent() {}
 
-// AdvanceApplied — money held on account was set against bills (AmountPaise is the amount applied).
-type AdvanceApplied struct {
+// Cancelled — a payment entered by mistake was cancelled: it keeps its number, and its money (AmountPaise) no
+// longer counts.
+type Cancelled struct {
 	PaymentID   ID
 	TenantID    tenant.ID
 	SupplierID  string
 	AmountPaise int64
+	Reason      string
 	At          time.Time
 }
 
-func (AdvanceApplied) isPaymentEvent() {}
+func (Cancelled) isPaymentEvent() {}

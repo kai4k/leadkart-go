@@ -887,6 +887,7 @@ payment_walk AS (
                     y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $5 AND y.supplier_id = c.supplier_id
+             AND    y.cancelled_at IS NULL
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -898,6 +899,7 @@ payment_walk AS (
                     y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $5 AND y.supplier_id = w.supplier_id
+             AND    y.cancelled_at IS NULL
              AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -909,7 +911,8 @@ debit_note_walk AS (
     FROM   (SELECT $2::uuid AS supplier_id, $3::timestamptz AS created_at, $4::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT y.supplier_id, 'debit_note'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
-                    (y.created_at AT TIME ZONE 'Asia/Kolkata')::date AS doc_date, y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
+                    ((y.created_at AT TIME ZONE 'UTC') + make_interval(mins => $6::int))::date AS doc_date,
+                    y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
              FROM   purchase.debit_notes y
              WHERE  y.tenant_id = $5 AND y.supplier_id = c.supplier_id
              AND    (y.status = 'issued' OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
@@ -921,7 +924,8 @@ debit_note_walk AS (
     FROM   debit_note_walk w
     CROSS  JOIN LATERAL (
              SELECT y.supplier_id, 'debit_note'::text AS kind, y.id AS doc_id, y.number_seq, ''::text AS doc_number,
-                    (y.created_at AT TIME ZONE 'Asia/Kolkata')::date AS doc_date, y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
+                    ((y.created_at AT TIME ZONE 'UTC') + make_interval(mins => $6::int))::date AS doc_date,
+                    y.amount_paise AS debit_paise, 0::bigint AS credit_paise, y.created_at
              FROM   purchase.debit_notes y
              WHERE  y.tenant_id = $5 AND y.supplier_id = w.supplier_id
              AND    (y.status = 'issued' OR (y.status = 'pending' AND y.bill_id IS NOT NULL))
@@ -971,11 +975,12 @@ LIMIT  $1::integer
 `
 
 type SupplierStatementParams struct {
-	RowLimit        int32
-	SupplierID      pgtype.UUID
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	TenantID        pgtype.UUID
+	RowLimit                 int32
+	SupplierID               pgtype.UUID
+	CursorCreatedAt          pgtype.Timestamptz
+	CursorID                 pgtype.UUID
+	TenantID                 pgtype.UUID
+	BusinessDayOffsetMinutes int32
 }
 
 type SupplierStatementRow struct {
@@ -1004,9 +1009,13 @@ type SupplierStatementRow struct {
 // supplier's per-seek estimate. That plan is gated at the seed's estimate (1 row a seek) and at a denser
 // seed's (3 to 6 rows, fix round 1d); a higher estimate favours the walk (the LIMIT discounts it).
 // A page reads at most four pages, never the supplier's ledger.
-// a debit note is dated on the business day it was issued (IST, the market default), not the UTC day; the
-// walk seeks idx_purchase_dn_supplier_statement, whose predicate is the status below, so a seek never reads
-// past a debit note the ledger skips (fix round 1b)
+// a cancelled payment is kept on the payment list but leaves the ledger (its money no longer counted); the
+// walk seeks idx_purchase_payments_supplier_statement, whose predicate is that condition, so a seek never
+// reads past a payment the ledger skips (as the debit notes below)
+// a debit note is dated on the business day it was issued: its UTC instant at the company's offset
+// (company.BusinessDay, the one rule; Go passes its BusinessDayOffsetMinutes), not the UTC day nor a zone of
+// SQL's own; the walk seeks idx_purchase_dn_supplier_statement, whose predicate is the status below, so a
+// seek never reads past a debit note the ledger skips (fix round 1b)
 func (q *Queries) SupplierStatement(ctx context.Context, arg SupplierStatementParams) ([]SupplierStatementRow, error) {
 	rows, err := q.db.Query(ctx, supplierStatement,
 		arg.RowLimit,
@@ -1014,6 +1023,7 @@ func (q *Queries) SupplierStatement(ctx context.Context, arg SupplierStatementPa
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.TenantID,
+		arg.BusinessDayOffsetMinutes,
 	)
 	if err != nil {
 		return nil, err

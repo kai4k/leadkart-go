@@ -15,11 +15,14 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 )
 
 var (
 	sqlcNamed      = regexp.MustCompile(`sqlc\.(n?)arg\('?(\w+)'?\)`) // sqlc takes the name bare or quoted
 	sqlcPositional = regexp.MustCompile(`\$(\d+)`)
+	sqlcEmbed      = regexp.MustCompile(`sqlc\.embed\((\w+)\)`) // a joined table's whole row, as sqlc expands it
 )
 
 // Statement is one sqlc query read from a module's .sql file with every sqlc.arg / sqlc.narg macro
@@ -39,7 +42,7 @@ type namedArg struct {
 
 // ShippedStatement reads the sqlc query called name out of file (a path relative to the test's package
 // directory). Positional $n placeholders keep their number; named macros take the next numbers in order
-// of first appearance, as sqlc numbers them.
+// of first appearance, as sqlc numbers them; sqlc.embed(alias) becomes alias.*.
 func ShippedStatement(t testing.TB, file, name string) Statement {
 	t.Helper()
 	raw, err := os.ReadFile(file)
@@ -66,6 +69,7 @@ func ShippedStatement(t testing.TB, file, name string) Statement {
 }
 
 func numberPlaceholders(sql string) Statement {
+	sql = sqlcEmbed.ReplaceAllString(sql, "$1.*")
 	st := Statement{named: map[string]namedArg{}}
 	for _, m := range sqlcPositional.FindAllStringSubmatch(sql, -1) {
 		n, _ := strconv.Atoi(m[1])
@@ -145,6 +149,40 @@ func (s Statement) GenericPlan(ctx context.Context, tx pgx.Tx, args ...any) (str
 		return "", errors.Join(explainErr, fmt.Errorf("pgtest: deallocate: %w", err))
 	}
 	return raw, explainErr
+}
+
+// Beginner is a pool or a connection: what opens the transaction a plan is read in.
+type Beginner interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+// PlanBoth returns the statement's custom and generic plans (keys "custom" and "generic"), each read in its
+// own transaction of db scoped to the company tenantID and rolled back, so a gate checks both plans a
+// statement runs under with the row security production runs it under.
+func (s Statement) PlanBoth(t testing.TB, db Beginner, tenantID string, args ...any) map[string]string {
+	t.Helper()
+	ctx := t.Context()
+	out := map[string]string{}
+	for mode, plan := range map[string]func(pgx.Tx) (string, error){
+		"custom":  func(tx pgx.Tx) (string, error) { return s.Plan(ctx, tx, args...) },
+		"generic": func(tx pgx.Tx) (string, error) { return s.GenericPlan(ctx, tx, args...) },
+	} {
+		tx, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatalf("pgtest: PlanBoth: begin: %v", err)
+			return nil
+		}
+		rlstest.SetSessionTenant(t, ctx, tx, tenantID)
+		got, err := plan(tx)
+		if rerr := tx.Rollback(ctx); rerr != nil {
+			t.Fatalf("pgtest: PlanBoth: rollback: %v", rerr)
+		}
+		if err != nil {
+			t.Fatalf("pgtest: PlanBoth: %s plan: %v", mode, err)
+		}
+		out[mode] = got
+	}
+	return out
 }
 
 // explainUnderSavepoint runs one EXPLAIN under a savepoint of tx, rolled back whatever the outcome.

@@ -69,7 +69,7 @@ func (r *DebitNoteRepository) Add(ctx context.Context, d *debitnote.DebitNote) e
 			TaxablePaise: d.Taxable(), CgstPaise: cgst, SgstPaise: sgst, IgstPaise: igst, AmountPaise: d.Amount(), Version: d.Version(),
 			CreatedAt: pgconv.PgRequiredTimestamp(d.CreatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
 			Status: string(d.Status()), FailureCode: string(d.Failure().Code), FailureBatchID: d.Failure().BatchID,
-			FailedAt: pgconv.PgTimestamp(d.FailedAt()), RequestedAt: pgconv.PgRequiredTimestamp(d.RequestedAt()),
+			FailedAt: pgconv.PgTimestamp(d.FailedAt()), RequestedAt: pgconv.PgRequiredTimestamp(d.RequestedAt()), UnappliedPaise: d.UnappliedPaise(),
 		}); err != nil {
 			return fmt.Errorf("debit note repo: insert: %w", err)
 		}
@@ -95,7 +95,8 @@ func (r *DebitNoteRepository) GetByID(ctx context.Context, tenantID tenant.ID, i
 	return out, err
 }
 
-// UpdateByID row-locks the note, runs mutator and persists the supplier's credit-note number with its events.
+// UpdateByID row-locks the note, runs mutator and persists what moved (the supplier's credit-note number, the
+// saga's status, the credit not yet applied) with its events.
 func (r *DebitNoteRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id debitnote.ID, mutator func(*debitnote.DebitNote) (bool, error)) error {
 	uid, err := parseID("debit note id", id.String())
 	if err != nil {
@@ -114,7 +115,7 @@ func (r *DebitNoteRepository) UpdateByID(ctx context.Context, tenantID tenant.ID
 			if perr := r.q.WithTx(tx).UpdateDebitNote(ctx, db.UpdateDebitNoteParams{
 				ID: pgconv.PgUUID(uid), SupplierCreditRef: d.SupplierCreditRef(), Version: d.Version(), Status: string(d.Status()),
 				FailureCode: string(d.Failure().Code), FailureBatchID: d.Failure().BatchID, FailedAt: pgconv.PgTimestamp(d.FailedAt()),
-				RequestedAt: pgconv.PgRequiredTimestamp(d.RequestedAt()),
+				RequestedAt: pgconv.PgRequiredTimestamp(d.RequestedAt()), UnappliedPaise: d.UnappliedPaise(),
 			}); perr != nil {
 				return fmt.Errorf("debit note repo: update: %w", perr)
 			}
@@ -143,7 +144,7 @@ func rowToDebitNote(row db.PurchaseDebitNote) (*debitnote.DebitNote, error) {
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), BillID: billID,
 		Reason: debitnote.Reason(row.Reason), SupplierCreditRef: row.SupplierCreditRef, Status: debitnote.Status(row.Status),
 		Failure: debitnote.Failure{Code: debitnote.FailureCode(row.FailureCode), BatchID: row.FailureBatchID}, FailedAt: pgconv.TimeFromPg(row.FailedAt),
-		RequestedAt: pgconv.TimeFromPg(row.RequestedAt), Lines: lines, Version: row.Version,
+		RequestedAt: pgconv.TimeFromPg(row.RequestedAt), Lines: lines, UnappliedPaise: row.UnappliedPaise, Version: row.Version,
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	}), nil
 }

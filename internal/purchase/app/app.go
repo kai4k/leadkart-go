@@ -37,7 +37,13 @@ type Commands struct {
 	PostBill              command.PostBillHandler
 	AcceptBillVariance    command.AcceptBillVarianceHandler
 	RecordPayment         command.RecordPaymentHandler
-	ApplyAdvance          command.ApplyAdvanceHandler
+	// ApplyCredit sets a supplier's credit (money on account, an opening credit, a debit note with no bill) against
+	// its bills and opening bills.
+	ApplyCredit command.ApplyCreditHandler
+	// ReverseCreditApplication undoes one credit application with a reversing entry.
+	ReverseCreditApplication command.ReverseCreditApplicationHandler
+	// CancelPayment cancels a supplier payment entered by mistake, reversing its live applications.
+	CancelPayment command.CancelPaymentHandler
 	// FillOpeningPayableNumber fills the number of an opening bill imported without one, once.
 	FillOpeningPayableNumber command.FillOpeningPayableNumberHandler
 	IssueDebitNote           command.IssueDebitNoteHandler
@@ -68,6 +74,10 @@ type Queries struct {
 	PayablesAgeing        query.PayablesAgeingHandler
 	ListPayments          query.ListPaymentsHandler
 	GetPayment            query.GetPaymentHandler
+	// ListCreditApplications lists a supplier's, a source's or a target's credit applications and reversals.
+	ListCreditApplications query.ListCreditApplicationsHandler
+	// GetSupplierCredits reads what stands to the company's credit with a supplier, to apply.
+	GetSupplierCredits query.GetSupplierCreditsHandler
 	// GetOpeningPayable reads one opening payable (what the company owed a supplier at the cut-over).
 	GetOpeningPayable  query.GetOpeningPayableHandler
 	ListDebitNotes     query.ListDebitNotesHandler

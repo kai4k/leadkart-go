@@ -17,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill/billtest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication/creditapplicationtest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote/debitnotetest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt/goodsreceipttest"
@@ -131,6 +132,7 @@ type world struct {
 	receipts   *goodsreceipttest.FakeRepository
 	bills      *billtest.FakeRepository
 	payments   *paymenttest.FakeRepository
+	apps       *creditapplicationtest.FakeRepository
 	openings   *openingpayabletest.FakeRepository
 	notes      *debitnotetest.FakeRepository
 	challans   *jobworktest.FakeRepository
@@ -157,6 +159,7 @@ func newWorld(t *testing.T) *world {
 	w := &world{t: t, tenantID: tenant.ID(newID()), actor: membership.ID(newID()), uow: &passThroughUoW{}, nums: &counter{},
 		suppliers: suppliertest.NewFakeRepository(), materials: materialtest.NewFakeRepository(), orders: purchaseordertest.NewFakeRepository(),
 		receipts: goodsreceipttest.NewFakeRepository(), bills: billtest.NewFakeRepository(), payments: paymenttest.NewFakeRepository(),
+		apps:     creditapplicationtest.NewFakeRepository(),
 		openings: openingpayabletest.NewFakeRepository(),
 		notes:    debitnotetest.NewFakeRepository(), challans: jobworktest.NewFakeRepository(), judge: &fakeJudge{}, quarantine: &fakeQuarantine{held: map[string]int64{}}, productID: newID(),
 		limits: defaultTolerances}

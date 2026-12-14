@@ -11,7 +11,7 @@
 
 // The Purchase module end to end on a real Postgres: a goods receipt moves the order at once and Inventory's
 // stock in by event (the saga), a bill splits the GST, a payment settles named bills, a debit note sends
-// quarantined stock back, and each attack (over-receipt, a bill entered twice, an over-allocation) writes
+// quarantined stock back, and each attack (over-receipt, a bill entered twice, an over-application) writes
 // nothing.
 
 package main
@@ -35,6 +35,7 @@ import (
 	invports "github.com/leadkart/leadkart-go/internal/inventory/ports"
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	purchasecompany "github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
@@ -53,7 +54,12 @@ type purchaseRig struct {
 
 func newPurchaseRig(t *testing.T) purchaseRig {
 	t.Helper()
-	f := newE2EFixture(t)
+	return purchaseRigOn(t, newE2EFixture(t))
+}
+
+// purchaseRigOn is the rig on the fixture f (newPurchaseRig's own, or one served through main's public chain).
+func purchaseRigOn(t *testing.T, f e2eFixture) purchaseRig {
+	t.Helper()
 	reg := f.registerAndLogin(t, "purchase")
 	r := purchaseRig{f: f, tok: reg.AccessToken, reg: reg}
 	startPurchaseSagaStack(t, f.Pool) // Inventory answers the receipts and returns on the production outbox and router
@@ -80,6 +86,14 @@ func newPurchaseRig(t *testing.T) purchaseRig {
 
 func ptr(s string) *string { return &s }
 func intPtr(n int) *int    { return &n }
+
+// purchaseDay is the company's business day now, by Purchase's one rule (company.BusinessDay): the day a write
+// defaults to and judges "not after today" by. The purchase tests date their documents from it, never from the
+// UTC date, which is the day before from 18:30 UTC.
+func purchaseDay() time.Time { return purchasecompany.BusinessDay(time.Now()) }
+
+// purchaseToday is [purchaseDay] on the wire (YYYY-MM-DD).
+func purchaseToday() string { return purchaseDay().Format(time.DateOnly) }
 
 func (r purchaseRig) post(t *testing.T, path string, body any) (int, map[string]any) {
 	t.Helper()
@@ -133,8 +147,8 @@ func (r purchaseRig) placedOrder(t *testing.T) string {
 }
 
 func (r purchaseRig) receipt(poID string, qty, free, rejected int64) purchaseports.GoodsReceiptRequest {
-	exp := expiry.MonthEnd(time.Now().UTC().Year(), time.Now().UTC().Month()+18).Format(time.DateOnly)
-	return purchaseports.GoodsReceiptRequest{SupplierID: r.supplierID, PurchaseOrderID: poID, SupplierRef: "CH-1", ReceivedOn: time.Now().UTC().Format(time.DateOnly),
+	exp := expiry.MonthEnd(purchaseDay().Year(), purchaseDay().Month()+18).Format(time.DateOnly)
+	return purchaseports.GoodsReceiptRequest{SupplierID: r.supplierID, PurchaseOrderID: poID, SupplierRef: "CH-1", ReceivedOn: purchaseToday(),
 		Lines: []purchaseports.ReceiptLineRequest{{Kind: "product", ItemID: r.productID, POLineNo: 1, BatchNumber: "LOT-1", MfgDate: "2026-01-15",
 			ExpiryDate: exp, MRPPaise: 12000, ReceivedQty: qty, FreeQty: free, RejectedQty: rejected}}}
 }
@@ -189,7 +203,7 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 	// a manufacture date after today is refused by the batch rule (422, never a 500)
 	future := r.receipt(po, 1, 0, 0)
 	future.SupplierRef, future.Lines[0].BatchNumber = "CH-5", "LOT-FUTURE"
-	future.Lines[0].MfgDate = time.Now().UTC().AddDate(0, 1, 0).Format(time.DateOnly)
+	future.Lines[0].MfgDate = purchaseDay().AddDate(0, 1, 0).Format(time.DateOnly)
 	if st, out = r.post(t, "/goods-receipts", future); st != http.StatusUnprocessableEntity || codeOf(out) != "invalid_batch" {
 		t.Fatalf("future mfg: %d %v, want 422 invalid_batch", st, out)
 	}
@@ -199,14 +213,14 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 	// the batch number names ONE batch: another expiry is refused, not merged
 	bad := r.receipt(po, 1, 0, 0)
 	bad.SupplierRef = "CH-2"
-	bad.Lines[0].ExpiryDate = expiry.MonthEnd(time.Now().UTC().Year()+3, 1).Format(time.DateOnly)
+	bad.Lines[0].ExpiryDate = expiry.MonthEnd(purchaseDay().Year()+3, 1).Format(time.DateOnly)
 	if st, out = r.post(t, "/goods-receipts", bad); st != http.StatusConflict || codeOf(out) != "batch_mismatch" {
 		t.Fatalf("batch mismatch: %d %v, want 409 batch_mismatch", st, out)
 	}
 
 	// the bill: 40 units, inter-state (supplier 27, company 29) so IGST; 40 x 50.00 + 5% = 2,100.00
 	invoiceTotal := int64(210000)
-	billReq := purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/0042", BillDate: time.Now().UTC().Format(time.DateOnly),
+	billReq := purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/0042", BillDate: purchaseToday(),
 		InvoiceTotalPaise: &invoiceTotal, Lines: []purchaseports.BillLineRequest{{GRNID: grn, GRNLineNo: 1, Qty: 40}}}
 	// attack: an invoice total more than a rupee off the lines is refused with both numbers
 	wrong := billReq
@@ -246,13 +260,14 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 		t.Fatalf("over-billing: %d %v, want 409 over_billed", st, out)
 	}
 
-	// the payment settles the bill by name; an over-allocation writes nothing
-	payment := func(amount, alloc int64) purchaseports.PaymentRequest {
+	// the payment settles the bill by name (a credit application from it); an over-application writes nothing
+	payment := func(amount, applied int64) purchaseports.PaymentRequest {
 		return purchaseports.PaymentRequest{SupplierID: r.supplierID, AmountPaise: amount, Method: "neft", Reference: "UTR1", PaidOn: billReq.BillDate,
-			Allocations: []purchaseports.AllocationDto{{BillID: bill, AmountPaise: alloc}}}
+			Applications: []purchaseports.ApplicationLineDto{{TargetKind: "bill", TargetID: bill, AmountPaise: applied}}}
 	}
-	if st, out = r.post(t, "/payments", payment(300000, 210001)); st != http.StatusConflict || codeOf(out) != "exceeds_outstanding" {
-		t.Fatalf("over-allocation: %d %v, want 409 exceeds_outstanding", st, out)
+	st, out = r.post(t, "/payments", payment(300000, 210001))
+	if errs, _ := out["errors"].(map[string]any); st != http.StatusConflict || codeOf(out) != "exceeds_outstanding" || errs["applications[0].amount_paise"] == nil {
+		t.Fatalf("over-application: %d %v, want 409 exceeds_outstanding naming applications[0].amount_paise", st, out)
 	}
 	if got := r.get(t, "/bills/"+bill)["outstanding_paise"].(float64); got != 210000 {
 		t.Fatalf("a refused payment changed the bill to %v", got)
@@ -305,21 +320,6 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 		t.Fatalf("statement has %d rows, want 3 (a bill, a payment, a debit note): %v", len(led), led)
 	}
 
-	// PUR-I23: the advance held on account (150000) settles the rest of the bill; never more than is held
-	pays, _ := r.get(t, "/payments")["items"].([]any)
-	payID, _ := pays[0].(map[string]any)["id"].(string)
-	if st, out = r.post(t, "/payments/"+payID+"/allocations", purchaseports.AdvanceAllocationRequest{
-		Allocations: []purchaseports.AllocationDto{{BillID: bill, AmountPaise: 57501}}}); st != http.StatusConflict || codeOf(out) != "exceeds_outstanding" {
-		t.Fatalf("advance over the bill: %d %v", st, out)
-	}
-	if st, out = r.post(t, "/payments/"+payID+"/allocations", purchaseports.AdvanceAllocationRequest{
-		Allocations: []purchaseports.AllocationDto{{BillID: bill, AmountPaise: 57500}}}); st != http.StatusOK || out["on_account_paise"].(float64) != 92500 {
-		t.Fatalf("apply advance: %d %v", st, out)
-	}
-	if got := r.get(t, "/bills/"+bill)["outstanding_paise"].(float64); got != 0 {
-		t.Fatalf("outstanding after the advance %v, want 0", got)
-	}
-
 	// PUR-I21: the reorder suggestions answer (the product has no reorder level here: nothing to order)
 	if items, ok := r.get(t, "/reorder-suggestions")["items"].([]any); !ok || len(items) != 0 {
 		t.Fatalf("reorder suggestions: %v", items)
@@ -341,7 +341,7 @@ func TestE2E_Purchase_PackingMaterialJobWorkAndITC04(t *testing.T) {
 		t.Fatalf("opening stock: %d %v", st, out)
 	}
 
-	today := time.Now().UTC().Format(time.DateOnly)
+	today := purchaseToday()
 	send := purchaseports.ChallanRequest{JobWorkerID: r.supplierID, ChallanDate: today, Purpose: "packing of LOT-1",
 		Lines: []purchaseports.ChallanLineRequest{{MaterialID: mat, QtySent: 400, ValuePaise: 80000}}}
 	st, out = r.post(t, "/job-work-challans", send)
@@ -462,9 +462,9 @@ func TestE2E_Purchase_GoodsReceiptAndDebitNote_SettleOnAOneConnectionPool(t *tes
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	exp := expiry.MonthEnd(time.Now().UTC().Year(), time.Now().UTC().Month()+18)
+	exp := expiry.MonthEnd(purchaseDay().Year(), purchaseDay().Month()+18)
 	got, err := app.Commands.PostGoodsReceipt.Handle(ctx, purchasecommand.PostGoodsReceiptCommand{TenantID: tenant.ID(r.reg.TenantID), Actor: membership.ID(r.reg.MembershipID),
-		SupplierID: r.supplierID, SupplierRef: "INV-1C", ReceivedOn: time.Now().UTC(), Lines: []purchasecommand.ReceiptLine{{
+		SupplierID: r.supplierID, SupplierRef: "INV-1C", ReceivedOn: purchaseDay(), Lines: []purchasecommand.ReceiptLine{{
 			Kind: goodsreceipt.LineProduct, ItemID: r.productID, BatchNumber: "LOT-1C", MfgDate: time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC), ExpiryDate: exp,
 			MRPPaise: 9000, RatePaise: 4000, ReceivedQty: 20}}})
 	if err != nil {
@@ -477,7 +477,7 @@ func TestE2E_Purchase_GoodsReceiptAndDebitNote_SettleOnAOneConnectionPool(t *tes
 	// receipt row are taken in one transaction on the one connection
 	stack.pause()
 	failed, err := app.Commands.PostGoodsReceipt.Handle(ctx, purchasecommand.PostGoodsReceiptCommand{TenantID: tenant.ID(r.reg.TenantID), Actor: membership.ID(r.reg.MembershipID),
-		SupplierID: r.supplierID, SupplierRef: "INV-2C", ReceivedOn: time.Now().UTC(), Lines: []purchasecommand.ReceiptLine{{
+		SupplierID: r.supplierID, SupplierRef: "INV-2C", ReceivedOn: purchaseDay(), Lines: []purchasecommand.ReceiptLine{{
 			Kind: goodsreceipt.LineProduct, ItemID: r.productID, BatchNumber: "LOT-2C", MfgDate: time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC), ExpiryDate: exp,
 			MRPPaise: 9000, RatePaise: 4000, ReceivedQty: 5}}})
 	if err != nil {
@@ -499,7 +499,7 @@ func TestE2E_Purchase_GoodsReceiptAndDebitNote_SettleOnAOneConnectionPool(t *tes
 	// a goods return on the one connection: the quarantine read runs before the transaction, never inside it
 	batchID, _, _ := r.batchOf(t, got.ReceiptID.String())
 	total := int64(84000) // 20 x 40.00 + 5% IGST
-	st, out := r.post(t, "/bills", purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/1C", BillDate: time.Now().UTC().Format(time.DateOnly),
+	st, out := r.post(t, "/bills", purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/1C", BillDate: purchaseToday(),
 		InvoiceTotalPaise: &total, Lines: []purchaseports.BillLineRequest{{GRNID: got.ReceiptID.String(), GRNLineNo: 1, Qty: 20}}})
 	if st != http.StatusCreated {
 		t.Fatalf("post bill: %d %v", st, out)
@@ -517,7 +517,7 @@ func TestE2E_Purchase_GoodsReceiptAndDebitNote_SettleOnAOneConnectionPool(t *tes
 	r.waitStatus(t, "/debit-notes/"+note.NoteID.String(), "issued")
 	// a refusal gives the connection back too
 	_, err = app.Commands.PostGoodsReceipt.Handle(ctx, purchasecommand.PostGoodsReceiptCommand{TenantID: tenant.ID(r.reg.TenantID), Actor: membership.ID(r.reg.MembershipID),
-		SupplierID: ids.NewV7().String(), SupplierRef: "X", ReceivedOn: time.Now().UTC(), Lines: []purchasecommand.ReceiptLine{{Kind: goodsreceipt.LineProduct, ItemID: r.productID, ReceivedQty: 1}}})
+		SupplierID: ids.NewV7().String(), SupplierRef: "X", ReceivedOn: purchaseDay(), Lines: []purchasecommand.ReceiptLine{{Kind: goodsreceipt.LineProduct, ItemID: r.productID, ReceivedQty: 1}}})
 	if err == nil || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a receipt from an unknown supplier: %v, want a refusal (not a deadline)", err)
 	}
@@ -642,6 +642,120 @@ func TestE2E_Purchase_TheSupplierKindRulesHoldOnEveryEdit(t *testing.T) {
 	wantPurchaseFieldError(t, "placing a medicine order with a packing supplier", st, out, "lines[0].item_id", "supplier_kind_cannot_supply_medicine")
 	if o := r.get(t, "/orders/"+draft); o["state"] != "draft" {
 		t.Fatalf("the refused order is %v, want still a draft", o["state"])
+	}
+}
+
+// Body ids are read the same way on every purchase write (BFF 5ad): an upper-case UUID names the same record on
+// an order, a receipt, a bill, a debit note and a job-work challan, and one that is no UUID is 422
+// validation_failed naming its field (lines[i].<field> for a line), nothing written.
+func TestE2E_Purchase_BodyIDsAreCanonical(t *testing.T) {
+	r := newPurchaseRig(t)
+	up := strings.ToUpper
+	supplier, product := up(r.supplierID), up(r.productID)
+
+	st, out := r.post(t, "/orders", purchaseports.PurchaseOrderRequest{SupplierID: supplier, Lines: []purchaseports.POLineRequest{
+		{Kind: "product", ItemID: product, OrderedQty: 20, RatePaise: 5000}}})
+	if st != http.StatusCreated {
+		t.Fatalf("order with upper-case ids: %d %v", st, out)
+	}
+	po, _ := out["id"].(string)
+	if order := r.get(t, "/orders/"+po); order["supplier_id"] != r.supplierID {
+		t.Fatalf("order supplier %v, want %s", order["supplier_id"], r.supplierID)
+	}
+	if st, out = r.post(t, "/orders/"+po+"/placements", nil); st != http.StatusOK {
+		t.Fatalf("place order: %d %v", st, out)
+	}
+
+	// a receipt against the order: the order's supplier and line item compare equal to the upper-case ones
+	receipt := r.receipt(up(po), 20, 0, 0)
+	receipt.SupplierID, receipt.Lines[0].ItemID = supplier, product
+	if st, out = r.post(t, "/goods-receipts", receipt); st != http.StatusCreated {
+		t.Fatalf("receipt with upper-case ids: %d %v", st, out)
+	}
+	grn, _ := out["id"].(string)
+	batchID, _, _ := r.batchOf(t, grn)
+
+	// a bill of the receipt (20 x 50.00 + 5% IGST = 1,050.00)
+	total := int64(105000)
+	if st, out = r.post(t, "/bills", purchaseports.BillRequest{SupplierID: supplier, InvoiceNo: "INV/ID-1", BillDate: receipt.ReceivedOn,
+		InvoiceTotalPaise: &total, Lines: []purchaseports.BillLineRequest{{GRNID: up(grn), GRNLineNo: 1, Qty: 20}}}); st != http.StatusCreated {
+		t.Fatalf("bill with upper-case ids: %d %v", st, out)
+	}
+	bill, _ := out["id"].(string)
+
+	// a debit note naming the bill, the product and a quarantined batch
+	if mv := r.f.authedJSON(t, http.MethodPost, "/api/v1/inventory/batches/"+batchID+"/movements", r.tok,
+		invports.LogMovementRequest{Type: "quarantine", Quantity: 2, Reason: "broken seal"}); mv.status != http.StatusCreated {
+		t.Fatalf("quarantine: %d %s", mv.status, mv.body)
+	}
+	if st, out = r.post(t, "/debit-notes", purchaseports.DebitNoteRequest{SupplierID: supplier, BillID: up(bill), Reason: "damaged",
+		Lines: []purchaseports.DebitNoteLineRequest{{ProductID: product, BatchID: up(batchID), Qty: 2}}}); st != http.StatusCreated {
+		t.Fatalf("debit note with upper-case ids: %d %v", st, out)
+	}
+	note, _ := out["id"].(string)
+	if got := r.waitStatus(t, "/debit-notes/"+note, "issued"); got["bill_id"] != bill || got["supplier_id"] != r.supplierID {
+		t.Fatalf("debit note names bill %v supplier %v, want %s and %s", got["bill_id"], got["supplier_id"], bill, r.supplierID)
+	}
+
+	// a job-work challan to the supplier of a packing material
+	if st, out = r.post(t, "/materials", purchaseports.MaterialRequest{Name: ptr("Carton 5x5"), Unit: ptr("nos"), HSN: ptr("4819"), GSTRateBps: intPtr(1800)}); st != http.StatusCreated {
+		t.Fatalf("create material: %d %v", st, out)
+	}
+	mat, _ := out["id"].(string)
+	if st, out = r.post(t, "/materials/"+mat+"/adjustments", purchaseports.MaterialAdjustRequest{Delta: 100, Reason: "opening stock"}); st != http.StatusOK {
+		t.Fatalf("opening stock: %d %v", st, out)
+	}
+	if st, out = r.post(t, "/job-work-challans", purchaseports.ChallanRequest{JobWorkerID: supplier, ChallanDate: receipt.ReceivedOn, Purpose: "packing",
+		Lines: []purchaseports.ChallanLineRequest{{MaterialID: up(mat), QtySent: 10, ValuePaise: 1000}}}); st != http.StatusCreated {
+		t.Fatalf("challan with upper-case ids: %d %v", st, out)
+	}
+	challan, _ := out["id"].(string)
+
+	// a malformed id: 422 on its field, before anything is written
+	day := receipt.ReceivedOn
+	poLine := func(item string) []purchaseports.POLineRequest {
+		return []purchaseports.POLineRequest{{Kind: "product", ItemID: item, OrderedQty: 1, RatePaise: 100}}
+	}
+	badReceipt := func(edit func(*purchaseports.GoodsReceiptRequest)) purchaseports.GoodsReceiptRequest {
+		req := r.receipt(po, 1, 0, 0)
+		edit(&req)
+		return req
+	}
+	billLines := []purchaseports.BillLineRequest{{GRNID: grn, GRNLineNo: 1, Qty: 1}}
+	for _, tc := range []struct {
+		path, field string
+		body        any
+	}{
+		{"/orders", "supplier_id", purchaseports.PurchaseOrderRequest{SupplierID: "not-a-uuid", Lines: poLine(r.productID)}},
+		{"/orders", "lines[0].item_id", purchaseports.PurchaseOrderRequest{SupplierID: r.supplierID, Lines: poLine("x")}},
+		{"/goods-receipts", "supplier_id", badReceipt(func(g *purchaseports.GoodsReceiptRequest) { g.SupplierID = "x" })},
+		{"/goods-receipts", "purchase_order_id", badReceipt(func(g *purchaseports.GoodsReceiptRequest) { g.PurchaseOrderID = "x" })},
+		{"/goods-receipts", "lines[0].item_id", badReceipt(func(g *purchaseports.GoodsReceiptRequest) { g.Lines[0].ItemID = "x" })},
+		{"/bills", "supplier_id", purchaseports.BillRequest{SupplierID: "x", InvoiceNo: "INV/ID-2", BillDate: day, InvoiceTotalPaise: &total, Lines: billLines}},
+		{"/bills", "lines[0].grn_id", purchaseports.BillRequest{SupplierID: r.supplierID, InvoiceNo: "INV/ID-2", BillDate: day, InvoiceTotalPaise: &total,
+			Lines: []purchaseports.BillLineRequest{{GRNID: "x", GRNLineNo: 1, Qty: 1}}}},
+		{"/debit-notes", "supplier_id", purchaseports.DebitNoteRequest{SupplierID: "x", Reason: "damaged",
+			Lines: []purchaseports.DebitNoteLineRequest{{BatchID: batchID, Qty: 1}}}},
+		{"/debit-notes", "bill_id", purchaseports.DebitNoteRequest{SupplierID: r.supplierID, BillID: "x", Reason: "short",
+			Lines: []purchaseports.DebitNoteLineRequest{{BillLineNo: 1, Qty: 1}}}},
+		{"/debit-notes", "lines[0].batch_id", purchaseports.DebitNoteRequest{SupplierID: r.supplierID, Reason: "damaged",
+			Lines: []purchaseports.DebitNoteLineRequest{{BatchID: "x", Qty: 1}}}},
+		{"/debit-notes", "lines[0].product_id", purchaseports.DebitNoteRequest{SupplierID: r.supplierID, Reason: "damaged",
+			Lines: []purchaseports.DebitNoteLineRequest{{BatchID: batchID, ProductID: "x", Qty: 1}}}},
+		{"/job-work-challans", "job_worker_id", purchaseports.ChallanRequest{JobWorkerID: "x", ChallanDate: day, Purpose: "packing",
+			Lines: []purchaseports.ChallanLineRequest{{MaterialID: mat, QtySent: 1, ValuePaise: 100}}}},
+		{"/job-work-challans", "lines[0].material_id", purchaseports.ChallanRequest{JobWorkerID: r.supplierID, ChallanDate: day, Purpose: "packing",
+			Lines: []purchaseports.ChallanLineRequest{{MaterialID: "x", QtySent: 1, ValuePaise: 100}}}},
+		{"/job-work-challans/" + challan + "/receipts", "grn_id", purchaseports.ChallanReceiptRequest{ReceivedOn: day, ChallanRef: "JWC-1",
+			FGDescription: "Tab X", FGQty: 1, GRNID: "x", Lines: []purchaseports.ChallanReceiptLineDto{{LineNo: 1, QtyReturned: 1}}}},
+	} {
+		st, out := r.post(t, tc.path, tc.body)
+		wantPurchaseFieldError(t, "POST "+tc.path+" with a malformed "+tc.field, st, out, tc.field, "invalid_id")
+	}
+	for _, list := range []string{"/orders", "/goods-receipts", "/bills", "/debit-notes", "/job-work-challans"} {
+		if items, _ := r.get(t, list)["items"].([]any); len(items) != 1 {
+			t.Fatalf("GET %s: %d documents, want only the one with upper-case ids", list, len(items))
+		}
 	}
 }
 

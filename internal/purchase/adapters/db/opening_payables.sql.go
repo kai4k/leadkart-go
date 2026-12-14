@@ -13,7 +13,7 @@ import (
 
 const getOpeningPayable = `-- name: GetOpeningPayable :one
 SELECT id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise,
-       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key
+       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key, applied_paise
 FROM   purchase.opening_payables
 WHERE  tenant_id = $1
 AND    id        = $2
@@ -47,13 +47,14 @@ func (q *Queries) GetOpeningPayable(ctx context.Context, arg GetOpeningPayablePa
 		&i.CreatedByMembershipID,
 		&i.OperatorPersonID,
 		&i.SourceKey,
+		&i.AppliedPaise,
 	)
 	return i, err
 }
 
 const getOpeningPayableForUpdate = `-- name: GetOpeningPayableForUpdate :one
 SELECT id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise,
-       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key
+       paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key, applied_paise
 FROM   purchase.opening_payables
 WHERE  tenant_id = $1
 AND    id        = $2
@@ -89,6 +90,7 @@ func (q *Queries) GetOpeningPayableForUpdate(ctx context.Context, arg GetOpening
 		&i.CreatedByMembershipID,
 		&i.OperatorPersonID,
 		&i.SourceKey,
+		&i.AppliedPaise,
 	)
 	return i, err
 }
@@ -277,14 +279,15 @@ func (q *Queries) ListOpeningPayableIDsBySourceKeys(ctx context.Context, arg Lis
 
 const updateOpeningPayable = `-- name: UpdateOpeningPayable :exec
 UPDATE purchase.opening_payables
-SET    paid_paise = $1, outstanding_paise = $2,
-       number = $3, version = $4, updated_at = $5
-WHERE  tenant_id = $6
-AND    id        = $7
+SET    paid_paise = $1, applied_paise = $2, outstanding_paise = $3,
+       number = $4, version = $5, updated_at = $6
+WHERE  tenant_id = $7
+AND    id        = $8
 `
 
 type UpdateOpeningPayableParams struct {
 	PaidPaise        int64
+	AppliedPaise     int64
 	OutstandingPaise int64
 	Number           string
 	Version          int64
@@ -293,11 +296,12 @@ type UpdateOpeningPayableParams struct {
 	ID               pgtype.UUID
 }
 
-// Only the settlement moves, and a bill's missing number is filled once (lane OA round 1; the trigger of
-// migration 20261214210002 refuses any other change).
+// Only the settlement moves (paid, applied from an opening credit, outstanding), and a bill's missing number is
+// filled once (lane OA round 1; the trigger of migrations 20261214210002 and 20261215000001 refuses any other change).
 func (q *Queries) UpdateOpeningPayable(ctx context.Context, arg UpdateOpeningPayableParams) error {
 	_, err := q.db.Exec(ctx, updateOpeningPayable,
 		arg.PaidPaise,
+		arg.AppliedPaise,
 		arg.OutstandingPaise,
 		arg.Number,
 		arg.Version,

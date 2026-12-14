@@ -2,7 +2,6 @@ package adapters
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 )
 
@@ -49,14 +49,10 @@ func (r *PaymentRepository) Add(ctx context.Context, p *payment.Payment) error {
 		if err != nil {
 			return err
 		}
-		allocs, err := marshalJSON(p.Allocations())
-		if err != nil {
-			return err
-		}
 		if err := r.q.WithTx(tx).InsertSupplierPayment(ctx, db.InsertSupplierPaymentParams{
 			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), NumberSeq: p.NumberSeq(), SupplierID: pgconv.PgUUID(sup),
 			AmountPaise: p.AmountPaise(), Method: string(p.Method()), Reference: p.Reference(), PaidOn: pgconv.PgDate(p.PaidOn()),
-			Allocations: allocs, OnAccountPaise: p.OnAccountPaise(), CreatedAt: pgconv.PgRequiredTimestamp(p.CreatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
+			OnAccountPaise: p.OnAccountPaise(), CreatedAt: pgconv.PgRequiredTimestamp(p.CreatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
 		}); err != nil {
 			return fmt.Errorf("payment repo: insert: %w", err)
 		}
@@ -82,7 +78,8 @@ func (r *PaymentRepository) GetByID(ctx context.Context, tenantID tenant.ID, id 
 	return out, err
 }
 
-// UpdateByID row-locks the payment, runs mutator and persists its allocations with its events.
+// UpdateByID row-locks the payment, runs mutator and persists what moved (the money on account, the
+// cancellation, the version) with its events.
 func (r *PaymentRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id payment.ID, mutator func(*payment.Payment) (bool, error)) error {
 	uid, err := parseID("payment id", id.String())
 	if err != nil {
@@ -98,12 +95,19 @@ func (r *PaymentRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, 
 		},
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, p *payment.Payment) error {
-			allocs, perr := marshalJSON(p.Allocations())
+			by := p.CancelledBy()
+			byMember, perr := optionalUUID("cancelled_by_membership_id", by.MembershipID.String())
 			if perr != nil {
 				return perr
 			}
-			if perr := r.q.WithTx(tx).UpdateSupplierPaymentAllocations(ctx, db.UpdateSupplierPaymentAllocationsParams{
-				ID: pgconv.PgUUID(uid), Allocations: allocs, OnAccountPaise: p.OnAccountPaise(), Version: p.Version(),
+			byOperator, perr := optionalUUID("cancelled_by_operator_person_id", by.OperatorPersonID)
+			if perr != nil {
+				return perr
+			}
+			if perr := r.q.WithTx(tx).UpdateSupplierPayment(ctx, db.UpdateSupplierPaymentParams{
+				ID: pgconv.PgUUID(uid), OnAccountPaise: p.OnAccountPaise(), Version: p.Version(),
+				CancelledAt: pgconv.PgTimestampPtr(p.CancelledAt()), CancelReason: p.CancelReason(),
+				CancelledByMembershipID: byMember, CancelledByOperatorPersonID: byOperator,
 			}); perr != nil {
 				return fmt.Errorf("payment repo: update: %w", perr)
 			}
@@ -119,15 +123,13 @@ func paymentLookupErr(err error) error {
 }
 
 func rowToPayment(row db.PurchaseSupplierPayment) (*payment.Payment, error) {
-	var allocs []payment.Allocation
-	if err := json.Unmarshal(row.Allocations, &allocs); err != nil {
-		return nil, fmt.Errorf("payment repo: allocations: %w", err)
-	}
 	return payment.UnmarshalFromDB(payment.Snapshot{
 		ID: payment.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), AmountPaise: row.AmountPaise,
 		Method: payment.Method(row.Method), Reference: row.Reference, PaidOn: pgconv.TimeFromPgDate(row.PaidOn),
-		Allocations: allocs, OnAccount: row.OnAccountPaise, Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
-		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		OnAccount: row.OnAccountPaise, Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
+		CreatedBy:   membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CancelledAt: pgconv.TimePtrFromPg(row.CancelledAt), CancelReason: row.CancelReason,
+		CancelledBy: creditapplication.Author{MembershipID: optionalMembership(row.CancelledByMembershipID), OperatorPersonID: optionalID(row.CancelledByOperatorPersonID)},
 	}), nil
 }

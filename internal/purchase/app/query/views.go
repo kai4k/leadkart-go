@@ -213,6 +213,8 @@ type PaymentRow struct {
 	PaidOn         time.Time
 	OnAccountPaise int64
 	CreatedAt      time.Time
+	// CancelledAt is set once the payment was cancelled (it stays listed, its money no longer counted).
+	CancelledAt *time.Time
 }
 
 // PaymentView is a payment with its supplier's name.

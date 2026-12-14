@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
@@ -125,10 +126,12 @@ type DebitNote struct {
 	// requestedAt is when the request to Inventory was last sent: the issue, or a resend.
 	requestedAt time.Time
 	lines       []Line
-	version     int64
-	createdAt   time.Time
-	createdBy   membership.ID
-	events      []Event
+	// unapplied is the credit of an issued note that names no bill, not yet applied to the supplier's bills.
+	unapplied int64
+	version   int64
+	createdAt time.Time
+	createdBy membership.ID
+	events    []Event
 }
 
 // Status is where the note stands in the debit-note return saga (design X4E §4).
@@ -247,6 +250,7 @@ func New(in NewInput) (*DebitNote, error) {
 		d.recordEvent(d.recorded(now))
 		return d, nil
 	}
+	d.unapplied = d.creditOnIssue()
 	d.recordEvent(Issued{NoteID: d.id, TenantID: d.tenantID, SupplierID: d.supplierID, At: now})
 	return d, nil
 }
@@ -267,15 +271,64 @@ func (d *DebitNote) recorded(at time.Time) Recorded {
 		RecordedBy: d.createdBy, At: at}
 }
 
-// Issue settles a pending note as issued: Inventory sent the goods back. A note that is not pending is
+// Issue settles a pending note as issued: Inventory sent the goods back. A note that names no bill holds its
+// amount as credit to apply from then on ([DebitNote.UnappliedPaise]). A note that is not pending is
 // [ErrNotPending].
 func (d *DebitNote) Issue(now time.Time) error {
 	if d.status != StatusPending {
 		return fmt.Errorf("%w: it is %s", ErrNotPending, d.status)
 	}
 	d.status = StatusIssued
+	d.unapplied = d.creditOnIssue()
 	d.version++
 	d.recordEvent(Issued{NoteID: d.id, TenantID: d.tenantID, SupplierID: d.supplierID, At: now.UTC()})
+	return nil
+}
+
+// creditOnIssue is the credit a note holds once issued: its amount when it names no bill (a bill it names was
+// lowered by it already), else 0.
+func (d *DebitNote) creditOnIssue() int64 {
+	if d.billID != "" {
+		return 0
+	}
+	return d.Amount()
+}
+
+// UseCredit applies amount of the credit of an issued note that names no bill to the supplier's bills. A note
+// that is not issued or names a bill holds none ([creditapplication.ErrSourceNotCredit]); more than it holds is
+// [creditapplication.ErrExceedsCredit]; a non-positive amount is [ErrInvalid]. It records no event: the
+// credit application is the fact (ADR 0083; the reasoning is payment.Payment.UseCredit's).
+func (d *DebitNote) UseCredit(amount int64, _ time.Time) error {
+	if err := checkUse(d, amount); err != nil {
+		return err
+	}
+	d.unapplied -= amount
+	d.version++
+	return nil
+}
+
+// checkUse is the refusal of [DebitNote.UseCredit], or nil: a pure guard, the same shape as the payment's.
+func checkUse(d *DebitNote, amount int64) error {
+	switch {
+	case d.status != StatusIssued || d.billID != "":
+		return fmt.Errorf("%w: debit note %s is %s with bill %q", creditapplication.ErrSourceNotCredit, d.id, d.status, d.billID)
+	case amount <= 0:
+		return fmt.Errorf("%w: amount must be > 0", ErrInvalid)
+	case amount > d.unapplied:
+		return fmt.Errorf("%w: %d unapplied, %d asked", creditapplication.ErrExceedsCredit, d.unapplied, amount)
+	}
+	return nil
+}
+
+// RestoreCredit gives the note back amount of its credit when an application of it is reversed. Only an issued
+// note that names no bill holds credit, and never more than its amount ([ErrInvalid]). It records no event: the
+// reversal is the fact (ADR 0083).
+func (d *DebitNote) RestoreCredit(amount int64, _ time.Time) error {
+	if d.status != StatusIssued || d.billID != "" || amount <= 0 || d.unapplied+amount > d.Amount() {
+		return fmt.Errorf("%w: %d given back to %d unapplied of %d", ErrInvalid, amount, d.unapplied, d.Amount())
+	}
+	d.unapplied += amount
+	d.version++
 	return nil
 }
 
@@ -343,6 +396,7 @@ type Snapshot struct {
 	FailedAt          time.Time
 	RequestedAt       time.Time
 	Lines             []Line
+	UnappliedPaise    int64
 	Version           int64
 	CreatedAt         time.Time
 	CreatedBy         membership.ID
@@ -351,7 +405,7 @@ type Snapshot struct {
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *DebitNote {
 	return &DebitNote{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, billID: s.BillID,
-		reason: s.Reason, supplierCreditRef: s.SupplierCreditRef, status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, lines: s.Lines, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
+		reason: s.Reason, supplierCreditRef: s.SupplierCreditRef, status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, lines: s.Lines, unapplied: s.UnappliedPaise, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
 }
 
 // Version is the optimistic-concurrency token.
@@ -409,6 +463,10 @@ func (d *DebitNote) SupplierCreditRef() string { return d.supplierCreditRef }
 
 // Lines returns a copy of the lines.
 func (d *DebitNote) Lines() []Line { return append([]Line(nil), d.lines...) }
+
+// UnappliedPaise is the credit an issued note that names no bill still holds to apply to the supplier's bills; 0
+// for any other note.
+func (d *DebitNote) UnappliedPaise() int64 { return d.unapplied }
 
 // Amount is the value of the note with GST.
 func (d *DebitNote) Amount() int64 {

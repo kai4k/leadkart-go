@@ -54,6 +54,7 @@ var kernelLeaves = map[string]string{
 	"indianfy":        "Indian number and name formatting",
 	"refdata/pincode": "the pincode table",
 	"leadcontact":     "the Contact value Orders, Dispatch and Home read (its ports moved to their consumers)",
+	"settlement":      "the oldest-first settlement rule and the apply-credit refusal vocabulary; Orders and Purchase",
 }
 
 // kernelProtocols are shared algorithms co-owned by the modules named.

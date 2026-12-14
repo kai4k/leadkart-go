@@ -42,7 +42,8 @@ var (
 	// ErrReceiptNotReceived — a bill names a receipt that is not received: pending (Inventory has not taken the stock in) or
 	// failed (409 receipt_not_received).
 	ErrReceiptNotReceived = errors.New("purchase: the receipt is not received")
-	// ErrBillNotOfSupplier — a payment or debit note names a bill of another supplier (422 supplier_mismatch).
+	// ErrBillNotOfSupplier — a debit note names a bill of another supplier (422 supplier_mismatch). A credit
+	// application to another supplier's bill is creditapplication.ErrNotSameParty.
 	ErrBillNotOfSupplier = errors.New("purchase: the bill belongs to another supplier")
 )
 

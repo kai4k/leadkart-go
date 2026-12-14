@@ -7,6 +7,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
@@ -216,18 +217,47 @@ func ageingDto(a query.Ageing) AgeingDto {
 
 func paymentDto(v query.PaymentView) PaymentDto {
 	p := v.Payment
-	allocs := make([]AllocationDto, 0, len(p.Allocations()))
-	for _, a := range p.Allocations() {
-		allocs = append(allocs, AllocationDto{BillID: a.BillID, OpeningPayableID: a.OpeningPayableID, AmountPaise: a.AmountPaise})
-	}
 	return PaymentDto{ID: p.ID().String(), Number: number(docnumber.KindPayment, p.NumberSeq()), SupplierID: p.SupplierID(), SupplierName: v.SupplierName,
-		AmountPaise: p.AmountPaise(), Method: string(p.Method()), Reference: p.Reference(), PaidOn: day(p.PaidOn()), Allocations: allocs,
-		OnAccountPaise: p.OnAccountPaise(), CreatedAt: p.CreatedAt()}
+		AmountPaise: p.AmountPaise(), Method: string(p.Method()), Reference: p.Reference(), PaidOn: day(p.PaidOn()),
+		OnAccountPaise: p.OnAccountPaise(), AppliedPaise: p.AmountPaise() - p.OnAccountPaise(), CancelledAt: p.CancelledAt(), CancelReason: p.CancelReason(),
+		CreatedAt: p.CreatedAt()}
 }
 
 func paymentRowDto(r query.PaymentRow) PaymentRowDto {
 	return PaymentRowDto{ID: r.ID, Number: number(docnumber.KindPayment, r.Number), SupplierID: r.SupplierID, SupplierName: r.SupplierName, AmountPaise: r.AmountPaise,
-		Method: r.Method, Reference: r.Reference, PaidOn: day(r.PaidOn), OnAccountPaise: r.OnAccountPaise, CreatedAt: r.CreatedAt}
+		Method: r.Method, Reference: r.Reference, PaidOn: day(r.PaidOn), OnAccountPaise: r.OnAccountPaise, CreatedAt: r.CreatedAt, CancelledAt: r.CancelledAt}
+}
+
+// creditApplicationDto is one list entry with its documents' numbers and its author: the operator person is answered as
+// support, never by id. The target's number is a bill's invoice number or an opening payable's own (neither is in a
+// LeadKart series).
+func creditApplicationDto(r query.CreditApplicationRow) CreditApplicationDto {
+	return CreditApplicationDto{ID: r.ID, PartyID: r.PartyID, SourceKind: string(r.SourceKind), SourceID: r.SourceID,
+		SourceNumber: creditNumber(r.SourceKind, r.SourceSeq, r.SourceRef), TargetKind: string(r.TargetKind), TargetID: r.TargetID, TargetNumber: r.TargetRef,
+		AmountPaise: r.AmountPaise, AppliedOn: day(r.AppliedOn), ReversesID: r.ReversesID, ReversedByID: r.ReversedByID, Reason: r.Reason,
+		CreatedAt: r.CreatedAt, CreatedByMembershipID: r.Author.MembershipID.String(), CreatedBySupport: r.Author.OperatorPersonID != ""}
+}
+
+// supplierCreditsDto is a supplier's credits to apply, each with its number and date.
+func supplierCreditsDto(v query.SupplierCredits) SupplierCreditsDto {
+	out := SupplierCreditsDto{CreditToApplyPaise: v.CreditToApplyPaise, Credits: make([]SupplierCreditDto, 0, len(v.Credits))}
+	for _, c := range v.Credits {
+		out.Credits = append(out.Credits, SupplierCreditDto{SourceKind: string(c.SourceKind), SourceID: c.SourceID,
+			Number: creditNumber(c.SourceKind, c.NumberSeq, c.Number), Date: day(c.Date), AvailablePaise: c.AvailablePaise})
+	}
+	return out
+}
+
+// creditNumber is a credit source's number: a payment's or a debit note's in its company series (PAY-0001, DN-0001),
+// an opening payable's own (ref, maybe empty).
+func creditNumber(kind creditapplication.SourceKind, seq int64, ref string) string {
+	switch kind {
+	case creditapplication.SourcePayment:
+		return number(docnumber.KindPayment, seq)
+	case creditapplication.SourceDebitNote:
+		return number(docnumber.KindDebitNote, seq)
+	}
+	return ref
 }
 
 func debitNoteDto(v query.DebitNoteView, now time.Time) DebitNoteDto {
@@ -241,7 +271,7 @@ func debitNoteDto(v query.DebitNoteView, now time.Time) DebitNoteDto {
 	cgst, sgst, igst := d.Heads()
 	return DebitNoteDto{ID: d.ID().String(), Number: number(docnumber.KindDebitNote, d.NumberSeq()), SupplierID: d.SupplierID(), SupplierName: v.SupplierName,
 		BillID: d.BillID(), Reason: string(d.Reason()), SupplierCreditRef: d.SupplierCreditRef(), Lines: lines, TaxablePaise: d.Taxable(),
-		CGSTPaise: cgst, SGSTPaise: sgst, IGSTPaise: igst, AmountPaise: d.Amount(), Version: d.Version(), CreatedAt: d.CreatedAt(),
+		CGSTPaise: cgst, SGSTPaise: sgst, IGSTPaise: igst, AmountPaise: d.Amount(), UnappliedPaise: d.UnappliedPaise(), Version: d.Version(), CreatedAt: d.CreatedAt(),
 		Status: string(d.Status()), Stalled: messaging.SagaStalled(d.Status() == debitnote.StatusPending, d.RequestedAt(), now), Failure: debitNoteFailure(d.Status(), d.Failure(), d.FailedAt())}
 }
 

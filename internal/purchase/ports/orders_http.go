@@ -34,18 +34,27 @@ func (s server) orderRoutes(mux *http.ServeMux, verifier authn.Verifier, validat
 	mux.Handle("POST /api/v1/purchase/orders/{orderId}/short-closures", manage(s.changeOrder(command.POShortClose)))
 }
 
-// poHeader turns the request into the command's header, answering 400 for a malformed date.
+// poHeader turns the request into the command's header, answering 400 for a malformed date and 422 for a
+// malformed id ([bodyID]).
 func poHeader(w http.ResponseWriter, req PurchaseOrderRequest) (command.POHeader, bool) {
 	expected, ok := dateField(w, "expected_on", req.ExpectedOn)
 	if !ok {
 		return command.POHeader{}, false
 	}
-	h := command.POHeader{SupplierID: req.SupplierID, Notes: req.Notes}
+	supplierID, ok := bodyID(w, "supplier_id", req.SupplierID)
+	if !ok {
+		return command.POHeader{}, false
+	}
+	h := command.POHeader{SupplierID: supplierID, Notes: req.Notes}
 	if !expected.IsZero() {
 		h.ExpectedOn = &expected
 	}
-	for _, l := range req.Lines {
-		h.Lines = append(h.Lines, command.POLine{Kind: purchaseorder.LineKind(l.Kind), ItemID: l.ItemID, OrderedQty: l.OrderedQty, FreeQty: l.FreeQty, RatePaise: l.RatePaise})
+	for i, l := range req.Lines {
+		itemID, ok := bodyID(w, lineField(i, "item_id"), l.ItemID)
+		if !ok {
+			return command.POHeader{}, false
+		}
+		h.Lines = append(h.Lines, command.POLine{Kind: purchaseorder.LineKind(l.Kind), ItemID: itemID, OrderedQty: l.OrderedQty, FreeQty: l.FreeQty, RatePaise: l.RatePaise})
 	}
 	return h, true
 }

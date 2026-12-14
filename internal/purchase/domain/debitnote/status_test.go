@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 )
 
@@ -91,5 +93,63 @@ func TestDebitNote_IssueAndFailOnlyFromPending(t *testing.T) {
 		require.Equal(t, later, d.RequestedAt())
 		_, ok := d.PullEvents()[0].(debitnote.Recorded)
 		require.True(t, ok)
+	})
+}
+
+// Review focus 4: a bill-less note holds credit to apply only once it is issued; a pending, a failed note
+// and one that names a bill (its amount already lowered that bill) are no source.
+func TestDebitNote_UnappliedOnlyWhenIssuedWithoutBill(t *testing.T) {
+	t.Parallel()
+	t.Run("pending, then issued", func(t *testing.T) {
+		t.Parallel()
+		d := pendingNote(t)
+		require.Zero(t, d.UnappliedPaise())
+		require.ErrorIs(t, d.UseCredit(1, now), creditapplication.ErrSourceNotCredit)
+		require.NoError(t, d.Issue(now))
+		require.Equal(t, d.Amount(), d.UnappliedPaise())
+		d.PullEvents()
+
+		require.ErrorIs(t, d.UseCredit(d.Amount()+1, now), creditapplication.ErrExceedsCredit)
+		require.ErrorIs(t, d.UseCredit(0, now), debitnote.ErrInvalid)
+		v := d.Version()
+		require.NoError(t, d.UseCredit(4000, now))
+		require.Equal(t, d.Amount()-4000, d.UnappliedPaise())
+		require.Equal(t, v+1, d.Version())
+		require.ErrorIs(t, d.RestoreCredit(4001, now), debitnote.ErrInvalid, "more than was applied")
+		require.ErrorIs(t, d.RestoreCredit(0, now), debitnote.ErrInvalid)
+		require.NoError(t, d.RestoreCredit(4000, now))
+		require.Equal(t, d.Amount(), d.UnappliedPaise())
+		require.Empty(t, d.PullEvents(), "the application records the fact")
+	})
+	t.Run("with a bill", func(t *testing.T) {
+		t.Parallel()
+		in := input(debitnote.ReasonExpired, goods())
+		in.BillID = ids.NewV7().String()
+		d, err := debitnote.New(in)
+		require.NoError(t, err)
+		require.NoError(t, d.Issue(now))
+		require.Zero(t, d.UnappliedPaise())
+		require.ErrorIs(t, d.UseCredit(1, now), creditapplication.ErrSourceNotCredit)
+		require.ErrorIs(t, d.RestoreCredit(1, now), debitnote.ErrInvalid)
+	})
+	t.Run("failed", func(t *testing.T) {
+		t.Parallel()
+		d := pendingNote(t)
+		require.NoError(t, d.Fail(debitnote.Failure{Code: debitnote.FailureBatchNotFound, BatchID: d.Lines()[0].BatchID}, now))
+		require.Zero(t, d.UnappliedPaise())
+		require.ErrorIs(t, d.UseCredit(1, now), creditapplication.ErrSourceNotCredit)
+	})
+	t.Run("issued at once, without a bill", func(t *testing.T) {
+		t.Parallel()
+		short := debitnote.LineInput{Description: "short supply", Qty: 10, RatePaise: 4000, GSTRateBps: 500, CGSTPaise: 1000, SGSTPaise: 1000}
+		d, err := debitnote.New(input(debitnote.ReasonShort, short))
+		require.NoError(t, err)
+		require.Equal(t, debitnote.StatusIssued, d.Status())
+		require.Equal(t, d.Amount(), d.UnappliedPaise())
+	})
+	t.Run("rehydrated", func(t *testing.T) {
+		t.Parallel()
+		d := debitnote.UnmarshalFromDB(debitnote.Snapshot{ID: debitnote.ID(ids.NewV7().String()), Status: debitnote.StatusIssued, UnappliedPaise: 700})
+		require.EqualValues(t, 700, d.UnappliedPaise())
 	})
 }

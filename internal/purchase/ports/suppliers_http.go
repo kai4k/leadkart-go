@@ -22,8 +22,9 @@ import (
 //	PATCH /api/v1/purchase/suppliers/{supplierId}       update
 //	POST  /api/v1/purchase/suppliers/{supplierId}/deactivate | reactivate
 //	GET   /api/v1/purchase/suppliers/{supplierId}/ledger-entries  the statement: bills, payments, debit notes
+//	GET   /api/v1/purchase/suppliers/{supplierId}/credits         what stands to the company's credit, to apply
 //
-// The statement is money: it takes purchase.bills.read or purchase.payments.read, not the master's read.
+// The statement and the credits are money: they take purchase.bills.read or purchase.payments.read, not the master's read.
 func (s server) supplierRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
 	pu := permission.IdentityPermissions.Purchase
 	p := pu.Suppliers
@@ -38,6 +39,7 @@ func (s server) supplierRoutes(mux *http.ServeMux, verifier authn.Verifier, vali
 	mux.Handle("POST /api/v1/purchase/suppliers/{supplierId}/deactivate", manage(s.switchSupplier(command.SupplierDeactivate)))
 	mux.Handle("POST /api/v1/purchase/suppliers/{supplierId}/reactivate", manage(s.switchSupplier(command.SupplierReactivate)))
 	mux.Handle("GET /api/v1/purchase/suppliers/{supplierId}/ledger-entries", money(http.HandlerFunc(s.supplierStatement)))
+	mux.Handle("GET /api/v1/purchase/suppliers/{supplierId}/credits", money(http.HandlerFunc(s.supplierCredits)))
 }
 
 // detailsOf merges the fields a request states over a base set; a field the request omits keeps its value.
@@ -214,4 +216,24 @@ func (s server) supplierStatement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeOK(w, listOf(page, ledgerRowDto))
+}
+
+// supplierCredits answers what stands to the company's credit with a supplier, to apply (apply-credit spec
+// 2026-12-14): its payments' money on account, its opening payables below zero and its bill-less issued debit notes'
+// credit not yet applied, oldest date first, and their sum.
+func (s server) supplierCredits(w http.ResponseWriter, r *http.Request) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "supplierId")
+	if !ok {
+		return
+	}
+	v, err := s.a.Queries.GetSupplierCredits.Handle(r.Context(), query.GetSupplierCreditsQuery{TenantID: tid, SupplierID: supplier.ID(id)})
+	if err != nil {
+		s.fail(w, r, err, "supplier credits")
+		return
+	}
+	writeOK(w, supplierCreditsDto(v))
 }

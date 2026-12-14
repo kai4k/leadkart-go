@@ -610,6 +610,8 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"purchase.opening_payables":  {"SELECT", "INSERT", "UPDATE"},
 		// Inventory's saga decision ledger: a request is decided once, never rewritten or deleted (design X4E §1)
 		"inventory.stock_requests": {"SELECT", "INSERT"},
+		// An application of credit is never rewritten or deleted: an undo is a reversal row (ADR 0071, apply credit).
+		"purchase.credit_applications": {"SELECT", "INSERT"},
 	}
 	if diff := cmp.Diff(wantSchemaPrivs, pg.SchemaTablePrivileges()); diff != "" {
 		t.Errorf("pg.SchemaTablePrivileges differs from the pinned set (-want +got):\n%s", diff)

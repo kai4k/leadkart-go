@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
@@ -43,7 +44,7 @@ func ids(doc, company, supplierID string) (d, t, s uuid.UUID, err error) {
 // an UNKNOWN domain event type: programmer error, fail loud (the same stance as the other modules' mappers).
 // A supplier's Registered maps to a [SuppliersRegisteredV1] of one item; [FromDomainEvents] batches them.
 func FromDomainEvent(d any) (Event, error) {
-	for _, from := range []func(any) (Event, bool, error){fromSupplier, fromMaterial, fromPurchaseOrder, fromReceiptAndBill, fromPaymentNoteAndJobWork, fromOpeningPayable} {
+	for _, from := range []func(any) (Event, bool, error){fromSupplier, fromMaterial, fromPurchaseOrder, fromReceiptAndBill, fromPaymentNoteAndJobWork, fromOpeningPayable, fromCreditApplication} {
 		if ev, ok, err := from(d); ok {
 			return ev, err
 		}
@@ -171,6 +172,10 @@ func fromReceiptAndBill(d any) (ev Event, ok bool, err error) {
 		})
 	case bill.DebitReversed:
 		ev, err = billDebitReversed(e)
+	case bill.PaymentReversed:
+		ev, err = mapDoc(e.BillID.String(), e.TenantID.String(), e.SupplierID, func(id, t, s uuid.UUID) Event {
+			return BillPaymentReversedV1{TenantIDClaim: t, BillID: id, SupplierID: s, AmountPaise: e.AmountPaise, OccurredAtUTC: e.At.UTC()}
+		})
 	default:
 		return nil, false, nil
 	}
@@ -184,9 +189,9 @@ func fromPaymentNoteAndJobWork(d any) (ev Event, ok bool, err error) {
 		ev, err = mapDoc(e.PaymentID.String(), e.TenantID.String(), e.SupplierID, func(id, t, s uuid.UUID) Event {
 			return SupplierPaidV1{PaymentID: id, TenantIDClaim: t, SupplierID: s, AmountPaise: e.AmountPaise, OccurredAtUTC: e.At.UTC()}
 		})
-	case payment.AdvanceApplied:
+	case payment.Cancelled:
 		ev, err = mapDoc(e.PaymentID.String(), e.TenantID.String(), e.SupplierID, func(id, t, s uuid.UUID) Event {
-			return AdvanceAppliedV1{PaymentID: id, TenantIDClaim: t, SupplierID: s, AmountPaise: e.AmountPaise, OccurredAtUTC: e.At.UTC()}
+			return PaymentCancelledV1{TenantIDClaim: t, PaymentID: id, SupplierID: s, AmountPaise: e.AmountPaise, Reason: e.Reason, OccurredAtUTC: e.At.UTC()}
 		})
 	case debitnote.Recorded:
 		ev, err = debitNoteRecorded(e)
@@ -234,6 +239,59 @@ func fromOpeningPayable(d any) (ev Event, ok bool, err error) {
 		out.ImportID = e.Origin.ImportID
 	}
 	return out, true, err
+}
+
+// fromCreditApplication maps the facts of a credit application; ok is false for any other event.
+func fromCreditApplication(d any) (ev Event, ok bool, err error) {
+	switch e := d.(type) {
+	case creditapplication.Applied:
+		ev, err = creditApplied(e)
+	case creditapplication.Reversed:
+		ev, err = creditApplicationReversed(e)
+	default:
+		return nil, false, nil
+	}
+	return ev, true, err
+}
+
+// creditApplied is one write's applications of one source, its items in the order the write named them.
+func creditApplied(e creditapplication.Applied) (Event, error) {
+	src, t, s, err := ids(e.SourceID, e.TenantID.String(), e.PartyID)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]CreditAppliedItem, 0, len(e.Items))
+	for _, it := range e.Items {
+		app, aerr := parseUUID("application_id", it.ApplicationID.String())
+		if aerr != nil {
+			return nil, aerr
+		}
+		target, terr := parseUUID("target_id", it.TargetID)
+		if terr != nil {
+			return nil, terr
+		}
+		items = append(items, CreditAppliedItem{ApplicationID: app, TargetKind: string(it.TargetKind), TargetID: target, AmountPaise: it.AmountPaise})
+	}
+	return CreditAppliedV1{TenantIDClaim: t, SupplierID: s, SourceKind: string(e.SourceKind), SourceID: src, Items: items, OccurredAtUTC: e.At.UTC()}, nil
+}
+
+// creditApplicationReversed is the undoing of one application.
+func creditApplicationReversed(e creditapplication.Reversed) (Event, error) {
+	app, t, s, err := ids(e.ApplicationID.String(), e.TenantID.String(), e.PartyID)
+	if err != nil {
+		return nil, err
+	}
+	out := CreditApplicationReversedV1{TenantIDClaim: t, SupplierID: s, ApplicationID: app, SourceKind: string(e.SourceKind),
+		TargetKind: string(e.TargetKind), AmountPaise: e.AmountPaise, Reason: e.Reason, OccurredAtUTC: e.At.UTC()}
+	for _, f := range [...]struct {
+		name, v string
+		dst     *uuid.UUID
+	}{{"reversal_id", e.ReversalID.String(), &out.ReversalID}, {"source_id", e.SourceID, &out.SourceID}, {"target_id", e.TargetID, &out.TargetID}} {
+		if *f.dst, err = parseUUID(f.name, f.v); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // mapDoc maps a fact of a document that also names its supplier (or job worker).
@@ -390,7 +448,7 @@ func poReceiptReversed(e purchaseorder.ReceiptReversed) (Event, error) {
 	return POReceiptReversedV1{OrderID: id, ReceiptID: receipt, TenantIDClaim: t, OccurredAtUTC: e.At.UTC()}, nil
 }
 
-// billDebitReversed is the compensation of the debit lock of a failed note.
+// billDebitReversed is a debit put back on the bill: a failed note's compensation, or an undone application.
 func billDebitReversed(e bill.DebitReversed) (Event, error) {
 	id, t, _, err := ids(e.BillID.String(), e.TenantID.String(), "")
 	if err != nil {

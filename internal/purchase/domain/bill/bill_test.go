@@ -265,3 +265,33 @@ func TestBill_ReverseDebitRestoresTheOutstanding(t *testing.T) {
 	require.ErrorIs(t, b.ReverseDebit(note, 0, now), bill.ErrInvalid)
 	require.EqualValues(t, 10000, b.Debited(), "a refused reversal changes nothing")
 }
+
+// Review focus 2: undoing an application whose bill was since settled by another payment puts the amount
+// back on the bill (outstanding rises) and never refuses; only more than was ever paid is refused.
+func TestBill_ReversePaymentRaisesOutstandingWhateverWasPaidSince(t *testing.T) {
+	t.Parallel()
+	b, err := bill.New(input(unregistered, 10000, line(100, 100)))
+	require.NoError(t, err)
+	require.EqualValues(t, 10000, b.Total())
+	require.NoError(t, b.ApplyPayment(4000, now), "application A")
+	require.NoError(t, b.ApplyPayment(6000, now), "payment B settles the rest")
+	require.Zero(t, b.Outstanding())
+	b.PullEvents()
+	v := b.Version()
+
+	later := now.Add(time.Hour)
+	require.NoError(t, b.ReversePayment(4000, later))
+	require.EqualValues(t, 4000, b.Outstanding())
+	require.EqualValues(t, 6000, b.Paid())
+	require.Equal(t, b.Total(), b.Paid()+b.Debited()+b.Outstanding())
+	require.Equal(t, v+1, b.Version())
+	require.Equal(t, later, b.UpdatedAt())
+	evs := b.PullEvents()
+	require.Len(t, evs, 1)
+	require.Equal(t, bill.PaymentReversed{BillID: b.ID(), TenantID: b.TenantID(), SupplierID: b.SupplierID(), AmountPaise: 4000, At: later}, evs[0])
+
+	require.ErrorIs(t, b.ReversePayment(7000, later), bill.ErrInvalid, "more than was ever paid")
+	require.ErrorIs(t, b.ReversePayment(0, later), bill.ErrInvalid)
+	require.EqualValues(t, 6000, b.Paid(), "a refused reversal changes nothing")
+	require.Empty(t, b.PullEvents())
+}

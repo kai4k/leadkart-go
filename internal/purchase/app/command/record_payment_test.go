@@ -1,0 +1,65 @@
+package command_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
+)
+
+// A payment entered with its bills writes their applications in its transaction: one batch from the new payment,
+// applied on the day it was paid, by the person who entered it; the rest stays on account.
+func TestRecordPayment_ApplicationsAtEntry(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.manufacturer(gstinKA)
+	b := w.openBillOf(sup.String(), 8000, bill.ReviewOK, "")
+
+	out, err := w.payHandler(0).Handle(t.Context(), w.pay(sup, 10000, payment.MethodNEFT, toBill(b.String(), 6000)))
+	require.NoError(t, err)
+
+	require.EqualValues(t, 4000, w.payments.Payments[out.PaymentID].OnAccountPaise())
+	require.EqualValues(t, 6000, w.bills.Bills[b].Paid())
+	require.EqualValues(t, 2000, w.bills.Bills[b].Outstanding())
+	require.Equal(t, 1, w.apps.Batches)
+	require.Len(t, w.apps.Rows, 1)
+	for _, a := range w.apps.Rows {
+		require.Equal(t, creditapplication.SourcePayment, a.SourceKind())
+		require.Equal(t, out.PaymentID.String(), a.SourceID())
+		require.Equal(t, sup.String(), a.PartyID())
+		require.Equal(t, creditapplication.TargetBill, a.TargetKind())
+		require.Equal(t, b.String(), a.TargetID())
+		require.EqualValues(t, 6000, a.AmountPaise())
+		require.Equal(t, creditToday, a.AppliedOn(), "applied on the day it was paid (fixedNow)")
+		require.Equal(t, creditapplication.Author{MembershipID: w.actor}, a.Author())
+	}
+}
+
+func TestRecordPayment_NoApplicationsWritesNoBatch(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.manufacturer(gstinKA)
+
+	out, err := w.payHandler(0).Handle(t.Context(), w.pay(sup, 10000, payment.MethodNEFT))
+	require.NoError(t, err)
+
+	require.EqualValues(t, 10000, w.payments.Payments[out.PaymentID].OnAccountPaise(), "all of it is an advance on account")
+	require.Zero(t, w.apps.Batches)
+	require.Empty(t, w.apps.Rows)
+}
+
+// The applications' shape is refused before any row is read: a malformed application to a supplier that is not
+// there answers its shape, not the missing supplier (the order RecordPaymentHandler.Handle documents).
+func TestRecordPayment_ShapeIsRefusedBeforeTheSupplier(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, err := w.payHandler(0).Handle(t.Context(), w.pay(supplier.ID(newID()), 10000, payment.MethodNEFT, toBill("b-1", 10)))
+	require.ErrorIs(t, err, creditapplication.ErrInvalid)
+	require.NotErrorIs(t, err, supplier.ErrNotFound)
+	_, err = w.payHandler(0).Handle(t.Context(), w.pay(supplier.ID(newID()), 10000, payment.MethodNEFT, toBill(newID(), 10)))
+	require.ErrorIs(t, err, supplier.ErrNotFound, "a well-shaped application to a missing supplier answers the supplier")
+}
