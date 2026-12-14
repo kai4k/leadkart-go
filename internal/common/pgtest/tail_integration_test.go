@@ -26,7 +26,6 @@ type tailRow struct {
 // turn over the template (never one row repeated), every uuid but tenant_id renamed per company, NULLs
 // kept, identity columns left to their defaults; its give-back takes exactly those rows back.
 func TestSeedTail_CopiesTheTemplateSpreadAndRenamedPerCompany(t *testing.T) {
-	t.Parallel()
 	owner := ownerConn(t)
 	ctx := t.Context()
 	const table = "pgtest_tail.rows"
@@ -44,10 +43,7 @@ func TestSeedTail_CopiesTheTemplateSpreadAndRenamedPerCompany(t *testing.T) {
 			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
-	t.Cleanup(func() {
-		// arch-test:context-background — drop after the test context is canceled
-		_, _ = owner.Exec(context.Background(), `DROP SCHEMA pgtest_tail CASCADE`)
-	})
+	t.Cleanup(func() { _, _ = owner.Exec(context.WithoutCancel(ctx), `DROP SCHEMA pgtest_tail CASCADE`) })
 
 	like := pgtest.Company("tt-like", 0)
 	parent := pgtest.Company("tt-parent", 0)
