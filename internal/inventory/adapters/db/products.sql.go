@@ -728,11 +728,11 @@ SELECT p.id, p.sku, p.name, p.is_active, p.gst_rate_bps, p.default_sale_rate_pai
        COALESCE(left(b.no_mrp_batch, 36), '')::text AS no_mrp_batch_id,
        COALESCE(substr(b.no_mrp_batch, 37), '')::text AS no_mrp_batch_number,
        p.hsn_code
-FROM   unnest($1::uuid[]) AS q(id)
+FROM   unnest($1::uuid[]) AS x(id)
 CROSS  JOIN LATERAL (
            SELECT pk.id, pk.sku, pk.name, pk.is_active, pk.gst_rate_bps, pk.default_sale_rate_paise, pk.hsn_code
            FROM   inventory.products pk
-           WHERE  pk.tenant_id = $2 AND pk.id = q.id
+           WHERE  pk.tenant_id = $2 AND pk.id = x.id
            LIMIT  1
        ) p
 LEFT   JOIN LATERAL (

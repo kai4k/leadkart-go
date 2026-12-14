@@ -10,6 +10,7 @@
 package adapters_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -81,9 +82,8 @@ func TestProductPrices_TheLowestMRPOfWhatCanShip(t *testing.T) {
 // Seq Scan, never a Sort (MIN needs no order).
 func TestProductPrices_IsOneIndexedReadUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner := seedOwner(t, "pp", "inventory.batches", "inventory.products")
-	tail := `tenant_id IN (SELECT md5('pt' || k)::uuid FROM generate_series(1, 200) k)`
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "inventory.batches", Where: tail}, pgtest.Rows{Table: "inventory.products", Where: tail})
+	// companies md5('pp' || 0..5) are the big six, md5('pp' || 6..205) the tail: one give-back covers both
+	owner := seedOwner(t, "pp", 206, "inventory.batches", "inventory.products")
 	for _, seed := range []string{
 		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps,
 			default_sale_rate_paise, created_at, updated_at, created_by_membership_id)
@@ -98,14 +98,14 @@ func TestProductPrices_IsOneIndexedReadUnderCustomAndGenericPlans(t *testing.T) 
 		FROM generate_series(5, 60004) g`,
 		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps,
 			default_sale_rate_paise, created_at, updated_at, created_by_membership_id)
-		SELECT md5('ptp' || k || '-' || g)::uuid, md5('pt' || k)::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 500,
+		SELECT md5('ptp' || k || '-' || g)::uuid, md5('pp' || k)::uuid, 'SKU-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 500,
 		       900, now() - (g || ' minutes')::interval, now(), gen_random_uuid()
-		FROM generate_series(1, 200) k CROSS JOIN generate_series(1, 3) g`,
+		FROM generate_series(6, 205) k CROSS JOIN generate_series(1, 3) g`,
 		`INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
 			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, created_by_membership_id)
-		SELECT md5('ptb' || k || '-' || g)::uuid, md5('ptp' || k || '-' || g)::uuid, md5('pt' || k)::uuid, 'LOT-' || g,
+		SELECT md5('ptb' || k || '-' || g)::uuid, md5('ptp' || k || '-' || g)::uuid, md5('pp' || k)::uuid, 'LOT-' || g,
 		       DATE '2025-01-01', DATE '2027-06-30', 'Maker', 'LIC-1', 1000, 500, 100, now(), now(), gen_random_uuid()
-		FROM generate_series(1, 200) k CROSS JOIN generate_series(1, 3) g`,
+		FROM generate_series(6, 205) k CROSS JOIN generate_series(1, 3) g`,
 		`ANALYZE inventory.products`,
 		`ANALYZE inventory.batches`,
 	} {
@@ -137,12 +137,10 @@ func TestProductPrices_IsOneIndexedReadUnderCustomAndGenericPlans(t *testing.T) 
 		require.NoError(t, tx.Rollback(ctx))
 		require.NoError(t, err)
 		productKeys.RequireProbes(t, got, mode+" plan")
-		batchIndexes := []string{}
-		for _, name := range pgtest.IndexNames(got) {
-			if _, key := productKeys.Indexes[name]; !key {
-				batchIndexes = append(batchIndexes, name)
-			}
-		}
+		batchIndexes := slices.DeleteFunc(pgtest.IndexNames(got), func(name string) bool {
+			_, key := productKeys.Indexes[name]
+			return key
+		})
 		require.Equal(t, productPricesBatchIndexes, batchIndexes, "%s plan reads other indexes:\n%s", mode, got)
 		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans a whole table:\n%s", mode, got)
 		require.NotContains(t, got, `"Node Type": "Sort"`, "%s plan sorts:\n%s", mode, got)
