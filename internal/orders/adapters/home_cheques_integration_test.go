@@ -9,7 +9,6 @@ package adapters_test
 
 import (
 	"context"
-	"slices"
 	"testing"
 	"time"
 
@@ -35,7 +34,10 @@ func seedChequeCompanies(t *testing.T) (*pgx.Conn, uuid.UUID) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	seeded := "tenant_id IN (SELECT md5('hc' || g)::uuid FROM generate_series(0, 4) g)"
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.cheque_returns", Where: seeded}, pgtest.Rows{Table: "orders.cheques", Where: seeded})
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one cheque
+	tail := pgtest.Tail{Seed: "hc", From: 5, To: 5004, Each: 1, Like: pgtest.Company("hc", 0)}
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.cheque_returns", Where: seeded}, pgtest.Rows{Table: "orders.cheques", Where: seeded},
+		tail.Rows("orders.cheque_returns"), tail.Rows("orders.cheques"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// states by g % 25: 20 cleared, 2 in hand, 1 deposited, 1 bounced, 1 returned
@@ -54,10 +56,7 @@ func seedChequeCompanies(t *testing.T) (*pgx.Conn, uuid.UUID) {
 		SELECT gen_random_uuid(), tenant_id, id, 1, 'insufficient_funds', true, current_date - 10, gen_random_uuid(), now()
 		FROM orders.cheques WHERE state = 'bounced' AND tenant_id IN (SELECT md5('hc' || g)::uuid FROM generate_series(0, 4) g)`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE orders.cheques`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE orders.cheque_returns`)
-	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, tail, "orders.cheques", "orders.cheque_returns") // and analysed
 	var tid uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('hc1')::uuid`).Scan(&tid))
 	return owner, tid
@@ -67,13 +66,14 @@ func seedChequeCompanies(t *testing.T) (*pgx.Conn, uuid.UUID) {
 // cheques in play, the first cheque to deposit by the in-hand date index with no sort, the notices through
 // the bounced cheque and its return. A sequential scan fails; a rep's scope is planned too.
 func TestHomeCheques_Statements_UseTheirIndexes(t *testing.T) {
-	_, tid := seedChequeCompanies(t)
+	owner, tid := seedChequeCompanies(t)
 	ctx := t.Context()
 	today := time.Now().UTC().Truncate(24 * time.Hour)
-	leads := make([]string, 0, 40)
-	for k := range 40 {
-		leads = append(leads, uuid.NewSHA1(uuid.NameSpaceOID, []byte{byte(k)}).String())
-	}
+	// a rep's scope: 40 of the company's own leads, each with its history of cheques (200 in every state),
+	// never leads the register does not hold, which any index answers by reading nothing
+	var leads []string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT array_agg(md5('hl' || (1 + 5 * k))::uuid::text ORDER BY k) FROM generate_series(0, 39) k`).Scan(&leads))
+	require.Len(t, leads, 40)
 	named := func(restricted bool) map[string]any {
 		ls := []string{}
 		if restricted {
@@ -84,18 +84,20 @@ func TestHomeCheques_Statements_UseTheirIndexes(t *testing.T) {
 			"restrict_leads": restricted, "lead_ids": ls,
 		}
 	}
-	// scopedCustom is the index a rep's scope reads through under the custom plan: the scope's own leads
-	// (bounded by the scope); the generic plan keeps the company's index, as the orders gates pin.
+	// Every read, a rep's scope too, is bounded by the company's cheques in play (its live work), never by the
+	// scope's whole cheque history in every state (idx_orders_cheques_customer): the scope's leads are a filter on
+	// the state index (lane ST; the (company, customer) statistics of migration 20261214400003 price the scope
+	// as its cheques). The index set is exact; a notice's return is read by its key.
 	type gate struct {
-		index        string
-		scopedCustom string
-		noSort       bool
+		indexes []string
+		noSort  bool
 	}
+	returnKeys := pgtest.UniqueKeysWith(t, ordersPool(t), "orders.cheque_returns", "cheque_id")
 	for name, g := range map[string]gate{
-		"HomeChequeTotals":         {index: "idx_orders_cheques_tenant_state", scopedCustom: "idx_orders_cheques_customer"},
-		"HomeFirstChequeToDeposit": {index: "idx_orders_cheques_in_hand_date", noSort: true},
-		"HomeChequeNoticesDue":     {index: "idx_orders_cheques_tenant_state"},
-		"HomeLatestOpenBounce":     {index: "idx_orders_cheques_tenant_state", noSort: true},
+		"HomeChequeTotals":         {indexes: []string{"idx_orders_cheques_tenant_state"}},
+		"HomeFirstChequeToDeposit": {indexes: []string{"idx_orders_cheques_in_hand_date"}, noSort: true},
+		"HomeChequeNoticesDue":     {indexes: []string{"cheque_returns_tenant_id_cheque_id_presentation_key", "idx_orders_cheques_tenant_state"}},
+		"HomeLatestOpenBounce":     {indexes: []string{"idx_orders_cheques_tenant_state"}, noSort: true},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/home_facts.sql", name)
 		for _, restricted := range []bool{false, true} {
@@ -110,11 +112,10 @@ func TestHomeCheques_Statements_UseTheirIndexes(t *testing.T) {
 				got, err := plan(dbtx)
 				require.NoError(t, dbtx.Rollback(ctx))
 				require.NoError(t, err)
-				want := g.index
-				if restricted && mode == "custom" && g.scopedCustom != "" {
-					want = g.scopedCustom
+				require.Equal(t, g.indexes, pgtest.IndexNames(got), "%s (%s, restricted=%v) reads other indexes:\n%s", name, mode, restricted, got)
+				if name == "HomeChequeNoticesDue" {
+					returnKeys.RequireProbes(t, got, name+" "+mode)
 				}
-				require.True(t, slices.Contains(planIndexes(got), want), "%s (%s, restricted=%v) does not use %s (it uses %v)", name, mode, restricted, want, planIndexes(got))
 				require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s (%s, restricted=%v) scans the table:\n%s", name, mode, restricted, got)
 				if g.noSort {
 					require.NotContains(t, got, `"Node Type": "Sort"`, "%s (%s) sorts instead of walking its index:\n%s", name, mode, got)
