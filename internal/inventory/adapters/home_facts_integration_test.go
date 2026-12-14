@@ -169,7 +169,9 @@ func seedRealisticStock(t *testing.T) (string, []string) {
 // one's batches by its product id alone; the names are one key probe per asked product. Under the tail a
 // generic plan once led the expiry list from the company's products and ANDed each one's batches with
 // the company's whole stocked range (and low stock each product's batches likewise): an index name the
-// plan merely contains proves nothing, so every index a plan reads is accounted for.
+// plan merely contains proves nothing, so every index a plan reads is accounted for, the driving index
+// is read with the company fixed (never a walk of every company's rows with the company as a filter),
+// and a Sort appears only where the statement needs one.
 func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 	pool := repoFixture(t)
 	tid, products := seedRealisticStock(t)
@@ -193,11 +195,16 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 		probes    bool     // every products read is a unique-key probe (and the keys are not listed below)
 		indexes   []string // each of these indexes
 		oneOf     []string // at least one of these indexes
+		company   []string // the driving indexes: each read of one has the company fixed in its Index Cond
 		condition string   // an index condition the plan must carry, both modes
+		sorts     string   // why the statement may sort ("": it never needs to)
+		ordered   string   // a Sort is allowed unless this index is read in order (an Index Scan): its order is the ORDER BY
 	}{
-		{name: "HomeStockExpiry", probes: true, indexes: []string{"idx_batches_tenant_expiry_stocked"}},
-		{name: "HomeStockHeld", probes: true, oneOf: held},
-		{name: "HomeStockLow", indexes: []string{"idx_products_tenant_reorder_enabled"}, oneOf: byProduct, condition: `(product_id = p.id)`},
+		{name: "HomeStockExpiry", probes: true, indexes: []string{"idx_batches_tenant_expiry_stocked"}, company: []string{"idx_batches_tenant_expiry_stocked"},
+			sorts: "the window partitions by a kind computed per row, so no index is in its order"},
+		{name: "HomeStockHeld", probes: true, oneOf: held, company: held, ordered: "idx_batches_tenant_held"},
+		{name: "HomeStockLow", indexes: []string{"idx_products_tenant_reorder_enabled"}, oneOf: byProduct, company: []string{"idx_products_tenant_reorder_enabled"},
+			condition: `(product_id = p.id)`, sorts: "it groups the products and orders them by their summed stock"},
 		{name: "HomeProductNames", probes: true},
 	} {
 		// arch-test:serial — the cases share one seeded company.
@@ -234,6 +241,17 @@ func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
 				}
 				if g.condition != "" {
 					require.Contains(t, got, g.condition, "%s (%s) does not read the batches by product:\n%s", g.name, mode, got)
+				}
+				sorted, inOrder := false, false
+				pgtest.ParsePlan(t, got).Walk(func(n pgtest.PlanNode) {
+					if slices.Contains(g.company, n.IndexName) {
+						require.Regexp(t, `\btenant_id = `, n.IndexCond, "%s (%s) reads %s without the company fixed:\n%s", g.name, mode, n.IndexName, got)
+					}
+					sorted = sorted || n.NodeType == "Sort" || n.NodeType == "Incremental Sort"
+					inOrder = inOrder || (g.ordered != "" && n.NodeType == "Index Scan" && n.IndexName == g.ordered)
+				})
+				if g.sorts == "" && (g.ordered == "" || inOrder) {
+					require.False(t, sorted, "%s (%s) sorts, and nothing it reads needs one:\n%s", g.name, mode, got)
 				}
 				require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s (%s) seq-scans:\n%s", g.name, mode, got)
 			}

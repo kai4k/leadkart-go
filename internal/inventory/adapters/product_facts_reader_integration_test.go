@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters/db"
@@ -61,4 +62,51 @@ func TestListProductFacts_NamingAnotherTenantFindsNothing(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
+}
+
+// The product key probes check the company themselves, not only through RLS (review HS M5): the company
+// check sits outside the LIMIT 1 probe, and a platform session sees every company's products, so only
+// that check keeps another company's product out. Asked for one product of each company in the name of
+// one, each read answers that company's product alone.
+func TestProductKeyProbes_CheckTheCompanyThemselves_NotOnlyThroughRLS(t *testing.T) {
+	t.Parallel()
+	mine, theirs := newStockRig(t), newStockRig(t)
+	own := uuid.MustParse(mine.product(t, product.Spec{DosageForm: "Tablet"}).String())
+	foreign := uuid.MustParse(theirs.product(t, product.Spec{DosageForm: "Tablet"}).String())
+	pool := repoFixture(t)
+	asked, company := []pgtype.UUID{pgconv.PgUUID(own), pgconv.PgUUID(foreign)}, pgconv.PgUUID(uuid.MustParse(mine.tid.String()))
+	for name, read := range map[string]func(ctx context.Context, q *db.Queries) ([]pgtype.UUID, error){
+		"HomeProductNames": func(ctx context.Context, q *db.Queries) ([]pgtype.UUID, error) {
+			rows, err := q.HomeProductNames(ctx, db.HomeProductNamesParams{Ids: asked, TenantID: company})
+			return idsOf(rows, func(r db.HomeProductNamesRow) pgtype.UUID { return r.ID }), err
+		},
+		"ListProductFacts": func(ctx context.Context, q *db.Queries) ([]pgtype.UUID, error) {
+			rows, err := q.ListProductFacts(ctx, db.ListProductFactsParams{Ids: asked, TenantID: company})
+			return idsOf(rows, func(r db.ListProductFactsRow) pgtype.UUID { return r.ID }), err
+		},
+		"ListProductPrices": func(ctx context.Context, q *db.Queries) ([]pgtype.UUID, error) {
+			rows, err := q.ListProductPrices(ctx, db.ListProductPricesParams{Ids: asked, TenantID: company, MinSellable: pgconv.PgDate(fixedNow)})
+			return idsOf(rows, func(r db.ListProductPricesRow) pgtype.UUID { return r.ID }), err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			tx, err := pool.Begin(ctx)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+			rlstest.SetSessionPlatformLocal(t, ctx, tx)
+			got, err := read(ctx, db.New(pool).WithTx(tx))
+			require.NoError(t, err)
+			require.Equal(t, []pgtype.UUID{pgconv.PgUUID(own)}, got, "the platform session sees both products; the statement answers the asked company's alone")
+		})
+	}
+}
+
+func idsOf[R any](rows []R, id func(R) pgtype.UUID) []pgtype.UUID {
+	out := make([]pgtype.UUID, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, id(r))
+	}
+	return out
 }
