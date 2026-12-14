@@ -9,6 +9,7 @@ package adapters_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -26,7 +27,10 @@ import (
 )
 
 // seedChequeCompanies makes 5 companies of 20,000 cheques each (mostly cleared or handed back, as in
-// life: the cheques in play are a small part of the register) and returns company 1's id.
+// life: the cheques in play are a small part of the register) and returns company 1's id. Each company's
+// cheques are spread over its own 4,000 customers, 5 each in 5 states, as a company of many customers is: no
+// list of most common (company, customer) pairs can hold the pairs, so the planner prices a scope as
+// production does, through the functional dependency (lane ST fix round 1b).
 func seedChequeCompanies(t *testing.T) (*pgx.Conn, uuid.UUID) {
 	t.Helper()
 	ctx := t.Context()
@@ -43,7 +47,7 @@ func seedChequeCompanies(t *testing.T) (*pgx.Conn, uuid.UUID) {
 	// states by g % 25: 20 cleared, 2 in hand, 1 deposited, 1 bounced, 1 returned
 	_, err = owner.Exec(ctx, `INSERT INTO orders.cheques (id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawer_name,
 			amount_paise, cheque_date, received_on, state, presentations, created_by_membership_id, recorded_at, updated_at)
-		SELECT md5('hcc' || g)::uuid, md5('hc' || (g % 5))::uuid, md5('hl' || (g % 500))::uuid, lpad((g % 999999)::text, 6, '0'), 'HDFC Bank', 'hdfc bank', 'Drawer',
+		SELECT md5('hcc' || g)::uuid, md5('hc' || (g % 5))::uuid, md5('hl' || (g % 5) || '-' || ((g / 5) / 5))::uuid, lpad((g % 999999)::text, 6, '0'), 'HDFC Bank', 'hdfc bank', 'Drawer',
 		       100000 + g, current_date + ((g % 40) - 20),
 		       current_date - 30,
 		       (ARRAY['cleared','cleared','cleared','cleared','cleared','cleared','cleared','cleared','cleared','cleared',
@@ -72,7 +76,7 @@ func TestHomeCheques_Statements_UseTheirIndexes(t *testing.T) {
 	// a rep's scope: 40 of the company's own leads, each with its history of cheques (200 in every state),
 	// never leads the register does not hold, which any index answers by reading nothing
 	var leads []string
-	require.NoError(t, owner.QueryRow(ctx, `SELECT array_agg(md5('hl' || (1 + 5 * k))::uuid::text ORDER BY k) FROM generate_series(0, 39) k`).Scan(&leads))
+	require.NoError(t, owner.QueryRow(ctx, `SELECT array_agg(md5('hl1-' || k)::uuid::text ORDER BY k) FROM generate_series(0, 39) k`).Scan(&leads))
 	require.Len(t, leads, 40)
 	named := func(restricted bool) map[string]any {
 		ls := []string{}
@@ -85,17 +89,26 @@ func TestHomeCheques_Statements_UseTheirIndexes(t *testing.T) {
 		}
 	}
 	// Every read, a rep's scope too, is bounded by the company's cheques in play (its live work), never by the
-	// scope's whole cheque history in every state (idx_orders_cheques_customer): the scope's leads are a filter on
-	// the state index (lane ST; the (company, customer) statistics of migration 20261214400003 price the scope
-	// as its cheques). The index set is exact; a notice's return is read by its key.
+	// scope's whole cheque history in every state (idx_orders_cheques_customer). Each cheque index read carries
+	// its bound in the index condition (bounds: a read of an index with none fails), and the custom plan of a
+	// scope also fixes the scope's leads there (migration 20261214400006: the lead ends the state index's key).
+	// The index set is exact: the scope's custom plan of the first cheque to deposit reads the state index (the
+	// in-hand state, the date and the leads in its condition), every other plan its own; a notice's return is
+	// read by its key.
 	type gate struct {
 		indexes []string
+		scope   []string // the indexes of a scope's custom plan, when they differ
 		noSort  bool
 	}
+	bounds := map[string]string{
+		"idx_orders_cheques_tenant_state": "(state = ", "idx_orders_cheques_in_hand_date": "(cheque_date >= ",
+		"cheque_returns_tenant_id_cheque_id_presentation_key": "(cheque_id = c.id)",
+	}
+	const scopeBound = "customer_lead_id = ANY "
 	returnKeys := pgtest.UniqueKeysWith(t, ordersPool(t), "orders.cheque_returns", "cheque_id")
 	for name, g := range map[string]gate{
 		"HomeChequeTotals":         {indexes: []string{"idx_orders_cheques_tenant_state"}},
-		"HomeFirstChequeToDeposit": {indexes: []string{"idx_orders_cheques_in_hand_date"}, noSort: true},
+		"HomeFirstChequeToDeposit": {indexes: []string{"idx_orders_cheques_in_hand_date"}, scope: []string{"idx_orders_cheques_tenant_state"}, noSort: true},
 		"HomeChequeNoticesDue":     {indexes: []string{"cheque_returns_tenant_id_cheque_id_presentation_key", "idx_orders_cheques_tenant_state"}},
 		"HomeLatestOpenBounce":     {indexes: []string{"idx_orders_cheques_tenant_state"}, noSort: true},
 	} {
@@ -112,13 +125,30 @@ func TestHomeCheques_Statements_UseTheirIndexes(t *testing.T) {
 				got, err := plan(dbtx)
 				require.NoError(t, dbtx.Rollback(ctx))
 				require.NoError(t, err)
-				require.Equal(t, g.indexes, pgtest.IndexNames(got), "%s (%s, restricted=%v) reads other indexes:\n%s", name, mode, restricted, got)
+				what := fmt.Sprintf("%s (%s, restricted=%v)", name, mode, restricted)
+				scoped := restricted && mode == "custom"
+				want := g.indexes
+				if scoped && g.scope != nil {
+					want = g.scope
+				}
+				require.Equal(t, want, pgtest.IndexNames(got), "%s reads other indexes:\n%s", what, got)
+				pgtest.ParsePlan(t, got).Walk(func(n pgtest.PlanNode) {
+					if n.IndexName == "" {
+						return
+					}
+					bound, ok := bounds[n.IndexName]
+					require.True(t, ok, "%s reads %s, which has no bound:\n%s", what, n.IndexName, got)
+					require.Contains(t, n.IndexCond, bound, "%s reads %s past its bound:\n%s", what, n.IndexName, got)
+					if scoped && n.Relation == "cheques" {
+						require.Contains(t, n.IndexCond, scopeBound, "%s reads %s past the scope:\n%s", what, n.IndexName, got)
+					}
+				})
 				if name == "HomeChequeNoticesDue" {
 					returnKeys.RequireProbes(t, got, name+" "+mode)
 				}
-				require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s (%s, restricted=%v) scans the table:\n%s", name, mode, restricted, got)
+				require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s scans the table:\n%s", what, got)
 				if g.noSort {
-					require.NotContains(t, got, `"Node Type": "Sort"`, "%s (%s) sorts instead of walking its index:\n%s", name, mode, got)
+					require.NotContains(t, got, `"Node Type": "Sort"`, "%s sorts instead of walking its index:\n%s", what, got)
 				}
 			}
 		}

@@ -360,6 +360,9 @@ ORDER  BY 1;
 -- date has arrived and it is not stale: dated on or after fresh_from, cheque.FreshFrom in Go),
 -- post-dated inside the next week, in clearing, and bounced and still open. A stale cheque is not
 -- "to deposit": it can only be handed back (the register's `stale` view lists it).
+-- A rep's scope is a filter in the index condition (the lead ends the index's key, migration
+-- 20261214400006): the company's cheques in play are read on the index, only the scope's rows are
+-- fetched, never the scope's cheque history (idx_orders_cheques_customer).
 SELECT (count(*) FILTER (WHERE state = 'in_hand' AND cheque_date <= sqlc.arg('today')::date AND cheque_date >= sqlc.arg('fresh_from')::date))::bigint AS to_deposit_count,
        (COALESCE(sum(amount_paise) FILTER (WHERE state = 'in_hand' AND cheque_date <= sqlc.arg('today')::date AND cheque_date >= sqlc.arg('fresh_from')::date), 0))::bigint AS to_deposit_paise,
        (count(*) FILTER (WHERE state = 'in_hand' AND cheque_date > sqlc.arg('today')::date AND cheque_date <= sqlc.arg('week_end')::date))::bigint AS post_dated_count,
@@ -379,6 +382,8 @@ AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.a
 -- deposit" kind shows. One bound only (a two-sided range let the generic plan sort): the earliest fresh
 -- cheque is to deposit when it is dated on or before today, which the adapter checks (the caller asks
 -- only when the counters say there is one).
+-- A rep's scope walks idx_orders_cheques_tenant_state instead, in the same order: the in-hand state, the
+-- date and the scope's leads in its condition (migration 20261214400006).
 SELECT id, customer_lead_id, cheque_number, drawee_bank, cheque_date, amount_paise
 FROM   orders.cheques
 WHERE  tenant_id = sqlc.arg('tenant_id')
