@@ -83,7 +83,7 @@ func TestPayment_Cancel(t *testing.T) {
 	p, err := payment.New(input(10000, 6000))
 	require.NoError(t, err)
 	p.PullEvents()
-	by := membership.ID(ids.NewV7().String())
+	by := creditapplication.Author{MembershipID: membership.ID(ids.NewV7().String())}
 	later := now.Add(time.Hour)
 
 	require.ErrorIs(t, p.Cancel("entered twice", by, later), payment.ErrInvalid, "reverse its applications first")
@@ -91,7 +91,10 @@ func TestPayment_Cancel(t *testing.T) {
 
 	require.NoError(t, p.RestoreCredit(6000, later))
 	require.ErrorIs(t, p.Cancel(" ", by, later), payment.ErrInvalid, "a reason is required")
-	require.ErrorIs(t, p.Cancel("entered twice", "", later), payment.ErrInvalid, "a member cancels")
+	require.ErrorIs(t, p.Cancel("entered twice", creditapplication.Author{}, later), payment.ErrInvalid, "someone cancels")
+	require.ErrorIs(t, p.Cancel("entered twice", creditapplication.Author{MembershipID: by.MembershipID, OperatorPersonID: ids.NewV7().String()}, later),
+		payment.ErrInvalid, "a member or the operator person, never both")
+	require.ErrorIs(t, p.Cancel("entered twice", creditapplication.Author{OperatorPersonID: "op-1"}, later), payment.ErrInvalid, "a uuid")
 	v := p.Version()
 	require.NoError(t, p.Cancel("  entered twice ", by, later))
 	require.NotNil(t, p.CancelledAt())
@@ -116,4 +119,22 @@ func TestPayment_Cancel(t *testing.T) {
 	require.Equal(t, "entered twice", cancelled.CancelReason())
 	require.Equal(t, by, cancelled.CancelledBy())
 	require.ErrorIs(t, cancelled.Cancel("again", by, later), payment.ErrAlreadyCancelled)
+}
+
+// LeadKart staff working inside the company's operator scope cancel as the operator person (ADR 0080), and the
+// payment says so after a round trip.
+func TestPayment_CancelByOperatorPerson(t *testing.T) {
+	t.Parallel()
+	p, err := payment.New(input(10000, 0))
+	require.NoError(t, err)
+	operator := creditapplication.Author{OperatorPersonID: ids.NewV7().String()}
+
+	require.NoError(t, p.Cancel("wrong supplier", operator, now))
+	require.Equal(t, operator, p.CancelledBy())
+
+	at := *p.CancelledAt()
+	read := payment.UnmarshalFromDB(payment.Snapshot{ID: p.ID(), TenantID: p.TenantID(), NumberSeq: 1, SupplierID: p.SupplierID(),
+		AmountPaise: 10000, Method: payment.MethodNEFT, PaidOn: now, OnAccount: 10000, CancelledAt: &at, CancelReason: "wrong supplier",
+		CancelledBy: operator})
+	require.Equal(t, operator, read.CancelledBy())
 }

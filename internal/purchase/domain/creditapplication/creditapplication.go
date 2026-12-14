@@ -101,15 +101,18 @@ type Author struct {
 	OperatorPersonID string
 }
 
-func (a Author) check() error {
+// Check refuses an author that is not exactly one uuid, a member or the operator person, with the caller's
+// invalid sentinel (an application's [ErrInvalid], a payment cancellation's own): the rule is this type's, the
+// refusal the writer's.
+func (a Author) Check(invalid error) error {
 	id := a.MembershipID.String()
 	if (id == "") == (a.OperatorPersonID == "") {
-		return fmt.Errorf("%w: exactly one of the member and the operator person", ErrInvalid)
+		return fmt.Errorf("%w: exactly one of the member and the operator person", invalid)
 	}
 	if id == "" {
 		id = a.OperatorPersonID
 	}
-	return validate.UUID(ErrInvalid, "author", id)
+	return validate.UUID(invalid, "author", id)
 }
 
 // Application is one entry: an application of credit, or the reversal of one.
@@ -191,7 +194,7 @@ func (in NewInput) check() error {
 	if in.AppliedOn.IsZero() || in.Now.IsZero() || in.NewID == nil {
 		return fmt.Errorf("%w: applied_on, now and an id factory are required", ErrInvalid)
 	}
-	if err := in.Author.check(); err != nil {
+	if err := in.Author.Check(ErrInvalid); err != nil {
 		return err
 	}
 	if len(in.Lines) == 0 || len(in.Lines) > settlement.MaxApplications {
@@ -249,7 +252,7 @@ func NewReversal(of *Application, reason string, author Author, now time.Time, i
 	if err != nil {
 		return nil, err
 	}
-	if err := author.check(); err != nil {
+	if err := author.Check(ErrInvalid); err != nil {
 		return nil, err
 	}
 	if err := validate.UUID(ErrInvalid, "id", id.String()); err != nil {

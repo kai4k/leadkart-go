@@ -16,19 +16,26 @@ import (
 )
 
 // creditSettlement moves the targets of a write that sets a supplier's credit against what the company owes it (the
-// apply-credit spec 2026-12-14): each bill and opening payable a line names, under that row's lock, in the one
-// settlement order. The source's own move (its UseCredit under its lock) and the applications' insert are the
-// caller's ([ApplyCreditHandler], [RecordPaymentHandler]); all of it runs in the caller's one tenant transaction, so
-// a refused line rolls every move back.
+// apply-credit spec 2026-12-14), or undoes such a setting: each bill and opening payable a line or an application
+// names, under that row's lock, in the one settlement order. The source's own move (its UseCredit or RestoreCredit
+// under its lock) and the entries' insert are the caller's ([ApplyCreditHandler], [RecordPaymentHandler],
+// [ReverseCreditApplicationHandler], [CancelPaymentHandler]); all of it runs in the caller's one tenant transaction,
+// so a refusal rolls every move back.
 //
 // # Lock order
 //
-// Every purchase write that settles credit takes its row locks in one canonical order; this file owns it:
+// Every purchase write that settles credit, or undoes it, takes its row locks in one canonical order; this file
+// owns it:
 //
 //  1. The source first: the payment, opening payable or debit note that holds the credit, locked by its
-//     UpdateByID ([ApplyCreditHandler]). A payment entered with its applications is a new row and locks no source.
+//     UpdateByID ([ApplyCreditHandler], [ReverseCreditApplicationHandler], [CancelPaymentHandler]). A payment
+//     entered with its applications is a new row and locks no source.
 //  2. Then the targets, sorted bill before opening payable, each kind by target id bytewise ([settlementOrder]),
-//     each locked by its UpdateByID ([creditSettlement.apply]).
+//     each locked by its UpdateByID ([creditSettlement.apply], [creditSettlement.reverse]).
+//
+// A reversal reads its application again once the source is locked, so two undoings of one application (two
+// reversals, or a reversal and the cancellation of its payment) queue on the source and the second finds it
+// reversed; the unique key on reverses_id is the backstop.
 //
 // A bulk caller that settles many of one party's documents in one transaction (the import's "apply oldest first
 // for every party", plan 3) locks the party's credit openings in id order, then its bill openings in id order.
@@ -185,4 +192,36 @@ func missingTarget(i int, err, notFound error) error {
 		return &settlement.LineError{Index: i, Field: "target_id", Err: err}
 	}
 	return err
+}
+
+// reverse puts each application's amount back on its target, locked in [settlementOrder]: a bill takes back a debit
+// when the credit came from a debit note (bill.ReverseDebit names the note), else a payment; an opening payable
+// takes back a payment. The targets never refuse an amount they were given ([bill.Bill.ReversePayment]), whatever
+// was settled since; any error comes as it is. The sources' own restore and the reversals' insert are the caller's
+// ([ReverseCreditApplicationHandler], [CancelPaymentHandler]).
+func (s creditSettlement) reverse(ctx context.Context, tid tenant.ID, apps []*creditapplication.Application, now time.Time) error {
+	lines := make([]creditapplication.Line, len(apps))
+	for i, a := range apps {
+		lines[i] = creditapplication.Line{TargetKind: a.TargetKind(), TargetID: a.TargetID(), AmountPaise: a.AmountPaise()}
+	}
+	for _, i := range settlementOrder(lines) {
+		a := apps[i]
+		var err error
+		if a.TargetKind() == creditapplication.TargetOpening {
+			err = s.openings.UpdateByID(ctx, tid, openingpayable.ID(a.TargetID()), func(o *openingpayable.OpeningPayable) (bool, error) {
+				return true, o.ReversePayment(a.AmountPaise(), now)
+			})
+		} else {
+			err = s.bills.UpdateByID(ctx, tid, bill.ID(a.TargetID()), func(b *bill.Bill) (bool, error) {
+				if a.SourceKind() == creditapplication.SourceDebitNote {
+					return true, b.ReverseDebit(a.SourceID(), a.AmountPaise(), now)
+				}
+				return true, b.ReversePayment(a.AmountPaise(), now)
+			})
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

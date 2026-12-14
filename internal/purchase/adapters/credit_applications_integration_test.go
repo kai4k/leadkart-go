@@ -225,7 +225,7 @@ func TestPaymentRepo_CancellationRoundTrips(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, stored.CancelledAt())
 
-	by := membership.ID(ids.NewV7().String())
+	by := creditapplication.Author{MembershipID: membership.ID(ids.NewV7().String())}
 	require.NoError(t, payments.UpdateByID(ctx, b.tid, p.ID(), func(p *payment.Payment) (bool, error) {
 		return true, p.Cancel("keyed twice", by, now)
 	}))
@@ -245,6 +245,24 @@ func TestPaymentRepo_CancellationRoundTrips(t *testing.T) {
 	require.Equal(t, p.ID().String(), events[0].PaymentID.String())
 	require.Equal(t, "keyed twice", events[0].Reason)
 	require.Equal(t, int64(9_000), events[0].AmountPaise)
+}
+
+// LeadKart staff cancel inside the company's operator scope with no membership there (ADR 0080): the payment is read
+// back cancelled by the operator person, no member named.
+func TestPaymentRepo_OperatorCancellationRoundTrips(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	payments := adapters.NewPaymentRepository(purchasePool(t), b.tx)
+	p := b.paidAdvance(9_000)
+	operator := creditapplication.Author{OperatorPersonID: ids.NewV7().String()}
+
+	require.NoError(t, payments.UpdateByID(ctx, b.tid, p, func(p *payment.Payment) (bool, error) {
+		return true, p.Cancel("wrong supplier", operator, creditNow())
+	}))
+	got, err := payments.GetByID(ctx, b.tid, p)
+	require.NoError(t, err)
+	require.NotNil(t, got.CancelledAt())
+	require.Equal(t, operator, got.CancelledBy())
 }
 
 // A debit note's credit not yet applied is written by its insert (a short note issued at once with no bill) and by

@@ -1622,21 +1622,22 @@ type PurchaseSupplier struct {
 }
 
 type PurchaseSupplierPayment struct {
-	ID                      pgtype.UUID
-	TenantID                pgtype.UUID
-	NumberSeq               int64
-	SupplierID              pgtype.UUID
-	AmountPaise             int64
-	Method                  string
-	Reference               string
-	PaidOn                  pgtype.Date
-	OnAccountPaise          int64
-	Version                 int64
-	CreatedAt               pgtype.Timestamptz
-	CreatedByMembershipID   pgtype.UUID
-	CancelledAt             pgtype.Timestamptz
-	CancelReason            string
-	CancelledByMembershipID pgtype.UUID
+	ID                          pgtype.UUID
+	TenantID                    pgtype.UUID
+	NumberSeq                   int64
+	SupplierID                  pgtype.UUID
+	AmountPaise                 int64
+	Method                      string
+	Reference                   string
+	PaidOn                      pgtype.Date
+	OnAccountPaise              int64
+	Version                     int64
+	CreatedAt                   pgtype.Timestamptz
+	CreatedByMembershipID       pgtype.UUID
+	CancelledAt                 pgtype.Timestamptz
+	CancelReason                string
+	CancelledByMembershipID     pgtype.UUID
+	CancelledByOperatorPersonID pgtype.UUID
 }
 
 // Reference data from BRD Appendix C.5: a suggested GST rate (basis points) per ProductCategory. NOT applied to a product: the rate is the company GST rate entry the product names. Read-only for tenants; SuperAdmin write endpoint TODO.

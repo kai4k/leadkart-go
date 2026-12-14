@@ -258,7 +258,7 @@ func TestApplyCredit_Refusals(t *testing.T) {
 		{name: "a cancelled payment", want: creditapplication.ErrSourceNotCredit,
 			cmd: func(w *world, sup string) command.ApplyCreditCommand {
 				p := w.advance(sup, 10000)
-				require.NoError(w.t, w.payments.Payments[p].Cancel("keyed twice", w.actor, fixedNow))
+				require.NoError(w.t, w.payments.Payments[p].Cancel("keyed twice", creditapplication.Author{MembershipID: w.actor}, fixedNow))
 				return w.applyCmd(sup, creditapplication.SourcePayment, p.String(), toBill(w.openBillOf(sup, 6000, bill.ReviewOK, "").String(), 1000))
 			}},
 		{name: "a payment that is not there", want: payment.ErrNotFound,

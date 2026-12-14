@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 )
 
@@ -94,13 +95,19 @@ func (r *PaymentRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, 
 		},
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, p *payment.Payment) error {
-			cancelledBy, perr := optionalUUID("cancelled_by", p.CancelledBy().String())
+			by := p.CancelledBy()
+			byMember, perr := optionalUUID("cancelled_by_membership_id", by.MembershipID.String())
+			if perr != nil {
+				return perr
+			}
+			byOperator, perr := optionalUUID("cancelled_by_operator_person_id", by.OperatorPersonID)
 			if perr != nil {
 				return perr
 			}
 			if perr := r.q.WithTx(tx).UpdateSupplierPayment(ctx, db.UpdateSupplierPaymentParams{
 				ID: pgconv.PgUUID(uid), OnAccountPaise: p.OnAccountPaise(), Version: p.Version(),
-				CancelledAt: pgconv.PgTimestampPtr(p.CancelledAt()), CancelReason: p.CancelReason(), CancelledByMembershipID: cancelledBy,
+				CancelledAt: pgconv.PgTimestampPtr(p.CancelledAt()), CancelReason: p.CancelReason(),
+				CancelledByMembershipID: byMember, CancelledByOperatorPersonID: byOperator,
 			}); perr != nil {
 				return fmt.Errorf("payment repo: update: %w", perr)
 			}
@@ -122,6 +129,7 @@ func rowToPayment(row db.PurchaseSupplierPayment) (*payment.Payment, error) {
 		Method: payment.Method(row.Method), Reference: row.Reference, PaidOn: pgconv.TimeFromPgDate(row.PaidOn),
 		OnAccount: row.OnAccountPaise, Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
 		CreatedBy:   membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
-		CancelledAt: pgconv.TimePtrFromPg(row.CancelledAt), CancelReason: row.CancelReason, CancelledBy: optionalMembership(row.CancelledByMembershipID),
+		CancelledAt: pgconv.TimePtrFromPg(row.CancelledAt), CancelReason: row.CancelReason,
+		CancelledBy: creditapplication.Author{MembershipID: optionalMembership(row.CancelledByMembershipID), OperatorPersonID: optionalID(row.CancelledByOperatorPersonID)},
 	}), nil
 }

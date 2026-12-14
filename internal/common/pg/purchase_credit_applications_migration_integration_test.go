@@ -285,6 +285,22 @@ func TestPurchaseCreditApplicationsMigration_StoredColumnChecks(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "purchase_supplier_payments_cancelled_check") {
 		t.Errorf("cancelled without author and reason: %v", err)
 	}
+	// the author is a member or the operator person (ADR 0080), exactly one, and only on a cancelled payment
+	for _, c := range []struct{ name, set string }{
+		{"cancelled with no author", `cancelled_at = now(), cancel_reason = 'x'`},
+		{"cancelled by both a member and the operator person", `cancelled_at = now(), cancel_reason = 'x',
+			cancelled_by_membership_id = gen_random_uuid(), cancelled_by_operator_person_id = gen_random_uuid()`},
+		{"an operator author on a payment that stands", `cancelled_by_operator_person_id = gen_random_uuid()`},
+	} {
+		_, err := db.ExecContext(ctx, `UPDATE purchase.supplier_payments SET `+c.set+` WHERE id = $1`, pay)
+		if err == nil || !strings.Contains(err.Error(), "purchase_supplier_payments_cancelled_check") {
+			t.Errorf("%s: %v, want purchase_supplier_payments_cancelled_check", c.name, err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE purchase.supplier_payments SET cancelled_at = now(), cancel_reason = 'x',
+		cancelled_by_operator_person_id = gen_random_uuid() WHERE id = $1`, pay); err != nil {
+		t.Errorf("cancelled by the operator person: %v", err)
+	}
 	part := f.payment(ctx, t, db, 8000, 3000, false)
 	_, err = db.ExecContext(ctx, `UPDATE purchase.supplier_payments SET cancelled_at = now(), cancel_reason = 'x', cancelled_by_membership_id = $2 WHERE id = $1`, part, uuid.NewString())
 	if err == nil || !strings.Contains(err.Error(), "purchase_supplier_payments_cancelled_whole_check") {

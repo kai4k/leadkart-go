@@ -66,9 +66,13 @@ ALTER TABLE purchase.supplier_payments
     DROP COLUMN allocations,
     ADD COLUMN cancelled_at              timestamptz NULL,
     ADD COLUMN cancel_reason             text        NOT NULL DEFAULT '' CHECK (length(cancel_reason) <= 500),
-    ADD COLUMN cancelled_by_membership_id uuid       NULL,
+    -- who cancelled it: the member, or the LeadKart operator's person inside the company's operator scope (ADR 0080),
+    -- exactly one once cancelled, neither while it stands
+    ADD COLUMN cancelled_by_membership_id      uuid NULL,
+    ADD COLUMN cancelled_by_operator_person_id uuid NULL,
     ADD CONSTRAINT purchase_supplier_payments_cancelled_check
-        CHECK ((cancelled_at IS NULL) = (cancelled_by_membership_id IS NULL) AND (cancelled_at IS NULL) = (cancel_reason = '')),
+        CHECK (num_nonnulls(cancelled_by_membership_id, cancelled_by_operator_person_id) = CASE WHEN cancelled_at IS NULL THEN 0 ELSE 1 END
+               AND (cancelled_at IS NULL) = (cancel_reason = '')),
     ADD CONSTRAINT purchase_supplier_payments_cancelled_whole_check
         CHECK (cancelled_at IS NULL OR on_account_paise = amount_paise);
 
@@ -194,6 +198,7 @@ DROP INDEX IF EXISTS purchase.idx_purchase_payments_supplier_on_account;
 ALTER TABLE purchase.supplier_payments
     DROP CONSTRAINT purchase_supplier_payments_cancelled_whole_check,
     DROP CONSTRAINT purchase_supplier_payments_cancelled_check,
+    DROP COLUMN cancelled_by_operator_person_id,
     DROP COLUMN cancelled_by_membership_id,
     DROP COLUMN cancel_reason,
     DROP COLUMN cancelled_at,

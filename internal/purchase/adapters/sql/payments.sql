@@ -8,22 +8,25 @@ INSERT INTO purchase.supplier_payments (
 
 -- name: GetSupplierPaymentByID :one
 SELECT id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on,
-       on_account_paise, version, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id
+       on_account_paise, version, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id,
+       cancelled_by_operator_person_id
 FROM   purchase.supplier_payments
 WHERE  id = $1;
 
 -- name: GetSupplierPaymentByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on,
-       on_account_paise, version, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id
+       on_account_paise, version, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id,
+       cancelled_by_operator_person_id
 FROM   purchase.supplier_payments
 WHERE  id = $1
 FOR UPDATE;
 
 -- name: UpdateSupplierPayment :exec
 -- What moves on a payment: the money held on account (set against bills as credit is applied, given back as an
--- application is reversed) and its cancellation (when, why, by whom; all NULL or empty while it stands).
+-- application is reversed) and its cancellation (when, why, and by whom: a member or the operator person; all NULL or
+-- empty while it stands).
 UPDATE purchase.supplier_payments SET on_account_paise = $2, version = $3, cancelled_at = $4, cancel_reason = $5,
-       cancelled_by_membership_id = $6
+       cancelled_by_membership_id = $6, cancelled_by_operator_person_id = $7
 WHERE id = $1;
 
 -- name: ListSupplierPaymentsPage :many

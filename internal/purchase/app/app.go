@@ -40,6 +40,10 @@ type Commands struct {
 	// ApplyCredit sets a supplier's credit (money on account, an opening credit, a debit note with no bill) against
 	// its bills and opening bills.
 	ApplyCredit command.ApplyCreditHandler
+	// ReverseCreditApplication undoes one credit application with a reversing entry.
+	ReverseCreditApplication command.ReverseCreditApplicationHandler
+	// CancelPayment cancels a supplier payment entered by mistake, reversing its live applications.
+	CancelPayment command.CancelPaymentHandler
 	// FillOpeningPayableNumber fills the number of an opening bill imported without one, once.
 	FillOpeningPayableNumber command.FillOpeningPayableNumberHandler
 	IssueDebitNote           command.IssueDebitNoteHandler

@@ -92,7 +92,7 @@ type Payment struct {
 	onAccount    int64
 	cancelledAt  *time.Time
 	cancelReason string
-	cancelledBy  membership.ID
+	cancelledBy  creditapplication.Author
 	version      int64
 	createdAt    time.Time
 	createdBy    membership.ID
@@ -181,8 +181,9 @@ func (p *Payment) RestoreCredit(amount int64, _ time.Time) error {
 // Cancel marks a payment entered by mistake cancelled: it keeps its number, and its money no longer counts. Only
 // a payment none of whose money is applied may be cancelled (its applications are reversed first, else
 // [ErrInvalid]); a second cancel is [ErrAlreadyCancelled]. The reason is trimmed, 1 to [MaxCancelReasonChars]
-// characters. It records [Cancelled].
-func (p *Payment) Cancel(reason string, by membership.ID, now time.Time) error {
+// characters; by is a member, or LeadKart's operator person inside the company's operator scope (ADR 0080), exactly
+// one. It records [Cancelled].
+func (p *Payment) Cancel(reason string, by creditapplication.Author, now time.Time) error {
 	if p.cancelledAt != nil {
 		return fmt.Errorf("%w: %s", ErrAlreadyCancelled, p.id)
 	}
@@ -193,7 +194,7 @@ func (p *Payment) Cancel(reason string, by membership.ID, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	if err := validate.UUID(ErrInvalid, "cancelled_by", by.String()); err != nil {
+	if err := by.Check(ErrInvalid); err != nil {
 		return err
 	}
 	at := now.UTC()
@@ -217,7 +218,7 @@ type Snapshot struct {
 	// CancelledAt is nil while the payment stands; CancelReason and CancelledBy are set with it.
 	CancelledAt  *time.Time
 	CancelReason string
-	CancelledBy  membership.ID
+	CancelledBy  creditapplication.Author
 	Version      int64
 	CreatedAt    time.Time
 	CreatedBy    membership.ID
@@ -274,8 +275,9 @@ func (p *Payment) CancelledAt() *time.Time { return copyTime(p.cancelledAt) }
 // CancelReason returns why the payment was cancelled, or "".
 func (p *Payment) CancelReason() string { return p.cancelReason }
 
-// CancelledBy returns the member who cancelled the payment, or "".
-func (p *Payment) CancelledBy() membership.ID { return p.cancelledBy }
+// CancelledBy returns who cancelled the payment (a member or the operator person), or the zero Author while it
+// stands.
+func (p *Payment) CancelledBy() creditapplication.Author { return p.cancelledBy }
 
 // CreatedAt returns the creation instant.
 func (p *Payment) CreatedAt() time.Time { return p.createdAt }

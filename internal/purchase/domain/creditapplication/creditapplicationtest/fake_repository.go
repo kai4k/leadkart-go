@@ -1,7 +1,7 @@
 // Package creditapplicationtest provides the in-memory FakeRepository implementing [creditapplication.Repository]
 // (append-only): rows are kept by id, a second reversal of one application is ErrAlreadyReversed and writes
-// nothing, and events are drained on Add. One fake per test: it carries no lock, so it must not be shared across
-// parallel tests.
+// nothing, and the events drained on Add are kept in Events. One fake per test: it carries no lock, so it must not be
+// shared across parallel tests.
 package creditapplicationtest
 
 import (
@@ -20,6 +20,8 @@ type FakeRepository struct {
 	Rows map[creditapplication.ID]*creditapplication.Application
 	// Batches counts the batches added.
 	Batches int
+	// Events is every event the added batches recorded, in the order they were added.
+	Events []creditapplication.Event
 }
 
 // NewFakeRepository returns an empty repository.
@@ -48,7 +50,7 @@ func (r *FakeRepository) Add(_ context.Context, b *creditapplication.Batch) erro
 		r.Rows[a.ID()] = a
 	}
 	r.Batches++
-	_ = b.PullEvents()
+	r.Events = append(r.Events, b.PullEvents()...)
 	return nil
 }
 
