@@ -244,9 +244,11 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		seeded.Table = table
 		giveBack = append(giveBack, seeded)
 	}
-	// the long tail of small companies beside them: the generic plan prices the company at 1 / n_distinct(tenant_id)
+	// the long tail of small companies beside them: the generic plan prices the company at 1 / n_distinct(tenant_id). A
+	// small company has payments as it has orders, so both tables carry the tail: a tail on the orders alone priced the
+	// company at a few orders beside thousands of payments, a lopsided estimate no real table has.
 	tail := pgtest.Tail{Seed: "ht", From: 1, To: 5000, Each: 1, Like: tid.String()}
-	tailed := []string{"orders.orders"}
+	tailed := []string{"orders.orders", "orders.payments"}
 	for _, table := range tailed {
 		giveBack = append(giveBack, tail.Rows(table))
 	}

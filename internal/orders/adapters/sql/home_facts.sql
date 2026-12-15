@@ -156,14 +156,19 @@ ORDER  BY 1;
 
 -- name: HomeRecentPayments :many
 -- The newest payments received in the whole company: idx_orders_payments_tenant_received,
--- newest first, then a primary-key lookup of each of the few orders for its customer.
+-- newest first, then a primary-key lookup of each of the few orders for its customer. The walk is
+-- bounded in its own subquery (ORDER BY + LIMIT), a load-bearing fence pinned by the Home plan gate: with a plain join
+-- the planner may drive from the company's orders and sort all of its payments (an unbounded read). payments.order_id
+-- is NOT NULL with a foreign key, so the inner join drops no payment.
 SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
-FROM   orders.payments p
-JOIN   orders.orders   o ON o.tenant_id = p.tenant_id AND o.id = p.order_id
-WHERE  p.tenant_id = sqlc.arg('tenant_id')
-AND    p.kind NOT IN ('refund', 'cheque_return')
-ORDER  BY p.received_at DESC, p.id DESC
-LIMIT  sqlc.arg('row_limit');
+FROM   (SELECT w.id, w.tenant_id, w.order_id, w.amount_paise, w.received_at
+        FROM   orders.payments w
+        WHERE  w.tenant_id = sqlc.arg('tenant_id')
+        AND    w.kind NOT IN ('refund', 'cheque_return')
+        ORDER  BY w.received_at DESC, w.id DESC
+        LIMIT  sqlc.arg('row_limit')) p
+JOIN   orders.orders o ON o.tenant_id = p.tenant_id AND o.id = p.order_id
+ORDER  BY p.received_at DESC, p.id DESC;
 
 -- name: HomeRecentPaymentsOfLeads :many
 -- The same list for a restricted scope: for each of the caller's customer leads, its orders
