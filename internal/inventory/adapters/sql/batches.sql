@@ -85,16 +85,16 @@ SET    quantity_on_hand = $2,
 WHERE  id = $1
 AND    version = sqlc.arg(version_expected);
 
--- name: ListBatchesByProductPage :many
--- Cursor-paginated list per ADR 0038. Keyset on (expiry_date, id) DESC
--- because FEFO ordering = expiry-first per BRD §6.5. Note: ASC for FEFO
--- would be natural, but to keep the canonical "(sort_value, id) <"
--- predicate consistent with the rest of the platform, we order DESC
--- on (expiry_date, id) — the frontend can reverse for FEFO display.
--- A batch without an expiry (NULL: an imported batch) sorts as 9999-12-31, the first-page sentinel
--- (pagination.FirstPageSortValue), so it leads the list (it waits for its expiry to be filled) and
--- the keyset stays a plain row comparison; it is listed whatever include_expired says (it is not
--- expired, only not sellable).
+-- A product's batch list is ordered expiry_date DESC NULLS FIRST, id DESC: the order of idx_batches_product
+-- (product_id, expiry_date DESC, id DESC), whose DESC default is NULLS FIRST. A batch without an expiry (an
+-- imported one) therefore leads the list (it waits for its expiry to be filled) and is listed whatever
+-- include_expired says (it is not expired, only not sellable). The page is two statements, each one
+-- bounded walk of that index in order with no Sort and no OR (a keyset predicate over a nullable column
+-- is one only as a disjunction); the repository reads the first and, when the page is not full, the second.
+
+-- name: ListBatchesWithoutExpiryPage :many
+-- The batches with no expiry date, newest id first, after the cursor id (the first page: uuid.Max). Ordered by
+-- the index's own order (expiry_date, then id), which the planner needs to see to skip the Sort.
 SELECT id, product_id, tenant_id, batch_number,
        manufacture_date, expiry_date,
        manufacturer_name, manufacturing_licence_number,
@@ -107,9 +107,30 @@ SELECT id, product_id, tenant_id, batch_number,
        import_id, source_key, pending_maker_key, opening_stock_pending
 FROM   inventory.batches
 WHERE  product_id = $1
-AND    (sqlc.arg(include_expired)::boolean OR expiry_date IS NULL OR expiry_date >= sqlc.arg(min_sellable)::date)
-AND    (COALESCE(expiry_date, '9999-12-31'::date), id) < (sqlc.arg(cursor_expiry_date)::date, sqlc.arg(cursor_id)::uuid)
-ORDER  BY COALESCE(expiry_date, '9999-12-31'::date) DESC, id DESC
+AND    expiry_date IS NULL
+AND    id < sqlc.arg(cursor_id)::uuid
+ORDER  BY expiry_date DESC NULLS FIRST, id DESC
+LIMIT  sqlc.arg('limit');
+
+-- name: ListBatchesByExpiryPage :many
+-- The batches with an expiry date, latest expiry first, after the cursor (expiry_date, id) (the first page:
+-- the date and id sentinels). min_expiry is the one lower bound the caller picks: MinSellable unless
+-- expired batches are included, then the earliest date.
+SELECT id, product_id, tenant_id, batch_number,
+       manufacture_date, expiry_date,
+       manufacturer_name, manufacturing_licence_number,
+       mrp_paise, purchase_price_paise,
+       quantity_on_hand, version,
+       created_at, updated_at,
+       created_by_membership_id,
+       quantity_reserved, quantity_quarantined,
+       supplier_id, operator_person_id,
+       import_id, source_key, pending_maker_key, opening_stock_pending
+FROM   inventory.batches
+WHERE  product_id = $1
+AND    expiry_date >= sqlc.arg(min_expiry)::date
+AND    (expiry_date, id) < (sqlc.arg(cursor_expiry_date)::date, sqlc.arg(cursor_id)::uuid)
+ORDER  BY expiry_date DESC NULLS FIRST, id DESC
 LIMIT  sqlc.arg('limit');
 
 -- name: ListFefoBatchesForProduct :many
