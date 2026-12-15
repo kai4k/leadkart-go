@@ -88,9 +88,10 @@ func (r *ReceiptRepository) GetByID(ctx context.Context, tenantID tenant.ID, id 
 	return out, err
 }
 
-// UpdateByID satisfies [receipt.Repository]: in the caller's transaction, the row locked FOR NO KEY UPDATE, the
-// customer's money lock checked, the mutator run; (true, nil) writes the moving parts at the version read and drains the
-// events. A malformed or unknown id is [receipt.ErrNotFound].
+// UpdateByID satisfies [receipt.Repository]: in the caller's transaction, the customer's money lock checked (against an
+// unlocked read of the immutable customer, so a caller without it never takes or waits for the row), the row locked
+// FOR NO KEY UPDATE, the mutator run; (true, nil) writes the moving parts at the version read and drains the events. A
+// malformed or unknown id is [receipt.ErrNotFound].
 func (r *ReceiptRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id receipt.ID, mutator func(*receipt.Receipt) (bool, error)) error {
 	tid, rid, err := tenantAndID(tenantID, id.String())
 	if err != nil {
@@ -101,15 +102,24 @@ func (r *ReceiptRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, 
 		return ErrNoTx
 	}
 	q := r.q.WithTx(tx)
+	// The customer never changes, so it is read unlocked: a caller without the money lock is refused before it takes
+	// (or waits for) the row (R2: P before any M row).
+	known, err := q.GetReceipt(ctx, db.GetReceiptParams{TenantID: tid, ID: rid})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return receipt.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("orders repo: read receipt: %w", err)
+	}
+	if err := requireMoneyLocks(ctx, tx, tid, []pgtype.UUID{known.OrdersReceipt.CustomerLeadID}); err != nil {
+		return err
+	}
 	row, err := q.GetReceiptForUpdate(ctx, db.GetReceiptForUpdateParams{TenantID: tid, ID: rid})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return receipt.ErrNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("orders repo: lock receipt: %w", err)
-	}
-	if err := requireMoneyLocks(ctx, tx, tid, []pgtype.UUID{row.OrdersReceipt.CustomerLeadID}); err != nil {
-		return err
 	}
 	rc := receiptFromRow(row.OrdersReceipt)
 	changed, err := mutator(rc)

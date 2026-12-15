@@ -348,3 +348,32 @@ func TestRefreshReceivable_TransferOutNetsTheOrder(t *testing.T) {
 	require.Zero(t, got.received)
 	require.Equal(t, o.Totals().GrandTotalPaise, got.outstanding, "nothing received: the bill is owed whole")
 }
+
+// A caller without the customer's money lock is refused before it takes the receipt's row: while another transaction
+// holds the row, the refusal comes at once instead of waiting for it, and the mutator never runs.
+func TestReceiptRepo_UpdateRefusedWithoutMoneyLockBeforeTheRowLock(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	rc := b.newReceipt(lead, nil)
+	b.addReceipt(rc)
+
+	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
+	holder, err := owner.Begin(b.ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = holder.Rollback(context.WithoutCancel(b.ctx)) })
+	_, err = holder.Exec(b.ctx, `SELECT 1 FROM orders.receipts WHERE id = $1 FOR UPDATE`, rc.ID().String())
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(b.ctx, 20*time.Second)
+	defer cancel()
+	ran := false
+	start := time.Now()
+	err = b.tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		return b.receipts().UpdateByID(ctx, b.tid, rc.ID(), func(*receipt.Receipt) (bool, error) { ran = true; return false, nil })
+	})
+	require.ErrorIs(t, err, adapters.ErrMoneyLockNotHeld)
+	require.False(t, ran)
+	require.Less(t, time.Since(start), 10*time.Second, "the refusal waited for the row another transaction holds")
+}
