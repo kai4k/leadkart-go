@@ -7,7 +7,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// ErrNotFound — no application for the (tenant, id) pair (404).
+// ErrNotFound — no application for the (tenant, id) pair, or (from [CheckLines]) a named target that is not there (404).
 var ErrNotFound = errors.New("creditapplication: not found")
 
 // Repository persists credit applications. An entry is written once and never changed or deleted: an

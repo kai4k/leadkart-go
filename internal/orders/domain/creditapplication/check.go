@@ -13,7 +13,7 @@ import (
 type Source struct {
 	Kind SourceKind
 	ID   string
-	// PartyID is the customer lead the credit belongs to; every target must be of it.
+	// PartyID is the customer lead the credit belongs to; it must be the batch's party.
 	PartyID string
 	// DocumentDate is the source's date: a receipt's received_on, an opening's bill_date, an invoice's business
 	// day of issued_at.
@@ -25,9 +25,9 @@ type Source struct {
 // CheckLines refuses lines that cannot be applied from src on appliedOn, against balances read under the same
 // lock. The first refusal wins, in this order:
 //
-//  1. the source has a customer ([ErrNotSameParty]);
+//  1. the source is of the batch's customer, party ([ErrNotSameParty]; a blank party matches nothing);
 //  2. appliedOn is not before the source's date ([ErrAppliedBeforeDocument]);
-//  3. per line, in order: the target is of the source's customer (a [settlement.LineError] on "target_id" of
+//  3. per line, in order: the target is of that customer (a [settlement.LineError] on "target_id" of
 //     [ErrNotSameParty]); is open, an invoice or opening that owes at least 1 paisa and no on-account opening
 //     ([ErrTargetNotOpen]); is not dated after appliedOn ([ErrAppliedBeforeDocument]); owes at least the line's
 //     amount (a LineError on "amount_paise" of [ErrExceedsOutstanding]);
@@ -36,9 +36,9 @@ type Source struct {
 // A target missing from balances is a LineError on "target_id" of [ErrNotFound] (the caller normally answers it
 // before this check). The line-shaped refusals are *settlement.LineError values wrapping the sentinel, so the
 // port reports them as errors["applications[i].<field>"]; the rest are the sentinels wrapped with detail.
-func CheckLines(src Source, balances map[DocRef]Balance, lines []Line, appliedOn time.Time) error {
-	if src.PartyID == "" {
-		return fmt.Errorf("%w: the source %s %s has no customer", ErrNotSameParty, src.Kind, src.ID)
+func CheckLines(src Source, party string, balances map[DocRef]Balance, lines []Line, appliedOn time.Time) error {
+	if party == "" || src.PartyID != party {
+		return fmt.Errorf("%w: the source %s %s is of customer %q, the batch of %q", ErrNotSameParty, src.Kind, src.ID, src.PartyID, party)
 	}
 	on := fieldcheck.CalendarDate(appliedOn)
 	if on.Before(fieldcheck.CalendarDate(src.DocumentDate)) {
@@ -50,7 +50,7 @@ func CheckLines(src Source, balances map[DocRef]Balance, lines []Line, appliedOn
 		switch {
 		case !ok:
 			return &settlement.LineError{Index: i, Field: "target_id", Err: ErrNotFound}
-		case b.PartyID != src.PartyID:
+		case b.PartyID != party:
 			return &settlement.LineError{Index: i, Field: "target_id", Err: ErrNotSameParty}
 		case b.OutstandingPaise < 1 || b.OnAccount:
 			return &settlement.LineError{Index: i, Field: "target_id", Err: ErrTargetNotOpen}

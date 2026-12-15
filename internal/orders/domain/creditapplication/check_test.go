@@ -33,7 +33,7 @@ func newCheckFixture() checkFixture {
 }
 
 func (f checkFixture) check() error {
-	return creditapplication.CheckLines(f.src, f.balances, f.lines, appliedOn)
+	return creditapplication.CheckLines(f.src, f.src.PartyID, f.balances, f.lines, appliedOn)
 }
 
 func (f checkFixture) ref(i int) creditapplication.DocRef {
@@ -53,9 +53,13 @@ func TestCheckLines_Refusals(t *testing.T) {
 		require.ErrorIs(t, err, want)
 	}
 
-	t.Run("a source with no customer", func(t *testing.T) {
+	t.Run("a source of another customer than the batch", func(t *testing.T) {
 		t.Parallel()
 		f := newCheckFixture()
+		err := creditapplication.CheckLines(f.src, newID(), f.balances, f.lines, appliedOn)
+		require.ErrorIs(t, err, creditapplication.ErrNotSameParty)
+		requireNoLineError(t, err)
+		require.ErrorIs(t, creditapplication.CheckLines(f.src, "", f.balances, f.lines, appliedOn), creditapplication.ErrNotSameParty, "a blank party matches nothing")
 		f.src.PartyID = ""
 		require.ErrorIs(t, f.check(), creditapplication.ErrNotSameParty)
 	})
@@ -139,4 +143,40 @@ func TestCheckLines_OnAccountOpeningIsNeverATarget(t *testing.T) {
 	require.ErrorAs(t, err, &le)
 	require.ErrorIs(t, err, creditapplication.ErrTargetNotOpen)
 	require.Equal(t, "target_id", le.Field)
+}
+
+func requireNoLineError(t *testing.T, err error) {
+	t.Helper()
+	var le *settlement.LineError
+	require.NotErrorAs(t, err, &le, "a source-level refusal is no line error")
+}
+
+func TestCheckLines_BoundariesAndSourceLevelRefusals(t *testing.T) {
+	t.Parallel()
+	f := newCheckFixture()
+	// a target owing exactly 1 paisa, applied for exactly 1 paisa
+	ref := f.ref(0)
+	b := f.balances[ref]
+	b.OutstandingPaise = 1
+	f.balances[ref] = b
+	f.lines = f.lines[:1]
+	f.lines[0].AmountPaise = 1
+	require.NoError(t, f.check(), "outstanding == 1 and amount == outstanding")
+	f.lines[0].AmountPaise = 2
+	require.ErrorIs(t, f.check(), creditapplication.ErrExceedsOutstanding)
+
+	// the source-level refusals are plain errors, never LineErrors
+	g := newCheckFixture()
+	g.src.DocumentDate = appliedOn.AddDate(0, 0, 1)
+	err := g.check()
+	require.ErrorIs(t, err, creditapplication.ErrAppliedBeforeDocument)
+	requireNoLineError(t, err)
+	g = newCheckFixture()
+	g.src.CreditPaise = 1
+	err = g.check()
+	require.ErrorIs(t, err, creditapplication.ErrExceedsCredit)
+	requireNoLineError(t, err)
+	g = newCheckFixture()
+	err = creditapplication.CheckLines(g.src, newID(), g.balances, g.lines, appliedOn)
+	requireNoLineError(t, err)
 }

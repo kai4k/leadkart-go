@@ -122,10 +122,10 @@ func TestReceipt_EarmarkMoves(t *testing.T) {
 	}{
 		{"pending to held", func(*receipt.Receipt) {}, func(r *receipt.Receipt) bool { return r.HoldEarmark(later) }, receipt.EarmarkHeld, true},
 		{"pending to released", func(*receipt.Receipt) {},
-			func(r *receipt.Receipt) bool { return r.ReleaseEarmark(receipt.ReleaseTokenAlreadyRecorded, later) },
+			func(r *receipt.Receipt) bool { return release(r, receipt.ReleaseTokenAlreadyRecorded, later) },
 			receipt.EarmarkReleased, true},
 		{"held to released", func(r *receipt.Receipt) { r.HoldEarmark(now) },
-			func(r *receipt.Receipt) bool { return r.ReleaseEarmark(receipt.ReleaseOrderCancelled, later) }, receipt.EarmarkReleased, true},
+			func(r *receipt.Receipt) bool { return release(r, receipt.ReleaseOrderCancelled, later) }, receipt.EarmarkReleased, true},
 		{"held to applied", func(r *receipt.Receipt) { r.HoldEarmark(now) },
 			func(r *receipt.Receipt) bool { _, ok := r.ApplyEarmark(100, later); return ok }, receipt.EarmarkApplied, true},
 		{"held does not hold again", func(r *receipt.Receipt) { r.HoldEarmark(now) },
@@ -133,15 +133,15 @@ func TestReceipt_EarmarkMoves(t *testing.T) {
 		{"pending is not applied", func(*receipt.Receipt) {},
 			func(r *receipt.Receipt) bool { _, ok := r.ApplyEarmark(100, later); return ok }, receipt.EarmarkPending, false},
 		{"a reason outside the set releases nothing", func(*receipt.Receipt) {},
-			func(r *receipt.Receipt) bool { return r.ReleaseEarmark("because", later) }, receipt.EarmarkPending, false},
+			func(r *receipt.Receipt) bool { return release(r, "because", later) }, receipt.EarmarkPending, false},
 		{"applied does not move", func(r *receipt.Receipt) { r.HoldEarmark(now); r.ApplyEarmark(1, now) },
 			func(r *receipt.Receipt) bool {
-				return r.ReleaseEarmark(receipt.ReleaseOrderCancelled, later) || r.HoldEarmark(later)
+				return release(r, receipt.ReleaseOrderCancelled, later) || r.HoldEarmark(later)
 			},
 			receipt.EarmarkApplied, false},
-		{"released does not move", func(r *receipt.Receipt) { r.ReleaseEarmark(receipt.ReleaseOrderCancelled, now) },
+		{"released does not move", func(r *receipt.Receipt) { release(r, receipt.ReleaseOrderCancelled, now) },
 			func(r *receipt.Receipt) bool {
-				return r.ReleaseEarmark(receipt.ReleaseReceiptCancelled, later) || r.HoldEarmark(later)
+				return release(r, receipt.ReleaseReceiptCancelled, later) || r.HoldEarmark(later)
 			},
 			receipt.EarmarkReleased, false},
 		{"a plain receipt has no earmark", nil, nil, receipt.EarmarkNone, false},
@@ -152,7 +152,7 @@ func TestReceipt_EarmarkMoves(t *testing.T) {
 			if tc.setup == nil {
 				r = mustNew(t, nil)
 				require.False(t, r.HoldEarmark(later))
-				require.False(t, r.ReleaseEarmark(receipt.ReleaseOrderCancelled, later))
+				require.False(t, release(r, receipt.ReleaseOrderCancelled, later))
 				require.Equal(t, tc.want, r.Earmark())
 				return
 			}
@@ -172,7 +172,7 @@ func TestReceipt_EarmarkMoves(t *testing.T) {
 	}
 
 	r := token(t)
-	require.True(t, r.ReleaseEarmark(receipt.ReleaseOrderNotAwaitingToken, later))
+	require.True(t, release(r, receipt.ReleaseOrderNotAwaitingToken, later))
 	require.Equal(t, receipt.ReleaseOrderNotAwaitingToken, r.EarmarkReason())
 	require.Equal(t, receipt.TokenReleased{ReceiptID: r.ID(), TenantID: r.TenantID(), OrderID: r.OrderID(),
 		Reason: receipt.ReleaseOrderNotAwaitingToken, At: later}, r.PullEvents()[1])
@@ -219,7 +219,7 @@ func TestReceipt_PendingOrHeldIsNoSourceAndNoRefund(t *testing.T) {
 	_, _ = a.ApplyEarmark(4000, now)
 	require.NoError(t, a.UseCredit(6000, now))
 	rel := token(t)
-	rel.ReleaseEarmark(receipt.ReleaseOrderCancelled, now)
+	release(rel, receipt.ReleaseOrderCancelled, now)
 	require.NoError(t, rel.Refund(10000, now))
 
 	c := mustNew(t, nil)
@@ -302,8 +302,10 @@ func TestReceipt_Cancel(t *testing.T) {
 	require.Equal(t, receipt.ReleaseReceiptCancelled, h.EarmarkReason())
 	evs := h.PullEvents()
 	require.Len(t, evs, 2)
-	require.IsType(t, receipt.TokenReleased{}, evs[0])
-	require.IsType(t, receipt.Cancelled{}, evs[1])
+	require.Equal(t, receipt.TokenReleased{ReceiptID: h.ID(), TenantID: h.TenantID(), OrderID: h.OrderID(),
+		Reason: receipt.ReleaseReceiptCancelled, At: at}, evs[0])
+	require.Equal(t, receipt.Cancelled{ReceiptID: h.ID(), TenantID: h.TenantID(), CustomerLeadID: h.CustomerLeadID(),
+		AmountPaise: 10000, Reason: "token entered by mistake", At: at}, evs[1])
 
 	op := mustNew(t, nil)
 	require.NoError(t, op.Cancel("staff fix", creditapplication.Author{OperatorPersonID: newID()}, now), "an operator's person")
@@ -368,6 +370,7 @@ func TestFakeRepository_ReferencesAndEarmarks(t *testing.T) {
 	require.NoError(t, repo.Add(t.Context(), b))
 	require.ErrorIs(t, repo.Add(t.Context(), mk("UTR-9", "", 3)), receipt.ErrDuplicateReference)
 	require.NoError(t, repo.Add(t.Context(), mk("", "", 4)), "an empty reference repeats")
+	require.Error(t, repo.Add(t.Context(), a), "a duplicate id is refused")
 	require.Len(t, repo.Events, 3)
 
 	got, err := repo.ListEarmarkedByOrder(t.Context(), tid, order)
@@ -381,11 +384,48 @@ func TestFakeRepository_ReferencesAndEarmarks(t *testing.T) {
 	held, _ = repo.GetHeldPaiseOfOrder(t.Context(), tid, order)
 	require.EqualValues(t, 10000, held)
 	require.NoError(t, repo.UpdateByID(t.Context(), tid, b.ID(), func(r *receipt.Receipt) (bool, error) {
-		return r.ReleaseEarmark(receipt.ReleaseOrderCancelled, now), nil
+		return release(r, receipt.ReleaseOrderCancelled, now), nil
 	}))
 	got, _ = repo.ListEarmarkedByOrder(t.Context(), tid, order)
 	require.Equal(t, []receipt.ID{a.ID()}, got, "a released receipt is no longer earmarked")
 
 	_, err = repo.GetByID(t.Context(), tenant.ID(newID()), a.ID())
 	require.ErrorIs(t, err, receipt.ErrNotFound)
+}
+
+// release is ReleaseEarmark where only the move matters.
+func release(r *receipt.Receipt, reason receipt.ReleaseReason, now time.Time) bool {
+	moved, _ := r.ReleaseEarmark(reason, now)
+	return moved
+}
+
+func TestReceipt_ReleaseEarmarkRefusesAnUnknownReason(t *testing.T) {
+	t.Parallel()
+	r := token(t)
+	r.PullEvents()
+	v := r.Version()
+	moved, err := r.ReleaseEarmark("because", now)
+	require.ErrorIs(t, err, receipt.ErrInvalid)
+	require.False(t, moved)
+	require.Equal(t, receipt.EarmarkPending, r.Earmark())
+	require.Equal(t, v, r.Version())
+	require.Empty(t, r.PullEvents())
+	moved, err = r.ReleaseEarmark(receipt.ReleaseOrderCancelled, now)
+	require.NoError(t, err)
+	require.True(t, moved)
+	moved, err = r.ReleaseEarmark(receipt.ReleaseOrderCancelled, now)
+	require.NoError(t, err, "already released is no error")
+	require.False(t, moved)
+}
+
+func TestReceipt_ApplyEarmarkOfAPlainReceiptMovesNothing(t *testing.T) {
+	t.Parallel()
+	r := mustNew(t, nil)
+	r.PullEvents()
+	taken, ok := r.ApplyEarmark(5000, now)
+	require.False(t, ok)
+	require.Zero(t, taken)
+	require.EqualValues(t, 10000, r.OnAccountPaise())
+	require.Equal(t, receipt.EarmarkNone, r.Earmark())
+	require.Empty(t, r.PullEvents())
 }

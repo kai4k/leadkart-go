@@ -247,16 +247,20 @@ func (r *Receipt) HoldEarmark(now time.Time) bool {
 }
 
 // ReleaseEarmark moves a pending or held receipt to released with the reason (its money is the customer's credit
-// again) and reports whether it moved; any other state, or a reason outside the set, changes nothing. It records
-// [EarmarkReleased].
-func (r *Receipt) ReleaseEarmark(reason ReleaseReason, now time.Time) bool {
-	if (r.earmark != EarmarkPending && r.earmark != EarmarkHeld) || !reason.IsValid() {
-		return false
+// again) and reports whether it moved. A reason outside the set is [ErrInvalid] and changes nothing, so a bad reason
+// is never mistaken for "already moved"; a receipt in any other state answers (false, nil). It records
+// [TokenReleased].
+func (r *Receipt) ReleaseEarmark(reason ReleaseReason, now time.Time) (bool, error) {
+	if !reason.IsValid() {
+		return false, fmt.Errorf("%w: release reason %q", ErrInvalid, reason)
+	}
+	if r.earmark != EarmarkPending && r.earmark != EarmarkHeld {
+		return false, nil
 	}
 	r.earmark, r.earmarkReason = EarmarkReleased, reason
 	r.version++
 	r.recordEvent(TokenReleased{ReceiptID: r.id, TenantID: r.tenantID, OrderID: r.orderID, Reason: reason, At: now.UTC()})
-	return true
+	return true, nil
 }
 
 // ApplyEarmark sets a held receipt against what its order's invoice owes (owedPaise; a negative or zero amount
@@ -364,7 +368,7 @@ func (r *Receipt) Cancel(reason string, by creditapplication.Author, now time.Ti
 	if err := by.Check(ErrInvalid); err != nil {
 		return err
 	}
-	r.ReleaseEarmark(ReleaseReceiptCancelled, now)
+	_, _ = r.ReleaseEarmark(ReleaseReceiptCancelled, now) // a held receipt moves; the reason is in the set
 	at := now.UTC()
 	r.cancelledAt, r.cancelReason, r.cancelledBy = &at, reason, by
 	r.version++

@@ -6,6 +6,7 @@ package receipttest
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -30,6 +31,9 @@ var _ receipt.Repository = (*FakeRepository)(nil)
 
 // Add stores the receipt and drains its events; a duplicate reference is receipt.ErrDuplicateReference.
 func (r *FakeRepository) Add(_ context.Context, rc *receipt.Receipt) error {
+	if _, taken := r.Receipts[rc.ID()]; taken {
+		return fmt.Errorf("receipttest: duplicate id %s", rc.ID())
+	}
 	if ref := rc.Reference(); ref != "" && rc.Method() != payment.MethodOrderTransfer {
 		for _, e := range r.Receipts {
 			if e.TenantID() == rc.TenantID() && e.Reference() == ref && e.Method() != payment.MethodOrderTransfer {
