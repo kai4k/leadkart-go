@@ -492,6 +492,51 @@ func TestMoneyLock_IsCheckedOncePerTransactionAndSupplier(t *testing.T) {
 	require.Equal(t, int64(7_900), other.owed(y))
 }
 
+// N1 (lane A re-review): the memo of a held lock never outlives its transaction. On a pool of one connection the next
+// transaction runs on the same connection as the last; whether the last committed or rolled back, a money write
+// without the lock is still refused.
+func TestMoneyLock_MemoNeverOutlivesItsTransaction(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  error // what the first transaction returns: nil commits, an error rolls back
+	}{
+		{name: "after a commit", end: nil},
+		{name: "after a rollback", end: errors.New("abandoned")},
+	} {
+		// arch-test:serial — integration tests on the shared container are serial (TD1b); each case stands its own company
+		t.Run(tc.name, func(t *testing.T) {
+			b := newOpeningBooks(t)
+			x := b.billOwing(1, 8_000)
+
+			cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+			require.NoError(t, err)
+			cfg.MaxConns = 1
+			pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+			require.NoError(t, err)
+			t.Cleanup(pool.Close)
+			txr := pg.NewTransactor(pool)
+			locks, bills := adapters.NewSupplierMoneyLock(pool), adapters.NewBillRepository(pool, txr)
+			pay := func(ctx context.Context) error {
+				return bills.UpdateByID(ctx, b.tid, x, func(bl *bill.Bill) (bool, error) { return true, bl.ApplyPayment(100, creditNow()) })
+			}
+
+			first := txr.WithinTenantTx(t.Context(), b.tid.String(), func(ctx context.Context) error {
+				if err := locks.LockMoney(ctx, b.tid, b.supplier.String()); err != nil {
+					return err
+				}
+				if err := pay(ctx); err != nil {
+					return err
+				}
+				return tc.end
+			})
+			require.Equal(t, tc.end, first)
+
+			err = txr.WithinTenantTx(t.Context(), b.tid.String(), pay)
+			require.ErrorIs(t, err, adapters.ErrMoneyLockNotHeld, "the next transaction on the same connection does not inherit the lock")
+		})
+	}
+}
+
 // M5 (lane A review): an insert that creates a supplier's money (a payment, a credit application, a debit note) is
 // refused without the supplier's money lock, and writes nothing; under the lock it is written.
 func TestMoneyLock_MoneyInsertedWithoutTheLockIsRefused(t *testing.T) {

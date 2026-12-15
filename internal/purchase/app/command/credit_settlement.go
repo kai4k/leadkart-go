@@ -43,8 +43,11 @@ import (
 //     exception is a non-money write on an M row (a bill's review, an opening's number, a debit note's credit-note
 //     reference or its resend): it holds that one row and waits for nothing else. The opening number fill makes sure
 //     of that: it refuses a number another opening of the supplier holds on that date from an unlocked read before it
-//     takes its row ([FillOpeningPayableNumberHandler]), so it never waits on the unique index for a money write that
-//     rewrote that other opening (the index stays the backstop).
+//     takes its row ([FillOpeningPayableNumberHandler]): a duplicate already committed is refused before the row lock.
+//     A duplicate committed after that read is still refused by the unique index (the same 409). One narrow
+//     three-writer deadlock remains possible and is accepted: a third writer fills O1 with the number and commits
+//     after the fill F's read, a money write W then rewrites O1 under its P and names O2, while F already holds O2.
+//     The cost is one aborted write, which can be retried.
 //   - R4. A money write takes its M rows in any order: its source and targets as the request names them, a row it
 //     already holds again without waiting (a cancellation whose payment has two applications against one bill).
 //   - R5. Nothing holding a P waits for an N. A money write's inserts name the supplier (a payment's, an application's,

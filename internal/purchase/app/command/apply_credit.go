@@ -52,6 +52,9 @@ type ApplyCreditHandler struct {
 
 // NewApplyCreditHandler wires the handler; now and newID are required.
 func NewApplyCreditHandler(uow pg.TenantUnitOfWork, money MoneyLocker, parties TargetPartyReader, apps creditapplication.Repository, payments payment.Repository, bills bill.Repository, openings openingpayable.Repository, notes debitnote.Repository, now func() time.Time, newID func() creditapplication.ID) ApplyCreditHandler {
+	if parties == nil {
+		panic("command: NewApplyCreditHandler parties is required")
+	}
 	if now == nil || newID == nil {
 		panic("command: NewApplyCreditHandler now and newID are required")
 	}

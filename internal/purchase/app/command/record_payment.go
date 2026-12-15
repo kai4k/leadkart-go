@@ -66,6 +66,9 @@ type RecordPaymentHandler struct {
 
 // NewRecordPaymentHandler wires the handler; now, newID and newAppID are required.
 func NewRecordPaymentHandler(uow pg.TenantUnitOfWork, money MoneyLocker, parties TargetPartyReader, payments payment.Repository, apps creditapplication.Repository, bills bill.Repository, openings openingpayable.Repository, suppliers supplier.Repository, cash CashLedger, numbers docnumber.Allocator, now func() time.Time, newID func() payment.ID, newAppID func() creditapplication.ID) RecordPaymentHandler {
+	if parties == nil {
+		panic("command: NewRecordPaymentHandler parties is required")
+	}
 	if newID == nil || newAppID == nil {
 		panic("command: NewRecordPaymentHandler newID and newAppID required")
 	}
