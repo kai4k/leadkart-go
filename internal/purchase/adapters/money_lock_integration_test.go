@@ -20,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
@@ -334,4 +335,90 @@ func TestMoneyLock_AMoneyWriteNeverWaitsForASupplierEdit(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, <-editDone)
 	require.Equal(t, int64(5_000), b.owed(x))
+}
+
+// pausingOpenings is an opening payable repository whose writer stops before it locks the opening named pauseAt: it
+// hands its backend pid to held (the rows it locked before stay held) and goes on once resume closes.
+type pausingOpenings struct {
+	openingpayable.Repository
+	pauseAt openingpayable.ID
+	held    chan<- uint32
+	resume  <-chan struct{}
+}
+
+func (r pausingOpenings) UpdateByID(ctx context.Context, tid tenant.ID, id openingpayable.ID, fn func(*openingpayable.OpeningPayable) (bool, error)) error {
+	if id == r.pauseAt {
+		tx, ok := pg.TxFromContext(ctx)
+		if !ok {
+			return errors.New("pausingOpenings: no transaction on the context")
+		}
+		r.held <- tx.Conn().PgConn().PID()
+		select { // a test that dies first cancels ctx, which rolls the transaction back
+		case <-r.resume:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return r.Repository.UpdateByID(ctx, tid, id, fn)
+}
+
+// openingBillOn posts an opening bill of b's supplier dated on, owing open, numbered number ("" for one imported
+// without its number).
+func (b openingBooks) openingBillOn(number string, on time.Time, open int64) openingpayable.ID {
+	b.t.Helper()
+	o, err := openingpayable.New(openingpayable.NewInput{ID: openingpayable.ID(ids.NewV7().String()), TenantID: b.tid, SupplierID: b.supplier.String(),
+		Kind: openingpayable.KindBill, Number: number, BillDate: on, TermsDays: 30, OpenPaise: open, ImportID: ids.NewV7().String(), Actor: b.actor,
+		Now: time.Now().UTC()})
+	require.NoError(b.t, err)
+	require.NoError(b.t, b.openings.AddMany(b.t.Context(), b.tid, []*openingpayable.OpeningPayable{o}))
+	return o.ID()
+}
+
+// M2 (lane A review): a number fill that duplicates another opening of the supplier never waits for a money write.
+// Writer W applies a payment to O1 (numbered SB-1) and then O2 (numberless, same date), and is held before O2. The
+// fill gives O2 the number SB-1. It is refused duplicate from an unlocked read before it takes O2, so it holds
+// nothing and waits for nothing; W then settles O2 and commits. Were O2 locked first, the fill's write would wait on
+// the unique index for W's rewrite of O1 while W waited for O2: 40P01.
+func TestMoneyLock_ADuplicateNumberFillNeverWaitsForAMoneyWrite(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	pool := purchasePool(t)
+	on := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
+	o1, o2 := b.openingBillOn("SB-1", on, 30_000), b.openingBillOn("", on, 30_000)
+	p := b.paidAdvance(10_000)
+
+	held, resume, wDone := make(chan uint32, 1), make(chan struct{}), make(chan error, 1)
+	go func() {
+		w := command.NewApplyCreditHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewCreditApplicationRepository(pool, b.tx),
+			adapters.NewPaymentRepository(pool, b.tx), adapters.NewBillRepository(pool, b.tx),
+			pausingOpenings{Repository: b.openings, pauseAt: o2, held: held, resume: resume}, adapters.NewDebitNoteRepository(pool, b.tx),
+			time.Now, newApplicationID)
+		wDone <- w.Handle(ctx, b.applyPayment(p,
+			creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: o1.String(), AmountPaise: 1_000},
+			creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: o2.String(), AmountPaise: 1_000}))
+	}()
+	var holder uint32
+	select {
+	case holder = <-held:
+	case err := <-wDone:
+		t.Fatalf("writer W ended before it reached O2: %v", err)
+	}
+
+	fEnded, fDone := make(chan struct{}), make(chan error, 1)
+	go func() {
+		err := command.NewFillOpeningPayableNumberHandler(b.openings, time.Now).Handle(ctx,
+			command.FillOpeningPayableNumberCommand{TenantID: b.tid, OpeningPayableID: o2, Number: "SB-1"})
+		close(fEnded)
+		fDone <- err
+	}()
+	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), "%", holder, fEnded)
+	close(resume)
+	errF, errW := <-fDone, <-wDone
+
+	require.False(t, pg.IsDeadlock(errF), "the fill was aborted as a deadlock victim: %v", errF)
+	require.False(t, pg.IsDeadlock(errW), "writer W was aborted as a deadlock victim: %v", errW)
+	require.ErrorIs(t, queued, pgtest.ErrWriterProceeded, "the fill must never wait for the money write")
+	require.ErrorIs(t, errF, openingpayable.ErrDuplicate)
+	require.NoError(t, errW)
+	require.Equal(t, int64(29_000), b.openingOwed(o2))
 }

@@ -220,3 +220,29 @@ func TestDebitNoteOutcomes_LockTheSupplierFirst(t *testing.T) {
 		require.Equal(t, []string{"money " + sup, "note " + id.String(), "bill " + b.String()}, log.locks)
 	})
 }
+
+// A number fill that another opening bill of the supplier holds on that date is refused from an unlocked read, before
+// the entry is locked: a non-money write on a money row never waits on the unique index while it holds the row.
+func TestFillOpeningPayableNumber_RefusesADuplicateBeforeItsLock(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := newID()
+	billOf := func(number string) openingpayable.ID {
+		o, err := openingpayable.New(openingpayable.NewInput{ID: openingpayable.ID(newID()), TenantID: w.tenantID, SupplierID: sup,
+			Kind: openingpayable.KindBill, Number: number, BillDate: billedOn, OpenPaise: 9000, ImportID: newID(), Actor: w.actor, Now: fixedNow})
+		require.NoError(t, err)
+		require.NoError(t, w.openings.AddMany(t.Context(), w.tenantID, []*openingpayable.OpeningPayable{o}))
+		return o.ID()
+	}
+	billOf("SB-1")
+	gap := billOf("")
+	log := &lockLog{}
+	h := command.NewFillOpeningPayableNumberHandler(recordingOpenings{w.openings, log}, clock)
+
+	err := h.Handle(t.Context(), command.FillOpeningPayableNumberCommand{TenantID: w.tenantID, OpeningPayableID: gap, Number: " SB-1 "})
+	require.ErrorIs(t, err, openingpayable.ErrDuplicate)
+	require.Empty(t, log.locks, "the duplicate is refused before the entry's lock")
+
+	require.NoError(t, h.Handle(t.Context(), command.FillOpeningPayableNumberCommand{TenantID: w.tenantID, OpeningPayableID: gap, Number: "SB-2"}))
+	require.Equal(t, []string{"opening " + gap.String()}, log.locks)
+}
