@@ -276,8 +276,11 @@ func TestCreditReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	// every table the gated statements read, so the gate plans on its own statistics whatever ran before it (the
+	// orders were once left out: the invoice refresh joins its order, and after another gate gave orders.orders back
+	// analysed and empty, its custom plan read the order by a Seq Scan of no pages)
 	tables := []string{"orders.credit_applications", "orders.advance_refunds", "orders.receivables", "orders.opening_receivables", "orders.invoices",
-		"orders.payments", "orders.credit_notes", "orders.write_offs", "orders.cheques", "orders.cheque_allocations", "orders.cheque_returns"}
+		"orders.orders", "orders.payments", "orders.credit_notes", "orders.write_offs", "orders.cheques", "orders.cheque_allocations", "orders.cheque_returns"}
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
 	var give []pgtest.Rows
 	for _, table := range tables {
@@ -297,6 +300,13 @@ func TestCreditReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 		        grand_total_paise, issued_at, issued_by_membership_id, terms_days, due_on, company_state_code, place_of_supply, round_off_rule)
 		   SELECT md5($1::text || 'inv' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'ord' || g)::uuid, 'invoice', '2026-27', g + 1,
 		          'INV/' || g, 1000, 0, 1000, now() - (g || ' minutes')::interval, gen_random_uuid(), 30, current_date + 30, '29', '29', false
+		   FROM generate_series(0, 29999) g`,
+		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise,
+		        grand_total_paise, number_seq, invoice_id, confirmed_at, packed_at, invoiced_at, created_at, created_by_membership_id,
+		        seller_membership_id, company_state_code, place_of_supply, round_off_rule)
+		   SELECT md5($1::text || 'ord' || g)::uuid, md5($1::text || (g % 5))::uuid, gen_random_uuid(), md5($1::text || 'c' || (g % 400))::uuid,
+		          'invoiced', '[]'::jsonb, 1000, 0, 1000, g + 1, md5($1::text || 'inv' || g)::uuid, now() - interval '3 days',
+		          now() - interval '2 days', now() - interval '1 day', now() - interval '4 days', gen_random_uuid(), gen_random_uuid(), '29', '29', false
 		   FROM generate_series(0, 29999) g`,
 		`INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise,
 		        credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)

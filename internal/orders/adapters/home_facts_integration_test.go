@@ -240,7 +240,7 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 	// the rows, their pages and their statistics go back: a deleted row's page is still priced by the next plan gate
 	seeded := pgtest.Rows{Where: "tenant_id = $1::uuid OR tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)", Args: []any{tid.String()}}
 	var giveBack []pgtest.Rows
-	for _, table := range []string{"orders.receivables", "orders.sales_ledger", "orders.payments", "orders.invoices", "orders.orders"} {
+	for _, table := range []string{"orders.target_plan_lines", "orders.target_plans", "orders.receivables", "orders.sales_ledger", "orders.payments", "orders.invoices", "orders.orders"} {
 		seeded.Table = table
 		giveBack = append(giveBack, seeded)
 	}
@@ -248,7 +248,10 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 	// small company has payments as it has orders, so both tables carry the tail: a tail on the orders alone priced the
 	// company at a few orders beside thousands of payments, a lopsided estimate no real table has.
 	tail := pgtest.Tail{Seed: "ht", From: 1, To: 5000, Each: 1, Like: tid.String()}
-	tailed := []string{"orders.orders", "orders.payments"}
+	// The sales targets' tables are seeded too (every table a gated statement reads is the gate's own): they were once
+	// left out, and the target reads passed only while those tables had never been analysed (the 10-page default made
+	// their indexes cheapest); analysed empty, a Seq Scan of no pages won.
+	tailed := []string{"orders.orders", "orders.payments", "orders.target_plans", "orders.target_plan_lines"}
 	for _, table := range tailed {
 		giveBack = append(giveBack, tail.Rows(table))
 	}
@@ -304,6 +307,17 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		        CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, md5('gm')::uuid, date '2025-09-01' + (g % 150)
 		 FROM (SELECT $1::uuid AS id, 5000 AS n UNION ALL SELECT md5('go' || k)::uuid, 300 FROM generate_series(1, 20) k) c
 		 CROSS JOIN LATERAL generate_series(1, c.n) g`,
+		// the sales targets of the company's 30 sellers and every other company's, a year of months each: half set
+		// as a value, half as product lines (three a plan)
+		`INSERT INTO orders.target_plans (tenant_id, id, membership_id, period, value_paise, version, updated_by, updated_at, created_by_membership_id)
+		 SELECT c.id, md5(c.id::text || 'tp' || m || '-' || p)::uuid, md5('gs' || m)::uuid,
+		        to_char(date '2025-10-01' + p * interval '1 month', 'YYYY-MM'), CASE WHEN m % 2 = 0 THEN 500000 END, 1, md5('gm')::uuid, now(), md5('gm')::uuid
+		 FROM (SELECT $1::uuid AS id UNION ALL SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k) c
+		 CROSS JOIN generate_series(0, 29) m CROSS JOIN generate_series(0, 11) p`,
+		`INSERT INTO orders.target_plan_lines (tenant_id, plan_id, product_id, quantity, created_by_membership_id)
+		 SELECT tp.tenant_id, tp.id, md5('gp' || j)::uuid, 10, md5('gm')::uuid
+		 FROM orders.target_plans tp CROSS JOIN generate_series(0, 2) j
+		 WHERE (tp.tenant_id = $1::uuid OR tp.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)) AND tp.value_paise IS NULL`,
 	} {
 		var args []any
 		if strings.Contains(stmt, "$1") {
@@ -315,7 +329,7 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		_, err = owner.Exec(ctx, stmt, args...)
 		require.NoError(t, err, stmt)
 	}
-	for _, table := range []string{"orders.orders", "orders.payments", "orders.invoices", "orders.receivables", "orders.sales_ledger"} {
+	for _, table := range []string{"orders.orders", "orders.payments", "orders.invoices", "orders.receivables", "orders.sales_ledger", "orders.target_plans", "orders.target_plan_lines"} {
 		_, err = owner.Exec(ctx, "ANALYZE "+table)
 		require.NoError(t, err)
 	}

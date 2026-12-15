@@ -100,10 +100,21 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 	// plan, not the invoice graph, is under test) and given back after. With five companies a company was a
 	// fifth of the table, and once the statistics were gathered (as the owner, below) the generic plan's
 	// one-row estimate priced a scan of the whole table under a walk of the company's open receivables.
+	//
+	// The gate owns the statistics of every table the statement reads: the receivables and the opening entries
+	// (orders.opening_receivables, read by key for the numberless rows), beside a tail of 5,000 small companies,
+	// analysed by SeedTail and given back with their statistics. It once seeded no opening entry and passed only
+	// while that table had never been analysed (the 10-page default made a probe of its key cheapest); after any
+	// earlier gate gave the table back analysed and empty, a Seq Scan of no pages priced at 0 replaced the probe.
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receivables", Where: "tenant_id IN (SELECT md5('rl' || g)::uuid FROM generate_series(0, 59) g)"})
+	tail := pgtest.Tail{Seed: "rl", From: 60, To: 5059, Each: 1, Like: pgtest.Company("rl", 0)}
+	sharedPG.GiveBack(t,
+		pgtest.Rows{Table: "orders.receivables", Where: "tenant_id IN (SELECT md5('rl' || g)::uuid FROM generate_series(0, 59) g)"},
+		tail.Rows("orders.receivables"),
+		pgtest.Rows{Table: "orders.opening_receivables", Where: "tenant_id IN (SELECT md5('rl' || g)::uuid FROM generate_series(0, 59) g)"},
+		tail.Rows("orders.opening_receivables"))
 	_, err = owner.Exec(t.Context(), `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(t.Context(), `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
@@ -125,10 +136,10 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 		       CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
 		FROM generate_series(1, 300000) g`)
 	require.NoError(t, err)
-	// as the owner: the application role does not own the table, and PostgreSQL skips its ANALYZE with
-	// only a warning, which leaves the plan to whatever statistics an earlier test left behind
-	_, err = owner.Exec(t.Context(), `ANALYZE orders.receivables`)
-	require.NoError(t, err)
+	seedOpeningEntries(t, owner, "rl", 60)
+	// and analysed, as the owner: the application role does not own the tables, and PostgreSQL skips its
+	// ANALYZE with only a warning, which leaves the plan to whatever statistics an earlier test left behind
+	pgtest.SeedTail(t, owner, tail, "orders.receivables", "orders.opening_receivables")
 	// the company rl1 (g % 60 = 1), its customers cl1, cl61, ... (g % 4000 for g = 1, 61, ...), and the seed's today
 	var tid string
 	var today time.Time
@@ -181,4 +192,28 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 			requireIndexWalk(t, plan, c.index, bound, c.sorts, append([]string{"idx_orders_receivables_openings"}, c.also...)...)
 		})
 	}
+}
+
+// seedOpeningEntries posts, through the owner's connection (session_replication_role = replica), the opening
+// entry (orders.opening_receivables) of every opening receivable a plan gate seeded for the companies
+// md5(seed || g), g in [0, companies): the projection never holds an opening row without its entry, so a gate
+// that seeds the rows seeds the entries, and the statement's probe of an entry's key is planned on the table
+// production has. Each entry takes its row's id, company, customer, number, due date and amount: an opening
+// credit is an advance on account (no terms), the first numberless row of a customer is its ledger difference,
+// the rest are bills of 30 days. The caller analyses the table (SeedTail) and gives it back.
+func seedOpeningEntries(t *testing.T, owner *pgx.Conn, seed string, companies int) {
+	t.Helper()
+	_, err := owner.Exec(t.Context(), `INSERT INTO orders.opening_receivables (id, tenant_id, customer_lead_id, kind, number, bill_date, due_on,
+			terms_days, open_paise, import_id, created_at, created_by_membership_id)
+		SELECT r.opening_receivable_id, r.tenant_id, r.customer_lead_id,
+		       CASE WHEN r.billed_paise < 0 THEN 'on_account'
+		            WHEN r.invoice_number = '' AND row_number() OVER (PARTITION BY r.tenant_id, r.customer_lead_id
+		                                                              ORDER BY r.invoice_number, r.due_on, r.document_id) = 1 THEN 'difference'
+		            ELSE 'bill' END,
+		       r.invoice_number, r.due_on - CASE WHEN r.billed_paise < 0 THEN 0 ELSE 30 END, r.due_on,
+		       CASE WHEN r.billed_paise < 0 THEN 0 ELSE 30 END, r.billed_paise, gen_random_uuid(), now(), gen_random_uuid()
+		FROM   orders.receivables r
+		WHERE  r.tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, $2::int - 1) g)
+		AND    r.opening_receivable_id IS NOT NULL`, seed, companies)
+	require.NoError(t, err)
 }

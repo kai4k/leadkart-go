@@ -140,17 +140,27 @@ func TestDepositSlipList_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one deposit slip
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one deposit slip.
+	// The gate owns the statistics of both tables the statement reads: the slips and their cheques (three a slip),
+	// counted per slip by key. It once seeded no cheque and passed only while orders.deposit_slip_cheques had never
+	// been analysed (the 10-page default made the key probe cheapest); analysed empty, a Seq Scan of no pages won.
 	tail := pgtest.Tail{Seed: "ds", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ds", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.deposit_slips", Where: "tenant_id IN (SELECT md5('ds' || g)::uuid FROM generate_series(0, 4) g)"},
-		tail.Rows("orders.deposit_slips"))
+	cheques := pgtest.Tail{Seed: "ds", From: 5, To: 5004, Each: 3, Like: pgtest.Company("ds", 0)}
+	seeded := "tenant_id IN (SELECT md5('ds' || g)::uuid FROM generate_series(0, 4) g)"
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.deposit_slip_cheques", Where: seeded}, cheques.Rows("orders.deposit_slip_cheques"),
+		pgtest.Rows{Table: "orders.deposit_slips", Where: seeded}, tail.Rows("orders.deposit_slips"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.deposit_slips (id, tenant_id, number_seq, bank_account_id, bank_label, state, deposit_on, created_by_membership_id, created_at, updated_at)
-		SELECT gen_random_uuid(), md5('ds' || (g % 5))::uuid, g, gen_random_uuid(), 'HDFC', 'draft', NULL, gen_random_uuid(), now() - (g || ' minutes')::interval, now()
+		SELECT md5('ds-s' || g)::uuid, md5('ds' || (g % 5))::uuid, g, gen_random_uuid(), 'HDFC', 'draft', NULL, gen_random_uuid(), now() - (g || ' minutes')::interval, now()
 		FROM generate_series(1, 100000) g`)
 	require.NoError(t, err)
-	pgtest.SeedTail(t, owner, tail, "orders.deposit_slips") // and analysed
+	_, err = owner.Exec(ctx, `INSERT INTO orders.deposit_slip_cheques (tenant_id, slip_id, cheque_id, amount_paise, draft, created_by_membership_id)
+		SELECT md5('ds' || (g % 5))::uuid, md5('ds-s' || g)::uuid, md5('ds-c' || g || '-' || k)::uuid, 35000, true, gen_random_uuid()
+		FROM generate_series(1, 100000) g CROSS JOIN generate_series(1, 3) k`)
+	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, tail, "orders.deposit_slips")           // and analysed
+	pgtest.SeedTail(t, owner, cheques, "orders.deposit_slip_cheques") // and analysed
 	var tid uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ds1')::uuid`).Scan(&tid))
 

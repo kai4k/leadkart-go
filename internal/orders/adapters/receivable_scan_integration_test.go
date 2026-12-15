@@ -166,8 +166,14 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 	// the seeded rows and pages go back: the Home's plan gates share the table
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one receivable
 	tail := pgtest.Tail{Seed: "rs", From: 5, To: 5004, Each: 1, Like: pgtest.Company("rs", 0)}
+	// and the opening entries (orders.opening_receivables), read by key for an opening row without a number: the
+	// gate owns their statistics too. It once seeded none and passed only while that table had never been
+	// analysed (the 10-page default made the key probe cheapest); after an earlier gate gave the table back
+	// analysed and empty, a Seq Scan of no pages priced at 0 replaced the probe.
 	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receivables", Where: `tenant_id IN (SELECT md5('rs' || g)::uuid FROM generate_series(0, 4) g)`},
-		tail.Rows("orders.receivables"))
+		tail.Rows("orders.receivables"),
+		pgtest.Rows{Table: "orders.opening_receivables", Where: `tenant_id IN (SELECT md5('rs' || g)::uuid FROM generate_series(0, 4) g)`},
+		tail.Rows("orders.opening_receivables"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
@@ -186,7 +192,8 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 		       CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
 		FROM generate_series(1, 25000) g`)
 	require.NoError(t, err)
-	pgtest.SeedTail(t, owner, tail, "orders.receivables") // and analysed
+	seedOpeningEntries(t, owner, "rs", 5)
+	pgtest.SeedTail(t, owner, tail, "orders.receivables", "orders.opening_receivables") // and analysed
 	var tid uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('rs1')::uuid`).Scan(&tid))
 
