@@ -192,7 +192,7 @@ func (h MintCreditNoteHandler) Handle(ctx context.Context, cmd MintCreditNoteCom
 		if err := h.money.LockMoney(ctx, cmd.TenantID, o.CustomerLeadID().String()); err != nil {
 			return fmt.Errorf("lock the customer's money: %w", err)
 		}
-		result, err = mintCreditNoteInTx(ctx, h.deps, cmd)
+		result, err = mintCreditNoteInTx(ctx, h.deps, cmd, inv)
 		return err
 	})
 	if err != nil {
@@ -209,19 +209,20 @@ func checkMintKind(kind string) error {
 	return nil
 }
 
-// mintCreditNoteInTx mints a credit or cancellation note inside the transaction on ctx, which holds the invoice
-// customer's money lock: the notes it lists include every one committed before the lock, so each line and the whole
-// note are judged against what the invoice still stands for. The number is allocated after every check.
-func mintCreditNoteInTx(ctx context.Context, d MintCreditNoteDeps, cmd MintCreditNoteCommand) (MintCreditNoteResult, error) {
+// mintCreditNoteInTx mints a credit or cancellation note on inv (cmd.InvoiceID, read by the caller: an issued invoice
+// never changes, so the read that named the customer to lock is the one the note is priced against) inside the
+// transaction on ctx, which holds the invoice customer's money lock: the notes it lists include every one committed
+// before the lock, so each line and the whole note are judged against what the invoice still stands for. The number is
+// allocated after every check.
+func mintCreditNoteInTx(ctx context.Context, d MintCreditNoteDeps, cmd MintCreditNoteCommand, inv *invoice.Invoice) (MintCreditNoteResult, error) {
 	if err := checkMintKind(cmd.Kind); err != nil {
 		return MintCreditNoteResult{}, err
 	}
 	kind := invoicenumber.Kind(cmd.Kind)
-	now := d.Now().UTC()
-	inv, err := d.Invoices.GetByID(ctx, cmd.TenantID, cmd.InvoiceID)
-	if err != nil {
-		return MintCreditNoteResult{}, fmt.Errorf("load invoice: %w", err)
+	if inv.ID() != cmd.InvoiceID {
+		return MintCreditNoteResult{}, fmt.Errorf("credit note for invoice %s priced against invoice %s", cmd.InvoiceID, inv.ID())
 	}
+	now := d.Now().UTC()
 	existing, err := d.CreditNotes.ListByInvoice(ctx, cmd.TenantID, inv.ID())
 	if err != nil {
 		return MintCreditNoteResult{}, fmt.Errorf("list notes: %w", err)

@@ -1,6 +1,7 @@
 package command_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -271,4 +272,35 @@ func TestRecordPayment_UnknownOrderIsRefusedAndWritesNothing(t *testing.T) {
 		require.ErrorIs(t, err, order.ErrNotFound, name)
 	}
 	require.Empty(t, payments.Store)
+}
+
+// countingInvoices counts the invoice reads by id.
+type countingInvoices struct {
+	*invoicetest.FakeRepository
+	reads int
+}
+
+func (c *countingInvoices) GetByID(ctx context.Context, tid tenant.ID, id invoice.ID) (*invoice.Invoice, error) {
+	c.reads++
+	return c.FakeRepository.GetByID(ctx, tid, id)
+}
+
+// Task 3 review M4: a credit note reads its invoice once: the read that names the customer to lock is the one the note
+// is priced against (an invoice never changes once issued).
+func TestMintCreditNote_ReadsTheInvoiceOnce(t *testing.T) {
+	t.Parallel()
+	tid := tenant.ID(uuid.NewString())
+	invoices := &countingInvoices{FakeRepository: invoicetest.NewFakeRepository()}
+	orders := ordertest.NewFakeRepository()
+	alloc := invoicenumbertest.NewFakeAllocator()
+	inv := seedInvoice(t, invoices.FakeRepository, orders, alloc, tid, 100000)
+	mint := command.NewMintCreditNoteHandler(fakeUoW{}, &fakeMoneyLock{}, orders, command.MintCreditNoteDeps{
+		CreditNotes: creditnotetest.NewFakeRepository(), Invoices: invoices, Allocator: alloc, Now: now, NewCreditNoteID: cnID,
+	})
+	_, err := mint.Handle(t.Context(), command.MintCreditNoteCommand{
+		TenantID: tid, InvoiceID: inv.ID(), Kind: "credit_note", Reason: "return",
+		Lines: []creditnote.LineRequest{{Line: 0, TaxablePaise: 500}}, IssuedByMembership: membership.ID(uuid.NewString()),
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, invoices.reads)
 }
