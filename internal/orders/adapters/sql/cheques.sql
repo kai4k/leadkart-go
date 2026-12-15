@@ -16,12 +16,15 @@ INSERT INTO orders.cheques (
 );
 
 -- name: GetChequeForUpdate :one
+-- The cheque row (C), taken under its customer's money lock. FOR NO KEY UPDATE: no cheque writer changes a key a foreign key
+-- can use (UpdateChequeState writes the state and dates; uq_orders_cheques_active_number is partial), so a payment,
+-- allocation or return naming the cheque (FOR KEY SHARE) never waits for its writer, while two writers still queue.
 SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
        drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,
        bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
 FROM orders.cheques
 WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
-FOR    UPDATE;
+FOR    NO KEY UPDATE;
 
 -- name: ListChequesByIDs :many
 -- The named cheques, unlocked, in id order: a deposit slip reads its cheques' customers in one batch to take their money

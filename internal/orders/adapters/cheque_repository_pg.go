@@ -204,7 +204,7 @@ func (r *ChequeRepository) ListByIDs(ctx context.Context, tenantID tenant.ID, id
 	return out, err
 }
 
-// UpdateByID loads the cheque FOR UPDATE, runs fn and persists on (true, nil).
+// UpdateByID loads the cheque FOR NO KEY UPDATE (GetChequeForUpdate), runs fn and persists on (true, nil).
 func (r *ChequeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id cheque.ID, fn func(*cheque.Cheque) (bool, error)) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.updateOnTx(ctx, tx, tenantID, id, fn)

@@ -117,7 +117,7 @@ SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, 
        bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
 FROM orders.cheques
 WHERE  tenant_id = $1 AND id = $2
-FOR    UPDATE
+FOR    NO KEY UPDATE
 `
 
 type GetChequeForUpdateParams struct {
@@ -125,6 +125,9 @@ type GetChequeForUpdateParams struct {
 	ID       pgtype.UUID
 }
 
+// The cheque row (C), taken under its customer's money lock. FOR NO KEY UPDATE: no cheque writer changes a key a foreign key
+// can use (UpdateChequeState writes the state and dates; uq_orders_cheques_active_number is partial), so a payment,
+// allocation or return naming the cheque (FOR KEY SHARE) never waits for its writer, while two writers still queue.
 func (q *Queries) GetChequeForUpdate(ctx context.Context, arg GetChequeForUpdateParams) (OrdersCheque, error) {
 	row := q.db.QueryRow(ctx, getChequeForUpdate, arg.TenantID, arg.ID)
 	var i OrdersCheque

@@ -4,8 +4,8 @@
 // arch-test:sql-contract — the customer's money lock (P) and the order's row lock (O) on real Postgres: who waits for
 // whom, the receivable refresh's lock check, and the invoice's receivable opened by event.
 // arch-test:raw-sql-justified — seeds applied columns on a receivable as the schema owner (their writer arrives in plan 2
-// Task 5), holds an order row lock with a bare statement, and takes a money lock outside the MoneyLocker (the lock check
-// must ask Postgres then).
+// Task 5), seeds a pending write-off request as the schema owner, holds a row lock with a bare statement, and takes a
+// money lock outside the MoneyLocker (the lock check must ask Postgres then).
 
 package adapters_test
 
@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -787,4 +789,61 @@ func underOrderMoneyLock(t *testing.T, tx *pg.Transactor, tid tenant.ID, orderID
 		}
 		return fn(ctx)
 	})
+}
+
+// Task 3 review, optional hardening (ruled in): a cheque, a deposit slip and an approval request are locked FOR NO KEY
+// UPDATE, as an order is. No writer of those rows changes a key a foreign key can use (their updates write the state,
+// dates and decision columns; the unique indexes on them are partial, which a foreign key never uses), so a foreign-key
+// insert naming a locked row (a payment, allocation or return of a cheque, a slip's cheque line, a write-off of its
+// request), which takes FOR KEY SHARE, never waits for the writer: the self-wait of a second connection is impossible
+// by construction. Two writers of the same row still queue.
+func TestMoneyLock_ChequeSlipAndApprovalRowLocksLetForeignKeysThrough(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o, inv := b.invoicedAndOpen(lead)
+	chq := b.cheque(lead, false, o)
+	bank := uuid.NewString()
+	create, _, _ := b.slips(b.tx, bank)
+	slip, err := create.Handle(b.ctx, command.CreateDepositSlipCommand{TenantID: b.tid, BankAccountID: bank, ChequeIDs: []string{chq.String()}, By: b.actor})
+	require.NoError(t, err)
+	approvalID := uuid.NewString()
+	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
+	_, err = owner.Exec(b.ctx, `INSERT INTO orders.approval_requests (id, tenant_id, kind, order_id, invoice_id, requested_value,
+		limit_at_request, created_by_membership_id, requester_rank, reason, state, created_at, subject_ref, customer_lead_id)
+		VALUES ($1, $2, 'write_off', $3, $4, 800, 500, $5, 50, 'short payment on delivery', 'pending', now(), 'SO-1', $6)`,
+		approvalID, b.tid.String(), o.ID().String(), inv.ID().String(), b.actor.String(), lead)
+	require.NoError(t, err)
+
+	for _, row := range []struct{ file, lock, table, id string }{
+		{"sql/cheques.sql", "GetChequeForUpdate", "orders.cheques", chq.String()},
+		{"sql/deposit_slips.sql", "GetDepositSlipForUpdate", "orders.deposit_slips", slip.String()},
+		{"sql/approval_requests.sql", "GetApprovalRequestForUpdate", "orders.approval_requests", approvalID},
+	} {
+		// arch-test:serial — each row's writer, probe and second writer hold locks on the shared container one after the other
+		t.Run(row.lock, func(t *testing.T) {
+			lock := pgtest.ShippedStatement(t, row.file, row.lock)
+			begin := func() pgx.Tx {
+				tx, err := b.pool.Begin(b.ctx)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(b.ctx)) })
+				rlstest.SetSessionTenant(t, b.ctx, tx, b.tid.String())
+				_, err = tx.Exec(b.ctx, "SET LOCAL lock_timeout = '200ms'")
+				require.NoError(t, err)
+				return tx
+			}
+			writer := begin()
+			_, err := writer.Exec(b.ctx, lock.SQL, b.tid.String(), row.id)
+			require.NoError(t, err)
+
+			_, err = begin().Exec(b.ctx, `SELECT 1 FROM `+row.table+` WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE`, b.tid.String(), row.id)
+			require.NoError(t, err, "a foreign-key check naming the row must not wait for its writer")
+
+			_, err = begin().Exec(b.ctx, lock.SQL, b.tid.String(), row.id)
+			var pgErr *pgconn.PgError
+			require.ErrorAs(t, err, &pgErr, "a second writer of the same row waits for the first")
+			require.Equal(t, "55P03", pgErr.Code, "lock_not_available")
+		})
+	}
 }
