@@ -546,3 +546,107 @@ func found[T any](_ T, err error) int { // arch-test:bare-any-generic — a read
 	}
 	return 1
 }
+
+// pausingNotes is a debit note repository whose writer stops before it locks a note: it hands its backend pid to held
+// (the locks it took before stay held) and goes on once resume closes.
+type pausingNotes struct {
+	debitnote.Repository
+	held   chan<- uint32
+	resume <-chan struct{}
+}
+
+func (r pausingNotes) UpdateByID(ctx context.Context, tid tenant.ID, id debitnote.ID, fn func(*debitnote.DebitNote) (bool, error)) error {
+	tx, ok := pg.TxFromContext(ctx)
+	if !ok {
+		return errors.New("pausingNotes: no transaction on the context")
+	}
+	r.held <- tx.Conn().PgConn().PID()
+	select { // a test that dies first cancels ctx, which rolls the transaction back
+	case <-r.resume:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return r.Repository.UpdateByID(ctx, tid, id, fn)
+}
+
+// M7 (lane A review): Inventory's no to a goods return (FailDebitNote) and an apply that names that pending note as
+// its source, in either order. Both take the supplier's money lock before the note, so the second queues on it and
+// neither is a deadlock victim: the failure commits, and the apply finds no credit (source_not_credit). Were the note
+// locked before the money lock, the failure would hold the note and wait for the lock while the apply held the lock
+// and waited for the note.
+func TestMoneyLock_ADebitNoteFailureAndAnApplyOfItQueue(t *testing.T) {
+	for _, failFirst := range []bool{true, false} {
+		name := "the apply first"
+		if failFirst {
+			name = "the failure first"
+		}
+		// arch-test:serial — integration tests on the shared container are serial (TD1b); each case stands its own company
+		t.Run(name, func(t *testing.T) {
+			b := newOpeningBooks(t)
+			ctx := t.Context()
+			pool := purchasePool(t)
+			notes := adapters.NewDebitNoteRepository(pool, b.tx)
+			note, err := debitnote.New(debitnote.NewInput{ID: debitnote.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor,
+				SupplierID: b.supplier.String(), Reason: debitnote.ReasonExpired, Now: creditNow(),
+				Lines: []debitnote.LineInput{{ProductID: ids.NewV7().String(), BatchID: ids.NewV7().String(), Qty: 2, RatePaise: 1_000}}})
+			require.NoError(t, err)
+			require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return notes.Add(ctx, note) }))
+			x := b.billOwing(1, 8_000)
+			fail := func(uow pg.TenantUnitOfWork, repo debitnote.Repository) error {
+				return command.NewFailDebitNoteHandler(uow, adapters.NewSupplierMoneyLock(pool), repo, adapters.NewBillRepository(pool, b.tx), time.Now).
+					Handle(ctx, command.FailDebitNoteCommand{TenantID: b.tid, NoteID: note.ID(),
+						Failure: debitnote.Failure{Code: debitnote.FailureNotQuarantined, BatchID: note.Lines()[0].BatchID}})
+			}
+			apply := func(repo debitnote.Repository) error {
+				return command.NewApplyCreditHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewTargetPartyReader(pool, b.tx),
+					adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx), adapters.NewBillRepository(pool, b.tx),
+					b.openings, repo, time.Now, newApplicationID).
+					Handle(ctx, command.ApplyCreditCommand{TenantID: b.tid, Author: creditapplication.Author{MembershipID: b.actor}, PartyID: b.supplier.String(),
+						SourceKind: creditapplication.SourceDebitNote, SourceID: note.ID().String(), Today: creditNow().AddDate(0, 0, 1), Lines: []creditapplication.Line{toBillLine(x, 1_000)}})
+			}
+
+			held, release := make(chan uint32, 1), make(chan struct{})
+			firstDone, secondDone, proceeded := make(chan error, 1), make(chan error, 1), make(chan struct{})
+			go func() {
+				if failFirst {
+					firstDone <- fail(holdingUoW{tx: b.tx, holder: held, release: release}, notes)
+				} else {
+					firstDone <- apply(pausingNotes{Repository: notes, held: held, resume: release})
+				}
+			}()
+			var pid uint32
+			select {
+			case pid = <-held:
+			case err := <-firstDone:
+				t.Fatalf("the first writer ended before it held the supplier's money lock: %v", err)
+			}
+			go func() {
+				var err error
+				if failFirst {
+					err = apply(notes)
+				} else {
+					err = fail(b.tx, notes)
+				}
+				close(proceeded)
+				secondDone <- err
+			}()
+			queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), queuedOnMoneyLock, pid, proceeded)
+			close(release)
+			errFirst, errSecond := <-firstDone, <-secondDone
+			errFail, errApply := errFirst, errSecond
+			if !failFirst {
+				errFail, errApply = errSecond, errFirst
+			}
+
+			require.False(t, pg.IsDeadlock(errFail), "the failure was aborted as a deadlock victim: %v", errFail)
+			require.False(t, pg.IsDeadlock(errApply), "the apply was aborted as a deadlock victim: %v", errApply)
+			require.NoError(t, queued, "the second writer must queue on the supplier's money lock")
+			require.NoError(t, errFail)
+			require.ErrorIs(t, errApply, creditapplication.ErrSourceNotCredit)
+			got, err := notes.GetByID(ctx, b.tid, note.ID())
+			require.NoError(t, err)
+			require.Equal(t, debitnote.StatusFailed, got.Status())
+			require.Equal(t, int64(8_000), b.owed(x), "the refused apply wrote nothing")
+		})
+	}
+}
