@@ -114,7 +114,7 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	orderID := appr.OrderID
 
 	// Token payment → token_paid.
-	token := command.NewRecordTokenPaymentHandler(uow, orders, payments, now, payID)
+	token := command.NewRecordTokenPaymentHandler(uow, &fakeMoneyLock{}, orders, payments, now, payID)
 	require.NoError(t, token.Handle(ctx, command.RecordTokenPaymentCommand{
 		TenantID: tid, OrderID: orderID, Method: "upi", AmountPaise: 25000, RecordedByMembership: actor,
 	}))
@@ -139,7 +139,7 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	// Invoice → invoiced + gapless number.
 	invoiceOrder := command.NewInvoiceOrderHandler(uow, orders, invoices, alloc, invoiceDeps(stockFresh()), now, invID)
 	invRes, err := invoiceOrder.Handle(ctx, command.InvoiceOrderCommand{
-		TenantID: tid, OrderID: orderID, IssuedByMembership: actor,
+		TenantID: tid, OrderID: orderID, IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor},
 	})
 	require.NoError(t, err)
 	require.Equal(t, "INV/2026-27/00001", invRes.NumberDisplay)
@@ -242,12 +242,12 @@ func TestCompensateOrderCancellation(t *testing.T) {
 		}},
 		Totals:  quotation.Totals{SubtotalPaise: 90000, Tax: quotation.Tax{CGST: 8100, SGST: 8100}, GrandTotalPaise: 106200},
 		TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within,
-		IssuedAt: now(), IssuedByMembershipID: actor,
+		IssuedAt: now(), Issuer: invoice.Issuer{MembershipID: actor},
 	})
 	require.NoError(t, err)
 	require.NoError(t, invoices.Add(ctx, inv))
 
-	mint := command.NewMintCreditNoteHandler(uow, creditNotes, invoices, lockOrders, alloc, now, cnID)
+	mint := command.NewMintCreditNoteHandler(uow, &fakeMoneyLock{}, lockOrders, command.MintCreditNoteDeps{CreditNotes: creditNotes, Invoices: invoices, Allocator: alloc, Now: now, NewCreditNoteID: cnID})
 	h := command.NewCompensateOrderCancellationHandler(invoices, creditNotes, mint)
 
 	cmd := command.CompensateOrderCancellationCommand{
@@ -291,7 +291,7 @@ func TestMintCreditNote(t *testing.T) {
 	uow := fakeUoW{}
 	inv := seedInvoice(t, invoices, orders, alloc, tid, 100800)
 
-	res, err := command.NewMintCreditNoteHandler(uow, creditNotes, invoices, orders, alloc, now, cnID).Handle(ctx, command.MintCreditNoteCommand{
+	res, err := command.NewMintCreditNoteHandler(uow, &fakeMoneyLock{}, orders, command.MintCreditNoteDeps{CreditNotes: creditNotes, Invoices: invoices, Allocator: alloc, Now: now, NewCreditNoteID: cnID}).Handle(ctx, command.MintCreditNoteCommand{
 		TenantID: tid, InvoiceID: inv.ID(), Kind: "cancellation_note",
 		Reason: "order cancelled post-invoice", Lines: []creditnote.LineRequest{{Line: 0, TaxablePaise: 100800}}, IssuedByMembership: membership.ID(uuid.NewString()),
 	})
@@ -308,7 +308,7 @@ func TestRecordPayment(t *testing.T) {
 	payments := paymenttest.NewFakeRepository()
 	orders := ordertest.NewFakeRepository()
 	orderID := seedOrderRow(t, orders, tid)
-	h := command.NewRecordPaymentHandler(orders, payments, now, payID)
+	h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, now, payID)
 
 	res, err := h.Handle(ctx, command.RecordPaymentCommand{
 		TenantID: tid, OrderID: orderID,

@@ -58,7 +58,7 @@ func TestDepositSlip_LifecycleAndTheOneOpenSlipRule(t *testing.T) {
 	today := expiry.BusinessDay(time.Now(), 330)
 	bank := uuid.NewString()
 
-	record := command.NewRecordChequeHandler(cheques, orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
+	record := command.NewRecordChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
 	mk := func(number string, date time.Time) cheque.ID {
 		id, err := record.Handle(ctx, command.RecordChequeCommand{
 			TenantID: tid, CustomerLeadID: uuid.NewString(), Number: number, DraweeBank: "SBI", DrawerName: "Gupta Pharma", AmountPaise: 100000, ChequeDate: date, By: actor,
@@ -68,9 +68,9 @@ func TestDepositSlip_LifecycleAndTheOneOpenSlipRule(t *testing.T) {
 	}
 	a, b, future := mk("300001", today), mk("300002", today), mk("300003", today.AddDate(0, 0, 20))
 
-	create := command.NewCreateDepositSlipHandler(tx, slips, cheques, fixedBank{id: bank}, adapters.NewDocumentNumberAllocator(pool), time.Now, func() depositslip.ID { return depositslip.ID(uuid.NewString()) })
-	deposit := command.NewDepositSlipHandler(tx, slips, cheques, policy, time.Now)
-	clear := command.NewClearDepositSlipHandler(tx, slips, command.NewClearChequeHandler(tx, cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, func() payment.ID { return payment.ID(uuid.NewString()) }))
+	create := command.NewCreateDepositSlipHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), slips, cheques, fixedBank{id: bank}, adapters.NewDocumentNumberAllocator(pool), time.Now, func() depositslip.ID { return depositslip.ID(uuid.NewString()) })
+	deposit := command.NewDepositSlipHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), slips, cheques, policy, time.Now)
+	clear := command.NewClearDepositSlipHandler(tx, slips, command.NewClearChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, func() payment.ID { return payment.ID(uuid.NewString()) }))
 
 	id, err := create.Handle(ctx, command.CreateDepositSlipCommand{TenantID: tid, BankAccountID: bank, ChequeIDs: []string{a.String(), b.String()}, By: actor})
 	require.NoError(t, err)
@@ -83,7 +83,7 @@ func TestDepositSlip_LifecycleAndTheOneOpenSlipRule(t *testing.T) {
 	_, err = create.Handle(ctx, command.CreateDepositSlipCommand{TenantID: tid, BankAccountID: bank, ChequeIDs: []string{b.String()}, By: actor})
 	require.ErrorIs(t, err, depositslip.ErrChequeOnOpenSlip, "the partial unique index keeps a cheque on one open slip")
 	// a cheque on the draft is not deposited on its own (RCV-I6): the refusal names the slip
-	alone := command.NewDepositChequeHandler(tx, cheques, slips, policy, time.Now).Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: b})
+	alone := command.NewDepositChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, slips, policy, time.Now).Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: b})
 	var onSlip *command.ChequeOnOpenSlipError
 	require.ErrorAs(t, alone, &onSlip)
 	require.Equal(t, documentnumber.Format(documentnumber.KindDepositSlip, got.NumberSeq()), onSlip.SlipNumber)

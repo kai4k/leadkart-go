@@ -45,17 +45,14 @@ func (r *PaymentRepository) Add(ctx context.Context, p *payment.Payment) error {
 	})
 }
 
-// addOnTx locks the order the payment pays, inserts the payment, then recomputes the order's receivable:
-// one order of locks for every writer.
+// addOnTx inserts the payment, then recomputes the order's receivable, under the customer's money lock the caller
+// holds (the refresh checks it): the insert takes only the KEY SHARE lock of its foreign key on the order.
 func (r *PaymentRepository) addOnTx(ctx context.Context, tx pgx.Tx, p *payment.Payment) error {
 	params, err := insertPaymentParams(p)
 	if err != nil {
 		return err
 	}
 	q := r.q.WithTx(tx)
-	if err := lockOrderForReceivable(ctx, q, params.TenantID, params.OrderID); err != nil {
-		return err
-	}
 	if err := q.InsertPayment(ctx, params); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "uq_orders_payments_external_reference" {

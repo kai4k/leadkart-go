@@ -16026,6 +16026,12 @@ components:
             priced onto a line (422 `missing_field`), and the invoice refuses a line without one.
           items: { $ref: '#/components/schemas/InvoiceTaxLineDto' }
         issued_at:         { type: string, format: date-time }
+        issued_by_operator_person_id:
+          type: string
+          format: uuid
+          description: |
+            The LeadKart operator's person who issued the invoice inside the company's operator scope (an
+            impersonation session). Absent for an invoice a member issued.
 
     InvoiceTaxLineDto:
       type: object

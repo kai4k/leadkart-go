@@ -577,11 +577,16 @@ func handleInvoiceOrder(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
+		issuer, operator, ok := creditAuthor(w, r)
+		if !ok {
+			return
+		}
 		if !requireOrderInScope(w, log, r, a, tid, id, "invoice order") {
 			return
 		}
 		res, err := a.Commands.InvoiceOrder.Handle(r.Context(), command.InvoiceOrderCommand{
 			TenantID: tid, OrderID: id, IssuedByMembership: actor,
+			Author: invoice.Issuer{MembershipID: issuer, OperatorPersonID: operator},
 		})
 		switch {
 		case err == nil:

@@ -49,8 +49,10 @@ AND    id = ANY(sqlc.arg('ids')::uuid[])
 ORDER  BY id;
 
 -- name: GetOrderByIDForUpdate :one
--- Row-locks the order for the UpdateFn transaction so concurrent lifecycle
--- transitions serialise.
+-- Row-locks the order (O) for the UpdateFn transaction so concurrent lifecycle transitions serialise. FOR NO KEY
+-- UPDATE (plan 2 Task 3, rule R3): it conflicts with itself, never with the KEY SHARE lock a money row's foreign key
+-- takes on its order, so a money write holding the customer's money lock never waits for an order. UpdateOrder writes
+-- no column of a unique index, so the update keeps the weaker lock.
 SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
        invoice_id, consignment_note_id,
@@ -62,7 +64,7 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        token_receipt_id, token_payment_id
 FROM   orders.orders
 WHERE  id = $1
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- name: UpdateOrder :exec
 -- Persists the mutable lifecycle columns. Confirmed items + money totals +

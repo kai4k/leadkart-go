@@ -23,6 +23,16 @@ FROM orders.cheques
 WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 FOR    UPDATE;
 
+-- name: ListChequesByIDs :many
+-- The named cheques, unlocked, in id order: a deposit slip reads its cheques' customers in one batch to take their money
+-- locks (ascending lead id) before it locks any cheque row. A cheque's customer never changes.
+SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
+       drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,
+       bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
+FROM   orders.cheques
+WHERE  tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::uuid[])
+ORDER  BY id;
+
 -- name: GetCheque :one
 SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
        drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,

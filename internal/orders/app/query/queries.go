@@ -139,6 +139,8 @@ type InvoiceView struct {
 	// TaxLines is the invoice's per-HSN summary (one row per HSN and rate), as issued.
 	TaxLines []TaxLineView
 	IssuedAt time.Time
+	// IssuedByOperatorPersonID is the operator's person who issued the invoice inside the company's operator scope, or "".
+	IssuedByOperatorPersonID string
 }
 
 // TaxLineView is one row of an invoice's per-HSN summary: the taxable value and each head of the
@@ -360,16 +362,17 @@ func (h GetInvoiceByOrderHandler) Handle(ctx context.Context, q GetInvoiceByOrde
 		return nil, fmt.Errorf("orders get_invoice_by_order: %w", err)
 	}
 	v := InvoiceView{
-		ID:              inv.ID().String(),
-		OrderID:         inv.OrderID().String(),
-		NumberDisplay:   inv.Number().String(),
-		Items:           lineItemsView(inv.LineItems()),
-		SubtotalPaise:   inv.SubtotalPaise(),
-		TaxPaise:        inv.TaxPaise(),
-		GrandTotalPaise: inv.GrandTotalPaise(),
-		Tax:             taxViewOf(inv.TaxBasis(), inv.Totals()),
-		TaxLines:        taxLinesView(inv.TaxLines()),
-		IssuedAt:        inv.IssuedAt(),
+		ID:                       inv.ID().String(),
+		OrderID:                  inv.OrderID().String(),
+		NumberDisplay:            inv.Number().String(),
+		Items:                    lineItemsView(inv.LineItems()),
+		SubtotalPaise:            inv.SubtotalPaise(),
+		TaxPaise:                 inv.TaxPaise(),
+		GrandTotalPaise:          inv.GrandTotalPaise(),
+		Tax:                      taxViewOf(inv.TaxBasis(), inv.Totals()),
+		TaxLines:                 taxLinesView(inv.TaxLines()),
+		IssuedAt:                 inv.IssuedAt(),
+		IssuedByOperatorPersonID: inv.Issuer().OperatorPersonID,
 	}
 	return &v, nil
 }

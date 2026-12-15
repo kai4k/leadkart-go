@@ -11,33 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const lockOrderForReceivable = `-- name: LockOrderForReceivable :exec
-
-SELECT 1
-FROM   orders.orders
-WHERE  tenant_id = $1
-AND    id        = $2
-FOR    NO KEY UPDATE
-`
-
-type LockOrderForReceivableParams struct {
-	TenantID pgtype.UUID
-	OrderID  pgtype.UUID
-}
-
-// Orders module — the receivables projection (what customers owe, one row per invoice or opening receivable).
-// Written in the transaction of the invoice, payment or credit note that changes it; read
-// by the Home summary (home_facts.sql). See migration 20261126100016.
-// Serialises the projection writers of ONE order: an invoice, a payment and a credit note
-// of the same order each lock the order row first, so the recompute that follows (a new
-// statement, a new snapshot) always sees the other writer's committed rows. NO KEY UPDATE
-// (review RG1-M2): it conflicts with itself, so the writers still queue, but not with the
-// KEY SHARE lock a foreign-key insert of any other child row of the order takes.
-func (q *Queries) LockOrderForReceivable(ctx context.Context, arg LockOrderForReceivableParams) error {
-	_, err := q.db.Exec(ctx, lockOrderForReceivable, arg.TenantID, arg.OrderID)
-	return err
-}
-
 const orderOfInvoice = `-- name: OrderOfInvoice :one
 SELECT order_id
 FROM   orders.invoices
@@ -50,7 +23,7 @@ type OrderOfInvoiceParams struct {
 	InvoiceID pgtype.UUID
 }
 
-// The order an invoice belongs to (a credit note needs it to take the order lock).
+// The order an invoice belongs to (a credit note refreshes that order's receivable).
 func (q *Queries) OrderOfInvoice(ctx context.Context, arg OrderOfInvoiceParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, orderOfInvoice, arg.TenantID, arg.InvoiceID)
 	var order_id pgtype.UUID
@@ -58,7 +31,7 @@ func (q *Queries) OrderOfInvoice(ctx context.Context, arg OrderOfInvoiceParams) 
 	return order_id, err
 }
 
-const refreshOpeningReceivable = `-- name: RefreshOpeningReceivable :exec
+const refreshOpeningReceivable = `-- name: RefreshOpeningReceivable :many
 INSERT INTO orders.receivables (
     tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at, due_on,
     billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, in_cheques_paise,
@@ -73,8 +46,9 @@ AND    r.id = ANY($2::uuid[])
 ON CONFLICT (tenant_id, document_kind, document_id) DO UPDATE SET
     invoice_number    = EXCLUDED.invoice_number,
     received_paise    = EXCLUDED.received_paise,
-    outstanding_paise = EXCLUDED.outstanding_paise,
+    outstanding_paise = EXCLUDED.outstanding_paise - orders.receivables.applied_in_paise + orders.receivables.applied_out_paise,
     updated_at        = EXCLUDED.updated_at
+RETURNING customer_lead_id
 `
 
 type RefreshOpeningReceivableParams struct {
@@ -83,26 +57,44 @@ type RefreshOpeningReceivableParams struct {
 }
 
 // Recomputes the receivable of each named opening receivable (migration 20261210040001) from its source
-// row, in the transaction of the openings' insert or of a fill of a bill's number: outstanding = open. An
+// row, under the customers' money locks: outstanding = open. (A posted opening's row is inserted by
+// InsertOpeningReceivableRows, a filled number written by SetOpeningReceivableNumber: neither recomputes.) An
 // opening takes no payment (money for it is a receipt applied to it: migration 20261215010001), credit
 // note, write-off, bounce charge or cheque, so those stay 0 and the row adds up
 // (orders_receivables_adds_up_check); a negative open amount (a credit) stays negative. The bill date is
 // the row's issue instant: midnight UTC of it, whatever the session's time zone. The number is the
-// opening's: a bill's number filled later (lane OA round 1) is the receivable's from the fill's own refresh.
-func (q *Queries) RefreshOpeningReceivable(ctx context.Context, arg RefreshOpeningReceivableParams) error {
-	_, err := q.db.Exec(ctx, refreshOpeningReceivable, arg.TenantID, arg.Ids)
-	return err
+// opening's. What applications moved (applied_in_paise, applied_out_paise) is kept as stored and folded into the
+// outstanding, so the row adds up. It answers the customers of the rows it wrote, for the money-lock check.
+func (q *Queries) RefreshOpeningReceivable(ctx context.Context, arg RefreshOpeningReceivableParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, refreshOpeningReceivable, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var customer_lead_id pgtype.UUID
+		if err := rows.Scan(&customer_lead_id); err != nil {
+			return nil, err
+		}
+		items = append(items, customer_lead_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
-const refreshReceivable = `-- name: RefreshReceivable :exec
+const refreshReceivable = `-- name: RefreshReceivable :many
+
 INSERT INTO orders.receivables (
     tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
     billed_paise, received_paise, credited_paise, written_off_paise, outstanding_paise, updated_at, created_by_membership_id,
-    due_on, in_cheques_paise, charges_paise
+    operator_person_id, due_on, in_cheques_paise, charges_paise
 )
 SELECT i.tenant_id, i.id, i.order_id, o.customer_lead_id, i.number_display, i.issued_at,
        i.grand_total_paise, pay.net, cn.total, wo.total, i.grand_total_paise - pay.net - cn.total - wo.total + bc.total, now(),
-       i.issued_by_membership_id, i.due_on, chq.total, bc.total
+       i.issued_by_membership_id, i.issued_by_operator_person_id, i.due_on, chq.total, bc.total
 FROM   orders.invoices i
 JOIN   orders.orders   o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
 CROSS  JOIN LATERAL (
@@ -139,8 +131,9 @@ ON CONFLICT (tenant_id, invoice_id) DO UPDATE SET
     credited_paise    = EXCLUDED.credited_paise,
     written_off_paise = EXCLUDED.written_off_paise,
     charges_paise     = EXCLUDED.charges_paise,
-    outstanding_paise = EXCLUDED.outstanding_paise,
+    outstanding_paise = EXCLUDED.outstanding_paise - orders.receivables.applied_in_paise + orders.receivables.applied_out_paise,
     updated_at        = EXCLUDED.updated_at
+RETURNING customer_lead_id
 `
 
 type RefreshReceivableParams struct {
@@ -148,13 +141,37 @@ type RefreshReceivableParams struct {
 	OrderID  pgtype.UUID
 }
 
+// Orders module — the receivables projection (what customers owe, one row per invoice or opening receivable).
+// A customer's money is one aggregate under one lock (owner 2026-12-15): every write that changes what a customer
+// owes takes the customer's money lock (LockCustomerAccount, an advisory transaction lock on tenant + lead) and no
+// order row lock, and recomputes the row in that transaction; the adapter checks the lock is held for every customer
+// a refresh returns (MoneyLockHeld). An invoice's row is opened by orders.invoice_issued.v1, in a money transaction.
+// Read by the Home summary (home_facts.sql). See migration 20261126100016.
 // Recomputes the order's receivable from the source rows (bounded: one order's payments and
 // write-offs, and one invoice's credit notes; the order has one invoice, uq_orders_invoices_order).
 // A no-op while the order has no invoice yet. A write-off settles the balance without a payment, and a
 // bounced cheque's charge is owed on top of the bill:
 // outstanding = billed - net (refunds and cheque returns negative) - credited - written off + bounce charges,
-// each term on its own column (charges_paise, GOR-M14), so the row adds up (a CHECK).
-func (q *Queries) RefreshReceivable(ctx context.Context, arg RefreshReceivableParams) error {
-	_, err := q.db.Exec(ctx, refreshReceivable, arg.TenantID, arg.OrderID)
-	return err
+// each term on its own column (charges_paise, GOR-M14), less what applications moved (applied_in_paise, applied_out_paise:
+// kept as stored here, written by the applications), so the row adds up (orders_receivables_adds_up_check). The author is
+// the invoice's issuer pair (migration 20261215010004). It answers the customer of the row it wrote (none while the order
+// has no invoice), for the money-lock check.
+func (q *Queries) RefreshReceivable(ctx context.Context, arg RefreshReceivableParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, refreshReceivable, arg.TenantID, arg.OrderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var customer_lead_id pgtype.UUID
+		if err := rows.Scan(&customer_lead_id); err != nil {
+			return nil, err
+		}
+		items = append(items, customer_lead_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

@@ -41,8 +41,9 @@ func NewReceivableStore(pool *pgxpool.Pool, tx *pg.Transactor) *ReceivableStore 
 }
 
 var (
-	_ query.ReceivableReader   = (*ReceivableStore)(nil)
-	_ command.ReceivableLedger = (*ReceivableStore)(nil)
+	_ query.ReceivableReader      = (*ReceivableStore)(nil)
+	_ command.ReceivableLedger    = (*ReceivableStore)(nil)
+	_ command.ReceivableRefresher = (*ReceivableStore)(nil)
 )
 
 func parseTenantUUID(tenantID tenant.ID) (pgtype.UUID, error) {

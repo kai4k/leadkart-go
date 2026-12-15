@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -37,28 +38,35 @@ type RecordPaymentResult struct {
 	PaymentID payment.ID
 }
 
-// RecordPaymentHandler records a payment receipt.
+// RecordPaymentHandler records a payment receipt: a money write under the customer's money lock (P), never the
+// order's row lock.
 type RecordPaymentHandler struct {
+	uow          pg.UnitOfWork
+	money        MoneyLocker
 	orders       order.Repository
 	payments     payment.Repository
 	now          func() time.Time
 	newPaymentID func() payment.ID
 }
 
-// NewRecordPaymentHandler wires the handler. orders answers one question only:
-// does the order exist in the caller's tenant.
-func NewRecordPaymentHandler(orders order.Repository, payments payment.Repository, now func() time.Time, newPaymentID func() payment.ID) RecordPaymentHandler {
+// NewRecordPaymentHandler wires the handler. orders answers two questions only: does the order exist in the caller's
+// tenant, and whose is it (an order's customer never changes, so the read takes no lock).
+func NewRecordPaymentHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.Repository, payments payment.Repository, now func() time.Time, newPaymentID func() payment.ID) RecordPaymentHandler {
+	if uow == nil || money == nil {
+		panic("command: NewRecordPaymentHandler needs the unit of work and the money lock")
+	}
 	if now == nil {
 		panic("NewRecordPaymentHandler requires a clock")
 	}
-	return RecordPaymentHandler{orders: orders, payments: payments, now: now, newPaymentID: newPaymentID}
+	return RecordPaymentHandler{uow: uow, money: money, orders: orders, payments: payments, now: now, newPaymentID: newPaymentID}
 }
 
 // Handle records the payment, returning [payment.ErrAlreadyExistsForExternalReference]
 // on a duplicate external reference (webhook idempotency) and [order.ErrNotFound]
 // when the order does not exist in the tenant: the read answers the typed 404 before
-// the insert (the foreign key is only the last guard). An order is never deleted, so
-// the read needs no lock and no shared transaction with the insert.
+// the insert (the foreign key is only the last guard). An order is never deleted and its
+// customer never changes, so the read needs no lock; the insert and the receivable's recompute run
+// under the customer's money lock.
 func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentCommand) (RecordPaymentResult, error) {
 	if cmd.TenantID == "" {
 		return RecordPaymentResult{}, errors.New("orders record_payment: tenant id required")
@@ -70,7 +78,8 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 		// a cheque_return is written by a cheque's bounce after clearance, never recorded by hand
 		return RecordPaymentResult{}, fmt.Errorf("orders record_payment: %w: kind %q is written by the cheque bounce", payment.ErrInvalid, cmd.Kind)
 	}
-	if _, err := h.orders.GetByID(ctx, cmd.TenantID, cmd.OrderID); err != nil {
+	o, err := h.orders.GetByID(ctx, cmd.TenantID, cmd.OrderID)
+	if err != nil {
 		return RecordPaymentResult{}, fmt.Errorf("orders record_payment: %w", err)
 	}
 	received := cmd.ReceivedAt
@@ -93,7 +102,12 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 	if err != nil {
 		return RecordPaymentResult{}, fmt.Errorf("orders record_payment: %w", err)
 	}
-	if err := h.payments.Add(ctx, p); err != nil {
+	if err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := h.money.LockMoney(ctx, cmd.TenantID, o.CustomerLeadID().String()); err != nil {
+			return fmt.Errorf("lock the customer's money: %w", err)
+		}
+		return h.payments.Add(ctx, p)
+	}); err != nil {
 		return RecordPaymentResult{}, fmt.Errorf("orders record_payment: %w", err)
 	}
 	return RecordPaymentResult{PaymentID: p.ID()}, nil

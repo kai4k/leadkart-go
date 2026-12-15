@@ -131,8 +131,8 @@ var orderEventStacks sync.Map
 var orderEventRecorders sync.Map
 
 // orderEventStackHandler is the set of handlers the order event stack runs: the stock pair, the dispatch saga's five
-// steps, the note's compensation for a cancelled order, and the cheque token (an order takes a cleared cheque line as
-// its token by event).
+// steps, the note's compensation for a cancelled order, the cheque token (an order takes a cleared cheque line as
+// its token by event) and the invoice's money step (an issued invoice opens its receivable by event).
 func orderEventStackHandler(name string) bool {
 	return slices.Contains([]string{
 		inventorysubscribers.HandlerReserveStock, inventorysubscribers.HandlerReleaseStock,
@@ -141,6 +141,7 @@ func orderEventStackHandler(name string) bool {
 		dispatchsubscribers.HandlerOrderDispatched, dispatchsubscribers.HandlerOrderDispatchRefused,
 		dispatchsubscribers.HandlerOrderCancelled,
 		orderssubscribers.HandlerTakeChequeToken, orderssubscribers.HandlerReturnChequeToken,
+		orderssubscribers.HandlerOpenInvoiceReceivable,
 	}, name)
 }
 
@@ -280,7 +281,8 @@ func (b *busRecorder) packedOf(orderID string) int {
 // startOrderEventStack runs the production outbox forwarder and router with the handlers that move an order by
 // event ([orderEventStackHandler]): the two stock handlers, the dispatch saga's (a confirmed order reserves its
 // stock, a cancelled order releases it, and a dispatch request is decided by Orders and Inventory and settled on
-// the note) and the cheque token (a cleared cheque line pays the order's token, a return memo gives it back).
+// the note), the cheque token (a cleared cheque line pays the order's token, a return memo gives it back) and the invoice's
+// money step (an issued invoice opens its receivable).
 // Nothing else happens on its own (no auto-invoice, no consignment note), so a test drives the invoice and the
 // note through the API. It is started once per pool.
 func startOrderEventStack(t *testing.T, pool *pgxpool.Pool) *fulfilmentStack {
@@ -308,6 +310,7 @@ func invoicedOrderID(t *testing.T, f e2eFixture, tok, sku string) string {
 	if r := f.authedJSON(t, http.MethodPost, orderPath+"/invoice", tok, nil); r.status != http.StatusOK {
 		t.Fatalf("invoice: %d %s", r.status, r.body)
 	}
+	waitForInvoiceReceivable(t, f, tok, orderPath)
 	return orderID
 }
 

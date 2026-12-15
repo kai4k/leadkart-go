@@ -40,7 +40,7 @@ func (g *fakeStockGuard) HeldBatchMissingForInvoice(context.Context, tenant.ID, 
 // invoiceDeps are the invoice guards: stock (expiry and MRP) and the default parties (a registered
 // company and a customer, both with their states).
 func invoiceDeps(stock *fakeStockGuard) command.InvoiceOrderDeps {
-	return command.InvoiceOrderDeps{Stock: stock, HeldGaps: stock, Parties: quotationtest.SupplyStates{}, Terms: terms30()}
+	return command.InvoiceOrderDeps{Stock: stock, HeldGaps: stock, Parties: quotationtest.SupplyStates{}, Terms: terms30(), Events: &fakeEnqueuer{}}
 }
 
 // fakeTerms is the company's credit terms and business-day offset, fixed.

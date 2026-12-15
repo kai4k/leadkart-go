@@ -52,3 +52,15 @@ func TestChequeTokenHandlers_AreReplaySafe(t *testing.T) {
 	require.Equal(t, "orders.subscribers.ReturnChequeToken", subscribers.HandlerReturnChequeToken)
 	require.Empty(t, subscribers.ChequeTokenHandlers(nil))
 }
+
+// Apply credit plan 2 T3: the invoice's money step is not replay-safe yet (Task 7 adds the held token's application and
+// its ordering guard to it).
+func TestInvoiceReceivableHandlers_AreNotReplaySafe(t *testing.T) {
+	t.Parallel()
+	handlers := subscribers.InvoiceReceivableHandlers(&subscribers.InvoiceReceivableSubscriber{})
+
+	require.Len(t, handlers, 1)
+	require.Empty(t, messaging.ReplaySafeHandlerNames(handlers))
+	require.Equal(t, "orders.subscribers.OpenInvoiceReceivable", subscribers.HandlerOpenInvoiceReceivable)
+	require.Empty(t, subscribers.InvoiceReceivableHandlers(nil))
+}

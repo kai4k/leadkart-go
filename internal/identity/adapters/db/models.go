@@ -1045,6 +1045,8 @@ type OrdersInvoice struct {
 	SgstPaise     int64
 	IgstPaise     int64
 	RoundOffPaise int64
+	// The LeadKart operator's person who issued the invoice inside the company's operator scope (ADR 0080), or NULL for a member's invoice; exactly one of it and issued_by_membership_id is set.
+	IssuedByOperatorPersonID pgtype.UUID
 }
 
 type OrdersInvoiceDueDateChange struct {

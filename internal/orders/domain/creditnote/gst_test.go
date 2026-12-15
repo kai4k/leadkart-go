@@ -28,7 +28,7 @@ func issue(t *testing.T, basis quotation.TaxBasis, items ...quotation.LineItem) 
 	inv, err := invoice.New(invoice.NewInput{
 		ID: invoice.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()), OrderID: order.ID(ids.NewV7().String()),
 		Number: invoicenumber.MustNew(invoicenumber.KindInvoice, "2026-27", 1), LineItems: items, TaxBasis: basis, Totals: totals, TaxRule: rule,
-		IssuedAt: fixedNow(), IssuedByMembershipID: membership.ID(ids.NewV7().String()), TermsDays: 30, DueOn: time.Date(2026, 6, 25, 0, 0, 0, 0, time.UTC),
+		IssuedAt: fixedNow(), Issuer: invoice.Issuer{MembershipID: membership.ID(ids.NewV7().String())}, TermsDays: 30, DueOn: time.Date(2026, 6, 25, 0, 0, 0, 0, time.UTC),
 	})
 	require.NoError(t, err)
 	return inv

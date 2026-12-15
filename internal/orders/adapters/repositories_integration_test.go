@@ -220,9 +220,9 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 			TaxBasis:  quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true},
 			Totals: quotation.Totals{SubtotalPaise: 90010, Tax: quotation.Tax{IGST: 16202}, RoundOffPaise: -12,
 				GrandTotalPaise: 106200},
-			TaxRule:              gsttax.Sales{},
-			IssuedAt:             nowUTC(),
-			IssuedByMembershipID: actor,
+			TaxRule:  gsttax.Sales{},
+			IssuedAt: nowUTC(),
+			Issuer:   invoice.Issuer{MembershipID: actor},
 		})
 		if berr != nil {
 			return berr
@@ -250,7 +250,7 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 			ID: invoice.ID(uuid.NewString()), TenantID: tid, OrderID: orderID, Number: num,
 			LineItems: []quotation.LineItem{gstLine(1, 0, "3004")},
-			Totals:    quotation.Totals{SubtotalPaise: 10, GrandTotalPaise: 10}, TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within, IssuedAt: nowUTC(), IssuedByMembershipID: actor,
+			Totals:    quotation.Totals{SubtotalPaise: 10, GrandTotalPaise: 10}, TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within, IssuedAt: nowUTC(), Issuer: invoice.Issuer{MembershipID: actor},
 		})
 		require.NoError(t, berr)
 		return repo.Add(ctx, dup)

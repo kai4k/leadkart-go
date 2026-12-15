@@ -16,7 +16,8 @@ SELECT id, tenant_id, order_id,
        number_kind, number_financial_year, number_seq, number_display,
        line_items, tax_lines, subtotal_paise, tax_paise, grand_total_paise,
        issued_at, issued_by_membership_id, terms_days, due_on,
-       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+       issued_by_operator_person_id
 FROM   orders.invoices
 WHERE  id = $1
 `
@@ -48,6 +49,7 @@ func (q *Queries) GetInvoiceByID(ctx context.Context, id pgtype.UUID) (OrdersInv
 		&i.SgstPaise,
 		&i.IgstPaise,
 		&i.RoundOffPaise,
+		&i.IssuedByOperatorPersonID,
 	)
 	return i, err
 }
@@ -57,7 +59,8 @@ SELECT id, tenant_id, order_id,
        number_kind, number_financial_year, number_seq, number_display,
        line_items, tax_lines, subtotal_paise, tax_paise, grand_total_paise,
        issued_at, issued_by_membership_id, terms_days, due_on,
-       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+       issued_by_operator_person_id
 FROM   orders.invoices
 WHERE  order_id = $1
 `
@@ -89,6 +92,7 @@ func (q *Queries) GetInvoiceByOrderID(ctx context.Context, orderID pgtype.UUID) 
 		&i.SgstPaise,
 		&i.IgstPaise,
 		&i.RoundOffPaise,
+		&i.IssuedByOperatorPersonID,
 	)
 	return i, err
 }
@@ -100,44 +104,48 @@ INSERT INTO orders.invoices (
     number_kind, number_financial_year, number_seq, number_display,
     line_items, tax_lines, subtotal_paise, tax_paise, grand_total_paise,
     issued_at, issued_by_membership_id, terms_days, due_on,
-    company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
+    company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+    issued_by_operator_person_id
 ) VALUES (
     $1, $2, $3,
     $4, $5, $6, $7,
     $8, $9, $10, $11, $12,
     $13, $14, $15, $16,
-    $17, $18, $19, $20, $21, $22, $23
+    $17, $18, $19, $20, $21, $22, $23,
+    $24
 )
 `
 
 type InsertInvoiceParams struct {
-	ID                   pgtype.UUID
-	TenantID             pgtype.UUID
-	OrderID              pgtype.UUID
-	NumberKind           string
-	NumberFinancialYear  string
-	NumberSeq            int64
-	NumberDisplay        string
-	LineItems            []byte
-	TaxLines             []byte
-	SubtotalPaise        int64
-	TaxPaise             int64
-	GrandTotalPaise      int64
-	IssuedAt             pgtype.Timestamptz
-	IssuedByMembershipID pgtype.UUID
-	TermsDays            int32
-	DueOn                pgtype.Date
-	CompanyStateCode     string
-	PlaceOfSupply        string
-	RoundOffRule         bool
-	CgstPaise            int64
-	SgstPaise            int64
-	IgstPaise            int64
-	RoundOffPaise        int64
+	ID                       pgtype.UUID
+	TenantID                 pgtype.UUID
+	OrderID                  pgtype.UUID
+	NumberKind               string
+	NumberFinancialYear      string
+	NumberSeq                int64
+	NumberDisplay            string
+	LineItems                []byte
+	TaxLines                 []byte
+	SubtotalPaise            int64
+	TaxPaise                 int64
+	GrandTotalPaise          int64
+	IssuedAt                 pgtype.Timestamptz
+	IssuedByMembershipID     pgtype.UUID
+	TermsDays                int32
+	DueOn                    pgtype.Date
+	CompanyStateCode         string
+	PlaceOfSupply            string
+	RoundOffRule             bool
+	CgstPaise                int64
+	SgstPaise                int64
+	IgstPaise                int64
+	RoundOffPaise            int64
+	IssuedByOperatorPersonID pgtype.UUID
 }
 
 // Orders module — Invoice queries (BRD §A-014). Append-only. Tenant scoping
-// via RLS.
+// via RLS. The issuer is a pair (migration 20261215010004): the member, or the operator's person with no
+// membership; exactly one is set.
 func (q *Queries) InsertInvoice(ctx context.Context, arg InsertInvoiceParams) error {
 	_, err := q.db.Exec(ctx, insertInvoice,
 		arg.ID,
@@ -163,6 +171,7 @@ func (q *Queries) InsertInvoice(ctx context.Context, arg InsertInvoiceParams) er
 		arg.SgstPaise,
 		arg.IgstPaise,
 		arg.RoundOffPaise,
+		arg.IssuedByOperatorPersonID,
 	)
 	return err
 }

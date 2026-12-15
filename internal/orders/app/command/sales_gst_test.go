@@ -98,7 +98,7 @@ func TestSalesGST_PlaceOfSupplyIsReadAtQuotationAndFrozenOnOrderAndInvoice(t *te
 	}))
 	invoices := invoicetest.NewFakeRepository()
 	res, err := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoices, invoicenumbertest.NewFakeAllocator(), invoiceDeps(stockFresh()), now, invID).
-		Handle(ctx, command.InvoiceOrderCommand{TenantID: tid, OrderID: o.ID(), IssuedByMembership: actor})
+		Handle(ctx, command.InvoiceOrderCommand{TenantID: tid, OrderID: o.ID(), IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor}})
 	require.NoError(t, err)
 	inv, err := invoices.GetByOrderID(ctx, tid, o.ID())
 	require.NoError(t, err)

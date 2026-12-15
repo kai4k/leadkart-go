@@ -80,6 +80,44 @@ func newChequeClock(terms InvoiceTermsReader, now func() time.Time) chequeClock 
 	return chequeClock{terms: terms, now: now}
 }
 
+// chequeMoney runs a write of one cheque under its customer's money lock (P, plan 2 Task 3): the cheque is read unlocked for
+// its customer (a cheque's customer never changes), P is taken, and only then is the cheque row locked (by the write's
+// cheques.UpdateByID). A cheque write locks no order: a money write never waits for an order row (R3).
+type chequeMoney struct {
+	uow     pg.UnitOfWork
+	money   MoneyLocker
+	cheques cheque.Repository
+}
+
+func newChequeMoney(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository) chequeMoney {
+	if uow == nil || money == nil || cheques == nil {
+		panic("command: a cheque write needs the unit of work, the money lock and the cheques")
+	}
+	return chequeMoney{uow: uow, money: money, cheques: cheques}
+}
+
+// write runs fn in a unit of work that holds the money lock of cheque id's customer.
+func (m chequeMoney) write(ctx context.Context, tid tenant.ID, id cheque.ID, fn func(ctx context.Context) error) error {
+	return m.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		c, err := m.cheques.GetByID(ctx, tid, id)
+		if err != nil {
+			return err
+		}
+		if err := m.money.LockMoney(ctx, tid, c.CustomerLeadID()); err != nil {
+			return fmt.Errorf("lock the customer's money: %w", err)
+		}
+		return fn(ctx)
+	})
+}
+
+// update is [chequeMoney.write] of one cheques.UpdateByID; fn gets the transaction's ctx, so every read and write it makes
+// joins the transaction (a second connection would wait for the cheque row this one holds).
+func (m chequeMoney) update(ctx context.Context, tid tenant.ID, id cheque.ID, fn func(ctx context.Context, c *cheque.Cheque) (bool, error)) error {
+	return m.write(ctx, tid, id, func(ctx context.Context) error {
+		return m.cheques.UpdateByID(ctx, tid, id, func(c *cheque.Cheque) (bool, error) { return fn(ctx, c) })
+	})
+}
+
 // AllocationInput names one order a cheque pays.
 type AllocationInput struct {
 	OrderID     string
@@ -140,17 +178,17 @@ type RecordChequeCommand struct {
 	By             membership.ID
 }
 
-// RecordChequeHandler records a cheque.
+// RecordChequeHandler records a cheque, under its customer's money lock.
 type RecordChequeHandler struct {
-	cheques cheque.Repository
-	orders  order.Repository
-	clock   chequeClock
-	newID   func() cheque.ID
+	money  chequeMoney
+	orders order.Repository
+	clock  chequeClock
+	newID  func() cheque.ID
 }
 
 // NewRecordChequeHandler wires the handler.
-func NewRecordChequeHandler(cheques cheque.Repository, orders order.Repository, terms InvoiceTermsReader, now func() time.Time, newID func() cheque.ID) RecordChequeHandler {
-	return RecordChequeHandler{cheques: cheques, orders: orders, clock: newChequeClock(terms, now), newID: newID}
+func NewRecordChequeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, orders order.Repository, terms InvoiceTermsReader, now func() time.Time, newID func() cheque.ID) RecordChequeHandler {
+	return RecordChequeHandler{money: newChequeMoney(uow, money, cheques), orders: orders, clock: newChequeClock(terms, now), newID: newID}
 }
 
 // Handle returns the new cheque's id. [cheque.ErrDuplicate], [cheque.ErrInvalid] (and its
@@ -175,7 +213,12 @@ func (h RecordChequeHandler) Handle(ctx context.Context, cmd RecordChequeCommand
 	if err != nil {
 		return "", fmt.Errorf("orders record_cheque: %w", err)
 	}
-	if err := h.cheques.Add(ctx, c); err != nil {
+	if err := h.money.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := h.money.money.LockMoney(ctx, cmd.TenantID, cmd.CustomerLeadID); err != nil {
+			return fmt.Errorf("lock the customer's money: %w", err)
+		}
+		return h.money.cheques.Add(ctx, c)
+	}); err != nil {
 		return "", fmt.Errorf("orders record_cheque: %w", err)
 	}
 	return c.ID(), nil
@@ -212,6 +255,7 @@ type RecordChequeSeriesCommand struct {
 // or any refused cheque refuses the whole series.
 type RecordChequeSeriesHandler struct {
 	uow     pg.UnitOfWork
+	money   MoneyLocker
 	cheques cheque.Repository
 	orders  order.Repository
 	clock   chequeClock
@@ -219,8 +263,11 @@ type RecordChequeSeriesHandler struct {
 }
 
 // NewRecordChequeSeriesHandler wires the handler.
-func NewRecordChequeSeriesHandler(uow pg.UnitOfWork, cheques cheque.Repository, orders order.Repository, terms InvoiceTermsReader, now func() time.Time, newID func() cheque.ID) RecordChequeSeriesHandler {
-	return RecordChequeSeriesHandler{uow: uow, cheques: cheques, orders: orders, clock: newChequeClock(terms, now), newID: newID}
+func NewRecordChequeSeriesHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, orders order.Repository, terms InvoiceTermsReader, now func() time.Time, newID func() cheque.ID) RecordChequeSeriesHandler {
+	if money == nil {
+		panic("command: NewRecordChequeSeriesHandler needs the money lock")
+	}
+	return RecordChequeSeriesHandler{uow: uow, money: money, cheques: cheques, orders: orders, clock: newChequeClock(terms, now), newID: newID}
 }
 
 // RecordChequeSeriesResult names the cheques a series logged, in the order given.
@@ -249,6 +296,9 @@ func (h RecordChequeSeriesHandler) Handle(ctx context.Context, cmd RecordChequeS
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		if err := checkAllocationOrders(ctx, h.orders, cmd.TenantID, cmd.CustomerLeadID, all); err != nil {
 			return err
+		}
+		if err := h.money.LockMoney(ctx, cmd.TenantID, cmd.CustomerLeadID); err != nil {
+			return fmt.Errorf("lock the customer's money: %w", err)
 		}
 		for i, s := range cmd.Cheques {
 			c, err := cheque.New(cheque.NewInput{
@@ -286,17 +336,16 @@ type SetChequeAllocationsCommand struct {
 // rest can be allocated, and the payment of each new line is written in the same transaction (RCV-I1):
 // the money is already in the bank.
 type SetChequeAllocationsHandler struct {
-	uow     pg.UnitOfWork
-	cheques cheque.Repository
-	orders  order.Repository
-	pay     clearanceWriter
-	clock   chequeClock
+	money  chequeMoney
+	orders order.Repository
+	pay    clearanceWriter
+	clock  chequeClock
 }
 
 // NewSetChequeAllocationsHandler wires the handler.
-func NewSetChequeAllocationsHandler(uow pg.UnitOfWork, cheques cheque.Repository, payments payment.Repository, orders order.Repository, events OutboxEnqueuer, terms InvoiceTermsReader, now func() time.Time, newPaymentID func() payment.ID) SetChequeAllocationsHandler {
+func NewSetChequeAllocationsHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, payments payment.Repository, orders order.Repository, events OutboxEnqueuer, terms InvoiceTermsReader, now func() time.Time, newPaymentID func() payment.ID) SetChequeAllocationsHandler {
 	return SetChequeAllocationsHandler{
-		uow: uow, cheques: cheques, orders: orders,
+		money: newChequeMoney(uow, money, cheques), orders: orders,
 		pay: newClearanceWriter(payments, events, newPaymentID), clock: newChequeClock(terms, now),
 	}
 }
@@ -304,20 +353,18 @@ func NewSetChequeAllocationsHandler(uow pg.UnitOfWork, cheques cheque.Repository
 // Handle checks the orders belong to the cheque's customer, then replaces the allocations.
 // [cheque.ErrClearedLineFixed] when a cleared line would change.
 func (h SetChequeAllocationsHandler) Handle(ctx context.Context, cmd SetChequeAllocationsCommand) error {
-	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		return h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
-			if err := checkAllocationOrders(ctx, h.orders, cmd.TenantID, c.CustomerLeadID(), cmd.Allocations); err != nil {
-				return false, err
-			}
-			before := c.Allocations()
-			if err := c.Allocate(toAllocations(cmd.Allocations), cmd.By); err != nil {
-				return false, err
-			}
-			if c.State() != cheque.StateCleared {
-				return true, nil
-			}
-			return true, h.payAddedLines(ctx, cmd, c, before)
-		})
+	err := h.money.update(ctx, cmd.TenantID, cmd.ChequeID, func(ctx context.Context, c *cheque.Cheque) (bool, error) {
+		if err := checkAllocationOrders(ctx, h.orders, cmd.TenantID, c.CustomerLeadID(), cmd.Allocations); err != nil {
+			return false, err
+		}
+		before := c.Allocations()
+		if err := c.Allocate(toAllocations(cmd.Allocations), cmd.By); err != nil {
+			return false, err
+		}
+		if c.State() != cheque.StateCleared {
+			return true, nil
+		}
+		return true, h.payAddedLines(ctx, cmd, c, before)
 	})
 	if err != nil {
 		return fmt.Errorf("orders set_cheque_allocations: %w", err)
@@ -326,22 +373,12 @@ func (h SetChequeAllocationsHandler) Handle(ctx context.Context, cmd SetChequeAl
 }
 
 // payAddedLines writes the payments of the lines a cleared cheque's rest was just allocated to, on the
-// presentation that cleared and dated the day it cleared. Every order the cheque touches is locked first,
-// in id order, so the payment writers and the receivable refresh queue instead of deadlocking.
+// presentation that cleared and dated the day it cleared, under the customer's money lock the caller holds: no order is
+// locked (the payment inserts take only their foreign keys' KEY SHARE lock).
 func (h SetChequeAllocationsHandler) payAddedLines(ctx context.Context, cmd SetChequeAllocationsCommand, c *cheque.Cheque, before []cheque.Allocation) error {
 	added := c.AddedLines(before)
 	if len(added) == 0 {
 		return nil
-	}
-	touched := make([]string, 0, len(before)+len(added))
-	for _, a := range append(slices.Clone(before), added...) {
-		touched = append(touched, a.OrderID)
-	}
-	slices.Sort(touched)
-	for _, id := range slices.Compact(touched) {
-		if err := h.orders.UpdateByID(ctx, cmd.TenantID, order.ID(id), func(*order.Order) (bool, error) { return false, nil }); err != nil {
-			return fmt.Errorf("lock an order the cheque pays: %w", err)
-		}
 	}
 	now := h.clock.now().UTC()
 	received := now
@@ -396,18 +433,17 @@ func notOnOpenSlip(ctx context.Context, slips OpenSlipReader, tid tenant.ID, id 
 
 // DepositChequeHandler puts an in-hand cheque to the bank (orders.cheques.reconcile).
 type DepositChequeHandler struct {
-	uow     pg.UnitOfWork
-	cheques cheque.Repository
-	slips   OpenSlipReader
-	clock   chequeClock
+	money chequeMoney
+	slips OpenSlipReader
+	clock chequeClock
 }
 
 // NewDepositChequeHandler wires the handler.
-func NewDepositChequeHandler(uow pg.UnitOfWork, cheques cheque.Repository, slips OpenSlipReader, terms InvoiceTermsReader, now func() time.Time) DepositChequeHandler {
+func NewDepositChequeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, slips OpenSlipReader, terms InvoiceTermsReader, now func() time.Time) DepositChequeHandler {
 	if slips == nil {
 		panic("command: NewDepositChequeHandler needs the open-slip reader")
 	}
-	return DepositChequeHandler{uow: uow, cheques: cheques, slips: slips, clock: newChequeClock(terms, now)}
+	return DepositChequeHandler{money: newChequeMoney(uow, money, cheques), slips: slips, clock: newChequeClock(terms, now)}
 }
 
 // Handle deposits the cheque: [cheque.ErrNotDue] before its date, [cheque.ErrStale] after three months,
@@ -417,13 +453,11 @@ func (h DepositChequeHandler) Handle(ctx context.Context, cmd ChequeDayCommand) 
 	if err != nil {
 		return fmt.Errorf("orders deposit_cheque: %w", err)
 	}
-	if err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		return h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
-			if err := notOnOpenSlip(ctx, h.slips, cmd.TenantID, cmd.ChequeID); err != nil {
-				return false, err
-			}
-			return true, c.Deposit(on)
-		})
+	if err := h.money.update(ctx, cmd.TenantID, cmd.ChequeID, func(ctx context.Context, c *cheque.Cheque) (bool, error) {
+		if err := notOnOpenSlip(ctx, h.slips, cmd.TenantID, cmd.ChequeID); err != nil {
+			return false, err
+		}
+		return true, c.Deposit(on)
 	}); err != nil {
 		return fmt.Errorf("orders deposit_cheque: %w", err)
 	}
@@ -437,15 +471,14 @@ func (h DepositChequeHandler) Handle(ctx context.Context, cmd ChequeDayCommand) 
 // payment, and the transaction records one orders.order_paid_by_cheque.v1 per line. An order still waiting for its
 // token takes the line as its token in its own transaction ([TakeChequeTokenHandler]).
 type ClearChequeHandler struct {
-	uow     pg.UnitOfWork
-	cheques cheque.Repository
-	pay     clearanceWriter
-	clock   chequeClock
+	money chequeMoney
+	pay   clearanceWriter
+	clock chequeClock
 }
 
 // NewClearChequeHandler wires the handler.
-func NewClearChequeHandler(uow pg.UnitOfWork, cheques cheque.Repository, payments payment.Repository, events OutboxEnqueuer, terms InvoiceTermsReader, now func() time.Time, newPaymentID func() payment.ID) ClearChequeHandler {
-	return ClearChequeHandler{uow: uow, cheques: cheques, pay: newClearanceWriter(payments, events, newPaymentID), clock: newChequeClock(terms, now)}
+func NewClearChequeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, payments payment.Repository, events OutboxEnqueuer, terms InvoiceTermsReader, now func() time.Time, newPaymentID func() payment.ID) ClearChequeHandler {
+	return ClearChequeHandler{money: newChequeMoney(uow, money, cheques), pay: newClearanceWriter(payments, events, newPaymentID), clock: newChequeClock(terms, now)}
 }
 
 // clearanceWriter writes the payments a cleared cheque makes: one full payment per allocated line, each with its
@@ -509,7 +542,7 @@ func (h ClearChequeHandler) Handle(ctx context.Context, cmd ClearChequeCommand) 
 	if err != nil {
 		return fmt.Errorf("orders clear_cheque: %w", err)
 	}
-	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+	err = h.money.write(ctx, cmd.TenantID, cmd.ChequeID, func(ctx context.Context) error {
 		return h.clearOne(ctx, cmd.TenantID, cmd.ChequeID, on, cmd.By, false)
 	})
 	if err != nil {
@@ -518,11 +551,11 @@ func (h ClearChequeHandler) Handle(ctx context.Context, cmd ClearChequeCommand) 
 	return nil
 }
 
-// clearOne clears one cheque and writes its payments inside the transaction on ctx; a deposit slip's
-// clearance runs it for every cheque on the slip in ONE transaction. onlyDeposited skips (writes
+// clearOne clears one cheque and writes its payments inside the transaction on ctx, which holds the cheque customer's
+// money lock; a deposit slip's clearance runs it for every cheque on the slip in ONE transaction. onlyDeposited skips (writes
 // nothing for) a cheque that is no longer deposited, such as one the accountant already bounced.
 func (h ClearChequeHandler) clearOne(ctx context.Context, tid tenant.ID, id cheque.ID, on time.Time, by membership.ID, onlyDeposited bool) error {
-	return h.cheques.UpdateByID(ctx, tid, id, func(c *cheque.Cheque) (bool, error) {
+	return h.money.cheques.UpdateByID(ctx, tid, id, func(c *cheque.Cheque) (bool, error) {
 		if onlyDeposited && c.State() != cheque.StateDeposited {
 			return false, nil
 		}
@@ -572,8 +605,7 @@ type ChequePolicyReader interface {
 // money taken back in the same transaction: one cheque_return payment per allocation reverses the
 // payment the clearance wrote.
 type BounceChequeHandler struct {
-	uow      pg.UnitOfWork
-	cheques  cheque.Repository
+	money    chequeMoney
 	payments payment.Repository
 	orders   order.Repository
 	events   OutboxEnqueuer
@@ -583,16 +615,16 @@ type BounceChequeHandler struct {
 }
 
 // NewBounceChequeHandler wires the handler.
-func NewBounceChequeHandler(uow pg.UnitOfWork, cheques cheque.Repository, payments payment.Repository, orders order.Repository, events OutboxEnqueuer, policy ChequePolicyReader, now func() time.Time, newPaymentID func() payment.ID) BounceChequeHandler {
+func NewBounceChequeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, payments payment.Repository, orders order.Repository, events OutboxEnqueuer, policy ChequePolicyReader, now func() time.Time, newPaymentID func() payment.ID) BounceChequeHandler {
 	if events == nil {
 		panic("command: the cheque bounce needs the outbox (the returned events)")
 	}
-	return BounceChequeHandler{uow: uow, cheques: cheques, payments: payments, orders: orders, events: events, policy: policy, clock: newChequeClock(policy, now), newPayID: newPaymentID}
+	return BounceChequeHandler{money: newChequeMoney(uow, money, cheques), payments: payments, orders: orders, events: events, policy: policy, clock: newChequeClock(policy, now), newPayID: newPaymentID}
 }
 
 // Handle records the return facts; the legal clock is derived from them on read.
 func (h BounceChequeHandler) Handle(ctx context.Context, cmd BounceChequeCommand) error {
-	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+	err := h.money.write(ctx, cmd.TenantID, cmd.ChequeID, func(ctx context.Context) error {
 		on, err := h.clock.dayOr(ctx, cmd.TenantID, cmd.On)
 		if err != nil {
 			return err
@@ -607,7 +639,7 @@ func (h BounceChequeHandler) Handle(ctx context.Context, cmd BounceChequeCommand
 		if err != nil {
 			return err
 		}
-		return h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
+		return h.money.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
 			wasCleared := c.State() == cheque.StateCleared
 			presentation := c.Presentations()
 			allocs := c.Allocations()
@@ -740,13 +772,13 @@ func (h BounceChequeHandler) clearedPayment(ctx context.Context, tid tenant.ID, 
 
 // RepresentChequeHandler takes a bounced cheque back into hand (orders.cheques.reconcile).
 type RepresentChequeHandler struct {
-	cheques cheque.Repository
-	clock   chequeClock
+	money chequeMoney
+	clock chequeClock
 }
 
 // NewRepresentChequeHandler wires the handler.
-func NewRepresentChequeHandler(cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) RepresentChequeHandler {
-	return RepresentChequeHandler{cheques: cheques, clock: newChequeClock(terms, now)}
+func NewRepresentChequeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) RepresentChequeHandler {
+	return RepresentChequeHandler{money: newChequeMoney(uow, money, cheques), clock: newChequeClock(terms, now)}
 }
 
 // Handle re-presents the cheque unless it has gone stale.
@@ -755,7 +787,7 @@ func (h RepresentChequeHandler) Handle(ctx context.Context, cmd ChequeDayCommand
 	if err != nil {
 		return fmt.Errorf("orders represent_cheque: %w", err)
 	}
-	if err := h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
+	if err := h.money.update(ctx, cmd.TenantID, cmd.ChequeID, func(_ context.Context, c *cheque.Cheque) (bool, error) {
 		return true, c.Represent(on, cmd.By)
 	}); err != nil {
 		return fmt.Errorf("orders represent_cheque: %w", err)
@@ -773,18 +805,17 @@ type ReturnChequeCommand struct {
 
 // ReturnChequeHandler hands a cheque back (orders.cheques.reconcile).
 type ReturnChequeHandler struct {
-	uow     pg.UnitOfWork
-	cheques cheque.Repository
-	slips   OpenSlipReader
-	clock   chequeClock
+	money chequeMoney
+	slips OpenSlipReader
+	clock chequeClock
 }
 
 // NewReturnChequeHandler wires the handler.
-func NewReturnChequeHandler(uow pg.UnitOfWork, cheques cheque.Repository, slips OpenSlipReader, terms InvoiceTermsReader, now func() time.Time) ReturnChequeHandler {
+func NewReturnChequeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, slips OpenSlipReader, terms InvoiceTermsReader, now func() time.Time) ReturnChequeHandler {
 	if slips == nil {
 		panic("command: NewReturnChequeHandler needs the open-slip reader")
 	}
-	return ReturnChequeHandler{uow: uow, cheques: cheques, slips: slips, clock: newChequeClock(terms, now)}
+	return ReturnChequeHandler{money: newChequeMoney(uow, money, cheques), slips: slips, clock: newChequeClock(terms, now)}
 }
 
 // Handle returns the cheque to its drawer, with a reason; a [*ChequeOnOpenSlipError] while a draft
@@ -794,13 +825,11 @@ func (h ReturnChequeHandler) Handle(ctx context.Context, cmd ReturnChequeCommand
 	if err != nil {
 		return fmt.Errorf("orders return_cheque: %w", err)
 	}
-	if err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		return h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
-			if err := notOnOpenSlip(ctx, h.slips, cmd.TenantID, cmd.ChequeID); err != nil {
-				return false, err
-			}
-			return true, c.ReturnToDrawer(on, cmd.Reason)
-		})
+	if err := h.money.update(ctx, cmd.TenantID, cmd.ChequeID, func(ctx context.Context, c *cheque.Cheque) (bool, error) {
+		if err := notOnOpenSlip(ctx, h.slips, cmd.TenantID, cmd.ChequeID); err != nil {
+			return false, err
+		}
+		return true, c.ReturnToDrawer(on, cmd.Reason)
 	}); err != nil {
 		return fmt.Errorf("orders return_cheque: %w", err)
 	}
@@ -818,13 +847,13 @@ type ChequeNoticeCommand struct {
 
 // ChequeNoticeHandler records a notice.
 type ChequeNoticeHandler struct {
-	cheques cheque.Repository
-	clock   chequeClock
+	money chequeMoney
+	clock chequeClock
 }
 
 // NewChequeNoticeHandler wires the handler.
-func NewChequeNoticeHandler(cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) ChequeNoticeHandler {
-	return ChequeNoticeHandler{cheques: cheques, clock: newChequeClock(terms, now)}
+func NewChequeNoticeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) ChequeNoticeHandler {
+	return ChequeNoticeHandler{money: newChequeMoney(uow, money, cheques), clock: newChequeClock(terms, now)}
 }
 
 // Handle stores the notice dates on the open return.
@@ -836,7 +865,7 @@ func (h ChequeNoticeHandler) Handle(ctx context.Context, cmd ChequeNoticeCommand
 	if err := h.clock.notFuture(ctx, cmd.TenantID, cmd.ServedOn); err != nil {
 		return fmt.Errorf("orders cheque_notice: %w", err)
 	}
-	if err := h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
+	if err := h.money.update(ctx, cmd.TenantID, cmd.ChequeID, func(_ context.Context, c *cheque.Cheque) (bool, error) {
 		return true, c.SendNotice(sent, cmd.ServedOn, cmd.By)
 	}); err != nil {
 		return fmt.Errorf("orders cheque_notice: %w", err)
@@ -847,13 +876,13 @@ func (h ChequeNoticeHandler) Handle(ctx context.Context, cmd ChequeNoticeCommand
 // FileChequeComplaintHandler records the day the Section 138 complaint was filed
 // (orders.cheques.reconcile); the command's On is the filing day (zero = the business date).
 type FileChequeComplaintHandler struct {
-	cheques cheque.Repository
-	clock   chequeClock
+	money chequeMoney
+	clock chequeClock
 }
 
 // NewFileChequeComplaintHandler wires the handler.
-func NewFileChequeComplaintHandler(cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) FileChequeComplaintHandler {
-	return FileChequeComplaintHandler{cheques: cheques, clock: newChequeClock(terms, now)}
+func NewFileChequeComplaintHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) FileChequeComplaintHandler {
+	return FileChequeComplaintHandler{money: newChequeMoney(uow, money, cheques), clock: newChequeClock(terms, now)}
 }
 
 // Handle stores the filing day on the open return: the legal clock reads "complaint filed".
@@ -862,7 +891,7 @@ func (h FileChequeComplaintHandler) Handle(ctx context.Context, cmd ChequeDayCom
 	if err != nil {
 		return fmt.Errorf("orders file_cheque_complaint: %w", err)
 	}
-	if err := h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
+	if err := h.money.update(ctx, cmd.TenantID, cmd.ChequeID, func(_ context.Context, c *cheque.Cheque) (bool, error) {
 		return true, c.FileComplaint(on, cmd.By)
 	}); err != nil {
 		return fmt.Errorf("orders file_cheque_complaint: %w", err)
@@ -872,13 +901,13 @@ func (h FileChequeComplaintHandler) Handle(ctx context.Context, cmd ChequeDayCom
 
 // SettleChequeHandler records that the drawer paid after the bounce (orders.cheques.reconcile).
 type SettleChequeHandler struct {
-	cheques cheque.Repository
-	clock   chequeClock
+	money chequeMoney
+	clock chequeClock
 }
 
 // NewSettleChequeHandler wires the handler.
-func NewSettleChequeHandler(cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) SettleChequeHandler {
-	return SettleChequeHandler{cheques: cheques, clock: newChequeClock(terms, now)}
+func NewSettleChequeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) SettleChequeHandler {
+	return SettleChequeHandler{money: newChequeMoney(uow, money, cheques), clock: newChequeClock(terms, now)}
 }
 
 // Handle stops the legal clock.
@@ -887,7 +916,7 @@ func (h SettleChequeHandler) Handle(ctx context.Context, cmd ChequeDayCommand) e
 	if err != nil {
 		return fmt.Errorf("orders settle_cheque: %w", err)
 	}
-	if err := h.cheques.UpdateByID(ctx, cmd.TenantID, cmd.ChequeID, func(c *cheque.Cheque) (bool, error) {
+	if err := h.money.update(ctx, cmd.TenantID, cmd.ChequeID, func(_ context.Context, c *cheque.Cheque) (bool, error) {
 		return true, c.Settle(on, cmd.By)
 	}); err != nil {
 		return fmt.Errorf("orders settle_cheque: %w", err)

@@ -57,9 +57,6 @@ func (r *CreditNoteRepository) addOnTx(ctx context.Context, tx pgx.Tx, c *credit
 	if err != nil {
 		return err
 	}
-	if err := lockOrderForReceivable(ctx, q, params.TenantID, orderID); err != nil {
-		return err
-	}
 	if err := q.InsertCreditNote(ctx, params); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "uq_orders_credit_notes_cancellation" {

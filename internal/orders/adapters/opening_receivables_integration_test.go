@@ -239,7 +239,7 @@ func TestRecordPayment_AnOverpaidOrderCoversNoOpening(t *testing.T) {
 	lead := o.CustomerLeadID().String()
 	openings := adapters.NewOpeningReceivableRepository(pool, tx)
 	ids := postOpenings(t, openings, tid, lead, openingAt{"2026-04-01", 60_000}, openingAt{"2026-05-10", 80_000})
-	record := command.NewRecordPaymentHandler(orders, adapters.NewPaymentRepository(pool, tx), nowUTC, func() payment.ID { return payment.ID(uuid.NewString()) })
+	record := command.NewRecordPaymentHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), orders, adapters.NewPaymentRepository(pool, tx), nowUTC, func() payment.ID { return payment.ID(uuid.NewString()) })
 	_, err = record.Handle(ctx, command.RecordPaymentCommand{TenantID: tid, OrderID: inv.OrderID(), Kind: "full", Method: "neft",
 		AmountPaise: inv.GrandTotalPaise() + 5_000, RecordedByMembership: actor})
 	require.NoError(t, err, "an overpayment is recorded, never refused")

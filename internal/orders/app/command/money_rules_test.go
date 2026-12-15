@@ -58,7 +58,7 @@ func seedInvoice(t *testing.T, invoices *invoicetest.FakeRepository, orders *ord
 			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: grandTotal, GstRateBps: 0, HSN: "3004",
 		}},
 		Totals: quotation.Totals{SubtotalPaise: grandTotal, GrandTotalPaise: grandTotal}, TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within,
-		IssuedAt: now(), IssuedByMembershipID: membership.ID(uuid.NewString()),
+		IssuedAt: now(), Issuer: invoice.Issuer{MembershipID: membership.ID(uuid.NewString())},
 	})
 	require.NoError(t, err)
 	require.NoError(t, invoices.Add(t.Context(), inv))
@@ -76,7 +76,7 @@ func TestMintCreditNote_CappedAtInvoiceTotal(t *testing.T) {
 	orders := ordertest.NewFakeRepository()
 	alloc := invoicenumbertest.NewFakeAllocator()
 	inv := seedInvoice(t, invoices, orders, alloc, tid, 100000)
-	mint := command.NewMintCreditNoteHandler(fakeUoW{}, notes, invoices, orders, alloc, now, cnID)
+	mint := command.NewMintCreditNoteHandler(fakeUoW{}, &fakeMoneyLock{}, orders, command.MintCreditNoteDeps{CreditNotes: notes, Invoices: invoices, Allocator: alloc, Now: now, NewCreditNoteID: cnID})
 	do := func(amount int64) error {
 		_, err := mint.Handle(t.Context(), command.MintCreditNoteCommand{
 			TenantID: tid, InvoiceID: inv.ID(), Kind: "credit_note", Reason: "return",
@@ -102,8 +102,9 @@ func TestMintCreditNote_CappedAtInvoiceTotal(t *testing.T) {
 func TestMintCreditNote_UnknownInvoice(t *testing.T) {
 	t.Parallel()
 	tid := tenant.ID(uuid.NewString())
-	mint := command.NewMintCreditNoteHandler(fakeUoW{}, creditnotetest.NewFakeRepository(),
-		invoicetest.NewFakeRepository(), ordertest.NewFakeRepository(), invoicenumbertest.NewFakeAllocator(), now, cnID)
+	mint := command.NewMintCreditNoteHandler(fakeUoW{}, &fakeMoneyLock{}, ordertest.NewFakeRepository(), command.MintCreditNoteDeps{
+		CreditNotes: creditnotetest.NewFakeRepository(), Invoices: invoicetest.NewFakeRepository(), Allocator: invoicenumbertest.NewFakeAllocator(), Now: now, NewCreditNoteID: cnID,
+	})
 	_, err := mint.Handle(t.Context(), command.MintCreditNoteCommand{
 		TenantID: tid, InvoiceID: invoice.ID(uuid.NewString()), Kind: "credit_note", Reason: "r",
 		Lines: []creditnote.LineRequest{{Line: 0, TaxablePaise: 1}}, IssuedByMembership: membership.ID(uuid.NewString()),
@@ -124,7 +125,7 @@ func TestCompensateOrderCancellation_MintsRemainderAfterEarlierCredit(t *testing
 	orders := ordertest.NewFakeRepository()
 	alloc := invoicenumbertest.NewFakeAllocator()
 	inv := seedInvoice(t, invoices, orders, alloc, tid, 100000)
-	mint := command.NewMintCreditNoteHandler(fakeUoW{}, notes, invoices, orders, alloc, now, cnID)
+	mint := command.NewMintCreditNoteHandler(fakeUoW{}, &fakeMoneyLock{}, orders, command.MintCreditNoteDeps{CreditNotes: notes, Invoices: invoices, Allocator: alloc, Now: now, NewCreditNoteID: cnID})
 	_, err := mint.Handle(ctx, command.MintCreditNoteCommand{
 		TenantID: tid, InvoiceID: inv.ID(), Kind: "credit_note", Reason: "return", Lines: []creditnote.LineRequest{{Line: 0, TaxablePaise: 30000}}, IssuedByMembership: actor,
 	})
@@ -171,7 +172,7 @@ func TestCompensateOrderCancellation_LongCancelReasonStillReversesTheInvoice(t *
 			orders := ordertest.NewFakeRepository()
 			alloc := invoicenumbertest.NewFakeAllocator()
 			inv := seedInvoice(t, invoices, orders, alloc, tid, 100000)
-			mint := command.NewMintCreditNoteHandler(fakeUoW{}, notes, invoices, orders, alloc, now, cnID)
+			mint := command.NewMintCreditNoteHandler(fakeUoW{}, &fakeMoneyLock{}, orders, command.MintCreditNoteDeps{CreditNotes: notes, Invoices: invoices, Allocator: alloc, Now: now, NewCreditNoteID: cnID})
 
 			res, err := command.NewCompensateOrderCancellationHandler(invoices, notes, mint).Handle(ctx, command.CompensateOrderCancellationCommand{
 				TenantID: tid, OrderID: inv.OrderID(), PriorState: order.StateInvoiced, Reason: tc.reason, IssuedByMembership: actor,
@@ -221,7 +222,7 @@ func TestRecordTokenPayment_SecondIsRefusedAndWritesNothing(t *testing.T) {
 	orders := ordertest.NewFakeRepository()
 	payments := paymenttest.NewFakeRepository()
 	orderID := approvedOrder(t, orders, tid, actor)
-	h := command.NewRecordTokenPaymentHandler(fakeUoW{}, orders, payments, now, payID)
+	h := command.NewRecordTokenPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, now, payID)
 	cmd := command.RecordTokenPaymentCommand{
 		TenantID: tid, OrderID: orderID, Method: "upi", AmountPaise: 25000, RecordedByMembership: actor,
 	}
@@ -241,7 +242,7 @@ func TestRecordPayment_TokenKindIsRefused(t *testing.T) {
 	t.Parallel()
 	tid := tenant.ID(uuid.NewString())
 	payments := paymenttest.NewFakeRepository()
-	h := command.NewRecordPaymentHandler(ordertest.NewFakeRepository(), payments, now, payID)
+	h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, ordertest.NewFakeRepository(), payments, now, payID)
 
 	_, err := h.Handle(t.Context(), command.RecordPaymentCommand{
 		TenantID: tid, OrderID: oID(), Kind: string(payment.KindToken), Method: "upi", AmountPaise: 100,
@@ -260,7 +261,7 @@ func TestRecordPayment_UnknownOrderIsRefusedAndWritesNothing(t *testing.T) {
 	orders := ordertest.NewFakeRepository()
 	payments := paymenttest.NewFakeRepository()
 	otherTenantsOrder := seedOrderRow(t, orders, tenant.ID(uuid.NewString()))
-	h := command.NewRecordPaymentHandler(orders, payments, now, payID)
+	h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, now, payID)
 
 	for name, orderID := range map[string]order.ID{"unknown id": oID(), "another tenant's order": otherTenantsOrder} {
 		_, err := h.Handle(t.Context(), command.RecordPaymentCommand{

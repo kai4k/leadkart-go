@@ -60,14 +60,14 @@ func newChequeRig(t *testing.T) *chequeRig {
 	r.orderID = o.ID()
 	clock := func() time.Time { return r.today.Add(6 * time.Hour) }
 	newID := func() cheque.ID { return cheque.ID(uuid.NewString()) }
-	r.record = command.NewRecordChequeHandler(r.cheques, r.orders, terms30(), clock, newID)
-	r.deposit = command.NewDepositChequeHandler(fakeUoW{}, r.cheques, r.slips, terms30(), clock)
+	r.record = command.NewRecordChequeHandler(fakeUoW{}, &fakeMoneyLock{}, r.cheques, r.orders, terms30(), clock, newID)
+	r.deposit = command.NewDepositChequeHandler(fakeUoW{}, &fakeMoneyLock{}, r.cheques, r.slips, terms30(), clock)
 	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
 	company := terms30()
 	company.bounceCharge = 5000
-	r.clear = command.NewClearChequeHandler(fakeUoW{}, r.cheques, r.payments, r.events, terms30(), clock, newPayID)
-	r.bounce = command.NewBounceChequeHandler(fakeUoW{}, r.cheques, r.payments, r.orders, r.events, company, clock, newPayID)
-	r.represent = command.NewRepresentChequeHandler(r.cheques, terms30(), clock)
+	r.clear = command.NewClearChequeHandler(fakeUoW{}, &fakeMoneyLock{}, r.cheques, r.payments, r.events, terms30(), clock, newPayID)
+	r.bounce = command.NewBounceChequeHandler(fakeUoW{}, &fakeMoneyLock{}, r.cheques, r.payments, r.orders, r.events, company, clock, newPayID)
+	r.represent = command.NewRepresentChequeHandler(fakeUoW{}, &fakeMoneyLock{}, r.cheques, terms30(), clock)
 	return r
 }
 
@@ -270,7 +270,7 @@ func TestCheque_ClearedRestIsAllocatedAndPaidAtOnce(t *testing.T) {
 
 	second := r.addOrder(t)
 	other := membership.ID(uuid.NewString())
-	set := command.NewSetChequeAllocationsHandler(fakeUoW{}, r.cheques, r.payments, r.orders, r.events, terms30(), r.clock(), func() payment.ID { return payment.ID(uuid.NewString()) })
+	set := command.NewSetChequeAllocationsHandler(fakeUoW{}, &fakeMoneyLock{}, r.cheques, r.payments, r.orders, r.events, terms30(), r.clock(), func() payment.ID { return payment.ID(uuid.NewString()) })
 	require.ErrorIs(t, set.Handle(t.Context(), command.SetChequeAllocationsCommand{TenantID: r.tid, ChequeID: id, By: other,
 		Allocations: []command.AllocationInput{{OrderID: r.orderID.String(), AmountPaise: 50000}}}), cheque.ErrClearedLineFixed)
 	require.NoError(t, set.Handle(t.Context(), command.SetChequeAllocationsCommand{TenantID: r.tid, ChequeID: id, By: other,
@@ -293,7 +293,7 @@ func TestCheque_ClearedRestIsAllocatedAndPaidAtOnce(t *testing.T) {
 func TestCheque_SeriesIsOneTransaction(t *testing.T) {
 	t.Parallel()
 	r := newChequeRig(t)
-	series := command.NewRecordChequeSeriesHandler(fakeUoW{}, r.cheques, r.orders, terms30(), r.clock(), func() cheque.ID { return cheque.ID(uuid.NewString()) })
+	series := command.NewRecordChequeSeriesHandler(fakeUoW{}, &fakeMoneyLock{}, r.cheques, r.orders, terms30(), r.clock(), func() cheque.ID { return cheque.ID(uuid.NewString()) })
 	cmd := func(numbers ...string) command.RecordChequeSeriesCommand {
 		c := command.RecordChequeSeriesCommand{TenantID: r.tid, CustomerLeadID: r.lead, DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos", By: r.actor}
 		for i, n := range numbers {
@@ -356,10 +356,10 @@ func TestCheque_DatesAfterTheBusinessDayAreRefused(t *testing.T) {
 		"a memo received tomorrow")
 	charged := r.orderID.String() // the cheque pays no order: the charge is put on one of the customer's
 	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: due, Reason: cheque.ReasonInsufficientFunds, ChargedOrderID: charged, By: r.actor}))
-	notice := command.NewChequeNoticeHandler(r.cheques, terms30(), r.clock())
+	notice := command.NewChequeNoticeHandler(fakeUoW{}, &fakeMoneyLock{}, r.cheques, terms30(), r.clock())
 	require.ErrorIs(t, notice.Handle(t.Context(), command.ChequeNoticeCommand{TenantID: r.tid, ChequeID: due, ServedOn: &tomorrow, By: r.actor}), command.ErrFutureDate,
 		"served tomorrow")
-	settle := command.NewSettleChequeHandler(r.cheques, terms30(), r.clock())
+	settle := command.NewSettleChequeHandler(fakeUoW{}, &fakeMoneyLock{}, r.cheques, terms30(), r.clock())
 	require.ErrorIs(t, settle.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: due, On: tomorrow}), command.ErrFutureDate)
 	c, _ := r.cheques.GetByID(t.Context(), r.tid, due)
 	require.Nil(t, c.Returns()[0].NoticeServedOn, "a refused step changes nothing")

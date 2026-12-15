@@ -261,7 +261,26 @@ func ordersInvoicedOrder(t *testing.T, f e2eFixture, tok string) string {
 	if resp.status != http.StatusOK {
 		t.Fatalf("invoice: status %d body %s", resp.status, resp.body)
 	}
+	waitForInvoiceReceivable(t, f, tok, orderPath)
 	return orderPath
+}
+
+// waitForInvoiceReceivable waits until the order's invoice is owed: the receivable opens by orders.invoice_issued.v1 in a
+// money transaction a moment after the issue (apply credit plan 2 T3), so it runs the order event stack (which carries
+// that step) and polls the receivable read.
+func waitForInvoiceReceivable(t *testing.T, f e2eFixture, tok, orderPath string) {
+	t.Helper()
+	startOrderEventStack(t, f.Pool)
+	r := f.authedJSON(t, http.MethodGet, orderPath+"/invoice", tok, nil)
+	var inv struct {
+		ID string `json:"id"`
+	}
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &inv) != nil || inv.ID == "" {
+		t.Fatalf("read the invoice: %d %s", r.status, r.body)
+	}
+	waitFor(t, "the invoice's receivable opens", func() bool {
+		return f.authedJSON(t, http.MethodGet, "/api/v1/orders/receivables/"+inv.ID, tok, nil).status == http.StatusOK
+	})
 }
 
 func ordersPaymentCount(t *testing.T, f e2eFixture, tok, orderPath string) int {

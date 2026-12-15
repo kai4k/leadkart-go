@@ -334,6 +334,9 @@ type InvoiceDto struct {
 	// adding up across the rows to subtotal_paise and tax_paise.
 	TaxLines []TaxLineDto `json:"tax_lines"`
 	IssuedAt time.Time    `json:"issued_at"`
+	// IssuedByOperatorPersonID is the LeadKart operator's person who issued the invoice inside the company's operator scope
+	// (absent for a member's invoice).
+	IssuedByOperatorPersonID string `json:"issued_by_operator_person_id,omitempty"`
 }
 
 // TaxLineDto is one row of an invoice's per-HSN summary. Each head is the sum of the lines' heads

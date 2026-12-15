@@ -36,6 +36,7 @@ type RecordTokenPaymentCommand struct {
 // RecordTokenPaymentHandler runs the token-payment flow.
 type RecordTokenPaymentHandler struct {
 	uow          pg.UnitOfWork
+	money        MoneyLocker
 	orders       order.Repository
 	payments     payment.Repository
 	now          func() time.Time
@@ -44,16 +45,20 @@ type RecordTokenPaymentHandler struct {
 
 // NewRecordTokenPaymentHandler wires the handler.
 func NewRecordTokenPaymentHandler(
-	uow pg.UnitOfWork, orders order.Repository, payments payment.Repository,
+	uow pg.UnitOfWork, money MoneyLocker, orders order.Repository, payments payment.Repository,
 	now func() time.Time, newPaymentID func() payment.ID,
 ) RecordTokenPaymentHandler {
+	if money == nil {
+		panic("command: NewRecordTokenPaymentHandler needs the money lock")
+	}
 	if now == nil {
 		panic("NewRecordTokenPaymentHandler requires a clock")
 	}
-	return RecordTokenPaymentHandler{uow: uow, orders: orders, payments: payments, now: now, newPaymentID: newPaymentID}
+	return RecordTokenPaymentHandler{uow: uow, money: money, orders: orders, payments: payments, now: now, newPaymentID: newPaymentID}
 }
 
-// Handle records the token payment + advances the order atomically.
+// Handle records the token payment + advances the order atomically. It takes the order's lock (O), then the customer's
+// money lock (P) before the payment: the one N-then-P order the lock rules allow (R1), until the route retires.
 func (h RecordTokenPaymentHandler) Handle(ctx context.Context, cmd RecordTokenPaymentCommand) error {
 	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		now := h.now().UTC()
@@ -61,7 +66,9 @@ func (h RecordTokenPaymentHandler) Handle(ctx context.Context, cmd RecordTokenPa
 		// concurrent token payment sees token_paid and is refused before any
 		// payment row is written (the transition alone is a self no-op, which
 		// used to let a second receipt through).
+		var customer string
 		if err := h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
+			customer = o.CustomerLeadID().String()
 			if o.State() == order.StateTokenPaid {
 				return false, order.ErrTokenAlreadyRecorded
 			}
@@ -71,6 +78,9 @@ func (h RecordTokenPaymentHandler) Handle(ctx context.Context, cmd RecordTokenPa
 			return true, nil
 		}); err != nil {
 			return err
+		}
+		if err := h.money.LockMoney(ctx, cmd.TenantID, customer); err != nil {
+			return fmt.Errorf("orders record_token_payment: lock the customer's money: %w", err)
 		}
 		p, err := payment.New(payment.NewInput{
 			ID:                   h.newPaymentID(),

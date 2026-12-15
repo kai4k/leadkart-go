@@ -355,6 +355,66 @@ func (q *Queries) ListChequeReturns(ctx context.Context, arg ListChequeReturnsPa
 	return items, nil
 }
 
+const listChequesByIDs = `-- name: ListChequesByIDs :many
+SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
+       drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,
+       bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
+FROM   orders.cheques
+WHERE  tenant_id = $1 AND id = ANY($2::uuid[])
+ORDER  BY id
+`
+
+type ListChequesByIDsParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+// The named cheques, unlocked, in id order: a deposit slip reads its cheques' customers in one batch to take their money
+// locks (ascending lead id) before it locks any cheque row. A cheque's customer never changes.
+func (q *Queries) ListChequesByIDs(ctx context.Context, arg ListChequesByIDsParams) ([]OrdersCheque, error) {
+	rows, err := q.db.Query(ctx, listChequesByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrdersCheque
+	for rows.Next() {
+		var i OrdersCheque
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.CustomerLeadID,
+			&i.ChequeNumber,
+			&i.DraweeBank,
+			&i.DraweeKey,
+			&i.DraweeIfsc,
+			&i.DraweeMicr,
+			&i.DrawerName,
+			&i.AmountPaise,
+			&i.ChequeDate,
+			&i.ReceivedOn,
+			&i.State,
+			&i.Presentations,
+			&i.DepositedOn,
+			&i.ClearedOn,
+			&i.BouncedOn,
+			&i.ReturnedOn,
+			&i.ReturnedReason,
+			&i.Notes,
+			&i.CreatedByMembershipID,
+			&i.RecordedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChequesPage = `-- name: ListChequesPage :many
 SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
        drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,

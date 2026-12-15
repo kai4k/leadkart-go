@@ -65,6 +65,7 @@ type world struct {
 	policy    quotationtest.Policy
 	team      fakeTeam
 	balances  fakeBalances
+	money     *fakeMoneyLock
 }
 
 const (
@@ -79,6 +80,7 @@ func newWorld(t *testing.T) *world {
 		quotes: quotationtest.NewFakeRepository(), orders: ordertest.NewFakeRepository(),
 		approvals: approvaltest.NewFakeRepository(), writeOffs: writeofftest.NewFakeRepository(),
 		numbers: documentnumbertest.NewFakeAllocator(), catalog: quotationtest.NewFakeCatalog(),
+		money: &fakeMoneyLock{},
 		team: fakeTeam{Below: map[string][]string{
 			lead: {rep}, manager: {lead, rep, peerLead}, accManager: {accExec},
 		}},
@@ -124,7 +126,7 @@ func (w *world) askDiscount(id quotation.ID) (approval.ID, error) {
 }
 
 func (w *world) decide(id approval.ID, c approval.Caller, action command.DecideAction, reason string) error {
-	return command.NewDecideApprovalHandler(fakeUoW{}, w.approvals, w.team, w.policy, w.orders, w.writeOffs, w.balances, w.numbers, now,
+	return command.NewDecideApprovalHandler(fakeUoW{}, w.money, w.approvals, w.team, w.policy, w.orders, w.writeOffs, w.balances, w.numbers, now,
 		func() writeoff.ID { return writeoff.ID(uuid.NewString()) }).
 		Handle(w.t.Context(), command.DecideApprovalCommand{TenantID: w.tid, RequestID: id, Action: action, Reason: reason, Caller: c})
 }
@@ -409,7 +411,7 @@ func (w *world) order() order.ID {
 }
 
 func (w *world) writeOff(oid order.ID, amount int64, by approval.Caller) (command.PostWriteOffResult, error) {
-	return command.NewPostWriteOffHandler(fakeUoW{}, w.orders, w.writeOffs, w.approvals, w.balances, w.numbers, w.policy, now,
+	return command.NewPostWriteOffHandler(fakeUoW{}, w.money, w.orders, w.writeOffs, w.approvals, w.balances, w.numbers, w.policy, now,
 		func() writeoff.ID { return writeoff.ID(uuid.NewString()) }, func() approval.ID { return approval.ID(uuid.NewString()) }).
 		Handle(w.t.Context(), command.PostWriteOffCommand{TenantID: w.tid, OrderID: oid, AmountPaise: amount, Reason: "short payment on delivery", PostedBy: by})
 }

@@ -56,6 +56,18 @@ func (g *fakeStock) HeldBatchMissingForInvoice(context.Context, tenant.ID, order
 	return command.HeldBatch{}, false, nil
 }
 
+// fakeMoneyLock takes no lock: the fake repositories need none.
+type fakeMoneyLock struct{}
+
+func (*fakeMoneyLock) LockMoney(context.Context, tenant.ID, string) error { return nil }
+
+func (*fakeMoneyLock) LockMoneyOfMany(context.Context, tenant.ID, []string) error { return nil }
+
+// nopEnqueuer drops the events a command records.
+type nopEnqueuer struct{}
+
+func (nopEnqueuer) EnqueueInTx(context.Context, ...integrationevents.Event) error { return nil }
+
 type fakeUoW struct{}
 
 func (fakeUoW) WithinTx(ctx context.Context, _ pg.TxScope, fn func(context.Context) error) error {
@@ -98,10 +110,10 @@ func newFixture(t *testing.T) *fixture {
 	newInvoiceID := func() invoice.ID { return invoice.ID(uuid.NewString()) }
 	newNoteID := func() creditnote.ID { return creditnote.ID(uuid.NewString()) }
 
-	invoiceOrder := command.NewInvoiceOrderHandler(uow, f.orders, f.invoices, alloc, command.InvoiceOrderDeps{Stock: f.stock, HeldGaps: f.stock, Parties: quotationtest.SupplyStates{}, Terms: fakeTerms{}}, now, newInvoiceID)
+	invoiceOrder := command.NewInvoiceOrderHandler(uow, f.orders, f.invoices, alloc, command.InvoiceOrderDeps{Stock: f.stock, HeldGaps: f.stock, Parties: quotationtest.SupplyStates{}, Terms: fakeTerms{}, Events: nopEnqueuer{}}, now, newInvoiceID)
 	attach := command.NewAttachConsignmentHandler(f.orders)
 	deliver := command.NewMarkOrderDeliveredHandler(f.orders, now)
-	mint := command.NewMintCreditNoteHandler(uow, f.notes, f.invoices, f.orders, alloc, now, newNoteID)
+	mint := command.NewMintCreditNoteHandler(uow, &fakeMoneyLock{}, f.orders, command.MintCreditNoteDeps{CreditNotes: f.notes, Invoices: f.invoices, Allocator: alloc, Now: now, NewCreditNoteID: newNoteID})
 	compensate := command.NewCompensateOrderCancellationHandler(f.invoices, f.notes, mint)
 
 	f.autoInvoice = subscribers.NewAutoInvoiceSubscriber(invoiceOrder)

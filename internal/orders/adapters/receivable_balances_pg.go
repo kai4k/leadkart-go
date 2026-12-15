@@ -17,8 +17,8 @@ import (
 )
 
 // ReceivableBalances reads the receivables projection: an order's outstanding balance for the
-// write-off ([command.BalanceReader]; every writer of the order keeps the projection under the order
-// lock, so a caller holding the lock reads a final figure) and an invoice's receivable for the order
+// write-off ([command.BalanceReader]; every writer of the customer's money keeps the projection under
+// the customer's money lock, so a caller holding it reads a final figure) and an invoice's receivable for the order
 // read ([query.OrderReceivableReader]).
 type ReceivableBalances struct {
 	tx *pg.Transactor

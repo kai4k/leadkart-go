@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
@@ -45,6 +48,7 @@ var (
 	_ customeraccount.Repository     = (*CustomerAccountRepository)(nil)
 	_ customeraccount.ExposureReader = (*CustomerAccountRepository)(nil)
 	_ query.CustomerAccountLister    = (*CustomerAccountRepository)(nil)
+	_ command.MoneyLocker            = (*CustomerAccountRepository)(nil)
 )
 
 // runInTx joins the transaction on ctx (a second pooled connection taken while the caller holds one
@@ -346,8 +350,14 @@ func lockCustomerCredit(ctx context.Context, q *db.Queries, tid, lid uuid.UUID) 
 
 // LockCredit takes the customer's credit lock for the rest of the transaction on ctx, so a confirm
 // reads the exposure and records its order without another confirm of the same customer slipping in
-// between. It must run inside a unit of work.
+// between. It is the customer's money lock ([CustomerAccountRepository.LockMoney]). It must run inside a unit of work.
 func (r *CustomerAccountRepository) LockCredit(ctx context.Context, tenantID tenant.ID, leadID string) error {
+	return r.LockMoney(ctx, tenantID, leadID)
+}
+
+// LockMoney satisfies [command.MoneyLocker]: the customer's money lock (P) for the rest of the transaction on ctx
+// ([ErrNoTx] outside one).
+func (r *CustomerAccountRepository) LockMoney(ctx context.Context, tenantID tenant.ID, leadID string) error {
 	tid, lid, err := parseAccountKey(tenantID, leadID)
 	if err != nil {
 		return err
@@ -357,6 +367,33 @@ func (r *CustomerAccountRepository) LockCredit(ctx context.Context, tenantID ten
 		return ErrNoTx
 	}
 	return lockCustomerCredit(ctx, r.q.WithTx(tx), tid, lid)
+}
+
+// LockMoneyOfMany satisfies [command.MoneyLocker]: the money lock of each customer named, distinct, in ascending lead id
+// (the canonical text of the id), so two writers over the same customers queue instead of deadlocking.
+func (r *CustomerAccountRepository) LockMoneyOfMany(ctx context.Context, tenantID tenant.ID, leadIDs []string) error {
+	tx, ok := pg.TxFromContext(ctx)
+	if !ok {
+		return ErrNoTx
+	}
+	keys := make([]uuid.UUID, 0, len(leadIDs))
+	var tid uuid.UUID
+	for _, lead := range leadIDs {
+		t, lid, err := parseAccountKey(tenantID, lead)
+		if err != nil {
+			return err
+		}
+		tid = t
+		keys = append(keys, lid)
+	}
+	slices.SortFunc(keys, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	q := r.q.WithTx(tx)
+	for _, lid := range slices.Compact(keys) {
+		if err := lockCustomerCredit(ctx, q, tid, lid); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // customersFirstDue is the sort key before every real one: the first page of the customers list.

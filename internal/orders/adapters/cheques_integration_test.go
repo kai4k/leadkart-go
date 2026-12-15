@@ -6,6 +6,7 @@
 package adapters_test
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -58,12 +59,12 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 	today := expiry.BusinessDay(time.Now(), 330) // the default company runs on IST
 
 	newID := func() cheque.ID { return cheque.ID(uuid.NewString()) }
-	record := command.NewRecordChequeHandler(cheques, adapters.NewOrderRepository(pool, tx), policy, time.Now, newID)
-	deposit := command.NewDepositChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, time.Now)
+	record := command.NewRecordChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewOrderRepository(pool, tx), policy, time.Now, newID)
+	deposit := command.NewDepositChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewDepositSlipRepository(pool, tx), policy, time.Now)
 	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
-	clear := command.NewClearChequeHandler(tx, cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
-	bounce := command.NewBounceChequeHandler(tx, cheques, payments, adapters.NewOrderRepository(pool, tx), adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
-	represent := command.NewRepresentChequeHandler(cheques, policy, time.Now)
+	clear := command.NewClearChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
+	bounce := command.NewBounceChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, adapters.NewOrderRepository(pool, tx), adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
+	represent := command.NewRepresentChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, policy, time.Now)
 
 	cmd := command.RecordChequeCommand{
 		TenantID: tid, CustomerLeadID: lead, Number: "004521", DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos",
@@ -104,7 +105,7 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 	require.Equal(t, inv.OrderID().String(), got.Returns()[0].ChargedOrderID, "the charge is fixed on the invoiced order at the bounce")
 
 	// re-allocating the bounced cheque never drops or moves the charge (RCV-I3)
-	setAlloc := command.NewSetChequeAllocationsHandler(tx, cheques, payments, adapters.NewOrderRepository(pool, tx), adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
+	setAlloc := command.NewSetChequeAllocationsHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, adapters.NewOrderRepository(pool, tx), adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
 	require.NoError(t, setAlloc.Handle(ctx, command.SetChequeAllocationsCommand{TenantID: tid, ChequeID: id, By: actor}))
 	r, _ = store.Get(ctx, tid, invID.String())
 	require.Equal(t, total+charge, r.OutstandingPaise, "the charge stays owed with no allocation left")
@@ -129,7 +130,7 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 		AmountPaise: charge, Reason: "bounce charge waived after payment", IssuedBy: actor, IssuedAt: time.Now().UTC(),
 	})
 	require.NoError(t, err)
-	require.NoError(t, adapters.NewWriteOffRepository(pool, tx).Add(ctx, w))
+	require.NoError(t, underOrderMoneyLock(t, tx, tid, w.OrderID(), func(ctx context.Context) error { return adapters.NewWriteOffRepository(pool, tx).Add(ctx, w) }))
 	r, _ = store.Get(ctx, tid, invID.String())
 	require.Equal(t, charge, r.WrittenOffPaise)
 	require.Zero(t, r.OutstandingPaise, "nothing is owed once the charge is written off")
@@ -204,11 +205,11 @@ func TestCheque_BounceAfterClearanceOwesTheMoneyAgain(t *testing.T) {
 	today := expiry.BusinessDay(time.Now(), 330)
 
 	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
-	record := command.NewRecordChequeHandler(cheques, orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
-	deposit := command.NewDepositChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, time.Now)
-	clear := command.NewClearChequeHandler(tx, cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
-	bounce := command.NewBounceChequeHandler(tx, cheques, payments, orders, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
-	represent := command.NewRepresentChequeHandler(cheques, policy, time.Now)
+	record := command.NewRecordChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
+	deposit := command.NewDepositChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewDepositSlipRepository(pool, tx), policy, time.Now)
+	clear := command.NewClearChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
+	bounce := command.NewBounceChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, orders, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
+	represent := command.NewRepresentChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, policy, time.Now)
 
 	id, err := record.Handle(ctx, command.RecordChequeCommand{
 		TenantID: tid, CustomerLeadID: o.CustomerLeadID().String(), Number: "007001", DraweeBank: "ICICI Bank", DrawerName: "Verma Pharma",
@@ -277,16 +278,16 @@ func TestCheque_ClearedRestIsAllocatedAndPaid(t *testing.T) {
 	today := expiry.BusinessDay(time.Now(), 330)
 	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
 
-	id, err := command.NewRecordChequeHandler(cheques, orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) }).Handle(ctx, command.RecordChequeCommand{
+	id, err := command.NewRecordChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) }).Handle(ctx, command.RecordChequeCommand{
 		TenantID: tid, CustomerLeadID: first.CustomerLeadID().String(), Number: "007101", DraweeBank: "Axis Bank", DrawerName: "Verma Pharma",
 		AmountPaise: inv.GrandTotalPaise() + 25000, ChequeDate: today,
 		Allocations: []command.AllocationInput{{OrderID: first.ID().String(), AmountPaise: inv.GrandTotalPaise()}}, By: actor,
 	})
 	require.NoError(t, err)
-	require.NoError(t, command.NewDepositChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, time.Now).Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
-	require.NoError(t, command.NewClearChequeHandler(tx, cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID).Handle(ctx, command.ClearChequeCommand{TenantID: tid, ChequeID: id, By: actor}))
+	require.NoError(t, command.NewDepositChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewDepositSlipRepository(pool, tx), policy, time.Now).Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}))
+	require.NoError(t, command.NewClearChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID).Handle(ctx, command.ClearChequeCommand{TenantID: tid, ChequeID: id, By: actor}))
 
-	set := command.NewSetChequeAllocationsHandler(tx, cheques, payments, orders, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
+	set := command.NewSetChequeAllocationsHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, orders, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
 	require.NoError(t, set.Handle(ctx, command.SetChequeAllocationsCommand{TenantID: tid, ChequeID: id, By: actor, Allocations: []command.AllocationInput{
 		{OrderID: first.ID().String(), AmountPaise: inv.GrandTotalPaise()}, {OrderID: second.ID().String(), AmountPaise: 25000},
 	}}))
@@ -319,7 +320,7 @@ func TestChequeSeries_ADuplicateRefusesTheWholeSeries(t *testing.T) {
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	today := expiry.BusinessDay(time.Now(), 330)
 	lead := uuid.NewString()
-	series := command.NewRecordChequeSeriesHandler(tx, cheques, adapters.NewOrderRepository(pool, tx), policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
+	series := command.NewRecordChequeSeriesHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewOrderRepository(pool, tx), policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
 	cmd := func(numbers ...string) command.RecordChequeSeriesCommand {
 		c := command.RecordChequeSeriesCommand{TenantID: tid, CustomerLeadID: lead, DraweeBank: "SBI", DrawerName: "Gupta Pharma", By: actor}
 		for i, n := range numbers {
@@ -347,8 +348,8 @@ func TestCheque_HistoryListsAreNewestFirst(t *testing.T) {
 	actor := membership.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	today := expiry.BusinessDay(time.Now(), 330)
-	record := command.NewRecordChequeHandler(cheques, adapters.NewOrderRepository(pool, tx), policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
-	handBack := command.NewReturnChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, time.Now)
+	record := command.NewRecordChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewOrderRepository(pool, tx), policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
+	handBack := command.NewReturnChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewDepositSlipRepository(pool, tx), policy, time.Now)
 	var ids []cheque.ID
 	for i, n := range []string{"500001", "500002", "500003"} {
 		id, err := record.Handle(ctx, command.RecordChequeCommand{
@@ -382,7 +383,7 @@ func TestCheque_ReturnedFreesTheNumber_PostDatedIsNotDue(t *testing.T) {
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	today := expiry.BusinessDay(time.Now(), 330)
 	newID := func() cheque.ID { return cheque.ID(uuid.NewString()) }
-	record := command.NewRecordChequeHandler(cheques, adapters.NewOrderRepository(pool, tx), policy, time.Now, newID)
+	record := command.NewRecordChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewOrderRepository(pool, tx), policy, time.Now, newID)
 	cmd := command.RecordChequeCommand{
 		TenantID: tid, CustomerLeadID: uuid.NewString(), Number: "009999", DraweeBank: "SBI", DrawerName: "Gupta Pharma",
 		AmountPaise: 5000, ChequeDate: today.AddDate(0, 0, 20), By: actor,
@@ -390,9 +391,9 @@ func TestCheque_ReturnedFreesTheNumber_PostDatedIsNotDue(t *testing.T) {
 	id, err := record.Handle(ctx, cmd)
 	require.NoError(t, err)
 	slips := adapters.NewDepositSlipRepository(pool, tx)
-	require.ErrorIs(t, command.NewDepositChequeHandler(tx, cheques, slips, policy, time.Now).Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}), cheque.ErrNotDue)
+	require.ErrorIs(t, command.NewDepositChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, slips, policy, time.Now).Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: id}), cheque.ErrNotDue)
 
-	require.NoError(t, command.NewReturnChequeHandler(tx, cheques, slips, policy, time.Now).Handle(ctx, command.ReturnChequeCommand{TenantID: tid, ChequeID: id, Reason: "customer paid by UPI"}))
+	require.NoError(t, command.NewReturnChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, slips, policy, time.Now).Handle(ctx, command.ReturnChequeCommand{TenantID: tid, ChequeID: id, Reason: "customer paid by UPI"}))
 	_, err = record.Handle(ctx, cmd)
 	require.NoError(t, err, "the number is free again once the cheque was handed back")
 }
@@ -443,10 +444,10 @@ func TestChequeToken_TheOrderTakesTheClearedLineByItsRef(t *testing.T) {
 	}
 	today := expiry.BusinessDay(time.Now(), 330)
 	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
-	record := command.NewRecordChequeHandler(cheques, orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
-	deposit := command.NewDepositChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, time.Now)
-	clear := command.NewClearChequeHandler(tx, cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
-	bounce := command.NewBounceChequeHandler(tx, cheques, payments, orders, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
+	record := command.NewRecordChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
+	deposit := command.NewDepositChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewDepositSlipRepository(pool, tx), policy, time.Now)
+	clear := command.NewClearChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
+	bounce := command.NewBounceChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, orders, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
 	take := command.NewTakeChequeTokenHandler(tx, orders, payments, time.Now)
 	giveBack := command.NewReturnChequeTokenHandler(tx, orders, payments, time.Now)
 	cleared := func(number string, oid order.ID) (cheque.ID, payment.ID) {
@@ -525,10 +526,10 @@ func TestChequeToken_AnotherLivePaymentKeepsTheToken(t *testing.T) {
 
 	today := expiry.BusinessDay(time.Now(), 330)
 	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
-	record := command.NewRecordChequeHandler(cheques, orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
-	deposit := command.NewDepositChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, time.Now)
-	clear := command.NewClearChequeHandler(tx, cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
-	bounce := command.NewBounceChequeHandler(tx, cheques, payments, orders, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
+	record := command.NewRecordChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
+	deposit := command.NewDepositChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewDepositSlipRepository(pool, tx), policy, time.Now)
+	clear := command.NewClearChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
+	bounce := command.NewBounceChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, orders, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
 	take := command.NewTakeChequeTokenHandler(tx, orders, payments, time.Now)
 	giveBack := command.NewReturnChequeTokenHandler(tx, orders, payments, time.Now)
 	cleared := func(number string) (cheque.ID, payment.ID) {

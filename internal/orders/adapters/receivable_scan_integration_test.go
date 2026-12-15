@@ -137,7 +137,7 @@ func TestReceivableScan_AnInvoiceCoveredByAChequeInHandIsNotChased(t *testing.T)
 	o, err := orders.GetByID(ctx, tid, inv.OrderID())
 	require.NoError(t, err)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
-	_, err = command.NewRecordChequeHandler(adapters.NewChequeRepository(pool, tx), orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) }).Handle(ctx, command.RecordChequeCommand{
+	_, err = command.NewRecordChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), adapters.NewChequeRepository(pool, tx), orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) }).Handle(ctx, command.RecordChequeCommand{
 		TenantID: tid, CustomerLeadID: o.CustomerLeadID().String(), Number: "600001", DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos",
 		AmountPaise: inv.GrandTotalPaise(), ChequeDate: expiry.BusinessDay(time.Now(), 330).AddDate(0, 1, 0),
 		Allocations: []command.AllocationInput{{OrderID: inv.OrderID().String(), AmountPaise: inv.GrandTotalPaise()}}, By: actor,

@@ -19,14 +19,24 @@ SELECT
               AND   (r.outstanding_paise >= 1 OR (r.billed_paise < 0 AND r.outstanding_paise < 0))), 0)::bigint AS receivable_paise,
     owed.oldest_due_on::date AS oldest_due_on,
     owed.overdue_paise::bigint AS overdue_paise,
-    COALESCE((SELECT SUM(GREATEST(o.grand_total_paise - pay.net, 0))
+    (COALESCE((SELECT SUM(GREATEST(o.grand_total_paise - pay.net, 0))
               FROM orders.orders o
               CROSS JOIN LATERAL (
                   SELECT COALESCE(SUM(CASE WHEN p.kind IN ('refund', 'cheque_return') THEN -p.amount_paise ELSE p.amount_paise END), 0)::bigint AS net
                   FROM orders.payments p
                   WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id) pay
               WHERE o.tenant_id = $1 AND o.customer_lead_id = $2
-              AND   o.state IN ('confirmed', 'packed')), 0)::bigint AS unbilled_paise
+              AND   o.state IN ('confirmed', 'packed')), 0)::bigint
+    + COALESCE((SELECT SUM(GREATEST(o.grand_total_paise - pay.net, 0))
+              FROM orders.orders o
+              CROSS JOIN LATERAL (
+                  SELECT COALESCE(SUM(CASE WHEN p.kind IN ('refund', 'cheque_return') THEN -p.amount_paise ELSE p.amount_paise END), 0)::bigint AS net
+                  FROM orders.payments p
+                  WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id) pay
+              WHERE o.tenant_id = $1 AND o.customer_lead_id = $2
+              AND   o.state IN ('invoiced', 'dispatching', 'dispatched')
+              AND   NOT EXISTS (SELECT 1 FROM orders.receivables r
+                                WHERE r.tenant_id = o.tenant_id AND r.invoice_id = o.invoice_id)), 0)::bigint)::bigint AS unbilled_paise
 FROM (
     SELECT MIN(r.due_on) AS oldest_due_on,
            COALESCE(SUM(n.owed) FILTER (WHERE r.due_on < $3::date), 0) AS overdue_paise
@@ -57,6 +67,9 @@ type CustomerExposureRow struct {
 // is never aged; it covers the customer's open openings oldest first (preflight m16, orders.opening_cover
 // over this customer's openings, once), so the oldest due date and the overdue part count only what the
 // cover leaves. An overpayment of an opening or an invoice is ignored, as an order's always was.
+// An invoice opens its receivable by event (orders.invoice_issued.v1, plan 2 Task 3, pre-flight F4): an order with an
+// invoice and no receivable row yet is still counted as unbilled (its own arm, through the pipeline index: an order whose
+// row is opening is invoiced, dispatching or dispatched), so it is counted once, as unbilled and then as owed.
 func (q *Queries) CustomerExposure(ctx context.Context, arg CustomerExposureParams) (CustomerExposureRow, error) {
 	row := q.db.QueryRow(ctx, customerExposure, arg.TenantID, arg.CustomerLeadID, arg.OverdueBefore)
 	var i CustomerExposureRow
@@ -512,12 +525,43 @@ type LockCustomerAccountParams struct {
 
 // Orders module — customer accounts and the credit gate (migration 20261130040003).
 // Tenant scoping is enforced by RLS; every WHERE keys on tenant_id anyway.
-// Serialises the writers of ONE customer's credit position (an account change, a confirm that
-// reads the exposure). A transaction-scoped advisory lock on (tenant, lead): there may be no
-// account row yet (no row = all defaults), so there is no row to lock. Lock order: order row, then this.
+// The customer's money lock (P, owner 2026-12-15): ONE customer's money is one aggregate, and every write that changes
+// what the customer owes (a payment, credit note, write-off, cheque, receivable), an account change and a confirm that
+// reads the exposure take it. A transaction-scoped advisory lock on (tenant, lead): there may be no account row yet (no
+// row = all defaults), so there is no row to lock. Lock order: at most one order (or approval, or slip) row, then this;
+// several customers in ascending lead id; then the money rows. Nothing holding it waits for an order row.
 func (q *Queries) LockCustomerAccount(ctx context.Context, arg LockCustomerAccountParams) error {
 	_, err := q.db.Exec(ctx, lockCustomerAccount, arg.TenantID, arg.CustomerLeadID)
 	return err
+}
+
+const moneyLockHeld = `-- name: MoneyLockHeld :one
+SELECT EXISTS (
+    SELECT 1
+    FROM   pg_catalog.pg_locks l
+    WHERE  l.locktype = 'advisory'
+    AND    l.pid      = pg_backend_pid()
+    AND    l.database = (SELECT d.oid FROM pg_catalog.pg_database d WHERE d.datname = current_database())
+    AND    l.granted
+    AND    l.objsubid = 1
+    AND    ((l.classid::bigint << 32) | l.objid::bigint)
+           = hashtextextended($1::text || ':' || $2::text, 0)
+)::boolean AS held
+`
+
+type MoneyLockHeldParams struct {
+	TenantID       string
+	CustomerLeadID string
+}
+
+// Whether THIS transaction holds the customer's money lock (LockCustomerAccount's key): a granted advisory lock of this
+// backend whose 64-bit key (classid high, objid low, objsubid 1) is the same hash. The receivable refreshes ask it for
+// every customer they wrote, so a money write that forgot the lock fails instead of racing.
+func (q *Queries) MoneyLockHeld(ctx context.Context, arg MoneyLockHeldParams) (bool, error) {
+	row := q.db.QueryRow(ctx, moneyLockHeld, arg.TenantID, arg.CustomerLeadID)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
 }
 
 const upsertCustomerAccount = `-- name: UpsertCustomerAccount :exec

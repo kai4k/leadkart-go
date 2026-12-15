@@ -1,0 +1,690 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — shared pgtest container; RequireQueued bounds every wait, and each holder is released.
+// arch-test:sql-contract — the customer's money lock (P) and the order's row lock (O) on real Postgres: who waits for
+// whom, the receivable refresh's lock check, and the invoice's receivable opened by event.
+// arch-test:raw-sql-justified — seeds applied columns on a receivable as the schema owner (their writer arrives in plan 2
+// Task 5) and holds an order row lock with a bare statement.
+
+package adapters_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
+	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
+)
+
+// advisoryWait is the statement a writer queued on a customer's money lock runs.
+const advisoryWait = "%pg_advisory_xact_lock%"
+
+// holdingUoW runs a write in a tenant transaction and, once the write has done its work, holds the transaction open
+// (its locks held) until release closes: it hands its backend pid to holder first.
+type holdingUoW struct {
+	tx      *pg.Transactor
+	holder  chan<- uint32
+	release <-chan struct{}
+}
+
+func (u holdingUoW) WithinTx(ctx context.Context, scope pg.TxScope, fn func(ctx context.Context) error) error {
+	return u.tx.WithinTx(ctx, scope, func(ctx context.Context) error {
+		if err := fn(ctx); err != nil {
+			return err
+		}
+		tx, ok := pg.TxFromContext(ctx)
+		if !ok {
+			return errors.New("holdingUoW: no transaction on the context")
+		}
+		u.holder <- tx.Conn().PgConn().PID()
+		select { // a test that dies first cancels ctx, which rolls the transaction back
+		case <-u.release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+}
+
+// moneyBooks is one company of the money-lock tests.
+type moneyBooks struct {
+	t     *testing.T
+	pool  *pgxpool.Pool
+	tx    *pg.Transactor
+	tid   tenant.ID
+	actor membership.ID
+	ctx   context.Context
+	today time.Time
+}
+
+func newMoneyBooks(t *testing.T) moneyBooks {
+	t.Helper()
+	pool := ordersPool(t)
+	tid := tenant.ID(uuid.NewString())
+	return moneyBooks{
+		t: t, pool: pool, tx: pg.NewTransactor(pool), tid: tid, actor: membership.ID(uuid.NewString()),
+		ctx: tenancy.WithID(t.Context(), tenancy.ID(tid.String())), today: expiry.BusinessDay(time.Now(), 330),
+	}
+}
+
+func (b moneyBooks) accounts() *adapters.CustomerAccountRepository {
+	return adapters.NewCustomerAccountRepository(b.pool, b.tx)
+}
+
+// newOrder is an order of the customer, advanced through the given steps before it is stored.
+func (b moneyBooks) newOrder(lead string, steps ...func(*order.Order) error) *order.Order {
+	b.t.Helper()
+	o, err := order.New(order.NewInput{
+		NumberSeq: nextDocSeq(), ID: order.ID(uuid.NewString()), TenantID: b.tid, ApprovedQuotationID: quotation.ID(uuid.NewString()),
+		CustomerLeadID: quotation.CustomerLeadID(lead), ConfirmedItems: []quotation.LineItem{sampleLineItem()},
+		CreatedByMembershipID: b.actor, Now: nowUTC(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within,
+	})
+	require.NoError(b.t, err)
+	for _, step := range steps {
+		require.NoError(b.t, step(o))
+	}
+	require.NoError(b.t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		return adapters.NewOrderRepository(b.pool, b.tx).Add(ctx, o)
+	}))
+	return o
+}
+
+func (b moneyBooks) tokenPaid(o *order.Order) error { return o.RecordTokenPayment(b.actor, nowUTC()) }
+func (b moneyBooks) confirmed(o *order.Order) error { return o.Confirm(b.actor, nowUTC()) }
+func (b moneyBooks) packed(o *order.Order) error    { return o.MarkPacked(b.actor, nowUTC()) }
+
+// invoiced stores a packed order of the customer and its invoice, the order moved to invoiced, as the issue does
+// (no receivable yet), and returns the order and the invoice.
+func (b moneyBooks) invoiced(lead string) (*order.Order, *invoice.Invoice) {
+	b.t.Helper()
+	o := b.newOrder(lead, b.tokenPaid, b.confirmed, b.packed)
+	var inv *invoice.Invoice
+	require.NoError(b.t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		num, err := adapters.NewInvoiceNumberAllocator(b.pool).Allocate(ctx, b.tid, invoicenumber.FromDate(nowUTC()), invoicenumber.KindInvoice)
+		if err != nil {
+			return err
+		}
+		if inv, err = invoice.New(invoice.NewInput{
+			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
+			ID: invoice.ID(uuid.NewString()), TenantID: b.tid, OrderID: o.ID(), Number: num,
+			LineItems: o.ConfirmedItems(), TaxBasis: o.TaxBasis(), Totals: o.Totals(),
+			IssuedAt: nowUTC(), Issuer: invoice.Issuer{MembershipID: b.actor}, TaxRule: gsttax.Sales{},
+		}); err != nil {
+			return err
+		}
+		if err := adapters.NewInvoiceRepository(b.pool, b.tx).Add(ctx, inv); err != nil {
+			return err
+		}
+		return adapters.NewOrderRepository(b.pool, b.tx).UpdateByID(ctx, b.tid, o.ID(), func(x *order.Order) (bool, error) {
+			return true, x.AttachInvoice(inv.ID().String(), b.actor, nowUTC())
+		})
+	}))
+	return o, inv
+}
+
+// openReceivable runs the invoice's money step, as orders.invoice_issued.v1 does.
+func (b moneyBooks) openReceivable(uow pg.UnitOfWork, o *order.Order, inv *invoice.Invoice) error {
+	return command.NewOpenInvoiceReceivableHandler(uow, b.accounts(), adapters.NewReceivableStore(b.pool, b.tx)).
+		Handle(b.ctx, command.OpenInvoiceReceivableCommand{
+			TenantID: b.tid, InvoiceID: inv.ID(), OrderID: o.ID(), CustomerLeadID: o.CustomerLeadID().String(),
+			IssuedAt: inv.IssuedAt(), Author: inv.Issuer(),
+		})
+}
+
+// invoicedAndOpen is [moneyBooks.invoiced] with its receivable open.
+func (b moneyBooks) invoicedAndOpen(lead string) (*order.Order, *invoice.Invoice) {
+	b.t.Helper()
+	o, inv := b.invoiced(lead)
+	require.NoError(b.t, b.openReceivable(b.tx, o, inv))
+	return o, inv
+}
+
+func (b moneyBooks) receivable(inv *invoice.Invoice) (outstanding int64, found bool) {
+	b.t.Helper()
+	r, err := adapters.NewReceivableStore(b.pool, b.tx).Get(b.ctx, b.tid, inv.ID().String())
+	if errors.Is(err, receivable.ErrNotFound) {
+		return 0, false
+	}
+	require.NoError(b.t, err)
+	return r.OutstandingPaise, true
+}
+
+func (b moneyBooks) newPayID() payment.ID { return payment.ID(uuid.NewString()) }
+
+// chequeSeq numbers the cheques the money-lock tests record (6 digits).
+var chequeSeq atomic.Int64
+
+// cheque records a cheque of the customer allocated to the orders (each 1,000 paise), and deposits it when asked.
+func (b moneyBooks) cheque(lead string, deposit bool, orders ...*order.Order) cheque.ID {
+	b.t.Helper()
+	allocs := make([]command.AllocationInput, len(orders))
+	for i, o := range orders {
+		allocs[i] = command.AllocationInput{OrderID: o.ID().String(), AmountPaise: 1_000}
+	}
+	cheques := adapters.NewChequeRepository(b.pool, b.tx)
+	policy := adapters.NewPolicyReplicaRepository(b.pool, b.tx)
+	id, err := command.NewRecordChequeHandler(b.tx, b.accounts(), cheques, adapters.NewOrderRepository(b.pool, b.tx), policy, time.Now,
+		func() cheque.ID { return cheque.ID(uuid.NewString()) }).
+		Handle(b.ctx, command.RecordChequeCommand{
+			TenantID: b.tid, CustomerLeadID: lead, Number: fmt.Sprintf("%06d", chequeSeq.Add(1)%1_000_000), DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos",
+			AmountPaise: int64(1_000 * max(len(orders), 1)), ChequeDate: b.today, Allocations: allocs, By: b.actor,
+		})
+	require.NoError(b.t, err)
+	if deposit {
+		require.NoError(b.t, command.NewDepositChequeHandler(b.tx, b.accounts(), cheques, adapters.NewDepositSlipRepository(b.pool, b.tx), policy, time.Now).
+			Handle(b.ctx, command.ChequeDayCommand{TenantID: b.tid, ChequeID: id}))
+	}
+	return id
+}
+
+func (b moneyBooks) clearCheque(uow pg.UnitOfWork) command.ClearChequeHandler {
+	return command.NewClearChequeHandler(uow, b.accounts(), adapters.NewChequeRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx),
+		adapters.NewOutboxEnqueuer(), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now, b.newPayID)
+}
+
+func (b moneyBooks) mintCreditNote(uow pg.UnitOfWork) command.MintCreditNoteHandler {
+	return command.NewMintCreditNoteHandler(uow, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), command.MintCreditNoteDeps{
+		CreditNotes: adapters.NewCreditNoteRepository(b.pool, b.tx), Invoices: adapters.NewInvoiceRepository(b.pool, b.tx),
+		Allocator: adapters.NewInvoiceNumberAllocator(b.pool), Now: time.Now, NewCreditNoteID: func() creditnote.ID { return creditnote.ID(uuid.NewString()) },
+	})
+}
+
+func (b moneyBooks) creditNoteOn(inv *invoice.Invoice) command.MintCreditNoteCommand {
+	return command.MintCreditNoteCommand{
+		TenantID: b.tid, InvoiceID: inv.ID(), Kind: invoicenumber.KindCreditNote.String(), Reason: "damaged in transit",
+		Lines: []creditnote.LineRequest{{Line: 0, TaxablePaise: 500}}, IssuedByMembership: b.actor,
+	}
+}
+
+func (b moneyBooks) slips(uow pg.UnitOfWork, bank string) (command.CreateDepositSlipHandler, command.DepositSlipHandler, command.ClearDepositSlipHandler) {
+	cheques, slips := adapters.NewChequeRepository(b.pool, b.tx), adapters.NewDepositSlipRepository(b.pool, b.tx)
+	policy := adapters.NewPolicyReplicaRepository(b.pool, b.tx)
+	return command.NewCreateDepositSlipHandler(uow, b.accounts(), slips, cheques, fixedBank{id: bank}, adapters.NewDocumentNumberAllocator(b.pool), time.Now,
+			func() depositslip.ID { return depositslip.ID(uuid.NewString()) }),
+		command.NewDepositSlipHandler(uow, b.accounts(), slips, cheques, policy, time.Now),
+		command.NewClearDepositSlipHandler(uow, slips, b.clearCheque(uow))
+}
+
+// pair runs first under a holdingUoW until it holds its locks, then second, and answers whether second queued behind
+// first on the statement queryLike (RequireQueued), then lets first commit; it returns both writers' errors.
+func pair(t *testing.T, b moneyBooks, queryLike string, first func(pg.UnitOfWork) error, second func() error) (queued, errFirst, errSecond error) {
+	t.Helper()
+	holder, release := make(chan uint32, 1), make(chan struct{})
+	firstDone := make(chan error, 1)
+	go func() { firstDone <- first(holdingUoW{tx: b.tx, holder: holder, release: release}) }()
+	var pid uint32
+	select {
+	case pid = <-holder:
+	case err := <-firstDone:
+		t.Fatalf("the first writer ended before holding its locks: %v", err)
+	}
+	proceeded := make(chan struct{})
+	secondDone := make(chan error, 1)
+	go func() {
+		err := second()
+		close(proceeded)
+		secondDone <- err
+	}()
+	queued = pgtest.RequireQueued(b.ctx, sharedPG.OwnerDSN(), queryLike, pid, proceeded)
+	close(release)
+	return queued, <-firstDone, <-secondDone
+}
+
+// requireQueuedNoDeadlock is the outcome of a pair that must queue on the money lock and both commit.
+func requireQueuedNoDeadlock(t *testing.T, queued, errFirst, errSecond error) {
+	t.Helper()
+	require.False(t, pg.IsDeadlock(errFirst), "the first writer was a deadlock victim: %v", errFirst)
+	require.False(t, pg.IsDeadlock(errSecond), "the second writer was a deadlock victim: %v", errSecond)
+	require.NoError(t, queued, "the second writer must queue behind the first on the customer's money lock")
+	require.NoError(t, errFirst)
+	require.NoError(t, errSecond)
+}
+
+// R4: a receivable is written only under its customer's money lock. A refresh run outside it is refused with
+// ErrMoneyLockNotHeld and its transaction rolls back (the row is as it was); under it, the same refresh goes through.
+func TestMoneyLock_RefreshWithoutTheLockIsRefused(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o, inv := b.invoicedAndOpen(lead)
+	before, found := b.receivable(inv)
+	require.True(t, found)
+
+	p, err := payment.New(payment.NewInput{
+		ID: b.newPayID(), TenantID: b.tid, OrderID: o.ID(), Kind: payment.KindFull, Method: payment.MethodUPI, AmountPaise: 1_000,
+		ReceivedAt: nowUTC(), RecordedAt: nowUTC(), RecordedByMembership: b.actor,
+	})
+	require.NoError(t, err)
+	err = b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		return adapters.NewPaymentRepository(b.pool, b.tx).Add(ctx, p)
+	})
+	require.ErrorIs(t, err, adapters.ErrMoneyLockNotHeld, "a payment written without the customer's money lock")
+	after, _ := b.receivable(inv)
+	require.Equal(t, before, after, "the refused write rolled back")
+
+	refresh := func(lock bool) error {
+		return b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+			if lock {
+				if err := b.accounts().LockMoney(ctx, b.tid, lead); err != nil {
+					return err
+				}
+			}
+			return adapters.RefreshReceivable(ctx, b.tid.String(), o.ID().String())
+		})
+	}
+	require.ErrorIs(t, refresh(false), adapters.ErrMoneyLockNotHeld)
+	require.ErrorIs(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		// another customer's lock is not this one's
+		if err := b.accounts().LockMoney(ctx, b.tid, uuid.NewString()); err != nil {
+			return err
+		}
+		return adapters.RefreshReceivable(ctx, b.tid.String(), o.ID().String())
+	}), adapters.ErrMoneyLockNotHeld)
+	require.NoError(t, refresh(true))
+}
+
+// Task 1 review Minor 2: both refreshes keep what applications moved (applied_in, applied_out, written by the
+// applications from Task 5) and fold it into the outstanding, so the row still adds up (orders_receivables_adds_up_check)
+// instead of failing with 23514. The opening refresh is refused without its customer's money lock too.
+func TestMoneyLock_RefreshKeepsWhatApplicationsMoved(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o, inv := b.invoicedAndOpen(lead)
+	billed, _ := b.receivable(inv)
+	opening := postOpening(t, b, lead, "OB-1", 50_000)
+
+	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
+	// 3,000 of the opening's credit set against the invoice, 1,000 of the invoice's own... as an application writes them
+	_, err = owner.Exec(b.ctx, `UPDATE orders.receivables SET applied_in_paise = 3000, applied_out_paise = 1000,
+		outstanding_paise = outstanding_paise - 3000 + 1000 WHERE tenant_id = $1 AND invoice_id = $2`, b.tid.String(), inv.ID().String())
+	require.NoError(t, err)
+	_, err = owner.Exec(b.ctx, `UPDATE orders.receivables SET applied_in_paise = 2000,
+		outstanding_paise = outstanding_paise - 2000 WHERE tenant_id = $1 AND opening_receivable_id = $2`, b.tid.String(), opening)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		return adapters.RefreshOpeningReceivables(ctx, b.tid.String(), opening)
+	}), adapters.ErrMoneyLockNotHeld)
+	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := b.accounts().LockMoney(ctx, b.tid, lead); err != nil {
+			return err
+		}
+		if err := adapters.RefreshReceivable(ctx, b.tid.String(), o.ID().String()); err != nil {
+			return err
+		}
+		return adapters.RefreshOpeningReceivables(ctx, b.tid.String(), opening)
+	}))
+
+	got, _ := b.receivable(inv)
+	require.Equal(t, billed-3_000+1_000, got, "the invoice keeps what applications moved")
+	var applied, outstanding int64
+	require.NoError(t, owner.QueryRow(b.ctx, `SELECT applied_in_paise, outstanding_paise FROM orders.receivables
+		WHERE tenant_id = $1 AND opening_receivable_id = $2`, b.tid.String(), opening).Scan(&applied, &outstanding))
+	require.Equal(t, int64(2_000), applied)
+	require.Equal(t, int64(48_000), outstanding, "the opening keeps what applications moved")
+}
+
+// R1-R3: a confirm takes its order's row lock (O) and then the customer's money lock (P); a refund of the same
+// customer is a money write, P only, and its payment's foreign key takes KEY SHARE on the order, which the confirm's
+// FOR NO KEY UPDATE never blocks. Whichever goes first, the other queues on P and both commit: 40P01 never. (Before
+// Task 3 the refund locked the order: confirm holding O and waiting P, refund holding P and waiting O, a deadlock.)
+func TestMoneyLock_ConfirmAndRefundOfOneCustomerNeverDeadlock(t *testing.T) {
+	for _, refundFirst := range []bool{true, false} {
+		name := map[bool]string{true: "the refund holds P", false: "the confirm holds O and P"}[refundFirst]
+		// arch-test:serial — the two orders of one pair, one after the other: each holds a lock on the shared container while RequireQueued watches it
+		t.Run(name, func(t *testing.T) {
+			b := newMoneyBooks(t)
+			storeCreditPolicy(t, b.tx, b.tid, 100_000_000)
+			lead := uuid.NewString()
+			o := b.newOrder(lead, b.tokenPaid)
+			confirm := func(uow pg.UnitOfWork) error {
+				_, err := command.NewConfirmOrderHandler(uow, adapters.NewOrderRepository(b.pool, b.tx), adapters.NewQuotationRepository(b.pool, b.tx),
+					adapters.NewPaymentRepository(b.pool, b.tx), adapters.NewOutboxEnqueuer(), b.accounts(), b.accounts(), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now).
+					Handle(b.ctx, command.ConfirmOrderCommand{TenantID: b.tid, OrderID: o.ID(), ConfirmedByMembership: b.actor})
+				return err
+			}
+			refund := func(uow pg.UnitOfWork) error {
+				_, err := command.NewRecordPaymentHandler(uow, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx), time.Now, b.newPayID).
+					Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: o.ID(), Kind: string(payment.KindRefund), Method: string(payment.MethodUPI),
+						AmountPaise: 500, RecordedByMembership: b.actor})
+				return err
+			}
+			var queued, e1, e2 error
+			if refundFirst {
+				queued, e1, e2 = pair(t, b, advisoryWait, refund, func() error { return confirm(b.tx) })
+			} else {
+				queued, e1, e2 = pair(t, b, advisoryWait, confirm, func() error { return refund(b.tx) })
+			}
+			requireQueuedNoDeadlock(t, queued, e1, e2)
+			got, err := adapters.NewOrderRepository(b.pool, b.tx).GetByID(b.ctx, b.tid, o.ID())
+			require.NoError(t, err)
+			require.Equal(t, order.StateConfirmed, got.State())
+			paid, err := adapters.NewPaymentRepository(b.pool, b.tx).ListByOrder(b.ctx, b.tid, o.ID())
+			require.NoError(t, err)
+			require.Len(t, paid, 1)
+			require.Equal(t, payment.KindRefund, paid[0].Kind())
+		})
+	}
+}
+
+// R2/R3: a cheque cleared over two orders A and B of one customer and a credit note on B's invoice queue on the
+// customer's money lock, whichever goes first, and both commit (before Task 3 each held one order and waited for the
+// other's: 40P01).
+func TestMoneyLock_ChequeClearanceOverTwoOrdersAndACreditNoteQueue(t *testing.T) {
+	for _, clearFirst := range []bool{true, false} {
+		name := map[bool]string{true: "the clearance holds P", false: "the credit note holds P"}[clearFirst]
+		// arch-test:serial — the two orders of one pair, one after the other: each holds a lock on the shared container while RequireQueued watches it
+		t.Run(name, func(t *testing.T) {
+			b := newMoneyBooks(t)
+			lead := uuid.NewString()
+			a, _ := b.invoicedAndOpen(lead)
+			bo, binv := b.invoicedAndOpen(lead)
+			id := b.cheque(lead, true, a, bo)
+			clear := func(uow pg.UnitOfWork) error {
+				return b.clearCheque(uow).Handle(b.ctx, command.ClearChequeCommand{TenantID: b.tid, ChequeID: id, By: b.actor})
+			}
+			note := func(uow pg.UnitOfWork) error {
+				_, err := b.mintCreditNote(uow).Handle(b.ctx, b.creditNoteOn(binv))
+				return err
+			}
+			before, _ := b.receivable(binv)
+			var queued, e1, e2 error
+			if clearFirst {
+				queued, e1, e2 = pair(t, b, advisoryWait, clear, func() error { return note(b.tx) })
+			} else {
+				queued, e1, e2 = pair(t, b, advisoryWait, note, func() error { return clear(b.tx) })
+			}
+			requireQueuedNoDeadlock(t, queued, e1, e2)
+			notes, err := adapters.NewCreditNoteRepository(b.pool, b.tx).ListByInvoice(b.ctx, b.tid, binv.ID())
+			require.NoError(t, err)
+			require.Len(t, notes, 1)
+			after, _ := b.receivable(binv)
+			require.Equal(t, before-1_000-notes[0].AmountPaise(), after, "B's invoice counts the cleared line and the credit note")
+		})
+	}
+}
+
+// Task 2 review Minor 1: a cheque write locks no order. With an order row held by another transaction (FOR NO KEY
+// UPDATE, as every order writer takes it), the clearance of a cheque that pays that order does not wait for it.
+func TestMoneyLock_ChequeClearanceDoesNotWaitForAHeldOrder(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o, inv := b.invoicedAndOpen(lead)
+	id := b.cheque(lead, true, o)
+
+	queued, errHold, errClear := pair(t, b, "%", func(uow pg.UnitOfWork) error {
+		return uow.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+			return adapters.NewOrderRepository(b.pool, b.tx).UpdateByID(ctx, b.tid, o.ID(), func(*order.Order) (bool, error) { return false, nil })
+		})
+	}, func() error {
+		return b.clearCheque(b.tx).Handle(b.ctx, command.ClearChequeCommand{TenantID: b.tid, ChequeID: id, By: b.actor})
+	})
+	require.ErrorIs(t, queued, pgtest.ErrWriterProceeded, "the clearance must never queue on the order's row lock")
+	require.NoError(t, errHold)
+	require.NoError(t, errClear)
+	got, _ := b.receivable(inv)
+	require.Equal(t, o.Totals().GrandTotalPaise-1_000, got)
+}
+
+// R2: two deposit slips, each with a cheque of customer X and one of Y, cleared at once: each takes both customers'
+// money locks in ascending lead id before any cheque, so whichever goes first the other queues and both commit.
+func TestMoneyLock_TwoDepositSlipsOverTwoCustomersNeverDeadlock(t *testing.T) {
+	b := newMoneyBooks(t)
+	x, y := uuid.NewString(), uuid.NewString()
+	ox, _ := b.invoicedAndOpen(x)
+	oy, _ := b.invoicedAndOpen(y)
+	bank := uuid.NewString()
+	create, deposit, _ := b.slips(b.tx, bank)
+	slip := func(ids ...cheque.ID) depositslip.ID {
+		in := make([]string, len(ids))
+		for i, id := range ids {
+			in[i] = id.String()
+		}
+		s, err := create.Handle(b.ctx, command.CreateDepositSlipCommand{TenantID: b.tid, BankAccountID: bank, ChequeIDs: in, By: b.actor})
+		require.NoError(t, err)
+		require.NoError(t, deposit.Handle(b.ctx, command.DepositSlipCommand{TenantID: b.tid, SlipID: s}))
+		return s
+	}
+	s1 := slip(b.cheque(x, false, ox), b.cheque(y, false, oy))
+	s2 := slip(b.cheque(y, false, oy), b.cheque(x, false, ox))
+	clear := func(uow pg.UnitOfWork, s depositslip.ID) error {
+		_, _, c := b.slips(uow, bank)
+		return c.Handle(b.ctx, command.ClearDepositSlipCommand{TenantID: b.tid, SlipID: s, By: b.actor})
+	}
+	queued, e1, e2 := pair(t, b, advisoryWait, func(uow pg.UnitOfWork) error { return clear(uow, s1) }, func() error { return clear(b.tx, s2) })
+	requireQueuedNoDeadlock(t, queued, e1, e2)
+	for _, o := range []*order.Order{ox, oy} {
+		paid, err := adapters.NewPaymentRepository(b.pool, b.tx).ListByOrder(b.ctx, b.tid, o.ID())
+		require.NoError(t, err)
+		require.Len(t, paid, 2, "each order is paid by both slips")
+	}
+}
+
+// R2 (F16): a deposit slip made over X's and Y's in-hand cheques takes both customers' money locks (read unlocked by
+// ListByIDs) before it locks any cheque, so it and the clearance of another of Y's cheques queue on Y's lock, whichever
+// goes first, and both commit.
+func TestMoneyLock_DepositSlipCreateAndChequeClearanceQueue(t *testing.T) {
+	for _, createFirst := range []bool{true, false} {
+		name := map[bool]string{true: "the slip holds P", false: "the clearance holds P"}[createFirst]
+		// arch-test:serial — the two orders of one pair, one after the other: each holds a lock on the shared container while RequireQueued watches it
+		t.Run(name, func(t *testing.T) {
+			b := newMoneyBooks(t)
+			x, y := uuid.NewString(), uuid.NewString()
+			ox, _ := b.invoicedAndOpen(x)
+			oy, _ := b.invoicedAndOpen(y)
+			onSlip := []string{b.cheque(x, false, ox).String(), b.cheque(y, false, oy).String()}
+			deposited := b.cheque(y, true, oy)
+			bank := uuid.NewString()
+			create := func(uow pg.UnitOfWork) error {
+				c, _, _ := b.slips(uow, bank)
+				_, err := c.Handle(b.ctx, command.CreateDepositSlipCommand{TenantID: b.tid, BankAccountID: bank, ChequeIDs: onSlip, By: b.actor})
+				return err
+			}
+			clear := func(uow pg.UnitOfWork) error {
+				return b.clearCheque(uow).Handle(b.ctx, command.ClearChequeCommand{TenantID: b.tid, ChequeID: deposited, By: b.actor})
+			}
+			var queued, e1, e2 error
+			if createFirst {
+				queued, e1, e2 = pair(t, b, advisoryWait, create, func() error { return clear(b.tx) })
+			} else {
+				queued, e1, e2 = pair(t, b, advisoryWait, clear, func() error { return create(b.tx) })
+			}
+			requireQueuedNoDeadlock(t, queued, e1, e2)
+		})
+	}
+}
+
+// invoiceGuards are an issue's guards that pass: fresh stock with an MRP, registered parties, 30-day terms.
+type invoiceGuards struct{}
+
+func (invoiceGuards) HoldsExpiredStock(context.Context, tenant.ID, order.ID) (bool, error) {
+	return false, nil
+}
+func (invoiceGuards) HeldBatchMissingForInvoice(context.Context, tenant.ID, order.ID) (command.HeldBatch, bool, error) {
+	return command.HeldBatch{}, false, nil
+}
+func (invoiceGuards) InvoiceTerms(context.Context, tenant.ID) (int, int, error) { return 30, 330, nil }
+
+// The invoice's issue is an order transaction: it takes the order's lock and the invoice number, never the customer's
+// money lock, so it commits while another transaction holds that lock; the receivable is not there until the money
+// step (orders.invoice_issued.v1) runs, after which it owes the invoice's total.
+func TestMoneyLock_InvoiceIssueTakesNoMoneyLock(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o := b.newOrder(lead, b.tokenPaid, b.confirmed, b.packed)
+	issue := command.NewInvoiceOrderHandler(b.tx, adapters.NewOrderRepository(b.pool, b.tx), adapters.NewInvoiceRepository(b.pool, b.tx),
+		adapters.NewInvoiceNumberAllocator(b.pool), command.InvoiceOrderDeps{
+			Stock: invoiceGuards{}, HeldGaps: invoiceGuards{}, Parties: quotationtest.SupplyStates{}, Terms: invoiceGuards{}, Events: adapters.NewOutboxEnqueuer(),
+		}, time.Now, func() invoice.ID { return invoice.ID(uuid.NewString()) })
+
+	var res command.InvoiceOrderResult
+	queued, errHold, errIssue := pair(t, b, "%", func(uow pg.UnitOfWork) error {
+		return uow.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error { return b.accounts().LockMoney(ctx, b.tid, lead) })
+	}, func() error {
+		var err error
+		res, err = issue.Handle(b.ctx, command.InvoiceOrderCommand{
+			TenantID: b.tid, OrderID: o.ID(), IssuedByMembership: b.actor, Author: invoice.Issuer{MembershipID: b.actor},
+		})
+		return err
+	})
+	require.ErrorIs(t, queued, pgtest.ErrWriterProceeded, "the issue must never wait for the customer's money lock")
+	require.NoError(t, errHold)
+	require.NoError(t, errIssue)
+
+	inv, err := adapters.NewInvoiceRepository(b.pool, b.tx).GetByID(b.ctx, b.tid, res.InvoiceID)
+	require.NoError(t, err)
+	_, found := b.receivable(inv)
+	require.False(t, found, "the receivable opens by the event, not in the issue")
+	evts := ordersOutboxOf[integrationevents.InvoiceIssuedV1](t, b.tid)
+	require.Len(t, evts, 1)
+	require.Equal(t, lead, evts[0].CustomerLeadID)
+
+	require.NoError(t, b.openReceivable(b.tx, o, inv))
+	owed, found := b.receivable(inv)
+	require.True(t, found)
+	require.Equal(t, inv.GrandTotalPaise(), owed)
+}
+
+// The money step is idempotent: handled twice (a redelivery), it leaves one receivable owing the invoice's total.
+func TestOpenInvoiceReceivable_CreatesTheRowOnce(t *testing.T) {
+	b := newMoneyBooks(t)
+	o, inv := b.invoiced(uuid.NewString())
+	require.NoError(t, b.openReceivable(b.tx, o, inv))
+	require.NoError(t, b.openReceivable(b.tx, o, inv))
+	owed, found := b.receivable(inv)
+	require.True(t, found)
+	require.Equal(t, inv.GrandTotalPaise(), owed)
+	var rows int
+	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		tx, _ := pg.TxFromContext(ctx)
+		return tx.QueryRow(ctx, `SELECT count(*) FROM orders.receivables WHERE tenant_id = $1 AND order_id = $2`,
+			b.tid.String(), o.ID().String()).Scan(&rows)
+	}))
+	require.Equal(t, 1, rows)
+}
+
+// F4: between the issue and its money step the invoiced order is still counted, once, as unbilled; after the step it
+// is counted once, as owed.
+func TestCustomerExposure_CountsAnInvoiceAwaitingItsReceivable(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o, inv := b.invoiced(lead)
+	ex, err := b.accounts().Exposure(b.ctx, b.tid, lead, nowUTC())
+	require.NoError(t, err)
+	require.Equal(t, o.Totals().GrandTotalPaise, ex.UnbilledPaise, "an invoice awaiting its receivable is unbilled")
+	require.Zero(t, ex.ReceivablePaise)
+
+	require.NoError(t, b.openReceivable(b.tx, o, inv))
+	ex, err = b.accounts().Exposure(b.ctx, b.tid, lead, nowUTC())
+	require.NoError(t, err)
+	require.Zero(t, ex.UnbilledPaise, "once open, the invoice is no longer unbilled")
+	require.Equal(t, inv.GrandTotalPaise(), ex.ReceivablePaise)
+}
+
+// postOpening posts one opening bill of the customer owing open paise, and returns its id.
+func postOpening(t *testing.T, b moneyBooks, lead, number string, open int64) string {
+	t.Helper()
+	o, err := openingreceivable.New(openingreceivable.NewInput{
+		ID: openingreceivable.ID(uuid.NewString()), TenantID: b.tid, CustomerLeadID: lead, Kind: openingreceivable.KindBill,
+		Number: number, BillDate: date(t, "2026-04-10"), TermsDays: 30, OpenPaise: open, ImportID: uuid.NewString(),
+		Actor: b.actor, Now: nowUTC(),
+	})
+	require.NoError(t, err)
+	require.NoError(t, adapters.NewOpeningReceivableRepository(b.pool, b.tx).AddMany(b.ctx, b.tid, []*openingreceivable.OpeningReceivable{o}))
+	return o.ID().String()
+}
+
+// ordersOutboxOf drains the outbox and answers the company's events of type E.
+func ordersOutboxOf[E interface {
+	integrationevents.Event
+	TenantID() uuid.UUID
+}](t *testing.T, tid tenant.ID) []E {
+	t.Helper()
+	var zero E
+	var out []E
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, ordersPool(t)) {
+		if row.Message.Metadata.Get(messaging.HeaderEventType) != zero.Topic() {
+			continue
+		}
+		var e E
+		require.NoError(t, json.Unmarshal(row.Message.Payload, &e))
+		if e.TenantID().String() == tid.String() {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// A bill's number filled later is no money write (no money lock): the fill writes the number on the opening and on its
+// receivable, and nothing else, so what applications moved onto the bill stays as stored.
+func TestFillOpeningNumber_ChangesOnlyTheNumber(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	id := postOpening(t, b, lead, "", 30_000)
+	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
+	_, err = owner.Exec(b.ctx, `UPDATE orders.receivables SET applied_in_paise = 4000, outstanding_paise = outstanding_paise - 4000
+		WHERE tenant_id = $1 AND opening_receivable_id = $2`, b.tid.String(), id)
+	require.NoError(t, err)
+
+	require.NoError(t, adapters.NewOpeningReceivableRepository(b.pool, b.tx).UpdateByID(b.ctx, b.tid, openingreceivable.ID(id),
+		func(o *openingreceivable.OpeningReceivable) (bool, error) { return o.FillNumber("OB-77") }))
+
+	var number string
+	var applied, outstanding int64
+	require.NoError(t, owner.QueryRow(b.ctx, `SELECT invoice_number, applied_in_paise, outstanding_paise FROM orders.receivables
+		WHERE tenant_id = $1 AND opening_receivable_id = $2`, b.tid.String(), id).Scan(&number, &applied, &outstanding))
+	require.Equal(t, "OB-77", number)
+	require.Equal(t, int64(4_000), applied, "applied_in kept")
+	require.Equal(t, int64(26_000), outstanding, "the outstanding is not recomputed")
+}
+
+// underOrderMoneyLock runs fn in a tenant transaction holding the money lock of the order's customer, as every money
+// writer does (a test that writes a payment, a write-off or a credit note straight through its repository).
+func underOrderMoneyLock(t *testing.T, tx *pg.Transactor, tid tenant.ID, orderID string, fn func(ctx context.Context) error) error {
+	t.Helper()
+	pool := ordersPool(t)
+	return tx.WithinTx(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), pg.TxScopeTenant, func(ctx context.Context) error {
+		o, err := adapters.NewOrderRepository(pool, tx).GetByID(ctx, tid, order.ID(orderID))
+		if err != nil {
+			return err
+		}
+		if err := adapters.NewCustomerAccountRepository(pool, tx).LockMoney(ctx, tid, o.CustomerLeadID().String()); err != nil {
+			return err
+		}
+		return fn(ctx)
+	})
+}

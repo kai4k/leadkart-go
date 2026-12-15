@@ -33,6 +33,7 @@ import (
 //	inventory.order_stock_ship_refused.v1 → the order back to invoiced
 //	orders.order_paid_by_cheque.v1    → a waiting order takes the cleared cheque line as its token
 //	orders.cheque_payment_returned.v1 → the order gives back the token that line paid
+//	orders.invoice_issued.v1          → the invoice's receivable opens under the customer's money lock
 func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
 	ordersOrderRepo := ordersadapters.NewOrderRepository(pool, tx)
@@ -50,11 +51,14 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	// batches (an MRP): an imported record may miss a field (completeness).
 	ordersInvoiceOrder := orderscommand.NewInvoiceOrderHandler(tx, ordersOrderRepo, ordersInvoiceRepo, ordersAllocator, orderscommand.InvoiceOrderDeps{
 		Stock: ordersStockGuard, HeldGaps: bridges.HeldStockInvoiceGap{Held: inventoryquery.NewOrderHoldInvoiceGapHandler(inventoryadapters.NewStockMovementRepository(pool, tx))},
-		Parties: bridges.NewSupplyStates(tx), Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx),
+		Parties: bridges.NewSupplyStates(tx), Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx), Events: ordersadapters.NewOutboxEnqueuer(),
 	}, time.Now, newOrdersInvoiceID)
 	ordersAttach := orderscommand.NewAttachConsignmentHandler(ordersOrderRepo)
 	ordersDeliver := orderscommand.NewMarkOrderDeliveredHandler(ordersOrderRepo, time.Now)
-	ordersMint := orderscommand.NewMintCreditNoteHandler(tx, ordersCreditNoteRepo, ordersInvoiceRepo, ordersOrderRepo, ordersAllocator, time.Now, newOrdersCreditNoteID)
+	ordersAccounts := ordersadapters.NewCustomerAccountRepository(pool, tx)
+	ordersMint := orderscommand.NewMintCreditNoteHandler(tx, ordersAccounts, ordersOrderRepo, orderscommand.MintCreditNoteDeps{
+		CreditNotes: ordersCreditNoteRepo, Invoices: ordersInvoiceRepo, Allocator: ordersAllocator, Now: time.Now, NewCreditNoteID: newOrdersCreditNoteID,
+	})
 	ordersCompensate := orderscommand.NewCompensateOrderCancellationHandler(ordersInvoiceRepo, ordersCreditNoteRepo, ordersMint)
 	// The dispatch saga (design X4E §2): Dispatch asks, Orders decides against its ledger and hands the
 	// confirmed items to Inventory, and Inventory's answer settles the order.
@@ -76,7 +80,6 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 
 	// imports.held_rows_released.v1 -> the held rows of Orders' import kinds, retried (the cascade). The
 	// readers it needs from CRM and the Import inbox are bound by the composition root.
-	ordersAccounts := ordersadapters.NewCustomerAccountRepository(pool, tx)
 	ordersImportAccounts := orderscommand.NewImportCustomerAccountsHandler(tx, bridges.NewCustomerKeys(tx), ordersAccounts,
 		deps.HeldRows, ordersadapters.NewOutboxEnqueuer(), time.Now, ids.NewV7)
 	ordersImportReceivables := orderscommand.NewImportOpeningReceivablesHandler(tx, ordersadapters.NewOpeningReceivableRepository(pool, tx),
@@ -91,13 +94,18 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 		orderscommand.NewTakeChequeTokenHandler(tx, ordersOrderRepo, ordersPayments, time.Now),
 		orderscommand.NewReturnChequeTokenHandler(tx, ordersOrderRepo, ordersPayments, time.Now))
 
+	// An issued invoice opens its receivable by event, in a money transaction under the customer's money lock (apply credit
+	// plan 2 T3): the issue holds only its order's lock.
+	ordersInvoiceReceivableSub := orderssubscribers.NewInvoiceReceivableSubscriber(
+		orderscommand.NewOpenInvoiceReceivableHandler(tx, ordersAccounts, ordersadapters.NewReceivableStore(pool, tx)))
+
 	// Orders: the receivable scan raises the due-soon and overdue alerts (design invoice-due-dates).
 	if err := river.AddWorkerSafely(workers, ordersjobs.NewReceivableScanWorker(ordersadapters.NewReceivableScanRepository(pool, tx), ordersPolicyReplica, logger, time.Now)); err != nil {
 		return moduleWiring{}, fmt.Errorf("register orders receivable scan worker: %w", err)
 	}
 	return moduleWiring{
-		handlers: append(append(orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub, ordersHeldRowsReleasedSub),
-			orderssubscribers.DispatchSagaHandlers(ordersDispatchSagaSub)...), orderssubscribers.ChequeTokenHandlers(ordersChequeTokenSub)...),
+		handlers: append(append(append(orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub, ordersHeldRowsReleasedSub),
+			orderssubscribers.DispatchSagaHandlers(ordersDispatchSagaSub)...), orderssubscribers.ChequeTokenHandlers(ordersChequeTokenSub)...), orderssubscribers.InvoiceReceivableHandlers(ordersInvoiceReceivableSub)...),
 		periodics: []*river.PeriodicJob{ordersjobs.ReceivableScanPeriodicJob()},
 	}, nil
 }

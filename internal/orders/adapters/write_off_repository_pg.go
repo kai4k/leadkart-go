@@ -63,9 +63,6 @@ func (r *WriteOffRepository) addOnTx(ctx context.Context, tx pgx.Tx, w *writeoff
 		return err
 	}
 	q := r.q.WithTx(tx)
-	if err := lockOrderForReceivable(ctx, q, tp, op); err != nil {
-		return err
-	}
 	if err := q.InsertWriteOff(ctx, db.InsertWriteOffParams{
 		ID: ip, TenantID: tp, OrderID: op, InvoiceID: inv, NumberSeq: w.NumberSeq(),
 		AmountPaise: w.AmountPaise(), Reason: w.Reason(),

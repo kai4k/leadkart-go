@@ -1,9 +1,9 @@
 // cheque_repository_pg.go — the cheque register (migration 20261130040002). A cheque row, its
 // allocations and its returns are one aggregate, written together. Every write also refreshes the
-// receivables of the orders the cheque is allocated to (in_cheques_paise), in the same
-// transaction and under the same order locks the invoice, payment and credit-note writers take:
-// the orders are locked in id order, so two cheques over the same orders queue instead of
-// deadlocking (receivables_pg.go).
+// receivables of the orders the cheque is allocated to (in_cheques_paise), in the same transaction, under
+// the cheque customer's money lock the caller holds (the refresh checks it; receivables_pg.go). A cheque
+// write locks no order: a cheque pays only its own customer's orders, and its payment and allocation
+// inserts take only the KEY SHARE lock of their foreign keys.
 
 package adapters
 
@@ -82,9 +82,6 @@ func (r *ChequeRepository) addOnTx(ctx context.Context, tx pgx.Tx, c *cheque.Che
 	q := r.q.WithTx(tx)
 	ids, err := chequeIDs(c)
 	if err != nil {
-		return err
-	}
-	if err := lockOrders(ctx, q, ids.tenant, allocationOrders(c, nil)); err != nil {
 		return err
 	}
 	if err := q.InsertCheque(ctx, db.InsertChequeParams{
@@ -176,6 +173,37 @@ func (r *ChequeRepository) GetByID(ctx context.Context, tenantID tenant.ID, id c
 	return out, err
 }
 
+// ListByIDs satisfies [cheque.Repository]: the named cheques, unlocked, in id order, in one read (a deposit slip takes
+// their customers' money locks before it locks any cheque). An id that names no cheque of the company is absent.
+func (r *ChequeRepository) ListByIDs(ctx context.Context, tenantID tenant.ID, ids []cheque.ID) ([]*cheque.Cheque, error) {
+	tid, err := parseTenantUUID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	list := make([]pgtype.UUID, 0, len(ids))
+	for _, id := range ids {
+		u, perr := uuid.Parse(id.String())
+		if perr != nil {
+			continue // a malformed id names nothing
+		}
+		list = append(list, pgconv.PgUUID(u))
+	}
+	var out []*cheque.Cheque
+	err = r.runTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		rows, qerr := q.ListChequesByIDs(ctx, db.ListChequesByIDsParams{TenantID: tid, Ids: list})
+		if qerr != nil {
+			return fmt.Errorf("orders repo: list cheques: %w", qerr)
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		out, qerr = r.hydrate(ctx, q, tid, rows)
+		return qerr
+	})
+	return out, err
+}
+
 // UpdateByID loads the cheque FOR UPDATE, runs fn and persists on (true, nil).
 func (r *ChequeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id cheque.ID, fn func(*cheque.Cheque) (bool, error)) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
@@ -192,7 +220,6 @@ func (r *ChequeRepository) updateOnTx(ctx context.Context, tx pgx.Tx, tenantID t
 	if err != nil {
 		return err
 	}
-	before := allocationOrders(c, nil)
 	prior := childrenOf(c)
 	persist, err := fn(c)
 	if err != nil || !persist {
@@ -200,9 +227,6 @@ func (r *ChequeRepository) updateOnTx(ctx context.Context, tx pgx.Tx, tenantID t
 	}
 	ids, err := chequeIDs(c)
 	if err != nil {
-		return err
-	}
-	if err := lockOrders(ctx, q, ids.tenant, allocationOrders(c, before)); err != nil {
 		return err
 	}
 	if err := q.UpdateChequeState(ctx, db.UpdateChequeStateParams{
@@ -270,20 +294,6 @@ func allocationOrders(c *cheque.Cheque, extra []string) []string {
 	return slices.Compact(set)
 }
 
-// lockOrders takes the projection lock of each order, in id order.
-func lockOrders(ctx context.Context, q *db.Queries, tid pgtype.UUID, orders []string) error {
-	for _, o := range orders {
-		oid, err := uuid.Parse(o)
-		if err != nil {
-			return fmt.Errorf("orders repo: parse allocation order id %q: %w", o, err)
-		}
-		if err := lockOrderForReceivable(ctx, q, tid, pgconv.PgUUID(oid)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // writeAllocations rewrites the cheque's allocations when they changed since prior (nil for a new
 // cheque), each line stamped with the member who allocated it.
 func writeAllocations(ctx context.Context, q *db.Queries, c *cheque.Cheque, ids chequeIDsOf, prior *chequeChildren) error {
@@ -315,7 +325,7 @@ func writeAllocations(ctx context.Context, q *db.Queries, c *cheque.Cheque, ids 
 
 // writeAllocationsAndRefresh writes what changed of the cheque's allocations and returns since prior
 // (everything for a new cheque), then refreshes the receivable of every order the cheque fed before or
-// feeds now (the caller holds their locks).
+// feeds now (the caller holds the customer's money lock).
 func writeAllocationsAndRefresh(ctx context.Context, q *db.Queries, c *cheque.Cheque, ids chequeIDsOf, prior *chequeChildren) error {
 	if err := writeAllocations(ctx, q, c, ids, prior); err != nil {
 		return err

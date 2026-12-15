@@ -47,6 +47,8 @@ func (h *AutoInvoiceSubscriber) Handle(ctx context.Context, evt *integrationeven
 		TenantID:           tenant.ID(evt.TenantIDClaim.String()),
 		OrderID:            order.ID(evt.OrderID),
 		IssuedByMembership: membership.ID(evt.PackedByMembershipID),
+		// the event carries the packer's membership only (an operator's synthetic one included): the issuer pair names it
+		Author: invoice.Issuer{MembershipID: membership.ID(evt.PackedByMembershipID)},
 	})
 	switch {
 	case err == nil:

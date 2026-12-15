@@ -42,7 +42,7 @@ func confirmedOrder(t *testing.T) (*ordertest.FakeRepository, tenant.ID, order.I
 		TenantID: tid, QuotationID: quoteID, ApprovedByMembership: actor,
 	})
 	require.NoError(t, err)
-	require.NoError(t, command.NewRecordTokenPaymentHandler(uow, orders, payments, now, payID).Handle(ctx, command.RecordTokenPaymentCommand{
+	require.NoError(t, command.NewRecordTokenPaymentHandler(uow, &fakeMoneyLock{}, orders, payments, now, payID).Handle(ctx, command.RecordTokenPaymentCommand{
 		TenantID: tid, OrderID: appr.OrderID, Method: "upi", AmountPaise: 25000, RecordedByMembership: actor,
 	}))
 	_, err = confirmWithoutCredit(uow, orders, enq).Handle(ctx, command.ConfirmOrderCommand{

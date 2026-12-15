@@ -37,7 +37,7 @@ func addPayment(t *testing.T, repo *adapters.PaymentRepository, tid tenant.ID, o
 		AmountPaise: paise, ReceivedAt: at, RecordedAt: at, RecordedByMembership: membership.ID(uuid.NewString()),
 	})
 	require.NoError(t, err)
-	require.NoError(t, repo.Add(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), p))
+	require.NoError(t, underOrderMoneyLock(t, pg.NewTransactor(ordersPool(t)), tid, orderID, func(ctx context.Context) error { return repo.Add(ctx, p) }))
 }
 
 // What customers owe is kept as a projection written in the same transaction as the
@@ -103,16 +103,16 @@ func TestReceivables_FollowInvoicePaymentsAndCreditNotes_AndAgeByDefaultTerms(t 
 	require.Zero(t, read(t).ToCollectPaise, "a paid invoice leaves the receivables")
 }
 
-// Review RG1-M2: the projection writers' order lock serialises them against each other and
-// against nothing else: a foreign-key insert of another child row of the order (which takes a
-// KEY SHARE lock on it) does not queue behind an invoice, payment or credit-note transaction.
+// Review RG1-M2, plan 2 T3 (R3): the order's row lock (FOR NO KEY UPDATE, every order writer's) serialises the order's
+// writers against each other and against nothing else: a foreign-key insert of a money row of the order (a payment, a
+// write-off, an allocation, which takes a KEY SHARE lock on it) does not queue behind an order transaction.
 func TestReceivables_TheOrderLock_SerialisesTheWritersOnly(t *testing.T) {
 	pool := ordersPool(t)
 	ctx := t.Context()
 	tid := tenant.ID(uuid.NewString())
 	o := seedOrderAt(t, adapters.NewOrderRepository(pool, pg.NewTransactor(pool)), tid, uuid.NewString(), nowUTC())
-	lock := pgtest.ShippedStatement(t, "sql/receivables.sql", "LockOrderForReceivable")
-	args := lock.Args(t, nil, map[string]any{"tenant_id": tid.String(), "order_id": o.ID().String()})
+	lock := pgtest.ShippedStatement(t, "sql/orders.sql", "GetOrderByIDForUpdate")
+	args := []any{o.ID().String()}
 	begin := func() pgx.Tx {
 		tx, err := pool.Begin(ctx)
 		require.NoError(t, err)
@@ -129,11 +129,11 @@ func TestReceivables_TheOrderLock_SerialisesTheWritersOnly(t *testing.T) {
 
 	child := begin()
 	_, err = child.Exec(ctx, `SELECT 1 FROM orders.orders WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE`, tid.String(), o.ID().String())
-	require.NoError(t, err, "a foreign-key check of a child row must not wait for the projection writer")
+	require.NoError(t, err, "a foreign-key check of a money row must not wait for the order writer")
 
 	second := begin()
 	_, err = second.Exec(ctx, lock.SQL, args...)
 	var pgErr *pgconn.PgError
-	require.ErrorAs(t, err, &pgErr, "a second projection writer of the same order waits for the first")
+	require.ErrorAs(t, err, &pgErr, "a second writer of the same order waits for the first")
 	require.Equal(t, "55P03", pgErr.Code, "lock_not_available")
 }

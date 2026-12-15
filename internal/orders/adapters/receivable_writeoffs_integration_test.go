@@ -6,6 +6,7 @@
 package adapters_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -52,24 +53,24 @@ func TestReceivables_AWriteOffSettlesTheBalance(t *testing.T) {
 		AmountPaise: 300, Reason: "short payment on delivery", IssuedBy: actor, IssuedAt: nowUTC(),
 	})
 	require.NoError(t, err)
-	require.NoError(t, adapters.NewWriteOffRepository(pool, tx).Add(ctx, w))
+	require.NoError(t, underOrderMoneyLock(t, tx, tid, w.OrderID(), func(ctx context.Context) error { return adapters.NewWriteOffRepository(pool, tx).Add(ctx, w) }))
 
 	// a cheque for part of it comes back unpaid: the customer's bounce charge is owed on top
 	cheques, policy := adapters.NewChequeRepository(pool, tx), adapters.NewPolicyReplicaRepository(pool, tx)
 	ord, err := adapters.NewOrderRepository(pool, tx).GetByID(ctx, tid, orderID)
 	require.NoError(t, err)
-	chequeID, err := command.NewRecordChequeHandler(cheques, adapters.NewOrderRepository(pool, tx), policy, time.Now,
+	chequeID, err := command.NewRecordChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewOrderRepository(pool, tx), policy, time.Now,
 		func() cheque.ID { return cheque.ID(uuid.NewString()) }).Handle(ctx, command.RecordChequeCommand{
 		TenantID: tid, CustomerLeadID: ord.CustomerLeadID().String(), Number: "000777", DraweeBank: "SBI", DrawerName: "Sharma Medicos",
 		AmountPaise: 100, ChequeDate: expiry.BusinessDay(time.Now(), 330),
 		Allocations: []command.AllocationInput{{OrderID: orderID.String(), AmountPaise: 100}}, By: actor,
 	})
 	require.NoError(t, err)
-	require.NoError(t, command.NewDepositChequeHandler(tx, cheques, adapters.NewDepositSlipRepository(pool, tx), policy, time.Now).
+	require.NoError(t, command.NewDepositChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewDepositSlipRepository(pool, tx), policy, time.Now).
 		Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: chequeID}))
 	charge := int64(250)
 	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
-	require.NoError(t, command.NewBounceChequeHandler(tx, cheques, adapters.NewPaymentRepository(pool, tx), adapters.NewOrderRepository(pool, tx), adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID).
+	require.NoError(t, command.NewBounceChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewPaymentRepository(pool, tx), adapters.NewOrderRepository(pool, tx), adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID).
 		Handle(ctx, command.BounceChequeCommand{TenantID: tid, ChequeID: chequeID, Reason: cheque.ReasonInsufficientFunds, CustomerChargePaise: &charge}))
 
 	got, err := balances.ReceivableOf(ctx, tid, invID.String())

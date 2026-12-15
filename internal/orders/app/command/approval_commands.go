@@ -29,7 +29,7 @@ var ErrInvoiceNotFound = errors.New("orders: the order has no invoice")
 var ErrWriteOffOutlived = errors.New("orders: the balance the write-off was asked against is no longer outstanding; the request is closed")
 
 // BalanceReader answers what an order's invoice still owes (the receivables projection's
-// outstanding), read through the transaction on ctx after the caller took the order lock. An order
+// outstanding), read through the transaction on ctx after the caller took the customer's money lock. An order
 // with no invoice answers [ErrInvoiceNotFound].
 type BalanceReader interface {
 	Outstanding(ctx context.Context, tenantID tenant.ID, orderID order.ID) (invoiceID string, outstandingPaise int64, err error)
@@ -164,6 +164,7 @@ type PostWriteOffResult struct {
 // PostWriteOffHandler posts a write-off or raises its approval request.
 type PostWriteOffHandler struct {
 	uow       pg.UnitOfWork
+	money     MoneyLocker
 	orders    order.Repository
 	writeOffs writeoff.Repository
 	approvals approval.Repository
@@ -177,20 +178,20 @@ type PostWriteOffHandler struct {
 
 // NewPostWriteOffHandler wires the handler.
 func NewPostWriteOffHandler(
-	uow pg.UnitOfWork, orders order.Repository, writeOffs writeoff.Repository, approvals approval.Repository,
+	uow pg.UnitOfWork, money MoneyLocker, orders order.Repository, writeOffs writeoff.Repository, approvals approval.Repository,
 	balances BalanceReader, numbers documentnumber.Allocator, policy PolicyReader, now func() time.Time,
 	newWOID func() writeoff.ID, newReqID func() approval.ID,
 ) PostWriteOffHandler {
-	if uow == nil || orders == nil || writeOffs == nil || approvals == nil || balances == nil || numbers == nil || policy == nil || newWOID == nil || newReqID == nil {
+	if uow == nil || money == nil || orders == nil || writeOffs == nil || approvals == nil || balances == nil || numbers == nil || policy == nil || newWOID == nil || newReqID == nil {
 		panic("command: NewPostWriteOffHandler: every dependency is required")
 	}
 	if now == nil {
 		panic("NewPostWriteOffHandler requires a clock")
 	}
-	return PostWriteOffHandler{uow: uow, orders: orders, writeOffs: writeOffs, approvals: approvals, balances: balances, numbers: numbers, policy: policy, now: now, newWOID: newWOID, newReqID: newReqID}
+	return PostWriteOffHandler{uow: uow, money: money, orders: orders, writeOffs: writeOffs, approvals: approvals, balances: balances, numbers: numbers, policy: policy, now: now, newWOID: newWOID, newReqID: newReqID}
 }
 
-// Handle checks the amount against the outstanding balance under the order lock, then posts it
+// Handle checks the amount against the outstanding balance under the customer's money lock, then posts it
 // when the caller's limit covers it, else raises a request the approver's transaction will post.
 func (h PostWriteOffHandler) Handle(ctx context.Context, cmd PostWriteOffCommand) (PostWriteOffResult, error) {
 	if cmd.PostedBy.Impersonating {
@@ -201,7 +202,7 @@ func (h PostWriteOffHandler) Handle(ctx context.Context, cmd PostWriteOffCommand
 	}
 	var out PostWriteOffResult
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		subject, err := lockedOutstanding(ctx, h.orders, h.balances, cmd.TenantID, cmd.OrderID, cmd.AmountPaise)
+		subject, err := lockedOutstanding(ctx, h.money, h.orders, h.balances, cmd.TenantID, cmd.OrderID, cmd.AmountPaise)
 		if err != nil {
 			return err
 		}
@@ -245,20 +246,22 @@ func (h PostWriteOffHandler) Handle(ctx context.Context, cmd PostWriteOffCommand
 	return out, nil
 }
 
-// lockedOutstanding takes the order's row lock (persisting nothing: every payment, credit note and
-// write-off of the order queues here) and checks amount against what its invoice still owes. It
-// answers the write-off's subject: the order, its invoice, number and customer.
-func lockedOutstanding(ctx context.Context, orders order.Repository, balances BalanceReader, tid tenant.ID, oid order.ID, amount int64) (approval.Subject, error) {
-	var subject approval.Subject
-	if err := orders.UpdateByID(ctx, tid, oid, func(o *order.Order) (bool, error) {
-		subject = approval.Subject{
-			OrderID:        o.ID().String(),
-			Ref:            documentnumber.Format(documentnumber.KindSalesOrder, o.NumberSeq()),
-			CustomerLeadID: o.CustomerLeadID().String(),
-		}
-		return false, nil
-	}); err != nil {
-		return approval.Subject{}, fmt.Errorf("lock order: %w", err)
+// lockedOutstanding reads the order unlocked (its number and customer never change), takes the customer's money lock
+// (every payment, credit note and write-off of the customer queues there; the order's row is never locked) and checks
+// amount against what its invoice still owes. It answers the write-off's subject: the order, its invoice, number and
+// customer.
+func lockedOutstanding(ctx context.Context, money MoneyLocker, orders order.Repository, balances BalanceReader, tid tenant.ID, oid order.ID, amount int64) (approval.Subject, error) {
+	o, err := orders.GetByID(ctx, tid, oid)
+	if err != nil {
+		return approval.Subject{}, fmt.Errorf("read order: %w", err)
+	}
+	subject := approval.Subject{
+		OrderID:        o.ID().String(),
+		Ref:            documentnumber.Format(documentnumber.KindSalesOrder, o.NumberSeq()),
+		CustomerLeadID: o.CustomerLeadID().String(),
+	}
+	if err := money.LockMoney(ctx, tid, subject.CustomerLeadID); err != nil {
+		return approval.Subject{}, fmt.Errorf("lock the customer's money: %w", err)
 	}
 	invoiceID, outstanding, err := balances.Outstanding(ctx, tid, oid)
 	if err != nil {
@@ -271,7 +274,7 @@ func lockedOutstanding(ctx context.Context, orders order.Repository, balances Ba
 	return subject, nil
 }
 
-// postWriteOff posts one write-off; the caller holds the order lock, so the count it checks is final.
+// postWriteOff posts one write-off; the caller holds the customer's money lock, so the count it checks is final.
 func postWriteOff(ctx context.Context, numbers documentnumber.Allocator, writeOffs writeoff.Repository, in writeoff.NewInput) (*writeoff.WriteOff, error) {
 	existing, err := writeOffs.CountByOrder(ctx, in.TenantID, in.OrderID)
 	if err != nil {
@@ -316,10 +319,11 @@ type DecideApprovalCommand struct {
 	Caller    Caller
 }
 
-// DecideApprovalHandler runs a decision. Approving a write-off posts it in the same transaction,
-// under the order lock, against the balance still outstanding.
+// DecideApprovalHandler runs a decision. Approving a write-off posts it in the same transaction, under the
+// customer's money lock (the approval row, then the money lock: R1), against the balance still outstanding.
 type DecideApprovalHandler struct {
 	uow       pg.UnitOfWork
+	money     MoneyLocker
 	approvals approval.Repository
 	team      TeamReader
 	policy    PolicyReader
@@ -333,17 +337,17 @@ type DecideApprovalHandler struct {
 
 // NewDecideApprovalHandler wires the handler.
 func NewDecideApprovalHandler(
-	uow pg.UnitOfWork, approvals approval.Repository, team TeamReader, policy PolicyReader, orders order.Repository,
+	uow pg.UnitOfWork, money MoneyLocker, approvals approval.Repository, team TeamReader, policy PolicyReader, orders order.Repository,
 	writeOffs writeoff.Repository, balances BalanceReader, numbers documentnumber.Allocator, now func() time.Time,
 	newWOID func() writeoff.ID,
 ) DecideApprovalHandler {
-	if uow == nil || approvals == nil || team == nil || policy == nil || orders == nil || writeOffs == nil || balances == nil || numbers == nil || newWOID == nil {
+	if uow == nil || money == nil || approvals == nil || team == nil || policy == nil || orders == nil || writeOffs == nil || balances == nil || numbers == nil || newWOID == nil {
 		panic("command: NewDecideApprovalHandler: every dependency is required")
 	}
 	if now == nil {
 		panic("NewDecideApprovalHandler requires a clock")
 	}
-	return DecideApprovalHandler{uow: uow, approvals: approvals, team: team, policy: policy, orders: orders, writeOffs: writeOffs, balances: balances, numbers: numbers, now: now, newWOID: newWOID}
+	return DecideApprovalHandler{uow: uow, money: money, approvals: approvals, team: team, policy: policy, orders: orders, writeOffs: writeOffs, balances: balances, numbers: numbers, now: now, newWOID: newWOID}
 }
 
 // Handle runs the decision. A request the caller may not see is [approval.ErrNotFound] (out of
@@ -400,7 +404,7 @@ func (h DecideApprovalHandler) approve(ctx context.Context, tid tenant.ID, r *ap
 		return err
 	}
 	oid := order.ID(r.Subject().OrderID)
-	subject, err := lockedOutstanding(ctx, h.orders, h.balances, tid, oid, r.RequestedValue())
+	subject, err := lockedOutstanding(ctx, h.money, h.orders, h.balances, tid, oid, r.RequestedValue())
 	if err != nil {
 		return err
 	}

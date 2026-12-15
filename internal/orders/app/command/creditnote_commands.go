@@ -133,103 +133,133 @@ type MintCreditNoteResult struct {
 	NumberDisplay string
 }
 
-// MintCreditNoteHandler runs the credit-note minting flow.
+// MintCreditNoteHandler runs the credit-note minting flow: a money write under the customer's money lock (P), never
+// the order's row lock.
 type MintCreditNoteHandler struct {
-	uow             pg.UnitOfWork
-	creditNotes     creditnote.Repository
-	invoices        invoice.Repository
-	orders          order.Repository
-	allocator       invoicenumber.Allocator
-	now             func() time.Time
-	newCreditNoteID func() creditnote.ID
+	uow    pg.UnitOfWork
+	money  MoneyLocker
+	orders order.Repository
+	deps   MintCreditNoteDeps
 }
 
-// NewMintCreditNoteHandler wires the handler.
-func NewMintCreditNoteHandler(
-	uow pg.UnitOfWork, creditNotes creditnote.Repository, invoices invoice.Repository, orders order.Repository,
-	allocator invoicenumber.Allocator, now func() time.Time, newCreditNoteID func() creditnote.ID,
-) MintCreditNoteHandler {
-	if now == nil {
+// MintCreditNoteDeps are what [mintCreditNoteInTx] writes with: any money transaction that holds the invoice
+// customer's money lock can run the step (the order cancel's settlement, plan 2 Task 10).
+type MintCreditNoteDeps struct {
+	CreditNotes     creditnote.Repository
+	Invoices        invoice.Repository
+	Allocator       invoicenumber.Allocator
+	Now             func() time.Time
+	NewCreditNoteID func() creditnote.ID
+}
+
+// NewMintCreditNoteHandler wires the handler. orders answers whose the invoice's order is (unlocked: an order's
+// customer never changes).
+func NewMintCreditNoteHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.Repository, deps MintCreditNoteDeps) MintCreditNoteHandler {
+	if uow == nil || money == nil || orders == nil || deps.CreditNotes == nil || deps.Invoices == nil || deps.Allocator == nil || deps.NewCreditNoteID == nil {
+		panic("command: NewMintCreditNoteHandler: every dependency is required")
+	}
+	if deps.Now == nil {
 		panic("NewMintCreditNoteHandler requires a clock")
 	}
-	return MintCreditNoteHandler{uow: uow, creditNotes: creditNotes, invoices: invoices, orders: orders, allocator: allocator, now: now, newCreditNoteID: newCreditNoteID}
+	return MintCreditNoteHandler{uow: uow, money: money, orders: orders, deps: deps}
 }
 
 // Handle mints the credit note atomically. Returns
 // [creditnote.ErrCancellationAlreadyExists] when a cancellation note already
 // exists for the invoice (idempotent compensation replay), and
 // [creditnote.ErrExceedsInvoice] when the notes on the invoice, this one
-// included, would pass its grand total. The invoice's order row is locked first
-// (the invoice table is append-only, with no UPDATE policy, so it cannot be
-// locked itself), so two concurrent notes on one invoice queue and the second
-// counts the first.
+// included, would pass its grand total. The customer's money lock is taken
+// first (the invoice and its order are read unlocked: neither changes whose it
+// is), so two concurrent notes on one invoice queue and the second counts the
+// first.
 func (h MintCreditNoteHandler) Handle(ctx context.Context, cmd MintCreditNoteCommand) (MintCreditNoteResult, error) {
-	kind := invoicenumber.Kind(cmd.Kind)
-	if kind != invoicenumber.KindCreditNote && kind != invoicenumber.KindCancellationNote {
-		return MintCreditNoteResult{}, fmt.Errorf("orders mint_credit_note: kind %q must be credit_note or cancellation_note", cmd.Kind)
+	if err := checkMintKind(cmd.Kind); err != nil {
+		return MintCreditNoteResult{}, fmt.Errorf("orders mint_credit_note: %w", err)
 	}
 	if cmd.TenantID == "" {
 		return MintCreditNoteResult{}, errors.New("orders mint_credit_note: tenant id required")
 	}
 	var result MintCreditNoteResult
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		now := h.now().UTC()
-		inv, err := h.invoices.GetByID(ctx, cmd.TenantID, cmd.InvoiceID)
+		inv, err := h.deps.Invoices.GetByID(ctx, cmd.TenantID, cmd.InvoiceID)
 		if err != nil {
 			return fmt.Errorf("load invoice: %w", err)
 		}
-		// Row-lock the order that owns the invoice, persisting nothing: every
-		// note on this invoice passes through here, so they serialise, and the
-		// notes listed below include every one committed before this lock.
-		if err := h.orders.UpdateByID(ctx, cmd.TenantID, inv.OrderID(), func(*order.Order) (bool, error) {
-			return false, nil
-		}); err != nil {
-			return fmt.Errorf("lock invoice order: %w", err)
-		}
-		existing, err := h.creditNotes.ListByInvoice(ctx, cmd.TenantID, inv.ID())
+		o, err := h.orders.GetByID(ctx, cmd.TenantID, inv.OrderID())
 		if err != nil {
-			return fmt.Errorf("list notes: %w", err)
+			return fmt.Errorf("load the invoice's order: %w", err)
 		}
-		// each line within what it still stands for, in value and by head; then the whole note
-		// within what the invoice still stands for
-		credit, err := creditnote.Price(inv, existing, cmd.Lines, salesTax)
-		if err != nil {
-			return err
+		if err := h.money.LockMoney(ctx, cmd.TenantID, o.CustomerLeadID().String()); err != nil {
+			return fmt.Errorf("lock the customer's money: %w", err)
 		}
-		if err := creditnote.CheckWithinInvoice(inv.GrandTotalPaise(), existing, credit.AmountPaise); err != nil {
-			return err
-		}
-		if kind == invoicenumber.KindCreditNote {
-			if err := creditnote.CheckCreditNoteCount(existing); err != nil {
-				return err
-			}
-		}
-		num, err := h.allocator.Allocate(ctx, cmd.TenantID, invoicenumber.FromDate(now), kind)
-		if err != nil {
-			return fmt.Errorf("allocate number: %w", err)
-		}
-		cn, err := creditnote.New(creditnote.NewInput{
-			ID:                 h.newCreditNoteID(),
-			TenantID:           cmd.TenantID,
-			InvoiceID:          cmd.InvoiceID,
-			Number:             num,
-			Kind:               kind,
-			Reason:             cmd.Reason,
-			Credit:             credit,
-			IssuedAt:           now,
-			IssuedByMembership: cmd.IssuedByMembership,
-		})
-		if err != nil {
-			return fmt.Errorf("construct credit note: %w", err)
-		}
-		if err := h.creditNotes.Add(ctx, cn); err != nil {
-			return fmt.Errorf("add credit note: %w", err)
-		}
-		result = MintCreditNoteResult{CreditNoteID: cn.ID(), NumberDisplay: num.String()}
-		return nil
+		result, err = mintCreditNoteInTx(ctx, h.deps, cmd)
+		return err
 	})
 	if err != nil {
 		return MintCreditNoteResult{}, fmt.Errorf("orders mint_credit_note: %w", err)
 	}
 	return result, nil
+}
+
+// checkMintKind refuses a kind other than a credit note or a cancellation note.
+func checkMintKind(kind string) error {
+	if k := invoicenumber.Kind(kind); k != invoicenumber.KindCreditNote && k != invoicenumber.KindCancellationNote {
+		return fmt.Errorf("kind %q must be credit_note or cancellation_note", kind)
+	}
+	return nil
+}
+
+// mintCreditNoteInTx mints a credit or cancellation note inside the transaction on ctx, which holds the invoice
+// customer's money lock: the notes it lists include every one committed before the lock, so each line and the whole
+// note are judged against what the invoice still stands for. The number is allocated after every check.
+func mintCreditNoteInTx(ctx context.Context, d MintCreditNoteDeps, cmd MintCreditNoteCommand) (MintCreditNoteResult, error) {
+	if err := checkMintKind(cmd.Kind); err != nil {
+		return MintCreditNoteResult{}, err
+	}
+	kind := invoicenumber.Kind(cmd.Kind)
+	now := d.Now().UTC()
+	inv, err := d.Invoices.GetByID(ctx, cmd.TenantID, cmd.InvoiceID)
+	if err != nil {
+		return MintCreditNoteResult{}, fmt.Errorf("load invoice: %w", err)
+	}
+	existing, err := d.CreditNotes.ListByInvoice(ctx, cmd.TenantID, inv.ID())
+	if err != nil {
+		return MintCreditNoteResult{}, fmt.Errorf("list notes: %w", err)
+	}
+	// each line within what it still stands for, in value and by head; then the whole note
+	// within what the invoice still stands for
+	credit, err := creditnote.Price(inv, existing, cmd.Lines, salesTax)
+	if err != nil {
+		return MintCreditNoteResult{}, err
+	}
+	if err := creditnote.CheckWithinInvoice(inv.GrandTotalPaise(), existing, credit.AmountPaise); err != nil {
+		return MintCreditNoteResult{}, err
+	}
+	if kind == invoicenumber.KindCreditNote {
+		if err := creditnote.CheckCreditNoteCount(existing); err != nil {
+			return MintCreditNoteResult{}, err
+		}
+	}
+	num, err := d.Allocator.Allocate(ctx, cmd.TenantID, invoicenumber.FromDate(now), kind)
+	if err != nil {
+		return MintCreditNoteResult{}, fmt.Errorf("allocate number: %w", err)
+	}
+	cn, err := creditnote.New(creditnote.NewInput{
+		ID:                 d.NewCreditNoteID(),
+		TenantID:           cmd.TenantID,
+		InvoiceID:          cmd.InvoiceID,
+		Number:             num,
+		Kind:               kind,
+		Reason:             cmd.Reason,
+		Credit:             credit,
+		IssuedAt:           now,
+		IssuedByMembership: cmd.IssuedByMembership,
+	})
+	if err != nil {
+		return MintCreditNoteResult{}, fmt.Errorf("construct credit note: %w", err)
+	}
+	if err := d.CreditNotes.Add(ctx, cn); err != nil {
+		return MintCreditNoteResult{}, fmt.Errorf("add credit note: %w", err)
+	}
+	return MintCreditNoteResult{CreditNoteID: cn.ID(), NumberDisplay: num.String()}, nil
 }

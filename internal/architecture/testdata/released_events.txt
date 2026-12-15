@@ -1377,6 +1377,16 @@ orders.invoice_due_soon.v1 order_id string optional
 orders.invoice_due_soon.v1 outstanding_paise integer required
 orders.invoice_due_soon.v1 scanned_at_utc string required
 orders.invoice_due_soon.v1 tenant_id string required
+orders.invoice_issued.v1 $ object required
+orders.invoice_issued.v1 customer_lead_id string required
+orders.invoice_issued.v1 grand_total_paise integer required
+orders.invoice_issued.v1 invoice_id string required
+orders.invoice_issued.v1 issued_at_utc string required
+orders.invoice_issued.v1 issued_by_membership_id string optional
+orders.invoice_issued.v1 issued_by_operator_person_id string optional
+orders.invoice_issued.v1 number string required
+orders.invoice_issued.v1 order_id string required
+orders.invoice_issued.v1 tenant_id string required
 orders.invoice_overdue.v1 $ object required
 orders.invoice_overdue.v1 bill_date string optional
 orders.invoice_overdue.v1 customer_lead_id string required

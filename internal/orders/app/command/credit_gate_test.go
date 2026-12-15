@@ -86,7 +86,7 @@ func tokenPaidQuoted(t *testing.T, terms *int) paidOrder {
 		TenantID: p.tid, QuotationID: quoteID, ApprovedByMembership: p.actor,
 	})
 	require.NoError(t, err)
-	require.NoError(t, command.NewRecordTokenPaymentHandler(uow, p.orders, p.payments, now, payID).Handle(ctx, command.RecordTokenPaymentCommand{
+	require.NoError(t, command.NewRecordTokenPaymentHandler(uow, &fakeMoneyLock{}, p.orders, p.payments, now, payID).Handle(ctx, command.RecordTokenPaymentCommand{
 		TenantID: p.tid, OrderID: appr.OrderID, Method: "upi", AmountPaise: 25000, RecordedByMembership: p.actor,
 	}))
 	p.orderID = appr.OrderID
