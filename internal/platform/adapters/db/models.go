@@ -1271,6 +1271,8 @@ type OrdersSalesLedger struct {
 	Paise                 int64
 	Quantity              int64
 	CreatedByMembershipID pgtype.UUID
+	// The LeadKart operator's person who issued the source document inside the company's operator scope (ADR 0080), or NULL for a member's document; exactly one of it and created_by_membership_id is set.
+	CreatedByOperatorPersonID pgtype.UUID
 }
 
 // A member's sales target for one month: a value in paise (NULL = cleared) and product lines. Never deleted; a team's target is the sum of its subtree, computed by the reads.

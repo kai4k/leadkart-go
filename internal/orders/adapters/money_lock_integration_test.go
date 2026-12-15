@@ -577,6 +577,55 @@ func TestMoneyLock_InvoiceIssueTakesNoMoneyLock(t *testing.T) {
 	require.Equal(t, inv.GrandTotalPaise(), owed)
 }
 
+// An operator issues inside the company's operator scope (review C1): the invoice, every sales-ledger line and, after
+// the money step, the receivable store the operator's person and no membership.
+func TestInvoiceIssue_ByAnOperatorStoresThePersonOnEveryRow(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o := b.newOrder(lead, b.tokenPaid, b.confirmed, b.packed)
+	operator := uuid.NewString()
+	issue := command.NewInvoiceOrderHandler(b.tx, adapters.NewOrderRepository(b.pool, b.tx), adapters.NewInvoiceRepository(b.pool, b.tx),
+		adapters.NewInvoiceNumberAllocator(b.pool), command.InvoiceOrderDeps{
+			Stock: invoiceGuards{}, HeldGaps: invoiceGuards{}, Parties: quotationtest.SupplyStates{}, Terms: invoiceGuards{}, Events: adapters.NewOutboxEnqueuer(),
+		}, time.Now, func() invoice.ID { return invoice.ID(uuid.NewString()) })
+	res, err := issue.Handle(b.ctx, command.InvoiceOrderCommand{
+		TenantID: b.tid, OrderID: o.ID(), IssuedByMembership: b.actor, Author: invoice.Issuer{OperatorPersonID: operator},
+	})
+	require.NoError(t, err)
+	inv, err := adapters.NewInvoiceRepository(b.pool, b.tx).GetByID(b.ctx, b.tid, res.InvoiceID)
+	require.NoError(t, err)
+	require.NoError(t, b.openReceivable(b.tx, o, inv))
+
+	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
+	type author struct {
+		Membership *string
+		Person     *string
+	}
+	authors := func(sql string) []author {
+		rows, err := owner.Query(b.ctx, sql, b.tid.String(), inv.ID().String())
+		require.NoError(t, err)
+		out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (author, error) {
+			var a author
+			return a, r.Scan(&a.Membership, &a.Person)
+		})
+		require.NoError(t, err)
+		return out
+	}
+	want := author{Person: &operator}
+	require.Equal(t, []author{want}, authors(`SELECT issued_by_membership_id::text, issued_by_operator_person_id::text
+		FROM orders.invoices WHERE tenant_id = $1 AND id = $2`), "the invoice")
+	ledger := authors(`SELECT created_by_membership_id::text, created_by_operator_person_id::text
+		FROM orders.sales_ledger WHERE tenant_id = $1 AND source_id = $2`)
+	require.Len(t, ledger, len(inv.LineItems()), "one ledger row per invoice line")
+	for _, a := range ledger {
+		require.Equal(t, want, a, "a sales-ledger line")
+	}
+	require.Equal(t, []author{want}, authors(`SELECT created_by_membership_id::text, operator_person_id::text
+		FROM orders.receivables WHERE tenant_id = $1 AND invoice_id = $2`), "the receivable")
+}
+
 // The money step is idempotent: handled twice (a redelivery), it leaves one receivable owing the invoice's total.
 func TestOpenInvoiceReceivable_CreatesTheRowOnce(t *testing.T) {
 	b := newMoneyBooks(t)
