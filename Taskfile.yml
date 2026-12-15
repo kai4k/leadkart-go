@@ -310,23 +310,19 @@ tasks:
     # migrations-check job per .github/workflows/ci.yml.
     cmds:
       - mkdir -p docker
-      - go run ./scripts/devenv > docker/.env.ci-migrations
       - defer: rm -f docker/.env.ci-migrations
-      - defer: docker compose -p leadkart-ci-migrations --env-file docker/.env.ci-migrations -f {{.COMPOSE_FILE}} down -v
-      - docker compose -p leadkart-ci-migrations --env-file docker/.env.ci-migrations -f {{.COMPOSE_FILE}} up --build --abort-on-container-exit --remove-orphans migrate
+      - go run ./scripts/devenv > docker/.env.ci-migrations
+      - defer: env -u LEADKART_OWNER__DSN -u LEADKART_POSTGRES__DSN docker compose -p leadkart-ci-migrations --env-file docker/.env.ci-migrations -f {{.COMPOSE_FILE}} down -v
+      - env -u LEADKART_OWNER__DSN -u LEADKART_POSTGRES__DSN docker compose -p leadkart-ci-migrations --env-file docker/.env.ci-migrations -f {{.COMPOSE_FILE}} up --build --abort-on-container-exit --remove-orphans migrate
 
   ci:smoke:
-    desc: 'Mints ephemeral JWT key + runs full compose smoke (matches GH Actions container-smoke job).'
+    desc: 'Mints an ephemeral env file (scripts/devenv) + runs full compose smoke (matches GH Actions container-smoke job).'
     cmds:
       - mkdir -p docker
-      - |
-        cat > docker/.env.ci-smoke <<EOF
-        LEADKART_JWT__KEY_ID=local-smoke-$(date +%s)
-        LEADKART_JWT__SIGNING_KEY=$(openssl rand -hex 32)
-        EOF
       - defer: rm -f docker/.env.ci-smoke
-      - defer: docker compose -p leadkart-ci-smoke --env-file docker/.env.ci-smoke -f {{.COMPOSE_FILE}} --profile full down -v
-      - docker compose -p leadkart-ci-smoke --env-file docker/.env.ci-smoke -f {{.COMPOSE_FILE}} --profile full up -d --build
+      - go run ./scripts/devenv > docker/.env.ci-smoke
+      - defer: env -u LEADKART_OWNER__DSN -u LEADKART_POSTGRES__DSN docker compose -p leadkart-ci-smoke --env-file docker/.env.ci-smoke -f {{.COMPOSE_FILE}} --profile full down -v
+      - env -u LEADKART_OWNER__DSN -u LEADKART_POSTGRES__DSN docker compose -p leadkart-ci-smoke --env-file docker/.env.ci-smoke -f {{.COMPOSE_FILE}} --profile full up -d --build
       # Probe the admin /ready endpoint instead of `docker inspect` so we
       # avoid escaping Go template braces inside Taskfile's own template.
       # Same readiness signal the container's HEALTHCHECK uses.
