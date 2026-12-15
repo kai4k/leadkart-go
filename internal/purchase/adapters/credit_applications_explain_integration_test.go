@@ -279,3 +279,65 @@ func TestTargetSuppliers_ProbeTheirKeysUnderCustomAndGenericPlans(t *testing.T) 
 		}
 	}
 }
+
+// A source's live applications (ListLiveCreditApplicationsBySource) walk the source's entries through
+// idx_purchase_credit_apps_source and probe each one's reversal through uq_purchase_credit_applications_reverses,
+// under a custom and a generic plan, with realistic statistics: 5 companies of 6,000 applications, a large source
+// of a few hundred entries beside ten-entry ones, a reversal on every third, beside a tail of 5,000 small
+// companies. Never a join of the company's reversals as one set (under a generic plan, a merge anti-join read every
+// reversal the company has: its whole history), never a sequential scan.
+func TestLiveCreditApplicationsBySource_ProbeTheirReversalsUnderCustomAndGenericPlans(t *testing.T) {
+	ctx := t.Context()
+	const seed = "lca"
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	tail := creditTail(seed)
+	const table = "purchase.credit_applications"
+	sharedPG.GiveBack(t, creditGateRows(seed, tail, table)...)
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	for _, s := range []string{
+		// application g of company g % 5, of source md5(seed || 'src' || (g % 3000)) (ten each), but by fives one in
+		// ten of the company's large source md5(seed || 'big' || (g % 5)) (600 entries)
+		`INSERT INTO purchase.credit_applications (id, tenant_id, party_id, source_kind, source_id, target_kind, target_id, amount_paise, applied_on,
+		        created_at, created_by_membership_id)
+		   SELECT md5($1::text || 'ca' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'sup' || (1 + g % 200))::uuid, 'payment',
+		          md5($1::text || CASE WHEN (g / 5) % 10 = 0 THEN 'big' || (g % 5) ELSE 'src' || (g % 3000) END)::uuid,
+		          'bill', md5($1::text || 'tgt' || g)::uuid, 100, current_date, now() - (g || ' minutes')::interval, gen_random_uuid()
+		   FROM generate_series(1, 30000) g`,
+		`INSERT INTO purchase.credit_applications (id, tenant_id, party_id, source_kind, source_id, target_kind, target_id, amount_paise, reverses_id,
+		        reason, applied_on, created_at, operator_person_id)
+		   SELECT md5($1::text || 'rev' || a.g)::uuid, a.tenant_id, a.party_id, a.source_kind, a.source_id, a.target_kind, a.target_id, a.amount_paise,
+		          a.id, 'undone', current_date, a.created_at + interval '1 second', gen_random_uuid()
+		   FROM (SELECT ca.*, g FROM generate_series(3, 30000, 3) g JOIN purchase.credit_applications ca ON ca.id = md5($1::text || 'ca' || g)::uuid) a`,
+	} {
+		_, err = owner.Exec(ctx, s, seed)
+		require.NoError(t, err)
+	}
+	_, err = owner.Exec(ctx, `ANALYZE purchase.credit_applications`)
+	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, tail, table) // and analysed
+
+	tid := pgtest.Company(seed, 0)
+	var big, small string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'big0')::uuid::text, md5($1::text || 'src10')::uuid::text`, seed).Scan(&big, &small))
+	reversal := pgtest.UniqueKeysWith(t, purchasePool(t), table, "reverses_id")
+	st := pgtest.ShippedStatement(t, "sql/credit_applications.sql", "ListLiveCreditApplicationsBySource")
+	for name, source := range map[string]string{"large source": big, "small source": small} {
+		named := map[string]any{"tenant_id": tid, "source_id": source}
+		for mode, plan := range st.PlanBoth(t, purchasePool(t), tid, st.Args(t, nil, named)...) {
+			what := "ListLiveCreditApplicationsBySource " + name + " " + mode
+			want := []string{"idx_purchase_credit_apps_source", "uq_purchase_credit_applications_reverses"}
+			slices.Sort(want)
+			require.Equal(t, want, pgtest.IndexNames(plan), "%s reads credit_applications through other indexes:\n%s", what, plan)
+			pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+				require.NotContains(t, []string{"Seq Scan", "Merge Join", "Hash Join", "Hash", "Merge Append"}, n.NodeType, "%s: %s of %s joins or scans the company's reversals as one set:\n%s", what, n.NodeType, n.Relation, plan)
+				if n.IndexName == "idx_purchase_credit_apps_source" {
+					require.Regexp(t, `\btenant_id = .*\bsource_id = `, n.IndexCond, "%s walks the index without fixing tenant_id and source_id:\n%s", what, plan)
+				}
+			})
+			reversal.RequireKeyReadsToProbe(t, plan, what)
+		}
+	}
+}
