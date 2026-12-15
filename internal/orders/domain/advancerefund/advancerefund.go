@@ -121,8 +121,8 @@ func New(in NewInput) (*Refund, error) {
 	r := &Refund{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, customerLeadID: in.CustomerLeadID, receiptID: in.ReceiptID,
 		orderID: in.OrderID, amount: in.AmountPaise, method: in.Method, reference: ref, notes: notes, paidOn: fieldcheck.CalendarDate(in.PaidOn),
 		createdAt: in.Now.UTC(), author: in.Author}
-	r.recordEvent(Refunded{RefundID: r.id, TenantID: r.tenantID, CustomerLeadID: r.customerLeadID, ReceiptID: r.receiptID,
-		OrderID: r.orderID, AmountPaise: r.amount, Method: r.method, At: r.createdAt})
+	r.recordEvent(Refunded{RefundID: r.id, TenantID: r.tenantID, Number: r.Number(), CustomerLeadID: r.customerLeadID, ReceiptID: r.receiptID,
+		OrderID: r.orderID, AmountPaise: r.amount, Method: r.method, PaidOn: r.paidOn, At: r.createdAt})
 	return r, nil
 }
 
@@ -162,7 +162,7 @@ func NewReversal(of *Refund, reason string, author creditapplication.Author, on,
 		amount: of.amount, method: of.method, reference: of.reference, paidOn: fieldcheck.CalendarDate(on), reversesID: of.id, reason: reason,
 		createdAt: now.UTC(), author: author}
 	r.recordEvent(Reversed{RefundID: of.id, ReversalID: id, TenantID: r.tenantID, CustomerLeadID: r.customerLeadID, ReceiptID: r.receiptID,
-		OrderID: r.orderID, AmountPaise: r.amount, Reason: reason, At: r.createdAt})
+		OrderID: r.orderID, AmountPaise: r.amount, Reason: reason, By: author, At: r.createdAt})
 	return r, nil
 }
 

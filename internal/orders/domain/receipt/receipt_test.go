@@ -69,8 +69,8 @@ func TestReceipt_NewKeepsTheRestOnAccount(t *testing.T) {
 	require.Equal(t, receipt.EarmarkNone, r.Earmark())
 	require.False(t, r.IsCancelled())
 	evs := r.PullEvents()
-	require.Equal(t, []receipt.Event{receipt.Recorded{ReceiptID: in.ID, TenantID: in.TenantID, CustomerLeadID: in.CustomerLeadID,
-		AmountPaise: 10000, OnAccountPaise: 4000, At: now}}, evs)
+	require.Equal(t, []receipt.Event{receipt.Recorded{ReceiptID: in.ID, TenantID: in.TenantID, Number: "RCT-0007", CustomerLeadID: in.CustomerLeadID,
+		AmountPaise: 10000, OnAccountPaise: 4000, By: in.By, At: now}}, evs)
 	require.Empty(t, r.PullEvents(), "drained")
 
 	for name, mutate := range map[string]func(*receipt.NewInput){
@@ -289,7 +289,7 @@ func TestReceipt_Cancel(t *testing.T) {
 	require.Equal(t, by, plain.CancelledBy())
 	require.Equal(t, at, *plain.CancelledAt())
 	require.Equal(t, []receipt.Event{receipt.Cancelled{ReceiptID: plain.ID(), TenantID: plain.TenantID(), CustomerLeadID: plain.CustomerLeadID(),
-		AmountPaise: 10000, Reason: "entered twice", At: at}}, plain.PullEvents())
+		AmountPaise: 10000, Reason: "entered twice", By: by, At: at}}, plain.PullEvents())
 	require.ErrorIs(t, plain.Cancel("again", by, now), receipt.ErrAlreadyCancelled)
 
 	// already cancelled wins over every other refusal
@@ -297,15 +297,16 @@ func TestReceipt_Cancel(t *testing.T) {
 
 	h := held(t)
 	h.PullEvents()
-	require.NoError(t, h.Cancel("token entered by mistake", member(), at))
+	hBy := member()
+	require.NoError(t, h.Cancel("token entered by mistake", hBy, at))
 	require.Equal(t, receipt.EarmarkReleased, h.Earmark())
 	require.Equal(t, receipt.ReleaseReceiptCancelled, h.EarmarkReason())
 	evs := h.PullEvents()
 	require.Len(t, evs, 2)
 	require.Equal(t, receipt.TokenReleased{ReceiptID: h.ID(), TenantID: h.TenantID(), OrderID: h.OrderID(),
 		Reason: receipt.ReleaseReceiptCancelled, At: at}, evs[0])
-	require.Equal(t, receipt.Cancelled{ReceiptID: h.ID(), TenantID: h.TenantID(), CustomerLeadID: h.CustomerLeadID(),
-		AmountPaise: 10000, Reason: "token entered by mistake", At: at}, evs[1])
+	require.Equal(t, receipt.Cancelled{ReceiptID: h.ID(), TenantID: h.TenantID(), CustomerLeadID: h.CustomerLeadID(), OrderID: h.OrderID(),
+		AmountPaise: 10000, Reason: "token entered by mistake", By: hBy, At: at}, evs[1])
 
 	op := mustNew(t, nil)
 	require.NoError(t, op.Cancel("staff fix", creditapplication.Author{OperatorPersonID: newID()}, now), "an operator's person")
@@ -340,8 +341,8 @@ func TestReceipt_NewTransfer(t *testing.T) {
 	require.Empty(t, r.OrderID())
 	require.EqualValues(t, 5000, r.OnAccountPaise())
 	require.Equal(t, "RCT-0012", r.Number())
-	require.Equal(t, []receipt.Event{receipt.Recorded{ReceiptID: in.ID, TenantID: in.TenantID, CustomerLeadID: in.CustomerLeadID,
-		AmountPaise: 5000, OnAccountPaise: 5000, FromOrderID: in.FromOrderID, At: now}}, r.PullEvents())
+	require.Equal(t, []receipt.Event{receipt.Recorded{ReceiptID: in.ID, TenantID: in.TenantID, Number: "RCT-0012", CustomerLeadID: in.CustomerLeadID,
+		AmountPaise: 5000, OnAccountPaise: 5000, FromOrderID: in.FromOrderID, By: in.By, At: now}}, r.PullEvents())
 
 	for name, mutate := range map[string]func(*receipt.TransferInput){
 		"no source order": func(in *receipt.TransferInput) { in.FromOrderID = "" },

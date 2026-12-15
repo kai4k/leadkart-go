@@ -230,8 +230,8 @@ func base(id ID, tid tenant.ID, seq int64, customer string, amount int64, receiv
 }
 
 func (r *Receipt) recordRecorded() {
-	r.recordEvent(Recorded{ReceiptID: r.id, TenantID: r.tenantID, CustomerLeadID: r.customerLeadID, AmountPaise: r.amount,
-		OnAccountPaise: r.onAccount, OrderID: r.orderID, FromOrderID: r.fromOrderID, At: r.createdAt})
+	r.recordEvent(Recorded{ReceiptID: r.id, TenantID: r.tenantID, Number: r.Number(), CustomerLeadID: r.customerLeadID, AmountPaise: r.amount,
+		OnAccountPaise: r.onAccount, OrderID: r.orderID, FromOrderID: r.fromOrderID, By: r.createdBy, At: r.createdAt})
 }
 
 // HoldEarmark moves a pending receipt to held (the order accepted it as its token) and reports whether it moved;
@@ -372,7 +372,8 @@ func (r *Receipt) Cancel(reason string, by creditapplication.Author, now time.Ti
 	at := now.UTC()
 	r.cancelledAt, r.cancelReason, r.cancelledBy = &at, reason, by
 	r.version++
-	r.recordEvent(Cancelled{ReceiptID: r.id, TenantID: r.tenantID, CustomerLeadID: r.customerLeadID, AmountPaise: r.amount, Reason: reason, At: at})
+	r.recordEvent(Cancelled{ReceiptID: r.id, TenantID: r.tenantID, CustomerLeadID: r.customerLeadID, OrderID: r.orderID, AmountPaise: r.amount,
+		Reason: reason, By: by, At: at})
 	return nil
 }
 

@@ -1,0 +1,72 @@
+-- Orders module — customer receipts (migration 20261215010001; apply-credit spec 2026-12-14): money received, RCT-0001,
+-- with or without bills. A receipt is customer money (M): it is inserted and changed only under its customer's money lock
+-- (P), which the adapter checks before any write. Its facts are written once; only its on-account and refunded amounts,
+-- its earmark and its cancellation move, under the row's FOR NO KEY UPDATE lock. Never deleted (20261215010002 takes
+-- DELETE from the application role). RLS scopes every read to the company; the reads key on tenant_id too.
+
+-- name: InsertReceipt :exec
+INSERT INTO orders.receipts (
+    id, tenant_id, number_seq, customer_lead_id, amount_paise, method, from_order_id, reference, received_on, notes,
+    on_account_paise, refunded_paise, order_id, earmark, earmark_reason, version, created_at, created_by_membership_id,
+    cancelled_at, cancel_reason, cancelled_by_membership_id, cancelled_by_operator_person_id
+) VALUES (
+    sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('number_seq'), sqlc.arg('customer_lead_id'), sqlc.arg('amount_paise'),
+    sqlc.arg('method'), sqlc.narg('from_order_id'), sqlc.arg('reference'), sqlc.arg('received_on'), sqlc.arg('notes'),
+    sqlc.arg('on_account_paise'), sqlc.arg('refunded_paise'), sqlc.narg('order_id'), sqlc.arg('earmark'), sqlc.arg('earmark_reason'),
+    sqlc.arg('version'), sqlc.arg('created_at'), sqlc.arg('created_by_membership_id'), sqlc.narg('cancelled_at'),
+    sqlc.arg('cancel_reason'), sqlc.narg('cancelled_by_membership_id'), sqlc.narg('cancelled_by_operator_person_id')
+);
+
+-- name: GetReceipt :one
+-- One receipt by its key, unlocked.
+SELECT sqlc.embed(r)
+FROM   orders.receipts r
+WHERE  r.tenant_id = sqlc.arg('tenant_id')
+AND    r.id        = sqlc.arg('id');
+
+-- name: GetReceiptForUpdate :one
+-- One receipt by its key, row-locked FOR NO KEY UPDATE (R3): a foreign key naming the receipt (an order's
+-- token_receipt_id, an advance refund's receipt_id) takes KEY SHARE, which this lock never blocks. Taken under the
+-- customer's money lock.
+SELECT sqlc.embed(r)
+FROM   orders.receipts r
+WHERE  r.tenant_id = sqlc.arg('tenant_id')
+AND    r.id        = sqlc.arg('id')
+FOR NO KEY UPDATE;
+
+-- name: UpdateReceipt :execrows
+-- The receipt's moving parts, at the version it was read at (0 rows: another writer moved it, which the row lock and
+-- the money lock rule out; the adapter answers an error).
+UPDATE orders.receipts SET
+    on_account_paise                = sqlc.arg('on_account_paise'),
+    refunded_paise                  = sqlc.arg('refunded_paise'),
+    earmark                         = sqlc.arg('earmark'),
+    earmark_reason                  = sqlc.arg('earmark_reason'),
+    version                         = sqlc.arg('version'),
+    cancelled_at                    = sqlc.narg('cancelled_at'),
+    cancel_reason                   = sqlc.arg('cancel_reason'),
+    cancelled_by_membership_id      = sqlc.narg('cancelled_by_membership_id'),
+    cancelled_by_operator_person_id = sqlc.narg('cancelled_by_operator_person_id')
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    id        = sqlc.arg('id')
+AND    version   = sqlc.arg('prior_version');
+
+-- name: ListEarmarkedReceiptIDsByOrder :many
+-- The order's receipts still earmarked (pending or held, not cancelled), through idx_orders_receipts_order_earmarked,
+-- whose predicate this spells. An order keeps a handful at most; the adapter sorts them by id.
+SELECT r.id
+FROM   orders.receipts r
+WHERE  r.tenant_id = sqlc.arg('tenant_id')
+AND    r.order_id  = sqlc.arg('order_id')
+AND    r.earmark IN ('pending', 'held')
+AND    r.cancelled_at IS NULL;
+
+-- name: GetHeldPaiseOfOrder :one
+-- The money the order holds as its token: the amounts of its held receipts, not cancelled, read from
+-- idx_orders_receipts_order_earmarked alone (it carries amount_paise and earmark).
+SELECT COALESCE(SUM(r.amount_paise), 0)::bigint AS held_paise
+FROM   orders.receipts r
+WHERE  r.tenant_id = sqlc.arg('tenant_id')
+AND    r.order_id  = sqlc.arg('order_id')
+AND    r.earmark   = 'held'
+AND    r.cancelled_at IS NULL;

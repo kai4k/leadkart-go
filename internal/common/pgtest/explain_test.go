@@ -199,6 +199,39 @@ func TestRequireKeyReadsToProbe_AcceptsAnIndexOnlyScanWithEveryKeyColumnFixed(t 
 	}
 }
 
+var invoiceKeys = UniqueKeys{Table: "orders.invoices", Column: "id", Indexes: map[string][]string{
+	"invoices_pkey":               {"tenant_id", "id"},
+	"uq_orders_invoices_id_order": {"tenant_id", "id", "order_id"},
+}}
+
+// An Index Only Scan of a wider unique key whose condition fixes every column of another unique key of the table (the
+// primary key (tenant_id, id) inside (tenant_id, id, order_id)) reads at most the one row the narrower key names: the
+// same probe. One column of the narrower key open, or compared with an array, still walks the wider key.
+func TestRequireProbes_AcceptsAnIndexOnlyScanThatFixesAnotherUniqueKey(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cond   string
+		reason string // the refusal's reason; empty when the plan is accepted
+	}{
+		"the primary key fixed":   {"((tenant_id = $1) AND (id = u.id))", ""},
+		"every key column fixed":  {"((tenant_id = $1) AND (id = u.id) AND (order_id = $2))", ""},
+		"the company open":        {"(id = u.id)", "without fixing tenant_id"},
+		"the id of an array":      {"((tenant_id = $1) AND (id = ANY ($2)))", "without fixing id"},
+		"the id a range":          {"((tenant_id = $1) AND (id > $2))", "without fixing id"},
+		"only the company is set": {"(tenant_id = $1)", "without fixing id"},
+	} {
+		f := &failures{TB: t}
+		plan := `[{"Plan": {"Node Type": "Index Only Scan", "Relation Name": "invoices", "Index Name": "uq_orders_invoices_id_order", "Index Cond": "` +
+			tc.cond + `"}}]`
+		invoiceKeys.RequireProbes(f, plan, name)
+		switch {
+		case tc.reason == "" && len(f.got) != 0:
+			t.Errorf("%s: RequireProbes reported %q, want it accepted", name, f.got)
+		case tc.reason != "" && (len(f.got) == 0 || !strings.Contains(strings.Join(f.got, "\n"), tc.reason)):
+			t.Errorf("%s: RequireProbes reported %q, want a failure naming %q", name, f.got, tc.reason)
+		}
+	}
+}
+
 // an UPDATE of the logins it probes: the ModifyTable node names the table it writes, never a read
 func loginsUpdatePlan(scan string) string {
 	return `[{"Plan": {"Node Type": "ModifyTable", "Operation": "Update", "Relation Name": "membership_logins", "Plans": [

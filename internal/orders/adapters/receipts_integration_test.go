@@ -1,0 +1,350 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer, whose startup
+// is bounded in TestMain.
+// arch-test:sql-contract — receipts, advance refunds and the receivable refresh's transfer out on real Postgres under
+// RLS: every column round trips, writes are refused without the customer's money lock, the earmark reads.
+// arch-test:raw-sql-justified — reads a receivable's columns as the schema owner (no repository reads applied_in or
+// received), and the plan gate seeds 30,000 receipts in one statement as the schema owner (foreign keys off: the plan,
+// not the order graph, is under test) and plans the SHIPPED statement text.
+
+package adapters_test
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
+)
+
+// underMoneyLock runs fn in a tenant transaction holding the customer's money lock, as every money writer does.
+func (b moneyBooks) underMoneyLock(lead string, fn func(ctx context.Context) error) error {
+	return b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := b.accounts().LockMoney(ctx, b.tid, lead); err != nil {
+			return err
+		}
+		return fn(ctx)
+	})
+}
+
+// withoutMoneyLock runs fn in a tenant transaction that holds no money lock.
+func (b moneyBooks) withoutMoneyLock(fn func(ctx context.Context) error) error {
+	return b.tx.WithinTx(b.ctx, pg.TxScopeTenant, fn)
+}
+
+func (b moneyBooks) receipts() *adapters.ReceiptRepository {
+	return adapters.NewReceiptRepository(b.pool, b.tx)
+}
+
+// newReceipt is a receipt of the customer of 10,000 by UPI, mutated before it is built.
+func (b moneyBooks) newReceipt(lead string, mutate func(*receipt.NewInput)) *receipt.Receipt {
+	b.t.Helper()
+	in := receipt.NewInput{ID: receipt.ID(uuid.NewString()), TenantID: b.tid, NumberSeq: nextDocSeq(), CustomerLeadID: lead, AmountPaise: 10_000,
+		Method: payment.MethodUPI, ReceivedOn: nowUTC(), By: b.actor, Now: nowUTC()}
+	if mutate != nil {
+		mutate(&in)
+	}
+	r, err := receipt.New(in)
+	require.NoError(b.t, err)
+	return r
+}
+
+// addReceipt stores the receipt under its customer's money lock.
+func (b moneyBooks) addReceipt(r *receipt.Receipt) {
+	b.t.Helper()
+	require.NoError(b.t, b.underMoneyLock(r.CustomerLeadID(), func(ctx context.Context) error { return b.receipts().Add(ctx, r) }))
+}
+
+// updateReceipt runs mutate on the stored receipt under its customer's money lock and answers the receipt as mutated.
+func (b moneyBooks) updateReceipt(r *receipt.Receipt, mutate func(*receipt.Receipt) error) *receipt.Receipt {
+	b.t.Helper()
+	var after *receipt.Receipt
+	require.NoError(b.t, b.underMoneyLock(r.CustomerLeadID(), func(ctx context.Context) error {
+		return b.receipts().UpdateByID(ctx, b.tid, r.ID(), func(x *receipt.Receipt) (bool, error) {
+			after = x
+			return true, mutate(x)
+		})
+	}))
+	return after
+}
+
+// receiptSnapshot is every stored fact of a receipt, read through its getters.
+func receiptSnapshot(r *receipt.Receipt) receipt.Snapshot {
+	return receipt.Snapshot{ID: r.ID(), TenantID: r.TenantID(), NumberSeq: r.NumberSeq(), CustomerLeadID: r.CustomerLeadID(),
+		AmountPaise: r.AmountPaise(), Method: r.Method(), FromOrderID: r.FromOrderID(), Reference: r.Reference(), ReceivedOn: r.ReceivedOn(),
+		Notes: r.Notes(), OnAccountPaise: r.OnAccountPaise(), RefundedPaise: r.RefundedPaise(), OrderID: r.OrderID(), Earmark: r.Earmark(),
+		EarmarkReason: r.EarmarkReason(), Version: r.Version(), CreatedAt: r.CreatedAt(), CreatedBy: r.CreatedBy(), CancelledAt: r.CancelledAt(),
+		CancelReason: r.CancelReason(), CancelledBy: r.CancelledBy()}
+}
+
+func (b moneyBooks) requireStoredReceipt(want *receipt.Receipt) {
+	b.t.Helper()
+	got, err := b.receipts().GetByID(b.ctx, b.tid, want.ID())
+	require.NoError(b.t, err)
+	require.Equal(b.t, receiptSnapshot(want), receiptSnapshot(got))
+}
+
+// receivableColumns are the stored columns of one receivable row (invoice or opening).
+type receivableColumns struct{ received, appliedIn, appliedOut, outstanding int64 }
+
+// receivableOf reads the receivable of the document (an invoice or an opening receivable) as the schema owner.
+func (b moneyBooks) receivableOf(documentID string) receivableColumns {
+	b.t.Helper()
+	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
+	require.NoError(b.t, err)
+	defer func() { _ = owner.Close(context.WithoutCancel(b.ctx)) }()
+	var c receivableColumns
+	require.NoError(b.t, owner.QueryRow(b.ctx, `SELECT received_paise, applied_in_paise, applied_out_paise, outstanding_paise
+		FROM orders.receivables WHERE tenant_id = $1 AND document_id = $2`, b.tid.String(), documentID).
+		Scan(&c.received, &c.appliedIn, &c.appliedOut, &c.outstanding))
+	return c
+}
+
+// Every column of a receipt round trips: a plain receipt with part applied at entry, its refunded amount moved under the
+// row lock, a token held and then cancelled (its earmark released with its reason, the cancelled pair). Each write is
+// refused without the customer's money lock, and outside a transaction. A reference the company has already is
+// refused; a transfer's reference (the source order's number) may repeat. Each receipt is one receipt_recorded.
+func TestReceiptRepo_RoundTripAndDuplicateReference(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o := b.newOrder(lead)
+	plain := b.newReceipt(lead, func(in *receipt.NewInput) { in.AppliedPaise, in.Reference, in.Notes = 4_000, "UTR-1", "advance" })
+
+	require.ErrorIs(t, b.receipts().Add(b.ctx, plain), adapters.ErrNoTx)
+	require.ErrorIs(t, b.withoutMoneyLock(func(ctx context.Context) error { return b.receipts().Add(ctx, plain) }), adapters.ErrMoneyLockNotHeld)
+	b.addReceipt(plain)
+	b.requireStoredReceipt(plain)
+
+	require.ErrorIs(t, b.withoutMoneyLock(func(ctx context.Context) error {
+		return b.receipts().UpdateByID(ctx, b.tid, plain.ID(), func(*receipt.Receipt) (bool, error) { return true, nil })
+	}), adapters.ErrMoneyLockNotHeld)
+	refunded := b.updateReceipt(plain, func(r *receipt.Receipt) error { return r.Refund(1_500, nowUTC()) })
+	require.EqualValues(t, 1_500, refunded.RefundedPaise())
+	require.EqualValues(t, 4_500, refunded.OnAccountPaise())
+	b.requireStoredReceipt(refunded)
+
+	token := b.newReceipt(lead, func(in *receipt.NewInput) { in.OrderID = o.ID().String() })
+	b.addReceipt(token)
+	b.requireStoredReceipt(token)
+	held := b.updateReceipt(token, func(r *receipt.Receipt) error {
+		require.True(t, r.HoldEarmark(nowUTC()))
+		return nil
+	})
+	b.requireStoredReceipt(held)
+	canceller := creditapplication.Author{MembershipID: membership.ID(uuid.NewString())}
+	cancelled := b.updateReceipt(token, func(r *receipt.Receipt) error { return r.Cancel("entered twice", canceller, nowUTC().Add(time.Hour)) })
+	require.Equal(t, receipt.EarmarkReleased, cancelled.Earmark())
+	require.Equal(t, receipt.ReleaseReceiptCancelled, cancelled.EarmarkReason())
+	require.Equal(t, canceller, cancelled.CancelledBy())
+	b.requireStoredReceipt(cancelled)
+
+	_, err := b.receipts().GetByID(b.ctx, b.tid, receipt.ID(uuid.NewString()))
+	require.ErrorIs(t, err, receipt.ErrNotFound)
+	_, err = b.receipts().GetByID(b.ctx, b.tid, "not-a-uuid")
+	require.ErrorIs(t, err, receipt.ErrNotFound)
+
+	dup := b.newReceipt(lead, func(in *receipt.NewInput) { in.Reference = "UTR-1" })
+	require.ErrorIs(t, b.underMoneyLock(lead, func(ctx context.Context) error { return b.receipts().Add(ctx, dup) }), receipt.ErrDuplicateReference)
+	for range 2 {
+		tr, err := receipt.NewTransfer(receipt.TransferInput{ID: receipt.ID(uuid.NewString()), TenantID: b.tid, NumberSeq: nextDocSeq(),
+			CustomerLeadID: lead, FromOrderID: o.ID().String(), OrderNumber: "SO-0001", AmountPaise: 2_000, ReceivedOn: nowUTC(), By: b.actor, Now: nowUTC()})
+		require.NoError(t, err)
+		b.addReceipt(tr)
+		b.requireStoredReceipt(tr)
+	}
+
+	recorded := ordersOutboxOf[integrationevents.ReceiptRecordedV1](t, b.tid)
+	require.Len(t, recorded, 4, "one receipt_recorded per receipt stored")
+	require.Equal(t, plain.Number(), recorded[0].Number)
+	require.Equal(t, b.actor.String(), recorded[0].RecordedByMembershipID)
+	cancels := ordersOutboxOf[integrationevents.ReceiptCancelledV1](t, b.tid)
+	require.Len(t, cancels, 1)
+	require.Equal(t, o.ID().String(), cancels[0].OrderID)
+}
+
+// The earmark reads walk idx_orders_receipts_order_earmarked: an order's receipts still earmarked are the pending and
+// held ones, in id order, and the money it holds is its held receipts' (released, applied and cancelled receipts, and
+// another order's, are neither). Under a custom and a generic plan, beside a tail of 5,000 small companies, each read
+// fixes the company and the order on that index alone: no Seq Scan, no Sort.
+func TestReceiptRepo_EarmarkedReadsUseTheirIndex(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o, other := b.newOrder(lead), b.newOrder(lead)
+	tokenOf := func(o *order.Order, amount int64, steps ...func(*receipt.Receipt) error) *receipt.Receipt {
+		r := b.newReceipt(lead, func(in *receipt.NewInput) { in.OrderID, in.AmountPaise = o.ID().String(), amount })
+		b.addReceipt(r)
+		for _, step := range steps {
+			b.updateReceipt(r, step)
+		}
+		return r
+	}
+	hold := func(r *receipt.Receipt) error { r.HoldEarmark(nowUTC()); return nil }
+	pending := tokenOf(o, 1_000)
+	held1, held2 := tokenOf(o, 3_000, hold), tokenOf(o, 2_000, hold)
+	tokenOf(o, 4_000, func(r *receipt.Receipt) error {
+		_, err := r.ReleaseEarmark(receipt.ReleaseOrderCancelled, nowUTC())
+		return err
+	})
+	tokenOf(o, 5_000, hold, func(r *receipt.Receipt) error { r.ApplyEarmark(5_000, nowUTC()); return nil })
+	tokenOf(o, 6_000, hold, func(r *receipt.Receipt) error {
+		return r.Cancel("entered twice", creditapplication.Author{MembershipID: b.actor}, nowUTC())
+	})
+	tokenOf(other, 7_000, hold)
+
+	ids, err := b.receipts().ListEarmarkedByOrder(b.ctx, b.tid, o.ID().String())
+	require.NoError(t, err)
+	want := []receipt.ID{pending.ID(), held1.ID(), held2.ID()}
+	slices.Sort(want)
+	require.Equal(t, want, ids)
+	heldPaise, err := b.receipts().GetHeldPaiseOfOrder(b.ctx, b.tid, o.ID().String())
+	require.NoError(t, err)
+	require.EqualValues(t, 5_000, heldPaise)
+
+	const seed = "rer"
+	ctx := t.Context()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receipts", Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`,
+		Args: []any{seed}}, tail.Rows("orders.receipts"))
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	// receipt g of company g % 5: a third with no order, a third applied to theirs, a third pending, held or released
+	// by turns; an order (md5(seed || 'o' || g % 6000)) has three or four receipts
+	_, err = owner.Exec(ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
+			on_account_paise, order_id, earmark, earmark_reason, created_at, created_by_membership_id)
+		SELECT md5($1::text || 'r' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'c' || (g % 400))::uuid, 100, 'upi',
+		       current_date - (g % 300), 100,
+		       CASE WHEN g % 3 = 0 THEN NULL ELSE md5($1::text || 'o' || (g % 6000))::uuid END,
+		       CASE WHEN g % 3 = 0 THEN 'none' WHEN g % 3 = 1 THEN 'applied' ELSE (ARRAY['pending', 'held', 'released'])[1 + (g / 3) % 3] END,
+		       CASE WHEN g % 3 = 2 AND (g / 3) % 3 = 2 THEN 'order_cancelled' ELSE '' END,
+		       now() - (g || ' minutes')::interval, gen_random_uuid()
+		FROM generate_series(0, 29999) g`, seed)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE orders.receipts`)
+	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, tail, "orders.receipts") // and analysed
+
+	tid := pgtest.Company(seed, 0)
+	var orderID string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'o' || 5)::uuid::text`, seed).Scan(&orderID))
+	for _, name := range []string{"ListEarmarkedReceiptIDsByOrder", "GetHeldPaiseOfOrder"} {
+		st := pgtest.ShippedStatement(t, "sql/receipts.sql", name)
+		for mode, plan := range st.PlanBoth(t, ordersPool(t), tid, st.Args(t, nil, map[string]any{"tenant_id": tid, "order_id": orderID})...) {
+			what := name + " " + mode
+			require.Equal(t, []string{"idx_orders_receipts_order_earmarked"}, pgtest.IndexNames(plan), "%s reads another index:\n%s", what, plan)
+			pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+				require.NotContains(t, []string{"Seq Scan", "Sort", "Incremental Sort"}, n.NodeType, "%s: %s of %s:\n%s", what, n.NodeType, n.Relation, plan)
+				if n.IndexName != "" {
+					require.Regexp(t, `\btenant_id = .*\border_id = `, n.IndexCond, "%s walks the index without fixing tenant_id and order_id:\n%s", what, plan)
+				}
+			})
+		}
+	}
+}
+
+// An advance refund and its reversal round trip (the domain's PaidOn is paid_on): the refund answers the reversal's id
+// once it is reversed; a second reversal of it is ErrAlreadyReversed and writes nothing; the receipt's and the order's
+// lists answer both, oldest first. Each write is refused without the customer's money lock. One event per row.
+func TestAdvanceRefundRepo_RoundTrip(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o := b.newOrder(lead)
+	rc := b.newReceipt(lead, nil)
+	b.addReceipt(rc)
+	refunds := adapters.NewAdvanceRefundRepository(b.pool, b.tx)
+	paidOn := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	f, err := advancerefund.New(advancerefund.NewInput{ID: advancerefund.ID(uuid.NewString()), TenantID: b.tid, NumberSeq: nextDocSeq(),
+		CustomerLeadID: lead, ReceiptID: rc.ID(), OrderID: o.ID().String(), AmountPaise: 4_000, Method: payment.MethodNEFT, Reference: "UTR-R1",
+		Notes: "order cancelled", PaidOn: paidOn, Author: creditapplication.Author{MembershipID: b.actor}, Now: nowUTC()})
+	require.NoError(t, err)
+
+	require.ErrorIs(t, refunds.Add(b.ctx, f), adapters.ErrNoTx)
+	require.ErrorIs(t, b.withoutMoneyLock(func(ctx context.Context) error { return refunds.Add(ctx, f) }), adapters.ErrMoneyLockNotHeld)
+	require.NoError(t, b.underMoneyLock(lead, func(ctx context.Context) error { return refunds.Add(ctx, f) }))
+	got, err := refunds.GetByID(b.ctx, b.tid, f.ID())
+	require.NoError(t, err)
+	require.Equal(t, advanceRefundSnapshot(f), advanceRefundSnapshot(got))
+	require.Equal(t, paidOn, got.PaidOn())
+
+	person := uuid.NewString()
+	rev, err := advancerefund.NewReversal(got, "paid to the wrong account", creditapplication.Author{OperatorPersonID: person}, paidOn.AddDate(0, 0, 1),
+		nowUTC().Add(time.Hour), advancerefund.ID(uuid.NewString()))
+	require.NoError(t, err)
+	require.NoError(t, b.underMoneyLock(lead, func(ctx context.Context) error { return refunds.Add(ctx, rev) }))
+	gotRev, err := refunds.GetByID(b.ctx, b.tid, rev.ID())
+	require.NoError(t, err)
+	require.Equal(t, advanceRefundSnapshot(rev), advanceRefundSnapshot(gotRev))
+	reversed, err := refunds.GetByID(b.ctx, b.tid, f.ID())
+	require.NoError(t, err)
+	require.Equal(t, rev.ID(), reversed.ReversedByID())
+
+	again, err := advancerefund.NewReversal(got, "twice", creditapplication.Author{MembershipID: b.actor}, paidOn, nowUTC().Add(2*time.Hour),
+		advancerefund.ID(uuid.NewString()))
+	require.NoError(t, err, "a stale read lets the domain build it; the unique key refuses it")
+	require.ErrorIs(t, b.underMoneyLock(lead, func(ctx context.Context) error { return refunds.Add(ctx, again) }), advancerefund.ErrAlreadyReversed)
+	_, err = refunds.GetByID(b.ctx, b.tid, again.ID())
+	require.ErrorIs(t, err, advancerefund.ErrNotFound)
+
+	for name, list := range map[string]func() ([]*advancerefund.Refund, error){
+		"by receipt": func() ([]*advancerefund.Refund, error) { return refunds.ListByReceipt(b.ctx, b.tid, rc.ID()) },
+		"by order":   func() ([]*advancerefund.Refund, error) { return refunds.ListByOrder(b.ctx, b.tid, o.ID().String()) },
+	} {
+		rows, err := list()
+		require.NoError(t, err, name)
+		require.Len(t, rows, 2, name)
+		require.Equal(t, []advancerefund.ID{f.ID(), rev.ID()}, []advancerefund.ID{rows[0].ID(), rows[1].ID()}, name)
+		require.Equal(t, rev.ID(), rows[0].ReversedByID(), name)
+	}
+
+	refunded := ordersOutboxOf[integrationevents.AdvanceRefundedV1](t, b.tid)
+	require.Len(t, refunded, 1)
+	require.Equal(t, paidOn, refunded[0].RefundedOn)
+	require.Equal(t, f.Number(), refunded[0].Number)
+	reversals := ordersOutboxOf[integrationevents.AdvanceRefundReversedV1](t, b.tid)
+	require.Len(t, reversals, 1)
+	require.Equal(t, person, reversals[0].ReversedByOperatorPersonID)
+}
+
+// advanceRefundSnapshot is every stored fact of an advance refund or reversal, read through its getters.
+func advanceRefundSnapshot(f *advancerefund.Refund) advancerefund.Snapshot {
+	return advancerefund.Snapshot{ID: f.ID(), TenantID: f.TenantID(), NumberSeq: f.NumberSeq(), CustomerLeadID: f.CustomerLeadID(),
+		ReceiptID: f.ReceiptID(), OrderID: f.OrderID(), AmountPaise: f.AmountPaise(), Method: f.Method(), Reference: f.Reference(), Notes: f.Notes(),
+		PaidOn: f.PaidOn(), ReversesID: f.ReversesID(), Reason: f.Reason(), CreatedAt: f.CreatedAt(), Author: f.Author()}
+}
+
+// A transfer out moves an order's money on account: the receivable counts it against what the order received, as a
+// refund. A cheque's full 5,000 cleared and a transfer out of 5,000 leave the order with nothing received.
+func TestRefreshReceivable_TransferOutNetsTheOrder(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o, inv := b.invoicedAndOpen(lead)
+	chq := b.chequeOf(lead, true, 5_000, o)
+	require.NoError(t, b.clearCheque(b.tx).Handle(b.ctx, command.ClearChequeCommand{TenantID: b.tid, ChequeID: chq, By: b.actor}))
+	require.EqualValues(t, 5_000, b.receivableOf(inv.ID().String()).received)
+
+	out, err := payment.NewTransferOut(payment.NewInput{ID: b.newPayID(), TenantID: b.tid, OrderID: o.ID(), AmountPaise: 5_000,
+		ReceivedAt: nowUTC(), RecordedAt: nowUTC(), RecordedByMembership: b.actor})
+	require.NoError(t, err)
+	require.NoError(t, b.underMoneyLock(lead, func(ctx context.Context) error { return adapters.NewPaymentRepository(b.pool, b.tx).Add(ctx, out) }))
+	got := b.receivableOf(inv.ID().String())
+	require.Zero(t, got.received)
+	require.Equal(t, o.Totals().GrandTotalPaise, got.outstanding, "nothing received: the bill is owed whole")
+}

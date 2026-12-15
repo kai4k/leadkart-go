@@ -3,7 +3,9 @@ package receipt
 import (
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 )
 
 // Event is the sealed marker every receipt domain event satisfies.
@@ -13,16 +15,19 @@ type Event interface{ isReceiptEvent() }
 // money out as an advance refund are facts of the credit application or the advance refund written in the same
 // transaction; the receipt records no second event for them.
 
-// Recorded — a customer receipt was recorded (OnAccountPaise is what no application took at entry; OrderID is
-// set for a token receipt pending for an order, FromOrderID for a transfer from a cancelled order).
+// Recorded — a customer receipt was recorded (Number is its RCT number; OnAccountPaise is what no application took at
+// entry; OrderID is set for a token receipt pending for an order, FromOrderID for a transfer from a cancelled order; By
+// is the member who recorded it).
 type Recorded struct {
 	ReceiptID      ID
 	TenantID       tenant.ID
+	Number         string
 	CustomerLeadID string
 	AmountPaise    int64
 	OnAccountPaise int64
 	OrderID        string
 	FromOrderID    string
+	By             membership.ID
 	At             time.Time
 }
 
@@ -61,13 +66,16 @@ type TokenApplied struct {
 
 func (TokenApplied) isReceiptEvent() {}
 
-// Cancelled — a receipt entered by mistake was cancelled: it keeps its number, and its money no longer counts.
+// Cancelled — a receipt entered by mistake was cancelled: it keeps its number, and its money no longer counts. OrderID
+// is the order it was earmarked to, or ""; By is who cancelled it.
 type Cancelled struct {
 	ReceiptID      ID
 	TenantID       tenant.ID
 	CustomerLeadID string
+	OrderID        string
 	AmountPaise    int64
 	Reason         string
+	By             creditapplication.Author
 	At             time.Time
 }
 

@@ -56,7 +56,8 @@ func TestAdvanceRefund_New(t *testing.T) {
 	require.Equal(t, in.Author, r.Author())
 	require.Empty(t, r.ReversesID())
 	require.Equal(t, []advancerefund.Event{advancerefund.Refunded{RefundID: in.ID, TenantID: in.TenantID, CustomerLeadID: in.CustomerLeadID,
-		ReceiptID: in.ReceiptID, OrderID: in.OrderID, AmountPaise: 4000, Method: payment.MethodNEFT, At: now}}, r.PullEvents())
+		ReceiptID: in.ReceiptID, OrderID: in.OrderID, Number: "RFD-0001", AmountPaise: 4000, Method: payment.MethodNEFT,
+		PaidOn: time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), At: now}}, r.PullEvents())
 
 	for name, mutate := range map[string]func(*advancerefund.NewInput){
 		"two authors":        func(in *advancerefund.NewInput) { in.Author.OperatorPersonID = newID() },
@@ -144,7 +145,7 @@ func TestAdvanceRefund_NewReversal(t *testing.T) {
 	require.Equal(t, at, r.CreatedAt())
 	require.Equal(t, author, r.Author())
 	require.Equal(t, []advancerefund.Event{advancerefund.Reversed{RefundID: of.ID(), ReversalID: id, TenantID: of.TenantID(),
-		CustomerLeadID: of.CustomerLeadID(), ReceiptID: of.ReceiptID(), AmountPaise: of.AmountPaise(), Reason: "paid to the wrong account", At: at}}, r.PullEvents())
+		CustomerLeadID: of.CustomerLeadID(), ReceiptID: of.ReceiptID(), AmountPaise: of.AmountPaise(), Reason: "paid to the wrong account", By: author, At: at}}, r.PullEvents())
 }
 
 // The fake keeps the adapter's contract: one reversal per refund, ReversedByID on read, lists by receipt and order.

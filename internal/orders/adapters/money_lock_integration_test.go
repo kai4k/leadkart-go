@@ -3,9 +3,9 @@
 // arch-test:no-timeout-needed — shared pgtest container; RequireQueued bounds every wait, and each holder is released.
 // arch-test:sql-contract — the customer's money lock (P) and the order's row lock (O) on real Postgres: who waits for
 // whom, the receivable refresh's lock check, and the invoice's receivable opened by event.
-// arch-test:raw-sql-justified — seeds applied columns on a receivable as the schema owner (their writer arrives in plan 2
-// Task 5), seeds a pending write-off request as the schema owner, holds a row lock with a bare statement, and takes a
-// money lock outside the MoneyLocker (the lock check must ask Postgres then).
+// arch-test:raw-sql-justified — seeds stale applied columns on a receivable as the schema owner (the refresh must
+// recompute them from the applications), seeds a pending write-off request as the schema owner, holds a row lock with a
+// bare statement, and takes a money lock outside the MoneyLocker (the lock check must ask Postgres then).
 
 package adapters_test
 
@@ -131,6 +131,12 @@ func (b moneyBooks) packed(o *order.Order) error    { return o.MarkPacked(b.acto
 // (no receivable yet), and returns the order and the invoice.
 func (b moneyBooks) invoiced(lead string) (*order.Order, *invoice.Invoice) {
 	b.t.Helper()
+	return b.invoicedAt(lead, nowUTC())
+}
+
+// invoicedAt is [moneyBooks.invoiced] with the invoice issued at issuedAt.
+func (b moneyBooks) invoicedAt(lead string, issuedAt time.Time) (*order.Order, *invoice.Invoice) {
+	b.t.Helper()
 	o := b.newOrder(lead, b.tokenPaid, b.confirmed, b.packed)
 	var inv *invoice.Invoice
 	require.NoError(b.t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
@@ -142,7 +148,7 @@ func (b moneyBooks) invoiced(lead string) (*order.Order, *invoice.Invoice) {
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 			ID: invoice.ID(uuid.NewString()), TenantID: b.tid, OrderID: o.ID(), Number: num,
 			LineItems: o.ConfirmedItems(), TaxBasis: o.TaxBasis(), Totals: o.Totals(),
-			IssuedAt: nowUTC(), Issuer: invoice.Issuer{MembershipID: b.actor}, TaxRule: gsttax.Sales{},
+			IssuedAt: issuedAt, Issuer: invoice.Issuer{MembershipID: b.actor}, TaxRule: gsttax.Sales{},
 		}); err != nil {
 			return err
 		}
@@ -191,9 +197,15 @@ var chequeSeq atomic.Int64
 // cheque records a cheque of the customer allocated to the orders (each 1,000 paise), and deposits it when asked.
 func (b moneyBooks) cheque(lead string, deposit bool, orders ...*order.Order) cheque.ID {
 	b.t.Helper()
+	return b.chequeOf(lead, deposit, 1_000, orders...)
+}
+
+// chequeOf is [moneyBooks.cheque] with each order allocated each paise.
+func (b moneyBooks) chequeOf(lead string, deposit bool, each int64, orders ...*order.Order) cheque.ID {
+	b.t.Helper()
 	allocs := make([]command.AllocationInput, len(orders))
 	for i, o := range orders {
-		allocs[i] = command.AllocationInput{OrderID: o.ID().String(), AmountPaise: 1_000}
+		allocs[i] = command.AllocationInput{OrderID: o.ID().String(), AmountPaise: each}
 	}
 	cheques := adapters.NewChequeRepository(b.pool, b.tx)
 	policy := adapters.NewPolicyReplicaRepository(b.pool, b.tx)
@@ -201,7 +213,7 @@ func (b moneyBooks) cheque(lead string, deposit bool, orders ...*order.Order) ch
 		func() cheque.ID { return cheque.ID(uuid.NewString()) }).
 		Handle(b.ctx, command.RecordChequeCommand{
 			TenantID: b.tid, CustomerLeadID: lead, Number: fmt.Sprintf("%06d", chequeSeq.Add(1)%1_000_000), DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos",
-			AmountPaise: int64(1_000 * max(len(orders), 1)), ChequeDate: b.today, Allocations: allocs, By: b.actor,
+			AmountPaise: each * int64(max(len(orders), 1)), ChequeDate: b.today, Allocations: allocs, By: b.actor,
 		})
 	require.NoError(b.t, err)
 	if deposit {
@@ -366,10 +378,11 @@ func TestMoneyLock_TheCheckReadsPgLocksAtMostOncePerTransactionAndCustomer(t *te
 	require.Equal(t, 1, counter.Counts()["MoneyLockHeld"], "a lock taken outside the MoneyLocker: pg_locks once per transaction and customer")
 }
 
-// Task 1 review Minor 2: both refreshes keep what applications moved (applied_in, applied_out, written by the
-// applications from Task 5) and fold it into the outstanding, so the row still adds up (orders_receivables_adds_up_check)
-// instead of failing with 23514. The opening refresh is refused without its customer's money lock too.
-func TestMoneyLock_RefreshKeepsWhatApplicationsMoved(t *testing.T) {
+// Both refreshes compute what applications moved (applied_in, applied_out) from the applications themselves (plan 2
+// Task 5), never from what the row stored: a row whose stored applied columns hold no application is put right by the
+// next refresh, and still adds up (orders_receivables_adds_up_check). The opening refresh is refused without its
+// customer's money lock too.
+func TestMoneyLock_RefreshComputesWhatApplicationsMoved(t *testing.T) {
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o, inv := b.invoicedAndOpen(lead)
@@ -379,7 +392,7 @@ func TestMoneyLock_RefreshKeepsWhatApplicationsMoved(t *testing.T) {
 	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
-	// 3,000 of the opening's credit set against the invoice, 1,000 of the invoice's own... as an application writes them
+	// a projection that says 3,000 was set against the invoice and 1,000 of its own credit used, with no application
 	_, err = owner.Exec(b.ctx, `UPDATE orders.receivables SET applied_in_paise = 3000, applied_out_paise = 1000,
 		outstanding_paise = outstanding_paise - 3000 + 1000 WHERE tenant_id = $1 AND invoice_id = $2`, b.tid.String(), inv.ID().String())
 	require.NoError(t, err)
@@ -401,12 +414,16 @@ func TestMoneyLock_RefreshKeepsWhatApplicationsMoved(t *testing.T) {
 	}))
 
 	got, _ := b.receivable(inv)
-	require.Equal(t, billed-3_000+1_000, got, "the invoice keeps what applications moved")
-	var applied, outstanding int64
+	require.Equal(t, billed, got, "the invoice owes what its applications (none) leave")
+	var appliedIn, appliedOut, outstanding int64
+	require.NoError(t, owner.QueryRow(b.ctx, `SELECT applied_in_paise, applied_out_paise FROM orders.receivables
+		WHERE tenant_id = $1 AND invoice_id = $2`, b.tid.String(), inv.ID().String()).Scan(&appliedIn, &appliedOut))
+	require.Zero(t, appliedIn)
+	require.Zero(t, appliedOut)
 	require.NoError(t, owner.QueryRow(b.ctx, `SELECT applied_in_paise, outstanding_paise FROM orders.receivables
-		WHERE tenant_id = $1 AND opening_receivable_id = $2`, b.tid.String(), opening).Scan(&applied, &outstanding))
-	require.Equal(t, int64(2_000), applied)
-	require.Equal(t, int64(48_000), outstanding, "the opening keeps what applications moved")
+		WHERE tenant_id = $1 AND opening_receivable_id = $2`, b.tid.String(), opening).Scan(&appliedIn, &outstanding))
+	require.Zero(t, appliedIn)
+	require.Equal(t, int64(50_000), outstanding, "the opening owes its open amount")
 }
 
 // R1-R3: a confirm takes its order's row lock (O) and then the customer's money lock (P); a refund of the same
