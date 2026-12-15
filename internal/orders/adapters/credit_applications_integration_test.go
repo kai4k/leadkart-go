@@ -261,6 +261,10 @@ func requireOnlyThroughIndexes(t *testing.T, plan, what, table string, want map[
 // refunds, a reversal on every tenth entry), beside a tail of 5,000 small companies:
 //   - both refreshes read a document's applications through idx_orders_credit_apps_target and _source, fixing the
 //     company and the document (the laterals ai and ao), never the company's applications;
+//   - the invoice's refresh reads its order's payments, write-offs, cheque allocations (each cheque by cheques_pkey)
+//     and charged returns, and its credit notes, through their per-document indexes (30,000 rows a table), never the
+//     company's: the allocations through idx_orders_cheque_allocations_order, not cheque_allocations_pkey with the
+//     order as a non-leading condition;
 //   - the balance read probes the projection's key and the opening's key per document named, the orders of the
 //     invoices named their key, never a scan;
 //   - an application and an advance refund by key probe their reversal by the reverses key; a source's live
@@ -272,7 +276,8 @@ func TestCreditReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	tables := []string{"orders.credit_applications", "orders.advance_refunds", "orders.receivables", "orders.opening_receivables", "orders.invoices"}
+	tables := []string{"orders.credit_applications", "orders.advance_refunds", "orders.receivables", "orders.opening_receivables", "orders.invoices",
+		"orders.payments", "orders.credit_notes", "orders.write_offs", "orders.cheques", "orders.cheque_allocations", "orders.cheque_returns"}
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
 	var give []pgtest.Rows
 	for _, table := range tables {
@@ -335,6 +340,36 @@ func TestCreditReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 		   SELECT md5($1::text || 'arr' || a.g)::uuid, a.tenant_id, a.customer_lead_id, a.receipt_id, a.order_id, a.amount_paise, a.method, a.paid_on,
 		          a.id, 'undone', a.created_at + interval '1 second', gen_random_uuid()
 		   FROM (SELECT f.*, g FROM generate_series(10, 30000, 10) g JOIN orders.advance_refunds f ON f.id = md5($1::text || 'ar' || g)::uuid) a`,
+		// the refresh's other laterals: two payments an order, a credit note on every third invoice, a write-off on every
+		// fifth, a cheque (one in hand, one deposited, one cleared by turns) allocated to the order of the same number, and a
+		// bounced one's charge on one in three orders
+		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id)
+		   SELECT md5($1::text || 'pay' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'ord' || (g % 30000))::uuid, 'full', 'neft', 100,
+		          now() - (g || ' minutes')::interval, now(), gen_random_uuid()
+		   FROM generate_series(0, 59999) g`,
+		`INSERT INTO orders.credit_notes (id, tenant_id, invoice_id, number_kind, number_financial_year, number_seq, number_display, reason, amount_paise, taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,
+		        issued_at, issued_by_membership_id)
+		   SELECT md5($1::text || 'cn' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'inv' || g)::uuid, 'credit_note', '2026-27', g + 1,
+		          'CN/' || g, 'returned', 100, 100, 0, 0, 0, 0, '[{}]'::jsonb, now(), gen_random_uuid()
+		   FROM generate_series(0, 29999, 3) g`,
+		`INSERT INTO orders.write_offs (id, tenant_id, order_id, invoice_id, number_seq, amount_paise, reason, created_by_membership_id, issued_at)
+		   SELECT md5($1::text || 'wo' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'ord' || g)::uuid, md5($1::text || 'inv' || g)::uuid,
+		          g + 1, 100, 'small balance written off', gen_random_uuid(), now()
+		   FROM generate_series(0, 29999, 5) g`,
+		`INSERT INTO orders.cheques (id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawer_name, amount_paise, cheque_date,
+		        received_on, state, deposited_on, cleared_on, created_by_membership_id, recorded_at, updated_at)
+		   SELECT md5($1::text || 'chq' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'c' || (g % 400))::uuid, '123456', 'Bank', 'bank' || g,
+		          'Drawer', 100, current_date, current_date, (ARRAY['in_hand', 'deposited', 'cleared'])[1 + g % 3],
+		          CASE WHEN g % 3 > 0 THEN current_date END, CASE WHEN g % 3 = 2 THEN current_date END, gen_random_uuid(), now(), now()
+		   FROM generate_series(0, 29999) g`,
+		`INSERT INTO orders.cheque_allocations (tenant_id, cheque_id, order_id, amount_paise, created_by_membership_id)
+		   SELECT md5($1::text || (g % 5))::uuid, md5($1::text || 'chq' || g)::uuid, md5($1::text || 'ord' || g)::uuid, 100, gen_random_uuid()
+		   FROM generate_series(0, 29999) g`,
+		`INSERT INTO orders.cheque_returns (id, tenant_id, cheque_id, presentation, reason, s138_eligible, memo_received_on, customer_charge_paise,
+		        charged_order_id, created_by_membership_id, recorded_at)
+		   SELECT md5($1::text || 'ret' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'chq' || g)::uuid, 1, 'technical', false,
+		          current_date, 100, md5($1::text || 'ord' || g)::uuid, gen_random_uuid(), now()
+		   FROM generate_series(0, 29999, 3) g`,
 	} {
 		_, err = owner.Exec(ctx, s, seed)
 		require.NoError(t, err)
@@ -385,6 +420,18 @@ func TestCreditReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 			got := pgtest.IndexNames(plan)
 			for idx := range laterals {
 				require.Contains(t, got, idx, "%s never reads %s:\n%s", what, idx, plan)
+			}
+			if name == "RefreshReceivable" { // the opening's row has no payment, credit note, write-off or cheque to read
+				for table, want := range map[string]map[string]string{
+					"payments":           {"idx_orders_payments_tenant_order_received": "order_id"},
+					"credit_notes":       {"idx_orders_credit_notes_tenant_invoice": "invoice_id"},
+					"write_offs":         {"idx_orders_write_offs_tenant_order": "order_id"},
+					"cheque_allocations": {"idx_orders_cheque_allocations_order": "order_id"},
+					"cheques":            {"cheques_pkey": "id"},
+					"cheque_returns":     {"idx_orders_cheque_returns_charged_order": "charged_order_id"},
+				} {
+					requireOnlyThroughIndexes(t, plan, what, table, want)
+				}
 			}
 		}
 	}

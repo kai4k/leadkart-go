@@ -51,12 +51,17 @@ CROSS  JOIN LATERAL (
          FROM   orders.write_offs w
          WHERE  w.tenant_id = i.tenant_id AND w.order_id = i.order_id) wo
 CROSS  JOIN LATERAL (
-         -- money promised by cheques still in hand or at the bank; not subtracted from what is owed
+         -- money promised by cheques still in hand or at the bank; not subtracted from what is owed. The
+         -- order's allocations are read through idx_orders_cheque_allocations_order and each one's cheque
+         -- state by a sub-select on its key (cheques_pkey), not a join: a join made the pkey's cheque_id
+         -- order look useful for a merge join with cheques, and with the outer row's company unknown to the
+         -- planner (its tenant prefix costed at ~n/ndistinct rows) the pkey, walking the company's
+         -- allocations with the order as a non-leading condition, won within the 1% cost fuzz
          SELECT COALESCE(SUM(a.amount_paise), 0)::bigint AS total
          FROM   orders.cheque_allocations a
-         JOIN   orders.cheques k ON k.tenant_id = a.tenant_id AND k.id = a.cheque_id
          WHERE  a.tenant_id = i.tenant_id AND a.order_id = i.order_id
-         AND    k.state IN ('in_hand', 'deposited')) chq
+         AND    (SELECT k.state FROM orders.cheques k
+                 WHERE  k.tenant_id = a.tenant_id AND k.id = a.cheque_id) IN ('in_hand', 'deposited')) chq
 CROSS  JOIN LATERAL (
          -- the customer's bounce charge is owed on top of the bill: each return names the order that
          -- owes it, fixed at the bounce (idx_orders_cheque_returns_charged_order), so re-allocating the
