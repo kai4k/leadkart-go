@@ -26,7 +26,7 @@ func TestMapApproval_ReceivableOpeningIsItsOwnCode(t *testing.T) {
 		t.Run(want, func(t *testing.T) {
 			t.Parallel()
 			rec := httptest.NewRecorder()
-			mapApproval(rec, log, httptest.NewRequest(http.MethodPost, "/", nil), fmt.Errorf("orders post_write_off: %w", err), "post write-off")
+			mapApproval(rec, log, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil), fmt.Errorf("orders post_write_off: %w", err), "post write-off")
 			require.Equal(t, http.StatusConflict, rec.Code)
 			var body struct {
 				Error string `json:"error"`

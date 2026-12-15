@@ -75,7 +75,7 @@ func requireMoneyLocks(ctx context.Context, tx pgx.Tx, tenantID pgtype.UUID, lea
 	tid := pgconv.UUIDFromPg(tenantID).String()
 	held := moneyLocksOf(tx)
 	for _, lead := range slices.Compact(ids) {
-		if held.holds(tid, lead) {
+		if held.holds(tenant.ID(tid), lead) {
 			continue
 		}
 		ok, err := db.New(tx).MoneyLockHeld(ctx, db.MoneyLockHeldParams{TenantID: tid, CustomerLeadID: lead})
@@ -85,7 +85,7 @@ func requireMoneyLocks(ctx context.Context, tx pgx.Tx, tenantID pgtype.UUID, lea
 		if !ok {
 			return fmt.Errorf("%w: customer %s", ErrMoneyLockNotHeld, lead)
 		}
-		held.record(tid, lead)
+		held.record(tenant.ID(tid), lead)
 	}
 	return nil
 }

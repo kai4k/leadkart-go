@@ -7,7 +7,11 @@
 
 package adapters
 
-import "github.com/jackc/pgx/v5"
+import (
+	"github.com/jackc/pgx/v5"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+)
 
 // heldMoneyLocksKey names the record in the connection's custom data (pgconn.PgConn.CustomData).
 const heldMoneyLocksKey = "leadkart.orders.held_money_locks"
@@ -32,13 +36,15 @@ func moneyLocksOf(tx pgx.Tx) *heldMoneyLocks {
 	return h
 }
 
-func moneyLockKey(tenantID, customerLeadID string) string { return tenantID + ":" + customerLeadID }
+func moneyLockKey(tenantID tenant.ID, customerLeadID string) string {
+	return tenantID.String() + ":" + customerLeadID
+}
 
-func (h *heldMoneyLocks) record(tenantID, customerLeadID string) {
+func (h *heldMoneyLocks) record(tenantID tenant.ID, customerLeadID string) {
 	h.leads[moneyLockKey(tenantID, customerLeadID)] = struct{}{}
 }
 
-func (h *heldMoneyLocks) holds(tenantID, customerLeadID string) bool {
+func (h *heldMoneyLocks) holds(tenantID tenant.ID, customerLeadID string) bool {
 	_, ok := h.leads[moneyLockKey(tenantID, customerLeadID)]
 	return ok
 }

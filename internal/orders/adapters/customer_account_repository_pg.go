@@ -347,7 +347,7 @@ func lockCustomerCredit(ctx context.Context, tx pgx.Tx, tid, lid uuid.UUID) erro
 	if err := db.New(tx).LockCustomerAccount(ctx, db.LockCustomerAccountParams{TenantID: tid.String(), CustomerLeadID: lid.String()}); err != nil {
 		return fmt.Errorf("customer account: lock: %w", err)
 	}
-	moneyLocksOf(tx).record(tid.String(), lid.String())
+	moneyLocksOf(tx).record(tenant.ID(tid.String()), lid.String())
 	return nil
 }
 
