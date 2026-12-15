@@ -4,7 +4,8 @@
 // whose startup is bounded in TestMain.
 // arch-test:sql-contract — credit applications (append-only, one reversal per application) and the stored credit of
 // payments, debit notes and opening payables, with their events in the outbox, on real Postgres under RLS; applying
-// credit in one locked transaction (a second writer of one source queues on its row lock; a refused line writes nothing).
+// credit in one locked transaction (a second money writer of one supplier queues on its money lock; a refused line
+// writes nothing).
 // arch-test:raw-sql-justified — the plan gate seeds thousands of applications in one statement as the schema owner
 // (foreign keys off: the plan, not the document graph, is under test) and plans the SHIPPED statement text; a
 // refused payment is proved unwritten by counting its rows directly.
@@ -39,6 +40,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
 
@@ -98,7 +100,7 @@ func TestCreditApplicationRepo_AddReadAndLive(t *testing.T) {
 	source := ids.NewV7().String()
 	batch := b.applyFrom(source, creditapplication.TargetBill, creditapplication.TargetOpening)
 	written := batch.Applications()
-	require.NoError(t, repo.Add(ctx, batch))
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return repo.Add(ctx, batch) }))
 
 	for _, w := range written {
 		got, err := repo.GetByID(ctx, b.tid, w.ID())
@@ -117,7 +119,7 @@ func TestCreditApplicationRepo_AddReadAndLive(t *testing.T) {
 	reversal, err := creditapplication.NewReversal(first, "applied to the wrong bill", operator, creditDay, creditNow(), newApplicationID())
 	require.NoError(t, err)
 	rev := reversal.Applications()[0]
-	require.NoError(t, repo.Add(ctx, reversal))
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return repo.Add(ctx, reversal) }))
 
 	live, err = repo.ListLiveBySource(ctx, b.tid, source)
 	require.NoError(t, err)
@@ -147,7 +149,7 @@ func TestCreditApplicationRepo_SecondReversalIsAlreadyReversed(t *testing.T) {
 	ctx := t.Context()
 	repo := adapters.NewCreditApplicationRepository(purchasePool(t), b.tx)
 	batch := b.applyFrom(ids.NewV7().String(), creditapplication.TargetBill)
-	require.NoError(t, repo.Add(ctx, batch))
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return repo.Add(ctx, batch) }))
 	app, err := repo.GetByID(ctx, b.tid, batch.Applications()[0].ID())
 	require.NoError(t, err)
 
@@ -157,9 +159,9 @@ func TestCreditApplicationRepo_SecondReversalIsAlreadyReversed(t *testing.T) {
 		return r
 	}
 	first, second := reverse(), reverse()
-	require.NoError(t, repo.Add(ctx, first))
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return repo.Add(ctx, first) }))
 	secondID := second.Applications()[0].ID()
-	require.ErrorIs(t, repo.Add(ctx, second), creditapplication.ErrAlreadyReversed)
+	require.ErrorIs(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return repo.Add(ctx, second) }), creditapplication.ErrAlreadyReversed)
 
 	_, err = repo.GetByID(ctx, b.tid, secondID)
 	require.ErrorIs(t, err, creditapplication.ErrNotFound, "the refused reversal wrote nothing")
@@ -176,7 +178,7 @@ func TestCreditApplicationRepo_AddDrainsOneOutboxRow(t *testing.T) {
 	source := ids.NewV7().String()
 	batch := b.applyFrom(source, creditapplication.TargetBill, creditapplication.TargetOpening, creditapplication.TargetBill)
 	written := batch.Applications()
-	require.NoError(t, repo.Add(t.Context(), batch))
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return repo.Add(ctx, batch) }))
 
 	got := creditEventsOf[integrationevents.CreditAppliedV1](t, b.tid)
 	require.Len(t, got, 1)
@@ -221,14 +223,14 @@ func TestPaymentRepo_CancellationRoundTrips(t *testing.T) {
 	p, err := payment.New(payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor,
 		SupplierID: b.supplier.String(), AmountPaise: 9_000, Method: payment.MethodNEFT, PaidOn: now, Now: now})
 	require.NoError(t, err)
-	require.NoError(t, payments.Add(ctx, p))
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return payments.Add(ctx, p) }))
 	stored, err := payments.GetByID(ctx, b.tid, p.ID())
 	require.NoError(t, err)
 	require.Nil(t, stored.CancelledAt())
 
 	by := creditapplication.Author{MembershipID: membership.ID(ids.NewV7().String())}
-	require.NoError(t, payments.UpdateByID(ctx, b.tid, p.ID(), func(p *payment.Payment) (bool, error) {
-		return true, p.Cancel("keyed twice", by, now)
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
+		return payments.UpdateByID(ctx, b.tid, p.ID(), func(p *payment.Payment) (bool, error) { return true, p.Cancel("keyed twice", by, now) })
 	}))
 	got, err := payments.GetByID(ctx, b.tid, p.ID())
 	require.NoError(t, err)
@@ -257,8 +259,8 @@ func TestPaymentRepo_OperatorCancellationRoundTrips(t *testing.T) {
 	p := b.paidAdvance(9_000)
 	operator := creditapplication.Author{OperatorPersonID: ids.NewV7().String()}
 
-	require.NoError(t, payments.UpdateByID(ctx, b.tid, p, func(p *payment.Payment) (bool, error) {
-		return true, p.Cancel("wrong supplier", operator, creditNow())
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
+		return payments.UpdateByID(ctx, b.tid, p, func(p *payment.Payment) (bool, error) { return true, p.Cancel("wrong supplier", operator, creditNow()) })
 	}))
 	got, err := payments.GetByID(ctx, b.tid, p)
 	require.NoError(t, err)
@@ -276,7 +278,7 @@ func TestDebitNoteRepo_UnappliedRoundTrips(t *testing.T) {
 		d, err := debitnote.New(debitnote.NewInput{ID: debitnote.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: seq, Actor: b.actor,
 			SupplierID: b.supplier.String(), Reason: reason, Lines: []debitnote.LineInput{line}, Now: creditNow()})
 		require.NoError(t, err)
-		require.NoError(t, notes.Add(ctx, d))
+		require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return notes.Add(ctx, d) }))
 		return d
 	}
 	short := note(1, debitnote.ReasonShort, debitnote.LineInput{Description: "short supply", Qty: 10, RatePaise: 4000, GSTRateBps: 500, CGSTPaise: 1000, SGSTPaise: 1000})
@@ -290,8 +292,12 @@ func TestDebitNoteRepo_UnappliedRoundTrips(t *testing.T) {
 	got, err = notes.GetByID(ctx, b.tid, ret.ID())
 	require.NoError(t, err)
 	require.Zero(t, got.UnappliedPaise(), "a pending note holds no credit")
-	require.NoError(t, notes.UpdateByID(ctx, b.tid, ret.ID(), func(d *debitnote.DebitNote) (bool, error) { return true, d.Issue(creditNow()) }))
-	require.NoError(t, notes.UpdateByID(ctx, b.tid, ret.ID(), func(d *debitnote.DebitNote) (bool, error) { return true, d.UseCredit(30_000, creditNow()) }))
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
+		if err := notes.UpdateByID(ctx, b.tid, ret.ID(), func(d *debitnote.DebitNote) (bool, error) { return true, d.Issue(creditNow()) }); err != nil {
+			return err
+		}
+		return notes.UpdateByID(ctx, b.tid, ret.ID(), func(d *debitnote.DebitNote) (bool, error) { return true, d.UseCredit(30_000, creditNow()) })
+	}))
 	got, err = notes.GetByID(ctx, b.tid, ret.ID())
 	require.NoError(t, err)
 	require.Equal(t, ret.Amount()-30_000, got.UnappliedPaise())
@@ -305,7 +311,9 @@ func TestOpeningPayableRepo_AppliedRoundTrips(t *testing.T) {
 	ctx := t.Context()
 	advance := b.post(b.supplier, "", "2026-04-01", -12_000)
 	use := func(f func(*openingpayable.OpeningPayable) error) {
-		require.NoError(t, b.openings.UpdateByID(ctx, b.tid, advance, func(o *openingpayable.OpeningPayable) (bool, error) { return true, f(o) }))
+		require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
+			return b.openings.UpdateByID(ctx, b.tid, advance, func(o *openingpayable.OpeningPayable) (bool, error) { return true, f(o) })
+		}))
 	}
 	use(func(o *openingpayable.OpeningPayable) error { return o.UseCredit(5_000, creditNow()) })
 	got, err := b.openings.GetByID(ctx, b.tid, advance)
@@ -399,7 +407,7 @@ var creditDay = time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 // applyCredit is the apply handler over the real adapters, its transactions run by uow.
 func (b openingBooks) applyCredit(uow pg.TenantUnitOfWork) command.ApplyCreditHandler {
 	pool := purchasePool(b.t)
-	return command.NewApplyCreditHandler(uow, adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),
+	return command.NewApplyCreditHandler(uow, adapters.NewSupplierMoneyLock(pool), adapters.NewTargetPartyReader(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),
 		adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewDebitNoteRepository(pool, b.tx), time.Now, newApplicationID)
 }
 
@@ -416,7 +424,9 @@ func (b openingBooks) paidAdvance(amount int64) payment.ID {
 		SupplierID: b.supplier.String(), AmountPaise: amount, Method: payment.MethodNEFT, PaidOn: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 		Now: creditNow()})
 	require.NoError(b.t, err)
-	require.NoError(b.t, adapters.NewPaymentRepository(purchasePool(b.t), b.tx).Add(b.t.Context(), p))
+	require.NoError(b.t, b.underMoneyLock(supplier.ID(p.SupplierID()), func(ctx context.Context) error {
+		return adapters.NewPaymentRepository(purchasePool(b.t), b.tx).Add(ctx, p)
+	}))
 	return p.ID()
 }
 
@@ -482,7 +492,7 @@ func (u holdingUoW) WithinTenantTx(ctx context.Context, tenantID string, fn func
 }
 
 // Review Focus 1: two people apply one payment's money on account at once, 6,000 each of 10,000. The second waits
-// on the payment's row lock (it is queued behind the first, as Postgres reports it), then finds 4,000 left and is
+// on the supplier's money lock (it is queued behind the first, as Postgres reports it), then finds 4,000 left and is
 // refused exceeds_credit; the money on account never goes below zero and its bill is untouched.
 func TestApplyCredit_ConcurrentWritersOfOneSourceQueue(t *testing.T) {
 	b := newOpeningBooks(t)
@@ -511,9 +521,9 @@ func TestApplyCredit_ConcurrentWritersOfOneSourceQueue(t *testing.T) {
 		close(proceeded)
 		secondDone <- err
 	}()
-	if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), "%purchase.supplier_payments%FOR UPDATE%", pid, proceeded); err != nil {
+	if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), queuedOnMoneyLock, pid, proceeded); err != nil {
 		close(release)
-		t.Fatalf("the second writer must queue behind the first's lock on the payment: %v", err)
+		t.Fatalf("the second writer must queue behind the first's lock on the supplier's money: %v", err)
 	}
 	close(release)
 	require.NoError(t, <-firstDone)
@@ -598,7 +608,7 @@ func TestApplyCredit_DebitNotePersists(t *testing.T) {
 		SupplierID: b.supplier.String(), Reason: debitnote.ReasonShort, Now: creditNow(),
 		Lines: []debitnote.LineInput{{Description: "short supply", Qty: 1, RatePaise: 4_000, GSTRateBps: 0}}})
 	require.NoError(t, err)
-	require.NoError(t, notes.Add(ctx, note))
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return notes.Add(ctx, note) }))
 	owed := b.billOwing(1, 8_000)
 
 	// the note is dated today on the business clock, so the bound is a day past the wall clock
@@ -643,11 +653,11 @@ func (r pausingBills) UpdateByID(ctx context.Context, tid tenant.ID, id bill.ID,
 	return r.Repository.UpdateByID(ctx, tid, id, fn)
 }
 
-// I1 (final review): writer A applies a payment to bill X and also names the opening credit O as a target, while
-// writer B applies O itself to X. B locks O (its source) and is held before X; A locks its payment and X, then meets
-// O. A credit opening is no target (its class is fixed by columns that never change), so A refuses it from an
-// unlocked read without queuing on B's lock, rolls back and frees X; B then settles X. Were O locked as A's target, A
-// would queue behind B while holding X, B would queue behind A for X, and Postgres would abort one of them (40P01).
+// I1 (final review), under one lock per supplier: writer A applies a payment to bill X and also names the opening
+// credit O as a target, while writer B applies O itself to X. B holds the supplier's money lock and O (its source) and
+// is held before X. A queues on the supplier's money lock, holding nothing (once, A would have locked X first and
+// queued for O while B queued for X: 40P01). B settles X and commits; A then takes the lock, refuses O (a credit
+// opening is no target) and writes nothing.
 func TestApplyCredit_ACreditOpeningNamedAsATargetNeverDeadlocksItsOwnApply(t *testing.T) {
 	b := newOpeningBooks(t)
 	ctx := t.Context()
@@ -659,7 +669,7 @@ func TestApplyCredit_ACreditOpeningNamedAsATargetNeverDeadlocksItsOwnApply(t *te
 	held, resume := make(chan uint32, 1), make(chan struct{})
 	bDone := make(chan error, 1)
 	go func() {
-		writerB := command.NewApplyCreditHandler(b.tx, adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),
+		writerB := command.NewApplyCreditHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewTargetPartyReader(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),
 			pausingBills{Repository: adapters.NewBillRepository(pool, b.tx), held: held, resume: resume}, b.openings,
 			adapters.NewDebitNoteRepository(pool, b.tx), time.Now, newApplicationID)
 		bDone <- writerB.Handle(ctx, command.ApplyCreditCommand{TenantID: b.tid, Author: creditapplication.Author{MembershipID: b.actor},
@@ -682,13 +692,13 @@ func TestApplyCredit_ACreditOpeningNamedAsATargetNeverDeadlocksItsOwnApply(t *te
 		close(aEnded)
 		aDone <- err
 	}()
-	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), "%purchase.opening_payables%FOR%UPDATE%", holderB, aEnded)
+	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), queuedOnMoneyLock, holderB, aEnded)
 	close(resume)
 	errA, errB := <-aDone, <-bDone
 
 	require.False(t, pg.IsDeadlock(errA), "writer A was aborted as a deadlock victim: %v", errA)
 	require.False(t, pg.IsDeadlock(errB), "writer B was aborted as a deadlock victim: %v", errB)
-	require.ErrorIs(t, queued, pgtest.ErrWriterProceeded, "writer A must never queue on the credit opening B holds")
+	require.NoError(t, queued, "writer A must queue on the supplier's money lock B holds")
 	var le *settlement.LineError
 	require.ErrorAs(t, errA, &le)
 	require.Equal(t, 1, le.Index)
@@ -706,7 +716,7 @@ func TestRecordPayment_OutboxOrdersThePaymentFirst(t *testing.T) {
 	pool := purchasePool(t)
 	first, second := b.billOwing(1, 5_000), b.billOwing(2, 5_000)
 	before := len(tenantEventTypes(t, b.tid))
-	record := command.NewRecordPaymentHandler(b.tx, adapters.NewPaymentRepository(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
+	record := command.NewRecordPaymentHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewTargetPartyReader(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
 		adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader},
 		adapters.NewDocumentNumberAllocator(pool), time.Now, func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID)
 
@@ -731,7 +741,7 @@ func TestRecordPayment_RefusalWritesNothing(t *testing.T) {
 	pool := purchasePool(t)
 	first, second := b.billOwing(1, 5_000), b.billOwing(2, 3_000)
 	before := len(tenantEventTypes(t, b.tid))
-	record := command.NewRecordPaymentHandler(b.tx, adapters.NewPaymentRepository(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
+	record := command.NewRecordPaymentHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewTargetPartyReader(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
 		adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader},
 		adapters.NewDocumentNumberAllocator(pool), time.Now, func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID)
 

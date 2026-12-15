@@ -63,13 +63,15 @@ type IssueDebitNoteResult struct {
 	Status debitnote.Status
 }
 
-// IssueDebitNoteHandler issues a debit note: ONE tenant transaction. Every line is stamped by the server
-// (rate, HSN, GST and the tax heads through common/gsttax); the note's value with GST comes off the
-// bill's outstanding amount under the bill's lock (the semantic lock of a pending note). A goods return is saved
-// Pending, its units checked against the quarantine first (a read before the transaction), and its recorded event
-// asks Inventory to send them back; the other reasons are issued at once.
+// IssueDebitNoteHandler issues a debit note: ONE tenant transaction under the supplier's money lock
+// ([creditSettlement]: the note lowers a bill's outstanding or holds its amount as credit, both the supplier's
+// money). Every line is stamped by the server (rate, HSN, GST and the tax heads through common/gsttax); the note's
+// value with GST comes off the bill's outstanding amount under the bill's lock (the semantic lock of a pending note).
+// A goods return is saved Pending, its units checked against the quarantine first (a read before the transaction),
+// and its recorded event asks Inventory to send them back; the other reasons are issued at once.
 type IssueDebitNoteHandler struct {
 	uow        pg.TenantUnitOfWork
+	money      MoneyLocker
 	notes      debitnote.Repository
 	bills      bill.Repository
 	receipts   goodsreceipt.Repository
@@ -82,14 +84,14 @@ type IssueDebitNoteHandler struct {
 }
 
 // NewIssueDebitNoteHandler wires the handler; newID is required, now is required.
-func NewIssueDebitNoteHandler(uow pg.TenantUnitOfWork, notes debitnote.Repository, bills bill.Repository, receipts goodsreceipt.Repository, suppliers supplier.Repository, company CompanyStateResolver, quarantine QuarantineReader, numbers docnumber.Allocator, now func() time.Time, newID func() debitnote.ID) IssueDebitNoteHandler {
+func NewIssueDebitNoteHandler(uow pg.TenantUnitOfWork, money MoneyLocker, notes debitnote.Repository, bills bill.Repository, receipts goodsreceipt.Repository, suppliers supplier.Repository, company CompanyStateResolver, quarantine QuarantineReader, numbers docnumber.Allocator, now func() time.Time, newID func() debitnote.ID) IssueDebitNoteHandler {
 	if newID == nil {
 		panic("command: NewIssueDebitNoteHandler newID required")
 	}
 	if now == nil {
 		panic("purchase: now is required")
 	}
-	return IssueDebitNoteHandler{uow: uow, notes: notes, bills: bills, receipts: receipts, suppliers: suppliers, company: company,
+	return IssueDebitNoteHandler{uow: uow, money: money, notes: notes, bills: bills, receipts: receipts, suppliers: suppliers, company: company,
 		quarantine: quarantine, numbers: numbers, now: now, newID: newID}
 }
 
@@ -110,6 +112,9 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 	}
 	var out IssueDebitNoteResult
 	err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		if err := h.money.LockMoney(ctx, cmd.TenantID, cmd.SupplierID); err != nil {
+			return err
+		}
 		sup, err := h.suppliers.GetByID(ctx, cmd.TenantID, supplier.ID(cmd.SupplierID))
 		if err != nil {
 			return err

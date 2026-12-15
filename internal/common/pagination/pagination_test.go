@@ -273,3 +273,19 @@ func TestBuildPage_NonPositivePageSizeUsesDefault(t *testing.T) {
 		t.Errorf("pageSize 0 with %d items: items=%d hasMore=%v, want a full default page with a next cursor", len(many), len(page.Items), page.HasMore)
 	}
 }
+
+// A cursor on a row with no sort value (an id alone) carries no date on the wire, and decodes back to the
+// same cursor.
+func TestCursorWithoutASortValue_CarriesNoDate(t *testing.T) {
+	t.Parallel()
+	id := uuid.NewString()
+	token := pagination.Encode(pagination.Cursor{ID: id})
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil || string(raw) != `{"i":"`+id+`"}` {
+		t.Fatalf("token = %s, %v; want an id alone", raw, err)
+	}
+	got, err := pagination.Decode(token)
+	if err != nil || got.ID != id || !got.SortValue.IsZero() {
+		t.Fatalf("Decode = %+v, %v", got, err)
+	}
+}

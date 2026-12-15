@@ -59,9 +59,12 @@ SELECT id, tenant_id, name, kind, gstin, pan, state_code, address, phone, email,
        import_id, source_key
 FROM   purchase.suppliers
 WHERE  id = $1
-FOR UPDATE
+FOR NO KEY UPDATE
 `
 
+// The row a supplier edit changes, locked FOR NO KEY UPDATE: the edit writes no column a foreign key reads (id; the
+// unique indexes are partial), so a money write's insert naming the supplier (its foreign key's KEY SHARE) never waits
+// for it while it holds the supplier's money lock (supplier_money.sql).
 func (q *Queries) GetSupplierByIDForUpdate(ctx context.Context, id pgtype.UUID) (PurchaseSupplier, error) {
 	row := q.db.QueryRow(ctx, getSupplierByIDForUpdate, id)
 	var i PurchaseSupplier

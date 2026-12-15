@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 )
@@ -232,6 +233,14 @@ func literal(v any) string {
 		return strconv.FormatBool(x)
 	case time.Time:
 		return "'" + x.UTC().Format(time.RFC3339Nano) + "'"
+	case pgtype.Date:
+		switch {
+		case !x.Valid:
+			return "NULL"
+		case x.InfinityModifier != pgtype.Finite:
+			return "'" + x.InfinityModifier.String() + "'"
+		}
+		return "'" + x.Time.Format(time.DateOnly) + "'"
 	case []string:
 		return "'{" + strings.Join(x, ",") + "}'"
 	default:

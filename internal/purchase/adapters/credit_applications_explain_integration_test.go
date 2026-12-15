@@ -243,3 +243,39 @@ func TestSupplierCredits_ReadsThePartialIndexes(t *testing.T) {
 		}
 	}
 }
+
+// The read of a credit write's targets' suppliers (ListTargetSuppliers, the supplier money lock's R2) probes each
+// table's primary key, one key per id named, under a custom and a generic plan, with realistic statistics: 5
+// companies of 6,000 of each document over 200 suppliers, beside a tail of 5,000 small companies. A write names up to
+// a hundred targets; never a sequential scan of the company's bills or opening payables.
+func TestTargetSuppliers_ProbeTheirKeysUnderCustomAndGenericPlans(t *testing.T) {
+	ctx := t.Context()
+	const seed = "tsp"
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	tail := creditTail(seed)
+	sharedPG.GiveBack(t, creditGateRows(seed, tail, creditDocumentTables...)...)
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	seedCreditDocuments(t, owner, seed)
+	for _, table := range creditDocumentTables {
+		_, err = owner.Exec(ctx, `ANALYZE `+table)
+		require.NoError(t, err)
+	}
+	pgtest.SeedTail(t, owner, tail, creditDocumentTables...) // and analysed
+
+	tid := pgtest.Company(seed, 0)
+	var billIDs, openingIDs []string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT array_agg(md5($1::text || 'bill' || g)::uuid::text), array_agg(md5($1::text || 'op' || g)::uuid::text)
+		FROM generate_series(0, 495, 5) g`, seed).Scan(&billIDs, &openingIDs)) // company 0's: g % 5 = 0
+	st := pgtest.ShippedStatement(t, "sql/supplier_money.sql", "ListTargetSuppliers")
+	named := map[string]any{"tenant_id": tid, "bill_ids": billIDs, "opening_ids": openingIDs}
+	for mode, plan := range st.PlanBoth(t, purchasePool(t), tid, st.Args(t, nil, named)...) {
+		what := "ListTargetSuppliers " + mode
+		require.Empty(t, seqScanned(t, plan), "%s scans sequentially:\n%s", what, plan)
+		for _, table := range []string{"purchase.bills", "purchase.opening_payables"} {
+			pgtest.UniqueKeysWith(t, purchasePool(t), table, "id").RequireProbes(t, plan, what)
+		}
+	}
+}

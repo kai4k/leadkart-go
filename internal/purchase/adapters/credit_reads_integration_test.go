@@ -8,6 +8,7 @@
 package adapters_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -31,7 +32,9 @@ func (b openingBooks) paid(sup supplier.ID, seq, amount int64, on time.Time) pay
 	p, err := payment.New(payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: seq, Actor: b.actor,
 		SupplierID: sup.String(), AmountPaise: amount, Method: payment.MethodNEFT, PaidOn: on, Now: creditNow()})
 	require.NoError(b.t, err)
-	require.NoError(b.t, adapters.NewPaymentRepository(purchasePool(b.t), b.tx).Add(b.t.Context(), p))
+	require.NoError(b.t, b.underMoneyLock(supplier.ID(p.SupplierID()), func(ctx context.Context) error {
+		return adapters.NewPaymentRepository(purchasePool(b.t), b.tx).Add(ctx, p)
+	}))
 	return p.ID()
 }
 
@@ -43,7 +46,9 @@ func (b openingBooks) shortNote(seq int64, at time.Time) *debitnote.DebitNote {
 		SupplierID: b.supplier.String(), Reason: debitnote.ReasonShort, Now: at,
 		Lines: []debitnote.LineInput{{Description: "short supply", Qty: 10, RatePaise: 4000, GSTRateBps: 500, CGSTPaise: 1000, SGSTPaise: 1000}}})
 	require.NoError(b.t, err)
-	require.NoError(b.t, adapters.NewDebitNoteRepository(purchasePool(b.t), b.tx).Add(b.t.Context(), d))
+	require.NoError(b.t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
+		return adapters.NewDebitNoteRepository(purchasePool(b.t), b.tx).Add(ctx, d)
+	}))
 	return d
 }
 
@@ -152,8 +157,10 @@ func TestSupplierCredits_SumsEveryKindOfCredit(t *testing.T) {
 	payments := adapters.NewPaymentRepository(purchasePool(t), b.tx)
 	advance := b.paid(b.supplier, 1, 3_000, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
 	cancelled := b.paid(b.supplier, 2, 5_000, time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC))
-	require.NoError(t, payments.UpdateByID(ctx, b.tid, cancelled, func(p *payment.Payment) (bool, error) {
-		return true, p.Cancel("keyed twice", creditapplication.Author{MembershipID: b.actor}, creditNow())
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
+		return payments.UpdateByID(ctx, b.tid, cancelled, func(p *payment.Payment) (bool, error) {
+			return true, p.Cancel("keyed twice", creditapplication.Author{MembershipID: b.actor}, creditNow())
+		})
 	}))
 	applied := b.paid(b.supplier, 3, 4_000, time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, b.applyCredit(b.tx).Handle(ctx, b.applyPayment(applied,
@@ -161,8 +168,10 @@ func TestSupplierCredits_SumsEveryKindOfCredit(t *testing.T) {
 	opening, err := b.onAccount(b.supplier, "PMT-9", "2026-03-05", -2_000)
 	require.NoError(t, err)
 	note := b.shortNote(1, time.Date(2026, 12, 2, 5, 0, 0, 0, time.UTC))
-	require.NoError(t, adapters.NewDebitNoteRepository(purchasePool(t), b.tx).UpdateByID(ctx, b.tid, note.ID(), func(d *debitnote.DebitNote) (bool, error) {
-		return true, d.UseCredit(note.Amount()-700, creditNow())
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
+		return adapters.NewDebitNoteRepository(purchasePool(t), b.tx).UpdateByID(ctx, b.tid, note.ID(), func(d *debitnote.DebitNote) (bool, error) {
+			return true, d.UseCredit(note.Amount()-700, creditNow())
+		})
 	}))
 	b.paid(b.newSupplier(), 4, 9_000, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
 

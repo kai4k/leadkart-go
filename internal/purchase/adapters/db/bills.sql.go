@@ -233,8 +233,8 @@ type InsertBillParams struct {
 }
 
 // Purchase module — purchase-bill queries and the payables reads. The bill row IS the payables
-// projection: paid, debited and outstanding move under the bill's row lock in the same transaction as
-// every payment and debit note (never a second table that could disagree).
+// projection: paid, debited and outstanding move under the supplier's money lock (supplier_money.sql) and the
+// bill's row lock, in the same transaction as every payment and debit note (never a second table that could disagree).
 func (q *Queries) InsertBill(ctx context.Context, arg InsertBillParams) error {
 	_, err := q.db.Exec(ctx, insertBill,
 		arg.ID,

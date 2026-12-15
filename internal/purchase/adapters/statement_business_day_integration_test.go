@@ -37,7 +37,9 @@ func (b openingBooks) issuedNoteAt(seq int64, at time.Time) *debitnote.DebitNote
 		SupplierID: b.supplier.String(), Reason: debitnote.ReasonShort, Now: at,
 		Lines: []debitnote.LineInput{{Description: "short supply", Qty: 1, RatePaise: 1_000, GSTRateBps: 0}}})
 	require.NoError(b.t, err)
-	require.NoError(b.t, adapters.NewDebitNoteRepository(purchasePool(b.t), b.tx).Add(b.t.Context(), d))
+	require.NoError(b.t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
+		return adapters.NewDebitNoteRepository(purchasePool(b.t), b.tx).Add(ctx, d)
+	}))
 	return d
 }
 

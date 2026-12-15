@@ -135,22 +135,35 @@ func (r *BillRepository) ExistsInvoice(ctx context.Context, tenantID tenant.ID, 
 	return entered, err
 }
 
-// UpdateByID row-locks the bill, runs mutator and persists the settlement with its events.
+// UpdateByID row-locks the bill, runs mutator and persists the settlement with its events. The row lock keeps a
+// write of the review and a write of the money from losing each other's change; a change of the bill's money (paid,
+// debited, outstanding) is refused unless the transaction holds the supplier's money lock ([ErrMoneyLockNotHeld]).
 func (r *BillRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id bill.ID, mutator func(*bill.Bill) (bool, error)) error {
 	uid, err := parseID("bill id", id.String())
 	if err != nil {
 		return err
 	}
+	var before billMoney
 	return runInTxUpdate(ctx, r.tx, tenantID,
 		func(ctx context.Context, tx pgx.Tx) (*bill.Bill, error) {
 			row, lerr := r.q.WithTx(tx).GetBillByIDForUpdate(ctx, pgconv.PgUUID(uid))
 			if lerr != nil {
 				return nil, billLookupErr(lerr)
 			}
-			return rowToBill(row)
+			b, cerr := rowToBill(row)
+			if cerr != nil {
+				return nil, cerr
+			}
+			before = moneyOfBill(b)
+			return b, nil
 		},
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, b *bill.Bill) error {
+			if moneyOfBill(b) != before {
+				if merr := requireMoneyLock(ctx, tx, tenantID, b.SupplierID()); merr != nil {
+					return merr
+				}
+			}
 			var acceptedBy pgtype.UUID
 			if by := b.VarianceAcceptedBy(); by != "" {
 				parsed, perr := parseID("variance_accepted_by", by.String())
@@ -168,6 +181,13 @@ func (r *BillRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id 
 			}
 			return drainEvents(ctx, tx, tenantID, toAny(b.PullEvents()))
 		})
+}
+
+// billMoney is what of a bill is its supplier's money.
+type billMoney struct{ paid, debited, outstanding int64 }
+
+func moneyOfBill(b *bill.Bill) billMoney {
+	return billMoney{paid: b.Paid(), debited: b.Debited(), outstanding: b.Outstanding()}
 }
 
 func billLookupErr(err error) error {
