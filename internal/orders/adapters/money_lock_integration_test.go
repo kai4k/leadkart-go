@@ -4,7 +4,8 @@
 // arch-test:sql-contract — the customer's money lock (P) and the order's row lock (O) on real Postgres: who waits for
 // whom, the receivable refresh's lock check, and the invoice's receivable opened by event.
 // arch-test:raw-sql-justified — seeds applied columns on a receivable as the schema owner (their writer arrives in plan 2
-// Task 5) and holds an order row lock with a bare statement.
+// Task 5), holds an order row lock with a bare statement, and takes a money lock outside the MoneyLocker (the lock check
+// must ask Postgres then).
 
 package adapters_test
 
@@ -311,6 +312,56 @@ func TestMoneyLock_RefreshWithoutTheLockIsRefused(t *testing.T) {
 		return adapters.RefreshReceivable(ctx, b.tid.String(), o.ID().String())
 	}), adapters.ErrMoneyLockNotHeld)
 	require.NoError(t, refresh(true))
+}
+
+// tracedMoneyBooks is [newMoneyBooks] on a pool of the test's own whose statements are counted by name.
+func tracedMoneyBooks(t *testing.T) (moneyBooks, *pgtest.QueryCounter) {
+	t.Helper()
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	require.NoError(t, err)
+	counter := pgtest.NewQueryCounter()
+	cfg.ConnConfig.Tracer = counter
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	b := newMoneyBooks(t)
+	b.pool, b.tx = pool, pg.NewTransactor(pool)
+	return b, counter
+}
+
+// Task 3 review I2: the refresh's lock check costs no scan of pg_locks (which takes every lock-manager partition lock)
+// per order. A lock taken through the MoneyLocker is known to the transaction, so a cheque clearance over two orders
+// reads pg_locks never; a lock the transaction took some other way is asked of Postgres once per customer, however
+// many of the customer's receivables the transaction refreshes.
+func TestMoneyLock_TheCheckReadsPgLocksAtMostOncePerTransactionAndCustomer(t *testing.T) {
+	b, counter := tracedMoneyBooks(t)
+	lead := uuid.NewString()
+	o1, inv1 := b.invoicedAndOpen(lead)
+	o2, _ := b.invoicedAndOpen(lead)
+	id := b.cheque(lead, true, o1, o2)
+
+	counter.Reset()
+	require.NoError(t, b.clearCheque(b.tx).Handle(b.ctx, command.ClearChequeCommand{TenantID: b.tid, ChequeID: id, By: b.actor}))
+	require.Positive(t, counter.Counts()["RefreshReceivable"], "the clearance refreshed the receivables")
+	require.Zero(t, counter.Counts()["MoneyLockHeld"], "a lock the MoneyLocker took is known without pg_locks")
+	got, _ := b.receivable(inv1)
+	require.Equal(t, o1.Totals().GrandTotalPaise-1_000, got)
+
+	counter.Reset()
+	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		tx, _ := pg.TxFromContext(ctx)
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text, 0))`, b.tid.String(), lead); err != nil {
+			return err
+		}
+		for _, o := range []*order.Order{o1, o2, o1} {
+			if err := adapters.RefreshReceivable(ctx, b.tid.String(), o.ID().String()); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	require.Equal(t, 3, counter.Counts()["RefreshReceivable"])
+	require.Equal(t, 1, counter.Counts()["MoneyLockHeld"], "a lock taken outside the MoneyLocker: pg_locks once per transaction and customer")
 }
 
 // Task 1 review Minor 2: both refreshes keep what applications moved (applied_in, applied_out, written by the

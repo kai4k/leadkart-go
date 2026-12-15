@@ -71,7 +71,7 @@ func (r *WriteOffRepository) addOnTx(ctx context.Context, tx pgx.Tx, w *writeoff
 	}); err != nil {
 		return fmt.Errorf("orders repo: insert write-off: %w", err)
 	}
-	if err := refreshReceivable(ctx, q, tp, op); err != nil {
+	if err := refreshReceivable(ctx, tx, tp, op); err != nil {
 		return err
 	}
 	evs := w.PullEvents()

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -29,13 +30,13 @@ import (
 var ErrMoneyLockNotHeld = errors.New("orders repo: a receivable was written without the customer's money lock")
 
 // refreshReceivable recomputes the order's receivable after one of its documents changed (a no-op while the order has
-// no invoice), under its customer's money lock.
-func refreshReceivable(ctx context.Context, q *db.Queries, tenantID, orderID pgtype.UUID) error {
-	leads, err := q.RefreshReceivable(ctx, db.RefreshReceivableParams{TenantID: tenantID, OrderID: orderID})
+// no invoice), in the transaction tx, under its customer's money lock.
+func refreshReceivable(ctx context.Context, tx pgx.Tx, tenantID, orderID pgtype.UUID) error {
+	leads, err := db.New(tx).RefreshReceivable(ctx, db.RefreshReceivableParams{TenantID: tenantID, OrderID: orderID})
 	if err != nil {
 		return fmt.Errorf("orders repo: refresh receivable: %w", err)
 	}
-	return requireMoneyLocks(ctx, q, tenantID, leads)
+	return requireMoneyLocks(ctx, tx, tenantID, leads)
 }
 
 // orderOfInvoice is the order a credit note's invoice belongs to.
@@ -48,17 +49,21 @@ func orderOfInvoice(ctx context.Context, q *db.Queries, tenantID, invoiceID pgty
 }
 
 // refreshOpeningReceivables recomputes the receivable of each named opening receivable (what applications moved kept
-// as stored), under each customer's money lock. Its writer is the application of an opening's credit (plan 2 Task 5).
-func refreshOpeningReceivables(ctx context.Context, q *db.Queries, tenantID pgtype.UUID, ids []pgtype.UUID) error {
-	leads, err := q.RefreshOpeningReceivable(ctx, db.RefreshOpeningReceivableParams{TenantID: tenantID, Ids: ids})
+// as stored), in the transaction tx, under each customer's money lock. Its writer is the application of an opening's
+// credit (plan 2 Task 5).
+func refreshOpeningReceivables(ctx context.Context, tx pgx.Tx, tenantID pgtype.UUID, ids []pgtype.UUID) error {
+	leads, err := db.New(tx).RefreshOpeningReceivable(ctx, db.RefreshOpeningReceivableParams{TenantID: tenantID, Ids: ids})
 	if err != nil {
 		return fmt.Errorf("orders repo: refresh opening receivable: %w", err)
 	}
-	return requireMoneyLocks(ctx, q, tenantID, leads)
+	return requireMoneyLocks(ctx, tx, tenantID, leads)
 }
 
-// requireMoneyLocks answers [ErrMoneyLockNotHeld] unless this transaction holds the money lock of every customer named.
-func requireMoneyLocks(ctx context.Context, q *db.Queries, tenantID pgtype.UUID, leads []pgtype.UUID) error {
+// requireMoneyLocks answers [ErrMoneyLockNotHeld] unless the transaction tx holds the money lock of every customer
+// named. A lock the MoneyLocker took is known from the transaction's record ([moneyLocksOf]); any other customer is
+// asked of Postgres (MoneyLockHeld, pg_locks) and a yes is recorded, so pg_locks is read at most once per transaction
+// and customer, and never on a money write that took its lock through the MoneyLocker (task 3 review I2).
+func requireMoneyLocks(ctx context.Context, tx pgx.Tx, tenantID pgtype.UUID, leads []pgtype.UUID) error {
 	if len(leads) == 0 {
 		return nil
 	}
@@ -68,14 +73,19 @@ func requireMoneyLocks(ctx context.Context, q *db.Queries, tenantID pgtype.UUID,
 	}
 	slices.Sort(ids)
 	tid := pgconv.UUIDFromPg(tenantID).String()
+	held := moneyLocksOf(tx)
 	for _, lead := range slices.Compact(ids) {
-		held, err := q.MoneyLockHeld(ctx, db.MoneyLockHeldParams{TenantID: tid, CustomerLeadID: lead})
+		if held.holds(tid, lead) {
+			continue
+		}
+		ok, err := db.New(tx).MoneyLockHeld(ctx, db.MoneyLockHeldParams{TenantID: tid, CustomerLeadID: lead})
 		if err != nil {
 			return fmt.Errorf("orders repo: check the money lock: %w", err)
 		}
-		if !held {
+		if !ok {
 			return fmt.Errorf("%w: customer %s", ErrMoneyLockNotHeld, lead)
 		}
+		held.record(tid, lead)
 	}
 	return nil
 }
@@ -91,5 +101,5 @@ func (s *ReceivableStore) RefreshReceivable(ctx context.Context, tenantID tenant
 	if !ok {
 		return ErrNoTx
 	}
-	return refreshReceivable(ctx, s.q.WithTx(tx), tid, oid)
+	return refreshReceivable(ctx, tx, tid, oid)
 }

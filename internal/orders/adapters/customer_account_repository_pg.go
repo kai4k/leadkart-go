@@ -125,7 +125,7 @@ func (r *CustomerAccountRepository) UpdateByID(ctx context.Context, tenantID ten
 	}
 	run := func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		if err := lockCustomerCredit(ctx, q, tid, lid); err != nil {
+		if err := lockCustomerCredit(ctx, tx, tid, lid); err != nil {
 			return err
 		}
 		a, err := r.loadOrDefault(ctx, q, tenantID, tid, lid)
@@ -341,10 +341,13 @@ func (r *CustomerAccountRepository) ListIDsBySourceKeys(ctx context.Context, ten
 	return out, nil
 }
 
-func lockCustomerCredit(ctx context.Context, q *db.Queries, tid, lid uuid.UUID) error {
-	if err := q.LockCustomerAccount(ctx, db.LockCustomerAccountParams{TenantID: tid.String(), CustomerLeadID: lid.String()}); err != nil {
+// lockCustomerCredit takes the customer's money lock in tx and records it for the transaction ([moneyLocksOf]), so the
+// receivable refreshes of the same transaction know it is held without asking Postgres.
+func lockCustomerCredit(ctx context.Context, tx pgx.Tx, tid, lid uuid.UUID) error {
+	if err := db.New(tx).LockCustomerAccount(ctx, db.LockCustomerAccountParams{TenantID: tid.String(), CustomerLeadID: lid.String()}); err != nil {
 		return fmt.Errorf("customer account: lock: %w", err)
 	}
+	moneyLocksOf(tx).record(tid.String(), lid.String())
 	return nil
 }
 
@@ -366,7 +369,7 @@ func (r *CustomerAccountRepository) LockMoney(ctx context.Context, tenantID tena
 	if !ok {
 		return ErrNoTx
 	}
-	return lockCustomerCredit(ctx, r.q.WithTx(tx), tid, lid)
+	return lockCustomerCredit(ctx, tx, tid, lid)
 }
 
 // LockMoneyOfMany satisfies [command.MoneyLocker]: the money lock of each customer named, distinct, in ascending lead id
@@ -387,9 +390,8 @@ func (r *CustomerAccountRepository) LockMoneyOfMany(ctx context.Context, tenantI
 		keys = append(keys, lid)
 	}
 	slices.SortFunc(keys, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
-	q := r.q.WithTx(tx)
 	for _, lid := range slices.Compact(keys) {
-		if err := lockCustomerCredit(ctx, q, tid, lid); err != nil {
+		if err := lockCustomerCredit(ctx, tx, tid, lid); err != nil {
 			return err
 		}
 	}

@@ -6,7 +6,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 )
 
 // The list readers' parameter builders, for the routing test (every filter field binds) and the plan
@@ -36,7 +35,7 @@ func RefreshReceivable(ctx context.Context, tenantID, orderID string) error {
 	if !ok {
 		return ErrNoTx
 	}
-	return refreshReceivable(ctx, db.New(tx), tid, oid)
+	return refreshReceivable(ctx, tx, tid, oid)
 }
 
 // RefreshOpeningReceivables runs the opening receivables' recompute in the transaction on ctx (its writer arrives with
@@ -54,5 +53,5 @@ func RefreshOpeningReceivables(ctx context.Context, tenantID string, ids ...stri
 	if !ok {
 		return ErrNoTx
 	}
-	return refreshOpeningReceivables(ctx, db.New(tx), tid, list)
+	return refreshOpeningReceivables(ctx, tx, tid, list)
 }

@@ -97,7 +97,7 @@ func (r *ChequeRepository) addOnTx(ctx context.Context, tx pgx.Tx, c *cheque.Che
 		}
 		return fmt.Errorf("orders repo: insert cheque: %w", err)
 	}
-	if err := writeAllocationsAndRefresh(ctx, q, c, ids, nil); err != nil {
+	if err := writeAllocationsAndRefresh(ctx, tx, q, c, ids, nil); err != nil {
 		return err
 	}
 	return drainChequeEvents(ctx, tx, c)
@@ -237,7 +237,7 @@ func (r *ChequeRepository) updateOnTx(ctx context.Context, tx pgx.Tx, tenantID t
 	}); err != nil {
 		return fmt.Errorf("orders repo: update cheque: %w", err)
 	}
-	if err := writeAllocationsAndRefresh(ctx, q, c, ids, prior); err != nil {
+	if err := writeAllocationsAndRefresh(ctx, tx, q, c, ids, prior); err != nil {
 		return err
 	}
 	return drainChequeEvents(ctx, tx, c)
@@ -326,7 +326,7 @@ func writeAllocations(ctx context.Context, q *db.Queries, c *cheque.Cheque, ids 
 // writeAllocationsAndRefresh writes what changed of the cheque's allocations and returns since prior
 // (everything for a new cheque), then refreshes the receivable of every order the cheque fed before or
 // feeds now (the caller holds the customer's money lock).
-func writeAllocationsAndRefresh(ctx context.Context, q *db.Queries, c *cheque.Cheque, ids chequeIDsOf, prior *chequeChildren) error {
+func writeAllocationsAndRefresh(ctx context.Context, tx pgx.Tx, q *db.Queries, c *cheque.Cheque, ids chequeIDsOf, prior *chequeChildren) error {
 	if err := writeAllocations(ctx, q, c, ids, prior); err != nil {
 		return err
 	}
@@ -363,7 +363,7 @@ func writeAllocationsAndRefresh(ctx context.Context, q *db.Queries, c *cheque.Ch
 		if err != nil {
 			return fmt.Errorf("orders repo: parse allocation order id %q: %w", o, err)
 		}
-		if err := refreshReceivable(ctx, q, ids.tenant, pgconv.PgUUID(oid)); err != nil {
+		if err := refreshReceivable(ctx, tx, ids.tenant, pgconv.PgUUID(oid)); err != nil {
 			return err
 		}
 	}

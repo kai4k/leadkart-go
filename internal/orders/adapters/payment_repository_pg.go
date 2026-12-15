@@ -60,7 +60,7 @@ func (r *PaymentRepository) addOnTx(ctx context.Context, tx pgx.Tx, p *payment.P
 		}
 		return fmt.Errorf("orders repo: insert payment: %w", err)
 	}
-	return refreshReceivable(ctx, q, params.TenantID, params.OrderID)
+	return refreshReceivable(ctx, tx, params.TenantID, params.OrderID)
 }
 
 // GetByID returns the payment or [payment.ErrNotFound].
