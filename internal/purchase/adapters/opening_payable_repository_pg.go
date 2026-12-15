@@ -168,7 +168,7 @@ func (r *OpeningPayableRepository) UpdateByID(ctx context.Context, tenantID tena
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, o *openingpayable.OpeningPayable) error {
 			if moneyOfOpening(o) != before {
-				if merr := requireMoneyLock(ctx, r.q.WithTx(tx), tenantID, o.SupplierID()); merr != nil {
+				if merr := requireMoneyLock(ctx, tx, tenantID, o.SupplierID()); merr != nil {
 					return merr
 				}
 			}

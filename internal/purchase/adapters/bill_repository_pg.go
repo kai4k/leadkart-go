@@ -160,7 +160,7 @@ func (r *BillRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id 
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, b *bill.Bill) error {
 			if moneyOfBill(b) != before {
-				if merr := requireMoneyLock(ctx, r.q.WithTx(tx), tenantID, b.SupplierID()); merr != nil {
+				if merr := requireMoneyLock(ctx, tx, tenantID, b.SupplierID()); merr != nil {
 					return merr
 				}
 			}

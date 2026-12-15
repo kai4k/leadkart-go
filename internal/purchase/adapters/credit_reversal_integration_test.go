@@ -248,7 +248,7 @@ func TestReverseCreditApplication_DebitNotePersists(t *testing.T) {
 		SupplierID: b.supplier.String(), Reason: debitnote.ReasonShort, Now: creditNow(),
 		Lines: []debitnote.LineInput{{Description: "short supply", Qty: 1, RatePaise: 4_000, GSTRateBps: 0}}})
 	require.NoError(t, err)
-	require.NoError(t, notes.Add(ctx, note))
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return notes.Add(ctx, note) }))
 	owed := b.billOwing(1, 8_000)
 	// the note is dated today on the business clock, so the bound is a day past the wall clock
 	tomorrow := time.Now().UTC().AddDate(0, 0, 1)

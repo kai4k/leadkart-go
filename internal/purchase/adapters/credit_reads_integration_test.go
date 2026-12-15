@@ -32,7 +32,9 @@ func (b openingBooks) paid(sup supplier.ID, seq, amount int64, on time.Time) pay
 	p, err := payment.New(payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: seq, Actor: b.actor,
 		SupplierID: sup.String(), AmountPaise: amount, Method: payment.MethodNEFT, PaidOn: on, Now: creditNow()})
 	require.NoError(b.t, err)
-	require.NoError(b.t, adapters.NewPaymentRepository(purchasePool(b.t), b.tx).Add(b.t.Context(), p))
+	require.NoError(b.t, b.underMoneyLock(supplier.ID(p.SupplierID()), func(ctx context.Context) error {
+		return adapters.NewPaymentRepository(purchasePool(b.t), b.tx).Add(ctx, p)
+	}))
 	return p.ID()
 }
 
@@ -44,7 +46,9 @@ func (b openingBooks) shortNote(seq int64, at time.Time) *debitnote.DebitNote {
 		SupplierID: b.supplier.String(), Reason: debitnote.ReasonShort, Now: at,
 		Lines: []debitnote.LineInput{{Description: "short supply", Qty: 10, RatePaise: 4000, GSTRateBps: 500, CGSTPaise: 1000, SGSTPaise: 1000}}})
 	require.NoError(b.t, err)
-	require.NoError(b.t, adapters.NewDebitNoteRepository(purchasePool(b.t), b.tx).Add(b.t.Context(), d))
+	require.NoError(b.t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
+		return adapters.NewDebitNoteRepository(purchasePool(b.t), b.tx).Add(ctx, d)
+	}))
 	return d
 }
 

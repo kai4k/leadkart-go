@@ -31,9 +31,14 @@ func NewDebitNoteRepository(pool *pgxpool.Pool, tx *pg.Transactor) *DebitNoteRep
 
 var _ debitnote.Repository = (*DebitNoteRepository)(nil)
 
-// Add persists a new note and drains its events; joins the surrounding transaction.
+// Add persists a new note and drains its events; joins the surrounding transaction. A note lowers a bill or holds
+// credit, its supplier's money, so it is refused unless the transaction holds the supplier's money lock
+// ([ErrMoneyLockNotHeld]).
 func (r *DebitNoteRepository) Add(ctx context.Context, d *debitnote.DebitNote) error {
 	return runInTx(ctx, r.tx, d.TenantID(), func(ctx context.Context, tx pgx.Tx) error {
+		if err := requireMoneyLock(ctx, tx, d.TenantID(), d.SupplierID()); err != nil {
+			return err
+		}
 		id, err := parseID("debit note id", d.ID().String())
 		if err != nil {
 			return err
@@ -117,7 +122,7 @@ func (r *DebitNoteRepository) UpdateByID(ctx context.Context, tenantID tenant.ID
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, d *debitnote.DebitNote) error {
 			if d.UnappliedPaise() != unappliedBefore {
-				if merr := requireMoneyLock(ctx, r.q.WithTx(tx), tenantID, d.SupplierID()); merr != nil {
+				if merr := requireMoneyLock(ctx, tx, tenantID, d.SupplierID()); merr != nil {
 					return merr
 				}
 			}

@@ -11,9 +11,13 @@ package adapters_test
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -421,4 +425,124 @@ func TestMoneyLock_ADuplicateNumberFillNeverWaitsForAMoneyWrite(t *testing.T) {
 	require.ErrorIs(t, errF, openingpayable.ErrDuplicate)
 	require.NoError(t, errW)
 	require.Equal(t, int64(29_000), b.openingOwed(o2))
+}
+
+// heldChecks counts the statements that ask pg_locks whether the money lock is held (SupplierMoneyLockHeld).
+type heldChecks struct{ n atomic.Int32 }
+
+func (c *heldChecks) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, "SupplierMoneyLockHeld") {
+		c.n.Add(1)
+	}
+	return ctx
+}
+
+func (*heldChecks) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// M4 (lane A review): the money lock is checked in pg_locks once per transaction and supplier, however many of the
+// supplier's money rows the transaction changes; a second supplier is checked once too, and the next transaction
+// checks again. The first check is a real read: without the lock the change is still refused.
+func TestMoneyLock_IsCheckedOncePerTransactionAndSupplier(t *testing.T) {
+	b := newOpeningBooks(t)
+	other := b
+	other.supplier = b.newSupplier()
+	x1, x2, y := b.billOwing(1, 8_000), b.billOwing(2, 8_000), other.billOwing(3, 8_000)
+
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	require.NoError(t, err)
+	checks := &heldChecks{}
+	cfg.ConnConfig.Tracer = checks
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	txr := pg.NewTransactor(pool)
+	locks, bills := adapters.NewSupplierMoneyLock(pool), adapters.NewBillRepository(pool, txr)
+	pay := func(ctx context.Context, id bill.ID) error {
+		return bills.UpdateByID(ctx, b.tid, id, func(bl *bill.Bill) (bool, error) { return true, bl.ApplyPayment(100, creditNow()) })
+	}
+
+	require.ErrorIs(t, txr.WithinTenantTx(t.Context(), b.tid.String(), func(ctx context.Context) error { return pay(ctx, x1) }),
+		adapters.ErrMoneyLockNotHeld)
+	require.EqualValues(t, 1, checks.n.Load(), "refused by a real read")
+
+	require.NoError(t, txr.WithinTenantTx(t.Context(), b.tid.String(), func(ctx context.Context) error {
+		for _, sup := range []supplier.ID{b.supplier, other.supplier} {
+			if err := locks.LockMoney(ctx, b.tid, sup.String()); err != nil {
+				return err
+			}
+		}
+		for _, id := range []bill.ID{x1, x2, x1, y} {
+			if err := pay(ctx, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	require.EqualValues(t, 3, checks.n.Load(), "one read for each of the two suppliers")
+
+	require.NoError(t, txr.WithinTenantTx(t.Context(), b.tid.String(), func(ctx context.Context) error {
+		if err := locks.LockMoney(ctx, b.tid, b.supplier.String()); err != nil {
+			return err
+		}
+		return pay(ctx, x2)
+	}))
+	require.EqualValues(t, 4, checks.n.Load(), "a new transaction reads again")
+	require.Equal(t, int64(7_800), b.owed(x1), "paid twice")
+	require.Equal(t, int64(7_800), b.owed(x2), "paid twice")
+	require.Equal(t, int64(7_900), other.owed(y))
+}
+
+// M5 (lane A review): an insert that creates a supplier's money (a payment, a credit application, a debit note) is
+// refused without the supplier's money lock, and writes nothing; under the lock it is written.
+func TestMoneyLock_MoneyInsertedWithoutTheLockIsRefused(t *testing.T) {
+	pool := purchasePool(t)
+	for _, tc := range []struct {
+		name string
+		// arrange answers the insert and a count of what it writes
+		arrange func(b openingBooks) (insert func(ctx context.Context) error, count func() int)
+	}{
+		{name: "a payment", arrange: func(b openingBooks) (func(ctx context.Context) error, func() int) {
+			p, err := payment.New(payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor,
+				SupplierID: b.supplier.String(), AmountPaise: 5_000, Method: payment.MethodNEFT, PaidOn: paidDay, Now: creditNow()})
+			require.NoError(b.t, err)
+			repo := adapters.NewPaymentRepository(pool, b.tx)
+			insert := func(ctx context.Context) error { return repo.Add(ctx, p) }
+			return insert, func() int { return found(repo.GetByID(b.t.Context(), b.tid, p.ID())) }
+		}},
+		{name: "a credit application", arrange: func(b openingBooks) (func(ctx context.Context) error, func() int) {
+			batch := b.applyFrom(ids.NewV7().String(), creditapplication.TargetBill)
+			repo := adapters.NewCreditApplicationRepository(pool, b.tx)
+			insert := func(ctx context.Context) error { return repo.Add(ctx, batch) }
+			return insert, func() int { return found(repo.GetByID(b.t.Context(), b.tid, batch.Applications()[0].ID())) }
+		}},
+		{name: "a debit note", arrange: func(b openingBooks) (func(ctx context.Context) error, func() int) {
+			d, err := debitnote.New(debitnote.NewInput{ID: debitnote.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 1, Actor: b.actor,
+				SupplierID: b.supplier.String(), Reason: debitnote.ReasonShort, Now: creditNow(),
+				Lines: []debitnote.LineInput{{Description: "short supply", Qty: 1, RatePaise: 1_000}}})
+			require.NoError(b.t, err)
+			repo := adapters.NewDebitNoteRepository(pool, b.tx)
+			insert := func(ctx context.Context) error { return repo.Add(ctx, d) }
+			return insert, func() int { return found(repo.GetByID(b.t.Context(), b.tid, d.ID())) }
+		}},
+	} {
+		// arch-test:serial — integration tests on the shared container are serial (TD1b); each case stands its own company
+		t.Run(tc.name, func(t *testing.T) {
+			b := newOpeningBooks(t)
+			insert, count := tc.arrange(b)
+
+			require.ErrorIs(t, b.tx.WithinTenantTx(t.Context(), b.tid.String(), insert), adapters.ErrMoneyLockNotHeld)
+			require.Zero(t, count(), "the refused insert wrote nothing")
+			require.ErrorIs(t, b.underMoneyLock(b.newSupplier(), insert), adapters.ErrMoneyLockNotHeld, "another supplier's lock is not this one's")
+			require.NoError(t, b.underMoneyLock(b.supplier, insert))
+			require.Equal(t, 1, count())
+		})
+	}
+}
+
+// found is 1 when a read found its row, else 0.
+func found[T any](_ T, err error) int { // arch-test:bare-any-generic — a read's row is only dropped.
+	if err != nil {
+		return 0
+	}
+	return 1
 }

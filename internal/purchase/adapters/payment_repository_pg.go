@@ -30,9 +30,13 @@ func NewPaymentRepository(pool *pgxpool.Pool, tx *pg.Transactor) *PaymentReposit
 
 var _ payment.Repository = (*PaymentRepository)(nil)
 
-// Add persists a new payment and drains its events; joins the surrounding transaction.
+// Add persists a new payment and drains its events; joins the surrounding transaction. A payment is its supplier's
+// money, so it is refused unless the transaction holds the supplier's money lock ([ErrMoneyLockNotHeld]).
 func (r *PaymentRepository) Add(ctx context.Context, p *payment.Payment) error {
 	return runInTx(ctx, r.tx, p.TenantID(), func(ctx context.Context, tx pgx.Tx) error {
+		if err := requireMoneyLock(ctx, tx, p.TenantID(), p.SupplierID()); err != nil {
+			return err
+		}
 		id, err := parseID("payment id", p.ID().String())
 		if err != nil {
 			return err
@@ -96,7 +100,7 @@ func (r *PaymentRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, 
 		},
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, p *payment.Payment) error {
-			if merr := requireMoneyLock(ctx, r.q.WithTx(tx), tenantID, p.SupplierID()); merr != nil {
+			if merr := requireMoneyLock(ctx, tx, tenantID, p.SupplierID()); merr != nil {
 				return merr
 			}
 			by := p.CancelledBy()

@@ -31,7 +31,7 @@ func TestCancelledPayment_CountsInNoStatement(t *testing.T) {
 		p, err := payment.New(payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: seq, Actor: b.actor,
 			SupplierID: b.supplier.String(), AmountPaise: 700000, Method: payment.MethodCash, PaidOn: paidOn, Now: creditNow()})
 		require.NoError(t, err)
-		require.NoError(t, payments.Add(ctx, p))
+		require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return payments.Add(ctx, p) }))
 		if cancelled {
 			require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
 				return payments.UpdateByID(ctx, b.tid, p.ID(), func(p *payment.Payment) (bool, error) {
