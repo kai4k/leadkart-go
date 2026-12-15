@@ -46,12 +46,13 @@ type RecordPaymentResult struct {
 	Warnings  []string
 }
 
-// RecordPaymentHandler records a supplier payment: ONE tenant transaction, each bill and opening payable it is
-// applied to locked and settled in the one settlement order ([creditSettlement]; so two payments racing for one
-// bill cannot both take it), then the payment row, then its applications (one batch, source the new payment,
-// applied on the day it was paid, by the person who entered it).
+// RecordPaymentHandler records a supplier payment: ONE tenant transaction under the supplier's money lock
+// ([creditSettlement]; so two payments racing for one bill queue and cannot both take it): the payment row, then each
+// bill and opening payable it is applied to, locked and settled in the order the request names them, then its
+// applications (one batch, source the new payment, applied on the day it was paid, by the person who entered it).
 type RecordPaymentHandler struct {
 	uow       pg.TenantUnitOfWork
+	money     MoneyLocker
 	payments  payment.Repository
 	apps      creditapplication.Repository
 	settle    creditSettlement
@@ -64,14 +65,17 @@ type RecordPaymentHandler struct {
 }
 
 // NewRecordPaymentHandler wires the handler; now, newID and newAppID are required.
-func NewRecordPaymentHandler(uow pg.TenantUnitOfWork, payments payment.Repository, apps creditapplication.Repository, bills bill.Repository, openings openingpayable.Repository, suppliers supplier.Repository, cash CashLedger, numbers docnumber.Allocator, now func() time.Time, newID func() payment.ID, newAppID func() creditapplication.ID) RecordPaymentHandler {
+func NewRecordPaymentHandler(uow pg.TenantUnitOfWork, money MoneyLocker, parties TargetPartyReader, payments payment.Repository, apps creditapplication.Repository, bills bill.Repository, openings openingpayable.Repository, suppliers supplier.Repository, cash CashLedger, numbers docnumber.Allocator, now func() time.Time, newID func() payment.ID, newAppID func() creditapplication.ID) RecordPaymentHandler {
+	if parties == nil {
+		panic("command: NewRecordPaymentHandler parties is required")
+	}
 	if newID == nil || newAppID == nil {
 		panic("command: NewRecordPaymentHandler newID and newAppID required")
 	}
 	if now == nil {
 		panic("purchase: now is required")
 	}
-	return RecordPaymentHandler{uow: uow, payments: payments, apps: apps, settle: creditSettlement{bills: bills, openings: openings},
+	return RecordPaymentHandler{uow: uow, money: money, payments: payments, apps: apps, settle: creditSettlement{bills: bills, openings: openings, parties: parties},
 		suppliers: suppliers, cash: cash, numbers: numbers, now: now, newID: newID, newAppID: newAppID}
 }
 
@@ -82,7 +86,7 @@ func NewRecordPaymentHandler(uow pg.TenantUnitOfWork, payments payment.Repositor
 //     for a supplier that is not there;
 //  2. supplier.ErrNotFound;
 //  3. payment.ErrInvalid: the payment's own fields, or applications above its amount;
-//  4. an application's refusal as a *settlement.LineError, the lines met in the settlement order
+//  4. an application's refusal as a *settlement.LineError, the lines met in the order the request names them
 //     ([creditSettlement.apply]: not_same_party, target_not_open, applied_before_document, a target not found,
 //     exceeds_outstanding).
 func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentCommand) (RecordPaymentResult, error) {
@@ -99,6 +103,9 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 	}
 	var out RecordPaymentResult
 	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		if err := h.money.LockMoney(ctx, cmd.TenantID, cmd.SupplierID); err != nil {
+			return err
+		}
 		if _, err := h.suppliers.GetByID(ctx, cmd.TenantID, supplier.ID(cmd.SupplierID)); err != nil {
 			return err
 		}
@@ -119,8 +126,8 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 		if err != nil {
 			return err
 		}
-		// the payment first, so its fact reaches the outbox before the bills it pays (cause, then effect); a new row
-		// no other writer can wait on, so the lock order is untouched, and a refused line rolls it back
+		// the payment first, so its fact reaches the outbox before the bills it pays (cause, then effect); a refused line
+		// rolls it back
 		if err := h.payments.Add(ctx, p); err != nil {
 			return err
 		}

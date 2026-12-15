@@ -26,8 +26,8 @@ type CancelPaymentCommand struct {
 	Today time.Time
 }
 
-// CancelPaymentHandler cancels a supplier payment in ONE tenant transaction, all of it under the payment's row lock
-// and in the one lock order ([creditSettlement]): inside the payment's UpdateByID its live applications give their
+// CancelPaymentHandler cancels a supplier payment in ONE tenant transaction under the supplier's money lock
+// ([creditSettlement]), the payment locked next: inside the payment's UpdateByID its live applications give their
 // amounts back and the payment is cancelled (the payment checks the reason and the author, so every refusal is the
 // payment's own), then each target is locked and owes its amount again, then a reversal of each application is
 // written with its event. The payment is written once, when its mutator returns, and its Cancelled fact is drained
@@ -35,6 +35,7 @@ type CancelPaymentCommand struct {
 // its number; its money no longer counts.
 type CancelPaymentHandler struct {
 	uow      pg.TenantUnitOfWork
+	money    MoneyLocker
 	apps     creditapplication.Repository
 	payments payment.Repository
 	settle   creditSettlement
@@ -43,11 +44,11 @@ type CancelPaymentHandler struct {
 }
 
 // NewCancelPaymentHandler wires the handler; now and newID are required.
-func NewCancelPaymentHandler(uow pg.TenantUnitOfWork, apps creditapplication.Repository, payments payment.Repository, bills bill.Repository, openings openingpayable.Repository, now func() time.Time, newID func() creditapplication.ID) CancelPaymentHandler {
+func NewCancelPaymentHandler(uow pg.TenantUnitOfWork, money MoneyLocker, apps creditapplication.Repository, payments payment.Repository, bills bill.Repository, openings openingpayable.Repository, now func() time.Time, newID func() creditapplication.ID) CancelPaymentHandler {
 	if now == nil || newID == nil {
 		panic("command: NewCancelPaymentHandler now and newID are required")
 	}
-	return CancelPaymentHandler{uow: uow, apps: apps, payments: payments, settle: creditSettlement{bills: bills, openings: openings},
+	return CancelPaymentHandler{uow: uow, money: money, apps: apps, payments: payments, settle: creditSettlement{bills: bills, openings: openings},
 		now: now, newID: newID}
 }
 
@@ -63,11 +64,19 @@ func (h CancelPaymentHandler) Handle(ctx context.Context, cmd CancelPaymentComma
 	}
 	now := h.now()
 	return h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		// read once to learn whose money lock to take (a payment's supplier never changes)
+		seen, err := h.payments.GetByID(ctx, cmd.TenantID, cmd.PaymentID)
+		if err != nil {
+			return err
+		}
+		if err := h.money.LockMoney(ctx, cmd.TenantID, seen.SupplierID()); err != nil {
+			return err
+		}
 		return h.payments.UpdateByID(ctx, cmd.TenantID, cmd.PaymentID, func(p *payment.Payment) (bool, error) {
 			if p.CancelledAt() != nil {
 				return false, fmt.Errorf("%w: %s", payment.ErrAlreadyCancelled, p.ID())
 			}
-			// read under the payment's lock: a reversal of one of its applications queues on the same lock
+			// read under the supplier's money lock: a reversal of one of its applications queues on the same lock
 			live, err := h.apps.ListLiveBySource(ctx, cmd.TenantID, p.ID().String())
 			if err != nil {
 				return false, err
@@ -80,7 +89,8 @@ func (h CancelPaymentHandler) Handle(ctx context.Context, cmd CancelPaymentComma
 			if err := p.Cancel(cmd.Reason, cmd.Author, now); err != nil {
 				return false, err
 			}
-			// the targets are locked while the payment's lock is held: payment first, then targets in settlement order
+			// the targets are settled inside the payment's mutator, so the payment is written once and its fact reaches
+			// the outbox last
 			if err := h.settle.reverse(ctx, cmd.TenantID, live, now); err != nil {
 				return false, err
 			}

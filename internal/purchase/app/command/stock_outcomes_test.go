@@ -125,7 +125,7 @@ func TestIssueDebitNote_PendingLowersTheBill(t *testing.T) {
 	id, b := w.returnedNote()
 	require.EqualValues(t, 210000-52500, w.bills.Bills[b].Outstanding())
 
-	h := command.NewIssueDebitNoteOnReturnHandler(w.notes, clock)
+	h := command.NewIssueDebitNoteOnReturnHandler(w.uow, w.money, w.notes, clock)
 	require.NoError(t, h.Handle(t.Context(), command.IssueDebitNoteOnReturnCommand{TenantID: w.tenantID, NoteID: id}))
 	require.Equal(t, debitnote.StatusIssued, w.notes.Notes[id].Status())
 	require.NoError(t, h.Handle(t.Context(), command.IssueDebitNoteOnReturnCommand{TenantID: w.tenantID, NoteID: id}), "a repeat is a no-op")
@@ -136,7 +136,7 @@ func TestFailDebitNote_RestoresTheBill(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	id, b := w.returnedNote()
-	h := command.NewFailDebitNoteHandler(w.uow, w.notes, w.bills, clock)
+	h := command.NewFailDebitNoteHandler(w.uow, w.money, w.notes, w.bills, clock)
 	f := debitnote.Failure{Code: debitnote.FailureNotQuarantined, BatchID: w.batchOf(b)}
 	require.NoError(t, h.Handle(t.Context(), command.FailDebitNoteCommand{TenantID: w.tenantID, NoteID: id, Failure: f}))
 	require.Equal(t, debitnote.StatusFailed, w.notes.Notes[id].Status())
@@ -146,7 +146,7 @@ func TestFailDebitNote_RestoresTheBill(t *testing.T) {
 
 	require.NoError(t, h.Handle(t.Context(), command.FailDebitNoteCommand{TenantID: w.tenantID, NoteID: id, Failure: f}))
 	require.EqualValues(t, 210000, w.bills.Bills[b].Outstanding(), "a repeated no restores the bill once")
-	require.NoError(t, command.NewIssueDebitNoteOnReturnHandler(w.notes, clock).Handle(t.Context(), command.IssueDebitNoteOnReturnCommand{TenantID: w.tenantID, NoteID: id}))
+	require.NoError(t, command.NewIssueDebitNoteOnReturnHandler(w.uow, w.money, w.notes, clock).Handle(t.Context(), command.IssueDebitNoteOnReturnCommand{TenantID: w.tenantID, NoteID: id}))
 	require.Equal(t, debitnote.StatusFailed, w.notes.Notes[id].Status(), "a late yes does not undo the no")
 }
 
@@ -164,7 +164,7 @@ func TestResendStockRequest_OnlyWhilePending(t *testing.T) {
 
 	w.confirm(rid)
 	require.ErrorIs(t, h.Handle(t.Context(), command.ResendStockRequestCommand{TenantID: w.tenantID, Receipt: rid}), goodsreceipt.ErrNotPending)
-	require.NoError(t, command.NewIssueDebitNoteOnReturnHandler(n.notes, clock).Handle(t.Context(), command.IssueDebitNoteOnReturnCommand{TenantID: n.tenantID, NoteID: nid}))
+	require.NoError(t, command.NewIssueDebitNoteOnReturnHandler(n.uow, n.money, n.notes, clock).Handle(t.Context(), command.IssueDebitNoteOnReturnCommand{TenantID: n.tenantID, NoteID: nid}))
 	require.ErrorIs(t, h.Handle(t.Context(), command.ResendStockRequestCommand{TenantID: n.tenantID, Note: nid}), debitnote.ErrNotPending)
 }
 

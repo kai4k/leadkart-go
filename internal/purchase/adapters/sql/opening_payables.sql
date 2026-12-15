@@ -1,6 +1,7 @@
 -- Purchase module — opening payables (migration 20261210040002): what the company owed its suppliers at
 -- the cut-over, from its old books. The row is its own payables projection, like a bill: the imported
--- values are written once, the settlement (paid, outstanding) moves under the row's lock. RLS scopes
+-- values are written once, the settlement (paid, applied, outstanding) moves under the supplier's money lock
+-- (supplier_money.sql) and the row's lock. RLS scopes
 -- every read to the company; the writes key on tenant_id too.
 
 -- name: InsertOpeningPayables :exec
@@ -39,7 +40,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
 
 -- name: GetOpeningPayableForUpdate :one
--- The row a payment allocation settles, locked so two payments racing for it queue.
+-- The row a credit application settles or a number fill writes, locked so a money write and a fill never lose each
+-- other's change (two money writes of its supplier already queue on the supplier's money lock).
 SELECT id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise,
        paid_paise, outstanding_paise, import_id, version, created_at, updated_at, created_by_membership_id, operator_person_id, source_key, applied_paise
 FROM   purchase.opening_payables

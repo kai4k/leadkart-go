@@ -39,12 +39,13 @@ func wirePurchase(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	// confirm, so every answer of the closed list can be applied.
 	receipts, orders, materials, bills, notes := purchaseadapters.NewGoodsReceiptRepository(pool, tx), purchaseadapters.NewPurchaseOrderRepository(pool, tx),
 		purchaseadapters.NewMaterialRepository(pool, tx), purchaseadapters.NewBillRepository(pool, tx), purchaseadapters.NewDebitNoteRepository(pool, tx)
+	money := purchaseadapters.NewSupplierMoneyLock(pool) // an answer that moves a supplier's money takes it first
 	newLedgerID := func() string { return ids.NewV7().String() }
 	stockOutcomesSub := purchasesubscribers.NewStockOutcomesSubscriber(
 		purchasecommand.NewConfirmReceiptHandler(tx, receipts, materials, now, newLedgerID),
 		purchasecommand.NewFailReceiptHandler(tx, receipts, orders, now),
-		purchasecommand.NewIssueDebitNoteOnReturnHandler(notes, now),
-		purchasecommand.NewFailDebitNoteHandler(tx, notes, bills, now))
+		purchasecommand.NewIssueDebitNoteOnReturnHandler(tx, money, notes, now),
+		purchasecommand.NewFailDebitNoteHandler(tx, money, notes, bills, now))
 	// Purchase daily scan: orders past their expected date, bills coming due (one alert a day each).
 	if err := river.AddWorkerSafely(workers, purchasejobs.NewDueScanWorker(purchaseadapters.NewDueScanRepository(pool, tx), logger, time.Now)); err != nil {
 		return moduleWiring{}, fmt.Errorf("register purchase due scan worker: %w", err)

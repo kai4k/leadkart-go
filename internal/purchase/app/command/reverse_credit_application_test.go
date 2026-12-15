@@ -2,7 +2,6 @@ package command_test
 
 import (
 	"context"
-	"slices"
 	"testing"
 	"time"
 
@@ -14,11 +13,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
-	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 )
 
 func (w *world) reverseHandler() command.ReverseCreditApplicationHandler {
-	return command.NewReverseCreditApplicationHandler(w.uow, w.apps, w.payments, w.bills, w.openings, w.notes, clock, newAppID)
+	return command.NewReverseCreditApplicationHandler(w.uow, w.money, w.apps, w.payments, w.bills, w.openings, w.notes, clock, newAppID)
 }
 
 // reverseCmd undoes application id with reason, by w's member, on the business day.
@@ -196,35 +194,36 @@ func TestReverseCreditApplication_Refusals(t *testing.T) {
 	}
 }
 
-// racingPayments runs race once, before the payment's row lock is taken: the other writer that got the lock first
+// racingMoneyLock runs race once, before the supplier's money lock is taken: the other writer that got the lock first
 // and committed while this one waited.
-type racingPayments struct {
-	payment.Repository
+type racingMoneyLock struct {
+	command.MoneyLocker
 	race func()
 }
 
-func (r *racingPayments) UpdateByID(ctx context.Context, tid tenant.ID, id payment.ID, fn func(*payment.Payment) (bool, error)) error {
+func (r *racingMoneyLock) LockMoney(ctx context.Context, tid tenant.ID, supplierID string) error {
 	if race := r.race; race != nil {
 		r.race = nil
 		race()
 	}
-	return r.Repository.UpdateByID(ctx, tid, id, fn)
+	return r.MoneyLocker.LockMoney(ctx, tid, supplierID)
 }
 
-// F8: the application is read again once its source is locked. A reversal that commits while this one waits for
-// the lock makes this one already_reversed, and the money moves once (never invalid_payment from a second restore).
-func TestReverseCreditApplication_ReReadsUnderTheSourceLock(t *testing.T) {
+// F8: the application is read again once its supplier's money lock is held. A reversal that commits while this one
+// waits for the lock makes this one already_reversed, and the money moves once (never invalid_payment from a second
+// restore).
+func TestReverseCreditApplication_ReReadsUnderTheSupplierLock(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	sup := newID()
 	p := w.advance(sup, 10000)
 	b := w.openBillOf(sup, 8000, bill.ReviewOK, "")
 	app := w.applied(sup, creditapplication.SourcePayment, p.String(), toBill(b.String(), 6000))[0]
-	payments := &racingPayments{Repository: w.payments, race: func() {
+	money := &racingMoneyLock{MoneyLocker: w.money, race: func() {
 		_, err := w.reverseHandler().Handle(t.Context(), w.reverseCmd(app, "the other one"))
 		require.NoError(t, err)
 	}}
-	h := command.NewReverseCreditApplicationHandler(w.uow, w.apps, payments, w.bills, w.openings, w.notes, clock, newAppID)
+	h := command.NewReverseCreditApplicationHandler(w.uow, money, w.apps, w.payments, w.bills, w.openings, w.notes, clock, newAppID)
 
 	_, err := h.Handle(t.Context(), w.reverseCmd(app, "this one"))
 	require.ErrorIs(t, err, creditapplication.ErrAlreadyReversed)
@@ -244,13 +243,13 @@ func (r recordingNotes) UpdateByID(ctx context.Context, tid tenant.ID, id debitn
 	return r.Repository.UpdateByID(ctx, tid, id, fn)
 }
 
-// A reversal locks in the one settlement order whatever holds the credit: the source (a payment, a debit note, an
-// opening credit), then the target.
-func TestReverseCreditApplication_LocksTheSourceFirst(t *testing.T) {
+// A reversal takes the money lock of the application's supplier first, whatever holds the credit, then the source (a
+// payment, a debit note, an opening credit), then the target.
+func TestReverseCreditApplication_LocksTheSupplierFirst(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
-		// arrange applies credit of sup and answers the application and the locks a reversal takes, in order
+		// arrange applies credit of sup and answers the application and the rows a reversal locks, in order
 		arrange func(w *world, sup string) (creditapplication.ID, []string)
 	}{
 		{name: "a payment", arrange: func(w *world, sup string) (creditapplication.ID, []string) {
@@ -266,11 +265,8 @@ func TestReverseCreditApplication_LocksTheSourceFirst(t *testing.T) {
 				[]string{"note " + note.String(), "bill " + b.String()}
 		}},
 		{name: "an opening credit", arrange: func(w *world, sup string) (creditapplication.ID, []string) {
-			// the target sorts before the source: the source is still locked first
-			ids := []string{newID(), newID()}
-			slices.Sort(ids)
-			owed := w.openingOf(sup, openingpayable.KindBill, 7000, ids[0])
-			credit := w.openingOf(sup, openingpayable.KindOnAccount, -5000, ids[1])
+			owed := w.openingOf(sup, openingpayable.KindBill, 7000, "")
+			credit := w.openingOf(sup, openingpayable.KindOnAccount, -5000, "")
 			return w.applied(sup, creditapplication.SourceOpening, credit.String(), toOpening(owed.String(), 5000))[0],
 				[]string{"opening " + credit.String(), "opening " + owed.String()}
 		}},
@@ -278,14 +274,15 @@ func TestReverseCreditApplication_LocksTheSourceFirst(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
-			app, want := tc.arrange(w, newID())
+			sup := newID()
+			app, rows := tc.arrange(w, sup)
 			log := &lockLog{}
-			h := command.NewReverseCreditApplicationHandler(w.uow, w.apps, recordingPayments{w.payments, log}, recordingBills{w.bills, log},
+			h := command.NewReverseCreditApplicationHandler(w.uow, recordingMoneyLock{log}, w.apps, recordingPayments{w.payments, log}, recordingBills{w.bills, log},
 				recordingOpenings{w.openings, log}, recordingNotes{w.notes, log}, clock, newAppID)
 
 			_, err := h.Handle(t.Context(), w.reverseCmd(app, "wrong bill"))
 			require.NoError(t, err)
-			require.Equal(t, want, log.locks)
+			require.Equal(t, append([]string{"money " + sup}, rows...), log.locks)
 		})
 	}
 }

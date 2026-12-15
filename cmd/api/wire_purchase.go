@@ -71,6 +71,9 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 	newNoteID := func() debitnote.ID { return debitnote.ID(ids.NewV7().String()) }
 	newApplicationID := func() creditapplication.ID { return creditapplication.ID(ids.NewV7().String()) }
 	newChallanID := func() jobwork.ID { return jobwork.ID(ids.NewV7().String()) }
+	// the supplier's money lock: every write of a supplier's money takes it, and only it (owner 2026-12-15)
+	money := purchaseadapters.NewSupplierMoneyLock(pool)
+	parties := purchaseadapters.NewTargetPartyReader(pool, tx) // the suppliers of a credit write's targets, read before any is locked
 	newLedgerID := func() string { return ids.NewV7().String() }
 
 	app := purchaseapp.Application{
@@ -85,12 +88,12 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 			PostGoodsReceipt:         purchasecommand.NewPostGoodsReceiptHandler(tx, receipts, orders, suppliers, materials, catalogue, judge, numbers, limits, now, newReceiptID, newLedgerID),
 			PostBill:                 purchasecommand.NewPostBillHandler(tx, bills, receipts, orders, suppliers, company, numbers, limits, now, newBillID),
 			AcceptBillVariance:       purchasecommand.NewAcceptBillVarianceHandler(bills, now),
-			RecordPayment:            purchasecommand.NewRecordPaymentHandler(tx, payments, creditApplications, bills, openingPayables, suppliers, paymentReader, numbers, now, newPaymentID, newApplicationID),
-			ApplyCredit:              purchasecommand.NewApplyCreditHandler(tx, creditApplications, payments, bills, openingPayables, notes, now, newApplicationID),
-			ReverseCreditApplication: purchasecommand.NewReverseCreditApplicationHandler(tx, creditApplications, payments, bills, openingPayables, notes, now, newApplicationID),
-			CancelPayment:            purchasecommand.NewCancelPaymentHandler(tx, creditApplications, payments, bills, openingPayables, now, newApplicationID),
+			RecordPayment:            purchasecommand.NewRecordPaymentHandler(tx, money, parties, payments, creditApplications, bills, openingPayables, suppliers, paymentReader, numbers, now, newPaymentID, newApplicationID),
+			ApplyCredit:              purchasecommand.NewApplyCreditHandler(tx, money, parties, creditApplications, payments, bills, openingPayables, notes, now, newApplicationID),
+			ReverseCreditApplication: purchasecommand.NewReverseCreditApplicationHandler(tx, money, creditApplications, payments, bills, openingPayables, notes, now, newApplicationID),
+			CancelPayment:            purchasecommand.NewCancelPaymentHandler(tx, money, creditApplications, payments, bills, openingPayables, now, newApplicationID),
 			FillOpeningPayableNumber: purchasecommand.NewFillOpeningPayableNumberHandler(openingPayables, now),
-			IssueDebitNote:           purchasecommand.NewIssueDebitNoteHandler(tx, notes, bills, receipts, suppliers, company, quarantine, numbers, now, newNoteID),
+			IssueDebitNote:           purchasecommand.NewIssueDebitNoteHandler(tx, money, notes, bills, receipts, suppliers, company, quarantine, numbers, now, newNoteID),
 			RecordCreditNote:         purchasecommand.NewRecordCreditNoteHandler(notes, now),
 			ResendStockRequest:       purchasecommand.NewResendStockRequestHandler(receipts, notes, now),
 			SendJobWork:              purchasecommand.NewSendJobWorkHandler(tx, challans, materials, suppliers, numbers, now, newChallanID, newLedgerID),

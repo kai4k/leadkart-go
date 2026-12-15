@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -39,7 +40,9 @@ var _ creditapplication.Repository = (*CreditApplicationRepository)(nil)
 
 // Add satisfies [creditapplication.Repository]: one insert of the batch's entries and its events to the outbox, in
 // the transaction on ctx (the settlement's, which moved the source and the targets) or a tenant transaction of its
-// own. A second reversal of one application is [creditapplication.ErrAlreadyReversed] and writes nothing.
+// own. A second reversal of one application is [creditapplication.ErrAlreadyReversed] and writes nothing. The entries are
+// their party's money, so they are refused unless the transaction holds that supplier's money lock
+// ([ErrMoneyLockNotHeld]).
 func (r *CreditApplicationRepository) Add(ctx context.Context, b *creditapplication.Batch) error {
 	apps := b.Applications()
 	if len(apps) == 0 {
@@ -51,6 +54,11 @@ func (r *CreditApplicationRepository) Add(ctx context.Context, b *creditapplicat
 		return err
 	}
 	return runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		for _, party := range partiesOf(apps) {
+			if err := requireMoneyLock(ctx, tx, tenantID, party); err != nil {
+				return err
+			}
+		}
 		if err := r.q.WithTx(tx).InsertCreditApplications(ctx, params); err != nil {
 			if isUnique(err, uqApplicationReverses) {
 				return fmt.Errorf("credit application repo: insert: %w: %w", creditapplication.ErrAlreadyReversed, err)
@@ -169,4 +177,15 @@ func creditApplicationFromRow(row db.PurchaseCreditApplication, reversedBy pgtyp
 		Author:       creditapplication.Author{MembershipID: membership.ID(optionalID(row.CreatedByMembershipID)), OperatorPersonID: optionalID(row.OperatorPersonID)},
 		ReversedByID: creditapplication.ID(optionalID(reversedBy)),
 	})
+}
+
+// partiesOf is the distinct parties of apps, in their order (a batch is one party's).
+func partiesOf(apps []*creditapplication.Application) []string {
+	var out []string
+	for _, a := range apps {
+		if !slices.Contains(out, a.PartyID()) {
+			out = append(out, a.PartyID())
+		}
+	}
+	return out
 }
