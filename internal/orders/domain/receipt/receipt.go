@@ -1,0 +1,497 @@
+// Package receipt owns the [Receipt] aggregate: customer money received (RCT-0001), with or without bills (apply
+// credit spec 2026-12-14). Its on-account amount is the part not yet set against an invoice or opening bill, its
+// refunded amount the part paid back to the customer (advance refunds); the two never exceed the receipt.
+//
+// A receipt may be earmarked to an order as its token (the token saga, ADR 0086): pending until the order accepts
+// it, then held, then applied to the order's invoice, or released with a reason. A pending or held receipt keeps
+// its whole amount for the order: it is no credit source, cannot be refunded and is not in the credit to apply.
+//
+// A receipt by order_transfer is the money of a cancelled order kept as an advance (ruling Q3); only the cancel
+// settlement builds one ([NewTransfer]). A receipt is never edited or deleted, only cancelled whole.
+package receipt
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/validate"
+)
+
+// Sentinels.
+var (
+	// ErrInvalid is the sentinel for constructor and mutator invariant violations (422).
+	ErrInvalid = errors.New("receipt: invalid")
+	// ErrAlreadyCancelled — the receipt is cancelled already (409 already_cancelled).
+	ErrAlreadyCancelled = errors.New("receipt: already cancelled")
+	// ErrChequeUseRegister — a cheque is logged in the cheque register and becomes a payment when it clears (422
+	// cheque_payment_use_register).
+	ErrChequeUseRegister = errors.New("receipt: a cheque is logged in the cheque register")
+	// ErrTransferBySettlementOnly — the method order_transfer is the cancel settlement's alone (422
+	// validation_failed, errors.method = not_allowed).
+	ErrTransferBySettlementOnly = errors.New("receipt: order_transfer is written by the order's cancel only")
+	// ErrEarmarkTakesNoApplications — a token receipt for an order is whole: none of it is applied at entry (422).
+	ErrEarmarkTakesNoApplications = errors.New("receipt: a receipt for an order takes no applications")
+	// ErrEarmarkPending — the receipt waits for its order's answer and cannot be cancelled yet (409).
+	ErrEarmarkPending = errors.New("receipt: still pending for its order")
+	// ErrRefunded — part of the receipt was paid back: reverse the advance refunds first (409).
+	ErrRefunded = errors.New("receipt: refunded")
+)
+
+// Limits mirroring the CHECK constraints of orders.receipts.
+const (
+	MaxReferenceChars    = 100
+	MaxNotesChars        = 2000
+	MaxCancelReasonChars = 500
+)
+
+// ID is the receipt primary key (UUIDv7).
+type ID string
+
+// String returns the UUID string.
+func (i ID) String() string { return string(i) }
+
+// Earmark is where a receipt stands with the order it is earmarked to.
+type Earmark string
+
+// The closed set; they match the CHECK of orders.receipts.earmark.
+const (
+	EarmarkNone     Earmark = "none"
+	EarmarkPending  Earmark = "pending"
+	EarmarkHeld     Earmark = "held"
+	EarmarkApplied  Earmark = "applied"
+	EarmarkReleased Earmark = "released"
+)
+
+// ReleaseReason is why a released earmark let go of its order.
+type ReleaseReason string
+
+// The closed set; they match the CHECK of orders.receipts.earmark_reason.
+const (
+	ReleaseOrderCancelled        ReleaseReason = "order_cancelled"
+	ReleaseTokenAlreadyRecorded  ReleaseReason = "token_already_recorded"
+	ReleaseOrderNotAwaitingToken ReleaseReason = "order_not_awaiting_token"
+	ReleaseReceiptCancelled      ReleaseReason = "receipt_cancelled"
+)
+
+// IsValid reports whether r is in the closed set.
+func (r ReleaseReason) IsValid() bool {
+	switch r {
+	case ReleaseOrderCancelled, ReleaseTokenAlreadyRecorded, ReleaseOrderNotAwaitingToken, ReleaseReceiptCancelled:
+		return true
+	}
+	return false
+}
+
+// NewInput is the input of [New].
+type NewInput struct {
+	ID             ID
+	TenantID       tenant.ID
+	NumberSeq      int64
+	CustomerLeadID string
+	AmountPaise    int64
+	Method         payment.Method
+	Reference      string
+	Notes          string
+	ReceivedOn     time.Time
+	// OrderID earmarks the receipt as the order's token (pending); "" for a plain receipt.
+	OrderID string
+	// AppliedPaise is what the entry sets against invoices and opening bills at once (the sum of its
+	// applications), 0 to AmountPaise; the rest is on account. Always 0 for a receipt for an order.
+	AppliedPaise int64
+	By           membership.ID
+	Now          time.Time
+}
+
+// TransferInput is the input of [NewTransfer].
+type TransferInput struct {
+	ID             ID
+	TenantID       tenant.ID
+	NumberSeq      int64
+	CustomerLeadID string
+	// FromOrderID is the cancelled order whose money this is; OrderNumber its number (SO-0042), the reference.
+	FromOrderID string
+	OrderNumber string
+	AmountPaise int64
+	ReceivedOn  time.Time
+	By          membership.ID
+	Now         time.Time
+}
+
+// Receipt is the aggregate root.
+type Receipt struct {
+	id             ID
+	tenantID       tenant.ID
+	numberSeq      int64
+	customerLeadID string
+	amount         int64
+	method         payment.Method
+	fromOrderID    string
+	reference      string
+	receivedOn     time.Time
+	notes          string
+	onAccount      int64
+	refunded       int64
+	orderID        string
+	earmark        Earmark
+	earmarkReason  ReleaseReason
+	version        int64
+	createdAt      time.Time
+	createdBy      membership.ID
+	cancelledAt    *time.Time
+	cancelReason   string
+	cancelledBy    creditapplication.Author
+	events         []Event
+}
+
+// New constructs a receipt recorded by hand. A cheque is [ErrChequeUseRegister], the method order_transfer
+// [ErrTransferBySettlementOnly]; a receipt for an order (OrderID set) starts pending and whole, with nothing
+// applied ([ErrEarmarkTakesNoApplications]); AppliedPaise is 0 to the amount, the rest on account. It records
+// [Recorded].
+func New(in NewInput) (*Receipt, error) {
+	switch in.Method {
+	case payment.MethodCheque:
+		return nil, ErrChequeUseRegister
+	case payment.MethodOrderTransfer:
+		return nil, ErrTransferBySettlementOnly
+	}
+	if !in.Method.IsValid() {
+		return nil, fmt.Errorf("%w: method %q not in catalogue", ErrInvalid, in.Method)
+	}
+	r, err := base(in.ID, in.TenantID, in.NumberSeq, in.CustomerLeadID, in.AmountPaise, in.ReceivedOn, in.By, in.Now)
+	if err != nil {
+		return nil, err
+	}
+	if r.reference, err = validate.Text(ErrInvalid, "reference", in.Reference, MaxReferenceChars, true); err != nil {
+		return nil, err
+	}
+	if r.notes, err = validate.Text(ErrInvalid, "notes", in.Notes, MaxNotesChars, true); err != nil {
+		return nil, err
+	}
+	r.method, r.earmark = in.Method, EarmarkNone
+	if in.OrderID != "" {
+		if in.AppliedPaise != 0 {
+			return nil, fmt.Errorf("%w: %d applied", ErrEarmarkTakesNoApplications, in.AppliedPaise)
+		}
+		if err := validate.UUID(ErrInvalid, "order_id", in.OrderID); err != nil {
+			return nil, err
+		}
+		r.orderID, r.earmark = in.OrderID, EarmarkPending
+	}
+	if in.AppliedPaise < 0 || in.AppliedPaise > in.AmountPaise {
+		return nil, fmt.Errorf("%w: applied (%d) is 0 to the receipt (%d)", ErrInvalid, in.AppliedPaise, in.AmountPaise)
+	}
+	r.onAccount = in.AmountPaise - in.AppliedPaise
+	r.recordRecorded()
+	return r, nil
+}
+
+// NewTransfer constructs the receipt of an order's money kept as an advance when the order is cancelled (ruling
+// Q3): method order_transfer, reference the order's number, no earmark, all of it on account. Only the cancel
+// settlement calls it. It records [Recorded] with FromOrderID.
+func NewTransfer(in TransferInput) (*Receipt, error) {
+	r, err := base(in.ID, in.TenantID, in.NumberSeq, in.CustomerLeadID, in.AmountPaise, in.ReceivedOn, in.By, in.Now)
+	if err != nil {
+		return nil, err
+	}
+	if err := validate.UUID(ErrInvalid, "from_order_id", in.FromOrderID); err != nil {
+		return nil, err
+	}
+	if r.reference, err = validate.Text(ErrInvalid, "order_number", in.OrderNumber, MaxReferenceChars, false); err != nil {
+		return nil, err
+	}
+	r.method, r.fromOrderID, r.earmark, r.onAccount = payment.MethodOrderTransfer, in.FromOrderID, EarmarkNone, in.AmountPaise
+	r.recordRecorded()
+	return r, nil
+}
+
+// base checks and holds what every new receipt has.
+func base(id ID, tid tenant.ID, seq int64, customer string, amount int64, receivedOn time.Time, by membership.ID, now time.Time) (*Receipt, error) {
+	for _, f := range [...]struct{ name, v string }{
+		{"id", id.String()}, {"tenant_id", tid.String()}, {"customer_lead_id", customer}, {"created_by", by.String()},
+	} {
+		if err := validate.UUID(ErrInvalid, f.name, f.v); err != nil {
+			return nil, err
+		}
+	}
+	if seq <= 0 || receivedOn.IsZero() || now.IsZero() {
+		return nil, fmt.Errorf("%w: number_seq, received_on and now are required", ErrInvalid)
+	}
+	if err := validate.Positive(ErrInvalid, "amount_paise", amount); err != nil {
+		return nil, err
+	}
+	y, m, d := receivedOn.Date()
+	return &Receipt{id: id, tenantID: tid, numberSeq: seq, customerLeadID: customer, amount: amount,
+		receivedOn: time.Date(y, m, d, 0, 0, 0, 0, time.UTC), createdAt: now.UTC(), createdBy: by}, nil
+}
+
+func (r *Receipt) recordRecorded() {
+	r.recordEvent(Recorded{ReceiptID: r.id, TenantID: r.tenantID, CustomerLeadID: r.customerLeadID, AmountPaise: r.amount,
+		OnAccountPaise: r.onAccount, OrderID: r.orderID, FromOrderID: r.fromOrderID, At: r.createdAt})
+}
+
+// HoldEarmark moves a pending receipt to held (the order accepted it as its token) and reports whether it moved;
+// any other state is left as it is. It records [TokenHeld].
+func (r *Receipt) HoldEarmark(now time.Time) bool {
+	if r.earmark != EarmarkPending {
+		return false
+	}
+	r.earmark = EarmarkHeld
+	r.version++
+	r.recordEvent(TokenHeld{ReceiptID: r.id, TenantID: r.tenantID, OrderID: r.orderID, At: now.UTC()})
+	return true
+}
+
+// ReleaseEarmark moves a pending or held receipt to released with the reason (its money is the customer's credit
+// again) and reports whether it moved; any other state, or a reason outside the set, changes nothing. It records
+// [EarmarkReleased].
+func (r *Receipt) ReleaseEarmark(reason ReleaseReason, now time.Time) bool {
+	if (r.earmark != EarmarkPending && r.earmark != EarmarkHeld) || !reason.IsValid() {
+		return false
+	}
+	r.earmark, r.earmarkReason = EarmarkReleased, reason
+	r.version++
+	r.recordEvent(TokenReleased{ReceiptID: r.id, TenantID: r.tenantID, OrderID: r.orderID, Reason: reason, At: now.UTC()})
+	return true
+}
+
+// ApplyEarmark sets a held receipt against what its order's invoice owes (owedPaise; a negative or zero amount
+// takes nothing): it takes min(on account, max(0, owed)) off on account, moves to applied and returns the amount
+// taken. A receipt not held changes nothing: (0, false). It records [TokenApplied].
+func (r *Receipt) ApplyEarmark(owedPaise int64, now time.Time) (int64, bool) {
+	if r.earmark != EarmarkHeld {
+		return 0, false
+	}
+	take := min(r.onAccount, max(0, owedPaise))
+	r.onAccount -= take
+	r.earmark = EarmarkApplied
+	r.version++
+	r.recordEvent(TokenApplied{ReceiptID: r.id, TenantID: r.tenantID, OrderID: r.orderID, AppliedPaise: take, At: now.UTC()})
+	return take, true
+}
+
+// checkUse is the refusal of [Receipt.UseCredit] and [Receipt.Refund], or nil: a cancelled, pending or held
+// receipt holds no credit ([creditapplication.ErrSourceNotCredit]), a non-positive amount is [ErrInvalid], more
+// than is on account [creditapplication.ErrExceedsCredit]. Pure: it changes nothing.
+func checkUse(r *Receipt, amount int64) error {
+	switch {
+	case r.cancelledAt != nil:
+		return fmt.Errorf("%w: receipt %s is cancelled", creditapplication.ErrSourceNotCredit, r.id)
+	case r.earmark == EarmarkPending || r.earmark == EarmarkHeld:
+		return fmt.Errorf("%w: receipt %s is %s for an order", creditapplication.ErrSourceNotCredit, r.id, r.earmark)
+	case amount <= 0:
+		return fmt.Errorf("%w: amount must be > 0", ErrInvalid)
+	case amount > r.onAccount:
+		return fmt.Errorf("%w: %d on account, %d asked", creditapplication.ErrExceedsCredit, r.onAccount, amount)
+	}
+	return nil
+}
+
+// UseCredit takes amount off what the receipt holds on account, for applications set against invoices and opening
+// bills (refusals: see checkUse). It records no event: the credit application written in the same transaction is
+// the fact (ADR 0083), so an event here would be a second record of it.
+func (r *Receipt) UseCredit(amount int64, _ time.Time) error {
+	if err := checkUse(r, amount); err != nil {
+		return err
+	}
+	r.onAccount -= amount
+	r.version++
+	return nil
+}
+
+// RestoreCredit puts amount back on account when an application of this receipt is reversed. Never more than was
+// received is on account or refunded ([ErrInvalid]). It records no event: the reversal written in the same
+// transaction is the fact (ADR 0083).
+func (r *Receipt) RestoreCredit(amount int64, _ time.Time) error {
+	if amount <= 0 || r.onAccount+r.refunded+amount > r.amount {
+		return fmt.Errorf("%w: %d on account and %d refunded of %d, %d given back", ErrInvalid, r.onAccount, r.refunded, r.amount, amount)
+	}
+	r.onAccount += amount
+	r.version++
+	return nil
+}
+
+// Refund moves amount of the money on account to refunded (an advance refund paid back to the customer), with the
+// refusals of [Receipt.UseCredit]. It records no event: the advance refund written in the same transaction is the
+// fact (ADR 0083).
+func (r *Receipt) Refund(amount int64, _ time.Time) error {
+	if err := checkUse(r, amount); err != nil {
+		return err
+	}
+	r.onAccount -= amount
+	r.refunded += amount
+	r.version++
+	return nil
+}
+
+// RestoreRefund moves amount of the refunded money back on account when an advance refund is reversed; more than
+// was refunded is [ErrInvalid]. It records no event: the reversing row is the fact (ADR 0083).
+func (r *Receipt) RestoreRefund(amount int64, _ time.Time) error {
+	if amount <= 0 || amount > r.refunded {
+		return fmt.Errorf("%w: %d refunded, %d given back", ErrInvalid, r.refunded, amount)
+	}
+	r.refunded -= amount
+	r.onAccount += amount
+	r.version++
+	return nil
+}
+
+// Cancel marks a receipt entered by mistake cancelled: it keeps its number, and its money no longer counts. The
+// checks run in this order: already cancelled ([ErrAlreadyCancelled]); still pending for its order
+// ([ErrEarmarkPending]); partly refunded ([ErrRefunded]); partly applied ([ErrInvalid], reverse the applications
+// first); then the reason (trimmed, 1 to [MaxCancelReasonChars] characters) and the author (a member, or LeadKart's
+// operator person inside the company's operator scope, ADR 0080, exactly one). A held receipt is released first
+// (reason receipt_cancelled, F23). It records [TokenReleased] for that and [Cancelled].
+func (r *Receipt) Cancel(reason string, by creditapplication.Author, now time.Time) error {
+	switch {
+	case r.cancelledAt != nil:
+		return fmt.Errorf("%w: %s", ErrAlreadyCancelled, r.id)
+	case r.earmark == EarmarkPending:
+		return fmt.Errorf("%w: %s", ErrEarmarkPending, r.id)
+	case r.refunded > 0:
+		return fmt.Errorf("%w: %d of %d paid back", ErrRefunded, r.refunded, r.amount)
+	case r.onAccount != r.amount:
+		return fmt.Errorf("%w: %d of %d is applied: reverse its applications first", ErrInvalid, r.amount-r.onAccount, r.amount)
+	}
+	reason, err := validate.Text(ErrInvalid, "reason", reason, MaxCancelReasonChars, false)
+	if err != nil {
+		return err
+	}
+	if err := by.Check(ErrInvalid); err != nil {
+		return err
+	}
+	r.ReleaseEarmark(ReleaseReceiptCancelled, now)
+	at := now.UTC()
+	r.cancelledAt, r.cancelReason, r.cancelledBy = &at, reason, by
+	r.version++
+	r.recordEvent(Cancelled{ReceiptID: r.id, TenantID: r.tenantID, CustomerLeadID: r.customerLeadID, AmountPaise: r.amount, Reason: reason, At: at})
+	return nil
+}
+
+// Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
+type Snapshot struct {
+	ID             ID
+	TenantID       tenant.ID
+	NumberSeq      int64
+	CustomerLeadID string
+	AmountPaise    int64
+	Method         payment.Method
+	FromOrderID    string
+	Reference      string
+	ReceivedOn     time.Time
+	Notes          string
+	OnAccountPaise int64
+	RefundedPaise  int64
+	OrderID        string
+	Earmark        Earmark
+	EarmarkReason  ReleaseReason
+	Version        int64
+	CreatedAt      time.Time
+	CreatedBy      membership.ID
+	// CancelledAt is nil while the receipt stands; CancelReason and CancelledBy are set with it.
+	CancelledAt  *time.Time
+	CancelReason string
+	CancelledBy  creditapplication.Author
+}
+
+// UnmarshalFromDB rehydrates without validating or emitting events.
+func UnmarshalFromDB(s Snapshot) *Receipt {
+	return &Receipt{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, customerLeadID: s.CustomerLeadID, amount: s.AmountPaise,
+		method: s.Method, fromOrderID: s.FromOrderID, reference: s.Reference, receivedOn: s.ReceivedOn, notes: s.Notes,
+		onAccount: s.OnAccountPaise, refunded: s.RefundedPaise, orderID: s.OrderID, earmark: s.Earmark, earmarkReason: s.EarmarkReason,
+		version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy, cancelledAt: copyTime(s.CancelledAt),
+		cancelReason: s.CancelReason, cancelledBy: s.CancelledBy}
+}
+
+func copyTime(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	c := *t
+	return &c
+}
+
+// Version is the optimistic-concurrency token.
+func (r *Receipt) Version() int64 { return r.version }
+
+// ID returns the primary key.
+func (r *Receipt) ID() ID { return r.id }
+
+// TenantID returns the owning company.
+func (r *Receipt) TenantID() tenant.ID { return r.tenantID }
+
+// NumberSeq returns the receipt's place in the company's RCT series.
+func (r *Receipt) NumberSeq() int64 { return r.numberSeq }
+
+// Number returns the display number, RCT-0007.
+func (r *Receipt) Number() string {
+	return documentnumber.Format(documentnumber.KindReceipt, r.numberSeq)
+}
+
+// CustomerLeadID returns the CRM lead who paid.
+func (r *Receipt) CustomerLeadID() string { return r.customerLeadID }
+
+// AmountPaise returns the money received.
+func (r *Receipt) AmountPaise() int64 { return r.amount }
+
+// Method returns how the money moved.
+func (r *Receipt) Method() payment.Method { return r.method }
+
+// FromOrderID returns the cancelled order a transfer's money came from, or "".
+func (r *Receipt) FromOrderID() string { return r.fromOrderID }
+
+// Reference returns the bank reference (or a transfer's source order number), or "".
+func (r *Receipt) Reference() string { return r.reference }
+
+// ReceivedOn returns the day the money was received.
+func (r *Receipt) ReceivedOn() time.Time { return r.receivedOn }
+
+// Notes returns the free-form note.
+func (r *Receipt) Notes() string { return r.notes }
+
+// OnAccountPaise returns the money not yet set against a bill.
+func (r *Receipt) OnAccountPaise() int64 { return r.onAccount }
+
+// RefundedPaise returns the money paid back to the customer.
+func (r *Receipt) RefundedPaise() int64 { return r.refunded }
+
+// OrderID returns the order the receipt is earmarked to, or "".
+func (r *Receipt) OrderID() string { return r.orderID }
+
+// Earmark returns where the receipt stands with its order.
+func (r *Receipt) Earmark() Earmark { return r.earmark }
+
+// EarmarkReason returns why a released earmark let go of its order, or "".
+func (r *Receipt) EarmarkReason() ReleaseReason { return r.earmarkReason }
+
+// CreatedAt returns when the receipt was recorded.
+func (r *Receipt) CreatedAt() time.Time { return r.createdAt }
+
+// CreatedBy returns the member who recorded it.
+func (r *Receipt) CreatedBy() membership.ID { return r.createdBy }
+
+// IsCancelled reports whether the receipt was cancelled.
+func (r *Receipt) IsCancelled() bool { return r.cancelledAt != nil }
+
+// CancelledAt returns when the receipt was cancelled, or nil.
+func (r *Receipt) CancelledAt() *time.Time { return copyTime(r.cancelledAt) }
+
+// CancelReason returns why it was cancelled, or "".
+func (r *Receipt) CancelReason() string { return r.cancelReason }
+
+// CancelledBy returns who cancelled it (zero while it stands).
+func (r *Receipt) CancelledBy() creditapplication.Author { return r.cancelledBy }
+
+// PullEvents drains the recorded domain events.
+func (r *Receipt) PullEvents() []Event {
+	out := r.events
+	r.events = nil
+	return out
+}
+
+func (r *Receipt) recordEvent(e Event) { r.events = append(r.events, e) }

@@ -1,0 +1,391 @@
+package receipt_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt/receipttest"
+)
+
+var now = time.Date(2026, 12, 15, 10, 30, 0, 0, time.UTC)
+
+func newID() string { return ids.NewV7().String() }
+
+func member() creditapplication.Author {
+	return creditapplication.Author{MembershipID: membership.ID(newID())}
+}
+
+func input() receipt.NewInput {
+	return receipt.NewInput{ID: receipt.ID(newID()), TenantID: tenant.ID(newID()), NumberSeq: 7, CustomerLeadID: newID(),
+		AmountPaise: 10000, Method: payment.MethodUPI, Reference: "UTR-1", ReceivedOn: time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC),
+		By: membership.ID(newID()), Now: now}
+}
+
+func mustNew(t *testing.T, mutate func(*receipt.NewInput)) *receipt.Receipt {
+	t.Helper()
+	in := input()
+	if mutate != nil {
+		mutate(&in)
+	}
+	r, err := receipt.New(in)
+	require.NoError(t, err)
+	return r
+}
+
+func token(t *testing.T) *receipt.Receipt {
+	t.Helper()
+	return mustNew(t, func(in *receipt.NewInput) { in.OrderID = newID() })
+}
+
+func held(t *testing.T) *receipt.Receipt {
+	t.Helper()
+	r := token(t)
+	require.True(t, r.HoldEarmark(now))
+	return r
+}
+
+func TestReceipt_NewKeepsTheRestOnAccount(t *testing.T) {
+	t.Parallel()
+	in := input()
+	in.AppliedPaise = 6000
+	in.Reference, in.Notes = "  UTR-1 ", " advance "
+	r, err := receipt.New(in)
+	require.NoError(t, err)
+	require.EqualValues(t, 4000, r.OnAccountPaise())
+	require.Zero(t, r.RefundedPaise())
+	require.Equal(t, "RCT-0007", r.Number())
+	require.Equal(t, "UTR-1", r.Reference())
+	require.Equal(t, "advance", r.Notes())
+	require.Equal(t, time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), r.ReceivedOn(), "a calendar date")
+	require.Equal(t, receipt.EarmarkNone, r.Earmark())
+	require.False(t, r.IsCancelled())
+	evs := r.PullEvents()
+	require.Equal(t, []receipt.Event{receipt.Recorded{ReceiptID: in.ID, TenantID: in.TenantID, CustomerLeadID: in.CustomerLeadID,
+		AmountPaise: 10000, OnAccountPaise: 4000, At: now}}, evs)
+	require.Empty(t, r.PullEvents(), "drained")
+
+	for name, mutate := range map[string]func(*receipt.NewInput){
+		"applied above the amount": func(in *receipt.NewInput) { in.AppliedPaise = 10001 },
+		"applied below zero":       func(in *receipt.NewInput) { in.AppliedPaise = -1 },
+		"amount 0":                 func(in *receipt.NewInput) { in.AmountPaise = 0 },
+		"no number":                func(in *receipt.NewInput) { in.NumberSeq = 0 },
+		"no received_on":           func(in *receipt.NewInput) { in.ReceivedOn = time.Time{} },
+		"no now":                   func(in *receipt.NewInput) { in.Now = time.Time{} },
+		"a customer not uuid":      func(in *receipt.NewInput) { in.CustomerLeadID = "c-1" },
+		"no author":                func(in *receipt.NewInput) { in.By = "" },
+		"an unknown method":        func(in *receipt.NewInput) { in.Method = "barter" },
+		"a long reference":         func(in *receipt.NewInput) { in.Reference = strings.Repeat("r", 101) },
+		"an order not uuid":        func(in *receipt.NewInput) { in.OrderID = "so-1" },
+	} {
+		in := input()
+		mutate(&in)
+		_, err := receipt.New(in)
+		require.ErrorIs(t, err, receipt.ErrInvalid, name)
+	}
+}
+
+func TestReceipt_TokenIsPendingAndWhole(t *testing.T) {
+	t.Parallel()
+	in := input()
+	in.OrderID = newID()
+	r, err := receipt.New(in)
+	require.NoError(t, err)
+	require.Equal(t, receipt.EarmarkPending, r.Earmark())
+	require.Equal(t, in.OrderID, r.OrderID())
+	require.EqualValues(t, 10000, r.OnAccountPaise())
+	ev := r.PullEvents()[0].(receipt.Recorded)
+	require.Equal(t, in.OrderID, ev.OrderID)
+
+	in.AppliedPaise = 1
+	_, err = receipt.New(in)
+	require.ErrorIs(t, err, receipt.ErrEarmarkTakesNoApplications)
+}
+
+func TestReceipt_EarmarkMoves(t *testing.T) {
+	t.Parallel()
+	later := now.Add(time.Hour)
+	for _, tc := range []struct {
+		name  string
+		setup func(*receipt.Receipt)
+		move  func(*receipt.Receipt) bool
+		want  receipt.Earmark
+		moved bool
+	}{
+		{"pending to held", func(*receipt.Receipt) {}, func(r *receipt.Receipt) bool { return r.HoldEarmark(later) }, receipt.EarmarkHeld, true},
+		{"pending to released", func(*receipt.Receipt) {},
+			func(r *receipt.Receipt) bool { return r.ReleaseEarmark(receipt.ReleaseTokenAlreadyRecorded, later) },
+			receipt.EarmarkReleased, true},
+		{"held to released", func(r *receipt.Receipt) { r.HoldEarmark(now) },
+			func(r *receipt.Receipt) bool { return r.ReleaseEarmark(receipt.ReleaseOrderCancelled, later) }, receipt.EarmarkReleased, true},
+		{"held to applied", func(r *receipt.Receipt) { r.HoldEarmark(now) },
+			func(r *receipt.Receipt) bool { _, ok := r.ApplyEarmark(100, later); return ok }, receipt.EarmarkApplied, true},
+		{"held does not hold again", func(r *receipt.Receipt) { r.HoldEarmark(now) },
+			func(r *receipt.Receipt) bool { return r.HoldEarmark(later) }, receipt.EarmarkHeld, false},
+		{"pending is not applied", func(*receipt.Receipt) {},
+			func(r *receipt.Receipt) bool { _, ok := r.ApplyEarmark(100, later); return ok }, receipt.EarmarkPending, false},
+		{"a reason outside the set releases nothing", func(*receipt.Receipt) {},
+			func(r *receipt.Receipt) bool { return r.ReleaseEarmark("because", later) }, receipt.EarmarkPending, false},
+		{"applied does not move", func(r *receipt.Receipt) { r.HoldEarmark(now); r.ApplyEarmark(1, now) },
+			func(r *receipt.Receipt) bool {
+				return r.ReleaseEarmark(receipt.ReleaseOrderCancelled, later) || r.HoldEarmark(later)
+			},
+			receipt.EarmarkApplied, false},
+		{"released does not move", func(r *receipt.Receipt) { r.ReleaseEarmark(receipt.ReleaseOrderCancelled, now) },
+			func(r *receipt.Receipt) bool {
+				return r.ReleaseEarmark(receipt.ReleaseReceiptCancelled, later) || r.HoldEarmark(later)
+			},
+			receipt.EarmarkReleased, false},
+		{"a plain receipt has no earmark", nil, nil, receipt.EarmarkNone, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := token(t)
+			if tc.setup == nil {
+				r = mustNew(t, nil)
+				require.False(t, r.HoldEarmark(later))
+				require.False(t, r.ReleaseEarmark(receipt.ReleaseOrderCancelled, later))
+				require.Equal(t, tc.want, r.Earmark())
+				return
+			}
+			tc.setup(r)
+			r.PullEvents()
+			v := r.Version()
+			require.Equal(t, tc.moved, tc.move(r))
+			require.Equal(t, tc.want, r.Earmark())
+			if tc.moved {
+				require.Equal(t, v+1, r.Version())
+				require.Len(t, r.PullEvents(), 1, "one event per fact")
+			} else {
+				require.Equal(t, v, r.Version())
+				require.Empty(t, r.PullEvents())
+			}
+		})
+	}
+
+	r := token(t)
+	require.True(t, r.ReleaseEarmark(receipt.ReleaseOrderNotAwaitingToken, later))
+	require.Equal(t, receipt.ReleaseOrderNotAwaitingToken, r.EarmarkReason())
+	require.Equal(t, receipt.TokenReleased{ReceiptID: r.ID(), TenantID: r.TenantID(), OrderID: r.OrderID(),
+		Reason: receipt.ReleaseOrderNotAwaitingToken, At: later}, r.PullEvents()[1])
+}
+
+func TestReceipt_ApplyEarmark(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                      string
+		owed, wantTaken, wantLeft int64
+	}{
+		{"owes more than held", 100000, 30000, 0},
+		{"owes less than held", 20000, 20000, 10000},
+		{"owes a credit", -500, 0, 30000},
+		{"owes nothing", 0, 0, 30000},
+	} {
+		r := mustNew(t, func(in *receipt.NewInput) { in.AmountPaise = 30000; in.OrderID = newID() })
+		require.True(t, r.HoldEarmark(now))
+		r.PullEvents()
+		taken, ok := r.ApplyEarmark(tc.owed, now)
+		require.True(t, ok, tc.name)
+		require.Equal(t, tc.wantTaken, taken, tc.name)
+		require.Equal(t, tc.wantLeft, r.OnAccountPaise(), tc.name)
+		require.Equal(t, receipt.EarmarkApplied, r.Earmark())
+		require.Equal(t, receipt.TokenApplied{ReceiptID: r.ID(), TenantID: r.TenantID(), OrderID: r.OrderID(), AppliedPaise: tc.wantTaken, At: now}, r.PullEvents()[0])
+	}
+	r := token(t)
+	taken, ok := r.ApplyEarmark(100, now)
+	require.False(t, ok)
+	require.Zero(t, taken)
+	require.EqualValues(t, 10000, r.OnAccountPaise(), "pending: nothing taken")
+}
+
+func TestReceipt_PendingOrHeldIsNoSourceAndNoRefund(t *testing.T) {
+	t.Parallel()
+	for name, r := range map[string]*receipt.Receipt{"pending": token(t), "held": held(t)} {
+		require.ErrorIs(t, r.UseCredit(1, now), creditapplication.ErrSourceNotCredit, name)
+		require.ErrorIs(t, r.Refund(1, now), creditapplication.ErrSourceNotCredit, name)
+		require.EqualValues(t, 10000, r.OnAccountPaise(), name)
+		require.Zero(t, r.RefundedPaise(), name)
+	}
+	// once applied or released the rest is credit again
+	a := held(t)
+	_, _ = a.ApplyEarmark(4000, now)
+	require.NoError(t, a.UseCredit(6000, now))
+	rel := token(t)
+	rel.ReleaseEarmark(receipt.ReleaseOrderCancelled, now)
+	require.NoError(t, rel.Refund(10000, now))
+
+	c := mustNew(t, nil)
+	require.NoError(t, c.Cancel("wrong", member(), now))
+	require.ErrorIs(t, c.UseCredit(1, now), creditapplication.ErrSourceNotCredit)
+	require.ErrorIs(t, c.Refund(1, now), creditapplication.ErrSourceNotCredit)
+}
+
+func TestReceipt_UseAndRestoreCredit(t *testing.T) {
+	t.Parallel()
+	r := mustNew(t, nil)
+	require.ErrorIs(t, r.UseCredit(10001, now), creditapplication.ErrExceedsCredit)
+	require.ErrorIs(t, r.UseCredit(0, now), receipt.ErrInvalid)
+	require.NoError(t, r.UseCredit(6000, now))
+	require.EqualValues(t, 4000, r.OnAccountPaise())
+	require.ErrorIs(t, r.RestoreCredit(6001, now), receipt.ErrInvalid, "more than was used")
+	require.NoError(t, r.RestoreCredit(6000, now))
+	require.EqualValues(t, 10000, r.OnAccountPaise())
+	require.Empty(t, r.PullEvents()[1:], "the application is the fact, not the receipt")
+}
+
+func TestReceipt_Refund(t *testing.T) {
+	t.Parallel()
+	r := mustNew(t, func(in *receipt.NewInput) { in.AppliedPaise = 6000 })
+	require.ErrorIs(t, r.Refund(4001, now), creditapplication.ErrExceedsCredit)
+	require.NoError(t, r.Refund(4000, now))
+	require.Zero(t, r.OnAccountPaise())
+	require.EqualValues(t, 4000, r.RefundedPaise())
+	require.ErrorIs(t, r.Refund(1, now), creditapplication.ErrExceedsCredit)
+	require.ErrorIs(t, r.RestoreCredit(6001, now), receipt.ErrInvalid, "never more than was received")
+}
+
+func TestReceipt_RestoreRefund(t *testing.T) {
+	t.Parallel()
+	r := mustNew(t, nil)
+	require.NoError(t, r.Refund(2500, now))
+	require.ErrorIs(t, r.RestoreRefund(2501, now), receipt.ErrInvalid)
+	require.ErrorIs(t, r.RestoreRefund(0, now), receipt.ErrInvalid)
+	require.NoError(t, r.RestoreRefund(2500, now))
+	require.EqualValues(t, 10000, r.OnAccountPaise())
+	require.Zero(t, r.RefundedPaise())
+}
+
+func TestReceipt_Cancel(t *testing.T) {
+	t.Parallel()
+	by := member()
+
+	require.ErrorIs(t, token(t).Cancel("x", by, now), receipt.ErrEarmarkPending)
+
+	ref := mustNew(t, nil)
+	require.NoError(t, ref.Refund(1, now))
+	require.ErrorIs(t, ref.Cancel("x", by, now), receipt.ErrRefunded)
+
+	part := mustNew(t, func(in *receipt.NewInput) { in.AppliedPaise = 1 })
+	require.ErrorIs(t, part.Cancel("x", by, now), receipt.ErrInvalid)
+
+	plain := mustNew(t, nil)
+	require.ErrorIs(t, plain.Cancel("  ", by, now), receipt.ErrInvalid, "a reason")
+	require.ErrorIs(t, plain.Cancel("x", creditapplication.Author{}, now), receipt.ErrInvalid, "an author")
+	require.ErrorIs(t, plain.Cancel(strings.Repeat("é", 501), by, now), receipt.ErrInvalid)
+	require.False(t, plain.IsCancelled())
+	plain.PullEvents()
+	at := now.Add(time.Hour)
+	require.NoError(t, plain.Cancel(" entered twice ", by, at))
+	require.True(t, plain.IsCancelled())
+	require.Equal(t, "entered twice", plain.CancelReason())
+	require.Equal(t, by, plain.CancelledBy())
+	require.Equal(t, at, *plain.CancelledAt())
+	require.Equal(t, []receipt.Event{receipt.Cancelled{ReceiptID: plain.ID(), TenantID: plain.TenantID(), CustomerLeadID: plain.CustomerLeadID(),
+		AmountPaise: 10000, Reason: "entered twice", At: at}}, plain.PullEvents())
+	require.ErrorIs(t, plain.Cancel("again", by, now), receipt.ErrAlreadyCancelled)
+
+	// already cancelled wins over every other refusal
+	require.ErrorIs(t, plain.Cancel("", creditapplication.Author{}, now), receipt.ErrAlreadyCancelled)
+
+	h := held(t)
+	h.PullEvents()
+	require.NoError(t, h.Cancel("token entered by mistake", member(), at))
+	require.Equal(t, receipt.EarmarkReleased, h.Earmark())
+	require.Equal(t, receipt.ReleaseReceiptCancelled, h.EarmarkReason())
+	evs := h.PullEvents()
+	require.Len(t, evs, 2)
+	require.IsType(t, receipt.TokenReleased{}, evs[0])
+	require.IsType(t, receipt.Cancelled{}, evs[1])
+
+	op := mustNew(t, nil)
+	require.NoError(t, op.Cancel("staff fix", creditapplication.Author{OperatorPersonID: newID()}, now), "an operator's person")
+}
+
+func TestReceipt_ChequeGoesToTheRegister(t *testing.T) {
+	t.Parallel()
+	in := input()
+	in.Method = payment.MethodCheque
+	_, err := receipt.New(in)
+	require.ErrorIs(t, err, receipt.ErrChequeUseRegister)
+	in.Method = payment.MethodOrderTransfer
+	_, err = receipt.New(in)
+	require.ErrorIs(t, err, receipt.ErrTransferBySettlementOnly)
+	for _, m := range []payment.Method{payment.MethodUPI, payment.MethodNEFT, payment.MethodRTGS, payment.MethodIMPS, payment.MethodCash, payment.MethodCardOffline} {
+		in.Method = m
+		_, err = receipt.New(in)
+		require.NoError(t, err, m)
+	}
+}
+
+func TestReceipt_NewTransfer(t *testing.T) {
+	t.Parallel()
+	in := receipt.TransferInput{ID: receipt.ID(newID()), TenantID: tenant.ID(newID()), NumberSeq: 12, CustomerLeadID: newID(),
+		FromOrderID: newID(), OrderNumber: "SO-0042", AmountPaise: 5000, ReceivedOn: now, By: membership.ID(newID()), Now: now}
+	r, err := receipt.NewTransfer(in)
+	require.NoError(t, err)
+	require.Equal(t, payment.MethodOrderTransfer, r.Method())
+	require.Equal(t, "SO-0042", r.Reference())
+	require.Equal(t, in.FromOrderID, r.FromOrderID())
+	require.Equal(t, receipt.EarmarkNone, r.Earmark())
+	require.Empty(t, r.OrderID())
+	require.EqualValues(t, 5000, r.OnAccountPaise())
+	require.Equal(t, "RCT-0012", r.Number())
+	require.Equal(t, []receipt.Event{receipt.Recorded{ReceiptID: in.ID, TenantID: in.TenantID, CustomerLeadID: in.CustomerLeadID,
+		AmountPaise: 5000, OnAccountPaise: 5000, FromOrderID: in.FromOrderID, At: now}}, r.PullEvents())
+
+	for name, mutate := range map[string]func(*receipt.TransferInput){
+		"no source order": func(in *receipt.TransferInput) { in.FromOrderID = "" },
+		"no order number": func(in *receipt.TransferInput) { in.OrderNumber = " " },
+		"amount 0":        func(in *receipt.TransferInput) { in.AmountPaise = 0 },
+	} {
+		bad := in
+		mutate(&bad)
+		_, err := receipt.NewTransfer(bad)
+		require.ErrorIs(t, err, receipt.ErrInvalid, name)
+	}
+}
+
+func TestFakeRepository_ReferencesAndEarmarks(t *testing.T) {
+	t.Parallel()
+	repo := receipttest.NewFakeRepository()
+	order := newID()
+	tid := tenant.ID(newID())
+	mk := func(ref string, orderID string, seq int64) *receipt.Receipt {
+		return mustNew(t, func(in *receipt.NewInput) {
+			in.TenantID, in.Reference, in.OrderID, in.NumberSeq = tid, ref, orderID, seq
+		})
+	}
+	a, b := mk("UTR-9", order, 1), mk("UTR-10", order, 2)
+	require.NoError(t, repo.Add(t.Context(), a))
+	require.NoError(t, repo.Add(t.Context(), b))
+	require.ErrorIs(t, repo.Add(t.Context(), mk("UTR-9", "", 3)), receipt.ErrDuplicateReference)
+	require.NoError(t, repo.Add(t.Context(), mk("", "", 4)), "an empty reference repeats")
+	require.Len(t, repo.Events, 3)
+
+	got, err := repo.ListEarmarkedByOrder(t.Context(), tid, order)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []receipt.ID{a.ID(), b.ID()}, got)
+	held, err := repo.GetHeldPaiseOfOrder(t.Context(), tid, order)
+	require.NoError(t, err)
+	require.Zero(t, held, "pending is not held")
+
+	require.NoError(t, repo.UpdateByID(t.Context(), tid, a.ID(), func(r *receipt.Receipt) (bool, error) { return r.HoldEarmark(now), nil }))
+	held, _ = repo.GetHeldPaiseOfOrder(t.Context(), tid, order)
+	require.EqualValues(t, 10000, held)
+	require.NoError(t, repo.UpdateByID(t.Context(), tid, b.ID(), func(r *receipt.Receipt) (bool, error) {
+		return r.ReleaseEarmark(receipt.ReleaseOrderCancelled, now), nil
+	}))
+	got, _ = repo.ListEarmarkedByOrder(t.Context(), tid, order)
+	require.Equal(t, []receipt.ID{a.ID()}, got, "a released receipt is no longer earmarked")
+
+	_, err = repo.GetByID(t.Context(), tenant.ID(newID()), a.ID())
+	require.ErrorIs(t, err, receipt.ErrNotFound)
+}

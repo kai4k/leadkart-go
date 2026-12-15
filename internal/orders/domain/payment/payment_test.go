@@ -215,3 +215,40 @@ func TestPayment_New_TextLimits(t *testing.T) {
 		})
 	}
 }
+
+// A transfer out moves an order's money on account (ruling Q3): NewTransferOut is the only way to build it, and
+// it counts negative.
+func TestPayment_NewTransferOut(t *testing.T) {
+	t.Parallel()
+	in := sampleNewInput(t)
+	in.Kind, in.Method = payment.KindTransferOut, payment.MethodOrderTransfer
+	if _, err := payment.New(in); !errors.Is(err, payment.ErrInvalid) {
+		t.Fatalf("New builds no transfer_out: err = %v", err)
+	}
+	in = sampleNewInput(t)
+	in.Method = payment.MethodOrderTransfer
+	if _, err := payment.New(in); !errors.Is(err, payment.ErrInvalid) {
+		t.Fatalf("New takes no order_transfer method: err = %v", err)
+	}
+
+	in = sampleNewInput(t)
+	p, err := payment.NewTransferOut(in)
+	if err != nil {
+		t.Fatalf("NewTransferOut: %v", err)
+	}
+	if p.Kind() != payment.KindTransferOut || p.Method() != payment.MethodOrderTransfer || p.ExternalReference() != "" || p.ChequeID() != "" {
+		t.Fatalf("shape: %s %s ref %q cheque %q", p.Kind(), p.Method(), p.ExternalReference(), p.ChequeID())
+	}
+	if !p.Kind().IsValid() || !p.Kind().IsNegative() || !payment.MethodOrderTransfer.IsValid() {
+		t.Fatal("kind and method are in the catalogue; the kind counts negative")
+	}
+	full := sampleNewInput(t)
+	full.Kind = payment.KindFull
+	f, err := payment.New(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := payment.NetPaise([]*payment.Payment{f, p}); got != 0 {
+		t.Fatalf("net = %d, want 0 (50000 received, 50000 moved out)", got)
+	}
+}

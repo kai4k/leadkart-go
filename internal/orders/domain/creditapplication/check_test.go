@@ -1,0 +1,142 @@
+package creditapplication_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/settlement"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+)
+
+// checkFixture is a receipt of 10000 dated 2026-12-10 and two open invoices of one customer.
+type checkFixture struct {
+	src      creditapplication.Source
+	balances map[creditapplication.DocRef]creditapplication.Balance
+	lines    []creditapplication.Line
+}
+
+func newCheckFixture() checkFixture {
+	party := newID()
+	f := checkFixture{
+		src: creditapplication.Source{Kind: creditapplication.SourceReceipt, ID: newID(), PartyID: party,
+			DocumentDate: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC), CreditPaise: 10000},
+		balances: map[creditapplication.DocRef]creditapplication.Balance{},
+	}
+	for _, out := range []int64{6000, 5000} {
+		ref := creditapplication.DocRef{Kind: creditapplication.TargetInvoice, ID: newID()}
+		f.balances[ref] = creditapplication.Balance{Ref: ref, PartyID: party, DocumentDate: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), OutstandingPaise: out}
+		f.lines = append(f.lines, creditapplication.Line{TargetKind: ref.Kind, TargetID: ref.ID, AmountPaise: out - 1000})
+	}
+	return f
+}
+
+func (f checkFixture) check() error {
+	return creditapplication.CheckLines(f.src, f.balances, f.lines, appliedOn)
+}
+
+func (f checkFixture) ref(i int) creditapplication.DocRef {
+	return creditapplication.DocRef{Kind: f.lines[i].TargetKind, ID: f.lines[i].TargetID}
+}
+
+func TestCheckLines_Refusals(t *testing.T) {
+	t.Parallel()
+	require.NoError(t, newCheckFixture().check())
+
+	lineErr := func(t *testing.T, err error, index int, field string, want error) {
+		t.Helper()
+		var le *settlement.LineError
+		require.ErrorAs(t, err, &le, "a line error")
+		require.Equal(t, index, le.Index)
+		require.Equal(t, field, le.Field)
+		require.ErrorIs(t, err, want)
+	}
+
+	t.Run("a source with no customer", func(t *testing.T) {
+		t.Parallel()
+		f := newCheckFixture()
+		f.src.PartyID = ""
+		require.ErrorIs(t, f.check(), creditapplication.ErrNotSameParty)
+	})
+	t.Run("applied before the source", func(t *testing.T) {
+		t.Parallel()
+		f := newCheckFixture()
+		f.src.DocumentDate = appliedOn.AddDate(0, 0, 1)
+		require.ErrorIs(t, f.check(), creditapplication.ErrAppliedBeforeDocument)
+	})
+	t.Run("applied on the source's own day", func(t *testing.T) {
+		t.Parallel()
+		f := newCheckFixture()
+		f.src.DocumentDate = appliedOn
+		require.NoError(t, f.check())
+	})
+	t.Run("a target of another customer", func(t *testing.T) {
+		t.Parallel()
+		f := newCheckFixture()
+		b := f.balances[f.ref(1)]
+		b.PartyID = newID()
+		f.balances[f.ref(1)] = b
+		lineErr(t, f.check(), 1, "target_id", creditapplication.ErrNotSameParty)
+	})
+	t.Run("a target that owes nothing", func(t *testing.T) {
+		t.Parallel()
+		f := newCheckFixture()
+		b := f.balances[f.ref(0)]
+		b.OutstandingPaise = 0
+		f.balances[f.ref(0)] = b
+		lineErr(t, f.check(), 0, "target_id", creditapplication.ErrTargetNotOpen)
+	})
+	t.Run("a target dated after the application", func(t *testing.T) {
+		t.Parallel()
+		f := newCheckFixture()
+		b := f.balances[f.ref(1)]
+		b.DocumentDate = appliedOn.AddDate(0, 0, 1)
+		f.balances[f.ref(1)] = b
+		lineErr(t, f.check(), 1, "target_id", creditapplication.ErrAppliedBeforeDocument)
+	})
+	t.Run("more than the target owes", func(t *testing.T) {
+		t.Parallel()
+		f := newCheckFixture()
+		f.lines[1].AmountPaise = 5001
+		lineErr(t, f.check(), 1, "amount_paise", creditapplication.ErrExceedsOutstanding)
+	})
+	t.Run("more than the source holds", func(t *testing.T) {
+		t.Parallel()
+		f := newCheckFixture()
+		f.src.CreditPaise = 8999
+		require.ErrorIs(t, f.check(), creditapplication.ErrExceedsCredit)
+		f.src.CreditPaise = 9000
+		require.NoError(t, f.check(), "exactly the lines' sum")
+	})
+	t.Run("an unknown target", func(t *testing.T) {
+		t.Parallel()
+		f := newCheckFixture()
+		delete(f.balances, f.ref(0))
+		lineErr(t, f.check(), 0, "target_id", creditapplication.ErrNotFound)
+	})
+	t.Run("the first refusal wins", func(t *testing.T) {
+		t.Parallel()
+		f := newCheckFixture()
+		f.src.CreditPaise = 1
+		b := f.balances[f.ref(0)]
+		b.PartyID = newID()
+		f.balances[f.ref(0)] = b
+		f.lines[1].AmountPaise = 99999
+		lineErr(t, f.check(), 0, "target_id", creditapplication.ErrNotSameParty)
+	})
+}
+
+func TestCheckLines_OnAccountOpeningIsNeverATarget(t *testing.T) {
+	t.Parallel()
+	f := newCheckFixture()
+	ref := creditapplication.DocRef{Kind: creditapplication.TargetOpening, ID: newID()}
+	// an on-account opening that nevertheless reads as owing is still no target
+	f.balances[ref] = creditapplication.Balance{Ref: ref, PartyID: f.src.PartyID, DocumentDate: appliedOn, OutstandingPaise: 500, OnAccount: true}
+	f.lines = []creditapplication.Line{{TargetKind: ref.Kind, TargetID: ref.ID, AmountPaise: 100}}
+	err := f.check()
+	var le *settlement.LineError
+	require.ErrorAs(t, err, &le)
+	require.ErrorIs(t, err, creditapplication.ErrTargetNotOpen)
+	require.Equal(t, "target_id", le.Field)
+}

@@ -1,0 +1,34 @@
+package creditapplication
+
+import (
+	"context"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+)
+
+// DocRef names one target document: an invoice or an opening receivable.
+type DocRef struct {
+	Kind TargetKind
+	ID   string
+}
+
+// Balance is what one target owes, as the caller read it under the customer's money lock.
+type Balance struct {
+	Ref DocRef
+	// PartyID is the customer lead the document belongs to.
+	PartyID string
+	// DocumentDate is the document's date: an opening's bill_date, an invoice's business day of issued_at.
+	DocumentDate time.Time
+	// OutstandingPaise is what the document still owes (negative when it holds credit).
+	OutstandingPaise int64
+	// OnAccount is true for an opening receivable that is a credit itself (an on-account opening): never a target.
+	OnAccount bool
+}
+
+// BalanceReader reads what targets owe. It is a plain read, meant to run under the caller's money lock (P) in the
+// transaction that adds the batch, so [CheckLines] sees the numbers the write will change. An unknown ref is
+// absent from the map; the caller answers a settlement.LineError of ErrNotFound for it.
+type BalanceReader interface {
+	Balances(ctx context.Context, tid tenant.ID, refs []DocRef) (map[DocRef]Balance, error)
+}

@@ -33,3 +33,13 @@ func TestKind(t *testing.T) {
 	require.False(t, documentnumber.Kind("invoice").IsValid())
 	require.Empty(t, documentnumber.Kind("invoice").Prefix())
 }
+
+func TestFormat_ReceiptAndRefund(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, "RCT-0007", documentnumber.Format(documentnumber.KindReceipt, 7))
+	require.Equal(t, "RFD-0001", documentnumber.Format(documentnumber.KindRefund, 1))
+	require.True(t, documentnumber.KindReceipt.IsValid())
+	require.True(t, documentnumber.KindRefund.IsValid())
+	require.Equal(t, "receipt", documentnumber.KindReceipt.String())
+	require.Equal(t, "refund", documentnumber.KindRefund.String())
+}

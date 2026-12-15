@@ -65,6 +65,9 @@ const (
 	// KindChequeReturn — a cleared cheque that came back late (the bank's return memo after
 	// clearance). Written by the cheque bounce, never recorded by hand; it counts negative, like a refund.
 	KindChequeReturn Kind = "cheque_return"
+	// KindTransferOut — an order's money moved to the customer's account when the order is cancelled (ruling Q3): method
+	// order_transfer, never on a cheque. Counts negative; built only by [NewTransferOut].
+	KindTransferOut Kind = "transfer_out"
 )
 
 // String returns the wire form.
@@ -73,14 +76,16 @@ func (k Kind) String() string { return string(k) }
 // IsValid reports whether k is a known catalogue entry.
 func (k Kind) IsValid() bool {
 	switch k {
-	case KindToken, KindFull, KindRefund, KindChequeReturn:
+	case KindToken, KindFull, KindRefund, KindChequeReturn, KindTransferOut:
 		return true
 	}
 	return false
 }
 
 // IsNegative reports whether the kind takes money out of what an order has received.
-func (k Kind) IsNegative() bool { return k == KindRefund || k == KindChequeReturn }
+func (k Kind) IsNegative() bool {
+	return k == KindRefund || k == KindChequeReturn || k == KindTransferOut
+}
 
 // NetPaise is what payments add up to for an order: receipts less refunds and cheque returns (the
 // receivables projection's `net`, in Go).
@@ -109,6 +114,9 @@ const (
 	MethodCheque      Method = "cheque"
 	MethodCash        Method = "cash"
 	MethodCardOffline Method = "card_offline"
+	// MethodOrderTransfer — money moved from a cancelled order onto the customer's account; written only by the
+	// cancel settlement ([NewTransferOut] and the receipt of [receipt.NewTransfer]).
+	MethodOrderTransfer Method = "order_transfer"
 )
 
 // String returns the wire form.
@@ -117,7 +125,7 @@ func (m Method) String() string { return string(m) }
 // IsValid reports whether m is a known catalogue entry.
 func (m Method) IsValid() bool {
 	switch m {
-	case MethodUPI, MethodNEFT, MethodRTGS, MethodIMPS, MethodCheque, MethodCash, MethodCardOffline:
+	case MethodUPI, MethodNEFT, MethodRTGS, MethodIMPS, MethodCheque, MethodCash, MethodCardOffline, MethodOrderTransfer:
 		return true
 	}
 	return false
@@ -160,8 +168,25 @@ type NewInput struct {
 	ChequePresentation int
 }
 
-// New constructs a Payment.
+// New constructs a Payment. A transfer out and the method order_transfer are the cancel settlement's alone
+// ([NewTransferOut]): New refuses both.
 func New(in NewInput) (*Payment, error) {
+	if in.Kind == KindTransferOut || in.Method == MethodOrderTransfer {
+		return nil, fmt.Errorf("%w: a transfer out is built by NewTransferOut only", ErrInvalid)
+	}
+	return build(in)
+}
+
+// NewTransferOut constructs the payment that moves an order's money onto the customer's account when the order is
+// cancelled (ruling Q3): kind transfer_out, method order_transfer, no external reference and no cheque. Kind and
+// Method of in are ignored. The only way to build that kind.
+func NewTransferOut(in NewInput) (*Payment, error) {
+	in.Kind, in.Method = KindTransferOut, MethodOrderTransfer
+	in.ExternalReference, in.ChequeID, in.ChequePresentation = "", "", 0
+	return build(in)
+}
+
+func build(in NewInput) (*Payment, error) {
 	if in.ID.IsZero() {
 		return nil, fmt.Errorf("%w: id required", ErrInvalid)
 	}
