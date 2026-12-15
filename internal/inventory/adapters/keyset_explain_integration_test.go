@@ -4,11 +4,12 @@
 //   package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
 // arch-test:raw-sql-justified — seeds thousands of rows in a few statements as the schema owner and
-//   reads the plan of the product's keyset page; the repositories insert one aggregate at a time.
+//   reads the plan of the shipped statement; the repositories insert one aggregate at a time.
 
 package adapters_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -17,57 +18,93 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 )
 
-// TestKeysetBatchesPage_UsesIndexUnderRLS asserts the per-product batch page, both
-// shipped statements (no expiry, by expiry) walk idx_batches_product in order, under a custom and a generic plan,
-// with no Sort and no Seq Scan — ADR 0061 amendment 1 (finding M7).
+// batchPageSizes are the sizes of a product's two regions (batches without an expiry, dated ones) the gate
+// plans: from under a page to several pages, whatever the table's statistics make of them.
+var batchPageSizes = []int{30, 75, 150, 300}
+
+// TestKeysetBatchesPage_UsesIndexUnderRLS asserts a product's batch page (the shipped statement
+// ListBatchesByProductPage) is a recursive walk of LIMIT 1 seeks down idx_batches_product, under a custom and
+// a generic plan, for products of every size in [batchPageSizes] (a region of 30, 75, 150 and 300 batches),
+// from the first page and from a cursor in each region: every read of the index a seek under a Limit (never a
+// bitmap or Seq Scan of the product's batches), the keysets in the seeks' Index Cond, and the only sort the
+// walked keys' (pgtest.RequireSeekWalk).
+//
+// Why seeks and not two ordered scans with a LIMIT: the planner prices a product's rows at the table's
+// frequency times the company's share (the row-security predicate cannot be folded), so a product of up to a
+// few hundred batches is estimated near a page, and reading them all through a bitmap scan and sorting them
+// prices under the ordered walk. The first form of this statement did exactly that at 30, 75 and 150 batches a
+// region (a gate seeded at 1,000 a product passed and certified nothing for them). A seek reads one row
+// whatever the product's size (purchase lane PL, finding C-1).
 //
 // It is a serial plan gate like the ledger and Home ones: it seeds the realistic table a plan is priced on
-// (6 companies x 10 products x 1,000 batches, beside a tail of 200 small companies, analysed by SeedTail)
-// and gives the shared tables back with their statistics. It once seeded one product of 200 batches
-// through the repositories, in parallel with the package's other tests, and planned on whatever
-// statistics the table held then: after a few small tests the table's last analyse had counted 3 rows,
-// the planner priced the product at 1 row, and a Seq Scan was the cheaper plan (found 2026-12-16 running
-// the gate with -run "Keyset|SourceKey"; the full package happened to have bigger statistics by then).
-//
-// The seed is a product the page does not exhaust: a walk whose remaining rows fit in the page is
-// planned (rightly) as a bitmap scan and a Sort of those few rows, bounded by the page.
+// (6 companies x 4 products, beside a tail of 200 small companies, analysed by SeedTail) and gives the
+// shared tables back with their statistics. It once seeded one product through the repositories, in parallel
+// with the package's other tests, and planned on whatever statistics the table held then (found 2026-12-16 running
+// the gate with -run "Keyset|SourceKey": the last analyse had counted 3 rows, the planner priced the product
+// at 1 row, and a Seq Scan was the cheaper plan).
 func TestKeysetBatchesPage_UsesIndexUnderRLS(t *testing.T) {
 	ctx := t.Context()
 	owner := seedOwner(t, "kt", 206, "inventory.batches")
-	// 6 companies x 10 products x 1,000 batches (a product the page does not exhaust), month ends 200 apart, half without an expiry (an import not yet filled: two pages of them)
+	// 6 companies x 4 products, one of each size: a region (without an expiry, dated) holds that many
+	// batches, alternating by row; the dated ones are month ends 200 apart
 	_, err := owner.Exec(ctx, `INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
 			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, created_by_membership_id)
-		SELECT md5('kb' || g)::uuid, md5('kp' || (g / 1000))::uuid, md5('kt' || ((g / 1000) % 6))::uuid, 'LOT-' || g,
-		       DATE '2026-01-01', CASE WHEN g % 2 = 0 THEN NULL ELSE (date_trunc('month', DATE '2028-01-01') + (g % 200 + 1) * interval '1 month' - interval '1 day')::date END, 'Acme', 'ML-1', 100, 50, 10, now(), now(), gen_random_uuid()
-		FROM generate_series(0, 59999) g`)
+		SELECT md5('kb' || p || '-' || j)::uuid, md5('kp' || p)::uuid, md5('kt' || (p / 4))::uuid, 'LOT-' || p || '-' || j,
+		       DATE '2026-01-01',
+		       CASE WHEN j % 2 = 0 THEN NULL
+		            ELSE (date_trunc('month', DATE '2028-01-01') + (j / 2 % 200 + 1) * interval '1 month' - interval '1 day')::date END,
+		       'Acme', 'ML-1', 100, 50, 10, now(), now(), gen_random_uuid()
+		FROM generate_series(0, 23) p
+		CROSS JOIN LATERAL generate_series(0, 2 * (ARRAY[30, 75, 150, 300])[p % 4 + 1] - 1) j`)
 	require.NoError(t, err)
 	// beside a long tail of 200 small companies (md5('kt' || 6..205)), 3 batches each, as a SaaS table holds
 	pgtest.SeedTail(t, owner, pgtest.Tail{Seed: "kt", From: 6, To: 205, Each: 3, Like: pgtest.Company("kt", 0)}, "inventory.batches") // and analysed
-	var tid, productID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('kt0')::uuid, md5('kp0')::uuid`).Scan(&tid, &productID))
+	var tid uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('kt0')::uuid`).Scan(&tid))
 
-	// every shipped statement of the page, as the repository sends it (the dated walk twice: from the top, and
-	// after a cursor in the middle of the product), under a custom and a generic plan
-	noExpiry := pgtest.ShippedStatement(t, "sql/batches.sql", "ListBatchesWithoutExpiryPage")
-	byExpiry := pgtest.ShippedStatement(t, "sql/batches.sql", "ListBatchesByExpiryPage")
-	middle := expiry.MonthEnd(2040, time.March)
-	for name, c := range map[string]struct {
-		st   pgtest.Statement
-		args []any
-	}{
-		"no expiry": {noExpiry, noExpiry.Args(t, []any{productID}, map[string]any{"cursor_id": uuid.Max, "limit": 51})},
-		"dated, first page": {byExpiry, byExpiry.Args(t, []any{productID}, map[string]any{
-			"min_expiry": time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC), "cursor_expiry_date": pagination.FirstPageSortValue(), "cursor_id": uuid.Max, "limit": 51})},
-		"dated, after a cursor": {byExpiry, byExpiry.Args(t, []any{productID}, map[string]any{
-			"min_expiry": expiry.MonthEnd(2028, time.June), "cursor_expiry_date": middle, "cursor_id": uuid.Max, "limit": 51})},
-	} {
-		for mode, plan := range c.st.PlanBoth(t, sharedPG.Pool(), tid.String(), c.args...) {
-			require.Equal(t, []string{"idx_batches_product"}, pgtest.IndexNames(plan), "%s, %s plan reads another index:\n%s", name, mode, plan)
-			require.NotContains(t, plan, `"Node Type": "Seq Scan"`, "%s, %s plan scans the table:\n%s", name, mode, plan)
-			require.NotContains(t, plan, `"Node Type": "Sort"`, "%s, %s plan sorts the product's batches instead of walking the index in order:\n%s", name, mode, plan)
+	st := pgtest.ShippedStatement(t, "sql/batches.sql", "ListBatchesByProductPage")
+	const page = 51 // the reader's limit: a page of 50 and the row that says there is more
+	for i, size := range batchPageSizes {
+		var productID uuid.UUID
+		require.NoError(t, owner.QueryRow(ctx, `SELECT md5('kp' || $1::int)::uuid`, i).Scan(&productID))
+		// the cursors: the middle of the no-expiry region, and of the dated one
+		var noExpiryMid, datedMid uuid.UUID
+		var datedMidExpiry time.Time
+		require.NoError(t, owner.QueryRow(ctx, `SELECT id FROM inventory.batches WHERE product_id = $1 AND expiry_date IS NULL
+			ORDER BY id DESC OFFSET $2 LIMIT 1`, productID, size/2).Scan(&noExpiryMid))
+		require.NoError(t, owner.QueryRow(ctx, `SELECT id, expiry_date FROM inventory.batches WHERE product_id = $1 AND expiry_date IS NOT NULL
+			ORDER BY expiry_date DESC, id DESC OFFSET $2 LIMIT 1`, productID, size/2).Scan(&datedMid, &datedMidExpiry))
+		sellable := expiry.MonthEnd(2028, time.March)
+		for name, c := range map[string]struct {
+			after          uuid.UUID // the no-expiry walk's cursor id (uuid.Nil: dated cursor)
+			expiry         time.Time
+			id             uuid.UUID
+			includeExpired bool
+
+			noExpiryKey, datedKey string
+		}{
+			"first page":                   {uuid.Max, pagination.FirstPageSortValue(), uuid.Max, true, "id <", "ROW(expiry_date, id) <"},
+			"first page, sellable only":    {uuid.Max, pagination.FirstPageSortValue(), uuid.Max, false, "id <", "ROW(expiry_date, id) <"},
+			"cursor in the no-expiry part": {noExpiryMid, pagination.FirstPageSortValue(), uuid.Max, true, "id <", "ROW(expiry_date, id) <"},
+			"cursor in the dated part":     {uuid.Nil, datedMidExpiry, datedMid, false, "id <", "ROW(expiry_date, id) <"},
+		} {
+			min := pgconv.PgDateBeforeAll()
+			if !c.includeExpired {
+				min = pgconv.PgDate(sellable)
+			}
+			args := st.Args(t, nil, map[string]any{
+				"product_id": productID, "no_expiry_cursor_id": c.after, "min_expiry": min,
+				"cursor_expiry_date": c.expiry, "cursor_id": c.id, "limit": page,
+			})
+			for mode, plan := range st.PlanBoth(t, sharedPG.Pool(), tid.String(), args...) {
+				t.Run(fmt.Sprintf("%d per region/%s/%s", size, name, mode), func(t *testing.T) { // arch-test:serial — shares the seeded tenant and one pooled connection
+					pgtest.RequireSeekWalk(t, plan, "idx_batches_product", c.noExpiryKey, c.datedKey)
+				})
+			}
 		}
 	}
 }

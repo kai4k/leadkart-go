@@ -14,8 +14,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // failures records what a helper reports instead of failing the test that runs it.
@@ -387,5 +389,38 @@ func TestRequireLocksInKeyOrder_RefusesAnyOtherLockOrder(t *testing.T) {
 		if len(f.got) == 0 {
 			t.Errorf("%s: RequireLocksInKeyOrder accepted\n%s", name, plan)
 		}
+	}
+}
+
+func TestLiteral_WritesADateAsADateAndAnInfinityAsItself(t *testing.T) {
+	for want, v := range map[string]pgtype.Date{
+		"'2028-03-31'": {Time: time.Date(2028, 3, 31, 0, 0, 0, 0, time.UTC), Valid: true},
+		"'-infinity'":  {InfinityModifier: pgtype.NegativeInfinity, Valid: true},
+		"'infinity'":   {InfinityModifier: pgtype.Infinity, Valid: true},
+		"NULL":         {},
+	} {
+		if got := literal(v); got != want {
+			t.Errorf("literal(%+v) = %s, want %s", v, got, want)
+		}
+	}
+}
+
+// A seek walk is a Recursive Union whose index reads are Index Scans under a Limit with the keyset in their
+// Index Cond; a bitmap read of the product's rows, or a sort over them, is refused.
+func TestRequireSeekWalk_AcceptsSeeksAndRefusesABitmapScanAndASortOfRows(t *testing.T) {
+	seek := `{"Node Type": "Limit", "Plans": [{"Node Type": "Index Scan", "Relation Name": "batches", "Index Name": "ix", "Index Cond": "((p = $1) AND (id < w.id))"}]}`
+	walk := func(keys string) string {
+		return `[{"Plan": {"Node Type": "Nested Loop", "Plans": [{"Node Type": "Sort", "Plans": [{"Node Type": "CTE Scan"}]}, {"Node Type": "Recursive Union", "Plans": [` + seek + `]}, ` + keys + `]}}]`
+	}
+	f := &failures{TB: t}
+	RequireSeekWalk(f, walk(`{"Node Type": "Index Scan", "Relation Name": "batches", "Index Name": "pkey"}`), "ix", "id <")
+	if len(f.got) != 0 {
+		t.Errorf("a seek walk was refused: %q", f.got)
+	}
+	bitmap := `[{"Plan": {"Node Type": "Sort", "Plans": [{"Node Type": "Bitmap Heap Scan", "Relation Name": "batches", "Plans": [{"Node Type": "Bitmap Index Scan", "Index Name": "ix", "Index Cond": "(p = $1)"}]}]}}]`
+	f = &failures{TB: t}
+	RequireSeekWalk(f, bitmap, "ix", "id <")
+	if len(f.got) < 3 {
+		t.Errorf("a bitmap scan and a sort of rows were not refused (%d findings): %q", len(f.got), f.got)
 	}
 }

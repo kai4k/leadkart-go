@@ -4427,10 +4427,11 @@ paths:
 
     get:
       tags: [inventory]
-      summary: List Batches for a Product (cursor-paginated, FEFO-ordered)
+      summary: List Batches for a Product (cursor-paginated, latest expiry first)
       description: |
         Requires `inventory.stock.read` OR `inventory.stock.manage`.
-        Returns live batches ordered by expiry_date DESC. Batches past the
+        Returns the product's batches ordered by expiry_date DESC, id DESC, the batches without an
+        expiry date (imported, waiting for it to be filled) FIRST. Those are always listed. Batches past the
         company sellable cut-off (`sellable: false`) are excluded by default
         (pass `include_expired=true` to include them).
       parameters:
