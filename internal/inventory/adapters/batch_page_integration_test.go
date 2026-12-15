@@ -19,12 +19,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
-// A product's batch page is ordered expiry_date DESC NULLS FIRST, id DESC and is read as two walks (the
+// A product's batch page is ordered expiry_date DESC NULLS FIRST, id DESC and is one statement merging two walks (the
 // batches without an expiry, then the dated ones). Paged at every size, across the boundary between the
 // regions and over two batches that share an expiry, it returns every batch exactly once, in order; the
 // sellable bound drops the expired dated batches and never a batch without an expiry.
 //
-// SQL-contract: ListBatchesWithoutExpiryPage, ListBatchesByExpiryPage, and the cursor of a batch without
+// SQL-contract: ListBatchesByProductPage (both walks and their merge), and the cursor of a batch without
 // an expiry (no date).
 func TestBatchRepository_ListByProductPage_PagesAcrossTheNoExpiryRegion(t *testing.T) {
 	rig := newStockRig(t)

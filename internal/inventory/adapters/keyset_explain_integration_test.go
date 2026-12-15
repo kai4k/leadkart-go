@@ -26,6 +26,11 @@ import (
 // plans: from under a page to several pages, whatever the table's statistics make of them.
 var batchPageSizes = []int{30, 75, 150, 300}
 
+// readBack is the key the walked batches are read back by under each plan: batches_pkey and uq_batches_id_tenant
+// tie on B-tree height, and the custom and the generic plan break the tie differently (a change is a plan
+// change to judge).
+var readBack = map[string]string{"custom": "batches_pkey", "generic": "uq_batches_id_tenant"}
+
 // TestKeysetBatchesPage_UsesIndexUnderRLS asserts a product's batch page (the shipped statement
 // ListBatchesByProductPage) is a recursive walk of LIMIT 1 seeks down idx_batches_product, under a custom and
 // a generic plan, for products of every size in [batchPageSizes] (a region of 30, 75, 150 and 300 batches),
@@ -102,7 +107,7 @@ func TestKeysetBatchesPage_UsesIndexUnderRLS(t *testing.T) {
 			})
 			for mode, plan := range st.PlanBoth(t, sharedPG.Pool(), tid.String(), args...) {
 				t.Run(fmt.Sprintf("%d per region/%s/%s", size, name, mode), func(t *testing.T) { // arch-test:serial — shares the seeded tenant and one pooled connection
-					pgtest.RequireSeekWalk(t, plan, "idx_batches_product", c.noExpiryKey, c.datedKey)
+					pgtest.RequireSeekWalk(t, plan, "idx_batches_product", []string{c.noExpiryKey, c.datedKey}, readBack[mode])
 				})
 			}
 		}

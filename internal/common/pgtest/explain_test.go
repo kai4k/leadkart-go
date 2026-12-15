@@ -405,22 +405,42 @@ func TestLiteral_WritesADateAsADateAndAnInfinityAsItself(t *testing.T) {
 	}
 }
 
-// A seek walk is a Recursive Union whose index reads are Index Scans under a Limit with the keyset in their
-// Index Cond; a bitmap read of the product's rows, or a sort over them, is refused.
-func TestRequireSeekWalk_AcceptsSeeksAndRefusesABitmapScanAndASortOfRows(t *testing.T) {
-	seek := `{"Node Type": "Limit", "Plans": [{"Node Type": "Index Scan", "Relation Name": "batches", "Index Name": "ix", "Index Cond": "((p = $1) AND (id < w.id))"}]}`
-	walk := func(keys string) string {
-		return `[{"Plan": {"Node Type": "Nested Loop", "Plans": [{"Node Type": "Sort", "Plans": [{"Node Type": "CTE Scan"}]}, {"Node Type": "Recursive Union", "Plans": [` + seek + `]}, ` + keys + `]}}]`
+// RequireSeekWalk accepts a seek walk (a Recursive Union whose index reads are Index Scans under a Limit with
+// the keysets in their Index Cond, one sort of walked keys, the rows read back by their key) and refuses each
+// way a plan can fail to be one, with the rule's own message.
+func TestRequireSeekWalk_RefusesEachRuleItEnforces(t *testing.T) {
+	const keyRead = `{"Node Type": "Index Scan", "Relation Name": "batches", "Index Name": "pkey"}`
+	seekOn := func(index, cond string) string {
+		return `{"Node Type": "Limit", "Plans": [{"Node Type": "Index Scan", "Relation Name": "batches", "Index Name": "` + index + `", "Index Cond": "` + cond + `"}]}`
 	}
-	f := &failures{TB: t}
-	RequireSeekWalk(f, walk(`{"Node Type": "Index Scan", "Relation Name": "batches", "Index Name": "pkey"}`), "ix", "id <")
-	if len(f.got) != 0 {
-		t.Errorf("a seek walk was refused: %q", f.got)
+	// plan: a Recursive Union of seeks, the walked keys sorted over a CTE, then the rows read back
+	plan := func(union, sorted, readBack string) string {
+		return `[{"Plan": {"Node Type": "Nested Loop", "Plans": [` + sorted + `, ` + union + `, ` + readBack + `]}}]`
 	}
-	bitmap := `[{"Plan": {"Node Type": "Sort", "Plans": [{"Node Type": "Bitmap Heap Scan", "Relation Name": "batches", "Plans": [{"Node Type": "Bitmap Index Scan", "Index Name": "ix", "Index Cond": "(p = $1)"}]}]}}]`
-	f = &failures{TB: t}
-	RequireSeekWalk(f, bitmap, "ix", "id <")
-	if len(f.got) < 3 {
-		t.Errorf("a bitmap scan and a sort of rows were not refused (%d findings): %q", len(f.got), f.got)
+	union := func(seek string) string { return `{"Node Type": "Recursive Union", "Plans": [` + seek + `]}` }
+	keySort := `{"Node Type": "Sort", "Plans": [{"Node Type": "CTE Scan"}]}`
+	good := seekOn("ix", "((p = $1) AND (id < w.id))")
+	for name, tc := range map[string]struct {
+		plan string
+		want string // "" = accepted
+	}{
+		"a seek walk":                    {plan(union(good), keySort, keyRead), ""},
+		"no recursive walk":              {plan(`{"Node Type": "Result"}`, keySort, keyRead), "not a recursive walk of seeks"},
+		"a bitmap scan of the rows":      {plan(union(good), `{"Node Type": "Bitmap Heap Scan", "Relation Name": "batches"}`, keyRead), "not a seek"},
+		"a sequential scan":              {plan(union(good), `{"Node Type": "Seq Scan", "Relation Name": "batches"}`, keyRead), "not a seek"},
+		"a sort of table rows":           {plan(union(good), `{"Node Type": "Sort", "Plans": [{"Node Type": "Index Scan", "Relation Name": "batches", "Index Name": "pkey"}]}`, keyRead), "sorts rows of a table"},
+		"a read of the index not a seek": {plan(union(`{"Node Type": "Nested Loop", "Plans": [{"Node Type": "Index Scan", "Relation Name": "batches", "Index Name": "ix", "Index Cond": "id <"}]}`), keySort, keyRead), "not a LIMIT 1 seek"},
+		"a keyset missing from the cond": {plan(union(seekOn("ix", "(p = $1)")), keySort, keyRead), `keyset "id <" is not in the Index Cond`},
+		"another index read beside":      {plan(union(good), keySort, `{"Node Type": "Index Scan", "Relation Name": "batches", "Index Name": "other"}`), "want exactly"},
+		"the index not read":             {plan(union(seekOn("other", "id <")), keySort, keyRead), "want exactly"},
+	} {
+		f := &failures{TB: t}
+		RequireSeekWalk(f, tc.plan, "ix", []string{"id <"}, "pkey")
+		switch {
+		case tc.want == "" && len(f.got) != 0:
+			t.Errorf("%s: refused: %q", name, f.got)
+		case tc.want != "" && !slices.ContainsFunc(f.got, func(m string) bool { return strings.Contains(m, tc.want) }):
+			t.Errorf("%s: want a finding containing %q, got %q", name, tc.want, f.got)
+		}
 	}
 }

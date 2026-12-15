@@ -13,8 +13,8 @@ import (
 // Union; every read of index an Index Scan or Index Only Scan directly under a Limit (one row a seek), never
 // a bitmap or sequential scan of the table, and the keysets in the Index Cond of the seeks; the only sort
 // orders the walked keys (a Sort whose input reads no table), bounded by the walk's steps, never a product's
-// rows.
-func RequireSeekWalk(t testing.TB, plan, index string, keysets ...string) {
+// rows. The indexes read are EXACTLY index and those in also (the key the walked rows are read back by), no other.
+func RequireSeekWalk(t testing.TB, plan, index string, keysets []string, also ...string) {
 	t.Helper()
 	root := ParsePlan(t, plan)
 	if !strings.Contains(plan, `"Node Type": "Recursive Union"`) {
@@ -49,8 +49,9 @@ func RequireSeekWalk(t testing.TB, plan, index string, keysets ...string) {
 			t.Errorf("the keyset %q is not in the Index Cond of a seek of %s:\n%s", k, index, plan)
 		}
 	}
-	if got := IndexNames(plan); !slices.Contains(got, index) {
-		t.Errorf("the plan does not read %s (reads %v):\n%s", index, got, plan)
+	want := slices.Compact(slices.Sorted(slices.Values(append([]string{index}, also...))))
+	if got := IndexNames(plan); !slices.Equal(got, want) {
+		t.Errorf("the plan reads %v, want exactly %v:\n%s", got, want, plan)
 	}
 }
 
