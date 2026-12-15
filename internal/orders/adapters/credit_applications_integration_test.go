@@ -117,6 +117,32 @@ func TestCreditApplicationRepo_RefreshesSourceAndTargets(t *testing.T) {
 	require.Equal(t, receivableColumns{outstanding: billed}, b.receivableOf(inv.ID().String()), "the refused write moved nothing")
 }
 
+// An invoice as the source: 1,000 of an invoice's credit applied to an opening of the same customer. The invoice's
+// receivable has 1,000 applied out and owes 1,000 more (billed - received - credited - written off + charges + applied
+// out); the opening has 1,000 applied in and owes 1,000 less. The reversal puts both back.
+func TestCreditApplicationRepo_InvoiceSourceMovesItsAppliedOut(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	_, inv := b.invoicedAndOpen(lead)
+	billed := b.receivableOf(inv.ID().String()).outstanding
+	opening := postOpening(t, b, lead, "OB-7", 50_000)
+
+	apply := b.batch(lead, creditapplication.SourceInvoice, inv.ID().String(),
+		creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: opening, AmountPaise: 1_000})
+	require.NoError(t, b.addApplications(lead, apply))
+	require.Equal(t, receivableColumns{appliedOut: 1_000, outstanding: billed + 1_000}, b.receivableOf(inv.ID().String()))
+	require.Equal(t, receivableColumns{appliedIn: 1_000, outstanding: 49_000}, b.receivableOf(opening))
+
+	of, err := b.applications().GetByID(b.ctx, b.tid, apply.Applications()[0].ID())
+	require.NoError(t, err)
+	rev, err := creditapplication.NewReversal(of, "wrong bill", creditapplication.Author{MembershipID: b.actor}, b.today,
+		nowUTC().Add(time.Hour), creditapplication.ID(uuid.NewString()))
+	require.NoError(t, err)
+	require.NoError(t, b.addApplications(lead, rev))
+	require.Equal(t, receivableColumns{outstanding: billed}, b.receivableOf(inv.ID().String()))
+	require.Equal(t, receivableColumns{outstanding: 50_000}, b.receivableOf(opening))
+}
+
 // A receipt's money is no receivable: applications from a receipt recompute their targets only, an invoice (by its
 // order) and an opening, one statement each.
 func TestCreditApplicationRepo_ReceiptSourceRefreshesOnlyTargets(t *testing.T) {
