@@ -61,7 +61,7 @@ func (r recordingOpenings) UpdateByID(ctx context.Context, tid tenant.ID, id ope
 
 // recordingApply is the apply handler over w's repositories, every lock recorded in log.
 func (w *world) recordingApply(log *lockLog) command.ApplyCreditHandler {
-	return command.NewApplyCreditHandler(w.uow, recordingMoneyLock{log}, w.apps, recordingPayments{w.payments, log}, recordingBills{w.bills, log},
+	return command.NewApplyCreditHandler(w.uow, recordingMoneyLock{log}, w.parties, w.apps, recordingPayments{w.payments, log}, recordingBills{w.bills, log},
 		recordingOpenings{w.openings, log}, recordingNotes{w.notes, log}, clock, newAppID)
 }
 
@@ -167,7 +167,7 @@ func TestRecordPayment_LocksTheSupplierFirst(t *testing.T) {
 	o := w.openingOf(sup.String(), openingpayable.KindBill, 9000, "")
 	b := w.openBillOf(sup.String(), 9000, bill.ReviewOK, "")
 	log := &lockLog{}
-	h := command.NewRecordPaymentHandler(w.uow, recordingMoneyLock{log}, w.payments, w.apps, recordingBills{w.bills, log}, recordingOpenings{w.openings, log},
+	h := command.NewRecordPaymentHandler(w.uow, recordingMoneyLock{log}, w.parties, w.payments, w.apps, recordingBills{w.bills, log}, recordingOpenings{w.openings, log},
 		w.suppliers, fakeCash{}, w.nums, clock, func() payment.ID { return payment.ID(newID()) }, newAppID)
 	cmd := w.pay(sup, 5000, payment.MethodNEFT, toOpening(o.String(), 2000), toBill(b.String(), 3000))
 	cmd.PaidOn = creditToday
@@ -245,4 +245,43 @@ func TestFillOpeningPayableNumber_RefusesADuplicateBeforeItsLock(t *testing.T) {
 
 	require.NoError(t, h.Handle(t.Context(), command.FillOpeningPayableNumberCommand{TenantID: w.tenantID, OpeningPayableID: gap, Number: "SB-2"}))
 	require.Equal(t, []string{"opening " + gap.String()}, log.locks)
+}
+
+// countingParties counts the reads of the targets' suppliers.
+type countingParties struct {
+	command.TargetPartyReader
+	reads *int
+}
+
+func (c countingParties) TargetParties(ctx context.Context, tid tenant.ID, billIDs, openingIDs []string) (map[string]string, map[string]string, error) {
+	*c.reads++
+	return c.TargetPartyReader.TargetParties(ctx, tid, billIDs, openingIDs)
+}
+
+// unreadBills fails the test on any read of a whole bill: the targets' suppliers come from one batched read.
+type unreadBills struct {
+	bill.Repository
+	t *testing.T
+}
+
+func (r unreadBills) GetByID(context.Context, tenant.ID, bill.ID) (*bill.Bill, error) {
+	r.t.Error("a whole bill was read before its lock")
+	return nil, bill.ErrNotFound
+}
+
+// M3 (lane A review): a write's targets' suppliers are read once, all of them in one read, never a whole bill per line.
+func TestApplyCredit_ReadsTheTargetsSuppliersOnce(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := newID()
+	b1, b2 := w.openBillOf(sup, 9000, bill.ReviewOK, ""), w.openBillOf(sup, 9000, bill.ReviewOK, "")
+	o := w.openingOf(sup, openingpayable.KindBill, 9000, "")
+	p := w.advance(sup, 10000)
+	reads := 0
+	h := command.NewApplyCreditHandler(w.uow, w.money, countingParties{w.parties, &reads}, w.apps, w.payments, unreadBills{w.bills, t}, w.openings,
+		w.notes, clock, newAppID)
+
+	require.NoError(t, h.Handle(t.Context(), w.applyCmd(sup, creditapplication.SourcePayment, p.String(),
+		toBill(b1.String(), 1000), toOpening(o.String(), 1000), toBill(b2.String(), 1000))))
+	require.Equal(t, 1, reads)
 }

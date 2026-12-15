@@ -18,3 +18,11 @@ type MoneyLocker interface {
 	// LockMoney takes the supplier's money lock.
 	LockMoney(ctx context.Context, tid tenant.ID, supplierID string) error
 }
+
+// TargetPartyReader reads whose each bill and opening payable a credit write names is, in one read before any of them
+// is locked: a write under one supplier's money lock never locks another supplier's row ([creditSettlement], R2).
+type TargetPartyReader interface {
+	// TargetParties answers the supplier of each bill and each opening payable named, keyed by the id as named; one
+	// that is not there (or is no id) is absent.
+	TargetParties(ctx context.Context, tid tenant.ID, billIDs, openingIDs []string) (bills, openings map[string]string, err error)
+}

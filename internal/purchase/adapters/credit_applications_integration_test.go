@@ -406,7 +406,7 @@ var creditDay = time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 // applyCredit is the apply handler over the real adapters, its transactions run by uow.
 func (b openingBooks) applyCredit(uow pg.TenantUnitOfWork) command.ApplyCreditHandler {
 	pool := purchasePool(b.t)
-	return command.NewApplyCreditHandler(uow, adapters.NewSupplierMoneyLock(pool), adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),
+	return command.NewApplyCreditHandler(uow, adapters.NewSupplierMoneyLock(pool), adapters.NewTargetPartyReader(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),
 		adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewDebitNoteRepository(pool, b.tx), time.Now, newApplicationID)
 }
 
@@ -666,7 +666,7 @@ func TestApplyCredit_ACreditOpeningNamedAsATargetNeverDeadlocksItsOwnApply(t *te
 	held, resume := make(chan uint32, 1), make(chan struct{})
 	bDone := make(chan error, 1)
 	go func() {
-		writerB := command.NewApplyCreditHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),
+		writerB := command.NewApplyCreditHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewTargetPartyReader(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),
 			pausingBills{Repository: adapters.NewBillRepository(pool, b.tx), held: held, resume: resume}, b.openings,
 			adapters.NewDebitNoteRepository(pool, b.tx), time.Now, newApplicationID)
 		bDone <- writerB.Handle(ctx, command.ApplyCreditCommand{TenantID: b.tid, Author: creditapplication.Author{MembershipID: b.actor},
@@ -713,7 +713,7 @@ func TestRecordPayment_OutboxOrdersThePaymentFirst(t *testing.T) {
 	pool := purchasePool(t)
 	first, second := b.billOwing(1, 5_000), b.billOwing(2, 5_000)
 	before := len(tenantEventTypes(t, b.tid))
-	record := command.NewRecordPaymentHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewPaymentRepository(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
+	record := command.NewRecordPaymentHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewTargetPartyReader(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
 		adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader},
 		adapters.NewDocumentNumberAllocator(pool), time.Now, func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID)
 
@@ -738,7 +738,7 @@ func TestRecordPayment_RefusalWritesNothing(t *testing.T) {
 	pool := purchasePool(t)
 	first, second := b.billOwing(1, 5_000), b.billOwing(2, 3_000)
 	before := len(tenantEventTypes(t, b.tid))
-	record := command.NewRecordPaymentHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewPaymentRepository(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
+	record := command.NewRecordPaymentHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewTargetPartyReader(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
 		adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader},
 		adapters.NewDocumentNumberAllocator(pool), time.Now, func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID)
 

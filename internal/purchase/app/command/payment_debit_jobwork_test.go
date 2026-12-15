@@ -20,7 +20,7 @@ import (
 )
 
 func (w *world) payHandler(cashAlready int64) command.RecordPaymentHandler {
-	return command.NewRecordPaymentHandler(w.uow, w.money, w.payments, w.apps, w.bills, w.openings, w.suppliers, fakeCash{paid: cashAlready}, w.nums, clock,
+	return command.NewRecordPaymentHandler(w.uow, w.money, w.parties, w.payments, w.apps, w.bills, w.openings, w.suppliers, fakeCash{paid: cashAlready}, w.nums, clock,
 		func() payment.ID { return payment.ID(newID()) }, newAppID)
 }
 

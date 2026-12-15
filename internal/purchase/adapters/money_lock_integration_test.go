@@ -272,7 +272,7 @@ func (b openingBooks) unappliedOf(id debitnote.ID) int64 {
 // recordPayment is the payment handler over the real adapters.
 func (b openingBooks) recordPayment() command.RecordPaymentHandler {
 	pool := purchasePool(b.t)
-	return command.NewRecordPaymentHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewPaymentRepository(pool, b.tx),
+	return command.NewRecordPaymentHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewTargetPartyReader(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),
 		adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewSupplierRepository(pool, b.tx),
 		adapters.PaymentReader{Reader: b.reader}, adapters.NewDocumentNumberAllocator(pool), time.Now,
 		func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID)
@@ -389,7 +389,7 @@ func TestMoneyLock_ADuplicateNumberFillNeverWaitsForAMoneyWrite(t *testing.T) {
 
 	held, resume, wDone := make(chan uint32, 1), make(chan struct{}), make(chan error, 1)
 	go func() {
-		w := command.NewApplyCreditHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewCreditApplicationRepository(pool, b.tx),
+		w := command.NewApplyCreditHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewTargetPartyReader(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
 			adapters.NewPaymentRepository(pool, b.tx), adapters.NewBillRepository(pool, b.tx),
 			pausingOpenings{Repository: b.openings, pauseAt: o2, held: held, resume: resume}, adapters.NewDebitNoteRepository(pool, b.tx),
 			time.Now, newApplicationID)

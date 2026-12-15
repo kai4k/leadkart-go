@@ -26,7 +26,7 @@ var (
 func newAppID() creditapplication.ID { return creditapplication.ID(newID()) }
 
 func (w *world) applyHandler() command.ApplyCreditHandler {
-	return command.NewApplyCreditHandler(w.uow, w.money, w.apps, w.payments, w.bills, w.openings, w.notes, clock, newAppID)
+	return command.NewApplyCreditHandler(w.uow, w.money, w.parties, w.apps, w.payments, w.bills, w.openings, w.notes, clock, newAppID)
 }
 
 // applyCmd applies credit of sup's source to lines on the business day (AppliedOn left to default).

@@ -25,3 +25,26 @@ SELECT EXISTS (
     AND    ((l.classid::bigint << 32) | l.objid::bigint)
            = hashtextextended('purchase.supplier_money:' || sqlc.arg('tenant_id')::uuid::text || ':' || sqlc.arg('supplier_id')::uuid::text, 0)
 )::boolean AS held;
+
+-- name: ListTargetSuppliers :many
+-- The supplier of each bill and opening payable a credit write names, in one read before any of them is locked, so a
+-- write under one supplier's money lock never locks another supplier's row (the lock rule's R2). A row's supplier is
+-- never written after its insert, so the read cannot be stale. One probe of the table's primary key per asked id
+-- (`id = x.id LIMIT 1`, exact: id is the key), the company checked outside the probe, as ListLeadContactsByIDs: written
+-- as `tenant_id = $1 AND id = ANY($2)` the planner read the ids as a bitmap over the company. Each asked id is taken
+-- once; an unknown or another company's id answers nothing.
+SELECT 'bill'::text AS target_kind, t.id, t.supplier_id
+FROM   (SELECT DISTINCT unnest(sqlc.arg('bill_ids')::uuid[]) AS id) x
+CROSS  JOIN LATERAL (SELECT b.id, b.tenant_id, b.supplier_id
+                     FROM   purchase.bills b
+                     WHERE  b.id = x.id
+                     LIMIT  1) t
+WHERE  t.tenant_id = sqlc.arg('tenant_id')::uuid
+UNION ALL
+SELECT 'opening'::text AS target_kind, t.id, t.supplier_id
+FROM   (SELECT DISTINCT unnest(sqlc.arg('opening_ids')::uuid[]) AS id) x
+CROSS  JOIN LATERAL (SELECT o.id, o.tenant_id, o.supplier_id
+                     FROM   purchase.opening_payables o
+                     WHERE  o.id = x.id
+                     LIMIT  1) t
+WHERE  t.tenant_id = sqlc.arg('tenant_id')::uuid;

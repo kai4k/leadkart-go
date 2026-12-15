@@ -65,14 +65,14 @@ type RecordPaymentHandler struct {
 }
 
 // NewRecordPaymentHandler wires the handler; now, newID and newAppID are required.
-func NewRecordPaymentHandler(uow pg.TenantUnitOfWork, money MoneyLocker, payments payment.Repository, apps creditapplication.Repository, bills bill.Repository, openings openingpayable.Repository, suppliers supplier.Repository, cash CashLedger, numbers docnumber.Allocator, now func() time.Time, newID func() payment.ID, newAppID func() creditapplication.ID) RecordPaymentHandler {
+func NewRecordPaymentHandler(uow pg.TenantUnitOfWork, money MoneyLocker, parties TargetPartyReader, payments payment.Repository, apps creditapplication.Repository, bills bill.Repository, openings openingpayable.Repository, suppliers supplier.Repository, cash CashLedger, numbers docnumber.Allocator, now func() time.Time, newID func() payment.ID, newAppID func() creditapplication.ID) RecordPaymentHandler {
 	if newID == nil || newAppID == nil {
 		panic("command: NewRecordPaymentHandler newID and newAppID required")
 	}
 	if now == nil {
 		panic("purchase: now is required")
 	}
-	return RecordPaymentHandler{uow: uow, money: money, payments: payments, apps: apps, settle: creditSettlement{bills: bills, openings: openings},
+	return RecordPaymentHandler{uow: uow, money: money, payments: payments, apps: apps, settle: creditSettlement{bills: bills, openings: openings, parties: parties},
 		suppliers: suppliers, cash: cash, numbers: numbers, now: now, newID: newID, newAppID: newAppID}
 }
 

@@ -51,12 +51,12 @@ type ApplyCreditHandler struct {
 }
 
 // NewApplyCreditHandler wires the handler; now and newID are required.
-func NewApplyCreditHandler(uow pg.TenantUnitOfWork, money MoneyLocker, apps creditapplication.Repository, payments payment.Repository, bills bill.Repository, openings openingpayable.Repository, notes debitnote.Repository, now func() time.Time, newID func() creditapplication.ID) ApplyCreditHandler {
+func NewApplyCreditHandler(uow pg.TenantUnitOfWork, money MoneyLocker, parties TargetPartyReader, apps creditapplication.Repository, payments payment.Repository, bills bill.Repository, openings openingpayable.Repository, notes debitnote.Repository, now func() time.Time, newID func() creditapplication.ID) ApplyCreditHandler {
 	if now == nil || newID == nil {
 		panic("command: NewApplyCreditHandler now and newID are required")
 	}
 	return ApplyCreditHandler{uow: uow, money: money, apps: apps, payments: payments, openings: openings, notes: notes,
-		settle: creditSettlement{bills: bills, openings: openings}, now: now, newID: newID}
+		settle: creditSettlement{bills: bills, openings: openings, parties: parties}, now: now, newID: newID}
 }
 
 // Handle applies the credit. Refusals: creditapplication.ErrInvalid (the lines' shape, an unknown source, applied

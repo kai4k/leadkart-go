@@ -20,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/app"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/command/commandtest"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill/billtest"
@@ -80,7 +81,7 @@ func newCreditRig(t *testing.T, perms ...string) *creditRig {
 	names := supplierNames{r.supplier: "Sun Remedies"}
 	a := app.Application{Now: clock,
 		Commands: app.Commands{
-			ApplyCredit:              command.NewApplyCreditHandler(passThrough{}, passThrough{}, r.apps, r.payments, r.bills, openings, notes, clock, newAppID),
+			ApplyCredit:              command.NewApplyCreditHandler(passThrough{}, passThrough{}, commandtest.FakeTargetParties{Bills: r.bills, Openings: openings}, r.apps, r.payments, r.bills, openings, notes, clock, newAppID),
 			ReverseCreditApplication: command.NewReverseCreditApplicationHandler(passThrough{}, passThrough{}, r.apps, r.payments, r.bills, openings, notes, clock, newAppID),
 			CancelPayment:            command.NewCancelPaymentHandler(passThrough{}, passThrough{}, r.apps, r.payments, r.bills, openings, clock, newAppID),
 		},

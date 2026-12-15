@@ -73,6 +73,7 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 	newChallanID := func() jobwork.ID { return jobwork.ID(ids.NewV7().String()) }
 	// the supplier's money lock: every write of a supplier's money takes it, and only it (owner 2026-12-15)
 	money := purchaseadapters.NewSupplierMoneyLock(pool)
+	parties := purchaseadapters.NewTargetPartyReader(pool, tx) // the suppliers of a credit write's targets, read before any is locked
 	newLedgerID := func() string { return ids.NewV7().String() }
 
 	app := purchaseapp.Application{
@@ -87,8 +88,8 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 			PostGoodsReceipt:         purchasecommand.NewPostGoodsReceiptHandler(tx, receipts, orders, suppliers, materials, catalogue, judge, numbers, limits, now, newReceiptID, newLedgerID),
 			PostBill:                 purchasecommand.NewPostBillHandler(tx, bills, receipts, orders, suppliers, company, numbers, limits, now, newBillID),
 			AcceptBillVariance:       purchasecommand.NewAcceptBillVarianceHandler(bills, now),
-			RecordPayment:            purchasecommand.NewRecordPaymentHandler(tx, money, payments, creditApplications, bills, openingPayables, suppliers, paymentReader, numbers, now, newPaymentID, newApplicationID),
-			ApplyCredit:              purchasecommand.NewApplyCreditHandler(tx, money, creditApplications, payments, bills, openingPayables, notes, now, newApplicationID),
+			RecordPayment:            purchasecommand.NewRecordPaymentHandler(tx, money, parties, payments, creditApplications, bills, openingPayables, suppliers, paymentReader, numbers, now, newPaymentID, newApplicationID),
+			ApplyCredit:              purchasecommand.NewApplyCreditHandler(tx, money, parties, creditApplications, payments, bills, openingPayables, notes, now, newApplicationID),
 			ReverseCreditApplication: purchasecommand.NewReverseCreditApplicationHandler(tx, money, creditApplications, payments, bills, openingPayables, notes, now, newApplicationID),
 			CancelPayment:            purchasecommand.NewCancelPaymentHandler(tx, money, creditApplications, payments, bills, openingPayables, now, newApplicationID),
 			FillOpeningPayableNumber: purchasecommand.NewFillOpeningPayableNumberHandler(openingPayables, now),

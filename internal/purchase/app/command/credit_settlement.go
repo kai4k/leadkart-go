@@ -34,20 +34,28 @@ import (
 //     [IssueDebitNoteHandler], [IssueDebitNoteOnReturnHandler], [FailDebitNoteHandler]. The supplier comes from the
 //     command, or from an unlocked read of a column that never changes (an application's party, a payment's or a
 //     note's supplier).
-//   - R2. A writer under P(S) locks only rows of S: a source or a target is read unlocked first and refused
-//     not_same_party when it is another supplier's ([creditSettlement.settleBill], [creditSettlement.settleOpening],
-//     [ApplyCreditHandler]). A row's supplier is never written after its insert (no statement sets it, and the opening
-//     guard trigger refuses it on an opening), so the read cannot be stale.
-//   - R3. M rows change money only under their supplier's P: the repositories check it on every change of a money
-//     column and refuse one made without it. The exception is a non-money write on an M row (a bill's review, an
-//     opening's number, a debit note's credit-note reference or its resend): it holds that one row and waits for
-//     nothing else.
+//   - R2. A writer under P(S) locks only rows of S: the source is read unlocked first ([ApplyCreditHandler]) and the
+//     targets' suppliers in one read ([TargetPartyReader], [creditSettlement.apply]), and a row of another supplier is
+//     refused not_same_party before its lock. A row's supplier is never written after its insert (no statement sets
+//     it, and the opening guard trigger refuses it on an opening), so the read cannot be stale.
+//   - R3. M rows change money only under their supplier's P: the repositories check it on every insert of a payment,
+//     a credit application or a debit note and on every change of a money column, and refuse one made without it. The
+//     exception is a non-money write on an M row (a bill's review, an opening's number, a debit note's credit-note
+//     reference or its resend): it holds that one row and waits for nothing else. The opening number fill makes sure
+//     of that: it refuses a number another opening of the supplier holds on that date from an unlocked read before it
+//     takes its row ([FillOpeningPayableNumberHandler]), so it never waits on the unique index for a money write that
+//     rewrote that other opening (the index stays the backstop).
 //   - R4. A money write takes its M rows in any order: its source and targets as the request names them, a row it
 //     already holds again without waiting (a cancellation whose payment has two applications against one bill).
+//   - R5. Nothing holding a P waits for an N. A money write's inserts name the supplier (a payment's, an application's,
+//     a debit note's foreign key) and take its foreign key's KEY SHARE on the supplier row; a supplier edit locks that
+//     row FOR NO KEY UPDATE, which KEY SHARE does not conflict with, so the insert never waits for the edit.
 //
-// A new row (a bill posted, an opening imported) is no other writer's to wait for: posting a bill and importing
-// openings take no P. A bulk writer that settles many of one supplier's documents (the import's "apply oldest first
-// for every party", plan 3) runs one transaction per supplier, each taking that supplier's P first: never two P at once.
+// Posting a bill and importing openings take no P: they only insert new rows. An insert changes no balance that
+// exists (each new row carries its own), and a money write sees the row only once its transaction has committed, so
+// there is no read of it to keep consistent and no row lock for anyone to wait on. A bulk writer that settles many of
+// one supplier's documents (the import's "apply oldest first for every party", plan 3) runs one transaction per
+// supplier, each taking that supplier's P first: never two P at once.
 //
 // # Why this cannot deadlock
 //
@@ -57,35 +65,64 @@ import (
 //   - A money writer waiting for a K (a payment's or a debit note's number) holds only its P (its rows come after the
 //     number), which only waits for a P can want: in no cycle either.
 //   - A writer under P(S) waiting for a row waits only for a row of S (R2), held either by itself (no wait) or by a
-//     non-money writer (R3), which waits for nothing and so is in no cycle.
+//     non-money writer (R3), which waits for nothing and so is in no cycle; it never waits for a supplier row (R5).
 //
-// So no money write is in a cycle; the writers of no money (receipts, orders, challans, a bill's posting) never wait
-// for a P or for a money writer and keep their own order. Two money writers of one supplier queue on its P; two
-// suppliers never wait for each other's money (adapters/money_lock_integration_test.go proves both).
+// So no money write is in a cycle; the writers of no money (receipts, orders, challans, a bill's posting, a supplier
+// edit) never wait for a P or for a money writer and keep their own order. Two money writers of one supplier queue on
+// its P; two suppliers never wait for each other's money (adapters/money_lock_integration_test.go proves both).
 type creditSettlement struct {
 	bills    bill.Repository
 	openings openingpayable.Repository
+	// parties reads the targets' suppliers before any is locked (R2); only apply needs it, a reversal's targets are
+	// always its application's party's
+	parties TargetPartyReader
 }
 
 // apply sets each line against its target, in the order the request names them: a bill counts it as debited when
-// the credit comes from a debit note (fromDebitNote), else as paid; an opening payable counts it as paid. A line is
-// refused with a [*settlement.LineError] carrying the line's index in the request:
+// the credit comes from a debit note (fromDebitNote), else as paid; an opening payable counts it as paid. The
+// targets' suppliers are read first, all in one read, so a target of another supplier is refused before any lock
+// (R2). A line is refused with a [*settlement.LineError] carrying the line's index in the request:
 //
-//   - a target of another supplier (refused before its lock, R2): target_id, [creditapplication.ErrNotSameParty];
+//   - a target that is not there: target_id, bill.ErrNotFound or openingpayable.ErrNotFound;
+//   - a target of another supplier: target_id, [creditapplication.ErrNotSameParty];
 //   - a bill held for review or owing nothing, an opening payable that is a credit (refused before its date is read)
 //     or owes nothing: target_id, [creditapplication.ErrTargetNotOpen] (a held bill answers this here, never
 //     bill.ErrNeedsReview);
 //   - applied before the target's bill date: target_id, [creditapplication.ErrAppliedBeforeDocument];
-//   - a target that is not there: target_id, bill.ErrNotFound or openingpayable.ErrNotFound;
 //   - more than the target owes: amount_paise, [creditapplication.ErrExceedsOutstanding] wrapping the target's own
 //     refusal (bill.ErrExceedsOutstanding, openingpayable.ErrExceedsOutstanding).
 func (s creditSettlement) apply(ctx context.Context, tid tenant.ID, partyID string, fromDebitNote bool, appliedOn time.Time, lines []creditapplication.Line, now time.Time) error {
-	for i, l := range lines {
-		var err error
+	if len(lines) == 0 {
+		return nil
+	}
+	var billIDs, openingIDs []string
+	for _, l := range lines {
 		if l.TargetKind == creditapplication.TargetOpening {
-			err = s.settleOpening(ctx, tid, partyID, appliedOn, i, l, now)
+			openingIDs = append(openingIDs, l.TargetID)
 		} else {
-			err = s.settleBill(ctx, tid, partyID, fromDebitNote, appliedOn, i, l, now)
+			billIDs = append(billIDs, l.TargetID)
+		}
+	}
+	billParties, openingParties, err := s.parties.TargetParties(ctx, tid, billIDs, openingIDs)
+	if err != nil {
+		return err
+	}
+	for i, l := range lines {
+		parties, notFound := billParties, bill.ErrNotFound
+		if l.TargetKind == creditapplication.TargetOpening {
+			parties, notFound = openingParties, openingpayable.ErrNotFound
+		}
+		supplierID, ok := parties[l.TargetID]
+		if !ok {
+			return &settlement.LineError{Index: i, Field: "target_id", Err: fmt.Errorf("%w: %s", notFound, l.TargetID)}
+		}
+		if err := sameParty(i, partyID, supplierID); err != nil {
+			return err
+		}
+		if l.TargetKind == creditapplication.TargetOpening {
+			err = s.settleOpening(ctx, tid, appliedOn, i, l, now)
+		} else {
+			err = s.settleBill(ctx, tid, fromDebitNote, appliedOn, i, l, now)
 		}
 		if err != nil {
 			return err
@@ -94,17 +131,9 @@ func (s creditSettlement) apply(ctx context.Context, tid tenant.ID, partyID stri
 	return nil
 }
 
-// settleBill sets line i against its bill under the bill's lock, once an unlocked read has shown the bill is the
-// party's (R2).
-func (s creditSettlement) settleBill(ctx context.Context, tid tenant.ID, partyID string, fromDebitNote bool, appliedOn time.Time, i int, l creditapplication.Line, now time.Time) error {
-	seen, err := s.bills.GetByID(ctx, tid, bill.ID(l.TargetID))
-	if err != nil {
-		return missingTarget(i, err, bill.ErrNotFound)
-	}
-	if err := sameParty(i, partyID, seen.SupplierID()); err != nil {
-		return err
-	}
-	err = s.bills.UpdateByID(ctx, tid, bill.ID(l.TargetID), func(b *bill.Bill) (bool, error) {
+// settleBill sets line i against its bill, the party's, under the bill's lock.
+func (s creditSettlement) settleBill(ctx context.Context, tid tenant.ID, fromDebitNote bool, appliedOn time.Time, i int, l creditapplication.Line, now time.Time) error {
+	err := s.bills.UpdateByID(ctx, tid, bill.ID(l.TargetID), func(b *bill.Bill) (bool, error) {
 		// bill.ApplyDebit does not look at the review, so the hold is checked here for every source
 		if b.Review() != bill.ReviewOK || b.Outstanding() <= 0 {
 			return false, &settlement.LineError{Index: i, Field: "target_id",
@@ -125,19 +154,11 @@ func (s creditSettlement) settleBill(ctx context.Context, tid tenant.ID, partyID
 	return missingTarget(i, err, bill.ErrNotFound)
 }
 
-// settleOpening sets line i against its opening payable under the entry's lock, once an unlocked read has shown the
-// entry is the party's (R2). A credit (open_paise below zero; an on-account payment always is one, by its CHECK) is a
-// source, never a target: it is refused target_not_open before its date is read. An entry that owes nothing any more
-// refuses the line itself.
-func (s creditSettlement) settleOpening(ctx context.Context, tid tenant.ID, partyID string, appliedOn time.Time, i int, l creditapplication.Line, now time.Time) error {
-	seen, err := s.openings.GetByID(ctx, tid, openingpayable.ID(l.TargetID))
-	if err != nil {
-		return missingTarget(i, err, openingpayable.ErrNotFound)
-	}
-	if err := sameParty(i, partyID, seen.SupplierID()); err != nil {
-		return err
-	}
-	err = s.openings.UpdateByID(ctx, tid, openingpayable.ID(l.TargetID), func(o *openingpayable.OpeningPayable) (bool, error) {
+// settleOpening sets line i against its opening payable, the party's, under the entry's lock. A credit (open_paise
+// below zero; an on-account payment always is one, by its CHECK) is a source, never a target: it is refused
+// target_not_open before its date is read. An entry that owes nothing any more refuses the line itself.
+func (s creditSettlement) settleOpening(ctx context.Context, tid tenant.ID, appliedOn time.Time, i int, l creditapplication.Line, now time.Time) error {
+	err := s.openings.UpdateByID(ctx, tid, openingpayable.ID(l.TargetID), func(o *openingpayable.OpeningPayable) (bool, error) {
 		if o.IsCredit() {
 			return false, &settlement.LineError{Index: i, Field: "target_id",
 				Err: fmt.Errorf("%w: opening payable %s is a credit (%s, %d open)", creditapplication.ErrTargetNotOpen, o.ID(), o.Kind(), o.OpenPaise())}

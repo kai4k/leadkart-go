@@ -24,6 +24,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/purchase/app"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/command/commandtest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill/billtest"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
@@ -92,7 +93,7 @@ func newPaymentRigAs(t *testing.T, operator string) *paymentRig {
 	r.supplier = sup.SupplierID.String()
 	newAppID := func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) }
 	r.s = server{log: slog.New(slog.NewTextHandler(io.Discard, nil)), a: app.Application{Now: clock, Commands: app.Commands{
-		RecordPayment: command.NewRecordPaymentHandler(inlineUoW{}, inlineUoW{}, r.payments, r.apps, r.bills, r.openings,
+		RecordPayment: command.NewRecordPaymentHandler(inlineUoW{}, inlineUoW{}, commandtest.FakeTargetParties{Bills: r.bills, Openings: r.openings}, r.payments, r.apps, r.bills, r.openings,
 			suppliers, nil, oneNumber{}, clock, func() payment.ID { return payment.ID(uuid.NewString()) }, newAppID),
 		CancelPayment: command.NewCancelPaymentHandler(inlineUoW{}, inlineUoW{}, r.apps, r.payments, r.bills, r.openings, clock, newAppID),
 	}}}
