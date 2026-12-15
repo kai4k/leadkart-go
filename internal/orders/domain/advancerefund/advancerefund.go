@@ -12,12 +12,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/validate"
 )
 
 // Sentinels.
@@ -89,12 +89,12 @@ func New(in NewInput) (*Refund, error) {
 	for _, f := range [...]struct{ name, v string }{
 		{"id", in.ID.String()}, {"tenant_id", in.TenantID.String()}, {"customer_lead_id", in.CustomerLeadID}, {"receipt_id", in.ReceiptID.String()},
 	} {
-		if err := validate.UUID(ErrInvalid, f.name, f.v); err != nil {
+		if err := fieldcheck.UUID(ErrInvalid, f.name, f.v); err != nil {
 			return nil, err
 		}
 	}
 	if in.OrderID != "" {
-		if err := validate.UUID(ErrInvalid, "order_id", in.OrderID); err != nil {
+		if err := fieldcheck.UUID(ErrInvalid, "order_id", in.OrderID); err != nil {
 			return nil, err
 		}
 	}
@@ -104,22 +104,22 @@ func New(in NewInput) (*Refund, error) {
 	if !in.Method.IsValid() || in.Method == payment.MethodOrderTransfer {
 		return nil, fmt.Errorf("%w: method %q is not a way to pay money back", ErrInvalid, in.Method)
 	}
-	if err := validate.Positive(ErrInvalid, "amount_paise", in.AmountPaise); err != nil {
+	if err := fieldcheck.Positive(ErrInvalid, "amount_paise", in.AmountPaise); err != nil {
 		return nil, err
 	}
 	if err := in.Author.Check(ErrInvalid); err != nil {
 		return nil, err
 	}
-	ref, err := validate.Text(ErrInvalid, "reference", in.Reference, MaxReferenceChars, true)
+	ref, err := fieldcheck.Text(ErrInvalid, "reference", in.Reference, MaxReferenceChars, true)
 	if err != nil {
 		return nil, err
 	}
-	notes, err := validate.Text(ErrInvalid, "notes", in.Notes, MaxNotesChars, true)
+	notes, err := fieldcheck.Text(ErrInvalid, "notes", in.Notes, MaxNotesChars, true)
 	if err != nil {
 		return nil, err
 	}
 	r := &Refund{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, customerLeadID: in.CustomerLeadID, receiptID: in.ReceiptID,
-		orderID: in.OrderID, amount: in.AmountPaise, method: in.Method, reference: ref, notes: notes, paidOn: calendarDate(in.PaidOn),
+		orderID: in.OrderID, amount: in.AmountPaise, method: in.Method, reference: ref, notes: notes, paidOn: fieldcheck.CalendarDate(in.PaidOn),
 		createdAt: in.Now.UTC(), author: in.Author}
 	r.recordEvent(Refunded{RefundID: r.id, TenantID: r.tenantID, CustomerLeadID: r.customerLeadID, ReceiptID: r.receiptID,
 		OrderID: r.orderID, AmountPaise: r.amount, Method: r.method, At: r.createdAt})
@@ -142,34 +142,28 @@ func NewReversal(of *Refund, reason string, author creditapplication.Author, on,
 	if of.reversedByID != "" {
 		return nil, fmt.Errorf("%w: %s by %s", ErrAlreadyReversed, of.id, of.reversedByID)
 	}
-	reason, err := validate.Text(ErrInvalid, "reason", reason, MaxReasonChars, false)
+	reason, err := fieldcheck.Text(ErrInvalid, "reason", reason, MaxReasonChars, false)
 	if err != nil {
 		return nil, err
 	}
 	if err := author.Check(ErrInvalid); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "id", id.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "id", id.String()); err != nil {
 		return nil, err
 	}
 	if on.IsZero() || now.IsZero() {
 		return nil, fmt.Errorf("%w: paid_on and now are required", ErrInvalid)
 	}
-	if calendarDate(on).Before(calendarDate(of.paidOn)) {
-		return nil, fmt.Errorf("%w: a reversal on %s is before the refund's day %s", ErrInvalid, calendarDate(on).Format(time.DateOnly), of.paidOn.Format(time.DateOnly))
+	if fieldcheck.CalendarDate(on).Before(fieldcheck.CalendarDate(of.paidOn)) {
+		return nil, fmt.Errorf("%w: a reversal on %s is before the refund's day %s", ErrInvalid, fieldcheck.CalendarDate(on).Format(time.DateOnly), of.paidOn.Format(time.DateOnly))
 	}
 	r := &Refund{id: id, tenantID: of.tenantID, customerLeadID: of.customerLeadID, receiptID: of.receiptID, orderID: of.orderID,
-		amount: of.amount, method: of.method, reference: of.reference, paidOn: calendarDate(on), reversesID: of.id, reason: reason,
+		amount: of.amount, method: of.method, reference: of.reference, paidOn: fieldcheck.CalendarDate(on), reversesID: of.id, reason: reason,
 		createdAt: now.UTC(), author: author}
 	r.recordEvent(Reversed{RefundID: of.id, ReversalID: id, TenantID: r.tenantID, CustomerLeadID: r.customerLeadID, ReceiptID: r.receiptID,
 		OrderID: r.orderID, AmountPaise: r.amount, Reason: reason, At: r.createdAt})
 	return r, nil
-}
-
-// calendarDate is t's wall-clock date at midnight UTC (the storage of a `date`).
-func calendarDate(t time.Time) time.Time {
-	y, m, d := t.Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
 
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].

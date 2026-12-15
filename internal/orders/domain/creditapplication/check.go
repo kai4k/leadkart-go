@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 )
 
@@ -39,9 +40,9 @@ func CheckLines(src Source, balances map[DocRef]Balance, lines []Line, appliedOn
 	if src.PartyID == "" {
 		return fmt.Errorf("%w: the source %s %s has no customer", ErrNotSameParty, src.Kind, src.ID)
 	}
-	on := calendarDate(appliedOn)
-	if on.Before(calendarDate(src.DocumentDate)) {
-		return fmt.Errorf("%w: %s is dated %s", ErrAppliedBeforeDocument, src.ID, calendarDate(src.DocumentDate).Format(time.DateOnly))
+	on := fieldcheck.CalendarDate(appliedOn)
+	if on.Before(fieldcheck.CalendarDate(src.DocumentDate)) {
+		return fmt.Errorf("%w: %s is dated %s", ErrAppliedBeforeDocument, src.ID, fieldcheck.CalendarDate(src.DocumentDate).Format(time.DateOnly))
 	}
 	var sum int64
 	for i, l := range lines {
@@ -53,7 +54,7 @@ func CheckLines(src Source, balances map[DocRef]Balance, lines []Line, appliedOn
 			return &settlement.LineError{Index: i, Field: "target_id", Err: ErrNotSameParty}
 		case b.OutstandingPaise < 1 || b.OnAccount:
 			return &settlement.LineError{Index: i, Field: "target_id", Err: ErrTargetNotOpen}
-		case on.Before(calendarDate(b.DocumentDate)):
+		case on.Before(fieldcheck.CalendarDate(b.DocumentDate)):
 			return &settlement.LineError{Index: i, Field: "target_id", Err: ErrAppliedBeforeDocument}
 		case l.AmountPaise > b.OutstandingPaise:
 			return &settlement.LineError{Index: i, Field: "amount_paise", Err: ErrExceedsOutstanding}

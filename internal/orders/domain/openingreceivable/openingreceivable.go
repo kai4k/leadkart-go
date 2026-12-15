@@ -26,6 +26,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -177,10 +178,10 @@ func build(in NewInput) (*OpeningReceivable, error) {
 	if in.TermsDays < 0 || in.TermsDays > MaxTermsDays {
 		return nil, fmt.Errorf("%w: terms are 0 to %d days", ErrInvalid, MaxTermsDays)
 	}
-	billDate := calendarDate(in.BillDate)
+	billDate := fieldcheck.CalendarDate(in.BillDate)
 	dueOn := billDate.AddDate(0, 0, in.TermsDays)
 	if !in.DueOn.IsZero() {
-		dueOn = calendarDate(in.DueOn)
+		dueOn = fieldcheck.CalendarDate(in.DueOn)
 	}
 	if dueOn.Before(billDate) {
 		return nil, fmt.Errorf("%w: due_on %s is before bill_date %s", ErrInvalid, dueOn.Format(time.DateOnly), billDate.Format(time.DateOnly))
@@ -224,12 +225,6 @@ func checkAuthor(actor membership.ID, operatorPersonID string) error {
 		return fmt.Errorf("%w: the author must be a uuid", ErrInvalid)
 	}
 	return nil
-}
-
-// calendarDate is t's wall-clock date at midnight UTC (the storage of a `date`).
-func calendarDate(t time.Time) time.Time {
-	y, m, d := t.Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
 
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].

@@ -24,10 +24,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
-	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
 // Sentinels.
@@ -135,7 +135,7 @@ func build(in NewInput) (*OpeningPayable, error) {
 		{"id", in.ID.String()}, {"tenant_id", in.TenantID.String()}, {"supplier_id", in.SupplierID},
 		{"import_id", in.ImportID},
 	} {
-		if err := validate.UUID(ErrInvalid, f.name, f.v); err != nil {
+		if err := fieldcheck.UUID(ErrInvalid, f.name, f.v); err != nil {
 			return nil, err
 		}
 	}
@@ -148,7 +148,7 @@ func build(in NewInput) (*OpeningPayable, error) {
 	if err := checkOnAccount(in); err != nil {
 		return nil, err
 	}
-	number, err := validate.Text(ErrInvalid, "number", in.Number, MaxNumberChars, true)
+	number, err := fieldcheck.Text(ErrInvalid, "number", in.Number, MaxNumberChars, true)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +205,7 @@ func checkAuthor(actor membership.ID, operatorPersonID string) error {
 	if author == "" {
 		author = operatorPersonID
 	}
-	return validate.UUID(ErrInvalid, "author", author)
+	return fieldcheck.UUID(ErrInvalid, "author", author)
 }
 
 // calendarDate is t's wall-clock date at midnight UTC (the storage of a `date`).
@@ -226,7 +226,7 @@ func (o *OpeningPayable) ApplyPayment(amount int64, now time.Time) error {
 	if o.kind == KindOnAccount || o.outstanding <= 0 {
 		return fmt.Errorf("%w: opening payable %s owes nothing (%s, %d outstanding)", creditapplication.ErrTargetNotOpen, o.id, o.kind, o.outstanding)
 	}
-	if err := validate.Positive(ErrInvalid, "amount_paise", amount); err != nil {
+	if err := fieldcheck.Positive(ErrInvalid, "amount_paise", amount); err != nil {
 		return err
 	}
 	if amount > o.outstanding {
@@ -486,7 +486,7 @@ func (o *OpeningPayable) FillNumber(number string, now time.Time) (changed bool,
 	if o.kind != KindBill {
 		return false, fmt.Errorf("%w: %s is a %s", ErrNotABill, o.id, o.kind)
 	}
-	number, err = validate.Text(ErrInvalid, "number", number, MaxNumberChars, false)
+	number, err = fieldcheck.Text(ErrInvalid, "number", number, MaxNumberChars, false)
 	if err != nil {
 		return false, err
 	}

@@ -15,12 +15,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/validate"
 )
 
 // Sentinels.
@@ -167,10 +167,10 @@ func New(in NewInput) (*Receipt, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r.reference, err = validate.Text(ErrInvalid, "reference", in.Reference, MaxReferenceChars, true); err != nil {
+	if r.reference, err = fieldcheck.Text(ErrInvalid, "reference", in.Reference, MaxReferenceChars, true); err != nil {
 		return nil, err
 	}
-	if r.notes, err = validate.Text(ErrInvalid, "notes", in.Notes, MaxNotesChars, true); err != nil {
+	if r.notes, err = fieldcheck.Text(ErrInvalid, "notes", in.Notes, MaxNotesChars, true); err != nil {
 		return nil, err
 	}
 	r.method, r.earmark = in.Method, EarmarkNone
@@ -178,7 +178,7 @@ func New(in NewInput) (*Receipt, error) {
 		if in.AppliedPaise != 0 {
 			return nil, fmt.Errorf("%w: %d applied", ErrEarmarkTakesNoApplications, in.AppliedPaise)
 		}
-		if err := validate.UUID(ErrInvalid, "order_id", in.OrderID); err != nil {
+		if err := fieldcheck.UUID(ErrInvalid, "order_id", in.OrderID); err != nil {
 			return nil, err
 		}
 		r.orderID, r.earmark = in.OrderID, EarmarkPending
@@ -199,10 +199,10 @@ func NewTransfer(in TransferInput) (*Receipt, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "from_order_id", in.FromOrderID); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "from_order_id", in.FromOrderID); err != nil {
 		return nil, err
 	}
-	if r.reference, err = validate.Text(ErrInvalid, "order_number", in.OrderNumber, MaxReferenceChars, false); err != nil {
+	if r.reference, err = fieldcheck.Text(ErrInvalid, "order_number", in.OrderNumber, MaxReferenceChars, false); err != nil {
 		return nil, err
 	}
 	r.method, r.fromOrderID, r.earmark, r.onAccount = payment.MethodOrderTransfer, in.FromOrderID, EarmarkNone, in.AmountPaise
@@ -215,19 +215,18 @@ func base(id ID, tid tenant.ID, seq int64, customer string, amount int64, receiv
 	for _, f := range [...]struct{ name, v string }{
 		{"id", id.String()}, {"tenant_id", tid.String()}, {"customer_lead_id", customer}, {"created_by", by.String()},
 	} {
-		if err := validate.UUID(ErrInvalid, f.name, f.v); err != nil {
+		if err := fieldcheck.UUID(ErrInvalid, f.name, f.v); err != nil {
 			return nil, err
 		}
 	}
 	if seq <= 0 || receivedOn.IsZero() || now.IsZero() {
 		return nil, fmt.Errorf("%w: number_seq, received_on and now are required", ErrInvalid)
 	}
-	if err := validate.Positive(ErrInvalid, "amount_paise", amount); err != nil {
+	if err := fieldcheck.Positive(ErrInvalid, "amount_paise", amount); err != nil {
 		return nil, err
 	}
-	y, m, d := receivedOn.Date()
 	return &Receipt{id: id, tenantID: tid, numberSeq: seq, customerLeadID: customer, amount: amount,
-		receivedOn: time.Date(y, m, d, 0, 0, 0, 0, time.UTC), createdAt: now.UTC(), createdBy: by}, nil
+		receivedOn: fieldcheck.CalendarDate(receivedOn), createdAt: now.UTC(), createdBy: by}, nil
 }
 
 func (r *Receipt) recordRecorded() {
@@ -358,7 +357,7 @@ func (r *Receipt) Cancel(reason string, by creditapplication.Author, now time.Ti
 	case r.onAccount != r.amount:
 		return fmt.Errorf("%w: %d of %d is applied: reverse its applications first", ErrInvalid, r.amount-r.onAccount, r.amount)
 	}
-	reason, err := validate.Text(ErrInvalid, "reason", reason, MaxCancelReasonChars, false)
+	reason, err := fieldcheck.Text(ErrInvalid, "reason", reason, MaxCancelReasonChars, false)
 	if err != nil {
 		return err
 	}
