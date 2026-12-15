@@ -1,6 +1,6 @@
 // opening_payable_repository_pg.go — the pgx/sqlc-backed [openingpayable.Repository] (migration
 // 20261210040002). A chunk of openings is one multi-row insert (ADR 0080: unnest, never COPY); the row is
-// its own payables projection, so a payment's allocation settles it under its row lock.
+// its own payables projection, so a credit application settles it under the supplier's money lock and its row lock.
 
 package adapters
 
@@ -146,22 +146,32 @@ func (r *OpeningPayableRepository) GetByID(ctx context.Context, tenantID tenant.
 // UpdateByID satisfies [openingpayable.Repository]: the row locked FOR UPDATE, the mutator run, the
 // settlement and the number (a bill's missing one, filled once) written when it asks to. It joins the
 // caller's transaction (a payment's). A filled number another bill of the supplier holds on that date
-// (uq_purchase_opening_payables_bill) is [openingpayable.ErrDuplicate].
+// (uq_purchase_opening_payables_bill) is [openingpayable.ErrDuplicate]. The row lock keeps the number's fill and a
+// write of the settlement from losing each other's change; a change of the settlement (paid, applied, outstanding) is
+// refused unless the transaction holds the supplier's money lock ([ErrMoneyLockNotHeld]).
 func (r *OpeningPayableRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id openingpayable.ID, mutator func(*openingpayable.OpeningPayable) (bool, error)) error {
 	key, err := openingPayableKey(tenantID, id)
 	if err != nil {
 		return err
 	}
+	var before openingMoney
 	return runInTxUpdate(ctx, r.tx, tenantID,
 		func(ctx context.Context, tx pgx.Tx) (*openingpayable.OpeningPayable, error) {
 			row, lerr := r.q.WithTx(tx).GetOpeningPayableForUpdate(ctx, db.GetOpeningPayableForUpdateParams(key))
 			if lerr != nil {
 				return nil, openingPayableLookupErr(lerr)
 			}
-			return openingPayableFromRow(row), nil
+			o := openingPayableFromRow(row)
+			before = moneyOfOpening(o)
+			return o, nil
 		},
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, o *openingpayable.OpeningPayable) error {
+			if moneyOfOpening(o) != before {
+				if merr := requireMoneyLock(ctx, r.q.WithTx(tx), tenantID, o.SupplierID()); merr != nil {
+					return merr
+				}
+			}
 			perr := r.q.WithTx(tx).UpdateOpeningPayable(ctx, db.UpdateOpeningPayableParams{
 				PaidPaise: o.PaidPaise(), AppliedPaise: o.AppliedPaise(), OutstandingPaise: o.OutstandingPaise(), Number: o.Number(), Version: o.Version(),
 				UpdatedAt: pgconv.PgRequiredTimestamp(o.UpdatedAt()), TenantID: key.TenantID, ID: key.ID,
@@ -174,6 +184,13 @@ func (r *OpeningPayableRepository) UpdateByID(ctx context.Context, tenantID tena
 			}
 			return nil
 		})
+}
+
+// openingMoney is what of an opening payable is its supplier's money: its settlement.
+type openingMoney struct{ paid, applied, outstanding int64 }
+
+func moneyOfOpening(o *openingpayable.OpeningPayable) openingMoney {
+	return openingMoney{paid: o.PaidPaise(), applied: o.AppliedPaise(), outstanding: o.OutstandingPaise()}
 }
 
 type openingPayableKeyOf struct{ TenantID, ID pgtype.UUID }

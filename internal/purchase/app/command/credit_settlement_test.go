@@ -2,7 +2,6 @@ package command_test
 
 import (
 	"context"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -11,12 +10,24 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
 )
 
-// lockLog records the order rows are locked in (their UpdateByID calls).
+// lockLog records the locks a write takes, in order: the supplier's money lock ("money <supplier>") and the rows
+// (their UpdateByID calls).
 type lockLog struct{ locks []string }
+
+// recordingMoneyLock is the supplier's money lock, in memory: it records each lock in log.
+type recordingMoneyLock struct{ log *lockLog }
+
+func (l recordingMoneyLock) LockMoney(_ context.Context, _ tenant.ID, supplierID string) error {
+	l.log.locks = append(l.log.locks, "money "+supplierID)
+	return nil
+}
+
+var _ command.MoneyLocker = recordingMoneyLock{}
 
 type recordingPayments struct {
 	payment.Repository
@@ -48,34 +59,35 @@ func (r recordingOpenings) UpdateByID(ctx context.Context, tid tenant.ID, id ope
 	return r.Repository.UpdateByID(ctx, tid, id, fn)
 }
 
-// The source is locked first, then the targets in the one settlement order: the bills before the opening
-// payables, each kind by id (bytewise), whatever order the request names them in.
-func TestApplyCredit_LocksTargetsInSettlementOrder(t *testing.T) {
+// recordingApply is the apply handler over w's repositories, every lock recorded in log.
+func (w *world) recordingApply(log *lockLog) command.ApplyCreditHandler {
+	return command.NewApplyCreditHandler(w.uow, recordingMoneyLock{log}, w.apps, recordingPayments{w.payments, log}, recordingBills{w.bills, log},
+		recordingOpenings{w.openings, log}, recordingNotes{w.notes, log}, clock, newAppID)
+}
+
+// One lock per supplier: the party's money lock first, then the source, then the targets in the order the request
+// names them. No row order is needed: only one money write of a supplier runs at a time.
+func TestApplyCredit_LocksTheSupplierThenItsRowsInRequestOrder(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	sup := newID()
-	ids := []string{newID(), newID(), newID()}
-	slices.Sort(ids)
-	// the opening has the smallest id: the kind ranks before the id
-	o1 := w.openingOf(sup, openingpayable.KindBill, 9000, ids[0])
-	b2 := w.openBillOf(sup, 9000, bill.ReviewOK, ids[1])
-	b9 := w.openBillOf(sup, 9000, bill.ReviewOK, ids[2])
+	o1 := w.openingOf(sup, openingpayable.KindBill, 9000, "")
+	b2 := w.openBillOf(sup, 9000, bill.ReviewOK, "")
+	b9 := w.openBillOf(sup, 9000, bill.ReviewOK, "")
 	p := w.advance(sup, 10000)
 	log := &lockLog{}
-	h := command.NewApplyCreditHandler(w.uow, w.apps, recordingPayments{w.payments, log}, recordingBills{w.bills, log},
-		recordingOpenings{w.openings, log}, w.notes, clock, newAppID)
 
-	require.NoError(t, h.Handle(t.Context(), w.applyCmd(sup, creditapplication.SourcePayment, p.String(),
+	require.NoError(t, w.recordingApply(log).Handle(t.Context(), w.applyCmd(sup, creditapplication.SourcePayment, p.String(),
 		toOpening(o1.String(), 1000), toBill(b9.String(), 1000), toBill(b2.String(), 1000))))
 
-	require.Equal(t, []string{"payment " + p.String(), "bill " + b2.String(), "bill " + b9.String(), "opening " + o1.String()}, log.locks)
+	require.Equal(t, []string{"money " + sup, "payment " + p.String(), "opening " + o1.String(), "bill " + b9.String(), "bill " + b2.String()}, log.locks)
 }
 
-// A credit opening (an on-account payment, or an entry imported below zero) holds credit by columns that never
-// change, so it is never a target: named as one it is refused target_not_open from an unlocked read and never
-// locked, ahead of its date (named with an applied_on before it, it still answers target_not_open). Only a row the
-// request can use as a target joins the lock order after the source.
-func TestApplyCredit_ACreditOpeningNamedAsATargetIsNeverLocked(t *testing.T) {
+// A credit opening (an on-account payment, or an entry imported below zero) is never a target: named as one it is
+// refused target_not_open, ahead of its date (named with an applied_on before it, it still answers target_not_open).
+// It is judged under its row lock, which the supplier's lock makes safe (the transaction's rollback is the
+// integration tests' to prove).
+func TestApplyCredit_ACreditOpeningNamedAsATargetIsRefused(t *testing.T) {
 	t.Parallel()
 	for name, kind := range map[string]openingpayable.Kind{
 		"an on-account payment": openingpayable.KindOnAccount,
@@ -88,17 +100,123 @@ func TestApplyCredit_ACreditOpeningNamedAsATargetIsNeverLocked(t *testing.T) {
 			credit := w.openingOn(sup, kind, -3000, "", creditToday)
 			b := w.openBillOf(sup, 9000, bill.ReviewOK, "")
 			p := w.advance(sup, 10000)
-			log := &lockLog{}
-			h := command.NewApplyCreditHandler(w.uow, w.apps, recordingPayments{w.payments, log}, recordingBills{w.bills, log},
-				recordingOpenings{w.openings, log}, w.notes, clock, newAppID)
 			cmd := w.applyCmd(sup, creditapplication.SourcePayment, p.String(), toBill(b.String(), 1000), toOpening(credit.String(), 1000))
 			cmd.AppliedOn = creditToday.AddDate(0, 0, -1) // before the credit's own date: the class answers first
 
-			err := h.Handle(t.Context(), cmd)
+			err := w.applyHandler().Handle(t.Context(), cmd)
 
-			require.NotContains(t, log.locks, "opening "+credit.String(), "a credit opening is never locked as a target")
 			requireLineError(t, err, 1, "target_id", creditapplication.ErrTargetNotOpen)
-			require.Equal(t, []string{"payment " + p.String(), "bill " + b.String()}, log.locks)
 		})
 	}
+}
+
+// A write under one supplier's lock never locks a row of another supplier: a source or a target of another supplier
+// is refused not_same_party from an unlocked read (a row's supplier never changes). Were it locked, two writers each
+// naming the other's row would wait for each other.
+func TestApplyCredit_ARowOfAnotherSupplierIsNeverLocked(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// arrange answers the command, of sup, naming a row of other; and the locks taken before the refusal
+		arrange func(w *world, sup, other string) (command.ApplyCreditCommand, []string)
+		index   int // the refused line; -1 is the source
+	}{
+		{name: "the source", index: -1, arrange: func(w *world, sup, other string) (command.ApplyCreditCommand, []string) {
+			p := w.advance(other, 10000)
+			b := w.openBillOf(sup, 9000, bill.ReviewOK, "")
+			return w.applyCmd(sup, creditapplication.SourcePayment, p.String(), toBill(b.String(), 1000)), []string{"money " + sup}
+		}},
+		{name: "a bill", index: 1, arrange: func(w *world, sup, other string) (command.ApplyCreditCommand, []string) {
+			p := w.advance(sup, 10000)
+			mine, theirs := w.openBillOf(sup, 9000, bill.ReviewOK, ""), w.openBillOf(other, 9000, bill.ReviewOK, "")
+			return w.applyCmd(sup, creditapplication.SourcePayment, p.String(), toBill(mine.String(), 1000), toBill(theirs.String(), 1000)),
+				[]string{"money " + sup, "payment " + p.String(), "bill " + mine.String()}
+		}},
+		{name: "an opening bill", index: 0, arrange: func(w *world, sup, other string) (command.ApplyCreditCommand, []string) {
+			p := w.advance(sup, 10000)
+			theirs := w.openingOf(other, openingpayable.KindBill, 9000, "")
+			return w.applyCmd(sup, creditapplication.SourcePayment, p.String(), toOpening(theirs.String(), 1000)),
+				[]string{"money " + sup, "payment " + p.String()}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			sup := newID()
+			cmd, want := tc.arrange(w, sup, newID())
+			log := &lockLog{}
+
+			err := w.recordingApply(log).Handle(t.Context(), cmd)
+
+			if tc.index < 0 {
+				require.ErrorIs(t, err, creditapplication.ErrNotSameParty)
+			} else {
+				requireLineError(t, err, tc.index, "target_id", creditapplication.ErrNotSameParty)
+			}
+			require.Equal(t, want, log.locks)
+		})
+	}
+}
+
+// A payment entered with its applications takes its supplier's money lock first, then each target in the order the
+// request names them.
+func TestRecordPayment_LocksTheSupplierFirst(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.manufacturer(gstinKA)
+	o := w.openingOf(sup.String(), openingpayable.KindBill, 9000, "")
+	b := w.openBillOf(sup.String(), 9000, bill.ReviewOK, "")
+	log := &lockLog{}
+	h := command.NewRecordPaymentHandler(w.uow, recordingMoneyLock{log}, w.payments, w.apps, recordingBills{w.bills, log}, recordingOpenings{w.openings, log},
+		w.suppliers, fakeCash{}, w.nums, clock, func() payment.ID { return payment.ID(newID()) }, newAppID)
+	cmd := w.pay(sup, 5000, payment.MethodNEFT, toOpening(o.String(), 2000), toBill(b.String(), 3000))
+	cmd.PaidOn = creditToday
+
+	_, err := h.Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	require.Equal(t, []string{"money " + sup.String(), "opening " + o.String(), "bill " + b.String()}, log.locks)
+}
+
+// A debit note takes its supplier's money lock before the bill whose outstanding it lowers.
+func TestIssueDebitNote_LocksTheSupplierFirst(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, b := w.billed()
+	log := &lockLog{}
+	h := command.NewIssueDebitNoteHandler(w.uow, recordingMoneyLock{log}, w.notes, recordingBills{w.bills, log}, w.receipts, w.suppliers,
+		fakeCompany{state: "29"}, w.quarantine, w.nums, clock, func() debitnote.ID { return debitnote.ID(newID()) })
+
+	_, err := h.Handle(t.Context(), command.IssueDebitNoteCommand{TenantID: w.tenantID, Actor: w.actor, SupplierID: sup.String(), BillID: b.String(),
+		Reason: debitnote.ReasonShort, Lines: []command.DebitNoteLine{{BillLineNo: 1, Qty: 2}}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"money " + sup.String(), "bill " + b.String()}, log.locks)
+}
+
+// Inventory's answers to a goods return move money (a note naming no bill gains its credit when issued; a failed
+// note gives its bill the debit back), so each takes the note's supplier's money lock before the note.
+func TestDebitNoteOutcomes_LockTheSupplierFirst(t *testing.T) {
+	t.Parallel()
+	t.Run("issued", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		id, _ := w.returnedNote()
+		sup := w.notes.Notes[id].SupplierID()
+		log := &lockLog{}
+		h := command.NewIssueDebitNoteOnReturnHandler(w.uow, recordingMoneyLock{log}, recordingNotes{w.notes, log}, clock)
+
+		require.NoError(t, h.Handle(t.Context(), command.IssueDebitNoteOnReturnCommand{TenantID: w.tenantID, NoteID: id}))
+		require.Equal(t, []string{"money " + sup, "note " + id.String()}, log.locks)
+	})
+	t.Run("failed", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		id, b := w.returnedNote()
+		sup := w.notes.Notes[id].SupplierID()
+		log := &lockLog{}
+		h := command.NewFailDebitNoteHandler(w.uow, recordingMoneyLock{log}, recordingNotes{w.notes, log}, recordingBills{w.bills, log}, clock)
+
+		require.NoError(t, h.Handle(t.Context(), command.FailDebitNoteCommand{TenantID: w.tenantID, NoteID: id,
+			Failure: debitnote.Failure{Code: debitnote.FailureNotQuarantined, BatchID: w.batchOf(b)}}))
+		require.Equal(t, []string{"money " + sup, "note " + id.String(), "bill " + b.String()}, log.locks)
+	})
 }

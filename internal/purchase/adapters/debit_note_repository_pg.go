@@ -96,22 +96,31 @@ func (r *DebitNoteRepository) GetByID(ctx context.Context, tenantID tenant.ID, i
 }
 
 // UpdateByID row-locks the note, runs mutator and persists what moved (the supplier's credit-note number, the
-// saga's status, the credit not yet applied) with its events.
+// saga's status, the credit not yet applied) with its events. The row lock keeps a write of the note's reference or
+// status and a write of its money from losing each other's change; a change of its credit not yet applied is refused
+// unless the transaction holds the supplier's money lock ([ErrMoneyLockNotHeld]).
 func (r *DebitNoteRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id debitnote.ID, mutator func(*debitnote.DebitNote) (bool, error)) error {
 	uid, err := parseID("debit note id", id.String())
 	if err != nil {
 		return err
 	}
+	var unappliedBefore int64
 	return runInTxUpdate(ctx, r.tx, tenantID,
 		func(ctx context.Context, tx pgx.Tx) (*debitnote.DebitNote, error) {
 			row, lerr := r.q.WithTx(tx).GetDebitNoteByIDForUpdate(ctx, pgconv.PgUUID(uid))
 			if lerr != nil {
 				return nil, debitNoteLookupErr(lerr)
 			}
+			unappliedBefore = row.UnappliedPaise
 			return rowToDebitNote(row)
 		},
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, d *debitnote.DebitNote) error {
+			if d.UnappliedPaise() != unappliedBefore {
+				if merr := requireMoneyLock(ctx, r.q.WithTx(tx), tenantID, d.SupplierID()); merr != nil {
+					return merr
+				}
+			}
 			if perr := r.q.WithTx(tx).UpdateDebitNote(ctx, db.UpdateDebitNoteParams{
 				ID: pgconv.PgUUID(uid), SupplierCreditRef: d.SupplierCreditRef(), Version: d.Version(), Status: string(d.Status()),
 				FailureCode: string(d.Failure().Code), FailureBatchID: d.Failure().BatchID, FailedAt: pgconv.PgTimestamp(d.FailedAt()),

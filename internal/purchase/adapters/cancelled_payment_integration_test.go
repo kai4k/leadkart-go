@@ -7,6 +7,7 @@
 package adapters_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -32,8 +33,10 @@ func TestCancelledPayment_CountsInNoStatement(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, payments.Add(ctx, p))
 		if cancelled {
-			require.NoError(t, payments.UpdateByID(ctx, b.tid, p.ID(), func(p *payment.Payment) (bool, error) {
-				return true, p.Cancel("keyed twice", creditapplication.Author{MembershipID: b.actor}, creditNow())
+			require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
+				return payments.UpdateByID(ctx, b.tid, p.ID(), func(p *payment.Payment) (bool, error) {
+					return true, p.Cancel("keyed twice", creditapplication.Author{MembershipID: b.actor}, creditNow())
+				})
 			}))
 		}
 		return p.ID().String()
@@ -61,8 +64,10 @@ func TestCancelledPayment_StaysInTheListMarkedCancelled(t *testing.T) {
 	standing := b.paid(b.supplier, 1, 3_000, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
 	cancelled := b.paid(b.supplier, 2, 5_000, time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC))
 	at := creditNow()
-	require.NoError(t, adapters.NewPaymentRepository(purchasePool(t), b.tx).UpdateByID(ctx, b.tid, cancelled, func(p *payment.Payment) (bool, error) {
-		return true, p.Cancel("keyed twice", creditapplication.Author{MembershipID: b.actor}, at)
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
+		return adapters.NewPaymentRepository(purchasePool(t), b.tx).UpdateByID(ctx, b.tid, cancelled, func(p *payment.Payment) (bool, error) {
+			return true, p.Cancel("keyed twice", creditapplication.Author{MembershipID: b.actor}, at)
+		})
 	}))
 
 	page, err := adapters.PaymentReader{Reader: b.reader}.ListPage(ctx, b.tid, "", query.Page{PageSize: 50})

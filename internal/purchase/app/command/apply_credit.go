@@ -34,12 +34,13 @@ type ApplyCreditCommand struct {
 }
 
 // ApplyCreditHandler applies a supplier's credit (a payment's money on account, an opening credit or an issued
-// debit note with no bill) to the supplier's bills and opening bills, in ONE tenant transaction: the source is
-// locked and gives up the lines' sum, then each target is locked and settled in the one settlement order
-// ([creditSettlement]), then the applications are written with their event. Two writes of one source queue on its
-// row lock, so its credit never goes below zero.
+// debit note with no bill) to the supplier's bills and opening bills, in ONE tenant transaction under the supplier's
+// money lock ([creditSettlement]): the source is locked and gives up the lines' sum, then each target is locked and
+// settled in the order the request names them, then the applications are written with their event. Two writes of
+// one supplier queue on its money lock, so a credit never goes below zero.
 type ApplyCreditHandler struct {
 	uow      pg.TenantUnitOfWork
+	money    MoneyLocker
 	apps     creditapplication.Repository
 	payments payment.Repository
 	openings openingpayable.Repository
@@ -50,11 +51,11 @@ type ApplyCreditHandler struct {
 }
 
 // NewApplyCreditHandler wires the handler; now and newID are required.
-func NewApplyCreditHandler(uow pg.TenantUnitOfWork, apps creditapplication.Repository, payments payment.Repository, bills bill.Repository, openings openingpayable.Repository, notes debitnote.Repository, now func() time.Time, newID func() creditapplication.ID) ApplyCreditHandler {
+func NewApplyCreditHandler(uow pg.TenantUnitOfWork, money MoneyLocker, apps creditapplication.Repository, payments payment.Repository, bills bill.Repository, openings openingpayable.Repository, notes debitnote.Repository, now func() time.Time, newID func() creditapplication.ID) ApplyCreditHandler {
 	if now == nil || newID == nil {
 		panic("command: NewApplyCreditHandler now and newID are required")
 	}
-	return ApplyCreditHandler{uow: uow, apps: apps, payments: payments, openings: openings, notes: notes,
+	return ApplyCreditHandler{uow: uow, money: money, apps: apps, payments: payments, openings: openings, notes: notes,
 		settle: creditSettlement{bills: bills, openings: openings}, now: now, newID: newID}
 }
 
@@ -78,6 +79,9 @@ func (h ApplyCreditHandler) Handle(ctx context.Context, cmd ApplyCreditCommand) 
 		return err
 	}
 	return h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		if err := h.money.LockMoney(ctx, cmd.TenantID, cmd.PartyID); err != nil {
+			return err
+		}
 		if err := h.useSource(ctx, cmd, appliedOn, batch.TotalPaise(), now); err != nil {
 			return err
 		}
@@ -114,30 +118,57 @@ func businessDate(today time.Time, invalid error) (time.Time, error) {
 	return dateOf(today), nil
 }
 
-// useSource locks the source and takes amount off its credit: of the party, not applied before its own date.
+// useSource takes amount off the source's credit under its lock: of the party (read unlocked first, so a source of
+// another supplier is refused before its lock, the rule's R2 in [creditSettlement]), not applied before its own date.
 func (h ApplyCreditHandler) useSource(ctx context.Context, cmd ApplyCreditCommand, appliedOn time.Time, amount int64, now time.Time) error {
 	switch cmd.SourceKind {
 	case creditapplication.SourcePayment:
+		seen, err := h.payments.GetByID(ctx, cmd.TenantID, payment.ID(cmd.SourceID))
+		if err != nil {
+			return err
+		}
+		if err := sourceOfParty(cmd.PartyID, seen.SupplierID()); err != nil {
+			return err
+		}
 		return h.payments.UpdateByID(ctx, cmd.TenantID, payment.ID(cmd.SourceID), func(p *payment.Payment) (bool, error) {
-			return moveSource(cmd.PartyID, p.SupplierID(), appliedOn, p.PaidOn(), func() error { return p.UseCredit(amount, now) })
+			return moveSource(appliedOn, p.PaidOn(), func() error { return p.UseCredit(amount, now) })
 		})
 	case creditapplication.SourceOpening:
+		seen, err := h.openings.GetByID(ctx, cmd.TenantID, openingpayable.ID(cmd.SourceID))
+		if err != nil {
+			return err
+		}
+		if err := sourceOfParty(cmd.PartyID, seen.SupplierID()); err != nil {
+			return err
+		}
 		return h.openings.UpdateByID(ctx, cmd.TenantID, openingpayable.ID(cmd.SourceID), func(o *openingpayable.OpeningPayable) (bool, error) {
-			return moveSource(cmd.PartyID, o.SupplierID(), appliedOn, o.BillDate(), func() error { return o.UseCredit(amount, now) })
+			return moveSource(appliedOn, o.BillDate(), func() error { return o.UseCredit(amount, now) })
 		})
 	case creditapplication.SourceDebitNote:
+		seen, err := h.notes.GetByID(ctx, cmd.TenantID, debitnote.ID(cmd.SourceID))
+		if err != nil {
+			return err
+		}
+		if err := sourceOfParty(cmd.PartyID, seen.SupplierID()); err != nil {
+			return err
+		}
 		return h.notes.UpdateByID(ctx, cmd.TenantID, debitnote.ID(cmd.SourceID), func(d *debitnote.DebitNote) (bool, error) {
-			return moveSource(cmd.PartyID, d.SupplierID(), appliedOn, company.BusinessDay(d.CreatedAt()), func() error { return d.UseCredit(amount, now) })
+			return moveSource(appliedOn, company.BusinessDay(d.CreatedAt()), func() error { return d.UseCredit(amount, now) })
 		})
 	}
 	return fmt.Errorf("%w: source_kind %q", creditapplication.ErrInvalid, cmd.SourceKind)
 }
 
-// moveSource is a source's mutator: the party, then the document date, then the move itself (use).
-func moveSource(partyID, supplierID string, appliedOn, documentDate time.Time, use func() error) (bool, error) {
+// sourceOfParty refuses a source of a supplier other than the party.
+func sourceOfParty(partyID, supplierID string) error {
 	if supplierID != partyID {
-		return false, fmt.Errorf("%w: the source is of supplier %s", creditapplication.ErrNotSameParty, supplierID)
+		return fmt.Errorf("%w: the source is of supplier %s", creditapplication.ErrNotSameParty, supplierID)
 	}
+	return nil
+}
+
+// moveSource is a source's mutator: the document date, then the move itself (use).
+func moveSource(appliedOn, documentDate time.Time, use func() error) (bool, error) {
 	if err := appliedNotBefore(appliedOn, documentDate); err != nil {
 		return false, err
 	}

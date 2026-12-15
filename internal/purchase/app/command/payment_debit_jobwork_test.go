@@ -20,7 +20,7 @@ import (
 )
 
 func (w *world) payHandler(cashAlready int64) command.RecordPaymentHandler {
-	return command.NewRecordPaymentHandler(w.uow, w.payments, w.apps, w.bills, w.openings, w.suppliers, fakeCash{paid: cashAlready}, w.nums, clock,
+	return command.NewRecordPaymentHandler(w.uow, w.money, w.payments, w.apps, w.bills, w.openings, w.suppliers, fakeCash{paid: cashAlready}, w.nums, clock,
 		func() payment.ID { return payment.ID(newID()) }, newAppID)
 }
 
@@ -155,7 +155,7 @@ func TestRecordPaymentHandler_CashOverTheLimitWarns(t *testing.T) {
 }
 
 func (w *world) noteHandler() command.IssueDebitNoteHandler {
-	return command.NewIssueDebitNoteHandler(w.uow, w.notes, w.bills, w.receipts, w.suppliers, fakeCompany{state: "29"}, w.quarantine, w.nums, clock,
+	return command.NewIssueDebitNoteHandler(w.uow, w.money, w.notes, w.bills, w.receipts, w.suppliers, fakeCompany{state: "29"}, w.quarantine, w.nums, clock,
 		func() debitnote.ID { return debitnote.ID(newID()) })
 }
 

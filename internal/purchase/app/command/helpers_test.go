@@ -125,6 +125,7 @@ type world struct {
 	tenantID   tenant.ID
 	actor      membership.ID
 	uow        *passThroughUoW
+	money      recordingMoneyLock // the suppliers' money lock, in memory: every lock taken is in money.log
 	nums       *counter
 	suppliers  *suppliertest.FakeRepository
 	materials  *materialtest.FakeRepository
@@ -156,7 +157,7 @@ var defaultTolerances = fakeTolerances{t: command.Tolerances{OverReceiptBps: 0, 
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{t: t, tenantID: tenant.ID(newID()), actor: membership.ID(newID()), uow: &passThroughUoW{}, nums: &counter{},
+	w := &world{t: t, tenantID: tenant.ID(newID()), actor: membership.ID(newID()), uow: &passThroughUoW{}, money: recordingMoneyLock{log: &lockLog{}}, nums: &counter{},
 		suppliers: suppliertest.NewFakeRepository(), materials: materialtest.NewFakeRepository(), orders: purchaseordertest.NewFakeRepository(),
 		receipts: goodsreceipttest.NewFakeRepository(), bills: billtest.NewFakeRepository(), payments: paymenttest.NewFakeRepository(),
 		apps:     creditapplicationtest.NewFakeRepository(),

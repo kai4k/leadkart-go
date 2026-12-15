@@ -80,9 +80,9 @@ func newCreditRig(t *testing.T, perms ...string) *creditRig {
 	names := supplierNames{r.supplier: "Sun Remedies"}
 	a := app.Application{Now: clock,
 		Commands: app.Commands{
-			ApplyCredit:              command.NewApplyCreditHandler(passThrough{}, r.apps, r.payments, r.bills, openings, notes, clock, newAppID),
-			ReverseCreditApplication: command.NewReverseCreditApplicationHandler(passThrough{}, r.apps, r.payments, r.bills, openings, notes, clock, newAppID),
-			CancelPayment:            command.NewCancelPaymentHandler(passThrough{}, r.apps, r.payments, r.bills, openings, clock, newAppID),
+			ApplyCredit:              command.NewApplyCreditHandler(passThrough{}, passThrough{}, r.apps, r.payments, r.bills, openings, notes, clock, newAppID),
+			ReverseCreditApplication: command.NewReverseCreditApplicationHandler(passThrough{}, passThrough{}, r.apps, r.payments, r.bills, openings, notes, clock, newAppID),
+			CancelPayment:            command.NewCancelPaymentHandler(passThrough{}, passThrough{}, r.apps, r.payments, r.bills, openings, clock, newAppID),
 		},
 		Queries: app.Queries{
 			GetPayment:        query.NewGetPaymentHandler(r.payments, names),

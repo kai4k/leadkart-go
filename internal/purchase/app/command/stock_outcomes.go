@@ -137,33 +137,51 @@ type IssueDebitNoteOnReturnCommand struct {
 }
 
 // IssueDebitNoteOnReturnHandler settles a Pending debit note as issued: its goods are back with the maker. (The note
-// already lowered its bill's outstanding when it was recorded: that is the lock this confirms.)
+// already lowered its bill's outstanding when it was recorded: that is the lock this confirms.) A note that names no
+// bill holds its amount as credit from then on, the supplier's money, so the handler takes the supplier's money lock
+// before the note ([creditSettlement]).
 type IssueDebitNoteOnReturnHandler struct {
+	uow   pg.TenantUnitOfWork
+	money MoneyLocker
 	notes debitnote.Repository
 	now   func() time.Time
 }
 
 // NewIssueDebitNoteOnReturnHandler wires the handler; every dependency is required.
-func NewIssueDebitNoteOnReturnHandler(notes debitnote.Repository, now func() time.Time) IssueDebitNoteOnReturnHandler {
-	if notes == nil || now == nil {
+func NewIssueDebitNoteOnReturnHandler(uow pg.TenantUnitOfWork, money MoneyLocker, notes debitnote.Repository, now func() time.Time) IssueDebitNoteOnReturnHandler {
+	if uow == nil || money == nil || notes == nil || now == nil {
 		panic("command: NewIssueDebitNoteOnReturnHandler requires every dependency")
 	}
-	return IssueDebitNoteOnReturnHandler{notes: notes, now: now}
+	return IssueDebitNoteOnReturnHandler{uow: uow, money: money, notes: notes, now: now}
 }
 
 // Handle issues the note. A note that is no longer pending is left as it is (a repeated answer).
 func (h IssueDebitNoteOnReturnHandler) Handle(ctx context.Context, cmd IssueDebitNoteOnReturnCommand) error {
-	// one aggregate: the repository's own locked update is the transaction
-	err := h.notes.UpdateByID(ctx, cmd.TenantID, cmd.NoteID, func(d *debitnote.DebitNote) (bool, error) {
-		if d.Status() != debitnote.StatusPending {
-			return false, nil
+	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		if err := lockMoneyOfNote(ctx, h.money, h.notes, cmd.TenantID, cmd.NoteID); err != nil {
+			return err
 		}
-		return true, d.Issue(h.now().UTC())
+		return h.notes.UpdateByID(ctx, cmd.TenantID, cmd.NoteID, func(d *debitnote.DebitNote) (bool, error) {
+			if d.Status() != debitnote.StatusPending {
+				return false, nil
+			}
+			return true, d.Issue(h.now().UTC())
+		})
 	})
 	if err != nil {
 		return fmt.Errorf("purchase issue debit note: %w", err)
 	}
 	return nil
+}
+
+// lockMoneyOfNote takes the money lock of the note's supplier, read unlocked first (a note's supplier never changes):
+// the first lock of a write that moves the note's money or its bill's ([creditSettlement]).
+func lockMoneyOfNote(ctx context.Context, money MoneyLocker, notes debitnote.Repository, tid tenant.ID, id debitnote.ID) error {
+	seen, err := notes.GetByID(ctx, tid, id)
+	if err != nil {
+		return err
+	}
+	return money.LockMoney(ctx, tid, seen.SupplierID())
 }
 
 // ----- debit note: failed ----------------------------------------------------------
@@ -177,26 +195,31 @@ type FailDebitNoteCommand struct {
 
 // FailDebitNoteHandler settles a Pending debit note as failed, with its number and the reason, and puts the note's
 // amount back on the bill's outstanding (the compensation of the debit lock, which never refuses for an amount it
-// debited).
+// debited). The bill's outstanding is the supplier's money, so the handler takes the supplier's money lock first,
+// then the note, then the bill ([creditSettlement]).
 type FailDebitNoteHandler struct {
 	uow   pg.TenantUnitOfWork
+	money MoneyLocker
 	notes debitnote.Repository
 	bills bill.Repository
 	now   func() time.Time
 }
 
 // NewFailDebitNoteHandler wires the handler; every dependency is required.
-func NewFailDebitNoteHandler(uow pg.TenantUnitOfWork, notes debitnote.Repository, bills bill.Repository, now func() time.Time) FailDebitNoteHandler {
-	if uow == nil || notes == nil || bills == nil || now == nil {
+func NewFailDebitNoteHandler(uow pg.TenantUnitOfWork, money MoneyLocker, notes debitnote.Repository, bills bill.Repository, now func() time.Time) FailDebitNoteHandler {
+	if uow == nil || money == nil || notes == nil || bills == nil || now == nil {
 		panic("command: NewFailDebitNoteHandler requires every dependency")
 	}
-	return FailDebitNoteHandler{uow: uow, notes: notes, bills: bills, now: now}
+	return FailDebitNoteHandler{uow: uow, money: money, notes: notes, bills: bills, now: now}
 }
 
 // Handle fails the note. A note that is no longer pending is left as it is (a repeated answer).
 func (h FailDebitNoteHandler) Handle(ctx context.Context, cmd FailDebitNoteCommand) error {
 	return h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
 		now := h.now().UTC()
+		if err := lockMoneyOfNote(ctx, h.money, h.notes, cmd.TenantID, cmd.NoteID); err != nil {
+			return fmt.Errorf("purchase fail debit note: %w", err)
+		}
 		err := h.notes.UpdateByID(ctx, cmd.TenantID, cmd.NoteID, func(d *debitnote.DebitNote) (bool, error) {
 			if d.Status() != debitnote.StatusPending {
 				return false, nil

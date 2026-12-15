@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
 // arch-test:sql-contract — undoing credit (a reversal, a payment's cancellation) in one locked transaction on real
-// Postgres under RLS: two undoings of one application queue on its source's row lock and write one reversal.
+// Postgres under RLS: two undoings of one application queue on its supplier's money lock and write one reversal.
 
 package adapters_test
 
@@ -33,14 +33,14 @@ import (
 // reverseCredit is the reversal handler over the real adapters, its transactions run by uow.
 func (b openingBooks) reverseCredit(uow pg.TenantUnitOfWork) command.ReverseCreditApplicationHandler {
 	pool := purchasePool(b.t)
-	return command.NewReverseCreditApplicationHandler(uow, adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),
+	return command.NewReverseCreditApplicationHandler(uow, adapters.NewSupplierMoneyLock(pool), adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),
 		adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewDebitNoteRepository(pool, b.tx), time.Now, newApplicationID)
 }
 
 // cancelPayment is the cancellation handler over the real adapters, its transactions run by uow.
 func (b openingBooks) cancelPayment(uow pg.TenantUnitOfWork) command.CancelPaymentHandler {
 	pool := purchasePool(b.t)
-	return command.NewCancelPaymentHandler(uow, adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),
+	return command.NewCancelPaymentHandler(uow, adapters.NewSupplierMoneyLock(pool), adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),
 		adapters.NewBillRepository(pool, b.tx), b.openings, time.Now, newApplicationID)
 }
 
@@ -76,8 +76,8 @@ func (b openingBooks) appliedTo(p payment.ID, bills []bill.ID, amounts ...int64)
 	return out
 }
 
-// race runs first in a transaction held open once its work is done, then second, which must queue on the payment's
-// row lock (as Postgres reports it); it releases first and answers both outcomes.
+// race runs first in a transaction held open once its work is done, then second, which must queue on the supplier's
+// money lock (as Postgres reports it); it releases first and answers both outcomes.
 func race(ctx context.Context, t *testing.T, b openingBooks, first func(pg.TenantUnitOfWork) error, second func(pg.TenantUnitOfWork) error) (error, error) {
 	t.Helper()
 	holder, release := make(chan uint32, 1), make(chan struct{})
@@ -96,15 +96,15 @@ func race(ctx context.Context, t *testing.T, b openingBooks, first func(pg.Tenan
 		close(proceeded)
 		secondDone <- err
 	}()
-	if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), "%purchase.supplier_payments%FOR UPDATE%", pid, proceeded); err != nil {
+	if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), queuedOnMoneyLock, pid, proceeded); err != nil {
 		close(release)
-		t.Fatalf("the second writer must queue behind the first's lock on the payment: %v", err)
+		t.Fatalf("the second writer must queue behind the first's lock on the supplier's money: %v", err)
 	}
 	close(release)
 	return <-firstDone, <-secondDone
 }
 
-// F8: two reversals of one application at once. The second queues on the payment's row lock, reads the application
+// F8: two reversals of one application at once. The second queues on the supplier's money lock, reads the application
 // again under it and is refused already_reversed (never invalid_payment); the bill's outstanding is raised once and
 // the payment's money on account restored once.
 func TestReverseCreditApplication_RacingReversalsWriteOne(t *testing.T) {
@@ -135,7 +135,7 @@ func TestReverseCreditApplication_RacingReversalsWriteOne(t *testing.T) {
 }
 
 // A reversal of one of a payment's applications races the payment's cancellation, in either order. They queue on the
-// payment's row lock; the application gets one reversal, and the payment ends cancelled with all its money on
+// supplier's money lock; the application gets one reversal, and the payment ends cancelled with all its money on
 // account and its bills owing what they owed.
 func TestReverseCreditApplication_RacingACancellationWritesOne(t *testing.T) {
 	for _, tc := range []struct {

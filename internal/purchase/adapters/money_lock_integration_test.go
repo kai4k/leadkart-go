@@ -1,0 +1,265 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
+// whose startup is bounded in TestMain.
+// arch-test:sql-contract — the supplier's money lock (owner 2026-12-15: one write = one aggregate under one lock) on
+// real Postgres: two money writes of one supplier queue on it, two suppliers never wait for each other, a write under
+// one supplier's lock never waits for another supplier's row, and a money row changed without the lock is refused.
+
+package adapters_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/common/settlement"
+	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
+)
+
+// queuedOnMoneyLock is the statement a writer waits in while another holds its supplier's money lock.
+const queuedOnMoneyLock = "%purchase.supplier_money:%"
+
+// paidDay is the day the payments of these tests were made: before the business day, after the bills.
+var paidDay = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
+// underMoneyLock runs fn in one tenant transaction holding sup's money lock, as every money write does.
+func (b openingBooks) underMoneyLock(sup supplier.ID, fn func(ctx context.Context) error) error {
+	return b.tx.WithinTenantTx(b.t.Context(), b.tid.String(), func(ctx context.Context) error {
+		if err := adapters.NewSupplierMoneyLock(purchasePool(b.t)).LockMoney(ctx, b.tid, sup.String()); err != nil {
+			return err
+		}
+		return fn(ctx)
+	})
+}
+
+// toBillLine is a line applying amount to bill id.
+func toBillLine(id bill.ID, amount int64) creditapplication.Line {
+	return creditapplication.Line{TargetKind: creditapplication.TargetBill, TargetID: id.String(), AmountPaise: amount}
+}
+
+// holdApply runs the apply of payment p to bill x in a transaction held open once its work is done, and answers the
+// holder's backend pid, the release and the outcome.
+func (b openingBooks) holdApply(p payment.ID, x bill.ID, amount int64) (pid uint32, release chan struct{}, done chan error) {
+	b.t.Helper()
+	holder := make(chan uint32, 1)
+	release, done = make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- b.applyCredit(holdingUoW{tx: b.tx, holder: holder, release: release}).Handle(b.t.Context(), b.applyPayment(p, toBillLine(x, amount)))
+	}()
+	select {
+	case pid = <-holder:
+	case err := <-done:
+		b.t.Fatalf("the first writer ended before holding its locks: %v", err)
+	}
+	return pid, release, done
+}
+
+// Two money writes of one supplier that share no row (two payments, two bills) still queue: the supplier's money is
+// one aggregate under one lock. Both commit; neither is a deadlock victim.
+func TestMoneyLock_TwoMoneyWritesOfOneSupplierQueue(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	p1, p2 := b.paid(b.supplier, 1, 5_000, paidDay), b.paid(b.supplier, 2, 5_000, paidDay)
+	x1, x2 := b.billOwing(1, 8_000), b.billOwing(2, 8_000)
+
+	pid, release, firstDone := b.holdApply(p1, x1, 4_000)
+	proceeded, secondDone := make(chan struct{}), make(chan error, 1)
+	go func() {
+		err := b.applyCredit(b.tx).Handle(ctx, b.applyPayment(p2, toBillLine(x2, 3_000)))
+		close(proceeded)
+		secondDone <- err
+	}()
+	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), queuedOnMoneyLock, pid, proceeded)
+	close(release)
+	errFirst, errSecond := <-firstDone, <-secondDone
+
+	require.NoError(t, queued, "the second money write of the supplier must queue on its money lock")
+	require.NoError(t, errFirst)
+	require.NoError(t, errSecond)
+	require.Equal(t, int64(4_000), b.owed(x1))
+	require.Equal(t, int64(5_000), b.owed(x2))
+}
+
+// Money writes of two suppliers never wait for each other: the second commits while the first still holds its lock.
+func TestMoneyLock_TwoSuppliersNeverWait(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	other := b
+	other.supplier = b.newSupplier()
+	p, x := b.paidAdvance(5_000), b.billOwing(1, 8_000)
+	q, y := other.paid(other.supplier, 2, 5_000, paidDay), other.billOwing(2, 8_000)
+
+	pid, release, firstDone := b.holdApply(p, x, 4_000)
+	proceeded, secondDone := make(chan struct{}), make(chan error, 1)
+	go func() {
+		err := other.applyCredit(b.tx).Handle(ctx, other.applyPayment(q, toBillLine(y, 3_000)))
+		close(proceeded)
+		secondDone <- err
+	}()
+	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), "%", pid, proceeded)
+	errSecond := <-secondDone
+	close(release)
+
+	require.ErrorIs(t, queued, pgtest.ErrWriterProceeded, "another supplier's money write must not wait")
+	require.NoError(t, errSecond)
+	require.NoError(t, <-firstDone)
+	require.Equal(t, int64(4_000), b.owed(x))
+	require.Equal(t, int64(5_000), other.owed(y))
+}
+
+// A write under one supplier's lock never waits for another supplier's row: a target of another supplier is refused
+// not_same_party from an unlocked read while that supplier's own writer holds the row. Were it locked first, two
+// writers each naming the other's row would wait for each other (40P01).
+func TestMoneyLock_ARowOfAnotherSupplierIsNeverWaitedFor(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	other := b
+	other.supplier = b.newSupplier()
+	p, mine := b.paidAdvance(5_000), b.billOwing(1, 8_000)
+	q, theirs := other.paid(other.supplier, 2, 5_000, paidDay), other.billOwing(2, 8_000)
+
+	pid, release, otherDone := other.holdApply(q, theirs, 3_000)
+	proceeded, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		err := b.applyCredit(b.tx).Handle(ctx, b.applyPayment(p, toBillLine(mine, 1_000), toBillLine(theirs, 1_000)))
+		close(proceeded)
+		done <- err
+	}()
+	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), "%", pid, proceeded)
+	err := <-done
+	close(release)
+
+	require.ErrorIs(t, queued, pgtest.ErrWriterProceeded, "the write must never wait for the other supplier's bill")
+	var le *settlement.LineError
+	require.ErrorAs(t, err, &le)
+	require.Equal(t, 1, le.Index)
+	require.ErrorIs(t, err, creditapplication.ErrNotSameParty)
+	require.NoError(t, <-otherDone)
+	require.Equal(t, int64(8_000), b.owed(mine), "the refusal wrote nothing")
+	require.Equal(t, int64(5_000), other.owed(theirs))
+}
+
+// The money lock is transaction-scoped: taken outside a transaction it would end at once, so it is refused.
+func TestMoneyLock_OutsideATransactionIsRefused(t *testing.T) {
+	b := newOpeningBooks(t)
+	err := adapters.NewSupplierMoneyLock(purchasePool(t)).LockMoney(t.Context(), b.tid, b.supplier.String())
+	require.ErrorIs(t, err, adapters.ErrNoTx)
+}
+
+// Every change of a supplier's money (a bill's paid, debited or outstanding, a payment's money on account or its
+// cancellation, an opening's settlement, a debit note's credit) is refused without the supplier's money lock, and
+// writes nothing; under the lock it is written. A change of no money on the same rows (a debit note's credit-note
+// reference) needs no lock.
+func TestMoneyLock_MoneyChangedWithoutTheLockIsRefused(t *testing.T) {
+	pool := purchasePool(t)
+	for _, tc := range []struct {
+		name string
+		// arrange stands the row and answers its money write and a read of its money
+		arrange func(b openingBooks) (write func(ctx context.Context) error, money func() int64)
+	}{
+		{name: "a bill", arrange: func(b openingBooks) (func(ctx context.Context) error, func() int64) {
+			x := b.billOwing(1, 8_000)
+			return func(ctx context.Context) error {
+				return adapters.NewBillRepository(pool, b.tx).UpdateByID(ctx, b.tid, x, func(bl *bill.Bill) (bool, error) {
+					return true, bl.ApplyPayment(1_000, creditNow())
+				})
+			}, func() int64 { return b.owed(x) }
+		}},
+		{name: "a payment's money on account", arrange: func(b openingBooks) (func(ctx context.Context) error, func() int64) {
+			p := b.paidAdvance(5_000)
+			return func(ctx context.Context) error {
+				return adapters.NewPaymentRepository(pool, b.tx).UpdateByID(ctx, b.tid, p, func(p *payment.Payment) (bool, error) {
+					return true, p.UseCredit(1_000, creditNow())
+				})
+			}, func() int64 { return b.onAccountOf(p) }
+		}},
+		{name: "a payment's cancellation", arrange: func(b openingBooks) (func(ctx context.Context) error, func() int64) {
+			p := b.paidAdvance(5_000)
+			return func(ctx context.Context) error {
+				return adapters.NewPaymentRepository(pool, b.tx).UpdateByID(ctx, b.tid, p, func(p *payment.Payment) (bool, error) {
+					return true, p.Cancel("keyed twice", creditapplication.Author{MembershipID: b.actor}, creditNow())
+				})
+			}, func() int64 { return b.cancelledCount(p) }
+		}},
+		{name: "an opening bill", arrange: func(b openingBooks) (func(ctx context.Context) error, func() int64) {
+			o := b.post(b.supplier, "OLD-1", "2026-05-10", 8_000)
+			return func(ctx context.Context) error {
+				return b.openings.UpdateByID(ctx, b.tid, o, func(op *openingpayable.OpeningPayable) (bool, error) {
+					return true, op.ApplyPayment(1_000, creditNow())
+				})
+			}, func() int64 { return b.openingOwed(o) }
+		}},
+		{name: "a debit note's credit", arrange: func(b openingBooks) (func(ctx context.Context) error, func() int64) {
+			note := b.shortNote(1, time.Date(2026, 12, 2, 5, 0, 0, 0, time.UTC))
+			return func(ctx context.Context) error {
+				return adapters.NewDebitNoteRepository(pool, b.tx).UpdateByID(ctx, b.tid, note.ID(), func(d *debitnote.DebitNote) (bool, error) {
+					return true, d.UseCredit(1_000, creditNow())
+				})
+			}, func() int64 { return b.unappliedOf(note.ID()) }
+		}},
+	} {
+		// arch-test:serial — integration tests on the shared container are serial (TD1b); each case stands its own company
+		t.Run(tc.name, func(t *testing.T) {
+			b := newOpeningBooks(t)
+			write, money := tc.arrange(b)
+			before := money()
+
+			err := b.tx.WithinTenantTx(t.Context(), b.tid.String(), write)
+			require.ErrorIs(t, err, adapters.ErrMoneyLockNotHeld)
+			require.Equal(t, before, money(), "the refused write changed nothing")
+
+			other := b.newSupplier()
+			require.ErrorIs(t, b.underMoneyLock(other, write), adapters.ErrMoneyLockNotHeld, "another supplier's lock is not this one's")
+			require.Equal(t, before, money())
+
+			require.NoError(t, b.underMoneyLock(b.supplier, write))
+			require.NotEqual(t, before, money(), "under the supplier's lock the money moved")
+		})
+	}
+
+	// arch-test:serial — integration tests on the shared container are serial (TD1b)
+	t.Run("no money on the row", func(t *testing.T) {
+		b := newOpeningBooks(t)
+		note := b.shortNote(1, time.Date(2026, 12, 2, 5, 0, 0, 0, time.UTC))
+		require.NoError(t, adapters.NewDebitNoteRepository(pool, b.tx).UpdateByID(t.Context(), b.tid, note.ID(), func(d *debitnote.DebitNote) (bool, error) {
+			return true, d.RecordCreditNote("CN-77", creditNow())
+		}), "the credit-note reference is not money")
+	})
+}
+
+// cancelledCount is 1 when payment p is cancelled, else 0.
+func (b openingBooks) cancelledCount(p payment.ID) int64 {
+	b.t.Helper()
+	got, err := adapters.NewPaymentRepository(purchasePool(b.t), b.tx).GetByID(b.t.Context(), b.tid, p)
+	require.NoError(b.t, err)
+	if got.CancelledAt() != nil {
+		return 1
+	}
+	return 0
+}
+
+// openingOwed is what opening o still owes.
+func (b openingBooks) openingOwed(o openingpayable.ID) int64 {
+	b.t.Helper()
+	got, err := b.openings.GetByID(b.t.Context(), b.tid, o)
+	require.NoError(b.t, err)
+	return got.OutstandingPaise()
+}
+
+// unappliedOf is the credit debit note id has not yet applied.
+func (b openingBooks) unappliedOf(id debitnote.ID) int64 {
+	b.t.Helper()
+	got, err := adapters.NewDebitNoteRepository(purchasePool(b.t), b.tx).GetByID(b.t.Context(), b.tid, id)
+	require.NoError(b.t, err)
+	return got.UnappliedPaise()
+}

@@ -44,6 +44,9 @@ func (inlineUoW) WithinTenantTx(ctx context.Context, _ string, fn func(context.C
 	return fn(ctx)
 }
 
+// LockMoney is the supplier's money lock of a write with no real transaction: nothing to wait for.
+func (inlineUoW) LockMoney(context.Context, tenant.ID, string) error { return nil }
+
 // oneNumber allocates sequence 1 of every kind.
 type oneNumber struct{}
 
@@ -89,9 +92,9 @@ func newPaymentRigAs(t *testing.T, operator string) *paymentRig {
 	r.supplier = sup.SupplierID.String()
 	newAppID := func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) }
 	r.s = server{log: slog.New(slog.NewTextHandler(io.Discard, nil)), a: app.Application{Now: clock, Commands: app.Commands{
-		RecordPayment: command.NewRecordPaymentHandler(inlineUoW{}, r.payments, r.apps, r.bills, r.openings,
+		RecordPayment: command.NewRecordPaymentHandler(inlineUoW{}, inlineUoW{}, r.payments, r.apps, r.bills, r.openings,
 			suppliers, nil, oneNumber{}, clock, func() payment.ID { return payment.ID(uuid.NewString()) }, newAppID),
-		CancelPayment: command.NewCancelPaymentHandler(inlineUoW{}, r.apps, r.payments, r.bills, r.openings, clock, newAppID),
+		CancelPayment: command.NewCancelPaymentHandler(inlineUoW{}, inlineUoW{}, r.apps, r.payments, r.bills, r.openings, clock, newAppID),
 	}}}
 	c := &jwt.Claims{MembershipID: r.actor.String(), TenantID: r.tid.String(), TenantSlug: "acme",
 		Permissions: []string{permission.IdentityPermissions.Purchase.Payments.Record}}

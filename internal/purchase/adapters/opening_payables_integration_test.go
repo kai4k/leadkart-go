@@ -195,7 +195,7 @@ func TestRecordPayment_AllocatesToAnOpeningPayable(t *testing.T) {
 	pool := purchasePool(t)
 	payments := adapters.NewPaymentRepository(pool, b.tx)
 	bills := adapters.NewBillRepository(pool, b.tx)
-	record := command.NewRecordPaymentHandler(b.tx, payments, adapters.NewCreditApplicationRepository(pool, b.tx), bills, b.openings,
+	record := command.NewRecordPaymentHandler(b.tx, adapters.NewSupplierMoneyLock(pool), payments, adapters.NewCreditApplicationRepository(pool, b.tx), bills, b.openings,
 		adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader}, adapters.NewDocumentNumberAllocator(pool), time.Now,
 		func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID)
 	pay := func(sup supplier.ID, amount int64, lines ...creditapplication.Line) (command.RecordPaymentResult, error) {
@@ -304,7 +304,7 @@ func TestDueScan_CarriesANumberlessBillsDateAndTheSuppliersMoneyOnAccount(t *tes
 	require.NoError(t, err)
 	b.post(b.supplier, "", "2026-04-01", -15_000) // an opening advance
 	pool := purchasePool(t)
-	_, err = command.NewRecordPaymentHandler(b.tx, adapters.NewPaymentRepository(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
+	_, err = command.NewRecordPaymentHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewPaymentRepository(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
 		adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader},
 		adapters.NewDocumentNumberAllocator(pool), time.Now, func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID).
 		Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid,
@@ -503,7 +503,7 @@ func TestOpeningPayables_AnOnAccountPaymentIsACreditOnTheSuppliersAccount(t *tes
 	require.Equal(t, map[string]int{query.PayableOpeningBill: 1, query.LedgerOpeningOnAccount: 5}, kinds)
 
 	pool := purchasePool(t)
-	record := command.NewRecordPaymentHandler(b.tx, adapters.NewPaymentRepository(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
+	record := command.NewRecordPaymentHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewPaymentRepository(pool, b.tx), adapters.NewCreditApplicationRepository(pool, b.tx),
 		adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewSupplierRepository(pool, b.tx), adapters.PaymentReader{Reader: b.reader},
 		adapters.NewDocumentNumberAllocator(pool), time.Now, func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID)
 	_, err = record.Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid, Actor: b.actor, Author: creditapplication.Author{MembershipID: b.actor}, SupplierID: b.supplier.String(),
