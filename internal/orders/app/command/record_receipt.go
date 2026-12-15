@@ -72,13 +72,16 @@ func NewRecordReceiptHandler(uow pg.UnitOfWork, money MoneyLocker, receipts rece
 
 // Handle records the receipt. Refusals, the first met answering (a refusal writes nothing and takes no number, F22):
 //
-//  1. [ErrFutureDate]: received after the business day; creditapplication.ErrInvalid: the applications' shape;
+//  1. decided by the command alone, before any lock: [ErrFutureDate] (received after the business day);
+//     creditapplication.ErrInvalid (the applications' shape); the receipt's own ([receipt.CheckNew]:
+//     receipt.ErrChequeUseRegister, receipt.ErrTransferBySettlementOnly, receipt.ErrInvalid, applications above the
+//     amount included);
 //  2. from an unlocked read of the bills' customers, before P: a bill that is not there or is another customer's (a
 //     *settlement.LineError on target_id);
-//  3. under P, [creditapplication.CheckLines] against the bills as they stand (target_not_open,
-//     applied_before_document, exceeds_outstanding on a line; applications above the amount, exceeds_credit);
-//  4. the receipt's own: receipt.ErrChequeUseRegister, receipt.ErrTransferBySettlementOnly, receipt.ErrInvalid;
-//     receipt.ErrDuplicateReference.
+//  3. under P, [creditapplication.CheckLines] against the bills as they stand (a line's target_not_open,
+//     applied_before_document, exceeds_outstanding);
+//  4. after the number: receipt.ErrDuplicateReference (the company's unique reference; the rollback gives the number
+//     back).
 func (h RecordReceiptHandler) Handle(ctx context.Context, cmd RecordReceiptCommand) (RecordReceiptResult, error) {
 	if cmd.TenantID == "" {
 		return RecordReceiptResult{}, errors.New("orders record_receipt: tenant id required")
@@ -88,6 +91,8 @@ func (h RecordReceiptHandler) Handle(ctx context.Context, cmd RecordReceiptComma
 		return RecordReceiptResult{}, fmt.Errorf("orders record_receipt: %w", err)
 	}
 	id, now := h.newID(), h.clock.now().UTC()
+	in := receipt.NewInput{ID: id, TenantID: cmd.TenantID, CustomerLeadID: cmd.CustomerLeadID, AmountPaise: cmd.AmountPaise,
+		Method: payment.Method(cmd.Method), Reference: cmd.Reference, Notes: cmd.Notes, ReceivedOn: receivedOn, By: cmd.By, Now: now}
 	var batch *creditapplication.Batch // none when the receipt is applied to nothing yet
 	if len(cmd.Applications) > 0 {
 		if batch, err = creditapplication.NewBatch(creditapplication.NewInput{TenantID: cmd.TenantID, PartyID: cmd.CustomerLeadID,
@@ -95,6 +100,10 @@ func (h RecordReceiptHandler) Handle(ctx context.Context, cmd RecordReceiptComma
 			Author: cmd.Author, Now: now, NewID: h.newAppID}); err != nil {
 			return RecordReceiptResult{}, err
 		}
+		in.AppliedPaise = batch.TotalPaise()
+	}
+	if err := receipt.CheckNew(in); err != nil {
+		return RecordReceiptResult{}, err
 	}
 	var out RecordReceiptResult
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
@@ -110,20 +119,17 @@ func (h RecordReceiptHandler) Handle(ctx context.Context, cmd RecordReceiptComma
 		if err := h.money.LockMoney(ctx, cmd.TenantID, cmd.CustomerLeadID); err != nil {
 			return fmt.Errorf("lock the customer's money: %w", err)
 		}
-		var applied int64
 		if batch != nil {
 			if err := h.checkLines(ctx, cmd, id, receivedOn); err != nil {
 				return err
 			}
-			applied = batch.TotalPaise()
 		}
 		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, documentnumber.KindReceipt)
 		if err != nil {
 			return fmt.Errorf("allocate the receipt number: %w", err)
 		}
-		r, err := receipt.New(receipt.NewInput{ID: id, TenantID: cmd.TenantID, NumberSeq: seq, CustomerLeadID: cmd.CustomerLeadID,
-			AmountPaise: cmd.AmountPaise, Method: payment.Method(cmd.Method), Reference: cmd.Reference, Notes: cmd.Notes,
-			ReceivedOn: receivedOn, AppliedPaise: applied, By: cmd.By, Now: now})
+		in.NumberSeq = seq
+		r, err := receipt.New(in)
 		if err != nil {
 			return err
 		}

@@ -191,6 +191,14 @@ func New(in NewInput) (*Receipt, error) {
 	return r, nil
 }
 
+// CheckNew is [New]'s refusal of in, its number aside: a writer runs it before it takes the customer's money lock and
+// the receipt's number, so a receipt the input alone refuses takes neither. It is pure: what it builds is dropped.
+func CheckNew(in NewInput) error {
+	in.NumberSeq = 1 // the number is taken last, once every check has passed
+	_, err := New(in)
+	return err
+}
+
 // NewTransfer constructs the receipt of an order's money kept as an advance when the order is cancelled (ruling
 // Q3): method order_transfer, reference the order's number, no earmark, all of it on account. Only the cancel
 // settlement calls it. It records [Recorded] with FromOrderID.

@@ -430,3 +430,36 @@ func TestReceipt_ApplyEarmarkOfAPlainReceiptMovesNothing(t *testing.T) {
 	require.Equal(t, receipt.EarmarkNone, r.Earmark())
 	require.Empty(t, r.PullEvents())
 }
+
+// CheckNew is New's refusal, the number aside: every check New makes on the input, so a writer refuses a receipt before
+// it takes the customer's money lock or a number. It builds nothing a caller sees.
+func TestReceipt_CheckNewRefusesWhatNewRefuses(t *testing.T) {
+	t.Parallel()
+	ok := input()
+	ok.NumberSeq = 0 // the number is taken after the check
+	require.NoError(t, receipt.CheckNew(ok))
+	for name, tc := range map[string]struct {
+		mutate func(*receipt.NewInput)
+		want   error
+	}{
+		"a cheque":               {func(in *receipt.NewInput) { in.Method = payment.MethodCheque }, receipt.ErrChequeUseRegister},
+		"an order transfer":      {func(in *receipt.NewInput) { in.Method = payment.MethodOrderTransfer }, receipt.ErrTransferBySettlementOnly},
+		"no amount":              {func(in *receipt.NewInput) { in.AmountPaise = 0 }, receipt.ErrInvalid},
+		"a malformed customer":   {func(in *receipt.NewInput) { in.CustomerLeadID = "lead-7" }, receipt.ErrInvalid},
+		"a reference too long":   {func(in *receipt.NewInput) { in.Reference = strings.Repeat("r", receipt.MaxReferenceChars+1) }, receipt.ErrInvalid},
+		"notes too long":         {func(in *receipt.NewInput) { in.Notes = strings.Repeat("n", receipt.MaxNotesChars+1) }, receipt.ErrInvalid},
+		"applied above it":       {func(in *receipt.NewInput) { in.AppliedPaise = in.AmountPaise + 1 }, receipt.ErrInvalid},
+		"earmarked with applied": {func(in *receipt.NewInput) { in.OrderID, in.AppliedPaise = newID(), 1 }, receipt.ErrEarmarkTakesNoApplications},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := input()
+			in.NumberSeq = 0
+			tc.mutate(&in)
+			require.ErrorIs(t, receipt.CheckNew(in), tc.want)
+			in.NumberSeq = 7
+			_, err := receipt.New(in)
+			require.ErrorIs(t, err, tc.want, "New refuses it the same way")
+		})
+	}
+}
