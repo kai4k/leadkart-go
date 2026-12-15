@@ -69,10 +69,11 @@ func NewApplyCreditHandler(uow pg.UnitOfWork, money MoneyLocker, receipts receip
 //     creditapplication.ErrNotFound for an opening or invoice) or is another customer's
 //     (creditapplication.ErrNotSameParty); a target is not there or another customer's (a *settlement.LineError on
 //     target_id);
-//  3. under P: an opening or invoice source that holds no credit (creditapplication.ErrSourceNotCredit); then
-//     [creditapplication.CheckLines] against the documents as they stand (applied before the source's date, a line's
-//     target_not_open, applied_before_document or exceeds_outstanding, exceeds_credit); a receipt source then gives up
-//     the sum, refusing source_not_credit when cancelled, pending or held for an order.
+//  3. under P, [creditapplication.CheckLines] against the documents as they stand, the source's refusals first
+//     (applied before the source's date; source_not_credit: a receipt cancelled, pending or held for an order, an
+//     opening or invoice not below zero; exceeds_credit on the lines' sum), then each line in request order
+//     (target_not_open, applied_before_document, exceeds_outstanding). This is purchase's order, but for the
+//     targets' customers, which this module refuses before P from the unlocked read.
 func (h ApplyCreditHandler) Handle(ctx context.Context, cmd ApplyCreditCommand) (SourceRef, error) {
 	if cmd.TenantID == "" {
 		return SourceRef{}, errors.New("orders apply_credit: tenant id required")
@@ -141,15 +142,18 @@ func (h ApplyCreditHandler) refuseOtherParties(ctx context.Context, cmd ApplyCre
 	return targetsOfParty(seen, cmd.PartyID, cmd.Lines)
 }
 
-// useSource checks the lines against the source's credit, read under P: a receipt's money on account under its row
-// lock (it then gives up the sum), an opening's or invoice's -outstanding (at least 1, else
-// creditapplication.ErrSourceNotCredit; its receivable moves when the applications are inserted).
+// useSource checks the lines against the source's credit, read under P ([creditapplication.CheckLines]: the source's
+// refusals first, then each line): a receipt's money on account under its row lock ([receipt.Receipt.Credit], so a
+// cancelled, pending or held receipt answers source_not_credit before any line; it then gives up the sum), an
+// opening's or invoice's -outstanding (at least 1, else source_not_credit; its receivable moves when the applications
+// are inserted).
 func (h ApplyCreditHandler) useSource(ctx context.Context, cmd ApplyCreditCommand, balances map[creditapplication.DocRef]creditapplication.Balance,
 	appliedOn time.Time, sum int64, now time.Time) error {
 	if cmd.SourceKind == creditapplication.SourceReceipt {
 		return h.receipts.UpdateByID(ctx, cmd.TenantID, receipt.ID(cmd.SourceID), func(r *receipt.Receipt) (bool, error) {
+			credit, noCredit := r.Credit()
 			src := creditapplication.Source{Kind: creditapplication.SourceReceipt, ID: cmd.SourceID, PartyID: r.CustomerLeadID(),
-				DocumentDate: r.ReceivedOn(), CreditPaise: r.OnAccountPaise()}
+				DocumentDate: r.ReceivedOn(), CreditPaise: credit, NoCredit: noCredit}
 			if err := creditapplication.CheckLines(src, cmd.PartyID, balances, cmd.Lines, appliedOn); err != nil {
 				return false, err
 			}
@@ -157,11 +161,11 @@ func (h ApplyCreditHandler) useSource(ctx context.Context, cmd ApplyCreditComman
 		})
 	}
 	b := balances[sourceDoc(cmd.SourceKind, cmd.SourceID)]
-	if b.OutstandingPaise > -1 {
-		return fmt.Errorf("%w: %s %s owes %d", creditapplication.ErrSourceNotCredit, cmd.SourceKind, cmd.SourceID, b.OutstandingPaise)
-	}
 	src := creditapplication.Source{Kind: cmd.SourceKind, ID: cmd.SourceID, PartyID: b.PartyID, DocumentDate: b.DocumentDate,
 		CreditPaise: -b.OutstandingPaise}
+	if b.OutstandingPaise > -1 {
+		src.NoCredit = fmt.Errorf("%w: the %s owes %d", creditapplication.ErrSourceNotCredit, cmd.SourceKind, b.OutstandingPaise)
+	}
 	return creditapplication.CheckLines(src, cmd.PartyID, balances, cmd.Lines, appliedOn)
 }
 

@@ -463,3 +463,27 @@ func TestReceipt_CheckNewRefusesWhatNewRefuses(t *testing.T) {
 		})
 	}
 }
+
+// Credit is what the receipt holds to apply, without moving it: its money on account, or source_not_credit when it is
+// cancelled, pending or held for an order. A receipt fully applied holds 0 (more than that is exceeds_credit, as
+// UseCredit answers).
+func TestReceipt_CreditDoesNotMove(t *testing.T) {
+	t.Parallel()
+	plain := mustNew(t, func(in *receipt.NewInput) { in.AppliedPaise = 6000 })
+	got, err := plain.Credit()
+	require.NoError(t, err)
+	require.EqualValues(t, 4000, got)
+	require.EqualValues(t, 4000, plain.OnAccountPaise(), "nothing moved")
+
+	spent := mustNew(t, func(in *receipt.NewInput) { in.AppliedPaise = in.AmountPaise })
+	got, err = spent.Credit()
+	require.NoError(t, err)
+	require.Zero(t, got)
+
+	cancelled := mustNew(t, nil)
+	require.NoError(t, cancelled.Cancel("entered twice", member(), now))
+	for name, r := range map[string]*receipt.Receipt{"cancelled": cancelled, "pending": token(t), "held": held(t)} {
+		_, err := r.Credit()
+		require.ErrorIs(t, err, creditapplication.ErrSourceNotCredit, name)
+	}
+}

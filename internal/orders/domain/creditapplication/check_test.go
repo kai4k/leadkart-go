@@ -1,6 +1,7 @@
 package creditapplication_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -103,6 +104,7 @@ func TestCheckLines_Refusals(t *testing.T) {
 		t.Parallel()
 		f := newCheckFixture()
 		f.lines[1].AmountPaise = 5001
+		f.src.CreditPaise = 20000 // within the source's credit: the sum is checked before the lines
 		lineErr(t, f.check(), 1, "amount_paise", creditapplication.ErrExceedsOutstanding)
 	})
 	t.Run("more than the source holds", func(t *testing.T) {
@@ -119,14 +121,14 @@ func TestCheckLines_Refusals(t *testing.T) {
 		delete(f.balances, f.ref(0))
 		lineErr(t, f.check(), 0, "target_id", creditapplication.ErrNotFound)
 	})
-	t.Run("the first refusal wins", func(t *testing.T) {
+	t.Run("the first line refusal wins", func(t *testing.T) {
 		t.Parallel()
 		f := newCheckFixture()
-		f.src.CreditPaise = 1
 		b := f.balances[f.ref(0)]
 		b.PartyID = newID()
 		f.balances[f.ref(0)] = b
-		f.lines[1].AmountPaise = 99999
+		f.lines[1].AmountPaise = 5001 // over its target too, but line 0 comes first
+		f.src.CreditPaise = 20000     // the sum is within the source's credit
 		lineErr(t, f.check(), 0, "target_id", creditapplication.ErrNotSameParty)
 	})
 }
@@ -179,4 +181,44 @@ func TestCheckLines_BoundariesAndSourceLevelRefusals(t *testing.T) {
 	g = newCheckFixture()
 	err = creditapplication.CheckLines(g.src, newID(), g.balances, g.lines, appliedOn)
 	requireNoLineError(t, err)
+}
+
+// One refusal contract for the customer's and the supplier's credit (plan 1 purchase as merged): the source's refusals
+// come first, in this order: the source's customer, its date, that it holds credit at all (Source.NoCredit), then the
+// lines' sum against its credit (exceeds_credit); only then each line, in request order. A request that breaks a source
+// rule and a line rule answers the source's.
+func TestCheckLines_SourceRefusalsComeBeforeAnyLine(t *testing.T) {
+	t.Parallel()
+	noCredit := fmt.Errorf("%w: the receipt is cancelled", creditapplication.ErrSourceNotCredit)
+	breakLine := func(f *checkFixture) { f.lines[0].AmountPaise, f.src.CreditPaise = 6001, 20000 } // more than invoice 0 owes, within the credit
+	for name, tc := range map[string]struct {
+		source func(f *checkFixture)
+		want   error
+	}{
+		"applied before the source, which holds no credit": {
+			func(f *checkFixture) { f.src.DocumentDate, f.src.NoCredit = appliedOn.AddDate(0, 0, 1), noCredit },
+			creditapplication.ErrAppliedBeforeDocument,
+		},
+		"a source that holds no credit, and a line over its target": {
+			func(f *checkFixture) { f.src.NoCredit = noCredit }, creditapplication.ErrSourceNotCredit,
+		},
+		"a source that holds no credit, and more than its credit": {
+			func(f *checkFixture) { f.src.NoCredit, f.src.CreditPaise = noCredit, 1 }, creditapplication.ErrSourceNotCredit,
+		},
+		"more than the source holds, and a line over its target": {
+			func(f *checkFixture) { f.src.CreditPaise = 1 }, creditapplication.ErrExceedsCredit,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newCheckFixture()
+			breakLine(&f)
+			lineOnly := f.check()
+			require.ErrorIs(t, lineOnly, creditapplication.ErrExceedsOutstanding, "the line alone is refused")
+			tc.source(&f)
+			err := f.check()
+			require.ErrorIs(t, err, tc.want)
+			requireNoLineError(t, err)
+		})
+	}
 }

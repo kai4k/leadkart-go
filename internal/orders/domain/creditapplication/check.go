@@ -20,31 +20,46 @@ type Source struct {
 	DocumentDate time.Time
 	// CreditPaise is the credit the source holds now (a receipt's on account, a receivable's -outstanding).
 	CreditPaise int64
+	// NoCredit is why the source holds no credit to apply at all, or nil: [ErrSourceNotCredit] (a receipt cancelled,
+	// pending or held for an order; a receivable not below zero), or the caller's own refusal of the same rank (an
+	// invoice whose receivable is still opening).
+	NoCredit error
 }
 
 // CheckLines refuses lines that cannot be applied from src on appliedOn, against balances read under the same
-// lock. The first refusal wins, in this order:
+// lock. The first refusal wins, in this order (one contract with the supplier's credit: the source's refusals
+// first, then each line in request order):
 //
 //  1. the source is of the batch's customer, party ([ErrNotSameParty]; a blank party matches nothing);
 //  2. appliedOn is not before the source's date ([ErrAppliedBeforeDocument]);
-//  3. per line, in order: the target is of that customer (a [settlement.LineError] on "target_id" of
-//     [ErrNotSameParty]); is open, an invoice or opening that owes at least 1 paisa and no on-account opening
-//     ([ErrTargetNotOpen]); is not dated after appliedOn ([ErrAppliedBeforeDocument]); owes at least the line's
-//     amount (a LineError on "amount_paise" of [ErrExceedsOutstanding]);
-//  4. the lines' sum is within the source's credit ([ErrExceedsCredit]).
+//  3. the source holds credit at all (src.NoCredit);
+//  4. the lines' sum is within the source's credit ([ErrExceedsCredit]);
+//  5. per line, in order: the target is there (a [settlement.LineError] on "target_id" of [ErrNotFound]); is of
+//     that customer ([ErrNotSameParty]); is open, an invoice or opening that owes at least 1 paisa and no
+//     on-account opening ([ErrTargetNotOpen]); is not dated after appliedOn ([ErrAppliedBeforeDocument]); owes at
+//     least the line's amount (a LineError on "amount_paise" of [ErrExceedsOutstanding]).
 //
-// A target missing from balances is a LineError on "target_id" of [ErrNotFound] (the caller normally answers it
-// before this check). The line-shaped refusals are *settlement.LineError values wrapping the sentinel, so the
-// port reports them as errors["applications[i].<field>"]; the rest are the sentinels wrapped with detail.
+// The line-shaped refusals are *settlement.LineError values wrapping the sentinel, so the port reports them as
+// errors["applications[i].<field>"]; the rest are the sentinels wrapped with detail. No refusal names another
+// customer or a document's id: the caller may not be allowed to see them.
 func CheckLines(src Source, party string, balances map[DocRef]Balance, lines []Line, appliedOn time.Time) error {
 	if party == "" || src.PartyID != party {
-		return fmt.Errorf("%w: the source %s %s is of customer %q, the batch of %q", ErrNotSameParty, src.Kind, src.ID, src.PartyID, party)
+		return fmt.Errorf("%w: the source belongs to another customer", ErrNotSameParty)
 	}
 	on := fieldcheck.CalendarDate(appliedOn)
-	if on.Before(fieldcheck.CalendarDate(src.DocumentDate)) {
-		return fmt.Errorf("%w: %s is dated %s", ErrAppliedBeforeDocument, src.ID, fieldcheck.CalendarDate(src.DocumentDate).Format(time.DateOnly))
+	if day := fieldcheck.CalendarDate(src.DocumentDate); on.Before(day) {
+		return fmt.Errorf("%w: the source is dated %s", ErrAppliedBeforeDocument, day.Format(time.DateOnly))
+	}
+	if src.NoCredit != nil {
+		return src.NoCredit
 	}
 	var sum int64
+	for _, l := range lines {
+		sum += l.AmountPaise
+	}
+	if sum > src.CreditPaise {
+		return fmt.Errorf("%w: %d asked, %d held", ErrExceedsCredit, sum, src.CreditPaise)
+	}
 	for i, l := range lines {
 		b, ok := balances[DocRef{Kind: l.TargetKind, ID: l.TargetID}]
 		switch {
@@ -59,10 +74,6 @@ func CheckLines(src Source, party string, balances map[DocRef]Balance, lines []L
 		case l.AmountPaise > b.OutstandingPaise:
 			return &settlement.LineError{Index: i, Field: "amount_paise", Err: ErrExceedsOutstanding}
 		}
-		sum += l.AmountPaise
-	}
-	if sum > src.CreditPaise {
-		return fmt.Errorf("%w: %d asked, %d held", ErrExceedsCredit, sum, src.CreditPaise)
 	}
 	return nil
 }

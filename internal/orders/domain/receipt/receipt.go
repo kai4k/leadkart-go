@@ -286,15 +286,35 @@ func (r *Receipt) ApplyEarmark(owedPaise int64, now time.Time) (int64, bool) {
 	return take, true
 }
 
-// checkUse is the refusal of [Receipt.UseCredit] and [Receipt.Refund], or nil: a cancelled, pending or held
-// receipt holds no credit ([creditapplication.ErrSourceNotCredit]), a non-positive amount is [ErrInvalid], more
-// than is on account [creditapplication.ErrExceedsCredit]. Pure: it changes nothing.
-func checkUse(r *Receipt, amount int64) error {
+// Credit is what the receipt holds to apply or refund, without moving it: its money on account, or
+// [creditapplication.ErrSourceNotCredit] when it is cancelled, pending or held for an order ([holdsNoCredit]). A
+// writer reads it under the row lock to check its lines before [Receipt.UseCredit] moves anything.
+func (r *Receipt) Credit() (int64, error) {
+	if err := holdsNoCredit(r); err != nil {
+		return 0, err
+	}
+	return r.onAccount, nil
+}
+
+// holdsNoCredit is [creditapplication.ErrSourceNotCredit] for a cancelled, pending or held receipt, else nil. Pure.
+func holdsNoCredit(r *Receipt) error {
 	switch {
 	case r.cancelledAt != nil:
-		return fmt.Errorf("%w: receipt %s is cancelled", creditapplication.ErrSourceNotCredit, r.id)
+		return fmt.Errorf("%w: the receipt is cancelled", creditapplication.ErrSourceNotCredit)
 	case r.earmark == EarmarkPending || r.earmark == EarmarkHeld:
-		return fmt.Errorf("%w: receipt %s is %s for an order", creditapplication.ErrSourceNotCredit, r.id, r.earmark)
+		return fmt.Errorf("%w: the receipt is %s for an order", creditapplication.ErrSourceNotCredit, r.earmark)
+	}
+	return nil
+}
+
+// checkUse is the refusal of [Receipt.UseCredit] and [Receipt.Refund], or nil: a cancelled, pending or held
+// receipt holds no credit ([holdsNoCredit]), a non-positive amount is [ErrInvalid], more than is on account
+// [creditapplication.ErrExceedsCredit]. Pure: it changes nothing.
+func checkUse(r *Receipt, amount int64) error {
+	if err := holdsNoCredit(r); err != nil {
+		return err
+	}
+	switch {
 	case amount <= 0:
 		return fmt.Errorf("%w: amount must be > 0", ErrInvalid)
 	case amount > r.onAccount:
