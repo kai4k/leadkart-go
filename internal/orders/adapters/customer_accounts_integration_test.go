@@ -380,6 +380,22 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 		       1000, 0, 1000, now(), gen_random_uuid(), g, gen_random_uuid(), '29', '29', false
 		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
+	// the open window (invoiced, dispatching, dispatched): 30,000 orders over the same companies and customers, half of them
+	// with their receivable row, half awaiting it, so idx_orders_orders_customer_invoicing holds rows when the plan is taken
+	_, err = owner.Exec(ctx, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items,
+			subtotal_paise, tax_paise, grand_total_paise, created_at, created_by_membership_id, number_seq, seller_membership_id,
+			company_state_code, place_of_supply, round_off_rule, invoice_id)
+		SELECT gen_random_uuid(), md5('ce' || (g % 5))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid,
+		       (ARRAY['invoiced','dispatching','dispatched'])[1 + g % 3], '[]'::jsonb,
+		       1000, 0, 1000, now(), gen_random_uuid(), 40000 + g, gen_random_uuid(), '29', '29', false, md5('inv' || g)::uuid
+		FROM generate_series(1, 30000) g`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
+			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
+		SELECT md5('ce' || (g % 5))::uuid, md5('inv' || g)::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'WIN-' || g, now(),
+		       1000, 0, 0, 1000, now(), gen_random_uuid(), current_date + (g % 90)
+		FROM generate_series(1, 30000) g WHERE g % 2 = 0`)
+	require.NoError(t, err)
 	// every order that was not cancelled was paid in full, once: the unbilled part reads an order's
 	// payments, and the statistics of that table are this test's own (a payments table an earlier test
 	// emptied and vacuumed makes a scan of it the cheapest plan)
@@ -411,6 +427,8 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 		// order history by the lead index
 		require.Contains(t, names, "idx_orders_orders_customer_invoicing", "%s plan: the awaiting-receivable arm is not bounded to the open window:\n%s", mode, got)
 		require.NotContains(t, names, "idx_orders_orders_tenant_lead_created", "%s plan: a read covers the customer's whole order history:\n%s", mode, got)
+		require.Contains(t, names, "uq_orders_receivables_invoice", "%s plan: the awaiting-receivable arm does not probe each order's receivable by its invoice key:\n%s", mode, got)
+		require.NotContains(t, names, "idx_orders_orders_tenant_pipeline", "%s plan: the arm reads the pipeline index, keyed by state first:\n%s", mode, got)
 		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans a table:\n%s", mode, got)
 	}
 }

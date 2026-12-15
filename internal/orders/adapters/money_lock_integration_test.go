@@ -894,3 +894,62 @@ func TestMoneyLock_ChequeSlipAndApprovalRowLocksLetForeignKeysThrough(t *testing
 		})
 	}
 }
+
+// The money-lock record lives on the connection and belongs to the transaction that wrote it. On a pool of one
+// connection, the next transaction runs on the same backend and must not inherit the lock its predecessor took,
+// whether that one committed or rolled back: a refresh without the lock is refused.
+func TestMoneyLock_RecordNeverOutlivesItsTransaction(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  error // what the first transaction returns: nil commits, an error rolls back
+	}{
+		{name: "after a commit", end: nil},
+		{name: "after a rollback", end: errors.New("abandoned")},
+	} {
+		// arch-test:serial — integration tests on the shared container are serial (TD1b); each case stands its own company
+		t.Run(tc.name, func(t *testing.T) {
+			b := newMoneyBooks(t)
+			lead := uuid.NewString()
+			o, _ := b.invoicedAndOpen(lead)
+
+			cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+			require.NoError(t, err)
+			cfg.MaxConns = 1
+			pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+			require.NoError(t, err)
+			t.Cleanup(pool.Close)
+			txr := pg.NewTransactor(pool)
+			locks := adapters.NewCustomerAccountRepository(pool, txr)
+			backend := func(ctx context.Context) (pid int32, err error) {
+				tx, _ := pg.TxFromContext(ctx)
+				err = tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid)
+				return pid, err
+			}
+
+			var firstPID, secondPID int32
+			first := txr.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) (err error) {
+				if firstPID, err = backend(ctx); err != nil {
+					return err
+				}
+				if err := locks.LockMoney(ctx, b.tid, lead); err != nil {
+					return err
+				}
+				if err := adapters.RefreshReceivable(ctx, b.tid.String(), o.ID().String()); err != nil {
+					return err
+				}
+				return tc.end
+			})
+			require.Equal(t, tc.end, first)
+
+			err = txr.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) (err error) {
+				if secondPID, err = backend(ctx); err != nil {
+					return err
+				}
+				return adapters.RefreshReceivable(ctx, b.tid.String(), o.ID().String())
+			})
+			require.NotZero(t, firstPID)
+			require.Equal(t, firstPID, secondPID, "both transactions ran on the one backend")
+			require.ErrorIs(t, err, adapters.ErrMoneyLockNotHeld, "the next transaction on the same connection does not inherit the lock")
+		})
+	}
+}
