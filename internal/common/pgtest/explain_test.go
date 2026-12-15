@@ -14,8 +14,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // failures records what a helper reports instead of failing the test that runs it.
@@ -386,6 +388,59 @@ func TestRequireLocksInKeyOrder_RefusesAnyOtherLockOrder(t *testing.T) {
 		RequireLocksInKeyOrder(f, plan, name)
 		if len(f.got) == 0 {
 			t.Errorf("%s: RequireLocksInKeyOrder accepted\n%s", name, plan)
+		}
+	}
+}
+
+func TestLiteral_WritesADateAsADateAndAnInfinityAsItself(t *testing.T) {
+	for want, v := range map[string]pgtype.Date{
+		"'2028-03-31'": {Time: time.Date(2028, 3, 31, 0, 0, 0, 0, time.UTC), Valid: true},
+		"'-infinity'":  {InfinityModifier: pgtype.NegativeInfinity, Valid: true},
+		"'infinity'":   {InfinityModifier: pgtype.Infinity, Valid: true},
+		"NULL":         {},
+	} {
+		if got := literal(v); got != want {
+			t.Errorf("literal(%+v) = %s, want %s", v, got, want)
+		}
+	}
+}
+
+// RequireSeekWalk accepts a seek walk (a Recursive Union whose index reads are Index Scans under a Limit with
+// the keysets in their Index Cond, one sort of walked keys, the rows read back by their key) and refuses each
+// way a plan can fail to be one, with the rule's own message.
+func TestRequireSeekWalk_RefusesEachRuleItEnforces(t *testing.T) {
+	const keyRead = `{"Node Type": "Index Scan", "Relation Name": "batches", "Index Name": "pkey"}`
+	seekOn := func(index, cond string) string {
+		return `{"Node Type": "Limit", "Plans": [{"Node Type": "Index Scan", "Relation Name": "batches", "Index Name": "` + index + `", "Index Cond": "` + cond + `"}]}`
+	}
+	// plan: a Recursive Union of seeks, the walked keys sorted over a CTE, then the rows read back
+	plan := func(union, sorted, readBack string) string {
+		return `[{"Plan": {"Node Type": "Nested Loop", "Plans": [` + sorted + `, ` + union + `, ` + readBack + `]}}]`
+	}
+	union := func(seek string) string { return `{"Node Type": "Recursive Union", "Plans": [` + seek + `]}` }
+	keySort := `{"Node Type": "Sort", "Plans": [{"Node Type": "CTE Scan"}]}`
+	good := seekOn("ix", "((p = $1) AND (id < w.id))")
+	for name, tc := range map[string]struct {
+		plan string
+		want string // "" = accepted
+	}{
+		"a seek walk":                    {plan(union(good), keySort, keyRead), ""},
+		"no recursive walk":              {plan(`{"Node Type": "Result"}`, keySort, keyRead), "not a recursive walk of seeks"},
+		"a bitmap scan of the rows":      {plan(union(good), `{"Node Type": "Bitmap Heap Scan", "Relation Name": "batches"}`, keyRead), "not a seek"},
+		"a sequential scan":              {plan(union(good), `{"Node Type": "Seq Scan", "Relation Name": "batches"}`, keyRead), "not a seek"},
+		"a sort of table rows":           {plan(union(good), `{"Node Type": "Sort", "Plans": [{"Node Type": "Index Scan", "Relation Name": "batches", "Index Name": "pkey"}]}`, keyRead), "sorts rows of a table"},
+		"a read of the index not a seek": {plan(union(`{"Node Type": "Nested Loop", "Plans": [{"Node Type": "Index Scan", "Relation Name": "batches", "Index Name": "ix", "Index Cond": "id <"}]}`), keySort, keyRead), "not a LIMIT 1 seek"},
+		"a keyset missing from the cond": {plan(union(seekOn("ix", "(p = $1)")), keySort, keyRead), `keyset "id <" is not in the Index Cond`},
+		"another index read beside":      {plan(union(good), keySort, `{"Node Type": "Index Scan", "Relation Name": "batches", "Index Name": "other"}`), "want exactly"},
+		"the index not read":             {plan(union(seekOn("other", "id <")), keySort, keyRead), "want exactly"},
+	} {
+		f := &failures{TB: t}
+		RequireSeekWalk(f, tc.plan, "ix", []string{"id <"}, "pkey")
+		switch {
+		case tc.want == "" && len(f.got) != 0:
+			t.Errorf("%s: refused: %q", name, f.got)
+		case tc.want != "" && !slices.ContainsFunc(f.got, func(m string) bool { return strings.Contains(m, tc.want) }):
+			t.Errorf("%s: want a finding containing %q, got %q", name, tc.want, f.got)
 		}
 	}
 }

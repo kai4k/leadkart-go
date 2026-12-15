@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
@@ -121,7 +122,7 @@ func TestE2E_OrdersList_Quotations(t *testing.T) {
 		t.Fatalf("customer filter: %+v", got.Items)
 	}
 	// The days are the company's business days (+05:30 by default, RW2-3), not UTC days.
-	businessToday := expiry.BusinessDay(time.Now(), 330)
+	businessToday := expiry.BusinessDay(time.Now(), commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes)
 	future := businessToday.AddDate(0, 0, 2).Format("2006-01-02")
 	if _, got, _ := listQuotations(t, f, tok, "?placed_from="+future, nil); len(got.Items) != 0 || got.Items == nil {
 		t.Fatalf("future placed_from should be an empty non-null list: %+v", got)

@@ -170,34 +170,45 @@ func (r *BatchRepository) GetByProductAndNumber(ctx context.Context, tenantID te
 	return out, nil
 }
 
-// ListByProductPage satisfies [batch.Repository]. Keyset on
-// (expiry_date DESC, id DESC); GUC bound from tenantID (ADR 0062).
+// ListByProductPage satisfies [batch.Repository]. The page is ordered expiry_date DESC NULLS FIRST, id DESC,
+// the order of idx_batches_product: the batches without an expiry first (by id), then the dated ones. One
+// statement merges two bounded walks of that index (ListBatchesByProductPage), so the page is one snapshot
+// and one round trip. The cursor of a batch without an expiry carries its id and no date; a dated one
+// carries its expiry. GUC bound from tenantID (ADR 0062).
 func (r *BatchRepository) ListByProductPage(ctx context.Context, tenantID tenant.ID, productID product.ID, filter batch.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*batch.Batch], error) {
 	pid, err := uuid.Parse(productID.String())
 	if err != nil {
 		return pagination.Page[*batch.Batch]{}, fmt.Errorf("batch repo: parse product id: %w", err)
 	}
 
-	cursorExpiry := pgconv.PgDate(pagination.FirstPageSortValue())
-	cursorID := pgconv.PgUUID(uuid.Max)
+	// The first page and a cursor on a batch without an expiry start in the no-expiry region (and the dated
+	// walk from its top); a dated cursor ends the no-expiry walk (no id is below uuid.Nil) and bounds the dated one.
+	noExpiryAfter, datedExpiry, datedID := uuid.Max, pagination.FirstPageSortValue(), uuid.Max
 	if cursor.ID != "" {
-		cursorExpiry = pgconv.PgDate(cursor.SortValue)
-		uid, perr := uuid.Parse(cursor.ID)
+		id, perr := uuid.Parse(cursor.ID)
 		if perr != nil {
 			return pagination.Page[*batch.Batch]{}, fmt.Errorf("batch repo: parse cursor id: %w", perr)
 		}
-		cursorID = pgconv.PgUUID(uid)
+		if cursor.SortValue.IsZero() {
+			noExpiryAfter = id
+		} else {
+			noExpiryAfter, datedExpiry, datedID = uuid.Nil, cursor.SortValue, id
+		}
+	}
+	// The one lower bound of the dated walk: the sellable bound, unless expired batches are included.
+	minExpiry := pgconv.PgDate(filter.MinSellable)
+	if filter.IncludeExpired {
+		minExpiry = pgconv.PgDateBeforeAll()
 	}
 
 	var out []*batch.Batch
 	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		q := r.q.WithTx(tx)
-		rows, err := q.ListBatchesByProductPage(ctx, db.ListBatchesByProductPageParams{
+		rows, err := r.q.WithTx(tx).ListBatchesByProductPage(ctx, db.ListBatchesByProductPageParams{
 			ProductID:        pgconv.PgUUID(pid),
-			CursorExpiryDate: cursorExpiry,
-			CursorID:         cursorID,
-			IncludeExpired:   filter.IncludeExpired,
-			MinSellable:      pgconv.PgDate(filter.MinSellable),
+			NoExpiryCursorID: pgconv.PgUUID(noExpiryAfter),
+			MinExpiry:        minExpiry,
+			CursorExpiryDate: pgconv.PgDate(datedExpiry),
+			CursorID:         pgconv.PgUUID(datedID),
 			//nolint:gosec // pageSize clamped to MaxPageSize (200)
 			Limit: int32(pageSize + 1),
 		})
@@ -217,9 +228,8 @@ func (r *BatchRepository) ListByProductPage(ctx context.Context, tenantID tenant
 		return pagination.Page[*batch.Batch]{}, err
 	}
 	page := pagination.BuildPage(out, pageSize, func(b *batch.Batch) pagination.Cursor {
-		// A batch without an expiry sorts as the first-page sentinel date (ListBatchesByProductPage).
 		if !b.HasExpiry() {
-			return pagination.Cursor{SortValue: pagination.FirstPageSortValue(), ID: b.ID().String()}
+			return pagination.Cursor{ID: b.ID().String()} // no date: the no-expiry region
 		}
 		return pagination.Cursor{SortValue: b.ExpiryDate(), ID: b.ID().String()}
 	})

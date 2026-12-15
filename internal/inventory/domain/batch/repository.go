@@ -74,8 +74,9 @@ type Repository interface {
 	GetByProductAndNumber(ctx context.Context, tenantID tenant.ID, productID product.ID, batchNumber string) (*Batch, error)
 
 	// ListByProductPage returns batches for the supplied product in the
-	// supplied tenant, ordered (expiry_date ASC, id DESC) — FEFO
-	// ordering per BRD §6.5.
+	// supplied tenant, ordered (expiry_date DESC NULLS FIRST, id DESC): the
+	// batches without an expiry (imported, waiting for it to be filled) first,
+	// then the dated ones, latest expiry first. (FEFO is ListFefoForProduct.)
 	ListByProductPage(ctx context.Context, tenantID tenant.ID, productID product.ID, filter ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*Batch], error)
 
 	// ListFefoForProduct returns live, in-stock, not-yet-expired batches
