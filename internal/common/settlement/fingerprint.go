@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +14,12 @@ import (
 
 // ErrInvalidFingerprint is a fingerprint this package did not produce.
 var ErrInvalidFingerprint = errors.New("settlement: invalid fingerprint")
+
+// ErrInvalidPartyID is a party id that is not a canonical lower-case hyphenated UUID, or one
+// that two parties share.
+var ErrInvalidPartyID = errors.New("settlement: invalid party id")
+
+var fpEncoding = base64.RawURLEncoding.Strict()
 
 const (
 	fingerprintPrefix = "v1."
@@ -22,8 +29,9 @@ const (
 // PartyDigest is the first 8 bytes of SHA-256 over the party's state, so any change to a
 // credit or an open bill (id, date, amount) changes it. Encoding, in order: the credits
 // sorted (bill date, then id), then the bills sorted (due date, bill date, then id); each
-// string is a big-endian int64 length then its bytes, each date its UnixNano as a
-// big-endian int64 (the zero time as 0), each amount a big-endian int64; the credit count
+// string is a big-endian int64 length then its bytes, each date its Unix
+// seconds as a big-endian int64 then its nanosecond as a big-endian int64 (so the zero time
+// and 1970-01-01 differ and no range applies), each amount a big-endian int64; the credit count
 // and the bill count (big-endian int64) precede their rows, so rows never move between
 // the two lists. Row order in the input does not matter; the party id is not hashed (the
 // fingerprint record carries it).
@@ -41,11 +49,8 @@ func PartyDigest(s PartyState) [8]byte {
 		h.Write([]byte(v))
 	}
 	putDate := func(t time.Time) {
-		if t.IsZero() {
-			putI64(0)
-			return
-		}
-		putI64(t.UnixNano())
+		putI64(t.Unix())
+		putI64(int64(t.Nanosecond()))
 	}
 	putLen(len(credits))
 	for _, c := range credits {
@@ -66,14 +71,23 @@ func PartyDigest(s PartyState) [8]byte {
 }
 
 // Fingerprint is "v1." + unpadded URL-safe base64 of one 24-byte record per party, the
-// records sorted by party id bytes: 16 bytes of the party id (a UUID, 32 hex digits with
-// optional hyphens; any other id is replaced by the first 16 bytes of its SHA-256) then
-// the 8-byte PartyDigest. The same state gives the same string in any party order.
-func Fingerprint(parties []PartyState) string {
+// records sorted by bytes: 16 bytes of the party id then the 8-byte PartyDigest. The same
+// state gives the same string in any party order. Every party id must be a canonical UUID
+// (lower-case, hyphenated, 36 characters) so that ParseFingerprint's keys equal the
+// caller's own ids; any other id, or two parties with one id, is ErrInvalidPartyID.
+func Fingerprint(parties []PartyState) (string, error) {
 	recs := make([][recordLen]byte, 0, len(parties))
+	seen := make(map[string]struct{}, len(parties))
 	for _, p := range parties {
+		id, ok := partyKey(p.PartyID)
+		if !ok {
+			return "", fmt.Errorf("%w: %q", ErrInvalidPartyID, p.PartyID)
+		}
+		if _, dup := seen[p.PartyID]; dup {
+			return "", fmt.Errorf("%w: duplicate %q", ErrInvalidPartyID, p.PartyID)
+		}
+		seen[p.PartyID] = struct{}{}
 		var r [recordLen]byte
-		id := partyKey(p.PartyID)
 		d := PartyDigest(p)
 		copy(r[:16], id[:])
 		copy(r[16:], d[:])
@@ -84,18 +98,18 @@ func Fingerprint(parties []PartyState) string {
 	for _, r := range recs {
 		out = append(out, r[:]...)
 	}
-	return fingerprintPrefix + base64.RawURLEncoding.EncodeToString(out)
+	return fingerprintPrefix + fpEncoding.EncodeToString(out), nil
 }
 
-// ParseFingerprint reads a Fingerprint back into party id (canonical lower-case UUID text)
-// to digest. ErrInvalidFingerprint on a wrong prefix, bad base64 or a length that is not a
-// multiple of 24 bytes.
+// ParseFingerprint reads a Fingerprint back into party id (canonical UUID text) to digest.
+// ErrInvalidFingerprint on a wrong prefix, bad base64, a length that is not a multiple of
+// 24 bytes, or two records naming one party. "v1." alone is valid: no parties.
 func ParseFingerprint(fp string) (map[string][8]byte, error) {
 	body, ok := strings.CutPrefix(fp, fingerprintPrefix)
 	if !ok {
 		return nil, ErrInvalidFingerprint
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(body)
+	raw, err := fpEncoding.DecodeString(body)
 	if err != nil || len(raw)%recordLen != 0 {
 		return nil, ErrInvalidFingerprint
 	}
@@ -103,20 +117,29 @@ func ParseFingerprint(fp string) (map[string][8]byte, error) {
 	for rec := range slices.Chunk(raw, recordLen) {
 		var d [8]byte
 		copy(d[:], rec[16:])
-		out[uuidText(rec[:16])] = d
+		id := uuidText(rec[:16])
+		if _, dup := out[id]; dup {
+			return nil, ErrInvalidFingerprint
+		}
+		out[id] = d
 	}
 	return out, nil
 }
 
-func partyKey(id string) [16]byte {
-	var k [16]byte
-	if b, err := hex.DecodeString(strings.ReplaceAll(id, "-", "")); err == nil && len(b) == 16 {
-		copy(k[:], b)
-		return k
+// partyKey decodes a canonical lower-case hyphenated UUID.
+func partyKey(id string) (k [16]byte, ok bool) {
+	if len(id) != 36 || id[8] != '-' || id[13] != '-' || id[18] != '-' || id[23] != '-' {
+		return k, false
 	}
-	sum := sha256.Sum256([]byte(id))
-	copy(k[:], sum[:16])
-	return k
+	if id != strings.ToLower(id) {
+		return k, false
+	}
+	b, err := hex.DecodeString(strings.ReplaceAll(id, "-", ""))
+	if err != nil || len(b) != 16 {
+		return k, false
+	}
+	copy(k[:], b)
+	return k, true
 }
 
 func uuidText(b []byte) string {

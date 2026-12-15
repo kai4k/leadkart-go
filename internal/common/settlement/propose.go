@@ -32,7 +32,9 @@ type ProposedLine struct {
 // ProposeParty applies the party's credits, oldest credit first (bill date, then id), each
 // against the open bills oldest first (OldestFirst's rule), the outstanding a credit took
 // no longer available to the next. creditLeftPaise is the credit no bill could take. The
-// caller's slices are not reordered or changed; lines is never nil.
+// caller's slices are not reordered or changed; lines is never nil. Bill ids within a
+// party must be unique (a duplicate id would spend the wrong row; not checked here, the
+// caller reads them from one table keyed by id).
 func ProposeParty(s PartyState) (lines []ProposedLine, creditLeftPaise int64) {
 	lines = []ProposedLine{}
 	remaining := slices.Clone(s.Bills)
