@@ -10,14 +10,18 @@ package adapters_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
@@ -262,4 +266,72 @@ func (b openingBooks) unappliedOf(id debitnote.ID) int64 {
 	got, err := adapters.NewDebitNoteRepository(purchasePool(b.t), b.tx).GetByID(b.t.Context(), b.tid, id)
 	require.NoError(b.t, err)
 	return got.UnappliedPaise()
+}
+
+// recordPayment is the payment handler over the real adapters.
+func (b openingBooks) recordPayment() command.RecordPaymentHandler {
+	pool := purchasePool(b.t)
+	return command.NewRecordPaymentHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewPaymentRepository(pool, b.tx),
+		adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewSupplierRepository(pool, b.tx),
+		adapters.PaymentReader{Reader: b.reader}, adapters.NewDocumentNumberAllocator(pool), time.Now,
+		func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID)
+}
+
+// I1 (lane A review): a money write never waits for the supplier's row while it holds the supplier's money lock. A
+// supplier edit holds the row FOR NO KEY UPDATE; the inserts of a money write (a payment, its applications) take only
+// their foreign key's KEY SHARE on it, which does not conflict. The payment commits while the edit holds the row.
+func TestMoneyLock_AMoneyWriteNeverWaitsForASupplierEdit(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	x := b.billOwing(1, 8_000)
+
+	holder, release, editDone := make(chan uint32, 1), make(chan struct{}), make(chan error, 1)
+	go func() {
+		editDone <- b.tx.WithinTenantTx(ctx, b.tid.String(), func(ctx context.Context) error {
+			_, err := command.NewChangeSupplierHandler(adapters.NewSupplierRepository(purchasePool(t), b.tx), time.Now).Handle(ctx,
+				command.ChangeSupplierCommand{TenantID: b.tid, SupplierID: b.supplier, Change: command.SupplierUpdate,
+					Details: supplier.Details{Name: "Carton Co renamed " + ids.NewV7().String()[:8], Kind: supplier.KindPacking, StateCode: "29", PaymentTermsDays: 45}})
+			if err != nil {
+				return err
+			}
+			tx, ok := pg.TxFromContext(ctx)
+			if !ok {
+				return errors.New("no transaction on the context")
+			}
+			holder <- tx.Conn().PgConn().PID()
+			select { // a test that dies first cancels ctx, which rolls the edit back
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+	}()
+	var pid uint32
+	select {
+	case pid = <-holder:
+	case err := <-editDone:
+		t.Fatalf("the supplier edit ended before holding the supplier's row: %v", err)
+	}
+
+	proceeded, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		_, err := b.recordPayment().Handle(ctx, command.RecordPaymentCommand{TenantID: b.tid, Actor: b.actor, Author: creditapplication.Author{MembershipID: b.actor},
+			SupplierID: b.supplier.String(), AmountPaise: 5_000, Method: payment.MethodNEFT, PaidOn: paidDay, Applications: []creditapplication.Line{toBillLine(x, 3_000)}})
+		close(proceeded)
+		done <- err
+	}()
+	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), "%", pid, proceeded)
+	if queued == nil { // the payment waits for the edit: free it, so the test ends
+		close(release)
+		<-done
+		t.Fatal("the payment must not wait for the supplier edit")
+	}
+	err := <-done
+	close(release)
+
+	require.ErrorIs(t, queued, pgtest.ErrWriterProceeded)
+	require.NoError(t, err)
+	require.NoError(t, <-editDone)
+	require.Equal(t, int64(5_000), b.owed(x))
 }
