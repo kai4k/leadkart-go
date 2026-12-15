@@ -59,6 +59,7 @@ func mapApproval(w http.ResponseWriter, log *slog.Logger, r *http.Request, err e
 		{writeoff.ErrExceedsOutstanding, answer{http.StatusUnprocessableEntity, errCodeExceedsOutstanding}},
 		{writeoff.ErrTooMany, answer{http.StatusUnprocessableEntity, errCodeWriteOffLimitReached}},
 		{command.ErrInvoiceNotFound, answer{http.StatusConflict, errCodeNoInvoice}},
+		{command.ErrReceivableOpening, answer{http.StatusConflict, errCodeReceivableOpening}},
 		{command.ErrWriteOffOutlived, answer{http.StatusConflict, errCodeWriteOffOutlived}},
 		{quotation.ErrNotFound, answer{http.StatusNotFound, errCodeQuotationNotFound}},
 		{quotation.ErrInvalidTransition, answer{http.StatusConflict, errCodeInvalidTransition}},

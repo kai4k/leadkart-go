@@ -6194,7 +6194,7 @@ paths:
         requester), `over_your_limit`, `permission_required` (`orders.discounts.approve` /
         `orders.write_offs.approve`), `impersonation_cannot_decide`; 404 `approval_not_found` for a
         request outside the caller's chain. Approving a write-off posts it in the same transaction,
-        under the order lock, against the balance still outstanding; when a payment or a credit note
+        under the customer's money lock, against the balance still outstanding; when a payment or a credit note
         settled that balance while the request waited, the decision closes the request (it reads
         `superseded`, leaving every decide box), nothing is written off, and the answer is 409
         `write_off_outlived`. Answers the request as `GET` returns it (ADR 0074), else 204.
@@ -6212,7 +6212,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: "`self_decision`, `not_senior`, `over_your_limit`, `permission_required`, `impersonation_cannot_decide`, `tenant_scope_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`invalid_state_transition` (no longer pending), `write_off_outlived` (the balance was settled while it waited; the request is now closed)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`invalid_state_transition` (no longer pending), `write_off_outlived` (the balance was settled while it waited; the request is now closed), `receivable_opening` (the invoice was just issued and its balance is still opening; try again in a few seconds)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`exceeds_outstanding`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -8210,8 +8210,9 @@ paths:
       description: |
         A write-off is a non-GST settlement voucher (Tally's "Bad debts" / "Kasar" journal), never a
         tax credit note: GSTR-1 does not change. The amount is checked against the invoice's
-        outstanding balance (billed − net payments − credit notes − write-offs) under the order lock:
-        422 `exceeds_outstanding` above it; 409 `no_invoice` before the invoice. Within the caller's
+        outstanding balance (billed − net payments − credit notes − write-offs) under the customer's money lock:
+        422 `exceeds_outstanding` above it; 409 `no_invoice` before the invoice; 409 `receivable_opening`
+        right after the issue, while the invoice's balance is still opening (try again in a few seconds). Within the caller's
         own limit (their rank tier's `approvals.write_off_limit_paise.*`; the Administrator tier has
         none) it posts at once (`status: posted`, `id` the write-off); above it a request goes to
         someone whose limit covers it (`status: pending_approval`, `id` the request), and posts in
@@ -8238,7 +8239,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`no_invoice`, `approval_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`no_invoice`, `receivable_opening` (the invoice was just issued and its balance is still opening; try again in a few seconds), `approval_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`exceeds_outstanding`, `write_off_invalid`, `approval_invalid` (a request's reason is 10 to 1000 characters)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }

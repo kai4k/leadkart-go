@@ -23,6 +23,11 @@ import (
 // 409 no_invoice.
 var ErrInvoiceNotFound = errors.New("orders: the order has no invoice")
 
+// ErrReceivableOpening is money judged on an order whose invoice is issued but whose receivable has not opened yet:
+// orders.invoice_issued.v1's money step opens it a moment after the issue (plan 2 Task 3, F4). The write is refused,
+// to be tried again in a few seconds. Map to 409 receivable_opening. The order refund cap (Task 10) reuses it.
+var ErrReceivableOpening = errors.New("orders: the invoice's balance is still opening; try again in a few seconds")
+
 // ErrWriteOffOutlived is an approval of a write-off request whose amount is no longer outstanding (a
 // payment or a credit note came in while it waited). The request is superseded in the same
 // decision, so it leaves every decide box; nothing is written off. Map to 409 write_off_outlived.
@@ -248,7 +253,8 @@ func (h PostWriteOffHandler) Handle(ctx context.Context, cmd PostWriteOffCommand
 
 // lockedOutstanding reads the order unlocked (its number and customer never change), takes the customer's money lock
 // (every payment, credit note and write-off of the customer queues there; the order's row is never locked) and checks
-// amount against what its invoice still owes. It answers the write-off's subject: the order, its invoice, number and
+// amount against what its invoice still owes. An order with an invoice whose receivable has not opened yet answers
+// [ErrReceivableOpening], not [ErrInvoiceNotFound]. It answers the write-off's subject: the order, its invoice, number and
 // customer.
 func lockedOutstanding(ctx context.Context, money MoneyLocker, orders order.Repository, balances BalanceReader, tid tenant.ID, oid order.ID, amount int64) (approval.Subject, error) {
 	o, err := orders.GetByID(ctx, tid, oid)
@@ -265,6 +271,9 @@ func lockedOutstanding(ctx context.Context, money MoneyLocker, orders order.Repo
 	}
 	invoiceID, outstanding, err := balances.Outstanding(ctx, tid, oid)
 	if err != nil {
+		if errors.Is(err, ErrInvoiceNotFound) && o.InvoiceID() != "" {
+			return approval.Subject{}, ErrReceivableOpening // issued, its receivable not open yet (F4)
+		}
 		return approval.Subject{}, err
 	}
 	if err := writeoff.CheckWithinOutstanding(outstanding, amount); err != nil {

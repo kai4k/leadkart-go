@@ -497,4 +497,19 @@ func TestWriteOffs(t *testing.T) {
 		_, err := w.writeOff(oid, 100, caller(accManager, 20))
 		require.ErrorIs(t, err, command.ErrInvoiceNotFound)
 	})
+	// Plan 2 T3 review I1: between the issue and orders.invoice_issued.v1's money step the order has an invoice and no
+	// receivable yet; that is not "no invoice" but a balance still opening, a retryable 409 receivable_opening.
+	t.Run("an invoiced order whose receivable is still opening", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		orders, tid, oid, actor, _ := packedOrder(t)
+		require.NoError(t, orders.UpdateByID(t.Context(), tid, oid, func(o *order.Order) (bool, error) {
+			return true, o.AttachInvoice(uuid.NewString(), actor, now())
+		}))
+		w.orders, w.tid = orders, tid
+		w.balances.NoInvoice = true
+		_, err := w.writeOff(oid, 100, caller(accManager, 20))
+		require.ErrorIs(t, err, command.ErrReceivableOpening)
+		require.NotErrorIs(t, err, command.ErrInvoiceNotFound)
+	})
 }

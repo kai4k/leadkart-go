@@ -70,8 +70,11 @@ const (
 	// Write-offs.
 	errCodeExceedsOutstanding = "exceeds_outstanding" // 422
 	errCodeNoInvoice          = "no_invoice"          // 409: nothing is owed before the invoice
-	errCodeWriteOffOutlived   = "write_off_outlived"  // 409: the balance was settled while the request waited; it is closed
-	errCodeWriteOffInvalid    = "write_off_invalid"
+	// errCodeReceivableOpening: the invoice is issued and its receivable opens a moment later (orders.invoice_issued.v1);
+	// money judged in that window is refused, to be tried again in a few seconds (409).
+	errCodeReceivableOpening = "receivable_opening"
+	errCodeWriteOffOutlived  = "write_off_outlived" // 409: the balance was settled while the request waited; it is closed
+	errCodeWriteOffInvalid   = "write_off_invalid"
 	// errCodeWriteOffLimitReached: the invoice already carries writeoff.MaxPerInvoice write-offs (422).
 	errCodeWriteOffLimitReached = "write_off_limit_reached"
 )
