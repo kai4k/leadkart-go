@@ -161,10 +161,10 @@ func build(in NewInput) (*OpeningPayable, error) {
 	if in.TermsDays < 0 || in.TermsDays > MaxTermsDays {
 		return nil, fmt.Errorf("%w: terms are 0 to %d days", ErrInvalid, MaxTermsDays)
 	}
-	billDate := calendarDate(in.BillDate)
+	billDate := fieldcheck.CalendarDate(in.BillDate)
 	dueOn := billDate.AddDate(0, 0, in.TermsDays)
 	if !in.DueOn.IsZero() {
-		dueOn = calendarDate(in.DueOn)
+		dueOn = fieldcheck.CalendarDate(in.DueOn)
 	}
 	if dueOn.Before(billDate) {
 		return nil, fmt.Errorf("%w: due_on %s is before bill_date %s", ErrInvalid, dueOn.Format(time.DateOnly), billDate.Format(time.DateOnly))
@@ -209,10 +209,6 @@ func checkAuthor(actor membership.ID, operatorPersonID string) error {
 }
 
 // calendarDate is t's wall-clock date at midnight UTC (the storage of a `date`).
-func calendarDate(t time.Time) time.Time {
-	y, m, d := t.Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-}
 
 // ApplyPayment takes an application of supplier credit (a payment or an opening credit) off what is still owed.
 // Only an open entry takes one: a bill or a difference that still owes; an on-account entry, a credit and an

@@ -161,7 +161,7 @@ func NewBatch(in NewInput) (*Batch, error) {
 	if err := in.check(); err != nil {
 		return nil, err
 	}
-	appliedOn := calendarDate(in.AppliedOn)
+	appliedOn := fieldcheck.CalendarDate(in.AppliedOn)
 	now := in.Now.UTC()
 	b := &Batch{apps: make([]*Application, 0, len(in.Lines))}
 	items := make([]AppliedItem, 0, len(in.Lines))
@@ -264,7 +264,7 @@ func NewReversal(of *Application, reason string, author Author, appliedOn, now t
 	}
 	r := &Application{id: id, tenantID: of.tenantID, partyID: of.partyID, sourceKind: of.sourceKind, sourceID: of.sourceID,
 		targetKind: of.targetKind, targetID: of.targetID, amount: of.amount, reversesID: of.id, reason: reason,
-		appliedOn: calendarDate(appliedOn), createdAt: now.UTC(), author: author}
+		appliedOn: fieldcheck.CalendarDate(appliedOn), createdAt: now.UTC(), author: author}
 	b := &Batch{apps: []*Application{r}}
 	b.recordEvent(Reversed{TenantID: r.tenantID, ApplicationID: of.id, ReversalID: r.id, PartyID: r.partyID, SourceKind: r.sourceKind,
 		SourceID: r.sourceID, TargetKind: r.targetKind, TargetID: r.targetID, AmountPaise: r.amount, Reason: r.reason, At: r.createdAt})
@@ -272,10 +272,6 @@ func NewReversal(of *Application, reason string, author Author, appliedOn, now t
 }
 
 // calendarDate is t's wall-clock date at midnight UTC (the storage of a `date`).
-func calendarDate(t time.Time) time.Time {
-	y, m, d := t.Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-}
 
 // Applications returns the batch's entries in line order. An entry is immutable once made.
 func (b *Batch) Applications() []*Application { return append([]*Application(nil), b.apps...) }
