@@ -512,36 +512,47 @@ func TestMoneyLock_ChequeClearanceDoesNotWaitForAHeldOrder(t *testing.T) {
 }
 
 // R2: two deposit slips, each with a cheque of customer X and one of Y, cleared at once: each takes both customers'
-// money locks in ascending lead id before any cheque, so whichever goes first the other queues and both commit.
+// money locks in ascending lead id before any cheque, so whichever goes first the other queues and both commit. Run
+// both ways (slip 1 holds first, then slip 2), as every pair of the lock rules is.
 func TestMoneyLock_TwoDepositSlipsOverTwoCustomersNeverDeadlock(t *testing.T) {
-	b := newMoneyBooks(t)
-	x, y := uuid.NewString(), uuid.NewString()
-	ox, _ := b.invoicedAndOpen(x)
-	oy, _ := b.invoicedAndOpen(y)
-	bank := uuid.NewString()
-	create, deposit, _ := b.slips(b.tx, bank)
-	slip := func(ids ...cheque.ID) depositslip.ID {
-		in := make([]string, len(ids))
-		for i, id := range ids {
-			in[i] = id.String()
-		}
-		s, err := create.Handle(b.ctx, command.CreateDepositSlipCommand{TenantID: b.tid, BankAccountID: bank, ChequeIDs: in, By: b.actor})
-		require.NoError(t, err)
-		require.NoError(t, deposit.Handle(b.ctx, command.DepositSlipCommand{TenantID: b.tid, SlipID: s}))
-		return s
-	}
-	s1 := slip(b.cheque(x, false, ox), b.cheque(y, false, oy))
-	s2 := slip(b.cheque(y, false, oy), b.cheque(x, false, ox))
-	clear := func(uow pg.UnitOfWork, s depositslip.ID) error {
-		_, _, c := b.slips(uow, bank)
-		return c.Handle(b.ctx, command.ClearDepositSlipCommand{TenantID: b.tid, SlipID: s, By: b.actor})
-	}
-	queued, e1, e2 := pair(t, b, advisoryWait, func(uow pg.UnitOfWork) error { return clear(uow, s1) }, func() error { return clear(b.tx, s2) })
-	requireQueuedNoDeadlock(t, queued, e1, e2)
-	for _, o := range []*order.Order{ox, oy} {
-		paid, err := adapters.NewPaymentRepository(b.pool, b.tx).ListByOrder(b.ctx, b.tid, o.ID())
-		require.NoError(t, err)
-		require.Len(t, paid, 2, "each order is paid by both slips")
+	for _, s1First := range []bool{true, false} {
+		name := map[bool]string{true: "slip 1 holds P", false: "slip 2 holds P"}[s1First]
+		// arch-test:serial — the two orders of one pair, one after the other: each holds a lock on the shared container while RequireQueued watches it
+		t.Run(name, func(t *testing.T) {
+			b := newMoneyBooks(t)
+			x, y := uuid.NewString(), uuid.NewString()
+			ox, _ := b.invoicedAndOpen(x)
+			oy, _ := b.invoicedAndOpen(y)
+			bank := uuid.NewString()
+			create, deposit, _ := b.slips(b.tx, bank)
+			slip := func(ids ...cheque.ID) depositslip.ID {
+				in := make([]string, len(ids))
+				for i, id := range ids {
+					in[i] = id.String()
+				}
+				s, err := create.Handle(b.ctx, command.CreateDepositSlipCommand{TenantID: b.tid, BankAccountID: bank, ChequeIDs: in, By: b.actor})
+				require.NoError(t, err)
+				require.NoError(t, deposit.Handle(b.ctx, command.DepositSlipCommand{TenantID: b.tid, SlipID: s}))
+				return s
+			}
+			s1 := slip(b.cheque(x, false, ox), b.cheque(y, false, oy))
+			s2 := slip(b.cheque(y, false, oy), b.cheque(x, false, ox))
+			first, second := s1, s2
+			if !s1First {
+				first, second = s2, s1
+			}
+			clear := func(uow pg.UnitOfWork, s depositslip.ID) error {
+				_, _, c := b.slips(uow, bank)
+				return c.Handle(b.ctx, command.ClearDepositSlipCommand{TenantID: b.tid, SlipID: s, By: b.actor})
+			}
+			queued, e1, e2 := pair(t, b, advisoryWait, func(uow pg.UnitOfWork) error { return clear(uow, first) }, func() error { return clear(b.tx, second) })
+			requireQueuedNoDeadlock(t, queued, e1, e2)
+			for _, o := range []*order.Order{ox, oy} {
+				paid, err := adapters.NewPaymentRepository(b.pool, b.tx).ListByOrder(b.ctx, b.tid, o.ID())
+				require.NoError(t, err)
+				require.Len(t, paid, 2, "each order is paid by both slips")
+			}
+		})
 	}
 }
 
