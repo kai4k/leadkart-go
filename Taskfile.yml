@@ -295,6 +295,8 @@ tasks:
 
   ci:migrations:
     desc: 'Apply all migrations to ephemeral Postgres + tear down. Catches schema errors (GIN opclass, FK shape, RLS policy syntax, etc.) before push. Requires Docker.'
+    # Runs under its own compose project (-p leadkart-ci-migrations) so the
+    # `down -v` below can never touch the dev stack volumes.
     # Reuses the compose `migrate` service — same container that runs
     # in prod. --abort-on-container-exit makes the command return the
     # migrate container's exit code; postgres tears down via `down -v`
@@ -306,8 +308,8 @@ tasks:
     # migrations-check job per .github/workflows/ci.yml.
     cmds:
       - task: docker:env
-      - defer: docker compose --env-file docker/.env -f {{.COMPOSE_FILE}} down -v
-      - docker compose --env-file docker/.env -f {{.COMPOSE_FILE}} up --build --abort-on-container-exit --remove-orphans migrate
+      - defer: docker compose -p leadkart-ci-migrations --env-file docker/.env -f {{.COMPOSE_FILE}} down -v
+      - docker compose -p leadkart-ci-migrations --env-file docker/.env -f {{.COMPOSE_FILE}} up --build --abort-on-container-exit --remove-orphans migrate
 
   ci:smoke:
     desc: 'Mints ephemeral JWT key + runs full compose smoke (matches GH Actions container-smoke job).'
@@ -318,9 +320,9 @@ tasks:
         LEADKART_JWT__KEY_ID=local-smoke-$(date +%s)
         LEADKART_JWT__SIGNING_KEY=$(openssl rand -hex 32)
         EOF
-      - defer: docker compose --env-file docker/.env -f {{.COMPOSE_FILE}} --profile full down -v
+      - defer: docker compose -p leadkart-ci-smoke --env-file docker/.env -f {{.COMPOSE_FILE}} --profile full down -v
       - defer: rm -f docker/.env
-      - docker compose --env-file docker/.env -f {{.COMPOSE_FILE}} --profile full up -d --build
+      - docker compose -p leadkart-ci-smoke --env-file docker/.env -f {{.COMPOSE_FILE}} --profile full up -d --build
       # Probe the admin /ready endpoint instead of `docker inspect` so we
       # avoid escaping Go template braces inside Taskfile's own template.
       # Same readiness signal the container's HEALTHCHECK uses.
