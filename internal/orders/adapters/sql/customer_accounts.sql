@@ -138,10 +138,12 @@ INSERT INTO orders.customer_account_history (
 -- over this customer's openings, once), so the oldest due date and the overdue part count only what the
 -- cover leaves. An overpayment of an opening or an invoice is ignored, as an order's always was.
 -- An invoice opens its receivable by event (orders.invoice_issued.v1, plan 2 Task 3, pre-flight F4): an order with an
--- invoice and no receivable row yet is still counted as unbilled (its own arm), so it is counted once, as unbilled and then
--- as owed. Every state from invoiced on counts (task 3 review M2): an order delivered or completed before its receivable
--- opened (its event dead-lettered) stays owed. The arm reads the customer's orders by its lead index and probes each
--- invoice's receivable by its key: bounded by the one customer's history.
+-- invoice and no receivable row yet is still counted as unbilled (its own arm, through idx_orders_orders_customer_invoicing,
+-- whose predicate bounds it to the open window: invoiced, dispatching or dispatched; migration 20261215010006), so it
+-- is counted once, as unbilled and then as owed.
+-- The arm never reads a customer's whole order history. Residual gap: a delivered (or completed) order whose
+-- orders.invoice_issued.v1 dead-lettered is out of the exposure until the event is replayed (Task 7 makes
+-- HandlerOpenInvoiceReceivable replay-safe, so a dead-lettered event replays automatically).
 SELECT
     COALESCE((SELECT SUM(CASE WHEN r.outstanding_paise >= 1 THEN r.outstanding_paise ELSE GREATEST(r.outstanding_paise, r.billed_paise) END)
               FROM orders.receivables r
@@ -164,7 +166,7 @@ SELECT
                   FROM orders.payments p
                   WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id) pay
               WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.customer_lead_id = sqlc.arg('customer_lead_id')
-              AND   o.state IN ('invoiced', 'dispatching', 'dispatched', 'delivered', 'complete')
+              AND   o.state IN ('invoiced', 'dispatching', 'dispatched')
               AND   NOT EXISTS (SELECT 1 FROM orders.receivables r
                                 WHERE r.tenant_id = o.tenant_id AND r.invoice_id = o.invoice_id)), 0)::bigint)::bigint AS unbilled_paise
 FROM (

@@ -726,30 +726,24 @@ func TestCustomerExposure_CountsAnInvoiceAwaitingItsReceivable(t *testing.T) {
 	require.Equal(t, inv.GrandTotalPaise(), ex.ReceivablePaise)
 }
 
-// Task 3 review M2: an invoiced order whose receivable has not opened yet (its event dead-lettered, say) stays in the
-// exposure when it is delivered or completed before the receivable opens: counted once as unbilled in every state from
-// invoiced on, and once as owed after the money step.
-func TestCustomerExposure_CountsADeliveredOrCompletedInvoiceAwaitingItsReceivable(t *testing.T) {
-	for _, final := range []order.State{order.StateDelivered, order.StateComplete} {
+// The awaiting-receivable arm covers the open window (task 3 review M2, coordinator ruling): an invoiced order whose
+// receivable has not opened yet is counted once as unbilled while it is dispatching or dispatched too, and once as owed
+// after the money step. A delivered or completed one is outside the window (the residual gap the SQL documents, closed by
+// Task 7's replay-safe money step).
+func TestCustomerExposure_CountsAnInvoiceAwaitingItsReceivableThroughDispatch(t *testing.T) {
+	for _, state := range []order.State{order.StateDispatching, order.StateDispatched} {
 		// arch-test:serial — one company per state on the shared container, each its own rows
-		t.Run(string(final), func(t *testing.T) {
+		t.Run(string(state), func(t *testing.T) {
 			b := newMoneyBooks(t)
 			lead := uuid.NewString()
 			o, inv := b.invoiced(lead)
 			require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 				return adapters.NewOrderRepository(b.pool, b.tx).UpdateByID(ctx, b.tid, o.ID(), func(x *order.Order) (bool, error) {
-					steps := []func() error{
-						func() error { return x.StartDispatch(b.actor, nowUTC()) },
-						func() error { return x.ConfirmDispatch(uuid.NewString(), b.actor, nowUTC()) },
-						func() error { return x.MarkDelivered(b.actor, nowUTC()) },
+					if err := x.StartDispatch(b.actor, nowUTC()); err != nil {
+						return false, err
 					}
-					if final == order.StateComplete {
-						steps = append(steps, func() error { return x.MarkComplete(b.actor, nowUTC()) })
-					}
-					for _, step := range steps {
-						if err := step(); err != nil {
-							return false, err
-						}
+					if state == order.StateDispatched {
+						return true, x.ConfirmDispatch(uuid.NewString(), b.actor, nowUTC())
 					}
 					return true, nil
 				})

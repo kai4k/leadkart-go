@@ -407,6 +407,10 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 		require.Contains(t, names, "idx_orders_receivables_customer", "%s plan: the receivables part reads another index:\n%s", mode, got)
 		require.Contains(t, names, "idx_orders_orders_customer_unbilled", "%s plan: the unbilled-orders part reads another index:\n%s", mode, got)
 		require.Contains(t, names, "idx_orders_receivables_openings", "%s plan: the cover does not read the customer's openings by its index:\n%s", mode, got)
+		// the awaiting-receivable arm (task 3 review M2): the open window by its own partial index, never the customer's whole
+		// order history by the lead index
+		require.Contains(t, names, "idx_orders_orders_customer_invoicing", "%s plan: the awaiting-receivable arm is not bounded to the open window:\n%s", mode, got)
+		require.NotContains(t, names, "idx_orders_orders_tenant_lead_created", "%s plan: a read covers the customer's whole order history:\n%s", mode, got)
 		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans a table:\n%s", mode, got)
 	}
 }
