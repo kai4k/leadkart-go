@@ -1,85 +1,57 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — every test in this file uses the shared
-//   pgtest container (per-package); pgxpool internal conn timeouts +
-//   package-level `task ci:test:int -timeout=15m` already bound execution.
-//   Per-test context.WithTimeout would be belt-and-suspenders against the
-//   shared-pool + parallel-with-RLS canon shape.
-//
-// arch-test:parallel-safe — every Test* uses the shared pgtest container
-//   + a fresh tenant_id per test bound via tenancy.WithID(); RLS isolates
-//   rows by tenant so parallel runs cannot see each other's state.
-//   Brandur "Postgres at scale" + TDL Wild Workouts canon: shared
-//   infrastructure + per-test logical isolation = safe parallelism.
+// arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
+//   package's shared testcontainer, whose startup is bounded in TestMain.
+// arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
+// arch-test:raw-sql-justified — seeds thousands of rows in a few statements as the schema owner and
+//   reads the plan of the product's keyset page; the repositories insert one aggregate at a time.
 
 package adapters_test
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/expiry"
-	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
-	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
-	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 )
 
 // TestKeysetBatchesPage_UsesIndexUnderRLS asserts the per-product keyset
-// query plans as an Index Scan against idx_batches_product
-// (product_id, expiry_date DESC, id DESC) —
-// ADR 0061 amendment 1 (finding M7).
+// query plans as an Index Scan against the product's batch indexes
+// (product_id, expiry_date, id) — ADR 0061 amendment 1 (finding M7).
+//
+// It is a serial plan gate like the ledger and Home ones: it seeds the realistic table a plan is priced on
+// (6 companies x 10 products x 200 batches, beside a tail of 200 small companies, analysed by SeedTail)
+// and gives the shared tables back with their statistics. It once seeded one product of 200 batches
+// through the repositories, in parallel with the package's other tests, and planned on whatever
+// statistics the table held then: after a few small tests the table's last analyse had counted 3 rows,
+// the planner priced the product at 1 row, and a Seq Scan was the cheaper plan (found 2026-12-16 running
+// the gate with -run "Keyset|SourceKey"; the full package happened to have bigger statistics by then).
 func TestKeysetBatchesPage_UsesIndexUnderRLS(t *testing.T) {
-	t.Parallel()
-	pool := repoFixture(t)
-	tid := seedTenant(t, pool)
-	ctx := tenantCtx(t, tid)
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-
-	tx := pg.NewTransactor(pool)
-	products := adapters.NewProductRepository(pool, tx)
-	batches := adapters.NewBatchRepository(pool, tx)
-	actor := membership.ID(ids.NewV7().String())
-
-	p, _ := product.New(product.ID(ids.NewV7().String()), tid, actor,
-		product.Spec{SKU: "EXPL-1", Name: "Expl", DosageForm: "Tablet",
-			PackSize: "10", HSNCode: "3004", GSTRateBps: 500}, fixedNow)
-	if err := products.Add(ctx, p); err != nil {
-		t.Fatalf("Add product: %v", err)
-	}
-	// 200 rows: enough for the planner to reliably prefer the index.
-	mfg := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for i := range 200 {
-		exp := expiry.MonthEnd(2028, time.Month(1+i)) // 200 distinct month ends
-		b, _ := batch.New(batch.ID(ids.NewV7().String()), p.ID(), tid, actor,
-			batch.Spec{
-				BatchNumber:                fmt.Sprintf("LOT-%03d", i),
-				ManufactureDate:            mfg,
-				ExpiryDate:                 exp,
-				ManufacturerName:           "Acme",
-				ManufacturingLicenceNumber: "ML-1",
-				MRPPaise:                   100,
-				PurchasePricePaise:         50,
-			}, fixedNow)
-		if err := batches.Add(ctx, b); err != nil {
-			t.Fatalf("seed batch %d: %v", i, err)
-		}
-	}
+	ctx := t.Context()
+	owner := seedOwner(t, "kt", 206, "inventory.batches")
+	// 6 companies x 10 products x 200 batches, one month end apart (200 distinct expiry dates per product)
+	_, err := owner.Exec(ctx, `INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date,
+			manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, created_by_membership_id)
+		SELECT md5('kb' || g)::uuid, md5('kp' || (g / 200))::uuid, md5('kt' || ((g / 200) % 6))::uuid, 'LOT-' || g,
+		       DATE '2026-01-01', (date_trunc('month', DATE '2028-01-01') + (g % 200 + 1) * interval '1 month' - interval '1 day')::date, 'Acme', 'ML-1', 100, 50, 10, now(), now(), gen_random_uuid()
+		FROM generate_series(0, 11999) g`)
+	require.NoError(t, err)
+	// beside a long tail of 200 small companies (md5('kt' || 6..205)), 3 batches each, as a SaaS table holds
+	pgtest.SeedTail(t, owner, pgtest.Tail{Seed: "kt", From: 6, To: 205, Each: 3, Like: pgtest.Company("kt", 0)}, "inventory.batches") // and analysed
+	var tid, productID uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('kt0')::uuid, md5('kp0')::uuid`).Scan(&tid, &productID))
 
 	// The company's tenant, set for this transaction only (a session-level setting would stay on the
 	// pooled connection); production RLS picks the same index because product_id is the leading column.
-	dbtx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
+	dbtx, err := sharedPG.Pool().Begin(ctx)
+	require.NoError(t, err)
 	defer func() { _ = dbtx.Rollback(context.WithoutCancel(ctx)) }()
 	rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
 
@@ -99,7 +71,7 @@ func TestKeysetBatchesPage_UsesIndexUnderRLS(t *testing.T) {
 	sentinelID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
 
 	var rawPlan []byte
-	if err := dbtx.QueryRow(ctx, explainSQL, p.ID().String(), sentinelExpiry, sentinelID).Scan(&rawPlan); err != nil {
+	if err := dbtx.QueryRow(ctx, explainSQL, productID.String(), sentinelExpiry, sentinelID).Scan(&rawPlan); err != nil {
 		t.Fatalf("explain: %v", err)
 	}
 	planText := string(rawPlan)
