@@ -329,3 +329,33 @@ func TestApplyCredit_SourceRefusalsComeBeforeAnyLine(t *testing.T) {
 		})
 	}
 }
+
+// A refusal says what is wrong, never whose: the caller may not be allowed to see another customer (lead scope, ADR
+// 0075), so no refusal text carries that customer's id or the id of that customer's document.
+func TestApplyCredit_RefusalsNameNoOtherParty(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]func(t *testing.T, b *creditBooks, other string) command.ApplyCreditCommand{
+		"another customer's receipt": func(t *testing.T, b *creditBooks, other string) command.ApplyCreditCommand {
+			rc := b.storedReceipt(t, other, nil)
+			return b.applyCmd(creditapplication.SourceReceipt, rc.ID().String(), invoiceLine(b.doc(creditapplication.TargetInvoice, b.lead, 9_000), 1_000))
+		},
+		"another customer's invoice": func(_ *testing.T, b *creditBooks, other string) command.ApplyCreditCommand {
+			return b.applyCmd(creditapplication.SourceInvoice, b.doc(creditapplication.TargetInvoice, other, -2_000),
+				invoiceLine(b.doc(creditapplication.TargetInvoice, b.lead, 9_000), 1_000))
+		},
+		"another customer's bill": func(_ *testing.T, b *creditBooks, other string) command.ApplyCreditCommand {
+			bill := b.doc(creditapplication.TargetInvoice, other, 9_000)
+			return b.applyCmd(creditapplication.SourceOpening, b.onAccountOpening(5_000), invoiceLine(bill, 1_000))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newCreditBooks()
+			other := uuid.NewString()
+			cmd := tc(t, b, other)
+			_, err := b.applyCredit().Handle(t.Context(), cmd)
+			require.ErrorIs(t, err, creditapplication.ErrNotSameParty)
+			require.NotContains(t, err.Error(), other, "no other customer's id")
+		})
+	}
+}

@@ -222,3 +222,15 @@ func TestCheckLines_SourceRefusalsComeBeforeAnyLine(t *testing.T) {
 		})
 	}
 }
+
+// No refusal text names a customer: the batch's party may not be the caller's to see, nor the source's.
+func TestCheckLines_RefusalsNameNoCustomer(t *testing.T) {
+	t.Parallel()
+	f := newCheckFixture()
+	party := newID()
+	err := creditapplication.CheckLines(f.src, party, f.balances, f.lines, appliedOn)
+	require.ErrorIs(t, err, creditapplication.ErrNotSameParty)
+	require.NotContains(t, err.Error(), f.src.PartyID)
+	require.NotContains(t, err.Error(), party)
+	require.NotContains(t, err.Error(), f.src.ID)
+}

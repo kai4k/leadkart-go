@@ -183,10 +183,11 @@ func lineRefs(lines []creditapplication.Line) []creditapplication.DocRef {
 	return refs
 }
 
-// sourceOfParty refuses a source of a customer other than the party.
+// sourceOfParty refuses a source of a customer other than the party. The text names no customer: the caller may not
+// be allowed to see the other one (lead scope, ADR 0075).
 func sourceOfParty(partyID, customerLeadID string) error {
 	if customerLeadID != partyID {
-		return fmt.Errorf("%w: the source is of customer %s", creditapplication.ErrNotSameParty, customerLeadID)
+		return fmt.Errorf("%w: the source belongs to another customer", creditapplication.ErrNotSameParty)
 	}
 	return nil
 }
