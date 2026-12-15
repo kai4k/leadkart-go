@@ -39,6 +39,11 @@ type Commands struct {
 	CompleteOrder      command.CompleteOrderHandler
 	CancelOrder        command.CancelOrderHandler
 	RecordPayment      command.RecordPaymentHandler
+	// RecordReceipt records customer money received, with or without bills (the rest an advance on account);
+	// ApplyCredit sets a customer's credit (a receipt on account, an opening credit, an overpaid invoice) against the
+	// customer's open bills. Both are money writes under the customer's money lock.
+	RecordReceipt command.RecordReceiptHandler
+	ApplyCredit   command.ApplyCreditHandler
 	// FillOpeningReceivableNumber fills the number of an opening bill imported without one, once.
 	FillOpeningReceivableNumber command.FillOpeningReceivableNumberHandler
 	MintCreditNote              command.MintCreditNoteHandler

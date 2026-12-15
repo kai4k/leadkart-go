@@ -25,8 +25,9 @@ import (
 // customer's (or does not exist): a cheque pays its own customer's orders only.
 var ErrAllocationOrder = errors.New("orders cheque: allocation order is not this customer's order")
 
-// ErrFutureDate is returned when a cheque or slip step is dated after the company's business day.
-// Map to HTTP 422 invalid_date.
+// ErrFutureDate is returned when a cheque or slip step, a receipt or a credit application is dated after the
+// company's business day. The cheque routes map it to HTTP 422 invalid_date; the receipt and credit routes to 422
+// date_in_future on the date's field (F19).
 var ErrFutureDate = errors.New("orders cheque: the date is after the business day")
 
 // chequeClock gives the cheque handlers the company's business date (the cheque's date rules

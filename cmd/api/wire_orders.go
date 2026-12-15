@@ -30,12 +30,14 @@ import (
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 )
 
@@ -91,6 +93,11 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 	// Company settings own the bank accounts a slip is paid into; Orders cannot read that schema, so the
 	// composition root binds the port to the company settings query.
 	bankAccountQuery := companysettingsquery.NewGetBankAccountHandler(companysettingsadapters.NewBankAccountRepository(pool, tx))
+	receipts := ordersadapters.NewReceiptRepository(pool, tx)
+	creditApplications := ordersadapters.NewCreditApplicationRepository(pool, tx)
+	creditBalances := ordersadapters.NewCreditBalances(pool, tx)
+	newReceiptID := func() receipt.ID { return receipt.ID(ids.NewV7().String()) }
+	newCreditApplicationID := func() creditapplication.ID { return creditapplication.ID(ids.NewV7().String()) }
 	clearCheque := orderscommand.NewClearChequeHandler(tx, customerAccounts, cheques, payments, enqueuer, policyReplica, now, newPaymentID)
 
 	// Which orders a caller sees follows the lead's assignee and the reporting hierarchy
@@ -153,6 +160,8 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			CompleteOrder:               orderscommand.NewCompleteOrderHandler(orders, now),
 			CancelOrder:                 orderscommand.NewCancelOrderHandler(orders, now),
 			RecordPayment:               orderscommand.NewRecordPaymentHandler(tx, customerAccounts, orders, payments, now, newPaymentID),
+			RecordReceipt:               orderscommand.NewRecordReceiptHandler(tx, customerAccounts, receipts, creditApplications, creditBalances, documentNumbers, policyReplica, now, newReceiptID, newCreditApplicationID),
+			ApplyCredit:                 orderscommand.NewApplyCreditHandler(tx, customerAccounts, receipts, creditApplications, creditBalances, policyReplica, now, newCreditApplicationID),
 			FillOpeningReceivableNumber: orderscommand.NewFillOpeningReceivableNumberHandler(openingReceivables),
 			MintCreditNote: orderscommand.NewMintCreditNoteHandler(tx, customerAccounts, orders, orderscommand.MintCreditNoteDeps{
 				CreditNotes: creditNotes, Invoices: invoices, Allocator: allocator, Now: now, NewCreditNoteID: newCreditNoteID,

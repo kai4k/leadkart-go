@@ -1,0 +1,155 @@
+package command
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+)
+
+// RecordReceiptCommand is the input of POST /receipts: customer money received, with or without bills.
+type RecordReceiptCommand struct {
+	TenantID tenant.ID
+	// By is the member who records it: the receipt's creator (created_by_membership_id, as every orders document).
+	By membership.ID
+	// Author authors the applications made at entry: a member, or LeadKart's operator person inside the company's
+	// operator scope (the real author). Required when Applications are given.
+	Author         creditapplication.Author
+	CustomerLeadID string
+	AmountPaise    int64
+	// Method is a payment method other than a cheque (the cheque register's) and order_transfer (the cancel
+	// settlement's).
+	Method           string
+	Reference, Notes string
+	// ReceivedOn is the day the money came; zero is the business day, after it is [ErrFutureDate].
+	ReceivedOn time.Time
+	// Applications set the receipt against named invoices and opening bills as it is entered; the rest stays on
+	// account (an advance).
+	Applications []creditapplication.Line
+}
+
+// RecordReceiptResult names the new receipt and its number (RCT-0001).
+type RecordReceiptResult struct {
+	ReceiptID receipt.ID
+	Number    string
+}
+
+// RecordReceiptHandler records a receipt in ONE tenant transaction under the customer's money lock (P, the lock rules
+// R1-R5 of [MoneyLocker]): the named bills are read and checked under P, the receipt's number is taken, then the
+// receipt and its applications (one batch, source the new receipt, applied on the day it was received) are written.
+// Two receipts racing for one bill queue on P and cannot both take it.
+type RecordReceiptHandler struct {
+	uow      pg.UnitOfWork
+	money    MoneyLocker
+	receipts receipt.Repository
+	apps     creditapplication.Repository
+	balances creditapplication.BalanceReader
+	numbers  documentnumber.Allocator
+	clock    chequeClock
+	newID    func() receipt.ID
+	newAppID func() creditapplication.ID
+}
+
+// NewRecordReceiptHandler wires the handler; terms gives the business day, now, newID and newAppID are required.
+func NewRecordReceiptHandler(uow pg.UnitOfWork, money MoneyLocker, receipts receipt.Repository, apps creditapplication.Repository,
+	balances creditapplication.BalanceReader, numbers documentnumber.Allocator, terms InvoiceTermsReader, now func() time.Time,
+	newID func() receipt.ID, newAppID func() creditapplication.ID) RecordReceiptHandler {
+	if uow == nil || money == nil || receipts == nil || apps == nil || balances == nil || numbers == nil || newID == nil || newAppID == nil {
+		panic("command: NewRecordReceiptHandler needs the unit of work, the money lock, the receipts, the applications, the balances, the numbers, newID and newAppID")
+	}
+	return RecordReceiptHandler{uow: uow, money: money, receipts: receipts, apps: apps, balances: balances, numbers: numbers,
+		clock: newChequeClock(terms, now), newID: newID, newAppID: newAppID}
+}
+
+// Handle records the receipt. Refusals, the first met answering (a refusal writes nothing and takes no number, F22):
+//
+//  1. [ErrFutureDate]: received after the business day; creditapplication.ErrInvalid: the applications' shape;
+//  2. from an unlocked read of the bills' customers, before P: a bill that is not there or is another customer's (a
+//     *settlement.LineError on target_id);
+//  3. under P, [creditapplication.CheckLines] against the bills as they stand (target_not_open,
+//     applied_before_document, exceeds_outstanding on a line; applications above the amount, exceeds_credit);
+//  4. the receipt's own: receipt.ErrChequeUseRegister, receipt.ErrTransferBySettlementOnly, receipt.ErrInvalid;
+//     receipt.ErrDuplicateReference.
+func (h RecordReceiptHandler) Handle(ctx context.Context, cmd RecordReceiptCommand) (RecordReceiptResult, error) {
+	if cmd.TenantID == "" {
+		return RecordReceiptResult{}, errors.New("orders record_receipt: tenant id required")
+	}
+	receivedOn, err := h.clock.dayOr(ctx, cmd.TenantID, fieldcheck.CalendarDate(cmd.ReceivedOn))
+	if err != nil {
+		return RecordReceiptResult{}, fmt.Errorf("orders record_receipt: %w", err)
+	}
+	id, now := h.newID(), h.clock.now().UTC()
+	var batch *creditapplication.Batch // none when the receipt is applied to nothing yet
+	if len(cmd.Applications) > 0 {
+		if batch, err = creditapplication.NewBatch(creditapplication.NewInput{TenantID: cmd.TenantID, PartyID: cmd.CustomerLeadID,
+			SourceKind: creditapplication.SourceReceipt, SourceID: id.String(), AppliedOn: receivedOn, Lines: cmd.Applications,
+			Author: cmd.Author, Now: now, NewID: h.newAppID}); err != nil {
+			return RecordReceiptResult{}, err
+		}
+	}
+	var out RecordReceiptResult
+	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if batch != nil {
+			seen, err := h.balances.Balances(ctx, cmd.TenantID, lineRefs(cmd.Applications))
+			if err != nil {
+				return fmt.Errorf("read the bills' customers: %w", err)
+			}
+			if err := targetsOfParty(seen, cmd.CustomerLeadID, cmd.Applications); err != nil {
+				return err
+			}
+		}
+		if err := h.money.LockMoney(ctx, cmd.TenantID, cmd.CustomerLeadID); err != nil {
+			return fmt.Errorf("lock the customer's money: %w", err)
+		}
+		var applied int64
+		if batch != nil {
+			if err := h.checkLines(ctx, cmd, id, receivedOn); err != nil {
+				return err
+			}
+			applied = batch.TotalPaise()
+		}
+		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, documentnumber.KindReceipt)
+		if err != nil {
+			return fmt.Errorf("allocate the receipt number: %w", err)
+		}
+		r, err := receipt.New(receipt.NewInput{ID: id, TenantID: cmd.TenantID, NumberSeq: seq, CustomerLeadID: cmd.CustomerLeadID,
+			AmountPaise: cmd.AmountPaise, Method: payment.Method(cmd.Method), Reference: cmd.Reference, Notes: cmd.Notes,
+			ReceivedOn: receivedOn, AppliedPaise: applied, By: cmd.By, Now: now})
+		if err != nil {
+			return err
+		}
+		// the receipt first, so its fact reaches the outbox before the applications that spend it (cause, then effect)
+		if err := h.receipts.Add(ctx, r); err != nil {
+			return err
+		}
+		if batch != nil {
+			if err := h.apps.Add(ctx, batch); err != nil {
+				return err
+			}
+		}
+		out = RecordReceiptResult{ReceiptID: r.ID(), Number: r.Number()}
+		return nil
+	})
+	return out, err
+}
+
+// checkLines reads the named bills under P and checks the applications against them, the new receipt's amount the
+// credit they may take.
+func (h RecordReceiptHandler) checkLines(ctx context.Context, cmd RecordReceiptCommand, id receipt.ID, receivedOn time.Time) error {
+	balances, err := h.balances.Balances(ctx, cmd.TenantID, lineRefs(cmd.Applications))
+	if err != nil {
+		return fmt.Errorf("read the balances: %w", err)
+	}
+	src := creditapplication.Source{Kind: creditapplication.SourceReceipt, ID: id.String(), PartyID: cmd.CustomerLeadID, DocumentDate: receivedOn,
+		CreditPaise: cmd.AmountPaise}
+	return creditapplication.CheckLines(src, cmd.CustomerLeadID, balances, cmd.Applications, receivedOn)
+}
