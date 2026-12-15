@@ -296,7 +296,9 @@ tasks:
   ci:migrations:
     desc: 'Apply all migrations to ephemeral Postgres + tear down. Catches schema errors (GIN opclass, FK shape, RLS policy syntax, etc.) before push. Requires Docker.'
     # Runs under its own compose project (-p leadkart-ci-migrations) so the
-    # `down -v` below can never touch the dev stack volumes.
+    # `down -v` below can never touch the dev stack volumes, and its own env
+    # file (docker/.env.ci-migrations, git-ignored) keeps the dev docker/.env
+    # (and any DSN override in it) out of the run.
     # Reuses the compose `migrate` service — same container that runs
     # in prod. --abort-on-container-exit makes the command return the
     # migrate container's exit code; postgres tears down via `down -v`
@@ -307,22 +309,24 @@ tasks:
     # migrations/ MUST run this locally OR rely on cloud CI's
     # migrations-check job per .github/workflows/ci.yml.
     cmds:
-      - task: docker:env
-      - defer: docker compose -p leadkart-ci-migrations --env-file docker/.env -f {{.COMPOSE_FILE}} down -v
-      - docker compose -p leadkart-ci-migrations --env-file docker/.env -f {{.COMPOSE_FILE}} up --build --abort-on-container-exit --remove-orphans migrate
+      - mkdir -p docker
+      - go run ./scripts/devenv > docker/.env.ci-migrations
+      - defer: rm -f docker/.env.ci-migrations
+      - defer: docker compose -p leadkart-ci-migrations --env-file docker/.env.ci-migrations -f {{.COMPOSE_FILE}} down -v
+      - docker compose -p leadkart-ci-migrations --env-file docker/.env.ci-migrations -f {{.COMPOSE_FILE}} up --build --abort-on-container-exit --remove-orphans migrate
 
   ci:smoke:
     desc: 'Mints ephemeral JWT key + runs full compose smoke (matches GH Actions container-smoke job).'
     cmds:
       - mkdir -p docker
       - |
-        cat > docker/.env <<EOF
+        cat > docker/.env.ci-smoke <<EOF
         LEADKART_JWT__KEY_ID=local-smoke-$(date +%s)
         LEADKART_JWT__SIGNING_KEY=$(openssl rand -hex 32)
         EOF
-      - defer: docker compose -p leadkart-ci-smoke --env-file docker/.env -f {{.COMPOSE_FILE}} --profile full down -v
-      - defer: rm -f docker/.env
-      - docker compose -p leadkart-ci-smoke --env-file docker/.env -f {{.COMPOSE_FILE}} --profile full up -d --build
+      - defer: rm -f docker/.env.ci-smoke
+      - defer: docker compose -p leadkart-ci-smoke --env-file docker/.env.ci-smoke -f {{.COMPOSE_FILE}} --profile full down -v
+      - docker compose -p leadkart-ci-smoke --env-file docker/.env.ci-smoke -f {{.COMPOSE_FILE}} --profile full up -d --build
       # Probe the admin /ready endpoint instead of `docker inspect` so we
       # avoid escaping Go template braces inside Taskfile's own template.
       # Same readiness signal the container's HEALTHCHECK uses.
