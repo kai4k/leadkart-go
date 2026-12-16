@@ -97,6 +97,38 @@ func TestApplyCredit_RefusalContract(t *testing.T) {
 			cmd: func(w *world, sup string) command.ApplyCreditCommand {
 				return w.applyCmd(sup, creditapplication.SourcePayment, w.advance(sup, 1000).String(), toBill(held(w, sup), 1001))
 			}},
+		{name: "10 nothing left on account + a line not open", want: creditapplication.ErrExceedsCredit, line: -1, locked: true,
+			cmd: func(w *world, sup string) command.ApplyCreditCommand {
+				p := w.advance(sup, 1000)
+				require.NoError(w.t, w.payments.Payments[p].UseCredit(1000, fixedNow))
+				return w.applyCmd(sup, creditapplication.SourcePayment, p.String(), toBill(held(w, sup), 1))
+			}},
+		{name: "1 an opening holding no credit + a line not open", want: creditapplication.ErrSourceNotCredit, line: -1, locked: true,
+			cmd: func(w *world, sup string) command.ApplyCreditCommand {
+				owing := w.openingOf(sup, openingpayable.KindBill, 2000, "")
+				return w.applyCmd(sup, creditapplication.SourceOpening, owing.String(), toBill(held(w, sup), 1000))
+			}},
+		{name: "2 an opening holding no credit + another supplier's target", want: creditapplication.ErrNotSameParty, line: 0, field: "target_id",
+			cmd: func(w *world, sup string) command.ApplyCreditCommand {
+				owing := w.openingOf(sup, openingpayable.KindBill, 2000, "")
+				return w.applyCmd(sup, creditapplication.SourceOpening, owing.String(), toBill(theirs(w), 1000))
+			}},
+		{name: "1 a pending debit note + a line not open", want: creditapplication.ErrSourceNotCredit, line: -1, locked: true,
+			cmd: func(w *world, sup string) command.ApplyCreditCommand {
+				return w.applyCmd(sup, creditapplication.SourceDebitNote, w.returnNote(sup, 3000).String(), toBill(held(w, sup), 1000))
+			}},
+		{name: "2 a pending debit note + another supplier's target", want: creditapplication.ErrNotSameParty, line: 0, field: "target_id",
+			cmd: func(w *world, sup string) command.ApplyCreditCommand {
+				return w.applyCmd(sup, creditapplication.SourceDebitNote, w.returnNote(sup, 3000).String(), toBill(theirs(w), 1000))
+			}},
+		{name: "a held bill dated after the day it is applied: not open first", want: creditapplication.ErrTargetNotOpen,
+			line: 0, field: "target_id", locked: true,
+			cmd: func(w *world, sup string) command.ApplyCreditCommand {
+				credit := w.openingOn(sup, openingpayable.KindOnAccount, -5000, "", billedOn.AddDate(0, -1, 0))
+				cmd := w.applyCmd(sup, creditapplication.SourceOpening, credit.String(), toBill(held(w, sup), 1000))
+				cmd.AppliedOn = billedOn.AddDate(0, 0, -1)
+				return cmd
+			}},
 		{name: "an opening that owes nothing, dated after the day it is applied: not open first", want: creditapplication.ErrTargetNotOpen,
 			line: 0, field: "target_id", locked: true,
 			cmd: func(w *world, sup string) command.ApplyCreditCommand {
