@@ -59,3 +59,28 @@ CROSS  JOIN LATERAL (SELECT c.id, c.cheque_number, c.amount_paise, c.state
 WHERE  a.tenant_id = sqlc.arg('tenant_id')
 AND    a.order_id  = sqlc.arg('order_id')
 AND    k.state IN ('in_hand', 'deposited');
+
+-- name: IsReceiptTokenLive :one
+-- Whether a token receipt still pays its order's token, as a confirm reads it under the customer's money lock: not
+-- cancelled and still earmarked to the order (pending: taken by the order, its hold on its way; held; or applied). A
+-- probe of the receipt's key.
+SELECT EXISTS (SELECT 1
+               FROM   orders.receipts r
+               WHERE  r.tenant_id = sqlc.arg('tenant_id') AND r.id = sqlc.arg('receipt_id')
+               AND    r.cancelled_at IS NULL AND r.earmark IN ('pending', 'held', 'applied'))::boolean AS live;
+
+-- name: IsChequeTokenLive :one
+-- Whether a cleared cheque line still pays its order's token, as a confirm reads it under the customer's money lock:
+-- its full payment, with no cheque_return of the same cheque, order and presentation (the bounce after clearance). A
+-- probe of the payment's key, then one of uq_orders_payments_cheque_order for that line (LIMIT 1: a lateral the planner
+-- keeps per line, never a scan of the company's returns). False when the payment is not a cleared cheque line.
+SELECT EXISTS (SELECT 1
+               FROM   orders.payments p
+               LEFT   JOIN LATERAL (SELECT x.id
+                                    FROM   orders.payments x
+                                    WHERE  x.tenant_id = p.tenant_id AND x.cheque_id = p.cheque_id AND x.order_id = p.order_id
+                                    AND    x.kind = 'cheque_return' AND x.cheque_presentation = p.cheque_presentation
+                                    LIMIT  1) r ON TRUE
+               WHERE  p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('payment_id')
+               AND    p.kind = 'full' AND p.cheque_id IS NOT NULL
+               AND    r.id IS NULL)::boolean AS live;

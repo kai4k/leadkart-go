@@ -101,6 +101,57 @@ func (q *Queries) GetOrderMoneyFacts(ctx context.Context, arg GetOrderMoneyFacts
 	return i, err
 }
 
+const isChequeTokenLive = `-- name: IsChequeTokenLive :one
+SELECT EXISTS (SELECT 1
+               FROM   orders.payments p
+               LEFT   JOIN LATERAL (SELECT x.id
+                                    FROM   orders.payments x
+                                    WHERE  x.tenant_id = p.tenant_id AND x.cheque_id = p.cheque_id AND x.order_id = p.order_id
+                                    AND    x.kind = 'cheque_return' AND x.cheque_presentation = p.cheque_presentation
+                                    LIMIT  1) r ON TRUE
+               WHERE  p.tenant_id = $1 AND p.id = $2
+               AND    p.kind = 'full' AND p.cheque_id IS NOT NULL
+               AND    r.id IS NULL)::boolean AS live
+`
+
+type IsChequeTokenLiveParams struct {
+	TenantID  pgtype.UUID
+	PaymentID pgtype.UUID
+}
+
+// Whether a cleared cheque line still pays its order's token, as a confirm reads it under the customer's money lock:
+// its full payment, with no cheque_return of the same cheque, order and presentation (the bounce after clearance). A
+// probe of the payment's key, then one of uq_orders_payments_cheque_order for that line (LIMIT 1: a lateral the planner
+// keeps per line, never a scan of the company's returns). False when the payment is not a cleared cheque line.
+func (q *Queries) IsChequeTokenLive(ctx context.Context, arg IsChequeTokenLiveParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isChequeTokenLive, arg.TenantID, arg.PaymentID)
+	var live bool
+	err := row.Scan(&live)
+	return live, err
+}
+
+const isReceiptTokenLive = `-- name: IsReceiptTokenLive :one
+SELECT EXISTS (SELECT 1
+               FROM   orders.receipts r
+               WHERE  r.tenant_id = $1 AND r.id = $2
+               AND    r.cancelled_at IS NULL AND r.earmark IN ('pending', 'held', 'applied'))::boolean AS live
+`
+
+type IsReceiptTokenLiveParams struct {
+	TenantID  pgtype.UUID
+	ReceiptID pgtype.UUID
+}
+
+// Whether a token receipt still pays its order's token, as a confirm reads it under the customer's money lock: not
+// cancelled and still earmarked to the order (pending: taken by the order, its hold on its way; held; or applied). A
+// probe of the receipt's key.
+func (q *Queries) IsReceiptTokenLive(ctx context.Context, arg IsReceiptTokenLiveParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isReceiptTokenLive, arg.TenantID, arg.ReceiptID)
+	var live bool
+	err := row.Scan(&live)
+	return live, err
+}
+
 const listChequesInHandForOrder = `-- name: ListChequesInHandForOrder :many
 SELECT k.id, k.cheque_number, k.amount_paise, k.state
 FROM   orders.cheque_allocations a

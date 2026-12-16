@@ -418,12 +418,16 @@ func TestReceiptOrderEffectRepo_RoundTrip(t *testing.T) {
 
 // The order money reads walk their indexes under a custom and a generic plan, with realistic statistics (5 companies of
 // 6,000 orders, each with its receivable, two payments, a cheque allocated, two applications to its invoice and a few
-// earmarked receipts; a recorded step for every fifth receipt), beside a tail of 5,000 small companies:
+// earmarked receipts; a recorded step for every fifth receipt), a cheque on every third payment and a cheque_return on
+// every 33rd, beside a tail of 5,000 small companies:
 //   - GetOrderMoneyFacts probes the order and its receivable by their keys, and reads the order's earmarked receipts
 //     through idx_orders_receipts_order_earmarked, its payments through idx_orders_payments_tenant_order_received and
 //     its invoice's applications through idx_orders_credit_apps_target, each fixing the company and the document;
 //   - ListChequesInHandForOrder reads the order's allocations through idx_orders_cheque_allocations_order and each cheque
 //     by cheques_pkey;
+//   - the confirm's token check probes the receipt by its key (IsReceiptTokenLive), or the cheque line's payment by its
+//     key and the cheque_return of the same cheque, order and presentation through uq_orders_payments_cheque_order
+//     (IsChequeTokenLive);
 //   - GetReceiptOrderEffect probes the ledger's key.
 //
 // No Seq Scan and no Sort anywhere.
@@ -468,9 +472,12 @@ func TestOrderMoneyReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T)
 		          CASE WHEN g % 3 = 2 AND (g / 3) % 3 = 2 THEN 'order_cancelled' ELSE '' END,
 		          now() - (g || ' minutes')::interval, gen_random_uuid()
 		   FROM generate_series(0, 89999) g`,
-		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id)
+		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id,
+		        cheque_id, cheque_presentation)
 		   SELECT md5($1::text || 'pay' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'ord' || (g % 30000))::uuid,
-		          CASE WHEN g % 7 = 0 THEN 'refund' ELSE 'full' END, 'neft', 100, now() - (g || ' minutes')::interval, now(), gen_random_uuid()
+		          CASE WHEN g % 33 = 0 THEN 'cheque_return' WHEN g % 7 = 0 AND g % 3 <> 0 THEN 'refund' ELSE 'full' END,
+		          CASE WHEN g % 3 = 0 THEN 'cheque' ELSE 'neft' END, 100, now() - (g || ' minutes')::interval, now(), gen_random_uuid(),
+		          CASE WHEN g % 3 = 0 THEN md5($1::text || 'pchq' || (g / 33))::uuid END, CASE WHEN g % 3 = 0 THEN 1 END
 		   FROM generate_series(0, 59999) g`,
 		`INSERT INTO orders.credit_applications (id, tenant_id, party_id, source_kind, source_id, target_kind, target_id, amount_paise, applied_on,
 		        created_at, created_by_membership_id)
@@ -531,6 +538,15 @@ func TestOrderMoneyReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T)
 		what := "ListChequesInHandForOrder " + mode
 		requireOnlyThroughIndexes(t, plan, what, "cheque_allocations", map[string]string{"idx_orders_cheque_allocations_order": "order_id"})
 		requireOnlyThroughIndexes(t, plan, what, "cheques", map[string]string{"cheques_pkey": "id"})
+	}
+	for mode, plan := range plans("IsReceiptTokenLive", map[string]any{"tenant_id": tid, "receipt_id": key("r", 5)}) {
+		what := "IsReceiptTokenLive " + mode
+		require.NotContains(t, plan, `"Node Type": "Seq Scan"`, what)
+		pgtest.UniqueKeysWith(t, ordersPool(t), "orders.receipts", "id").RequireProbes(t, plan, what)
+	}
+	for mode, plan := range plans("IsChequeTokenLive", map[string]any{"tenant_id": tid, "payment_id": key("pay", 3)}) {
+		what := "IsChequeTokenLive " + mode
+		requireOnlyThroughIndexes(t, plan, what, "payments", map[string]string{"payments_pkey": "id", "uq_orders_payments_cheque_order": "cheque_id"})
 	}
 	for mode, plan := range plans("GetReceiptOrderEffect", map[string]any{"tenant_id": tid, "receipt_id": key("r", 5)}) {
 		what := "GetReceiptOrderEffect " + mode

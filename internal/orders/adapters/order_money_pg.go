@@ -1,7 +1,8 @@
 // order_money_pg.go — the pgx/sqlc-backed read of the money on an order a cancel frees (apply credit plan 2 Task 9):
 // the order's money facts in one statement (GetOrderMoneyFacts) and the cheques allocated to it still in hand or
-// deposited (ListChequesInHandForOrder), each in the caller's transaction when there is one (the money lock's, or the
-// order's and the money lock's), so what is measured is what the caller's locks hold still.
+// deposited (ListChequesInHandForOrder), and whether a token_paid order's token money still stands (IsTokenLive, the
+// confirm's check), each in the caller's transaction when there is one (the money lock's, or the order's and the money
+// lock's), so what is measured is what the caller's locks hold still.
 
 package adapters
 
@@ -22,7 +23,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
-// OrderMoney is the pgx/sqlc-backed reader of an order's money (command.OrderMoneyReader, query.OrderMoneyReader).
+// OrderMoney is the pgx/sqlc-backed reader of an order's money (command.OrderMoneyReader, query.OrderMoneyReader,
+// command.TokenLiveReader).
 type OrderMoney struct {
 	tx *pg.Transactor
 	q  *db.Queries
@@ -84,4 +86,31 @@ func (m *OrderMoney) ListChequesInHandForOrder(ctx context.Context, tid tenant.I
 	})
 	slices.SortFunc(out, func(a, b order.ChequeRef) int { return cmp.Compare(a.ID, b.ID) })
 	return out, err
+}
+
+// IsTokenLive satisfies command.TokenLiveReader: whether the money a token_paid order names as its token still pays it,
+// in one statement by the ref's kind (IsReceiptTokenLive, IsChequeTokenLive). A malformed id names no money: false.
+// Joins the caller's transaction when there is one (the confirm's, under the customer's money lock).
+func (m *OrderMoney) IsTokenLive(ctx context.Context, tid tenant.ID, ref order.TokenRef) (bool, error) {
+	tenantID, id, err := tenantAndID(tid, ref.ID)
+	if err != nil {
+		return false, nil
+	}
+	var live bool
+	err = m.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+		var qerr error
+		switch ref.Kind {
+		case order.TokenReceipt:
+			live, qerr = m.q.WithTx(tx).IsReceiptTokenLive(ctx, db.IsReceiptTokenLiveParams{TenantID: tenantID, ReceiptID: id})
+		case order.TokenChequePayment:
+			live, qerr = m.q.WithTx(tx).IsChequeTokenLive(ctx, db.IsChequeTokenLiveParams{TenantID: tenantID, PaymentID: id})
+		default:
+			return fmt.Errorf("orders repo: token liveness: %w: token kind %q", order.ErrInvalid, ref.Kind)
+		}
+		if qerr != nil {
+			return fmt.Errorf("orders repo: token liveness: %w", qerr)
+		}
+		return nil
+	})
+	return live, err
 }

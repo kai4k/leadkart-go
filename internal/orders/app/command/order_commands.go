@@ -138,6 +138,7 @@ type ConfirmOrderHandler struct {
 	quotations quotation.Repository
 	payments   payment.Repository
 	held       HeldTokenReader
+	tokens     TokenLiveReader
 	enqueuer   OutboxEnqueuer
 	accounts   customeraccount.Repository
 	exposure   customeraccount.ExposureReader
@@ -152,26 +153,37 @@ type HeldTokenReader interface {
 	GetHeldPaiseOfOrder(ctx context.Context, tenantID tenant.ID, orderID string) (int64, error)
 }
 
+// TokenLiveReader answers, in one statement in the caller's transaction, whether the money a token_paid order names as
+// its token still pays it: a token receipt not cancelled and still earmarked (pending, held or applied), or a cleared
+// cheque line no cheque_return of the same cheque and presentation reverses. The money side takes token money away
+// under the customer's money lock and the order's own step follows by event, so a confirm reads it under that lock.
+type TokenLiveReader interface {
+	IsTokenLive(ctx context.Context, tid tenant.ID, ref order.TokenRef) (bool, error)
+}
+
 // NewConfirmOrderHandler wires the handler. payments answers what this order has already been paid and held the
-// token receipts it holds: the gate judges only the part still unpaid (RCV-I5, F22). newRequestID mints the
-// reservation request of each confirm (apply credit plan 2 T8).
+// token receipts it holds: the gate judges only the part still unpaid (RCV-I5, F22). tokens answers whether a
+// token_paid order's token money still stands (apply credit plan 2 T9). newRequestID mints the reservation request of
+// each confirm (apply credit plan 2 T8).
 func NewConfirmOrderHandler(
-	uow pg.UnitOfWork, orders order.Repository, quotations quotation.Repository, payments payment.Repository, held HeldTokenReader, enqueuer OutboxEnqueuer,
-	accounts customeraccount.Repository, exposure customeraccount.ExposureReader, rules CreditRulesReader, now func() time.Time, newRequestID func() string,
+	uow pg.UnitOfWork, orders order.Repository, quotations quotation.Repository, payments payment.Repository, held HeldTokenReader, tokens TokenLiveReader,
+	enqueuer OutboxEnqueuer, accounts customeraccount.Repository, exposure customeraccount.ExposureReader, rules CreditRulesReader, now func() time.Time, newRequestID func() string,
 ) ConfirmOrderHandler {
-	if accounts == nil || exposure == nil || rules == nil || quotations == nil || payments == nil || held == nil {
-		panic("command: NewConfirmOrderHandler needs the quotations, the payments, the held tokens, the customer accounts, the exposure reader and the credit rules")
+	if accounts == nil || exposure == nil || rules == nil || quotations == nil || payments == nil || held == nil || tokens == nil {
+		panic("command: NewConfirmOrderHandler needs the quotations, the payments, the held tokens, the token liveness, the customer accounts, the exposure reader and the credit rules")
 	}
 	if now == nil || newRequestID == nil {
 		panic("NewConfirmOrderHandler requires a clock and a request id factory")
 	}
-	return ConfirmOrderHandler{uow: uow, orders: orders, quotations: quotations, payments: payments, held: held, enqueuer: enqueuer, accounts: accounts,
+	return ConfirmOrderHandler{uow: uow, orders: orders, quotations: quotations, payments: payments, held: held, tokens: tokens, enqueuer: enqueuer, accounts: accounts,
 		exposure: exposure, rules: rules, now: now, newRequestID: newRequestID}
 }
 
 // Handle runs the credit gate, advances to confirmed and enqueues OrderConfirmedV1 in one tx.
 // A [*CreditHoldError] is the gate stopping the confirm. An order whose stock is still being released after a return to
 // quotation is [order.ErrStockReleasePending], decided before the gate takes the customer's money lock.
+// A token_paid order whose token money is gone (taken away by the money side, the order's own step still on its way) is
+// [order.ErrTokenWithdrawn], decided under that lock before anything is written.
 func (h ConfirmOrderHandler) Handle(ctx context.Context, cmd ConfirmOrderCommand) (ConfirmOrderResult, error) {
 	var result ConfirmOrderResult
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
@@ -210,6 +222,9 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 	lead := o.CustomerLeadID().String()
 	if err := h.exposure.LockCredit(ctx, cmd.TenantID, lead); err != nil {
 		return nil, fmt.Errorf("lock customer credit: %w", err)
+	}
+	if err := h.requireLiveToken(ctx, cmd.TenantID, o); err != nil {
+		return nil, err
 	}
 	rules, err := h.rules.CreditRules(ctx, cmd.TenantID)
 	if err != nil {
@@ -253,6 +268,25 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 		warnings[i] = string(r)
 	}
 	return warnings, nil
+}
+
+// requireLiveToken refuses, under the customer's money lock, a token_paid order whose token money is gone: its token
+// receipt cancelled, or the cheque line that paid it returned after clearance, while the order's own step (the receipt
+// cancel's, the cheque return's) is still on its way. The money side takes token money away under that lock, so the
+// read (one statement, [TokenLiveReader]) is consistent with it. A token taken by hand names no money and is not read.
+func (h ConfirmOrderHandler) requireLiveToken(ctx context.Context, tid tenant.ID, o *order.Order) error {
+	ref, ok := o.TokenRef()
+	if !ok {
+		return nil
+	}
+	live, err := h.tokens.IsTokenLive(ctx, tid, ref)
+	if err != nil {
+		return fmt.Errorf("read the order's token money: %w", err)
+	}
+	if !live {
+		return fmt.Errorf("confirm: %w: %s %s", order.ErrTokenWithdrawn, ref.Kind, ref.ID)
+	}
+	return nil
 }
 
 // resolveTerms is the order's credit terms: the confirm's own request, else the quotation's, else the

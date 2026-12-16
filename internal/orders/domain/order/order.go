@@ -66,6 +66,11 @@ var ErrDispatchInProgress = errors.New("order: a dispatch is in progress")
 // order_stock_release_pending.
 var ErrStockReleasePending = errors.New("order: the stock of the order is still being released")
 
+// ErrTokenWithdrawn is a confirm of a token_paid order whose token money is gone: the money side took it away (a token
+// receipt cancelled, a cheque line returned after clearance) and the order's own step that follows has not run yet. Map
+// to HTTP 409 order_token_withdrawn.
+var ErrTokenWithdrawn = errors.New("order: the money that paid the token is gone")
+
 // ErrNotPacked is returned when an order that is not packed (and has no invoice) is invoiced: it was sent back to
 // quotation, or cancelled, after the pack that asked for the invoice. Map to HTTP 409 order_not_packed; the auto-invoice
 // acknowledges it.

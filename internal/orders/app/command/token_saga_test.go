@@ -549,7 +549,7 @@ func TestConfirmOrder_UnpaidCountsTheHeldReceipt(t *testing.T) {
 		id := r.record(t, 30_000)
 		r.accept(t, id)
 		r.hold(t, id)
-		_, err := command.NewConfirmOrderHandler(fakeUoW{}, r.orders, quotationtest.NewFakeRepository(), paymenttest.NewFakeRepository(), r.receipts,
+		_, err := command.NewConfirmOrderHandler(fakeUoW{}, r.orders, quotationtest.NewFakeRepository(), paymenttest.NewFakeRepository(), r.receipts, liveTokens{},
 			&fakeEnqueuer{}, customeraccounttest.NewFakeRepository(), customeraccounttest.NewFakeExposure(), creditOn(tc.limit, "block"), now, uuid.NewString).
 			Handle(t.Context(), command.ConfirmOrderCommand{TenantID: r.tid, OrderID: r.orderID, ConfirmedByMembership: r.by})
 		if tc.want == order.StateTokenPaid {

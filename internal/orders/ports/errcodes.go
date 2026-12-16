@@ -17,6 +17,9 @@ const (
 	// errCodeOrderStockReleasePending: the order went back to quotation and Inventory has not released its stock yet, so
 	// it cannot be confirmed (409).
 	errCodeOrderStockReleasePending = "order_stock_release_pending"
+	// errCodeOrderTokenWithdrawn: the money that paid a token_paid order's token is gone (its receipt cancelled, its cheque
+	// line returned) and the order's own step is still on its way, so it cannot be confirmed (409).
+	errCodeOrderTokenWithdrawn = "order_token_withdrawn"
 	// errCodeOrderNotPacked: the order is not packed (sent back to quotation, or cancelled), so it cannot be invoiced (409).
 	errCodeOrderNotPacked    = "order_not_packed"
 	errCodeInvoiceConflict   = "invoice_already_exists"

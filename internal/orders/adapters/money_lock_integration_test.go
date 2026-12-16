@@ -449,7 +449,7 @@ func TestMoneyLock_ConfirmAndRefundOfOneCustomerNeverDeadlock(t *testing.T) {
 			o := b.newOrder(lead, b.tokenPaid)
 			confirm := func(uow pg.UnitOfWork) error {
 				_, err := command.NewConfirmOrderHandler(uow, adapters.NewOrderRepository(b.pool, b.tx), adapters.NewQuotationRepository(b.pool, b.tx),
-					adapters.NewPaymentRepository(b.pool, b.tx), b.receipts(), adapters.NewOutboxEnqueuer(), b.accounts(), b.accounts(), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now, uuid.NewString).
+					adapters.NewPaymentRepository(b.pool, b.tx), b.receipts(), adapters.NewOrderMoney(b.pool, b.tx), adapters.NewOutboxEnqueuer(), b.accounts(), b.accounts(), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now, uuid.NewString).
 					Handle(b.ctx, command.ConfirmOrderCommand{TenantID: b.tid, OrderID: o.ID(), ConfirmedByMembership: b.actor})
 				return err
 			}
@@ -505,7 +505,7 @@ func TestMoneyLock_ConfirmAndTokenReceiptOfOneCustomerNeverDeadlock(t *testing.T
 			}
 			confirm := func(uow pg.UnitOfWork) error {
 				_, err := command.NewConfirmOrderHandler(uow, orders, adapters.NewQuotationRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx),
-					b.receipts(), adapters.NewOutboxEnqueuer(), b.accounts(), b.accounts(), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now, uuid.NewString).
+					b.receipts(), adapters.NewOrderMoney(b.pool, b.tx), adapters.NewOutboxEnqueuer(), b.accounts(), b.accounts(), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now, uuid.NewString).
 					Handle(b.ctx, command.ConfirmOrderCommand{TenantID: b.tid, OrderID: a.ID(), ConfirmedByMembership: b.actor})
 				return err
 			}

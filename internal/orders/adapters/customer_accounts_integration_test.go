@@ -281,7 +281,7 @@ func TestConfirmOrder_ConcurrentConfirmsOfOneCustomerRespectTheLimit(t *testing.
 	orders := adapters.NewOrderRepository(pool, tx)
 	accounts := adapters.NewCustomerAccountRepository(pool, tx)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
-	confirm := command.NewConfirmOrderHandler(tx, orders, adapters.NewQuotationRepository(pool, tx), adapters.NewPaymentRepository(pool, tx), adapters.NewReceiptRepository(pool, tx), adapters.NewOutboxEnqueuer(), accounts, accounts, policy, time.Now, uuid.NewString)
+	confirm := command.NewConfirmOrderHandler(tx, orders, adapters.NewQuotationRepository(pool, tx), adapters.NewPaymentRepository(pool, tx), adapters.NewReceiptRepository(pool, tx), adapters.NewOrderMoney(pool, tx), adapters.NewOutboxEnqueuer(), accounts, accounts, policy, time.Now, uuid.NewString)
 
 	ids := []order.ID{tokenPaidOrder(t, tx, tid, lead, actor), tokenPaidOrder(t, tx, tid, lead, actor)}
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
@@ -322,7 +322,7 @@ func TestConfirmOrder_AnAdvanceIsNotCredit(t *testing.T) {
 	orders := adapters.NewOrderRepository(pool, tx)
 	accounts := adapters.NewCustomerAccountRepository(pool, tx)
 	payments := adapters.NewPaymentRepository(pool, tx)
-	confirm := command.NewConfirmOrderHandler(tx, orders, adapters.NewQuotationRepository(pool, tx), payments, adapters.NewReceiptRepository(pool, tx), adapters.NewOutboxEnqueuer(), accounts, accounts, adapters.NewPolicyReplicaRepository(pool, tx), time.Now, uuid.NewString)
+	confirm := command.NewConfirmOrderHandler(tx, orders, adapters.NewQuotationRepository(pool, tx), payments, adapters.NewReceiptRepository(pool, tx), adapters.NewOrderMoney(pool, tx), adapters.NewOutboxEnqueuer(), accounts, accounts, adapters.NewPolicyReplicaRepository(pool, tx), time.Now, uuid.NewString)
 	id := tokenPaidOrder(t, tx, tid, lead, actor)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 
