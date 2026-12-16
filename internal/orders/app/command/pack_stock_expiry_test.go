@@ -126,3 +126,27 @@ func TestPackOrder_FailsWhenTheStockGuardCannotAnswer(t *testing.T) {
 	require.Equal(t, order.StateConfirmed, got.State())
 	require.False(t, hasEvent(enq.events, integrationevents.TopicOrderPackedV1))
 }
+
+// Task 8 review minor 2 (controller ruling): packing an order that is already packed is idempotent. The order does not
+// move, so no new fact is published: Dispatch's note keeps the pack it serves (a second order_packed with a new moment
+// would refresh it as a newer pack).
+func TestPackOrder_ASecondPackOfAPackedOrderPublishesNothing(t *testing.T) {
+	t.Parallel()
+	orders, tid, orderID, actor := confirmedOrder(t)
+	enq := &fakeEnqueuer{}
+	h := command.NewPackOrderHandler(fakeUoW{}, orders, enq, stockFresh(), now)
+	cmd := command.PackOrderCommand{TenantID: tid, OrderID: orderID, CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500, PackedByMembership: actor}
+	require.NoError(t, h.Handle(t.Context(), cmd))
+	require.Len(t, enq.events, 1)
+	first, err := orders.GetByID(t.Context(), tid, orderID)
+	require.NoError(t, err)
+	packedAt := *first.PackedAt()
+
+	cmd.CarrierName = "Delhivery"
+	require.NoError(t, h.Handle(t.Context(), cmd), "a second pack answers as the first")
+	require.Len(t, enq.events, 1, "the second pack publishes no order_packed")
+	got, err := orders.GetByID(t.Context(), tid, orderID)
+	require.NoError(t, err)
+	require.Equal(t, order.StatePacked, got.State())
+	require.Equal(t, packedAt, *got.PackedAt(), "the first pack's moment is kept")
+}

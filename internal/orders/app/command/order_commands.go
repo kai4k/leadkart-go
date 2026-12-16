@@ -373,7 +373,9 @@ func NewPackOrderHandler(uow pg.UnitOfWork, orders order.Repository, enqueuer Ou
 	return PackOrderHandler{uow: uow, orders: orders, enqueuer: enqueuer, stock: stock, now: now}
 }
 
-// Handle advances to packed + enqueues OrderPackedV1 in one tx.
+// Handle advances to packed + enqueues OrderPackedV1 in one tx. A pack of an order already packed is idempotent: the order
+// does not move and nothing is published (apply credit plan 2 T8 review minor 2: a second order_packed with a new moment
+// would refresh Dispatch's note as a newer pack).
 func (h PackOrderHandler) Handle(ctx context.Context, cmd PackOrderCommand) error {
 	// The consignment note's own rules (common/parcel), checked BEFORE any
 	// state change: a pack Dispatch would refuse must never reach `packed`.
@@ -401,15 +403,23 @@ func (h PackOrderHandler) Handle(ctx context.Context, cmd PackOrderCommand) erro
 		return fmt.Errorf("orders pack_order: %w", order.ErrStockExpired)
 	}
 	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		var customerLead string
+		var (
+			customerLead string
+			moved        bool
+		)
 		if err := h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
+			wasPacked := o.State() == order.StatePacked
 			if err := o.MarkPacked(cmd.PackedByMembership, now); err != nil {
 				return false, fmt.Errorf("pack: %w", err)
 			}
+			moved = !wasPacked
 			customerLead = o.CustomerLeadID().String()
-			return true, nil
+			return moved, nil
 		}); err != nil {
 			return err
+		}
+		if !moved {
+			return nil // already packed: the pack is idempotent, no new fact (Dispatch's note keeps the pack it serves)
 		}
 		var eta *time.Time
 		if cmd.ExpectedDeliveryAt != nil {
