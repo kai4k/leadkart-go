@@ -3,10 +3,11 @@
 // arch-test:no-timeout-needed — every call uses a context bounded in openingMigrationDB against a per-test container whose
 // startup is bounded in startPostgres.
 // arch-test:raw-sql-justified — goose schema-migration test: writes an order and its payment straight into the tables to
-// prove the fill, the NOT NULL and the index across the migration, which no typed helper can do.
+// prove the guard, the NOT NULL and the index across the migration, which no typed helper can do.
 package pg_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -19,11 +20,11 @@ const (
 	beforeOrdersPaymentsCustomer = 20261215010014
 )
 
-// Plan 2 Task 11 fix round (review M6): a payment names its order's customer (migration 20261215010015), so a rep's Home
-// walks each customer's newest payments through idx_orders_payments_customer_received. A payment recorded before the
-// migration takes its order's customer; the column is then NOT NULL; the Down drops the column and the index, and the
-// Up fills it again.
-func TestOrdersPaymentsCustomerMigration_CopiesTheOrdersCustomer(t *testing.T) {
+// Plan 2 Task 11 fix round (review M6, N1): a payment names its order's customer (migration 20261215010015), so a rep's
+// Home walks each customer's newest payments through idx_orders_payments_customer_received. Pre-launch nothing is
+// backfilled: the Up refuses while any payment exists and changes nothing; on an empty table it adds the column NOT NULL
+// and the index; the Down drops both and the Up adds them again.
+func TestOrdersPaymentsCustomerMigration_RefusesWhilePaymentsExistAndAddsTheColumnToAnEmptyTable(t *testing.T) {
 	ctx, db, dir := openingMigrationDB(t, beforeOrdersPaymentsCustomer)
 	tenantID, orderID, lead, actor, at := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), time.Now().UTC()
 	replicaExec(ctx, t, db, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items,
@@ -35,41 +36,50 @@ func TestOrdersPaymentsCustomerMigration_CopiesTheOrdersCustomer(t *testing.T) {
 	replicaExec(ctx, t, db, `INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at,
 		recorded_by_membership_id) VALUES ($1, $2, $3, 'full', 'neft', 1000, $4, $4, $5)`, payment, tenantID, orderID, at, actor)
 
-	customerOf := func() (customer string, notNull, index bool) {
+	shape := func() (column, notNull, index bool) {
 		t.Helper()
-		if err := db.QueryRowContext(ctx, `SELECT p.customer_lead_id::text,
-			(SELECT a.attnotnull FROM pg_attribute a WHERE a.attrelid = 'orders.payments'::regclass AND a.attname = 'customer_lead_id'),
-			to_regclass('orders.idx_orders_payments_customer_received') IS NOT NULL
-			FROM orders.payments p WHERE p.id = $1`, payment).Scan(&customer, &notNull, &index); err != nil {
-			t.Fatalf("read the payment's customer: %v", err)
+		if err := db.QueryRowContext(ctx, `SELECT
+			EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'orders.payments'::regclass AND attname = 'customer_lead_id' AND NOT attisdropped),
+			COALESCE((SELECT a.attnotnull FROM pg_attribute a WHERE a.attrelid = 'orders.payments'::regclass
+				AND a.attname = 'customer_lead_id' AND NOT a.attisdropped), false),
+			to_regclass('orders.idx_orders_payments_customer_received') IS NOT NULL`).Scan(&column, &notNull, &index); err != nil {
+			t.Fatalf("read the payments shape: %v", err)
 		}
-		return customer, notNull, index
+		return column, notNull, index
 	}
-	for _, step := range []struct {
-		name string
-		run  func() error
-	}{
-		{"up", func() error { return goose.UpToContext(ctx, db, dir, ordersPaymentsCustomer) }},
-		{"down, then up again", func() error {
-			if err := goose.DownToContext(ctx, db, dir, beforeOrdersPaymentsCustomer); err != nil {
-				return err
-			}
-			var column bool
-			if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'orders.payments'::regclass
-				AND attname = 'customer_lead_id' AND NOT attisdropped)`).Scan(&column); err != nil || column {
-				t.Fatalf("after the Down: customer_lead_id present = %v (%v); want it gone", column, err)
-			}
-			return goose.UpToContext(ctx, db, dir, ordersPaymentsCustomer)
-		}},
-	} {
-		if err := step.run(); err != nil {
-			t.Fatalf("%s: %v", step.name, err)
-		}
-		if customer, notNull, index := customerOf(); customer != lead || !notNull || !index {
-			t.Fatalf("after %s: customer %s (want the order's %s), NOT NULL %v, index %v", step.name, customer, lead, notNull, index)
-		}
+
+	// 1. A payment exists: the Up refuses, naming the fix, and changes nothing.
+	err := goose.UpToContext(ctx, db, dir, ordersPaymentsCustomer)
+	if err == nil || !strings.Contains(err.Error(), "never backfilled") {
+		t.Fatalf("the Up with a payment present: %v, want the refusal naming the pre-launch recreate", err)
 	}
-	err := ownerErr(ctx, t, db, `INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at,
-		recorded_by_membership_id) VALUES (gen_random_uuid(), $1, $2, 'full', 'neft', 100, now(), now(), gen_random_uuid())`, tenantID, orderID)
-	requireRefused(t, "a payment that names no customer", err, "23502", "customer_lead_id")
+	if column, _, index := shape(); column || index {
+		t.Fatalf("after the refusal: column %v, index %v; want neither (nothing changed)", column, index)
+	}
+
+	// 2. The table is empty (the database was recreated): the Up adds the column NOT NULL and the index.
+	replicaExec(ctx, t, db, `DELETE FROM orders.payments WHERE id = $1`, payment)
+	if err := goose.UpToContext(ctx, db, dir, ordersPaymentsCustomer); err != nil {
+		t.Fatalf("the Up on an empty table: %v", err)
+	}
+	if column, notNull, index := shape(); !column || !notNull || !index {
+		t.Fatalf("after the Up: column %v, NOT NULL %v, index %v; want all three", column, notNull, index)
+	}
+	requireRefused(t, "a payment that names no customer", ownerErr(ctx, t, db, `INSERT INTO orders.payments (id, tenant_id, order_id, kind, method,
+		amount_paise, received_at, recorded_at, recorded_by_membership_id) VALUES (gen_random_uuid(), $1, $2, 'full', 'neft', 100, now(), now(),
+		gen_random_uuid())`, tenantID, orderID), "23502", "customer_lead_id")
+
+	// 3. Down, then Up again.
+	if err := goose.DownToContext(ctx, db, dir, beforeOrdersPaymentsCustomer); err != nil {
+		t.Fatalf("the Down: %v", err)
+	}
+	if column, _, index := shape(); column || index {
+		t.Fatalf("after the Down: column %v, index %v; want neither", column, index)
+	}
+	if err := goose.UpToContext(ctx, db, dir, ordersPaymentsCustomer); err != nil {
+		t.Fatalf("the Up again: %v", err)
+	}
+	if column, notNull, index := shape(); !column || !notNull || !index {
+		t.Fatalf("after Down then Up: column %v, NOT NULL %v, index %v; want all three", column, notNull, index)
+	}
 }

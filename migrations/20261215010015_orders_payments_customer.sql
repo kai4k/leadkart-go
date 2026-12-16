@@ -3,22 +3,28 @@
 --
 --   * orders.payments.customer_lead_id: the customer of the payment's order. An order's customer never changes, so the
 --     insert copies it from the order (InsertPayment) and nothing ever rewrites it. A developer's database that
---     already holds payments keeps migrating: each row takes its order's customer, then the column is NOT NULL.
+--     already holds payments is recreated, never backfilled: the Up refuses while a payment exists and changes nothing.
 --   * idx_orders_payments_customer_received (tenant_id, customer_lead_id, received_at DESC, id DESC): the per-customer
 --     walk of HomeRecentPaymentsOfLeads, in the list's order (newest first).
 --
--- The column is derived from the order and the index from the column, so the Down loses nothing.
+-- The column is derived from the order and the index from the column, so the Down loses nothing (the Up needs an empty table).
 
 -- +goose Up
 -- +goose StatementBegin
+-- is_platform lets the check see every company's rows under FORCE RLS.
+DO $guard$
+BEGIN
+    PERFORM set_config('app.is_platform', 'true', true);
+    IF EXISTS (SELECT 1 FROM orders.payments) THEN
+        RAISE EXCEPTION 'migration 20261215010015 up: payments exist; a pre-launch database is recreated (or re-imported), never backfilled';
+    END IF;
+    PERFORM set_config('app.is_platform', '', true);
+END
+$guard$;
+
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE orders.payments ADD COLUMN customer_lead_id uuid;
-UPDATE orders.payments p
-SET    customer_lead_id = o.customer_lead_id
-FROM   orders.orders o
-WHERE  o.tenant_id = p.tenant_id AND o.id = p.order_id;
-ALTER TABLE orders.payments ALTER COLUMN customer_lead_id SET NOT NULL;
+ALTER TABLE orders.payments ADD COLUMN customer_lead_id uuid NOT NULL;
 
 CREATE INDEX idx_orders_payments_customer_received
     ON orders.payments (tenant_id, customer_lead_id, received_at DESC, id DESC);

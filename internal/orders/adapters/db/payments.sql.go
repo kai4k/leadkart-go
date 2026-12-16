@@ -41,23 +41,22 @@ func (q *Queries) GetPaymentByID(ctx context.Context, id pgtype.UUID) (OrdersPay
 	return i, err
 }
 
-const insertPayment = `-- name: InsertPayment :exec
+const insertPayment = `-- name: InsertPayment :execrows
 
 INSERT INTO orders.payments (
     id, tenant_id, order_id, kind, method, amount_paise,
     external_reference, notes, received_at, recorded_at, recorded_by_membership_id, cheque_id, cheque_presentation,
     customer_lead_id
-) VALUES (
-    $1, $2, $3, $4, $5, $6,
-    $7, $8, $9, $10, $11, $12, $13,
-    COALESCE((SELECT o.customer_lead_id FROM orders.orders o WHERE o.tenant_id = $2 AND o.id = $3), '00000000-0000-0000-0000-000000000000'::uuid)
 )
+SELECT $1, o.tenant_id, o.id, $2, $3, $4,
+       $5, $6, $7, $8, $9, $10, $11,
+       o.customer_lead_id
+FROM   orders.orders o
+WHERE  o.tenant_id = $12 AND o.id = $13
 `
 
 type InsertPaymentParams struct {
 	ID                     pgtype.UUID
-	TenantID               pgtype.UUID
-	OrderID                pgtype.UUID
 	Kind                   string
 	Method                 string
 	AmountPaise            int64
@@ -68,19 +67,18 @@ type InsertPaymentParams struct {
 	RecordedByMembershipID pgtype.UUID
 	ChequeID               pgtype.UUID
 	ChequePresentation     *int32
+	TenantID               pgtype.UUID
+	OrderID                pgtype.UUID
 }
 
 // Orders module — Payment queries (BRD §6.4). Append-only. Tenant scoping
 // via RLS.
-// customer_lead_id is the order's customer (migration 20261215010015), copied from the order in the same statement:
+// customer_lead_id is the order's customer (migration 20261215010015), read from the order row in the same statement:
 // an order's customer never changes. A plain read of the order: it takes no lock beyond the foreign key's KEY SHARE.
-// An unknown order reads no customer and leaves the nil uuid, never stored: the order's foreign key refuses the row
-// (23503 fk_orders_payments_order), so an unknown order is refused by the one constraint that names it.
-func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) error {
-	_, err := q.db.Exec(ctx, insertPayment,
+// An unknown order selects no row, so nothing is written and the repository answers order.ErrNotFound (0 rows).
+func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertPayment,
 		arg.ID,
-		arg.TenantID,
-		arg.OrderID,
 		arg.Kind,
 		arg.Method,
 		arg.AmountPaise,
@@ -91,8 +89,13 @@ func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) er
 		arg.RecordedByMembershipID,
 		arg.ChequeID,
 		arg.ChequePresentation,
+		arg.TenantID,
+		arg.OrderID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const listPaymentsByOrder = `-- name: ListPaymentsByOrder :many

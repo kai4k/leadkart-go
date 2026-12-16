@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
@@ -296,18 +295,19 @@ func TestPaymentRepository_AddListAndDuplicateRef(t *testing.T) {
 	require.ErrorIs(t, repo.Add(ctx, mk(ref)), payment.ErrAlreadyExistsForExternalReference)
 }
 
-// TestPaymentRepository_RefusesAPaymentForAnUnknownOrder pins the foreign key
-// from orders.payments to orders.orders: the database itself refuses a payment
-// whose order does not exist for the tenant, whatever a handler checked.
+// TestPaymentRepository_RefusesAPaymentForAnUnknownOrder: a payment reads its customer from its order, so a payment for
+// an order the company does not have is refused with order.ErrNotFound and nothing is written. The database's own
+// foreign-key refusal is pinned by TestPaymentsForeignKey_RefusesARowForAnUnknownOrder.
 func TestPaymentRepository_RefusesAPaymentForAnUnknownOrder(t *testing.T) {
 	repo := adapters.NewPaymentRepository(ordersPool(t), pg.NewTransactor(ordersPool(t)))
 	tid := tenant.ID(uuid.NewString())
 	actor := membership.ID(uuid.NewString())
+	orderID := order.ID(uuid.NewString())
 
 	p, err := payment.New(payment.NewInput{
 		ID:                   payment.ID(uuid.NewString()),
 		TenantID:             tid,
-		OrderID:              order.ID(uuid.NewString()),
+		OrderID:              orderID,
 		Kind:                 payment.KindToken,
 		Method:               payment.MethodUPI,
 		AmountPaise:          25000,
@@ -318,9 +318,11 @@ func TestPaymentRepository_RefusesAPaymentForAnUnknownOrder(t *testing.T) {
 	require.NoError(t, err)
 
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
-	addErr := repo.Add(ctx, p)
-	var pgErr *pgconn.PgError
-	require.ErrorAs(t, addErr, &pgErr)
-	require.Equal(t, "23503", pgErr.Code)
-	require.Equal(t, "fk_orders_payments_order", pgErr.ConstraintName)
+	require.ErrorIs(t, repo.Add(ctx, p), order.ErrNotFound)
+
+	list, err := repo.ListByOrder(ctx, tid, orderID)
+	require.NoError(t, err)
+	require.Empty(t, list)
+	_, err = repo.GetByID(ctx, tid, p.ID())
+	require.ErrorIs(t, err, payment.ErrNotFound)
 }

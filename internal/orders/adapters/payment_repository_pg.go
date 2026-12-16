@@ -53,12 +53,17 @@ func (r *PaymentRepository) addOnTx(ctx context.Context, tx pgx.Tx, p *payment.P
 		return err
 	}
 	q := r.q.WithTx(tx)
-	if err := q.InsertPayment(ctx, params); err != nil {
+	rows, err := q.InsertPayment(ctx, params)
+	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "uq_orders_payments_external_reference" {
 			return payment.ErrAlreadyExistsForExternalReference
 		}
 		return fmt.Errorf("orders repo: insert payment: %w", err)
+	}
+	if rows == 0 {
+		// The insert reads the payment's customer from the order: no such order for the company, nothing written.
+		return order.ErrNotFound
 	}
 	return refreshReceivable(ctx, tx, params.TenantID, params.OrderID)
 }
