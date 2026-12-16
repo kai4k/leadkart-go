@@ -1,6 +1,7 @@
 // order_money_pg.go — the pgx/sqlc-backed read of the money on an order a cancel frees (apply credit plan 2 Task 9):
 // the order's money facts in one statement (GetOrderMoneyFacts) and the cheques allocated to it still in hand or
-// deposited (ListChequesInHandForOrder), and whether a token_paid order's token money still stands (IsTokenLive, the
+// deposited (ListChequesInHandForOrder), whether a payment of the company has a reference already (a cancel's refund,
+// PaymentReferenceTaken), and whether a token_paid order's token money still stands (IsTokenLive, the
 // confirm's check), each in the caller's transaction when there is one (the money lock's, or the order's and the money
 // lock's), so what is measured is what the caller's locks hold still.
 
@@ -86,6 +87,28 @@ func (m *OrderMoney) ListChequesInHandForOrder(ctx context.Context, tid tenant.I
 	})
 	slices.SortFunc(out, func(a, b order.ChequeRef) int { return cmp.Compare(a.ID, b.ID) })
 	return out, err
+}
+
+// PaymentReferenceTaken reports whether a payment of the company has the reference already, compared as stored (one
+// probe of uq_orders_payments_external_reference). An empty reference is never taken. Joins the caller's transaction when
+// there is one; a cancel reads it before any lock, so it runs on its own.
+func (m *OrderMoney) PaymentReferenceTaken(ctx context.Context, tid tenant.ID, reference string) (bool, error) {
+	if reference == "" {
+		return false, nil
+	}
+	tenantID, err := pgconv.ParseUUID("tenant id", tid.String())
+	if err != nil {
+		return false, err
+	}
+	var taken bool
+	err = m.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+		var qerr error
+		if taken, qerr = m.q.WithTx(tx).IsPaymentReferenceTaken(ctx, db.IsPaymentReferenceTakenParams{TenantID: tenantID, Reference: reference}); qerr != nil {
+			return fmt.Errorf("orders repo: payment reference taken: %w", qerr)
+		}
+		return nil
+	})
+	return taken, err
 }
 
 // IsTokenLive satisfies command.TokenLiveReader: whether the money a token_paid order names as its token still pays it,

@@ -2,6 +2,7 @@ package command_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -136,6 +137,10 @@ func (fixedFacts) ListChequesInHandForOrder(context.Context, tenant.ID, string) 
 	return nil, nil
 }
 
+func (fixedFacts) PaymentReferenceTaken(context.Context, tenant.ID, string) (bool, error) {
+	return false, nil
+}
+
 // Spec "Refunds": a refund on an order is capped, under the customer's money lock, at its invoice's credit not yet
 // applied (its negative outstanding), or, never invoiced, at its money paid (net payments): one credit is never both
 // refunded and applied. More is exceeds_credit; an invoice whose receivable has not opened yet is receivable_opening
@@ -232,4 +237,64 @@ type countingChequeAdds struct {
 func (c *countingChequeAdds) Add(ctx context.Context, x *cheque.Cheque) error {
 	c.n++
 	return c.FakeRepository.Add(ctx, x)
+}
+
+// Ruling C2: a refund payment's reference is the company's once among its payments (uq_orders_payments_external_reference),
+// so a refund by a reference another payment already has could only fail in the settlement. The cancel reads it before
+// any lock and refuses (409 payment_duplicate_reference), trimmed as the payment stores it, and writes nothing; a
+// refund with no reference is not read.
+func TestCancelOrder_RefusesARefundReferenceAnotherPaymentHas(t *testing.T) {
+	t.Parallel()
+	r := newCancelRig(t)
+	r.heldToken(t, 30_000)
+	r.money.taken = map[string]bool{"UTR-TAKEN": true}
+	locks := len(r.tokenRig.money.locked)
+	refund := func(reference string) *order.RefundInstruction {
+		return &order.RefundInstruction{Method: string(payment.MethodNEFT), Reference: reference, RefundedOn: day("2026-05-31")}
+	}
+	err := r.cancelOrderHandler().Handle(t.Context(), r.cancelOrderCmd(order.MoneyRefund, refund("  UTR-TAKEN ")))
+	require.ErrorIs(t, err, payment.ErrAlreadyExistsForExternalReference)
+	require.Len(t, r.tokenRig.money.locked, locks, "refused from an unlocked read, before any lock")
+	r.requireNotCancelled(t, order.StateTokenPaid)
+
+	reads := r.money.referenceReads
+	require.NoError(t, r.cancelOrderHandler().Handle(t.Context(), r.cancelOrderCmd(order.MoneyRefund, refund(""))))
+	require.Equal(t, reads, r.money.referenceReads, "no reference, nothing to read")
+	require.Equal(t, order.StateCancelled, r.order(t).State())
+}
+
+// I2: the refund's reference is checked at the cancel by the rule its refund payment and advance refund apply (trimmed,
+// at most 100 characters, no NUL), before any read or lock, so no settlement can fail on a reference the cancel took:
+// errors["refund.reference"] too_long or invalid_characters. 100 characters (multibyte too) go through.
+func TestCancelOrder_RefundReferenceIsCheckedAsThePaymentChecksIt(t *testing.T) {
+	t.Parallel()
+	refund := func(reference string) *order.RefundInstruction {
+		return &order.RefundInstruction{Method: string(payment.MethodNEFT), Reference: reference, RefundedOn: day("2026-05-31")}
+	}
+	r := newCancelRig(t)
+	r.heldToken(t, 30_000)
+	locks := len(r.tokenRig.money.locked)
+	requireFieldError(t, r.cancelOrderHandler().Handle(t.Context(), r.cancelOrderCmd(order.MoneyRefund, refund(strings.Repeat("r", 101)))),
+		"refund.reference", "too_long")
+	requireFieldError(t, r.cancelOrderHandler().Handle(t.Context(), r.cancelOrderCmd(order.MoneyRefund, refund("UTR\x00-1"))),
+		"refund.reference", "invalid_characters")
+	require.Zero(t, r.money.referenceReads, "refused on the input alone")
+	require.Len(t, r.tokenRig.money.locked, locks, "the input's refusals take no lock")
+	r.requireNotCancelled(t, order.StateTokenPaid)
+
+	require.NoError(t, r.cancelOrderHandler().Handle(t.Context(), r.cancelOrderCmd(order.MoneyRefund, refund(" "+strings.Repeat("é", 100)+" "))))
+	require.Equal(t, strings.Repeat("é", 100), lastCancelled(t, r).Refund.Reference, "trimmed, as the payment stores it")
+}
+
+// F4 at the cancel (M4): an invoiced order whose receivable has not opened yet (the invoice's event is on its way) has no
+// balance to settle on, so the money the person would be asked about is not known: the cancel refuses (409
+// receivable_opening, try again), as the refund route does, and writes nothing.
+func TestCancelOrder_RefusedWhileTheInvoicesReceivableOpens(t *testing.T) {
+	t.Parallel()
+	r := newCancelRig(t)
+	r.heldToken(t, 30_000)
+	r.issue(t, invoice.Issuer{MembershipID: r.by})
+	err := r.cancelOrderHandler().Handle(t.Context(), r.cancelOrderCmd(order.MoneyKeepAsAdvance, nil))
+	require.ErrorIs(t, err, receivable.ErrOpening)
+	r.requireNotCancelled(t, order.StateInvoiced)
 }

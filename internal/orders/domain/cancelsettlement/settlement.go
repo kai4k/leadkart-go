@@ -2,8 +2,10 @@
 // "Cancelling with money on it"): the person chose, on the cancel, what the money on the order does (keep it all as an
 // advance for the customer, or refund it all), and the settlement does it under the customer's money lock, by the
 // order's cancelled event. Its outcome is recorded once per order: settled, with what was kept and what was refunded,
-// or failed with why (a refund dated before the money came in, or past the credit), moving nothing. Nothing retries a
-// failure and nothing else is chosen for the person: they see it on the order and act by hand. A row is written once
+// or failed with why (a refund dated before the money came in, past the credit, or by a reference another payment
+// already has). A failed settlement still reverses the invoice (the cancellation note) and releases the order's
+// earmarked receipts, so their money is on account; only the money choice failed, and nothing is kept or refunded for
+// it. Nothing retries a failure and nothing else is chosen for the person: they see it on the order and act by hand. A row is written once
 // and never changed or deleted.
 package cancelsettlement
 
@@ -69,11 +71,14 @@ const (
 	ReasonRefundDatedBeforeMoney FailureReason = "refund_dated_before_money"
 	// ReasonRefundExceedsCredit — the refund is more than the credit it pays back.
 	ReasonRefundExceedsCredit FailureReason = "refund_exceeds_credit"
+	// ReasonRefundDuplicateReference — the refund payment's reference is another payment's already (the company's
+	// references are unique among its payments): one recorded between the cancel's check and the settlement.
+	ReasonRefundDuplicateReference FailureReason = "refund_duplicate_reference"
 )
 
 // IsValid reports whether r is in the closed set.
 func (r FailureReason) IsValid() bool {
-	return r == ReasonRefundDatedBeforeMoney || r == ReasonRefundExceedsCredit
+	return r == ReasonRefundDatedBeforeMoney || r == ReasonRefundExceedsCredit || r == ReasonRefundDuplicateReference
 }
 
 // Settlement is the recorded outcome of one order's cancel settlement.

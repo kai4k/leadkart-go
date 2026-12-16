@@ -153,8 +153,8 @@ func (h SettleOrderCancellationHandler) Handle(ctx context.Context, cmd SettleOr
 }
 
 // checkSettleInput refuses a malformed event: no company or order, a member that is not a uuid, a money choice outside
-// the set, a refund instruction without the choice to refund (or one without its method or day, or a method the
-// payments do not know).
+// the set, a refund instruction without the choice to refund (or one without its method or day, a method the payments
+// do not know, or a reference a payment cannot hold: the cancel refuses each, so only a malformed event carries one).
 func checkSettleInput(cmd SettleOrderCancellationCommand) error {
 	if cmd.TenantID == "" || cmd.OrderID == "" {
 		return fmt.Errorf("%w: the company and the order are required", order.ErrInvalid)
@@ -169,6 +169,8 @@ func checkSettleInput(cmd SettleOrderCancellationCommand) error {
 		return fmt.Errorf("%w: a refund instruction goes with, and only with, the choice to refund", order.ErrInvalid)
 	case cmd.Refund != nil && (cmd.Refund.RefundedOn.IsZero() || !refundMethod(cmd.Refund.Method)):
 		return fmt.Errorf("%w: a refund names a method that pays money back and its day", order.ErrInvalid)
+	case cmd.Refund != nil && checkRefundReferenceText(cmd.Refund.Reference) != nil:
+		return fmt.Errorf("%w: the refund's reference is one a payment cannot hold", order.ErrInvalid)
 	}
 	return nil
 }
@@ -178,11 +180,23 @@ func refundMethod(m string) bool {
 	return payment.Method(m).IsValid() && payment.Method(m) != payment.MethodOrderTransfer
 }
 
-// refusalReason names the settlement's failure for a domain refusal of its steps, false for any other error.
+// refusalReason names the settlement's failure for a domain refusal of its steps, false for any other error (retried).
+//
+// A refund payment whose reference another payment took after the cancel read it free (ruling C2; the cancel refuses a
+// reference taken already) is refund_duplicate_reference: the unique violation aborted the first transaction, and the
+// failed outcome is recorded in a fresh one. Nothing else the settlement writes meets a unique reference: an advance
+// refund's reference is not unique, and the transfer's receipt carries the order's number, which its index leaves out.
+//
+// refund_exceeds_credit is a guard that cannot fire today: every amount the settlement refunds is the cap itself (a
+// released receipt's money on account, an invoice's max(0, −outstanding), or the net payments of an order never
+// invoiced), read under the money lock it holds, so no step asks for more than the credit. It stays mapped so that a
+// later step refunding a chosen amount fails as a recorded outcome, never a retry.
 func refusalReason(err error) (cancelsettlement.FailureReason, bool) {
 	switch {
 	case errors.Is(err, errRefundBeforeMoney), errors.Is(err, creditapplication.ErrAppliedBeforeDocument):
 		return cancelsettlement.ReasonRefundDatedBeforeMoney, true
+	case errors.Is(err, payment.ErrAlreadyExistsForExternalReference):
+		return cancelsettlement.ReasonRefundDuplicateReference, true
 	case errors.Is(err, creditapplication.ErrExceedsCredit):
 		return cancelsettlement.ReasonRefundExceedsCredit, true
 	}

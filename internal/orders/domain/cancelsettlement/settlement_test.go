@@ -41,6 +41,7 @@ func TestNew_KeepsTheRowsRules(t *testing.T) {
 		"by the operator person":          {operator, true},
 		"failed before money":             {failed(cancelsettlement.ReasonRefundDatedBeforeMoney), true},
 		"failed past the credit":          {failed(cancelsettlement.ReasonRefundExceedsCredit), true},
+		"failed on a duplicate reference": {failed(cancelsettlement.ReasonRefundDuplicateReference), true},
 		"keep refunds nothing":            {settled(cancelsettlement.MoneyKeep, 1, 1), false},
 		"refund keeps nothing":            {settled(cancelsettlement.MoneyRefund, 1, 0), false},
 		"none moves nothing":              {settled(cancelsettlement.MoneyNone, 0, 1), false},

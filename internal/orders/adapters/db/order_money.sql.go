@@ -130,6 +130,28 @@ func (q *Queries) IsChequeTokenLive(ctx context.Context, arg IsChequeTokenLivePa
 	return live, err
 }
 
+const isPaymentReferenceTaken = `-- name: IsPaymentReferenceTaken :one
+SELECT EXISTS (SELECT 1
+               FROM   orders.payments p
+               WHERE  p.tenant_id = $1
+               AND    p.external_reference = $2::text
+               AND    p.external_reference <> '')::boolean AS taken
+`
+
+type IsPaymentReferenceTakenParams struct {
+	TenantID  pgtype.UUID
+	Reference string
+}
+
+// Whether a payment of the company has the reference already, compared as stored (a cancel's refund reads it before any
+// lock, ruling C2): a probe of uq_orders_payments_external_reference, whose predicate the non-empty reference matches.
+func (q *Queries) IsPaymentReferenceTaken(ctx context.Context, arg IsPaymentReferenceTakenParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isPaymentReferenceTaken, arg.TenantID, arg.Reference)
+	var taken bool
+	err := row.Scan(&taken)
+	return taken, err
+}
+
 const isReceiptTokenLive = `-- name: IsReceiptTokenLive :one
 SELECT EXISTS (SELECT 1
                FROM   orders.receipts r

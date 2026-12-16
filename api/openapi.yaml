@@ -7824,7 +7824,8 @@ paths:
         `orders.payments.record`. Go never picks one. The check runs under the order's lock and the customer's money
         lock, so it and the cancel are one step against every money writer. The money moves afterwards, in the
         cancel's settlement (by `orders.order_cancelled.v1`); the order's `cancellation` shows it pending, then
-        settled (with `kept_paise` / `refunded_paise`) or failed (with `failure_reason`, nothing moved: act by hand).
+        settled (with `kept_paise` / `refunded_paise`) or failed (with `failure_reason`: the invoice is still reversed and
+        the receipts released, only the money choice failed: act by hand).
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -7851,12 +7852,12 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`order_has_cheques_in_hand` — cheques allocated to the order are still in hand or deposited: hand them back or allocate them elsewhere, then cancel; the body then also carries `cheques`: `[{id, number, amount_paise, status}]` (`status` `in_hand` or `deposited`). `order_dispatch_in_progress` — a dispatch attempt holds the order (state `dispatching`): the goods are being shipped, so it is cancelled once the attempt has settled (dispatched, or back to `invoiced` when Inventory refused). Otherwise the order is already terminal (`invalid_state_transition`)."
+          description: "`order_has_cheques_in_hand` — cheques allocated to the order are still in hand or deposited: hand them back or allocate them elsewhere, then cancel; the body then also carries `cheques`: `[{id, number, amount_paise, status}]` (`status` `in_hand` or `deposited`). `order_dispatch_in_progress` — a dispatch attempt holds the order (state `dispatching`): the goods are being shipped, so it is cancelled once the attempt has settled (dispatched, or back to `invoiced` when Inventory refused). Otherwise the order is already terminal (`invalid_state_transition`). `payment_duplicate_reference` — `refund.reference` is another payment's reference already (a company's payment references are unique; read before any lock): give another. `receivable_opening` — the order is invoiced and its invoice's receivable has not opened yet (a moment after the invoice), so the money on it is not known: try again in a few seconds."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '500': { $ref: '#/components/responses/InternalServerError' }
-        '422': { description: "`reason_too_long` — over 1000 characters; `reason_invalid_characters` — the reason holds the NUL character (U+0000); otherwise `validation_failed`, with the field: `errors.money` = `required` (money is on the order and no choice was made) or `invalid`; `errors.refund` = `required` (refund without its instruction) or `not_allowed` (an instruction without `money: refund`); `errors[\"refund.method\"]` = `invalid` (not a payment method, or `order_transfer`); `errors[\"refund.refunded_on\"]` = `required`, `date_in_future` (after the company's business day) or `before_money` (before the newest money it pays back came in)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`reason_too_long` — over 1000 characters; `reason_invalid_characters` — the reason holds the NUL character (U+0000); otherwise `validation_failed`, with the field: `errors.money` = `required` (money is on the order and no choice was made) or `invalid`; `errors.refund` = `required` (refund without its instruction) or `not_allowed` (an instruction without `money: refund`); `errors[\"refund.method\"]` = `invalid` (not a payment method, or `order_transfer`); `errors[\"refund.refunded_on\"]` = `required`, `date_in_future` (after the company's business day) or `before_money` (before the newest money it pays back came in); `errors[\"refund.reference\"]` = `too_long` (over 100 characters once trimmed) or `invalid_characters` (holds the NUL character)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/orders/orders/{orderId}/complete:
     post:
@@ -15547,11 +15548,11 @@ components:
     CancellationDto:
       type: object
       required: [money, settlement, kept_paise, refunded_paise, stalled]
-      description: "A cancelled order's money (apply credit plan 2 T10). `money` is the person's choice (`none` when no money was on the order). `settlement` is `pending` until the cancel's settlement runs (`stalled` once it has waited past the saga's stall time; never timed out), `settled` with what was kept as an advance (a transfer included) and refunded, or `failed` with why: nothing moved by the choice, the person refunds or applies the money by hand."
+      description: "A cancelled order's money (apply credit plan 2 T10). `money` is the person's choice (`none` when no money was on the order). `settlement` is `pending` until the cancel's settlement runs (`stalled` once it has waited past the saga's stall time; never timed out), `settled` with what was kept as an advance (a transfer included) and refunded, or `failed` with why: the invoice is still reversed and the receipts released, but the choice moved no money (nothing kept or refunded); the person refunds or applies the money by hand. `failure_reason`: `refund_dated_before_money`, `refund_exceeds_credit`, or `refund_duplicate_reference` (another payment took the refund's reference between the cancel and its settlement)."
       properties:
         money: { type: string, enum: [none, keep_as_advance, refund] }
         settlement: { type: string, enum: [pending, settled, failed] }
-        failure_reason: { type: string, enum: [refund_dated_before_money, refund_exceeds_credit] }
+        failure_reason: { type: string, enum: [refund_dated_before_money, refund_exceeds_credit, refund_duplicate_reference] }
         kept_paise: { type: integer, format: int64, minimum: 0 }
         refunded_paise: { type: integer, format: int64, minimum: 0 }
         stalled: { type: boolean }

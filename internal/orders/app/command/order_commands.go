@@ -628,13 +628,16 @@ func NewCancelOrderHandler(uow pg.UnitOfWork, orders order.Repository, money Mon
 //  1. the input alone, before any read or lock: the reason ([order.CheckCancellationReason], order.ErrInvalid), then
 //     the money fields ([checkMoneyInput]: errors.money invalid, errors.refund
 //     not_allowed or required, [ErrRefundNotPermitted], errors["refund.method"] invalid, errors["refund.refunded_on"]
-//     required or date_in_future);
-//  2. under O: order.ErrNotFound, the order's own refusal ([order.Order.CheckCancel]: order.ErrDispatchInProgress,
+//     required or date_in_future, errors["refund.reference"] too_long or invalid_characters);
+//  2. from an unlocked read, before any lock: a refund reference another payment has already
+//     ([checkRefundReference]: payment.ErrAlreadyExistsForExternalReference, 409 payment_duplicate_reference);
+//  3. under O: order.ErrNotFound, the order's own refusal ([order.Order.CheckCancel]: order.ErrDispatchInProgress,
 //     order.ErrInvalidTransition); a cancelled order is a no-op;
-//  3. under O then P ([checkCancelMoney]): a cheque for the order in hand or deposited (*order.ChequesInHandError, 409
-//     order_has_cheques_in_hand), the money choice against the money the cancel frees (errors.money required), a refund
-//     dated before that money came in (errors["refund.refunded_on"] before_money);
-//  4. the cancel's own input again ([order.Order.Cancel]).
+//  4. under O then P ([checkCancelMoney]): a cheque for the order in hand or deposited (*order.ChequesInHandError, 409
+//     order_has_cheques_in_hand), an invoice whose receivable has not opened (receivable.ErrOpening, 409
+//     receivable_opening), the money choice against the money the cancel frees (errors.money required), a refund dated
+//     before that money came in (errors["refund.refunded_on"] before_money);
+//  5. the cancel's own input again ([order.Order.Cancel]).
 func (h CancelOrderHandler) Handle(ctx context.Context, cmd CancelOrderCommand) error {
 	if cmd.TenantID == "" {
 		return errors.New("orders cancel_order: tenant id required")
@@ -651,6 +654,9 @@ func (h CancelOrderHandler) Handle(ctx context.Context, cmd CancelOrderCommand) 
 	}
 	if cmd.Money == order.MoneyRefund && cmd.Refund == nil {
 		return &FieldError{Field: "refund", Reason: "required", Err: order.ErrRefundRequired}
+	}
+	if err := checkRefundReference(ctx, h.onOrder, cmd.TenantID, cmd.Refund); err != nil {
+		return err
 	}
 	refund := cmd.Refund
 	if refund != nil {

@@ -121,6 +121,10 @@ func (invoicedOpen) ListChequesInHandForOrder(context.Context, tenant.ID, string
 	return nil, nil
 }
 
+func (invoicedOpen) PaymentReferenceTaken(context.Context, tenant.ID, string) (bool, error) {
+	return false, nil
+}
+
 func (invoicedOpen) RefreshReceivable(context.Context, tenant.ID, order.ID) error { return nil }
 
 func newFixture(t *testing.T) *fixture {

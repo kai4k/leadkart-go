@@ -271,6 +271,13 @@ func ordersInvoicedOrder(t *testing.T, f e2eFixture, tok string) string {
 func waitForInvoiceReceivable(t *testing.T, f e2eFixture, tok, orderPath string) {
 	t.Helper()
 	startOrderEventStack(t, f.Pool)
+	waitForReceivableOpen(t, f, tok, orderPath)
+}
+
+// waitForReceivableOpen waits for the order's invoice's receivable to open, on a stack the caller runs (an order cancel
+// of an invoiced order waits for it too: 409 receivable_opening before).
+func waitForReceivableOpen(t *testing.T, f e2eFixture, tok, orderPath string) {
+	t.Helper()
 	r := f.authedJSON(t, http.MethodGet, orderPath+"/invoice", tok, nil)
 	var inv struct {
 		ID string `json:"id"`
@@ -465,6 +472,13 @@ func TestE2E_Orders_TextOverItsDatabaseLimitIs422(t *testing.T) {
 	want("cancel reason 1001", resp.status, resp.body, "reason_too_long")
 	if got := ordersState(t, f, tok, orderPath); got == "cancelled" {
 		t.Fatal("refused cancel changed the order")
+	}
+	// A refund reference over 100 characters (I2): its refund payment could never be written, so the cancel refuses it.
+	resp = f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "refund",
+		Refund: &ordersports.RefundInstruction{Method: "neft", Reference: strings.Repeat("r", 101), RefundedOn: expiry.BusinessDay(time.Now(), 330)}})
+	if resp.status != http.StatusUnprocessableEntity || errorCode(t, resp.body) != "validation_failed" ||
+		!slices.Equal(csFieldErrors(t, resp)["refund.reference"], []string{"too_long"}) {
+		t.Fatalf("refund reference 101: status %d body %s; want 422 errors[refund.reference] too_long", resp.status, resp.body)
 	}
 	resp = f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: strings.Repeat("é", 1000), Money: "keep_as_advance"})
 	if resp.status != http.StatusOK {

@@ -84,3 +84,12 @@ SELECT EXISTS (SELECT 1
                WHERE  p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('payment_id')
                AND    p.kind = 'full' AND p.cheque_id IS NOT NULL
                AND    r.id IS NULL)::boolean AS live;
+
+-- name: IsPaymentReferenceTaken :one
+-- Whether a payment of the company has the reference already, compared as stored (a cancel's refund reads it before any
+-- lock, ruling C2): a probe of uq_orders_payments_external_reference, whose predicate the non-empty reference matches.
+SELECT EXISTS (SELECT 1
+               FROM   orders.payments p
+               WHERE  p.tenant_id = sqlc.arg('tenant_id')
+               AND    p.external_reference = sqlc.arg('reference')::text
+               AND    p.external_reference <> '')::boolean AS taken;

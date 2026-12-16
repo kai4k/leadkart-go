@@ -77,7 +77,7 @@ func TestE2E_OrdersWrites_OutsideTheScopeAre404AndNeverRun(t *testing.T) {
 		{"confirm", order("confirm"), nil, unknownOrder, orderID, "order_not_found"},
 		{"pack", order("pack"), ordersports.PackOrderRequest{CarrierName: "c", BoxCount: 1, WeightGrams: 1}, unknownOrder, orderID, "order_not_found"},
 		{"invoice", order("invoice"), nil, unknownOrder, orderID, "order_not_found"},
-		{"cancel", order("cancel"), ordersports.CancelOrderRequest{Reason: "no", Money: "keep_as_advance"}, unknownOrder, orderID, "order_not_found"},
+		{"cancel", order("cancel"), ordersports.CancelOrderRequest{Reason: "no"}, unknownOrder, orderID, "order_not_found"},
 		{"complete", order("complete"), nil, unknownOrder, orderID, "order_not_found"},
 		{"payments", order("payments"), ordersports.RecordPaymentRequest{Kind: "full", Method: "upi", AmountPaise: 100}, unknownOrder, orderID, "order_not_found"},
 		{"credit-notes", order("credit-notes"), creditLine("r", 1), unknownOrder, orderID, "order_not_found"},

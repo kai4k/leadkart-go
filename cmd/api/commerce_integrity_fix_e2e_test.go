@@ -79,7 +79,14 @@ func TestE2E_Commerce_NULInTextIs422NeverA500(t *testing.T) {
 	if n := ordersPaymentCount(t, f, tok, orderPath); n != 0 {
 		t.Fatalf("a refused payment was recorded: %d rows", n)
 	}
-	want("cancel reason", post(orderPath+"/cancel", ordersports.CancelOrderRequest{Reason: nul, Money: "keep_as_advance"}), "reason_invalid_characters")
+	want("cancel reason", post(orderPath+"/cancel", ordersports.CancelOrderRequest{Reason: nul}), "reason_invalid_characters")
+	// a refund reference holding NUL (I2): refused at the cancel, before the settlement could meet it
+	refundRef := post(orderPath+"/cancel", ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "refund",
+		Refund: &ordersports.RefundInstruction{Method: "neft", Reference: nul, RefundedOn: expiry.BusinessDay(time.Now(), 330)}})
+	want("cancel refund reference", refundRef, "validation_failed")
+	if got := csFieldErrors(t, refundRef)["refund.reference"]; len(got) != 1 || got[0] != "invalid_characters" {
+		t.Errorf("cancel refund reference: errors %v; want refund.reference invalid_characters", got)
+	}
 	if got := ordersState(t, f, tok, orderPath); got != "quotation_approved" {
 		t.Fatalf("a refused cancel moved the order to %s", got)
 	}

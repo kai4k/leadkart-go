@@ -5,17 +5,21 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
 // Refusals of a receipt cancel's choice for its order and its money (spec "Cancelling with money on it").
@@ -49,13 +53,17 @@ func (e *FieldError) Unwrap() error { return e.Err }
 
 // OrderMoneyReader reads what an order's money stands at (one statement: [order.MoneyFacts]) and the cheques allocated
 // to it not cleared yet, in the caller's transaction. Both readers of a cancel's money ask it: the receipt cancel under
-// the customer's money lock, the order's step under the order's lock and the customer's.
+// the customer's money lock, the order's step under the order's lock and the customer's. It also answers whether a
+// refund's reference is another payment's already, which a cancel reads before any lock.
 type OrderMoneyReader interface {
 	// GetOrderMoneyFacts reads the order's money facts, leaving exceptReceiptID ("" for none) out of the earmarked
 	// figures, or order.ErrNotFound.
 	GetOrderMoneyFacts(ctx context.Context, tid tenant.ID, orderID, exceptReceiptID string) (order.MoneyFacts, error)
 	// ListChequesInHandForOrder reads the cheques allocated to the order in hand or deposited, in id order.
 	ListChequesInHandForOrder(ctx context.Context, tid tenant.ID, orderID string) ([]order.ChequeRef, error)
+	// PaymentReferenceTaken reports whether a payment of the company has the reference already, compared as stored (a
+	// payment's reference is the company's once: uq_orders_payments_external_reference).
+	PaymentReferenceTaken(ctx context.Context, tid tenant.ID, reference string) (bool, error)
 }
 
 // CancelReceiptCommand is the input of POST /receipts/{id}/cancellations: cancel a receipt entered by mistake, and say
@@ -113,8 +121,9 @@ func NewCancelReceiptHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.
 //  1. the input alone, before any read: the choice outside the set ([FieldError] order invalid); money fields with a
 //     choice other than cancel_order ([FieldError] money / refund not_allowed); for a refund, [ErrRefundNotPermitted]
 //     without the right, then the instruction's method ([FieldError] refund.method invalid) and day after the business
-//     day ([FieldError] refund.refunded_on date_in_future, [ErrFutureDate]);
-//  2. from the unlocked read: receipt.ErrNotFound, receipt.ErrAlreadyCancelled, receipt.ErrEarmarkPending (409
+//     day ([FieldError] refund.refunded_on date_in_future, [ErrFutureDate]) and its reference ([FieldError]
+//     refund.reference too_long, invalid_characters);
+//  2. from the unlocked reads: a refund reference another payment has ([checkRefundReference]), receipt.ErrNotFound, receipt.ErrAlreadyCancelled, receipt.ErrEarmarkPending (409
 //     receipt_token_pending), then the choice against the receipt's earmark and its order's state ([orderChoices]:
 //     [FieldError] order required or not_allowed, [ErrOrderChoiceNotAllowed]);
 //  3. under P, for cancel_order: a cheque for the order in hand or deposited (*order.ChequesInHandError, 409
@@ -131,6 +140,9 @@ func (h CancelReceiptHandler) Handle(ctx context.Context, cmd CancelReceiptComma
 		return fmt.Errorf("orders cancel_receipt: %w", err)
 	}
 	if err := checkCancelInput(cmd, today); err != nil {
+		return err
+	}
+	if err := checkRefundReference(ctx, h.onOrder, cmd.TenantID, cmd.Refund); err != nil {
 		return err
 	}
 	now := h.clock.now().UTC()
@@ -187,8 +199,10 @@ func checkCancelInput(cmd CancelReceiptCommand, today time.Time) error {
 // receipt cancel that cancels its order): a choice outside the set ([FieldError] money invalid); a refund instruction
 // without the choice to refund ([FieldError] refund not_allowed); a refund by a caller who may not record payments
 // ([ErrRefundNotPermitted], 403); the instruction's method, one the payments know and not order_transfer ([FieldError]
-// refund.method invalid), and its day, named and not after the business day today ([FieldError] refund.refunded_on
-// required, date_in_future).
+// refund.method invalid), its day, named and not after the business day today ([FieldError] refund.refunded_on
+// required, date_in_future), and its reference ([checkRefundReferenceText]). These are every refund field the settlement
+// later writes (the refund payment's method, reference and day; each advance refund's method, reference and day), so
+// no settlement fails on an instruction the cancel took.
 func checkMoneyInput(money order.MoneyChoice, refund *order.RefundInstruction, canRefund bool, today time.Time) error {
 	switch {
 	case money != "" && !money.IsValid():
@@ -208,6 +222,47 @@ func checkMoneyInput(money order.MoneyChoice, refund *order.RefundInstruction, c
 	}
 	if fieldcheck.CalendarDate(refund.RefundedOn).After(today) {
 		return &FieldError{Field: "refund.refunded_on", Reason: "date_in_future", Err: ErrFutureDate}
+	}
+	return checkRefundReferenceText(refund.Reference)
+}
+
+// maxRefundReferenceChars is the longest refund reference: the settlement writes it on a refund payment and on advance
+// refunds, so it fits both.
+const maxRefundReferenceChars = min(payment.MaxExternalReferenceChars, advancerefund.MaxReferenceChars)
+
+// checkRefundReferenceText refuses a refund reference the settlement could not write, by the rule [payment.New] and
+// [advancerefund.New] apply ([fieldcheck.Text]): trimmed, more than [maxRefundReferenceChars] characters ([FieldError]
+// refund.reference too_long) or holding NUL (invalid_characters). None is allowed (a refund in cash has none).
+func checkRefundReferenceText(reference string) error {
+	if _, err := fieldcheck.Text(order.ErrInvalid, "reference", reference, maxRefundReferenceChars, true); err != nil {
+		reason := "too_long"
+		if errors.Is(err, textlimit.ErrInvalidCharacters) {
+			reason = "invalid_characters"
+		}
+		return &FieldError{Field: "refund.reference", Reason: reason, Err: err}
+	}
+	return nil
+}
+
+// checkRefundReference refuses, from an unlocked read before any lock, a refund whose reference another payment of the
+// company has already (ruling C2): the settlement writes its refund payment with it, and a payment's reference is the
+// company's once, so it could only fail there. [payment.ErrAlreadyExistsForExternalReference] (409
+// payment_duplicate_reference). A payment that takes the reference after this read makes the settlement fail as a
+// recorded outcome (refund_duplicate_reference), never a retry. No refund, or no reference, reads nothing.
+func checkRefundReference(ctx context.Context, onOrder OrderMoneyReader, tid tenant.ID, refund *order.RefundInstruction) error {
+	if refund == nil {
+		return nil
+	}
+	reference := strings.TrimSpace(refund.Reference)
+	if reference == "" {
+		return nil
+	}
+	taken, err := onOrder.PaymentReferenceTaken(ctx, tid, reference)
+	if err != nil {
+		return fmt.Errorf("read the refund's reference: %w", err)
+	}
+	if taken {
+		return fmt.Errorf("%w: the refund's reference", payment.ErrAlreadyExistsForExternalReference)
 	}
 	return nil
 }
@@ -316,10 +371,11 @@ func (h CancelReceiptHandler) moneyBesides(ctx context.Context, cmd CancelReceip
 
 // checkCancelMoney is the money check of a cancel of the order, run under the customer's money lock (for the order's own
 // cancel, under the order's lock first, R1): a cheque allocated to the order still in hand or deposited refuses
-// (*order.ChequesInHandError, F3b); the money the cancel frees, leaving exceptReceiptID out ("" for none;
-// [order.FreedMoney]), must have its choice ([order.CheckMoneyChoice]: [FieldError] money or refund required); a refund is
-// never dated before the newest of that money came in ([FieldError] refund.refunded_on before_money, F18). It returns the
-// money the person was asked about.
+// (*order.ChequesInHandError, F3b); an invoiced order whose receivable has not opened yet refuses (receivable.ErrOpening,
+// 409 receivable_opening, F4: its balance, so what the cancel frees, is not known yet); the money the cancel frees,
+// leaving exceptReceiptID out ("" for none; [order.FreedMoney]), must have its choice ([order.CheckMoneyChoice]:
+// [FieldError] money or refund required); a refund is never dated before the newest of that money came in ([FieldError]
+// refund.refunded_on before_money, F18). It returns the money the person was asked about.
 func checkCancelMoney(ctx context.Context, onOrder OrderMoneyReader, tid tenant.ID, orderID, exceptReceiptID string, money order.MoneyChoice,
 	refund *order.RefundInstruction, offset int) (int64, error) {
 	cheques, err := onOrder.ListChequesInHandForOrder(ctx, tid, orderID)
@@ -332,6 +388,9 @@ func checkCancelMoney(ctx context.Context, onOrder OrderMoneyReader, tid tenant.
 	facts, err := onOrder.GetOrderMoneyFacts(ctx, tid, orderID, exceptReceiptID)
 	if err != nil {
 		return 0, fmt.Errorf("read the money on the order: %w", err)
+	}
+	if facts.Invoiced && !facts.ReceivableOpen {
+		return 0, fmt.Errorf("%w: the order's invoice", receivable.ErrOpening)
 	}
 	freed := order.FreedMoney(facts)
 	if err := order.CheckMoneyChoice(freed, money, refund); err != nil {

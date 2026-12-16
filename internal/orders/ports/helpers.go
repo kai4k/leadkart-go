@@ -26,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
 // ----- actor / tenant / id extraction ---------------------------------------
@@ -454,7 +455,11 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 	case errors.Is(err, order.ErrInvalidTransition):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
 	case errors.Is(err, payment.ErrAlreadyExistsForExternalReference):
+		// a cancel's refund by a reference another payment has already (ruling C2)
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodePaymentConflict, "")
+	case errors.Is(err, receivable.ErrOpening):
+		// a cancel of an invoiced order whose receivable has not opened yet (F4)
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeReceivableOpening, receivable.ErrOpening.Error())
 	case errors.Is(err, textlimit.ErrInvalid):
 		te, _ := textlimit.Of(err)
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())

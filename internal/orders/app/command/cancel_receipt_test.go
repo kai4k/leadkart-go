@@ -2,6 +2,7 @@ package command_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +30,10 @@ type rigMoney struct {
 	paidAt time.Time
 	inHand []order.ChequeRef
 	reads  int
+	// taken are the payment references the company's payments have
+	taken map[string]bool
+	// referenceReads counts the reads of a refund's reference
+	referenceReads int
 }
 
 func (m *rigMoney) GetOrderMoneyFacts(ctx context.Context, tid tenant.ID, orderID, except string) (order.MoneyFacts, error) {
@@ -60,6 +65,11 @@ func (m *rigMoney) GetOrderMoneyFacts(ctx context.Context, tid tenant.ID, orderI
 
 func (m *rigMoney) ListChequesInHandForOrder(context.Context, tenant.ID, string) ([]order.ChequeRef, error) {
 	return m.inHand, nil
+}
+
+func (m *rigMoney) PaymentReferenceTaken(_ context.Context, _ tenant.ID, reference string) (bool, error) {
+	m.referenceReads++
+	return m.taken[reference], nil
 }
 
 // cancelRig is the token rig with both steps of a receipt's cancel: the money side (P) and the order's step (O, and P
@@ -271,6 +281,7 @@ func TestCancelReceipt_CancelOrderCarriesTheMoneyChoice(t *testing.T) {
 		id := r.heldToken(t, 30_000)
 		r.confirm(t)
 		r.money.paid, r.money.paidAt = 5_000, time.Date(2026, 5, 30, 20, 0, 0, 0, time.UTC) // 2026-05-31 at +05:30
+		r.money.taken = map[string]bool{"UTR-TAKEN": true}
 		return r, id
 	}
 	refund := func(day0 string) *order.RefundInstruction {
@@ -300,6 +311,21 @@ func TestCancelReceipt_CancelOrderCarriesTheMoneyChoice(t *testing.T) {
 			c.Refund.Method = "barter"
 			return c
 		}, "refund.method", "invalid", nil},
+		{"a refund reference past 100 characters", func(c command.CancelReceiptCommand) command.CancelReceiptCommand {
+			c.Money, c.Refund = order.MoneyRefund, refund("2026-05-31")
+			c.Refund.Reference = strings.Repeat("r", 101)
+			return c
+		}, "refund.reference", "too_long", nil},
+		{"a refund reference holding NUL", func(c command.CancelReceiptCommand) command.CancelReceiptCommand {
+			c.Money, c.Refund = order.MoneyRefund, refund("2026-05-31")
+			c.Refund.Reference = "UTR\x00R"
+			return c
+		}, "refund.reference", "invalid_characters", nil},
+		{"a refund reference another payment has", func(c command.CancelReceiptCommand) command.CancelReceiptCommand {
+			c.Money, c.Refund = order.MoneyRefund, refund("2026-05-31")
+			c.Refund.Reference = "UTR-TAKEN"
+			return c
+		}, "", "", payment.ErrAlreadyExistsForExternalReference},
 		{"a refund without the right to record payments", func(c command.CancelReceiptCommand) command.CancelReceiptCommand {
 			c.Money, c.Refund, c.CanRefund = order.MoneyRefund, refund("2026-05-31"), false
 			return c

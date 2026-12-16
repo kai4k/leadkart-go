@@ -417,7 +417,8 @@ func (b moneyBooks) invoicedWithAppliedToken(amount int64) (*order.Order, *invoi
 	return b.reload(o), inv
 }
 
-// The order cancel and a refund on real books: an invoice whose receivable has not opened is receivable_opening; once it
+// The order cancel and a refund on real books: an invoice whose receivable has not opened is receivable_opening (to the
+// refund and the cancel alike); once it
 // is overpaid by 2,000 a refund of 2,001 is exceeds_credit and 2,000 goes through.
 func TestRefund_CappedOnRealBooks(t *testing.T) {
 	b := newMoneyBooks(t)
@@ -429,9 +430,99 @@ func TestRefund_CappedOnRealBooks(t *testing.T) {
 		return err
 	}
 	require.ErrorIs(t, refund(1), command.ErrReceivableOpening, "F4: the receivable is still opening")
+	require.ErrorIs(t, b.cancelOrder(b.tx, o, order.MoneyKeepAsAdvance, nil), command.ErrReceivableOpening, "M4: the cancel waits for it too")
+	require.Equal(t, order.StateInvoiced, b.reload(o).State())
 	require.NoError(t, b.openReceivable(b.tx, o, inv))
 	b.clearedCheque(o, inv.GrandTotalPaise()+2_000)
 	require.ErrorIs(t, refund(2_001), creditapplication.ErrExceedsCredit)
 	require.NoError(t, refund(2_000))
+	require.Zero(t, b.receivableOf(inv.ID().String()).outstanding)
+}
+
+// payReference records a full payment of amount on a new order of a new customer, by reference: another payment taking
+// a reference, under that customer's money lock as every payment writer does.
+func (b moneyBooks) payReference(reference string, amount int64) {
+	b.t.Helper()
+	other := b.newOrder(uuid.NewString())
+	p, err := payment.New(payment.NewInput{ID: b.newPayID(), TenantID: b.tid, OrderID: other.ID(), Kind: payment.KindFull, Method: payment.MethodNEFT,
+		AmountPaise: amount, ExternalReference: reference, ReceivedAt: nowUTC(), RecordedAt: nowUTC(), RecordedByMembership: b.actor})
+	require.NoError(b.t, err)
+	require.NoError(b.t, underOrderMoneyLock(b.t, b.tx, b.tid, other.ID().String(), func(ctx context.Context) error {
+		return adapters.NewPaymentRepository(b.pool, b.tx).Add(ctx, p)
+	}))
+}
+
+// Ruling C2 on real books. The cancel reads the refund's reference before any lock: one another payment has already is
+// refused (payment_duplicate_reference) and nothing is cancelled. The race: an order never invoiced, paid 5,000 by a
+// cleared cheque, is cancelled with a refund whose reference is free; before its settlement runs, another payment takes
+// the reference. The settlement's refund payment meets uq_orders_payments_external_reference, its transaction rolls
+// back, and the outcome is recorded failed (refund_duplicate_reference, zeros) in a fresh one, never a retry: the cheque
+// money stays on the order for the person to refund by hand. A redelivery records nothing more.
+func TestSettleOrderCancellation_ARefundReferenceTakenMeanwhileIsAFailedOutcome(t *testing.T) {
+	b := newMoneyBooks(t)
+	money := adapters.NewOrderMoney(b.pool, b.tx)
+	refund := b.refundToday()
+
+	taken := b.refundToday()
+	b.payReference(taken.Reference, 1_000)
+	refused := b.newOrder(uuid.NewString())
+	b.clearedCheque(refused, 5_000)
+	require.ErrorIs(t, b.cancelOrder(b.tx, refused, order.MoneyRefund, taken), payment.ErrAlreadyExistsForExternalReference)
+	require.Equal(t, order.StateQuotationApproved, b.reload(refused).State(), "the refused cancel cancels nothing")
+
+	o := b.newOrder(uuid.NewString())
+	b.clearedCheque(o, 5_000)
+	takenBefore, err := money.PaymentReferenceTaken(b.ctx, b.tid, refund.Reference)
+	require.NoError(t, err)
+	require.False(t, takenBefore)
+	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyRefund, refund))
+	b.payReference(refund.Reference, 1_000) // committed between the cancel and its settlement
+	takenNow, err := money.PaymentReferenceTaken(b.ctx, b.tid, refund.Reference)
+	require.NoError(t, err)
+	require.True(t, takenNow)
+	step := b.cancelledStep(o)
+	b.settle(step)
+
+	s := b.settlementOf(o)
+	require.Equal(t, cancelsettlement.Failed, s.Outcome())
+	require.Equal(t, cancelsettlement.ReasonRefundDuplicateReference, s.FailureReason())
+	require.Zero(t, s.KeptPaise())
+	require.Zero(t, s.RefundedPaise())
+	require.Equal(t, map[payment.Kind]int64{payment.KindFull: 5_000}, b.paymentsOf(o), "no refund payment: the money stays on the order")
+	b.settle(step) // redelivered
+	require.Equal(t, cancelsettlement.ReasonRefundDuplicateReference, b.settlementOf(o).FailureReason(), "one row")
+	require.Equal(t, map[payment.Kind]int64{payment.KindFull: 5_000}, b.paymentsOf(o))
+}
+
+// C1 / M1 on an invoiced order: a failed settlement still runs the steps no choice decides. Invoiced, the token of 30,000
+// applied, refund; the event carries a day before the token was applied, so the refund is refused. The cancellation note
+// stands (the whole bill), the invoice holds the token's 30,000 as credit (outstanding −30,000), the settlement is failed
+// refund_dated_before_money with zeros and no refund payment, and the credit is the person's to refund by hand.
+func TestSettleOrderCancellation_AnInvoicedOrdersFailedOutcomeKeepsItsNote(t *testing.T) {
+	b := newMoneyBooks(t)
+	o, inv := b.invoicedWithAppliedToken(30_000)
+	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyRefund, b.refundToday()))
+	step := b.cancelledStep(o)
+	facts, err := adapters.NewOrderMoney(b.pool, b.tx).GetOrderMoneyFacts(b.ctx, b.tid, o.ID().String(), "")
+	require.NoError(t, err)
+	step.Refund.RefundedOn = facts.NewestAppliedOn.AddDate(0, 0, -1) // before the token was applied to the bill
+	b.settle(step)
+
+	s := b.settlementOf(o)
+	require.Equal(t, cancelsettlement.Failed, s.Outcome())
+	require.Equal(t, cancelsettlement.ReasonRefundDatedBeforeMoney, s.FailureReason())
+	require.Zero(t, s.RefundedPaise())
+	notes, err := adapters.NewCreditNoteRepository(b.pool, b.tx).ListByInvoice(b.ctx, b.tid, inv.ID())
+	require.NoError(t, err)
+	require.Len(t, notes, 1, "the cancellation note stands")
+	require.Equal(t, invoicenumber.KindCancellationNote, notes[0].Kind())
+	require.Equal(t, inv.GrandTotalPaise(), notes[0].AmountPaise())
+	require.EqualValues(t, -30_000, b.receivableOf(inv.ID().String()).outstanding, "the token's money is the invoice's credit")
+	require.Empty(t, b.paymentsOf(o), "the choice moved no money")
+
+	_, err = command.NewRecordPaymentHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx),
+		adapters.NewOrderMoney(b.pool, b.tx), time.Now, b.newPayID).Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: o.ID(),
+		Kind: string(payment.KindRefund), Method: string(payment.MethodNEFT), AmountPaise: 30_000, RecordedByMembership: b.actor})
+	require.NoError(t, err, "refunded by hand")
 	require.Zero(t, b.receivableOf(inv.ID().String()).outstanding)
 }

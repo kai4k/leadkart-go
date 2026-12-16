@@ -259,7 +259,7 @@ CREATE TABLE orders.order_cancel_settlements (
     -- a cancel whose money could not be settled as chosen is recorded failed, with why (F18)
     outcome                  text        NOT NULL DEFAULT 'settled' CHECK (outcome IN ('settled', 'failed')),
     failure_reason           text        NOT NULL DEFAULT ''
-        CHECK (failure_reason IN ('', 'refund_dated_before_money', 'refund_exceeds_credit')),
+        CHECK (failure_reason IN ('', 'refund_dated_before_money', 'refund_exceeds_credit', 'refund_duplicate_reference')),
     -- the member who cancelled, or the LeadKart operator's person inside the company's operator scope (ADR 0080)
     created_by_membership_id uuid        NULL,
     operator_person_id       uuid        NULL,

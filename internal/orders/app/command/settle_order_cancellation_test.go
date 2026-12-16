@@ -61,8 +61,9 @@ func (r *settleRig) stepOf(t *testing.T) command.SettleOrderCancellationCommand 
 }
 
 // The settlement's command is the order's cancelled event: an event without its member, with a money choice outside the
-// set, or a refund instruction that does not go with the choice (or names no method that pays back) is order.ErrInvalid
-// (a malformed event, never retried); an order that is not there order.ErrNotFound. Nothing is written.
+// set, or a refund instruction that does not go with the choice (or names no method that pays back, or a reference a
+// payment cannot hold) is order.ErrInvalid (a malformed event, never retried); an order that is not there
+// order.ErrNotFound. Nothing is written.
 func TestSettleOrderCancellation_RefusesAMalformedEvent(t *testing.T) {
 	t.Parallel()
 	r := newSettleRig(t)
@@ -77,6 +78,9 @@ func TestSettleOrderCancellation_RefusesAMalformedEvent(t *testing.T) {
 		},
 		"a refund by order transfer": func(c *command.SettleOrderCancellationCommand) {
 			c.Money, c.Refund = order.MoneyRefund, &order.RefundInstruction{Method: string(payment.MethodOrderTransfer), RefundedOn: refund.RefundedOn}
+		},
+		"a refund reference the payments cannot hold": func(c *command.SettleOrderCancellationCommand) {
+			c.Money, c.Refund = order.MoneyRefund, &order.RefundInstruction{Method: refund.Method, Reference: "UTR\x00", RefundedOn: refund.RefundedOn}
 		},
 	} {
 		cmd := good

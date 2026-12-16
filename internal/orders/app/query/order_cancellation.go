@@ -21,7 +21,8 @@ const (
 // CancellationView is a cancelled order's money on the order read: what the person chose for it (none, keep_as_advance,
 // refund) and where its settlement stands. Pending until the settlement runs (Stalled once it has waited longer than
 // [messaging.SagaStallAfter]; ADR 0086 §5: pending is visible and never timed out); settled with what was kept as an
-// advance and what was refunded; failed with why (nothing moved: the person acts by hand).
+// advance and what was refunded; failed with why (the invoice is still reversed and the receipts released, so their
+// money is on account; only the money choice failed, nothing kept or refunded: the person acts by hand).
 type CancellationView struct {
 	Money         string
 	Settlement    string

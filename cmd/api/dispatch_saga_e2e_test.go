@@ -187,6 +187,8 @@ func (r txRig) orderWithNote(t *testing.T, items []ordersports.QuotationLineRequ
 		if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/invoice", r.tok, nil); x.status != http.StatusOK {
 			t.Fatalf("invoice: %d %s", x.status, x.body)
 		}
+		// the invoice is owed a moment later; an order cancel waits for that (409 receivable_opening before)
+		waitForReceivableOpen(t, r.f, r.tok, o.orderPath)
 	}
 	mk := r.f.authedJSON(t, http.MethodPost, "/api/v1/dispatch/consignment-notes", r.tok, dispatchports.CreateConsignmentNoteRequest{OrderID: o.orderID, CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500})
 	if mk.status != http.StatusCreated {

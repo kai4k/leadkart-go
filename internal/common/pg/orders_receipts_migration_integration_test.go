@@ -443,6 +443,9 @@ func TestOrdersCancelSettlementsMigration_OnePerOrder(t *testing.T) {
 	if err := ownerErr(ctx, t, db, insertCancelOutcome, tenant, uuid.NewString(), "refund", 0, 0, by, "failed", "refund_dated_before_money"); err != nil {
 		t.Errorf("failed, refund dated before the money: %v, want accepted", err)
 	}
+	if err := ownerErr(ctx, t, db, insertCancelOutcome, tenant, uuid.NewString(), "refund", 0, 0, by, "failed", "refund_duplicate_reference"); err != nil {
+		t.Errorf("failed, the refund's reference taken by another payment: %v, want accepted", err)
+	}
 	for _, c := range []struct {
 		name, constraint string
 		args             []any

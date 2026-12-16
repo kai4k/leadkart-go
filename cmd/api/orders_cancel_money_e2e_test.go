@@ -89,3 +89,47 @@ func TestE2E_OrdersCancelWithMoney(t *testing.T) {
 		t.Fatalf("the RFD: %s %d order %s ref %s", rf.Number(), rf.AmountPaise(), rf.OrderID(), rf.Reference())
 	}
 }
+
+// M2 and ruling C2 on the wire: an order with nothing on it cancels without a money choice (200), and its settlement
+// settles with nothing to keep or refund. Before that, a refund whose reference another payment of the company has
+// already is refused (409 payment_duplicate_reference) and nothing is cancelled.
+func TestE2E_OrdersCancelWithNothingOnIt(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	startFulfilmentStack(t, f.Pool)
+	o := newTokenOrder(t, f, "cancel-nothing")
+
+	_, otherID := f.quoteAndOrder(t, o.owner.AccessToken, o.lead)
+	reference := "UTR-" + uuid.NewString()[:8]
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/orders/"+otherID+"/token-payment", o.owner.AccessToken,
+		ordersports.RecordTokenPaymentRequest{Method: "upi", AmountPaise: 25_000, ExternalReference: reference}); r.status != http.StatusOK {
+		t.Fatalf("another order's payment by the reference: %d %s", r.status, r.body)
+	}
+	cancel := func(body ordersports.CancelOrderRequest) httpResp {
+		return o.f.authedJSON(t, http.MethodPost, o.path+"/cancel", o.owner.AccessToken, body)
+	}
+	r := cancel(ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "refund",
+		Refund: &ordersports.RefundInstruction{Method: "neft", Reference: reference, RefundedOn: expiry.BusinessDay(time.Now(), 330)}})
+	if r.status != http.StatusConflict || errorCode(t, r.body) != "payment_duplicate_reference" {
+		t.Fatalf("a refund by a taken reference: %d %s; want 409 payment_duplicate_reference", r.status, r.body)
+	}
+	if got := o.read(t).State; got != "quotation_approved" {
+		t.Fatalf("the refused cancel moved the order to %s", got)
+	}
+
+	r = cancel(ordersports.CancelOrderRequest{Reason: "customer withdrew"})
+	var answered ordersports.OrderDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &answered) != nil {
+		t.Fatalf("a cancel with nothing on the order and no choice: %d %s; want 200", r.status, r.body)
+	}
+	if answered.State != "cancelled" || answered.Cancellation == nil || answered.Cancellation.Money != "none" {
+		t.Fatalf("the cancel's answer: %s %+v", answered.State, answered.Cancellation)
+	}
+	var settled *ordersports.CancellationDto
+	waitFor(t, "the cancel's settlement settles", func() bool {
+		settled = o.read(t).Cancellation
+		return settled != nil && settled.Settlement == "settled"
+	})
+	if settled.KeptPaise != 0 || settled.RefundedPaise != 0 || settled.FailureReason != "" {
+		t.Fatalf("settlement: %+v; want nothing kept or refunded", settled)
+	}
+}

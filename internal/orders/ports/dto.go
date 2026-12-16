@@ -234,8 +234,9 @@ type OrderTokenDto struct {
 }
 
 // CancellationDto is a cancelled order's money: what the person chose (none, keep_as_advance, refund) and its settlement
-// (pending; settled with what was kept as an advance and refunded; failed with why, nothing moved: the person acts by
-// hand). A pending settlement reads Stalled once it has waited past the saga's stall time; it never times out.
+// (pending; settled with what was kept as an advance and refunded; failed with why: the invoice is still reversed and
+// the receipts released, only the money choice failed, so nothing was kept or refunded and the person acts by hand). A
+// pending settlement reads Stalled once it has waited past the saga's stall time; it never times out.
 type CancellationDto struct {
 	Money         string `json:"money"`
 	Settlement    string `json:"settlement"`
