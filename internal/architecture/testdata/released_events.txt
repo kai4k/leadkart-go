@@ -1048,6 +1048,12 @@ inventory.batches_registered.v1 items[].product_id string required
 inventory.batches_registered.v1 occurred_at_utc string required
 inventory.batches_registered.v1 source string required
 inventory.batches_registered.v1 tenant_id string required
+inventory.order_stock_released.v1 $ object required
+inventory.order_stock_released.v1 batch_count integer required
+inventory.order_stock_released.v1 occurred_at_utc string required
+inventory.order_stock_released.v1 order_id string required
+inventory.order_stock_released.v1 release_request_id string required
+inventory.order_stock_released.v1 tenant_id string required
 inventory.order_stock_ship_refused.v1 $ object required
 inventory.order_stock_ship_refused.v1 attempt_id string required
 inventory.order_stock_ship_refused.v1 batch_id string optional
@@ -1531,6 +1537,7 @@ orders.order_confirmed.v1 items[].quantity integer required
 orders.order_confirmed.v1 items[].sku string required
 orders.order_confirmed.v1 items[].unit_sale_paise integer required
 orders.order_confirmed.v1 order_id string required
+orders.order_confirmed.v1 reservation_request_id string optional
 orders.order_confirmed.v1 tenant_id string required
 orders.order_dispatch_refused.v1 $ object required
 orders.order_dispatch_refused.v1 attempt_id string required
@@ -1577,6 +1584,15 @@ orders.order_paid_by_cheque.v1 paid_at_utc string required
 orders.order_paid_by_cheque.v1 payment_id string required
 orders.order_paid_by_cheque.v1 presentation integer required
 orders.order_paid_by_cheque.v1 tenant_id string required
+orders.order_reopened.v1 $ object required
+orders.order_reopened.v1 by_membership_id string required
+orders.order_reopened.v1 order_id string required
+orders.order_reopened.v1 prior_state string required
+orders.order_reopened.v1 reason string required
+orders.order_reopened.v1 release_request_id string required
+orders.order_reopened.v1 reopened_at_utc string required
+orders.order_reopened.v1 reservation_request_id string required
+orders.order_reopened.v1 tenant_id string required
 orders.order_token_accepted.v1 $ object required
 orders.order_token_accepted.v1 accepted_at_utc string required
 orders.order_token_accepted.v1 order_id string required

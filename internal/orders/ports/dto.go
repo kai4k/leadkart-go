@@ -200,6 +200,10 @@ type OrderDto struct {
 	// invoice waits) that has waited past the saga's stall time, the token's included; same audience as Token, absent
 	// when none.
 	StalledReceipts []StalledReceiptDto `json:"stalled_receipts,omitzero"`
+	// StockRelease is present while the order, sent back to quotation, waits for Inventory to release its stock: it
+	// cannot be confirmed until then (409 order_stock_release_pending). On the single read and the order write answers;
+	// absent from the list.
+	StockRelease *StockReleaseDto `json:"stock_release,omitzero"`
 	// CreditTermsDays is the credit terms the order was confirmed under; CreditOverride is set when it
 	// was confirmed past a credit hold; CreditWarnings is on a confirm answer only, when the company
 	// warns instead of blocking.
@@ -224,6 +228,13 @@ type OrderTokenDto struct {
 	Earmark      string `json:"earmark,omitzero"`
 	Applying     bool   `json:"applying"`
 	Stalled      bool   `json:"stalled"`
+}
+
+// StockReleaseDto is an order's wait for its stock release: asked at RequestedAt; Stalled once the answer is overdue
+// (messaging.SagaStalled). It never times out.
+type StockReleaseDto struct {
+	RequestedAt time.Time `json:"requested_at"`
+	Stalled     bool      `json:"stalled"`
 }
 
 // StalledReceiptDto is a receipt earmarked to the order that has waited past the saga's stall time: pending since

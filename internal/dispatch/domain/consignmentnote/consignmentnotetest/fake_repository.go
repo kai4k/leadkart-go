@@ -4,8 +4,10 @@ package consignmentnotetest
 
 import (
 	"context"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -83,4 +85,34 @@ func (r *FakeRepository) UpdateByID(
 	}
 	r.DrainedEvents = append(r.DrainedEvents, cn.PullEvents()...)
 	return nil
+}
+
+// FakeReopenRepository is an in-memory [consignmentnote.ReopenRepository]: the latest reopen per order. Locks counts the
+// calls (each takes the order's note lock in the adapter).
+type FakeReopenRepository struct {
+	At    map[consignmentnote.OrderID]time.Time
+	Locks int
+}
+
+// NewFakeReopenRepository constructs an empty fake.
+func NewFakeReopenRepository() *FakeReopenRepository {
+	return &FakeReopenRepository{At: make(map[consignmentnote.OrderID]time.Time)}
+}
+
+var _ consignmentnote.ReopenRepository = (*FakeReopenRepository)(nil)
+
+// Add satisfies [consignmentnote.ReopenRepository]: the later reopen is kept.
+func (r *FakeReopenRepository) Add(_ context.Context, _ tenant.ID, orderID consignmentnote.OrderID, reopenedAt time.Time, _ membership.ID) error {
+	r.Locks++
+	if cur, ok := r.At[orderID]; !ok || reopenedAt.After(cur) {
+		r.At[orderID] = reopenedAt
+	}
+	return nil
+}
+
+// GetByOrderID satisfies [consignmentnote.ReopenRepository].
+func (r *FakeReopenRepository) GetByOrderID(_ context.Context, _ tenant.ID, orderID consignmentnote.OrderID) (time.Time, bool, error) {
+	r.Locks++
+	at, ok := r.At[orderID]
+	return at, ok, nil
 }

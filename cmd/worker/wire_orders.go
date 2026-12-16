@@ -38,6 +38,7 @@ import (
 //	orders.receipt_recorded.v1        → a receipt for an order reaches the order (accepted or refused)
 //	orders.order_token_accepted.v1    → the receipt is held for the order (applied when its invoice owes)
 //	orders.order_token_refused.v1     → the receipt is released with the reason
+//	inventory.order_stock_released.v1 → an order sent back to quotation may be confirmed again
 func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
 	ordersOrderRepo := ordersadapters.NewOrderRepository(pool, tx)
@@ -125,6 +126,8 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	handlers = append(handlers, orderssubscribers.ChequeTokenHandlers(ordersChequeTokenSub)...)
 	handlers = append(handlers, orderssubscribers.InvoiceReceivableHandlers(ordersInvoiceReceivableSub)...)
 	handlers = append(handlers, orderssubscribers.TokenSagaHandlers(ordersTokenSagaSub)...)
+	// An order sent back to quotation waits for Inventory to release its stock (apply credit plan 2 T8).
+	handlers = append(handlers, orderssubscribers.StockReleasedHandlers(orderssubscribers.NewStockReleasedSubscriber(orderscommand.NewStockReleasedHandler(ordersOrderRepo)))...)
 	return moduleWiring{
 		handlers:  handlers,
 		periodics: []*river.PeriodicJob{ordersjobs.ReceivableScanPeriodicJob()},

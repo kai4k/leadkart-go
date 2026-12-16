@@ -116,11 +116,11 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		   FROM orders.invoices i JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
 		   LEFT JOIN orders.payments p ON p.tenant_id = i.tenant_id AND p.order_id = i.order_id
 		   WHERE i.tenant_id = $1::uuid`,
-		`INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, docket_number, box_count, weight_grams, expected_delivery_at, dispatched_at, created_at, created_by_membership_id)
+		`INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, docket_number, box_count, weight_grams, expected_delivery_at, dispatched_at, created_at, created_by_membership_id, packed_at)
 		   SELECT gen_random_uuid(), $1::uuid, x.id, x.customer_lead_id,
 		          CASE x.state WHEN 'complete' THEN 'delivered' WHEN 'dispatched' THEN 'in_transit' WHEN 'packed' THEN 'pending' ELSE 'delivered' END,
 		          'Speedline Cargo', 'CN-' || row_number() OVER (ORDER BY x.created_at), 3, 1000,
-		          x.created_at + interval '5 days', CASE WHEN x.state <> 'packed' THEN x.created_at + interval '1 day' END, x.created_at + interval '2 hours', $2::uuid
+		          x.created_at + interval '5 days', CASE WHEN x.state <> 'packed' THEN x.created_at + interval '1 day' END, x.created_at + interval '2 hours', $2::uuid, x.created_at + interval '2 hours'
 		   FROM orders.orders x
 		   WHERE x.tenant_id = $1::uuid AND x.state IN ('dispatched', 'packed') OR (x.tenant_id = $1::uuid AND x.state = 'complete' AND (extract(epoch FROM x.created_at)::bigint / 1500) % 4 = 0)`,
 		`INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, created_by_membership_id, type, state, due_at, notes, sent_at, marked_sent_by_membership_id, created_at)

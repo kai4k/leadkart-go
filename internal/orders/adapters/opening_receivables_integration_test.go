@@ -288,7 +288,7 @@ func TestCreditGate_CountsOpeningReceivables(t *testing.T) {
 	orders := adapters.NewOrderRepository(pool, tx)
 	accounts := adapters.NewCustomerAccountRepository(pool, tx)
 	confirm := command.NewConfirmOrderHandler(tx, orders, adapters.NewQuotationRepository(pool, tx), adapters.NewPaymentRepository(pool, tx),
-		adapters.NewReceiptRepository(pool, tx), adapters.NewOutboxEnqueuer(), accounts, accounts, adapters.NewPolicyReplicaRepository(pool, tx), time.Now)
+		adapters.NewReceiptRepository(pool, tx), adapters.NewOutboxEnqueuer(), accounts, accounts, adapters.NewPolicyReplicaRepository(pool, tx), time.Now, uuid.NewString)
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 
 	postOpenings(t, adapters.NewOpeningReceivableRepository(pool, tx), tid, lead, openingAt{"2027-12-01", 100_000})

@@ -80,3 +80,13 @@ func TestTokenSagaHandlers_AreReplaySafe(t *testing.T) {
 	require.Equal(t, "orders.subscribers.ReleaseEarmark", subscribers.HandlerReleaseEarmark)
 	require.Empty(t, subscribers.TokenSagaHandlers(nil))
 }
+
+// F12: the stock-released step is replay-safe: it clears only the release the order still waits for, so a late answer
+// is a no-op or the answer the order waits for, and a lost one leaves the order unable to confirm for good.
+func TestStockReleasedHandlers_AreReplaySafe(t *testing.T) {
+	t.Parallel()
+	handlers := subscribers.StockReleasedHandlers(&subscribers.StockReleasedSubscriber{})
+	require.Equal(t, []string{subscribers.HandlerStockReleased}, messaging.ReplaySafeHandlerNames(handlers))
+	require.Equal(t, "orders.subscribers.StockReleased", subscribers.HandlerStockReleased)
+	require.Empty(t, subscribers.StockReleasedHandlers(nil))
+}

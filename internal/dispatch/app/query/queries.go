@@ -40,10 +40,14 @@ type ConsignmentNoteView struct {
 	FailureReason      string
 	// the last dispatch attempt (design X4E §2): when it was asked, whether the answer is overdue (derived on
 	// read with the injected clock, never stored) and, for dispatch_failed, why and when.
-	DispatchRequestedAt   *time.Time
-	Stalled               bool
-	DispatchFailureCode   string
-	DispatchFailedAt      *time.Time
+	DispatchRequestedAt *time.Time
+	Stalled             bool
+	DispatchFailureCode string
+	DispatchFailedAt    *time.Time
+	// PackedAt is the pack of the order the note serves; WithdrawnAt is the reopen (the order sent back to quotation)
+	// that withdrew it, nil unless withdrawn (apply credit plan 2 T8).
+	PackedAt              time.Time
+	WithdrawnAt           *time.Time
 	CreatedAt             time.Time
 	CreatedByMembershipID string
 }
@@ -70,6 +74,8 @@ func NewConsignmentNoteView(cn *consignmentnote.ConsignmentNote) ConsignmentNote
 		DispatchRequestedAt:   cn.DispatchRequestedAt(),
 		DispatchFailureCode:   cn.DispatchFailureCode().String(),
 		DispatchFailedAt:      cn.DispatchFailedAt(),
+		PackedAt:              cn.PackedAt(),
+		WithdrawnAt:           cn.WithdrawnAt(),
 		CreatedAt:             cn.CreatedAt(),
 		CreatedByMembershipID: cn.CreatedByMembershipID().String(),
 	}

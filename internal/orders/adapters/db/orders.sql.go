@@ -20,7 +20,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
        company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
-       token_receipt_id, token_payment_id
+       token_receipt_id, token_payment_id,
+       reservation_request_id, stock_release_request_id, stock_release_requested_at
 FROM   orders.orders
 WHERE  id = $1
 `
@@ -65,6 +66,9 @@ func (q *Queries) GetOrderByID(ctx context.Context, id pgtype.UUID) (OrdersOrder
 		&i.RoundOffPaise,
 		&i.TokenReceiptID,
 		&i.TokenPaymentID,
+		&i.ReservationRequestID,
+		&i.StockReleaseRequestID,
+		&i.StockReleaseRequestedAt,
 	)
 	return i, err
 }
@@ -78,7 +82,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
        company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
-       token_receipt_id, token_payment_id
+       token_receipt_id, token_payment_id,
+       reservation_request_id, stock_release_request_id, stock_release_requested_at
 FROM   orders.orders
 WHERE  id = $1
 FOR NO KEY UPDATE
@@ -128,6 +133,9 @@ func (q *Queries) GetOrderByIDForUpdate(ctx context.Context, id pgtype.UUID) (Or
 		&i.RoundOffPaise,
 		&i.TokenReceiptID,
 		&i.TokenPaymentID,
+		&i.ReservationRequestID,
+		&i.StockReleaseRequestID,
+		&i.StockReleaseRequestedAt,
 	)
 	return i, err
 }
@@ -141,7 +149,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
        company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
-       token_receipt_id, token_payment_id
+       token_receipt_id, token_payment_id,
+       reservation_request_id, stock_release_request_id, stock_release_requested_at
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    id = ANY($2::uuid[])
@@ -200,6 +209,9 @@ func (q *Queries) GetOrdersByIDs(ctx context.Context, arg GetOrdersByIDsParams) 
 			&i.RoundOffPaise,
 			&i.TokenReceiptID,
 			&i.TokenPaymentID,
+			&i.ReservationRequestID,
+			&i.StockReleaseRequestID,
+			&i.StockReleaseRequestedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -357,7 +369,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
        company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
-       token_receipt_id, token_payment_id
+       token_receipt_id, token_payment_id,
+       reservation_request_id, stock_release_request_id, stock_release_requested_at
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
@@ -448,6 +461,9 @@ func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) 
 			&i.RoundOffPaise,
 			&i.TokenReceiptID,
 			&i.TokenPaymentID,
+			&i.ReservationRequestID,
+			&i.StockReleaseRequestID,
+			&i.StockReleaseRequestedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -511,7 +527,10 @@ UPDATE orders.orders SET
     credit_override_reason = $15,
     credit_override_at  = $16,
     token_receipt_id    = $17,
-    token_payment_id    = $18
+    token_payment_id    = $18,
+    reservation_request_id     = $19,
+    stock_release_request_id   = $20,
+    stock_release_requested_at = $21
 WHERE id = $1
 `
 
@@ -534,6 +553,9 @@ type UpdateOrderParams struct {
 	CreditOverrideAt             pgtype.Timestamptz
 	TokenReceiptID               pgtype.UUID
 	TokenPaymentID               pgtype.UUID
+	ReservationRequestID         pgtype.UUID
+	StockReleaseRequestID        pgtype.UUID
+	StockReleaseRequestedAt      pgtype.Timestamptz
 }
 
 // Persists the mutable lifecycle columns. Confirmed items + money totals +
@@ -558,6 +580,9 @@ func (q *Queries) UpdateOrder(ctx context.Context, arg UpdateOrderParams) error 
 		arg.CreditOverrideAt,
 		arg.TokenReceiptID,
 		arg.TokenPaymentID,
+		arg.ReservationRequestID,
+		arg.StockReleaseRequestID,
+		arg.StockReleaseRequestedAt,
 	)
 	return err
 }

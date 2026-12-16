@@ -7,12 +7,12 @@ INSERT INTO dispatch.consignment_notes (
     id, tenant_id, order_id, status, carrier_name, docket_number,
     box_count, weight_grams, expected_delivery_at,
     dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-    created_at, created_by_membership_id, customer_lead_id
+    created_at, created_by_membership_id, customer_lead_id, packed_at, withdrawn_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9,
     $10, $11, $12, $13, $14,
-    $15, $16, $17
+    $15, $16, $17, $18, $19
 );
 
 -- name: GetConsignmentNoteByID :one
@@ -20,7 +20,8 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
        created_at, created_by_membership_id, customer_lead_id,
-       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
+       packed_at, withdrawn_at
 FROM   dispatch.consignment_notes
 WHERE  id = $1;
 
@@ -29,7 +30,8 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
        created_at, created_by_membership_id, customer_lead_id,
-       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
+       packed_at, withdrawn_at
 FROM   dispatch.consignment_notes
 WHERE  order_id = $1;
 
@@ -42,7 +44,8 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
        created_at, created_by_membership_id, customer_lead_id,
-       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
+       packed_at, withdrawn_at
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('status')::text = '' OR status = sqlc.arg('status'))
@@ -69,14 +72,16 @@ SELECT n.id, n.tenant_id, n.order_id, n.status, n.carrier_name, n.docket_number,
        n.box_count, n.weight_grams, n.expected_delivery_at,
        n.dispatched_at, n.in_transit_at, n.delivered_at, n.failed_at, n.failure_reason,
        n.created_at, n.created_by_membership_id, n.customer_lead_id,
-       n.dispatch_attempt_id, n.dispatch_requested_at, n.dispatch_requested_by, n.dispatch_failure_code, n.dispatch_failed_at
+       n.dispatch_attempt_id, n.dispatch_requested_at, n.dispatch_requested_by, n.dispatch_failure_code, n.dispatch_failed_at,
+       n.packed_at, n.withdrawn_at
 FROM   (SELECT DISTINCT unnest(sqlc.arg('lead_ids')::uuid[]) AS lead_id) l
 CROSS  JOIN LATERAL (
          SELECT c.id, c.tenant_id, c.order_id, c.status, c.carrier_name, c.docket_number,
                 c.box_count, c.weight_grams, c.expected_delivery_at,
                 c.dispatched_at, c.in_transit_at, c.delivered_at, c.failed_at, c.failure_reason,
                 c.created_at, c.created_by_membership_id, c.customer_lead_id,
-                c.dispatch_attempt_id, c.dispatch_requested_at, c.dispatch_requested_by, c.dispatch_failure_code, c.dispatch_failed_at
+                c.dispatch_attempt_id, c.dispatch_requested_at, c.dispatch_requested_by, c.dispatch_failure_code, c.dispatch_failed_at,
+                c.packed_at, c.withdrawn_at
          FROM   dispatch.consignment_notes c
          WHERE  c.tenant_id = sqlc.arg('tenant_id')
          AND    c.customer_lead_id = l.lead_id
@@ -94,14 +99,16 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
        created_at, created_by_membership_id, customer_lead_id,
-       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
+       packed_at, withdrawn_at
 FROM   dispatch.consignment_notes
 WHERE  id = $1
 FOR UPDATE;
 
 -- name: UpdateConsignmentNoteState :exec
--- Persists the mutable lifecycle columns, the dispatch saga's attempt included. The immutable shipment
--- facts (carrier, box_count, weight, expected_delivery, created_*) never change.
+-- Persists the mutable lifecycle columns, the dispatch saga's attempt included, and the pack the note serves: a newer
+-- pack of the order (after it went back to quotation) refreshes carrier, box_count, weight and expected_delivery with
+-- packed_at (apply credit plan 2 T8). created_* never change.
 UPDATE dispatch.consignment_notes SET
     status         = $2,
     docket_number  = $3,
@@ -114,5 +121,11 @@ UPDATE dispatch.consignment_notes SET
     dispatch_requested_at = $10,
     dispatch_requested_by = $11,
     dispatch_failure_code = $12,
-    dispatch_failed_at    = $13
+    dispatch_failed_at    = $13,
+    carrier_name          = $14,
+    box_count             = $15,
+    weight_grams          = $16,
+    expected_delivery_at  = $17,
+    packed_at             = $18,
+    withdrawn_at          = $19
 WHERE id = $1;

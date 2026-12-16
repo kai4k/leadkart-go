@@ -41,9 +41,9 @@ func seedNote(t *testing.T, tenantID, leadID, status string, created time.Time, 
 	id := uuid.NewString()
 	_, err = tx.Exec(t.Context(), `
 		INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, docket_number, box_count, weight_grams,
-		                                        expected_delivery_at, dispatched_at, created_at, created_by_membership_id,
+		                                        expected_delivery_at, dispatched_at, created_at, created_by_membership_id, packed_at,
 		                                        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at)
-		VALUES ($1, $2, $3, $4, $5, 'Speedline Cargo', 'D-1', 3, 1000, $6, $7, $8, $9,
+		VALUES ($1, $2, $3, $4, $5, 'Speedline Cargo', 'D-1', 3, 1000, $6, $7, $8, $9, $8,
 		        CASE WHEN $5::text IN ('dispatching', 'dispatch_failed') THEN gen_random_uuid() END,
 		        CASE WHEN $5::text IN ('dispatching', 'dispatch_failed') THEN $8::timestamptz END,
 		        CASE WHEN $5::text IN ('dispatching', 'dispatch_failed') THEN gen_random_uuid() END,
@@ -152,14 +152,14 @@ func seedRealisticNotes(t *testing.T, tid string) (lead func(k int) string) {
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `
 		INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, docket_number, box_count, weight_grams,
-		                                        expected_delivery_at, dispatched_at, created_at, created_by_membership_id)
+		                                        expected_delivery_at, dispatched_at, created_at, created_by_membership_id, packed_at)
 		SELECT gen_random_uuid(), c.id, gen_random_uuid(), md5('dl' || c.id || (g % c.leads))::uuid,
 		       CASE WHEN g % 100 = 0 THEN 'pending' WHEN g % 100 = 1 THEN 'in_transit' WHEN g % 100 = 2 THEN 'dispatched'
 		            WHEN g % 100 = 3 THEN 'failed' ELSE 'delivered' END,
 		       'Speedline Cargo', 'CN-' || g, 3, 1000,
 		       timestamptz '2026-01-01' + g * interval '80 minutes' + interval '5 days',
 		       timestamptz '2026-01-01' + g * interval '80 minutes' + interval '1 day',
-		       timestamptz '2026-01-01' + g * interval '80 minutes', md5('dm')::uuid
+		       timestamptz '2026-01-01' + g * interval '80 minutes', md5('dm')::uuid, timestamptz '2026-01-01' + g * interval '80 minutes'
 		FROM (SELECT $1::uuid AS id, $2::int AS n, $3::int AS leads
 		      UNION ALL SELECT md5('do' || k)::uuid, 300, 60 FROM generate_series(1, 20) k) c
 		CROSS JOIN LATERAL generate_series(1, c.n) g`, tid, realisticNotes, realisticLeads)

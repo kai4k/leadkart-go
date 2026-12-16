@@ -2,6 +2,7 @@ package order
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -81,11 +82,8 @@ func (o *Order) ReopenToken(ref TokenRef, actor membership.ID, now time.Time) (b
 	if o.state != StateTokenPaid || ref.IsZero() || o.tokenRef != ref {
 		return false, nil
 	}
-	if actor == "" {
-		return false, fmt.Errorf("%w: actor required", ErrInvalid)
-	}
-	if now.IsZero() {
-		return false, fmt.Errorf("%w: now required", ErrInvalid)
+	if err := requireActorAndTime(actor, now); err != nil {
+		return false, err
 	}
 	o.state = StateQuotationApproved
 	o.tokenRef = TokenRef{}
@@ -94,6 +92,77 @@ func (o *Order) ReopenToken(ref TokenRef, actor membership.ID, now time.Time) (b
 		TransitionedAt: now, TransitionedByMembership: actor,
 	})
 	return true, nil
+}
+
+// ReopenReasonTokenWithdrawn is why an order goes back to quotation: the money that paid its token was taken away.
+const ReopenReasonTokenWithdrawn = "token_withdrawn"
+
+// ReturnToQuotation sends the order back to quotation_approved when the money that paid its token, ref, is taken away
+// and the person chose to take the order back (apply credit, Task 9's receipt cancel). Only an order whose token is ref
+// moves; any other is left alone and false is returned:
+//
+//   - token_paid holds no stock: it goes back as [Order.ReopenToken] does;
+//   - confirmed or packed holds stock: it goes back asking Inventory to release it under releaseRequestID (required), and
+//     waits for the answer ([Order.StockReleased]) before a confirm may run again. One [ReopenedEvent] carries the
+//     request and the reservation the release voids if it has not run yet. The first confirm's facts go (F19): its
+//     times, its credit terms and any credit override, so a reconfirm runs the whole confirm again;
+//   - invoiced or later stays as it is (the invoice is issued; the token is the invoice's money now).
+func (o *Order) ReturnToQuotation(ref TokenRef, releaseRequestID string, actor membership.ID, now time.Time) (bool, error) {
+	if ref.IsZero() || o.tokenRef != ref {
+		return false, nil
+	}
+	switch o.state {
+	case StateTokenPaid:
+		return o.ReopenToken(ref, actor, now)
+	case StateConfirmed, StatePacked:
+	default:
+		return false, nil
+	}
+	if err := requireActorAndTime(actor, now); err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(releaseRequestID) == "" {
+		return false, fmt.Errorf("%w: a return to quotation names the release of the order's stock", ErrInvalid)
+	}
+	prior, reserved := o.state, o.reservationRequestID
+	o.state = StateQuotationApproved
+	o.tokenRef = TokenRef{}
+	o.stockReleaseRequestID, o.stockReleaseRequestedAt = releaseRequestID, &now
+	o.reservationRequestID = ""
+	o.confirmedAt, o.packedAt = nil, nil
+	o.creditTermsDays = nil
+	o.creditOverrideBy, o.creditOverrideReason, o.creditOverrideAt = "", "", nil
+	o.recordEvent(ReopenedEvent{
+		OrderID: o.id, TenantID: o.tenantID, PriorState: prior, ReservationRequestID: reserved, ReleaseRequestID: releaseRequestID,
+		Reason: ReopenReasonTokenWithdrawn, ReopenedAt: now, ReopenedByMembership: actor,
+	})
+	return true, nil
+}
+
+// KeepWithoutToken keeps a confirmed, packed or invoiced order going when the money that paid its token, ref, is taken
+// away and the person chose to keep the order: only the ref goes. Any other order, or another token, is left alone and
+// false is returned.
+func (o *Order) KeepWithoutToken(ref TokenRef) bool {
+	if ref.IsZero() || o.tokenRef != ref {
+		return false
+	}
+	switch o.state {
+	case StateConfirmed, StatePacked, StateInvoiced:
+		o.tokenRef = TokenRef{}
+		return true
+	}
+	return false
+}
+
+// requireActorAndTime is the author and the moment every order change names.
+func requireActorAndTime(actor membership.ID, now time.Time) error {
+	if actor == "" {
+		return fmt.Errorf("%w: actor required", ErrInvalid)
+	}
+	if now.IsZero() {
+		return fmt.Errorf("%w: now required", ErrInvalid)
+	}
+	return nil
 }
 
 // MoveToken hands the token from to other live money, to: the money that paid it was returned, but the order holds other

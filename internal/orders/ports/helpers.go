@@ -264,6 +264,9 @@ func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id orde
 		return OrderDto{}, err
 	}
 	dto := orderToDto(*v)
+	if sr := v.StockRelease; sr != nil {
+		dto.StockRelease = &StockReleaseDto{RequestedAt: sr.RequestedAt, Stalled: sr.Stalled}
+	}
 	if v.InvoiceID != "" && authn.Satisfies(ctx, permission.IdentityPermissions.Orders.Invoices.Read) {
 		rv, err := a.Queries.OrderReceivable.Handle(ctx, query.OrderReceivableQuery{TenantID: tid, InvoiceID: v.InvoiceID})
 		if err != nil {
@@ -434,6 +437,8 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeStockExpired, "the order holds stock past its printed expiry; cancel the order, or return the expired batch to the maker, instead of packing it")
 	case errors.Is(err, order.ErrDispatchInProgress):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderDispatchInProgress, "the order is being dispatched; it can be cancelled once the dispatch has settled")
+	case errors.Is(err, order.ErrStockReleasePending):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderStockReleasePending, "the order's stock is still being released after it went back to quotation; try again in a moment")
 	case errors.Is(err, order.ErrInvalidTransition):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
 	case errors.Is(err, payment.ErrAlreadyExistsForExternalReference):

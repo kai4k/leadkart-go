@@ -288,6 +288,18 @@ type DispatchConsignmentNote struct {
 	DispatchRequestedBy pgtype.UUID
 	DispatchFailureCode string
 	DispatchFailedAt    pgtype.Timestamptz
+	// The pack of the order this note serves: a reopen withdraws only a note of an earlier pack; a newer pack refreshes it (apply credit plan 2 T8).
+	PackedAt pgtype.Timestamptz
+	// The reopen (order sent back to quotation) that withdrew the note; set exactly while the note is withdrawn.
+	WithdrawnAt pgtype.Timestamptz
+}
+
+// The latest reopen (sent back to quotation) of each order, upserted to the greater time: a late create of an older pack's note lands withdrawn (apply credit plan 2 T8). Tenant-scoped, FORCE RLS.
+type DispatchOrderReopen struct {
+	TenantID              pgtype.UUID
+	OrderID               pgtype.UUID
+	ReopenedAt            pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
 }
 
 // Cross-tenant email→tenant index for login. NOT RLS-scoped (intentional — login flow predates tenant context). Maintained via Watermill events.
@@ -1121,13 +1133,16 @@ type OrdersOrder struct {
 	// GST state code of the customer (the state recorded on the lead), frozen from the approved quotation revision; never inferred.
 	PlaceOfSupply string
 	// Whether the company rounded the document total to the rupee (invoice.round_off = nearest_rupee) when the revision was made.
-	RoundOffRule   bool
-	CgstPaise      int64
-	SgstPaise      int64
-	IgstPaise      int64
-	RoundOffPaise  int64
-	TokenReceiptID pgtype.UUID
-	TokenPaymentID pgtype.UUID
+	RoundOffRule            bool
+	CgstPaise               int64
+	SgstPaise               int64
+	IgstPaise               int64
+	RoundOffPaise           int64
+	TokenReceiptID          pgtype.UUID
+	TokenPaymentID          pgtype.UUID
+	ReservationRequestID    pgtype.UUID
+	StockReleaseRequestID   pgtype.UUID
+	StockReleaseRequestedAt pgtype.Timestamptz
 }
 
 // The money side of an order's cancel (ADR 0086 §2), one row per order: none, keep_as_advance or refund, with what was kept and refunded; outcome failed (with failure_reason) when it could not be settled as chosen. Append-only.

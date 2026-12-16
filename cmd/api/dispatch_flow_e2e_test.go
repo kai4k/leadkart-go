@@ -143,6 +143,8 @@ func orderEventStackHandler(name string) bool {
 		orderssubscribers.HandlerTakeChequeToken, orderssubscribers.HandlerReturnChequeToken,
 		orderssubscribers.HandlerOpenInvoiceReceivable,
 		orderssubscribers.HandlerAcceptTokenReceipt, orderssubscribers.HandlerHoldEarmark, orderssubscribers.HandlerReleaseEarmark,
+		// an order sent back to quotation: Inventory releases, the order waits for the answer, Dispatch withdraws the note
+		inventorysubscribers.HandlerReleaseOnOrderReopened, orderssubscribers.HandlerStockReleased, dispatchsubscribers.HandlerWithdrawOnOrderReopened,
 	}, name)
 }
 

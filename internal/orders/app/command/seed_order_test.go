@@ -29,7 +29,7 @@ func seedInvoicedOrder(t *testing.T, repo *ordertest.FakeRepository, tid tenant.
 	})
 	require.NoError(t, err)
 	require.NoError(t, o.RecordTokenPayment(actor, now()))
-	require.NoError(t, o.Confirm(actor, now()))
+	require.NoError(t, o.Confirm(actor, now(), uuid.NewString()))
 	require.NoError(t, o.MarkPacked(actor, now()))
 	require.NoError(t, o.AttachInvoice("inv-1", actor, now()))
 	o.PullEvents()

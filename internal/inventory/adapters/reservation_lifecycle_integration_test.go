@@ -35,6 +35,7 @@ type reservationRig struct {
 	reserve  command.ReserveOrderStockHandler
 	release  command.ReleaseOrderStockHandler
 	shipper  command.ShipOrderForDispatchHandler
+	reopened command.ReleaseReopenedOrderStockHandler
 	requests *adapters.StockRequestRepository
 	tx       *pg.Transactor
 }
@@ -58,7 +59,8 @@ func newReservationRig(t *testing.T) reservationRig {
 		batches: batches,
 		// movements satisfies both stockmovement.Repository (writer) and
 		// command.ReservationLedger (the outstanding-by-batch reads).
-		reserve:  command.NewReserveOrderStockHandler(tx, batches, movements, movements, enq, policytest.Default(), clk, newMID),
+		reserve:  command.NewReserveOrderStockHandler(tx, batches, movements, movements, requests, enq, policytest.Default(), clk, newMID),
+		reopened: command.NewReleaseReopenedOrderStockHandler(tx, requests, batches, movements, movements, enq, clk, newMID),
 		release:  command.NewReleaseOrderStockHandler(tx, batches, movements, movements, clk, newMID),
 		shipper:  command.NewShipOrderForDispatchHandler(tx, requests, batches, movements, movements, policytest.Default(), enq, clk, newMID),
 		requests: requests,
@@ -109,10 +111,10 @@ func (r reservationRig) seedStockedBatch(t *testing.T, onHand int64) (*product.P
 func TestReservationLifecycle_ReserveReleaseRoundTrip(t *testing.T) {
 	rig := newReservationRig(t)
 	p, b := rig.seedStockedBatch(t, 100)
-	orderID := uuid.NewString()
+	orderID, requestID := uuid.NewString(), uuid.New()
 
 	res, err := rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{
-		TenantID: rig.tid, OrderID: orderID, ActorMembershipID: rig.actor,
+		TenantID: rig.tid, OrderID: orderID, RequestID: requestID, ActorMembershipID: rig.actor,
 		Lines: []command.ReserveLine{{ProductID: p.ID(), Quantity: 40}},
 	})
 	require.NoError(t, err)
@@ -124,9 +126,9 @@ func TestReservationLifecycle_ReserveReleaseRoundTrip(t *testing.T) {
 	require.Equal(t, int64(60), got.AvailableQuantity())
 	require.Equal(t, int64(100), got.QuantityOnHand())
 
-	// Idempotent re-reserve: AlreadyReserved, hold unchanged.
+	// Idempotent re-reserve (the same request redelivered): AlreadyReserved, hold unchanged.
 	res2, err := rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{
-		TenantID: rig.tid, OrderID: orderID, ActorMembershipID: rig.actor,
+		TenantID: rig.tid, OrderID: orderID, RequestID: requestID, ActorMembershipID: rig.actor,
 		Lines: []command.ReserveLine{{ProductID: p.ID(), Quantity: 40}},
 	})
 	require.NoError(t, err)
@@ -164,7 +166,7 @@ func TestReservationLifecycle_ReserveShipShipsStock(t *testing.T) {
 	p, b := rig.seedStockedBatch(t, 100)
 	orderID := uuid.NewString()
 
-	_, err := rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{
+	_, err := rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{RequestID: uuid.New(),
 		TenantID: rig.tid, OrderID: orderID, ActorMembershipID: rig.actor,
 		Lines: []command.ReserveLine{{ProductID: p.ID(), Quantity: 40}},
 	})
@@ -193,7 +195,7 @@ func TestReservation_OversellGuard(t *testing.T) {
 	rig := newReservationRig(t)
 	p, b := rig.seedStockedBatch(t, 50)
 
-	first, err := rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{
+	first, err := rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{RequestID: uuid.New(),
 		TenantID: rig.tid, OrderID: uuid.NewString(), ActorMembershipID: rig.actor,
 		Lines: []command.ReserveLine{{ProductID: p.ID(), Quantity: 40}},
 	})
@@ -201,7 +203,7 @@ func TestReservation_OversellGuard(t *testing.T) {
 	require.True(t, first.Reserved)
 
 	// Only 10 available now; a second order wanting 20 must fail.
-	second, err := rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{
+	second, err := rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{RequestID: uuid.New(),
 		TenantID: rig.tid, OrderID: uuid.NewString(), ActorMembershipID: rig.actor,
 		Lines: []command.ReserveLine{{ProductID: p.ID(), Quantity: 20}},
 	})
@@ -226,7 +228,7 @@ func TestReservationLifecycle_HeldStockExpiryIsAskedOnTheBusinessDay(t *testing.
 	movements := adapters.NewStockMovementRepository(repoFixture(t), pg.NewTransactor(repoFixture(t)))
 	p, b := rig.seedStockedBatch(t, 20) // expires 31 Jan 2028
 	orderID := uuid.NewString()
-	_, err := rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{
+	_, err := rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{RequestID: uuid.New(),
 		TenantID: rig.tid, OrderID: orderID, ActorMembershipID: rig.actor,
 		Lines: []command.ReserveLine{{ProductID: p.ID(), Quantity: 10}},
 	})
@@ -253,4 +255,64 @@ func TestReservationLifecycle_HeldStockExpiryIsAskedOnTheBusinessDay(t *testing.
 	n, err = movements.CountExpiredBatchesHeldByOrder(rig.ctx, rig.tid, orderID, firstOfNext)
 	require.NoError(t, err)
 	require.Zero(t, n, "a released hold is no longer held")
+}
+
+// Apply credit plan 2 T8 (F6), on the real request ledger: the reopen's release decides the confirm's reservation it
+// names when nothing has (an order_reservation row refused order_reopened, in the release's transaction), so the late
+// reserve of that request holds nothing; the reconfirm's request reserves once; a redelivered reopen releases nothing
+// again. The ledger takes both new kinds and the empty answer of a reservation.
+func TestReleaseOnReopen_BeforeTheReserveVoidsItOnTheLedger(t *testing.T) {
+	rig := newReservationRig(t)
+	p, b := rig.seedStockedBatch(t, 100)
+	orderID, r1, l1, r2 := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	reopen := func(release, reservation uuid.UUID) {
+		require.NoError(t, rig.reopened.Handle(rig.ctx, command.ReleaseReopenedOrderStockCommand{
+			TenantID: rig.tid, OrderID: orderID, ReleaseRequestID: release, ReservationRequestID: reservation, Actor: rig.actor}))
+	}
+	reserve := func(request uuid.UUID) command.ReserveOrderStockResult {
+		res, err := rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{RequestID: request, TenantID: rig.tid, OrderID: orderID.String(),
+			ActorMembershipID: rig.actor, Lines: []command.ReserveLine{{ProductID: p.ID(), Quantity: 10}}})
+		require.NoError(t, err)
+		return res
+	}
+	reserved := func() int64 {
+		got, err := rig.batches.GetByID(rig.ctx, rig.tid, b.ID())
+		require.NoError(t, err)
+		return got.QuantityReserved()
+	}
+
+	reopen(l1, r1)
+	voided, err := rig.requests.GetByID(rig.ctx, rig.tid, stockrequest.ID(r1.String()))
+	require.NoError(t, err)
+	require.Equal(t, stockrequest.KindOrderReservation, voided.Kind())
+	require.Equal(t, stockrequest.ReasonOrderReopened, voided.Reason())
+	release, err := rig.requests.GetByID(rig.ctx, rig.tid, stockrequest.ID(l1.String()))
+	require.NoError(t, err)
+	require.Equal(t, stockrequest.KindOrderRelease, release.Kind())
+	require.JSONEq(t, `{"order_id":"`+orderID.String()+`","release_request_id":"`+l1.String()+`","batch_count":0,"tenant_id":"`+rig.tid.String()+`","occurred_at_utc":"`+fixedNow.UTC().Format(time.RFC3339Nano)+`"}`, string(release.Answer()))
+
+	require.True(t, reserve(r1).Voided, "the late reserve finds its request voided")
+	require.Zero(t, reserved())
+
+	require.True(t, reserve(r2).Reserved, "the reconfirm's request")
+	require.EqualValues(t, 10, reserved())
+	done, err := rig.requests.GetByID(rig.ctx, rig.tid, stockrequest.ID(r2.String()))
+	require.NoError(t, err)
+	require.Equal(t, stockrequest.OutcomeDone, done.Outcome())
+	require.JSONEq(t, `{}`, string(done.Answer()))
+
+	l2 := uuid.New()
+	reopen(l2, r2)
+	require.Zero(t, reserved(), "the second reopen releases the reconfirm's hold")
+	reopen(l2, r2) // redelivered
+	require.Zero(t, reserved())
+	ledger, err := adapters.NewStockMovementRepository(repoFixture(t), rig.tx).ListByBatchPage(rig.ctx, rig.tid, b.ID(), stockmovement.PageRequest{PageSize: 50})
+	require.NoError(t, err)
+	releases := 0
+	for _, m := range ledger.Items {
+		if m.Type() == batch.MovementRelease {
+			releases++
+		}
+	}
+	require.Equal(t, 1, releases, "one release movement set")
 }

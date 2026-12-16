@@ -152,7 +152,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 				newWriteOffID, newApprovalID),
 			DecideApproval:              orderscommand.NewDecideApprovalHandler(tx, customerAccounts, approvals, team, policyReplica, orders, writeOffs, balances, documentNumbers, now, newWriteOffID),
 			RecordTokenPayment:          orderscommand.NewRecordTokenPaymentHandler(tx, customerAccounts, orders, payments, now, newPaymentID),
-			ConfirmOrder:                orderscommand.NewConfirmOrderHandler(tx, orders, quotations, payments, receipts, enqueuer, customerAccounts, customerAccounts, policyReplica, now),
+			ConfirmOrder:                orderscommand.NewConfirmOrderHandler(tx, orders, quotations, payments, receipts, enqueuer, customerAccounts, customerAccounts, policyReplica, now, func() string { return ids.NewV7().String() }),
 			PackOrder:                   orderscommand.NewPackOrderHandler(tx, orders, enqueuer, stockGuard, now),
 			InvoiceOrder:                orderscommand.NewInvoiceOrderHandler(tx, orders, invoices, allocator, invoiceGuards, now, newInvoiceID),
 			AttachConsignment:           orderscommand.NewAttachConsignmentHandler(orders),

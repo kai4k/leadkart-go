@@ -3,8 +3,10 @@ package command
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -15,7 +17,7 @@ import (
 // notes.UpdateByID, which already owns its transaction (repository-owns-tx,
 // ADR 0004). No pg.UnitOfWork wrapper — a WithinTx around a single
 // UpdateByID is redundant ceremony (ADR 0067 UoW audit). The multi-write
-// CreateConsignmentNote command keeps the UoW. The dispatch itself is a saga
+// CreateConsignmentNote and WithdrawForReopen commands (a note and the order's reopen record) keep the UoW. The dispatch itself is a saga
 // (request_dispatch.go, settle_dispatch.go; design X4E §2): no handler here spans modules.
 
 // ----- MarkInTransit --------------------------------------------------------
@@ -125,4 +127,62 @@ func (h MarkFailedHandler) Handle(ctx context.Context, cmd MarkFailedCommand) er
 		}
 		return cn.Status() != priorStatus, nil
 	})
+}
+
+// ----- WithdrawForReopen ----------------------------------------------------
+
+// WithdrawForReopenCommand is an order sent back to quotation at ReopenedAt while it was packed
+// (orders.order_reopened.v1, prior_state packed).
+type WithdrawForReopenCommand struct {
+	TenantID   tenant.ID
+	OrderID    consignmentnote.OrderID
+	ReopenedAt time.Time
+	// By reopened the order (the reopen record's author).
+	By membership.ID
+}
+
+// WithdrawForReopenHandler records the order's reopen and withdraws its note when the note serves a pack before the
+// reopen (apply credit plan 2 T8, F7), in one transaction that first takes the order's note lock (the reopen record's
+// write). With no note yet, the recorded reopen makes that pack's late create land withdrawn; a note of a later pack
+// (the order was packed again first) is kept.
+type WithdrawForReopenHandler struct {
+	uow     pg.UnitOfWork
+	notes   consignmentnote.Repository
+	reopens consignmentnote.ReopenRepository
+}
+
+// NewWithdrawForReopenHandler wires the handler. Every dependency is required.
+func NewWithdrawForReopenHandler(uow pg.UnitOfWork, notes consignmentnote.Repository, reopens consignmentnote.ReopenRepository) WithdrawForReopenHandler {
+	if uow == nil || notes == nil || reopens == nil {
+		panic("command: NewWithdrawForReopenHandler requires the unit of work, the notes and the reopen record")
+	}
+	return WithdrawForReopenHandler{uow: uow, notes: notes, reopens: reopens}
+}
+
+// Handle reports whether the note was withdrawn.
+func (h WithdrawForReopenHandler) Handle(ctx context.Context, cmd WithdrawForReopenCommand) (bool, error) {
+	if cmd.ReopenedAt.IsZero() {
+		return false, fmt.Errorf("%w: reopened_at required", consignmentnote.ErrInvalid)
+	}
+	var withdrew bool
+	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := h.reopens.Add(ctx, cmd.TenantID, cmd.OrderID, cmd.ReopenedAt, cmd.By); err != nil {
+			return fmt.Errorf("record the reopen: %w", err)
+		}
+		note, err := h.notes.GetByOrderID(ctx, cmd.TenantID, cmd.OrderID)
+		switch {
+		case errors.Is(err, consignmentnote.ErrNotFound):
+			return nil // the pack's create, when it comes, finds the reopen
+		case err != nil:
+			return fmt.Errorf("load consignment note: %w", err)
+		}
+		return h.notes.UpdateByID(ctx, cmd.TenantID, note.ID(), func(cn *consignmentnote.ConsignmentNote) (bool, error) {
+			withdrew = cn.Withdraw(cmd.ReopenedAt)
+			return withdrew, nil
+		})
+	})
+	if err != nil {
+		return false, fmt.Errorf("dispatch withdraw_for_reopen: %w", err)
+	}
+	return withdrew, nil
 }

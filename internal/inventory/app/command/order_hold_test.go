@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest/stockrequesttest"
 )
 
 // sequencedLedger answers each read of the outstanding hold with the next scripted answer and
@@ -32,10 +33,6 @@ func (l *eventLog) add(e string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.events = append(l.events, e)
-}
-
-func (s *sequencedLedger) CountReservationsForOrder(context.Context, tenant.ID, string) (int64, error) {
-	return 0, nil
 }
 
 func (s *sequencedLedger) ListOutstandingReservationsForOrder(context.Context, tenant.ID, string) ([]stockmovement.OutstandingReservation, error) {
@@ -150,8 +147,8 @@ func TestReserveOrderStock_LocksBatchesInIDOrder(t *testing.T) {
 		loProduct, hiProduct = p2, p1
 	}
 
-	h := command.NewReserveOrderStockHandler(&fakeUoW{}, lockingBatchRepo{Repository: batches, log: log}, movements, &fakeReservationLedger{}, &fakeEnqueuer{}, policytest.Default(), fixedClock, testNewMovementID)
-	res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{
+	h := command.NewReserveOrderStockHandler(&fakeUoW{}, lockingBatchRepo{Repository: batches, log: log}, movements, &fakeReservationLedger{}, stockrequesttest.NewFakeRepository(), &fakeEnqueuer{}, policytest.Default(), fixedClock, testNewMovementID)
+	res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{RequestID: uuid.New(),
 		TenantID: tid, OrderID: uuid.NewString(), ActorMembershipID: actor,
 		// the line of the HIGHER batch id first
 		Lines: []command.ReserveLine{{ProductID: hiProduct.ID(), Quantity: 5}, {ProductID: loProduct.ID(), Quantity: 5}},

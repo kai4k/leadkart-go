@@ -87,7 +87,7 @@ func TestSalesGST_PlaceOfSupplyIsReadAtQuotationAndFrozenOnOrderAndInvoice(t *te
 	require.NoError(t, orders.UpdateByID(ctx, tid, o.ID(), func(ord *order.Order) (bool, error) {
 		for _, step := range []func() error{
 			func() error { return ord.RecordTokenPayment(actor, now()) },
-			func() error { return ord.Confirm(actor, now()) },
+			func() error { return ord.Confirm(actor, now(), uuid.NewString()) },
 			func() error { return ord.MarkPacked(actor, now()) },
 		} {
 			if err := step(); err != nil {

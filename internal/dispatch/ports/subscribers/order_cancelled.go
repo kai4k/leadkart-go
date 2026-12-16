@@ -18,8 +18,8 @@ import (
 const HandlerOrderCancelled = "dispatch.subscribers.OrderCancelled"
 
 // arch-test:idempotency-via-state-machine — CancelForOrder is self-idempotent
-// (failed → failed is a no-op) and prior-state cancels with no consignment ack
-// immediately, so at-least-once replays converge.
+// (failed → failed is a no-op) and prior-state cancels with no consignment ack once
+// no note is found (a withdrawn note of an earlier pack is failed), so at-least-once replays converge.
 
 // priorStatesWithConsignment are the order states (wire strings from
 // orders.order_cancelled.v1 — the event IS the cross-module contract, dispatch
@@ -57,15 +57,17 @@ func NewOrderCancelledSubscriber(
 
 // Handle is the typed cqrs handler for `orders.order_cancelled.v1`.
 func (h *OrderCancelledSubscriber) Handle(ctx context.Context, evt *ordersevents.OrderCancelledV1) error {
-	if !priorStatesWithConsignment[evt.PriorState] {
-		return nil // cancelled before packing — no consignment will ever exist
-	}
 	tid := tenant.ID(evt.TenantIDClaim.String())
 	note, err := h.byOrder.Handle(ctx, query.GetConsignmentNoteByOrderQuery{
 		TenantID: tid,
 		OrderID:  consignmentnote.OrderID(evt.OrderID),
 	})
 	if err != nil {
+		if errors.Is(err, query.ErrConsignmentNoteNotFound) && !priorStatesWithConsignment[evt.PriorState] {
+			// Cancelled before packing: no note will ever exist. (A note of an earlier pack, withdrawn when the order went
+			// back to quotation, does exist: it is found above and failed below.)
+			return nil
+		}
 		if errors.Is(err, query.ErrConsignmentNoteNotFound) {
 			// PriorState says the slot exists or is in flight (the
 			// order_packed ingestor mints it) — retry until visible.

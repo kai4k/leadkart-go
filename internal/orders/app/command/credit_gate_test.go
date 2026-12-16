@@ -45,7 +45,7 @@ func std30() command.StandardTermsReader {
 
 // confirmWithoutCredit is the confirm handler of a company with no credit rules (the gate off).
 func confirmWithoutCredit(uow fakeUoW, orders order.Repository, enq command.OutboxEnqueuer) command.ConfirmOrderHandler {
-	return command.NewConfirmOrderHandler(uow, orders, quotationtest.NewFakeRepository(), paymenttest.NewFakeRepository(), receipttest.NewFakeRepository(), enq, customeraccounttest.NewFakeRepository(), customeraccounttest.NewFakeExposure(), creditOff(), now)
+	return command.NewConfirmOrderHandler(uow, orders, quotationtest.NewFakeRepository(), paymenttest.NewFakeRepository(), receipttest.NewFakeRepository(), enq, customeraccounttest.NewFakeRepository(), customeraccounttest.NewFakeExposure(), creditOff(), now, uuid.NewString)
 }
 
 // tokenPaid drives quote → approve → token and returns the order of a fresh customer; its grand
@@ -200,7 +200,7 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 			exposure := customeraccounttest.NewFakeExposure()
 			exposure.ByLead[lead] = tc.exposure
 			enq := &fakeEnqueuer{}
-			h := command.NewConfirmOrderHandler(fakeUoW{}, orders, quotes, p.payments, receipttest.NewFakeRepository(), enq, accounts, exposure, tc.rules, now)
+			h := command.NewConfirmOrderHandler(fakeUoW{}, orders, quotes, p.payments, receipttest.NewFakeRepository(), enq, accounts, exposure, tc.rules, now, uuid.NewString)
 			cmd := command.ConfirmOrderCommand{TenantID: tid, OrderID: orderID, ConfirmedByMembership: actor}
 			if tc.cmd != nil {
 				tc.cmd(&cmd)
@@ -236,7 +236,7 @@ func TestConfirmOrder_AnAlreadyConfirmedOrderIsNotJudgedAgain(t *testing.T) {
 	t.Parallel()
 	orders, tid, orderID, actor, lead := tokenPaid(t)
 	exposure := customeraccounttest.NewFakeExposure()
-	h := command.NewConfirmOrderHandler(fakeUoW{}, orders, quotationtest.NewFakeRepository(), paymenttest.NewFakeRepository(), receipttest.NewFakeRepository(), &fakeEnqueuer{}, customeraccounttest.NewFakeRepository(), exposure, creditOn(10_000_000, "block"), now)
+	h := command.NewConfirmOrderHandler(fakeUoW{}, orders, quotationtest.NewFakeRepository(), paymenttest.NewFakeRepository(), receipttest.NewFakeRepository(), &fakeEnqueuer{}, customeraccounttest.NewFakeRepository(), exposure, creditOn(10_000_000, "block"), now, uuid.NewString)
 	_, err := h.Handle(t.Context(), command.ConfirmOrderCommand{TenantID: tid, OrderID: orderID, ConfirmedByMembership: actor})
 	require.NoError(t, err)
 	exposure.ByLead[lead] = customeraccount.Exposure{ReceivablePaise: 1 << 40}

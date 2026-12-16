@@ -55,6 +55,10 @@ func (h *AutoInvoiceSubscriber) Handle(ctx context.Context, evt *integrationeven
 	case errors.Is(err, invoice.ErrAlreadyExistsForOrder):
 		// Already invoiced (replay or manual invoice) — idempotent success.
 		return nil
+	case errors.Is(err, order.ErrNotPacked):
+		// The order was sent back to quotation (or cancelled) after this pack: there is nothing to invoice, and no retry
+		// can change that. A repack publishes its own order_packed.
+		return nil
 	case errors.Is(err, order.ErrStockExpired):
 		// The held stock passed its printed expiry: retrying cannot change that. The
 		// order stays packed (cancellable) and this stays in the dead letters for a person.

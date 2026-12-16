@@ -171,7 +171,7 @@ func (r *tokenRig) release(t *testing.T, id receipt.ID, reason receipt.ReleaseRe
 func (r *tokenRig) issue(t *testing.T, issuer invoice.Issuer) invoice.ID {
 	t.Helper()
 	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(o *order.Order) (bool, error) {
-		if err := o.Confirm(r.by, now()); err != nil {
+		if err := o.Confirm(r.by, now(), uuid.NewString()); err != nil {
 			return false, err
 		}
 		return true, o.MarkPacked(r.by, now())
@@ -268,7 +268,7 @@ func TestRecordReceipt_TokenRefusalsBeforeAnyLock(t *testing.T) {
 		if err := o.RecordTokenPayment(r.by, now()); err != nil {
 			return false, err
 		}
-		return true, o.Confirm(r.by, now())
+		return true, o.Confirm(r.by, now(), uuid.NewString())
 	}))
 
 	for _, tc := range []struct {
@@ -311,7 +311,7 @@ func TestAcceptTokenReceipt_AcceptsOnceAndAnswersAgain(t *testing.T) {
 	drained := len(r.orders.DrainedEvents)
 
 	r.accept(t, id)
-	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(o *order.Order) (bool, error) { return true, o.Confirm(r.by, now()) }))
+	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(o *order.Order) (bool, error) { return true, o.Confirm(r.by, now(), uuid.NewString()) }))
 	drained++
 	r.accept(t, id)
 	accepted, refused = r.answers()
@@ -341,7 +341,7 @@ func TestAcceptTokenReceipt_RefusesWithTheReason(t *testing.T) {
 			if err := o.RecordToken(cheque, by, now()); err != nil {
 				return err
 			}
-			return o.Confirm(by, now())
+			return o.Confirm(by, now(), uuid.NewString())
 		}, receipt.ReleaseOrderNotAwaitingToken, order.StateConfirmed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -544,7 +544,7 @@ func TestConfirmOrder_UnpaidCountsTheHeldReceipt(t *testing.T) {
 		r.accept(t, id)
 		r.hold(t, id)
 		_, err := command.NewConfirmOrderHandler(fakeUoW{}, r.orders, quotationtest.NewFakeRepository(), paymenttest.NewFakeRepository(), r.receipts,
-			&fakeEnqueuer{}, customeraccounttest.NewFakeRepository(), customeraccounttest.NewFakeExposure(), creditOn(tc.limit, "block"), now).
+			&fakeEnqueuer{}, customeraccounttest.NewFakeRepository(), customeraccounttest.NewFakeExposure(), creditOn(tc.limit, "block"), now, uuid.NewString).
 			Handle(t.Context(), command.ConfirmOrderCommand{TenantID: r.tid, OrderID: r.orderID, ConfirmedByMembership: r.by})
 		if tc.want == order.StateTokenPaid {
 			var hold *command.CreditHoldError

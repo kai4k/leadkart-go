@@ -120,3 +120,22 @@ func TestShipmentReasons_AreOrdersClosedList(t *testing.T) {
 		require.NoError(t, err, r)
 	}
 }
+
+// Apply credit plan 2 T8: an order's reservation and its release are decided in the ledger too. A reservation done holds
+// the order's stock; a reservation refused order_reopened was voided by the order's return to quotation before it ran. A
+// release is always done (it drains what is still held, nothing when nothing is), so it has no refusal.
+func TestOrderKinds_ReservationAndRelease(t *testing.T) {
+	t.Parallel()
+	id, tid, actor := newIDs()
+	_, err := stockrequest.NewDone(id, tid, stockrequest.KindOrderReservation, "order-1", []byte(`{}`), actor, at)
+	require.NoError(t, err)
+	voided, err := stockrequest.NewRefused(id, tid, stockrequest.KindOrderReservation, "order-1", stockrequest.ReasonOrderReopened, []byte(`{}`), actor, at)
+	require.NoError(t, err)
+	require.Equal(t, stockrequest.ReasonOrderReopened, voided.Reason())
+	_, err = stockrequest.NewDone(id, tid, stockrequest.KindOrderRelease, "order-1", []byte(`{"batch_count":1}`), actor, at)
+	require.NoError(t, err)
+	_, err = stockrequest.NewRefused(id, tid, stockrequest.KindOrderRelease, "order-1", stockrequest.ReasonOrderReopened, []byte(`{}`), actor, at)
+	require.ErrorIs(t, err, stockrequest.ErrInvalid, "a release is never refused")
+	_, err = stockrequest.NewRefused(id, tid, stockrequest.KindOrderShipment, "order-1", stockrequest.ReasonOrderReopened, []byte(`{}`), actor, at)
+	require.ErrorIs(t, err, stockrequest.ErrInvalid, "order_reopened is the reservation's reason only")
+}

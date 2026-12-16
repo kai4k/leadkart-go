@@ -60,6 +60,16 @@ var ErrInvalidTransition = errors.New("order: invalid state transition")
 // (dispatching): the goods are being shipped. Map to HTTP 409 order_dispatch_in_progress.
 var ErrDispatchInProgress = errors.New("order: a dispatch is in progress")
 
+// ErrStockReleasePending is returned by [Order.Confirm] while the stock of the order's last return to quotation is not
+// released yet: Inventory has not answered the release ([Order.StockReleased]). Map to HTTP 409
+// order_stock_release_pending.
+var ErrStockReleasePending = errors.New("order: the stock of the order is still being released")
+
+// ErrNotPacked is returned when an order that is not packed (and has no invoice) is invoiced: it was sent back to
+// quotation, or cancelled, after the pack that asked for the invoice. Map to HTTP 409 order_not_packed; the auto-invoice
+// acknowledges it.
+var ErrNotPacked = errors.New("order: the order is not packed")
+
 // ID is a UUIDv7.
 type ID string
 
@@ -117,6 +127,13 @@ type Order struct {
 
 	// tokenRef is the money that paid the token (zero: no token yet, or one taken by hand).
 	tokenRef TokenRef
+
+	// reservationRequestID is the request the confirm asked Inventory to reserve the order's stock under ("" before a
+	// confirm, and after a return to quotation). stockReleaseRequestID is the release a return to quotation asked for,
+	// with when it asked; set until Inventory answers it ([Order.StockReleased]), and a confirm waits for it.
+	reservationRequestID    string
+	stockReleaseRequestID   string
+	stockReleaseRequestedAt *time.Time
 
 	events []Event
 }
@@ -279,6 +296,11 @@ type Snapshot struct {
 	CreditOverrideAt      *time.Time
 	// TokenRef is the money that paid the token, zero when there is none.
 	TokenRef TokenRef
+	// ReservationRequestID, StockReleaseRequestID and StockReleaseRequestedAt are the stock requests of the order ("" / nil
+	// for none).
+	ReservationRequestID    string
+	StockReleaseRequestID   string
+	StockReleaseRequestedAt *time.Time
 }
 
 // UnmarshalFromDB rehydrates the aggregate without re-validating. Adapter only.
@@ -313,6 +335,10 @@ func UnmarshalFromDB(s Snapshot) *Order {
 		creditOverrideReason:  s.CreditOverrideReason,
 		creditOverrideAt:      s.CreditOverrideAt,
 		tokenRef:              s.TokenRef,
+
+		reservationRequestID:    s.ReservationRequestID,
+		stockReleaseRequestID:   s.StockReleaseRequestID,
+		stockReleaseRequestedAt: s.StockReleaseRequestedAt,
 	}
 }
 
@@ -429,16 +455,53 @@ func (o *Order) RecordTokenPayment(actor membership.ID, now time.Time) error {
 	return o.advance(StateTokenPaid, actor, now)
 }
 
-// Confirm transitions token_paid → confirmed, stamping confirmedAt. Idempotent
-// on self. Downstream: subscribers to the emitted event reserve Inventory stock.
-func (o *Order) Confirm(actor membership.ID, now time.Time) error {
+// Confirm transitions token_paid → confirmed, stamping confirmedAt and keeping reservationRequestID: the request
+// Inventory reserves the order's stock under (the confirming command mints it). Idempotent on self: a confirmed order
+// keeps its first request. While the stock of a return to quotation is still being released it is
+// [ErrStockReleasePending]: the reserve of this confirm must never meet the hold that release drains.
+func (o *Order) Confirm(actor membership.ID, now time.Time, reservationRequestID string) error {
+	if confirmed, err := o.confirmed(reservationRequestID); confirmed || err != nil {
+		return err
+	}
 	if err := o.advance(StateConfirmed, actor, now); err != nil {
 		return err
 	}
-	if o.confirmedAt == nil {
-		o.confirmedAt = &now
-	}
+	o.reservationRequestID, o.confirmedAt = reservationRequestID, &now // entered once per confirm: a return to quotation clears both
 	return nil
+}
+
+// confirmed decides a confirm before it moves the order: true when the order is confirmed already (a confirm again is a
+// no-op), [ErrStockReleasePending] while a return to quotation's release is not answered, [ErrInvalid] without a
+// reservation request.
+func (o *Order) confirmed(reservationRequestID string) (bool, error) {
+	if o.stockReleaseRequestID != "" {
+		return false, ErrStockReleasePending
+	}
+	if o.state != StateConfirmed && strings.TrimSpace(reservationRequestID) == "" {
+		return false, fmt.Errorf("%w: a confirm names its reservation request", ErrInvalid)
+	}
+	return o.state == StateConfirmed, nil
+}
+
+// ReservationRequestID is the request the order's stock was reserved under by its confirm ("" before a confirm, or
+// after a return to quotation released it).
+func (o *Order) ReservationRequestID() string { return o.reservationRequestID }
+
+// StockReleasePending is the release a return to quotation asked Inventory for, and when, while Inventory has not
+// answered it ("" and nil when none is waiting). A confirm waits for it (ADR 0086 §5: pending is visible).
+func (o *Order) StockReleasePending() (requestID string, since *time.Time) {
+	return o.stockReleaseRequestID, o.stockReleaseRequestedAt
+}
+
+// StockReleased takes Inventory's answer to the release requestID: when it is the release the order waits for, the
+// wait ends and a confirm may run again; any other answer (a stale one of an earlier return, or a redelivery) changes
+// nothing and false is returned.
+func (o *Order) StockReleased(requestID string) bool {
+	if requestID == "" || o.stockReleaseRequestID != requestID {
+		return false
+	}
+	o.stockReleaseRequestID, o.stockReleaseRequestedAt = "", nil
+	return true
 }
 
 // MarkPacked transitions confirmed → packed.

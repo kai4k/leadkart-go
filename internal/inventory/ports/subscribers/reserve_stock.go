@@ -4,6 +4,8 @@
 //
 //	orders.order_confirmed.v1 → reserve FEFO stock (oversell guard)
 //	orders.order_cancelled.v1 → release the hold (if still held)
+//	orders.order_reopened.v1  → release the hold once per request, void a reserve not yet run, answer
+//	                            inventory.order_stock_released.v1 (apply credit plan 2 T8)
 //
 // The hold is shipped by the dispatch saga's Inventory step when the goods leave
 // (ADR 0086), not by this event: orders.order_packed.v1 no longer touches stock.
@@ -17,20 +19,23 @@ import (
 	"fmt"
 	"log/slog"
 
-	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
+	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
 // HandlerReserveStock is the CI-stable handler name. DO NOT rename.
 const HandlerReserveStock = "inventory.subscribers.ReserveStock"
 
-// arch-test:idempotency-via-reservation-ledger-precheck — the reserve handler's
-// CountReservationsForOrder short-circuits a redelivered order_confirmed.v1
-// before any reservation is written (router IdempotencyMiddleware is primary).
+// arch-test:idempotency-via-dedup-ledger — the reserve is decided once per reservation
+// request id in inventory.stock_requests (written in the reserve's transaction), so a
+// redelivered order_confirmed.v1, or one the order's return to quotation voided first,
+// reserves nothing (router IdempotencyMiddleware is primary).
 
 // ReserveStockSubscriber reserves FEFO stock for a confirmed order
 // (orders.order_confirmed.v1). On shortfall the reserve handler emits
@@ -55,9 +60,16 @@ func (h *ReserveStockSubscriber) Handle(ctx context.Context, evt *ordersevents.O
 	if len(lines) == 0 {
 		return nil // nothing to reserve
 	}
+	requestID, perr := uuid.Parse(evt.ReservationRequestID)
+	if perr != nil {
+		// Orders mints the request with every confirm (apply credit plan 2 T8): a confirm without one never succeeds,
+		// and reserving it under no request could not be voided by the order's return to quotation.
+		return messaging.NonRetryable(fmt.Errorf("inventory reserve-stock: order %s: reservation request id %q: %w", evt.OrderID, evt.ReservationRequestID, perr))
+	}
 	res, err := h.reserve.Handle(ctx, command.ReserveOrderStockCommand{
 		TenantID:          tenant.ID(evt.TenantIDClaim.String()),
 		OrderID:           evt.OrderID,
+		RequestID:         requestID,
 		ActorMembershipID: membership.ID(evt.ConfirmedByMembershipID),
 		Lines:             lines,
 	})
@@ -67,6 +79,8 @@ func (h *ReserveStockSubscriber) Handle(ctx context.Context, evt *ordersevents.O
 	switch {
 	case res.AlreadyReserved:
 		// a redelivery: the hold is already there
+	case res.Voided:
+		// the order went back to quotation before this reserve ran: its release voided the request, nothing is held
 	case res.Gap != nil:
 		// A batch waiting for its expiry or MRP could fill the order: the shortfall is emitted and
 		// nothing is reserved; the gap is named for whoever fills it.

@@ -99,7 +99,7 @@ func TestTakeChequeToken_AdvancesAQuotationApprovedOrder(t *testing.T) {
 
 	// a confirmed order takes no cheque as its token: a second cheque is a balance payment
 	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(x *order.Order) (bool, error) {
-		return true, x.Confirm(r.actor, now())
+		return true, x.Confirm(r.actor, now(), uuid.NewString())
 	}))
 	r.clearedCheque(t, "004602", 10000)
 	paid = r.paidEvents()

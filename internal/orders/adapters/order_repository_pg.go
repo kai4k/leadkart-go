@@ -246,6 +246,7 @@ func updateOrderParams(o *order.Order) (db.UpdateOrderParams, error) {
 	if err != nil {
 		return db.UpdateOrderParams{}, err
 	}
+	releaseID, releaseAt := o.StockReleasePending()
 	return db.UpdateOrderParams{
 		ID:                           pgconv.PgUUID(oid),
 		State:                        o.State().String(),
@@ -265,6 +266,9 @@ func updateOrderParams(o *order.Order) (db.UpdateOrderParams, error) {
 		CreditOverrideAt:             pgconv.PgTimestampPtr(overrideAt(o)),
 		TokenReceiptID:               receipt,
 		TokenPaymentID:               payment,
+		ReservationRequestID:         pgUUIDFromStringOrNull(o.ReservationRequestID()),
+		StockReleaseRequestID:        pgUUIDFromStringOrNull(releaseID),
+		StockReleaseRequestedAt:      pgconv.PgTimestampPtr(releaseAt),
 	}, nil
 }
 
@@ -372,6 +376,10 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 		CreditOverrideReason:  strFromPtr(row.CreditOverrideReason),
 		CreditOverrideAt:      pgconv.TimePtrFromPg(row.CreditOverrideAt),
 		TokenRef:              tokenRefFromPg(row.TokenReceiptID, row.TokenPaymentID),
+
+		ReservationRequestID:    stringFromPgUUID(row.ReservationRequestID),
+		StockReleaseRequestID:   stringFromPgUUID(row.StockReleaseRequestID),
+		StockReleaseRequestedAt: pgconv.TimePtrFromPg(row.StockReleaseRequestedAt),
 	}), nil
 }
 

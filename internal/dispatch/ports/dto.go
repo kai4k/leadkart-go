@@ -31,11 +31,15 @@ type ConsignmentNoteDto struct {
 	FailureReason      string     `json:"failure_reason,omitzero"`
 	// the dispatch saga (design X4E §2): when the last attempt was asked, whether its answer is overdue (the
 	// same press sends it again), and, for dispatch_failed, the refusing module's code and when.
-	DispatchRequestedAt   *time.Time          `json:"dispatch_requested_at,omitzero"`
-	Stalled               bool                `json:"stalled,omitzero"`
-	DispatchFailure       *DispatchFailureDto `json:"dispatch_failure,omitzero"`
-	CreatedAt             time.Time           `json:"created_at"`
-	CreatedByMembershipID string              `json:"created_by_membership_id"`
+	DispatchRequestedAt *time.Time          `json:"dispatch_requested_at,omitzero"`
+	Stalled             bool                `json:"stalled,omitzero"`
+	DispatchFailure     *DispatchFailureDto `json:"dispatch_failure,omitzero"`
+	// PackedAt is the pack of the order the note serves; WithdrawnAt is set while the note is withdrawn (its order went
+	// back to quotation; the next pack makes it pending again).
+	PackedAt              time.Time  `json:"packed_at"`
+	WithdrawnAt           *time.Time `json:"withdrawn_at,omitzero"`
+	CreatedAt             time.Time  `json:"created_at"`
+	CreatedByMembershipID string     `json:"created_by_membership_id"`
 }
 
 // DispatchFailureDto is why the last dispatch attempt failed: the code of the refusing module (one of

@@ -19,7 +19,11 @@ import (
 
 func buildCancelHandler(t *testing.T) (*subscribers.OrderCancelledSubscriber, *consignmentnotetest.FakeRepository) {
 	t.Helper()
-	repo := consignmentnotetest.NewFakeRepository()
+	return buildCancelHandlerOn(t, consignmentnotetest.NewFakeRepository())
+}
+
+func buildCancelHandlerOn(t *testing.T, repo *consignmentnotetest.FakeRepository) (*subscribers.OrderCancelledSubscriber, *consignmentnotetest.FakeRepository) {
+	t.Helper()
 	return subscribers.NewOrderCancelledSubscriber(
 		query.NewGetConsignmentNoteByOrderHandler(repo),
 		command.NewCancelForOrderHandler(repo, fixedNow),

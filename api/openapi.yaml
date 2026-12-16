@@ -5708,7 +5708,7 @@ paths:
         - name: status
           in: query
           required: false
-          schema: { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed] }
+          schema: { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed, withdrawn] }
           description: "List only (with `order_id`: 400 `invalid_filter`). Any other value is 400 `invalid_status_filter`."
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
@@ -5775,7 +5775,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`dispatch_in_progress` — the note is `dispatching` for another docket (or a person is moving it by hand while the saga runs); wait for the outcome. `invalid_status_transition` — the note is `in_transit`, `delivered` or `failed`. The refusals of the order and the goods (`order_not_invoiced`, `order_not_dispatchable`, `order_stock_not_held`, `order_stock_mismatch`, `order_stock_expired`) are no longer answers of this call: they arrive as `dispatch_failure.code` on a `dispatch_failed` note, and nothing moved (the order is back in `invoiced`)."
+          description: "`dispatch_in_progress` — the note is `dispatching` for another docket (or a person is moving it by hand while the saga runs); wait for the outcome. `invalid_status_transition` — the note is `in_transit`, `delivered`, `failed` or `withdrawn` (its order went back to quotation; the next pack makes it `pending`). The refusals of the order and the goods (`order_not_invoiced`, `order_not_dispatchable`, `order_stock_not_held`, `order_stock_mismatch`, `order_stock_expired`) are no longer answers of this call: they arrive as `dispatch_failure.code` on a `dispatch_failed` note, and nothing moved (the order is back in `invoiced`)."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -7722,7 +7722,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Invalid state transition, or `credit_hold` (the body then also carries `reasons`, `exposure_paise` and `limit_paise`)
+          description: "Invalid state transition; `credit_hold` (the body then also carries `reasons`, `exposure_paise` and `limit_paise`); or `order_stock_release_pending` — the order went back to quotation and Inventory has not released its stock yet (the order read shows `stock_release`); try again once it is gone"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -7805,7 +7805,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Invalid transition or invoice already exists
+          description: "`invoice_already_exists` — the order is invoiced already. `order_not_packed` — the order is not packed (and has no invoice): it went back to quotation, or was cancelled, after its pack; pack it again to invoice it. `order_stock_expired` — a held batch is past its printed expiry. Otherwise `invalid_state_transition`."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -14497,14 +14497,14 @@ components:
 
     ConsignmentNoteDto:
       type: object
-      required: [id, tenant_id, order_id, order_number_display, customer_name, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id]
+      required: [id, tenant_id, order_id, order_number_display, customer_name, status, carrier_name, box_count, weight_grams, packed_at, created_at, created_by_membership_id]
       properties:
         id:                       { type: string, format: uuid }
         tenant_id:                { type: string, format: uuid }
         order_id:                 { type: string, format: uuid }
         order_number_display:     { type: string, example: 'SO-0412', description: 'RW2-2: the order''s human number (one batched read per page); empty when the order is not found' }
         customer_name:            { type: string, description: 'RW2-2: the order''s customer (the lead''s contact name); empty when the lead is gone, as on OrderDto' }
-        status:                   { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed] }
+        status:                   { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed, withdrawn], description: '`withdrawn` — the order went back to quotation after the pack this note serves: never dispatched; the order''s next pack makes it `pending` again with that pack''s carrier, boxes, weight and delivery date; a cancelled order fails it' }
         carrier_name:             { type: string }
         docket_number:            { type: string }
         box_count:                { type: integer, format: int32, minimum: 1 }
@@ -14524,6 +14524,8 @@ components:
           properties:
             code:      { type: string, enum: [order_not_invoiced, order_not_dispatchable, order_stock_not_held, order_stock_mismatch, order_stock_expired], description: 'Orders refuses the first two, Inventory the other three; a closed list' }
             failed_at: { type: string, format: date-time }
+        packed_at:                { type: string, format: date-time, description: 'The pack of the order this note serves (apply credit plan 2 T8)' }
+        withdrawn_at:             { type: string, format: date-time, description: 'When the order went back to quotation and withdrew the note; present only while `withdrawn`' }
         created_at:               { type: string, format: date-time }
         created_by_membership_id: { type: string, format: uuid }
 
@@ -15307,6 +15309,13 @@ components:
           type: array
           description: "Every receipt still earmarked to the order that has waited past the saga's stall time (pending, or held while its application to the invoice waits), the token's included: a receipt behind another token, waiting for its refusal, is seen too. Same audience as `token`; absent when none."
           items: { $ref: '#/components/schemas/StalledReceiptDto' }
+        stock_release:
+          type: object
+          description: "Present while the order, sent back to quotation, waits for Inventory to release its stock (apply credit plan 2 T8): it cannot be confirmed until then (409 `order_stock_release_pending`). Pending is visible and never timed out: `stalled` says it has waited past the saga's stall time. On the single read and the order write answers; absent from the list."
+          required: [requested_at, stalled]
+          properties:
+            requested_at: { type: string, format: date-time }
+            stalled: { type: boolean }
         credit_terms_days:   { type: integer, minimum: 0, maximum: 365, description: 'The credit terms the order was confirmed under; the invoice copies them. Absent before confirm.' }
         credit_override:
           type: object

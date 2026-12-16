@@ -192,6 +192,8 @@ func insertConsignmentNoteRow(ctx context.Context, q *db.Queries, cn *consignmen
 		CreatedAt:             pgconv.PgRequiredTimestamp(cn.CreatedAt()),
 		CreatedByMembershipID: pgconv.PgUUID(createdBy),
 		CustomerLeadID:        pgconv.PgUUID(lead),
+		PackedAt:              pgconv.PgRequiredTimestamp(cn.PackedAt()),
+		WithdrawnAt:           pgconv.PgTimestampPtr(cn.WithdrawnAt()),
 	})
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -229,6 +231,12 @@ func updateConsignmentNoteRow(ctx context.Context, q *db.Queries, cn *consignmen
 		DispatchRequestedBy: requestedBy,
 		DispatchFailureCode: cn.DispatchFailureCode().String(),
 		DispatchFailedAt:    pgconv.PgTimestampPtr(cn.DispatchFailedAt()),
+		CarrierName:         cn.CarrierName(),
+		BoxCount:            cn.BoxCount(),
+		WeightGrams:         cn.WeightGrams(),
+		ExpectedDeliveryAt:  pgconv.PgTimestampPtr(cn.ExpectedDeliveryAt()),
+		PackedAt:            pgconv.PgRequiredTimestamp(cn.PackedAt()),
+		WithdrawnAt:         pgconv.PgTimestampPtr(cn.WithdrawnAt()),
 	})
 	if err != nil {
 		return fmt.Errorf("consignment note repo: update: %w", err)
@@ -260,6 +268,8 @@ func rowToConsignmentNote(row db.DispatchConsignmentNote) *consignmentnote.Consi
 		DispatchRequestedBy:   membership.ID(optionalUUIDString(row.DispatchRequestedBy)),
 		DispatchFailureCode:   consignmentnote.FailureCode(row.DispatchFailureCode),
 		DispatchFailedAt:      pgconv.TimePtrFromPg(row.DispatchFailedAt),
+		PackedAt:              pgconv.TimeFromPg(row.PackedAt),
+		WithdrawnAt:           pgconv.TimePtrFromPg(row.WithdrawnAt),
 	})
 }
 

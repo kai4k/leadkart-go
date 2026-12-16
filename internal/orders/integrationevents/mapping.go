@@ -57,17 +57,6 @@ func FromDomainEvent(d any) (Event, error) {
 			CancelledByMembership: actor.String(),
 		}, nil
 
-	case order.TokenMovedEvent:
-		tID, err := parseUUID("tenant_id", e.TenantID.String())
-		if err != nil {
-			return nil, err
-		}
-		return OrderTokenMovedV1{
-			TenantIDClaim: tID, OrderID: e.OrderID.String(),
-			PriorTokenKind: string(e.Prior.Kind), PriorTokenID: e.Prior.ID, TokenKind: string(e.Token.Kind), TokenID: e.Token.ID,
-			ByMembershipID: e.MovedByMembership.String(), MovedAtUTC: e.MovedAt.UTC(),
-		}, nil
-
 	// CreatedEvent + AdvancedEvent carry no cross-module payload on their own —
 	// the enriched OrderConfirmedV1 / OrderPackedV1 are published by the
 	// confirming / packing commands. Suppress the bare events.
@@ -137,6 +126,9 @@ func FromDomainEvent(d any) (Event, error) {
 		}
 		if ev, known, err := fromCreditEvent(d); known {
 			return ev, err // nil for the receipt's token steps
+		}
+		if ev, known, err := fromTokenDrivenEvent(d); known {
+			return ev, err
 		}
 		panic(fmt.Sprintf("orders integrationevents: unmapped domain event %T", d))
 	}
@@ -379,4 +371,35 @@ func parseUUID(name, s string) (uuid.UUID, error) {
 		return uuid.Nil, fmt.Errorf("%w: %s=%q: %w", ErrInvalidUUID, name, s, err)
 	}
 	return u, nil
+}
+
+// fromTokenDrivenEvent maps the order events its token's money drives: the token moved to other money, and the order sent
+// back to quotation (apply credit plan 2 T2, T8); known is false for any other type.
+func fromTokenDrivenEvent(d any) (ev Event, known bool, err error) {
+	switch e := d.(type) {
+	case order.TokenMovedEvent:
+		tID, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, true, err
+		}
+		return OrderTokenMovedV1{
+			TenantIDClaim: tID, OrderID: e.OrderID.String(),
+			PriorTokenKind: string(e.Prior.Kind), PriorTokenID: e.Prior.ID, TokenKind: string(e.Token.Kind), TokenID: e.Token.ID,
+			ByMembershipID: e.MovedByMembership.String(), MovedAtUTC: e.MovedAt.UTC(),
+		}, true, nil
+	case order.ReopenedEvent:
+		oID, err := parseUUID("order_id", e.OrderID.String())
+		if err != nil {
+			return nil, true, err
+		}
+		tID, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, true, err
+		}
+		return OrderReopenedV1{
+			TenantIDClaim: tID, OrderID: oID.String(), ReservationRequestID: e.ReservationRequestID, ReleaseRequestID: e.ReleaseRequestID,
+			PriorState: e.PriorState.String(), Reason: e.Reason, ByMembershipID: e.ReopenedByMembership.String(), ReopenedAtUTC: e.ReopenedAt.UTC(),
+		}, true, nil
+	}
+	return nil, false, nil
 }

@@ -30,6 +30,11 @@ type OrderConfirmedV1 struct {
 	GrandTotalPaise         int64           `json:"grand_total_paise"`
 	ConfirmedAtUTC          time.Time       `json:"confirmed_at_utc"`
 	ConfirmedByMembershipID string          `json:"confirmed_by_membership_id"`
+	// ReservationRequestID is the request Inventory reserves the order's stock under, minted by the confirm (apply credit
+	// plan 2 T8): Inventory decides it once, so a redelivered or replayed confirm reserves nothing again, and an order sent
+	// back to quotation voids it if it has not run yet. Optional on the released topic (ADR 0082); Inventory refuses a
+	// confirm without one.
+	ReservationRequestID string `json:"reservation_request_id,omitzero"`
 }
 
 // TopicOrderConfirmedV1 is the canonical wire alias.

@@ -39,7 +39,8 @@ func seedPackedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenant.
 	o := seedOrderAt(t, repo, tid, lead, at)
 	actor := membership.ID(uuid.NewString())
 	require.NoError(t, repo.UpdateByID(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), tid, o.ID(), func(loaded *order.Order) (bool, error) {
-		for _, step := range []func(membership.ID, time.Time) error{loaded.RecordTokenPayment, loaded.Confirm, loaded.MarkPacked} {
+		confirm := func(by membership.ID, at time.Time) error { return loaded.Confirm(by, at, uuid.NewString()) }
+		for _, step := range []func(membership.ID, time.Time) error{loaded.RecordTokenPayment, confirm, loaded.MarkPacked} {
 			if err := step(actor, at); err != nil {
 				return false, err
 			}

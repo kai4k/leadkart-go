@@ -143,6 +143,8 @@ type ConfirmOrderHandler struct {
 	exposure   customeraccount.ExposureReader
 	rules      CreditRulesReader
 	now        func() time.Time
+	// newRequestID mints the reservation request a confirm asks Inventory to reserve the order's stock under.
+	newRequestID func() string
 }
 
 // HeldTokenReader answers the money an order holds as its token: the sum of its held token receipts (the token saga).
@@ -151,28 +153,34 @@ type HeldTokenReader interface {
 }
 
 // NewConfirmOrderHandler wires the handler. payments answers what this order has already been paid and held the
-// token receipts it holds: the gate judges only the part still unpaid (RCV-I5, F22).
+// token receipts it holds: the gate judges only the part still unpaid (RCV-I5, F22). newRequestID mints the
+// reservation request of each confirm (apply credit plan 2 T8).
 func NewConfirmOrderHandler(
 	uow pg.UnitOfWork, orders order.Repository, quotations quotation.Repository, payments payment.Repository, held HeldTokenReader, enqueuer OutboxEnqueuer,
-	accounts customeraccount.Repository, exposure customeraccount.ExposureReader, rules CreditRulesReader, now func() time.Time,
+	accounts customeraccount.Repository, exposure customeraccount.ExposureReader, rules CreditRulesReader, now func() time.Time, newRequestID func() string,
 ) ConfirmOrderHandler {
 	if accounts == nil || exposure == nil || rules == nil || quotations == nil || payments == nil || held == nil {
 		panic("command: NewConfirmOrderHandler needs the quotations, the payments, the held tokens, the customer accounts, the exposure reader and the credit rules")
 	}
-	if now == nil {
-		panic("NewConfirmOrderHandler requires a clock")
+	if now == nil || newRequestID == nil {
+		panic("NewConfirmOrderHandler requires a clock and a request id factory")
 	}
-	return ConfirmOrderHandler{uow: uow, orders: orders, quotations: quotations, payments: payments, held: held, enqueuer: enqueuer, accounts: accounts, exposure: exposure, rules: rules, now: now}
+	return ConfirmOrderHandler{uow: uow, orders: orders, quotations: quotations, payments: payments, held: held, enqueuer: enqueuer, accounts: accounts,
+		exposure: exposure, rules: rules, now: now, newRequestID: newRequestID}
 }
 
 // Handle runs the credit gate, advances to confirmed and enqueues OrderConfirmedV1 in one tx.
-// A [*CreditHoldError] is the gate stopping the confirm.
+// A [*CreditHoldError] is the gate stopping the confirm. An order whose stock is still being released after a return to
+// quotation is [order.ErrStockReleasePending], decided before the gate takes the customer's money lock.
 func (h ConfirmOrderHandler) Handle(ctx context.Context, cmd ConfirmOrderCommand) (ConfirmOrderResult, error) {
 	var result ConfirmOrderResult
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		var ev integrationevents.OrderConfirmedV1
 		if err := h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
 			now := h.now().UTC()
+			if pending, _ := o.StockReleasePending(); pending != "" {
+				return false, fmt.Errorf("confirm: %w", order.ErrStockReleasePending)
+			}
 			if o.State() == order.StateTokenPaid {
 				warnings, err := h.creditGate(ctx, cmd, o, now)
 				if err != nil {
@@ -180,7 +188,7 @@ func (h ConfirmOrderHandler) Handle(ctx context.Context, cmd ConfirmOrderCommand
 				}
 				result.CreditWarnings = warnings
 			}
-			if err := o.Confirm(cmd.ConfirmedByMembership, now); err != nil {
+			if err := o.Confirm(cmd.ConfirmedByMembership, now, h.newRequestID()); err != nil {
 				return false, fmt.Errorf("confirm: %w", err)
 			}
 			var err error
@@ -319,6 +327,7 @@ func buildOrderConfirmed(o *order.Order, actor membership.ID, now time.Time) (in
 		GrandTotalPaise:         o.GrandTotalPaise(),
 		ConfirmedAtUTC:          now,
 		ConfirmedByMembershipID: actor.String(),
+		ReservationRequestID:    o.ReservationRequestID(),
 	}, nil
 }
 

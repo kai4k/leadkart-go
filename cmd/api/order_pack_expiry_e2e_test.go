@@ -110,13 +110,17 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	movements := inventoryadapters.NewStockMovementRepository(pool, tx)
 	policy := inventoryadapters.NewPolicyReplicaRepository(pool, tx)
 	newMID := func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) }
+	inventoryRequests := inventoryadapters.NewStockRequestRepository(pool, tx)
+	inventoryOutbox := inventoryadapters.NewOutboxEnqueuer()
 	reserve := inventorysubscribers.NewReserveStockSubscriber(
-		inventorycommand.NewReserveOrderStockHandler(tx, batches, movements, movements, inventoryadapters.NewOutboxEnqueuer(), policy, time.Now, newMID), log)
+		inventorycommand.NewReserveOrderStockHandler(tx, batches, movements, movements, inventoryRequests, inventoryOutbox, policy, time.Now, newMID), log)
 
-	// Dispatch: a consignment note slot per packed order.
+	// Dispatch: a consignment note slot per packed order (refreshed by a newer pack; withdrawn when the order goes back to
+	// quotation, apply credit plan 2 T8).
 	dispatchRepo := dispatchadapters.NewConsignmentNoteRepository(pool, tx)
+	dispatchReopens := dispatchadapters.NewOrderReopenRepository(pool)
 	dispatchPacked := dispatchsubscribers.NewOrderPackedIngestor(
-		dispatchcommand.NewCreateConsignmentNoteHandler(tx, dispatchRepo, time.Now,
+		dispatchcommand.NewCreateConsignmentNoteHandler(tx, dispatchRepo, dispatchReopens, time.Now,
 			func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }))
 
 	// Orders: auto-invoice on pack, dispatched on the consignment note.
@@ -131,7 +135,8 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	attach := orderscommand.NewAttachConsignmentHandler(orderRepo)
 
 	release := inventorysubscribers.NewReleaseStockSubscriber(
-		inventorycommand.NewReleaseOrderStockHandler(tx, batches, movements, movements, time.Now, newMID), log)
+		inventorycommand.NewReleaseOrderStockHandler(tx, batches, movements, movements, time.Now, newMID),
+		inventorycommand.NewReleaseReopenedOrderStockHandler(tx, inventoryRequests, batches, movements, movements, inventoryOutbox, time.Now, newMID), log)
 	dispatchCancelled := dispatchsubscribers.NewOrderCancelledSubscriber(
 		dispatchquery.NewGetConsignmentNoteByOrderHandler(dispatchRepo), dispatchcommand.NewCancelForOrderHandler(dispatchRepo, time.Now), log)
 	dispatchOutcome := dispatchsubscribers.NewDispatchOutcomeSubscriber(
@@ -139,8 +144,6 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 
 	// The dispatch saga (design X4E §2): Orders decides against its ledger, Inventory ships the hold against the
 	// confirmed items, and the answers settle the order and the note. Built the way cmd/worker builds them.
-	inventoryRequests := inventoryadapters.NewStockRequestRepository(pool, tx)
-	inventoryOutbox := inventoryadapters.NewOutboxEnqueuer()
 	shipBatches, shipLedger := batch.Repository(batches), inventorycommand.ReservationLedger(movements)
 	if opts.shipBatches != nil {
 		shipBatches = opts.shipBatches(shipBatches)
@@ -167,6 +170,10 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	handlers = append(handlers, inventorysubscribers.Handlers(reserve, release, nil, nil, shipStarted, nil, nil)...)
 	handlers = append(handlers, dispatchsubscribers.Handlers(dispatchPacked, dispatchCancelled)...)
 	handlers = append(handlers, dispatchsubscribers.DispatchOutcomeHandlers(dispatchOutcome)...)
+	handlers = append(handlers, dispatchsubscribers.OrderReopenedHandlers(dispatchsubscribers.NewOrderReopenedSubscriber(
+		dispatchcommand.NewWithdrawForReopenHandler(tx, dispatchRepo, dispatchReopens)))...)
+	// An order sent back to quotation waits for Inventory's release of its stock (apply credit plan 2 T8).
+	handlers = append(handlers, orderssubscribers.StockReleasedHandlers(orderssubscribers.NewStockReleasedSubscriber(orderscommand.NewStockReleasedHandler(orderRepo)))...)
 	handlers = append(handlers, orderssubscribers.DispatchSagaHandlers(ordersSaga)...)
 	handlers = append(handlers, orderssubscribers.ChequeTokenHandlers(chequeToken)...)
 	// The invoice's money step: an issued invoice opens its receivable under the customer's money lock (apply credit plan 2

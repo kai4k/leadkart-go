@@ -104,6 +104,12 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		now := h.now().UTC()
 		return h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
+			// An order with no invoice that is not packed was sent back to quotation (or cancelled) after the pack that
+			// asked for this invoice: nothing is issued. An invoiced order goes on to the one-invoice-per-order key, which
+			// answers invoice.ErrAlreadyExistsForOrder.
+			if o.InvoiceID() == "" && o.State() != order.StatePacked {
+				return false, fmt.Errorf("%w: the order is %s", order.ErrNotPacked, o.State())
+			}
 			if err := h.check(ctx, cmd, seller, o); err != nil {
 				return false, err
 			}

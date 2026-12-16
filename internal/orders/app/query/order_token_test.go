@@ -98,7 +98,7 @@ func TestOrderToken_AReceiptFromPendingToApplied(t *testing.T) {
 	want.Earmark, want.Stalled = "held", false
 	require.Equal(t, query.OrderTokenResult{Token: &want}, r.read(t), "held before the invoice: not applying")
 
-	require.NoError(t, r.order.Confirm(r.by, r.at))
+	require.NoError(t, r.order.Confirm(r.by, r.at, uuid.NewString()))
 	require.NoError(t, r.order.MarkPacked(r.by, r.at))
 	invoiceID := uuid.NewString()
 	require.NoError(t, r.order.AttachInvoice(invoiceID, r.by, r.at))
@@ -173,7 +173,7 @@ func TestOrderToken_AChequeLineIsReadFromThePayments(t *testing.T) {
 	want := query.OrderTokenView{Kind: "cheque_payment", PaymentID: paid.ID().String(), Number: "004701", AmountPaise: 25_000}
 	require.Equal(t, query.OrderTokenResult{Token: &want}, r.read(t))
 
-	require.NoError(t, r.order.Confirm(r.by, r.at))
+	require.NoError(t, r.order.Confirm(r.by, r.at, uuid.NewString()))
 	line(payment.KindChequeReturn)
 	want.AmountPaise = 0
 	require.Equal(t, query.OrderTokenResult{Token: &want}, r.read(t), "the ref is not live money")

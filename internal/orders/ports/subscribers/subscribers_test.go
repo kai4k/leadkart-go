@@ -138,7 +138,7 @@ func newFixture(t *testing.T) *fixture {
 	})
 	require.NoError(t, err)
 	require.NoError(t, o.RecordTokenPayment(f.actor, now()))
-	require.NoError(t, o.Confirm(f.actor, now()))
+	require.NoError(t, o.Confirm(f.actor, now(), uuid.NewString()))
 	require.NoError(t, o.MarkPacked(f.actor, now()))
 	o.PullEvents()
 	require.NoError(t, f.orders.Add(t.Context(), o))

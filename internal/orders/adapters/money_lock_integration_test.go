@@ -124,8 +124,10 @@ func (b moneyBooks) newOrder(lead string, steps ...func(*order.Order) error) *or
 }
 
 func (b moneyBooks) tokenPaid(o *order.Order) error { return o.RecordTokenPayment(b.actor, nowUTC()) }
-func (b moneyBooks) confirmed(o *order.Order) error { return o.Confirm(b.actor, nowUTC()) }
-func (b moneyBooks) packed(o *order.Order) error    { return o.MarkPacked(b.actor, nowUTC()) }
+func (b moneyBooks) confirmed(o *order.Order) error {
+	return o.Confirm(b.actor, nowUTC(), uuid.NewString())
+}
+func (b moneyBooks) packed(o *order.Order) error { return o.MarkPacked(b.actor, nowUTC()) }
 
 // invoiced stores a packed order of the customer and its invoice, the order moved to invoiced, as the issue does
 // (no receivable yet), and returns the order and the invoice.
@@ -447,7 +449,7 @@ func TestMoneyLock_ConfirmAndRefundOfOneCustomerNeverDeadlock(t *testing.T) {
 			o := b.newOrder(lead, b.tokenPaid)
 			confirm := func(uow pg.UnitOfWork) error {
 				_, err := command.NewConfirmOrderHandler(uow, adapters.NewOrderRepository(b.pool, b.tx), adapters.NewQuotationRepository(b.pool, b.tx),
-					adapters.NewPaymentRepository(b.pool, b.tx), b.receipts(), adapters.NewOutboxEnqueuer(), b.accounts(), b.accounts(), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now).
+					adapters.NewPaymentRepository(b.pool, b.tx), b.receipts(), adapters.NewOutboxEnqueuer(), b.accounts(), b.accounts(), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now, uuid.NewString).
 					Handle(b.ctx, command.ConfirmOrderCommand{TenantID: b.tid, OrderID: o.ID(), ConfirmedByMembership: b.actor})
 				return err
 			}
@@ -503,7 +505,7 @@ func TestMoneyLock_ConfirmAndTokenReceiptOfOneCustomerNeverDeadlock(t *testing.T
 			}
 			confirm := func(uow pg.UnitOfWork) error {
 				_, err := command.NewConfirmOrderHandler(uow, orders, adapters.NewQuotationRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx),
-					b.receipts(), adapters.NewOutboxEnqueuer(), b.accounts(), b.accounts(), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now).
+					b.receipts(), adapters.NewOutboxEnqueuer(), b.accounts(), b.accounts(), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now, uuid.NewString).
 					Handle(b.ctx, command.ConfirmOrderCommand{TenantID: b.tid, OrderID: a.ID(), ConfirmedByMembership: b.actor})
 				return err
 			}

@@ -421,6 +421,8 @@ func consignmentNoteToDto(v query.ConsignmentNoteView) ConsignmentNoteDto {
 		DispatchRequestedAt:   v.DispatchRequestedAt,
 		Stalled:               v.Stalled,
 		DispatchFailure:       dispatchFailureOf(v),
+		PackedAt:              v.PackedAt,
+		WithdrawnAt:           v.WithdrawnAt,
 		CreatedAt:             v.CreatedAt,
 		CreatedByMembershipID: v.CreatedByMembershipID,
 	}

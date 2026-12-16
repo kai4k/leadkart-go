@@ -594,24 +594,33 @@ func handleInvoiceOrder(log *slog.Logger, a app.Application) http.Handler {
 			TenantID: tid, OrderID: id, IssuedByMembership: actor,
 			Author: invoice.Issuer{MembershipID: issuer, OperatorPersonID: operator},
 		})
-		switch {
-		case err == nil:
-			answerOrderChildWrite(w, log, r, a, tid, id, "invoice order", http.StatusOK,
-				InvoiceOrderResponse{InvoiceID: res.InvoiceID.String(), NumberDisplay: res.NumberDisplay})
-		case completenesshttp.WriteProblem(w, err):
-			// the company, the buyer or a held batch misses a field invoicing needs (422 missing_field)
-		case errors.Is(err, order.ErrNotFound):
-			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
-		case errors.Is(err, invoice.ErrAlreadyExistsForOrder):
-			httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvoiceConflict, "")
-		case errors.Is(err, order.ErrStockExpired):
-			httpanswer.WriteProblem(w, http.StatusConflict, errCodeStockExpired, "the order holds stock past its printed expiry; cancel the order, or return the expired batch to the maker, instead of invoicing it")
-		case errors.Is(err, order.ErrInvalidTransition):
-			httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
-		default:
-			internal(w, log, r, "invoice order", err)
+		if err != nil {
+			mapInvoiceOrder(w, log, r, err)
+			return
 		}
+		answerOrderChildWrite(w, log, r, a, tid, id, "invoice order", http.StatusOK,
+			InvoiceOrderResponse{InvoiceID: res.InvoiceID.String(), NumberDisplay: res.NumberDisplay})
 	})
+}
+
+// mapInvoiceOrder maps a failed invoice of an order (err is never nil).
+func mapInvoiceOrder(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
+	switch {
+	case completenesshttp.WriteProblem(w, err):
+		// the company, the buyer or a held batch misses a field invoicing needs (422 missing_field)
+	case errors.Is(err, order.ErrNotFound):
+		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
+	case errors.Is(err, invoice.ErrAlreadyExistsForOrder):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvoiceConflict, "")
+	case errors.Is(err, order.ErrNotPacked):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderNotPacked, "the order is not packed: it was sent back to quotation or cancelled; pack it again to invoice it")
+	case errors.Is(err, order.ErrStockExpired):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeStockExpired, "the order holds stock past its printed expiry; cancel the order, or return the expired batch to the maker, instead of invoicing it")
+	case errors.Is(err, order.ErrInvalidTransition):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
+	default:
+		internal(w, log, r, "invoice order", err)
+	}
 }
 
 func handleCancelOrder(log *slog.Logger, a app.Application) http.Handler {

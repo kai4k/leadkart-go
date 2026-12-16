@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
@@ -104,6 +105,16 @@ type OrderView struct {
 	// payment), "" for none; the order read's token is read from them ([OrderTokenHandler]), never shown as they are.
 	TokenKind string
 	TokenID   string
+	// StockRelease is the stock release the order waits for after it went back to quotation (nil when none): it cannot
+	// be confirmed until Inventory answers (ADR 0086 §5: pending is visible, never timed out).
+	StockRelease *StockReleaseView
+}
+
+// StockReleaseView is an order's wait for Inventory to release its stock: asked at RequestedAt; Stalled once it has
+// waited [messaging.SagaStallAfter] (filled by the single read, which has a clock).
+type StockReleaseView struct {
+	RequestedAt time.Time
+	Stalled     bool
 }
 
 // QuotationView is the read projection of a Quotation aggregate (current
@@ -211,6 +222,7 @@ type GetOrderHandler struct {
 	leads     LeadSource
 	customers customerNames
 	members   MemberNameReader
+	now       func() time.Time
 }
 
 // NewGetOrderHandler wires the handler. leads answers who a lead is assigned to.
@@ -222,7 +234,7 @@ func NewGetOrderHandler(orders OrderLoader, leads LeadSource, opts ...Option) Ge
 		panic("query: NewGetOrderHandler leads required")
 	}
 	st := newSettings(opts)
-	return GetOrderHandler{orders: orders, leads: leads, customers: customerNames{st.customers}, members: st.members}
+	return GetOrderHandler{orders: orders, leads: leads, customers: customerNames{st.customers}, members: st.members, now: st.now}
 }
 
 // Handle returns the order read model or [ErrOrderNotFound].
@@ -242,6 +254,9 @@ func (h GetOrderHandler) Handle(ctx context.Context, q GetOrderQuery) (*OrderVie
 		return nil, ErrOrderNotFound
 	}
 	one := []OrderView{OrderViewOf(o)}
+	if r := one[0].StockRelease; r != nil {
+		r.Stalled = messaging.SagaStalled(true, r.RequestedAt, h.now())
+	}
 	if err := h.customers.nameOrders(ctx, q.TenantID, one); err != nil {
 		return nil, fmt.Errorf("orders get_order: %w", err)
 	}
@@ -437,7 +452,12 @@ func paymentViewOf(p *payment.Payment) PaymentView {
 func OrderViewOf(o *order.Order) OrderView {
 	overrideBy, overrideReason, overrideAt := o.CreditOverride()
 	ref, _ := o.TokenRef()
+	var release *StockReleaseView
+	if _, since := o.StockReleasePending(); since != nil {
+		release = &StockReleaseView{RequestedAt: *since}
+	}
 	return OrderView{
+		StockRelease:         release,
 		CreditTermsDays:      o.CreditTermsDays(),
 		CreditOverrideBy:     overrideBy.String(),
 		CreditOverrideReason: overrideReason,
