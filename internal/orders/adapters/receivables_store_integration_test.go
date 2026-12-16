@@ -125,8 +125,9 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 	require.NoError(t, err)
 	// Task 9 (review I1): each company also holds 5,000 opening receivables from its old books over the
 	// same customers (about 25 a customer): one in ten an opening credit (an advance received), one in ten
-	// paid, the rest open. Most customers then hold a credit, so the cover is read for the opening rows a
-	// page reaches (idx_orders_receivables_openings), and it must not cost the walk its index or add a sort.
+	// paid, the rest open. Most customers then hold a credit: each page row reads its customer's credit to apply
+	// (orders.customer_credit_to_apply_paise, after the LIMIT: a call per row, never part of the walk; its body is
+	// planned on its partial indexes by TestOrdersCreditToApply_ReadsThePartialIndexes in common/pg).
 	// One in five of each company's was imported without a number (lane OA): pages of them, so the gap list's walk is
 	// pinned where it matters (fewer than a page are read and sorted whole, as a short range is).
 	_, err = owner.Exec(t.Context(), `INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at,
@@ -188,8 +189,7 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 			if c.sorts {
 				bound = "" // the customer index holds no due date: the keyset filters the customer's rows
 			}
-			// the cover of the opening rows the page reaches: each through its customer's openings
-			requireIndexWalk(t, plan, c.index, bound, c.sorts, append([]string{"idx_orders_receivables_openings"}, c.also...)...)
+			requireIndexWalk(t, plan, c.index, bound, c.sorts, c.also...)
 		})
 	}
 }

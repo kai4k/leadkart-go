@@ -33,6 +33,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -122,6 +123,33 @@ func TestReceivableScan_AlertsAnOpeningBillOncePerTier(t *testing.T) {
 	require.Equal(t, 1, n, "overdue is a higher tier: alerted at once")
 }
 
+// The due-alert scan reads the stored settlement (plan 2 Task 11): an opening credit covers no bill until it is applied.
+// Opening bills of 600 and 800, both overdue, and an opening credit of 1,000: unapplied, the scan answers both bills
+// whole; applied 600 + 400, the 600 is cleared and skipped (no row), the 800 answered at 400.
+func TestReceivablesToAlert_SkipsWhatApplicationsCleared(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	ids := postOpenings(t, adapters.NewOpeningReceivableRepository(b.pool, b.tx), b.tid, lead,
+		openingAt{"2026-04-01", 60_000}, openingAt{"2026-05-10", 80_000}, openingAt{"2026-02-01", -100_000})
+	repo := adapters.NewReceivableScanRepository(b.pool, b.tx)
+	owed := func() map[string]int64 {
+		t.Helper()
+		got, err := repo.ListCandidates(t.Context(), uuid.MustParse(b.tid.String()), date(t, "2026-06-20"), nil, 50)
+		require.NoError(t, err)
+		out := map[string]int64{}
+		for _, c := range got {
+			out[c.OpeningReceivableID] = c.OutstandingPaise
+		}
+		return out
+	}
+	require.Equal(t, map[string]int64{ids[0].String(): 60_000, ids[1].String(): 80_000}, owed(), "unapplied, the credit clears nothing")
+
+	require.NoError(t, b.addApplications(lead, b.batch(lead, creditapplication.SourceOpening, ids[2].String(),
+		creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: ids[0].String(), AmountPaise: 60_000},
+		creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: ids[1].String(), AmountPaise: 40_000})))
+	require.Equal(t, map[string]int64{ids[1].String(): 40_000}, owed(), "the cleared bill is not a candidate; the other at what is left")
+}
+
 // An invoice a cheque in hand already covers raises no reminder alert and is not on the Home's
 // reminders: nobody is chased for money already handed over (RCV-M10).
 func TestReceivableScan_AnInvoiceCoveredByAChequeInHandIsNotChased(t *testing.T) {
@@ -183,8 +211,8 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
 	// Task 9 (review I1, preflight M4): the opening receivables of the old books are scanned too, 5,000 a
-	// company over the same customers (one in ten an opening credit, one in ten paid); the cover of each
-	// opening row the walk reaches reads its customer's openings in their index's order
+	// company over the same customers (one in ten an opening credit, one in ten paid); each row's outstanding is
+	// the stored one (plan 2 Task 11: no read-side cover)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at,
 			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
 		SELECT md5('rs' || (g % 5))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'OLD-' || g, now(),
@@ -216,9 +244,8 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(ctx))
 			require.NoError(t, err)
-			// the walk, the cover of the opening rows it reaches, and (lane OA round 1) the kind of an opening without
-			// a number, probed by the entry's key
-			require.Equal(t, []string{"idx_orders_receivables_openings", "idx_orders_receivables_tenant_open_due", "opening_receivables_pkey"}, pgtest.IndexNames(got), "%s %s plan reads another index:\n%s", tc.name, mode, got)
+			// the walk and (lane OA round 1) the kind of an opening without a number, probed by the entry's key
+			require.Equal(t, []string{"idx_orders_receivables_tenant_open_due", "opening_receivables_pkey"}, pgtest.IndexNames(got), "%s %s plan reads another index:\n%s", tc.name, mode, got)
 			require.NotContains(t, got, `"Node Type": "Sort"`, "%s %s plan sorts instead of walking the index in order:\n%s", tc.name, mode, got)
 			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s %s plan scans the table:\n%s", tc.name, mode, got)
 		}

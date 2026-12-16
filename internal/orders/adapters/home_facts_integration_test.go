@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
@@ -29,8 +30,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 )
 
 // seedPackedOrderAt persists an order that was confirmed and packed at the given instant.
@@ -241,7 +245,7 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 	// the rows, their pages and their statistics go back: a deleted row's page is still priced by the next plan gate
 	seeded := pgtest.Rows{Where: "tenant_id = $1::uuid OR tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)", Args: []any{tid.String()}}
 	var giveBack []pgtest.Rows
-	for _, table := range []string{"orders.target_plan_lines", "orders.target_plans", "orders.receivables", "orders.sales_ledger", "orders.payments", "orders.invoices", "orders.orders"} {
+	for _, table := range []string{"orders.target_plan_lines", "orders.target_plans", "orders.receivables", "orders.sales_ledger", "orders.receipts", "orders.payments", "orders.invoices", "orders.orders"} {
 		seeded.Table = table
 		giveBack = append(giveBack, seeded)
 	}
@@ -252,7 +256,8 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 	// The sales targets' tables are seeded too (every table a gated statement reads is the gate's own): they were once
 	// left out, and the target reads passed only while those tables had never been analysed (the 10-page default made
 	// their indexes cheapest); analysed empty, a Seq Scan of no pages won.
-	tailed := []string{"orders.orders", "orders.payments", "orders.target_plans", "orders.target_plan_lines"}
+	// The receipts are tailed like the payments (plan 2 Task 11: the Home's money arms read both).
+	tailed := []string{"orders.orders", "orders.payments", "orders.receipts", "orders.target_plans", "orders.target_plan_lines"}
 	for _, table := range tailed {
 		giveBack = append(giveBack, tail.Rows(table))
 	}
@@ -293,6 +298,15 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'full', 'upi', o.grand_total_paise, o.completed_at, o.completed_at, md5('gm')::uuid
 		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
 		   AND o.state = 'complete' AND o.number_seq % 7 <> 0`,
+		// plan 2 Task 11: the money of every seventh completed order came in as a receipt set against its invoice, on the day
+		// it completed (on the company's day), recorded then; one in five of those left some on account
+		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+		                              created_at, created_by_membership_id)
+		 SELECT gen_random_uuid(), o.tenant_id, o.number_seq, o.customer_lead_id, o.grand_total_paise, 'neft',
+		        (o.completed_at AT TIME ZONE 'UTC' + interval '5 hours 30 minutes')::date, CASE WHEN o.number_seq % 5 = 0 THEN 100 ELSE 0 END,
+		        o.completed_at, md5('gm')::uuid
+		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
+		   AND o.state = 'complete' AND o.number_seq % 7 = 0`,
 		`INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise, credited_paise, outstanding_paise, created_by_membership_id, due_on)
 		 SELECT i.tenant_id, i.id, i.order_id, o.customer_lead_id, i.number_display, i.issued_at, i.grand_total_paise,
 		        COALESCE(p.amount_paise, 0), 0, i.grand_total_paise - COALESCE(p.amount_paise, 0), md5('gm')::uuid, i.due_on
@@ -330,7 +344,7 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		_, err = owner.Exec(ctx, stmt, args...)
 		require.NoError(t, err, stmt)
 	}
-	for _, table := range []string{"orders.orders", "orders.payments", "orders.invoices", "orders.receivables", "orders.sales_ledger", "orders.target_plans", "orders.target_plan_lines"} {
+	for _, table := range []string{"orders.orders", "orders.payments", "orders.receipts", "orders.invoices", "orders.receivables", "orders.sales_ledger", "orders.target_plans", "orders.target_plan_lines"} {
 		_, err = owner.Exec(ctx, "ANALYZE "+table)
 		require.NoError(t, err)
 	}
@@ -391,6 +405,9 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 			"states": []string{"confirmed", "packed", "invoiced"}, "per_state": int32(4),
 			"today":         time.Date(newest.Year(), newest.Month(), newest.Day(), 0, 0, 0, 0, time.UTC),
 			"received_from": newest.AddDate(0, 0, -7), "received_to": newest, "day_zero": newest.AddDate(0, 0, -7),
+			// the receipts' window and the recent payments' day grid (plan 2 Task 11)
+			"received_on_from": newest.AddDate(0, 0, -7).Format(time.DateOnly), "received_on_to": newest.AddDate(0, 0, 1).Format(time.DateOnly),
+			"first_day": "2000-01-01",
 			// the sales targets' statements: the same month, a rep's own members, the plans of a few months
 			"from_at": monthFrom, "to_at": monthFrom.AddDate(0, 1, 0), "restrict_members": restricted, "member_ids": repLeads,
 			"product_ids": repLeads, "period_from": "2026-07", "period_to": "2026-09", "period": "2026-09",
@@ -422,6 +439,14 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		joins bool
 		// scopeBound: what the custom plan of a scope must also fix in every index condition
 		scopeBound string
+		// orderedArms: indexes an arm walks in the list's order under its own LIMIT (the scan's parent is the Limit: no
+		// Sort of the company's or the customer's rows)
+		orderedArms []string
+		// boundedSort: every Sort orders only rows a LIMIT bounded (the merge of the arms), never a table's rows
+		boundedSort bool
+		// customOnly: the reader plans the statement per call (JoinTxPgxTenantCustomPlans), so the gate plans the mode it
+		// ships
+		customOnly bool
 	}
 	month, byLead := []string{"idx_orders_orders_tenant_created"}, []string{"idx_orders_orders_tenant_lead_created"}
 	queue := []string{"idx_orders_orders_tenant_pipeline"}
@@ -435,33 +460,46 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 	bounds := map[string]string{
 		"idx_orders_orders_tenant_created": "(created_at >= ", "idx_orders_orders_tenant_lead_created": "(created_at >= ",
 		"idx_orders_orders_tenant_pipeline": "(state = ",
+		// the collections window: the payments' instants, the receipts' dates; a payment's order by its key
+		"idx_orders_payments_tenant_received": "(received_at >= ", "idx_orders_receipts_tenant_received": "(received_on >= ", "orders_pkey": "(id = ",
 	}
-	bounded := map[string]bool{"HomeOrderStateCounts": true, "HomeQueues": true, "HomeSalesBySeller": true, "HomeTopProducts": true}
+	bounded := map[string]bool{
+		"HomeOrderStateCounts": true, "HomeQueues": true, "HomeSalesBySeller": true, "HomeTopProducts": true, "HomeCollectedByDay": true,
+	}
 	gates := map[string][]gate{
 		"HomeOrderStateCounts": {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
 		// a queue is the company's orders in one asked state; a rep's, the scope's orders in that state (the
 		// custom plan fixes the leads in the index condition too, scopeBound): the live work, never the history
-		"HomeQueues":                {{indexes: queue}, {indexes: queue, restricted: true, scopeBound: "customer_lead_id = "}},
-		"HomeRecentOrders":          {{indexes: month, noSort: true}},
-		"HomeRecentOrdersOfLeads":   {{indexes: byLead, restricted: true}},
-		"HomeRecentPayments":        {{indexes: []string{"idx_orders_payments_tenant_received"}, noSort: true, joins: true}},
-		"HomeRecentPaymentsOfLeads": {{indexes: []string{"idx_orders_orders_tenant_lead_created", "idx_orders_payments_tenant_order_received"}, restricted: true, joins: true}},
-		"HomeTopProducts":           {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
-		"HomeSalesBySeller":         {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
+		"HomeQueues":              {{indexes: queue}, {indexes: queue, restricted: true, scopeBound: "customer_lead_id = "}},
+		"HomeRecentOrders":        {{indexes: month, noSort: true}},
+		"HomeRecentOrdersOfLeads": {{indexes: byLead, restricted: true}},
+		// plan 2 Task 11 (F28): the newest receipts and the newest payments, each arm walking its index in the list's order
+		// under its LIMIT, then one sort of at most 2 x row_limit rows; a payment's order is a key probe
+		"HomeRecentPayments": {{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received", "orders_pkey"},
+			orderedArms: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received"}, boundedSort: true}},
+		// a scope: per lead, its receipts walked in the list's order (idx_orders_receipts_customer_received)
+		"HomeRecentPaymentsOfLeads": {{indexes: []string{"idx_orders_orders_tenant_lead_created", "idx_orders_payments_tenant_order_received", "idx_orders_receipts_customer_received"},
+			restricted: true, joins: true, orderedArms: []string{"idx_orders_receipts_customer_received"}}},
+		"HomeTopProducts":   {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
+		"HomeSalesBySeller": {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
+		// bill-wise, at the stored outstanding (plan 2 Task 11): the open rows alone
+		// (a rep's scope: with the old books' openings in the table, the custom plan reads the scope's 40 customers
+		// through the customer index, bounded by the scope, rather than walking the company's open rows)
 		"HomeReceivablesTotals": {
-			// the cover: once per customer holding a credit, over that customer's openings (Task 9, review I1)
-			// (a rep's scope: with the old books' openings in the table, the custom plan reads the scope's 40 customers
-			// through the customer index, bounded by the scope, rather than walking the company's open rows; the
-			// bare read of the open rows makes the same choice, so it is the data, not the cover)
-			{indexes: []string{"idx_orders_receivables_tenant_open_due", "idx_orders_receivables_tenant_credits", "idx_orders_receivables_openings"}},
-			{indexes: []string{"idx_orders_receivables_customer", "idx_orders_receivables_tenant_credits", "idx_orders_receivables_openings"}, generic: []string{"idx_orders_receivables_tenant_open_due", "idx_orders_receivables_tenant_credits", "idx_orders_receivables_openings"}, restricted: true},
+			{indexes: []string{"idx_orders_receivables_tenant_open_due"}},
+			{indexes: []string{"idx_orders_receivables_customer"}, generic: []string{"idx_orders_receivables_tenant_open_due"}, restricted: true},
 		},
 		"HomeOverdueReceivables": {
-			// the cover of each opening row the walk reaches, through its customer's openings
-			{indexes: []string{"idx_orders_receivables_tenant_open_due", "idx_orders_receivables_openings"}, noSort: true},
-			{indexes: []string{"idx_orders_receivables_tenant_open_due", "idx_orders_receivables_openings"}, restricted: true, noSort: true},
+			{indexes: []string{"idx_orders_receivables_tenant_open_due"}, noSort: true},
+			{indexes: []string{"idx_orders_receivables_tenant_open_due"}, restricted: true, noSort: true},
 		},
-		"HomeCollectedByDay": {{indexes: []string{"idx_orders_payments_tenant_received"}, joins: true}, {indexes: []string{"idx_orders_payments_tenant_received"}, restricted: true, joins: true}},
+		// the payments by their instant and the receipts by their date (plan 2 Task 11), each a short range of its index (a
+		// scope also probes each payment's order by its key). Planned per call by the reader: a generic plan prices the
+		// company at a row and read the receipts through idx_orders_receipts_customer_received over the company's history.
+		"HomeCollectedByDay": {
+			{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received"}, customOnly: true},
+			{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received", "orders_pkey"}, restricted: true, customOnly: true},
+		},
 		"HomeOrderCustomers": {{indexes: []string{"orders_pkey"}}, {indexes: []string{"orders_pkey"}, restricted: true}},
 	}
 	// The ledger and sales-target statements: by the ledger's or the orders' own indexes, never a
@@ -496,6 +534,9 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 				"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(t.Context(), dbtx, args...) },
 				"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), dbtx, args...) },
 			} {
+				if g.customOnly && mode == "generic" {
+					continue
+				}
 				dbtx := begin()
 				got, err := plan(dbtx)
 				require.NoError(t, dbtx.Rollback(t.Context()))
@@ -528,6 +569,10 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 				if g.noSort {
 					require.NotContains(t, got, `"Node Type": "Sort"`, "%s sorts instead of walking its index in order:\n%s", what, got)
 				}
+				requireArmsWalkInOrder(t, got, what, g.orderedArms...)
+				if g.boundedSort {
+					requireSortsOnlyBoundedRows(t, got, what)
+				}
 				require.False(t, strings.Contains(got, `"Node Type": "Seq Scan"`), "%s seq-scans:\n%s", what, got)
 			}
 		}
@@ -559,11 +604,185 @@ func TestHomeCollectedByDay_SkipsATransfer(t *testing.T) {
 			got, err := facts.CollectedByDay(ctx, tenancy.ID(tid), r, from, to, 330)
 			require.NoError(t, err)
 			require.Equal(t, []homefacts.DayAmount{{Date: "2026-11-23", Paise: 500}}, got, name)
-			recent, err := facts.RecentPayments(ctx, tenancy.ID(tid), r, 10)
+			recent, err := facts.RecentPayments(ctx, tenancy.ID(tid), r, 10, 330)
 			require.NoError(t, err)
 			require.Len(t, recent, 1, name)
 			require.EqualValues(t, 500, recent[0].AmountPaise, name)
 			return nil
 		}))
 	}
+}
+
+// Home's collections count the money received (plan 2 Task 11): receipts by the day received (received_on, on the
+// business-day grid) and payments by their instant, as before: on 2026-11-23 a receipt of 5,000, a payment of 3,000 and
+// a cheque of 1,000 that came back make 7,000. A cancelled receipt is no money; an advance refund (700 of the receipt)
+// is not a collection either way; an order transfer (a transfer_out payment and its order_transfer receipt, 3,000)
+// moves money already counted and counts neither way. A receipt of another customer, a day earlier, is the company's
+// and outside the scope.
+func TestHomeCollectedByDay_CountsReceipts(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead, other := uuid.NewString(), uuid.NewString()
+	day := time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC)
+	start := expiry.DayStart(day, 330)
+	payments := adapters.NewPaymentRepository(b.pool, b.tx)
+	o, moved := b.newOrder(lead), b.newOrder(lead)
+
+	kept := b.newReceipt(lead, func(in *receipt.NewInput) { in.AmountPaise, in.ReceivedOn = 5_000, day })
+	b.addReceipt(kept)
+	addPayment(t, payments, b.tid, o.ID().String(), payment.KindFull, 3_000, start.Add(6*time.Hour))
+	addPayment(t, payments, b.tid, o.ID().String(), payment.KindChequeReturn, 1_000, start.Add(7*time.Hour))
+	gone := b.newReceipt(lead, func(in *receipt.NewInput) { in.AmountPaise, in.ReceivedOn = 2_000, day })
+	b.addReceipt(gone)
+	b.updateReceipt(gone, func(r *receipt.Receipt) error {
+		return r.Cancel("entered twice", creditapplication.Author{MembershipID: b.actor}, b.actor, receipt.ForOrder{}, nowUTC())
+	})
+	b.updateReceipt(kept, func(r *receipt.Receipt) error { return r.Refund(700, nowUTC()) })
+	refund, err := advancerefund.New(advancerefund.NewInput{ID: advancerefund.ID(uuid.NewString()), TenantID: b.tid, NumberSeq: nextDocSeq(),
+		CustomerLeadID: lead, ReceiptID: kept.ID(), AmountPaise: 700, Method: payment.MethodNEFT, PaidOn: day,
+		Author: creditapplication.Author{MembershipID: b.actor}, Now: nowUTC()})
+	require.NoError(t, err)
+	require.NoError(t, b.underMoneyLock(lead, func(ctx context.Context) error {
+		return adapters.NewAdvanceRefundRepository(b.pool, b.tx).Add(ctx, refund)
+	}))
+	out, err := payment.NewTransferOut(payment.NewInput{ID: payment.ID(uuid.NewString()), TenantID: b.tid, OrderID: moved.ID(), AmountPaise: 3_000,
+		ReceivedAt: start.Add(8 * time.Hour), RecordedAt: start.Add(8 * time.Hour), RecordedByMembership: b.actor})
+	require.NoError(t, err)
+	require.NoError(t, b.underMoneyLock(lead, func(ctx context.Context) error { return payments.Add(ctx, out) }))
+	transfer, err := receipt.NewTransfer(receipt.TransferInput{ID: receipt.ID(uuid.NewString()), TenantID: b.tid, NumberSeq: nextDocSeq(),
+		CustomerLeadID: lead, FromOrderID: moved.ID().String(), OrderNumber: "SO-0001", AmountPaise: 3_000, ReceivedOn: day, By: b.actor, Now: nowUTC()})
+	require.NoError(t, err)
+	b.addReceipt(transfer)
+	b.addReceipt(b.newReceipt(other, func(in *receipt.NewInput) { in.AmountPaise, in.ReceivedOn = 900, day.AddDate(0, 0, -1) }))
+
+	facts := adapters.NewHomeFacts(b.pool, b.tx)
+	from, to := expiry.DayStart(day.AddDate(0, 0, -3), 330), expiry.DayStart(day.AddDate(0, 0, 3), 330)
+	for name, c := range map[string]struct {
+		r    homefacts.LeadRestriction
+		want []homefacts.DayAmount
+	}{
+		"the company":        {homefacts.LeadRestriction{}, []homefacts.DayAmount{{Date: "2026-11-22", Paise: 900}, {Date: "2026-11-23", Paise: 7_000}}},
+		"a restricted scope": {homefacts.LeadRestriction{Restricted: true, LeadIDs: []string{lead}}, []homefacts.DayAmount{{Date: "2026-11-23", Paise: 7_000}}},
+	} {
+		got, err := facts.CollectedByDay(b.ctx, tenancy.ID(b.tid.String()), c.r, from, to, 330)
+		require.NoError(t, err)
+		require.Equal(t, c.want, got, name)
+	}
+}
+
+// Home's recent payments are the newest money received across receipts and payments, in one order (plan 2 Task 11,
+// F28): the business day (a receipt's received_on, a payment's received_at on the company's day), then the instant (a
+// receipt's created_at, a payment's received_at), then the id. A receipt recorded after its day shows the last second of
+// that day, so the list reads newest first. An order transfer (its receipt and its transfer_out) and a cancelled receipt
+// are not listed. The company and a restricted scope answer the same rows.
+func TestHomeRecentPayments_OneOrderAcrossReceiptsAndCheques(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	d1, d2, d3 := time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC)
+	at := func(day time.Time, h time.Duration) time.Time { return expiry.DayStart(day, 330).Add(h) }
+	payments := adapters.NewPaymentRepository(b.pool, b.tx)
+	o, moved := b.newOrder(lead), b.newOrder(lead)
+	receiptOn := func(amount int64, day, created time.Time) *receipt.Receipt {
+		r := b.newReceipt(lead, func(in *receipt.NewInput) { in.AmountPaise, in.ReceivedOn, in.Now = amount, day, created })
+		b.addReceipt(r)
+		return r
+	}
+
+	addPayment(t, payments, b.tid, o.ID().String(), payment.KindFull, 100, at(d1, 10*time.Hour))
+	late := receiptOn(200, d2, at(d3, 2*time.Hour)) // received on the 22nd, recorded on the 23rd
+	addPayment(t, payments, b.tid, o.ID().String(), payment.KindFull, 300, at(d2, 20*time.Hour))
+	newest := receiptOn(400, d3, at(d3, time.Hour))
+	gone := receiptOn(600, d3, at(d3, 4*time.Hour))
+	b.updateReceipt(gone, func(r *receipt.Receipt) error {
+		return r.Cancel("entered twice", creditapplication.Author{MembershipID: b.actor}, b.actor, receipt.ForOrder{}, nowUTC())
+	})
+	out, err := payment.NewTransferOut(payment.NewInput{ID: payment.ID(uuid.NewString()), TenantID: b.tid, OrderID: moved.ID(), AmountPaise: 500,
+		ReceivedAt: at(d3, 3*time.Hour), RecordedAt: at(d3, 3*time.Hour), RecordedByMembership: b.actor})
+	require.NoError(t, err)
+	require.NoError(t, b.underMoneyLock(lead, func(ctx context.Context) error { return payments.Add(ctx, out) }))
+	transfer, err := receipt.NewTransfer(receipt.TransferInput{ID: receipt.ID(uuid.NewString()), TenantID: b.tid, NumberSeq: nextDocSeq(),
+		CustomerLeadID: lead, FromOrderID: moved.ID().String(), OrderNumber: "SO-0001", AmountPaise: 500, ReceivedOn: d3, By: b.actor, Now: at(d3, 3*time.Hour)})
+	require.NoError(t, err)
+	b.addReceipt(transfer)
+
+	facts := adapters.NewHomeFacts(b.pool, b.tx)
+	for name, r := range map[string]homefacts.LeadRestriction{"the company": {}, "a restricted scope": {Restricted: true, LeadIDs: []string{lead}}} {
+		got, err := facts.RecentPayments(b.ctx, tenancy.ID(b.tid.String()), r, 10, 330)
+		require.NoError(t, err)
+		type row struct {
+			id     string
+			amount int64
+			at     time.Time
+		}
+		rows := make([]row, 0, len(got))
+		for _, p := range got {
+			require.Equal(t, lead, p.CustomerLeadID, name)
+			rows = append(rows, row{p.ID, p.AmountPaise, p.At.UTC()})
+		}
+		require.Len(t, rows, 4, name)
+		require.Equal(t, row{newest.ID().String(), 400, at(d3, time.Hour)}, rows[0], name)
+		require.Equal(t, row{late.ID().String(), 200, at(d3, -time.Second)}, rows[1], "%s: recorded a day late, it shows the end of its day", name)
+		require.Equal(t, []int64{300, 100}, []int64{rows[2].amount, rows[3].amount}, name)
+		require.Equal(t, []time.Time{at(d2, 20*time.Hour), at(d1, 10*time.Hour)}, []time.Time{rows[2].at, rows[3].at}, name)
+		for i := 1; i < len(rows); i++ {
+			require.False(t, rows[i].at.After(rows[i-1].at), "%s: newest first", name)
+		}
+	}
+	// the list is cut at the limit after the merge: the newest two across both arms
+	two, err := facts.RecentPayments(b.ctx, tenancy.ID(b.tid.String()), homefacts.LeadRestriction{}, 2, 330)
+	require.NoError(t, err)
+	require.Len(t, two, 2)
+	require.Equal(t, []string{newest.ID().String(), late.ID().String()}, []string{two[0].ID, two[1].ID})
+}
+
+// requireArmsWalkInOrder requires each index to be read by a scan directly under a Limit: the arm walks the index in
+// the order it answers in and stops at its LIMIT, with no Sort of the rows it passes.
+func requireArmsWalkInOrder(t *testing.T, plan, what string, indexes ...string) {
+	t.Helper()
+	for _, index := range indexes {
+		found := false
+		var visit func(n, parent pgtest.PlanNode)
+		visit = func(n, parent pgtest.PlanNode) {
+			if n.IndexName == index {
+				found = true
+				require.Equal(t, "Limit", parent.NodeType, "%s reads %s under a %s, not as an ordered walk under its LIMIT:\n%s", what, index, parent.NodeType, plan)
+			}
+			for _, c := range n.Plans {
+				visit(c, n)
+			}
+		}
+		visit(pgtest.ParsePlan(t, plan), pgtest.PlanNode{})
+		require.True(t, found, "%s does not read %s:\n%s", what, index, plan)
+	}
+}
+
+// requireSortsOnlyBoundedRows requires every Sort to order rows a LIMIT bounded: beneath it, each table read is under a
+// Limit, or is a key probe on the inner side of a nested loop whose outer side is so bounded.
+func requireSortsOnlyBoundedRows(t *testing.T, plan, what string) {
+	t.Helper()
+	var bounded func(n pgtest.PlanNode) bool
+	bounded = func(n pgtest.PlanNode) bool {
+		switch {
+		case n.NodeType == "Limit":
+			return true
+		case n.NodeType == "Nested Loop" && len(n.Plans) == 2:
+			inner := n.Plans[1]
+			probe := strings.HasPrefix(inner.NodeType, "Index") && inner.IndexCond != ""
+			return bounded(n.Plans[0]) && (probe || bounded(inner))
+		case n.Relation != "":
+			return false
+		}
+		for _, c := range n.Plans {
+			if !bounded(c) {
+				return false
+			}
+		}
+		return true
+	}
+	pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+		if strings.Contains(n.NodeType, "Sort") {
+			for _, c := range n.Plans {
+				require.True(t, bounded(c), "%s sorts rows no LIMIT bounds:\n%s", what, plan)
+			}
+		}
+	})
 }

@@ -81,7 +81,7 @@ func TestE2E_CustomerAccount_SetReadAndWhoMay(t *testing.T) {
 		return page
 	}
 	if page := listOf(owner.AccessToken); len(page.Items) != 1 || page.Items[0].CustomerLeadID != lead || page.Items[0].EffectiveTermsDays != 60 ||
-		page.Items[0].Version != 1 || page.Items[0].OutstandingPaise != 0 || page.Items[0].OldestDueOn != nil {
+		page.Items[0].Version != 1 || page.Items[0].OutstandingPaise != 0 || page.Items[0].CreditToApplyPaise != 0 || page.Items[0].OldestDueOn != nil {
 		t.Errorf("owner's customers: %+v", page.Items)
 	}
 	if page := listOf(repTok); page.Items == nil || len(page.Items) != 0 {

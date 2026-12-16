@@ -452,8 +452,8 @@ type TaxLineDto struct {
 // with its due date and the due status derived on the company's business date. Only status
 // `overdue` is red. The document is an invoice (invoice_id and order_id set) or an opening receivable
 // (opening_receivable_id set; invoice_number is the old books' bill number, empty for a difference).
-// outstanding_paise is what is left after credit_applied_paise, the part an opening receivable's
-// customer's opening credits cover (preflight m16; 0 for an invoice).
+// outstanding_paise is the stored settlement, already net of credit_applied_paise, the customer credit applied to
+// the bill by applications (plan 2 Task 11).
 // customer_phone_e164 is absent for a customer imported without a phone (workbook importer).
 type ReceivableDto struct {
 	DocumentKind        string     `json:"document_kind"`
@@ -482,9 +482,8 @@ type ReceivableDto struct {
 }
 
 // OpeningReceivableDto is one opening receivable (GET /orders/opening-receivables/{id}): what the customer
-// owed at the cut-over, from the old books, with what was received since and what is still owed after
-// the cover of the customer's opening credits (credit_applied_paise, preflight m16) and the due status on
-// the business date. A credit (open_paise < 0) has no bucket: it is never aged.
+// owed at the cut-over, from the old books, with what was received since, the customer credit applied to it
+// (credit_applied_paise), what is still owed net of it and the due status on the business date. A credit (open_paise < 0) has no bucket: it is never aged.
 // customer_phone_e164 is absent for a customer imported without a phone (workbook importer). missing_fields
 // names a bill imported without its number (bill_number; PATCH fills it once). An on-account receipt's status
 // is on_account: a credit, never due and never paid.

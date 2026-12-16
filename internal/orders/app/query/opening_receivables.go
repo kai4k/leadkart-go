@@ -16,8 +16,8 @@ import (
 )
 
 // OpeningFigures is an opening receivable's receivable as the projection keeps it: what was received
-// against it and what is still owed, and the part of that the customer's opening credits cover,
-// read-side, oldest first (preflight m16).
+// against it, what is still owed (the stored outstanding, net of the applications: plan 2 Task 11) and the
+// customer credit applied to it (its applied_in).
 type OpeningFigures struct {
 	ReceivedPaise      int64
 	OutstandingPaise   int64
@@ -45,7 +45,7 @@ type OpeningReceivableView struct {
 	BillAmountPaise   *int64
 	OpenPaise         int64
 	ReceivedPaise     int64
-	// CreditAppliedPaise is what the customer's opening credits cover; OutstandingPaise what is left.
+	// CreditAppliedPaise is the customer credit applied to it; OutstandingPaise what is still owed, net of it.
 	CreditAppliedPaise int64
 	OutstandingPaise   int64
 	ImportID           string
@@ -108,7 +108,7 @@ func (h GetOpeningReceivableHandler) Handle(ctx context.Context, q GetOpeningRec
 	if err != nil {
 		return OpeningReceivableView{}, fmt.Errorf("orders get_opening_receivable: %w", err)
 	}
-	owed := f.OutstandingPaise - f.CreditAppliedPaise
+	owed := f.OutstandingPaise
 	v := OpeningReceivableView{
 		ID: o.ID().String(), CustomerLeadID: o.CustomerLeadID(), Kind: string(o.Kind()), Number: o.Number(),
 		BillDate: o.BillDate(), DueOn: o.DueOn(), TermsDays: o.TermsDays(), BillAmountPaise: o.BillAmountPaise(),

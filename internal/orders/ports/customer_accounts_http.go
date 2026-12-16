@@ -51,9 +51,11 @@ type CustomerAccountDto struct {
 // open due date) and their account (a null terms_days / limit_paise = the company default; version 0 =
 // never set; hold auto|on|off). The credit state and the unbilled exposure are on the single read.
 type CustomerAccountRowDto struct {
-	CustomerLeadID      string  `json:"customer_lead_id"`
-	CustomerName        string  `json:"customer_name"`
+	CustomerLeadID string `json:"customer_lead_id"`
+	CustomerName   string `json:"customer_name"`
+	// OutstandingPaise is the net balance: open bills less the credit to apply (negative: in credit).
 	OutstandingPaise    int64   `json:"outstanding_paise"`
+	CreditToApplyPaise  int64   `json:"credit_to_apply_paise"`
 	OverduePaise        int64   `json:"overdue_paise"`
 	OldestDueOn         *string `json:"oldest_due_on"`
 	TermsDays           *int    `json:"terms_days"`
@@ -125,8 +127,9 @@ func handleListCustomerAccounts(log *slog.Logger, a app.Application) http.Handle
 		out := ListCustomerAccountsResponse{Items: make([]CustomerAccountRowDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, CustomerAccountRowDto{
-				CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, OutstandingPaise: v.OutstandingPaise, OverduePaise: v.OverduePaise,
-				OldestDueOn: dateStr(v.OldestDueOn), TermsDays: v.TermsDays, EffectiveTermsDays: v.EffectiveTermsDays,
+				CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, OutstandingPaise: v.OutstandingPaise, CreditToApplyPaise: v.CreditToApplyPaise,
+				OverduePaise: v.OverduePaise,
+				OldestDueOn:  dateStr(v.OldestDueOn), TermsDays: v.TermsDays, EffectiveTermsDays: v.EffectiveTermsDays,
 				LimitPaise: v.LimitPaise, EffectiveLimitPaise: v.EffectiveLimitPaise, Hold: v.Hold, HoldReason: v.HoldReason, Version: v.Version,
 			})
 		}

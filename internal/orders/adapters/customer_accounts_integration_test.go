@@ -9,6 +9,8 @@ package adapters_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -33,11 +35,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -178,8 +182,55 @@ func TestCustomerAccounts_ListOwingFirstThenAccountsOnly(t *testing.T) {
 	require.Equal(t, quiet, scoped[0].CustomerLeadID)
 }
 
+// The customers list shows each customer's net balance and its credit to apply (plan 2 Task 11, F20): the open bills
+// gross (overdue and the oldest due date bill-wise) less what stands to the customer's credit and is not yet applied.
+// A customer who holds only an advance (a receipt on account) is listed, in credit; a receipt kept for an order (its
+// token, pending) and a cancelled receipt are no credit, so a customer with only those is not listed. A lead scope
+// narrows the credit arms too.
+func TestCustomerAccountsList_NetBalanceAndCreditToApply(t *testing.T) {
+	b := newMoneyBooks(t)
+	owing, advance, earmarked, cancelled := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	postOpenings(t, adapters.NewOpeningReceivableRepository(b.pool, b.tx), b.tid, owing, openingAt{"2026-05-10", 80_000})
+	b.addReceipt(b.newReceipt(owing, func(in *receipt.NewInput) { in.AmountPaise = 30_000 }))
+	b.addReceipt(b.newReceipt(advance, func(in *receipt.NewInput) { in.AmountPaise = 5_000 }))
+	o := b.newOrder(earmarked)
+	b.addReceipt(b.newReceipt(earmarked, func(in *receipt.NewInput) { in.OrderID = o.ID().String() }))
+	gone := b.newReceipt(cancelled, nil)
+	b.addReceipt(gone)
+	b.updateReceipt(gone, func(r *receipt.Receipt) error {
+		return r.Cancel("entered twice", creditapplication.Author{MembershipID: b.actor}, b.actor, receipt.ForOrder{}, nowUTC())
+	})
+	today := date(t, "2026-06-20")
+
+	rows, err := b.accounts().ListAccounts(b.ctx, b.tid, query.CustomerAccountFilter{OverdueBefore: today}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 2, "the owing customer and the one in credit; no credit is a pending token or a cancelled receipt")
+	require.Equal(t, owing, rows[0].CustomerLeadID)
+	require.Equal(t, int64(80_000-30_000), rows[0].OutstandingPaise, "the open bills less the credit to apply")
+	require.Equal(t, int64(30_000), rows[0].CreditToApplyPaise)
+	require.Equal(t, int64(80_000), rows[0].OverduePaise, "bill-wise: an unapplied advance clears no bill")
+	require.Equal(t, "2026-05-10", rows[0].OldestDueOn.Format(time.DateOnly))
+	require.Equal(t, advance, rows[1].CustomerLeadID, "who owes nothing sorts last")
+	require.Equal(t, int64(-5_000), rows[1].OutstandingPaise)
+	require.Equal(t, int64(5_000), rows[1].CreditToApplyPaise)
+	require.Zero(t, rows[1].OverduePaise)
+	require.Nil(t, rows[1].OldestDueOn)
+
+	scoped, err := b.accounts().ListAccounts(b.ctx, b.tid, query.CustomerAccountFilter{RestrictToLeads: true, LeadIDs: []string{advance, earmarked}, OverdueBefore: today},
+		pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, scoped, 1)
+	require.Equal(t, advance, scoped[0].CustomerLeadID)
+	require.Equal(t, int64(5_000), scoped[0].CreditToApplyPaise)
+}
+
 // The customers list aggregates the company's OPEN receivables only (the partial open-due index), never
-// its invoice history, and reads the accounts by key: no Seq Scan under a custom or a generic plan.
+// its invoice history, and reads the accounts by key: no Seq Scan under a custom or a generic plan. The customers who
+// hold credit come from the two partial credit indexes (F20): receipts with money on account
+// (idx_orders_receipts_customer_on_account) and receivables below zero (idx_orders_receivables_tenant_credits). Each
+// page row's credit to apply is orders.customer_credit_to_apply_paise, called after the LIMIT; a SQL function with
+// sub-selects is never inlined, so its body is planned here too, on this gate's statistics: both arms on their partial
+// indexes, fixing the company and the customer.
 func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
@@ -188,9 +239,13 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 	seeded := "tenant_id IN (SELECT md5('ca' || g)::uuid FROM generate_series(0, 4) g)"
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row of
 	// each table, copied from company 0
+	tables := []string{"orders.receivables", "orders.customer_accounts", "orders.receipts"}
 	tail := pgtest.Tail{Seed: "ca", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ca", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receivables", Where: seeded}, tail.Rows("orders.receivables"),
-		pgtest.Rows{Table: "orders.customer_accounts", Where: seeded}, tail.Rows("orders.customer_accounts"))
+	var giveBack []pgtest.Rows
+	for _, table := range tables {
+		giveBack = append(giveBack, pgtest.Rows{Table: table, Where: seeded}, tail.Rows(table))
+	}
+	sharedPG.GiveBack(t, giveBack...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
@@ -200,7 +255,7 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
 	// Task 9 (review I1): 5,000 opening receivables a company from its old books over the same customers,
-	// one in ten an opening credit, one in ten paid: the cover is computed once per customer holding a credit
+	// one in ten an opening credit, one in ten paid
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at,
 			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
 		SELECT md5('ca' || (g % 5))::uuid, gen_random_uuid(), md5('cal' || (g % 4000))::uuid, 'OLD-' || g, now(),
@@ -208,34 +263,67 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 		       CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + (g % 90) - 60
 		FROM generate_series(1, 25000) g`)
 	require.NoError(t, err)
+	// 6,000 receipts a company over the same customers: one in ten with money on account, one in fifty cancelled, one in
+	// fifty pending or held for an order (whole), the rest set against bills
+	_, err = owner.Exec(ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
+			on_account_paise, order_id, earmark, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id)
+		SELECT gen_random_uuid(), md5('ca' || (g % 5))::uuid, g, md5('cal' || (g % 4000))::uuid, 100, 'neft', current_date - (g % 300),
+		       CASE WHEN g % 10 = 0 OR g % 50 = 7 OR g % 50 IN (3, 28) THEN 100 ELSE 0 END,
+		       CASE WHEN g % 50 IN (3, 28) THEN gen_random_uuid() END,
+		       CASE WHEN g % 50 = 3 THEN 'held' WHEN g % 50 = 28 THEN 'pending' ELSE 'none' END,
+		       now() - (g || ' minutes')::interval, gen_random_uuid(),
+		       CASE WHEN g % 50 = 7 THEN now() END, CASE WHEN g % 50 = 7 THEN 'keyed twice' ELSE '' END, CASE WHEN g % 50 = 7 THEN gen_random_uuid() END
+		FROM generate_series(1, 30000) g`)
+	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.customer_accounts (tenant_id, customer_lead_id, terms_days, hold, version,
 			created_by_membership_id, updated_by_membership_id, updated_at)
 		SELECT md5('ca' || (g % 5))::uuid, md5('cal' || g)::uuid, 30, 'auto', 1, gen_random_uuid(), gen_random_uuid(), now()
 		FROM generate_series(1, 2000) g`)
 	require.NoError(t, err)
-	pgtest.SeedTail(t, owner, tail, "orders.receivables", "orders.customer_accounts") // and analysed
-	var tid string
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ca1')::uuid::text`).Scan(&tid))
+	pgtest.SeedTail(t, owner, tail, tables...) // and analysed
+	var tid, customer, body string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ca1')::uuid::text, md5('cal1')::uuid::text`).Scan(&tid, &customer))
+	require.NoError(t, owner.QueryRow(ctx, `SELECT prosrc FROM pg_proc WHERE oid = 'orders.customer_credit_to_apply_paise(uuid, uuid)'::regprocedure`).Scan(&body))
+	body = regexp.MustCompile(`\bp_tenant\b`).ReplaceAllString(body, "$$1::uuid")
+	body = regexp.MustCompile(`\bp_customer\b`).ReplaceAllString(body, "$$2::uuid")
+	credit := pgtest.Statement{SQL: body}
+	for mode, plan := range credit.PlanBoth(t, ordersPool(t), tid, tid, customer) {
+		require.Equal(t, []string{"idx_orders_receipts_customer_on_account", "idx_orders_receivables_tenant_credits"}, pgtest.IndexNames(plan),
+			"%s plan: the credit to apply reads another index:\n%s", mode, plan)
+		require.NotContains(t, plan, `"Node Type": "Seq Scan"`, "%s plan: the credit to apply scans a table:\n%s", mode, plan)
+	}
 
 	st := pgtest.ShippedStatement(t, "sql/customer_accounts.sql", "ListCustomerAccountsPage")
-	args := st.Args(t, nil, map[string]any{"tenant_id": tid, "overdue_before": "2027-01-01", "restrict_leads": false, "lead_ids": []string{},
-		"cursor_due_on": "0001-01-01", "cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51})
-	for mode, plan := range map[string]func(pgx.Tx) (string, error){
-		"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
-		"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
-	} {
-		dbtx, err := ordersPool(t).Begin(ctx)
-		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, dbtx, tid)
-		got, err := plan(dbtx)
-		require.NoError(t, dbtx.Rollback(ctx))
-		require.NoError(t, err)
-		names := pgtest.IndexNames(got)
-		require.Contains(t, names, "idx_orders_receivables_tenant_open_due", "%s plan: the open receivables read another index:\n%s", mode, got)
-		require.Contains(t, names, "customer_accounts_pkey", "%s plan: the accounts are not read by key:\n%s", mode, got)
-		require.Contains(t, names, "idx_orders_receivables_tenant_credits", "%s plan: the customers holding a credit are not read by its index:\n%s", mode, got)
-		require.Contains(t, names, "idx_orders_receivables_openings", "%s plan: the cover does not read the customers' openings by its index:\n%s", mode, got)
-		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans a table:\n%s", mode, got)
+	for _, restricted := range []bool{false, true} {
+		leads := []string{}
+		if restricted { // a rep's scope: 40 of the company's customers
+			rows, err := owner.Query(ctx, `SELECT md5('cal' || (1 + 5 * k))::uuid::text FROM generate_series(0, 39) k`)
+			require.NoError(t, err)
+			leads, err = pgx.CollectRows(rows, pgx.RowTo[string])
+			require.NoError(t, err)
+		}
+		args := st.Args(t, nil, map[string]any{"tenant_id": tid, "overdue_before": "2027-01-01", "restrict_leads": restricted, "lead_ids": leads,
+			"cursor_due_on": "0001-01-01", "cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51})
+		for mode, plan := range map[string]func(pgx.Tx) (string, error){
+			"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
+			"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
+		} {
+			what := fmt.Sprintf("%s plan (restricted=%v)", mode, restricted)
+			dbtx, err := ordersPool(t).Begin(ctx)
+			require.NoError(t, err)
+			rlstest.SetSessionTenant(t, ctx, dbtx, tid)
+			got, err := plan(dbtx)
+			require.NoError(t, dbtx.Rollback(ctx))
+			require.NoError(t, err)
+			names := pgtest.IndexNames(got)
+			require.Contains(t, names, "customer_accounts_pkey", "%s: the accounts are not read by key:\n%s", what, got)
+			require.Contains(t, names, "idx_orders_receivables_tenant_credits", "%s: the customers holding a credit receivable are not read by its index:\n%s", what, got)
+			require.Contains(t, names, "idx_orders_receipts_customer_on_account", "%s: the customers with money on account are not read by its index:\n%s", what, got)
+			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s scans a table:\n%s", what, got)
+			if !restricted {
+				require.Contains(t, names, "idx_orders_receivables_tenant_open_due", "%s: the open receivables read another index:\n%s", what, got)
+			}
+		}
 	}
 }
 
@@ -364,7 +452,7 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
 	// Task 9 (review I1): 5,000 opening receivables a company from its old books over the same customers,
-	// one in ten an opening credit, one in ten paid: the cover is computed once per customer holding a credit
+	// one in ten an opening credit, one in ten paid: the open ones are read with the invoices, by the customer index
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at,
 			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
 		SELECT md5('ce' || (g % 5))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'OLD-' || g, now(),
@@ -422,7 +510,6 @@ func TestCustomerExposure_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T)
 		names := pgtest.IndexNames(got)
 		require.Contains(t, names, "idx_orders_receivables_customer", "%s plan: the receivables part reads another index:\n%s", mode, got)
 		require.Contains(t, names, "idx_orders_orders_customer_unbilled", "%s plan: the unbilled-orders part reads another index:\n%s", mode, got)
-		require.Contains(t, names, "idx_orders_receivables_openings", "%s plan: the cover does not read the customer's openings by its index:\n%s", mode, got)
 		// the awaiting-receivable arm (task 3 review M2): the open window by its own partial index, never the customer's whole
 		// order history by the lead index
 		require.Contains(t, names, "idx_orders_orders_customer_invoicing", "%s plan: the awaiting-receivable arm is not bounded to the open window:\n%s", mode, got)

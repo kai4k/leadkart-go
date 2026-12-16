@@ -5,15 +5,14 @@
 
 -- name: ListReceivablesPage :many
 -- Open receivables (outstanding > 0), invoices and opening receivables alike (migration 20261210040001),
--- oldest due date first. A credit (outstanding < 0) is never listed or aged; it covers its customer's open
--- opening receivables oldest first, read-side (preflight m16, orders.opening_cover): a row's
--- outstanding_paise is what is left after that cover (credit_applied_paise), and a row the cover clears is
--- not listed. The cover is read for the opening rows the walk reaches, each through its customer's
--- openings (idx_orders_receivables_openings); OFFSET 0 keeps the lateral subquery whole, so its
--- document_kind test gates it (an invoice row reads nothing) instead of filtering the joined rows. Keyset on (due_on, document_id) through
--- idx_orders_receivables_tenant_open_due; the first page binds the low sentinel (-infinity, the nil uuid),
--- so the keyset is always a row comparison the walk starts from. The lead scope is bound as a uuid array
--- (restrict_leads false = the whole company). missing_bill_number narrows to the opening bills imported
+-- oldest due date first. A row's outstanding_paise is the stored settlement (plan 2 Task 11): what the bill owes net
+-- of the credit applied to it (applied_in_paise) and of its own credit used (applied_out_paise); a credit
+-- (outstanding < 0) is never listed or aged, and covers a bill only once it is applied. Each page row answers its
+-- customer's credit to apply (orders.customer_credit_to_apply_paise: receipts on account and receivables below zero,
+-- each through its partial index), called on the page after the LIMIT, never on the rows the walk passes. Keyset on
+-- (due_on, document_id) through idx_orders_receivables_tenant_open_due; the first page binds the low sentinel
+-- (-infinity, the nil uuid), so the keyset is always a row comparison the walk starts from. The lead scope is bound as a
+-- uuid array (restrict_leads false = the whole company). missing_bill_number narrows to the opening bills imported
 -- without a number (?missing=bill_number, lane OA round 1): an open opening row with no number whose entry is a
 -- bill (a difference has none to miss), walked in order through idx_orders_receivables_opening_no_number
 -- (review N-2: the cost is the numberless openings', never the whole book's) and read by the entry's primary
@@ -23,29 +22,28 @@
 -- planner on the ordered walk where an equality's 0.5% default would read every numberless row and sort. The
 -- filters are catch-all arms, so the reader plans it custom (pg.Transactor.JoinTxPgxTenantCustomPlans;
 -- EXPLAIN-gated per filter shape, openings and credits seeded).
-SELECT r.document_kind, r.document_id, r.invoice_id, r.order_id, r.opening_receivable_id, r.customer_lead_id, r.invoice_number,
-       r.issued_at, r.due_on, r.billed_paise, r.received_paise, r.credited_paise, r.written_off_paise, r.charges_paise,
-       (r.outstanding_paise - COALESCE(c.applied_paise, 0))::bigint AS outstanding_paise,
-       COALESCE(c.applied_paise, 0)::bigint AS credit_applied_paise, r.in_cheques_paise, r.last_reminded_at
-FROM   orders.receivables r
-LEFT   JOIN LATERAL (
-         SELECT oc.applied_paise FROM orders.opening_cover(r.tenant_id, r.customer_lead_id) AS oc(document_id, applied_paise)
-         WHERE  r.document_kind = 'opening' AND oc.document_id = r.document_id
-         OFFSET 0) c ON true
-WHERE  r.tenant_id         = sqlc.arg('tenant_id')
-AND    r.outstanding_paise >= 1
-AND    r.outstanding_paise - COALESCE(c.applied_paise, 0) >= 1
-AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
-AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR r.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
-AND    (sqlc.narg('due_from')::date IS NULL OR r.due_on >= sqlc.narg('due_from')::date)
-AND    (sqlc.narg('due_to')::date   IS NULL OR r.due_on <= sqlc.narg('due_to')::date)
-AND    (NOT sqlc.arg('missing_bill_number')::boolean
-        OR (r.document_kind = 'opening' AND r.invoice_number = ''
-            AND (SELECT o.kind FROM orders.opening_receivables o
-                 WHERE o.id = r.opening_receivable_id AND o.tenant_id = r.tenant_id) <> 'difference'))
-AND    (r.due_on, r.document_id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid)
-ORDER  BY r.due_on, r.document_id
-LIMIT  sqlc.arg('row_limit');
+SELECT p.document_kind, p.document_id, p.invoice_id, p.order_id, p.opening_receivable_id, p.customer_lead_id, p.invoice_number,
+       p.issued_at, p.due_on, p.billed_paise, p.received_paise, p.credited_paise, p.written_off_paise, p.charges_paise,
+       p.outstanding_paise, p.applied_in_paise, p.applied_out_paise, p.in_cheques_paise, p.last_reminded_at,
+       orders.customer_credit_to_apply_paise(p.tenant_id, p.customer_lead_id)::bigint AS customer_credit_to_apply_paise
+FROM   (SELECT r.tenant_id, r.document_kind, r.document_id, r.invoice_id, r.order_id, r.opening_receivable_id, r.customer_lead_id,
+               r.invoice_number, r.issued_at, r.due_on, r.billed_paise, r.received_paise, r.credited_paise, r.written_off_paise,
+               r.charges_paise, r.outstanding_paise, r.applied_in_paise, r.applied_out_paise, r.in_cheques_paise, r.last_reminded_at
+        FROM   orders.receivables r
+        WHERE  r.tenant_id         = sqlc.arg('tenant_id')
+        AND    r.outstanding_paise >= 1
+        AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+        AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR r.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+        AND    (sqlc.narg('due_from')::date IS NULL OR r.due_on >= sqlc.narg('due_from')::date)
+        AND    (sqlc.narg('due_to')::date   IS NULL OR r.due_on <= sqlc.narg('due_to')::date)
+        AND    (NOT sqlc.arg('missing_bill_number')::boolean
+                OR (r.document_kind = 'opening' AND r.invoice_number = ''
+                    AND (SELECT o.kind FROM orders.opening_receivables o
+                         WHERE o.id = r.opening_receivable_id AND o.tenant_id = r.tenant_id) <> 'difference'))
+        AND    (r.due_on, r.document_id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid)
+        ORDER  BY r.due_on, r.document_id
+        LIMIT  sqlc.arg('row_limit')) p
+ORDER  BY p.due_on, p.document_id;
 
 -- name: GetReceivable :one
 SELECT invoice_id, order_id, customer_lead_id, invoice_number, issued_at, due_on,
@@ -109,26 +107,20 @@ WHERE  outstanding_paise >= 1;
 -- name: ListReceivablesToAlert :many
 -- Open receivables due on or before the bound (due soon, due today, overdue), invoices and opening
 -- receivables alike (preflight M4), oldest due date first, keyset on (due_on, document_id) through
--- idx_orders_receivables_tenant_open_due. An opening's outstanding_paise is what its customer's opening
--- credits leave (preflight m16, orders.opening_cover, read for the opening rows the walk reaches, gated
--- as in ListReceivablesPage); one they
--- clear comes back at 0 and the job skips it, as it skips an invoice that cheques in hand or at the bank
--- already cover (in_cheques_paise). Neither is a WHERE term: a column-to-column filter would turn the
--- index walk into a sort. An opening without a number carries its entry's kind (lane OA round 1: a bill
--- imported without its number is named by its date, issued_at; the difference is the opening balance),
--- read by the entry's key for those rows only.
+-- idx_orders_receivables_tenant_open_due. outstanding_paise is the stored settlement (plan 2 Task 11): a bill the
+-- customer's applied credit cleared is no longer open, so the walk never reaches it; an unapplied credit clears
+-- nothing. The job skips an invoice that cheques in hand or at the bank already cover (in_cheques_paise): not a
+-- WHERE term, as a column-to-column filter would turn the index walk into a sort. An opening without a number
+-- carries its entry's kind (lane OA round 1: a bill imported without its number is named by its date, issued_at;
+-- the difference is the opening balance), read by the entry's key for those rows only.
 SELECT r.document_kind, r.document_id, r.order_id, r.customer_lead_id, r.invoice_number, r.due_on,
-       (r.outstanding_paise - COALESCE(c.applied_paise, 0))::bigint AS outstanding_paise, r.in_cheques_paise, r.alert_tier, r.alert_on,
+       r.outstanding_paise, r.in_cheques_paise, r.alert_tier, r.alert_on,
        r.issued_at,
        (CASE WHEN r.document_kind = 'opening' AND r.invoice_number = ''
              THEN COALESCE((SELECT o.kind FROM orders.opening_receivables o
                             WHERE o.id = r.opening_receivable_id AND o.tenant_id = r.tenant_id), '')
              ELSE '' END)::text AS opening_kind
 FROM   orders.receivables r
-LEFT   JOIN LATERAL (
-         SELECT oc.applied_paise FROM orders.opening_cover(r.tenant_id, r.customer_lead_id) AS oc(document_id, applied_paise)
-         WHERE  r.document_kind = 'opening' AND oc.document_id = r.document_id
-         OFFSET 0) c ON true
 WHERE  r.tenant_id         = sqlc.arg('tenant_id')
 AND    r.outstanding_paise >= 1
 AND    r.due_on            <= sqlc.arg('due_to')::date

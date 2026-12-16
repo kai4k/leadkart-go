@@ -6365,7 +6365,7 @@ paths:
           action-blocking field at any stage, but the counts, like `GET /crm/leads?missing=`, read the
           customers).
         - `opening_receivable`: what customers still owe from the old books (the opening rows
-          `GET /orders/receivables` lists, after the cover of their opening credits); field `bill_number`
+          `GET /orders/receivables` lists: each at its stored outstanding, net of the credit applied to it); field `bill_number`
           (a bill imported without one; blocks nothing). Lane OA round 1.
         - `opening_payable`: what the company still owes its suppliers from the old books (the opening rows
           `GET /purchase/payables` lists); field `bill_number`, as above.
@@ -6430,8 +6430,8 @@ paths:
         (ADR 0075); the `customer_lead_id` filter cannot reach past it. Filters (all optional):
         `status` (400 `invalid_status_filter`), `bucket` (400 `invalid_bucket_filter`),
         `customer_lead_id` (400 `invalid_customer_lead_id`), `customer` (starts-with, same rules as the
-        order list). An opening credit (an advance received) is never listed: it covers its customer's open
-        opening receivables oldest first (`credit_applied_paise`), and a row it clears is not listed.
+        order list). A credit (an advance received, an opening credit, an overpaid invoice) is never listed, and it covers
+        a bill only once it is applied to it (`credit_applied_paise`); a bill its applications cleared is not listed.
         `missing=bill_number` narrows to the opening bills imported without a number (Complete your data;
         the `opening_receivable` count of `GET /data-completeness` is exactly these rows); any other value
         is 400 `invalid_missing_filter`. Gate `orders.payments.read`.
@@ -6489,8 +6489,8 @@ paths:
       description: |
         What a customer owed at the cut-over to LeadKart, imported from the old books (workbook
         importer): one open bill (`kind: bill`) or the ledger difference (`kind: difference`). With what
-        was received against it, the part the customer's opening credits cover (`credit_applied_paise`,
-        oldest first, read-side), what is still owed and the due status on the business date. A
+        was received against it, the customer credit applied to it (`credit_applied_paise`), what is still
+        owed (net of it) and the due status on the business date. A
         negative `open_paise` is an opening credit (an advance received): never aged, no `bucket`.
         Unknown, or its customer outside the caller's lead scope: 404 `opening_receivable_not_found`.
         Gate `orders.payments.read`.
@@ -6805,10 +6805,12 @@ paths:
       description: |
         RCV-I12, the Payments > Customers list: every customer in the caller's lead scope (ADR 0075/0076; a
         scope that sees no lead is an empty page) who owes something on an open invoice or whose account was
-        set (terms, limit or hold). Ordered longest overdue first: by the oldest open due date, then the
+        set (terms, limit or hold), or who holds credit to apply (a receipt on account, an opening credit, an
+        overpaid invoice). Ordered longest overdue first: by the oldest open due date, then the
         customers who owe nothing, then by lead id (keyset; pass `next_cursor` back as `cursor`).
-        `outstanding_paise` sums the open receivables; `overdue_paise` is the part due before today less the
-        company's `credit.overdue_grace_days`. The unbilled exposure and the credit `state` are on the single
+        `outstanding_paise` is the net balance: the open receivables less the credit to apply (negative when the
+        customer is in credit); `overdue_paise` is the part of the open receivables due before today less the
+        company's `credit.overdue_grace_days`, bill by bill (an unapplied credit clears no bill). The unbilled exposure and the credit `state` are on the single
         read (`GET /orders/customer-accounts/{leadId}`). Gate `orders.payments.read`.
       x-required-permissions: [orders.payments.read]
       parameters:
@@ -15651,7 +15653,7 @@ components:
         written_off_paise:   { type: integer, format: int64 }
         charges_paise:       { type: integer, format: int64, minimum: 0, description: 'GOR-M14: the bounce charges owed on the order, on top of the bill; the row adds up: billed − received − credited − written off + charges = outstanding.' }
         outstanding_paise:   { type: integer, format: int64, description: 'billed − received (refunds and cheque returns negative) − credited − written off + bounce charges owed on the order.' }
-        credit_applied_paise: { type: integer, format: int64, minimum: 0, description: 'The part of an opening receivable its customer''s opening credits cover, oldest first, read-side; already taken off `outstanding_paise` in the list. 0 for an invoice.' }
+        credit_applied_paise: { type: integer, format: int64, minimum: 0, description: 'The customer credit applied to the bill (receipts, opening credits, an overpaid invoice), net of reversals; already in `outstanding_paise`.' }
         in_cheques_paise:    { type: integer, format: int64, description: 'Allocated by cheques still in hand or deposited; NOT subtracted from outstanding.' }
         last_reminded_at:    { type: [string, 'null'], format: date-time }
 
@@ -15671,8 +15673,8 @@ components:
         bill_amount_paise:    { type: [integer, 'null'], format: int64, description: The bill's full amount when the old books had it (information only). }
         open_paise:           { type: integer, format: int64, description: 'Open at the cut-over; negative is an opening credit (an advance received).' }
         received_paise:       { type: integer, format: int64, description: Received against it. }
-        credit_applied_paise: { type: integer, format: int64, minimum: 0, description: 'The part the customer''s opening credits cover, oldest first, read-side.' }
-        outstanding_paise:    { type: integer, format: int64, description: 'open − received − credit_applied; negative for an unused credit.' }
+        credit_applied_paise: { type: integer, format: int64, minimum: 0, description: 'The customer credit applied to it, net of reversals.' }
+        outstanding_paise:    { type: integer, format: int64, description: 'open − received − credit_applied (+ what of an opening credit was applied elsewhere); negative for a credit not yet applied.' }
         status:               { type: string, enum: [paid, not_due, due_soon, due_today, overdue, on_account], description: '`on_account` for an on-account receipt (label it On account): a credit, never due.' }
         days_past_due:        { type: integer, minimum: 0 }
         bucket:               { type: string, enum: [not_due, 1-30, 31-60, 61-90, 90+], description: 'Absent for a credit: it is never aged.' }
@@ -15757,11 +15759,12 @@ components:
     CustomerAccountRowDto:
       type: object
       description: 'One customer of the Payments > Customers list. A null `terms_days` / `limit_paise` is the company default (the `effective_*` fields say what applies; a limit of 0 is no limit); `version` 0 = never set.'
-      required: [customer_lead_id, customer_name, outstanding_paise, overdue_paise, oldest_due_on, terms_days, effective_terms_days, limit_paise, effective_limit_paise, hold, hold_reason, version]
+      required: [customer_lead_id, customer_name, outstanding_paise, credit_to_apply_paise, overdue_paise, oldest_due_on, terms_days, effective_terms_days, limit_paise, effective_limit_paise, hold, hold_reason, version]
       properties:
         customer_lead_id:      { type: string, format: uuid }
         customer_name:         { type: string, description: 'The lead''s contact name; empty when the lead is gone.' }
-        outstanding_paise:     { type: integer, format: int64, minimum: 0 }
+        outstanding_paise:     { type: integer, format: int64, description: 'The net balance: open receivables less the credit to apply; negative when the customer is in credit.' }
+        credit_to_apply_paise: { type: integer, format: int64, minimum: 0, description: 'What stands to the customer''s credit and is not applied yet: receipts on account (not cancelled, not kept for an order) and receivables below zero (opening credits, overpaid invoices).' }
         overdue_paise:         { type: integer, format: int64, minimum: 0 }
         oldest_due_on:         { type: [string, 'null'], format: date, description: 'The oldest open due date; null when nothing is owed.' }
         terms_days:            { type: [integer, 'null'], minimum: 0, maximum: 365 }

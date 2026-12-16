@@ -52,6 +52,15 @@ type scoped struct {
 // read runs one bounded read in a tenant transaction. The lead array is never nil: a nil
 // array binds as NULL, and `= ANY(NULL)` would match nothing by accident, not by rule.
 func read[T any](ctx context.Context, h *HomeFacts, tenantID tenancy.ID, r homefacts.LeadRestriction, fn func(ctx context.Context, q *db.Queries, s scoped) (T, error)) (T, error) {
+	return readPlanned(ctx, h, tenantID, r, false, fn)
+}
+
+// readPlanned is [read], planned per call when custom is set ([pg.Transactor.JoinTxPgxTenantCustomPlans]): for a
+// statement whose catch-all arm (the lead restriction) a generic plan cannot fold, which then prices the company at a
+// row and may read the wrong index.
+func readPlanned[T any](ctx context.Context, h *HomeFacts, tenantID tenancy.ID, r homefacts.LeadRestriction, custom bool,
+	fn func(ctx context.Context, q *db.Queries, s scoped) (T, error),
+) (T, error) {
 	var zero T
 	tid, err := uuid.Parse(string(tenantID))
 	if err != nil {
@@ -63,11 +72,16 @@ func read[T any](ctx context.Context, h *HomeFacts, tenantID tenancy.ID, r homef
 	}
 	s := scoped{tenant: pgconv.PgUUID(tid), r: r, leads: leads}
 	var out T
-	err = h.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	run := func(ctx context.Context, tx pgx.Tx) error {
 		v, rerr := fn(ctx, h.q.WithTx(tx), s)
 		out = v
 		return rerr
-	})
+	}
+	if custom {
+		err = h.tx.JoinTxPgxTenantCustomPlans(ctx, string(tenantID), run)
+	} else {
+		err = h.tx.JoinTxPgxTenant(ctx, string(tenantID), run)
+	}
 	return out, err
 }
 
@@ -287,16 +301,21 @@ func (h *HomeFacts) Cheques(ctx context.Context, tenantID tenancy.ID, r homefact
 // noticeWindowDays is how many days after the bank's return memo the Section 138 demand notice must go out.
 const noticeWindowDays = 30
 
-// CollectedByDay satisfies the Home's OrdersFacts port: the days with payments, oldest first
+// CollectedByDay satisfies the Home's OrdersFacts port: the days with money received, oldest first
 // (the Home fills the quiet days in). The business day is the one conversion of the module
 // (expiry.BusinessDay / expiry.DayStart, the orders list's placed days use it too): the
-// statement counts whole days from the first instant of the business day `from` falls in.
+// statement counts a payment's whole days from the first instant of the business day `from` falls in, and a
+// receipt's from that day's date; receipts are read by their date over the business days [from, to) begins and
+// ends on (the Home asks whole days). It plans per call: under a generic plan the company is priced at a row and the
+// receipts arm may read idx_orders_receipts_customer_received over the company's whole history instead of the
+// window's range of idx_orders_receipts_tenant_received (measured in the Home plan gate).
 func (h *HomeFacts) CollectedByDay(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, from, to time.Time, offsetMinutes int) ([]homefacts.DayAmount, error) {
 	first := expiry.BusinessDay(from, offsetMinutes)
-	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.DayAmount, error) {
+	return readPlanned(ctx, h, tenantID, r, true, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.DayAmount, error) {
 		rows, err := q.HomeCollectedByDay(ctx, db.HomeCollectedByDayParams{
 			DayZero:  pgconv.PgRequiredTimestamp(expiry.DayStart(first, offsetMinutes)),
 			TenantID: s.tenant, ReceivedFrom: pgconv.PgRequiredTimestamp(from), ReceivedTo: pgconv.PgRequiredTimestamp(to),
+			ReceivedOnFrom: pgconv.PgDate(first), ReceivedOnTo: pgconv.PgDate(expiry.BusinessDay(to, offsetMinutes)),
 			RestrictLeads: s.r.Restricted, LeadIds: s.leads,
 		})
 		if err != nil {
@@ -310,28 +329,44 @@ func (h *HomeFacts) CollectedByDay(ctx context.Context, tenantID tenancy.ID, r h
 	})
 }
 
-// RecentPayments satisfies the Home's OrdersFacts port.
-func (h *HomeFacts) RecentPayments(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, limit int) ([]homefacts.PaymentRow, error) {
+// recentPaymentsEpoch is the business day the recent payments' day index counts from: any fixed day works, the index
+// only orders the rows and is turned back into the date.
+var recentPaymentsEpoch = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// RecentPayments satisfies the Home's OrdersFacts port: the newest money received, receipts and payments in one order
+// (the business day, then the instant, then the id; F28). A payment is at the instant it was received. A receipt is
+// dated, not timed: it is at the instant it was recorded, or at the last second of its day when it was recorded after
+// that day, so every row is within its business day and the list reads newest first.
+func (h *HomeFacts) RecentPayments(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, limit, offsetMinutes int) ([]homefacts.PaymentRow, error) {
 	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.PaymentRow, error) {
 		//nolint:gosec // limit is a small constant chosen by the Home
 		rowLimit := int32(limit)
-		var out []homefacts.PaymentRow
+		dayZero, firstDay := pgconv.PgRequiredTimestamp(expiry.DayStart(recentPaymentsEpoch, offsetMinutes)), pgconv.PgDate(recentPaymentsEpoch)
+		var rows []db.HomeRecentPaymentsRow
 		if s.r.Restricted {
-			rows, err := q.HomeRecentPaymentsOfLeads(ctx, db.HomeRecentPaymentsOfLeadsParams{TenantID: s.tenant, LeadIds: s.leads, RowLimit: rowLimit})
+			mine, err := q.HomeRecentPaymentsOfLeads(ctx, db.HomeRecentPaymentsOfLeadsParams{
+				LeadIds: s.leads, DayZero: dayZero, TenantID: s.tenant, RowLimit: rowLimit, FirstDay: firstDay,
+			})
 			if err != nil {
 				return nil, fmt.Errorf("orders home: recent payments of leads: %w", err)
 			}
-			for _, row := range rows {
-				out = append(out, homefacts.PaymentRow{ID: id(row.ID), CustomerLeadID: id(row.CustomerLeadID), AmountPaise: row.AmountPaise, At: row.ReceivedAt.Time})
+			for _, row := range mine {
+				rows = append(rows, db.HomeRecentPaymentsRow(row))
 			}
-			return out, nil
+		} else {
+			var err error
+			if rows, err = q.HomeRecentPayments(ctx, db.HomeRecentPaymentsParams{DayZero: dayZero, TenantID: s.tenant, RowLimit: rowLimit, FirstDay: firstDay}); err != nil {
+				return nil, fmt.Errorf("orders home: recent payments: %w", err)
+			}
 		}
-		rows, err := q.HomeRecentPayments(ctx, db.HomeRecentPaymentsParams{TenantID: s.tenant, RowLimit: rowLimit})
-		if err != nil {
-			return nil, fmt.Errorf("orders home: recent payments: %w", err)
-		}
+		out := make([]homefacts.PaymentRow, 0, len(rows))
 		for _, row := range rows {
-			out = append(out, homefacts.PaymentRow{ID: id(row.ID), CustomerLeadID: id(row.CustomerLeadID), AmountPaise: row.AmountPaise, At: row.ReceivedAt.Time})
+			dayEnd := expiry.DayStart(recentPaymentsEpoch.AddDate(0, 0, int(row.DayIndex)+1), offsetMinutes).Add(-time.Second)
+			at := row.At.Time
+			if at.After(dayEnd) {
+				at = dayEnd
+			}
+			out = append(out, homefacts.PaymentRow{ID: id(row.ID), CustomerLeadID: id(row.CustomerLeadID), AmountPaise: row.AmountPaise, At: at})
 		}
 		return out, nil
 	})

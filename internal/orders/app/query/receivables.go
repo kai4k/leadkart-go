@@ -50,11 +50,16 @@ type ReceivableView struct {
 	WrittenOffPaise   int64
 	ChargesPaise      int64 // bounce charges owed on top of the bill (GOR-M14)
 	OutstandingPaise  int64
-	// CreditAppliedPaise is the part of an opening receivable the customer's opening credits cover,
-	// read-side, oldest first (preflight m16); OutstandingPaise is what is left after it (the list only).
-	CreditAppliedPaise int64
-	InChequesPaise     int64
-	LastRemindedAt     *time.Time
+	// CreditAppliedPaise is the customer credit applied to the document (its applied_in, the applications naming it
+	// as their target, net of reversals); AppliedOutPaise is the document's own credit used (its applied_out: an
+	// overpaid invoice or an opening credit as a source). OutstandingPaise is the stored outstanding, already net of
+	// both (the list only). CustomerCreditToApplyPaise is what stands to the customer's credit and is not yet
+	// applied (orders.customer_credit_to_apply_paise), read for each listed row.
+	CreditAppliedPaise         int64
+	AppliedOutPaise            int64
+	CustomerCreditToApplyPaise int64
+	InChequesPaise             int64
+	LastRemindedAt             *time.Time
 
 	Status      receivable.Status
 	DaysPastDue int
@@ -86,7 +91,7 @@ type ReceivableFilter struct {
 
 // ReceivableReader is the read side of the receivables projection, declared with its consumer.
 type ReceivableReader interface {
-	// ListOpen returns open receivables (outstanding > 0 after the opening credits' cover), invoices and
+	// ListOpen returns open receivables (stored outstanding > 0: net of the credit applied), invoices and
 	// opening receivables, by (due_on, document_id) after cursor, at most limit.
 	ListOpen(ctx context.Context, tenantID tenant.ID, filter ReceivableFilter, cursor pagination.Cursor, limit int) ([]ReceivableView, error)
 	// Get returns one receivable, paid or open, or [ErrReceivableNotFound].

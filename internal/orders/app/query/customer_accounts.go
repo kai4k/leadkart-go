@@ -41,16 +41,20 @@ type CustomerAccountView struct {
 // (and how much of it is past due, from the oldest due date), and their account (nil terms or limit =
 // the company default; Version 0 = never set).
 type CustomerAccountRow struct {
-	CustomerLeadID   string
-	CustomerName     string
+	CustomerLeadID string
+	CustomerName   string
+	// OutstandingPaise is the net balance: the open bills less the credit to apply (negative: the customer is in credit).
 	OutstandingPaise int64
-	OverduePaise     int64
-	OldestDueOn      *time.Time
-	TermsDays        *int
-	LimitPaise       *int64
-	Hold             string
-	HoldReason       string
-	Version          int64
+	// CreditToApplyPaise is what stands to the customer's credit and is not yet applied: receipts on account and
+	// receivables below zero (orders.customer_credit_to_apply_paise).
+	CreditToApplyPaise int64
+	OverduePaise       int64
+	OldestDueOn        *time.Time
+	TermsDays          *int
+	LimitPaise         *int64
+	Hold               string
+	HoldReason         string
+	Version            int64
 	// EffectiveTermsDays and EffectiveLimitPaise are what applies (the account's, else the company's).
 	EffectiveTermsDays  int
 	EffectiveLimitPaise int64

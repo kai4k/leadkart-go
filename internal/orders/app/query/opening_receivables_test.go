@@ -27,9 +27,9 @@ func (f fakeOpeningFigures) OpeningFigures(_ context.Context, _ tenant.ID, id op
 	return got, nil
 }
 
-// One opening receivable: its imported values, what is received and still owed (after the cover of
-// the customer's opening credits), and the due status on the business date. Outside the caller's lead
-// scope it is not found, as an unknown one is.
+// One opening receivable: its imported values, what is received, the credit applied to it and what is still owed (the
+// stored outstanding, already net of the applications: plan 2 Task 11), and the due status on the business date.
+// Outside the caller's lead scope it is not found, as an unknown one is.
 func TestGetOpeningReceivable_FiguresAndStatus(t *testing.T) {
 	t.Parallel()
 	openings := openingreceivabletest.NewFakeRepository()
@@ -41,7 +41,7 @@ func TestGetOpeningReceivable_FiguresAndStatus(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, openings.AddMany(t.Context(), recTenant, []*openingreceivable.OpeningReceivable{o}))
-	figures := fakeOpeningFigures{o.ID(): {ReceivedPaise: 30000, OutstandingPaise: 50000, CreditAppliedPaise: 10000}}
+	figures := fakeOpeningFigures{o.ID(): {ReceivedPaise: 30000, OutstandingPaise: 40000, CreditAppliedPaise: 10000}}
 	h := query.NewGetOpeningReceivableHandler(openings, figures, &leadsFake{},
 		query.WithPolicy(fixedPolicy{soon: 3}), query.WithClock(func() time.Time { return now }))
 
@@ -51,7 +51,7 @@ func TestGetOpeningReceivable_FiguresAndStatus(t *testing.T) {
 	require.Equal(t, int64(80000), v.OpenPaise)
 	require.Equal(t, int64(30000), v.ReceivedPaise)
 	require.Equal(t, int64(10000), v.CreditAppliedPaise)
-	require.Equal(t, int64(40000), v.OutstandingPaise, "what is left after the credits' cover")
+	require.Equal(t, int64(40000), v.OutstandingPaise, "the stored outstanding: the applied credit is in it already")
 	require.Equal(t, receivable.StatusOverdue, v.Status)
 	require.Equal(t, 41, v.DaysPastDue)
 	require.Equal(t, receivable.Bucket31to60, v.Bucket)

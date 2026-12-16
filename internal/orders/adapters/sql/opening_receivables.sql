@@ -86,12 +86,11 @@ WHERE  r.tenant_id = sqlc.arg('tenant_id')
 AND    r.id = ANY(sqlc.arg('ids')::uuid[]);
 
 -- name: OpeningReceivableBalance :one
--- The opening's receivable as the projection keeps it (a primary-key probe), and the part of it the
--- customer's opening credits cover, read-side, oldest first (preflight m16, orders.opening_cover over the
--- customer's openings, once; 0 for a credit or an opening the credits do not reach).
-SELECT r.received_paise, r.outstanding_paise, COALESCE(oc.applied_paise, 0)::bigint AS credit_applied_paise
+-- The opening's receivable as the projection keeps it (a probe of its primary key, (tenant, kind, document)): what was
+-- received, the stored outstanding (net of the applications, plan 2 Task 11) and the customer credit applied to it
+-- (applied_in_paise: the applications naming it as their target, net of reversals).
+SELECT r.received_paise, r.outstanding_paise, r.applied_in_paise
 FROM   orders.receivables r
-LEFT   JOIN LATERAL orders.opening_cover(r.tenant_id, r.customer_lead_id) AS oc(document_id, applied_paise) ON oc.document_id = r.document_id
 WHERE  r.tenant_id     = sqlc.arg('tenant_id')
 AND    r.document_kind = 'opening'
 AND    r.document_id   = sqlc.arg('opening_receivable_id');

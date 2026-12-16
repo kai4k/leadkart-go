@@ -431,8 +431,9 @@ func (r *CustomerAccountRepository) ListAccounts(ctx context.Context, tenantID t
 		}
 		for _, x := range rows {
 			row := query.CustomerAccountRow{
-				CustomerLeadID: pgconv.UUIDFromPg(x.CustomerLeadID).String(), OutstandingPaise: x.OutstandingPaise, OverduePaise: x.OverduePaise,
-				TermsDays: termsFromPg(x.TermsDays), LimitPaise: x.LimitPaise, Hold: x.Hold, HoldReason: x.HoldReason, Version: x.Version,
+				CustomerLeadID: pgconv.UUIDFromPg(x.CustomerLeadID).String(), OutstandingPaise: x.OutstandingPaise, CreditToApplyPaise: x.CreditToApplyPaise,
+				OverduePaise: x.OverduePaise,
+				TermsDays:    termsFromPg(x.TermsDays), LimitPaise: x.LimitPaise, Hold: x.Hold, HoldReason: x.HoldReason, Version: x.Version,
 				SortDueOn: pgconv.TimeFromPgDate(x.SortDueOn),
 			}
 			if x.OldestDueOn.Valid {
