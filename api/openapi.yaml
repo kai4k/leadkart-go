@@ -7738,7 +7738,7 @@ paths:
           description: "Invalid state transition; `credit_hold` (the body then also carries `reasons`, `exposure_paise` (net of the credit to apply), `limit_paise` and `credit_to_apply_paise`); `order_stock_release_pending` — the order went back to quotation and Inventory has not released its stock yet (the order read shows `stock_release`); try again once it is gone; or `order_token_withdrawn` — the money that paid the token_paid order's token was taken away (its token receipt cancelled, or its cheque line returned after clearance) and the order's own step is still on its way; the order's token money is no longer there, so it cannot be confirmed until a token is in place again or the order is changed; refetch it"
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema: { $ref: '#/components/schemas/CreditHoldProblem' }
         '500': { $ref: '#/components/responses/InternalServerError' }
         '422': { $ref: '#/components/responses/Unprocessable' }
 
@@ -11490,6 +11490,17 @@ components:
       properties:
         active:   { type: integer }
         inactive: { type: integer }
+
+    CreditHoldProblem:
+      description: "The 409 of an order confirm. On `credit_hold` the ErrorResponse problem also carries the four fields below (absent on its other 409 codes): why the credit gate held the order and the position it judged."
+      allOf:
+        - { $ref: '#/components/schemas/ErrorResponse' }
+        - type: object
+          properties:
+            reasons: { type: array, minItems: 1, items: { type: string, enum: [over_limit, overdue, on_hold] }, description: "Only on `credit_hold`: why the order is held." }
+            exposure_paise: { type: integer, format: int64, description: 'What the customer owes and has ordered, net of the credit to apply; negative when the credit is more.' }
+            limit_paise: { type: integer, format: int64, minimum: 0, description: 'The credit limit judged (the account''s or the company default); 0 is no limit.' }
+            credit_to_apply_paise: { type: integer, format: int64, minimum: 0, description: 'The customer''s credit not applied to any bill yet; it also covers the overdue part.' }
 
     ErrorResponse:
       type: object

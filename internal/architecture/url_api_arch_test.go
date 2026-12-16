@@ -535,7 +535,7 @@ func TestArch_ProblemDetailsErrorShape(t *testing.T) {
 					mediaResp, _ := mr.(map[string]any)
 					schema, _ := mediaResp["schema"].(map[string]any)
 					ref, _ := schema["$ref"].(string)
-					if ref == "" || !canonicalRefs[ref] {
+					if ref == "" || (!canonicalRefs[ref] && !extendsErrorResponse(doc, ref)) {
 						violations = append(violations, violation{
 							op:     strings.ToUpper(method) + " " + pathKey,
 							status: status,
@@ -796,4 +796,24 @@ func TestArch_GracefulShutdownViaErrgroup(t *testing.T) {
 			t.Errorf("%s missing signal.NotifyContext (SIGTERM handling)", p)
 		}
 	}
+}
+
+// extendsErrorResponse reports whether the schema ref names a component that is the canonical ErrorResponse plus
+// extra problem members (allOf [ErrorResponse, {...}]), such as the credit_hold body.
+func extendsErrorResponse(doc map[string]any, ref string) bool {
+	name, ok := strings.CutPrefix(ref, "#/components/schemas/")
+	if !ok {
+		return false
+	}
+	comps, _ := doc["components"].(map[string]any)
+	schemas, _ := comps["schemas"].(map[string]any)
+	sch, _ := schemas[name].(map[string]any)
+	parts, _ := sch["allOf"].([]any)
+	for _, p := range parts {
+		m, _ := p.(map[string]any)
+		if r, _ := m["$ref"].(string); r == "#/components/schemas/ErrorResponse" {
+			return true
+		}
+	}
+	return false
 }
