@@ -30,7 +30,6 @@ type Commands struct {
 	ReviseQuotation    command.ReviseQuotationHandler
 	ApproveQuotation   command.ApproveQuotationHandler
 	RejectQuotation    command.RejectQuotationHandler
-	RecordTokenPayment command.RecordTokenPaymentHandler
 	ConfirmOrder       command.ConfirmOrderHandler
 	PackOrder          command.PackOrderHandler
 	InvoiceOrder       command.InvoiceOrderHandler
@@ -133,6 +132,13 @@ type Queries struct {
 	ChequesInHandForOrder query.ChequesInHandForOrderHandler
 	// OrderCancellation is a cancelled order's money and its settlement (apply credit plan 2 T10).
 	OrderCancellation query.OrderCancellationHandler
+	// ListReceipts is the receipts newest first and GetReceipt one receipt with its refunds and its cancel's order step;
+	// OrderReceiptEffects is the order read's failed receipt-cancel steps; CreditRecordScope is the lead-scope probe of a
+	// credit application's or an advance refund's reversal (apply credit plan 2 T13).
+	ListReceipts        query.ListReceiptsPageHandler
+	GetReceipt          query.GetReceiptHandler
+	OrderReceiptEffects query.OrderReceiptEffectsHandler
+	CreditRecordScope   query.CreditRecordScopeHandler
 	// ListWriteOffsByOrder is an order's write-offs, oldest first.
 	ListWriteOffsByOrder query.ListWriteOffsByOrderHandler
 	// ListReceivables is what customers owe, oldest due date first; GetReceivable is one invoice's

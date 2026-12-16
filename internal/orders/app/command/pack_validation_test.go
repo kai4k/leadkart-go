@@ -14,7 +14,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/payment/paymenttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
@@ -28,7 +27,6 @@ func confirmedOrder(t *testing.T) (*ordertest.FakeRepository, tenant.ID, order.I
 	ctx := t.Context()
 	quotes := quotationtest.NewFakeRepository()
 	orders := ordertest.NewFakeRepository()
-	payments := paymenttest.NewFakeRepository()
 	enq := &fakeEnqueuer{}
 	uow := fakeUoW{}
 
@@ -42,9 +40,7 @@ func confirmedOrder(t *testing.T) (*ordertest.FakeRepository, tenant.ID, order.I
 		TenantID: tid, QuotationID: quoteID, ApprovedByMembership: actor,
 	})
 	require.NoError(t, err)
-	require.NoError(t, command.NewRecordTokenPaymentHandler(uow, &fakeMoneyLock{}, orders, payments, now, payID).Handle(ctx, command.RecordTokenPaymentCommand{
-		TenantID: tid, OrderID: appr.OrderID, Method: "upi", AmountPaise: 25000, RecordedByMembership: actor,
-	}))
+	takeToken(t, orders, tid, appr.OrderID, actor)
 	_, err = confirmWithoutCredit(uow, orders, enq).Handle(ctx, command.ConfirmOrderCommand{
 		TenantID: tid, OrderID: appr.OrderID, ConfirmedByMembership: actor,
 	})

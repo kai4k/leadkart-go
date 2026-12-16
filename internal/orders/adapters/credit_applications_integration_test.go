@@ -356,9 +356,10 @@ func TestCreditReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 		// the refresh's other laterals: two payments an order, a credit note on every third invoice, a write-off on every
 		// fifth, a cheque (one in hand, one deposited, one cleared by turns) allocated to the order of the same number, and a
 		// bounced one's charge on one in three orders
-		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id, customer_lead_id)
-		   SELECT md5($1::text || 'pay' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'ord' || (g % 30000))::uuid, 'full', 'neft', 100,
-		          now() - (g || ' minutes')::interval, now(), gen_random_uuid(),
+		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id,
+		        cheque_id, cheque_presentation, customer_lead_id)
+		   SELECT md5($1::text || 'pay' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'ord' || (g % 30000))::uuid, 'full', 'cheque', 100,
+		          now() - (g || ' minutes')::interval, now(), gen_random_uuid(), md5($1::text || 'pchq' || g)::uuid, 1,
 		          md5($1::text || 'c' || ((g % 30000) % 400))::uuid
 		   FROM generate_series(0, 59999) g`,
 		`INSERT INTO orders.credit_notes (id, tenant_id, invoice_id, number_kind, number_financial_year, number_seq, number_display, reason, amount_paise, taxable_value_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, lines,

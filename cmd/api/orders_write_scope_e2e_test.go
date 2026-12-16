@@ -69,24 +69,36 @@ func TestE2E_OrdersWrites_OutsideTheScopeAre404AndNeverRun(t *testing.T) {
 		body         any
 		unknown, own string
 		wantCode     string
+		// bodyOf, when set, is the body naming the order id (a receipt for the order)
+		bodyOf func(id string) any
 	}{
-		{"revise", quote("revise"), ordersports.ReviseQuotationRequest{Items: ordersSampleItems(t, f, owner.AccessToken)}, unknownQuote, quoteID, "quotation_not_found"},
-		{"approve", quote("approve"), nil, unknownQuote, quoteID, "quotation_not_found"},
-		{"reject", quote("reject"), ordersports.RejectQuotationRequest{Reason: "no"}, unknownQuote, quoteID, "quotation_not_found"},
-		{"token-payment", order("token-payment"), ordersports.RecordTokenPaymentRequest{Method: "upi", AmountPaise: 100}, unknownOrder, orderID, "order_not_found"},
-		{"confirm", order("confirm"), nil, unknownOrder, orderID, "order_not_found"},
-		{"pack", order("pack"), ordersports.PackOrderRequest{CarrierName: "c", BoxCount: 1, WeightGrams: 1}, unknownOrder, orderID, "order_not_found"},
-		{"invoice", order("invoice"), nil, unknownOrder, orderID, "order_not_found"},
-		{"cancel", order("cancel"), ordersports.CancelOrderRequest{Reason: "no"}, unknownOrder, orderID, "order_not_found"},
-		{"complete", order("complete"), nil, unknownOrder, orderID, "order_not_found"},
-		{"payments", order("payments"), ordersports.RecordPaymentRequest{Kind: "full", Method: "upi", AmountPaise: 100}, unknownOrder, orderID, "order_not_found"},
-		{"credit-notes", order("credit-notes"), creditLine("r", 1), unknownOrder, orderID, "order_not_found"},
+		{"revise", quote("revise"), ordersports.ReviseQuotationRequest{Items: ordersSampleItems(t, f, owner.AccessToken)}, unknownQuote, quoteID, "quotation_not_found", nil},
+		{"approve", quote("approve"), nil, unknownQuote, quoteID, "quotation_not_found", nil},
+		{"reject", quote("reject"), ordersports.RejectQuotationRequest{Reason: "no"}, unknownQuote, quoteID, "quotation_not_found", nil},
+		{"token receipt", func(string) string { return "/api/v1/orders/receipts" }, nil, unknownOrder, orderID, "order_not_found",
+			func(id string) any {
+				return ordersports.RecordReceiptRequest{CustomerLeadID: otherLead, AmountPaise: 100, Method: "upi",
+					ReceivedOn: businessToday(), OrderID: id}
+			}},
+		{"confirm", order("confirm"), nil, unknownOrder, orderID, "order_not_found", nil},
+		{"pack", order("pack"), ordersports.PackOrderRequest{CarrierName: "c", BoxCount: 1, WeightGrams: 1}, unknownOrder, orderID, "order_not_found", nil},
+		{"invoice", order("invoice"), nil, unknownOrder, orderID, "order_not_found", nil},
+		{"cancel", order("cancel"), ordersports.CancelOrderRequest{Reason: "no"}, unknownOrder, orderID, "order_not_found", nil},
+		{"complete", order("complete"), nil, unknownOrder, orderID, "order_not_found", nil},
+		{"payments", order("payments"), ordersports.RecordPaymentRequest{Kind: "refund", Method: "upi", AmountPaise: 100}, unknownOrder, orderID, "order_not_found", nil},
+		{"credit-notes", order("credit-notes"), creditLine("r", 1), unknownOrder, orderID, "order_not_found", nil},
 	}
 	for _, tc := range cases {
 		// arch-test:serial — the rows share one fixture and the final no-write check reads their combined effect.
 		t.Run(tc.name, func(t *testing.T) {
-			out := f.authedJSON(t, http.MethodPost, tc.path(tc.own), repTok, tc.body)
-			unknown := f.authedJSON(t, http.MethodPost, tc.path(tc.unknown), repTok, tc.body)
+			body := func(id string) any {
+				if tc.bodyOf != nil {
+					return tc.bodyOf(id)
+				}
+				return tc.body
+			}
+			out := f.authedJSON(t, http.MethodPost, tc.path(tc.own), repTok, body(tc.own))
+			unknown := f.authedJSON(t, http.MethodPost, tc.path(tc.unknown), repTok, body(tc.unknown))
 			if out.status != http.StatusNotFound || errorCode(t, out.body) != tc.wantCode {
 				t.Fatalf("out of scope: %d %s, want 404 %s", out.status, out.body, tc.wantCode)
 			}
@@ -176,15 +188,17 @@ func TestE2E_FunctionalAll_DispatchAndAccountsSeeEveryOrder(t *testing.T) {
 			t.Errorf("%s: quotation list: %d %s, want 403", roleName, r.status, r.body)
 		}
 	}
-	// accounts reads payments of every order, and records one on an order of any lead
+	// accounts reads payments of every order, and records money received (a receipt) from the customer of any lead
 	acc := f.createMember(t, owner, "acc")
 	f.assignRole(t, owner.AccessToken, acc.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.AccountsExecutive))
 	accTok := f.loginToken(t, acc.email, acc.password)
-	pay := ordersports.RecordPaymentRequest{Kind: "full", Method: "upi", AmountPaise: 100}
-	for _, id := range orderIDs {
-		if r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/orders/"+id+"/payments", accTok, pay); r.status != http.StatusCreated {
-			t.Errorf("accounts record payment: %d %s, want 201", r.status, r.body)
+	for _, lead := range leads {
+		if r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/receipts", accTok, ordersports.RecordReceiptRequest{CustomerLeadID: lead, AmountPaise: 100,
+			Method: "upi", ReceivedOn: businessToday()}); r.status != http.StatusCreated {
+			t.Errorf("accounts record a receipt: %d %s, want 201", r.status, r.body)
 		}
+	}
+	for _, id := range orderIDs {
 		if r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/orders/"+id+"/payments", accTok, nil); r.status != http.StatusOK {
 			t.Errorf("accounts list payments: %d %s, want 200", r.status, r.body)
 		}

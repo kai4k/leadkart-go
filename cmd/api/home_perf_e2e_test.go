@@ -106,8 +106,19 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		   FROM orders.invoices i JOIN orders.orders x ON x.tenant_id = i.tenant_id AND x.id = i.order_id
 		   JOIN perf_products pr ON pr.rn = 1 + (x.number_seq % 300)
 		   WHERE i.tenant_id = $1::uuid`,
-		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id, customer_lead_id)
-		   SELECT gen_random_uuid(), $1::uuid, x.id, 'full', 'upi', x.grand_total_paise, x.completed_at, x.completed_at, $2::uuid, x.customer_lead_id
+		// a completed order's money came by a cheque that cleared the day it completed (a full payment is a cheque
+		// clearance's line since the hand full payment retired, plan 2 Task 13): the cheque, then its line
+		`INSERT INTO orders.cheques (id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawer_name, amount_paise, cheque_date,
+		        received_on, state, deposited_on, cleared_on, created_by_membership_id, recorded_at, updated_at)
+		   SELECT md5('perfchq' || x.id::text)::uuid, $1::uuid, x.customer_lead_id, lpad((x.number_seq % 1000000)::text, 6, '0'), 'HDFC Bank',
+		          'hdfc bank', 'Perf Drawer', x.grand_total_paise, x.completed_at::date, x.completed_at::date, 'cleared', x.completed_at::date,
+		          x.completed_at::date, $2::uuid, x.completed_at, x.completed_at
+		   FROM orders.orders x WHERE x.tenant_id = $1::uuid AND x.state = 'complete' AND x.completed_at IS NOT NULL
+		   AND (extract(epoch FROM x.created_at)::bigint / 1500) % 7 <> 0`,
+		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id,
+		        cheque_id, cheque_presentation, customer_lead_id)
+		   SELECT gen_random_uuid(), $1::uuid, x.id, 'full', 'cheque', x.grand_total_paise, x.completed_at, x.completed_at, $2::uuid,
+		          md5('perfchq' || x.id::text)::uuid, 1, x.customer_lead_id
 		   FROM orders.orders x WHERE x.tenant_id = $1::uuid AND x.state = 'complete' AND x.completed_at IS NOT NULL
 		   AND (extract(epoch FROM x.created_at)::bigint / 1500) % 7 <> 0`,
 		`INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise, credited_paise, outstanding_paise, created_by_membership_id, due_on)
@@ -143,7 +154,7 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		return nil
 	})
 	require.NoError(t, err)
-	analyzeAsOwner(t, f, "orders.orders", "orders.invoices", "orders.payments", "orders.receivables", "orders.sales_ledger", "dispatch.consignment_notes",
+	analyzeAsOwner(t, f, "orders.orders", "orders.invoices", "orders.cheques", "orders.payments", "orders.receivables", "orders.sales_ledger", "dispatch.consignment_notes",
 		"inventory.batches", "inventory.products", "crm.reminders", "crm.crm_leads")
 }
 

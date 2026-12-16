@@ -640,7 +640,7 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 			t.Errorf("opening bill %s is not in the receivables", r.Members["source_key"])
 			continue
 		}
-		applied += got.CreditAppliedPaise
+		applied += got.AppliedInPaise
 		due := r.Members["due_date"]
 		dueOn, err := time.Parse(time.DateOnly, due)
 		if err != nil {

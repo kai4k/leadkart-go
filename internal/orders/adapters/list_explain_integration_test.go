@@ -48,6 +48,10 @@ func TestListReaders_PlanCustom(t *testing.T) {
 			_, err := adapters.NewReceivableStore(pool, tr).ListOpen(ctx, tid, query.ReceivableFilter{}, pagination.Cursor{}, 51)
 			return err
 		},
+		"receipts": func(ctx context.Context) error {
+			_, err := adapters.NewReceiptReader(pool, tr).ListReceiptsPage(ctx, tid, query.ReceiptFilter{}, pagination.Cursor{}, 51)
+			return err
+		},
 	}
 	for name, read := range reads {
 		t.Run(name, func(t *testing.T) { // arch-test:serial — one shared pool, a read each

@@ -200,6 +200,10 @@ type OrderDto struct {
 	// invoice waits) that has waited past the saga's stall time, the token's included; same audience as Token, absent
 	// when none.
 	StalledReceipts []StalledReceiptDto `json:"stalled_receipts,omitzero"`
+	// ReceiptEffects lists the failed order steps of the order's receipt cancels (apply credit plan 2 T9): the person
+	// chose what the order does and it could not be done (the order moved on, or the money on it changed). Go never
+	// retries one: the person acts on the order. Same audience as Token; absent when none.
+	ReceiptEffects []ReceiptEffectDto `json:"receipt_effects,omitzero"`
 	// StockRelease is present while the order, sent back to quotation, waits for Inventory to release its stock: it
 	// cannot be confirmed until then (409 order_stock_release_pending). On the single read, the order write answers and
 	// the list row (read from the order's own row).
@@ -330,14 +334,6 @@ type ListQuotationsResponse struct {
 	NextCursor string         `json:"next_cursor,omitempty"`
 }
 
-// RecordTokenPaymentRequest is the body for POST /orders/{id}/token-payment.
-type RecordTokenPaymentRequest struct {
-	Method            string `json:"method"`
-	AmountPaise       int64  `json:"amount_paise"`
-	ExternalReference string `json:"external_reference,omitzero"`
-	Notes             string `json:"notes,omitzero"`
-}
-
 // PackOrderRequest is the body for POST /orders/{id}/pack.
 type PackOrderRequest struct {
 	CarrierName        string     `json:"carrier_name"`
@@ -364,9 +360,10 @@ type CancelOrderRequest struct {
 // RefundInstruction is how money is paid back: a payment method (a cheque included, not order_transfer), the bank
 // reference (optional) and the day (not after the business day, not before the money came in).
 type RefundInstruction struct {
-	Method     string    `json:"method"`
-	Reference  string    `json:"reference,omitzero"`
-	RefundedOn time.Time `json:"refunded_on"`
+	Method    string `json:"method"`
+	Reference string `json:"reference,omitzero"`
+	// RefundedOn is a date, YYYY-MM-DD (400 invalid_date otherwise).
+	RefundedOn string `json:"refunded_on"`
 }
 
 // ChequesInHandProblem is the 409 order_has_cheques_in_hand of a cancel while cheques allocated to the order are still in
@@ -454,7 +451,7 @@ type TaxLineDto struct {
 // with its due date and the due status derived on the company's business date. Only status
 // `overdue` is red. The document is an invoice (invoice_id and order_id set) or an opening receivable
 // (opening_receivable_id set; invoice_number is the old books' bill number, empty for a difference).
-// outstanding_paise is the stored settlement (plan 2 Task 11), already net of credit_applied_paise, the customer credit
+// outstanding_paise is the stored settlement (plan 2 Task 11), already net of applied_in_paise, the customer credit
 // applied to the bill by applications, and of applied_out_paise, the bill's own credit applied to other bills.
 // customer_credit_to_apply_paise is the customer's credit not applied to any bill yet (the same for each of their bills).
 // customer_phone_e164 is absent for a customer imported without a phone (workbook importer).
@@ -479,7 +476,7 @@ type ReceivableDto struct {
 	WrittenOffPaise            int64      `json:"written_off_paise"`
 	ChargesPaise               int64      `json:"charges_paise"`
 	OutstandingPaise           int64      `json:"outstanding_paise"`
-	CreditAppliedPaise         int64      `json:"credit_applied_paise"`
+	AppliedInPaise             int64      `json:"applied_in_paise"`
 	AppliedOutPaise            int64      `json:"applied_out_paise"`
 	CustomerCreditToApplyPaise int64      `json:"customer_credit_to_apply_paise"`
 	InChequesPaise             int64      `json:"in_cheques_paise"`
@@ -488,30 +485,32 @@ type ReceivableDto struct {
 
 // OpeningReceivableDto is one opening receivable (GET /orders/opening-receivables/{id}): what the customer
 // owed at the cut-over, from the old books, with what was received since, the customer credit applied to it
-// (credit_applied_paise), what is still owed net of it and the due status on the business date. A credit (open_paise < 0) has no bucket: it is never aged.
+// (applied_in_paise), its own credit applied to other bills (applied_out_paise: an opening credit as a source), what is
+// still owed net of both and the due status on the business date. A credit (open_paise < 0) has no bucket: it is never aged.
 // customer_phone_e164 is absent for a customer imported without a phone (workbook importer). missing_fields
 // names a bill imported without its number (bill_number; PATCH fills it once). An on-account receipt's status
 // is on_account: a credit, never due and never paid.
 type OpeningReceivableDto struct {
-	ID                 string    `json:"id"`
-	CustomerLeadID     string    `json:"customer_lead_id"`
-	CustomerName       string    `json:"customer_name"`
-	CustomerPhoneE164  string    `json:"customer_phone_e164,omitzero"`
-	Kind               string    `json:"kind"`
-	Number             string    `json:"number"`
-	BillDate           string    `json:"bill_date"`
-	DueOn              string    `json:"due_on"`
-	TermsDays          int       `json:"terms_days"`
-	BillAmountPaise    *int64    `json:"bill_amount_paise"`
-	OpenPaise          int64     `json:"open_paise"`
-	ReceivedPaise      int64     `json:"received_paise"`
-	CreditAppliedPaise int64     `json:"credit_applied_paise"`
-	OutstandingPaise   int64     `json:"outstanding_paise"`
-	Status             string    `json:"status"`
-	DaysPastDue        int       `json:"days_past_due"`
-	Bucket             string    `json:"bucket,omitzero"`
-	ImportID           string    `json:"import_id"`
-	CreatedAt          time.Time `json:"created_at"`
+	ID                string    `json:"id"`
+	CustomerLeadID    string    `json:"customer_lead_id"`
+	CustomerName      string    `json:"customer_name"`
+	CustomerPhoneE164 string    `json:"customer_phone_e164,omitzero"`
+	Kind              string    `json:"kind"`
+	Number            string    `json:"number"`
+	BillDate          string    `json:"bill_date"`
+	DueOn             string    `json:"due_on"`
+	TermsDays         int       `json:"terms_days"`
+	BillAmountPaise   *int64    `json:"bill_amount_paise"`
+	OpenPaise         int64     `json:"open_paise"`
+	ReceivedPaise     int64     `json:"received_paise"`
+	AppliedInPaise    int64     `json:"applied_in_paise"`
+	AppliedOutPaise   int64     `json:"applied_out_paise"`
+	OutstandingPaise  int64     `json:"outstanding_paise"`
+	Status            string    `json:"status"`
+	DaysPastDue       int       `json:"days_past_due"`
+	Bucket            string    `json:"bucket,omitzero"`
+	ImportID          string    `json:"import_id"`
+	CreatedAt         time.Time `json:"created_at"`
 	// MissingFields is the entry's gaps; never null.
 	MissingFields []completeness.Gap `json:"missing_fields"`
 }
@@ -844,4 +843,150 @@ type RejectApprovalRequest struct {
 type MintCreditNoteResponse struct {
 	CreditNoteID  string `json:"credit_note_id"`
 	NumberDisplay string `json:"number_display"`
+}
+
+// ----- Receipts, credit applications, advance refunds (apply credit plan 2 Task 13) -----
+
+// ReceiptEffectDto is a failed order step of a receipt cancel, on the order read: the receipt, why (order_moved_on |
+// money_changed), the order's state then and when.
+type ReceiptEffectDto struct {
+	ReceiptID     string    `json:"receipt_id"`
+	ReceiptNumber string    `json:"receipt_number"`
+	Status        string    `json:"status"`
+	Reason        string    `json:"reason"`
+	OrderState    string    `json:"order_state"`
+	OccurredAt    time.Time `json:"occurred_at"`
+}
+
+// ApplicationLineDto is one application line: set amount_paise against the target (an invoice or an opening bill of
+// the same customer).
+type ApplicationLineDto struct {
+	TargetKind  string `json:"target_kind"`
+	TargetID    string `json:"target_id"`
+	AmountPaise int64  `json:"amount_paise"`
+}
+
+// RecordReceiptRequest is the body of POST /orders/receipts: customer money received, applied to the named bills as it
+// is entered (the rest stays on account), or, with order_id, the token of an order waiting for one (then no
+// applications). received_on is a date, YYYY-MM-DD.
+type RecordReceiptRequest struct {
+	CustomerLeadID string               `json:"customer_lead_id"`
+	AmountPaise    int64                `json:"amount_paise"`
+	Method         string               `json:"method"`
+	Reference      string               `json:"reference,omitzero"`
+	ReceivedOn     string               `json:"received_on"`
+	Notes          string               `json:"notes,omitzero"`
+	OrderID        string               `json:"order_id,omitzero"`
+	Applications   []ApplicationLineDto `json:"applications,omitzero"`
+}
+
+// CreatedNumberResponse is the answer of a create of a numbered document: its id and its number (ADR 0074).
+type CreatedNumberResponse struct {
+	ID     string `json:"id"`
+	Number string `json:"number"`
+}
+
+// ReceiptRowDto is one receipt as the list shows it. received_on is a date; order_id the order it is earmarked to;
+// earmark none | pending | held | applied | released, earmark_reason why a released one was released; stalled is true
+// while it waits past the saga's stall time (pending for its order's answer, held while its order is invoiced, or
+// cancelled while its order's step is on its way).
+type ReceiptRowDto struct {
+	ID             string     `json:"id"`
+	Number         string     `json:"number"`
+	CustomerLeadID string     `json:"customer_lead_id"`
+	CustomerName   string     `json:"customer_name"`
+	AmountPaise    int64      `json:"amount_paise"`
+	OnAccountPaise int64      `json:"on_account_paise"`
+	RefundedPaise  int64      `json:"refunded_paise"`
+	Method         string     `json:"method"`
+	Reference      string     `json:"reference"`
+	ReceivedOn     string     `json:"received_on"`
+	OrderID        string     `json:"order_id,omitzero"`
+	Earmark        string     `json:"earmark"`
+	EarmarkReason  string     `json:"earmark_reason,omitzero"`
+	CancelledAt    *time.Time `json:"cancelled_at,omitzero"`
+	Stalled        bool       `json:"stalled"`
+}
+
+// ListReceiptsResponse is GET /orders/receipts: the keyset envelope shared by every list (ADR 0038).
+type ListReceiptsResponse struct {
+	Items      []ReceiptRowDto `json:"items"`
+	HasMore    bool            `json:"has_more"`
+	NextCursor string          `json:"next_cursor,omitempty"`
+}
+
+// OrderEffectDto is the outcome of a cancelled receipt's order step: pending, applied, or failed with why and the
+// order's state then.
+type OrderEffectDto struct {
+	Status     string `json:"status"`
+	Reason     string `json:"reason,omitzero"`
+	OrderState string `json:"order_state,omitzero"`
+}
+
+// AdvanceRefundDto is a refund of a receipt's money on account (RFD-0001), or the reversal of one: a reversal has no
+// number and names the refund it undoes (reverses_id) with its reason; a refund undone names its reversal
+// (reversed_by_id). refunded_on is a date.
+type AdvanceRefundDto struct {
+	ID           string `json:"id"`
+	Number       string `json:"number,omitzero"`
+	AmountPaise  int64  `json:"amount_paise"`
+	Method       string `json:"method"`
+	Reference    string `json:"reference"`
+	RefundedOn   string `json:"refunded_on"`
+	ReversesID   string `json:"reverses_id,omitzero"`
+	ReversedByID string `json:"reversed_by_id,omitzero"`
+	Reason       string `json:"reason,omitzero"`
+}
+
+// ReceiptDto is one receipt (GET /orders/receipts/{receiptId}): the row, its notes, who recorded it and when, its
+// cancel (reason and the author pair: a member or the operator's person), the outcome of its cancel's order step
+// (null when none), the order an order_transfer came from, and its refunds, oldest first.
+type ReceiptDto struct {
+	ReceiptRowDto
+	Notes                       string             `json:"notes"`
+	CancelReason                string             `json:"cancel_reason,omitzero"`
+	CancelledByMembershipID     string             `json:"cancelled_by_membership_id,omitzero"`
+	CancelledByOperatorPersonID string             `json:"cancelled_by_operator_person_id,omitzero"`
+	CreatedByMembershipID       string             `json:"created_by_membership_id"`
+	CreatedAt                   time.Time          `json:"created_at"`
+	OrderEffect                 *OrderEffectDto    `json:"order_effect"`
+	FromOrderID                 string             `json:"from_order_id,omitzero"`
+	FromOrderNumber             string             `json:"from_order_number,omitzero"`
+	Refunds                     []AdvanceRefundDto `json:"refunds"`
+}
+
+// CancelReceiptRequest is the body of POST /orders/receipts/{receiptId}/cancellations: why, the person's choice for a
+// token receipt's order (back_to_quotation | keep | cancel_order), and, with cancel_order, the order cancel's money
+// fields.
+type CancelReceiptRequest struct {
+	Reason string             `json:"reason"`
+	Order  string             `json:"order,omitzero"`
+	Money  string             `json:"money,omitzero"`
+	Refund *RefundInstruction `json:"refund,omitzero"`
+}
+
+// RefundAdvanceRequest is the body of POST /orders/receipts/{receiptId}/refunds: money on the receipt's account paid
+// back. refunded_on is a date, YYYY-MM-DD.
+type RefundAdvanceRequest struct {
+	AmountPaise int64  `json:"amount_paise"`
+	Method      string `json:"method"`
+	Reference   string `json:"reference,omitzero"`
+	RefundedOn  string `json:"refunded_on"`
+	Notes       string `json:"notes,omitzero"`
+}
+
+// ReasonRequest is the body of a reversal: why.
+type ReasonRequest struct {
+	Reason string `json:"reason"`
+}
+
+// ApplyCreditRequest is the body of POST /orders/credit-applications: set a customer's credit (a receipt on account, an
+// opening credit, an overpaid invoice) against the customer's bills. applied_on is a date, YYYY-MM-DD (the business day
+// when left out).
+type ApplyCreditRequest struct {
+	PartyID      string               `json:"party_id"`
+	SourceKind   string               `json:"source_kind"`
+	SourceID     string               `json:"source_id"`
+	AppliedOn    string               `json:"applied_on,omitzero"`
+	Applications []ApplicationLineDto `json:"applications"`
 }

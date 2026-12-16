@@ -50,7 +50,6 @@ import (
 //	POST quotations/{quotationId}/reject     reject       (quotations.manage)
 //	GET  orders                              list         (orders.read)
 //	GET  orders/{orderId}                    read         (orders.read)
-//	POST orders/{orderId}/token-payment      token + advance (payments.record — it WRITES a payment row)
 //	POST orders/{orderId}/confirm            confirm      (orders.manage)
 //	POST orders/{orderId}/pack               pack         (orders.manage)
 //	POST orders/{orderId}/invoice            invoice      (orders.manage)
@@ -81,6 +80,10 @@ import (
 //	POST opening-receivables/bulk/retry      land an Import inbox row of that kind again (customers.import)
 //	GET  cheques, cheques/{chequeId}         the cheque register (payments.read)
 //	POST cheques, PUT cheques/{id}/allocations   log a cheque, set what it pays (payments.record)
+//	POST receipts, GET receipts, GET receipts/{receiptId}   money received, with or without bills (payments.record / read)
+//	POST receipts/{receiptId}/cancellations|refunds          cancel a receipt, refund its money on account (payments.record)
+//	POST advance-refunds/{advanceRefundId}/reversals         undo an advance refund (payments.record)
+//	POST credit-applications, credit-applications/{applicationId}/reversals   apply credit, undo it (payments.record)
 //	POST cheques/{id}/{deposits,clearances,bounces,representations,returns,notices,settlements}
 //	                                         move a cheque through the bank (cheques.reconcile)
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
@@ -105,7 +108,6 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 
 	mux.Handle("GET /api/v1/orders/orders", orderRead(handleListOrders(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}", orderRead(handleGetOrder(log, a)))
-	mux.Handle("POST /api/v1/orders/orders/{orderId}/token-payment", paymentRecord(handleRecordTokenPayment(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/confirm", orderManage(handleConfirmOrder(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/pack", orderManage(handlePackOrder(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/invoice", orderManage(handleInvoiceOrder(log, a)))
@@ -160,6 +162,19 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/customer-accounts", paymentRead(handleListCustomerAccounts(log, a)))
 	mux.Handle("GET /api/v1/orders/customer-accounts/{leadId}", paymentRead(handleGetCustomerAccount(log, a)))
 	mux.Handle("PUT /api/v1/orders/customer-accounts/{leadId}", creditManage(handleSetCustomerAccount(log, a)))
+
+	// apply credit plan 2 T13: receipts (money received, with or without bills, a token for an order), the applications
+	// of a customer's credit to its bills and their reversals, the refunds of a receipt's money on account and their
+	// reversals (receipts_http.go, credit_applications_http.go). Writes are orders.payments.record, reads
+	// orders.payments.read; every one is narrowed by the caller's lead scope.
+	mux.Handle("POST /api/v1/orders/receipts", paymentRecord(handleRecordReceipt(log, a)))
+	mux.Handle("GET /api/v1/orders/receipts", paymentRead(handleListReceipts(log, a)))
+	mux.Handle("GET /api/v1/orders/receipts/{receiptId}", paymentRead(handleGetReceipt(log, a)))
+	mux.Handle("POST /api/v1/orders/receipts/{receiptId}/cancellations", paymentRecord(handleCancelReceipt(log, a)))
+	mux.Handle("POST /api/v1/orders/receipts/{receiptId}/refunds", paymentRecord(handleRefundAdvance(log, a)))
+	mux.Handle("POST /api/v1/orders/advance-refunds/{advanceRefundId}/reversals", paymentRecord(handleReverseAdvanceRefund(log, a)))
+	mux.Handle("POST /api/v1/orders/credit-applications", paymentRecord(handleApplyCredit(log, a)))
+	mux.Handle("POST /api/v1/orders/credit-applications/{applicationId}/reversals", paymentRecord(handleReverseCreditApplication(log, a)))
 
 	// the cheque register: logging is payments.record (a rep logs a cheque in the field), every
 	// step that moves it through the bank is orders.cheques.reconcile (accounts)
@@ -496,27 +511,6 @@ func handleGetOrder(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
-func handleRecordTokenPayment(log *slog.Logger, a app.Application) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		actor, tid, id, ok := actorTenantOrder(w, r)
-		if !ok {
-			return
-		}
-		var req RecordTokenPaymentRequest
-		if !decode(w, r, &req) {
-			return
-		}
-		if !requireOrderInScope(w, log, r, a, tid, id, "record token payment") {
-			return
-		}
-		err := a.Commands.RecordTokenPayment.Handle(r.Context(), command.RecordTokenPaymentCommand{
-			TenantID: tid, OrderID: id, Method: req.Method, AmountPaise: req.AmountPaise,
-			ExternalReference: req.ExternalReference, Notes: req.Notes, RecordedByMembership: actor,
-		})
-		writeOrderResult(w, log, r, a, tid, id, "record token payment", err)
-	})
-}
-
 func handleConfirmOrder(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		actor, tid, id, ok := actorTenantOrder(w, r)
@@ -649,17 +643,17 @@ func handleCancelOrder(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeNotPermitted, "a refund needs the right to record payments")
 			return
 		}
+		refund, ok := refundInstruction(w, req.Refund)
+		if !ok {
+			return
+		}
 		if !requireOrderInScope(w, log, r, a, tid, id, "cancel order") {
 			return
 		}
-		cmd := command.CancelOrderCommand{
+		err := a.Commands.CancelOrder.Handle(r.Context(), command.CancelOrderCommand{
 			TenantID: tid, OrderID: id, Reason: req.Reason, CancelledByMembership: actor, OperatorPersonID: operator,
-			Money: order.MoneyChoice(req.Money), CanRefund: canRefund,
-		}
-		if rf := req.Refund; rf != nil {
-			cmd.Refund = &order.RefundInstruction{Method: rf.Method, Reference: rf.Reference, RefundedOn: rf.RefundedOn}
-		}
-		err := a.Commands.CancelOrder.Handle(r.Context(), cmd)
+			Money: order.MoneyChoice(req.Money), CanRefund: canRefund, Refund: refund,
+		})
 		writeOrderResult(w, log, r, a, tid, id, "cancel order", err)
 	})
 }
@@ -778,9 +772,6 @@ func handleRecordPayment(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, textlimit.ErrInvalid):
 			te, _ := textlimit.Of(err)
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
-		case errors.Is(err, command.ErrTokenPaymentRoute):
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeTokenRoute,
-				"a token payment must be recorded with POST /orders/{orderId}/token-payment, which also advances the order")
 		case errors.Is(err, payment.ErrChequeUseRegister):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeChequeUseRegister, "log the cheque with POST /orders/cheques: it becomes a payment when it clears")
 		case errors.Is(err, payment.ErrInvalid):

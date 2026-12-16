@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
+	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -22,10 +24,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
@@ -293,6 +298,14 @@ func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id orde
 			dto.StalledReceipts = append(dto.StalledReceipts, StalledReceiptDto{ReceiptID: s.ReceiptID, Number: s.Number, Earmark: s.Earmark,
 				WaitingSince: s.Since})
 		}
+		effects, err := a.Queries.OrderReceiptEffects.Handle(ctx, query.OrderReceiptEffectsQuery{TenantID: tid, OrderID: v.ID})
+		if err != nil {
+			return OrderDto{}, err
+		}
+		for _, e := range effects {
+			dto.ReceiptEffects = append(dto.ReceiptEffects, ReceiptEffectDto{ReceiptID: e.ReceiptID, ReceiptNumber: e.ReceiptNumber,
+				Status: query.OrderEffectFailed, Reason: e.Reason, OrderState: e.OrderState, OccurredAt: e.OccurredAt})
+		}
 		cancelled, err := a.Queries.OrderCancellation.Handle(ctx, query.OrderCancellationQuery{TenantID: tid, Order: *v})
 		if err != nil {
 			return OrderDto{}, err
@@ -443,8 +456,6 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeCreditOverrideDenied, err.Error())
 	case errors.Is(err, order.ErrNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
-	case errors.Is(err, order.ErrTokenAlreadyRecorded):
-		httpanswer.WriteProblem(w, http.StatusConflict, errCodeTokenAlreadyPaid, "the token payment for this order was already recorded")
 	case errors.Is(err, order.ErrStockExpired):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeStockExpired, "the order holds stock past its printed expiry; cancel the order, or return the expired batch to the maker, instead of packing it")
 	case errors.Is(err, order.ErrDispatchInProgress):
@@ -630,5 +641,182 @@ func mapCancelMoney(w http.ResponseWriter, err error) bool {
 	default:
 		return false
 	}
+	return true
+}
+
+// ----- apply credit plan 2 Task 13: receipts, applications, advance refunds ---------------
+
+// bodyID reads a UUID a body names, canonical (an upper-case id is the same record), answering 422 validation_failed
+// with errors[field] = [invalid_id] for anything else, an empty one included (purchase's rule for a body id).
+func bodyID(w http.ResponseWriter, field, raw string) (string, bool) {
+	id, ok := authn.CanonicalID(raw)
+	if !ok {
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidation, map[string][]string{field: {errCodeInvalidID}})
+		return "", false
+	}
+	return id, true
+}
+
+// optionalBodyID is [bodyID] for an id the body may leave out: an empty one stays empty.
+func optionalBodyID(w http.ResponseWriter, field, raw string) (string, bool) {
+	if raw == "" {
+		return "", true
+	}
+	return bodyID(w, field, raw)
+}
+
+// requiredDate reads a date a body must name: empty is 422 validation_failed errors[field] = [required], malformed 400
+// invalid_date ([parseDate]).
+func requiredDate(w http.ResponseWriter, field, raw string) (time.Time, bool) {
+	d, ok := parseDate(w, field, raw)
+	if ok && d.IsZero() {
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidation, map[string][]string{field: {"required"}})
+		return time.Time{}, false
+	}
+	return d, ok
+}
+
+// refundInstruction reads a cancel's refund instruction (nil for none): its date is YYYY-MM-DD (400 invalid_date
+// naming refund.refunded_on); an instruction without one is the command's 422 (refund.refunded_on required).
+func refundInstruction(w http.ResponseWriter, in *RefundInstruction) (*order.RefundInstruction, bool) {
+	if in == nil {
+		return nil, true
+	}
+	on, ok := parseDate(w, "refund.refunded_on", in.RefundedOn)
+	if !ok {
+		return nil, false
+	}
+	return &order.RefundInstruction{Method: in.Method, Reference: in.Reference, RefundedOn: on}, true
+}
+
+// applicationLines maps the wire's application lines onto the command's, each target id canonical ([bodyID], keyed
+// applications[i].target_id); a target_kind outside invoice | opening is the command's 422.
+func applicationLines(w http.ResponseWriter, in []ApplicationLineDto) ([]creditapplication.Line, bool) {
+	out := make([]creditapplication.Line, 0, len(in))
+	for i, l := range in {
+		id, ok := bodyID(w, fmt.Sprintf("applications[%d].target_id", i), l.TargetID)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, creditapplication.Line{TargetKind: creditapplication.TargetKind(l.TargetKind), TargetID: id, AmountPaise: l.AmountPaise})
+	}
+	return out, true
+}
+
+// creditRefusal is one typed refusal of the credit writes and its answer.
+type creditRefusal struct {
+	target error
+	status int
+	code   string
+}
+
+// creditRefusals is searched in order with errors.Is, after the refusals with a body of their own ([mapCreditWrite]).
+// The settlement vocabulary is plan 1's (settlement.Code*), with the statuses of the Global Constraints.
+var creditRefusals = []creditRefusal{
+	{receipt.ErrNotFound, http.StatusNotFound, errCodeReceiptNotFound},
+	{advancerefund.ErrNotFound, http.StatusNotFound, errCodeAdvanceRefundNotFound},
+	{order.ErrNotFound, http.StatusNotFound, errCodeOrderNotFound},
+	{command.ErrRefundNotPermitted, http.StatusForbidden, errCodeNotPermitted},
+	{receipt.ErrDuplicateReference, http.StatusConflict, errCodePaymentConflict},
+	{payment.ErrAlreadyExistsForExternalReference, http.StatusConflict, errCodePaymentConflict},
+	{receipt.ErrAlreadyCancelled, http.StatusConflict, settlement.CodeAlreadyCancelled},
+	{receipt.ErrEarmarkPending, http.StatusConflict, errCodeReceiptTokenPending},
+	{receipt.ErrRefunded, http.StatusConflict, errCodeReceiptRefunded},
+	{order.ErrNotAwaitingToken, http.StatusConflict, errCodeOrderNotAwaitingToken},
+	{order.ErrCancelled, http.StatusConflict, errCodeOrderNotAwaitingToken},
+	{command.ErrOrderChoiceNotAllowed, http.StatusConflict, errCodeOrderChoiceNotAllowed},
+	{receivable.ErrOpening, http.StatusConflict, errCodeReceivableOpening},
+	{creditapplication.ErrExceedsCredit, http.StatusConflict, settlement.CodeExceedsCredit},
+	{creditapplication.ErrExceedsOutstanding, http.StatusConflict, settlement.CodeExceedsOutstanding},
+	{creditapplication.ErrTargetNotOpen, http.StatusConflict, settlement.CodeTargetNotOpen},
+	{creditapplication.ErrSourceNotCredit, http.StatusConflict, settlement.CodeSourceNotCredit},
+	{creditapplication.ErrAlreadyReversed, http.StatusConflict, settlement.CodeAlreadyReversed},
+	{advancerefund.ErrAlreadyReversed, http.StatusConflict, settlement.CodeAlreadyReversed},
+	{creditapplication.ErrNotReversible, http.StatusConflict, settlement.CodeReversalNotReversible},
+	{advancerefund.ErrNotReversible, http.StatusConflict, settlement.CodeReversalNotReversible},
+	{creditapplication.ErrNotSameParty, http.StatusUnprocessableEntity, settlement.CodeNotSameParty},
+	{creditapplication.ErrAppliedBeforeDocument, http.StatusUnprocessableEntity, settlement.CodeAppliedBeforeDocument},
+	{receipt.ErrChequeUseRegister, http.StatusUnprocessableEntity, errCodeChequeUseRegister},
+}
+
+// creditRefusalFor is the first row of [creditRefusals] err wraps.
+func creditRefusalFor(err error) (creditRefusal, bool) {
+	for _, f := range creditRefusals {
+		if errors.Is(err, f.target) {
+			return f, true
+		}
+	}
+	return creditRefusal{}, false
+}
+
+// creditWrite names what a credit write's refusals refer to: the 404 code of a credit application or opening/invoice
+// source that is not there (creditapplication.ErrNotFound: credit_application_not_found on a reversal, credit_source_not_found
+// on an apply), and the date field a day after the business day is (date_in_future).
+type creditWrite struct {
+	op       string
+	notFound string
+	date     string
+}
+
+// mapCreditWrite answers a failed credit write (err is never nil), in this order: a line's refusal on its field
+// (errors["applications[i].<field>"]; a target that is not there is 404 credit_target_not_found); a field's refusal (422
+// validation_failed errors[field]); cheques still in hand for the order (409 order_has_cheques_in_hand with the
+// cheques); an order_transfer by hand (422 errors.method not_allowed); applications on a receipt for an order (422
+// errors.applications not_allowed); a day after the business day (422 date_in_future on the date field); a credit
+// application or source that is not there (404); then [creditRefusals]; a text past its limit (its own code); an
+// aggregate's invalid input (422 validation_failed). Anything else is logged and answers 500.
+func mapCreditWrite(w http.ResponseWriter, log *slog.Logger, r *http.Request, c creditWrite, err error) {
+	switch {
+	case writeCreditLineRefusal(w, err):
+	case mapCancelMoney(w, err):
+		// a field (errors[field]), cheques in hand for the order, a refund without the right
+	case errors.Is(err, receipt.ErrTransferBySettlementOnly):
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidation, map[string][]string{"method": {"not_allowed"}})
+	case errors.Is(err, receipt.ErrEarmarkTakesNoApplications):
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidation, map[string][]string{"applications": {"not_allowed"}})
+	case errors.Is(err, command.ErrFutureDate):
+		httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, errCodeDateInFuture, err.Error(), map[string][]string{c.date: {errCodeDateInFuture}})
+	case errors.Is(err, creditapplication.ErrNotFound):
+		httpanswer.WriteProblem(w, http.StatusNotFound, c.notFound, "")
+	default:
+		mapCreditSentinel(w, log, r, c.op, err)
+	}
+}
+
+// mapCreditSentinel is the tail of [mapCreditWrite]: the table, a text past its limit, an invalid input, else 500.
+func mapCreditSentinel(w http.ResponseWriter, log *slog.Logger, r *http.Request, op string, err error) {
+	if f, ok := creditRefusalFor(err); ok {
+		httpanswer.WriteProblem(w, f.status, f.code, err.Error())
+		return
+	}
+	if te, ok := textlimit.Of(err); ok {
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
+		return
+	}
+	for _, invalid := range []error{receipt.ErrInvalid, creditapplication.ErrInvalid, advancerefund.ErrInvalid, order.ErrInvalid, payment.ErrInvalid} {
+		if errors.Is(err, invalid) {
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
+			return
+		}
+	}
+	internal(w, log, r, op, err)
+}
+
+// writeCreditLineRefusal answers a line's refusal (a *settlement.LineError) on its field and reports whether err was
+// one: a target that is not there is 404 credit_target_not_found, any other the wrapped refusal's status and code.
+func writeCreditLineRefusal(w http.ResponseWriter, err error) bool {
+	le, ok := errors.AsType[*settlement.LineError](err)
+	if !ok {
+		return false
+	}
+	status, code := http.StatusNotFound, errCodeCreditTargetNotFound
+	if !errors.Is(le.Err, creditapplication.ErrNotFound) {
+		f, known := creditRefusalFor(le.Err)
+		if !known {
+			return false
+		}
+		status, code = f.status, f.code
+	}
+	httpanswer.WriteFieldProblem(w, status, code, err.Error(), map[string][]string{fmt.Sprintf("applications[%d].%s", le.Index, le.Field): {code}})
 	return true
 }

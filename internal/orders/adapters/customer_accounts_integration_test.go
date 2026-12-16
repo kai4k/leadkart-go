@@ -356,10 +356,12 @@ func tokenPaidOrder(t *testing.T, tx *pg.Transactor, tid tenant.ID, lead string,
 		CreatedByMembershipID: actor, Now: nowUTC(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within,
 	})
 	require.NoError(t, err)
-	require.NoError(t, o.RecordTokenPayment(actor, nowUTC()))
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
+	orders := adapters.NewOrderRepository(ordersPool(t), tx)
+	require.NoError(t, tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error { return orders.Add(ctx, o) }))
+	ref := storedToken(t, tid, o.ID())
 	require.NoError(t, tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		return adapters.NewOrderRepository(ordersPool(t), tx).Add(ctx, o)
+		return orders.UpdateByID(ctx, tid, o.ID(), func(x *order.Order) (bool, error) { return true, x.RecordToken(ref, actor, nowUTC()) })
 	}))
 	return o.ID()
 }
@@ -427,12 +429,7 @@ func TestConfirmOrder_AnAdvanceIsNotCredit(t *testing.T) {
 	var hold *command.CreditHoldError
 	require.ErrorAs(t, err, &hold, "unpaid, the order is over the limit")
 
-	p, err := payment.New(payment.NewInput{
-		ID: payment.ID(uuid.NewString()), TenantID: tid, OrderID: id, Kind: payment.KindFull, Method: payment.MethodUPI, AmountPaise: 94_500,
-		ReceivedAt: nowUTC(), RecordedAt: nowUTC(), RecordedByMembership: actor,
-	})
-	require.NoError(t, err)
-	require.NoError(t, payments.Add(ctx, p))
+	addPayment(t, payments, tid, id.String(), payment.KindFull, 94_500, nowUTC()) // paid in advance by a cleared cheque
 	_, err = confirm.Handle(ctx, command.ConfirmOrderCommand{TenantID: tid, OrderID: id, ConfirmedByMembership: actor})
 	require.NoError(t, err, "paid in advance, it asks for no credit")
 }
@@ -560,11 +557,12 @@ func TestCustomerExposure_PlanGate(t *testing.T) {
 		       1000, 0, 0, 1000, now(), gen_random_uuid(), current_date + (g % 90)
 		FROM generate_series(1, 30000) g WHERE g % 2 = 0`)
 	require.NoError(t, err)
-	// every order that was not cancelled was paid in full, once: the unbilled part reads an order's
-	// payments, and the statistics of that table are this test's own (a payments table an earlier test
-	// emptied and vacuumed makes a scan of it the cheapest plan)
-	_, err = owner.Exec(ctx, `INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id, customer_lead_id)
-		SELECT gen_random_uuid(), o.tenant_id, o.id, 'full', 'upi', o.grand_total_paise, now(), now(), gen_random_uuid(), o.customer_lead_id
+	// every order that was not cancelled was paid in full, once, by a cleared cheque (a full payment is a cheque
+	// clearance's line): the unbilled part reads an order's payments, and the statistics of that table are this test's
+	// own (a payments table an earlier test emptied and vacuumed makes a scan of it the cheapest plan)
+	_, err = owner.Exec(ctx, `INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id,
+			cheque_id, cheque_presentation, customer_lead_id)
+		SELECT gen_random_uuid(), o.tenant_id, o.id, 'full', 'cheque', o.grand_total_paise, now(), now(), gen_random_uuid(), gen_random_uuid(), 1, o.customer_lead_id
 		FROM orders.orders o WHERE o.tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g) AND o.state <> 'cancelled'`)
 	require.NoError(t, err)
 	// 6,000 receipts a company over the same customers: one in ten with money on account, one in fifty cancelled, the

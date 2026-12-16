@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -482,7 +483,9 @@ func TestOrderMoneyReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T)
 		   SELECT md5($1::text || 'pay' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'ord' || (g % 30000))::uuid,
 		          CASE WHEN g % 33 = 0 THEN 'cheque_return' WHEN g % 7 = 0 AND g % 3 <> 0 THEN 'refund' ELSE 'full' END,
 		          CASE WHEN g % 3 = 0 THEN 'cheque' ELSE 'neft' END, 100, now() - (g || ' minutes')::interval, now(), gen_random_uuid(),
-		          CASE WHEN g % 3 = 0 THEN md5($1::text || 'pchq' || (g / 33))::uuid END, CASE WHEN g % 3 = 0 THEN 1 END,
+		          CASE WHEN g % 3 = 0 THEN md5($1::text || 'pchq' || (g / 33))::uuid
+		               WHEN g % 7 <> 0 THEN md5($1::text || 'pchq-line' || g)::uuid END,
+		          CASE WHEN g % 3 = 0 OR g % 7 <> 0 THEN 1 END,
 		          CASE WHEN g % 3 <> 0 AND g % 2 = 0 THEN 'UTR-' || g ELSE '' END,
 		          md5($1::text || 'c' || ((g % 30000) % 400))::uuid
 		   FROM generate_series(0, 59999) g`,
@@ -697,4 +700,58 @@ func TestMoneyLock_ReceiptCancelStepAndChequeClearanceOfItsCustomerQueue(t *test
 			require.Len(t, paid, 1, "the cheque cleared")
 		})
 	}
+}
+
+// receiptRead is the receipt read over the real books, for a whole-company caller.
+func (b moneyBooks) receiptRead(id receipt.ID) query.ReceiptView {
+	b.t.Helper()
+	v, err := query.NewGetReceiptHandler(b.receipts(), b.refunds(), adapters.NewReceiptOrderEffectRepository(b.pool, b.tx),
+		adapters.NewOrderRepository(b.pool, b.tx), noLeadSource{}).Handle(b.ctx, query.GetReceiptQuery{TenantID: b.tid, ReceiptID: id, Scope: leadscope.All()})
+	require.NoError(b.t, err)
+	return v
+}
+
+// orderEffects is the order read's failed receipt effects over the real books.
+func (b moneyBooks) orderEffects(o *order.Order) []query.ReceiptEffectView {
+	b.t.Helper()
+	got, err := query.NewOrderReceiptEffectsHandler(adapters.NewReceiptOrderEffectRepository(b.pool, b.tx)).
+		Handle(b.ctx, query.OrderReceiptEffectsQuery{TenantID: b.tid, OrderID: o.ID().String()})
+	require.NoError(b.t, err)
+	return got
+}
+
+// Task 13 (moved from T9, F11): the reads of a receipt cancel's order step on real books. A token receipt cancelled with
+// back_to_quotation reads pending while its order still names it, then applied with the state the step left the order
+// in; the order lists no failed effect. One cancelled with cancel_order while its order moved on (packed and invoiced
+// before the step) reads failed / order_moved_on with the order's state, and the order's receipt_effects list it with the
+// receipt's number.
+func TestReceiptRead_OrderEffectAndTheOrdersReceiptEffects(t *testing.T) {
+	b := newMoneyBooks(t)
+	o, token := b.heldTokenOn(b.newOrder(uuid.NewString()))
+	require.Nil(t, b.receiptRead(token).OrderEffect, "a held token not cancelled has no order step")
+	require.NoError(t, b.cancelReceipt(b.tx).Handle(b.ctx, command.CancelReceiptCommand{TenantID: b.tid, By: b.actor,
+		Author: creditapplication.Author{MembershipID: b.actor}, ReceiptID: token, Reason: "entered by mistake", Order: receipt.OrderBackToQuotation}))
+	v := b.receiptRead(token)
+	require.Equal(t, &query.OrderEffectView{Status: query.OrderEffectPending}, v.OrderEffect, "the order still names the receipt")
+	require.NotNil(t, v.CancelledAt)
+	require.False(t, v.Stalled, "a fresh cancel waits for nothing yet")
+	require.NoError(t, b.applyReceiptCancel(b.tx).Handle(b.ctx, b.stepOf()))
+	require.Equal(t, &query.OrderEffectView{Status: query.OrderEffectApplied, OrderState: string(order.StateQuotationApproved)}, b.receiptRead(token).OrderEffect)
+	require.Empty(t, b.orderEffects(o), "an applied step is no failed effect")
+
+	moved := newMoneyBooks(t)
+	o, token = moved.heldTokenOn(moved.newOrder(uuid.NewString()), moved.confirmed)
+	moved.cancelOrderWithToken(token)
+	o = moved.reload(o, moved.packed)
+	moved.issue(o, nowUTC(), invoice.Issuer{MembershipID: moved.actor})
+	require.NoError(t, moved.applyReceiptCancel(moved.tx).Handle(moved.ctx, moved.stepOf()))
+	v = moved.receiptRead(token)
+	require.Equal(t, &query.OrderEffectView{Status: query.OrderEffectFailed, Reason: string(receipteffect.ReasonOrderMovedOn),
+		OrderState: string(order.StateInvoiced)}, v.OrderEffect)
+	effects := moved.orderEffects(o)
+	require.Len(t, effects, 1)
+	require.Equal(t, token.String(), effects[0].ReceiptID)
+	require.Equal(t, v.Number, effects[0].ReceiptNumber)
+	require.Equal(t, string(receipteffect.ReasonOrderMovedOn), effects[0].Reason)
+	require.Equal(t, string(order.StateInvoiced), effects[0].OrderState)
 }

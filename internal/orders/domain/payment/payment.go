@@ -2,13 +2,13 @@
 // single payment event against an order (BRD §6.4, ADR 0063). Money for an opening receivable is a
 // receipt applied to it (apply credit), never a payment.
 //
-// Kinds (see [Kind]): "token" (upfront deposit, BRD §6.4 step 4), "full"
-// (balance at completion, step 10), "refund" (returned post-cancellation,
-// linked to a [creditnote.CreditNote] for the audit chain).
+// Kinds (see [Kind]): "full" (a cleared cheque line, written by the clearance), "cheque_return" (that line taken back
+// by the bank), "refund" (money paid back on the order) and "transfer_out" (the cancel settlement's). Money received by
+// hand is a receipt (orders.receipts), never a payment (apply credit plan 2 Task 13).
 //
 // Invariants:
 //   - Append-only. Each payment is its own row; Order.paid_amount is the
-//     derived sum of token + full minus refunds.
+//     derived sum of full payments less refunds, cheque returns and transfers out.
 //   - Idempotency via the (tenant_id, external_reference) partial unique index
 //     when ExternalReference is set — guards against double-recording the same
 //     real-world payment (e.g. retried webhook). Empty ExternalReference
@@ -55,9 +55,7 @@ type Kind string
 
 // Closed catalogue.
 const (
-	// KindToken — upfront deposit (typically 10-30% of grand_total).
-	KindToken Kind = "token"
-	// KindFull — balance payment at completion.
+	// KindFull — a cleared cheque line: written only by the cheque's clearance, with its cheque.
 	KindFull Kind = "full"
 	// KindRefund — refund post-cancellation. AmountPaise is positive; the sign
 	// in the derived paid_amount is applied at query time.
@@ -76,7 +74,7 @@ func (k Kind) String() string { return string(k) }
 // IsValid reports whether k is a known catalogue entry.
 func (k Kind) IsValid() bool {
 	switch k {
-	case KindToken, KindFull, KindRefund, KindChequeReturn, KindTransferOut:
+	case KindFull, KindRefund, KindChequeReturn, KindTransferOut:
 		return true
 	}
 	return false
@@ -204,6 +202,10 @@ func build(in NewInput) (*Payment, error) {
 	}
 	if in.Method == MethodCheque && in.ChequeID == "" && !in.Kind.IsNegative() {
 		return nil, ErrChequeUseRegister
+	}
+	if (in.Kind == KindFull || in.Kind == KindChequeReturn) && in.ChequeID == "" {
+		// money received by hand is a receipt; a full payment or a cheque return is a cheque's alone
+		return nil, fmt.Errorf("%w: a %s payment is written by a cheque's clearance or bounce only", ErrInvalid, in.Kind)
 	}
 	if in.AmountPaise <= 0 {
 		return nil, fmt.Errorf("%w: amount_paise must be positive (got %d)", ErrInvalid, in.AmountPaise)

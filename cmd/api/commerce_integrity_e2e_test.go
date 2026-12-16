@@ -62,16 +62,11 @@ func ordersApprovedOrder(t *testing.T, f e2eFixture, tok string) string {
 	return "/api/v1/orders/orders/" + approved.OrderID
 }
 
-// ordersTokenPaidOrder returns the path of an order in token_paid.
+// ordersTokenPaidOrder returns the path of an order in token_paid: its token a receipt for it, taken by the order.
 func ordersTokenPaidOrder(t *testing.T, f e2eFixture, tok string) string {
 	t.Helper()
 	orderPath := ordersApprovedOrder(t, f, tok)
-	resp := f.authedJSON(t, http.MethodPost, orderPath+"/token-payment", tok, ordersports.RecordTokenPaymentRequest{
-		Method: "upi", AmountPaise: 25000, ExternalReference: "UTR-" + uuid.NewString(),
-	})
-	if resp.status != http.StatusOK {
-		t.Fatalf("token-payment: status %d body %s", resp.status, resp.body)
-	}
+	payToken(t, f, tok, strings.TrimPrefix(orderPath, "/api/v1/orders/orders/"), 25000)
 	return orderPath
 }
 
@@ -300,29 +295,32 @@ func ordersPaymentCount(t *testing.T, f e2eFixture, tok, orderPath string) int {
 	return len(pays.Payments)
 }
 
-// TestE2E_Orders_SecondTokenPaymentIsRefused is C11 (Go part): a repeated
-// token payment is 409 and adds no second payment row.
+// TestE2E_Orders_SecondTokenPaymentIsRefused is C11 (Go part): a second token receipt for an order already token_paid
+// is 409 order_not_awaiting_token and records nothing (plan 2 Task 13: a token is a receipt for the order).
 func TestE2E_Orders_SecondTokenPaymentIsRefused(t *testing.T) {
-	f := newE2EFixture(t)
+	f := newE2EFixtureAt(t, time.Now)
 	tok := f.registerAndLogin(t, "tokentwice").AccessToken
 	orderPath := ordersTokenPaidOrder(t, f, tok)
+	orderID := strings.TrimPrefix(orderPath, "/api/v1/orders/orders/")
+	o := readOrder(t, f, tok, orderID)
 
-	resp := f.authedJSON(t, http.MethodPost, orderPath+"/token-payment", tok, ordersports.RecordTokenPaymentRequest{
-		Method: "upi", AmountPaise: 25000, ExternalReference: "UTR-" + uuid.NewString(),
-	})
-	if resp.status != http.StatusConflict || errorCode(t, resp.body) != "token_payment_already_recorded" {
-		t.Fatalf("second token: status %d body %s; want 409 token_payment_already_recorded", resp.status, resp.body)
+	resp := f.authedJSON(t, http.MethodPost, receiptsPath, tok, ordersports.RecordReceiptRequest{CustomerLeadID: o.CustomerLeadID, AmountPaise: 25000,
+		Method: "upi", Reference: "UTR-" + uuid.NewString(), ReceivedOn: o.CreatedAt.UTC().Format(time.DateOnly), OrderID: orderID})
+	if resp.status != http.StatusConflict || errorCode(t, resp.body) != "order_not_awaiting_token" {
+		t.Fatalf("second token: status %d body %s; want 409 order_not_awaiting_token", resp.status, resp.body)
 	}
-	if n := ordersPaymentCount(t, f, tok, orderPath); n != 1 {
-		t.Fatalf("payments after refused second token = %d, want 1", n)
+	r := f.authedJSON(t, http.MethodGet, receiptsPath+"?order_id="+orderID, tok, nil)
+	var list ordersports.ListReceiptsResponse
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &list) != nil || len(list.Items) != 1 {
+		t.Fatalf("receipts after a refused second token: %d %s, want 1", r.status, r.body)
 	}
 	if got := ordersState(t, f, tok, orderPath); got != "token_paid" {
 		t.Fatalf("order state %s, want token_paid", got)
 	}
 }
 
-// TestE2E_Orders_PaymentsRouteRefusesToken is C12 (part): kind token on
-// POST /payments would write a row without advancing the order.
+// TestE2E_Orders_PaymentsRouteRefusesToken is C12 (part): the payments route records refunds only (plan 2 Task 13), so
+// kind token is 422 validation_failed and writes nothing.
 func TestE2E_Orders_PaymentsRouteRefusesToken(t *testing.T) {
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "paytoken").AccessToken
@@ -331,8 +329,8 @@ func TestE2E_Orders_PaymentsRouteRefusesToken(t *testing.T) {
 	resp := f.authedJSON(t, http.MethodPost, orderPath+"/payments", tok, ordersports.RecordPaymentRequest{
 		Kind: "token", Method: "upi", AmountPaise: 25000,
 	})
-	if resp.status != http.StatusUnprocessableEntity || errorCode(t, resp.body) != "token_payment_route_required" {
-		t.Fatalf("token on /payments: status %d body %s; want 422 token_payment_route_required", resp.status, resp.body)
+	if resp.status != http.StatusUnprocessableEntity || errorCode(t, resp.body) != "validation_failed" {
+		t.Fatalf("token on /payments: status %d body %s; want 422 validation_failed", resp.status, resp.body)
 	}
 	if n := ordersPaymentCount(t, f, tok, orderPath); n != 0 {
 		t.Fatalf("payments after refused token = %d, want 0", n)
@@ -443,27 +441,25 @@ func TestE2E_Orders_TextOverItsDatabaseLimitIs422(t *testing.T) {
 		}
 	}
 
-	// Payment fields (token payment and the general payments route).
+	// Money fields: a receipt (money received) and the payments route (a refund).
 	orderPath := ordersApprovedOrder(t, f, tok)
-	resp := f.authedJSON(t, http.MethodPost, orderPath+"/token-payment", tok, ordersports.RecordTokenPaymentRequest{
-		Method: "upi", AmountPaise: 25000, ExternalReference: strings.Repeat("r", 101),
-	})
-	want("token reference 101", resp.status, resp.body, "external_reference_too_long")
-	if got := ordersState(t, f, tok, orderPath); got != "quotation_approved" {
-		t.Fatalf("refused token payment moved the order to %s", got)
+	o := readOrder(t, f, tok, strings.TrimPrefix(orderPath, "/api/v1/orders/orders/"))
+	receipt := func(reference, notes string) httpResp {
+		return f.authedJSON(t, http.MethodPost, receiptsPath, tok, ordersports.RecordReceiptRequest{CustomerLeadID: o.CustomerLeadID, AmountPaise: 25000,
+			Method: "upi", Reference: reference, Notes: notes, ReceivedOn: o.CreatedAt.UTC().Format(time.DateOnly)})
 	}
-	resp = f.authedJSON(t, http.MethodPost, orderPath+"/token-payment", tok, ordersports.RecordTokenPaymentRequest{
-		Method: "upi", AmountPaise: 25000, ExternalReference: strings.Repeat("é", 100), Notes: strings.Repeat("n", 2000),
-	})
-	if resp.status != http.StatusOK {
-		t.Fatalf("token payment at the limits: status %d body %s; want 200", resp.status, resp.body)
+	resp := receipt(strings.Repeat("r", 101), "")
+	want("receipt reference 101", resp.status, resp.body, "reference_too_long")
+	resp = receipt(strings.Repeat("é", 100), strings.Repeat("n", 2000))
+	if resp.status != http.StatusCreated {
+		t.Fatalf("receipt at the limits: status %d body %s; want 201", resp.status, resp.body)
 	}
 	resp = f.authedJSON(t, http.MethodPost, orderPath+"/payments", tok, ordersports.RecordPaymentRequest{
-		Kind: "full", Method: "upi", AmountPaise: 100, ExternalReference: strings.Repeat("r", 101),
+		Kind: "refund", Method: "upi", AmountPaise: 100, ExternalReference: strings.Repeat("r", 101),
 	})
 	want("payment reference 101", resp.status, resp.body, "external_reference_too_long")
 	resp = f.authedJSON(t, http.MethodPost, orderPath+"/payments", tok, ordersports.RecordPaymentRequest{
-		Kind: "full", Method: "upi", AmountPaise: 100, Notes: strings.Repeat("n", 2001),
+		Kind: "refund", Method: "upi", AmountPaise: 100, Notes: strings.Repeat("n", 2001),
 	})
 	want("payment notes 2001", resp.status, resp.body, "notes_too_long")
 
@@ -475,7 +471,7 @@ func TestE2E_Orders_TextOverItsDatabaseLimitIs422(t *testing.T) {
 	}
 	// A refund reference over 100 characters (I2): its refund payment could never be written, so the cancel refuses it.
 	resp = f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "refund",
-		Refund: &ordersports.RefundInstruction{Method: "neft", Reference: strings.Repeat("r", 101), RefundedOn: expiry.BusinessDay(time.Now(), 330)}})
+		Refund: &ordersports.RefundInstruction{Method: "neft", Reference: strings.Repeat("r", 101), RefundedOn: expiry.BusinessDay(time.Now(), 330).Format(time.DateOnly)}})
 	if resp.status != http.StatusUnprocessableEntity || errorCode(t, resp.body) != "validation_failed" ||
 		!slices.Equal(csFieldErrors(t, resp)["refund.reference"], []string{"too_long"}) {
 		t.Fatalf("refund reference 101: status %d body %s; want 422 errors[refund.reference] too_long", resp.status, resp.body)

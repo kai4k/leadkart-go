@@ -42,9 +42,11 @@ func seedPackedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenant.
 	t.Helper()
 	o := seedOrderAt(t, repo, tid, lead, at)
 	actor := membership.ID(uuid.NewString())
+	ref := storedToken(t, tid, o.ID())
 	require.NoError(t, repo.UpdateByID(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), tid, o.ID(), func(loaded *order.Order) (bool, error) {
+		token := func(by membership.ID, at time.Time) error { return loaded.RecordToken(ref, by, at) }
 		confirm := func(by membership.ID, at time.Time) error { return loaded.Confirm(by, at, uuid.NewString()) }
-		for _, step := range []func(membership.ID, time.Time) error{loaded.RecordTokenPayment, confirm, loaded.MarkPacked} {
+		for _, step := range []func(membership.ID, time.Time) error{token, confirm, loaded.MarkPacked} {
 			if err := step(actor, at); err != nil {
 				return false, err
 			}
@@ -294,8 +296,10 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		 SELECT i.tenant_id, i.id, 0, 'invoice', o.seller_membership_id, o.customer_lead_id, md5('gp' || (o.number_seq % 300))::uuid, i.issued_at, o.subtotal_paise, 10, md5('gm')::uuid
 		 FROM orders.invoices i JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
 		 WHERE i.tenant_id = $1::uuid OR i.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)`,
-		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id, customer_lead_id)
-		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'full', 'upi', o.grand_total_paise, o.completed_at, o.completed_at, md5('gm')::uuid, o.customer_lead_id
+		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id,
+		        cheque_id, cheque_presentation, customer_lead_id)
+		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'full', 'cheque', o.grand_total_paise, o.completed_at, o.completed_at, md5('gm')::uuid,
+		        gen_random_uuid(), 1, o.customer_lead_id
 		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
 		   AND o.state = 'complete' AND o.number_seq % 7 <> 0`,
 		// plan 2 Task 11: receipts at the volume a company records them (fix round, review M1: a receipt for every seventh

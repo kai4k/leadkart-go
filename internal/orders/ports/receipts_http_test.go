@@ -1,0 +1,282 @@
+package ports
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	jwtv5 "github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/settlement"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
+	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/app"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication/creditapplicationtest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment/paymenttest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt/receipttest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
+)
+
+// claimsVerifier answers every token with the claims given: the routes' own permission gates are under test.
+type claimsVerifier struct{ c *jwt.Claims }
+
+func (v claimsVerifier) Verify(string) (*jwt.Claims, error) { return v.c, nil }
+
+type freshStamps struct{}
+
+func (freshStamps) IsFresh(context.Context, string, string, string) (bool, bool, error) {
+	return true, true, nil
+}
+
+// routedAs serves one request through the module's routes for a caller holding perms (Bearer token, verified as those
+// claims), with the app given.
+func routedAs(t *testing.T, a app.Application, tid tenant.ID, perms []string, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	mux := http.NewServeMux()
+	AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, claimsVerifier{&jwt.Claims{RegisteredClaims: jwtv5.RegisteredClaims{Subject: uuid.NewString()}, SecurityStamp: "s", FamilyID: uuid.NewString(),
+		MembershipID: uuid.NewString(), TenantID: tid.String(), TenantSlug: "acme", Permissions: perms}}, freshStamps{})
+	r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer x")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, r)
+	return rec
+}
+
+// Task 13: every receipt, application and advance-refund write needs orders.payments.record and every receipt read
+// orders.payments.read (403 before the handler runs, so the empty app is never reached).
+func TestOrdersHTTP_ReceiptRoutesNeedPaymentsRecord(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions.Orders
+	id := uuid.NewString()
+	writes := []string{
+		"/api/v1/orders/receipts",
+		"/api/v1/orders/receipts/" + id + "/cancellations",
+		"/api/v1/orders/receipts/" + id + "/refunds",
+		"/api/v1/orders/advance-refunds/" + id + "/reversals",
+		"/api/v1/orders/credit-applications",
+		"/api/v1/orders/credit-applications/" + id + "/reversals",
+	}
+	for _, path := range writes {
+		rec := routedAs(t, app.Application{}, tenant.ID(uuid.NewString()), []string{p.Payments.Read, p.Orders.Read, p.Orders.ReadAll}, http.MethodPost, path, `{}`)
+		require.Equal(t, http.StatusForbidden, rec.Code, "POST %s without payments.record: %s", path, rec.Body)
+	}
+	for _, path := range []string{"/api/v1/orders/receipts", "/api/v1/orders/receipts/" + id} {
+		rec := routedAs(t, app.Application{}, tenant.ID(uuid.NewString()), []string{p.Orders.Read, p.Quotations.Read}, http.MethodGet, path, "")
+		require.Equal(t, http.StatusForbidden, rec.Code, "GET %s without payments.read: %s", path, rec.Body)
+	}
+}
+
+// approvedOrderApp is an app whose orders hold one quotation_approved order, served to a whole-company caller: the
+// payments route (refunds only) and the receipts route reach their commands.
+func approvedOrderApp(t *testing.T) (app.Application, tenant.ID, order.ID) {
+	t.Helper()
+	tid := tenant.ID(uuid.NewString())
+	orders := ordertest.NewFakeRepository()
+	o, err := order.New(order.NewInput{NumberSeq: 1, ID: order.ID(uuid.NewString()), TenantID: tid, ApprovedQuotationID: quotation.ID(uuid.NewString()),
+		CustomerLeadID: quotation.CustomerLeadID(uuid.NewString()), ConfirmedItems: []quotation.LineItem{{ProductID: uuid.NewString(), SKU: "S",
+			Quantity: 1, UnitMrpPaise: 1_000, ListRatePaise: 1_000, UnitSalePaise: 1_000, HSN: "30049099"}},
+		CreatedByMembershipID: membership.ID(uuid.NewString()), Now: testNow(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within})
+	require.NoError(t, err)
+	require.NoError(t, orders.Add(t.Context(), o))
+	now := testNow
+	a := app.Application{Leads: unusedLeadSource{}, LeadTeam: noTeam{},
+		Commands: app.Commands{
+			RecordPayment: command.NewRecordPaymentHandler(inlineUoW{}, refusingMoney{}, orders, paymenttest.NewFakeRepository(), noOrderMoney{}, now,
+				func() payment.ID { return payment.ID(uuid.NewString()) }),
+			RecordReceipt: command.NewRecordReceiptHandler(inlineUoW{}, refusingMoney{}, orders, receipttest.NewFakeRepository(),
+				creditapplicationtest.NewFakeRepository(), noBalances{}, documentnumbertest.NewFakeAllocator(), terms330{}, now,
+				func() receipt.ID { return receipt.ID(uuid.NewString()) }, func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) }),
+		},
+		Queries: app.Queries{GetOrder: query.NewGetOrderHandler(orders, unusedLeadSource{})},
+	}
+	return a, tid, o.ID()
+}
+
+// wholeCompany is a caller who records and reads payments and sees every order (no lead lookups).
+func wholeCompany() []string {
+	p := permission.IdentityPermissions.Orders
+	return []string{p.Payments.Record, p.Payments.Read, p.Orders.Read, p.Orders.ReadAll}
+}
+
+// Task 13: the hand token route is gone (no route), and the payments route records refunds only: a hand full payment
+// is 422 validation_failed, nothing written.
+func TestOrdersHTTP_RetiredRoutesAreGone(t *testing.T) {
+	t.Parallel()
+	a, tid, orderID := approvedOrderApp(t)
+	rec := routedAs(t, a, tid, wholeCompany(), http.MethodPost, "/api/v1/orders/orders/"+orderID.String()+"/token-payment",
+		`{"method":"upi","amount_paise":100}`)
+	require.Contains(t, []int{http.StatusNotFound, http.StatusMethodNotAllowed}, rec.Code, "the token route: %s", rec.Body)
+
+	rec = routedAs(t, a, tid, wholeCompany(), http.MethodPost, "/api/v1/orders/orders/"+orderID.String()+"/payments",
+		`{"kind":"full","method":"upi","amount_paise":100}`)
+	require.Equal(t, http.StatusUnprocessableEntity, rec.Code, "%s", rec.Body)
+	require.Contains(t, rec.Body.String(), `"validation_failed"`)
+}
+
+// Task 13: only the cancel settlement writes an order_transfer receipt; the receipts route refuses the method on its
+// field (422 validation_failed, errors.method = [not_allowed]).
+func TestOrdersHTTP_ReceiptRouteRefusesOrderTransfer(t *testing.T) {
+	t.Parallel()
+	a, tid, _ := approvedOrderApp(t)
+	body := fmt.Sprintf(`{"customer_lead_id":%q,"amount_paise":1000,"method":"order_transfer","received_on":"2026-12-01"}`, uuid.NewString())
+	rec := routedAs(t, a, tid, wholeCompany(), http.MethodPost, "/api/v1/orders/receipts", body)
+	require.Equal(t, http.StatusUnprocessableEntity, rec.Code, "%s", rec.Body)
+	var got struct {
+		Error  string              `json:"error"`
+		Errors map[string][]string `json:"errors"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, "validation_failed", got.Error)
+	require.Equal(t, map[string][]string{"method": {"not_allowed"}}, got.Errors)
+}
+
+// Task 13: every typed refusal a credit write can return answers its own status and code, never 500 (the list is the
+// commands' documented refusals: tasks 6, 7, 9, 10, 11 and the settlement vocabulary).
+func TestMapCreditWrite_EveryRefusalIsTyped(t *testing.T) {
+	t.Parallel()
+	wrap := func(err error) error { return fmt.Errorf("orders x: %w", err) }
+	line := func(i int, field string, err error) error {
+		return &settlement.LineError{Index: i, Field: field, Err: err}
+	}
+	cases := []struct {
+		name   string
+		err    error
+		status int
+		code   string
+		field  string // the errors key, "" when the body has none
+	}{
+		{"receipt not found", receipt.ErrNotFound, 404, "receipt_not_found", ""},
+		{"advance refund not found", advancerefund.ErrNotFound, 404, "advance_refund_not_found", ""},
+		{"order not found", order.ErrNotFound, 404, "order_not_found", ""},
+		{"credit application not found", creditapplication.ErrNotFound, 404, "credit_application_not_found", ""},
+		{"refund not permitted", command.ErrRefundNotPermitted, 403, "permission_required", ""},
+		{"duplicate reference", receipt.ErrDuplicateReference, 409, "payment_duplicate_reference", ""},
+		{"refund reference taken", payment.ErrAlreadyExistsForExternalReference, 409, "payment_duplicate_reference", ""},
+		{"already cancelled", receipt.ErrAlreadyCancelled, 409, settlement.CodeAlreadyCancelled, ""},
+		{"token pending", receipt.ErrEarmarkPending, 409, "receipt_token_pending", ""},
+		{"refunded", receipt.ErrRefunded, 409, "receipt_refunded", ""},
+		{"not awaiting token", order.ErrNotAwaitingToken, 409, "order_not_awaiting_token", ""},
+		{"order cancelled", order.ErrCancelled, 409, "order_not_awaiting_token", ""},
+		{"order choice", command.ErrOrderChoiceNotAllowed, 409, "order_choice_not_allowed", ""},
+		{"receivable opening", receivable.ErrOpening, 409, "receivable_opening", ""},
+		{"exceeds credit", creditapplication.ErrExceedsCredit, 409, settlement.CodeExceedsCredit, ""},
+		{"exceeds outstanding", creditapplication.ErrExceedsOutstanding, 409, settlement.CodeExceedsOutstanding, ""},
+		{"target not open", creditapplication.ErrTargetNotOpen, 409, settlement.CodeTargetNotOpen, ""},
+		{"source not credit", creditapplication.ErrSourceNotCredit, 409, settlement.CodeSourceNotCredit, ""},
+		{"already reversed", creditapplication.ErrAlreadyReversed, 409, settlement.CodeAlreadyReversed, ""},
+		{"refund already reversed", advancerefund.ErrAlreadyReversed, 409, settlement.CodeAlreadyReversed, ""},
+		{"not reversible", creditapplication.ErrNotReversible, 409, settlement.CodeReversalNotReversible, ""},
+		{"refund not reversible", advancerefund.ErrNotReversible, 409, settlement.CodeReversalNotReversible, ""},
+		{"not same party", creditapplication.ErrNotSameParty, 422, settlement.CodeNotSameParty, ""},
+		{"applied before document", creditapplication.ErrAppliedBeforeDocument, 422, settlement.CodeAppliedBeforeDocument, ""},
+		{"cheque by hand", receipt.ErrChequeUseRegister, 422, "cheque_payment_use_register", ""},
+		{"transfer by hand", receipt.ErrTransferBySettlementOnly, 422, "validation_failed", "method"},
+		{"earmarked with applications", receipt.ErrEarmarkTakesNoApplications, 422, "validation_failed", "applications"},
+		{"after the business day", command.ErrFutureDate, 422, "date_in_future", "received_on"},
+		{"a field", &command.FieldError{Field: "order", Reason: "required", Err: command.ErrOrderChoice}, 422, "validation_failed", "order"},
+		{"refund before money", &command.FieldError{Field: "refund.refunded_on", Reason: "before_money", Err: command.ErrRefundBeforeMoney}, 422,
+			"validation_failed", "refund.refunded_on"},
+		{"cheques in hand", &order.ChequesInHandError{Cheques: []order.ChequeRef{{ID: "c1", Number: "000001", AmountPaise: 1, Status: "in_hand"}}}, 409,
+			"order_has_cheques_in_hand", ""},
+		{"a line's target is not there", line(2, "target_id", creditapplication.ErrNotFound), 404, "credit_target_not_found", "applications[2].target_id"},
+		{"a line over what is owed", line(0, "amount_paise", creditapplication.ErrExceedsOutstanding), 409, settlement.CodeExceedsOutstanding,
+			"applications[0].amount_paise"},
+		{"a line on an opening receivable", line(1, "target_id", receivable.ErrOpening), 409, "receivable_opening", "applications[1].target_id"},
+		{"a line of another customer", line(0, "target_id", creditapplication.ErrNotSameParty), 422, settlement.CodeNotSameParty,
+			"applications[0].target_id"},
+		{"a text past its limit", fmt.Errorf("%w: %w", receipt.ErrInvalid, &textlimit.Error{Field: "reference", Max: 100, Unit: textlimit.UnitChars}), 422,
+			"reference_too_long", ""},
+		{"a receipt's input", receipt.ErrInvalid, 422, "validation_failed", ""},
+		{"an application's input", creditapplication.ErrInvalid, 422, "validation_failed", ""},
+		{"a refund's input", advancerefund.ErrInvalid, 422, "validation_failed", ""},
+		{"an order's input", order.ErrInvalid, 422, "validation_failed", ""},
+		{"a payment's input", payment.ErrInvalid, 422, "validation_failed", ""},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+		mapCreditWrite(rec, slog.New(slog.NewTextHandler(io.Discard, nil)), req,
+			creditWrite{op: "x", notFound: errCodeCreditApplicationNotFound, date: "received_on"}, wrap(tc.err))
+		require.Equal(t, tc.status, rec.Code, "%s: %s", tc.name, rec.Body)
+		var body struct {
+			Error  string              `json:"error"`
+			Errors map[string][]string `json:"errors"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), tc.name)
+		require.Equal(t, tc.code, body.Error, tc.name)
+		if tc.field != "" {
+			require.Contains(t, body.Errors, tc.field, tc.name)
+		}
+	}
+	// only an untyped fault is a 500
+	rec := httptest.NewRecorder()
+	mapCreditWrite(rec, slog.New(slog.NewTextHandler(io.Discard, nil)), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil),
+		creditWrite{op: "x"}, errors.New("the database is down"))
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+// refusingMoney is a money lock no test above reaches: the refusals under test come before any lock.
+type refusingMoney struct{}
+
+func (refusingMoney) LockMoney(context.Context, tenant.ID, string) error {
+	return errors.New("unexpected money lock")
+}
+
+func (refusingMoney) LockMoneyOfMany(context.Context, tenant.ID, []string) error {
+	return errors.New("unexpected money lock")
+}
+
+// noBalances reads nothing: the refusals under test come before any balance read.
+type noBalances struct{}
+
+func (noBalances) Balances(context.Context, tenant.ID, int, []creditapplication.DocRef) (map[creditapplication.DocRef]creditapplication.Balance, error) {
+	return nil, errors.New("unexpected balances read")
+}
+
+// noOrderMoney reads nothing: the refusals under test come before any money read.
+type noOrderMoney struct{}
+
+func (noOrderMoney) GetOrderMoneyFacts(context.Context, tenant.ID, string, string) (order.MoneyFacts, error) {
+	return order.MoneyFacts{}, errors.New("unexpected money read")
+}
+
+func (noOrderMoney) ListChequesInHandForOrder(context.Context, tenant.ID, string) ([]order.ChequeRef, error) {
+	return nil, errors.New("unexpected cheques read")
+}
+
+func (noOrderMoney) PaymentReferenceTaken(context.Context, tenant.ID, string) (bool, error) {
+	return false, errors.New("unexpected reference read")
+}
+
+// terms330 is a company on 30-day terms whose business day runs at UTC+05:30.
+type terms330 struct{}
+
+func (terms330) InvoiceTerms(context.Context, tenant.ID) (int, int, error) { return 30, 330, nil }
+
+// testNow is the fixed instant of these tests, before the receipts' dates (2026-12-01 is on or before its business day).
+func testNow() time.Time { return time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC) }

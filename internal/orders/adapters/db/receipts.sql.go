@@ -305,6 +305,114 @@ func (q *Queries) ListEarmarkedReceiptIDsByOrder(ctx context.Context, arg ListEa
 	return items, nil
 }
 
+const listReceiptsPage = `-- name: ListReceiptsPage :many
+SELECT r.id, r.number_seq, r.customer_lead_id, r.amount_paise, r.on_account_paise, r.refunded_paise, r.method, r.reference,
+       r.received_on, r.order_id, r.earmark, r.earmark_reason, r.created_at, r.cancelled_at,
+       (CASE WHEN r.earmark = 'held'
+             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = r.tenant_id AND o.id = r.order_id)
+        END)::timestamptz AS order_invoiced_at,
+       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
+       -- whole table once per page
+       (CASE WHEN r.cancelled_at IS NOT NULL AND r.order_id IS NOT NULL
+             THEN COALESCE((SELECT o.token_receipt_id = r.id FROM orders.orders o WHERE o.tenant_id = r.tenant_id AND o.id = r.order_id), false)
+                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = r.tenant_id AND e.receipt_id = r.id) IS NULL
+             ELSE false
+        END)::boolean AS order_effect_pending
+FROM   orders.receipts r
+WHERE  r.tenant_id = $1
+AND    ($2::uuid IS NULL OR r.customer_lead_id = $2)
+AND    ($3::uuid IS NULL OR r.order_id = $3)
+AND    (NOT $4::boolean OR r.customer_lead_id = ANY($5::uuid[]))
+AND    (r.created_at, r.id) < ($6::timestamptz, $7::uuid)
+ORDER  BY r.created_at DESC, r.id DESC
+LIMIT  $8
+`
+
+type ListReceiptsPageParams struct {
+	TenantID        pgtype.UUID
+	CustomerLeadID  pgtype.UUID
+	OrderID         pgtype.UUID
+	RestrictLeads   bool
+	LeadIds         []pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListReceiptsPageRow struct {
+	ID                 pgtype.UUID
+	NumberSeq          int64
+	CustomerLeadID     pgtype.UUID
+	AmountPaise        int64
+	OnAccountPaise     int64
+	RefundedPaise      int64
+	Method             string
+	Reference          string
+	ReceivedOn         pgtype.Date
+	OrderID            pgtype.UUID
+	Earmark            string
+	EarmarkReason      string
+	CreatedAt          pgtype.Timestamptz
+	CancelledAt        pgtype.Timestamptz
+	OrderInvoicedAt    pgtype.Timestamptz
+	OrderEffectPending bool
+}
+
+// The receipts list (GET /orders/receipts), newest first: keyset on (created_at, id) DESC. Filters are off at their
+// neutral value: a NULL customer_lead_id or order_id = every one; restrict_leads false = the whole company (else the
+// caller's lead scope, ADR 0075). The filters are catch-all arms, so the reader plans it custom
+// (pg.Transactor.JoinTxPgxTenantCustomPlans): a custom plan folds the neutral arms and reads the filter's own index (the
+// company: idx_orders_receipts_tenant_created; a customer or a scope: _customer_created; an order: _order). Two facts
+// of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE): the order's
+// invoiced_at for a receipt held as its token (a held token waits for the invoice's money step from then), and whether a
+// cancelled receipt's order step is still on its way (its order still names it as its token and no outcome is
+// recorded). EXPLAIN-gated per filter shape (receipt_reads_explain_integration_test.go).
+func (q *Queries) ListReceiptsPage(ctx context.Context, arg ListReceiptsPageParams) ([]ListReceiptsPageRow, error) {
+	rows, err := q.db.Query(ctx, listReceiptsPage,
+		arg.TenantID,
+		arg.CustomerLeadID,
+		arg.OrderID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReceiptsPageRow
+	for rows.Next() {
+		var i ListReceiptsPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.CustomerLeadID,
+			&i.AmountPaise,
+			&i.OnAccountPaise,
+			&i.RefundedPaise,
+			&i.Method,
+			&i.Reference,
+			&i.ReceivedOn,
+			&i.OrderID,
+			&i.Earmark,
+			&i.EarmarkReason,
+			&i.CreatedAt,
+			&i.CancelledAt,
+			&i.OrderInvoicedAt,
+			&i.OrderEffectPending,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateReceipt = `-- name: UpdateReceipt :execrows
 UPDATE orders.receipts SET
     on_account_paise                = $1,

@@ -167,9 +167,7 @@ func (r txRig) orderWithNote(t *testing.T, items []ordersports.QuotationLineRequ
 	o := readyOrder{batches: batches}
 	o.orderID, _ = invObj(t, ap.body)["order_id"].(string)
 	o.orderPath = "/api/v1/orders/orders/" + o.orderID
-	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/token-payment", r.tok, ordersports.RecordTokenPaymentRequest{Method: "upi", AmountPaise: 25000, ExternalReference: "UTR-" + uuid.NewString()}); x.status != http.StatusOK {
-		t.Fatalf("token payment: %d %s", x.status, x.body)
-	}
+	payToken(t, r.f, r.tok, o.orderID, 25000)
 	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/confirm", r.tok, nil); x.status != http.StatusOK {
 		t.Fatalf("confirm: %d %s", x.status, x.body)
 	}

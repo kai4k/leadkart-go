@@ -102,6 +102,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 	// apply credit plan 2 T9: the money a cancel frees, advance refunds
 	orderMoney := ordersadapters.NewOrderMoney(pool, tx)
 	advanceRefunds := ordersadapters.NewAdvanceRefundRepository(pool, tx)
+	receiptEffects := ordersadapters.NewReceiptOrderEffectRepository(pool, tx)
 	newAdvanceRefundID := func() advancerefund.ID { return advancerefund.ID(ids.NewV7().String()) }
 	clearCheque := orderscommand.NewClearChequeHandler(tx, customerAccounts, cheques, payments, enqueuer, policyReplica, now, newPaymentID)
 
@@ -156,7 +157,6 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			PostWriteOff: orderscommand.NewPostWriteOffHandler(tx, customerAccounts, orders, writeOffs, approvals, balances, documentNumbers, policyReplica, now,
 				newWriteOffID, newApprovalID),
 			DecideApproval:              orderscommand.NewDecideApprovalHandler(tx, customerAccounts, approvals, team, policyReplica, orders, writeOffs, balances, documentNumbers, now, newWriteOffID),
-			RecordTokenPayment:          orderscommand.NewRecordTokenPaymentHandler(tx, customerAccounts, orders, payments, now, newPaymentID),
 			ConfirmOrder:                orderscommand.NewConfirmOrderHandler(tx, orders, quotations, payments, receipts, orderMoney, enqueuer, customerAccounts, customerAccounts, policyReplica, now, func() string { return ids.NewV7().String() }),
 			PackOrder:                   orderscommand.NewPackOrderHandler(tx, orders, enqueuer, stockGuard, now),
 			InvoiceOrder:                orderscommand.NewInvoiceOrderHandler(tx, orders, invoices, allocator, invoiceGuards, now, newInvoiceID),
@@ -216,6 +216,10 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			MoneyOnOrder:             ordersquery.NewMoneyOnOrderHandler(orderMoney),
 			OrderCancellation:        ordersquery.NewOrderCancellationHandler(ordersadapters.NewCancelSettlementRepository(pool, tx), orderMoney, now),
 			ChequesInHandForOrder:    ordersquery.NewChequesInHandForOrderHandler(orderMoney),
+			ListReceipts:             ordersquery.NewListReceiptsPageHandler(ordersadapters.NewReceiptReader(pool, tx), leadAssignments, customers, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			GetReceipt:               ordersquery.NewGetReceiptHandler(receipts, advanceRefunds, receiptEffects, orders, leadAssignments, customers),
+			OrderReceiptEffects:      ordersquery.NewOrderReceiptEffectsHandler(receiptEffects),
+			CreditRecordScope:        ordersquery.NewCreditRecordScopeHandler(creditApplications, advanceRefunds, leadAssignments),
 			ListWriteOffsByOrder:     ordersquery.NewListWriteOffsByOrderHandler(orders, writeOffs, leadAssignments),
 			GetTargets:               ordersquery.NewGetTargetsHandler(targetReader, people, products, policyReplica, now),
 			GetTargetHistory:         ordersquery.NewGetTargetHistoryHandler(targetReader, people, products),

@@ -9,12 +9,14 @@ package adapters_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
@@ -25,19 +27,65 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 )
 
+// addPayment writes a payment of kind on the order at the moment at, under its customer's money lock. Money received on
+// an order is a cheque's since the hand full payment retired (plan 2 Task 13): a full payment is the clearance's line of a
+// cheque of the customer, received, deposited and cleared that day and allocated to the order, written beside it. A cheque
+// return names such a cheque too.
 func addPayment(t *testing.T, repo *adapters.PaymentRepository, tid tenant.ID, orderID string, kind payment.Kind, paise int64, at time.Time) {
 	t.Helper()
-	p, err := payment.New(payment.NewInput{
-		ID: payment.ID(uuid.NewString()), TenantID: tid, OrderID: order.ID(orderID), Kind: kind, Method: payment.MethodUPI,
-		AmountPaise: paise, ReceivedAt: at, RecordedAt: at, RecordedByMembership: membership.ID(uuid.NewString()),
-	})
-	require.NoError(t, err)
-	require.NoError(t, underOrderMoneyLock(t, pg.NewTransactor(ordersPool(t)), tid, orderID, func(ctx context.Context) error { return repo.Add(ctx, p) }))
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	by := membership.ID(uuid.NewString())
+	require.NoError(t, underOrderMoneyLock(t, tx, tid, orderID, func(ctx context.Context) error {
+		in := payment.NewInput{ID: payment.ID(uuid.NewString()), TenantID: tid, OrderID: order.ID(orderID), Kind: kind, Method: payment.MethodUPI,
+			AmountPaise: paise, ReceivedAt: at, RecordedAt: at, RecordedByMembership: by}
+		if kind == payment.KindFull || kind == payment.KindChequeReturn {
+			id, err := clearedChequeLine(ctx, pool, tx, tid, orderID, paise, at, by)
+			if err != nil {
+				return err
+			}
+			in.Method, in.ChequeID, in.ChequePresentation = payment.MethodCheque, id, 1
+		}
+		p, err := payment.New(in)
+		if err != nil {
+			return err
+		}
+		return repo.Add(ctx, p)
+	}))
+}
+
+// clearedChequeLine stores, in the transaction on ctx (under the customer's money lock), a cheque of the order's customer
+// for paise allocated to the order, received, deposited and cleared on the day of at, and returns its id: the cheque a
+// full payment of that clearance names.
+func clearedChequeLine(ctx context.Context, pool *pgxpool.Pool, tx *pg.Transactor, tid tenant.ID, orderID string, paise int64, at time.Time,
+	by membership.ID) (string, error) {
+	o, err := adapters.NewOrderRepository(pool, tx).GetByID(ctx, tid, order.ID(orderID))
+	if err != nil {
+		return "", err
+	}
+	day := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, time.UTC)
+	c, err := cheque.New(cheque.NewInput{ID: cheque.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: o.CustomerLeadID().String(),
+		Number: fmt.Sprintf("%06d", chequeSeq.Add(1)%1_000_000), DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos", AmountPaise: paise,
+		ChequeDate: day, ReceivedOn: day, Allocations: []cheque.Allocation{{OrderID: orderID, AmountPaise: paise, By: by}}, CreatedBy: by, Now: at})
+	if err != nil {
+		return "", err
+	}
+	if err := c.Deposit(day); err != nil {
+		return "", err
+	}
+	if err := c.Clear(day); err != nil {
+		return "", err
+	}
+	if err := adapters.NewChequeRepository(pool, tx).Add(ctx, c); err != nil {
+		return "", err
+	}
+	return c.ID().String(), nil
 }
 
 // What customers owe is kept as a projection written in the same transaction as the

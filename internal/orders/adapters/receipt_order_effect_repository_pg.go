@@ -17,6 +17,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect"
 )
@@ -87,6 +89,31 @@ func (r *ReceiptOrderEffectRepository) GetByID(ctx context.Context, tenantID ten
 			OrderID: pgconv.UUIDFromPg(row.OrderID).String(), Status: receipteffect.Status(row.Status), Reason: receipteffect.Reason(row.Reason),
 			OrderState: order.State(row.OrderState), OccurredAt: pgconv.TimeFromPg(row.OccurredAt),
 			By: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String())})
+		return nil
+	})
+	return out, err
+}
+
+var _ query.ReceiptEffectReader = (*ReceiptOrderEffectRepository)(nil)
+
+// ListFailedByOrder satisfies [query.ReceiptEffectReader]: the failed outcomes of the order's receipt cancels, oldest
+// first, each with its receipt's number. A malformed order id names nothing: none.
+func (r *ReceiptOrderEffectRepository) ListFailedByOrder(ctx context.Context, tenantID tenant.ID, orderID string) ([]query.ReceiptEffectView, error) {
+	tid, oid, err := tenantAndID(tenantID, orderID)
+	if err != nil {
+		return []query.ReceiptEffectView{}, nil //nolint:nilerr // a malformed id names no order: no effects
+	}
+	out := []query.ReceiptEffectView{}
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).ListFailedReceiptEffectsByOrder(ctx, db.ListFailedReceiptEffectsByOrderParams{TenantID: tid, OrderID: oid})
+		if qerr != nil {
+			return fmt.Errorf("orders receipt effects: list failed: %w", qerr)
+		}
+		for _, x := range rows {
+			out = append(out, query.ReceiptEffectView{ReceiptID: pgconv.UUIDFromPg(x.ReceiptID).String(),
+				ReceiptNumber: documentnumber.Format(documentnumber.KindReceipt, x.NumberSeq), Reason: x.Reason, OrderState: x.OrderState,
+				OccurredAt: pgconv.TimeFromPg(x.OccurredAt)})
+		}
 		return nil
 	})
 	return out, err

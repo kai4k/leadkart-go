@@ -269,7 +269,7 @@ func TestRecordReceipt_TokenRefusalsBeforeAnyLock(t *testing.T) {
 	other := r.orderOf(t, uuid.NewString())
 	confirmed := r.orderOf(t, r.lead)
 	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, confirmed, func(o *order.Order) (bool, error) {
-		if err := o.RecordTokenPayment(r.by, now()); err != nil {
+		if err := o.RecordToken(receiptToken(), r.by, now()); err != nil {
 			return false, err
 		}
 		return true, o.Confirm(r.by, now(), uuid.NewString())

@@ -111,9 +111,10 @@ func TestOrderRepository_RoundTripAndUpdate(t *testing.T) {
 	require.Len(t, got.ConfirmedItems(), 1)
 	require.Positive(t, got.GrandTotalPaise())
 
-	// Advance quotation_approved → token_paid via the UpdateFn.
+	// Advance quotation_approved → token_paid via the UpdateFn, by the receipt that paid the token.
+	ref := storedToken(t, tid, o.ID())
 	err = repo.UpdateByID(t.Context(), tid, o.ID(), func(ord *order.Order) (bool, error) {
-		if terr := ord.RecordTokenPayment(actor, nowUTC()); terr != nil {
+		if terr := ord.RecordToken(ref, actor, nowUTC()); terr != nil {
 			return false, terr
 		}
 		return true, nil
@@ -271,7 +272,7 @@ func TestPaymentRepository_AddListAndDuplicateRef(t *testing.T) {
 			ID:                   payment.ID(uuid.NewString()),
 			TenantID:             tid,
 			OrderID:              orderID,
-			Kind:                 payment.KindToken,
+			Kind:                 payment.KindRefund,
 			Method:               payment.MethodUPI,
 			AmountPaise:          25000,
 			ExternalReference:    ref,
@@ -308,7 +309,7 @@ func TestPaymentRepository_RefusesAPaymentForAnUnknownOrder(t *testing.T) {
 		ID:                   payment.ID(uuid.NewString()),
 		TenantID:             tid,
 		OrderID:              orderID,
-		Kind:                 payment.KindToken,
+		Kind:                 payment.KindRefund,
 		Method:               payment.MethodUPI,
 		AmountPaise:          25000,
 		ReceivedAt:           nowUTC(),

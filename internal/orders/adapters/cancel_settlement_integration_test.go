@@ -441,12 +441,12 @@ func TestRefund_CappedOnRealBooks(t *testing.T) {
 	require.Zero(t, b.receivableOf(inv.ID().String()).outstanding)
 }
 
-// payReference records a full payment of amount on a new order of a new customer, by reference: another payment taking
+// payReference records a refund of amount on a new order of a new customer, by reference: another payment taking
 // a reference, under that customer's money lock as every payment writer does.
 func (b moneyBooks) payReference(reference string, amount int64) {
 	b.t.Helper()
 	other := b.newOrder(uuid.NewString())
-	p, err := payment.New(payment.NewInput{ID: b.newPayID(), TenantID: b.tid, OrderID: other.ID(), Kind: payment.KindFull, Method: payment.MethodNEFT,
+	p, err := payment.New(payment.NewInput{ID: b.newPayID(), TenantID: b.tid, OrderID: other.ID(), Kind: payment.KindRefund, Method: payment.MethodNEFT,
 		AmountPaise: amount, ExternalReference: reference, ReceivedAt: nowUTC(), RecordedAt: nowUTC(), RecordedByMembership: b.actor})
 	require.NoError(b.t, err)
 	require.NoError(b.t, underOrderMoneyLock(b.t, b.tx, b.tid, other.ID().String(), func(ctx context.Context) error {

@@ -148,7 +148,7 @@ func TestOpenInvoiceReceivable_LocksTheCustomerBeforeTheRefresh(t *testing.T) {
 	t.Parallel()
 	r := newTokenRig(t)
 	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(o *order.Order) (bool, error) {
-		return true, o.RecordTokenPayment(r.by, now())
+		return true, o.RecordToken(receiptToken(), r.by, now())
 	}))
 	inv := r.issue(t, invoice.Issuer{MembershipID: r.by})
 	money := &fakeMoneyLock{}

@@ -23,7 +23,7 @@ func advanceTo(t *testing.T, target order.State) *order.Order {
 		state order.State
 		fn    func() error
 	}{
-		{order.StateTokenPaid, func() error { return o.RecordTokenPayment(actor, now) }},
+		{order.StateTokenPaid, func() error { return o.RecordToken(chequeRef(), actor, now) }},
 		{order.StateConfirmed, func() error { return o.Confirm(actor, now, ids.NewV7().String()) }},
 		{order.StatePacked, func() error { return o.MarkPacked(actor, now) }},
 		{order.StateInvoiced, func() error { return o.AttachInvoice("inv-1", actor, now) }},

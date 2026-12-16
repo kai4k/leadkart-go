@@ -25,7 +25,7 @@ func TestPaymentsForeignKey_RefusesARowForAnUnknownOrder(t *testing.T) {
 	tid := uuid.NewString()
 	err := pg.NewTransactor(pool).WithinTxPgxTenant(t.Context(), tid, func(ctx context.Context, tx pgx.Tx) error {
 		_, e := tx.Exec(ctx, `INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at,
-			recorded_by_membership_id, customer_lead_id) VALUES ($1, $2, $3, 'token', 'upi', 25000, now(), now(), $4, $5)`,
+			recorded_by_membership_id, customer_lead_id) VALUES ($1, $2, $3, 'refund', 'upi', 25000, now(), now(), $4, $5)`,
 			uuid.NewString(), tid, uuid.NewString(), uuid.NewString(), uuid.NewString())
 		return e
 	})

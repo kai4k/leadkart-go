@@ -43,12 +43,6 @@ func TestOrder_RecordTokenIsIdempotentOnItsRef(t *testing.T) {
 	require.ErrorIs(t, o.RecordToken(order.TokenRef{Kind: order.TokenReceipt, ID: ref.ID}, actor, at), order.ErrTokenAlreadyRecorded,
 		"the same id of another kind is another ref")
 
-	// a token taken by hand (the retiring route) carries no ref: a ref is another token
-	byHand, err := order.New(sampleNewInput(t))
-	require.NoError(t, err)
-	require.NoError(t, byHand.RecordTokenPayment(actor, at))
-	require.ErrorIs(t, byHand.RecordToken(ref, actor, at), order.ErrTokenAlreadyRecorded)
-
 	cancelled, err := order.New(sampleNewInput(t))
 	require.NoError(t, err)
 	require.NoError(t, cancelled.Cancel("customer withdrew", "", nil, actor, "", at))
@@ -56,7 +50,7 @@ func TestOrder_RecordTokenIsIdempotentOnItsRef(t *testing.T) {
 
 	confirmed, err := order.New(sampleNewInput(t))
 	require.NoError(t, err)
-	require.NoError(t, confirmed.RecordTokenPayment(actor, at))
+	require.NoError(t, confirmed.RecordToken(chequeRef(), actor, at))
 	require.NoError(t, confirmed.Confirm(actor, at, ids.NewV7().String()))
 	require.ErrorIs(t, confirmed.RecordToken(ref, actor, at), order.ErrNotAwaitingToken)
 
@@ -104,15 +98,6 @@ func TestOrder_ReopenTokenOnlyForItsRef(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, changed)
 	require.Equal(t, order.StateConfirmed, o.State())
-
-	// a hand token has no ref: no ref reopens it
-	byHand, err := order.New(sampleNewInput(t))
-	require.NoError(t, err)
-	require.NoError(t, byHand.RecordTokenPayment(actor, at))
-	changed, err = byHand.ReopenToken(ref, actor, at)
-	require.NoError(t, err)
-	require.False(t, changed)
-	require.Equal(t, order.StateTokenPaid, byHand.State())
 }
 
 // When the money that paid the token is returned but other live money of the order can pay it, the token moves to that

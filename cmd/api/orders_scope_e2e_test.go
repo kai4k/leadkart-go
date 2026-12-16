@@ -244,14 +244,12 @@ func TestE2E_OrderSubResources_FollowTheOrderLeadScope(t *testing.T) {
 	_, mineOrder := f.quoteAndOrder(t, owner.AccessToken, mineLead)
 	_, otherOrder := f.quoteAndOrder(t, owner.AccessToken, otherLead)
 	path := func(id string) string { return "/api/v1/orders/orders/" + id }
-	pay := ordersports.RecordPaymentRequest{Kind: "full", Method: "upi", AmountPaise: 100}
+	// a refund of what was paid on the order: the payments route records refunds only (plan 2 Task 13)
+	pay := ordersports.RecordPaymentRequest{Kind: "refund", Method: "upi", AmountPaise: 50}
 
-	// the owner records one payment on each order
-	for _, id := range []string{mineOrder, otherOrder} {
-		if r := f.authedJSON(t, http.MethodPost, path(id)+"/payments", owner.AccessToken, pay); r.status != http.StatusCreated {
-			t.Fatalf("owner pay: %d %s", r.status, r.body)
-		}
-	}
+	// each order is paid by a cleared cheque: its clearance writes one payment on it
+	clearedChequeOn(t, f, owner.AccessToken, mineLead, mineOrder, 100)
+	clearedChequeOn(t, f, owner.AccessToken, otherLead, otherOrder, 100)
 	paymentCount := func(tok, id string) (status, n int, code string) {
 		r := f.authedJSON(t, http.MethodGet, path(id)+"/payments", tok, nil)
 		var l ordersports.ListPaymentsResponse

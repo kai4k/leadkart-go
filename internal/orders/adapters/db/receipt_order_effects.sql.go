@@ -73,3 +73,55 @@ func (q *Queries) InsertReceiptOrderEffect(ctx context.Context, arg InsertReceip
 	)
 	return err
 }
+
+const listFailedReceiptEffectsByOrder = `-- name: ListFailedReceiptEffectsByOrder :many
+SELECT e.receipt_id, r.number_seq, e.reason, e.order_state, e.occurred_at
+FROM   orders.receipt_order_effects e
+JOIN   orders.receipts r ON r.tenant_id = e.tenant_id AND r.id = e.receipt_id
+WHERE  e.tenant_id = $1
+AND    e.order_id  = $2
+AND    e.status    = 'failed'
+ORDER  BY e.occurred_at, e.receipt_id
+`
+
+type ListFailedReceiptEffectsByOrderParams struct {
+	TenantID pgtype.UUID
+	OrderID  pgtype.UUID
+}
+
+type ListFailedReceiptEffectsByOrderRow struct {
+	ReceiptID  pgtype.UUID
+	NumberSeq  int64
+	Reason     string
+	OrderState string
+	OccurredAt pgtype.Timestamptz
+}
+
+// The failed outcomes of the order's receipt cancels (the order read's receipt_effects), oldest first, through
+// idx_orders_receipt_order_effects_order, each with its receipt's number (a probe of the receipts' primary key). An order
+// has a handful at most.
+func (q *Queries) ListFailedReceiptEffectsByOrder(ctx context.Context, arg ListFailedReceiptEffectsByOrderParams) ([]ListFailedReceiptEffectsByOrderRow, error) {
+	rows, err := q.db.Query(ctx, listFailedReceiptEffectsByOrder, arg.TenantID, arg.OrderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFailedReceiptEffectsByOrderRow
+	for rows.Next() {
+		var i ListFailedReceiptEffectsByOrderRow
+		if err := rows.Scan(
+			&i.ReceiptID,
+			&i.NumberSeq,
+			&i.Reason,
+			&i.OrderState,
+			&i.OccurredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

@@ -82,3 +82,34 @@ CROSS  JOIN LATERAL (SELECT k.id FROM orders.receipts k
                      LIMIT  1) hit
 JOIN   orders.receipts r ON r.tenant_id = sqlc.arg('tenant_id') AND r.id = hit.id
 ORDER  BY r.id;
+
+-- name: ListReceiptsPage :many
+-- The receipts list (GET /orders/receipts), newest first: keyset on (created_at, id) DESC. Filters are off at their
+-- neutral value: a NULL customer_lead_id or order_id = every one; restrict_leads false = the whole company (else the
+-- caller's lead scope, ADR 0075). The filters are catch-all arms, so the reader plans it custom
+-- (pg.Transactor.JoinTxPgxTenantCustomPlans): a custom plan folds the neutral arms and reads the filter's own index (the
+-- company: idx_orders_receipts_tenant_created; a customer or a scope: _customer_created; an order: _order). Two facts
+-- of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE): the order's
+-- invoiced_at for a receipt held as its token (a held token waits for the invoice's money step from then), and whether a
+-- cancelled receipt's order step is still on its way (its order still names it as its token and no outcome is
+-- recorded). EXPLAIN-gated per filter shape (receipt_reads_explain_integration_test.go).
+SELECT r.id, r.number_seq, r.customer_lead_id, r.amount_paise, r.on_account_paise, r.refunded_paise, r.method, r.reference,
+       r.received_on, r.order_id, r.earmark, r.earmark_reason, r.created_at, r.cancelled_at,
+       (CASE WHEN r.earmark = 'held'
+             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = r.tenant_id AND o.id = r.order_id)
+        END)::timestamptz AS order_invoiced_at,
+       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
+       -- whole table once per page
+       (CASE WHEN r.cancelled_at IS NOT NULL AND r.order_id IS NOT NULL
+             THEN COALESCE((SELECT o.token_receipt_id = r.id FROM orders.orders o WHERE o.tenant_id = r.tenant_id AND o.id = r.order_id), false)
+                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = r.tenant_id AND e.receipt_id = r.id) IS NULL
+             ELSE false
+        END)::boolean AS order_effect_pending
+FROM   orders.receipts r
+WHERE  r.tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR r.customer_lead_id = sqlc.narg('customer_lead_id'))
+AND    (sqlc.narg('order_id')::uuid IS NULL OR r.order_id = sqlc.narg('order_id'))
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+AND    (r.created_at, r.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY r.created_at DESC, r.id DESC
+LIMIT  sqlc.arg('row_limit');

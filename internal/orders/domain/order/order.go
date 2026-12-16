@@ -41,9 +41,8 @@ var ErrInvalid = errors.New("order: invalid")
 // MaxCancellationReasonChars mirrors the CHECK on orders.orders.cancellation_reason.
 const MaxCancellationReasonChars = 1000
 
-// ErrTokenAlreadyRecorded is returned by [Order.RecordToken] for a token_paid order whose token is other money (or
-// was taken by hand), and by [Order.RecordTokenPayment]'s callers that must not record a second token receipt: the
-// order is already past quotation_approved because its token was taken. Map to HTTP 409.
+// ErrTokenAlreadyRecorded is returned by [Order.RecordToken] for a token_paid order whose token is other money: the
+// order is already past quotation_approved because its token was taken.
 var ErrTokenAlreadyRecorded = errors.New("order: token payment already recorded")
 
 // ErrCancelled is returned by [Order.RecordToken] for a cancelled order: it takes no token.
@@ -460,11 +459,6 @@ func (o *Order) CancelledAt() *time.Time { return o.cancelledAt }
 func (o *Order) CancellationReason() string { return o.cancellationReason }
 
 // ----- State transitions ----------------------------------------------------
-
-// RecordTokenPayment transitions quotation_approved → token_paid. Idempotent on self.
-func (o *Order) RecordTokenPayment(actor membership.ID, now time.Time) error {
-	return o.advance(StateTokenPaid, actor, now)
-}
 
 // Confirm transitions token_paid → confirmed, stamping confirmedAt and keeping reservationRequestID: the request
 // Inventory reserves the order's stock under (the confirming command mints it). Idempotent on self: a confirmed order

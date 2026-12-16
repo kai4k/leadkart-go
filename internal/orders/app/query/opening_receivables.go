@@ -17,11 +17,12 @@ import (
 
 // OpeningFigures is an opening receivable's receivable as the projection keeps it: what was received
 // against it, what is still owed (the stored outstanding, net of the applications: plan 2 Task 11) and the
-// customer credit applied to it (its applied_in).
+// customer credit applied to it (its applied_in) and its own credit applied to other bills (its applied_out).
 type OpeningFigures struct {
 	ReceivedPaise      int64
 	OutstandingPaise   int64
 	CreditAppliedPaise int64
+	AppliedOutPaise    int64
 }
 
 // OpeningFiguresReader reads [OpeningFigures], declared with its consumer. No receivable row is
@@ -45,8 +46,10 @@ type OpeningReceivableView struct {
 	BillAmountPaise   *int64
 	OpenPaise         int64
 	ReceivedPaise     int64
-	// CreditAppliedPaise is the customer credit applied to it; OutstandingPaise what is still owed, net of it.
+	// CreditAppliedPaise is the customer credit applied to it, AppliedOutPaise its own credit applied to other bills (an
+	// opening credit as a source); OutstandingPaise what is still owed, net of both.
 	CreditAppliedPaise int64
+	AppliedOutPaise    int64
 	OutstandingPaise   int64
 	ImportID           string
 	CreatedAt          time.Time
@@ -112,7 +115,7 @@ func (h GetOpeningReceivableHandler) Handle(ctx context.Context, q GetOpeningRec
 	v := OpeningReceivableView{
 		ID: o.ID().String(), CustomerLeadID: o.CustomerLeadID(), Kind: string(o.Kind()), Number: o.Number(),
 		BillDate: o.BillDate(), DueOn: o.DueOn(), TermsDays: o.TermsDays(), BillAmountPaise: o.BillAmountPaise(),
-		OpenPaise: o.OpenPaise(), ReceivedPaise: f.ReceivedPaise, CreditAppliedPaise: f.CreditAppliedPaise,
+		OpenPaise: o.OpenPaise(), ReceivedPaise: f.ReceivedPaise, CreditAppliedPaise: f.CreditAppliedPaise, AppliedOutPaise: f.AppliedOutPaise,
 		OutstandingPaise: owed, ImportID: o.ImportID(), CreatedAt: o.CreatedAt(), MissingFields: completeness.Fields(o.MissingFields()),
 		Status: receivable.StatusOf(o.DueOn(), owed, today, soon),
 	}

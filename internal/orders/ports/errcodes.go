@@ -32,10 +32,6 @@ const (
 	errCodeReasonRequired    = "reason_required"
 	errCodeValidation        = "validation_failed"
 	errCodeCreditNoteInvalid = "credit_note_invalid"
-	// errCodeTokenAlreadyPaid: the order's token payment was already recorded (409).
-	errCodeTokenAlreadyPaid = "token_payment_already_recorded"
-	// errCodeTokenRoute: POST /payments cannot take kind=token; use /token-payment (422).
-	errCodeTokenRoute = "token_payment_route_required"
 	// errCodeStockExpired: the order holds stock past its printed expiry, so it cannot be packed (409).
 	errCodeStockExpired = "order_stock_expired"
 	// errCodeCreditNoteExceedsInvoice: the notes would add up to more than the invoice (422).
@@ -92,4 +88,30 @@ const (
 	errCodeWriteOffInvalid   = "write_off_invalid"
 	// errCodeWriteOffLimitReached: the invoice already carries writeoff.MaxPerInvoice write-offs (422).
 	errCodeWriteOffLimitReached = "write_off_limit_reached"
+)
+
+// Apply credit plan 2 Task 13: receipts, credit applications and advance refunds.
+const (
+	errCodeInvalidID              = "invalid_id"
+	errCodeInvalidReceiptID       = "invalid_receipt_id"
+	errCodeInvalidApplicationID   = "invalid_application_id"
+	errCodeInvalidAdvanceRefundID = "invalid_advance_refund_id"
+	errCodeReceiptNotFound        = "receipt_not_found"
+	errCodeAdvanceRefundNotFound  = "advance_refund_not_found"
+	// errCodeCreditApplicationNotFound: no such application or reversal in the caller's scope (404).
+	errCodeCreditApplicationNotFound = "credit_application_not_found" //nolint:gosec // G101: error code, not a credential
+	// errCodeCreditSourceNotFound / errCodeCreditTargetNotFound: an apply's opening or invoice source, or a line's
+	// target, is not there (404; the target keyed applications[i].target_id).
+	errCodeCreditSourceNotFound = "credit_source_not_found"
+	errCodeCreditTargetNotFound = "credit_target_not_found"
+	// errCodeOrderNotAwaitingToken: a receipt for an order that is not waiting for its token (409).
+	errCodeOrderNotAwaitingToken = "order_not_awaiting_token"
+	// errCodeReceiptTokenPending: the receipt waits for its order's answer, so it cannot be cancelled yet (409).
+	errCodeReceiptTokenPending = "receipt_token_pending"
+	// errCodeReceiptRefunded: the receipt has money refunded, so it cannot be cancelled (409).
+	errCodeReceiptRefunded = "receipt_refunded"
+	// errCodeOrderChoiceNotAllowed: the receipt's order does not offer that choice (as it stands now) (409).
+	errCodeOrderChoiceNotAllowed = "order_choice_not_allowed"
+	// errCodeDateInFuture: a receipt, application or refund dated after the company's business day (422, on its field).
+	errCodeDateInFuture = "date_in_future"
 )

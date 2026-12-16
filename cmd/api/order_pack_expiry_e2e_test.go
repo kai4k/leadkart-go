@@ -27,7 +27,6 @@ import (
 
 	"github.com/ThreeDotsLabs/watermill"
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -225,6 +224,13 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 		handlers = kept
 	}
 	handlers = append(handlers, opts.extra...)
+	for _, h := range handlers {
+		if h.HandlerName() == orderssubscribers.HandlerAcceptTokenReceipt {
+			// a stack that carries the token saga: payToken starts no second one on the pool
+			tokenSagaPools.Store(pool, true)
+			t.Cleanup(func() { tokenSagaPools.Delete(pool) })
+		}
+	}
 	// The replayer is built from the handlers as registered, before a test wraps any.
 	replayer := messaging.NewDeadLetterReplayer(pool, log, messaging.ReplaySafeHandlerNames(handlers))
 	if opts.wrap != nil {
@@ -273,11 +279,7 @@ func confirmedOrderOn(t *testing.T, f e2eFixture, tok, productID, sku string) (o
 	}
 	orderID, _ = invObj(t, ap.body)["order_id"].(string)
 	orderPath = "/api/v1/orders/orders/" + orderID
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/token-payment", tok, ordersports.RecordTokenPaymentRequest{
-		Method: "upi", AmountPaise: 25000, ExternalReference: "UTR-" + uuid.NewString(),
-	}); r.status != http.StatusOK {
-		t.Fatalf("token payment: %d %s", r.status, r.body)
-	}
+	payToken(t, f, tok, orderID, 25000)
 	if r := f.authedJSON(t, http.MethodPost, orderPath+"/confirm", tok, nil); r.status != http.StatusOK {
 		t.Fatalf("confirm: %d %s", r.status, r.body)
 	}

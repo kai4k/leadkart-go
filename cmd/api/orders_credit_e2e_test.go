@@ -1,0 +1,509 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — newE2EFixtureAt / newE2EChainFixture → startWiredPostgresForHTTP use
+// context.WithTimeout(90s) internally; per-request HTTP uses t.Context(), and every wait below is bounded by waitFor.
+//
+// arch-test:no-synctest — the token saga and the receipt cancel's order step run through the real outbox forwarder and
+// routers against a real Postgres; virtual time cannot model that.
+//
+// arch-test:raw-sql-justified — no route lists an orders credit application (Task 14 adds it), so the reversal reads
+// its id from orders.credit_applications in the company's own transaction.
+
+// Apply credit plan 2 Task 13, through the real server: receipts (money received, with or without bills, a token for an
+// order), the application of a customer's credit to its bills and its reversal, a receipt's cancel with the person's
+// choice for its order, the refund of money on account and its reversal, each write replayed once by its X-Command-Id,
+// and the lead scope of every one of them.
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
+	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
+	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
+)
+
+const receiptsPath = "/api/v1/orders/receipts"
+
+// tokenSagaPools are the pools a running test stack carries the token saga on (startFulfilmentStackWith records them):
+// payToken starts the order event stack only on a pool none runs on, never a second consumer of the same events.
+var tokenSagaPools sync.Map
+
+// readOrder is GET /orders/orders/{orderId} as the caller sees it.
+func readOrder(t *testing.T, f e2eFixture, tok, orderID string) ordersports.OrderDto {
+	t.Helper()
+	r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/orders/"+orderID, tok, nil)
+	var dto ordersports.OrderDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &dto) != nil {
+		t.Fatalf("read the order: %d %s", r.status, r.body)
+	}
+	return dto
+}
+
+// payToken records the token of the order (quotation_approved) on the receipts route, a receipt for the order dated the
+// day the order was made, and waits until the order takes it (token_paid) and the money side holds it: money received
+// by hand is a receipt since the hand token route retired. The token saga runs on the pool's stack: the order event stack is
+// started when no stack on the pool carries it.
+// It returns the receipt's id.
+func payToken(t *testing.T, f e2eFixture, tok, orderID string, amount int64) string {
+	t.Helper()
+	if _, running := tokenSagaPools.Load(f.Pool); !running {
+		startOrderEventStack(t, f.Pool)
+	}
+	o := readOrder(t, f, tok, orderID)
+	r := f.authedJSON(t, http.MethodPost, receiptsPath, tok, ordersports.RecordReceiptRequest{CustomerLeadID: o.CustomerLeadID, AmountPaise: amount,
+		Method: "upi", Reference: "UTR-" + uuid.NewString(), ReceivedOn: o.CreatedAt.UTC().Format(time.DateOnly), OrderID: orderID})
+	var created ordersports.CreatedNumberResponse
+	if r.status != http.StatusCreated || json.Unmarshal(r.body, &created) != nil {
+		t.Fatalf("record the token receipt: %d %s", r.status, r.body)
+	}
+	waitFor(t, "the order takes the receipt as its token and the money side holds it", func() bool {
+		dto := readOrder(t, f, tok, orderID)
+		return dto.State == "token_paid" && dto.Token != nil && dto.Token.Earmark == "held"
+	})
+	return created.ID
+}
+
+// readReceipt is GET /orders/receipts/{receiptId}.
+func readReceipt(t *testing.T, f e2eFixture, tok, id string) ordersports.ReceiptDto {
+	t.Helper()
+	r := f.authedJSON(t, http.MethodGet, receiptsPath+"/"+id, tok, nil)
+	var dto ordersports.ReceiptDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &dto) != nil {
+		t.Fatalf("read the receipt: %d %s", r.status, r.body)
+	}
+	return dto
+}
+
+// recordReceipt records a receipt and answers its id, requiring 201.
+func recordReceipt(t *testing.T, f e2eFixture, tok string, req ordersports.RecordReceiptRequest) string {
+	t.Helper()
+	if req.ReceivedOn == "" {
+		req.ReceivedOn = businessToday()
+	}
+	r := f.authedJSON(t, http.MethodPost, receiptsPath, tok, req)
+	var created ordersports.CreatedNumberResponse
+	if r.status != http.StatusCreated || json.Unmarshal(r.body, &created) != nil || created.ID == "" || created.Number == "" {
+		t.Fatalf("record the receipt: %d %s", r.status, r.body)
+	}
+	return created.ID
+}
+
+// receivableOf is GET /orders/receivables/{invoiceId}.
+func receivableOf(t *testing.T, f e2eFixture, tok, invoiceID string) ordersports.ReceivableDto {
+	t.Helper()
+	r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/receivables/"+invoiceID, tok, nil)
+	var dto ordersports.ReceivableDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &dto) != nil {
+		t.Fatalf("read the receivable: %d %s", r.status, r.body)
+	}
+	return dto
+}
+
+// A receipt set against an invoice as it is entered (the rest on account), and one with no bill at all (all on
+// account): the invoice owes less by what was applied and counts it as applied in; each receipt keeps what is left on
+// account; the customer's receipts list newest first, the token's included.
+func TestE2E_OrdersReceipt_WithAndWithoutBills(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	owner := f.registerAndLogin(t, "rctbills")
+	tok := owner.AccessToken
+	orderID := invoicedOrderID(t, f, tok, "RCT-BILLS")
+	o := readOrder(t, f, tok, orderID)
+	before := receivableOf(t, f, tok, o.InvoiceID)
+	if before.OutstandingPaise < 2 {
+		t.Fatalf("the invoice owes %d after its token, want more", before.OutstandingPaise)
+	}
+	applied := before.OutstandingPaise / 2
+
+	withBill := recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: o.CustomerLeadID, AmountPaise: applied + 1_000, Method: "neft",
+		Reference: "UTR-" + uuid.NewString(), Applications: []ordersports.ApplicationLineDto{{TargetKind: "invoice", TargetID: o.InvoiceID, AmountPaise: applied}}})
+	if got := readReceipt(t, f, tok, withBill); got.OnAccountPaise != 1_000 || got.Earmark != "none" || got.AmountPaise != applied+1_000 {
+		t.Fatalf("the receipt with a bill: %+v, want 1,000 on account", got.ReceiptRowDto)
+	}
+	after := receivableOf(t, f, tok, o.InvoiceID)
+	if after.OutstandingPaise != before.OutstandingPaise-applied || after.AppliedInPaise != before.AppliedInPaise+applied {
+		t.Fatalf("the invoice after the receipt: outstanding %d applied in %d, want %d and %d", after.OutstandingPaise, after.AppliedInPaise,
+			before.OutstandingPaise-applied, before.AppliedInPaise+applied)
+	}
+
+	noBill := recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: o.CustomerLeadID, AmountPaise: 7_000, Method: "cash"})
+	if got := readReceipt(t, f, tok, noBill); got.OnAccountPaise != 7_000 || got.RefundedPaise != 0 {
+		t.Fatalf("the receipt with no bill: %+v, want all on account", got.ReceiptRowDto)
+	}
+	if got := receivableOf(t, f, tok, o.InvoiceID); got.OutstandingPaise != after.OutstandingPaise {
+		t.Fatalf("a receipt on account moved the invoice: %d, want %d", got.OutstandingPaise, after.OutstandingPaise)
+	}
+
+	r := f.authedJSON(t, http.MethodGet, receiptsPath+"?customer_lead_id="+o.CustomerLeadID+"&page_size=10", tok, nil)
+	var list ordersports.ListReceiptsResponse
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &list) != nil {
+		t.Fatalf("list the receipts: %d %s", r.status, r.body)
+	}
+	if len(list.Items) != 3 || list.Items[0].ID != noBill || list.Items[1].ID != withBill || list.Items[2].OrderID != orderID {
+		t.Fatalf("the customer's receipts: %+v, want the two newest first, then the token", list.Items)
+	}
+	r = f.authedJSON(t, http.MethodGet, receiptsPath+"?order_id="+orderID, tok, nil)
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &list) != nil || len(list.Items) != 1 || list.Items[0].Earmark != "applied" {
+		t.Fatalf("the order's receipts: %d %s, want its token, applied", r.status, r.body)
+	}
+}
+
+// creditApplicationIDs are the company's application rows naming target, oldest first (no route lists them until Task 14).
+func creditApplicationIDs(t *testing.T, f e2eFixture, tenantID, target string) []string {
+	t.Helper()
+	var ids []string
+	if err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id::text FROM orders.credit_applications WHERE tenant_id = $1 AND target_id = $2 ORDER BY created_at, id`,
+			tenantID, target)
+		if err != nil {
+			return err
+		}
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	}); err != nil {
+		t.Fatalf("read the applications: %v", err)
+	}
+	return ids
+}
+
+// openingIDs are the customer's opening receivables by bill number ("" for the difference), in the company's own
+// transaction.
+func openingIDs(t *testing.T, f e2eFixture, tenantID string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	if err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT number, id::text FROM orders.opening_receivables WHERE tenant_id = $1`, tenantID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var number, id string
+			if err := rows.Scan(&number, &id); err != nil {
+				return err
+			}
+			out[number] = id
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatalf("read the openings: %v", err)
+	}
+	return out
+}
+
+// An opening credit of 2,500 is set against the customer's two opening bills oldest first (1,000 clears the older, 1,500
+// of the newer's 2,000): the answer is the credit as its GET, all applied out; the older bill owes nothing, the newer
+// 500. Undoing the newer's application gives the credit 1,500 back and the newer owes 2,000 again; the answer is the
+// credit again.
+func TestE2E_OrdersOpeningCreditAppliedOldestFirstThenUndone(t *testing.T) {
+	w := newOpeningReceivablesWorld(t, "opcredit")
+	tok := w.owner.AccessToken
+	w.commit(t, uuid.New(),
+		orderscommand.ImportOpeningReceivableRow{Key: "C1|OLD-1", PartyKey: "C1", BillNumber: "OLD-1", BillDate: "2026-04-01", OpenAmount: "10"},
+		orderscommand.ImportOpeningReceivableRow{Key: "C1|NEW-2", PartyKey: "C1", BillNumber: "NEW-2", BillDate: "2026-05-01", OpenAmount: "20"},
+		orderscommand.ImportOpeningReceivableRow{Key: "C1#difference", PartyKey: "C1", Entry: "Opening difference", BillDate: "2026-06-01", OpenAmount: "-25"})
+	ids := openingIDs(t, w.f, w.owner.TenantID)
+	older, newer, credit := ids["OLD-1"], ids["NEW-2"], ids[""]
+	if older == "" || newer == "" || credit == "" {
+		t.Fatalf("the openings: %v", ids)
+	}
+
+	r := w.f.authedJSON(t, http.MethodPost, "/api/v1/orders/credit-applications", tok, ordersports.ApplyCreditRequest{PartyID: w.customerC1,
+		SourceKind: "opening", SourceID: credit, Applications: []ordersports.ApplicationLineDto{
+			{TargetKind: "opening", TargetID: older, AmountPaise: 1_000}, {TargetKind: "opening", TargetID: newer, AmountPaise: 1_500}}})
+	var src ordersports.OpeningReceivableDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &src) != nil || src.ID != credit || src.AppliedOutPaise != 2_500 || src.OutstandingPaise != 0 {
+		t.Fatalf("apply: %d %s, want the credit, 2,500 applied out, nothing left", r.status, r.body)
+	}
+	opening := func(id string) ordersports.OpeningReceivableDto {
+		t.Helper()
+		x := w.f.authedJSON(t, http.MethodGet, "/api/v1/orders/opening-receivables/"+id, tok, nil)
+		var dto ordersports.OpeningReceivableDto
+		if x.status != http.StatusOK || json.Unmarshal(x.body, &dto) != nil {
+			t.Fatalf("read opening %s: %d %s", id, x.status, x.body)
+		}
+		return dto
+	}
+	if o, n := opening(older), opening(newer); o.OutstandingPaise != 0 || o.AppliedInPaise != 1_000 || n.OutstandingPaise != 500 {
+		t.Fatalf("after the apply: older %+v, newer %+v", o, n)
+	}
+
+	apps := creditApplicationIDs(t, w.f, w.owner.TenantID, newer)
+	if len(apps) != 1 {
+		t.Fatalf("the newer bill's applications: %v", apps)
+	}
+	r = w.f.authedJSON(t, http.MethodPost, "/api/v1/orders/credit-applications/"+apps[0]+"/reversals", tok, ordersports.ReasonRequest{Reason: "wrong bill"})
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &src) != nil || src.ID != credit || src.AppliedOutPaise != 1_000 || src.OutstandingPaise != -1_500 {
+		t.Fatalf("reverse: %d %s, want the credit holding 1,500 again", r.status, r.body)
+	}
+	if n := opening(newer); n.OutstandingPaise != 2_000 || n.AppliedInPaise != 0 {
+		t.Fatalf("the newer bill after the reversal: %+v, want 2,000 owed again", n)
+	}
+	r = w.f.authedJSON(t, http.MethodPost, "/api/v1/orders/credit-applications/"+apps[0]+"/reversals", tok, ordersports.ReasonRequest{Reason: "again"})
+	if r.status != http.StatusConflict || errorCode(t, r.body) != "already_reversed" {
+		t.Fatalf("a second reversal: %d %s, want 409 already_reversed", r.status, r.body)
+	}
+}
+
+// A token receipt of a token_paid order is cancelled with the person's choice for its order: keep is not offered there
+// (409 order_choice_not_allowed, nothing written); back_to_quotation answers the cancelled receipt with its order step
+// pending, the order goes back to quotation_approved by event, and the step then reads applied.
+func TestE2E_OrdersReceiptCancellationWithOrderChoice(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	tok := f.registerAndLogin(t, "rctcancel").AccessToken
+	orderPath := ordersApprovedOrder(t, f, tok)
+	orderID := orderPath[len("/api/v1/orders/orders/"):]
+	token := payToken(t, f, tok, orderID, 25_000)
+	cancel := receiptsPath + "/" + token + "/cancellations"
+
+	r := f.authedJSON(t, http.MethodPost, cancel, tok, ordersports.CancelReceiptRequest{Reason: "entered twice", Order: "keep"})
+	if r.status != http.StatusConflict || errorCode(t, r.body) != "order_choice_not_allowed" {
+		t.Fatalf("keep on a token_paid order: %d %s, want 409 order_choice_not_allowed", r.status, r.body)
+	}
+	if got := readReceipt(t, f, tok, token); got.CancelledAt != nil {
+		t.Fatalf("the refused cancel cancelled the receipt: %+v", got.ReceiptRowDto)
+	}
+
+	r = f.authedJSON(t, http.MethodPost, cancel, tok, ordersports.CancelReceiptRequest{Reason: "entered twice", Order: "back_to_quotation"})
+	var dto ordersports.ReceiptDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &dto) != nil || dto.CancelledAt == nil || dto.CancelReason != "entered twice" {
+		t.Fatalf("cancel: %d %s", r.status, r.body)
+	}
+	if dto.OrderEffect == nil || (dto.OrderEffect.Status != "pending" && dto.OrderEffect.Status != "applied") {
+		t.Fatalf("the cancel's order step: %+v, want pending (or applied, if the order already answered)", dto.OrderEffect)
+	}
+	waitFor(t, "the order goes back to quotation", func() bool { return readOrder(t, f, tok, orderID).State == "quotation_approved" })
+	waitFor(t, "the order step reads applied", func() bool {
+		e := readReceipt(t, f, tok, token).OrderEffect
+		return e != nil && e.Status == "applied" && e.OrderState == "quotation_approved"
+	})
+}
+
+// An advance refund pays back money on a receipt's account (RFD-0001); undone, the money is on account again and the
+// refund names its reversal; a second reversal is 409 already_reversed, a reversal of the reversal 409
+// reversal_not_reversible.
+func TestE2E_OrdersAdvanceRefund(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	owner := f.registerAndLogin(t, "rctrefund")
+	tok := owner.AccessToken
+	lead := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
+	id := recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: lead, AmountPaise: 10_000, Method: "neft"})
+
+	r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+id+"/refunds", tok, ordersports.RefundAdvanceRequest{AmountPaise: 4_000, Method: "neft",
+		RefundedOn: businessToday()})
+	var refund ordersports.CreatedNumberResponse
+	if r.status != http.StatusCreated || json.Unmarshal(r.body, &refund) != nil || refund.Number != "RFD-0001" {
+		t.Fatalf("refund: %d %s, want 201 RFD-0001", r.status, r.body)
+	}
+	if got := readReceipt(t, f, tok, id); got.OnAccountPaise != 6_000 || got.RefundedPaise != 4_000 || len(got.Refunds) != 1 {
+		t.Fatalf("after the refund: %+v", got)
+	}
+
+	reverse := "/api/v1/orders/advance-refunds/" + refund.ID + "/reversals"
+	r = f.authedJSON(t, http.MethodPost, reverse, tok, ordersports.ReasonRequest{Reason: "paid twice"})
+	var dto ordersports.ReceiptDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &dto) != nil || dto.ID != id || dto.OnAccountPaise != 10_000 || dto.RefundedPaise != 0 {
+		t.Fatalf("reverse: %d %s, want the receipt with its money on account again", r.status, r.body)
+	}
+	if len(dto.Refunds) != 2 || dto.Refunds[0].ReversedByID == "" || dto.Refunds[1].ReversesID != refund.ID || dto.Refunds[1].Number != "" {
+		t.Fatalf("the refunds after the reversal: %+v", dto.Refunds)
+	}
+	if r = f.authedJSON(t, http.MethodPost, reverse, tok, ordersports.ReasonRequest{Reason: "again"}); r.status != http.StatusConflict ||
+		errorCode(t, r.body) != "already_reversed" {
+		t.Fatalf("a second reversal: %d %s, want 409 already_reversed", r.status, r.body)
+	}
+	r = f.authedJSON(t, http.MethodPost, "/api/v1/orders/advance-refunds/"+dto.Refunds[1].ID+"/reversals", tok, ordersports.ReasonRequest{Reason: "x"})
+	if r.status != http.StatusConflict || errorCode(t, r.body) != "reversal_not_reversible" {
+		t.Fatalf("a reversal of the reversal: %d %s, want 409 reversal_not_reversible", r.status, r.body)
+	}
+}
+
+// Every credit write, sent twice under one X-Command-Id, writes once and answers the second time with the first answer,
+// marked as a replay: a receipt, an application, its reversal, a receipt's cancel, a refund and its reversal.
+func TestE2E_OrdersCreditWrites_ReplayWritesOnce(t *testing.T) {
+	f, _ := newE2EChainFixture(t, nil)
+	owner := f.registerAndLogin(t, "rctreplay")
+	tok := owner.AccessToken
+	lead := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
+	today := businessToday()
+	send := func(path string, body any, commandID string) httpResp {
+		t.Helper()
+		return f.doWithHeaders(t, http.MethodPost, path, tok, body, map[string]string{"X-Forwarded-For": "198.51.100.78", "X-Command-Id": commandID})
+	}
+	once := func(stage, path string, body any, status int) httpResp {
+		t.Helper()
+		id := uuid.NewString()
+		first := send(path, body, id)
+		if first.status != status || first.header.Get("X-Idempotent-Replay") != "" {
+			t.Fatalf("%s: first call %d replay=%q %s, want a fresh %d", stage, first.status, first.header.Get("X-Idempotent-Replay"), first.body, status)
+		}
+		again := send(path, body, id)
+		if again.status != status || again.header.Get("X-Idempotent-Replay") != "true" || string(again.body) != string(first.body) {
+			t.Fatalf("%s: the retry %d replay=%q %s, want the first answer replayed", stage, again.status, again.header.Get("X-Idempotent-Replay"), again.body)
+		}
+		return first
+	}
+	count := func() int {
+		t.Helper()
+		r := f.authedJSON(t, http.MethodGet, receiptsPath+"?customer_lead_id="+lead, tok, nil)
+		var list ordersports.ListReceiptsResponse
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &list) != nil {
+			t.Fatalf("list: %d %s", r.status, r.body)
+		}
+		return len(list.Items)
+	}
+
+	recorded := decodeInto[ordersports.CreatedNumberResponse](t, once("record a receipt", receiptsPath,
+		ordersports.RecordReceiptRequest{CustomerLeadID: lead, AmountPaise: 10_000, Method: "upi", ReceivedOn: today}, http.StatusCreated).body)
+	if n := count(); n != 1 {
+		t.Fatalf("receipts after a replayed record: %d, want 1", n)
+	}
+	source := decodeInto[ordersports.CreatedNumberResponse](t, once("record a second receipt", receiptsPath,
+		ordersports.RecordReceiptRequest{CustomerLeadID: lead, AmountPaise: 5_000, Method: "upi", ReceivedOn: today}, http.StatusCreated).body)
+
+	refunded := decodeInto[ordersports.CreatedNumberResponse](t, once("refund", receiptsPath+"/"+recorded.ID+"/refunds",
+		ordersports.RefundAdvanceRequest{AmountPaise: 1_000, Method: "neft", RefundedOn: today}, http.StatusCreated).body)
+	if got := readReceipt(t, f, tok, recorded.ID); got.RefundedPaise != 1_000 || len(got.Refunds) != 1 {
+		t.Fatalf("after a replayed refund: %+v, want one refund of 1,000", got.ReceiptRowDto)
+	}
+	once("reverse the refund", "/api/v1/orders/advance-refunds/"+refunded.ID+"/reversals", ordersports.ReasonRequest{Reason: "wrong"}, http.StatusOK)
+	if got := readReceipt(t, f, tok, recorded.ID); got.RefundedPaise != 0 || len(got.Refunds) != 2 {
+		t.Fatalf("after a replayed reversal: %+v, want the refund and one reversal", got.ReceiptRowDto)
+	}
+
+	// an opening bill for the second receipt to be applied to
+	opening := postOpeningBill(t, f, owner, lead, 3_000)
+	once("apply", "/api/v1/orders/credit-applications", ordersports.ApplyCreditRequest{PartyID: lead, SourceKind: "receipt", SourceID: source.ID,
+		Applications: []ordersports.ApplicationLineDto{{TargetKind: "opening", TargetID: opening, AmountPaise: 2_000}}}, http.StatusOK)
+	apps := creditApplicationIDs(t, f, owner.TenantID, opening)
+	if len(apps) != 1 {
+		t.Fatalf("applications after a replayed apply: %v, want 1", apps)
+	}
+	once("reverse the application", "/api/v1/orders/credit-applications/"+apps[0]+"/reversals", ordersports.ReasonRequest{Reason: "wrong"}, http.StatusOK)
+	if got := creditApplicationIDs(t, f, owner.TenantID, opening); len(got) != 2 {
+		t.Fatalf("rows after a replayed reversal: %v, want the application and one reversal", got)
+	}
+	once("cancel", receiptsPath+"/"+source.ID+"/cancellations", ordersports.CancelReceiptRequest{Reason: "entered twice"}, http.StatusOK)
+	if got := readReceipt(t, f, tok, source.ID); got.CancelledAt == nil {
+		t.Fatal("the replayed cancel did not cancel the receipt")
+	}
+}
+
+// postOpeningBill posts one opening bill of the customer lead owing paise (an old-books bill dated 2026-04-10), as the
+// importer posts it, and returns its id.
+func postOpeningBill(t *testing.T, f e2eFixture, owner registeredTenant, lead string, owing int64) string {
+	t.Helper()
+	tid := tenant.ID(owner.TenantID)
+	bill, err := openingreceivable.New(openingreceivable.NewInput{ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead,
+		Kind: openingreceivable.KindBill, Number: "OB-" + uuid.NewString()[:8], BillDate: time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC), TermsDays: 30,
+		OpenPaise: owing, ImportID: uuid.NewString(), Actor: membership.ID(owner.MembershipID), Now: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ordersadapters.NewOpeningReceivableRepository(f.Pool, pg.NewTransactor(f.Pool)).AddMany(t.Context(), tid,
+		[]*openingreceivable.OpeningReceivable{bill}); err != nil {
+		t.Fatalf("post the opening bill: %v", err)
+	}
+	return bill.ID().String()
+}
+
+// Outside the caller's lead scope (ADR 0075): the receipts list omits a receipt, its GET is 404, and every credit write
+// is 404 before any 409 or 422 (each body below would be refused otherwise) and writes nothing.
+func TestE2E_OrdersReceipts_LeadScope(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	owner := f.registerAndLogin(t, "rctscope")
+	p := permission.IdentityPermissions.Orders
+	rep := f.createMember(t, owner, "rep")
+	f.assignRole(t, owner.AccessToken, rep.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
+	f.grantOverrides(t, owner.AccessToken, rep.membershipID, []string{p.Payments.Record, p.Payments.Read}, nil)
+	repTok := f.loginToken(t, rep.email, rep.password)
+
+	other := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
+	mine := f.seedLeadAssignedTo(t, owner.TenantID, rep.membershipID)
+	theirs := recordReceipt(t, f, owner.AccessToken, ordersports.RecordReceiptRequest{CustomerLeadID: other, AmountPaise: 10_000, Method: "upi"})
+	recordReceipt(t, f, repTok, ordersports.RecordReceiptRequest{CustomerLeadID: mine, AmountPaise: 1_000, Method: "upi"})
+	r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+theirs+"/refunds", owner.AccessToken, ordersports.RefundAdvanceRequest{AmountPaise: 1_000,
+		Method: "neft", RefundedOn: businessToday()})
+	refund := decodeInto[ordersports.CreatedNumberResponse](t, r.body)
+	opening := postOpeningBill(t, f, owner, other, 3_000)
+	r = f.authedJSON(t, http.MethodPost, "/api/v1/orders/credit-applications", owner.AccessToken, ordersports.ApplyCreditRequest{PartyID: other,
+		SourceKind: "receipt", SourceID: theirs, Applications: []ordersports.ApplicationLineDto{{TargetKind: "opening", TargetID: opening, AmountPaise: 1_000}}})
+	if r.status != http.StatusOK {
+		t.Fatalf("the owner applies: %d %s", r.status, r.body)
+	}
+	app := creditApplicationIDs(t, f, owner.TenantID, opening)[0]
+
+	r = f.authedJSON(t, http.MethodGet, receiptsPath, repTok, nil)
+	var list ordersports.ListReceiptsResponse
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &list) != nil || len(list.Items) != 1 || list.Items[0].CustomerLeadID != mine {
+		t.Fatalf("the rep's list: %d %s, want only their customer's receipt", r.status, r.body)
+	}
+	if r = f.authedJSON(t, http.MethodGet, receiptsPath+"/"+theirs, repTok, nil); r.status != http.StatusNotFound || errorCode(t, r.body) != "receipt_not_found" {
+		t.Fatalf("GET another's receipt: %d %s, want 404 receipt_not_found", r.status, r.body)
+	}
+	today := businessToday()
+	for _, c := range []struct {
+		name, path string
+		body       any
+		code       string
+	}{
+		// each would be refused (409/422) in scope: too much, a method by hand, a reversal twice
+		{"record", receiptsPath, ordersports.RecordReceiptRequest{CustomerLeadID: other, AmountPaise: 1_000, Method: "order_transfer", ReceivedOn: today}, "lead_not_found"},
+		{"apply", "/api/v1/orders/credit-applications", ordersports.ApplyCreditRequest{PartyID: other, SourceKind: "receipt", SourceID: theirs,
+			Applications: []ordersports.ApplicationLineDto{{TargetKind: "opening", TargetID: opening, AmountPaise: 999_999}}}, "lead_not_found"},
+		{"reverse", "/api/v1/orders/credit-applications/" + app + "/reversals", ordersports.ReasonRequest{Reason: ""}, "credit_application_not_found"},
+		{"cancel", receiptsPath + "/" + theirs + "/cancellations", ordersports.CancelReceiptRequest{Reason: "x", Order: "keep"}, "receipt_not_found"},
+		{"refund", receiptsPath + "/" + theirs + "/refunds", ordersports.RefundAdvanceRequest{AmountPaise: 999_999, Method: "neft", RefundedOn: today}, "receipt_not_found"},
+		{"refund reversal", "/api/v1/orders/advance-refunds/" + refund.ID + "/reversals", ordersports.ReasonRequest{Reason: ""}, "advance_refund_not_found"},
+	} {
+		if r := f.authedJSON(t, http.MethodPost, c.path, repTok, c.body); r.status != http.StatusNotFound || errorCode(t, r.body) != c.code {
+			t.Errorf("%s outside the scope: %d %s, want 404 %s", c.name, r.status, r.body, c.code)
+		}
+	}
+	if got := readReceipt(t, f, owner.AccessToken, theirs); got.CancelledAt != nil || got.RefundedPaise != 1_000 || got.OnAccountPaise != 8_000 {
+		t.Fatalf("the out-of-scope writes changed the receipt: %+v", got.ReceiptRowDto)
+	}
+}
+
+// clearedChequeOn records a cheque of the customer lead for paise allocated to the order (dated yesterday), deposits and
+// clears it on its routes: its clearance writes the order's full payment, the only money received a payment is since the
+// hand full payment retired (plan 2 Task 13).
+func clearedChequeOn(t *testing.T, f e2eFixture, tok, lead, orderID string, paise int64) {
+	t.Helper()
+	day := time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/cheques", tok, ordersports.RecordChequeRequest{
+		CustomerLeadID: lead, Number: fmt.Sprintf("%06d", uuid.New().ID()%1_000_000), DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos",
+		AmountPaise: paise, ChequeDate: day, ReceivedOn: day, Allocations: []ordersports.ChequeAllocationDto{{OrderID: orderID, AmountPaise: paise}},
+	})
+	var chq ordersports.ChequeDto
+	if r.status != http.StatusCreated || json.Unmarshal(r.body, &chq) != nil {
+		t.Fatalf("record the cheque: %d %s", r.status, r.body)
+	}
+	base := "/api/v1/orders/cheques/" + chq.ID
+	for _, step := range []string{"/deposits", "/clearances"} {
+		if d := f.authedJSON(t, http.MethodPost, base+step, tok, nil); d.status != http.StatusOK {
+			t.Fatalf("cheque %s: %d %s", step, d.status, d.body)
+		}
+	}
+}
+
+// businessToday is the company's business day now (the default policy's UTC+05:30), YYYY-MM-DD: a receipt, an
+// application or a refund is never dated after it, and a bill issued now is dated it.
+func businessToday() string { return expiry.BusinessDay(time.Now(), 330).Format(time.DateOnly) }

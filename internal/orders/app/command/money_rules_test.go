@@ -128,43 +128,24 @@ func approvedOrder(t *testing.T, orders *ordertest.FakeRepository, tid tenant.ID
 	return appr.OrderID
 }
 
-// C11: a repeated token payment is refused (409), not recorded twice. The
-// order is advanced first, so the second call never reaches the payment insert.
-func TestRecordTokenPayment_SecondIsRefusedAndWritesNothing(t *testing.T) {
+// Plan 2 Task 13: money received by hand is a receipt and a full payment is a cheque clearance's, so the payments route
+// records refunds only: a token, a full payment or a cheque return by hand is payment.ErrInvalid (422), and nothing is
+// written.
+func TestRecordPayment_OnlyARefundIsRecordedByHand(t *testing.T) {
 	t.Parallel()
 	tid := tenant.ID(uuid.NewString())
 	actor := membership.ID(uuid.NewString())
 	orders := ordertest.NewFakeRepository()
 	payments := paymenttest.NewFakeRepository()
 	orderID := approvedOrder(t, orders, tid, actor)
-	h := command.NewRecordTokenPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, now, payID)
-	cmd := command.RecordTokenPaymentCommand{
-		TenantID: tid, OrderID: orderID, Method: "upi", AmountPaise: 25000, RecordedByMembership: actor,
+	h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, fixedFacts{}, now, payID)
+
+	for _, kind := range []string{"token", string(payment.KindFull), string(payment.KindChequeReturn)} {
+		_, err := h.Handle(t.Context(), command.RecordPaymentCommand{
+			TenantID: tid, OrderID: orderID, Kind: kind, Method: "upi", AmountPaise: 100, RecordedByMembership: actor,
+		})
+		require.ErrorIs(t, err, payment.ErrInvalid, kind)
 	}
-
-	require.NoError(t, h.Handle(t.Context(), cmd))
-	err := h.Handle(t.Context(), cmd)
-
-	require.ErrorIs(t, err, order.ErrTokenAlreadyRecorded)
-	got, lerr := payments.ListByOrder(t.Context(), tid, orderID)
-	require.NoError(t, lerr)
-	require.Len(t, got, 1, "the refused second token must not add a payment row")
-}
-
-// C12: POST /payments cannot take a token receipt: it would write a row
-// without advancing the order.
-func TestRecordPayment_TokenKindIsRefused(t *testing.T) {
-	t.Parallel()
-	tid := tenant.ID(uuid.NewString())
-	payments := paymenttest.NewFakeRepository()
-	h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, ordertest.NewFakeRepository(), payments, fixedFacts{}, now, payID)
-
-	_, err := h.Handle(t.Context(), command.RecordPaymentCommand{
-		TenantID: tid, OrderID: oID(), Kind: string(payment.KindToken), Method: "upi", AmountPaise: 100,
-		RecordedByMembership: membership.ID(uuid.NewString()),
-	})
-
-	require.ErrorIs(t, err, command.ErrTokenPaymentRoute)
 	require.Empty(t, payments.Store)
 }
 
@@ -180,7 +161,7 @@ func TestRecordPayment_UnknownOrderIsRefusedAndWritesNothing(t *testing.T) {
 
 	for name, orderID := range map[string]order.ID{"unknown id": oID(), "another tenant's order": otherTenantsOrder} {
 		_, err := h.Handle(t.Context(), command.RecordPaymentCommand{
-			TenantID: tid, OrderID: orderID, Kind: "full", Method: "upi", AmountPaise: 100,
+			TenantID: tid, OrderID: orderID, Kind: "refund", Method: "upi", AmountPaise: 100,
 			RecordedByMembership: membership.ID(uuid.NewString()),
 		})
 		require.ErrorIs(t, err, order.ErrNotFound, name)

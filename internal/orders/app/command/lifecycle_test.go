@@ -90,7 +90,6 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	quotes := quotationtest.NewFakeRepository()
 	orders := ordertest.NewFakeRepository()
 	invoices := invoicetest.NewFakeRepository()
-	payments := paymenttest.NewFakeRepository()
 	alloc := invoicenumbertest.NewFakeAllocator()
 	enq := &fakeEnqueuer{}
 	uow := fakeUoW{}
@@ -113,10 +112,7 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	orderID := appr.OrderID
 
 	// Token payment → token_paid.
-	token := command.NewRecordTokenPaymentHandler(uow, &fakeMoneyLock{}, orders, payments, now, payID)
-	require.NoError(t, token.Handle(ctx, command.RecordTokenPaymentCommand{
-		TenantID: tid, OrderID: orderID, Method: "upi", AmountPaise: 25000, RecordedByMembership: actor,
-	}))
+	takeToken(t, orders, tid, orderID, actor)
 
 	// Confirm → confirmed + OrderConfirmedV1.
 	confirm := confirmWithoutCredit(uow, orders, enq)
@@ -234,7 +230,7 @@ func TestMintCreditNote(t *testing.T) {
 	require.Equal(t, "CN/2026-27/00001", res.NumberDisplay)
 }
 
-// TestRecordPayment records a balance receipt + rejects a duplicate external
+// TestRecordPayment records a refund on an order (within what it may pay back) + rejects a duplicate external
 // reference (webhook idempotency).
 func TestRecordPayment(t *testing.T) {
 	t.Parallel()
@@ -243,11 +239,11 @@ func TestRecordPayment(t *testing.T) {
 	payments := paymenttest.NewFakeRepository()
 	orders := ordertest.NewFakeRepository()
 	orderID := seedOrderRow(t, orders, tid)
-	h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, fixedFacts{}, now, payID)
+	h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, fixedFacts{order.MoneyFacts{NetPaymentsPaise: 80000}}, now, payID)
 
 	res, err := h.Handle(ctx, command.RecordPaymentCommand{
 		TenantID: tid, OrderID: orderID,
-		Kind: "full", Method: "neft", AmountPaise: 75000,
+		Kind: "refund", Method: "neft", AmountPaise: 75000,
 		ExternalReference: "UTR-1", RecordedByMembership: membership.ID(uuid.NewString()),
 	})
 	require.NoError(t, err)
@@ -255,7 +251,7 @@ func TestRecordPayment(t *testing.T) {
 
 	_, dupErr := h.Handle(ctx, command.RecordPaymentCommand{
 		TenantID: tid, OrderID: orderID,
-		Kind: "full", Method: "neft", AmountPaise: 1,
+		Kind: "refund", Method: "neft", AmountPaise: 1,
 		ExternalReference: "UTR-1", RecordedByMembership: membership.ID(uuid.NewString()),
 	})
 	require.ErrorIs(t, dupErr, payment.ErrAlreadyExistsForExternalReference)

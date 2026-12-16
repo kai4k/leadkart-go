@@ -15,13 +15,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
-// ErrTokenPaymentRoute is returned when POST /payments is asked for a token
-// receipt: a token must advance the order, which only the token-payment
-// command does.
-var ErrTokenPaymentRoute = errors.New("orders record_payment: token payments go through the token-payment route")
-
-// RecordPaymentCommand records a balance / full / refund receipt against an
-// order (the token receipt has its own command that also advances the order).
+// RecordPaymentCommand records money paid back on an order (kind refund). Money received by hand is a receipt
+// (RecordReceipt) and a full payment is a cheque's clearance: payment.New refuses both here (payment.ErrInvalid).
 // Append-only — no order transition.
 type RecordPaymentCommand struct {
 	TenantID             tenant.ID
@@ -77,9 +72,6 @@ func NewRecordPaymentHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.
 func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentCommand) (RecordPaymentResult, error) {
 	if cmd.TenantID == "" {
 		return RecordPaymentResult{}, errors.New("orders record_payment: tenant id required")
-	}
-	if payment.Kind(cmd.Kind) == payment.KindToken {
-		return RecordPaymentResult{}, ErrTokenPaymentRoute
 	}
 	if payment.Kind(cmd.Kind) == payment.KindChequeReturn {
 		// a cheque_return is written by a cheque's bounce after clearance, never recorded by hand

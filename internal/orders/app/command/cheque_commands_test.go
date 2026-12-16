@@ -233,7 +233,7 @@ func TestCheque_BalanceChequeBouncingAfterClearanceKeepsTheOrderState(t *testing
 	t.Parallel()
 	r := newChequeRig(t)
 	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(x *order.Order) (bool, error) {
-		if err := x.RecordTokenPayment(r.actor, now()); err != nil {
+		if err := x.RecordToken(receiptToken(), r.actor, now()); err != nil {
 			return false, err
 		}
 		return true, x.Confirm(r.actor, now(), uuid.NewString())

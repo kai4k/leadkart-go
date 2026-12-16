@@ -69,20 +69,25 @@ func TestE2E_Commerce_NULInTextIs422NeverA500(t *testing.T) {
 
 	// ----- orders: payments, cancel, pack, credit note --------------------------
 	orderPath := ordersApprovedOrder(t, f, tok)
-	want("token reference", post(orderPath+"/token-payment", ordersports.RecordTokenPaymentRequest{Method: "upi", AmountPaise: 25000, ExternalReference: nul}), "external_reference_invalid_characters")
-	want("token notes", post(orderPath+"/token-payment", ordersports.RecordTokenPaymentRequest{Method: "upi", AmountPaise: 25000, Notes: nul}), "notes_invalid_characters")
-	if got := ordersState(t, f, tok, orderPath); got != "quotation_approved" {
-		t.Fatalf("a refused token payment moved the order to %s", got)
+	o := readOrder(t, f, tok, strings.TrimPrefix(orderPath, "/api/v1/orders/orders/"))
+	token := func(reference, notes string) ordersports.RecordReceiptRequest {
+		return ordersports.RecordReceiptRequest{CustomerLeadID: o.CustomerLeadID, AmountPaise: 25000, Method: "upi", Reference: reference, Notes: notes,
+			ReceivedOn: o.CreatedAt.UTC().Format(time.DateOnly), OrderID: o.ID}
 	}
-	want("payment reference", post(orderPath+"/payments", ordersports.RecordPaymentRequest{Kind: "full", Method: "upi", AmountPaise: 100, ExternalReference: nul}), "external_reference_invalid_characters")
-	want("payment notes", post(orderPath+"/payments", ordersports.RecordPaymentRequest{Kind: "full", Method: "upi", AmountPaise: 100, Notes: nul}), "notes_invalid_characters")
+	want("token receipt reference", post(receiptsPath, token(nul, "")), "reference_invalid_characters")
+	want("token receipt notes", post(receiptsPath, token("", nul)), "notes_invalid_characters")
+	if got := ordersState(t, f, tok, orderPath); got != "quotation_approved" {
+		t.Fatalf("a refused token receipt moved the order to %s", got)
+	}
+	want("payment reference", post(orderPath+"/payments", ordersports.RecordPaymentRequest{Kind: "refund", Method: "upi", AmountPaise: 100, ExternalReference: nul}), "external_reference_invalid_characters")
+	want("payment notes", post(orderPath+"/payments", ordersports.RecordPaymentRequest{Kind: "refund", Method: "upi", AmountPaise: 100, Notes: nul}), "notes_invalid_characters")
 	if n := ordersPaymentCount(t, f, tok, orderPath); n != 0 {
 		t.Fatalf("a refused payment was recorded: %d rows", n)
 	}
 	want("cancel reason", post(orderPath+"/cancel", ordersports.CancelOrderRequest{Reason: nul}), "reason_invalid_characters")
 	// a refund reference holding NUL (I2): refused at the cancel, before the settlement could meet it
 	refundRef := post(orderPath+"/cancel", ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "refund",
-		Refund: &ordersports.RefundInstruction{Method: "neft", Reference: nul, RefundedOn: expiry.BusinessDay(time.Now(), 330)}})
+		Refund: &ordersports.RefundInstruction{Method: "neft", Reference: nul, RefundedOn: expiry.BusinessDay(time.Now(), 330).Format(time.DateOnly)}})
 	want("cancel refund reference", refundRef, "validation_failed")
 	if got := csFieldErrors(t, refundRef)["refund.reference"]; len(got) != 1 || got[0] != "invalid_characters" {
 		t.Errorf("cancel refund reference: errors %v; want refund.reference invalid_characters", got)
@@ -159,8 +164,9 @@ func TestE2E_Commerce_NULInTextIs422NeverA500(t *testing.T) {
 	}
 
 	// Multi-line notes stay valid: only U+0000 is refused in free text.
-	if r := post(orderPath+"/payments", ordersports.RecordPaymentRequest{Kind: "full", Method: "upi", AmountPaise: 100, Notes: "line one\nline two\tcash"}); r.status != http.StatusCreated {
-		t.Errorf("multi-line payment notes: status %d body %s; want 201", r.status, r.body)
+	if r := post(receiptsPath, ordersports.RecordReceiptRequest{CustomerLeadID: f.leadFor(t, tok), AmountPaise: 100, Method: "upi",
+		Notes: "line one\nline two\tcash", ReceivedOn: o.CreatedAt.UTC().Format(time.DateOnly)}); r.status != http.StatusCreated {
+		t.Errorf("multi-line receipt notes: status %d body %s; want 201", r.status, r.body)
 	}
 }
 
@@ -195,20 +201,10 @@ func TestE2E_Idempotency_A204CommandIsReplayed(t *testing.T) {
 		}
 	}
 
-	token := ordersports.RecordTokenPaymentRequest{Method: "upi", AmountPaise: 25000, ExternalReference: "UTR-" + uuid.NewString()}
-	retried("token payment", orderPath+"/token-payment", token)
-	if n := ordersPaymentCount(t, f, tok, orderPath); n != 1 {
-		t.Fatalf("payments after a retried token payment: %d, want 1", n)
-	}
-	if got := ordersState(t, f, tok, orderPath); got != "token_paid" {
-		t.Fatalf("order state %s, want token_paid", got)
-	}
-	// A DIFFERENT command id is a new command: the guard still refuses it.
-	if r := send(orderPath+"/token-payment", token, uuid.NewString()); r.status != http.StatusConflict {
-		t.Fatalf("second token payment under a new command id: status %d body %s; want 409", r.status, r.body)
-	}
+	// the token is a receipt for the order (plan 2 Task 13); its record's replay is TestE2E_OrdersCreditWrites_ReplayWritesOnce
+	payToken(t, f, tok, strings.TrimPrefix(orderPath, "/api/v1/orders/orders/"), 25000)
 
-	// Every other 204 command is replayed the same way.
+	// Every order command is replayed the same way.
 	retried("confirm", orderPath+"/confirm", nil)
 	retried("pack", orderPath+"/pack", ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100})
 	retried("cancel", orderPath+"/cancel", ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "keep_as_advance"})

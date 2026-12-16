@@ -88,8 +88,9 @@ AND    r.id = ANY(sqlc.arg('ids')::uuid[]);
 -- name: OpeningReceivableBalance :one
 -- The opening's receivable as the projection keeps it (a probe of its primary key, (tenant, kind, document)): what was
 -- received, the stored outstanding (net of the applications, plan 2 Task 11) and the customer credit applied to it
--- (applied_in_paise: the applications naming it as their target, net of reversals).
-SELECT r.received_paise, r.outstanding_paise, r.applied_in_paise
+-- (applied_in_paise: the applications naming it as their target, net of reversals) and its own credit applied to other
+-- bills (applied_out_paise: an opening credit as a source).
+SELECT r.received_paise, r.outstanding_paise, r.applied_in_paise, r.applied_out_paise
 FROM   orders.receivables r
 WHERE  r.tenant_id     = sqlc.arg('tenant_id')
 AND    r.document_kind = 'opening'

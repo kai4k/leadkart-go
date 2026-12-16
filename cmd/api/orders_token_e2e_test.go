@@ -185,7 +185,7 @@ func TestE2E_OrdersTokenReceiptAppliedOnInvoice(t *testing.T) {
 type receivableSettlementWire struct {
 	DocumentID                 string `json:"document_id"`
 	OutstandingPaise           *int64 `json:"outstanding_paise"`
-	CreditAppliedPaise         *int64 `json:"credit_applied_paise"`
+	CreditAppliedPaise         *int64 `json:"applied_in_paise"`
 	AppliedOutPaise            *int64 `json:"applied_out_paise"`
 	CustomerCreditToApplyPaise *int64 `json:"customer_credit_to_apply_paise"`
 }

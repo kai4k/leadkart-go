@@ -47,6 +47,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
@@ -106,7 +107,8 @@ func (b moneyBooks) accounts() *adapters.CustomerAccountRepository {
 	return adapters.NewCustomerAccountRepository(b.pool, b.tx)
 }
 
-// newOrder is an order of the customer, advanced through the given steps before it is stored.
+// newOrder is an order of the customer, stored, then advanced through the given steps in one write of it (a step may
+// store what the order names first: [moneyBooks.tokenPaid] stores its token's receipt).
 func (b moneyBooks) newOrder(lead string, steps ...func(*order.Order) error) *order.Order {
 	b.t.Helper()
 	o, err := order.New(order.NewInput{
@@ -115,16 +117,29 @@ func (b moneyBooks) newOrder(lead string, steps ...func(*order.Order) error) *or
 		CreatedByMembershipID: b.actor, Now: nowUTC(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within,
 	})
 	require.NoError(b.t, err)
-	for _, step := range steps {
-		require.NoError(b.t, step(o))
+	orders := adapters.NewOrderRepository(b.pool, b.tx)
+	require.NoError(b.t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error { return orders.Add(ctx, o) }))
+	if len(steps) == 0 {
+		return o
 	}
 	require.NoError(b.t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		return adapters.NewOrderRepository(b.pool, b.tx).Add(ctx, o)
+		return orders.UpdateByID(ctx, b.tid, o.ID(), func(x *order.Order) (bool, error) {
+			for _, step := range steps {
+				if err := step(x); err != nil {
+					return false, err
+				}
+			}
+			o = x
+			return true, nil
+		})
 	}))
 	return o
 }
 
-func (b moneyBooks) tokenPaid(o *order.Order) error { return o.RecordTokenPayment(b.actor, nowUTC()) }
+// tokenPaid takes the stored order's token by the receipt that paid it ([storedToken]).
+func (b moneyBooks) tokenPaid(o *order.Order) error {
+	return o.RecordToken(storedToken(b.t, b.tid, o.ID()), b.actor, nowUTC())
+}
 func (b moneyBooks) confirmed(o *order.Order) error {
 	return o.Confirm(b.actor, nowUTC(), uuid.NewString())
 }
@@ -305,7 +320,7 @@ func TestMoneyLock_RefreshWithoutTheLockIsRefused(t *testing.T) {
 	require.True(t, found)
 
 	p, err := payment.New(payment.NewInput{
-		ID: b.newPayID(), TenantID: b.tid, OrderID: o.ID(), Kind: payment.KindFull, Method: payment.MethodUPI, AmountPaise: 1_000,
+		ID: b.newPayID(), TenantID: b.tid, OrderID: o.ID(), Kind: payment.KindRefund, Method: payment.MethodUPI, AmountPaise: 1_000,
 		ReceivedAt: nowUTC(), RecordedAt: nowUTC(), RecordedByMembership: b.actor,
 	})
 	require.NoError(t, err)
@@ -461,7 +476,7 @@ func TestMoneyLock_ConfirmAndRefundOfOneCustomerNeverDeadlock(t *testing.T) {
 						AmountPaise: 500, RecordedByMembership: b.actor})
 				return err
 			}
-			require.NoError(t, pay(b.tx, payment.KindFull), "money paid on the order, so a refund of it is within its cap (T10)")
+			addPayment(t, adapters.NewPaymentRepository(b.pool, b.tx), b.tid, o.ID().String(), payment.KindFull, 500, nowUTC()) // money paid on the order (a cleared cheque), so a refund of it is within its cap (T10)
 			refund := func(uow pg.UnitOfWork) error { return pay(uow, payment.KindRefund) }
 			var queued, e1, e2 error
 			if refundFirst {
@@ -1155,4 +1170,33 @@ func TestCustomerExposure_AwaitingReceivableIsNetOfItsHeldToken(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, o.Totals().GrandTotalPaise-token, ex.UnbilledPaise, "the held token is the order's money")
 	require.Zero(t, ex.CreditToApplyPaise, "and never the customer's credit to apply")
+}
+
+// storedToken stores, for the stored order id, the receipt that paid its token as the token saga leaves it once that
+// money is set against the order (applied: nothing on account), and answers the ref the order takes it by. Money
+// received by hand is a receipt since the hand token route retired (plan 2 Task 13), so an order reaches token_paid only
+// by a ref; these tests are not about the token's money, and an applied receipt with nothing on account is a live token
+// that no money read (credit to apply, held tokens, the order's money) counts.
+func storedToken(t *testing.T, tid tenant.ID, id order.ID) order.TokenRef {
+	t.Helper()
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	var ref order.TokenRef
+	require.NoError(t, underOrderMoneyLock(t, tx, tid, id.String(), func(ctx context.Context) error {
+		o, err := adapters.NewOrderRepository(pool, tx).GetByID(ctx, tid, id)
+		if err != nil {
+			return err
+		}
+		r, err := receipt.New(receipt.NewInput{ID: receipt.ID(uuid.NewString()), TenantID: tid, NumberSeq: 1_000_000 + nextDocSeq(),
+			CustomerLeadID: o.CustomerLeadID().String(), AmountPaise: 1, Method: payment.MethodUPI, ReceivedOn: nowUTC(), OrderID: id.String(),
+			By: membership.ID(uuid.NewString()), Now: nowUTC()})
+		if err != nil {
+			return err
+		}
+		r.HoldEarmark(nowUTC())
+		r.ApplyEarmark(1, nowUTC())
+		ref = order.TokenRef{Kind: order.TokenReceipt, ID: r.ID().String()}
+		return adapters.NewReceiptRepository(pool, tx).Add(ctx, r)
+	}))
+	return ref
 }

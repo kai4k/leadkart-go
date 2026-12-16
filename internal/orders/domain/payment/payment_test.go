@@ -23,14 +23,16 @@ func sampleNewInput(t *testing.T) payment.NewInput {
 		ID:                   payment.ID(ids.NewV7().String()),
 		TenantID:             tenant.ID(ids.NewV7().String()),
 		OrderID:              order.ID(ids.NewV7().String()),
-		Kind:                 payment.KindToken,
-		Method:               payment.MethodUPI,
+		Kind:                 payment.KindFull,
+		Method:               payment.MethodCheque,
 		AmountPaise:          50000,
 		ExternalReference:    "UPI-REF-001",
 		Notes:                "10% token",
 		ReceivedAt:           fixedNow(),
 		RecordedAt:           fixedNow().Add(time.Minute),
 		RecordedByMembership: membership.ID(ids.NewV7().String()),
+		ChequeID:             ids.NewV7().String(),
+		ChequePresentation:   1,
 	}
 }
 
@@ -38,9 +40,9 @@ func sampleNewInput(t *testing.T) payment.NewInput {
 // hand it would count uncleared money as received (RCV-I13). A refund paid out by cheque is fine.
 func TestPayment_ChequeReceiptsComeFromTheRegister(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []payment.Kind{payment.KindToken, payment.KindFull} {
+	for _, kind := range []payment.Kind{payment.KindFull} {
 		in := sampleNewInput(t)
-		in.Kind, in.Method = kind, payment.MethodCheque
+		in.Kind, in.Method, in.ChequeID, in.ChequePresentation = kind, payment.MethodCheque, "", 0
 		if _, err := payment.New(in); !errors.Is(err, payment.ErrChequeUseRegister) {
 			t.Fatalf("%s by cheque by hand: err = %v", kind, err)
 		}
@@ -62,7 +64,7 @@ func TestPayment_New_HappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if p.Kind() != payment.KindToken {
+	if p.Kind() != payment.KindFull {
 		t.Errorf("kind=%s", p.Kind())
 	}
 	if p.AmountPaise() != 50000 {
@@ -148,7 +150,7 @@ func TestFakeRepository_ListByOrder(t *testing.T) {
 	tID := tenant.ID(ids.NewV7().String())
 	orderID := order.ID(ids.NewV7().String())
 
-	for i, kind := range []payment.Kind{payment.KindToken, payment.KindFull} {
+	for i, kind := range []payment.Kind{payment.KindFull, payment.KindRefund} {
 		in := sampleNewInput(t)
 		in.TenantID = tID
 		in.OrderID = orderID
@@ -170,11 +172,11 @@ func TestFakeRepository_ListByOrder(t *testing.T) {
 	if len(list) != 2 {
 		t.Fatalf("len=%d want 2", len(list))
 	}
-	if list[0].Kind() != payment.KindToken {
-		t.Errorf("first kind=%s want token", list[0].Kind())
+	if list[0].Kind() != payment.KindFull {
+		t.Errorf("first kind=%s want full", list[0].Kind())
 	}
-	if list[1].Kind() != payment.KindFull {
-		t.Errorf("second kind=%s want full", list[1].Kind())
+	if list[1].Kind() != payment.KindRefund {
+		t.Errorf("second kind=%s want refund", list[1].Kind())
 	}
 }
 
@@ -250,5 +252,32 @@ func TestPayment_NewTransferOut(t *testing.T) {
 	}
 	if got := payment.NetPaise([]*payment.Payment{f, p}); got != 0 {
 		t.Fatalf("net = %d, want 0 (50000 received, 50000 moved out)", got)
+	}
+}
+
+// Money received by hand is a receipt (apply credit plan 2 Task 13): orders.payments keeps only what a cheque's clearance
+// writes (full, cheque_return, each with its cheque), the refunds and the cancel settlement's transfer out. A full payment
+// or a cheque return without its cheque is refused, and token is no kind at all.
+func TestPayment_HandFullAndTokenAreRetired(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []payment.Kind{payment.KindFull, payment.KindChequeReturn} {
+		in := sampleNewInput(t)
+		in.Kind, in.Method, in.ChequeID, in.ChequePresentation = kind, payment.MethodUPI, "", 0
+		if _, err := payment.New(in); !errors.Is(err, payment.ErrInvalid) {
+			t.Errorf("%s by hand: err = %v, want ErrInvalid", kind, err)
+		}
+	}
+	in := sampleNewInput(t)
+	in.Kind = "token"
+	if _, err := payment.New(in); !errors.Is(err, payment.ErrInvalid) {
+		t.Errorf("token: err = %v, want ErrInvalid", err)
+	}
+	if payment.Kind("token").IsValid() {
+		t.Error("token is still a payment kind")
+	}
+	refund := sampleNewInput(t)
+	refund.Kind, refund.Method, refund.ChequeID, refund.ChequePresentation = payment.KindRefund, payment.MethodNEFT, "", 0
+	if _, err := payment.New(refund); err != nil {
+		t.Errorf("a refund by hand: %v", err)
 	}
 }

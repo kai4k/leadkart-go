@@ -239,7 +239,7 @@ func TestReceivablesList_ReadsStoredSettlement(t *testing.T) {
 	for i, want := range []query.OpeningFigures{
 		{OutstandingPaise: 0, CreditAppliedPaise: 60_000},
 		{OutstandingPaise: 40_000, CreditAppliedPaise: 40_000},
-		{OutstandingPaise: 0}, // -1,000 imported, 1,000 of it applied out
+		{OutstandingPaise: 0, AppliedOutPaise: 100_000}, // -1,000 rupees imported, all of it applied out
 	} {
 		got, err := store.OpeningFigures(b.ctx, b.tid, ids[i])
 		require.NoError(t, err)
@@ -247,7 +247,7 @@ func TestReceivablesList_ReadsStoredSettlement(t *testing.T) {
 	}
 }
 
-// Review m4: an overpaid order is not refused. Its excess (the invoice's outstanding below zero) is credit to apply
+// Review m4: an overpaid order is not refused (a cheque that cleared above what the invoice owes). Its excess (the invoice's outstanding below zero) is credit to apply
 // (orders.customer_credit_to_apply_paise, plan 2 Task 11): it covers no opening until it is applied, the overpaid invoice
 // is neither listed nor aged, the Home and the exposure count the bills gross (Task 12 nets the exposure), and the
 // customers list nets it into the balance and shows it as the credit to apply.
@@ -266,10 +266,8 @@ func TestRecordPayment_AnOverpaidOrderCoversNoOpening(t *testing.T) {
 	lead := o.CustomerLeadID().String()
 	openings := adapters.NewOpeningReceivableRepository(pool, tx)
 	ids := postOpenings(t, openings, tid, lead, openingAt{"2026-04-01", 60_000}, openingAt{"2026-05-10", 80_000})
-	record := command.NewRecordPaymentHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), orders, adapters.NewPaymentRepository(pool, tx), adapters.NewOrderMoney(pool, tx), nowUTC, func() payment.ID { return payment.ID(uuid.NewString()) })
-	_, err = record.Handle(ctx, command.RecordPaymentCommand{TenantID: tid, OrderID: inv.OrderID(), Kind: "full", Method: "neft",
-		AmountPaise: inv.GrandTotalPaise() + 5_000, RecordedByMembership: actor})
-	require.NoError(t, err, "an overpayment is recorded, never refused")
+	// a cheque allocated to the order cleared for more than the invoice owes: the clearance writes its line, never refused
+	addPayment(t, adapters.NewPaymentRepository(pool, tx), tid, inv.OrderID().String(), payment.KindFull, inv.GrandTotalPaise()+5_000, nowUTC())
 	after := date(t, "2027-01-20")
 
 	store := adapters.NewReceivableStore(pool, tx)
