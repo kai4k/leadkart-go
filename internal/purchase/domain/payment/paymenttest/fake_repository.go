@@ -23,12 +23,12 @@ func NewFakeRepository() *FakeRepository {
 
 var _ payment.Repository = (*FakeRepository)(nil)
 
-// Add stores the payment; payment.ErrDuplicateReference when the tenant already holds a payment with its non-empty
-// reference (the unique index of migration 20261216000001).
+// Add stores the payment; payment.ErrDuplicateReference when the tenant already holds a LIVE payment with its
+// non-empty reference (the unique index of migration 20261216000001: a cancelled payment's reference does not count).
 func (r *FakeRepository) Add(_ context.Context, p *payment.Payment) error {
 	if p.Reference() != "" {
 		for _, held := range r.Payments {
-			if held.TenantID() == p.TenantID() && held.Reference() == p.Reference() {
+			if held.TenantID() == p.TenantID() && held.Reference() == p.Reference() && held.CancelledAt() == nil {
 				return payment.ErrDuplicateReference
 			}
 		}

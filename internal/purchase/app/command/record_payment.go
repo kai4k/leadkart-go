@@ -93,8 +93,8 @@ func NewRecordPaymentHandler(uow pg.TenantUnitOfWork, money MoneyLocker, targets
 //     [creditSettlement.refuseOtherTargets]);
 //  3. under the lock, each line in request order against its target as it stands: target_not_open,
 //     applied_before_document, exceeds_outstanding ([creditSettlement.check], every target's balance in one read);
-//  4. last, payment.ErrDuplicateReference: a non-empty reference the company already recorded, which only the
-//     payment's insert can tell (the rollback gives the number back).
+//  4. last, payment.ErrDuplicateReference: a non-empty reference a live payment of the company already carries,
+//     which only the payment's insert can tell (the rollback gives the number back).
 func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentCommand) (RecordPaymentResult, error) {
 	if err := requireTenant("record payment", cmd.TenantID); err != nil {
 		return RecordPaymentResult{}, err

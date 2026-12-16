@@ -86,3 +86,22 @@ func TestRecordPayment_ARepeatedReferenceIsRefused(t *testing.T) {
 		require.NoError(t, err, "an empty reference repeats freely")
 	}
 }
+
+// O1 (controller ruling 2026-12-16): one live payment per reference. A cancelled payment's reference does not count,
+// so a payment keyed wrong is cancelled and recorded again with the same UTR; a second live one is refused.
+func TestRecordPayment_ACancelledPaymentsReferenceMayBeRecordedAgain(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup := w.manufacturer(gstinKA)
+	first := w.pay(sup, 10000, payment.MethodNEFT)
+	out, err := w.payHandler(0).Handle(t.Context(), first)
+	require.NoError(t, err)
+	require.NoError(t, w.payments.Payments[out.PaymentID].Cancel("keyed wrong", creditapplication.Author{MembershipID: w.actor}, fixedNow))
+
+	again := w.pay(sup, 10000, payment.MethodNEFT)
+	again.Reference = first.Reference
+	_, err = w.payHandler(0).Handle(t.Context(), again)
+	require.NoError(t, err, "the cancelled payment's reference is free")
+	_, err = w.payHandler(0).Handle(t.Context(), again)
+	require.ErrorIs(t, err, payment.ErrDuplicateReference, "one live payment per reference")
+}

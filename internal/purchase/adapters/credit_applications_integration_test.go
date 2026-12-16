@@ -858,3 +858,28 @@ func TestRecordPayment_ARepeatedReferenceIsRefused(t *testing.T) {
 	_, err = pay(other, "UTR-77")
 	require.NoError(t, err, "another company's payment may carry the reference")
 }
+
+// O1 (controller ruling 2026-12-16): one live payment per reference. A payment keyed wrong is cancelled and recorded
+// again with the same UTR: the cancelled one's reference does not count. A second live one is refused.
+func TestRecordPayment_ACancelledPaymentsReferenceMayBeRecordedAgain(t *testing.T) {
+	b := newOpeningBooks(t)
+	pool := purchasePool(t)
+	record := command.NewRecordPaymentHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewTargetPartyReader(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),
+		adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewSupplierRepository(pool, b.tx),
+		adapters.PaymentReader{Reader: b.reader}, adapters.NewDocumentNumberAllocator(pool), time.Now, func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID)
+	pay := func() (command.RecordPaymentResult, error) {
+		return record.Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid, Actor: b.actor, Author: creditapplication.Author{MembershipID: b.actor},
+			SupplierID: b.supplier.String(), AmountPaise: 10_000, Method: payment.MethodNEFT, Reference: "UTR-77", PaidOn: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)})
+	}
+
+	wrong, err := pay()
+	require.NoError(t, err)
+	require.NoError(t, b.cancelPayment(b.tx).Handle(t.Context(), b.cancelCmd(wrong.PaymentID, "keyed the wrong amount")))
+
+	again, err := pay()
+	require.NoError(t, err, "the cancelled payment's reference is free: the correction is recorded with the same UTR")
+	require.Equal(t, "PAY-0002", again.Number)
+	_, err = pay()
+	require.ErrorIs(t, err, payment.ErrDuplicateReference, "one live payment per reference")
+	require.Equal(t, 2, b.paymentRows(), "the cancelled payment and its correction")
+}

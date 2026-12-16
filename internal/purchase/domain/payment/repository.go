@@ -10,9 +10,10 @@ import (
 // ErrNotFound — no payment for the (tenant, id) pair (404).
 var ErrNotFound = errors.New("payment: not found")
 
-// ErrDuplicateReference — the company already recorded a payment with this non-empty reference (UTR, cheque number;
-// trimmed, compared exactly): 409 payment_duplicate_reference, as a customer receipt's repeat is. Refused by the
-// payment's insert alone, so it answers after every other refusal of the write.
+// ErrDuplicateReference — a live (not cancelled) payment of the company already carries this non-empty reference (UTR,
+// cheque number; trimmed, compared exactly): 409 payment_duplicate_reference, as a customer receipt's repeat is. A
+// cancelled payment's reference does not count, so a payment keyed wrong is cancelled and recorded again. Refused by
+// the payment's insert alone, so it answers after every other refusal of the write.
 var ErrDuplicateReference = errors.New("payment: this reference is already recorded")
 
 // Repository persists [Payment] aggregates. A payment's facts are written once; only its on-account amount

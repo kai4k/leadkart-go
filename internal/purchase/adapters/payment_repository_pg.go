@@ -35,7 +35,7 @@ const uqPaymentReference = "uq_purchase_supplier_payments_reference"
 
 // Add persists a new payment and drains its events; joins the surrounding transaction. A payment is its supplier's
 // money, so it is refused unless the transaction holds the supplier's money lock ([ErrMoneyLockNotHeld]). A
-// non-empty reference the company already recorded is [payment.ErrDuplicateReference].
+// non-empty reference a live payment of the company already carries is [payment.ErrDuplicateReference].
 func (r *PaymentRepository) Add(ctx context.Context, p *payment.Payment) error {
 	return runInTx(ctx, r.tx, p.TenantID(), func(ctx context.Context, tx pgx.Tx) error {
 		if err := requireMoneyLock(ctx, tx, p.TenantID(), p.SupplierID()); err != nil {
