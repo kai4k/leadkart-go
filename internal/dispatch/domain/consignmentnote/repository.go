@@ -38,11 +38,21 @@ type Repository interface {
 		mutator func(*ConsignmentNote) (bool, error)) error
 }
 
+// OrderNotesLocker is the order's note lock (apply credit plan 2 T8, F7): a transaction-scoped lock on the (tenant,
+// order) pair, held until the transaction on ctx (required) ends. Every writer that decides an order's note by the
+// order's recorded facts (the pack's create, the reopen's withdraw) takes it first, before
+// it reads the reopen record or locks the note row, so they run one after the other and each sees what the other
+// committed; there may be no note and no reopen row yet to lock. Lock order: this lock, then the note row; no writer
+// takes them the other way round.
+type OrderNotesLocker interface {
+	// LockOrderNotes takes the order's note lock for the rest of the transaction on ctx.
+	LockOrderNotes(ctx context.Context, tenantID tenant.ID, orderID OrderID) error
+}
+
 // ReopenRepository is Dispatch's record of the latest reopen of each order (dispatch.order_reopens, apply credit plan 2
 // T8): an order sent back to quotation before its first pack's note exists is remembered here, so that note, created
-// late, lands withdrawn (F7). It is also the order's note lock: both methods take a transaction-scoped lock on the
-// (tenant, order) pair in the transaction on ctx (required) before they read or write, so the pack's create and the
-// reopen's withdraw of one order run one after the other and each sees what the other committed.
+// late, lands withdrawn (F7). Its callers read and write it under the order's note lock ([OrderNotesLocker]), in the
+// transaction on ctx (required).
 type ReopenRepository interface {
 	// Add records a reopen of the order at reopenedAt by by, keeping the later of it and one already recorded (the row's
 	// author stays the first reopen's).

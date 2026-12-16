@@ -118,9 +118,9 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	// Dispatch: a consignment note slot per packed order (refreshed by a newer pack; withdrawn when the order goes back to
 	// quotation, apply credit plan 2 T8).
 	dispatchRepo := dispatchadapters.NewConsignmentNoteRepository(pool, tx)
-	dispatchReopens := dispatchadapters.NewOrderReopenRepository(pool)
+	dispatchReopens, dispatchLock := dispatchadapters.NewOrderReopenRepository(pool), dispatchadapters.NewOrderNotesLocker(pool)
 	dispatchPacked := dispatchsubscribers.NewOrderPackedIngestor(
-		dispatchcommand.NewCreateConsignmentNoteHandler(tx, dispatchRepo, dispatchReopens, time.Now,
+		dispatchcommand.NewCreateConsignmentNoteHandler(tx, dispatchRepo, dispatchLock, dispatchReopens, time.Now,
 			func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }))
 
 	// Orders: auto-invoice on pack, dispatched on the consignment note.
@@ -171,7 +171,7 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	handlers = append(handlers, dispatchsubscribers.Handlers(dispatchPacked, dispatchCancelled)...)
 	handlers = append(handlers, dispatchsubscribers.DispatchOutcomeHandlers(dispatchOutcome)...)
 	handlers = append(handlers, dispatchsubscribers.OrderReopenedHandlers(dispatchsubscribers.NewOrderReopenedSubscriber(
-		dispatchcommand.NewWithdrawForReopenHandler(tx, dispatchRepo, dispatchReopens)))...)
+		dispatchcommand.NewWithdrawForReopenHandler(tx, dispatchRepo, dispatchLock, dispatchReopens)))...)
 	// An order sent back to quotation waits for Inventory's release of its stock (apply credit plan 2 T8).
 	handlers = append(handlers, orderssubscribers.StockReleasedHandlers(orderssubscribers.NewStockReleasedSubscriber(orderscommand.NewStockReleasedHandler(orderRepo)))...)
 	handlers = append(handlers, orderssubscribers.DispatchSagaHandlers(ordersSaga)...)

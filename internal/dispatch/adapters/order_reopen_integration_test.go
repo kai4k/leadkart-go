@@ -51,7 +51,8 @@ func (u holdingUoW) WithinTx(ctx context.Context, scope pg.TxScope, fn func(ctx 
 }
 
 // Apply credit plan 2 T8 (F7), on a real Postgres: the reopen record keeps the later reopen, answers false for an order
-// never reopened, and refuses to run outside a transaction (its order lock would serialise nothing).
+// never reopened, and refuses to run outside a transaction (it is read and written under the order's note lock), as the
+// lock itself does.
 func TestOrderReopenRepository_KeepsTheLaterReopen(t *testing.T) {
 	pool := dispatchPool(t)
 	tx := pg.NewTransactor(pool)
@@ -78,7 +79,8 @@ func TestOrderReopenRepository_KeepsTheLaterReopen(t *testing.T) {
 		return nil
 	}))
 	_, _, err := repo.GetByOrderID(ctx, tid, order)
-	require.Error(t, err, "outside a transaction the order's lock would serialise nothing")
+	require.Error(t, err, "outside a transaction the order's note lock guards nothing")
+	require.Error(t, adapters.NewOrderNotesLocker(pool).LockOrderNotes(ctx, tid, order), "outside a transaction the lock would serialise nothing")
 }
 
 // F7, the interleaving the order lock exists for: the reopen's withdraw records the reopen (no note yet) and is still
@@ -87,7 +89,7 @@ func TestOrderReopenRepository_KeepsTheLaterReopen(t *testing.T) {
 func TestOrderReopen_TheFirstPacksCreateQueuesBehindTheWithdrawAndLandsWithdrawn(t *testing.T) {
 	pool := dispatchPool(t)
 	tx := pg.NewTransactor(pool)
-	notes, reopens := adapters.NewConsignmentNoteRepository(pool, tx), adapters.NewOrderReopenRepository(pool)
+	notes, reopens, lock := adapters.NewConsignmentNoteRepository(pool, tx), adapters.NewOrderReopenRepository(pool), adapters.NewOrderNotesLocker(pool)
 	tid, by := tenant.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid))
 	order := consignmentnote.OrderID(ids.NewV7().String())
@@ -96,7 +98,7 @@ func TestOrderReopen_TheFirstPacksCreateQueuesBehindTheWithdrawAndLandsWithdrawn
 	holder, release := make(chan uint32, 1), make(chan struct{})
 	withdrawDone := make(chan error, 1)
 	go func() {
-		_, err := command.NewWithdrawForReopenHandler(holdingUoW{tx: tx, holder: holder, release: release}, notes, reopens).
+		_, err := command.NewWithdrawForReopenHandler(holdingUoW{tx: tx, holder: holder, release: release}, notes, lock, reopens).
 			Handle(ctx, command.WithdrawForReopenCommand{TenantID: tid, OrderID: order, ReopenedAt: reopenedAt, By: by})
 		withdrawDone <- err
 	}()
@@ -108,7 +110,7 @@ func TestOrderReopen_TheFirstPacksCreateQueuesBehindTheWithdrawAndLandsWithdrawn
 	}
 	proceeded, createDone := make(chan struct{}), make(chan error, 1)
 	go func() {
-		_, err := command.NewCreateConsignmentNoteHandler(tx, notes, reopens, nowUTC, func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }).
+		_, err := command.NewCreateConsignmentNoteHandler(tx, notes, lock, reopens, nowUTC, func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }).
 			Handle(ctx, command.CreateConsignmentNoteCommand{TenantID: tid, OrderID: order, CustomerLeadID: consignmentnote.LeadID(ids.NewV7().String()),
 				CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 500, CreatedByMembershipID: by, RulesJudgedAt: packedAt, PackedAt: packedAt})
 		close(proceeded)

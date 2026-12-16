@@ -12,8 +12,9 @@
 --    before its pack's note exists is recorded here, so that older pack's late create lands withdrawn. A row is a fact
 --    of the order, never deleted (no DELETE policy).
 --
--- The note's writers of one order (the pack's create, the reopen's withdraw) serialise on a transaction-scoped advisory
--- lock of (tenant, order) taken by the reopen record's reads and writes: there may be no row yet to lock.
+-- The note's writers of one order (the pack's create, the reopen's withdraw) serialise on the order's note lock, a
+-- transaction-scoped advisory lock of (tenant, order) each takes first (consignmentnote.OrderNotesLocker): there may be no
+-- row yet to lock. Lock order: the advisory lock, then the note row.
 
 -- +goose Up
 -- +goose StatementBegin

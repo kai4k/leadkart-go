@@ -27,12 +27,12 @@ type reopenRig struct {
 
 func newReopenRig(t *testing.T) *reopenRig {
 	t.Helper()
-	notes, reopens := consignmentnotetest.NewFakeRepository(), consignmentnotetest.NewFakeReopenRepository()
+	notes, reopens, lock := consignmentnotetest.NewFakeRepository(), consignmentnotetest.NewFakeReopenRepository(), &consignmentnotetest.FakeOrderNotesLocker{}
 	return &reopenRig{
 		notes: notes, tid: tenant.ID(ids.NewV7().String()), orderID: consignmentnote.OrderID(ids.NewV7().String()),
-		packed: subscribers.NewOrderPackedIngestor(command.NewCreateConsignmentNoteHandler(fakeUoW{}, notes, reopens, fixedNow,
+		packed: subscribers.NewOrderPackedIngestor(command.NewCreateConsignmentNoteHandler(fakeUoW{}, notes, lock, reopens, fixedNow,
 			func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) })),
-		reopened: subscribers.NewOrderReopenedSubscriber(command.NewWithdrawForReopenHandler(fakeUoW{}, notes, reopens)),
+		reopened: subscribers.NewOrderReopenedSubscriber(command.NewWithdrawForReopenHandler(fakeUoW{}, notes, lock, reopens)),
 	}
 }
 

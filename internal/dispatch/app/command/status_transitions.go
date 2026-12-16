@@ -142,21 +142,21 @@ type WithdrawForReopenCommand struct {
 }
 
 // WithdrawForReopenHandler records the order's reopen and withdraws its note when the note serves a pack before the
-// reopen (apply credit plan 2 T8, F7), in one transaction that first takes the order's note lock (the reopen record's
-// write). With no note yet, the recorded reopen makes that pack's late create land withdrawn; a note of a later pack
-// (the order was packed again first) is kept.
+// reopen (apply credit plan 2 T8, F7), in one transaction that first takes the order's note lock. With no note yet, the recorded reopen makes that pack's
+// late create land withdrawn; a note of a later pack (the order was packed again first) is kept.
 type WithdrawForReopenHandler struct {
 	uow     pg.UnitOfWork
 	notes   consignmentnote.Repository
+	lock    consignmentnote.OrderNotesLocker
 	reopens consignmentnote.ReopenRepository
 }
 
 // NewWithdrawForReopenHandler wires the handler. Every dependency is required.
-func NewWithdrawForReopenHandler(uow pg.UnitOfWork, notes consignmentnote.Repository, reopens consignmentnote.ReopenRepository) WithdrawForReopenHandler {
-	if uow == nil || notes == nil || reopens == nil {
-		panic("command: NewWithdrawForReopenHandler requires the unit of work, the notes and the reopen record")
+func NewWithdrawForReopenHandler(uow pg.UnitOfWork, notes consignmentnote.Repository, lock consignmentnote.OrderNotesLocker, reopens consignmentnote.ReopenRepository) WithdrawForReopenHandler {
+	if uow == nil || notes == nil || lock == nil || reopens == nil {
+		panic("command: NewWithdrawForReopenHandler requires the unit of work, the notes, the order's note lock and the reopen record")
 	}
-	return WithdrawForReopenHandler{uow: uow, notes: notes, reopens: reopens}
+	return WithdrawForReopenHandler{uow: uow, notes: notes, lock: lock, reopens: reopens}
 }
 
 // Handle reports whether the note was withdrawn.
@@ -166,6 +166,9 @@ func (h WithdrawForReopenHandler) Handle(ctx context.Context, cmd WithdrawForReo
 	}
 	var withdrew bool
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := h.lock.LockOrderNotes(ctx, cmd.TenantID, cmd.OrderID); err != nil { // before any note row lock
+			return fmt.Errorf("lock the order's notes: %w", err)
+		}
 		if err := h.reopens.Add(ctx, cmd.TenantID, cmd.OrderID, cmd.ReopenedAt, cmd.By); err != nil {
 			return fmt.Errorf("record the reopen: %w", err)
 		}

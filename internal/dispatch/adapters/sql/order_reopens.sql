@@ -1,8 +1,9 @@
 -- Dispatch module — the latest reopen of each order (apply credit plan 2 T8, F7). Tenant scoping is enforced by RLS.
 
 -- name: LockOrderNotes :exec
--- The order's note lock: the pack's create and the reopen's withdraw of one order take it first, so each sees what the
--- other committed. A transaction-scoped advisory lock on (tenant, order): there may be no note and no reopen row yet.
+-- The order's note lock (consignmentnote.OrderNotesLocker): every writer that decides an order's note by its recorded
+-- facts takes it first, so each sees what the other committed. A transaction-scoped advisory lock on (tenant, order):
+-- there may be no note and no reopen row yet. Lock order: this lock, then the note row.
 SELECT pg_advisory_xact_lock(hashtextextended('dispatch.order_notes:' || sqlc.arg('tenant_id')::text || ':' || sqlc.arg('order_id')::text, 0));
 
 -- name: UpsertOrderReopen :exec

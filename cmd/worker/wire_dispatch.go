@@ -20,10 +20,10 @@ import (
 func wireDispatch(deps hostDeps) moduleWiring {
 	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
 	dispatchRepo := dispatchadapters.NewConsignmentNoteRepository(pool, tx)
-	// the latest reopen of each order, and the order's note lock the pack's create and the reopen's withdraw take first
-	dispatchReopens := dispatchadapters.NewOrderReopenRepository(pool)
+	// the latest reopen of each order, read and written under the order's note lock its writers take first
+	dispatchReopens, dispatchLock := dispatchadapters.NewOrderReopenRepository(pool), dispatchadapters.NewOrderNotesLocker(pool)
 	newConsignmentNoteID := func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }
-	dispatchCreate := dispatchcommand.NewCreateConsignmentNoteHandler(tx, dispatchRepo, dispatchReopens, time.Now, newConsignmentNoteID)
+	dispatchCreate := dispatchcommand.NewCreateConsignmentNoteHandler(tx, dispatchRepo, dispatchLock, dispatchReopens, time.Now, newConsignmentNoteID)
 	dispatchOrderPacked := dispatchsubscribers.NewOrderPackedIngestor(dispatchCreate)
 	dispatchOrderCancelled := dispatchsubscribers.NewOrderCancelledSubscriber(
 		dispatchquery.NewGetConsignmentNoteByOrderHandler(dispatchRepo),
@@ -35,7 +35,7 @@ func wireDispatch(deps hostDeps) moduleWiring {
 		dispatchcommand.NewFailDispatchHandler(dispatchRepo, time.Now),
 	)
 	dispatchOrderReopened := dispatchsubscribers.NewOrderReopenedSubscriber(
-		dispatchcommand.NewWithdrawForReopenHandler(tx, dispatchRepo, dispatchReopens))
+		dispatchcommand.NewWithdrawForReopenHandler(tx, dispatchRepo, dispatchLock, dispatchReopens))
 	handlers := dispatchsubscribers.Handlers(dispatchOrderPacked, dispatchOrderCancelled)
 	handlers = append(handlers, dispatchsubscribers.DispatchOutcomeHandlers(dispatchOutcome)...)
 	handlers = append(handlers, dispatchsubscribers.OrderReopenedHandlers(dispatchOrderReopened)...)

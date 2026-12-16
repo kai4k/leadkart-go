@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -18,12 +17,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// errReopenNeedsTx is a reopen record read or written outside a transaction: the order's note lock it takes would end
-// with the statement and serialise nothing.
-var errReopenNeedsTx = errors.New("order reopen repo: needs the caller's transaction (the order's note lock lasts until it ends)")
+// errReopenNeedsTx is a reopen record read or written outside a transaction: its callers hold the order's note lock
+// ([OrderNotesLocker]) for the transaction, and a read outside it would decide on facts the lock no longer guards.
+var errReopenNeedsTx = errors.New("order reopen repo: needs the caller's transaction (read and written under the order's note lock)")
 
 // OrderReopenRepository is the pgx/sqlc-backed [consignmentnote.ReopenRepository] over dispatch.order_reopens. Each call
-// joins the caller's transaction (required) and first takes the order's note lock (a transaction-scoped advisory lock).
+// joins the caller's transaction (required), in which the caller took the order's note lock first.
 type OrderReopenRepository struct {
 	q *db.Queries
 }
@@ -35,7 +34,7 @@ func NewOrderReopenRepository(pool *pgxpool.Pool) *OrderReopenRepository {
 
 var _ consignmentnote.ReopenRepository = (*OrderReopenRepository)(nil)
 
-// Add records a reopen at reopenedAt, keeping the later of it and the one recorded, under the order's note lock.
+// Add records a reopen at reopenedAt, keeping the later of it and the one recorded.
 func (r *OrderReopenRepository) Add(ctx context.Context, tenantID tenant.ID, orderID consignmentnote.OrderID, reopenedAt time.Time, by membership.ID) error {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
@@ -45,28 +44,28 @@ func (r *OrderReopenRepository) Add(ctx context.Context, tenantID tenant.ID, ord
 	if err != nil {
 		return fmt.Errorf("order reopen repo: %w", err)
 	}
-	q, key, err := r.locked(ctx, tx, tenantID, orderID)
+	key, err := orderKeyOf(tenantID, orderID)
 	if err != nil {
-		return err
+		return fmt.Errorf("order reopen repo: %w", err)
 	}
-	if err := q.UpsertOrderReopen(ctx, db.UpsertOrderReopenParams{TenantID: key.tenantID, OrderID: key.orderID,
+	if err := r.q.WithTx(tx).UpsertOrderReopen(ctx, db.UpsertOrderReopenParams{TenantID: key.tenantID, OrderID: key.orderID,
 		ReopenedAt: pgconv.PgRequiredTimestamp(reopenedAt), CreatedByMembershipID: author}); err != nil {
 		return fmt.Errorf("order reopen repo: record: %w", err)
 	}
 	return nil
 }
 
-// GetByOrderID returns the order's latest reopen (false: never reopened), under the order's note lock.
+// GetByOrderID returns the order's latest reopen (false: never reopened).
 func (r *OrderReopenRepository) GetByOrderID(ctx context.Context, tenantID tenant.ID, orderID consignmentnote.OrderID) (time.Time, bool, error) {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
 		return time.Time{}, false, errReopenNeedsTx
 	}
-	q, key, err := r.locked(ctx, tx, tenantID, orderID)
+	key, err := orderKeyOf(tenantID, orderID)
 	if err != nil {
-		return time.Time{}, false, err
+		return time.Time{}, false, fmt.Errorf("order reopen repo: %w", err)
 	}
-	at, err := q.GetOrderReopen(ctx, db.GetOrderReopenParams{TenantID: key.tenantID, OrderID: key.orderID})
+	at, err := r.q.WithTx(tx).GetOrderReopen(ctx, db.GetOrderReopenParams{TenantID: key.tenantID, OrderID: key.orderID})
 	if err != nil {
 		return time.Time{}, false, fmt.Errorf("order reopen repo: read: %w", err)
 	}
@@ -79,20 +78,15 @@ func (r *OrderReopenRepository) GetByOrderID(ctx context.Context, tenantID tenan
 // orderKey is an order of a company as its columns hold it.
 type orderKey struct{ tenantID, orderID pgtype.UUID }
 
-// locked takes the order's note lock on tx and returns its queries and the order's key.
-func (r *OrderReopenRepository) locked(ctx context.Context, tx pgx.Tx, tenantID tenant.ID, orderID consignmentnote.OrderID) (*db.Queries, orderKey, error) {
+// orderKeyOf parses the company and order ids.
+func orderKeyOf(tenantID tenant.ID, orderID consignmentnote.OrderID) (orderKey, error) {
 	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
 	if err != nil {
-		return nil, orderKey{}, fmt.Errorf("order reopen repo: %w", err)
+		return orderKey{}, err
 	}
 	oid, err := pgconv.ParseUUID("order id", orderID.String())
 	if err != nil {
-		return nil, orderKey{}, fmt.Errorf("order reopen repo: %w", err)
+		return orderKey{}, err
 	}
-	q := r.q.WithTx(tx)
-	// the canonical text of both ids: the lock key is the same whichever way a caller spelled them
-	if err := q.LockOrderNotes(ctx, db.LockOrderNotesParams{TenantID: pgconv.UUIDFromPg(tid).String(), OrderID: pgconv.UUIDFromPg(oid).String()}); err != nil {
-		return nil, orderKey{}, fmt.Errorf("order reopen repo: lock the order's notes: %w", err)
-	}
-	return q, orderKey{tenantID: tid, orderID: oid}, nil
+	return orderKey{tenantID: tid, orderID: oid}, nil
 }

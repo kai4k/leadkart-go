@@ -68,6 +68,7 @@ type CreateConsignmentNoteResult struct {
 type CreateConsignmentNoteHandler struct {
 	uow     pg.UnitOfWork
 	notes   consignmentnote.Repository
+	lock    consignmentnote.OrderNotesLocker
 	reopens consignmentnote.ReopenRepository
 	now     func() time.Time
 	newID   func() consignmentnote.ID
@@ -77,17 +78,18 @@ type CreateConsignmentNoteHandler struct {
 func NewCreateConsignmentNoteHandler(
 	uow pg.UnitOfWork,
 	notes consignmentnote.Repository,
+	lock consignmentnote.OrderNotesLocker,
 	reopens consignmentnote.ReopenRepository,
 	now func() time.Time,
 	newID func() consignmentnote.ID,
 ) CreateConsignmentNoteHandler {
-	if now == nil || reopens == nil {
-		panic("command: NewCreateConsignmentNoteHandler now and the reopen record required")
+	if now == nil || lock == nil || reopens == nil {
+		panic("command: NewCreateConsignmentNoteHandler now, the order's note lock and the reopen record required")
 	}
-	return CreateConsignmentNoteHandler{uow: uow, notes: notes, reopens: reopens, now: now, newID: newID}
+	return CreateConsignmentNoteHandler{uow: uow, notes: notes, lock: lock, reopens: reopens, now: now, newID: newID}
 }
 
-// Handle executes the create flow, in one transaction that first takes the order's note lock (reading its latest reopen):
+// Handle executes the create flow, in one transaction that first takes the order's note lock, then reads its latest reopen:
 //
 //   - no note yet: a pack older than the order's recorded reopen creates the note withdrawn (the reopen reached Dispatch
 //     first); any other pack creates it pending, serving that pack;
@@ -106,6 +108,9 @@ func (h CreateConsignmentNoteHandler) Handle(
 
 	var result CreateConsignmentNoteResult
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := h.lock.LockOrderNotes(ctx, cmd.TenantID, cmd.OrderID); err != nil { // before any note row lock
+			return fmt.Errorf("lock the order's notes: %w", err)
+		}
 		reopenedAt, reopened, err := h.reopens.GetByOrderID(ctx, cmd.TenantID, cmd.OrderID)
 		if err != nil {
 			return fmt.Errorf("load the order's reopen: %w", err)

@@ -87,11 +87,9 @@ func (r *FakeRepository) UpdateByID(
 	return nil
 }
 
-// FakeReopenRepository is an in-memory [consignmentnote.ReopenRepository]: the latest reopen per order. Locks counts the
-// calls (each takes the order's note lock in the adapter).
+// FakeReopenRepository is an in-memory [consignmentnote.ReopenRepository]: the latest reopen per order.
 type FakeReopenRepository struct {
-	At    map[consignmentnote.OrderID]time.Time
-	Locks int
+	At map[consignmentnote.OrderID]time.Time
 }
 
 // NewFakeReopenRepository constructs an empty fake.
@@ -103,7 +101,6 @@ var _ consignmentnote.ReopenRepository = (*FakeReopenRepository)(nil)
 
 // Add satisfies [consignmentnote.ReopenRepository]: the later reopen is kept.
 func (r *FakeReopenRepository) Add(_ context.Context, _ tenant.ID, orderID consignmentnote.OrderID, reopenedAt time.Time, _ membership.ID) error {
-	r.Locks++
 	if cur, ok := r.At[orderID]; !ok || reopenedAt.After(cur) {
 		r.At[orderID] = reopenedAt
 	}
@@ -112,7 +109,20 @@ func (r *FakeReopenRepository) Add(_ context.Context, _ tenant.ID, orderID consi
 
 // GetByOrderID satisfies [consignmentnote.ReopenRepository].
 func (r *FakeReopenRepository) GetByOrderID(_ context.Context, _ tenant.ID, orderID consignmentnote.OrderID) (time.Time, bool, error) {
-	r.Locks++
 	at, ok := r.At[orderID]
 	return at, ok, nil
+}
+
+// FakeOrderNotesLocker is an in-memory [consignmentnote.OrderNotesLocker]: it serialises nothing (the fakes run one
+// writer at a time) and records the orders locked, in order, so a test can assert a writer took the lock.
+type FakeOrderNotesLocker struct {
+	Locked []consignmentnote.OrderID
+}
+
+var _ consignmentnote.OrderNotesLocker = (*FakeOrderNotesLocker)(nil)
+
+// LockOrderNotes satisfies [consignmentnote.OrderNotesLocker].
+func (l *FakeOrderNotesLocker) LockOrderNotes(_ context.Context, _ tenant.ID, orderID consignmentnote.OrderID) error {
+	l.Locked = append(l.Locked, orderID)
+	return nil
 }

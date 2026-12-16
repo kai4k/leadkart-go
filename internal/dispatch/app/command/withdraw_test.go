@@ -24,6 +24,7 @@ var (
 type noteRig struct {
 	notes    *consignmentnotetest.FakeRepository
 	reopens  *consignmentnotetest.FakeReopenRepository
+	lock     *consignmentnotetest.FakeOrderNotesLocker
 	create   command.CreateConsignmentNoteHandler
 	withdraw command.WithdrawForReopenHandler
 	cmd      command.CreateConsignmentNoteCommand
@@ -31,10 +32,11 @@ type noteRig struct {
 
 func newNoteRig(t *testing.T) *noteRig {
 	t.Helper()
-	r := &noteRig{notes: consignmentnotetest.NewFakeRepository(), reopens: consignmentnotetest.NewFakeReopenRepository(), cmd: sampleCreateCmd()}
-	r.create = command.NewCreateConsignmentNoteHandler(fakeUoW{}, r.notes, r.reopens, fixedNow,
+	r := &noteRig{notes: consignmentnotetest.NewFakeRepository(), reopens: consignmentnotetest.NewFakeReopenRepository(),
+		lock: &consignmentnotetest.FakeOrderNotesLocker{}, cmd: sampleCreateCmd()}
+	r.create = command.NewCreateConsignmentNoteHandler(fakeUoW{}, r.notes, r.lock, r.reopens, fixedNow,
 		func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) })
-	r.withdraw = command.NewWithdrawForReopenHandler(fakeUoW{}, r.notes, r.reopens)
+	r.withdraw = command.NewWithdrawForReopenHandler(fakeUoW{}, r.notes, r.lock, r.reopens)
 	return r
 }
 
@@ -113,7 +115,7 @@ func TestCreateConsignmentNote_PackAfterTheReopenIsPending(t *testing.T) {
 	r.reopen(t, reopenT1)
 	r.pack(t, repackT2, "Delhivery")
 	require.Equal(t, consignmentnote.StatusPending, r.note(t).Status())
-	require.Equal(t, 2, r.reopens.Locks, "the withdraw and the create each take the order's note lock first, through the reopen record")
+	require.Equal(t, []consignmentnote.OrderID{r.cmd.OrderID, r.cmd.OrderID}, r.lock.Locked, "the withdraw and the create each take the order's note lock first")
 }
 
 // The HTTP create has no pack moment: the note serves a pack of now, and a second create answers the note as it is.
