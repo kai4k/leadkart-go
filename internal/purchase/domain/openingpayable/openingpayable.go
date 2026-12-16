@@ -223,6 +223,20 @@ func calendarDate(t time.Time) time.Time {
 // none (T9 review m5): the credit application's own Applied or Reversed event is the event of this change, in the
 // same transaction, and nothing consumes a per-payable settlement event.
 func (o *OpeningPayable) ApplyPayment(amount int64, now time.Time) error {
+	if err := o.CheckPayment(amount); err != nil {
+		return err
+	}
+	o.paid += amount
+	o.outstanding -= amount
+	o.touch(now)
+	return nil
+}
+
+// CheckPayment is the refusal of [OpeningPayable.ApplyPayment] of amount, or nil, in this order: not open
+// ([creditapplication.ErrTargetNotOpen]), a non-positive amount ([ErrInvalid]), more than is owed
+// ([ErrExceedsOutstanding]). It is pure: it reads the entry and changes nothing, so a writer can decide a refusal
+// before its first write.
+func (o *OpeningPayable) CheckPayment(amount int64) error {
 	if o.kind == KindOnAccount || o.outstanding <= 0 {
 		return fmt.Errorf("%w: opening payable %s owes nothing (%s, %d outstanding)", creditapplication.ErrTargetNotOpen, o.id, o.kind, o.outstanding)
 	}
@@ -232,9 +246,6 @@ func (o *OpeningPayable) ApplyPayment(amount int64, now time.Time) error {
 	if amount > o.outstanding {
 		return fmt.Errorf("%w: %d owed, %d asked", ErrExceedsOutstanding, o.outstanding, amount)
 	}
-	o.paid += amount
-	o.outstanding -= amount
-	o.touch(now)
 	return nil
 }
 

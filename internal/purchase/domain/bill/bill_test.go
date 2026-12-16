@@ -295,3 +295,16 @@ func TestBill_ReversePaymentRaisesOutstandingWhateverWasPaidSince(t *testing.T) 
 	require.EqualValues(t, 6000, b.Paid(), "a refused reversal changes nothing")
 	require.Empty(t, b.PullEvents())
 }
+
+// CheckTake is the refusal of a payment's or a debit's take, decided without a move.
+func TestCheckTake_IsTheTakesRefusalAndMovesNothing(t *testing.T) {
+	t.Parallel()
+	b, err := bill.New(input(inState, 525000, line(5000, 5000)))
+	require.NoError(t, err)
+	version := b.Version()
+	require.NoError(t, b.CheckTake(b.Outstanding()))
+	require.ErrorIs(t, b.CheckTake(b.Outstanding()+1), bill.ErrExceedsOutstanding)
+	require.ErrorIs(t, b.CheckTake(0), bill.ErrInvalid)
+	require.EqualValues(t, 525000, b.Outstanding())
+	require.Equal(t, version, b.Version(), "a check moves nothing")
+}

@@ -443,12 +443,22 @@ func (b *Bill) ReverseDebit(noteID string, amount int64, now time.Time) error {
 	return nil
 }
 
-func (b *Bill) take(amount int64) error {
+// CheckTake is the refusal of taking amount off what is owed ([Bill.ApplyPayment], [Bill.ApplyDebit]), or nil: a
+// non-positive amount is [ErrInvalid], more than is owed [ErrExceedsOutstanding]. It is pure: it reads the bill and
+// changes nothing, so a writer can decide a refusal before its first write.
+func (b *Bill) CheckTake(amount int64) error {
 	if amount <= 0 {
 		return fmt.Errorf("%w: amount must be > 0", ErrInvalid)
 	}
 	if amount > b.outstanding {
 		return fmt.Errorf("%w: %d owed, %d asked", ErrExceedsOutstanding, b.outstanding, amount)
+	}
+	return nil
+}
+
+func (b *Bill) take(amount int64) error {
+	if err := b.CheckTake(amount); err != nil {
+		return err
 	}
 	b.outstanding -= amount
 	return nil

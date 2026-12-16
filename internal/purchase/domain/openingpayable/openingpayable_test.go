@@ -385,3 +385,19 @@ func TestOpeningPayable_ReversePayment(t *testing.T) {
 	require.ErrorIs(t, o.ReversePayment(0, at), openingpayable.ErrInvalid)
 	require.EqualValues(t, 2000, o.PaidPaise())
 }
+
+// CheckPayment is ApplyPayment's refusal, decided without a move: not open first, then the amount.
+func TestCheckPayment_IsApplyPaymentsRefusalAndMovesNothing(t *testing.T) {
+	t.Parallel()
+	p, err := openingpayable.New(input(open(250000)))
+	require.NoError(t, err)
+	require.NoError(t, p.CheckPayment(250000))
+	require.ErrorIs(t, p.CheckPayment(250001), openingpayable.ErrExceedsOutstanding)
+	require.ErrorIs(t, p.CheckPayment(0), openingpayable.ErrInvalid)
+	require.Equal(t, int64(250000), p.OutstandingPaise())
+	require.Zero(t, p.Version(), "a check moves nothing")
+
+	advance, err := openingpayable.New(input(open(-40000)))
+	require.NoError(t, err)
+	require.ErrorIs(t, advance.CheckPayment(0), creditapplication.ErrTargetNotOpen, "not open answers before the amount")
+}
