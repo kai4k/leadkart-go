@@ -15311,7 +15311,7 @@ components:
           items: { $ref: '#/components/schemas/StalledReceiptDto' }
         stock_release:
           type: object
-          description: "Present while the order, sent back to quotation, waits for Inventory to release its stock (apply credit plan 2 T8): it cannot be confirmed until then (409 `order_stock_release_pending`). Pending is visible and never timed out: `stalled` says it has waited past the saga's stall time. On the single read and the order write answers; absent from the list."
+          description: "Present while the order, sent back to quotation, waits for Inventory to release its stock (apply credit plan 2 T8): it cannot be confirmed until then (409 `order_stock_release_pending`). Pending is visible and never timed out: `stalled` says it has waited past the saga's stall time. On the single read and the order write answers and on the list row (read from the order's own row), so a stalled release shows in the list."
           required: [requested_at, stalled]
           properties:
             requested_at: { type: string, format: date-time }

@@ -51,3 +51,28 @@ func TestGetOrder_ShowsAPendingStockReleaseAndWhenItStalls(t *testing.T) {
 	require.NotNil(t, stalled)
 	require.True(t, stalled.Stalled)
 }
+
+// Task 8 review minor 6 (controller ruling): the order list row carries the stock release too, read from the order row
+// (no join), and reads stalled by the list's clock, so a stalled release is visible in the list.
+func TestListOrders_ARowShowsItsStockReleaseAndWhenItStalls(t *testing.T) {
+	t.Parallel()
+	requestedAt := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
+	rows := orderViews(2)
+	list := func(at time.Time) []query.OrderView {
+		r := &fakeOrderReader{rows: append([]query.OrderView(nil), rows...)}
+		r.rows[0].StockRelease = &query.StockReleaseView{RequestedAt: requestedAt}
+		page, err := query.NewListOrdersPageHandler(r, noLeads, query.WithClock(func() time.Time { return at })).
+			Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1", PageSize: 10, Scope: leadscope.All()})
+		require.NoError(t, err)
+		return page.Items
+	}
+
+	waiting := list(requestedAt.Add(time.Minute))
+	require.NotNil(t, waiting[0].StockRelease)
+	require.Equal(t, requestedAt, waiting[0].StockRelease.RequestedAt)
+	require.False(t, waiting[0].StockRelease.Stalled)
+	require.Nil(t, waiting[1].StockRelease, "an order with no wait shows none")
+
+	stalled := list(requestedAt.Add(messaging.SagaStallAfter))
+	require.True(t, stalled[0].StockRelease.Stalled, "the list reads stalled as the single read does")
+}

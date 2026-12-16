@@ -201,8 +201,8 @@ type OrderDto struct {
 	// when none.
 	StalledReceipts []StalledReceiptDto `json:"stalled_receipts,omitzero"`
 	// StockRelease is present while the order, sent back to quotation, waits for Inventory to release its stock: it
-	// cannot be confirmed until then (409 order_stock_release_pending). On the single read and the order write answers;
-	// absent from the list.
+	// cannot be confirmed until then (409 order_stock_release_pending). On the single read, the order write answers and
+	// the list row (read from the order's own row).
 	StockRelease *StockReleaseDto `json:"stock_release,omitzero"`
 	// CreditTermsDays is the credit terms the order was confirmed under; CreditOverride is set when it
 	// was confirmed past a credit hold; CreditWarnings is on a confirm answer only, when the company

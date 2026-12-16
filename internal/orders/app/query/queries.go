@@ -111,7 +111,7 @@ type OrderView struct {
 }
 
 // StockReleaseView is an order's wait for Inventory to release its stock: asked at RequestedAt; Stalled once it has
-// waited [messaging.SagaStallAfter] (filled by the single read, which has a clock).
+// waited [messaging.SagaStallAfter] (filled by the single read and the list, each by its clock).
 type StockReleaseView struct {
 	RequestedAt time.Time
 	Stalled     bool
@@ -254,9 +254,7 @@ func (h GetOrderHandler) Handle(ctx context.Context, q GetOrderQuery) (*OrderVie
 		return nil, ErrOrderNotFound
 	}
 	one := []OrderView{OrderViewOf(o)}
-	if r := one[0].StockRelease; r != nil {
-		r.Stalled = messaging.SagaStalled(true, r.RequestedAt, h.now())
-	}
+	markStalledReleases(one, h.now())
 	if err := h.customers.nameOrders(ctx, q.TenantID, one); err != nil {
 		return nil, fmt.Errorf("orders get_order: %w", err)
 	}
@@ -514,4 +512,14 @@ func QuotationViewOf(quo *quotation.Quotation) (QuotationView, error) {
 		CreatedAt:       quo.CreatedAt(),
 		CreditTermsDays: quo.CreditTermsDays(),
 	}, nil
+}
+
+// markStalledReleases reads, at now, whether each view's stock release has waited past the saga's stall time
+// (messaging.SagaStalled): the single read and the list row show the same wait (apply credit plan 2 T8).
+func markStalledReleases(views []OrderView, now time.Time) {
+	for i := range views {
+		if r := views[i].StockRelease; r != nil {
+			r.Stalled = messaging.SagaStalled(true, r.RequestedAt, now)
+		}
+	}
 }
