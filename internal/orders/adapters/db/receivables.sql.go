@@ -111,7 +111,7 @@ SELECT i.tenant_id, i.id, i.order_id, o.customer_lead_id, i.number_display, i.is
 FROM   orders.invoices i
 JOIN   orders.orders   o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
 CROSS  JOIN LATERAL (
-         SELECT COALESCE(SUM(CASE WHEN p.kind IN ('refund', 'cheque_return', 'transfer_out') THEN -p.amount_paise ELSE p.amount_paise END), 0)::bigint AS net
+         SELECT COALESCE(SUM(CASE WHEN p.kind IN ('refund', 'cheque_return') THEN -p.amount_paise ELSE p.amount_paise END), 0)::bigint AS net
          FROM   orders.payments p
          WHERE  p.tenant_id = i.tenant_id AND p.order_id = i.order_id) pay
 CROSS  JOIN LATERAL (
@@ -181,12 +181,12 @@ type RefreshReceivableParams struct {
 // write-offs, and one invoice's credit notes and applications; the order has one invoice, uq_orders_invoices_order).
 // A no-op while the order has no invoice yet. A write-off settles the balance without a payment, and a
 // bounced cheque's charge is owed on top of the bill:
-// outstanding = billed - net (refunds, cheque returns and transfers out negative) - credited - written off + bounce
+// outstanding = billed - net (refunds and cheque returns negative) - credited - written off + bounce
 // charges - applied in + applied out, each term on its own column (charges_paise, GOR-M14), so the row adds up
 // (orders_receivables_adds_up_check). Applied in is the net of the applications with the invoice as target, applied out
 // with it as source (an application counts +amount, its reversal -amount), read through idx_orders_credit_apps_target
-// and idx_orders_credit_apps_source. A transfer out moves the order's money on account (a receipt by order_transfer),
-// so it nets the order like a refund. The author is the invoice's issuer pair (migration 20261215010004). It answers
+// and idx_orders_credit_apps_source. No transfer out is read: a settlement writes one only for an order never
+// invoiced, which has no receivable. The author is the invoice's issuer pair (migration 20261215010004). It answers
 // the customer of the row it wrote (none while the order has no invoice), for the money-lock check.
 func (q *Queries) RefreshReceivable(ctx context.Context, arg RefreshReceivableParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, refreshReceivable, arg.TenantID, arg.OrderID)
