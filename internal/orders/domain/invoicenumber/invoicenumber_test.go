@@ -7,6 +7,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 )
 
 func TestParseFinancialYear_HappyPath(t *testing.T) {
@@ -91,24 +92,25 @@ func TestFinancialYearAt(t *testing.T) {
 	}
 }
 
-func TestNumber_Format(t *testing.T) {
+func TestNewInSeries_Format(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		kind invoicenumber.Kind
-		fy   invoicenumber.FinancialYear
-		seq  int64
-		want string
+		kind   invoicenumber.Kind
+		prefix string
+		fy     invoicenumber.FinancialYear
+		seq    int64
+		want   string
 	}{
-		{invoicenumber.KindInvoice, "2026-27", 47, "INV/26-27/00047"},
-		{invoicenumber.KindCreditNote, "2026-27", 1, "CDN/26-27/00001"},
-		{invoicenumber.KindCancellationNote, "2026-27", 1234, "CN/26-27/01234"},
-		{invoicenumber.KindInvoice, "2026-27", 99999, "INV/26-27/99999"},
-		{invoicenumber.KindInvoice, "2026-27", 100000, "INV/26-27/100000"}, // widens while it fits 16
+		{invoicenumber.KindInvoice, "INV", "2026-27", 47, "INV/26-27/00047"},
+		{invoicenumber.KindCreditNote, "CDN", "2026-27", 1, "CDN/26-27/00001"},
+		{invoicenumber.KindCancellationNote, "CN", "2026-27", 1234, "CN/26-27/01234"},
+		{invoicenumber.KindInvoice, "INV", "2026-27", 99999, "INV/26-27/99999"},
+		{invoicenumber.KindInvoice, "INV", "2026-27", 100000, "INV/26-27/100000"}, // widens while it fits 16
 	}
 	for _, c := range cases {
-		n, err := invoicenumber.New(c.kind, c.fy, c.seq)
+		n, err := invoicenumber.NewInSeries(invoicenumber.Series{Kind: c.kind, Prefix: c.prefix, FinancialYear: c.fy}, c.seq)
 		if err != nil {
-			t.Fatalf("New(%s, %s, %d): %v", c.kind, c.fy, c.seq, err)
+			t.Fatalf("NewInSeries(%s, %s, %s, %d): %v", c.kind, c.prefix, c.fy, c.seq, err)
 		}
 		if got := n.String(); got != c.want {
 			t.Errorf("Number(%s, %s, %d).String() got %s want %s", c.kind, c.fy, c.seq, got, c.want)
@@ -119,48 +121,50 @@ func TestNumber_Format(t *testing.T) {
 	}
 }
 
-func TestNumber_Rejects(t *testing.T) {
+func TestNewInSeries_Rejects(t *testing.T) {
 	t.Parallel()
-	if _, err := invoicenumber.New(invoicenumber.Kind("garbage"), "2026-27", 1); !errors.Is(err, invoicenumber.ErrInvalid) {
+	series := func(k invoicenumber.Kind, fy invoicenumber.FinancialYear) invoicenumber.Series {
+		return invoicenumber.Series{Kind: k, Prefix: "INV", FinancialYear: fy}
+	}
+	if _, err := invoicenumber.NewInSeries(series("garbage", "2026-27"), 1); !errors.Is(err, invoicenumber.ErrInvalid) {
 		t.Errorf("invalid kind: got %v want ErrInvalid", err)
 	}
-	if _, err := invoicenumber.New(invoicenumber.KindInvoice, "", 1); !errors.Is(err, invoicenumber.ErrInvalid) {
+	if _, err := invoicenumber.NewInSeries(series(invoicenumber.KindInvoice, ""), 1); !errors.Is(err, invoicenumber.ErrInvalid) {
 		t.Errorf("zero fy: got %v want ErrInvalid", err)
 	}
-	if _, err := invoicenumber.New(invoicenumber.KindInvoice, "2026-27", 0); !errors.Is(err, invoicenumber.ErrInvalid) {
+	if _, err := invoicenumber.NewInSeries(series(invoicenumber.KindInvoice, "2026-27"), 0); !errors.Is(err, invoicenumber.ErrInvalid) {
 		t.Errorf("zero seq: got %v want ErrInvalid", err)
 	}
-	if _, err := invoicenumber.New(invoicenumber.KindInvoice, "2026-27", -1); !errors.Is(err, invoicenumber.ErrInvalid) {
+	if _, err := invoicenumber.NewInSeries(series(invoicenumber.KindInvoice, "2026-27"), -1); !errors.Is(err, invoicenumber.ErrInvalid) {
 		t.Errorf("negative seq: got %v want ErrInvalid", err)
 	}
 }
 
-func TestFormat_ConvenienceMatchesNumberString(t *testing.T) {
+// The prefix of a kind is the company's: doc.invoice_prefix, doc.credit_note_prefix, and CN for a
+// cancellation note; a company that never set one prints the policy defaults.
+func TestPrefixFor(t *testing.T) {
 	t.Parallel()
-	got, err := invoicenumber.Format(invoicenumber.KindInvoice, "2026-27", 47)
-	if err != nil {
-		t.Fatalf("Format: %v", err)
+	d := commercepolicy.Default()
+	for k, want := range map[invoicenumber.Kind]string{
+		invoicenumber.KindInvoice: "INV", invoicenumber.KindCreditNote: "CDN", invoicenumber.KindCancellationNote: "CN",
+	} {
+		if got := invoicenumber.PrefixFor(d, k); got != want {
+			t.Errorf("PrefixFor(default, %s) = %q, want %q", k, got, want)
+		}
 	}
-	want := "INV/26-27/00047"
-	if got != want {
-		t.Errorf("Format got %s want %s", got, want)
+	p := commercepolicy.Default()
+	p.Doc.InvoicePrefix, p.Doc.CreditNotePrefix = "TAX1", "CR"
+	if invoicenumber.PrefixFor(p, invoicenumber.KindInvoice) != "TAX1" || invoicenumber.PrefixFor(p, invoicenumber.KindCreditNote) != "CR" ||
+		invoicenumber.PrefixFor(p, invoicenumber.KindCancellationNote) != commercepolicy.CancellationNotePrefix {
+		t.Error("PrefixFor must read the company's prefixes")
 	}
 }
 
-func TestKindPrefix(t *testing.T) {
+// The test helper builds a number through the production path: the default policy's prefix.
+func TestNumberHelper_PrintsThePolicyDefaults(t *testing.T) {
 	t.Parallel()
-	cases := map[invoicenumber.Kind]string{
-		invoicenumber.KindInvoice:          "INV",
-		invoicenumber.KindCreditNote:       "CDN",
-		invoicenumber.KindCancellationNote: "CN",
-	}
-	for k, want := range cases {
-		if got := k.Prefix(); got != want {
-			t.Errorf("Prefix(%s) got %s want %s", k, got, want)
-		}
-	}
-	if got := invoicenumber.Kind("nonsense").Prefix(); got != "" {
-		t.Errorf("Prefix(nonsense) got %s want empty", got)
+	if got := invoicenumbertest.Number(invoicenumber.KindCreditNote, "2026-27", 3).String(); got != "CDN/26-27/00003" {
+		t.Errorf("invoicenumbertest.Number = %s, want CDN/26-27/00003", got)
 	}
 }
 
@@ -226,15 +230,5 @@ func TestRestore_KeepsThePrintedNumber(t *testing.T) {
 	n := invoicenumber.Restore(invoicenumber.KindInvoice, "2026-27", 47, "TAX1/26-27/00047")
 	if n.String() != "TAX1/26-27/00047" || n.Kind() != invoicenumber.KindInvoice || n.FinancialYear() != "2026-27" || n.Seq() != 47 {
 		t.Errorf("Restore: got %s (%s, %s, %d)", n, n.Kind(), n.FinancialYear(), n.Seq())
-	}
-}
-
-// The kinds' default prefixes are the policy defaults, so a company that never set one prints them.
-func TestKindPrefix_IsThePolicyDefault(t *testing.T) {
-	t.Parallel()
-	d := commercepolicy.Default()
-	if invoicenumber.KindInvoice.Prefix() != d.Doc.InvoicePrefix || invoicenumber.KindCreditNote.Prefix() != d.Doc.CreditNotePrefix ||
-		invoicenumber.KindCancellationNote.Prefix() != commercepolicy.CancellationNotePrefix {
-		t.Error("a kind's default prefix differs from the policy default")
 	}
 }

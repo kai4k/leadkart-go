@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
@@ -30,8 +31,7 @@ func invoiceWithNotes(t *testing.T, orderID order.ID, amounts ...int64) (*invoic
 	t.Helper()
 	invoices, notes := invoicetest.NewFakeRepository(), creditnotetest.NewFakeRepository()
 	issued := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
-	no, err := invoicenumber.New(invoicenumber.KindInvoice, "2026-27", 1)
-	require.NoError(t, err)
+	no := invoicenumbertest.Number(invoicenumber.KindInvoice, "2026-27", 1)
 	inv, err := invoice.New(invoice.NewInput{
 		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		ID: cnInvoiceID, TenantID: scopeTenant, OrderID: orderID, Number: no,
@@ -42,8 +42,7 @@ func invoiceWithNotes(t *testing.T, orderID order.ID, amounts ...int64) (*invoic
 	require.NoError(t, err)
 	require.NoError(t, invoices.Add(t.Context(), inv))
 	for i, amount := range amounts {
-		n, err := invoicenumber.New(invoicenumber.KindCreditNote, "2026-27", int64(i+1))
-		require.NoError(t, err)
+		n := invoicenumbertest.Number(invoicenumber.KindCreditNote, "2026-27", int64(i+1))
 		cn, err := creditnote.New(creditnote.NewInput{
 			ID: creditnote.ID("0190a000-0000-7000-8000-00000000c0" + string(rune('1'+i))), TenantID: scopeTenant, InvoiceID: inv.ID(), Number: n,
 			Kind: invoicenumber.KindCreditNote, Reason: "damaged in transit",

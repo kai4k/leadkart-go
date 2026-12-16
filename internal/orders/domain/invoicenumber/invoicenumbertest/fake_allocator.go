@@ -60,3 +60,16 @@ func (f *FakeAllocator) Allocate(
 	f.Sequences[key]++
 	return invoicenumber.NewInSeries(series, f.Sequences[key])
 }
+
+// Number is the seq-th number of a kind's series in fy as a company on the default policy prints it,
+// built through the production path ([invoicenumber.PrefixFor] + [invoicenumber.NewInSeries]); it
+// panics on input no allocator would produce (tests only).
+func Number(kind invoicenumber.Kind, fy invoicenumber.FinancialYear, seq int64) invoicenumber.Number {
+	n, err := invoicenumber.NewInSeries(invoicenumber.Series{
+		Kind: kind, Prefix: invoicenumber.PrefixFor(commercepolicy.Default(), kind), FinancialYear: fy,
+	}, seq)
+	if err != nil {
+		panic(err)
+	}
+	return n
+}

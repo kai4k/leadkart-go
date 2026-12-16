@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
@@ -31,7 +32,7 @@ func sampleItem() quotation.LineItem {
 }
 
 func sampleNumber() invoicenumber.Number {
-	return invoicenumber.MustNew(invoicenumber.KindInvoice, "2026-27", 47)
+	return invoicenumbertest.Number(invoicenumber.KindInvoice, "2026-27", 47)
 }
 
 func sampleNewInput(t *testing.T) invoice.NewInput {
@@ -83,7 +84,7 @@ func TestInvoice_New_RejectsInvalid(t *testing.T) {
 		{"zero order", func(in *invoice.NewInput) { in.OrderID = "" }},
 		{"zero number", func(in *invoice.NewInput) { in.Number = invoicenumber.Number{} }},
 		{"wrong number kind", func(in *invoice.NewInput) {
-			in.Number = invoicenumber.MustNew(invoicenumber.KindCreditNote, "2026-27", 1)
+			in.Number = invoicenumbertest.Number(invoicenumber.KindCreditNote, "2026-27", 1)
 		}},
 		{"empty items", func(in *invoice.NewInput) { in.LineItems = nil }},
 		{"grand != subtotal+tax", func(in *invoice.NewInput) { in.Totals.GrandTotalPaise = 999999 }},

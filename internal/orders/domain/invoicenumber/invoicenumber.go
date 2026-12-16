@@ -55,20 +55,6 @@ func (k Kind) IsValid() bool {
 	return false
 }
 
-// Prefix returns the kind's default display prefix per BRD §A-014 — INV, CDN,
-// CN, the commerce policy's defaults; a company's own comes from [SeriesAt].
-func (k Kind) Prefix() string {
-	switch k {
-	case KindInvoice:
-		return "INV"
-	case KindCreditNote:
-		return "CDN"
-	case KindCancellationNote:
-		return commercepolicy.CancellationNotePrefix
-	}
-	return ""
-}
-
 // FinancialYear is the Indian YYYY-YY string spanning April–March
 // (BRD §A-014). Validated on construction.
 type FinancialYear string
@@ -135,21 +121,25 @@ type Series struct {
 	FinancialYear FinancialYear
 }
 
+// PrefixFor is the prefix a document of kind prints under the company's
+// commerce policy p: doc.invoice_prefix, doc.credit_note_prefix, and
+// [commercepolicy.CancellationNotePrefix] for a cancellation note.
+func PrefixFor(p commercepolicy.Policy, kind Kind) string {
+	switch kind {
+	case KindInvoice:
+		return p.Doc.InvoicePrefix
+	case KindCreditNote:
+		return p.Doc.CreditNotePrefix
+	}
+	return commercepolicy.CancellationNotePrefix
+}
+
 // SeriesAt is the series a document of kind issued at the instant at belongs
 // to under the company's commerce policy p: the financial year of its business
 // day ([FinancialYearAt] at expiry.business_day_utc_offset_minutes) and the
-// prefix the company set for the kind (doc.invoice_prefix,
-// doc.credit_note_prefix; a cancellation note prints
-// [commercepolicy.CancellationNotePrefix]).
+// kind's prefix ([PrefixFor]).
 func SeriesAt(p commercepolicy.Policy, kind Kind, at time.Time) Series {
-	prefix := commercepolicy.CancellationNotePrefix
-	switch kind {
-	case KindInvoice:
-		prefix = p.Doc.InvoicePrefix
-	case KindCreditNote:
-		prefix = p.Doc.CreditNotePrefix
-	}
-	return Series{Kind: kind, Prefix: prefix, FinancialYear: FinancialYearAt(at, p.Expiry.BusinessDayUTCOffsetMinutes)}
+	return Series{Kind: kind, Prefix: PrefixFor(p, kind), FinancialYear: FinancialYearAt(at, p.Expiry.BusinessDayUTCOffsetMinutes)}
 }
 
 // Number is an immutable allocated invoice/credit-note/cancellation number,
@@ -187,22 +177,6 @@ func NewInSeries(s Series, seq int64) (Number, error) {
 	return Number{kind: s.Kind, financialYear: s.FinancialYear, seq: seq, display: display}, nil
 }
 
-// New constructs the seq-th number of a kind's series printed with the kind's
-// default prefix ([Kind.Prefix]).
-func New(k Kind, fy FinancialYear, seq int64) (Number, error) {
-	return NewInSeries(Series{Kind: k, Prefix: k.Prefix(), FinancialYear: fy}, seq)
-}
-
-// MustNew is the test/init-time variant of [New]; panics on invalid input.
-// Never use in request paths (CLAUDE.md: MustNewX init-time only).
-func MustNew(k Kind, fy FinancialYear, seq int64) Number {
-	n, err := New(k, fy, seq)
-	if err != nil {
-		panic(err)
-	}
-	return n
-}
-
 // Restore rebuilds a stored number as it was printed (rehydration: no
 // validation). The printed form is the legal record, so it is read back, never
 // re-derived from today's prefix.
@@ -224,13 +198,3 @@ func (n Number) String() string { return n.display }
 
 // IsZero reports whether n is the zero value.
 func (n Number) IsZero() bool { return n.kind == "" }
-
-// Format is a convenience wrapper around [New] + [Number.String]
-// for callers that only need the display string.
-func Format(k Kind, fy FinancialYear, seq int64) (string, error) {
-	n, err := New(k, fy, seq)
-	if err != nil {
-		return "", err
-	}
-	return n.String(), nil
-}
