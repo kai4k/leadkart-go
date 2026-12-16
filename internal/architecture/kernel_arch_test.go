@@ -51,7 +51,6 @@ var kernelLeaves = map[string]string{
 	"hierarchy":       "Node and pure tree helpers",
 	"bulkimport":      "the bulk-import published language",
 	"drugschedule":    "drug schedule table",
-	"indianfy":        "Indian number and name formatting",
 	"refdata/pincode": "the pincode table",
 	"leadcontact":     "the Contact value Orders, Dispatch and Home read (its ports moved to their consumers)",
 	"settlement":      "the oldest-first settlement rule and the apply-credit refusal vocabulary; Orders and Purchase",
