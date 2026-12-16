@@ -217,26 +217,36 @@ func updateConsignmentNoteRow(ctx context.Context, q *db.Queries, cn *consignmen
 	if err != nil {
 		return err
 	}
+	pending, err := pendingRepackParams(cn.PendingRepack())
+	if err != nil {
+		return err
+	}
 	err = q.UpdateConsignmentNoteState(ctx, db.UpdateConsignmentNoteStateParams{
-		ID:                  pgconv.PgUUID(id),
-		Status:              cn.Status().String(),
-		DocketNumber:        cn.DocketNumber(),
-		DispatchedAt:        pgconv.PgTimestampPtr(cn.DispatchedAt()),
-		InTransitAt:         pgconv.PgTimestampPtr(cn.InTransitAt()),
-		DeliveredAt:         pgconv.PgTimestampPtr(cn.DeliveredAt()),
-		FailedAt:            pgconv.PgTimestampPtr(cn.FailedAt()),
-		FailureReason:       cn.FailureReason(),
-		DispatchAttemptID:   attempt,
-		DispatchRequestedAt: pgconv.PgTimestampPtr(cn.DispatchRequestedAt()),
-		DispatchRequestedBy: requestedBy,
-		DispatchFailureCode: cn.DispatchFailureCode().String(),
-		DispatchFailedAt:    pgconv.PgTimestampPtr(cn.DispatchFailedAt()),
-		CarrierName:         cn.CarrierName(),
-		BoxCount:            cn.BoxCount(),
-		WeightGrams:         cn.WeightGrams(),
-		ExpectedDeliveryAt:  pgconv.PgTimestampPtr(cn.ExpectedDeliveryAt()),
-		PackedAt:            pgconv.PgRequiredTimestamp(cn.PackedAt()),
-		WithdrawnAt:         pgconv.PgTimestampPtr(cn.WithdrawnAt()),
+		ID:                              pgconv.PgUUID(id),
+		Status:                          cn.Status().String(),
+		DocketNumber:                    cn.DocketNumber(),
+		DispatchedAt:                    pgconv.PgTimestampPtr(cn.DispatchedAt()),
+		InTransitAt:                     pgconv.PgTimestampPtr(cn.InTransitAt()),
+		DeliveredAt:                     pgconv.PgTimestampPtr(cn.DeliveredAt()),
+		FailedAt:                        pgconv.PgTimestampPtr(cn.FailedAt()),
+		FailureReason:                   cn.FailureReason(),
+		DispatchAttemptID:               attempt,
+		DispatchRequestedAt:             pgconv.PgTimestampPtr(cn.DispatchRequestedAt()),
+		DispatchRequestedBy:             requestedBy,
+		DispatchFailureCode:             cn.DispatchFailureCode().String(),
+		DispatchFailedAt:                pgconv.PgTimestampPtr(cn.DispatchFailedAt()),
+		CarrierName:                     cn.CarrierName(),
+		BoxCount:                        cn.BoxCount(),
+		WeightGrams:                     cn.WeightGrams(),
+		ExpectedDeliveryAt:              pgconv.PgTimestampPtr(cn.ExpectedDeliveryAt()),
+		PackedAt:                        pgconv.PgRequiredTimestamp(cn.PackedAt()),
+		WithdrawnAt:                     pgconv.PgTimestampPtr(cn.WithdrawnAt()),
+		PendingRepackPackedAt:           pending.packedAt,
+		PendingRepackCarrierName:        pending.carrierName,
+		PendingRepackBoxCount:           pending.boxCount,
+		PendingRepackWeightGrams:        pending.weightGrams,
+		PendingRepackExpectedDeliveryAt: pending.expectedDeliveryAt,
+		PendingRepackByMembershipID:     pending.by,
 	})
 	if err != nil {
 		return fmt.Errorf("consignment note repo: update: %w", err)
@@ -270,6 +280,7 @@ func rowToConsignmentNote(row db.DispatchConsignmentNote) *consignmentnote.Consi
 		DispatchFailedAt:      pgconv.TimePtrFromPg(row.DispatchFailedAt),
 		PackedAt:              pgconv.TimeFromPg(row.PackedAt),
 		WithdrawnAt:           pgconv.TimePtrFromPg(row.WithdrawnAt),
+		PendingRepack:         pendingRepackOf(row),
 	})
 }
 
@@ -342,4 +353,41 @@ func isUniqueViolation(err error) bool {
 		return false
 	}
 	return pgErr.Code == pg.SQLStateUniqueViolation
+}
+
+// pendingRepackColumns are a note's pending_repack_* columns: all NULL when no pack is recorded.
+type pendingRepackColumns struct {
+	packedAt, expectedDeliveryAt pgtype.Timestamptz
+	carrierName                  *string
+	boxCount                     *int32
+	weightGrams                  *int64
+	by                           pgtype.UUID
+}
+
+// pendingRepackParams maps a pack recorded on the note (T8 re-review 2) to its columns.
+func pendingRepackParams(p *consignmentnote.Repack) (pendingRepackColumns, error) {
+	if p == nil {
+		return pendingRepackColumns{}, nil
+	}
+	by, err := pgconv.ParseUUID("pending repack by", p.By.String())
+	if err != nil {
+		return pendingRepackColumns{}, fmt.Errorf("consignment note repo: %w", err)
+	}
+	carrier, boxes, weight := p.CarrierName, p.BoxCount, p.WeightGrams
+	return pendingRepackColumns{
+		packedAt: pgconv.PgRequiredTimestamp(p.PackedAt), expectedDeliveryAt: pgconv.PgTimestampPtr(p.ExpectedDeliveryAt),
+		carrierName: &carrier, boxCount: &boxes, weightGrams: &weight, by: by,
+	}, nil
+}
+
+// pendingRepackOf reads a pack recorded on the note; nil when the columns are NULL (the CHECK keeps them together).
+func pendingRepackOf(row db.DispatchConsignmentNote) *consignmentnote.Repack {
+	if !row.PendingRepackPackedAt.Valid || row.PendingRepackCarrierName == nil || row.PendingRepackBoxCount == nil || row.PendingRepackWeightGrams == nil {
+		return nil
+	}
+	return &consignmentnote.Repack{
+		CarrierName: *row.PendingRepackCarrierName, BoxCount: *row.PendingRepackBoxCount, WeightGrams: *row.PendingRepackWeightGrams,
+		ExpectedDeliveryAt: pgconv.TimePtrFromPg(row.PendingRepackExpectedDeliveryAt), PackedAt: pgconv.TimeFromPg(row.PendingRepackPackedAt),
+		By: membership.ID(optionalUUIDString(row.PendingRepackByMembershipID)),
+	}
 }

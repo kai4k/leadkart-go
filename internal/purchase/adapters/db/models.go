@@ -291,7 +291,13 @@ type DispatchConsignmentNote struct {
 	// The pack of the order this note serves: a reopen withdraws only a note of an earlier pack; a newer pack refreshes it (apply credit plan 2 T8).
 	PackedAt pgtype.Timestamptz
 	// The reopen (order sent back to quotation) that withdrew the note; set exactly while the note is withdrawn.
-	WithdrawnAt pgtype.Timestamptz
+	WithdrawnAt                     pgtype.Timestamptz
+	PendingRepackPackedAt           pgtype.Timestamptz
+	PendingRepackCarrierName        *string
+	PendingRepackBoxCount           *int32
+	PendingRepackWeightGrams        *int64
+	PendingRepackExpectedDeliveryAt pgtype.Timestamptz
+	PendingRepackByMembershipID     pgtype.UUID
 }
 
 // An order cancelled before its consignment note existed (apply credit plan 2 T8): a late create of that order's note lands failed. Recorded once under the order's note lock; never changed or deleted. Tenant-scoped, FORCE RLS.

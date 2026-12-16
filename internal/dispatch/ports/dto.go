@@ -36,10 +36,22 @@ type ConsignmentNoteDto struct {
 	DispatchFailure     *DispatchFailureDto `json:"dispatch_failure,omitzero"`
 	// PackedAt is the pack of the order the note serves; WithdrawnAt is set while the note is withdrawn (its order went
 	// back to quotation; the next pack makes it pending again).
-	PackedAt              time.Time  `json:"packed_at"`
-	WithdrawnAt           *time.Time `json:"withdrawn_at,omitzero"`
-	CreatedAt             time.Time  `json:"created_at"`
-	CreatedByMembershipID string     `json:"created_by_membership_id"`
+	PackedAt    time.Time  `json:"packed_at"`
+	WithdrawnAt *time.Time `json:"withdrawn_at,omitzero"`
+	// PendingRepack is a newer pack of the order recorded while the note was dispatching: applied when that attempt
+	// fails (the note becomes pending with it), kept as a record when it succeeds; absent when none.
+	PendingRepack         *PendingRepackDto `json:"pending_repack,omitzero"`
+	CreatedAt             time.Time         `json:"created_at"`
+	CreatedByMembershipID string            `json:"created_by_membership_id"`
+}
+
+// PendingRepackDto is a pack recorded on a dispatching note: when the order was packed again and the parcel it declared.
+type PendingRepackDto struct {
+	PackedAt           time.Time  `json:"packed_at"`
+	CarrierName        string     `json:"carrier_name"`
+	BoxCount           int32      `json:"box_count"`
+	WeightGrams        int64      `json:"weight_grams"`
+	ExpectedDeliveryAt *time.Time `json:"expected_delivery_at,omitzero"`
 }
 
 // DispatchFailureDto is why the last dispatch attempt failed: the code of the refusing module (one of

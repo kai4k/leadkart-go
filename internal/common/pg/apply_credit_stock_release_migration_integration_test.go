@@ -71,6 +71,14 @@ func TestMigration_ApplyCreditStockRelease_FillConstraintsAndDownGuards(t *testi
 		tenantID, orderID, at.Add(time.Hour), actor)
 	requireDownRefused(ctx, t, db, dir, notesWithdrawnMigration-1, "a note is withdrawn or a reopen is recorded")
 	exec(ctx, t, db, `DELETE FROM dispatch.order_reopens WHERE tenant_id = $1`, tenantID)
+
+	// a pack recorded on a dispatching note (T8 re-review 2): all its columns or none, and it stops 010010's Down
+	if _, err := db.ExecContext(ctx, `UPDATE dispatch.consignment_notes SET pending_repack_packed_at = $2 WHERE id = $1`, noteID, at); err == nil {
+		t.Fatal("a pending repack without its details was accepted")
+	}
+	exec(ctx, t, db, `UPDATE dispatch.consignment_notes SET pending_repack_packed_at = $2, pending_repack_carrier_name = 'Delhivery',
+		pending_repack_box_count = 2, pending_repack_weight_grams = 900, pending_repack_by_membership_id = $3 WHERE id = $1`, noteID, at.Add(2*time.Hour), actor)
+	requireDownRefused(ctx, t, db, dir, notesWithdrawnMigration-1, "a pack waits on a note")
 	exec(ctx, t, db, `DELETE FROM dispatch.consignment_notes WHERE tenant_id = $1`, tenantID)
 
 	// the ledger's order kinds: a release in the ledger stops 010009's Down

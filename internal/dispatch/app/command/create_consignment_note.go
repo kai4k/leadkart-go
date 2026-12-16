@@ -52,11 +52,13 @@ type CreateConsignmentNoteCommand struct {
 
 // CreateConsignmentNoteResult tells the subscriber whether the row
 // already existed (idempotency hit on retry) or was freshly inserted, and
-// whether a newer pack refreshed the existing note (Repacked).
+// whether a newer pack refreshed the existing note (Repacked) or was recorded on a dispatching note, to be applied if
+// its attempt fails (RepackRecorded).
 type CreateConsignmentNoteResult struct {
 	ConsignmentNoteID consignmentnote.ID
 	AlreadyExisted    bool
 	Repacked          bool
+	RepackRecorded    bool
 }
 
 // CreateConsignmentNoteHandler runs the create flow inside a UoW tx.
@@ -99,7 +101,7 @@ func NewCreateConsignmentNoteHandler(
 //   - a note: a pack newer than the note's refreshes a pending, withdrawn or dispatch_failed note to pending with the
 //     pack's carrier, boxes, weight and delivery date (withdrawn again at once when the order's recorded
 //     reopen is after that pack); a newer pack of a dispatching note is
-//     [consignmentnote.ErrDispatchInProgress] (the caller retries once the attempt settles, T8 re-review N1); an older or
+//     recorded on it and applied if the attempt fails (T8 re-review 2: a stored fact, nothing is retried); an older or
 //     equal pack (a redelivery), a note past dispatch, or the HTTP route (no pack moment), answers AlreadyExisted and
 //     changes nothing.
 func (h CreateConsignmentNoteHandler) Handle(
@@ -178,7 +180,8 @@ func (h CreateConsignmentNoteHandler) Handle(
 // repack answers a pack for an order whose note exists: a pack event newer than the note's pack refreshes it; the HTTP
 // route (no pack moment) and an older or equal pack leave it as it is. A refreshed note then meets the order's recorded
 // reopen (review important 1): a reopen after this pack (it reached Dispatch first, finding the note already withdrawn)
-// withdraws the refreshed note again, so a late pack never revives a note for an order back at quotation.
+// withdraws the refreshed note again, so a late pack never revives a note for an order back at quotation. A newer pack
+// that finds the note dispatching is recorded on it (T8 re-review 2) and applied when the attempt fails.
 func (h CreateConsignmentNoteHandler) repack(
 	ctx context.Context, cmd CreateConsignmentNoteCommand, id consignmentnote.ID, reopenedAt time.Time, reopened bool,
 ) (CreateConsignmentNoteResult, error) {
@@ -189,10 +192,14 @@ func (h CreateConsignmentNoteHandler) repack(
 	err := h.notes.UpdateByID(ctx, cmd.TenantID, id, func(cn *consignmentnote.ConsignmentNote) (bool, error) {
 		moved, err := cn.Repack(consignmentnote.Repack{
 			CarrierName: cmd.CarrierName, BoxCount: cmd.BoxCount, WeightGrams: cmd.WeightGrams, ExpectedDeliveryAt: cmd.ExpectedDeliveryAt,
-			PackedAt: cmd.PackedAt, RulesJudgedAt: cmd.RulesJudgedAt,
+			PackedAt: cmd.PackedAt, RulesJudgedAt: cmd.RulesJudgedAt, By: cmd.CreatedByMembershipID,
 		})
 		if err != nil || !moved {
 			return false, err
+		}
+		if cn.Status() == consignmentnote.StatusDispatching {
+			result.RepackRecorded = true // the running attempt keeps the note; the fail answer applies the pack
+			return true, nil
 		}
 		result.Repacked = true
 		if reopened {

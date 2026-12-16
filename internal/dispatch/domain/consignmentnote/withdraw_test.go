@@ -108,23 +108,57 @@ func TestConsignmentNote_AWithdrawnNoteIsNotDispatchedAndFailsOnCancel(t *testin
 	require.Equal(t, consignmentnote.StatusFailed, cn.Status())
 }
 
-// Task 8 re-review N1: a newer pack that finds the note dispatching is not dropped. The attempt is running, so the
-// refresh waits for it to settle: Repack answers ErrDispatchInProgress (retryable) and changes nothing. A redelivered
-// (older or equal) pack is still a no-op.
-func TestConsignmentNote_ANewerPackOfADispatchingNoteWaitsForTheAttempt(t *testing.T) {
+// Task 8 re-review 2 (ruling): a newer pack of a dispatching note is recorded on the note, never applied while the
+// attempt runs and never refused. A pack not newer than the note's, or not newer than the one recorded, is a no-op.
+// When the attempt fails, ApplyPendingRepack makes the note serve the recorded pack; when it succeeds, the recorded
+// pack stays on the dispatched note as a record.
+func TestConsignmentNote_ANewerPackOfADispatchingNoteIsRecordedAndAppliedWhenTheAttemptFails(t *testing.T) {
 	t.Parallel()
+	by := membership.ID(ids.NewV7().String())
 	cn := packedNote(t)
-	require.NoError(t, cn.RequestDispatch(newAttempt(), "DKT-4", membership.ID(ids.NewV7().String()), t0))
+	require.NoError(t, cn.RequestDispatch(newAttempt(), "DKT-4", by, t0))
 	_ = cn.PullEvents()
-	moved, err := cn.Repack(repackAt(t2))
-	require.ErrorIs(t, err, consignmentnote.ErrDispatchInProgress)
-	require.False(t, moved)
+	p := repackAt(t2)
+	p.By = by
+	moved, err := cn.Repack(p)
+	require.NoError(t, err)
+	require.True(t, moved, "the pack is recorded")
 	require.Equal(t, consignmentnote.StatusDispatching, cn.Status())
 	require.Equal(t, t0, cn.PackedAt())
 	require.Equal(t, "BlueDart", cn.CarrierName())
-	for _, at := range []time.Time{t0, t0.Add(-time.Minute)} {
+	require.Equal(t, t2, cn.PendingRepack().PackedAt)
+	require.Equal(t, by, cn.PendingRepack().By)
+	for _, at := range []time.Time{t2, t1, t0} {
 		moved, err = cn.Repack(repackAt(at))
-		require.NoError(t, err, "a pack not newer than the note's is a redelivery")
-		require.False(t, moved)
+		require.NoError(t, err)
+		require.False(t, moved, "a pack not newer than the one recorded (%s)", at)
 	}
+	require.Equal(t, t2, cn.PendingRepack().PackedAt)
+	require.Empty(t, cn.PullEvents(), "recording a pack publishes nothing")
+
+	applied, err := cn.ApplyPendingRepack()
+	require.NoError(t, err)
+	require.False(t, applied, "nothing is applied while the attempt runs")
+	_, err = cn.FailDispatch(cn.DispatchAttemptID(), consignmentnote.FailureCode("order_not_invoiced"), t1)
+	require.NoError(t, err)
+	applied, err = cn.ApplyPendingRepack()
+	require.NoError(t, err)
+	require.True(t, applied)
+	require.Equal(t, consignmentnote.StatusPending, cn.Status())
+	require.Equal(t, t2, cn.PackedAt())
+	require.Equal(t, "Delhivery", cn.CarrierName())
+	require.Nil(t, cn.PendingRepack())
+
+	sent := packedNote(t)
+	attempt := newAttempt()
+	require.NoError(t, sent.RequestDispatch(attempt, "DKT-5", by, t0))
+	moved, err = sent.Repack(repackAt(t2))
+	require.NoError(t, err)
+	require.True(t, moved)
+	require.True(t, sent.CompleteDispatch(attempt, t1))
+	applied, err = sent.ApplyPendingRepack()
+	require.NoError(t, err)
+	require.False(t, applied, "a dispatched note is history")
+	require.Equal(t, consignmentnote.StatusDispatched, sent.Status())
+	require.Equal(t, t2, sent.PendingRepack().PackedAt, "the recorded pack stays readable")
 }

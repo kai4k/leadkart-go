@@ -21,7 +21,9 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
        created_at, created_by_membership_id, customer_lead_id,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
-       packed_at, withdrawn_at
+       packed_at, withdrawn_at,
+       pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id
 FROM   dispatch.consignment_notes
 WHERE  id = $1;
 
@@ -31,7 +33,9 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
        created_at, created_by_membership_id, customer_lead_id,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
-       packed_at, withdrawn_at
+       packed_at, withdrawn_at,
+       pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id
 FROM   dispatch.consignment_notes
 WHERE  order_id = $1;
 
@@ -45,7 +49,9 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
        created_at, created_by_membership_id, customer_lead_id,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
-       packed_at, withdrawn_at
+       packed_at, withdrawn_at,
+       pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('status')::text = '' OR status = sqlc.arg('status'))
@@ -73,7 +79,9 @@ SELECT n.id, n.tenant_id, n.order_id, n.status, n.carrier_name, n.docket_number,
        n.dispatched_at, n.in_transit_at, n.delivered_at, n.failed_at, n.failure_reason,
        n.created_at, n.created_by_membership_id, n.customer_lead_id,
        n.dispatch_attempt_id, n.dispatch_requested_at, n.dispatch_requested_by, n.dispatch_failure_code, n.dispatch_failed_at,
-       n.packed_at, n.withdrawn_at
+       n.packed_at, n.withdrawn_at,
+       n.pending_repack_packed_at, n.pending_repack_carrier_name, n.pending_repack_box_count, n.pending_repack_weight_grams,
+       n.pending_repack_expected_delivery_at, n.pending_repack_by_membership_id
 FROM   (SELECT DISTINCT unnest(sqlc.arg('lead_ids')::uuid[]) AS lead_id) l
 CROSS  JOIN LATERAL (
          SELECT c.id, c.tenant_id, c.order_id, c.status, c.carrier_name, c.docket_number,
@@ -81,7 +89,9 @@ CROSS  JOIN LATERAL (
                 c.dispatched_at, c.in_transit_at, c.delivered_at, c.failed_at, c.failure_reason,
                 c.created_at, c.created_by_membership_id, c.customer_lead_id,
                 c.dispatch_attempt_id, c.dispatch_requested_at, c.dispatch_requested_by, c.dispatch_failure_code, c.dispatch_failed_at,
-                c.packed_at, c.withdrawn_at
+                c.packed_at, c.withdrawn_at,
+                c.pending_repack_packed_at, c.pending_repack_carrier_name, c.pending_repack_box_count, c.pending_repack_weight_grams,
+                c.pending_repack_expected_delivery_at, c.pending_repack_by_membership_id
          FROM   dispatch.consignment_notes c
          WHERE  c.tenant_id = sqlc.arg('tenant_id')
          AND    c.customer_lead_id = l.lead_id
@@ -100,7 +110,9 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
        created_at, created_by_membership_id, customer_lead_id,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
-       packed_at, withdrawn_at
+       packed_at, withdrawn_at,
+       pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id
 FROM   dispatch.consignment_notes
 WHERE  id = $1
 FOR UPDATE;
@@ -108,7 +120,8 @@ FOR UPDATE;
 -- name: UpdateConsignmentNoteState :exec
 -- Persists the mutable lifecycle columns, the dispatch saga's attempt included, and the pack the note serves: a newer
 -- pack of the order (after it went back to quotation) refreshes carrier, box_count, weight and expected_delivery with
--- packed_at (apply credit plan 2 T8). created_* never change.
+-- packed_at (apply credit plan 2 T8). The pending_repack_* columns are a newer pack recorded while the note was dispatching
+-- (T8 re-review 2). created_* never change.
 UPDATE dispatch.consignment_notes SET
     status         = $2,
     docket_number  = $3,
@@ -127,5 +140,11 @@ UPDATE dispatch.consignment_notes SET
     weight_grams          = $16,
     expected_delivery_at  = $17,
     packed_at             = $18,
-    withdrawn_at          = $19
+    withdrawn_at          = $19,
+    pending_repack_packed_at            = $20,
+    pending_repack_carrier_name         = $21,
+    pending_repack_box_count            = $22,
+    pending_repack_weight_grams         = $23,
+    pending_repack_expected_delivery_at = $24,
+    pending_repack_by_membership_id     = $25
 WHERE id = $1;

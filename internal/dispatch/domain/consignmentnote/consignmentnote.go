@@ -111,8 +111,11 @@ type ConsignmentNote struct {
 	// packedAt is the pack of the order this note serves (the moment Orders packed it): a reopen withdraws only a note
 	// of an earlier pack, and only a newer pack refreshes the note (F7). withdrawnAt is the reopen that withdrew it, set
 	// exactly while the note is withdrawn.
-	packedAt              time.Time
-	withdrawnAt           *time.Time
+	packedAt    time.Time
+	withdrawnAt *time.Time
+	// pendingRepack is a newer pack of the order that reached Dispatch while an attempt was running (T8 re-review 2): it
+	// is applied when the attempt fails and kept as a record when it succeeds. nil when none.
+	pendingRepack         *Repack
 	createdAt             time.Time
 	createdByMembershipID membership.ID
 
@@ -244,6 +247,7 @@ type Snapshot struct {
 	DispatchFailedAt      *time.Time
 	PackedAt              time.Time
 	WithdrawnAt           *time.Time
+	PendingRepack         *Repack
 	CreatedAt             time.Time
 	CreatedByMembershipID membership.ID
 }
@@ -273,6 +277,7 @@ func UnmarshalFromDB(s Snapshot) *ConsignmentNote {
 		dispatchFailedAt:      s.DispatchFailedAt,
 		packedAt:              s.PackedAt,
 		withdrawnAt:           s.WithdrawnAt,
+		pendingRepack:         s.PendingRepack,
 		createdAt:             s.CreatedAt,
 		createdByMembershipID: s.CreatedByMembershipID,
 	}
@@ -353,8 +358,8 @@ func (cn *ConsignmentNote) Withdraw(reopenedAt time.Time) bool {
 	return true
 }
 
-// Repack is a newer pack of the note's order: its carrier, boxes, weight, delivery date and moment. RulesJudgedAt is the
-// moment the pack rules are judged at (zero: PackedAt).
+// Repack is a newer pack of the note's order: its carrier, boxes, weight, delivery date and moment, and who packed it.
+// RulesJudgedAt is the moment the pack rules are judged at (zero: PackedAt).
 type Repack struct {
 	CarrierName        string
 	BoxCount           int32
@@ -362,24 +367,11 @@ type Repack struct {
 	ExpectedDeliveryAt *time.Time
 	PackedAt           time.Time
 	RulesJudgedAt      time.Time
+	By                 membership.ID
 }
 
-// Repack refreshes the note for a pack newer than the one it serves: a pending, withdrawn or dispatch_failed note becomes
-// pending with the pack's details and moment. An older or equal pack (a redelivery), or a note past dispatch (dispatched
-// is history: the goods left under its attempt), changes nothing; it reports whether the note moved. A newer pack of a
-// dispatching note is [ErrDispatchInProgress] (T8 re-review N1): the attempt is running, so the refresh waits for it to
-// settle (the caller retries) rather than being dropped. The pack rules are the ones [New] checks.
-func (cn *ConsignmentNote) Repack(p Repack) (bool, error) {
-	if !p.PackedAt.After(cn.packedAt) {
-		return false, nil
-	}
-	switch cn.status {
-	case StatusPending, StatusWithdrawn, StatusDispatchFailed:
-	case StatusDispatching:
-		return false, ErrDispatchInProgress
-	default:
-		return false, nil
-	}
+// validate is the pack rules [New] checks, judged at RulesJudgedAt (zero: PackedAt).
+func (p Repack) validate() error {
 	judgedAt := p.RulesJudgedAt
 	if judgedAt.IsZero() {
 		judgedAt = p.PackedAt
@@ -387,15 +379,90 @@ func (cn *ConsignmentNote) Repack(p Repack) (bool, error) {
 	if err := parcel.Validate(parcel.Details{
 		CarrierName: p.CarrierName, BoxCount: p.BoxCount, WeightGrams: p.WeightGrams, ExpectedDeliveryAt: p.ExpectedDeliveryAt,
 	}, judgedAt); err != nil {
-		return false, fmt.Errorf("%w: %w", ErrInvalid, err)
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
+	return nil
+}
+
+// Repack refreshes the note for a pack newer than the one it serves: a pending, withdrawn or dispatch_failed note becomes
+// pending with the pack's details and moment. A newer pack of a dispatching note is recorded on the note instead (T8
+// re-review 2: decided by a stored fact, never by retry timing), unless a pack not older is recorded already: the
+// running attempt keeps the note it serves, and [ConsignmentNote.ApplyPendingRepack] applies the recorded pack if the
+// attempt fails. An older or equal pack (a redelivery), or a note past dispatch (dispatched is history: the goods left
+// under its attempt), changes nothing. It reports whether the note changed. The pack rules are the ones [New] checks.
+func (cn *ConsignmentNote) Repack(p Repack) (bool, error) {
+	if !p.PackedAt.After(cn.packedAt) {
+		return false, nil
+	}
+	switch cn.status {
+	case StatusPending, StatusWithdrawn, StatusDispatchFailed:
+	case StatusDispatching:
+		return cn.recordPendingRepack(p)
+	default:
+		return false, nil
+	}
+	if err := p.validate(); err != nil {
+		return false, err
+	}
+	cn.refresh(p)
+	return true, nil
+}
+
+// recordPendingRepack keeps p on the dispatching note unless a pack not older than p is recorded already.
+func (cn *ConsignmentNote) recordPendingRepack(p Repack) (bool, error) {
+	if cn.pendingRepack != nil && !p.PackedAt.After(cn.pendingRepack.PackedAt) {
+		return false, nil
+	}
+	if err := p.validate(); err != nil {
+		return false, err
+	}
+	p.CarrierName, p.RulesJudgedAt = strings.TrimSpace(p.CarrierName), time.Time{}
+	cn.pendingRepack = &p
+	return true, nil
+}
+
+// ApplyPendingRepack makes a note whose attempt failed serve the pack recorded while the attempt ran: a pending, withdrawn
+// or dispatch_failed note with a recorded pack newer than its own becomes pending with that pack, and the record is
+// cleared. A dispatching note (the attempt runs) or a note past dispatch (the record stays, readable) changes nothing.
+// It reports whether the note changed.
+func (cn *ConsignmentNote) ApplyPendingRepack() (bool, error) {
+	if cn.pendingRepack == nil {
+		return false, nil
+	}
+	switch cn.status {
+	case StatusPending, StatusWithdrawn, StatusDispatchFailed:
+	default:
+		return false, nil
+	}
+	p := *cn.pendingRepack
+	cn.pendingRepack = nil
+	if !p.PackedAt.After(cn.packedAt) {
+		return true, nil // a record the note's own pack has overtaken: cleared
+	}
+	if err := p.validate(); err != nil {
+		return false, err
+	}
+	cn.refresh(p)
+	return true, nil
+}
+
+// PendingRepack returns the pack recorded while an attempt ran (a copy); nil when none.
+func (cn *ConsignmentNote) PendingRepack() *Repack {
+	if cn.pendingRepack == nil {
+		return nil
+	}
+	p := *cn.pendingRepack
+	return &p
+}
+
+// refresh makes the note pending, serving p.
+func (cn *ConsignmentNote) refresh(p Repack) {
 	cn.status = StatusPending
 	cn.carrierName = strings.TrimSpace(p.CarrierName)
 	cn.boxCount, cn.weightGrams, cn.expectedDeliveryAt = p.BoxCount, p.WeightGrams, p.ExpectedDeliveryAt
 	cn.packedAt = p.PackedAt
 	cn.withdrawnAt = nil
 	cn.dispatchFailureCode, cn.dispatchFailedAt = "", nil
-	return true, nil
 }
 
 // CreatedByMembershipID returns the actor.

@@ -423,9 +423,19 @@ func consignmentNoteToDto(v query.ConsignmentNoteView) ConsignmentNoteDto {
 		DispatchFailure:       dispatchFailureOf(v),
 		PackedAt:              v.PackedAt,
 		WithdrawnAt:           v.WithdrawnAt,
+		PendingRepack:         pendingRepackDtoOf(v.PendingRepack),
 		CreatedAt:             v.CreatedAt,
 		CreatedByMembershipID: v.CreatedByMembershipID,
 	}
+}
+
+// pendingRepackDtoOf is the wire shape of a pack recorded on the note; nil when none.
+func pendingRepackDtoOf(p *query.PendingRepackView) *PendingRepackDto {
+	if p == nil {
+		return nil
+	}
+	return &PendingRepackDto{PackedAt: p.PackedAt, CarrierName: p.CarrierName, BoxCount: p.BoxCount, WeightGrams: p.WeightGrams,
+		ExpectedDeliveryAt: p.ExpectedDeliveryAt}
 }
 
 // dispatchFailureOf is the failure of the last attempt a note carries: only a dispatch_failed note shows one (a later failure by a person or a cancelled order has its own reason).

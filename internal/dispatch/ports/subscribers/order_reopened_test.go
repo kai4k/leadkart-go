@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote/consignmentnotetest"
@@ -251,56 +250,101 @@ func (r *reopenRig) dispatchingAt(t *testing.T, packedAt time.Time) (*consignmen
 	return cn, attempt
 }
 
-// Task 8 re-review N1: the note is dispatching (pack t0), the order is reopened at t1 (the withdraw skips a dispatching
-// note and records t1), reconfirmed and packed again at t2. The t2 pack meets the running attempt: it is not dropped
-// but retried (ErrDispatchInProgress, a retryable error of the order_packed subscriber). Orders' refusal of the attempt
-// then withdraws the note (its t0 pack is before t1), and the retried t2 pack refreshes it: pending at t2 with the new
-// carrier, never a packed order's only note stuck withdrawn.
-func TestCreateConsignmentNote_ARepackWhileDispatchingIsRetriedUntilTheAttemptFails(t *testing.T) {
+// Task 8 re-review 2 (ruling): a newer pack that finds the note dispatching is recorded on the note (decided by a
+// stored fact, as the reopen and the cancel are) and the event is acked: nothing is retried or dead-lettered.
+// Dispatching (pack t0), reopen t1, repack t2: the note keeps dispatching t0 and records the t2 pack; the redelivered t2
+// pack changes nothing; Orders' refusal applies the stored pack, so the note is pending at t2 with the new carrier
+// (the t1 reopen is before t2, so it is not withdrawn).
+func TestCreateConsignmentNote_ARepackWhileDispatchingIsAppliedWhenTheAttemptFails(t *testing.T) {
 	t.Parallel()
 	t0 := fixedNow().Add(-3 * time.Hour)
 	t1, t2 := t0.Add(time.Hour), t0.Add(2*time.Hour)
 	r := newReopenRig(t)
 	cn, attempt := r.dispatchingAt(t, t0)
 	r.reopen(t, t1, "packed")
-	require.Equal(t, consignmentnote.StatusDispatching, r.note(t).Status())
 
-	err := r.packAt(t, t2, "Delhivery")
-	require.ErrorIs(t, err, consignmentnote.ErrDispatchInProgress, "the repack waits for the attempt: a retry, not a drop")
-	require.False(t, messaging.IsNonRetryable(err), "the router retries it (bounded: Retry, then the dead letter), never dead-letters it at once")
-	require.Equal(t, t0, r.note(t).PackedAt())
+	require.NoError(t, r.packAt(t, t2, "Delhivery"), "the repack is recorded and acked, never retried")
+	got := r.note(t)
+	require.Equal(t, consignmentnote.StatusDispatching, got.Status())
+	require.Equal(t, t0, got.PackedAt(), "the running attempt's note still serves t0")
+	require.NotNil(t, got.PendingRepack())
+	require.Equal(t, t2, got.PendingRepack().PackedAt)
+	require.Equal(t, "Delhivery", got.PendingRepack().CarrierName)
+
+	require.NoError(t, r.packAt(t, t2, "Delhivery"), "a redelivered repack")
+	require.Equal(t, t2, r.note(t).PendingRepack().PackedAt)
 
 	require.NoError(t, r.outcome.HandleRefused(t.Context(), refusedEvent(cn, attempt, "order_not_invoiced")))
-	require.Equal(t, consignmentnote.StatusWithdrawn, r.note(t).Status(), "the failed attempt's note served t0, before the t1 reopen")
-
-	require.NoError(t, r.packAt(t, t2, "Delhivery"), "the retried repack")
-	got := r.note(t)
+	got = r.note(t)
 	require.Equal(t, consignmentnote.StatusPending, got.Status())
 	require.Equal(t, t2, got.PackedAt())
 	require.Equal(t, "Delhivery", got.CarrierName())
+	require.Nil(t, got.PendingRepack(), "applied")
 	require.Nil(t, got.WithdrawnAt())
 	require.Empty(t, got.DispatchFailureCode())
 }
 
-// Task 8 re-review N1, the attempt succeeding instead: the goods left under the attempt's docket, so the note is
-// dispatched and that is history. The retried t2 pack finds a dispatched note and changes nothing (acked); the note
-// keeps the pack and carrier it was dispatched with. A reopen never withdraws a dispatched note.
-func TestCreateConsignmentNote_ARepackRetriedPastASuccessfulDispatchKeepsTheDispatchedNote(t *testing.T) {
+// The attempt succeeds instead: the goods left under the attempt's docket, so the note is dispatched with it (history).
+// The t2 pack stays on the note as a readable record ("packed again at t2"), never discarded silently.
+func TestCreateConsignmentNote_ARepackWhileDispatchingStaysRecordedWhenTheAttemptSucceeds(t *testing.T) {
 	t.Parallel()
 	t0 := fixedNow().Add(-3 * time.Hour)
 	t1, t2 := t0.Add(time.Hour), t0.Add(2*time.Hour)
 	r := newReopenRig(t)
 	cn, attempt := r.dispatchingAt(t, t0)
 	r.reopen(t, t1, "packed")
-	require.ErrorIs(t, r.packAt(t, t2, "Delhivery"), consignmentnote.ErrDispatchInProgress)
+	require.NoError(t, r.packAt(t, t2, "Delhivery"))
 
 	require.NoError(t, r.outcome.HandleDispatched(t.Context(), dispatchedEvent(cn, attempt)))
-	require.Equal(t, consignmentnote.StatusDispatched, r.note(t).Status())
-
-	require.NoError(t, r.packAt(t, t2, "Delhivery"), "the retried repack is acked")
 	got := r.note(t)
-	require.Equal(t, consignmentnote.StatusDispatched, got.Status(), "a dispatched note is history")
+	require.Equal(t, consignmentnote.StatusDispatched, got.Status())
+	require.Equal(t, "DKT-1", got.DocketNumber())
 	require.Equal(t, t0, got.PackedAt())
 	require.Equal(t, "BlueDart", got.CarrierName())
-	require.Nil(t, got.WithdrawnAt())
+	require.NotNil(t, got.PendingRepack(), "the t2 pack is kept as a record")
+	require.Equal(t, t2, got.PendingRepack().PackedAt)
+	require.Equal(t, "Delhivery", got.PendingRepack().CarrierName)
+
+	require.NoError(t, r.packAt(t, t2, "Delhivery"), "a redelivered repack of a dispatched note")
+	require.Equal(t, consignmentnote.StatusDispatched, r.note(t).Status())
+}
+
+// A repack while dispatching, then a later reopen at t3, then Orders' refusal: the stored t2 pack is applied, and the t3
+// reopen (after t2) withdraws the note.
+func TestCreateConsignmentNote_ARepackWhileDispatchingThenALaterReopenLandsWithdrawn(t *testing.T) {
+	t.Parallel()
+	t0 := fixedNow().Add(-4 * time.Hour)
+	t1, t2, t3 := t0.Add(time.Hour), t0.Add(2*time.Hour), t0.Add(3*time.Hour)
+	r := newReopenRig(t)
+	cn, attempt := r.dispatchingAt(t, t0)
+	r.reopen(t, t1, "packed")
+	require.NoError(t, r.packAt(t, t2, "Delhivery"))
+	r.reopen(t, t3, "packed")
+	require.Equal(t, consignmentnote.StatusDispatching, r.note(t).Status())
+
+	require.NoError(t, r.outcome.HandleRefused(t.Context(), refusedEvent(cn, attempt, "order_not_invoiced")))
+	got := r.note(t)
+	require.Equal(t, consignmentnote.StatusWithdrawn, got.Status())
+	require.Equal(t, t3, *got.WithdrawnAt())
+	require.Equal(t, t2, got.PackedAt(), "withdrawn, serving the stored t2 pack")
+	require.Equal(t, "Delhivery", got.CarrierName())
+	require.Nil(t, got.PendingRepack())
+}
+
+// Two packs after the dispatch started, delivered out of order: the t3 pack is recorded first, and the late t2 pack
+// never overwrites it.
+func TestCreateConsignmentNote_AnOlderPackNeverOverwritesANewerStoredOne(t *testing.T) {
+	t.Parallel()
+	t0 := fixedNow().Add(-4 * time.Hour)
+	t2, t3 := t0.Add(2*time.Hour), t0.Add(3*time.Hour)
+	r := newReopenRig(t)
+	cn, attempt := r.dispatchingAt(t, t0)
+	require.NoError(t, r.packAt(t, t3, "Gati"))
+	require.NoError(t, r.packAt(t, t2, "Delhivery"))
+	require.Equal(t, t3, r.note(t).PendingRepack().PackedAt)
+	require.Equal(t, "Gati", r.note(t).PendingRepack().CarrierName)
+
+	require.NoError(t, r.outcome.HandleRefused(t.Context(), refusedEvent(cn, attempt, "order_not_invoiced")))
+	require.Equal(t, t3, r.note(t).PackedAt())
+	require.Equal(t, "Gati", r.note(t).CarrierName())
 }

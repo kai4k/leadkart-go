@@ -59,7 +59,9 @@ type FailDispatchCommand struct {
 // FailDispatchHandler settles an attempt as dispatch_failed. A note of an order sent back to quotation while it was
 // dispatching (the reopen's withdraw skips a dispatching note, and records the reopen) is withdrawn as it fails (apply
 // credit plan 2 T8 review important 2): the failure runs in one transaction that first takes the order's note lock, the
-// lock the pack's create and the reopen's withdraw take, then reads the order's recorded reopen.
+// lock the pack's create and the reopen's withdraw take, then reads the order's recorded reopen. A pack recorded on the note
+// while the attempt ran (T8 re-review 2) is applied to the failed note first, so the reopen is judged against the pack
+// the note then serves.
 type FailDispatchHandler struct {
 	uow     pg.UnitOfWork
 	notes   consignmentnote.Repository
@@ -99,8 +101,13 @@ func (h FailDispatchHandler) Handle(ctx context.Context, cmd FailDispatchCommand
 			if err != nil {
 				return false, err
 			}
-			withdrew := reopened && cn.Withdraw(reopenedAt) // only a note whose pack is before the reopen
-			return failed || withdrew, nil
+			// a pack recorded while the attempt ran (T8 re-review 2): the failed note now serves it
+			repacked, err := cn.ApplyPendingRepack()
+			if err != nil {
+				return false, err
+			}
+			withdrew := reopened && cn.Withdraw(reopenedAt) // only a note whose pack (now) is before the reopen
+			return failed || repacked || withdrew, nil
 		})
 	})
 	if err != nil {

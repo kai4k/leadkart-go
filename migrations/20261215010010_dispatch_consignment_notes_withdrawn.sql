@@ -8,6 +8,10 @@
 --    same-row derivation, pre-launch; nothing is read from another module).
 -- 2. consignment_notes.status gains 'withdrawn' (never dispatched; the next pack refreshes it, a cancel fails it), and
 --    withdrawn_at (the reopen that withdrew it), set exactly while the note is withdrawn.
+-- 2b. consignment_notes.pending_repack_*: a newer pack of the order that reached Dispatch while the note was dispatching
+--    (T8 re-review 2): its carrier, boxes, weight, delivery date, moment and author, recorded under the order's note lock
+--    and applied when the attempt fails (a stored fact, never a retry); kept as a readable record when it succeeds. All
+--    set or all NULL (the delivery date is optional within a set).
 -- 3. dispatch.order_reopens: the latest reopen of each order, upserted to the greater time. A reopen that reaches Dispatch
 --    before its pack's note exists is recorded here, so that older pack's late create lands withdrawn. A row is a fact
 --    of the order, never deleted (no DELETE policy).
@@ -26,7 +30,17 @@ ALTER TABLE dispatch.consignment_notes ADD CONSTRAINT consignment_notes_status_c
 
 ALTER TABLE dispatch.consignment_notes
     ADD COLUMN packed_at    timestamptz NULL,
-    ADD COLUMN withdrawn_at timestamptz NULL;
+    ADD COLUMN withdrawn_at timestamptz NULL,
+    ADD COLUMN pending_repack_packed_at             timestamptz NULL,
+    ADD COLUMN pending_repack_carrier_name          text        NULL CHECK (length(pending_repack_carrier_name) BETWEEN 1 AND 200),
+    ADD COLUMN pending_repack_box_count             integer     NULL CHECK (pending_repack_box_count > 0),
+    ADD COLUMN pending_repack_weight_grams          bigint      NULL CHECK (pending_repack_weight_grams > 0),
+    ADD COLUMN pending_repack_expected_delivery_at  timestamptz NULL,
+    ADD COLUMN pending_repack_by_membership_id      uuid        NULL,
+    ADD CONSTRAINT chk_cn_pending_repack_all_or_none CHECK (
+        num_nulls(pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
+                  pending_repack_by_membership_id) IN (0, 5)
+        AND (pending_repack_expected_delivery_at IS NULL OR pending_repack_packed_at IS NOT NULL));
 
 -- pre-launch: an existing note serves the pack it was created for (its own row). is_platform lets the fill reach every
 -- company's rows under FORCE RLS.
@@ -69,15 +83,16 @@ COMMENT ON TABLE dispatch.order_reopens IS
 
 -- +goose Down
 -- +goose StatementBegin
--- A withdrawn note or a recorded reopen is a business record (ADR 0071): the narrower CHECK would refuse the one and the
+-- A withdrawn note, a recorded reopen or a pack recorded on a note is a business record (ADR 0071): the narrower CHECK would refuse the one and the
 -- drop would lose the other. The Down refuses while either exists (roll forward instead). is_platform lets the check see
 -- every company's rows under FORCE RLS.
 DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM dispatch.consignment_notes WHERE status = 'withdrawn')
-       OR EXISTS (SELECT 1 FROM dispatch.order_reopens) THEN
-        RAISE EXCEPTION 'migration 20261215010010 down: a note is withdrawn or a reopen is recorded (roll forward instead)';
+       OR EXISTS (SELECT 1 FROM dispatch.order_reopens)
+       OR EXISTS (SELECT 1 FROM dispatch.consignment_notes WHERE pending_repack_packed_at IS NOT NULL) THEN
+        RAISE EXCEPTION 'migration 20261215010010 down: a note is withdrawn or a reopen is recorded, or a pack waits on a note (roll forward instead)';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END
@@ -87,6 +102,13 @@ SET LOCAL lock_timeout = '5s';
 DROP TABLE dispatch.order_reopens;
 
 ALTER TABLE dispatch.consignment_notes
+    DROP CONSTRAINT chk_cn_pending_repack_all_or_none,
+    DROP COLUMN pending_repack_by_membership_id,
+    DROP COLUMN pending_repack_expected_delivery_at,
+    DROP COLUMN pending_repack_weight_grams,
+    DROP COLUMN pending_repack_box_count,
+    DROP COLUMN pending_repack_carrier_name,
+    DROP COLUMN pending_repack_packed_at,
     DROP CONSTRAINT chk_cn_withdrawn_at_iff_withdrawn,
     DROP COLUMN withdrawn_at,
     DROP COLUMN packed_at;

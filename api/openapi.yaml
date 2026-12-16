@@ -14504,7 +14504,7 @@ components:
         order_id:                 { type: string, format: uuid }
         order_number_display:     { type: string, example: 'SO-0412', description: 'RW2-2: the order''s human number (one batched read per page); empty when the order is not found' }
         customer_name:            { type: string, description: 'RW2-2: the order''s customer (the lead''s contact name); empty when the lead is gone, as on OrderDto' }
-        status:                   { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed, withdrawn], description: '`withdrawn` — the order went back to quotation after the pack this note serves: never dispatched; a note that was `dispatching` when the order went back is withdrawn once the attempt fails; the order''s next pack makes it `pending` again with that pack''s carrier, boxes, weight and delivery date; a cancelled order fails it' }
+        status:                   { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed, withdrawn], description: '`withdrawn` — the order went back to quotation after the pack this note serves: never dispatched; a note that was `dispatching` when the order went back is withdrawn once the attempt fails, unless a newer pack waits on it (`pending_repack`), which it then serves; the order''s next pack makes it `pending` again with that pack''s carrier, boxes, weight and delivery date; a cancelled order fails it' }
         carrier_name:             { type: string }
         docket_number:            { type: string }
         box_count:                { type: integer, format: int32, minimum: 1 }
@@ -14526,6 +14526,16 @@ components:
             failed_at: { type: string, format: date-time }
         packed_at:                { type: string, format: date-time, description: 'The pack of the order this note serves (apply credit plan 2 T8)' }
         withdrawn_at:             { type: string, format: date-time, description: 'When the order went back to quotation and withdrew the note; present only while `withdrawn`' }
+        pending_repack:
+          type: object
+          description: 'The order was packed again while this note was `dispatching` (after it went back to quotation): that pack waits on the note. If the running attempt fails, the note becomes `pending` with this pack (or `withdrawn` if the order went back to quotation again after it) and the field is gone; if the attempt succeeds, the note stays `dispatched` with its docket and this pack stays as a record ("packed again at …"). Absent when none'
+          required: [packed_at, carrier_name, box_count, weight_grams]
+          properties:
+            packed_at:            { type: string, format: date-time }
+            carrier_name:         { type: string }
+            box_count:            { type: integer, format: int32, minimum: 1 }
+            weight_grams:         { type: integer, format: int64, minimum: 1 }
+            expected_delivery_at: { type: string, format: date-time }
         created_at:               { type: string, format: date-time }
         created_by_membership_id: { type: string, format: uuid }
 
