@@ -128,6 +128,8 @@ func (h ApplyCreditHandler) refuseOtherParties(ctx context.Context, cmd ApplyCre
 		return fmt.Errorf("read the documents' customers: %w", err)
 	}
 	if cmd.SourceKind == creditapplication.SourceReceipt {
+		// read here, unlocked, for its customer (immutable) to refuse another's before P; receipts.UpdateByID reads it
+		// again under P for what it holds
 		r, err := h.receipts.GetByID(ctx, cmd.TenantID, receipt.ID(cmd.SourceID))
 		if err != nil {
 			return err

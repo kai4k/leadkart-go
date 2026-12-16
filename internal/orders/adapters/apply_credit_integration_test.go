@@ -42,8 +42,9 @@ func toInvoice(inv *invoice.Invoice, amount int64) creditapplication.Line {
 }
 
 // A receipt of 10,000 with 6,000 set against an invoice: RCT-0001 with 4,000 on account, and the invoice's receivable
-// has 6,000 applied in. A refused line before it rolled back everything, its number included (F22): the receipt that
-// follows is still RCT-0001.
+// has 6,000 applied in. A line over its bill is refused before the number is taken. The one refusal that follows the
+// number, a duplicate reference (the company's unique index), rolls the whole write back, its number included (F22):
+// nothing of it lands, and the next receipt is RCT-0002.
 func TestRecordReceipt_AppliesAtEntryOnRealBooks(t *testing.T) {
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
@@ -71,6 +72,19 @@ func TestRecordReceipt_AppliesAtEntryOnRealBooks(t *testing.T) {
 	live, err := b.applications().ListLiveBySource(b.ctx, b.tid, res.ReceiptID.String())
 	require.NoError(t, err)
 	require.Len(t, live, 1)
+
+	dup := cmd // the same reference, its number taken before the unique index refuses it
+	dup.Applications = []creditapplication.Line{toInvoice(inv, 1_000)}
+	_, err = b.recordReceipt().Handle(b.ctx, dup)
+	require.ErrorIs(t, err, receipt.ErrDuplicateReference)
+	require.Equal(t, receivableColumns{appliedIn: 6_000, outstanding: billed - 6_000}, b.receivableOf(inv.ID().String()),
+		"the duplicate's application rolled back with it")
+
+	next := cmd
+	next.Reference, next.Applications = "UTR-"+uuid.NewString()[:8], nil
+	res, err = b.recordReceipt().Handle(b.ctx, next)
+	require.NoError(t, err)
+	require.Equal(t, "RCT-0002", res.Number, "the duplicate's number rolled back")
 }
 
 // An invoice paid in full by cheque, then given a credit note, owes less than nothing: its credit is a source. Applied
@@ -189,4 +203,57 @@ func TestApplyCredit_ReadsThePolicyOncePerWrite(t *testing.T) {
 		AmountPaise: 1_000, Method: string(payment.MethodUPI), Applications: []creditapplication.Line{toInvoice(inv, 1_000)}})
 	require.NoError(t, err)
 	require.Equal(t, 1, counter.Counts()["GetPolicyReplica"], "record receipt")
+}
+
+// Two writers set credit against one invoice at once, one from an opening credit and one from a receipt: the second queues on the
+// customer's money lock behind the first, then reads the invoice as the first left it. Asking more than is left is
+// exceeds_outstanding and lands nothing; asking what is left settles the invoice to 0. Nothing but the lock keeps an
+// invoice from being over-applied (its outstanding may go below zero by design).
+func TestApplyCredit_ConcurrentWritersOfOneTargetQueue(t *testing.T) {
+	for name, second := range map[string]int64{"more than is left": 50_000, "what is left": 0} {
+		// arch-test:serial — each pair holds a lock on the shared container while RequireQueued watches it
+		t.Run(name, func(t *testing.T) {
+			b := newMoneyBooks(t)
+			lead := uuid.NewString()
+			_, inv := b.invoicedAndOpen(lead)
+			owed := b.receivableOf(inv.ID().String()).outstanding
+			left := owed - 50_000
+			ask := second
+			if ask == 0 {
+				ask = left
+			}
+			credit := postOnAccount(t, b, lead, -60_000)
+			rc := b.newReceipt(lead, func(in *receipt.NewInput) { in.AmountPaise = 60_000 })
+			b.addReceipt(rc)
+			apply := func(uow pg.UnitOfWork, kind creditapplication.SourceKind, source string, amount int64) error {
+				_, err := b.applyCredit(uow).Handle(b.ctx, command.ApplyCreditCommand{TenantID: b.tid, Author: creditapplication.Author{MembershipID: b.actor},
+					PartyID: lead, SourceKind: kind, SourceID: source, Lines: []creditapplication.Line{toInvoice(inv, amount)}})
+				return err
+			}
+
+			queued, errFirst, errSecond := pair(t, b, advisoryWait,
+				func(uow pg.UnitOfWork) error { return apply(uow, creditapplication.SourceOpening, credit, 50_000) },
+				func() error { return apply(b.tx, creditapplication.SourceReceipt, rc.ID().String(), ask) })
+			require.False(t, pg.IsDeadlock(errFirst))
+			require.False(t, pg.IsDeadlock(errSecond))
+			require.NoError(t, queued, "the second writer queues behind the first on the customer's money lock")
+			require.NoError(t, errFirst)
+			if ask > left {
+				require.ErrorIs(t, errSecond, creditapplication.ErrExceedsOutstanding)
+				require.Equal(t, receivableColumns{appliedIn: 50_000, outstanding: left}, b.receivableOf(inv.ID().String()))
+				require.EqualValues(t, 60_000, b.onAccountOf(rc), "the refused source untouched")
+				return
+			}
+			require.NoError(t, errSecond)
+			require.Equal(t, receivableColumns{appliedIn: owed, outstanding: 0}, b.receivableOf(inv.ID().String()))
+			require.EqualValues(t, 60_000-left, b.onAccountOf(rc))
+		})
+	}
+}
+
+func (b moneyBooks) onAccountOf(r *receipt.Receipt) int64 {
+	b.t.Helper()
+	got, err := b.receipts().GetByID(b.ctx, b.tid, r.ID())
+	require.NoError(b.t, err)
+	return got.OnAccountPaise()
 }
