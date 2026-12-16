@@ -47,9 +47,12 @@ type RecordPaymentResult struct {
 }
 
 // RecordPaymentHandler records a supplier payment: ONE tenant transaction under the supplier's money lock
-// ([creditSettlement]; so two payments racing for one bill queue and cannot both take it): the payment row, then each
-// bill and opening payable it is applied to, locked and settled in the order the request names them, then its
-// applications (one batch, source the new payment, applied on the day it was paid, by the person who entered it).
+// ([creditSettlement]; so two payments racing for one bill queue and cannot both take it). Every refusal is decided
+// before its first write: the bills and opening payables it is applied to are refused from an unlocked read if they
+// are not there or another supplier's, then checked under the lock as they stand; only then does it take the
+// payment's number and write the payment row, then settle each target under its row lock in the order the request
+// names them, then its applications (one batch, source the new payment, applied on the day it was paid, by the
+// person who entered it).
 type RecordPaymentHandler struct {
 	uow       pg.TenantUnitOfWork
 	money     MoneyLocker
@@ -79,34 +82,49 @@ func NewRecordPaymentHandler(uow pg.TenantUnitOfWork, money MoneyLocker, parties
 		suppliers: suppliers, cash: cash, numbers: numbers, now: now, newID: newID, newAppID: newAppID}
 }
 
-// Handle records the payment. A supplier switched off can still be paid: what is owed stays owed. Refusals, in the
-// order they are met (the first one answers):
+// Handle records the payment. A supplier switched off can still be paid: what is owed stays owed. Refusals, the first
+// met answering (one contract with the customer's receipt in orders; a refusal writes nothing and takes no number):
 //
-//  1. creditapplication.ErrInvalid: the applications' shape, checked before any row is read, so it answers even
-//     for a supplier that is not there;
-//  2. supplier.ErrNotFound;
-//  3. payment.ErrInvalid: the payment's own fields, or applications above its amount;
-//  4. an application's refusal as a *settlement.LineError, the lines met in the order the request names them
-//     ([creditSettlement.apply]: not_same_party, target_not_open, applied_before_document, a target not found,
-//     exceeds_outstanding).
+//  1. decided by the command alone, before any row is read: creditapplication.ErrInvalid (the applications' shape),
+//     so it answers even for a supplier that is not there; payment.ErrInvalid (the payment's own fields, or
+//     applications above its amount: [payment.CheckNew]);
+//  2. immutable facts, from an unlocked read before the supplier's money lock: supplier.ErrNotFound; then each
+//     target in request order, not there, then another supplier's (a *settlement.LineError on target_id,
+//     [creditSettlement.refuseOtherTargets]);
+//  3. under the lock, each line in request order against its target as it stands: target_not_open,
+//     applied_before_document, exceeds_outstanding ([creditSettlement.check]);
+//  4. last, a refusal only the payment's insert can make.
 func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentCommand) (RecordPaymentResult, error) {
 	if err := requireTenant("record payment", cmd.TenantID); err != nil {
 		return RecordPaymentResult{}, err
 	}
 	id, now := h.newID(), h.now()
 	var batch *creditapplication.Batch // none when the payment is applied to nothing yet
+	var applied int64
 	if len(cmd.Applications) > 0 {
 		var err error
 		if batch, err = h.applications(cmd, id, now); err != nil {
 			return RecordPaymentResult{}, err
 		}
+		applied = batch.TotalPaise()
+	}
+	in := payment.NewInput{ID: id, TenantID: cmd.TenantID, Actor: cmd.Actor, SupplierID: cmd.SupplierID, AmountPaise: cmd.AmountPaise,
+		Method: cmd.Method, Reference: cmd.Reference, PaidOn: cmd.PaidOn, AppliedPaise: applied, Now: now}
+	if err := payment.CheckNew(in); err != nil {
+		return RecordPaymentResult{}, err
 	}
 	var out RecordPaymentResult
 	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		if _, err := h.suppliers.GetByID(ctx, cmd.TenantID, supplier.ID(cmd.SupplierID)); err != nil {
+			return err
+		}
+		if err := h.settle.refuseOtherTargets(ctx, cmd.TenantID, cmd.SupplierID, cmd.Applications); err != nil {
+			return err
+		}
 		if err := h.money.LockMoney(ctx, cmd.TenantID, cmd.SupplierID); err != nil {
 			return err
 		}
-		if _, err := h.suppliers.GetByID(ctx, cmd.TenantID, supplier.ID(cmd.SupplierID)); err != nil {
+		if err := h.settle.check(ctx, cmd.TenantID, cmd.PaidOn, cmd.Applications); err != nil {
 			return err
 		}
 		warnings, err := h.cashWarning(ctx, cmd)
@@ -117,21 +135,17 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 		if err != nil {
 			return fmt.Errorf("record payment: %w", err)
 		}
-		var applied int64
-		if batch != nil {
-			applied = batch.TotalPaise()
-		}
-		p, err := payment.New(payment.NewInput{ID: id, TenantID: cmd.TenantID, NumberSeq: seq, Actor: cmd.Actor, SupplierID: cmd.SupplierID,
-			AmountPaise: cmd.AmountPaise, Method: cmd.Method, Reference: cmd.Reference, PaidOn: cmd.PaidOn, AppliedPaise: applied, Now: now})
+		in.NumberSeq = seq
+		p, err := payment.New(in)
 		if err != nil {
 			return err
 		}
-		// the payment first, so its fact reaches the outbox before the bills it pays (cause, then effect); a refused line
-		// rolls it back
+		// the payment first, so its fact reaches the outbox before the bills it pays (cause, then effect); the lines
+		// were checked above, so a refusal of the insert is the only one left to meet here
 		if err := h.payments.Add(ctx, p); err != nil {
 			return err
 		}
-		if err := h.settle.apply(ctx, cmd.TenantID, cmd.SupplierID, false, cmd.PaidOn, cmd.Applications, now); err != nil {
+		if err := h.settle.apply(ctx, cmd.TenantID, false, cmd.PaidOn, cmd.Applications, now); err != nil {
 			return err
 		}
 		if batch != nil {

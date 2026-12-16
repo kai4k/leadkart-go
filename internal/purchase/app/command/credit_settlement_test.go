@@ -110,40 +110,39 @@ func TestApplyCredit_ACreditOpeningNamedAsATargetIsRefused(t *testing.T) {
 	}
 }
 
-// A write under one supplier's lock never locks a row of another supplier: a source or a target of another supplier
-// is refused not_same_party from an unlocked read (a row's supplier never changes). Were it locked, two writers each
-// naming the other's row would wait for each other.
+// A write never locks a row of another supplier: a source or a target of another supplier is refused not_same_party
+// from an unlocked read (a row's supplier never changes) before the write takes any lock, its own supplier's money
+// lock included (the refusal contract: immutable facts first). Were it locked, two writers each naming the other's
+// row would wait for each other.
 func TestApplyCredit_ARowOfAnotherSupplierIsNeverLocked(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
-		// arrange answers the command, of sup, naming a row of other; and the locks taken before the refusal
-		arrange func(w *world, sup, other string) (command.ApplyCreditCommand, []string)
+		// arrange answers the command, of sup, naming a row of other
+		arrange func(w *world, sup, other string) command.ApplyCreditCommand
 		index   int // the refused line; -1 is the source
 	}{
-		{name: "the source", index: -1, arrange: func(w *world, sup, other string) (command.ApplyCreditCommand, []string) {
+		{name: "the source", index: -1, arrange: func(w *world, sup, other string) command.ApplyCreditCommand {
 			p := w.advance(other, 10000)
 			b := w.openBillOf(sup, 9000, bill.ReviewOK, "")
-			return w.applyCmd(sup, creditapplication.SourcePayment, p.String(), toBill(b.String(), 1000)), []string{"money " + sup}
+			return w.applyCmd(sup, creditapplication.SourcePayment, p.String(), toBill(b.String(), 1000))
 		}},
-		{name: "a bill", index: 1, arrange: func(w *world, sup, other string) (command.ApplyCreditCommand, []string) {
+		{name: "a bill", index: 1, arrange: func(w *world, sup, other string) command.ApplyCreditCommand {
 			p := w.advance(sup, 10000)
 			mine, theirs := w.openBillOf(sup, 9000, bill.ReviewOK, ""), w.openBillOf(other, 9000, bill.ReviewOK, "")
-			return w.applyCmd(sup, creditapplication.SourcePayment, p.String(), toBill(mine.String(), 1000), toBill(theirs.String(), 1000)),
-				[]string{"money " + sup, "payment " + p.String(), "bill " + mine.String()}
+			return w.applyCmd(sup, creditapplication.SourcePayment, p.String(), toBill(mine.String(), 1000), toBill(theirs.String(), 1000))
 		}},
-		{name: "an opening bill", index: 0, arrange: func(w *world, sup, other string) (command.ApplyCreditCommand, []string) {
+		{name: "an opening bill", index: 0, arrange: func(w *world, sup, other string) command.ApplyCreditCommand {
 			p := w.advance(sup, 10000)
 			theirs := w.openingOf(other, openingpayable.KindBill, 9000, "")
-			return w.applyCmd(sup, creditapplication.SourcePayment, p.String(), toOpening(theirs.String(), 1000)),
-				[]string{"money " + sup, "payment " + p.String()}
+			return w.applyCmd(sup, creditapplication.SourcePayment, p.String(), toOpening(theirs.String(), 1000))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
 			sup := newID()
-			cmd, want := tc.arrange(w, sup, newID())
+			cmd := tc.arrange(w, sup, newID())
 			log := &lockLog{}
 
 			err := w.recordingApply(log).Handle(t.Context(), cmd)
@@ -153,7 +152,7 @@ func TestApplyCredit_ARowOfAnotherSupplierIsNeverLocked(t *testing.T) {
 			} else {
 				requireLineError(t, err, tc.index, "target_id", creditapplication.ErrNotSameParty)
 			}
-			require.Equal(t, want, log.locks)
+			require.Empty(t, log.locks, "refused before any lock")
 		})
 	}
 }
