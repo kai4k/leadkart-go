@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 )
 
 // fakePersonReader is a controllable [adapters.PersonStampReader].
@@ -318,7 +319,7 @@ func TestSecurityStampValidator_IsSessionLive(t *testing.T) {
 	pid := person.ID("01999999-7777-7000-8000-000000000007")
 	fx := newHybridFixture(t, pid, testStamp1)
 	clock := time.Date(2026, 5, 7, 12, 0, 0, 0, time.UTC)
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return clock })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return clock })
 	v := adapters.NewSecurityStampValidator(fx.stamps).WithImpersonationSessions(store)
 	sess, err := impersonation.NewSession("op-1", "tenant-1", "audit: investigating ticket 1", 30*time.Minute, clock)
 	if err != nil {
@@ -361,7 +362,7 @@ func TestSecurityStampValidator_IsSessionLive(t *testing.T) {
 	if err := store.Add(t.Context(), sess); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	if _, err := store.Remove(t.Context(), sess.ID()); err != nil {
+	if _, err := store.Remove(t.Context(), sess.ID(), impersonation.EndStampRotated); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if live(sess.ID(), "op-1", tenant.ID("tenant-1")) {
@@ -427,7 +428,7 @@ func TestSecurityStampValidator_EndSessionTakesItOnceAndSaysWhy(t *testing.T) {
 	pid := person.ID("01999999-4444-7000-8000-000000000004")
 	fx := newHybridFixture(t, pid, testStamp1)
 	now := time.Date(2026, 5, 7, 12, 0, 0, 0, time.UTC)
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return now })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return now })
 	sess, err := impersonation.NewSession(pid.String(), "tenant-1", "diagnostic: legitimate audit reason here", time.Hour, now)
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)

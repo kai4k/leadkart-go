@@ -1,0 +1,64 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — startWiredPostgresForHTTP uses context.WithTimeout(90s) internally; the
+//   janitor's writes are bounded by the recorder's own timeout.
+//
+// arch-test:no-synctest — two janitors race on a real Postgres; the store reads a test clock.
+
+package main
+
+import (
+	"log/slog"
+	"sync"
+	"testing"
+	"time"
+
+	"go.opentelemetry.io/otel/metric/noop"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
+)
+
+// Production lane Task 12: with sessions in Postgres, two api replicas run two janitors over one table.
+// An expired session is ended once and leaves one identity.impersonation_ended.v1, reason expired,
+// whichever janitor gets it; the row is kept, ended.
+func TestImpersonationStorePG_ExpiredSessionEndsOnceAcrossTwoJanitors(t *testing.T) {
+	pool := startWiredPostgresForHTTP(t)
+	at := identitytest.NewClock(time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC))
+	janitorOf := func() *impersonationJanitor {
+		tx := pg.NewTransactor(pool)
+		return newImpersonationJanitor(adapters.NewImpersonationStorePG(pool, tx, at.Now),
+			command.NewImpersonationEndRecorder(tx, adapters.NewOutboxEnqueuer(), at.Now),
+			slog.New(slog.DiscardHandler), noop.NewMeterProvider().Meter("test"))
+	}
+	one, two := janitorOf(), janitorOf()
+
+	opener := adapters.NewImpersonationStorePG(pool, pg.NewTransactor(pool), at.Now)
+	sess, err := impersonation.NewSession("0190a000-0000-7000-8000-0000000000f1", "0190a000-0000-7000-8000-0000000000f2",
+		"two janitors ticket 9301", 10*time.Minute, at.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := opener.Add(t.Context(), sess.WithOperatorSuperUser(true)); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	at.Advance(11 * time.Minute)
+
+	for range 3 { // ticks race, and later ticks find nothing more to end
+		var wg sync.WaitGroup
+		wg.Go(func() { one.tick(t.Context()) })
+		wg.Go(func() { two.tick(t.Context()) })
+		wg.Wait()
+	}
+
+	ended := impersonationEndEvents(t, pool, sess.ID())
+	if len(ended) != 1 || ended[0]["end_reason"] != string(impersonation.EndExpired) || ended[0]["operator_is_super_user"] != true {
+		t.Fatalf("end events = %+v, want one, reason expired, flagged Super Admin", ended)
+	}
+	if left, err := opener.ListExpired(t.Context()); err != nil || len(left) != 0 {
+		t.Fatalf("expired sessions left open = %v, %v; want none", left, err)
+	}
+}

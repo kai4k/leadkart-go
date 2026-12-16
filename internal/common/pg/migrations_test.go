@@ -144,6 +144,7 @@ func TestMigrationsApplyCleanly(t *testing.T) {
 		"member_handover_retries", // 20261130010007 (each re-send of a stored plan / ADR 0077, LVR-I4)
 		"email_change_requests",   // 20261203020002 (a member's sign-in email change and its decision / ADR 0078)
 		"membership_logins",       // 20261209000001 (the login of one membership: a login is (company, email) / ADR 0079 amendment)
+		"impersonation_sessions",  // 20261219100003 (an operator's impersonation session, ended never deleted / production lane Task 12)
 	}
 	var count int
 	if err := db.QueryRow(`
@@ -612,6 +613,8 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"inventory.stock_requests": {"SELECT", "INSERT"},
 		// An application of credit is never rewritten or deleted: an undo is a reversal row (ADR 0071, apply credit).
 		"purchase.credit_applications": {"SELECT", "INSERT"},
+		// An impersonation session is ended, never deleted (production lane Task 12).
+		"identity.impersonation_sessions": {"SELECT", "INSERT", "UPDATE"},
 	}
 	if diff := cmp.Diff(wantSchemaPrivs, pg.SchemaTablePrivileges()); diff != "" {
 		t.Errorf("pg.SchemaTablePrivileges differs from the pinned set (-want +got):\n%s", diff)

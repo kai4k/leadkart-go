@@ -127,10 +127,9 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	persons.WithEvictionTelemetry(slog.Default(), otel.Meter("leadkart/identity"))
 	// One impersonation session store serves the session commands AND the request
 	// gate (ADR 0069 D2): an impersonation token is live only while its session is.
-	// v0.2 ships in-memory (single-process / integration-test fit); production
-	// multi-replica drops in a Redis-backed implementation behind the same
-	// [impersonation.Store] interface - composition root change only.
-	impersonationStore := adapters.NewImpersonationInMemoryStore(now)
+	// It lives in Postgres (identity.impersonation_sessions): a session survives a
+	// deploy and is the same on every replica.
+	impersonationStore := adapters.NewImpersonationStorePG(pool, tx, now)
 	// A session the process ends itself (it expired; the operator's stamp rotated; the operator signed
 	// in elsewhere) leaves identity.impersonation_ended.v1 with that reason, written by the janitor
 	// alone (review AUD N-2, N2-4): the gate takes the session out at once and queues its end; no

@@ -318,6 +318,19 @@ type IdentityEmailChangeRequest struct {
 	UpdatedAt             pgtype.Timestamptz
 }
 
+// A platform operator's impersonation session (ADR 0045, 0069 D2). Ended once (ended_at, end_reason), never deleted. Platform scope only.
+type IdentityImpersonationSession struct {
+	ID                pgtype.UUID
+	OperatorPersonID  pgtype.UUID
+	TargetTenantID    pgtype.UUID
+	Reason            string
+	OperatorSuperUser bool
+	CreatedAt         pgtype.Timestamptz
+	ExpiresAt         pgtype.Timestamptz
+	EndedAt           pgtype.Timestamptz
+	EndReason         *string
+}
+
 // Failed-login counter for addresses with no usable account. key = HMAC-SHA-256(server key, canonical email): never an email. Same atomic statement shape as identity.persons lockout. Purged by identity.login_phantom_purge. ADR 0068 D12.
 type IdentityLoginPhantomFailure struct {
 	Key          []byte

@@ -113,7 +113,7 @@ func (j *impersonationJanitor) tick(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		taken, err := j.store.Remove(ctx, s.ID())
+		taken, err := j.store.Remove(ctx, s.ID(), impersonation.EndExpired)
 		if err != nil {
 			continue // another end took it first (an END, or the gate): that end writes its own event
 		}

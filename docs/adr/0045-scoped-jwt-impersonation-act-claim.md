@@ -238,3 +238,7 @@ This ADR seals the design. Code lands in **Wave 4 PR** (separate, ~3 days work):
 
 
 **Fitness function:** convention-only — not mechanically expressible. Scoped-JWT shape is enforced inside the impersonation handler's unit tests + the RFC 8693 act-claim integration test.
+
+## Amendment 2026-12-17: sessions live in Postgres
+
+Impersonation sessions are rows of `identity.impersonation_sessions` (`adapters.ImpersonationStorePG`), no longer process memory: a session survives a deploy and is the same on every replica. An end sets `ended_at` and `end_reason` once and never deletes the row (the application role holds no DELETE); the store joins the command's unit of work, so a session and its start or end event commit together. The production checklist's residual risk "sessions live in one process's memory" is gone.

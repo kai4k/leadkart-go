@@ -17,8 +17,8 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
-	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 )
 
 // endLog records the end events the janitor writes, as "session reason".
@@ -59,7 +59,7 @@ func TestImpersonationJanitor_ATickEndsEachExpiredSessionOnce(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 	clock := at
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return clock })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return clock })
 	expired := []impersonation.Session{janitorSession(t, store, time.Minute, at), janitorSession(t, store, time.Minute, at)}
 	live := janitorSession(t, store, time.Hour, at)
 	clock = at.Add(2 * time.Minute)
@@ -83,12 +83,12 @@ func TestImpersonationJanitor_ATickEndsEachExpiredSessionOnce(t *testing.T) {
 func TestImpersonationJanitor_WritesTheEndsTheGateQueued(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return at })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return at })
 	sess := janitorSession(t, store, time.Hour, at)
 	ends := &endLog{}
 	j := newImpersonationJanitor(store, ends, silentLogger(), metric.NewMeterProvider().Meter("test"))
 	// what the gate does (SecurityStampValidator.EndSession, wired with j.enqueue): take, then queue
-	taken, err := store.Remove(t.Context(), sess.ID())
+	taken, err := store.Remove(t.Context(), sess.ID(), impersonation.EndStampRotated)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestImpersonationJanitor_WritesTheEndsTheGateQueued(t *testing.T) {
 func TestImpersonationJanitor_AFullQueueCountsTheEndAndNeverWaits(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return at })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return at })
 	reader := metric.NewManualReader()
 	mp := metric.NewMeterProvider(metric.WithReader(reader))
 	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) }) // arch-test:context-background — cleanup runs after the test context is canceled
@@ -141,7 +141,7 @@ func TestImpersonationJanitor_AFullQueueCountsTheEndAndNeverWaits(t *testing.T) 
 func TestImpersonationJanitor_RunStopsWithTheServer(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		store := adapters.NewImpersonationInMemoryStore(time.Now)
+		store := identitytest.NewImpersonationMemoryStore(time.Now)
 		ends := &endLog{}
 		j := newImpersonationJanitor(store, ends, silentLogger(), metric.NewMeterProvider().Meter("test"))
 		expiring := janitorSession(t, store, time.Minute, time.Now()) // arch-test:wall-clock — the synctest bubble's fake clock
@@ -152,7 +152,7 @@ func TestImpersonationJanitor_RunStopsWithTheServer(t *testing.T) {
 			j.serve(ctx)
 			close(stopped)
 		}()
-		if _, err := store.Remove(t.Context(), queued.ID()); err != nil {
+		if _, err := store.Remove(t.Context(), queued.ID(), impersonation.EndStampRotated); err != nil {
 			t.Fatal(err)
 		}
 		j.enqueue(t.Context(), queued, impersonation.EndSignedInElsewhere)
@@ -242,14 +242,14 @@ func TestImpersonationJanitor_ATickStopsWhenItsContextEnds(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				start := time.Now() // arch-test:wall-clock — the synctest bubble's fake clock
-				store := adapters.NewImpersonationInMemoryStore(time.Now)
+				store := identitytest.NewImpersonationMemoryStore(time.Now)
 				ctx, cancel := context.WithCancel(t.Context())
 				ends := &stalledEnds{stop: cancel}
 				j := newImpersonationJanitor(store, ends, silentLogger(), metric.NewMeterProvider().Meter("test"))
 				for range 3 {
 					sess := janitorSession(t, store, time.Minute, start)
 					if queued {
-						if _, err := store.Remove(t.Context(), sess.ID()); err != nil {
+						if _, err := store.Remove(t.Context(), sess.ID(), impersonation.EndStampRotated); err != nil {
 							t.Fatal(err)
 						}
 						j.enqueue(t.Context(), sess, impersonation.EndStampRotated)

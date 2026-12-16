@@ -87,7 +87,7 @@ var ErrImpersonationTargetNotActive = errors.New("impersonation: target tenant i
 // CreateImpersonationSessionHandler runs the create flow.
 //
 // Dependencies per ADR 0045:
-//   - store: session record persistence (in-memory in this build, one process; see ADR 0069 "Impersonation sessions are alive")
+//   - store: session record persistence (Postgres, identity.impersonation_sessions; see ADR 0069 "Impersonation sessions are alive")
 //   - tenants: resolve target tenant for slug-anchored authz checks
 //   - issuer: mint the scoped JWT pair
 //   - now: clock injection for tests
@@ -129,7 +129,7 @@ func NewCreateImpersonationSessionHandler(
 //
 //  1. Validate inputs (operator ID + target tenant ID present;
 //     reason length + duration cap enforced by impersonation.NewSession).
-//  2. Persist session record (impersonation.Store.Put; the store is in-memory).
+//  2. Persist session record (impersonation.Store.Add, in Postgres, in the unit of work with the start event).
 //  3. Resolve target tenant for slug — needed so the scoped JWT
 //     carries the correct tenant_slug for slug-anchored authz checks.
 //  4. Derive synthetic membership_id from session_id (deterministic;
@@ -308,7 +308,8 @@ func NewEndImpersonationSessionHandler(store impersonation.Store, uow pg.UnitOfW
 //
 // The removal (an atomic take) is inside the unit of work, the end event right after it (ADR 0087): of two
 // concurrent ends of one session (this one and an implicit end) only one takes it and only one event is
-// written. A failed event puts the session back (no trail, still open); once the event is in the
+// written. A failed event puts the session back (no trail, still open; the Postgres store's end rolls
+// back with the unit of work, and putting back a session it still holds is a no-op); once the event is in the
 // transaction the session is never put back, whatever the commit answers: an error from COMMIT may hide
 // a committed event, and a trail that says "ended" must not meet a live session (review AUD N-2).
 func (h EndImpersonationSessionHandler) Handle(ctx context.Context, cmd EndImpersonationSessionCommand) (EndImpersonationSessionResult, error) {
@@ -336,7 +337,7 @@ func (h EndImpersonationSessionHandler) Handle(ctx context.Context, cmd EndImper
 	event.OccurredAtUTC = h.now().UTC()
 	var taken, enqueued bool
 	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		if _, err := h.store.Remove(ctx, cmd.SessionID); errors.Is(err, impersonation.ErrSessionNotFound) {
+		if _, err := h.store.Remove(ctx, cmd.SessionID, impersonation.EndedByOperator); errors.Is(err, impersonation.ErrSessionNotFound) {
 			return nil // another end took it first (the janitor, expired; the gate; another END): that end writes its own event
 		} else if err != nil {
 			return fmt.Errorf("delete: %w", err)
@@ -367,7 +368,7 @@ func (h EndImpersonationSessionHandler) Handle(ctx context.Context, cmd EndImper
 // ImpersonationEndRecorder writes identity.impersonation_ended.v1 for a session the process ended
 // itself: it expired, the operator's stamp rotated, or the operator signed in elsewhere (review AUD
 // N-2). The janitor alone calls it (review AUD N2-4). The session is already gone from the store when
-// it runs, so a failure cannot keep it open: the caller logs it. A session lost to a restart has no end
+// it runs, so a failure cannot keep it open: the caller logs it. An end queued when the process stops has no end
 // event; its start event's expires_at bounds it (ADR 0087).
 type ImpersonationEndRecorder struct {
 	uow    pg.UnitOfWork
@@ -407,8 +408,9 @@ func (r ImpersonationEndRecorder) Record(ctx context.Context, sess impersonation
 
 // persist stores the session and writes its start event in one unit of work, failing closed (ADR
 // 0087): if the event is not written, or the transaction does not commit, the session is taken back
-// out of the store and no token leaves the command. The store is not transactional, so the take-back
-// is the compensation.
+// out of the store and no token leaves the command. The Postgres store joins the unit of work, so its
+// row rolls back with it and the take-back finds nothing; a store outside the transaction is taken
+// back, reason not_started.
 func (h CreateImpersonationSessionHandler) persist(ctx context.Context, sess impersonation.Session, superUser bool) error {
 	event, err := sessionEvent(sess, superUser)
 	if err != nil {
@@ -429,7 +431,7 @@ func (h CreateImpersonationSessionHandler) persist(ctx context.Context, sess imp
 		return nil
 	}
 	if stored {
-		if _, rmErr := h.store.Remove(context.WithoutCancel(ctx), sess.ID()); rmErr != nil && !errors.Is(rmErr, impersonation.ErrSessionNotFound) {
+		if _, rmErr := h.store.Remove(context.WithoutCancel(ctx), sess.ID(), impersonation.EndNotStarted); rmErr != nil && !errors.Is(rmErr, impersonation.ErrSessionNotFound) {
 			err = errors.Join(err, fmt.Errorf("take the session back: %w", rmErr))
 		}
 	}

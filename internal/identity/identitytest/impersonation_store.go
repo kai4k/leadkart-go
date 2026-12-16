@@ -1,8 +1,4 @@
-// impersonation_inmemory_store.go — process-local [impersonation.Store]
-// (ADR 0051, Wave 9.1b). Adequate for single-instance and tests; swap
-// to a Redis-backed implementation for multi-replica at composition time.
-
-package adapters
+package identitytest
 
 import (
 	"context"
@@ -12,40 +8,39 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 )
 
-// ImpersonationInMemoryStore is a map-backed [impersonation.Store]. A lookup (GetByID, ListByOperator)
+// ImpersonationMemoryStore is a map-backed [impersonation.Store] for tests. A lookup (GetByID, ListByOperator)
 // treats an expired session as gone and changes nothing; the expired session stays until the janitor
-// takes it out (ListExpired, then Remove) and writes its end event (review AUD N2-4).
-type ImpersonationInMemoryStore struct {
+// takes it out (ListExpired, then Remove) and writes its end event (review AUD N2-4). It keeps no
+// transaction: a caller's unit of work does not roll it back.
+type ImpersonationMemoryStore struct {
 	mu       sync.Mutex
 	sessions map[string]impersonation.Session
 	now      func() time.Time
 }
 
-// NewImpersonationInMemoryStore constructs an empty store. Pass time.Now
-// in production or a fixed clock in tests; `now` is required.
-func NewImpersonationInMemoryStore(now func() time.Time) *ImpersonationInMemoryStore {
+// NewImpersonationMemoryStore constructs an empty store reading the time from now (required).
+func NewImpersonationMemoryStore(now func() time.Time) *ImpersonationMemoryStore {
 	if now == nil {
-		panic("adapters: NewImpersonationInMemoryStore now required")
+		panic("identitytest: NewImpersonationMemoryStore now required")
 	}
-	return &ImpersonationInMemoryStore{
-		sessions: make(map[string]impersonation.Session),
-		now:      now,
-	}
+	return &ImpersonationMemoryStore{sessions: make(map[string]impersonation.Session), now: now}
 }
 
-var _ impersonation.Store = (*ImpersonationInMemoryStore)(nil)
+var _ impersonation.Store = (*ImpersonationMemoryStore)(nil)
 
-// Add satisfies [impersonation.Store].
-func (s *ImpersonationInMemoryStore) Add(_ context.Context, sess impersonation.Session) error {
+// Add satisfies [impersonation.Store]. Adding a session already held is a no-op, as in Postgres.
+func (s *ImpersonationMemoryStore) Add(_ context.Context, sess impersonation.Session) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sessions[sess.ID()] = sess
+	if _, ok := s.sessions[sess.ID()]; !ok {
+		s.sessions[sess.ID()] = sess
+	}
 	return nil
 }
 
 // GetByID satisfies [impersonation.Store]: [impersonation.ErrSessionNotFound] for a missing or
 // expired session.
-func (s *ImpersonationInMemoryStore) GetByID(_ context.Context, id string) (impersonation.Session, error) {
+func (s *ImpersonationMemoryStore) GetByID(_ context.Context, id string) (impersonation.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ok := s.sessions[id]
@@ -57,7 +52,7 @@ func (s *ImpersonationInMemoryStore) GetByID(_ context.Context, id string) (impe
 
 // Remove satisfies [impersonation.Store]: takes the session out (live or expired) and returns it,
 // once.
-func (s *ImpersonationInMemoryStore) Remove(_ context.Context, id string) (impersonation.Session, error) {
+func (s *ImpersonationMemoryStore) Remove(_ context.Context, id string, _ impersonation.EndReason) (impersonation.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ok := s.sessions[id]
@@ -70,7 +65,7 @@ func (s *ImpersonationInMemoryStore) Remove(_ context.Context, id string) (imper
 
 // ListByOperator satisfies [impersonation.Store]: the operator's live sessions; expired ones are
 // skipped, not removed.
-func (s *ImpersonationInMemoryStore) ListByOperator(_ context.Context, operatorID string) ([]impersonation.Session, error) {
+func (s *ImpersonationMemoryStore) ListByOperator(_ context.Context, operatorID string) ([]impersonation.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
@@ -84,7 +79,7 @@ func (s *ImpersonationInMemoryStore) ListByOperator(_ context.Context, operatorI
 }
 
 // ListExpired satisfies [impersonation.Store]: every expired session still in the store.
-func (s *ImpersonationInMemoryStore) ListExpired(context.Context) ([]impersonation.Session, error) {
+func (s *ImpersonationMemoryStore) ListExpired(context.Context) ([]impersonation.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()

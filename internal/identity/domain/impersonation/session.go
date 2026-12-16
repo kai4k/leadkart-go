@@ -15,10 +15,11 @@
 // X-Impersonation-Session-Id header carries the session into each
 // downstream request.
 //
-// The Store implementation hot-path is Redis in production
-// (TTL-evicted); v0.2 ships an in-memory adapter at
-// `internal/identity/adapters/impersonation_inmemory_store.go`
-// suitable for single-process deployments + integration tests.
+// The Store lives in Postgres (identity.impersonation_sessions,
+// adapters.ImpersonationStorePG): a session survives a deploy and is the same
+// on every replica, and an ended session is kept with its end and reason. The
+// test fake is identitytest.ImpersonationMemoryStore, held to the same contract
+// (identitytest.ImpersonationStoreContract).
 package impersonation
 
 import (
@@ -64,6 +65,9 @@ const (
 	// EndSignedInElsewhere means the operator signed in on another device, noticed when the session token is
 	// next used.
 	EndSignedInElsewhere EndReason = "signed_in_elsewhere"
+	// EndNotStarted means the start event could not be written, so the session was taken back before
+	// any token left the command: no end event names it, it never started.
+	EndNotStarted EndReason = "not_started"
 )
 
 // ----- Sentinels ------------------------------------------------------------
@@ -131,17 +135,17 @@ func NewSession(operatorID, targetTenantID, reason string, duration time.Duratio
 }
 
 // UnmarshalSession rehydrates a [Session] from persisted fields —
-// used by adapters loading from Redis / in-memory store. Direct
-// construction skips invariant validation; callers MUST source from
-// trusted storage.
-func UnmarshalSession(id, operatorID, targetTenantID, reason string, createdAt, expiresAt time.Time) Session {
+// used by the Postgres store. Direct construction skips invariant
+// validation; callers MUST source from trusted storage.
+func UnmarshalSession(id, operatorID, targetTenantID, reason string, createdAt, expiresAt time.Time, operatorSuperUser bool) Session {
 	return Session{
-		id:             id,
-		operatorID:     operatorID,
-		targetTenantID: targetTenantID,
-		reason:         reason,
-		createdAt:      createdAt.UTC(),
-		expiresAt:      expiresAt.UTC(),
+		id:                id,
+		operatorID:        operatorID,
+		targetTenantID:    targetTenantID,
+		reason:            reason,
+		createdAt:         createdAt.UTC(),
+		expiresAt:         expiresAt.UTC(),
+		operatorSuperUser: operatorSuperUser,
 	}
 }
 
@@ -179,11 +183,11 @@ func (s Session) IsExpired(now time.Time) bool {
 
 // ----- Store contract -------------------------------------------------------
 
-// Store is the impersonation-session persistence contract. Production
-// adapter is Redis-backed (TTL-evicted); v0.2 ships an in-memory
-// implementation at
-// `internal/identity/adapters/impersonation_inmemory_store.go` for
-// single-process deployments + tests.
+// Store is the impersonation-session persistence contract. Production keeps
+// sessions in Postgres (adapters.ImpersonationStorePG); a write joins the
+// caller's unit of work when there is one, so a session and its start or end
+// event commit together. identitytest.ImpersonationStoreContract pins what every
+// implementation shares.
 type Store interface {
 	// Add persists a fresh session.
 	Add(ctx context.Context, s Session) error
@@ -193,11 +197,12 @@ type Store interface {
 	// as absent (no separate "expired" branch).
 	GetByID(ctx context.Context, id string) (Session, error)
 
-	// Remove ends a session at once: it takes the session out (live or expired) and returns it,
-	// atomically. Of two concurrent Removes of one session one gets it and the other
-	// [ErrSessionNotFound] (also for a missing session), so a session is ended, and its end event
-	// written, once (review AUD N-2, N2-4).
-	Remove(ctx context.Context, id string) (Session, error)
+	// Remove ends a session at once, for reason: it takes the session out (live or expired) and
+	// returns it, atomically; the Postgres store keeps the row, marked ended with the reason. Of
+	// two concurrent Removes of one session one gets it and the other [ErrSessionNotFound] (also
+	// for a missing session), so a session is ended, and its end event written, once (review AUD
+	// N-2, N2-4).
+	Remove(ctx context.Context, id string, reason EndReason) (Session, error)
 
 	// ListByOperator returns every active (non-expired) session for
 	// the supplied operator. Used by GET .../impersonation/sessions —

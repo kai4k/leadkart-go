@@ -164,7 +164,7 @@ func (v *SecurityStampValidator) EndSession(ctx context.Context, sessionID strin
 	if v.sessions == nil || sessionID == "" {
 		return
 	}
-	sess, err := v.sessions.Remove(ctx, sessionID)
+	sess, err := v.sessions.Remove(ctx, sessionID, why)
 	if err != nil || v.ended == nil {
 		return
 	}

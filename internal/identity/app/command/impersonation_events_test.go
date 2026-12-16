@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
 
@@ -43,7 +43,7 @@ func openTarget(t *testing.T) (*tenanttest.FakeRepository, tenant.ID) {
 func TestCreateImpersonationSession_WritesTheStartEvent(t *testing.T) {
 	t.Parallel()
 	tenants, targetID := openTarget(t)
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
 	events := &sentEvents{}
 	issuer := newImpersonationIssuer(t)
 	h := command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, events, tenants, issuer, func() time.Time { return testNow })
@@ -80,7 +80,7 @@ func TestCreateImpersonationSession_WritesTheStartEvent(t *testing.T) {
 func TestCreateImpersonationSession_NoStartEventNoSession(t *testing.T) {
 	t.Parallel()
 	tenants, targetID := openTarget(t)
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
 	h := command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, failingEvents{}, tenants, newImpersonationIssuer(t), func() time.Time { return testNow })
 	res, err := h.Handle(t.Context(), command.CreateImpersonationSessionCommand{
 		OperatorID: eventsOperator, OperatorSecurityStamp: "stamp", OperatorSessionID: operatorSession,
@@ -98,7 +98,7 @@ func TestCreateImpersonationSession_NoStartEventNoSession(t *testing.T) {
 // cannot be written the session stays open.
 func TestEndImpersonationSession_WritesTheEndEventOrStaysOpen(t *testing.T) {
 	t.Parallel()
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
 	sessionID := seedSession(t, store, eventsOperator)
 
 	failing := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, failingEvents{}, func() time.Time { return testNow })
@@ -154,7 +154,7 @@ func (committedButLost) WithinTx(ctx context.Context, _ pg.TxScope, fn func(cont
 // never put back.
 func TestEndImpersonationSession_AnAmbiguousCommitLeavesTheSessionEnded(t *testing.T) {
 	t.Parallel()
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
 	sessionID := seedSession(t, store, eventsOperator)
 	h := command.NewEndImpersonationSessionHandler(store, committedButLost{}, &sentEvents{}, func() time.Time { return testNow })
 	if _, err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{OperatorID: eventsOperator, SessionID: sessionID}); err == nil {
