@@ -28,16 +28,21 @@ import (
 
 // reservationRig bundles the wired handlers + repos for a reservation test.
 type reservationRig struct {
-	ctx      context.Context
-	tid      tenant.ID
-	actor    membership.ID
-	batches  *adapters.BatchRepository
-	reserve  command.ReserveOrderStockHandler
-	release  command.ReleaseOrderStockHandler
-	shipper  command.ShipOrderForDispatchHandler
-	reopened command.ReleaseReopenedOrderStockHandler
-	requests *adapters.StockRequestRepository
-	tx       *pg.Transactor
+	ctx       context.Context
+	tid       tenant.ID
+	actor     membership.ID
+	batches   *adapters.BatchRepository
+	reserve   command.ReserveOrderStockHandler
+	release   command.ReleaseOrderStockHandler
+	shipper   command.ShipOrderForDispatchHandler
+	reopened  command.ReleaseReopenedOrderStockHandler
+	requests  *adapters.StockRequestRepository
+	tx        *pg.Transactor
+	movements *adapters.StockMovementRepository
+	enq       command.OutboxEnqueuer
+	policy    command.PolicyReader
+	clk       func() time.Time
+	newMID    func() stockmovement.ID
 }
 
 func newReservationRig(t *testing.T) reservationRig {
@@ -59,13 +64,26 @@ func newReservationRig(t *testing.T) reservationRig {
 		batches: batches,
 		// movements satisfies both stockmovement.Repository (writer) and
 		// command.ReservationLedger (the outstanding-by-batch reads).
-		reserve:  command.NewReserveOrderStockHandler(tx, batches, movements, movements, requests, enq, policytest.Default(), clk, newMID),
-		reopened: command.NewReleaseReopenedOrderStockHandler(tx, requests, batches, movements, movements, enq, clk, newMID),
-		release:  command.NewReleaseOrderStockHandler(tx, batches, movements, movements, clk, newMID),
-		shipper:  command.NewShipOrderForDispatchHandler(tx, requests, batches, movements, movements, policytest.Default(), enq, clk, newMID),
-		requests: requests,
-		tx:       tx,
+		reserve:   command.NewReserveOrderStockHandler(tx, batches, movements, movements, requests, enq, policytest.Default(), clk, newMID),
+		reopened:  command.NewReleaseReopenedOrderStockHandler(tx, requests, batches, movements, movements, enq, clk, newMID),
+		release:   command.NewReleaseOrderStockHandler(tx, batches, movements, movements, clk, newMID),
+		shipper:   command.NewShipOrderForDispatchHandler(tx, requests, batches, movements, movements, policytest.Default(), enq, clk, newMID),
+		requests:  requests,
+		tx:        tx,
+		movements: movements,
+		enq:       enq,
+		policy:    policytest.Default(),
+		clk:       clk,
+		newMID:    newMID,
 	}
+}
+
+// reserved is what the batch holds reserved now.
+func (r reservationRig) reserved(t *testing.T, b *batch.Batch) int64 {
+	t.Helper()
+	got, err := r.batches.GetByID(r.ctx, r.tid, b.ID())
+	require.NoError(t, err)
+	return got.QuantityReserved()
 }
 
 // ship asks for the shipment the way Orders does, as a dispatch request answered by Inventory, and returns
