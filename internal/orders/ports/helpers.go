@@ -276,6 +276,16 @@ func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id orde
 			}
 		}
 	}
+	if authn.Satisfies(ctx, permission.IdentityPermissions.Orders.Payments.Read) {
+		tv, err := a.Queries.OrderToken.Handle(ctx, query.OrderTokenQuery{TenantID: tid, OrderID: id})
+		if err != nil {
+			return OrderDto{}, err
+		}
+		if tv != nil {
+			dto.Token = &OrderTokenDto{Kind: tv.Kind, ReceiptID: tv.ReceiptID, PaymentID: tv.PaymentID, Number: tv.Number, AmountPaise: tv.AmountPaise,
+				Earmark: tv.Earmark, Applying: tv.Applying, Stalled: tv.Stalled}
+		}
+	}
 	return dto, nil
 }
 

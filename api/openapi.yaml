@@ -15295,6 +15295,9 @@ components:
         receivable:
           $ref: '#/components/schemas/OrderReceivableDto'
           description: "What the order's invoice owes, from Go's receivables projection: on the single read and the order write answers once the order is invoiced, to a caller holding `orders.invoices.read`; absent from the list. The web shows it and never re-computes it."
+        token:
+          $ref: '#/components/schemas/OrderTokenDto'
+          description: "The money that pays the order's token: on the single read and the order write answers to a caller holding `orders.payments.read`, once a token receipt was recorded for the order or a cleared cheque line paid it; absent from the list and before any token money."
         credit_terms_days:   { type: integer, minimum: 0, maximum: 365, description: 'The credit terms the order was confirmed under; the invoice copies them. Absent before confirm.' }
         credit_override:
           type: object
@@ -15309,6 +15312,20 @@ components:
           type: array
           description: 'On a confirm answer only, when the company warns instead of blocking: why the customer is over its credit rules.'
           items: { type: string, enum: [over_limit, overdue, on_hold] }
+
+    OrderTokenDto:
+      type: object
+      description: "The money that pays an order's token (apply credit, the token saga): a receipt earmarked to the order, or a cleared cheque line's payment. A receipt is recorded `pending`; the order takes it as its token by event (`token_paid`) and it is `held`; once the order's invoice is issued it is `applied` to the invoice, up to what the invoice still owes (the rest stays on the customer's account). A receipt the order refused is `released` (its money is the customer's credit) and no longer the order's token. Pending is visible and never timed out: `stalled` says it has waited past the saga's stall time."
+      required: [kind, number, amount_paise, applying, stalled]
+      properties:
+        kind: { type: string, enum: [receipt, cheque_payment] }
+        receipt_id: { type: string, format: uuid, description: 'Kind `receipt` only.' }
+        payment_id: { type: string, format: uuid, description: 'Kind `cheque_payment` only: the full payment the cleared cheque line wrote.' }
+        number: { type: string, example: 'RCT-0007', description: "The receipt's number, or the cheque's." }
+        amount_paise: { type: integer, format: int64, minimum: 0, description: "The token's money, from the receipt or the payment rows: 0 for a cheque line the bank took back after it cleared." }
+        earmark: { type: string, enum: [pending, held, applied, released], description: 'Kind `receipt` only: where the receipt stands with the order.' }
+        applying: { type: boolean, description: 'True while the order is invoiced and its receipt is still held: the invoice''s money step is applying it.' }
+        stalled: { type: boolean, description: 'True when a pending receipt, or its application to the invoice, has waited past the saga''s stall time (ADR 0086 §5).' }
 
     OrderReceivableDto:
       type: object

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -83,6 +84,29 @@ func TestPackOrder_RefusesAnOrderHoldingExpiredStock(t *testing.T) {
 	require.NoError(t, gerr)
 	require.Equal(t, order.StateConfirmed, got.State(), "a refused pack must not move the order")
 	require.False(t, hasEvent(enq.events, integrationevents.TopicOrderPackedV1), "nothing may be published")
+}
+
+// Task 3 review M1: a pack by LeadKart's operator person names them on orders.order_packed.v1 (beside the session's
+// synthetic membership), so the auto-invoice issues the invoice by the real author.
+func TestPackOrder_NamesTheOperatorPerson(t *testing.T) {
+	t.Parallel()
+	orders, tid, orderID, actor := confirmedOrder(t)
+	enq := &fakeEnqueuer{}
+	operator := uuid.NewString()
+
+	require.NoError(t, command.NewPackOrderHandler(fakeUoW{}, orders, enq, stockFresh(), now).Handle(t.Context(), command.PackOrderCommand{
+		TenantID: tid, OrderID: orderID, CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500, PackedByMembership: actor,
+		PackedByOperatorPersonID: operator,
+	}))
+	var packed []integrationevents.OrderPackedV1
+	for _, e := range enq.events {
+		if p, ok := e.(integrationevents.OrderPackedV1); ok {
+			packed = append(packed, p)
+		}
+	}
+	require.Len(t, packed, 1)
+	require.Equal(t, operator, packed[0].PackedByOperatorPersonID)
+	require.Equal(t, actor.String(), packed[0].PackedByMembershipID)
 }
 
 // A guard that cannot answer is not "fresh": the pack fails rather than ship blind.

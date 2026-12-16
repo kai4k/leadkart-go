@@ -27,7 +27,7 @@ import (
 func newApplicationID() creditapplication.ID { return creditapplication.ID(uuid.NewString()) }
 
 func (b moneyBooks) recordReceipt() command.RecordReceiptHandler {
-	return command.NewRecordReceiptHandler(b.tx, b.accounts(), b.receipts(), b.applications(), adapters.NewCreditBalances(b.pool, b.tx),
+	return command.NewRecordReceiptHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), b.receipts(), b.applications(), adapters.NewCreditBalances(b.pool, b.tx),
 		adapters.NewDocumentNumberAllocator(b.pool), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now,
 		func() receipt.ID { return receipt.ID(uuid.NewString()) }, newApplicationID)
 }

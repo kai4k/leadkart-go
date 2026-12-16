@@ -1565,6 +1565,7 @@ orders.order_packed.v1 expected_delivery_at_utc string? optional
 orders.order_packed.v1 order_id string required
 orders.order_packed.v1 packed_at_utc string required
 orders.order_packed.v1 packed_by_membership_id string required
+orders.order_packed.v1 packed_by_operator_person_id string optional
 orders.order_packed.v1 tenant_id string required
 orders.order_packed.v1 weight_grams integer required
 orders.order_paid_by_cheque.v1 $ object required
@@ -1576,6 +1577,11 @@ orders.order_paid_by_cheque.v1 paid_at_utc string required
 orders.order_paid_by_cheque.v1 payment_id string required
 orders.order_paid_by_cheque.v1 presentation integer required
 orders.order_paid_by_cheque.v1 tenant_id string required
+orders.order_token_accepted.v1 $ object required
+orders.order_token_accepted.v1 accepted_at_utc string required
+orders.order_token_accepted.v1 order_id string required
+orders.order_token_accepted.v1 receipt_id string required
+orders.order_token_accepted.v1 tenant_id string required
 orders.order_token_moved.v1 $ object required
 orders.order_token_moved.v1 by_membership_id string required
 orders.order_token_moved.v1 moved_at_utc string required
@@ -1585,6 +1591,12 @@ orders.order_token_moved.v1 prior_token_kind string required
 orders.order_token_moved.v1 tenant_id string required
 orders.order_token_moved.v1 token_id string required
 orders.order_token_moved.v1 token_kind string required
+orders.order_token_refused.v1 $ object required
+orders.order_token_refused.v1 order_id string required
+orders.order_token_refused.v1 reason string required
+orders.order_token_refused.v1 receipt_id string required
+orders.order_token_refused.v1 refused_at_utc string required
+orders.order_token_refused.v1 tenant_id string required
 orders.receipt_cancelled.v1 $ object required
 orders.receipt_cancelled.v1 by_membership_id string required
 orders.receipt_cancelled.v1 cancelled_by_membership_id string optional

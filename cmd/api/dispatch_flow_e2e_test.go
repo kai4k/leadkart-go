@@ -142,6 +142,7 @@ func orderEventStackHandler(name string) bool {
 		dispatchsubscribers.HandlerOrderCancelled,
 		orderssubscribers.HandlerTakeChequeToken, orderssubscribers.HandlerReturnChequeToken,
 		orderssubscribers.HandlerOpenInvoiceReceivable,
+		orderssubscribers.HandlerAcceptTokenReceipt, orderssubscribers.HandlerHoldEarmark, orderssubscribers.HandlerReleaseEarmark,
 	}, name)
 }
 
@@ -282,7 +283,8 @@ func (b *busRecorder) packedOf(orderID string) int {
 // event ([orderEventStackHandler]): the two stock handlers, the dispatch saga's (a confirmed order reserves its
 // stock, a cancelled order releases it, and a dispatch request is decided by Orders and Inventory and settled on
 // the note), the cheque token (a cleared cheque line pays the order's token, a return memo gives it back) and the invoice's
-// money step (an issued invoice opens its receivable).
+// money step (an issued invoice opens its receivable and the held token is applied to it), and the token saga (a
+// receipt recorded for an order reaches the order, and the money side holds or releases it).
 // Nothing else happens on its own (no auto-invoice, no consignment note), so a test drives the invoice and the
 // note through the API. It is started once per pool.
 func startOrderEventStack(t *testing.T, pool *pgxpool.Pool) *fulfilmentStack {

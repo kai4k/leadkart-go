@@ -192,12 +192,32 @@ type OrderDto struct {
 	// single read (and the order write answers) once the order is invoiced, to a caller holding
 	// orders.invoices.read; absent from the list.
 	Receivable *OrderReceivableDto `json:"receivable,omitzero"`
+	// Token is the money that pays the order's token: present on the single read (and the order write answers) to a
+	// caller holding orders.payments.read, once a token receipt was recorded for the order or a cheque line paid it;
+	// absent from the list.
+	Token *OrderTokenDto `json:"token,omitzero"`
 	// CreditTermsDays is the credit terms the order was confirmed under; CreditOverride is set when it
 	// was confirmed past a credit hold; CreditWarnings is on a confirm answer only, when the company
 	// warns instead of blocking.
 	CreditTermsDays *int               `json:"credit_terms_days,omitzero"`
 	CreditOverride  *CreditOverrideDto `json:"credit_override,omitzero"`
 	CreditWarnings  []string           `json:"credit_warnings,omitzero"`
+}
+
+// OrderTokenDto is the money that pays an order's token: a receipt earmarked to the order (the token saga) or a cleared
+// cheque line's payment. Earmark is the receipt's (pending: the order has not answered; held; applied: set against the
+// invoice; released); Applying is true while the order is invoiced and the receipt still held; Stalled is true when a
+// pending receipt or an application has waited past the saga's stall time. AmountPaise is the token's money from the
+// receipt or the payment rows (0 for a cheque line the bank took back).
+type OrderTokenDto struct {
+	Kind        string `json:"kind"`
+	ReceiptID   string `json:"receipt_id,omitzero"`
+	PaymentID   string `json:"payment_id,omitzero"`
+	Number      string `json:"number"`
+	AmountPaise int64  `json:"amount_paise"`
+	Earmark     string `json:"earmark,omitzero"`
+	Applying    bool   `json:"applying"`
+	Stalled     bool   `json:"stalled"`
 }
 
 // OrderReceivableDto is an order's invoice receivable on the order: outstanding = billed − net

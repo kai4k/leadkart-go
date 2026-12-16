@@ -556,6 +556,11 @@ func handlePackOrder(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
+		// the operator's person when staff pack inside the company's operator scope: the auto-invoice's issuer
+		_, operator, ok := creditAuthor(w, r)
+		if !ok {
+			return
+		}
 		var req PackOrderRequest
 		if !decode(w, r, &req) {
 			return
@@ -566,6 +571,7 @@ func handlePackOrder(log *slog.Logger, a app.Application) http.Handler {
 		err := a.Commands.PackOrder.Handle(r.Context(), command.PackOrderCommand{
 			TenantID: tid, OrderID: id, CarrierName: req.CarrierName, BoxCount: req.BoxCount,
 			WeightGrams: req.WeightGrams, ExpectedDeliveryAt: req.ExpectedDeliveryAt, PackedByMembership: actor,
+			PackedByOperatorPersonID: operator,
 		})
 		writeOrderResult(w, log, r, a, tid, id, "pack order", err)
 	})

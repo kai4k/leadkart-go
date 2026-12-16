@@ -117,6 +117,8 @@ type Queries struct {
 	PricingRules query.PricingRulesHandler
 	// OrderReceivable is what an order's invoice owes, from the receivables projection.
 	OrderReceivable query.OrderReceivableHandler
+	// OrderToken is the money that pays an order's token (a token receipt and its earmark, or a cheque line).
+	OrderToken query.OrderTokenHandler
 	// ListWriteOffsByOrder is an order's write-offs, oldest first.
 	ListWriteOffsByOrder query.ListWriteOffsByOrderHandler
 	// ListReceivables is what customers owe, oldest due date first; GetReceivable is one invoice's

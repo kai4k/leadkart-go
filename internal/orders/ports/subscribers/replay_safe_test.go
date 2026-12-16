@@ -53,14 +53,30 @@ func TestChequeTokenHandlers_AreReplaySafe(t *testing.T) {
 	require.Empty(t, subscribers.ChequeTokenHandlers(nil))
 }
 
-// Apply credit plan 2 T3: the invoice's money step is not replay-safe yet (Task 7 adds the held token's application and
-// its ordering guard to it).
-func TestInvoiceReceivableHandlers_AreNotReplaySafe(t *testing.T) {
+// Apply credit plan 2 T7 (Task 3 review M2): the invoice's money step is replay-safe once the held token's application
+// is guarded by the receipt's earmark (only a held receipt is applied, under its row lock), so a dead-lettered
+// orders.invoice_issued.v1 replays by itself and the exposure's bounded window closes.
+func TestInvoiceReceivableHandlers_AreReplaySafe(t *testing.T) {
 	t.Parallel()
 	handlers := subscribers.InvoiceReceivableHandlers(&subscribers.InvoiceReceivableSubscriber{})
 
-	require.Len(t, handlers, 1)
-	require.Empty(t, messaging.ReplaySafeHandlerNames(handlers))
+	require.Equal(t, []string{subscribers.HandlerOpenInvoiceReceivable}, messaging.ReplaySafeHandlerNames(handlers))
 	require.Equal(t, "orders.subscribers.OpenInvoiceReceivable", subscribers.HandlerOpenInvoiceReceivable)
 	require.Empty(t, subscribers.InvoiceReceivableHandlers(nil))
+}
+
+// Apply credit plan 2 T7: the token saga's three handlers are replay-safe: the order takes only a pending receipt and
+// answers accepted again for the ref it holds; the money side holds only a pending receipt, applies only a held one and
+// releases only a pending one, each under its row lock.
+func TestTokenSagaHandlers_AreReplaySafe(t *testing.T) {
+	t.Parallel()
+	handlers := subscribers.TokenSagaHandlers(&subscribers.TokenSagaSubscriber{})
+
+	require.ElementsMatch(t,
+		[]string{subscribers.HandlerAcceptTokenReceipt, subscribers.HandlerHoldEarmark, subscribers.HandlerReleaseEarmark},
+		messaging.ReplaySafeHandlerNames(handlers))
+	require.Equal(t, "orders.subscribers.AcceptTokenReceipt", subscribers.HandlerAcceptTokenReceipt)
+	require.Equal(t, "orders.subscribers.HoldEarmark", subscribers.HandlerHoldEarmark)
+	require.Equal(t, "orders.subscribers.ReleaseEarmark", subscribers.HandlerReleaseEarmark)
+	require.Empty(t, subscribers.TokenSagaHandlers(nil))
 }

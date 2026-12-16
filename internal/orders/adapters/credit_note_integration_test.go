@@ -74,7 +74,7 @@ func seedInvoiceGraph(t *testing.T, tx *pg.Transactor, tid tenant.ID, actor memb
 		return invoices.Add(ctx, inv)
 	}))
 	// the invoice's money step, as orders.invoice_issued.v1 runs it: its receivable opens under the customer's money lock
-	require.NoError(t, command.NewOpenInvoiceReceivableHandler(tx, adapters.NewCustomerAccountRepository(ordersPool(t), tx), adapters.NewReceivableStore(ordersPool(t), tx)).
+	require.NoError(t, command.NewOpenInvoiceReceivableHandler(tx, adapters.NewCustomerAccountRepository(ordersPool(t), tx), adapters.NewReceivableStore(ordersPool(t), tx), tokenMoney(ordersPool(t), tx)).
 		Handle(ctx, command.OpenInvoiceReceivableCommand{TenantID: tid, InvoiceID: invID, OrderID: o.ID(), CustomerLeadID: o.CustomerLeadID().String()}))
 	return invID
 }

@@ -128,22 +128,29 @@ func (f *fakeReceivables) RefreshReceivable(_ context.Context, _ tenant.ID, oid 
 }
 
 // Plan 2 T3: the invoice's money step takes the customer's money lock, then recomputes the receivable; a malformed event
-// (no customer) is refused before any lock.
+// (no customer, or an invoice that is not there) is refused before any lock.
 func TestOpenInvoiceReceivable_LocksTheCustomerBeforeTheRefresh(t *testing.T) {
 	t.Parallel()
+	r := newTokenRig(t)
+	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(o *order.Order) (bool, error) {
+		return true, o.RecordTokenPayment(r.by, now())
+	}))
+	inv := r.issue(t, invoice.Issuer{MembershipID: r.by})
 	money := &fakeMoneyLock{}
 	recv := &fakeReceivables{money: money}
-	h := command.NewOpenInvoiceReceivableHandler(fakeUoW{}, money, recv)
-	tid, oid, lead := tenant.ID(uuid.NewString()), order.ID(uuid.NewString()), uuid.NewString()
-	cmd := command.OpenInvoiceReceivableCommand{TenantID: tid, InvoiceID: invoice.ID(uuid.NewString()), OrderID: oid, CustomerLeadID: lead}
+	h := command.NewOpenInvoiceReceivableHandler(fakeUoW{}, money, recv, r.tokens())
+	cmd := command.OpenInvoiceReceivableCommand{TenantID: r.tid, InvoiceID: inv, OrderID: r.orderID, CustomerLeadID: r.lead}
 	require.NoError(t, h.Handle(t.Context(), cmd))
-	require.Equal(t, []string{lead}, money.locked)
-	require.Equal(t, []order.ID{oid}, recv.refreshed)
+	require.Equal(t, []string{r.lead}, money.locked)
+	require.Equal(t, []order.ID{r.orderID}, recv.refreshed)
 	require.Zero(t, recv.unlocked, "the refresh ran under the lock")
 
 	bad := cmd
 	bad.CustomerLeadID = ""
 	require.ErrorIs(t, h.Handle(t.Context(), bad), invoice.ErrInvalid)
+	missing := cmd
+	missing.InvoiceID = invoice.ID(uuid.NewString())
+	require.ErrorIs(t, h.Handle(t.Context(), missing), invoice.ErrNotFound)
 	require.Len(t, money.locked, 1, "a malformed event takes no lock")
 }
 

@@ -47,8 +47,7 @@ func (h *AutoInvoiceSubscriber) Handle(ctx context.Context, evt *integrationeven
 		TenantID:           tenant.ID(evt.TenantIDClaim.String()),
 		OrderID:            order.ID(evt.OrderID),
 		IssuedByMembership: membership.ID(evt.PackedByMembershipID),
-		// the event carries the packer's membership only (an operator's synthetic one included): the issuer pair names it
-		Author: invoice.Issuer{MembershipID: membership.ID(evt.PackedByMembershipID)},
+		Author:             packer(evt),
 	})
 	switch {
 	case err == nil:
@@ -68,4 +67,13 @@ func (h *AutoInvoiceSubscriber) Handle(ctx context.Context, evt *integrationeven
 	default:
 		return fmt.Errorf("orders auto-invoice: %w", err)
 	}
+}
+
+// packer is the invoice's issuer pair from the pack: LeadKart's operator person when staff packed inside the company's
+// operator scope (their membership is the session's synthetic one), else the member who packed.
+func packer(evt *integrationevents.OrderPackedV1) invoice.Issuer {
+	if evt.PackedByOperatorPersonID != "" {
+		return invoice.Issuer{OperatorPersonID: evt.PackedByOperatorPersonID}
+	}
+	return invoice.Issuer{MembershipID: membership.ID(evt.PackedByMembershipID)}
 }

@@ -15,6 +15,7 @@ import (
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	ordersjobs "github.com/leadkart/leadkart-go/internal/orders/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	orderssubscribers "github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
@@ -33,7 +34,10 @@ import (
 //	inventory.order_stock_ship_refused.v1 → the order back to invoiced
 //	orders.order_paid_by_cheque.v1    → a waiting order takes the cleared cheque line as its token
 //	orders.cheque_payment_returned.v1 → the order gives back the token that line paid
-//	orders.invoice_issued.v1          → the invoice's receivable opens under the customer's money lock
+//	orders.invoice_issued.v1          → the invoice's receivable opens under the customer's money lock; the held token applies
+//	orders.receipt_recorded.v1        → a receipt for an order reaches the order (accepted or refused)
+//	orders.order_token_accepted.v1    → the receipt is held for the order (applied when its invoice owes)
+//	orders.order_token_refused.v1     → the receipt is released with the reason
 func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
 	ordersOrderRepo := ordersadapters.NewOrderRepository(pool, tx)
@@ -95,17 +99,33 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 		orderscommand.NewReturnChequeTokenHandler(tx, ordersOrderRepo, ordersPayments, time.Now))
 
 	// An issued invoice opens its receivable by event, in a money transaction under the customer's money lock (apply credit
-	// plan 2 T3): the issue holds only its order's lock.
+	// plan 2 T3: the issue holds only its order's lock), and the order's held token is applied to it there (T7). The token
+	// saga (T7): a receipt recorded for an order reaches the order, which takes it as its token or refuses it in its own
+	// transaction; the money side holds or releases it in its own.
+	ordersReceipts := ordersadapters.NewReceiptRepository(pool, tx)
+	ordersTokens := orderscommand.TokenMoney{
+		Receipts: ordersReceipts, Applications: ordersadapters.NewCreditApplicationRepository(pool, tx),
+		Balances: ordersadapters.NewCreditBalances(pool, tx), Invoices: ordersInvoiceRepo, Terms: ordersPolicyReplica, Now: time.Now,
+		NewApplicationID: func() creditapplication.ID { return creditapplication.ID(ids.NewV7().String()) },
+	}
 	ordersInvoiceReceivableSub := orderssubscribers.NewInvoiceReceivableSubscriber(
-		orderscommand.NewOpenInvoiceReceivableHandler(tx, ordersAccounts, ordersadapters.NewReceivableStore(pool, tx)))
+		orderscommand.NewOpenInvoiceReceivableHandler(tx, ordersAccounts, ordersadapters.NewReceivableStore(pool, tx), ordersTokens))
+	ordersTokenSagaSub := orderssubscribers.NewTokenSagaSubscriber(
+		orderscommand.NewAcceptTokenReceiptHandler(tx, ordersOrderRepo, ordersReceipts, ordersadapters.NewOutboxEnqueuer(), time.Now),
+		orderscommand.NewHoldEarmarkHandler(tx, ordersAccounts, ordersTokens),
+		orderscommand.NewReleaseEarmarkHandler(tx, ordersAccounts, ordersReceipts, time.Now))
 
 	// Orders: the receivable scan raises the due-soon and overdue alerts (design invoice-due-dates).
 	if err := river.AddWorkerSafely(workers, ordersjobs.NewReceivableScanWorker(ordersadapters.NewReceivableScanRepository(pool, tx), ordersPolicyReplica, logger, time.Now)); err != nil {
 		return moduleWiring{}, fmt.Errorf("register orders receivable scan worker: %w", err)
 	}
+	handlers := orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub, ordersHeldRowsReleasedSub)
+	handlers = append(handlers, orderssubscribers.DispatchSagaHandlers(ordersDispatchSagaSub)...)
+	handlers = append(handlers, orderssubscribers.ChequeTokenHandlers(ordersChequeTokenSub)...)
+	handlers = append(handlers, orderssubscribers.InvoiceReceivableHandlers(ordersInvoiceReceivableSub)...)
+	handlers = append(handlers, orderssubscribers.TokenSagaHandlers(ordersTokenSagaSub)...)
 	return moduleWiring{
-		handlers: append(append(append(orderssubscribers.Handlers(ordersAutoInvoiceSub, ordersConsignmentCreatedSub, ordersConsignmentDeliveredSub, ordersCancelCompensationSub, ordersPolicyChangedSub, ordersHeldRowsReleasedSub),
-			orderssubscribers.DispatchSagaHandlers(ordersDispatchSagaSub)...), orderssubscribers.ChequeTokenHandlers(ordersChequeTokenSub)...), orderssubscribers.InvoiceReceivableHandlers(ordersInvoiceReceivableSub)...),
+		handlers:  handlers,
 		periodics: []*river.PeriodicJob{ordersjobs.ReceivableScanPeriodicJob()},
 	}, nil
 }

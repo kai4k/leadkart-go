@@ -51,6 +51,7 @@ import (
 	inventorysubscribers "github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 	orderssubscribers "github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
@@ -168,9 +169,21 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	handlers = append(handlers, dispatchsubscribers.DispatchOutcomeHandlers(dispatchOutcome)...)
 	handlers = append(handlers, orderssubscribers.DispatchSagaHandlers(ordersSaga)...)
 	handlers = append(handlers, orderssubscribers.ChequeTokenHandlers(chequeToken)...)
-	// The invoice's money step: an issued invoice opens its receivable under the customer's money lock (apply credit plan 2 T3).
+	// The invoice's money step: an issued invoice opens its receivable under the customer's money lock (apply credit plan 2
+	// T3) and the order's held token is applied to it (T7). The token saga (T7): a receipt recorded for an order reaches the
+	// order, and the money side holds or releases it on the answer.
+	accounts, receipts := ordersadapters.NewCustomerAccountRepository(pool, tx), ordersadapters.NewReceiptRepository(pool, tx)
+	tokens := orderscommand.TokenMoney{
+		Receipts: receipts, Applications: ordersadapters.NewCreditApplicationRepository(pool, tx), Balances: ordersadapters.NewCreditBalances(pool, tx),
+		Invoices: ordersadapters.NewInvoiceRepository(pool, tx), Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx), Now: time.Now,
+		NewApplicationID: func() creditapplication.ID { return creditapplication.ID(ids.NewV7().String()) },
+	}
 	handlers = append(handlers, orderssubscribers.InvoiceReceivableHandlers(orderssubscribers.NewInvoiceReceivableSubscriber(
-		orderscommand.NewOpenInvoiceReceivableHandler(tx, ordersadapters.NewCustomerAccountRepository(pool, tx), ordersadapters.NewReceivableStore(pool, tx))))...)
+		orderscommand.NewOpenInvoiceReceivableHandler(tx, accounts, ordersadapters.NewReceivableStore(pool, tx), tokens)))...)
+	handlers = append(handlers, orderssubscribers.TokenSagaHandlers(orderssubscribers.NewTokenSagaSubscriber(
+		orderscommand.NewAcceptTokenReceiptHandler(tx, orderRepo, receipts, ordersadapters.NewOutboxEnqueuer(), time.Now),
+		orderscommand.NewHoldEarmarkHandler(tx, accounts, tokens),
+		orderscommand.NewReleaseEarmarkHandler(tx, accounts, receipts, time.Now)))...)
 	handlers = append(handlers, orderssubscribers.Handlers(
 		orderssubscribers.NewAutoInvoiceSubscriber(invoiceOrder),
 		orderssubscribers.NewConsignmentCreatedSubscriber(attach, log), nil, nil, nil, nil)...)

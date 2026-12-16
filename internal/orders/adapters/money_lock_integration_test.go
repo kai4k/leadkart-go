@@ -138,6 +138,13 @@ func (b moneyBooks) invoiced(lead string) (*order.Order, *invoice.Invoice) {
 func (b moneyBooks) invoicedAt(lead string, issuedAt time.Time) (*order.Order, *invoice.Invoice) {
 	b.t.Helper()
 	o := b.newOrder(lead, b.tokenPaid, b.confirmed, b.packed)
+	return o, b.issue(o, issuedAt, invoice.Issuer{MembershipID: b.actor})
+}
+
+// issue stores the invoice of the packed order o, issued at issuedAt by issuer, and moves the order to invoiced, as the
+// issue does (no receivable yet).
+func (b moneyBooks) issue(o *order.Order, issuedAt time.Time, issuer invoice.Issuer) *invoice.Invoice {
+	b.t.Helper()
 	var inv *invoice.Invoice
 	require.NoError(b.t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		num, err := adapters.NewInvoiceNumberAllocator(b.pool).Allocate(ctx, b.tid, invoicenumber.FromDate(nowUTC()), invoicenumber.KindInvoice)
@@ -148,7 +155,7 @@ func (b moneyBooks) invoicedAt(lead string, issuedAt time.Time) (*order.Order, *
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 			ID: invoice.ID(uuid.NewString()), TenantID: b.tid, OrderID: o.ID(), Number: num,
 			LineItems: o.ConfirmedItems(), TaxBasis: o.TaxBasis(), Totals: o.Totals(),
-			IssuedAt: issuedAt, Issuer: invoice.Issuer{MembershipID: b.actor}, TaxRule: gsttax.Sales{},
+			IssuedAt: issuedAt, Issuer: issuer, TaxRule: gsttax.Sales{},
 		}); err != nil {
 			return err
 		}
@@ -159,15 +166,14 @@ func (b moneyBooks) invoicedAt(lead string, issuedAt time.Time) (*order.Order, *
 			return true, x.AttachInvoice(inv.ID().String(), b.actor, nowUTC())
 		})
 	}))
-	return o, inv
+	return inv
 }
 
 // openReceivable runs the invoice's money step, as orders.invoice_issued.v1 does.
 func (b moneyBooks) openReceivable(uow pg.UnitOfWork, o *order.Order, inv *invoice.Invoice) error {
-	return command.NewOpenInvoiceReceivableHandler(uow, b.accounts(), adapters.NewReceivableStore(b.pool, b.tx)).
+	return command.NewOpenInvoiceReceivableHandler(uow, b.accounts(), adapters.NewReceivableStore(b.pool, b.tx), tokenMoney(b.pool, b.tx)).
 		Handle(b.ctx, command.OpenInvoiceReceivableCommand{
 			TenantID: b.tid, InvoiceID: inv.ID(), OrderID: o.ID(), CustomerLeadID: o.CustomerLeadID().String(),
-			IssuedAt: inv.IssuedAt(), Author: inv.Issuer(),
 		})
 }
 
@@ -441,7 +447,7 @@ func TestMoneyLock_ConfirmAndRefundOfOneCustomerNeverDeadlock(t *testing.T) {
 			o := b.newOrder(lead, b.tokenPaid)
 			confirm := func(uow pg.UnitOfWork) error {
 				_, err := command.NewConfirmOrderHandler(uow, adapters.NewOrderRepository(b.pool, b.tx), adapters.NewQuotationRepository(b.pool, b.tx),
-					adapters.NewPaymentRepository(b.pool, b.tx), adapters.NewOutboxEnqueuer(), b.accounts(), b.accounts(), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now).
+					adapters.NewPaymentRepository(b.pool, b.tx), b.receipts(), adapters.NewOutboxEnqueuer(), b.accounts(), b.accounts(), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now).
 					Handle(b.ctx, command.ConfirmOrderCommand{TenantID: b.tid, OrderID: o.ID(), ConfirmedByMembership: b.actor})
 				return err
 			}
@@ -465,6 +471,68 @@ func TestMoneyLock_ConfirmAndRefundOfOneCustomerNeverDeadlock(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, paid, 1)
 			require.Equal(t, payment.KindRefund, paid[0].Kind())
+		})
+	}
+}
+
+// R1/R3 (plan 2 T7): a confirm (O, then P for its credit gate) and a token receipt (P, its insert naming the order
+// through the foreign key, which takes KEY SHARE on the order's row) of one customer queue on P and both commit,
+// whichever holds first; 40P01 never.
+//
+//   - The receipt holds P and the KEY SHARE on order A it names; the order moves on (another transaction takes A for NO
+//     KEY UPDATE, as every order writer does, and records its token), then the confirm takes A's row lock without waiting
+//     for the KEY SHARE and queues on P.
+//   - The confirm holds O (order A) and P; a token receipt for the customer's order B (a receipt for A is refused
+//     before any lock: A is past its token) queues on P.
+func TestMoneyLock_ConfirmAndTokenReceiptOfOneCustomerNeverDeadlock(t *testing.T) {
+	for _, receiptFirst := range []bool{true, false} {
+		name := map[bool]string{true: "the token receipt holds P", false: "the confirm holds O and P"}[receiptFirst]
+		// arch-test:serial — the two writers of one pair, one after the other: each holds a lock on the shared container while RequireQueued watches it
+		t.Run(name, func(t *testing.T) {
+			b := newMoneyBooks(t)
+			storeCreditPolicy(t, b.tx, b.tid, 100_000_000)
+			lead := uuid.NewString()
+			orders := adapters.NewOrderRepository(b.pool, b.tx)
+			a := b.newOrder(lead)
+			tokenFor := a
+			if !receiptFirst {
+				require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+					return orders.UpdateByID(ctx, b.tid, a.ID(), func(o *order.Order) (bool, error) { return true, b.tokenPaid(o) })
+				}))
+				tokenFor = b.newOrder(lead)
+			}
+			confirm := func(uow pg.UnitOfWork) error {
+				_, err := command.NewConfirmOrderHandler(uow, orders, adapters.NewQuotationRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx),
+					b.receipts(), adapters.NewOutboxEnqueuer(), b.accounts(), b.accounts(), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now).
+					Handle(b.ctx, command.ConfirmOrderCommand{TenantID: b.tid, OrderID: a.ID(), ConfirmedByMembership: b.actor})
+				return err
+			}
+			record := func(uow pg.UnitOfWork) error {
+				_, err := b.recordReceiptOn(uow).Handle(b.ctx, command.RecordReceiptCommand{TenantID: b.tid, By: b.actor, CustomerLeadID: lead,
+					AmountPaise: 5_000, Method: string(payment.MethodUPI), OrderID: tokenFor.ID().String()})
+				return err
+			}
+			var queued, e1, e2 error
+			if receiptFirst {
+				queued, e1, e2 = pair(t, b, advisoryWait, record, func() error {
+					// the order moves on under the receipt's KEY SHARE: its row lock (FOR NO KEY UPDATE) never waits for it
+					if err := b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+						return orders.UpdateByID(ctx, b.tid, a.ID(), func(o *order.Order) (bool, error) { return true, b.tokenPaid(o) })
+					}); err != nil {
+						return err
+					}
+					return confirm(b.tx)
+				})
+			} else {
+				queued, e1, e2 = pair(t, b, advisoryWait, confirm, func() error { return record(b.tx) })
+			}
+			requireQueuedNoDeadlock(t, queued, e1, e2)
+			got, err := orders.GetByID(b.ctx, b.tid, a.ID())
+			require.NoError(t, err)
+			require.Equal(t, order.StateConfirmed, got.State())
+			ids, err := b.receipts().ListEarmarkedByOrder(b.ctx, b.tid, tokenFor.ID().String())
+			require.NoError(t, err)
+			require.Len(t, ids, 1, "the token receipt is saved pending")
 		})
 	}
 }

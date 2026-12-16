@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication/creditapplicationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt/receipttest"
@@ -56,7 +57,7 @@ func day(s string) time.Time {
 var businessDay = day("2026-06-01")
 
 func (b *creditBooks) recordReceipt() command.RecordReceiptHandler {
-	return command.NewRecordReceiptHandler(fakeUoW{}, b.money, b.receipts, b.apps, b.balances, b.numbers, fakeTerms{days: 30, offset: 330}, now,
+	return command.NewRecordReceiptHandler(fakeUoW{}, b.money, ordertest.NewFakeRepository(), b.receipts, b.apps, b.balances, b.numbers, fakeTerms{days: 30, offset: 330}, now,
 		func() receipt.ID { return receipt.ID(uuid.NewString()) }, func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) })
 }
 

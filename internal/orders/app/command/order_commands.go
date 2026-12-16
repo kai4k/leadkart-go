@@ -137,6 +137,7 @@ type ConfirmOrderHandler struct {
 	orders     order.Repository
 	quotations quotation.Repository
 	payments   payment.Repository
+	held       HeldTokenReader
 	enqueuer   OutboxEnqueuer
 	accounts   customeraccount.Repository
 	exposure   customeraccount.ExposureReader
@@ -144,19 +145,24 @@ type ConfirmOrderHandler struct {
 	now        func() time.Time
 }
 
-// NewConfirmOrderHandler wires the handler. payments answers what this order has already been paid:
-// the gate judges only the part still unpaid (RCV-I5).
+// HeldTokenReader answers the money an order holds as its token: the sum of its held token receipts (the token saga).
+type HeldTokenReader interface {
+	GetHeldPaiseOfOrder(ctx context.Context, tenantID tenant.ID, orderID string) (int64, error)
+}
+
+// NewConfirmOrderHandler wires the handler. payments answers what this order has already been paid and held the
+// token receipts it holds: the gate judges only the part still unpaid (RCV-I5, F22).
 func NewConfirmOrderHandler(
-	uow pg.UnitOfWork, orders order.Repository, quotations quotation.Repository, payments payment.Repository, enqueuer OutboxEnqueuer,
+	uow pg.UnitOfWork, orders order.Repository, quotations quotation.Repository, payments payment.Repository, held HeldTokenReader, enqueuer OutboxEnqueuer,
 	accounts customeraccount.Repository, exposure customeraccount.ExposureReader, rules CreditRulesReader, now func() time.Time,
 ) ConfirmOrderHandler {
-	if accounts == nil || exposure == nil || rules == nil || quotations == nil || payments == nil {
-		panic("command: NewConfirmOrderHandler needs the quotations, the payments, the customer accounts, the exposure reader and the credit rules")
+	if accounts == nil || exposure == nil || rules == nil || quotations == nil || payments == nil || held == nil {
+		panic("command: NewConfirmOrderHandler needs the quotations, the payments, the held tokens, the customer accounts, the exposure reader and the credit rules")
 	}
 	if now == nil {
 		panic("NewConfirmOrderHandler requires a clock")
 	}
-	return ConfirmOrderHandler{uow: uow, orders: orders, quotations: quotations, payments: payments, enqueuer: enqueuer, accounts: accounts, exposure: exposure, rules: rules, now: now}
+	return ConfirmOrderHandler{uow: uow, orders: orders, quotations: quotations, payments: payments, held: held, enqueuer: enqueuer, accounts: accounts, exposure: exposure, rules: rules, now: now}
 }
 
 // Handle runs the credit gate, advances to confirmed and enqueues OrderConfirmedV1 in one tx.
@@ -262,13 +268,19 @@ func (h ConfirmOrderHandler) resolveTerms(ctx context.Context, cmd ConfirmOrderC
 }
 
 // unpaid is the credit this order asks for: what is still unpaid of it (an advance or a token is no
-// credit), read under the order's row lock, as the other unbilled orders are judged net of their payments.
+// credit), read under the order's row lock and the customer's money lock, as the other unbilled orders are judged net
+// of their payments: the order's total less its net payments and less the token receipts it holds (F22). The token is
+// counted from the receipts (held), never from the order's token ref, which names money but not that it is still there.
 func (h ConfirmOrderHandler) unpaid(ctx context.Context, tid tenant.ID, o *order.Order) (int64, error) {
 	paid, err := h.payments.ListByOrder(ctx, tid, o.ID())
 	if err != nil {
 		return 0, fmt.Errorf("read the order's payments: %w", err)
 	}
-	return max(o.GrandTotalPaise()-payment.NetPaise(paid), 0), nil
+	held, err := h.held.GetHeldPaiseOfOrder(ctx, tid, o.ID().String())
+	if err != nil {
+		return 0, fmt.Errorf("read the order's held token: %w", err)
+	}
+	return max(o.GrandTotalPaise()-payment.NetPaise(paid)-held, 0), nil
 }
 
 // quotedTerms is the credit terms the order's approved quotation asked for (nil = none asked).
@@ -322,6 +334,9 @@ type PackOrderCommand struct {
 	WeightGrams        int64
 	ExpectedDeliveryAt *time.Time
 	PackedByMembership membership.ID
+	// PackedByOperatorPersonID is LeadKart's operator person when staff pack inside the company's operator scope (their
+	// membership is the session's synthetic one), else "". The auto-invoice names them as the invoice's issuer.
+	PackedByOperatorPersonID string
 }
 
 // PackOrderHandler runs the pack flow (confirmed → packed) + emits
@@ -397,15 +412,16 @@ func (h PackOrderHandler) Handle(ctx context.Context, cmd PackOrderCommand) erro
 			return fmt.Errorf("pack: tenant id: %w", err)
 		}
 		return h.enqueuer.EnqueueInTx(ctx, integrationevents.OrderPackedV1{
-			OrderID:               cmd.OrderID.String(),
-			TenantIDClaim:         tid,
-			CustomerLeadID:        customerLead,
-			BoxCount:              cmd.BoxCount,
-			WeightGrams:           cmd.WeightGrams,
-			CarrierName:           cmd.CarrierName,
-			ExpectedDeliveryAtUTC: eta,
-			PackedAtUTC:           now,
-			PackedByMembershipID:  cmd.PackedByMembership.String(),
+			OrderID:                  cmd.OrderID.String(),
+			TenantIDClaim:            tid,
+			CustomerLeadID:           customerLead,
+			BoxCount:                 cmd.BoxCount,
+			WeightGrams:              cmd.WeightGrams,
+			CarrierName:              cmd.CarrierName,
+			ExpectedDeliveryAtUTC:    eta,
+			PackedAtUTC:              now,
+			PackedByMembershipID:     cmd.PackedByMembership.String(),
+			PackedByOperatorPersonID: cmd.PackedByOperatorPersonID,
 		})
 	})
 }
