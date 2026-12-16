@@ -7147,10 +7147,12 @@ paths:
         (UTR, cheque number) is the company's once when not empty (409 `payment_duplicate_reference`). `received_on`
         is required, not after the company's business day (422 `date_in_future` on `received_on`; malformed 400
         `invalid_date`). Ids (`customer_lead_id`, `order_id`, `applications[i].target_id`) that are no UUID are 422
-        `validation_failed` with `errors.<field> = [invalid_id]`. Scope first (F14): an `order_id` outside the caller's
-        lead scope is 404 `order_not_found`, a customer outside it 404 `lead_not_found`, before any 409 or 422.
-        Refusals: 404 `order_not_found`, `credit_target_not_found` (a line's target is not there, on
-        `errors["applications[i].target_id"]`); 409 `order_not_awaiting_token` (the order is past its token),
+        `validation_failed` with `errors.<field> = [invalid_id]`, the only 422 before the scope probe. Scope first (F14,
+        ADR 0075): once those ids parse, and before any other check of the body (a missing or malformed date included),
+        an `order_id` outside the caller's lead scope is 404 `order_not_found`, a customer outside it 404
+        `lead_not_found`, and a line's target that is not there or of a customer outside it 404
+        `credit_target_not_found` on `errors["applications[i].target_id"]`. Refusals: 404 `order_not_found`,
+        `credit_target_not_found`; 409 `order_not_awaiting_token` (the order is past its token),
         `payment_duplicate_reference`, `exceeds_outstanding`, `target_not_open`, `receivable_opening` (an invoice whose
         receivable opens a moment later: try again); 422 `not_same_party`, `applied_before_document`, `date_in_future`,
         `validation_failed` (`errors.applications = [not_allowed]` with an `order_id`, `errors.method`), a text past its
@@ -7259,7 +7261,8 @@ paths:
         `order_has_cheques_in_hand` with their list. Refusals: 404 `receipt_not_found` (not there, or outside the caller's
         lead scope, before any 409/422); 409 `already_cancelled`, `receipt_token_pending` (it still waits for its order's
         answer), `receipt_refunded` (money was refunded from it), `payment_duplicate_reference` (the refund's reference),
-        `receivable_opening`; 403 `permission_required` (a refund without the right to record payments). Answers 200 the
+        `receivable_opening`. The scope probe answers before any check of the body but its JSON (a malformed
+        `refund.refunded_on`, 400 `invalid_date`, included). Answers 200 the
         receipt as its GET to a holder of `orders.payments.read` who sees it, else 204. Gate `orders.payments.record`.
       x-required-permissions: [orders.payments.record]
       parameters:
@@ -7302,7 +7305,8 @@ paths:
         day (422 `date_in_future` on `refunded_on`) and not before the money was received (422
         `applied_before_document`). `method` is how it was paid back (a cheque included; never `order_transfer`, 422
         `validation_failed`). A refund is never edited: a wrong one is undone by its reversal. Unknown, or its customer
-        outside the caller's lead scope: 404 `receipt_not_found`, before any 409/422. Answers 201 `{id, number}`. Gate
+        outside the caller's lead scope: 404 `receipt_not_found`, before any check of the body but its JSON (a missing
+        or malformed `refunded_on` included) and any 409/422. Answers 201 `{id, number}`. Gate
         `orders.payments.record`.
       x-required-permissions: [orders.payments.record]
       parameters:
@@ -7378,16 +7382,18 @@ paths:
         (plan 1's vocabulary): more than the source holds 409 `exceeds_credit`; more than a target owes 409
         `exceeds_outstanding` (the write-off's 422 stays: its own route); a target that owes nothing 409 `target_not_open`;
         an invoice whose receivable opens a moment later 409 `receivable_opening`; the source or a target of another
-        customer 422 `not_same_party`; `applied_on` before the source's or a target's document date 422
+        customer the caller sees 422 `not_same_party`; `applied_on` before the source's or a target's document date 422
         `applied_before_document` (a receipt's `received_on`, an opening's `bill_date`, an invoice's business day of
         issue), after the business day 422 `date_in_future` (omitted it is the business day); the batch's shape (1 to
-        100 lines, distinct targets, each above 0) 422 `validation_failed`; an unknown source 404 `receipt_not_found` or
-        `credit_source_not_found`, an unknown target 404 `credit_target_not_found` on its line. A refused line names
-        itself: `errors["applications[i].<field>"] = [code]`. An id that is no UUID is 422 `validation_failed`
-        `[invalid_id]`. Scope first (F14): a `party_id` outside the caller's lead scope is 404 `lead_not_found`. A
-        refusal writes nothing. Answers 200 the source as its GET (a receipt `ReceiptDto`, an opening
-        `OpeningReceivableDto`, an invoice `ReceivableDetailDto`) to a holder of `orders.payments.read` who sees it, else
-        204. Gate `orders.payments.record`.
+        100 lines, distinct targets, each above 0) 422 `validation_failed`. A refused line names itself:
+        `errors["applications[i].<field>"] = [code]`. An id (`party_id`, `source_id`, `applications[i].target_id`) that
+        is no UUID is 422 `validation_failed` `[invalid_id]`, the only 422 before the scope probe. Scope first (F14,
+        ADR 0075): once those ids parse, and before any other check of the body (a malformed `applied_on` included), a
+        `party_id` outside the caller's lead scope is 404 `lead_not_found`; a source not there or of a customer outside
+        it 404 `credit_source_not_found` (a receipt, an opening or an invoice alike); a target not there or of a
+        customer outside it 404 `credit_target_not_found` on its line. A refusal writes nothing. Answers 200 the source
+        as its GET (a receipt `ReceiptDto`, an opening `OpeningReceivableDto`, an invoice `ReceivableDetailDto`) to a
+        holder of `orders.payments.read` who sees it, else 204. Gate `orders.payments.record`.
       x-required-permissions: [orders.payments.record]
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
@@ -7412,7 +7418,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
-        '404': { description: "`lead_not_found`, `receipt_not_found`, `credit_source_not_found`, `credit_target_not_found` (on its line)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: "`lead_not_found`, `credit_source_not_found`, `credit_target_not_found` (on its line)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`exceeds_credit`, `exceeds_outstanding`, `target_not_open`, `source_not_credit`, `receivable_opening`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`not_same_party`, `applied_before_document`, `date_in_future`, `validation_failed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -8132,6 +8138,8 @@ paths:
         cancel's settlement (by `orders.order_cancelled.v1`); the order's `cancellation` shows it pending, then
         settled (with `kept_paise` / `refunded_paise`) or failed (with `failure_reason`: the invoice is still reversed and
         the receipts released, only the money choice failed: act by hand).
+        An order outside the caller's lead scope is 404 `order_not_found` before a malformed `refund.refunded_on` (400
+        `invalid_date`) and any 409 or 422.
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
         - { $ref: '#/components/parameters/XCommandId' }

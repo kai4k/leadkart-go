@@ -375,7 +375,7 @@ func TestConfirmOrder_ConcurrentConfirmsOfOneCustomerRespectTheLimit(t *testing.
 	tid := tenant.ID(uuid.NewString())
 	actor := membership.ID(uuid.NewString())
 	lead := uuid.NewString()
-	const limit = 150_000 // one order is 100,800; two are 201,600
+	const limit = 100_000 // one order asks 69,500 (94,500 less its held token); two ask 139,000
 	storeCreditPolicy(t, tx, tid, limit)
 	orders := adapters.NewOrderRepository(pool, tx)
 	accounts := adapters.NewCustomerAccountRepository(pool, tx)
@@ -409,15 +409,15 @@ func TestConfirmOrder_ConcurrentConfirmsOfOneCustomerRespectTheLimit(t *testing.
 }
 
 // The gate judges what is still unpaid of the order, read in the confirm's own transaction: an order paid
-// in advance asks for no credit (RCV-I5). Unpaid, the 100,800 order breaks a 90,000 limit; paid in full
-// in advance, the same confirm goes through.
+// in advance asks for no credit (RCV-I5). Unpaid but for its held token, the 94,500 order asks 69,500 and breaks a
+// 60,000 limit; paid in full in advance (the rest by a cleared cheque), the same confirm goes through.
 func TestConfirmOrder_AnAdvanceIsNotCredit(t *testing.T) {
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid := tenant.ID(uuid.NewString())
 	actor := membership.ID(uuid.NewString())
 	lead := uuid.NewString()
-	storeCreditPolicy(t, tx, tid, 90_000)
+	storeCreditPolicy(t, tx, tid, 60_000)
 	orders := adapters.NewOrderRepository(pool, tx)
 	accounts := adapters.NewCustomerAccountRepository(pool, tx)
 	payments := adapters.NewPaymentRepository(pool, tx)
@@ -429,7 +429,7 @@ func TestConfirmOrder_AnAdvanceIsNotCredit(t *testing.T) {
 	var hold *command.CreditHoldError
 	require.ErrorAs(t, err, &hold, "unpaid, the order is over the limit")
 
-	addPayment(t, payments, tid, id.String(), payment.KindFull, 94_500, nowUTC()) // paid in advance by a cleared cheque
+	addPayment(t, payments, tid, id.String(), payment.KindFull, 94_500-tokenPaise, nowUTC()) // the rest paid in advance by a cleared cheque
 	_, err = confirm.Handle(ctx, command.ConfirmOrderCommand{TenantID: tid, OrderID: id, ConfirmedByMembership: actor})
 	require.NoError(t, err, "paid in advance, it asks for no credit")
 }

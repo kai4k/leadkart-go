@@ -124,7 +124,7 @@ func (s *ReceivableStore) ListOpen(ctx context.Context, tenantID tenant.ID, f qu
 				IssuedAt: pgconv.TimeFromPg(r.IssuedAt), DueOn: pgconv.TimeFromPgDate(r.DueOn),
 				BilledPaise: r.BilledPaise, ReceivedPaise: r.ReceivedPaise, CreditedPaise: r.CreditedPaise,
 				WrittenOffPaise: r.WrittenOffPaise, ChargesPaise: r.ChargesPaise, OutstandingPaise: r.OutstandingPaise, InChequesPaise: r.InChequesPaise,
-				CreditAppliedPaise: r.AppliedInPaise, AppliedOutPaise: r.AppliedOutPaise, CustomerCreditToApplyPaise: r.CustomerCreditToApplyPaise,
+				AppliedInPaise: r.AppliedInPaise, AppliedOutPaise: r.AppliedOutPaise, CustomerCreditToApplyPaise: r.CustomerCreditToApplyPaise,
 				LastRemindedAt: pgconv.TimePtrFromPg(r.LastRemindedAt),
 			})
 		}
@@ -162,7 +162,7 @@ func (s *ReceivableStore) Get(ctx context.Context, tenantID tenant.ID, invoiceID
 			IssuedAt: pgconv.TimeFromPg(r.IssuedAt), DueOn: pgconv.TimeFromPgDate(r.DueOn),
 			BilledPaise: r.BilledPaise, ReceivedPaise: r.ReceivedPaise, CreditedPaise: r.CreditedPaise,
 			WrittenOffPaise: r.WrittenOffPaise, ChargesPaise: r.ChargesPaise, OutstandingPaise: r.OutstandingPaise, InChequesPaise: r.InChequesPaise,
-			CreditAppliedPaise: r.AppliedInPaise, AppliedOutPaise: r.AppliedOutPaise, CustomerCreditToApplyPaise: r.CustomerCreditToApplyPaise,
+			AppliedInPaise: r.AppliedInPaise, AppliedOutPaise: r.AppliedOutPaise, CustomerCreditToApplyPaise: r.CustomerCreditToApplyPaise,
 			LastRemindedAt: pgconv.TimePtrFromPg(r.LastRemindedAt),
 		}
 		return nil
@@ -310,7 +310,7 @@ func (s *ReceivableStore) OpeningFigures(ctx context.Context, tenantID tenant.ID
 		if qerr != nil {
 			return fmt.Errorf("orders receivables: opening figures: %w", qerr)
 		}
-		out = query.OpeningFigures{ReceivedPaise: r.ReceivedPaise, OutstandingPaise: r.OutstandingPaise, CreditAppliedPaise: r.AppliedInPaise,
+		out = query.OpeningFigures{ReceivedPaise: r.ReceivedPaise, OutstandingPaise: r.OutstandingPaise, AppliedInPaise: r.AppliedInPaise,
 			AppliedOutPaise: r.AppliedOutPaise}
 		return nil
 	})

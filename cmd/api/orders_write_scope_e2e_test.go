@@ -84,6 +84,9 @@ func TestE2E_OrdersWrites_OutsideTheScopeAre404AndNeverRun(t *testing.T) {
 		{"pack", order("pack"), ordersports.PackOrderRequest{CarrierName: "c", BoxCount: 1, WeightGrams: 1}, unknownOrder, orderID, "order_not_found", nil},
 		{"invoice", order("invoice"), nil, unknownOrder, orderID, "order_not_found", nil},
 		{"cancel", order("cancel"), ordersports.CancelOrderRequest{Reason: "no"}, unknownOrder, orderID, "order_not_found", nil},
+		// the scope probe answers before a malformed refund date
+		{"cancel with a malformed refund date", order("cancel"), ordersports.CancelOrderRequest{Reason: "no",
+			Refund: &ordersports.RefundInstruction{Method: "upi", RefundedOn: "15-12-2026"}}, unknownOrder, orderID, "order_not_found", nil},
 		{"complete", order("complete"), nil, unknownOrder, orderID, "order_not_found", nil},
 		{"payments", order("payments"), ordersports.RecordPaymentRequest{Kind: "refund", Method: "upi", AmountPaise: 100}, unknownOrder, orderID, "order_not_found", nil},
 		{"credit-notes", order("credit-notes"), creditLine("r", 1), unknownOrder, orderID, "order_not_found", nil},

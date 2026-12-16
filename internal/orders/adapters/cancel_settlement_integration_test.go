@@ -435,23 +435,23 @@ func TestRefund_CappedOnRealBooks(t *testing.T) {
 	require.ErrorIs(t, b.cancelOrder(b.tx, o, order.MoneyKeepAsAdvance, nil), command.ErrReceivableOpening, "M4: the cancel waits for it too")
 	require.Equal(t, order.StateInvoiced, b.reload(o).State())
 	require.NoError(t, b.openReceivable(b.tx, o, inv))
-	b.clearedCheque(o, inv.GrandTotalPaise()+2_000)
+	b.clearedCheque(o, inv.GrandTotalPaise()-tokenPaise+2_000) // what it owes after its held token, and 2,000 more
 	require.ErrorIs(t, refund(2_001), creditapplication.ErrExceedsCredit)
 	require.NoError(t, refund(2_000))
 	require.Zero(t, b.receivableOf(inv.ID().String()).outstanding)
 }
 
-// payReference records a refund of amount on a new order of a new customer, by reference: another payment taking
-// a reference, under that customer's money lock as every payment writer does.
+// payReference takes a reference by another payment, as production can: on a new order of a new customer, a cheque of
+// amount clears, then a refund of it by reference goes through the refund's command (its customer's money lock, within
+// its cap).
 func (b moneyBooks) payReference(reference string, amount int64) {
 	b.t.Helper()
 	other := b.newOrder(uuid.NewString())
-	p, err := payment.New(payment.NewInput{ID: b.newPayID(), TenantID: b.tid, OrderID: other.ID(), Kind: payment.KindRefund, Method: payment.MethodNEFT,
-		AmountPaise: amount, ExternalReference: reference, ReceivedAt: nowUTC(), RecordedAt: nowUTC(), RecordedByMembership: b.actor})
+	b.clearedCheque(other, amount)
+	_, err := command.NewRecordPaymentHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx),
+		adapters.NewOrderMoney(b.pool, b.tx), time.Now, b.newPayID).Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: other.ID(),
+		Kind: string(payment.KindRefund), Method: string(payment.MethodNEFT), AmountPaise: amount, ExternalReference: reference, RecordedByMembership: b.actor})
 	require.NoError(b.t, err)
-	require.NoError(b.t, underOrderMoneyLock(b.t, b.tx, b.tid, other.ID().String(), func(ctx context.Context) error {
-		return adapters.NewPaymentRepository(b.pool, b.tx).Add(ctx, p)
-	}))
 }
 
 // Ruling C2 on real books. The cancel reads the refund's reference before any lock: one another payment has already is

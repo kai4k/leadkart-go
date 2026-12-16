@@ -39,7 +39,7 @@ func openingReceivableToDto(v query.OpeningReceivableView) OpeningReceivableDto 
 		ID: v.ID, CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, CustomerPhoneE164: v.CustomerPhoneE164,
 		Kind: v.Kind, Number: v.Number, BillDate: v.BillDate.Format(dateLayout), DueOn: v.DueOn.Format(dateLayout),
 		TermsDays: v.TermsDays, BillAmountPaise: v.BillAmountPaise, OpenPaise: v.OpenPaise, ReceivedPaise: v.ReceivedPaise,
-		AppliedInPaise: v.CreditAppliedPaise, AppliedOutPaise: v.AppliedOutPaise, OutstandingPaise: v.OutstandingPaise, Status: string(v.Status),
+		AppliedInPaise: v.AppliedInPaise, AppliedOutPaise: v.AppliedOutPaise, OutstandingPaise: v.OutstandingPaise, Status: string(v.Status),
 		DaysPastDue: v.DaysPastDue, Bucket: string(v.Bucket), ImportID: v.ImportID, CreatedAt: v.CreatedAt,
 		MissingFields: completeness.GapsOf(completeness.KindOpeningReceivable, v.MissingFields),
 	}

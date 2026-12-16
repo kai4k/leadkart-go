@@ -59,7 +59,7 @@ VALUES ($1, $2, $3, $4, current_date - 30, (date_trunc('month', current_date) + 
 }
 
 // TestE2E_Orders_QuoteToInvoiceLifecycle drives the full operator path:
-// quotation create → read → approve(+order) → token-payment → confirm → pack →
+// quotation create → read → approve(+order) → token receipt → confirm → pack →
 // invoice (gapless number) → invoice read → payments list, asserting status
 // codes, wire shapes, and the money math at each hop.
 func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {

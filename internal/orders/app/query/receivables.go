@@ -50,12 +50,12 @@ type ReceivableView struct {
 	WrittenOffPaise   int64
 	ChargesPaise      int64 // bounce charges owed on top of the bill (GOR-M14)
 	OutstandingPaise  int64
-	// CreditAppliedPaise is the customer credit applied to the document (its applied_in, the applications naming it
+	// AppliedInPaise is the customer credit applied to the document (the applications naming it
 	// as their target, net of reversals); AppliedOutPaise is the document's own credit used (its applied_out: an
 	// overpaid invoice or an opening credit as a source). OutstandingPaise is the stored outstanding, already net of
 	// both. CustomerCreditToApplyPaise is what stands to the customer's credit and is not yet applied
 	// (orders.customer_credit_to_apply_paise), read for each listed row and once for the single read.
-	CreditAppliedPaise         int64
+	AppliedInPaise             int64
 	AppliedOutPaise            int64
 	CustomerCreditToApplyPaise int64
 	InChequesPaise             int64

@@ -77,7 +77,7 @@ func TestCreditApplicationRepo_RefreshesSourceAndTargets(t *testing.T) {
 	require.ErrorIs(t, b.withoutMoneyLock(func(ctx context.Context) error { return b.applications().Add(ctx, apply) }), adapters.ErrMoneyLockNotHeld)
 	require.NoError(t, b.addApplications(lead, apply))
 	require.Equal(t, receivableColumns{appliedOut: 3_000, outstanding: -2_000}, b.receivableOf(opening))
-	require.Equal(t, receivableColumns{appliedIn: 3_000, outstanding: billed - 3_000}, b.receivableOf(inv.ID().String()))
+	require.Equal(t, receivableColumns{appliedIn: tokenPaise + 3_000, outstanding: billed - 3_000}, b.receivableOf(inv.ID().String()))
 
 	of, err := b.applications().GetByID(b.ctx, b.tid, apply.Applications()[0].ID())
 	require.NoError(t, err)
@@ -94,7 +94,7 @@ func TestCreditApplicationRepo_RefreshesSourceAndTargets(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, b.addApplications(lead, rev))
 	require.Equal(t, receivableColumns{outstanding: -5_000}, b.receivableOf(opening))
-	require.Equal(t, receivableColumns{outstanding: billed}, b.receivableOf(inv.ID().String()))
+	require.Equal(t, receivableColumns{appliedIn: tokenPaise, outstanding: billed}, b.receivableOf(inv.ID().String()))
 
 	reversed, err := b.applications().GetByID(b.ctx, b.tid, of.ID())
 	require.NoError(t, err)
@@ -113,7 +113,7 @@ func TestCreditApplicationRepo_RefreshesSourceAndTargets(t *testing.T) {
 	require.ErrorIs(t, b.addApplications(lead, again), creditapplication.ErrAlreadyReversed)
 	_, err = b.applications().GetByID(b.ctx, b.tid, again.Applications()[0].ID())
 	require.ErrorIs(t, err, creditapplication.ErrNotFound)
-	require.Equal(t, receivableColumns{outstanding: billed}, b.receivableOf(inv.ID().String()), "the refused write moved nothing")
+	require.Equal(t, receivableColumns{appliedIn: tokenPaise, outstanding: billed}, b.receivableOf(inv.ID().String()), "the refused write moved nothing")
 }
 
 // An invoice as the source: 1,000 of an invoice's credit applied to an opening of the same customer. The invoice's
@@ -129,9 +129,9 @@ func TestCreditApplicationRepo_InvoiceSourceMovesItsAppliedOut(t *testing.T) {
 	apply := b.batch(lead, creditapplication.SourceInvoice, inv.ID().String(),
 		creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: opening, AmountPaise: 1_000})
 	require.NoError(t, b.addApplications(lead, apply))
-	require.Equal(t, receivableColumns{appliedOut: 1_000, outstanding: billed + 1_000}, b.receivableOf(inv.ID().String()))
+	require.Equal(t, receivableColumns{appliedIn: tokenPaise, appliedOut: 1_000, outstanding: billed + 1_000}, b.receivableOf(inv.ID().String()))
 	require.Equal(t, receivableColumns{appliedIn: 1_000, outstanding: 49_000}, b.receivableOf(opening))
-	requireSingleReadAddsUp(t, b, inv.ID().String(), singleReadSettlement{appliedOut: 1_000, outstanding: billed + 1_000})
+	requireSingleReadAddsUp(t, b, inv.ID().String(), singleReadSettlement{appliedIn: tokenPaise, appliedOut: 1_000, outstanding: billed + 1_000})
 
 	of, err := b.applications().GetByID(b.ctx, b.tid, apply.Applications()[0].ID())
 	require.NoError(t, err)
@@ -139,7 +139,7 @@ func TestCreditApplicationRepo_InvoiceSourceMovesItsAppliedOut(t *testing.T) {
 		nowUTC().Add(time.Hour), creditapplication.ID(uuid.NewString()))
 	require.NoError(t, err)
 	require.NoError(t, b.addApplications(lead, rev))
-	require.Equal(t, receivableColumns{outstanding: billed}, b.receivableOf(inv.ID().String()))
+	require.Equal(t, receivableColumns{appliedIn: tokenPaise, outstanding: billed}, b.receivableOf(inv.ID().String()))
 	require.Equal(t, receivableColumns{outstanding: 50_000}, b.receivableOf(opening))
 }
 
@@ -164,7 +164,7 @@ func TestCreditApplicationRepo_ReceiptSourceRefreshesOnlyTargets(t *testing.T) {
 	require.Equal(t, 1, counts["RefreshReceivable"], "the invoice, by its order")
 	require.Equal(t, 1, counts["RefreshOpeningReceivable"], "the opening")
 	require.Zero(t, counts["MoneyLockHeld"], "the MoneyLocker's lock is known without pg_locks")
-	require.Equal(t, receivableColumns{appliedIn: 2_000, outstanding: billed - 2_000}, b.receivableOf(inv.ID().String()))
+	require.Equal(t, receivableColumns{appliedIn: tokenPaise + 2_000, outstanding: billed - 2_000}, b.receivableOf(inv.ID().String()))
 	require.Equal(t, receivableColumns{appliedIn: 1_000, outstanding: 49_000}, b.receivableOf(opening))
 }
 
@@ -183,9 +183,13 @@ func TestCreditApplicationRepo_OneOutboxRowPerBatch(t *testing.T) {
 		creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: o1, AmountPaise: 1_000})
 	require.NoError(t, b.addApplications(lead, apply))
 
-	applied := ordersOutboxOf[integrationevents.CreditAppliedV1](t, b.tid)
+	var applied []integrationevents.CreditAppliedV1
+	for _, e := range ordersOutboxOf[integrationevents.CreditAppliedV1](t, b.tid) {
+		if e.SourceID == rc.ID().String() { // the invoice's money step applied its held token in a write of its own
+			applied = append(applied, e)
+		}
+	}
 	require.Len(t, applied, 1, "one event per write")
-	require.Equal(t, rc.ID().String(), applied[0].SourceID)
 	require.Equal(t, lead, applied[0].CustomerLeadID)
 	var targets []string
 	for _, it := range applied[0].Items {
@@ -229,7 +233,7 @@ func TestBalances_DatesAndOnAccount(t *testing.T) {
 		return err
 	}))
 	require.Equal(t, map[creditapplication.DocRef]creditapplication.Balance{
-		refs[0]: {Ref: refs[0], PartyID: lead, DocumentDate: date(t, "2026-12-15"), OutstandingPaise: o.Totals().GrandTotalPaise},
+		refs[0]: {Ref: refs[0], PartyID: lead, DocumentDate: date(t, "2026-12-15"), OutstandingPaise: o.Totals().GrandTotalPaise - tokenPaise},
 		refs[1]: {Ref: refs[1], PartyID: lead, DocumentDate: date(t, "2026-04-10"), OutstandingPaise: 7_000},
 		refs[2]: {Ref: refs[2], PartyID: lead, DocumentDate: date(t, "2026-04-01"), OutstandingPaise: -2_000, OnAccount: true},
 		refs[6]: {Ref: refs[6], PartyID: lead, DocumentDate: date(t, "2026-12-15"), ReceivableOpening: true},

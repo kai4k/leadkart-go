@@ -13,7 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
@@ -21,7 +20,8 @@ import (
 )
 
 // The receipt reads (apply credit plan 2 Task 13): the receipts list and one receipt with its refunds and the outcome
-// of its cancel's order step, the order read's failed receipt effects, and the scope probes the credit writes run first.
+// of its cancel's order step, and the order read's failed receipt effects (the credit writes' scope probes:
+// credit_scope.go).
 // Every read is narrowed by the caller's lead scope (ADR 0075): outside it a receipt, an application or a refund is as
 // one that does not exist.
 
@@ -149,20 +149,19 @@ func (h ListReceiptsPageHandler) Handle(ctx context.Context, q ListReceiptsPageQ
 		return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
 	}
 	h.measure.record(ctx, "receipts", q.TenantID, q.Scope, restricted, len(leadIDs), started)
+	page := pagination.BuildPage(rows, size, func(r ReceiptRow) pagination.Cursor {
+		return pagination.Cursor{SortValue: r.CreatedAt, ID: r.ID}
+	})
 	now := h.now()
-	views := make([]ReceiptRowView, len(rows))
-	for i := range rows {
-		rows[i].stall(now)
-		views[i] = rows[i].ReceiptRowView
+	views := make([]ReceiptRowView, len(page.Items)) // the page's rows only: the extra row read for HasMore is never named
+	for i := range page.Items {
+		page.Items[i].stall(now)
+		views[i] = page.Items[i].ReceiptRowView
 	}
 	if err := fillReceiptCustomers(ctx, h.customers, q.TenantID, views); err != nil {
 		return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
 	}
-	page := pagination.BuildPage(rows, size, func(r ReceiptRow) pagination.Cursor {
-		return pagination.Cursor{SortValue: r.CreatedAt, ID: r.ID}
-	})
-	out := pagination.Page[ReceiptRowView]{Items: views[:len(page.Items)], HasMore: page.HasMore, NextCursor: page.NextCursor}
-	return out, nil
+	return pagination.Page[ReceiptRowView]{Items: views, HasMore: page.HasMore, NextCursor: page.NextCursor}, nil
 }
 
 func fillReceiptCustomers(ctx context.Context, c customerNames, tid tenant.ID, rows []ReceiptRowView) error {
@@ -411,71 +410,4 @@ func (h OrderReceiptEffectsHandler) Handle(ctx context.Context, q OrderReceiptEf
 		rows = []ReceiptEffectView{}
 	}
 	return rows, nil
-}
-
-// CreditApplicationLoader loads one credit application or reversal.
-type CreditApplicationLoader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id creditapplication.ID) (*creditapplication.Application, error)
-}
-
-// AdvanceRefundLoader loads one advance refund or reversal.
-type AdvanceRefundLoader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id advancerefund.ID) (*advancerefund.Refund, error)
-}
-
-// CreditRecordScopeHandler is the scope probe a reversal runs first (F14): the application's party, or the advance
-// refund's customer, must be in the caller's lead scope, else the record is as one that does not exist
-// (creditapplication.ErrNotFound, advancerefund.ErrNotFound).
-type CreditRecordScopeHandler struct {
-	apps    CreditApplicationLoader
-	refunds AdvanceRefundLoader
-	leads   LeadSource
-}
-
-// NewCreditRecordScopeHandler wires the handler. Every reader is required.
-func NewCreditRecordScopeHandler(apps CreditApplicationLoader, refunds AdvanceRefundLoader, leads LeadSource) CreditRecordScopeHandler {
-	if apps == nil || refunds == nil || leads == nil {
-		panic("query: NewCreditRecordScopeHandler needs the applications, the refunds and the leads")
-	}
-	return CreditRecordScopeHandler{apps: apps, refunds: refunds, leads: leads}
-}
-
-// CreditRecordScopeQuery names the record a reversal undoes: a credit application (ApplicationID) or an advance refund
-// (AdvanceRefundID), exactly one.
-type CreditRecordScopeQuery struct {
-	TenantID        tenant.ID
-	ApplicationID   creditapplication.ID
-	AdvanceRefundID advancerefund.ID
-	Scope           leadscope.Scope
-}
-
-// Handle reports nil when the record is the company's and its customer is in the caller's scope, else the record's
-// not-found.
-func (h CreditRecordScopeHandler) Handle(ctx context.Context, q CreditRecordScopeQuery) error {
-	switch {
-	case q.ApplicationID != "" && q.AdvanceRefundID == "":
-		a, err := h.apps.GetByID(ctx, q.TenantID, q.ApplicationID)
-		if err != nil {
-			return err
-		}
-		return h.inScope(ctx, q.TenantID, q.Scope, a.PartyID(), creditapplication.ErrNotFound)
-	case q.AdvanceRefundID != "" && q.ApplicationID == "":
-		f, err := h.refunds.GetByID(ctx, q.TenantID, q.AdvanceRefundID)
-		if err != nil {
-			return err
-		}
-		return h.inScope(ctx, q.TenantID, q.Scope, f.CustomerLeadID(), advancerefund.ErrNotFound)
-	}
-	return errors.New("orders credit scope: name exactly one of the application and the advance refund")
-}
-
-func (h CreditRecordScopeHandler) inScope(ctx context.Context, tid tenant.ID, scope leadscope.Scope, lead string, notFound error) error {
-	ok, err := LeadVisible(ctx, scope, h.leads, tenancy.ID(tid), lead)
-	if err != nil {
-		return fmt.Errorf("orders credit scope: %w", err)
-	}
-	if !ok {
-		return notFound
-	}
-	return nil
 }

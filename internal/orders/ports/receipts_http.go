@@ -8,7 +8,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -24,8 +23,9 @@ import (
 // The receipts (apply credit plan 2 Task 13): customer money received (RCT-0001), with or without bills, a token for an
 // order waiting for one, its cancel and the refunds of its money on account (RFD-0001). Writes need
 // orders.payments.record, reads orders.payments.read (routes in http.go); everything is narrowed by the caller's lead
-// scope (ADR 0075: outside it a receipt is as one that does not exist), and every write runs its scope probe after the
-// request's 400s and before any 409 or 422 (F14).
+// scope (ADR 0075: outside it a receipt is as one that does not exist). Every write runs its scope probe (credit_scope.go)
+// as soon as the ids the probe reads parse, before any other check of the body (F14, review M4): only a body that is no
+// JSON (400) or whose probed ids are no UUIDs (422 invalid_id) answers first.
 
 func parseReceiptID(w http.ResponseWriter, r *http.Request) (receipt.ID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("receiptId"))
@@ -38,7 +38,8 @@ func parseReceiptID(w http.ResponseWriter, r *http.Request) (receipt.ID, bool) {
 
 // handleRecordReceipt is POST /orders/receipts: 201 {id, number}. The method is a hand method (order_transfer is the
 // cancel settlement's: 422 errors.method not_allowed; a cheque is the register's: 422 cheque_payment_use_register). The
-// scope probes run first: the order a token receipt names (404 order_not_found), then the customer (404 lead_not_found).
+// scope probes run first: the order a token receipt names (404 order_not_found), the customer (404 lead_not_found), then
+// the bills it is applied to (404 credit_target_not_found on the line); the date and the rest after them.
 func handleRecordReceipt(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		actor, tid, ok := actorTenant(w, r)
@@ -51,10 +52,6 @@ func handleRecordReceipt(log *slog.Logger, a app.Application) http.Handler {
 		}
 		var req RecordReceiptRequest
 		if !decode(w, r, &req) {
-			return
-		}
-		receivedOn, ok := requiredDate(w, "received_on", req.ReceivedOn)
-		if !ok {
 			return
 		}
 		lead, ok := bodyID(w, "customer_lead_id", req.CustomerLeadID)
@@ -75,57 +72,25 @@ func handleRecordReceipt(log *slog.Logger, a app.Application) http.Handler {
 		if !requireLeadInScope(w, log, r, a, tid, lead, "record receipt") {
 			return
 		}
+		c := creditWrite{op: "record receipt", date: "received_on"}
+		if !requireCreditDocumentsInScope(w, log, r, a, query.CreditDocumentsScopeQuery{TenantID: tid, Lines: lines}, c) {
+			return
+		}
+		receivedOn, ok := requiredDate(w, "received_on", req.ReceivedOn)
+		if !ok {
+			return
+		}
 		res, err := a.Commands.RecordReceipt.Handle(r.Context(), command.RecordReceiptCommand{
 			TenantID: tid, By: actor, Author: creditapplication.Author{MembershipID: by, OperatorPersonID: operator}, CustomerLeadID: lead,
 			AmountPaise: req.AmountPaise, Method: req.Method, Reference: req.Reference, Notes: req.Notes, ReceivedOn: receivedOn,
 			Applications: lines, OrderID: orderID,
 		})
 		if err != nil {
-			mapCreditWrite(w, log, r, creditWrite{op: "record receipt", notFound: errCodeCreditTargetNotFound, date: "received_on"}, err)
+			mapCreditWrite(w, log, r, c, err)
 			return
 		}
 		httpanswer.WriteJSON(w, http.StatusCreated, CreatedNumberResponse{ID: res.ReceiptID.String(), Number: res.Number})
 	})
-}
-
-// requireLeadInScope is the scope probe of a write that names a customer (a receipt's, an apply's party): the lead must
-// be in the caller's lead scope, else 404 lead_not_found and the command never runs (F14).
-func requireLeadInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, lead, op string) bool {
-	scope, err := orderScope(r.Context(), a)
-	if err != nil {
-		internal(w, log, r, op+": scope", err)
-		return false
-	}
-	visible, err := query.LeadVisible(r.Context(), scope, a.Leads, tenancy.ID(tid), lead)
-	if err != nil {
-		internal(w, log, r, op+": lead scope", err)
-		return false
-	}
-	if !visible {
-		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
-	}
-	return visible
-}
-
-// requireReceiptInScope is the scope probe of a write on a receipt: 404 receipt_not_found when it is not there or its
-// customer is outside the caller's lead scope.
-func requireReceiptInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, id receipt.ID, op string) bool {
-	err := func() error {
-		scope, err := orderScope(r.Context(), a)
-		if err != nil {
-			return err
-		}
-		return a.Queries.GetReceipt.InScope(r.Context(), query.GetReceiptQuery{TenantID: tid, ReceiptID: id, Scope: scope})
-	}()
-	switch {
-	case err == nil:
-		return true
-	case errors.Is(err, query.ErrReceiptNotFound):
-		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeReceiptNotFound, "")
-	default:
-		internal(w, log, r, op+": scope", err)
-	}
-	return false
 }
 
 // handleListReceipts is GET /orders/receipts?customer_lead_id=&order_id=&cursor=&page_size=: newest first, in the
@@ -257,19 +222,19 @@ func handleCancelReceipt(log *slog.Logger, a app.Application) http.Handler {
 		if !decode(w, r, &req) {
 			return
 		}
-		refund, ok := refundInstruction(w, req.Refund)
-		if !ok {
+		if !requireReceiptInScope(w, log, r, a, tid, id, "cancel receipt") {
 			return
 		}
-		if !requireReceiptInScope(w, log, r, a, tid, id, "cancel receipt") {
+		refund, ok := refundInstruction(w, req.Refund)
+		if !ok {
 			return
 		}
 		err := a.Commands.CancelReceipt.Handle(r.Context(), command.CancelReceiptCommand{
 			TenantID: tid, By: actor, Author: creditapplication.Author{MembershipID: by, OperatorPersonID: operator}, ReceiptID: id,
 			Reason: req.Reason, Order: receipt.OrderChoice(req.Order), Money: order.MoneyChoice(req.Money), Refund: refund,
-			CanRefund: authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Payments.Record),
+			CanRefund: true, // the route's gate is orders.payments.record, the right a refund needs
 		})
-		answerReceipt(w, log, r, a, tid, id, creditWrite{op: "cancel receipt", notFound: errCodeCreditApplicationNotFound, date: "refund.refunded_on"}, err)
+		answerReceipt(w, log, r, a, tid, id, creditWrite{op: "cancel receipt", date: "refund.refunded_on"}, err)
 	})
 }
 
@@ -293,11 +258,11 @@ func handleRefundAdvance(log *slog.Logger, a app.Application) http.Handler {
 		if !decode(w, r, &req) {
 			return
 		}
-		refundedOn, ok := requiredDate(w, "refunded_on", req.RefundedOn)
-		if !ok {
+		if !requireReceiptInScope(w, log, r, a, tid, id, "refund advance") {
 			return
 		}
-		if !requireReceiptInScope(w, log, r, a, tid, id, "refund advance") {
+		refundedOn, ok := requiredDate(w, "refunded_on", req.RefundedOn)
+		if !ok {
 			return
 		}
 		res, err := a.Commands.RefundAdvance.Handle(r.Context(), command.RefundAdvanceCommand{
@@ -305,7 +270,7 @@ func handleRefundAdvance(log *slog.Logger, a app.Application) http.Handler {
 			AmountPaise: req.AmountPaise, Method: req.Method, Reference: req.Reference, Notes: req.Notes, RefundedOn: refundedOn,
 		})
 		if err != nil {
-			mapCreditWrite(w, log, r, creditWrite{op: "refund advance", notFound: errCodeCreditApplicationNotFound, date: "refunded_on"}, err)
+			mapCreditWrite(w, log, r, creditWrite{op: "refund advance", date: "refunded_on"}, err)
 			return
 		}
 		httpanswer.WriteJSON(w, http.StatusCreated, CreatedNumberResponse{ID: res.RefundID.String(), Number: res.Number})
@@ -346,25 +311,8 @@ func handleReverseAdvanceRefund(log *slog.Logger, a app.Application) http.Handle
 		receiptID, err := a.Commands.ReverseAdvanceRefund.Handle(r.Context(), command.ReverseAdvanceRefundCommand{
 			TenantID: tid, Author: creditapplication.Author{MembershipID: by, OperatorPersonID: operator}, AdvanceRefundID: id, Reason: req.Reason,
 		})
-		answerReceipt(w, log, r, a, tid, receiptID, creditWrite{op: "reverse advance refund", notFound: errCodeCreditApplicationNotFound}, err)
+		answerReceipt(w, log, r, a, tid, receiptID, creditWrite{op: "reverse advance refund"}, err)
 	})
-}
-
-// requireCreditRecordInScope runs a reversal's scope probe (probe): an application or advance refund that is not there,
-// or whose customer is outside the caller's lead scope, is its 404; the command never runs.
-func requireCreditRecordInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, op string, probe func(context.Context) error) bool {
-	err := probe(r.Context())
-	switch {
-	case err == nil:
-		return true
-	case errors.Is(err, creditapplication.ErrNotFound):
-		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeCreditApplicationNotFound, "")
-	case errors.Is(err, advancerefund.ErrNotFound):
-		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeAdvanceRefundNotFound, "")
-	default:
-		internal(w, log, r, op+": scope", err)
-	}
-	return false
 }
 
 func receiptRowToDto(v query.ReceiptRowView) ReceiptRowDto {

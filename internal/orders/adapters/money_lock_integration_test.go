@@ -383,7 +383,7 @@ func TestMoneyLock_TheCheckReadsPgLocksAtMostOncePerTransactionAndCustomer(t *te
 	require.Positive(t, counter.Counts()["RefreshReceivable"], "the clearance refreshed the receivables")
 	require.Zero(t, counter.Counts()["MoneyLockHeld"], "a lock the MoneyLocker took is known without pg_locks")
 	got, _ := b.receivable(inv1)
-	require.Equal(t, o1.Totals().GrandTotalPaise-1_000, got)
+	require.Equal(t, o1.Totals().GrandTotalPaise-tokenPaise-1_000, got, "its held token (applied by the money step) and the cleared line")
 
 	counter.Reset()
 	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
@@ -403,8 +403,8 @@ func TestMoneyLock_TheCheckReadsPgLocksAtMostOncePerTransactionAndCustomer(t *te
 }
 
 // Both refreshes compute what applications moved (applied_in, applied_out) from the applications themselves (plan 2
-// Task 5), never from what the row stored: a row whose stored applied columns hold no application is put right by the
-// next refresh, and still adds up (orders_receivables_adds_up_check). The opening refresh is refused without its
+// Task 5), never from what the row stored: a row whose stored applied columns say more than its applications is put right by
+// the next refresh, and still adds up (orders_receivables_adds_up_check). The opening refresh is refused without its
 // customer's money lock too.
 func TestMoneyLock_RefreshComputesWhatApplicationsMoved(t *testing.T) {
 	b := newMoneyBooks(t)
@@ -416,8 +416,9 @@ func TestMoneyLock_RefreshComputesWhatApplicationsMoved(t *testing.T) {
 	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
-	// a projection that says 3,000 was set against the invoice and 1,000 of its own credit used, with no application
-	_, err = owner.Exec(b.ctx, `UPDATE orders.receivables SET applied_in_paise = 3000, applied_out_paise = 1000,
+	// a projection that says 3,000 more was set against the invoice than its token's application, and 1,000 of its own
+	// credit used, with no application
+	_, err = owner.Exec(b.ctx, `UPDATE orders.receivables SET applied_in_paise = applied_in_paise + 3000, applied_out_paise = applied_out_paise + 1000,
 		outstanding_paise = outstanding_paise - 3000 + 1000 WHERE tenant_id = $1 AND invoice_id = $2`, b.tid.String(), inv.ID().String())
 	require.NoError(t, err)
 	_, err = owner.Exec(b.ctx, `UPDATE orders.receivables SET applied_in_paise = 2000,
@@ -438,11 +439,11 @@ func TestMoneyLock_RefreshComputesWhatApplicationsMoved(t *testing.T) {
 	}))
 
 	got, _ := b.receivable(inv)
-	require.Equal(t, billed, got, "the invoice owes what its applications (none) leave")
+	require.Equal(t, billed, got, "the invoice owes what its applications (its held token's) leave")
 	var appliedIn, appliedOut, outstanding int64
 	require.NoError(t, owner.QueryRow(b.ctx, `SELECT applied_in_paise, applied_out_paise FROM orders.receivables
 		WHERE tenant_id = $1 AND invoice_id = $2`, b.tid.String(), inv.ID().String()).Scan(&appliedIn, &appliedOut))
-	require.Zero(t, appliedIn)
+	require.Equal(t, tokenPaise, appliedIn, "the token the invoice's money step applied")
 	require.Zero(t, appliedOut)
 	require.NoError(t, owner.QueryRow(b.ctx, `SELECT applied_in_paise, outstanding_paise FROM orders.receivables
 		WHERE tenant_id = $1 AND opening_receivable_id = $2`, b.tid.String(), opening).Scan(&appliedIn, &outstanding))
@@ -501,7 +502,7 @@ func TestMoneyLock_ConfirmAndRefundOfOneCustomerNeverDeadlock(t *testing.T) {
 // whichever holds first; 40P01 never.
 //
 //   - The receipt holds P and the KEY SHARE on order A it names; the order moves on (another transaction takes A for NO
-//     KEY UPDATE, as every order writer does, and records its token), then the confirm takes A's row lock without waiting
+//     KEY UPDATE, as every order writer does, and takes an earlier receipt as its token), then the confirm takes A's row lock without waiting
 //     for the KEY SHARE and queues on P.
 //   - The confirm holds O (order A) and P; a token receipt for the customer's order B (a receipt for A is refused
 //     before any lock: A is past its token) queues on P.
@@ -528,18 +529,22 @@ func TestMoneyLock_ConfirmAndTokenReceiptOfOneCustomerNeverDeadlock(t *testing.T
 					Handle(b.ctx, command.ConfirmOrderCommand{TenantID: b.tid, OrderID: a.ID(), ConfirmedByMembership: b.actor})
 				return err
 			}
+			var recorded receipt.ID
 			record := func(uow pg.UnitOfWork) error {
-				_, err := b.recordReceiptOn(uow).Handle(b.ctx, command.RecordReceiptCommand{TenantID: b.tid, By: b.actor, CustomerLeadID: lead,
+				res, err := b.recordReceiptOn(uow).Handle(b.ctx, command.RecordReceiptCommand{TenantID: b.tid, By: b.actor, CustomerLeadID: lead,
 					AmountPaise: 5_000, Method: string(payment.MethodUPI), OrderID: tokenFor.ID().String()})
+				recorded = res.ReceiptID
 				return err
 			}
 			var queued, e1, e2 error
 			if receiptFirst {
+				earlier := b.tokenReceipt(a, 5_000) // a receipt for A recorded before, pending until the order answers it
+				accept := command.NewAcceptTokenReceiptHandler(b.tx, orders, b.receipts(), adapters.NewTokenAnswerRepository(b.pool, b.tx),
+					adapters.NewOutboxEnqueuer(), time.Now)
 				queued, e1, e2 = pair(t, b, advisoryWait, record, func() error {
-					// the order moves on under the receipt's KEY SHARE: its row lock (FOR NO KEY UPDATE) never waits for it
-					if err := b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-						return orders.UpdateByID(ctx, b.tid, a.ID(), func(o *order.Order) (bool, error) { return true, b.tokenPaid(o) })
-					}); err != nil {
+					// the order moves on under the receipt's KEY SHARE: it takes the earlier receipt as its token under its row lock
+					// only (O, FOR NO KEY UPDATE), which never waits for the KEY SHARE
+					if err := accept.Handle(b.ctx, command.AcceptTokenReceiptCommand{TenantID: b.tid, OrderID: a.ID(), ReceiptID: earlier, By: b.actor}); err != nil {
 						return err
 					}
 					return confirm(b.tx)
@@ -553,7 +558,10 @@ func TestMoneyLock_ConfirmAndTokenReceiptOfOneCustomerNeverDeadlock(t *testing.T
 			require.Equal(t, order.StateConfirmed, got.State())
 			ids, err := b.receipts().ListEarmarkedByOrder(b.ctx, b.tid, tokenFor.ID().String())
 			require.NoError(t, err)
-			require.Len(t, ids, 1, "the token receipt is saved pending")
+			require.Contains(t, ids, recorded, "the token receipt is earmarked to its order")
+			r, err := b.receipts().GetByID(b.ctx, b.tid, recorded)
+			require.NoError(t, err)
+			require.Equal(t, receipt.EarmarkPending, r.Earmark(), "the token receipt is saved pending")
 		})
 	}
 }
@@ -614,7 +622,7 @@ func TestMoneyLock_ChequeClearanceDoesNotWaitForAHeldOrder(t *testing.T) {
 	require.NoError(t, errHold)
 	require.NoError(t, errClear)
 	got, _ := b.receivable(inv)
-	require.Equal(t, o.Totals().GrandTotalPaise-1_000, got)
+	require.Equal(t, o.Totals().GrandTotalPaise-tokenPaise-1_000, got, "its held token (applied by the money step) and the cleared line")
 }
 
 // R2: two deposit slips, each with a cheque of customer X and one of Y, cleared at once: each takes both customers'
@@ -709,7 +717,7 @@ func (invoiceGuards) InvoiceTerms(context.Context, tenant.ID) (int, int, error) 
 
 // The invoice's issue is an order transaction: it takes the order's lock and the invoice number, never the customer's
 // money lock, so it commits while another transaction holds that lock; the receivable is not there until the money
-// step (orders.invoice_issued.v1) runs, after which it owes the invoice's total.
+// step (orders.invoice_issued.v1) runs, after which it owes the invoice's total less the held token it applies.
 func TestMoneyLock_InvoiceIssueTakesNoMoneyLock(t *testing.T) {
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
@@ -744,7 +752,7 @@ func TestMoneyLock_InvoiceIssueTakesNoMoneyLock(t *testing.T) {
 	require.NoError(t, b.openReceivable(b.tx, o, inv))
 	owed, found := b.receivable(inv)
 	require.True(t, found)
-	require.Equal(t, inv.GrandTotalPaise(), owed)
+	require.Equal(t, inv.GrandTotalPaise()-tokenPaise, owed, "the total less the held token the money step applied")
 }
 
 // An operator issues inside the company's operator scope (review C1): the invoice, every sales-ledger line and, after
@@ -796,7 +804,8 @@ func TestInvoiceIssue_ByAnOperatorStoresThePersonOnEveryRow(t *testing.T) {
 		FROM orders.receivables WHERE tenant_id = $1 AND invoice_id = $2`), "the receivable")
 }
 
-// The money step is idempotent: handled twice (a redelivery), it leaves one receivable owing the invoice's total.
+// The money step is idempotent: handled twice (a redelivery), it leaves one receivable owing the invoice's total less the
+// held token, applied once.
 func TestOpenInvoiceReceivable_CreatesTheRowOnce(t *testing.T) {
 	b := newMoneyBooks(t)
 	o, inv := b.invoiced(uuid.NewString())
@@ -804,7 +813,7 @@ func TestOpenInvoiceReceivable_CreatesTheRowOnce(t *testing.T) {
 	require.NoError(t, b.openReceivable(b.tx, o, inv))
 	owed, found := b.receivable(inv)
 	require.True(t, found)
-	require.Equal(t, inv.GrandTotalPaise(), owed)
+	require.Equal(t, inv.GrandTotalPaise()-tokenPaise, owed, "the total less the held token the money step applied")
 	var rows int
 	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		tx, _ := pg.TxFromContext(ctx)
@@ -812,6 +821,13 @@ func TestOpenInvoiceReceivable_CreatesTheRowOnce(t *testing.T) {
 			b.tid.String(), o.ID().String()).Scan(&rows)
 	}))
 	require.Equal(t, 1, rows)
+	var applied int
+	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		tx, _ := pg.TxFromContext(ctx)
+		return tx.QueryRow(ctx, `SELECT count(*) FROM orders.credit_applications WHERE tenant_id = $1 AND target_kind = 'invoice' AND target_id = $2`,
+			b.tid.String(), inv.ID().String()).Scan(&applied)
+	}))
+	require.Equal(t, 1, applied, "the held token is applied once")
 }
 
 // F4: between the issue and its money step the invoiced order is still counted, once, as unbilled; after the step it
@@ -822,14 +838,14 @@ func TestCustomerExposure_CountsAnInvoiceAwaitingItsReceivable(t *testing.T) {
 	o, inv := b.invoiced(lead)
 	ex, err := b.accounts().Exposure(b.ctx, b.tid, lead, nowUTC())
 	require.NoError(t, err)
-	require.Equal(t, o.Totals().GrandTotalPaise, ex.UnbilledPaise, "an invoice awaiting its receivable is unbilled")
+	require.Equal(t, o.Totals().GrandTotalPaise-tokenPaise, ex.UnbilledPaise, "an invoice awaiting its receivable is unbilled, net of its held token")
 	require.Zero(t, ex.ReceivablePaise)
 
 	require.NoError(t, b.openReceivable(b.tx, o, inv))
 	ex, err = b.accounts().Exposure(b.ctx, b.tid, lead, nowUTC())
 	require.NoError(t, err)
 	require.Zero(t, ex.UnbilledPaise, "once open, the invoice is no longer unbilled")
-	require.Equal(t, inv.GrandTotalPaise(), ex.ReceivablePaise)
+	require.Equal(t, inv.GrandTotalPaise()-tokenPaise, ex.ReceivablePaise, "owed less the held token the money step applied")
 }
 
 // The awaiting-receivable arm covers the open window (task 3 review M2, coordinator ruling): an invoiced order whose
@@ -856,14 +872,14 @@ func TestCustomerExposure_CountsAnInvoiceAwaitingItsReceivableThroughDispatch(t 
 			}))
 			ex, err := b.accounts().Exposure(b.ctx, b.tid, lead, nowUTC())
 			require.NoError(t, err)
-			require.Equal(t, o.Totals().GrandTotalPaise, ex.UnbilledPaise, "an invoice awaiting its receivable is unbilled")
+			require.Equal(t, o.Totals().GrandTotalPaise-tokenPaise, ex.UnbilledPaise, "an invoice awaiting its receivable is unbilled, net of its held token")
 			require.Zero(t, ex.ReceivablePaise)
 
 			require.NoError(t, b.openReceivable(b.tx, o, inv))
 			ex, err = b.accounts().Exposure(b.ctx, b.tid, lead, nowUTC())
 			require.NoError(t, err)
 			require.Zero(t, ex.UnbilledPaise, "once open, the invoice is no longer unbilled")
-			require.Equal(t, inv.GrandTotalPaise(), ex.ReceivablePaise)
+			require.Equal(t, inv.GrandTotalPaise()-tokenPaise, ex.ReceivablePaise, "owed less the held token the money step applied")
 		})
 	}
 }
@@ -1073,7 +1089,7 @@ func TestMoneyLock_RefundAndApplicationOfOneInvoiceCreditQueue(t *testing.T) {
 			b := newMoneyBooks(t)
 			lead := uuid.NewString()
 			o, inv := b.invoicedAndOpen(lead)
-			b.clearedCheque(o, inv.GrandTotalPaise()+2_000)
+			b.clearedCheque(o, inv.GrandTotalPaise()-tokenPaise+2_000) // what it owes after its held token, and 2,000 more
 			require.EqualValues(t, -2_000, b.receivableOf(inv.ID().String()).outstanding)
 			bill := postOpening(t, b, lead, "OB-7", 10_000)
 			refund := func(uow pg.UnitOfWork) error {
@@ -1155,28 +1171,24 @@ func TestMoneyLock_CancelOrderAndChequeClearanceOfItsCustomerQueue(t *testing.T)
 func TestCustomerExposure_AwaitingReceivableIsNetOfItsHeldToken(t *testing.T) {
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
-	o, _ := b.invoiced(lead)
-	const token = int64(700)
-	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
-	_, err = owner.Exec(b.ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
-			on_account_paise, order_id, earmark, created_at, created_by_membership_id)
-		VALUES (gen_random_uuid(), $1, 1, $2, $3, 'upi', current_date, $3, $4, 'held', now(), gen_random_uuid())`,
-		b.tid.String(), lead, token, o.ID().String())
-	require.NoError(t, err)
+	o, _ := b.invoiced(lead) // its token held, as the token saga leaves it ([storedToken])
 
 	ex, err := b.accounts().Exposure(b.ctx, b.tid, lead, nowUTC())
 	require.NoError(t, err)
-	require.Equal(t, o.Totals().GrandTotalPaise-token, ex.UnbilledPaise, "the held token is the order's money")
+	require.Equal(t, o.Totals().GrandTotalPaise-tokenPaise, ex.UnbilledPaise, "the held token is the order's money")
 	require.Zero(t, ex.CreditToApplyPaise, "and never the customer's credit to apply")
 }
 
-// storedToken stores, for the stored order id, the receipt that paid its token as the token saga leaves it once that
-// money is set against the order (applied: nothing on account), and answers the ref the order takes it by. Money
-// received by hand is a receipt since the hand token route retired (plan 2 Task 13), so an order reaches token_paid only
-// by a ref; these tests are not about the token's money, and an applied receipt with nothing on account is a live token
-// that no money read (credit to apply, held tokens, the order's money) counts.
+// tokenPaise is the token a customer pays on an order in these fixtures (the e2e payToken pays the same).
+const tokenPaise = int64(25_000)
+
+// storedToken stores, for the stored order id, the receipt that paid its token as the token saga leaves it once the
+// order took it and before its invoice's money step: tokenPaise earmarked to the order and held (whole on account; the
+// order's money, never the customer's credit to apply), written under the customer's money lock as
+// [command.HoldEarmarkHandler] leaves it, and answers the ref the order takes it by ([order.Order.RecordToken], the
+// accept). Money received by hand is a receipt since the hand token route retired (plan 2 Task 13), so an order reaches
+// token_paid only by a ref; the invoice's money step ([moneyBooks.openReceivable]) applies the held token to the
+// invoice, with its application, as production does.
 func storedToken(t *testing.T, tid tenant.ID, id order.ID) order.TokenRef {
 	t.Helper()
 	pool := ordersPool(t)
@@ -1188,13 +1200,12 @@ func storedToken(t *testing.T, tid tenant.ID, id order.ID) order.TokenRef {
 			return err
 		}
 		r, err := receipt.New(receipt.NewInput{ID: receipt.ID(uuid.NewString()), TenantID: tid, NumberSeq: 1_000_000 + nextDocSeq(),
-			CustomerLeadID: o.CustomerLeadID().String(), AmountPaise: 1, Method: payment.MethodUPI, ReceivedOn: nowUTC(), OrderID: id.String(),
+			CustomerLeadID: o.CustomerLeadID().String(), AmountPaise: tokenPaise, Method: payment.MethodUPI, ReceivedOn: nowUTC(), OrderID: id.String(),
 			By: membership.ID(uuid.NewString()), Now: nowUTC()})
 		if err != nil {
 			return err
 		}
 		r.HoldEarmark(nowUTC())
-		r.ApplyEarmark(1, nowUTC())
 		ref = order.TokenRef{Kind: order.TokenReceipt, ID: r.ID().String()}
 		return adapters.NewReceiptRepository(pool, tx).Add(ctx, r)
 	}))

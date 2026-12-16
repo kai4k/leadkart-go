@@ -13,7 +13,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -24,11 +23,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
@@ -104,22 +100,12 @@ func TestE2E_OrdersCancelWithNothingOnIt(t *testing.T) {
 
 	_, otherID := f.quoteAndOrder(t, o.owner.AccessToken, o.lead)
 	reference := "UTR-" + uuid.NewString()[:8]
-	// another order's payment holds the reference: a refund paid out on it (written as its writer does, under the customer's
-	// money lock; no hand route records money received as a payment since plan 2 Task 13)
-	paid, err := payment.New(payment.NewInput{ID: payment.ID(uuid.NewString()), TenantID: tenant.ID(o.owner.TenantID), OrderID: order.ID(otherID),
-		Kind: payment.KindRefund, Method: payment.MethodNEFT, AmountPaise: 25_000, ExternalReference: reference, ReceivedAt: time.Now().UTC(),
-		RecordedAt: time.Now().UTC(), RecordedByMembership: membership.ID(o.owner.MembershipID)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	tx := pg.NewTransactor(f.Pool)
-	if err := tx.WithinTx(tenancy.WithID(t.Context(), tenancy.ID(o.owner.TenantID)), pg.TxScopeTenant, func(ctx context.Context) error {
-		if err := ordersadapters.NewCustomerAccountRepository(f.Pool, tx).LockMoney(ctx, tenant.ID(o.owner.TenantID), o.lead); err != nil {
-			return err
-		}
-		return ordersadapters.NewPaymentRepository(f.Pool, tx).Add(ctx, paid)
-	}); err != nil {
-		t.Fatalf("another order's payment by the reference: %v", err)
+	// another order's payment holds the reference, reached by the routes: a cheque of 25,000 clears on the other order,
+	// then a refund of it by the reference (within the refund's cap: the money paid on that order)
+	clearedChequeOn(t, f, o.owner.AccessToken, o.lead, otherID, 25_000)
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/orders/"+otherID+"/payments", o.owner.AccessToken,
+		ordersports.RecordPaymentRequest{Kind: "refund", Method: "neft", AmountPaise: 25_000, ExternalReference: reference}); r.status != http.StatusCreated {
+		t.Fatalf("another order's refund by the reference: %d %s; want 201", r.status, r.body)
 	}
 	cancel := func(body ordersports.CancelOrderRequest) httpResp {
 		return o.f.authedJSON(t, http.MethodPost, o.path+"/cancel", o.owner.AccessToken, body)

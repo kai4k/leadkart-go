@@ -220,6 +220,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			GetReceipt:               ordersquery.NewGetReceiptHandler(receipts, advanceRefunds, receiptEffects, orders, leadAssignments, customers),
 			OrderReceiptEffects:      ordersquery.NewOrderReceiptEffectsHandler(receiptEffects),
 			CreditRecordScope:        ordersquery.NewCreditRecordScopeHandler(creditApplications, advanceRefunds, leadAssignments),
+			CreditDocumentsScope:     ordersquery.NewCreditDocumentsScopeHandler(receipts, creditBalances, leadAssignments),
 			ListWriteOffsByOrder:     ordersquery.NewListWriteOffsByOrderHandler(orders, writeOffs, leadAssignments),
 			GetTargets:               ordersquery.NewGetTargetsHandler(targetReader, people, products, policyReplica, now),
 			GetTargetHistory:         ordersquery.NewGetTargetHistoryHandler(targetReader, people, products),

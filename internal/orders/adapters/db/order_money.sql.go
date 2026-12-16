@@ -35,7 +35,7 @@ SELECT o.state,
         WHERE  p.tenant_id = o.tenant_id AND p.order_id = o.id)::bigint AS net_payments_paise,
        (SELECT MAX(p.received_at)
         FROM   orders.payments p
-        WHERE  p.tenant_id = o.tenant_id AND p.order_id = o.id AND p.kind IN ('full', 'token'))::timestamptz AS newest_payment_at,
+        WHERE  p.tenant_id = o.tenant_id AND p.order_id = o.id AND p.kind = 'full')::timestamptz AS newest_payment_at,
        (SELECT MAX(a.applied_on)
         FROM   orders.credit_applications a
         WHERE  a.tenant_id = o.tenant_id AND a.target_id = o.invoice_id AND a.target_kind = 'invoice'
@@ -78,7 +78,7 @@ type GetOrderMoneyFactsRow struct {
 // receivables key (tenant_id, invoice_id), absent while orders.invoice_issued.v1 is on its way, F4) with the figures a
 // cancellation note works on; the money of its receipts still earmarked to it (pending or held, not cancelled: the
 // predicate of idx_orders_receipts_order_earmarked) and the newest day one was received; its payments net (refunds,
-// cheque returns and transfers out negative) and the newest moment money was paid (full and token kinds); the newest
+// cheque returns and transfers out negative) and the newest moment money was paid (full: a cleared cheque's line); the newest
 // day credit was applied to its invoice. except_receipt_id leaves one receipt out of the earmarked figures (the receipt
 // being cancelled); NULL leaves none out. A row only when the order is there.
 func (q *Queries) GetOrderMoneyFacts(ctx context.Context, arg GetOrderMoneyFactsParams) (GetOrderMoneyFactsRow, error) {

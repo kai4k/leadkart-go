@@ -65,8 +65,8 @@ func NewApplyCreditHandler(uow pg.UnitOfWork, money MoneyLocker, receipts receip
 //
 //  1. [ErrFutureDate]: applied after the business day; creditapplication.ErrInvalid: the batch's shape (no lines,
 //     no author, a line of the wrong shape);
-//  2. from an unlocked read of immutable facts, before P: the source is not there (receipt.ErrNotFound,
-//     creditapplication.ErrNotFound for an opening or invoice) or is another customer's
+//  2. from an unlocked read of immutable facts, before P: the source is not there (creditapplication.ErrNotFound,
+//     a receipt, an opening or an invoice alike) or is another customer's
 //     (creditapplication.ErrNotSameParty); a target is not there or another customer's (a *settlement.LineError on
 //     target_id);
 //  3. under P, [creditapplication.CheckLines] against the documents as they stand, the source's refusals first
@@ -131,6 +131,9 @@ func (h ApplyCreditHandler) refuseOtherParties(ctx context.Context, cmd ApplyCre
 		// read here, unlocked, for its customer (immutable) to refuse another's before P; receipts.UpdateByID reads it
 		// again under P for what it holds
 		r, err := h.receipts.GetByID(ctx, cmd.TenantID, receipt.ID(cmd.SourceID))
+		if errors.Is(err, receipt.ErrNotFound) { // the source's not-found, as an opening's or an invoice's (credit_source_not_found)
+			return fmt.Errorf("%w: receipt %s", creditapplication.ErrNotFound, cmd.SourceID)
+		}
 		if err != nil {
 			return err
 		}

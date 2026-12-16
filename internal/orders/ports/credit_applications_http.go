@@ -26,7 +26,10 @@ import (
 // invoice's receivable, to a holder of orders.payments.read who sees it, else 204.
 
 // handleApplyCredit is POST /orders/credit-applications {party_id, source_kind, source_id, applied_on?, applications}.
-// The party is the scope probe (404 lead_not_found outside the caller's lead scope).
+// The scope probes run as soon as the ids they read parse (party_id, source_id, each target_id; 422 invalid_id when one
+// is no UUID): the party (404 lead_not_found), then the source and the targets (404 credit_source_not_found, or
+// credit_target_not_found on the line, for one not there or of a customer outside the caller's lead scope); the date
+// and the rest after them.
 func handleApplyCredit(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, tid, ok := actorTenant(w, r)
@@ -39,10 +42,6 @@ func handleApplyCredit(log *slog.Logger, a app.Application) http.Handler {
 		}
 		var req ApplyCreditRequest
 		if !decode(w, r, &req) {
-			return
-		}
-		appliedOn, ok := parseDate(w, "applied_on", req.AppliedOn)
-		if !ok {
 			return
 		}
 		party, ok := bodyID(w, "party_id", req.PartyID)
@@ -60,11 +59,21 @@ func handleApplyCredit(log *slog.Logger, a app.Application) http.Handler {
 		if !requireLeadInScope(w, log, r, a, tid, party, "apply credit") {
 			return
 		}
+		c := creditWrite{op: "apply credit", notFound: errCodeCreditSourceNotFound, date: "applied_on"}
+		kind := creditapplication.SourceKind(req.SourceKind)
+		if !requireCreditDocumentsInScope(w, log, r, a, query.CreditDocumentsScopeQuery{TenantID: tid, SourceKind: kind, SourceID: sourceID,
+			Lines: lines}, c) {
+			return
+		}
+		appliedOn, ok := parseDate(w, "applied_on", req.AppliedOn)
+		if !ok {
+			return
+		}
 		src, err := a.Commands.ApplyCredit.Handle(r.Context(), command.ApplyCreditCommand{
 			TenantID: tid, Author: creditapplication.Author{MembershipID: by, OperatorPersonID: operator}, PartyID: party,
-			SourceKind: creditapplication.SourceKind(req.SourceKind), SourceID: sourceID, AppliedOn: appliedOn, Lines: lines,
+			SourceKind: kind, SourceID: sourceID, AppliedOn: appliedOn, Lines: lines,
 		})
-		answerSource(w, log, r, a, tid, creditWrite{op: "apply credit", notFound: errCodeCreditSourceNotFound, date: "applied_on"}, src, err)
+		answerSource(w, log, r, a, tid, c, src, err)
 	})
 }
 

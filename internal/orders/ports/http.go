@@ -643,11 +643,12 @@ func handleCancelOrder(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeNotPermitted, "a refund needs the right to record payments")
 			return
 		}
-		refund, ok := refundInstruction(w, req.Refund)
-		if !ok {
+		if !requireOrderInScope(w, log, r, a, tid, id, "cancel order") {
 			return
 		}
-		if !requireOrderInScope(w, log, r, a, tid, id, "cancel order") {
+		// after the scope probe: a malformed refund date never tells an order outside the scope apart
+		refund, ok := refundInstruction(w, req.Refund)
+		if !ok {
 			return
 		}
 		err := a.Commands.CancelOrder.Handle(r.Context(), command.CancelOrderCommand{

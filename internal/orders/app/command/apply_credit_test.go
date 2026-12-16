@@ -134,7 +134,7 @@ func TestApplyCredit_Refusals(t *testing.T) {
 			cmd: func(_ *testing.T, s setup) command.ApplyCreditCommand {
 				return s.b.applyCmd(creditapplication.SourceReceipt, uuid.NewString(), invoiceLine(s.inv, 1_000))
 			},
-			want: receipt.ErrNotFound,
+			want: creditapplication.ErrNotFound, // the source's not-found, as an opening's (credit_source_not_found)
 		},
 		"an opening that is not there": {
 			cmd: func(_ *testing.T, s setup) command.ApplyCreditCommand {

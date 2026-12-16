@@ -264,10 +264,12 @@ func TestE2E_OrdersOpeningCreditAppliedOldestFirstThenUndone(t *testing.T) {
 
 // A token receipt of a token_paid order is cancelled with the person's choice for its order: keep is not offered there
 // (409 order_choice_not_allowed, nothing written); back_to_quotation answers the cancelled receipt with its order step
-// pending, the order goes back to quotation_approved by event, and the step then reads applied.
+// pending, the order goes back to quotation_approved by event, and the step then reads applied. The event path is
+// paused across the cancel, so its answer is the pending step and never a race with the order's.
 func TestE2E_OrdersReceiptCancellationWithOrderChoice(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	tok := f.registerAndLogin(t, "rctcancel").AccessToken
+	events := startOrderEventStack(t, f.Pool)
 	orderPath := ordersApprovedOrder(t, f, tok)
 	orderID := orderPath[len("/api/v1/orders/orders/"):]
 	token := payToken(t, f, tok, orderID, 25_000)
@@ -281,14 +283,19 @@ func TestE2E_OrdersReceiptCancellationWithOrderChoice(t *testing.T) {
 		t.Fatalf("the refused cancel cancelled the receipt: %+v", got.ReceiptRowDto)
 	}
 
+	events.pause() // the receipt_cancelled event stays in the outbox until the answer is read
 	r = f.authedJSON(t, http.MethodPost, cancel, tok, ordersports.CancelReceiptRequest{Reason: "entered twice", Order: "back_to_quotation"})
 	var dto ordersports.ReceiptDto
 	if r.status != http.StatusOK || json.Unmarshal(r.body, &dto) != nil || dto.CancelledAt == nil || dto.CancelReason != "entered twice" {
 		t.Fatalf("cancel: %d %s", r.status, r.body)
 	}
-	if dto.OrderEffect == nil || (dto.OrderEffect.Status != "pending" && dto.OrderEffect.Status != "applied") {
-		t.Fatalf("the cancel's order step: %+v, want pending (or applied, if the order already answered)", dto.OrderEffect)
+	if dto.OrderEffect == nil || dto.OrderEffect.Status != "pending" {
+		t.Fatalf("the cancel's order step: %+v, want pending", dto.OrderEffect)
 	}
+	if got := readOrder(t, f, tok, orderID).State; got != "token_paid" {
+		t.Fatalf("the order before the event: %s, want token_paid", got)
+	}
+	events.resume()
 	waitFor(t, "the order goes back to quotation", func() bool { return readOrder(t, f, tok, orderID).State == "quotation_approved" })
 	waitFor(t, "the order step reads applied", func() bool {
 		e := readReceipt(t, f, tok, token).OrderEffect
@@ -438,7 +445,7 @@ func TestE2E_OrdersReceipts_LeadScope(t *testing.T) {
 	other := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
 	mine := f.seedLeadAssignedTo(t, owner.TenantID, rep.membershipID)
 	theirs := recordReceipt(t, f, owner.AccessToken, ordersports.RecordReceiptRequest{CustomerLeadID: other, AmountPaise: 10_000, Method: "upi"})
-	recordReceipt(t, f, repTok, ordersports.RecordReceiptRequest{CustomerLeadID: mine, AmountPaise: 1_000, Method: "upi"})
+	own := recordReceipt(t, f, repTok, ordersports.RecordReceiptRequest{CustomerLeadID: mine, AmountPaise: 1_000, Method: "upi"})
 	r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+theirs+"/refunds", owner.AccessToken, ordersports.RefundAdvanceRequest{AmountPaise: 1_000,
 		Method: "neft", RefundedOn: businessToday()})
 	refund := decodeInto[ordersports.CreatedNumberResponse](t, r.body)
@@ -459,23 +466,78 @@ func TestE2E_OrdersReceipts_LeadScope(t *testing.T) {
 		t.Fatalf("GET another's receipt: %d %s, want 404 receipt_not_found", r.status, r.body)
 	}
 	today := businessToday()
+	lines := func(target string, amount int64) []ordersports.ApplicationLineDto {
+		return []ordersports.ApplicationLineDto{{TargetKind: "opening", TargetID: target, AmountPaise: amount}}
+	}
 	for _, c := range []struct {
 		name, path string
 		body       any
+		status     int
 		code       string
+		field      string // the errors key the answer names, "" for none
 	}{
 		// each would be refused (409/422) in scope: too much, a method by hand, a reversal twice
-		{"record", receiptsPath, ordersports.RecordReceiptRequest{CustomerLeadID: other, AmountPaise: 1_000, Method: "order_transfer", ReceivedOn: today}, "lead_not_found"},
+		{"record", receiptsPath, ordersports.RecordReceiptRequest{CustomerLeadID: other, AmountPaise: 1_000, Method: "order_transfer", ReceivedOn: today},
+			404, "lead_not_found", ""},
 		{"apply", "/api/v1/orders/credit-applications", ordersports.ApplyCreditRequest{PartyID: other, SourceKind: "receipt", SourceID: theirs,
-			Applications: []ordersports.ApplicationLineDto{{TargetKind: "opening", TargetID: opening, AmountPaise: 999_999}}}, "lead_not_found"},
-		{"reverse", "/api/v1/orders/credit-applications/" + app + "/reversals", ordersports.ReasonRequest{Reason: ""}, "credit_application_not_found"},
-		{"cancel", receiptsPath + "/" + theirs + "/cancellations", ordersports.CancelReceiptRequest{Reason: "x", Order: "keep"}, "receipt_not_found"},
-		{"refund", receiptsPath + "/" + theirs + "/refunds", ordersports.RefundAdvanceRequest{AmountPaise: 999_999, Method: "neft", RefundedOn: today}, "receipt_not_found"},
-		{"refund reversal", "/api/v1/orders/advance-refunds/" + refund.ID + "/reversals", ordersports.ReasonRequest{Reason: ""}, "advance_refund_not_found"},
+			Applications: lines(opening, 999_999)}, 404, "lead_not_found", ""},
+		{"reverse", "/api/v1/orders/credit-applications/" + app + "/reversals", ordersports.ReasonRequest{Reason: ""}, 404, "credit_application_not_found", ""},
+		{"cancel", receiptsPath + "/" + theirs + "/cancellations", ordersports.CancelReceiptRequest{Reason: "x", Order: "keep"}, 404, "receipt_not_found", ""},
+		{"refund", receiptsPath + "/" + theirs + "/refunds", ordersports.RefundAdvanceRequest{AmountPaise: 999_999, Method: "neft", RefundedOn: today},
+			404, "receipt_not_found", ""},
+		{"refund reversal", "/api/v1/orders/advance-refunds/" + refund.ID + "/reversals", ordersports.ReasonRequest{Reason: ""}, 404,
+			"advance_refund_not_found", ""},
+		// review M4: the probe answers first whenever the ids it needs parse, whatever else the body gets wrong (a date
+		// missing or malformed, a field the command refuses)
+		{"record without its date", receiptsPath, ordersports.RecordReceiptRequest{CustomerLeadID: other, AmountPaise: 1_000, Method: "upi"},
+			404, "lead_not_found", ""},
+		{"record with a malformed date", receiptsPath, ordersports.RecordReceiptRequest{CustomerLeadID: other, AmountPaise: 1_000, Method: "upi",
+			ReceivedOn: "01/12/2026"}, 404, "lead_not_found", ""},
+		{"refund without its date", receiptsPath + "/" + theirs + "/refunds", ordersports.RefundAdvanceRequest{AmountPaise: 1, Method: "neft"},
+			404, "receipt_not_found", ""},
+		{"cancel with a malformed refund date", receiptsPath + "/" + theirs + "/cancellations", ordersports.CancelReceiptRequest{Reason: "x",
+			Order: "cancel_order", Money: "refund", Refund: &ordersports.RefundInstruction{Method: "neft", RefundedOn: "tomorrow"}}, 404, "receipt_not_found", ""},
+		{"apply with a malformed date", "/api/v1/orders/credit-applications", ordersports.ApplyCreditRequest{PartyID: other, SourceKind: "receipt",
+			SourceID: theirs, AppliedOn: "yesterday", Applications: lines(opening, 1)}, 404, "lead_not_found", ""},
+		// only a body that cannot name what the probe reads answers its 422 first
+		{"record naming no customer", receiptsPath, ordersports.RecordReceiptRequest{CustomerLeadID: "not-a-lead", AmountPaise: 1_000, Method: "upi",
+			ReceivedOn: today}, 422, "validation_failed", "customer_lead_id"},
+		{"record naming no order", receiptsPath, ordersports.RecordReceiptRequest{CustomerLeadID: other, AmountPaise: 1_000, Method: "upi",
+			ReceivedOn: today, OrderID: "not-an-order"}, 422, "validation_failed", "order_id"},
+		{"apply naming no source", "/api/v1/orders/credit-applications", ordersports.ApplyCreditRequest{PartyID: other, SourceKind: "receipt",
+			SourceID: "not-a-receipt", Applications: lines(opening, 1)}, 422, "validation_failed", "source_id"},
+		{"apply naming no target", "/api/v1/orders/credit-applications", ordersports.ApplyCreditRequest{PartyID: other, SourceKind: "receipt",
+			SourceID: theirs, Applications: lines("not-a-bill", 1)}, 422, "validation_failed", "applications[0].target_id"},
+		// review M5: within the rep's own customer, a source or a target of a customer the rep cannot see is as one that
+		// does not exist (never not_same_party, which would confirm it does)
+		{"apply from another's receipt", "/api/v1/orders/credit-applications", ordersports.ApplyCreditRequest{PartyID: mine, SourceKind: "receipt",
+			SourceID: theirs, Applications: lines(opening, 1)}, 404, "credit_source_not_found", ""},
+		{"apply to another's bill", "/api/v1/orders/credit-applications", ordersports.ApplyCreditRequest{PartyID: mine, SourceKind: "receipt",
+			SourceID: own, Applications: lines(opening, 1)}, 404, "credit_target_not_found", "applications[0].target_id"},
+		{"record against another's bill", receiptsPath, ordersports.RecordReceiptRequest{CustomerLeadID: mine, AmountPaise: 1_000, Method: "upi",
+			ReceivedOn: today, Applications: lines(opening, 1)}, 404, "credit_target_not_found", "applications[0].target_id"},
 	} {
-		if r := f.authedJSON(t, http.MethodPost, c.path, repTok, c.body); r.status != http.StatusNotFound || errorCode(t, r.body) != c.code {
-			t.Errorf("%s outside the scope: %d %s, want 404 %s", c.name, r.status, r.body, c.code)
+		r := f.authedJSON(t, http.MethodPost, c.path, repTok, c.body)
+		var got struct {
+			Error  string              `json:"error"`
+			Errors map[string][]string `json:"errors"`
 		}
+		if r.status != c.status || json.Unmarshal(r.body, &got) != nil || got.Error != c.code {
+			t.Errorf("%s outside the scope: %d %s, want %d %s", c.name, r.status, r.body, c.status, c.code)
+			continue
+		}
+		if _, named := got.Errors[c.field]; c.field != "" && !named {
+			t.Errorf("%s outside the scope: %s, want errors[%q]", c.name, r.body, c.field)
+		}
+	}
+	// a customer the caller sees is another customer's: not_same_party stays (the owner sees both)
+	r = f.authedJSON(t, http.MethodPost, "/api/v1/orders/credit-applications", owner.AccessToken, ordersports.ApplyCreditRequest{PartyID: mine,
+		SourceKind: "receipt", SourceID: theirs, Applications: lines(opening, 1)})
+	if r.status != http.StatusUnprocessableEntity || errorCode(t, r.body) != "not_same_party" {
+		t.Errorf("the owner applies another customer's receipt: %d %s, want 422 not_same_party", r.status, r.body)
+	}
+	if got := readReceipt(t, f, owner.AccessToken, own); got.OnAccountPaise != 1_000 {
+		t.Fatalf("the refused writes moved the rep's receipt: %+v", got.ReceiptRowDto)
 	}
 	if got := readReceipt(t, f, owner.AccessToken, theirs); got.CancelledAt != nil || got.RefundedPaise != 1_000 || got.OnAccountPaise != 8_000 {
 		t.Fatalf("the out-of-scope writes changed the receipt: %+v", got.ReceiptRowDto)

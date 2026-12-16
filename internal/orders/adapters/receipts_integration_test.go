@@ -374,7 +374,7 @@ func TestRefreshReceivable_TransferOutNetsTheOrder(t *testing.T) {
 	require.NoError(t, b.underMoneyLock(lead, func(ctx context.Context) error { return adapters.NewPaymentRepository(b.pool, b.tx).Add(ctx, out) }))
 	got := b.receivableOf(inv.ID().String())
 	require.Zero(t, got.received)
-	require.Equal(t, o.Totals().GrandTotalPaise, got.outstanding, "nothing received: the bill is owed whole")
+	require.Equal(t, o.Totals().GrandTotalPaise-tokenPaise, got.outstanding, "nothing received: the bill is owed whole but for its held token")
 }
 
 // A caller without the customer's money lock is refused before it takes the receipt's row: while another transaction

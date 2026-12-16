@@ -3,6 +3,7 @@ package query_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -254,4 +256,24 @@ func TestOrderReceiptEffects_NeverNil(t *testing.T) {
 	require.Empty(t, got)
 	_, err = query.NewOrderReceiptEffectsHandler(fixedEffects{err: errors.New("down")}).Handle(t.Context(), query.OrderReceiptEffectsQuery{TenantID: "t"})
 	require.Error(t, err)
+}
+
+// Review M8: the customers' names are asked for the page's rows only, never for the extra row read to know a next page
+// is there.
+func TestListReceiptsPage_NamesThePageOnly(t *testing.T) {
+	t.Parallel()
+	rows := make([]query.ReceiptRow, 3)
+	for i := range rows {
+		rows[i] = query.ReceiptRow{ReceiptRowView: query.ReceiptRowView{ID: uuid.NewString(), CustomerLeadID: fmt.Sprintf("lead-%d", i), Earmark: "none"},
+			CreatedAt: receiptsClock.Add(-time.Duration(i) * time.Minute)}
+	}
+	dir := &directoryFake{contacts: map[string]leadcontact.Contact{"lead-0": {Name: "Sharma Medicos"}, "lead-1": {Name: "Gupta Pharma"},
+		"lead-2": {Name: "Next Page Chemists"}}}
+	h := query.NewListReceiptsPageHandler(&rowsReader{rows: rows}, &leadsFake{}, query.WithClock(receiptsNow), query.WithCustomers(dir))
+	page, err := h.Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tenant.ID(scopeTenant), Scope: leadscope.All(), PageSize: 2})
+	require.NoError(t, err)
+	require.True(t, page.HasMore)
+	require.Equal(t, []string{"Sharma Medicos", "Gupta Pharma"}, []string{page.Items[0].CustomerName, page.Items[1].CustomerName})
+	require.Equal(t, 1, dir.contactsCalls)
+	require.ElementsMatch(t, []string{"lead-0", "lead-1"}, dir.askedIDs, "the extra row is never named")
 }

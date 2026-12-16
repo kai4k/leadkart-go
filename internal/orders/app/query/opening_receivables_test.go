@@ -41,7 +41,7 @@ func TestGetOpeningReceivable_FiguresAndStatus(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, openings.AddMany(t.Context(), recTenant, []*openingreceivable.OpeningReceivable{o}))
-	figures := fakeOpeningFigures{o.ID(): {ReceivedPaise: 30000, OutstandingPaise: 40000, CreditAppliedPaise: 10000}}
+	figures := fakeOpeningFigures{o.ID(): {ReceivedPaise: 30000, OutstandingPaise: 40000, AppliedInPaise: 10000}}
 	h := query.NewGetOpeningReceivableHandler(openings, figures, &leadsFake{},
 		query.WithPolicy(fixedPolicy{soon: 3}), query.WithClock(func() time.Time { return now }))
 
@@ -50,7 +50,7 @@ func TestGetOpeningReceivable_FiguresAndStatus(t *testing.T) {
 	require.Equal(t, "OLD-7", v.Number)
 	require.Equal(t, int64(80000), v.OpenPaise)
 	require.Equal(t, int64(30000), v.ReceivedPaise)
-	require.Equal(t, int64(10000), v.CreditAppliedPaise)
+	require.Equal(t, int64(10000), v.AppliedInPaise)
 	require.Equal(t, int64(40000), v.OutstandingPaise, "the stored outstanding: the applied credit is in it already")
 	require.Equal(t, receivable.StatusOverdue, v.Status)
 	require.Equal(t, 41, v.DaysPastDue)

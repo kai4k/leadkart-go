@@ -185,7 +185,7 @@ func TestE2E_OrdersTokenReceiptAppliedOnInvoice(t *testing.T) {
 type receivableSettlementWire struct {
 	DocumentID                 string `json:"document_id"`
 	OutstandingPaise           *int64 `json:"outstanding_paise"`
-	CreditAppliedPaise         *int64 `json:"applied_in_paise"`
+	AppliedInPaise             *int64 `json:"applied_in_paise"`
 	AppliedOutPaise            *int64 `json:"applied_out_paise"`
 	CustomerCreditToApplyPaise *int64 `json:"customer_credit_to_apply_paise"`
 }
@@ -216,7 +216,7 @@ func TestE2E_Receivables_AnInvoiceAnswersItsAppliedCreditAndTheCreditToApply(t *
 
 	want := receivableSettlementWire{DocumentID: order.InvoiceID}
 	owed, applied, none, toApply := order.GrandTotalPaise-token, int64(token), int64(0), int64(advance)
-	want.OutstandingPaise, want.CreditAppliedPaise, want.AppliedOutPaise, want.CustomerCreditToApplyPaise = &owed, &applied, &none, &toApply
+	want.OutstandingPaise, want.AppliedInPaise, want.AppliedOutPaise, want.CustomerCreditToApplyPaise = &owed, &applied, &none, &toApply
 	show := func(w receivableSettlementWire) string {
 		v := func(p *int64) string {
 			if p == nil {
@@ -225,7 +225,7 @@ func TestE2E_Receivables_AnInvoiceAnswersItsAppliedCreditAndTheCreditToApply(t *
 			return strconv.FormatInt(*p, 10)
 		}
 		return fmt.Sprintf("{%s outstanding %s applied in %s applied out %s to apply %s}", w.DocumentID, v(w.OutstandingPaise),
-			v(w.CreditAppliedPaise), v(w.AppliedOutPaise), v(w.CustomerCreditToApplyPaise))
+			v(w.AppliedInPaise), v(w.AppliedOutPaise), v(w.CustomerCreditToApplyPaise))
 	}
 
 	r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/receivables/"+order.InvoiceID, o.owner.AccessToken, nil)

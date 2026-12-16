@@ -123,7 +123,7 @@ func TestReverseCreditApplication_RacingReversalsWriteOne(t *testing.T) {
 	require.ErrorIs(t, errSecond, creditapplication.ErrAlreadyReversed)
 	require.Equal(t, 1, b.reversalsOf(app))
 	require.EqualValues(t, 10_000, b.onAccountOf(b.receiptOf(id)), "the money came back once")
-	require.Equal(t, receivableColumns{outstanding: owed}, b.receivableOf(inv.ID().String()), "the invoice owes it all again")
+	require.Equal(t, receivableColumns{appliedIn: tokenPaise, outstanding: owed}, b.receivableOf(inv.ID().String()), "the invoice owes again all but its held token")
 	require.Len(t, ordersOutboxOf[integrationevents.CreditApplicationReversedV1](t, b.tid), 1)
 }
 

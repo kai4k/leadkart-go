@@ -43,10 +43,10 @@ func requireSingleReadAddsUp(t *testing.T, b moneyBooks, invoiceID string, want 
 	got, err := adapters.NewReceivableStore(b.pool, b.tx).Get(b.ctx, b.tid, invoiceID)
 	require.NoError(t, err)
 	require.Equal(t, want, singleReadSettlement{
-		appliedIn: got.CreditAppliedPaise, appliedOut: got.AppliedOutPaise, outstanding: got.OutstandingPaise, creditToApply: got.CustomerCreditToApplyPaise,
+		appliedIn: got.AppliedInPaise, appliedOut: got.AppliedOutPaise, outstanding: got.OutstandingPaise, creditToApply: got.CustomerCreditToApplyPaise,
 	})
 	require.Equal(t, got.OutstandingPaise, got.BilledPaise-got.ReceivedPaise-got.CreditedPaise-got.WrittenOffPaise+got.ChargesPaise-
-		got.CreditAppliedPaise+got.AppliedOutPaise, "the single read adds up")
+		got.AppliedInPaise+got.AppliedOutPaise, "the single read adds up")
 }
 
 func (b moneyBooks) applyCredit(uow pg.UnitOfWork) command.ApplyCreditHandler {
@@ -85,8 +85,8 @@ func TestRecordReceipt_AppliesAtEntryOnRealBooks(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 4_000, got.OnAccountPaise())
 	require.Equal(t, b.actor, got.CreatedBy())
-	require.Equal(t, receivableColumns{appliedIn: 6_000, outstanding: billed - 6_000}, b.receivableOf(inv.ID().String()))
-	requireSingleReadAddsUp(t, b, inv.ID().String(), singleReadSettlement{appliedIn: 6_000, outstanding: billed - 6_000, creditToApply: 4_000})
+	require.Equal(t, receivableColumns{appliedIn: tokenPaise + 6_000, outstanding: billed - 6_000}, b.receivableOf(inv.ID().String()))
+	requireSingleReadAddsUp(t, b, inv.ID().String(), singleReadSettlement{appliedIn: tokenPaise + 6_000, outstanding: billed - 6_000, creditToApply: 4_000})
 	live, err := b.applications().ListLiveBySource(b.ctx, b.tid, res.ReceiptID.String())
 	require.NoError(t, err)
 	require.Len(t, live, 1)
@@ -95,7 +95,7 @@ func TestRecordReceipt_AppliesAtEntryOnRealBooks(t *testing.T) {
 	dup.Applications = []creditapplication.Line{toInvoice(inv, 1_000)}
 	_, err = b.recordReceipt().Handle(b.ctx, dup)
 	require.ErrorIs(t, err, receipt.ErrDuplicateReference)
-	require.Equal(t, receivableColumns{appliedIn: 6_000, outstanding: billed - 6_000}, b.receivableOf(inv.ID().String()),
+	require.Equal(t, receivableColumns{appliedIn: tokenPaise + 6_000, outstanding: billed - 6_000}, b.receivableOf(inv.ID().String()),
 		"the duplicate's application rolled back with it")
 
 	next := cmd
@@ -126,8 +126,8 @@ func TestApplyCredit_OverpaidInvoiceIsASource(t *testing.T) {
 		PartyID: lead, SourceKind: creditapplication.SourceInvoice, SourceID: paid.ID().String(), Lines: []creditapplication.Line{toInvoice(other, credit)}})
 	require.NoError(t, err)
 	require.Equal(t, command.SourceRef{Kind: creditapplication.SourceInvoice, ID: paid.ID().String()}, got)
-	require.Equal(t, receivableColumns{received: billed, appliedOut: credit, outstanding: 0}, b.receivableOf(paid.ID().String()))
-	require.Equal(t, receivableColumns{appliedIn: credit, outstanding: owed - credit}, b.receivableOf(other.ID().String()))
+	require.Equal(t, receivableColumns{received: billed, appliedIn: tokenPaise, appliedOut: credit, outstanding: 0}, b.receivableOf(paid.ID().String()))
+	require.Equal(t, receivableColumns{appliedIn: tokenPaise + credit, outstanding: owed - credit}, b.receivableOf(other.ID().String()))
 
 	_, err = b.applyCredit(b.tx).Handle(b.ctx, command.ApplyCreditCommand{TenantID: b.tid, Author: creditapplication.Author{MembershipID: b.actor},
 		PartyID: lead, SourceKind: creditapplication.SourceInvoice, SourceID: paid.ID().String(), Lines: []creditapplication.Line{toInvoice(other, 1)}})
@@ -166,7 +166,7 @@ func TestApplyCredit_ConcurrentWritersOfOneReceiptQueue(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, live, 1)
 	require.Equal(t, inv1.ID().String(), live[0].TargetID())
-	require.Equal(t, receivableColumns{outstanding: owed2}, b.receivableOf(inv2.ID().String()))
+	require.Equal(t, receivableColumns{appliedIn: tokenPaise, outstanding: owed2}, b.receivableOf(inv2.ID().String()))
 }
 
 // An invoice issued whose receivable has not opened yet (its money step not run) is refused receivable_opening, never
@@ -195,7 +195,7 @@ func TestApplyCredit_AnInvoiceStillOpeningOnRealBooks(t *testing.T) {
 	require.NoError(t, b.openReceivable(b.tx, o, issued))
 	_, err = b.applyCredit(b.tx).Handle(b.ctx, toIssued)
 	require.NoError(t, err)
-	require.EqualValues(t, 1_000, b.receivableOf(issued.ID().String()).appliedIn)
+	require.EqualValues(t, tokenPaise+1_000, b.receivableOf(issued.ID().String()).appliedIn, "its held token, applied by its money step, and the line")
 }
 
 // One write reads the company's policy once (its business day, and the business day an invoice is dated by): the
@@ -258,12 +258,12 @@ func TestApplyCredit_ConcurrentWritersOfOneTargetQueue(t *testing.T) {
 			require.NoError(t, errFirst)
 			if ask > left {
 				require.ErrorIs(t, errSecond, creditapplication.ErrExceedsOutstanding)
-				require.Equal(t, receivableColumns{appliedIn: 50_000, outstanding: left}, b.receivableOf(inv.ID().String()))
+				require.Equal(t, receivableColumns{appliedIn: tokenPaise + 50_000, outstanding: left}, b.receivableOf(inv.ID().String()))
 				require.EqualValues(t, 60_000, b.onAccountOf(rc), "the refused source untouched")
 				return
 			}
 			require.NoError(t, errSecond)
-			require.Equal(t, receivableColumns{appliedIn: owed, outstanding: 0}, b.receivableOf(inv.ID().String()))
+			require.Equal(t, receivableColumns{appliedIn: tokenPaise + owed, outstanding: 0}, b.receivableOf(inv.ID().String()))
 			require.EqualValues(t, 60_000-left, b.onAccountOf(rc))
 		})
 	}

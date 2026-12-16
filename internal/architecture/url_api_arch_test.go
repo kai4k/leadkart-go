@@ -327,7 +327,6 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		"confirm":                true,
 		"pack":                   true,
 		"invoice":                true,
-		"token-payment":          true,
 		"global-suspend":         true,
 		"lift-global-suspension": true,
 		"resend":                 true,

@@ -103,7 +103,7 @@ func TestReceivables_OpeningBillAgesLikeAnInvoice(t *testing.T) {
 	require.Empty(t, rows[0].OrderID)
 	require.Equal(t, "OLD-A", rows[0].InvoiceNumber)
 	require.Equal(t, int64(80_000), rows[0].OutstandingPaise)
-	require.Zero(t, rows[0].CreditAppliedPaise)
+	require.Zero(t, rows[0].AppliedInPaise)
 
 	ex, err := adapters.NewCustomerAccountRepository(pool, tx).Exposure(ctx, tid, lead, today)
 	require.NoError(t, err)
@@ -195,7 +195,7 @@ func TestReceivablesList_ReadsStoredSettlement(t *testing.T) {
 	for i, open := range []int64{60_000, 80_000} {
 		require.Equal(t, ids[i].String(), rows[i].DocumentID)
 		require.Equal(t, open, rows[i].OutstandingPaise)
-		require.Zero(t, rows[i].CreditAppliedPaise)
+		require.Zero(t, rows[i].AppliedInPaise)
 		require.Equal(t, int64(100_000), rows[i].CustomerCreditToApplyPaise, "the credit stands to apply")
 	}
 	home, err := facts.Receivables(b.ctx, tenancy.ID(b.tid.String()), homefacts.LeadRestriction{}, today, 5)
@@ -218,7 +218,7 @@ func TestReceivablesList_ReadsStoredSettlement(t *testing.T) {
 	require.Len(t, rows, 1)
 	require.Equal(t, ids[1].String(), rows[0].DocumentID)
 	require.Equal(t, int64(40_000), rows[0].OutstandingPaise)
-	require.Equal(t, int64(40_000), rows[0].CreditAppliedPaise)
+	require.Equal(t, int64(40_000), rows[0].AppliedInPaise)
 	require.Zero(t, rows[0].AppliedOutPaise)
 	require.Zero(t, rows[0].CustomerCreditToApplyPaise, "the credit is spent")
 
@@ -237,8 +237,8 @@ func TestReceivablesList_ReadsStoredSettlement(t *testing.T) {
 	require.Equal(t, "2026-05-10", list[0].OldestDueOn.Format(time.DateOnly))
 
 	for i, want := range []query.OpeningFigures{
-		{OutstandingPaise: 0, CreditAppliedPaise: 60_000},
-		{OutstandingPaise: 40_000, CreditAppliedPaise: 40_000},
+		{OutstandingPaise: 0, AppliedInPaise: 60_000},
+		{OutstandingPaise: 40_000, AppliedInPaise: 40_000},
 		{OutstandingPaise: 0, AppliedOutPaise: 100_000}, // -1,000 rupees imported, all of it applied out
 	} {
 		got, err := store.OpeningFigures(b.ctx, b.tid, ids[i])
@@ -282,7 +282,7 @@ func TestRecordPayment_AnOverpaidOrderCoversNoOpening(t *testing.T) {
 	listed := map[string]int64{}
 	for _, r := range rows {
 		listed[r.DocumentID] = r.OutstandingPaise
-		require.Zero(t, r.CreditAppliedPaise)
+		require.Zero(t, r.AppliedInPaise)
 		require.Equal(t, int64(5_000), r.CustomerCreditToApplyPaise, "the excess stands to apply")
 	}
 	require.Equal(t, map[string]int64{ids[0].String(): 60_000, ids[1].String(): 80_000}, listed, "the overpaid invoice is not listed")

@@ -171,12 +171,12 @@ func TestE2E_Commerce_NULInTextIs422NeverA500(t *testing.T) {
 }
 
 // TestE2E_Idempotency_A204CommandIsReplayed is I4, through the real public chain
-// and the Postgres store. A 204 has no body; the store's response_body column is
-// NOT NULL and the failed write was discarded, so NO 204 command was ever stored:
-// a token payment that committed but whose answer was lost, retried with the same
-// X-Command-Id, answered 409 token_payment_already_recorded (a false failure).
-// The retry must answer what the first call answered: 204, marked as a replay,
-// with one payment row. The same holds for every other 204 command.
+// and the Postgres store. A command answered without a body was once never stored
+// (the store's response_body column is NOT NULL and the failed write was discarded),
+// so a retry with the same X-Command-Id of a write that committed but whose answer
+// was lost ran again and answered a false failure. The retry must answer what the
+// first call answered, marked as a replay: every order command below is replayed
+// the same way.
 func TestE2E_Idempotency_A204CommandIsReplayed(t *testing.T) {
 	f, _ := newE2EChainFixture(t, nil)
 	tok := f.registerAndLogin(t, "idem204").AccessToken

@@ -73,10 +73,6 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 	if cmd.TenantID == "" {
 		return RecordPaymentResult{}, errors.New("orders record_payment: tenant id required")
 	}
-	if payment.Kind(cmd.Kind) == payment.KindChequeReturn {
-		// a cheque_return is written by a cheque's bounce after clearance, never recorded by hand
-		return RecordPaymentResult{}, fmt.Errorf("orders record_payment: %w: kind %q is written by the cheque bounce", payment.ErrInvalid, cmd.Kind)
-	}
 	o, err := h.orders.GetByID(ctx, cmd.TenantID, cmd.OrderID)
 	if err != nil {
 		return RecordPaymentResult{}, fmt.Errorf("orders record_payment: %w", err)

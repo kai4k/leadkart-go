@@ -134,11 +134,13 @@ type Queries struct {
 	OrderCancellation query.OrderCancellationHandler
 	// ListReceipts is the receipts newest first and GetReceipt one receipt with its refunds and its cancel's order step;
 	// OrderReceiptEffects is the order read's failed receipt-cancel steps; CreditRecordScope is the lead-scope probe of a
-	// credit application's or an advance refund's reversal (apply credit plan 2 T13).
-	ListReceipts        query.ListReceiptsPageHandler
-	GetReceipt          query.GetReceiptHandler
-	OrderReceiptEffects query.OrderReceiptEffectsHandler
-	CreditRecordScope   query.CreditRecordScopeHandler
+	// credit application's or an advance refund's reversal, CreditDocumentsScope the probe of the documents a receipt or
+	// an apply sets against each other (apply credit plan 2 T13).
+	ListReceipts         query.ListReceiptsPageHandler
+	GetReceipt           query.GetReceiptHandler
+	OrderReceiptEffects  query.OrderReceiptEffectsHandler
+	CreditRecordScope    query.CreditRecordScopeHandler
+	CreditDocumentsScope query.CreditDocumentsScopeHandler
 	// ListWriteOffsByOrder is an order's write-offs, oldest first.
 	ListWriteOffsByOrder query.ListWriteOffsByOrderHandler
 	// ListReceivables is what customers owe, oldest due date first; GetReceivable is one invoice's
