@@ -67,7 +67,7 @@ func newChequeRig(t *testing.T) *chequeRig {
 	company.bounceCharge = 5000
 	r.clear = command.NewClearChequeHandler(fakeUoW{}, &fakeMoneyLock{}, r.cheques, r.payments, r.events, terms30(), clock, newPayID)
 	r.bounce = command.NewBounceChequeHandler(fakeUoW{}, &fakeMoneyLock{}, r.cheques, r.payments, r.orders, r.events, company, clock, newPayID)
-	r.represent = command.NewRepresentChequeHandler(fakeUoW{}, &fakeMoneyLock{}, r.cheques, terms30(), clock)
+	r.represent = command.NewRepresentChequeHandler(fakeUoW{}, &fakeMoneyLock{}, r.cheques, r.orders, terms30(), clock)
 	return r
 }
 
@@ -388,4 +388,68 @@ func TestCheque_RecordRules(t *testing.T) {
 	require.ErrorIs(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}), cheque.ErrNotDue)
 	c, _ := r.cheques.GetByID(t.Context(), r.tid, id)
 	require.Equal(t, cheque.StateInHand, c.State(), "a refused deposit changes nothing")
+}
+
+// M3: a cheque (or a series) allocated to an order that is not its customer's, or that is not there, is refused from an
+// unlocked read before the customer's money lock is taken (an order's customer and existence never change), as a
+// receipt is; the same check runs again under the lock for an order cancelled meanwhile.
+func TestRecordCheque_AnotherCustomersOrderIsRefusedBeforeTheMoneyLock(t *testing.T) {
+	t.Parallel()
+	for _, series := range []bool{false, true} {
+		r := newChequeRig(t)
+		lock := &fakeMoneyLock{}
+		alloc := command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 60_000}
+		var err error
+		if series {
+			_, err = command.NewRecordChequeSeriesHandler(fakeUoW{}, lock, r.cheques, r.orders, terms30(), r.clock(),
+				func() cheque.ID { return cheque.ID(uuid.NewString()) }).Handle(t.Context(), command.RecordChequeSeriesCommand{TenantID: r.tid,
+				CustomerLeadID: uuid.NewString(), DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos", By: r.actor,
+				Cheques: []command.SeriesCheque{{Number: "004521", AmountPaise: 60_000, ChequeDate: r.today, Allocations: []command.AllocationInput{alloc}}}})
+		} else {
+			cmd := r.newCmd("004521", alloc)
+			cmd.CustomerLeadID = uuid.NewString()
+			_, err = command.NewRecordChequeHandler(fakeUoW{}, lock, r.cheques, r.orders, terms30(), r.clock(),
+				func() cheque.ID { return cheque.ID(uuid.NewString()) }).Handle(t.Context(), cmd)
+		}
+		require.ErrorIs(t, err, command.ErrAllocationOrder, "series=%v", series)
+		require.Empty(t, lock.locked, "series=%v: refused before the money lock", series)
+	}
+}
+
+// I3 (the late cheque): a cheque allocated to the order bounced and was not handed back, so the cancel (which refuses
+// only cheques in hand or deposited) went through and the settlement settled the order. Re-presenting the cheque would
+// take it back into hand, and its clearance would put money nobody was asked about on the cancelled order. Under the
+// customer's money lock the re-presentation reads its orders and refuses while one is cancelled (409
+// cheque_order_cancelled): the person re-allocates the cheque first, then presents it again.
+func TestRepresentCheque_RefusedWhileAnOrderItPaysIsCancelled(t *testing.T) {
+	t.Parallel()
+	r := newChequeRig(t)
+	id, err := r.record.Handle(t.Context(), r.newCmd("004530", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 60_000}))
+	require.NoError(t, err)
+	require.NoError(t, r.deposit.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id}))
+	zero := int64(0)
+	require.NoError(t, r.bounce.Handle(t.Context(), command.BounceChequeCommand{TenantID: r.tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds,
+		CustomerChargePaise: &zero, By: r.actor}))
+	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(o *order.Order) (bool, error) {
+		return true, o.Cancel("customer withdrew", "", nil, r.actor, "", now())
+	}))
+
+	lock := &fakeMoneyLock{}
+	represent := command.NewRepresentChequeHandler(fakeUoW{}, lock, r.cheques, r.orders, terms30(), r.clock())
+	err = represent.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id, By: r.actor})
+	require.ErrorIs(t, err, command.ErrChequeOrderCancelled)
+	require.Equal(t, []string{r.lead}, lock.locked, "decided under the customer's money lock")
+	got, err := r.cheques.GetByID(t.Context(), r.tid, id)
+	require.NoError(t, err)
+	require.Equal(t, cheque.StateBounced, got.State(), "nothing moved")
+
+	other := r.addOrder(t)
+	set := command.NewSetChequeAllocationsHandler(fakeUoW{}, &fakeMoneyLock{}, r.cheques, r.payments, r.orders, r.events, terms30(), r.clock(),
+		func() payment.ID { return payment.ID(uuid.NewString()) })
+	require.NoError(t, set.Handle(t.Context(), command.SetChequeAllocationsCommand{TenantID: r.tid, ChequeID: id, By: r.actor,
+		Allocations: []command.AllocationInput{{OrderID: other.String(), AmountPaise: 60_000}}}))
+	require.NoError(t, represent.Handle(t.Context(), command.ChequeDayCommand{TenantID: r.tid, ChequeID: id, By: r.actor}), "re-allocated first")
+	got, err = r.cheques.GetByID(t.Context(), r.tid, id)
+	require.NoError(t, err)
+	require.Equal(t, cheque.StateInHand, got.State())
 }

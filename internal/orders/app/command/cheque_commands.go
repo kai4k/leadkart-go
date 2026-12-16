@@ -25,6 +25,11 @@ import (
 // customer's (or does not exist): a cheque pays its own customer's orders only.
 var ErrAllocationOrder = errors.New("orders cheque: allocation order is not this customer's order")
 
+// ErrChequeOrderCancelled is a re-presentation of a bounced cheque allocated to an order that was cancelled since (409
+// cheque_order_cancelled): its clearance would put money on the cancelled order that its cancel never settled. The
+// person re-allocates the cheque first.
+var ErrChequeOrderCancelled = errors.New("orders cheque: an order the cheque pays is cancelled; re-allocate the cheque before presenting it again")
+
 // ErrFutureDate is returned when a cheque or slip step, a receipt or a credit application is dated after the
 // company's business day. The cheque routes map it to HTTP 422 invalid_date; the receipt and credit routes to 422
 // date_in_future on the date's field (F19).
@@ -224,11 +229,16 @@ func (h RecordChequeHandler) Handle(ctx context.Context, cmd RecordChequeCommand
 	if err != nil {
 		return "", fmt.Errorf("orders record_cheque: %w", err)
 	}
+	// the orders read unlocked before P: an order that is not there or not this customer's never will be, and a
+	// cancelled one stays cancelled, so their refusal takes no lock
+	if err := checkAllocationOrders(ctx, h.orders, cmd.TenantID, cmd.CustomerLeadID, cmd.Allocations); err != nil {
+		return "", fmt.Errorf("orders record_cheque: %w", err)
+	}
 	if err := h.money.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		if err := h.money.money.LockMoney(ctx, cmd.TenantID, cmd.CustomerLeadID); err != nil {
 			return fmt.Errorf("lock the customer's money: %w", err)
 		}
-		// the orders under P (read unlocked): an order cancel holds its order and this customer's money lock from its
+		// and again under P (read unlocked): an order cancel holds its order and this customer's money lock from its
 		// cheques-in-hand check to its commit, so a cancel this cheque queued behind is seen (F3b)
 		if err := checkAllocationOrders(ctx, h.orders, cmd.TenantID, cmd.CustomerLeadID, cmd.Allocations); err != nil {
 			return err
@@ -307,6 +317,10 @@ func (h RecordChequeSeriesHandler) Handle(ctx context.Context, cmd RecordChequeS
 	var all []AllocationInput
 	for _, s := range cmd.Cheques {
 		all = append(all, s.Allocations...)
+	}
+	// the orders read unlocked before P (their customer and existence never change, a cancel is final), then again under P
+	if err := checkAllocationOrders(ctx, h.orders, cmd.TenantID, cmd.CustomerLeadID, all); err != nil {
+		return RecordChequeSeriesResult{}, fmt.Errorf("orders record_cheque_series: %w", err)
 	}
 	ids := make([]cheque.ID, 0, len(cmd.Cheques))
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
@@ -789,25 +803,58 @@ func (h BounceChequeHandler) clearedPayment(ctx context.Context, tid tenant.ID, 
 
 // RepresentChequeHandler takes a bounced cheque back into hand (orders.cheques.reconcile).
 type RepresentChequeHandler struct {
-	money chequeMoney
-	clock chequeClock
+	money  chequeMoney
+	orders order.Repository
+	clock  chequeClock
 }
 
 // NewRepresentChequeHandler wires the handler.
-func NewRepresentChequeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) RepresentChequeHandler {
-	return RepresentChequeHandler{money: newChequeMoney(uow, money, cheques), clock: newChequeClock(terms, now)}
+func NewRepresentChequeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, orders order.Repository, terms InvoiceTermsReader,
+	now func() time.Time) RepresentChequeHandler {
+	if orders == nil {
+		panic("command: NewRepresentChequeHandler needs the orders")
+	}
+	return RepresentChequeHandler{money: newChequeMoney(uow, money, cheques), orders: orders, clock: newChequeClock(terms, now)}
 }
 
-// Handle re-presents the cheque unless it has gone stale.
+// Handle re-presents the cheque unless it has gone stale, or an order it pays was cancelled since it bounced
+// ([ErrChequeOrderCancelled]). That is read under the customer's money lock, which an order cancel holds from its
+// cheques-in-hand check to its commit: a cancel that committed first is seen here, and one that waited sees the cheque in
+// hand and refuses. So a re-presented cheque never brings money onto an order its cancel has settled.
 func (h RepresentChequeHandler) Handle(ctx context.Context, cmd ChequeDayCommand) error {
 	on, err := h.clock.dayOr(ctx, cmd.TenantID, cmd.On)
 	if err != nil {
 		return fmt.Errorf("orders represent_cheque: %w", err)
 	}
-	if err := h.money.update(ctx, cmd.TenantID, cmd.ChequeID, func(_ context.Context, c *cheque.Cheque) (bool, error) {
-		return true, c.Represent(on, cmd.By)
+	if err := h.money.update(ctx, cmd.TenantID, cmd.ChequeID, func(ctx context.Context, c *cheque.Cheque) (bool, error) {
+		if err := c.Represent(on, cmd.By); err != nil {
+			return false, err
+		}
+		return true, h.noCancelledOrder(ctx, cmd.TenantID, c.Allocations())
 	}); err != nil {
 		return fmt.Errorf("orders represent_cheque: %w", err)
+	}
+	return nil
+}
+
+// noCancelledOrder refuses ([ErrChequeOrderCancelled]) while an order of allocs is cancelled, read in the caller's
+// transaction without a lock on the order (R3).
+func (h RepresentChequeHandler) noCancelledOrder(ctx context.Context, tid tenant.ID, allocs []cheque.Allocation) error {
+	if len(allocs) == 0 {
+		return nil
+	}
+	ids := make([]order.ID, len(allocs))
+	for i, a := range allocs {
+		ids[i] = order.ID(a.OrderID)
+	}
+	orders, err := h.orders.GetByIDs(ctx, tid, ids)
+	if err != nil {
+		return fmt.Errorf("read the orders the cheque pays: %w", err)
+	}
+	for _, o := range orders {
+		if o.State() == order.StateCancelled {
+			return fmt.Errorf("%w: order %s", ErrChequeOrderCancelled, o.ID())
+		}
 	}
 	return nil
 }

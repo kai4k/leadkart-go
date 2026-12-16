@@ -64,7 +64,7 @@ func TestCheque_AllocationShowsInChequesThenClearanceMovesItToReceived(t *testin
 	newPayID := func() payment.ID { return payment.ID(uuid.NewString()) }
 	clear := command.NewClearChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
 	bounce := command.NewBounceChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, adapters.NewOrderRepository(pool, tx), adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
-	represent := command.NewRepresentChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, policy, time.Now)
+	represent := command.NewRepresentChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewOrderRepository(pool, tx), policy, time.Now)
 
 	cmd := command.RecordChequeCommand{
 		TenantID: tid, CustomerLeadID: lead, Number: "004521", DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos",
@@ -209,7 +209,7 @@ func TestCheque_BounceAfterClearanceOwesTheMoneyAgain(t *testing.T) {
 	deposit := command.NewDepositChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewDepositSlipRepository(pool, tx), policy, time.Now)
 	clear := command.NewClearChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
 	bounce := command.NewBounceChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, orders, adapters.NewOutboxEnqueuer(), policy, time.Now, newPayID)
-	represent := command.NewRepresentChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, policy, time.Now)
+	represent := command.NewRepresentChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, adapters.NewOrderRepository(pool, tx), policy, time.Now)
 
 	id, err := record.Handle(ctx, command.RecordChequeCommand{
 		TenantID: tid, CustomerLeadID: o.CustomerLeadID().String(), Number: "007001", DraweeBank: "ICICI Bank", DrawerName: "Verma Pharma",

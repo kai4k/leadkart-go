@@ -186,7 +186,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			DepositCheque:        orderscommand.NewDepositChequeHandler(tx, customerAccounts, cheques, depositSlips, policyReplica, now),
 			ClearCheque:          clearCheque,
 			BounceCheque:         orderscommand.NewBounceChequeHandler(tx, customerAccounts, cheques, payments, orders, enqueuer, policyReplica, now, newPaymentID),
-			RepresentCheque:      orderscommand.NewRepresentChequeHandler(tx, customerAccounts, cheques, policyReplica, now),
+			RepresentCheque:      orderscommand.NewRepresentChequeHandler(tx, customerAccounts, cheques, orders, policyReplica, now),
 			ReturnCheque:         orderscommand.NewReturnChequeHandler(tx, customerAccounts, cheques, depositSlips, policyReplica, now),
 			ChequeNotice:         orderscommand.NewChequeNoticeHandler(tx, customerAccounts, cheques, policyReplica, now),
 			FileChequeComplaint:  orderscommand.NewFileChequeComplaintHandler(tx, customerAccounts, cheques, policyReplica, now),

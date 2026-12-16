@@ -7415,7 +7415,9 @@ paths:
       tags: [orders]
       summary: Take a bounced cheque back into hand to present it again
       description: |
-        `bounced` to `in_hand`, presentations plus one. 422 `cheque_stale` after the three months.
+        `bounced` to `in_hand`, presentations plus one. 422 `cheque_stale` after the three months. 409
+        `cheque_order_cancelled` while an order the cheque is allocated to is cancelled: its clearance would bring money
+        onto an order whose cancel was settled, so re-allocate the cheque first (apply credit plan 2 T10).
         Gate `orders.cheques.reconcile`.
       x-required-permissions: [orders.cheques.reconcile]
       parameters:
@@ -7439,7 +7441,11 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409':
+          description: "`cheque_order_cancelled` — an order the cheque is allocated to is cancelled: re-allocate the cheque, then present it again. Otherwise `invalid_cheque_transition` (the cheque is not bounced)."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 

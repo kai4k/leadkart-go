@@ -21,14 +21,16 @@ import (
 )
 
 const (
-	errCodeInvalidChequeID      = "invalid_cheque_id"
-	errCodeChequeNotFound       = "cheque_not_found"
-	errCodeInvalidChequeView    = "invalid_cheque_view"
-	errCodeChequeDuplicate      = "cheque_duplicate"
-	errCodeChequeStale          = "cheque_stale"
-	errCodeChequeNotDue         = "cheque_not_due"
-	errCodeAllocationExceeds    = "allocation_exceeds_amount"
-	errCodeAllocationOrder      = "allocation_order_invalid"
+	errCodeInvalidChequeID   = "invalid_cheque_id"
+	errCodeChequeNotFound    = "cheque_not_found"
+	errCodeInvalidChequeView = "invalid_cheque_view"
+	errCodeChequeDuplicate   = "cheque_duplicate"
+	errCodeChequeStale       = "cheque_stale"
+	errCodeChequeNotDue      = "cheque_not_due"
+	errCodeAllocationExceeds = "allocation_exceeds_amount"
+	errCodeAllocationOrder   = "allocation_order_invalid"
+	// errCodeChequeOrderCancelled: a bounced cheque re-presented while an order it pays is cancelled (re-allocate it first)
+	errCodeChequeOrderCancelled = "cheque_order_cancelled"
 	errCodeInvalidChequeState   = "invalid_cheque_transition"
 	errCodeInvalidChequeDate    = "invalid_date"
 	errCodeChequeLeadNotInScope = "lead_not_found"
@@ -146,6 +148,8 @@ func mapChequeError(w http.ResponseWriter, log *slog.Logger, r *http.Request, op
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAllocationExceeds, "")
 	case errors.Is(err, command.ErrAllocationOrder):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAllocationOrder, "")
+	case errors.Is(err, command.ErrChequeOrderCancelled):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeChequeOrderCancelled, "an order the cheque pays is cancelled: re-allocate the cheque before presenting it again")
 	case errors.Is(err, cheque.ErrClearedLineFixed):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeClearedLineFixed, "the cheque has cleared: its allocated lines are fixed; only the unallocated rest can go to other orders")
 	case errors.Is(err, cheque.ErrChargeNeedsOrder):
