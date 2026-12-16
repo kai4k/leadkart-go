@@ -134,14 +134,16 @@ FROM (
                WHERE  o.tenant_id = p.tenant_id AND o.id = p.order_id
                AND    o.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[])))
     UNION ALL
-    SELECT (c.received_on - sqlc.arg('received_on_from')::date)::int AS day_index, c.amount_paise AS paise
-    FROM   orders.receipts c
-    WHERE  c.tenant_id = sqlc.arg('tenant_id')
-    AND    c.cancelled_at IS NULL
-    AND    c.method <> 'order_transfer'
-    AND    c.received_on >= sqlc.arg('received_on_from')::date
-    AND    c.received_on <  sqlc.arg('received_on_to')::date
-    AND    (NOT sqlc.arg('restrict_leads')::boolean OR c.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+    SELECT (c.received_on - sqlc.arg('received_on_from')::date)::int AS day_index, c.paise
+    FROM   (SELECT r.received_on, sum(r.amount_paise)::bigint AS paise
+            FROM   orders.receipts r
+            WHERE  r.tenant_id = sqlc.arg('tenant_id')
+            AND    r.cancelled_at IS NULL
+            AND    r.method <> 'order_transfer'
+            AND    r.received_on >= sqlc.arg('received_on_from')::date
+            AND    r.received_on <  sqlc.arg('received_on_to')::date
+            AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+            GROUP  BY r.received_on) c
 ) x
 GROUP  BY 1
 ORDER  BY 1;

@@ -164,14 +164,16 @@ FROM (
                WHERE  o.tenant_id = p.tenant_id AND o.id = p.order_id
                AND    o.customer_lead_id = ANY($6::uuid[])))
     UNION ALL
-    SELECT (c.received_on - $7::date)::int AS day_index, c.amount_paise AS paise
-    FROM   orders.receipts c
-    WHERE  c.tenant_id = $2
-    AND    c.cancelled_at IS NULL
-    AND    c.method <> 'order_transfer'
-    AND    c.received_on >= $7::date
-    AND    c.received_on <  $8::date
-    AND    (NOT $5::boolean OR c.customer_lead_id = ANY($6::uuid[]))
+    SELECT (c.received_on - $7::date)::int AS day_index, c.paise
+    FROM   (SELECT r.received_on, sum(r.amount_paise)::bigint AS paise
+            FROM   orders.receipts r
+            WHERE  r.tenant_id = $2
+            AND    r.cancelled_at IS NULL
+            AND    r.method <> 'order_transfer'
+            AND    r.received_on >= $7::date
+            AND    r.received_on <  $8::date
+            AND    (NOT $5::boolean OR r.customer_lead_id = ANY($6::uuid[]))
+            GROUP  BY r.received_on) c
 ) x
 GROUP  BY 1
 ORDER  BY 1

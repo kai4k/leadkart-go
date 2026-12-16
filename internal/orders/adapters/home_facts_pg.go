@@ -52,15 +52,6 @@ type scoped struct {
 // read runs one bounded read in a tenant transaction. The lead array is never nil: a nil
 // array binds as NULL, and `= ANY(NULL)` would match nothing by accident, not by rule.
 func read[T any](ctx context.Context, h *HomeFacts, tenantID tenancy.ID, r homefacts.LeadRestriction, fn func(ctx context.Context, q *db.Queries, s scoped) (T, error)) (T, error) {
-	return readPlanned(ctx, h, tenantID, r, false, fn)
-}
-
-// readPlanned is [read], planned per call when custom is set ([pg.Transactor.JoinTxPgxTenantCustomPlans]): for a
-// statement whose catch-all arm (the lead restriction) a generic plan cannot fold, which then prices the company at a
-// row and may read the wrong index.
-func readPlanned[T any](ctx context.Context, h *HomeFacts, tenantID tenancy.ID, r homefacts.LeadRestriction, custom bool,
-	fn func(ctx context.Context, q *db.Queries, s scoped) (T, error),
-) (T, error) {
 	var zero T
 	tid, err := uuid.Parse(string(tenantID))
 	if err != nil {
@@ -72,16 +63,11 @@ func readPlanned[T any](ctx context.Context, h *HomeFacts, tenantID tenancy.ID, 
 	}
 	s := scoped{tenant: pgconv.PgUUID(tid), r: r, leads: leads}
 	var out T
-	run := func(ctx context.Context, tx pgx.Tx) error {
+	err = h.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		v, rerr := fn(ctx, h.q.WithTx(tx), s)
 		out = v
 		return rerr
-	}
-	if custom {
-		err = h.tx.JoinTxPgxTenantCustomPlans(ctx, string(tenantID), run)
-	} else {
-		err = h.tx.JoinTxPgxTenant(ctx, string(tenantID), run)
-	}
+	})
 	return out, err
 }
 
@@ -306,12 +292,12 @@ const noticeWindowDays = 30
 // (expiry.BusinessDay / expiry.DayStart, the orders list's placed days use it too): the
 // statement counts a payment's whole days from the first instant of the business day `from` falls in, and a
 // receipt's from that day's date; receipts are read by their date over the business days [from, to) begins and
-// ends on (the Home asks whole days). It plans per call: under a generic plan the company is priced at a row and the
-// receipts arm may read idx_orders_receipts_customer_received over the company's whole history instead of the
-// window's range of idx_orders_receipts_tenant_received (measured in the Home plan gate).
+// ends on (the Home asks whole days). The receipts arm sums each day inside the arm, so under a generic plan the
+// company's walk of idx_orders_receipts_tenant_received feeds that grouping in order (no Sort), which keeps it off
+// the customer index (gated in both plan modes, fix round review M1); the read is planned as any other.
 func (h *HomeFacts) CollectedByDay(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, from, to time.Time, offsetMinutes int) ([]homefacts.DayAmount, error) {
 	first := expiry.BusinessDay(from, offsetMinutes)
-	return readPlanned(ctx, h, tenantID, r, true, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.DayAmount, error) {
+	return read(ctx, h, tenantID, r, func(ctx context.Context, q *db.Queries, s scoped) ([]homefacts.DayAmount, error) {
 		rows, err := q.HomeCollectedByDay(ctx, db.HomeCollectedByDayParams{
 			DayZero:  pgconv.PgRequiredTimestamp(expiry.DayStart(first, offsetMinutes)),
 			TenantID: s.tenant, ReceivedFrom: pgconv.PgRequiredTimestamp(from), ReceivedTo: pgconv.PgRequiredTimestamp(to),

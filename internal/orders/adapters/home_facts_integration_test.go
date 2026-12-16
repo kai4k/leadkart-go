@@ -298,15 +298,17 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'full', 'upi', o.grand_total_paise, o.completed_at, o.completed_at, md5('gm')::uuid
 		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
 		   AND o.state = 'complete' AND o.number_seq % 7 <> 0`,
-		// plan 2 Task 11: the money of every seventh completed order came in as a receipt set against its invoice, on the day
-		// it completed (on the company's day), recorded then; one in five of those left some on account
+		// plan 2 Task 11: receipts at the volume a company records them (fix round, review M1: a receipt for every seventh
+		// order priced the company at about one receipt under a generic plan, where its two receipts indexes tie): every
+		// completed order's money also came in as a receipt, on the day it completed (on the company's day), recorded then;
+		// one in five of those left some on account
 		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
 		                              created_at, created_by_membership_id)
 		 SELECT gen_random_uuid(), o.tenant_id, o.number_seq, o.customer_lead_id, o.grand_total_paise, 'neft',
 		        (o.completed_at AT TIME ZONE 'UTC' + interval '5 hours 30 minutes')::date, CASE WHEN o.number_seq % 5 = 0 THEN 100 ELSE 0 END,
 		        o.completed_at, md5('gm')::uuid
 		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
-		   AND o.state = 'complete' AND o.number_seq % 7 = 0`,
+		   AND o.state = 'complete'`,
 		`INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise, credited_paise, outstanding_paise, created_by_membership_id, due_on)
 		 SELECT i.tenant_id, i.id, i.order_id, o.customer_lead_id, i.number_display, i.issued_at, i.grand_total_paise,
 		        COALESCE(p.amount_paise, 0), 0, i.grand_total_paise - COALESCE(p.amount_paise, 0), md5('gm')::uuid, i.due_on
@@ -442,11 +444,11 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		// orderedArms: indexes an arm walks in the list's order under its own LIMIT (the scan's parent is the Limit: no
 		// Sort of the company's or the customer's rows)
 		orderedArms []string
+		// genericGroupedArms: indexes a generic plan's arm walks in its GROUP BY's order, the scan feeding the Aggregate
+		// directly (no Sort); a custom plan, which sees the window's real size, may read the range as a bitmap and sort it
+		genericGroupedArms []string
 		// boundedSort: every Sort orders only rows a LIMIT bounded (the merge of the arms), never a table's rows
 		boundedSort bool
-		// customOnly: the reader plans the statement per call (JoinTxPgxTenantCustomPlans), so the gate plans the mode it
-		// ships
-		customOnly bool
 	}
 	month, byLead := []string{"idx_orders_orders_tenant_created"}, []string{"idx_orders_orders_tenant_lead_created"}
 	queue := []string{"idx_orders_orders_tenant_pipeline"}
@@ -462,6 +464,7 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		"idx_orders_orders_tenant_pipeline": "(state = ",
 		// the collections window: the payments' instants, the receipts' dates; a payment's order by its key
 		"idx_orders_payments_tenant_received": "(received_at >= ", "idx_orders_receipts_tenant_received": "(received_on >= ", "orders_pkey": "(id = ",
+		"idx_orders_receipts_customer_received": "(received_on >= ",
 	}
 	bounded := map[string]bool{
 		"HomeOrderStateCounts": true, "HomeQueues": true, "HomeSalesBySeller": true, "HomeTopProducts": true, "HomeCollectedByDay": true,
@@ -494,11 +497,17 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 			{indexes: []string{"idx_orders_receivables_tenant_open_due"}, restricted: true, noSort: true},
 		},
 		// the payments by their instant and the receipts by their date (plan 2 Task 11), each a short range of its index (a
-		// scope also probes each payment's order by its key). Planned per call by the reader: a generic plan prices the
-		// company at a row and read the receipts through idx_orders_receipts_customer_received over the company's history.
+		// scope also probes each payment's order by its key). The receipts arm sums each day inside the arm (fix round,
+		// review M1), so the company's walk of idx_orders_receipts_tenant_received feeds its sorted grouping in index
+		// order, with no Sort: under a generic plan, which prices the company at 1 / n_distinct(tenant_id), that order is
+		// what keeps it off idx_orders_receipts_customer_received (both partial on cancelled_at IS NULL, both tenant-led).
+		// Planned both ways, as the reader ships it plain. A generic plan cannot fold the catch-all scope arm, so it
+		// keeps the payment's order probe (orders_pkey) as a filter that never runs for the company. A rep's scope under a
+		// custom plan reads its 40 customers' receipts through the customer index, the window in the Index Cond.
 		"HomeCollectedByDay": {
-			{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received"}, customOnly: true},
-			{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received", "orders_pkey"}, restricted: true, customOnly: true},
+			{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received"}, generic: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received", "orders_pkey"},
+				genericGroupedArms: []string{"idx_orders_receipts_tenant_received"}},
+			{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_customer_received", "orders_pkey"}, generic: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received", "orders_pkey"}, restricted: true},
 		},
 		"HomeOrderCustomers": {{indexes: []string{"orders_pkey"}}, {indexes: []string{"orders_pkey"}, restricted: true}},
 	}
@@ -534,9 +543,6 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 				"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(t.Context(), dbtx, args...) },
 				"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), dbtx, args...) },
 			} {
-				if g.customOnly && mode == "generic" {
-					continue
-				}
 				dbtx := begin()
 				got, err := plan(dbtx)
 				require.NoError(t, dbtx.Rollback(t.Context()))
@@ -570,6 +576,9 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 					require.NotContains(t, got, `"Node Type": "Sort"`, "%s sorts instead of walking its index in order:\n%s", what, got)
 				}
 				requireArmsWalkInOrder(t, got, what, g.orderedArms...)
+				if mode == "generic" {
+					requireScansFeed(t, got, what, "Aggregate", g.genericGroupedArms...)
+				}
 				if g.boundedSort {
 					requireSortsOnlyBoundedRows(t, got, what)
 				}
@@ -738,13 +747,20 @@ func TestHomeRecentPayments_OneOrderAcrossReceiptsAndCheques(t *testing.T) {
 // the order it answers in and stops at its LIMIT, with no Sort of the rows it passes.
 func requireArmsWalkInOrder(t *testing.T, plan, what string, indexes ...string) {
 	t.Helper()
+	requireScansFeed(t, plan, what, "Limit", indexes...)
+}
+
+// requireScansFeed requires each index to be read by a scan whose parent is a parent node: a Limit for an ordered walk
+// that stops at its LIMIT, an Aggregate for a walk whose order feeds a sorted grouping; never a Sort of what it reads.
+func requireScansFeed(t *testing.T, plan, what, parentType string, indexes ...string) {
+	t.Helper()
 	for _, index := range indexes {
 		found := false
 		var visit func(n, parent pgtest.PlanNode)
 		visit = func(n, parent pgtest.PlanNode) {
 			if n.IndexName == index {
 				found = true
-				require.Equal(t, "Limit", parent.NodeType, "%s reads %s under a %s, not as an ordered walk under its LIMIT:\n%s", what, index, parent.NodeType, plan)
+				require.Equal(t, parentType, parent.NodeType, "%s reads %s under a %s, not as an ordered walk under its %s:\n%s", what, index, parent.NodeType, parentType, plan)
 			}
 			for _, c := range n.Plans {
 				visit(c, n)
