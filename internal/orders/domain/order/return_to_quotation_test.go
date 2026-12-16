@@ -15,8 +15,9 @@ func receiptRef() order.TokenRef {
 	return order.TokenRef{Kind: order.TokenReceipt, ID: ids.NewV7().String()}
 }
 
-// tokenOrderAt is an order whose token is ref, driven to state (token_paid, confirmed, packed or invoiced), confirmed under
-// reservation request reserve with 30-day terms and a credit override.
+// tokenOrderAt is an order whose token is ref, driven to state (token_paid, or on from confirmed: packed, invoiced, the
+// dispatch states, complete, or cancelled once confirmed), confirmed under reservation request reserve with 30-day terms
+// and a credit override.
 func tokenOrderAt(t *testing.T, state order.State, ref order.TokenRef, reserve string) *order.Order {
 	t.Helper()
 	actor := membership.ID(ids.NewV7().String())
@@ -29,11 +30,27 @@ func tokenOrderAt(t *testing.T, state order.State, ref order.TokenRef, reserve s
 		require.NoError(t, o.RecordCreditOverride(actor, "known customer", at))
 		require.NoError(t, o.Confirm(actor, at, reserve))
 	}
-	if state == order.StatePacked || state == order.StateInvoiced {
+	past := map[order.State]int{order.StateInvoiced: 1, order.StateDispatching: 2, order.StateDispatched: 3, order.StateDelivered: 4, order.StateComplete: 5}
+	if state == order.StatePacked || past[state] > 0 {
 		require.NoError(t, o.MarkPacked(actor, at))
 	}
-	if state == order.StateInvoiced {
+	if past[state] >= 1 {
 		require.NoError(t, o.AttachInvoice(ids.NewV7().String(), actor, at))
+	}
+	if past[state] >= 2 {
+		require.NoError(t, o.StartDispatch(actor, at))
+	}
+	if past[state] >= 3 {
+		require.NoError(t, o.ConfirmDispatch(ids.NewV7().String(), actor, at))
+	}
+	if past[state] >= 4 {
+		require.NoError(t, o.MarkDelivered(actor, at))
+	}
+	if past[state] >= 5 {
+		require.NoError(t, o.MarkComplete(actor, at))
+	}
+	if state == order.StateCancelled {
+		require.NoError(t, o.Cancel("x", "", nil, actor, "", at))
 	}
 	_ = o.PullEvents()
 	return o
@@ -156,10 +173,13 @@ func TestOrder_ConfirmWaitsForItsStockRelease(t *testing.T) {
 	require.NoError(t, o.Confirm(actor, at, ids.NewV7().String()))
 }
 
-// A confirmed, packed or invoiced order keeps going without its token when the person keeps it: only the ref goes.
+// A live order past its token (confirmed, packed, invoiced, dispatching, dispatched, delivered) keeps going without its
+// token when the person keeps it: only the ref goes (M1: an order that went on while the choice travelled did what the
+// person chose). A token_paid order goes back instead, and a cancelled or complete one is not kept.
 func TestOrder_KeepWithoutToken(t *testing.T) {
 	t.Parallel()
-	for _, state := range []order.State{order.StateConfirmed, order.StatePacked, order.StateInvoiced} {
+	for _, state := range []order.State{order.StateConfirmed, order.StatePacked, order.StateInvoiced, order.StateDispatching, order.StateDispatched,
+		order.StateDelivered} {
 		held := receiptRef()
 		o := tokenOrderAt(t, state, held, ids.NewV7().String())
 		require.False(t, o.KeepWithoutToken(receiptRef()), "another token")
@@ -173,6 +193,12 @@ func TestOrder_KeepWithoutToken(t *testing.T) {
 	held := receiptRef()
 	paid := tokenOrderAt(t, order.StateTokenPaid, held, "")
 	require.False(t, paid.KeepWithoutToken(held), "a token_paid order goes back instead")
+	for _, state := range []order.State{order.StateCancelled, order.StateComplete} {
+		over := tokenOrderAt(t, state, held, ids.NewV7().String())
+		require.False(t, over.KeepWithoutToken(held), state)
+		_, has := over.TokenRef()
+		require.True(t, has, "%s keeps its ref: the step clears it", state)
+	}
 }
 
 // The reservation request is the first confirm's: a confirm again (idempotent) keeps it.

@@ -139,15 +139,16 @@ func (o *Order) ReturnToQuotation(ref TokenRef, releaseRequestID string, actor m
 	return true, nil
 }
 
-// KeepWithoutToken keeps a confirmed, packed or invoiced order going when the money that paid its token, ref, is taken
-// away and the person chose to keep the order: only the ref goes. Any other order, or another token, is left alone and
-// false is returned.
+// KeepWithoutToken keeps a live order past its token (confirmed, packed, invoiced, dispatching, dispatched, delivered)
+// going when the money that paid its token, ref, is taken away and the person chose to keep the order: only the ref goes.
+// An order that went on while the choice travelled did what the person chose. A token_paid order (it goes back
+// instead), a cancelled or complete one, or another token, is left alone and false is returned.
 func (o *Order) KeepWithoutToken(ref TokenRef) bool {
 	if ref.IsZero() || o.tokenRef != ref {
 		return false
 	}
 	switch o.state {
-	case StateConfirmed, StatePacked, StateInvoiced:
+	case StateConfirmed, StatePacked, StateInvoiced, StateDispatching, StateDispatched, StateDelivered:
 		o.tokenRef = TokenRef{}
 		return true
 	}
