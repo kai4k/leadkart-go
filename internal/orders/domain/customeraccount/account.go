@@ -17,6 +17,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -382,4 +383,10 @@ func StateOf(in GateInput) State {
 		}
 	}
 	return StateOverLimit
+}
+
+// OverdueCutoff is the first due date that is not overdue: the company's business day at now (offsetMinutes from UTC)
+// less its overdue grace days. A bill due before it is overdue.
+func OverdueCutoff(now time.Time, offsetMinutes, graceDays int) time.Time {
+	return expiry.BusinessDay(now, offsetMinutes).AddDate(0, 0, -graceDays)
 }

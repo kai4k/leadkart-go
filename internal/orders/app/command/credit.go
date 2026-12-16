@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -117,7 +116,7 @@ func gateInputFor(rules CreditRules, acc *customeraccount.Account, ex customerac
 // overdueCutoff is the day a bill must fall due before to be overdue for the gate: the company's business day at now
 // less its overdue grace days.
 func overdueCutoff(rules CreditRules, now time.Time) time.Time {
-	return expiry.BusinessDay(now, rules.OffsetMinutes).AddDate(0, 0, -rules.OverdueGraceDays)
+	return customeraccount.OverdueCutoff(now, rules.OffsetMinutes, rules.OverdueGraceDays)
 }
 
 // SetCustomerAccountCommand replaces a customer's credit terms, limit and hold (orders.credit.manage).

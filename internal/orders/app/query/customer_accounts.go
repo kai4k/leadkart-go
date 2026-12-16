@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -128,10 +127,10 @@ func (h ListCustomerAccountsHandler) Handle(ctx context.Context, q ListCustomerA
 		return pagination.Page[CustomerAccountRow]{Items: []CustomerAccountRow{}}, nil
 	}
 	c := p.Policy.Credit
-	today := expiry.BusinessDay(h.now(), p.Policy.Expiry.BusinessDayUTCOffsetMinutes)
+	cutoff := customeraccount.OverdueCutoff(h.now(), p.Policy.Expiry.BusinessDayUTCOffsetMinutes, c.OverdueGraceDays)
 	size := pagination.ClampPageSize(q.PageSize)
 	rows, err := h.rows.ListAccounts(ctx, q.TenantID, CustomerAccountFilter{
-		RestrictToLeads: restricted, LeadIDs: leadIDs, OverdueBefore: today.AddDate(0, 0, -c.OverdueGraceDays),
+		RestrictToLeads: restricted, LeadIDs: leadIDs, OverdueBefore: cutoff,
 	}, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: %w", err)
@@ -221,8 +220,8 @@ func (h GetCustomerAccountHandler) Handle(ctx context.Context, q GetCustomerAcco
 		return CustomerAccountView{}, fmt.Errorf("orders get_customer_account: %w", err)
 	}
 	c := p.Policy.Credit
-	today := expiry.BusinessDay(h.now(), p.Policy.Expiry.BusinessDayUTCOffsetMinutes)
-	ex, err := h.exposure.Exposure(ctx, q.TenantID, q.CustomerLeadID, today.AddDate(0, 0, -c.OverdueGraceDays))
+	cutoff := customeraccount.OverdueCutoff(h.now(), p.Policy.Expiry.BusinessDayUTCOffsetMinutes, c.OverdueGraceDays)
+	ex, err := h.exposure.Exposure(ctx, q.TenantID, q.CustomerLeadID, cutoff)
 	if err != nil {
 		return CustomerAccountView{}, fmt.Errorf("orders get_customer_account: exposure: %w", err)
 	}

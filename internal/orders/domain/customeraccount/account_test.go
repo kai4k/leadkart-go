@@ -217,3 +217,16 @@ func TestState(t *testing.T) {
 	require.NoError(t, acc.Change(customeraccount.ChangeInput{Hold: customeraccount.HoldOn, Reason: "x", By: "m", Now: day("2026-11-30")}))
 	require.Equal(t, customeraccount.StateOnHold, customeraccount.StateOf(in))
 }
+
+func TestOverdueCutoff_IsTheBusinessDayLessTheGrace(t *testing.T) {
+	t.Parallel()
+	// 2026-06-02 20:00 UTC is already 2026-06-03 at +14h; 3 grace days give 2026-05-31.
+	now := time.Date(2026, 6, 2, 20, 0, 0, 0, time.UTC)
+	got := customeraccount.OverdueCutoff(now, 14*60, 3)
+	if got.Format("2006-01-02") != "2026-05-31" {
+		t.Fatalf("cutoff = %s, want 2026-05-31", got.Format("2006-01-02"))
+	}
+	if got := customeraccount.OverdueCutoff(now, 0, 0); got.Format("2006-01-02") != "2026-06-02" {
+		t.Fatalf("no grace cutoff = %s, want 2026-06-02", got.Format("2006-01-02"))
+	}
+}
