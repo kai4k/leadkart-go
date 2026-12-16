@@ -10,6 +10,9 @@
 --    no note is recorded here, under the order's note lock, and the late create finds it and makes the note failed, as
 --    the cancel would have (the cancel wins over the reopen). A cancel is recorded once and never changed or deleted:
 --    SELECT and INSERT only (the insert keeps a cancel already recorded), the REVOKE takes the default UPDATE and DELETE.
+--    One row per order cancelled before it had a note, orders never packed included: such a cancel is always recorded,
+--    because it cannot know whether a pack of a reopened order is still on its way (cancel, then reopen, then the pack's
+--    create, in that arrival order). The rows are bounded by the cancelled orders; a known choice (re-review N2).
 --
 -- IDEMPOTENT Up: the production checklist's grants repair re-runs it (it carries REVOKEs). Pre-launch: no backfill.
 
