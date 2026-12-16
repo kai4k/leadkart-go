@@ -20,6 +20,7 @@
 package architecture_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -799,7 +800,9 @@ func TestArch_GracefulShutdownViaErrgroup(t *testing.T) {
 }
 
 // extendsErrorResponse reports whether the schema ref names a component that is the canonical ErrorResponse plus
-// extra problem members (allOf [ErrorResponse, {...}]), such as the credit_hold body.
+// extra problem members, such as the credit_hold body. It is exactly as strong as the canonical shape: an allOf of
+// one ErrorResponse ref and inline object parts that add only names ErrorResponse does not define, require none
+// of its members, and carry no other $ref, oneOf, anyOf or allOf.
 func extendsErrorResponse(doc map[string]any, ref string) bool {
 	name, ok := strings.CutPrefix(ref, "#/components/schemas/")
 	if !ok {
@@ -809,11 +812,71 @@ func extendsErrorResponse(doc map[string]any, ref string) bool {
 	schemas, _ := comps["schemas"].(map[string]any)
 	sch, _ := schemas[name].(map[string]any)
 	parts, _ := sch["allOf"].([]any)
+	base, _ := schemas["ErrorResponse"].(map[string]any)
+	own, _ := base["properties"].(map[string]any)
+	refs := 0
 	for _, p := range parts {
 		m, _ := p.(map[string]any)
-		if r, _ := m["$ref"].(string); r == "#/components/schemas/ErrorResponse" {
-			return true
+		if r, has := m["$ref"]; has {
+			if r != "#/components/schemas/ErrorResponse" {
+				return false
+			}
+			refs++
+			continue
+		}
+		for _, k := range []string{"oneOf", "anyOf", "allOf"} {
+			if _, has := m[k]; has {
+				return false
+			}
+		}
+		props, _ := m["properties"].(map[string]any)
+		for k := range props {
+			if _, defined := own[k]; defined {
+				return false
+			}
+		}
+		req, _ := m["required"].([]any)
+		for _, r := range req {
+			if s, _ := r.(string); s != "" {
+				if _, defined := own[s]; defined {
+					return false
+				}
+			}
 		}
 	}
-	return false
+	return refs == 1
+}
+
+// TestMeta_ExtendsErrorResponse pins what extendsErrorResponse accepts: the canonical ErrorResponse plus new
+// members only, never a redefinition of one of its own.
+func TestMeta_ExtendsErrorResponse(t *testing.T) {
+	t.Parallel()
+	const base = `{"$ref": "#/components/schemas/ErrorResponse"}`
+	cases := []struct {
+		name   string
+		schema string
+		want   bool
+	}{
+		{"adds new members", `{"allOf": [` + base + `, {"type": "object", "required": ["hold"], "properties": {"hold": {"type": "string"}}}]}`, true},
+		{"overrides code", `{"allOf": [` + base + `, {"type": "object", "properties": {"code": {"type": "integer"}}}]}`, false},
+		{"overrides type", `{"allOf": [` + base + `, {"type": "object", "properties": {"type": {"type": "integer"}}}]}`, false},
+		{"requires an own member", `{"allOf": [` + base + `, {"type": "object", "required": ["type"]}]}`, false},
+		{"no ErrorResponse ref", `{"allOf": [{"type": "object", "properties": {"hold": {"type": "string"}}}]}`, false},
+		{"two refs", `{"allOf": [` + base + `, {"$ref": "#/components/schemas/Other"}]}`, false},
+		{"a oneOf part", `{"allOf": [` + base + `, {"oneOf": [{"type": "object"}]}]}`, false},
+	}
+	for _, c := range cases {
+		var sch any
+		if err := json.Unmarshal([]byte(c.schema), &sch); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		doc := map[string]any{"components": map[string]any{"schemas": map[string]any{
+			"ErrorResponse": map[string]any{"type": "object", "properties": map[string]any{
+				"type": map[string]any{}, "code": map[string]any{}, "detail": map[string]any{}}},
+			"Ext": sch,
+		}}}
+		if got := extendsErrorResponse(doc, "#/components/schemas/Ext"); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
 }
