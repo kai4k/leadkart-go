@@ -444,12 +444,37 @@ func (b *Bill) ReverseDebit(noteID string, amount int64, now time.Time) error {
 	return nil
 }
 
-func (b *Bill) take(amount int64) error {
+// Balance is what a bill owes as it stands: the fields a settlement of it reads (its review hold, its date and what
+// is outstanding), taken from the whole bill ([Bill.Balance]) or read alone (a credit write checking its targets in
+// one read before its first write).
+type Balance struct {
+	ID          ID
+	Review      Review
+	BillDate    time.Time
+	Outstanding int64
+}
+
+// CheckTake is the refusal of taking amount off what is owed ([Bill.ApplyPayment], [Bill.ApplyDebit]), or nil: a
+// non-positive amount is [ErrInvalid], more than is owed [ErrExceedsOutstanding]. It is pure, the one place of the
+// rule: the bill's own take asks it, and so can a writer deciding a refusal before its first write.
+func (b Balance) CheckTake(amount int64) error {
 	if amount <= 0 {
 		return fmt.Errorf("%w: amount must be > 0", ErrInvalid)
 	}
-	if amount > b.outstanding {
-		return fmt.Errorf("%w: %d owed, %d asked", ErrExceedsOutstanding, b.outstanding, amount)
+	if amount > b.Outstanding {
+		return fmt.Errorf("%w: %d owed, %d asked", ErrExceedsOutstanding, b.Outstanding, amount)
+	}
+	return nil
+}
+
+// Balance is the bill's [Balance] as it stands.
+func (b *Bill) Balance() Balance {
+	return Balance{ID: b.id, Review: b.review, BillDate: b.billDate, Outstanding: b.outstanding}
+}
+
+func (b *Bill) take(amount int64) error {
+	if err := b.Balance().CheckTake(amount); err != nil {
+		return err
 	}
 	b.outstanding -= amount
 	return nil

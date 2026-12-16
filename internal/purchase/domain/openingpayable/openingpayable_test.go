@@ -385,3 +385,24 @@ func TestOpeningPayable_ReversePayment(t *testing.T) {
 	require.ErrorIs(t, o.ReversePayment(0, at), openingpayable.ErrInvalid)
 	require.EqualValues(t, 2000, o.PaidPaise())
 }
+
+// An entry's Balance is what a settlement reads of it, and its CheckPayment ApplyPayment's refusal, decided without
+// a move: not open first, then the amount.
+func TestBalance_IsWhatASettlementReadsAndChecksThePayment(t *testing.T) {
+	t.Parallel()
+	p, err := openingpayable.New(input(open(250000)))
+	require.NoError(t, err)
+	bal := p.Balance()
+	require.Equal(t, openingpayable.Balance{ID: p.ID(), Kind: p.Kind(), OpenPaise: 250000, BillDate: p.BillDate(), Outstanding: 250000}, bal)
+	require.False(t, bal.IsCredit())
+	require.NoError(t, bal.CheckPayment(250000))
+	require.ErrorIs(t, bal.CheckPayment(250001), openingpayable.ErrExceedsOutstanding)
+	require.ErrorIs(t, bal.CheckPayment(0), openingpayable.ErrInvalid)
+	require.Equal(t, int64(250000), p.OutstandingPaise())
+	require.Zero(t, p.Version(), "a check moves nothing")
+
+	advance, err := openingpayable.New(input(open(-40000)))
+	require.NoError(t, err)
+	require.True(t, advance.Balance().IsCredit())
+	require.ErrorIs(t, advance.Balance().CheckPayment(0), creditapplication.ErrTargetNotOpen, "not open answers before the amount")
+}

@@ -781,3 +781,105 @@ func (b openingBooks) paymentRows() int {
 		b.tid.String(), b.supplier.String()).Scan(&n))
 	return n
 }
+
+// The balances record payment checks its lines against (ListTargetBalances) are the targets' own, as their
+// repositories read them: a bill's review hold, date and outstanding, an opening payable's kind, open amount, date and
+// outstanding. Another company's row, an unknown id and an id that is no uuid answer nothing.
+func TestTargetBalances_AreTheTargetsOwn(t *testing.T) {
+	b := newOpeningBooks(t)
+	other := newOpeningBooks(t)
+	pool := purchasePool(t)
+	owing := b.billOwing(1, 5_000)
+	bill2 := b.billOwing(2, 3_000)
+	open := b.post(b.supplier, "OLD-1", "2026-10-31", 7_000)
+	credit := b.post(b.supplier, "ADV-1", "2026-10-31", -2_000)
+	theirs := other.billOwing(1, 4_000)
+	reader := adapters.NewTargetPartyReader(pool, b.tx)
+
+	bills, openings, err := reader.TargetBalances(t.Context(), b.tid,
+		[]string{owing.String(), bill2.String(), theirs.String(), ids.NewV7().String(), "no-uuid"}, []string{open.String(), credit.String()})
+	require.NoError(t, err)
+
+	billRepo := adapters.NewBillRepository(pool, b.tx)
+	require.Len(t, bills, 2)
+	for _, id := range []bill.ID{owing, bill2} {
+		whole, err := billRepo.GetByID(t.Context(), b.tid, id)
+		require.NoError(t, err)
+		require.Equal(t, whole.Balance(), bills[id.String()])
+	}
+	require.Len(t, openings, 2)
+	for _, id := range []openingpayable.ID{open, credit} {
+		whole, err := b.openings.GetByID(t.Context(), b.tid, id)
+		require.NoError(t, err)
+		require.Equal(t, whole.Balance(), openings[id.String()])
+	}
+	require.True(t, openings[credit.String()].IsCredit())
+}
+
+// P1 (owner 2026-12-16): a supplier payment refuses a non-empty reference the company already recorded, as a
+// customer receipt does. The repeat is refused by the insert, after every other check: it takes no number and writes
+// nothing (no payment row, no bill settled, no outbox row). An empty reference repeats freely, and so does a
+// reference another company recorded.
+func TestRecordPayment_ARepeatedReferenceIsRefused(t *testing.T) {
+	b := newOpeningBooks(t)
+	other := newOpeningBooks(t)
+	pool := purchasePool(t)
+	owed := b.billOwing(1, 5_000)
+	recordOf := func(books openingBooks) command.RecordPaymentHandler {
+		return command.NewRecordPaymentHandler(books.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewTargetPartyReader(pool, books.tx), adapters.NewPaymentRepository(pool, books.tx),
+			adapters.NewCreditApplicationRepository(pool, books.tx), adapters.NewBillRepository(pool, books.tx), books.openings, adapters.NewSupplierRepository(pool, books.tx),
+			adapters.PaymentReader{Reader: books.reader}, adapters.NewDocumentNumberAllocator(pool), time.Now, func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID)
+	}
+	pay := func(books openingBooks, ref string, lines ...creditapplication.Line) (command.RecordPaymentResult, error) {
+		return recordOf(books).Handle(t.Context(), command.RecordPaymentCommand{TenantID: books.tid, Actor: books.actor, Author: creditapplication.Author{MembershipID: books.actor},
+			SupplierID: books.supplier.String(), AmountPaise: 10_000, Method: payment.MethodNEFT, Reference: ref, PaidOn: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+			Applications: lines})
+	}
+
+	first, err := pay(b, "UTR-77")
+	require.NoError(t, err)
+	require.Equal(t, "PAY-0001", first.Number)
+	before := len(tenantEventTypes(t, b.tid))
+
+	_, err = pay(b, " UTR-77 ", creditapplication.Line{TargetKind: creditapplication.TargetBill, TargetID: owed.String(), AmountPaise: 5_000})
+	require.ErrorIs(t, err, payment.ErrDuplicateReference, "the reference is trimmed before it is compared")
+	require.Equal(t, 1, b.paymentRows(), "the repeat wrote no payment")
+	require.Equal(t, int64(5_000), b.owed(owed), "its line settled nothing")
+	require.Empty(t, tenantEventTypes(t, b.tid)[before:], "no outbox row")
+
+	next, err := pay(b, "UTR-78")
+	require.NoError(t, err)
+	require.Equal(t, "PAY-0002", next.Number, "the refused repeat took no number")
+
+	for range 2 {
+		_, err = pay(b, "")
+		require.NoError(t, err, "an empty reference repeats freely")
+	}
+	_, err = pay(other, "UTR-77")
+	require.NoError(t, err, "another company's payment may carry the reference")
+}
+
+// O1 (controller ruling 2026-12-16): one live payment per reference. A payment keyed wrong is cancelled and recorded
+// again with the same UTR: the cancelled one's reference does not count. A second live one is refused.
+func TestRecordPayment_ACancelledPaymentsReferenceMayBeRecordedAgain(t *testing.T) {
+	b := newOpeningBooks(t)
+	pool := purchasePool(t)
+	record := command.NewRecordPaymentHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewTargetPartyReader(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),
+		adapters.NewCreditApplicationRepository(pool, b.tx), adapters.NewBillRepository(pool, b.tx), b.openings, adapters.NewSupplierRepository(pool, b.tx),
+		adapters.PaymentReader{Reader: b.reader}, adapters.NewDocumentNumberAllocator(pool), time.Now, func() payment.ID { return payment.ID(ids.NewV7().String()) }, newApplicationID)
+	pay := func() (command.RecordPaymentResult, error) {
+		return record.Handle(t.Context(), command.RecordPaymentCommand{TenantID: b.tid, Actor: b.actor, Author: creditapplication.Author{MembershipID: b.actor},
+			SupplierID: b.supplier.String(), AmountPaise: 10_000, Method: payment.MethodNEFT, Reference: "UTR-77", PaidOn: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)})
+	}
+
+	wrong, err := pay()
+	require.NoError(t, err)
+	require.NoError(t, b.cancelPayment(b.tx).Handle(t.Context(), b.cancelCmd(wrong.PaymentID, "keyed the wrong amount")))
+
+	again, err := pay()
+	require.NoError(t, err, "the cancelled payment's reference is free: the correction is recorded with the same UTR")
+	require.Equal(t, "PAY-0002", again.Number)
+	_, err = pay()
+	require.ErrorIs(t, err, payment.ErrDuplicateReference, "one live payment per reference")
+	require.Equal(t, 2, b.paymentRows(), "the cancelled payment and its correction")
+}

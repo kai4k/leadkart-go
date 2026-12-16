@@ -135,6 +135,16 @@ func New(in NewInput) (*Payment, error) {
 	return p, nil
 }
 
+// CheckNew is [New]'s refusal of in, or nil, decided before the payment's number is taken: the number is the one
+// field it does not judge (it is given 1 when in has none) and the payment New builds is dropped, so it is pure.
+func CheckNew(in NewInput) error {
+	if in.NumberSeq == 0 {
+		in.NumberSeq = 1
+	}
+	_, err := New(in)
+	return err
+}
+
 // UseCredit takes amount off what the payment holds on account, for applications set against bills and opening
 // payables. A cancelled payment holds none ([creditapplication.ErrSourceNotCredit]); more than is on account is
 // [creditapplication.ErrExceedsCredit]; a non-positive amount is [ErrInvalid].

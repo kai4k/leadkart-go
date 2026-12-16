@@ -1,5 +1,7 @@
 package ports
 
+import "github.com/leadkart/leadkart-go/internal/common/settlement"
+
 // Closed catalogue of error codes the Orders HTTP layer emits. Wire-stable.
 const (
 	errCodeInvalidBody        = "invalid_body"
@@ -13,7 +15,7 @@ const (
 	// errCodeOrderDispatchInProgress: the order is being dispatched (a dispatch attempt holds it), so it cannot be cancelled (409).
 	errCodeOrderDispatchInProgress = "order_dispatch_in_progress"
 	errCodeInvoiceConflict         = "invoice_already_exists"
-	errCodePaymentConflict         = "payment_duplicate_reference"
+	errCodePaymentConflict         = settlement.CodePaymentDuplicateReference
 	errCodeReasonRequired          = "reason_required"
 	errCodeValidation              = "validation_failed"
 	errCodeCreditNoteInvalid       = "credit_note_invalid"

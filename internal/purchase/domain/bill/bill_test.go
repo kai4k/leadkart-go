@@ -295,3 +295,19 @@ func TestBill_ReversePaymentRaisesOutstandingWhateverWasPaidSince(t *testing.T) 
 	require.EqualValues(t, 6000, b.Paid(), "a refused reversal changes nothing")
 	require.Empty(t, b.PullEvents())
 }
+
+// A bill's Balance is what a settlement reads of it, and its CheckTake the refusal of a payment's or a debit's take,
+// decided without a move.
+func TestBalance_IsWhatASettlementReadsAndChecksTheTake(t *testing.T) {
+	t.Parallel()
+	b, err := bill.New(input(inState, 525000, line(5000, 5000)))
+	require.NoError(t, err)
+	version := b.Version()
+	bal := b.Balance()
+	require.Equal(t, bill.Balance{ID: b.ID(), Review: b.Review(), BillDate: b.BillDate(), Outstanding: b.Outstanding()}, bal)
+	require.NoError(t, bal.CheckTake(b.Outstanding()))
+	require.ErrorIs(t, bal.CheckTake(b.Outstanding()+1), bill.ErrExceedsOutstanding)
+	require.ErrorIs(t, bal.CheckTake(0), bill.ErrInvalid)
+	require.EqualValues(t, 525000, b.Outstanding())
+	require.Equal(t, version, b.Version(), "a check moves nothing")
+}

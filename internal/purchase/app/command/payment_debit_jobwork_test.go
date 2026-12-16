@@ -33,9 +33,10 @@ func (w *world) billed() (supplier.ID, bill.ID) {
 	return sup, out.BillID
 }
 
+// pay is a payment of amount to sup, paid today, with a reference of its own (a company never records one twice).
 func (w *world) pay(sup supplier.ID, amount int64, method payment.Method, lines ...creditapplication.Line) command.RecordPaymentCommand {
 	return command.RecordPaymentCommand{TenantID: w.tenantID, Actor: w.actor, Author: creditapplication.Author{MembershipID: w.actor}, SupplierID: sup.String(), AmountPaise: amount, Method: method,
-		Reference: "UTR1", PaidOn: fixedNow, Applications: lines}
+		Reference: "UTR-" + newID(), PaidOn: fixedNow, Applications: lines}
 }
 
 func TestRecordPaymentHandler_BillWiseAllocationAndAdvance(t *testing.T) {

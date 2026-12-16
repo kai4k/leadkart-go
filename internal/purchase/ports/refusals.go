@@ -89,6 +89,7 @@ var refusals = []refusal{
 	{creditapplication.ErrAppliedBeforeDocument, http.StatusUnprocessableEntity, settlement.CodeAppliedBeforeDocument},
 	// after the apply-credit rows: a cancelled payment offered as a source is source_not_credit, its own refusal
 	{payment.ErrAlreadyCancelled, http.StatusConflict, settlement.CodeAlreadyCancelled},
+	{payment.ErrDuplicateReference, http.StatusConflict, settlement.CodePaymentDuplicateReference},
 	{debitnote.ErrNotFound, http.StatusNotFound, "debit_note_not_found"},
 	{debitnote.ErrCreditNoteRecorded, http.StatusConflict, "credit_note_recorded"},
 	{jobwork.ErrNotFound, http.StatusNotFound, "job_work_not_found"},
