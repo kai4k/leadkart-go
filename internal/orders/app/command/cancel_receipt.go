@@ -120,7 +120,7 @@ func NewCancelReceiptHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.
 //  3. under P, for cancel_order: a cheque for the order in hand or deposited (*order.ChequesInHandError, 409
 //     order_has_cheques_in_hand), then [order.CheckMoneyChoice] on the money besides this receipt ([FieldError] money or
 //     refund required), then a refund dated before that money came in ([FieldError] refund.refunded_on before_money);
-//  4. under the receipt's row lock: the choice again ([ErrOrderChoiceNotAllowed] when the earmark moved meanwhile), then
+//  4. under the receipt's row lock: the order read again (unlocked) and the choice decided again on both ([ErrOrderChoiceNotAllowed] when the earmark or the order's state moved meanwhile), then
 //     the receipt's own refusals (receipt.ErrRefunded, receipt.ErrInvalid for the reason and the author).
 func (h CancelReceiptHandler) Handle(ctx context.Context, cmd CancelReceiptCommand) error {
 	if cmd.TenantID == "" {
@@ -141,6 +141,11 @@ func (h CancelReceiptHandler) Handle(ctx context.Context, cmd CancelReceiptComma
 		}
 		if err := h.money.LockMoney(ctx, cmd.TenantID, seen.CustomerLeadID()); err != nil {
 			return fmt.Errorf("lock the customer's money: %w", err)
+		}
+		if seen.OrderID() != "" {
+			if o, err = h.rereadOrder(ctx, cmd, seen); err != nil {
+				return err
+			}
 		}
 		forOrder := receipt.ForOrder{Choice: cmd.Order, Money: cmd.Money, Refund: cmd.Refund}
 		if cmd.Order != receipt.OrderNoChoice && o != nil {
@@ -221,6 +226,17 @@ func (h CancelReceiptHandler) readUnlocked(ctx context.Context, cmd CancelReceip
 		return nil, nil, err
 	}
 	return seen, o, nil
+}
+
+// rereadOrder reads the receipt's order again, under P and without a lock (the order row is O: never locked here, R3), so
+// the choice is decided on the order as it stands now: it may have moved while this cancel waited for P. nil for a
+// receipt that has an order.
+func (h CancelReceiptHandler) rereadOrder(ctx context.Context, cmd CancelReceiptCommand, seen *receipt.Receipt) (*order.Order, error) {
+	o, err := h.orders.GetByID(ctx, cmd.TenantID, order.ID(seen.OrderID()))
+	if err != nil {
+		return nil, fmt.Errorf("read the receipt's order under the money lock: %w", err)
+	}
+	return o, nil
 }
 
 // orderChoices is what the person may choose for the order of receipt r (o: its order, nil for none), the spec's table

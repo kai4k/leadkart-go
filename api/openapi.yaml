@@ -7722,7 +7722,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "Invalid state transition; `credit_hold` (the body then also carries `reasons`, `exposure_paise` and `limit_paise`); `order_stock_release_pending` — the order went back to quotation and Inventory has not released its stock yet (the order read shows `stock_release`); try again once it is gone; or `order_token_withdrawn` — the money that paid the token_paid order's token was taken away (its token receipt cancelled, or its cheque line returned after clearance) and the order's own step is still on its way; the order goes back to waiting for its token (or to the person's choice) in a moment, so refetch it"
+          description: "Invalid state transition; `credit_hold` (the body then also carries `reasons`, `exposure_paise` and `limit_paise`); `order_stock_release_pending` — the order went back to quotation and Inventory has not released its stock yet (the order read shows `stock_release`); try again once it is gone; or `order_token_withdrawn` — the money that paid the token_paid order's token was taken away (its token receipt cancelled, or its cheque line returned after clearance) and the order's own step is still on its way; the order's token money is no longer there, so it cannot be confirmed until a token is in place again or the order is changed; refetch it"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }

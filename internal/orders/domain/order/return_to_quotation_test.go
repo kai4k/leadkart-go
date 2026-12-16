@@ -175,11 +175,11 @@ func TestOrder_ConfirmWaitsForItsStockRelease(t *testing.T) {
 
 // A live order past its token (confirmed, packed, invoiced, dispatching, dispatched, delivered) keeps going without its
 // token when the person keeps it: only the ref goes (M1: an order that went on while the choice travelled did what the
-// person chose). A token_paid order goes back instead, and a cancelled or complete one is not kept.
+// person chose). A token_paid order goes back instead, a complete one is kept (applied), and a cancelled one is not.
 func TestOrder_KeepWithoutToken(t *testing.T) {
 	t.Parallel()
 	for _, state := range []order.State{order.StateConfirmed, order.StatePacked, order.StateInvoiced, order.StateDispatching, order.StateDispatched,
-		order.StateDelivered} {
+		order.StateDelivered, order.StateComplete} {
 		held := receiptRef()
 		o := tokenOrderAt(t, state, held, ids.NewV7().String())
 		require.False(t, o.KeepWithoutToken(receiptRef()), "another token")
@@ -193,7 +193,7 @@ func TestOrder_KeepWithoutToken(t *testing.T) {
 	held := receiptRef()
 	paid := tokenOrderAt(t, order.StateTokenPaid, held, "")
 	require.False(t, paid.KeepWithoutToken(held), "a token_paid order goes back instead")
-	for _, state := range []order.State{order.StateCancelled, order.StateComplete} {
+	for _, state := range []order.State{order.StateCancelled} {
 		over := tokenOrderAt(t, state, held, ids.NewV7().String())
 		require.False(t, over.KeepWithoutToken(held), state)
 		_, has := over.TokenRef()

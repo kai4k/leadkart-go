@@ -440,7 +440,7 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 	case errors.Is(err, order.ErrStockReleasePending):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderStockReleasePending, "the order's stock is still being released after it went back to quotation; try again in a moment")
 	case errors.Is(err, order.ErrTokenWithdrawn):
-		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderTokenWithdrawn, "the money that paid the order's token was taken away; the order goes back to waiting for its token in a moment")
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderTokenWithdrawn, "the money that paid the order's token was taken away; the order cannot be confirmed until a token is in place again or the order is changed")
 	case errors.Is(err, order.ErrInvalidTransition):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
 	case errors.Is(err, payment.ErrAlreadyExistsForExternalReference):

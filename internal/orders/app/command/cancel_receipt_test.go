@@ -819,3 +819,21 @@ func TestApplyReceiptCancel_OnlyTheOrdersOwnToken(t *testing.T) {
 		By: membership.ID("")})
 	require.ErrorIs(t, err, order.ErrInvalid)
 }
+
+// The order moves while the cancel waits for the customer's money lock: its invoice is issued, so keep is no longer
+// offered. The money side reads the order again under the lock and refuses (409 order_choice_not_allowed, not a field),
+// writing nothing, instead of committing a choice its step would record as failed / order_moved_on.
+func TestCancelReceipt_OrderMovedWhileWaitingRefusesTheChoice(t *testing.T) {
+	t.Parallel()
+	r := newCancelRig(t)
+	id := r.heldToken(t, 30_000)
+	r.confirm(t)
+	lock := &hookedLock{fakeMoneyLock: &fakeMoneyLock{}, then: func() { r.issue(t, invoice.Issuer{MembershipID: r.by}) }}
+
+	err := r.cancelHandlerWith(lock).Handle(t.Context(), r.cancelCmd(id, receipt.OrderKeep))
+	require.ErrorIs(t, err, command.ErrOrderChoiceNotAllowed)
+	var fe *command.FieldError
+	require.NotErrorAs(t, err, &fe, "a state conflict, not a field")
+	require.Equal(t, order.StateInvoiced, r.order(t).State())
+	require.False(t, r.receipt(t, id).IsCancelled(), "nothing written")
+}
