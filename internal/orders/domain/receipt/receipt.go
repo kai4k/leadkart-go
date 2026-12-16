@@ -398,24 +398,31 @@ func (c OrderChoice) IsValid() bool {
 
 // ForOrder is a cancel's word to the receipt's order: the person's choice and, for cancel_order, the order cancel's
 // money choice (order.MoneyChoice), its refund instruction, and MoneySeenPaise, the money on the order besides this
-// receipt that the person was asked about (the order's step refuses the cancel when it has changed, F3a). It is no
-// receipt state: it travels in [Cancelled].
+// receipt that the person was asked about (the order's step refuses the cancel when it has changed, F3a). OrderStateSeen
+// is the order's state the choice was made on, with a choice only: the order's step records the choice failed (moved
+// on) when the order has since moved in a way that changes what the choice means. It is no receipt state: it travels
+// in [Cancelled].
 type ForOrder struct {
 	Choice         OrderChoice
 	Money          order.MoneyChoice
 	Refund         *order.RefundInstruction
 	MoneySeenPaise int64
+	OrderStateSeen order.State
 }
 
-// check refuses a word the receipt's order cannot take: a choice outside the set, a choice for a receipt of no order,
-// money fields with any choice but cancel_order, a money choice outside the set, a refund instruction without the choice
-// to refund.
+// check refuses a word the receipt's order cannot take: a choice outside the set, a choice for a receipt of no order, an
+// order state seen without a choice or outside the set, money fields with any choice but cancel_order, a money choice
+// outside the set, a refund instruction without the choice to refund.
 func (f ForOrder) check(orderID string) error {
 	switch {
 	case !f.Choice.IsValid():
 		return fmt.Errorf("%w: order choice %q", ErrInvalid, f.Choice)
 	case f.Choice != OrderNoChoice && orderID == "":
 		return fmt.Errorf("%w: the receipt is earmarked to no order", ErrInvalid)
+	case f.Choice == OrderNoChoice && f.OrderStateSeen != "":
+		return fmt.Errorf("%w: an order state seen goes with a choice", ErrInvalid)
+	case f.OrderStateSeen != "" && !f.OrderStateSeen.IsValid():
+		return fmt.Errorf("%w: order state seen %q", ErrInvalid, f.OrderStateSeen)
 	case f.Choice != OrderCancel && (f.Money != "" || f.Refund != nil || f.MoneySeenPaise != 0):
 		return fmt.Errorf("%w: money goes with the choice to cancel the order only", ErrInvalid)
 	case f.Money != "" && !f.Money.IsValid():

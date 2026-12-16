@@ -46,19 +46,24 @@ func TestReceiptCancelledSubscriber_RunsTheOrdersStep(t *testing.T) {
 	t.Parallel()
 	tid, session, person, lead := uuid.New(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	orders, effects := ordertest.NewFakeRepository(), receipteffecttest.NewFakeRepository()
-	o, err := order.New(order.NewInput{NumberSeq: 1, ID: order.ID(uuid.NewString()), TenantID: tenant.ID(tid.String()),
-		ApprovedQuotationID: quotation.ID(uuid.NewString()), CustomerLeadID: quotation.CustomerLeadID(lead),
-		ConfirmedItems:        []quotation.LineItem{{ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitMrpPaise: 100, UnitSalePaise: 100}},
-		CreatedByMembershipID: membership.ID(session), Now: now(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within})
-	require.NoError(t, err)
-	receiptID := uuid.NewString()
-	require.NoError(t, o.RecordToken(order.TokenRef{Kind: order.TokenReceipt, ID: receiptID}, membership.ID(session), now()))
-	require.NoError(t, orders.Add(t.Context(), o))
+	// tokenPaid stores a token_paid order whose token is a new receipt, and returns both.
+	tokenPaid := func() (*order.Order, string) {
+		o, err := order.New(order.NewInput{NumberSeq: 1, ID: order.ID(uuid.NewString()), TenantID: tenant.ID(tid.String()),
+			ApprovedQuotationID: quotation.ID(uuid.NewString()), CustomerLeadID: quotation.CustomerLeadID(lead),
+			ConfirmedItems:        []quotation.LineItem{{ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitMrpPaise: 100, UnitSalePaise: 100}},
+			CreatedByMembershipID: membership.ID(session), Now: now(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within})
+		require.NoError(t, err)
+		receiptID := uuid.NewString()
+		require.NoError(t, o.RecordToken(order.TokenRef{Kind: order.TokenReceipt, ID: receiptID}, membership.ID(session), now()))
+		require.NoError(t, orders.Add(t.Context(), o))
+		return o, receiptID
+	}
+	o, receiptID := tokenPaid()
 	s := subscribers.NewReceiptCancelledSubscriber(command.NewApplyReceiptCancelHandler(fakeUoW{}, orders, effects, &fakeMoneyLock{},
 		noMoney{orders: orders}, now, uuid.NewString))
 	on := time.Date(2026, 6, 4, 0, 0, 0, 0, time.UTC)
 	evt := &integrationevents.ReceiptCancelledV1{TenantIDClaim: tid, ReceiptID: receiptID, CustomerLeadID: lead, OrderID: o.ID().String(),
-		OrderChoice: "cancel_order", Money: "refund", Refund: &integrationevents.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: on},
+		OrderChoice: "cancel_order", OrderStateSeen: "token_paid", Money: "refund", Refund: &integrationevents.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: on},
 		Reason: "entered twice", ByMembershipID: session, CancelledByOperatorPersonID: person, OccurredAtUTC: now()}
 
 	plain := *evt
@@ -83,6 +88,19 @@ func TestReceiptCancelledSubscriber_RunsTheOrdersStep(t *testing.T) {
 	e, err := effects.GetByID(t.Context(), tenant.ID(tid.String()), receipteffect.ID(receiptID))
 	require.NoError(t, err)
 	require.Equal(t, receipteffect.Applied, e.Status())
+
+	// order_state_seen reaches the step: a choice made on a confirmed order arriving on a token_paid one moved on
+	other, otherReceipt := tokenPaid()
+	seenElsewhere := *evt
+	seenElsewhere.ReceiptID, seenElsewhere.OrderID, seenElsewhere.OrderStateSeen = otherReceipt, other.ID().String(), "confirmed"
+	require.NoError(t, s.Handle(t.Context(), &seenElsewhere))
+	e, err = effects.GetByID(t.Context(), tenant.ID(tid.String()), receipteffect.ID(otherReceipt))
+	require.NoError(t, err)
+	require.Equal(t, receipteffect.Failed, e.Status())
+	require.Equal(t, receipteffect.ReasonOrderMovedOn, e.Reason())
+	got, err = orders.GetByID(t.Context(), tenant.ID(tid.String()), other.ID())
+	require.NoError(t, err)
+	require.Equal(t, order.StateQuotationApproved, got.State(), "only the cancelled token comes off")
 
 	missing := *evt
 	missing.OrderID = uuid.NewString()

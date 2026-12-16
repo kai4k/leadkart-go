@@ -44,7 +44,7 @@ func (s *ReceiptCancelledSubscriber) Handle(ctx context.Context, evt *integratio
 		TenantID: tenant.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID), ReceiptID: receipt.ID(evt.ReceiptID), Reason: evt.Reason,
 		By: membership.ID(evt.ByMembershipID), OperatorPersonID: evt.CancelledByOperatorPersonID,
 		ForOrder: receipt.ForOrder{Choice: receipt.OrderChoice(evt.OrderChoice), Money: order.MoneyChoice(evt.Money),
-			Refund: refundInstruction(evt.Refund), MoneySeenPaise: evt.MoneySeenPaise},
+			Refund: refundInstruction(evt.Refund), MoneySeenPaise: evt.MoneySeenPaise, OrderStateSeen: order.State(evt.OrderStateSeen)},
 	})
 	switch {
 	case err == nil:
@@ -72,7 +72,8 @@ func ReceiptCancelledHandlers(s *ReceiptCancelledSubscriber) []cqrs.EventHandler
 	}
 	return []cqrs.EventHandler{
 		// Replay-safe: the ledger decides (a recorded step never runs again), and a late first delivery applies the choice
-		// only while the order still offers it, else records failed (order moved on, money changed) and leaves it.
+		// only while the order is as the person saw it (order_state_seen), else records failed (order moved on, money
+		// changed) and takes only the cancelled receipt off the order.
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerApplyReceiptCancel, s.Handle)),
 	}
 }

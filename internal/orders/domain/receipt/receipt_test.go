@@ -317,7 +317,8 @@ func TestReceipt_Cancel(t *testing.T) {
 }
 
 // A cancel carries the person's word to the receipt's order (spec "Cancelling with money on it": nothing is decided
-// silently): the choice, and for cancel_order the money choice, the refund instruction and the money they were shown.
+// silently): the choice with the order state it was made on, and for cancel_order the money choice, the refund
+// instruction and the money they were shown.
 // None of it is receipt state; it travels in [receipt.Cancelled] with the actor the order moves with (an operator's
 // session membership, the operator person in the author pair). A choice needs an order, money goes only with
 // cancel_order, and the actor is required.
@@ -326,7 +327,7 @@ func TestReceipt_CancelCarriesTheChoiceForItsOrder(t *testing.T) {
 	person := creditapplication.Author{OperatorPersonID: newID()}
 	session := membership.ID(newID())
 	refund := &order.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)}
-	want := receipt.ForOrder{Choice: receipt.OrderCancel, Money: order.MoneyRefund, Refund: refund, MoneySeenPaise: 5000}
+	want := receipt.ForOrder{Choice: receipt.OrderCancel, Money: order.MoneyRefund, Refund: refund, MoneySeenPaise: 5000, OrderStateSeen: order.StateConfirmed}
 
 	h := held(t)
 	h.PullEvents()
@@ -351,6 +352,8 @@ func TestReceipt_CancelCarriesTheChoiceForItsOrder(t *testing.T) {
 		{"money with keep", held(t), receipt.ForOrder{Choice: receipt.OrderKeep, Money: order.MoneyKeepAsAdvance}, session},
 		{"a refund with back to quotation", held(t), receipt.ForOrder{Choice: receipt.OrderBackToQuotation, Refund: refund}, session},
 		{"money seen with no choice", held(t), receipt.ForOrder{MoneySeenPaise: 1}, session},
+		{"a state seen with no choice", held(t), receipt.ForOrder{OrderStateSeen: order.StateConfirmed}, session},
+		{"a state seen outside the set", held(t), receipt.ForOrder{Choice: receipt.OrderKeep, OrderStateSeen: "lost"}, session},
 		{"a money choice outside the set", held(t), receipt.ForOrder{Choice: receipt.OrderCancel, Money: "split"}, session},
 		{"a refund instruction with keep as advance", held(t), receipt.ForOrder{Choice: receipt.OrderCancel, Money: order.MoneyKeepAsAdvance, Refund: refund}, session},
 		{"no actor", held(t), receipt.ForOrder{Choice: receipt.OrderKeep}, ""},

@@ -143,13 +143,16 @@ func (h CancelReceiptHandler) Handle(ctx context.Context, cmd CancelReceiptComma
 			return fmt.Errorf("lock the customer's money: %w", err)
 		}
 		forOrder := receipt.ForOrder{Choice: cmd.Order, Money: cmd.Money, Refund: cmd.Refund}
+		if cmd.Order != receipt.OrderNoChoice && o != nil {
+			forOrder.OrderStateSeen = o.State() // what the person chose on: the order's step knows when it has moved since
+		}
 		if cmd.Order == receipt.OrderCancel {
 			if forOrder.MoneySeenPaise, err = h.moneyBesides(ctx, cmd, seen, offset); err != nil {
 				return err
 			}
 		}
 		return h.receipts.UpdateByID(ctx, cmd.TenantID, cmd.ReceiptID, func(r *receipt.Receipt) (bool, error) {
-			if err := checkOrderChoice(cmd.Order, r, o); err != nil {
+			if err := recheckOrderChoice(cmd.Order, r, o); err != nil {
 				return false, err // the earmark moved while this cancel waited for P
 			}
 			return true, h.cancel(ctx, cmd, r, forOrder, today, now)
@@ -261,6 +264,18 @@ func checkOrderChoice(choice receipt.OrderChoice, r *receipt.Receipt, o *order.O
 		return nil
 	case !earmarked:
 		return &FieldError{Field: "order", Reason: "not_allowed", Err: ErrOrderChoice}
+	}
+	return fmt.Errorf("%w: %s with the receipt %s", ErrOrderChoiceNotAllowed, choice, r.Earmark())
+}
+
+// recheckOrderChoice decides the choice again on the receipt as it stands under its row lock: its earmark may have moved
+// while this cancel waited for P (applied by its order's invoice, released by its order's cancel). A choice the first
+// read offered and the receipt no longer does is refused as the first check refuses one the order's state does not
+// offer, [ErrOrderChoiceNotAllowed] (409): the input was right a moment ago, so this is a state conflict, not a field.
+func recheckOrderChoice(choice receipt.OrderChoice, r *receipt.Receipt, o *order.Order) error {
+	err := checkOrderChoice(choice, r, o)
+	if err == nil || choice == receipt.OrderNoChoice {
+		return err
 	}
 	return fmt.Errorf("%w: %s with the receipt %s", ErrOrderChoiceNotAllowed, choice, r.Earmark())
 }

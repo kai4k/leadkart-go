@@ -68,8 +68,9 @@ func TestFromDomainEvent_ReceiptRecorded(t *testing.T) {
 
 // A receipt's cancel is orders.receipt_cancelled.v1: by_membership_id is the actor the order's step moves the order with
 // (a member's own membership, or an operator's session membership, F8) and the author pair says who cancelled it (the
-// member, or the operator person). The person's word to the order travels with it: order_choice, and for
-// cancel_order the money choice, the refund instruction and the money they were shown.
+// member, or the operator person). The person's word to the order travels with it: order_choice with the order's state
+// it was made on (order_state_seen), and for cancel_order the money choice, the refund instruction and the money they
+// were shown.
 func TestFromDomainEvent_ReceiptCancelled(t *testing.T) {
 	t.Parallel()
 	tid, id, lead, by, ord := newUUID(), newUUID(), newUUID(), newUUID(), newUUID()
@@ -81,7 +82,7 @@ func TestFromDomainEvent_ReceiptCancelled(t *testing.T) {
 		Reason: "entered twice", ByMembershipID: by, CancelledByMembershipID: by, OccurredAtUTC: creditAt}, got)
 	require.Equal(t, "orders.receipt_cancelled.v1", got.Topic())
 	keys := wireKeys(t, got)
-	for _, k := range []string{"order_choice", "cancelled_by_operator_person_id", "money", "refund", "money_seen_paise"} {
+	for _, k := range []string{"order_choice", "order_state_seen", "cancelled_by_operator_person_id", "money", "refund", "money_seen_paise"} {
 		require.NotContains(t, keys, k)
 	}
 
@@ -97,12 +98,12 @@ func TestFromDomainEvent_ReceiptCancelled(t *testing.T) {
 	operator := e
 	operator.By, operator.Actor = creditapplication.Author{OperatorPersonID: person}, membership.ID(session)
 	operator.ForOrder = receipt.ForOrder{Choice: receipt.OrderCancel, Money: order.MoneyRefund,
-		Refund: &order.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: on}, MoneySeenPaise: 5000}
+		Refund: &order.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: on}, MoneySeenPaise: 5000, OrderStateSeen: order.StatePacked}
 	got, err = integrationevents.FromDomainEvent(operator)
 	require.NoError(t, err)
 	require.Equal(t, integrationevents.ReceiptCancelledV1{TenantIDClaim: uuid.MustParse(tid), ReceiptID: id, CustomerLeadID: lead, OrderID: ord,
 		OrderChoice: "cancel_order", Money: "refund", Refund: &integrationevents.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: on},
-		MoneySeenPaise: 5000, Reason: "entered twice", ByMembershipID: session, CancelledByOperatorPersonID: person, OccurredAtUTC: creditAt}, got)
+		MoneySeenPaise: 5000, OrderStateSeen: "packed", Reason: "entered twice", ByMembershipID: session, CancelledByOperatorPersonID: person, OccurredAtUTC: creditAt}, got)
 	require.NotContains(t, wireKeys(t, got), "cancelled_by_membership_id")
 
 	noActor := operator

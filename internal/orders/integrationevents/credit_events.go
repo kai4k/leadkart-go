@@ -41,17 +41,20 @@ func (e ReceiptRecordedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 // ReceiptCancelledV1 — a receipt entered by mistake was cancelled: it keeps its number and its money no longer counts.
 // OrderID is the order it was earmarked to, and OrderChoice what the person chose for that order (back_to_quotation,
-// keep, cancel_order; omitted when no choice was left). For cancel_order, Money is the order cancel's money choice,
-// Refund how a refund is paid back and MoneySeenPaise the money on the order besides this receipt the person was asked
-// about (the order's step refuses the cancel when it changed). ByMembershipID is the actor the order's handler moves the
-// order with (an operator's synthetic membership included); the author pair says who cancelled it: the member, or
-// LeadKart's operator person inside the company's operator scope (exactly one).
+// keep, cancel_order; omitted when no choice was left), and OrderStateSeen the order's state the choice was made on
+// (optional: the order's step records the choice failed when the order has since moved in a way that changes it). For
+// cancel_order, Money is the order cancel's money choice, Refund how a refund is paid back and MoneySeenPaise the money
+// on the order besides this receipt the person was asked about (the order's step refuses the cancel when it changed).
+// ByMembershipID is the actor the order's handler moves the order with (an operator's synthetic membership included); the
+// author pair says who cancelled it: the member, or LeadKart's operator person inside the company's operator scope
+// (exactly one).
 type ReceiptCancelledV1 struct {
 	TenantIDClaim               uuid.UUID          `json:"tenant_id"`
 	ReceiptID                   string             `json:"receipt_id"`
 	CustomerLeadID              string             `json:"customer_lead_id"`
 	OrderID                     string             `json:"order_id,omitempty"`
 	OrderChoice                 string             `json:"order_choice,omitempty"`
+	OrderStateSeen              string             `json:"order_state_seen,omitempty"`
 	Money                       string             `json:"money,omitempty"`
 	Refund                      *RefundInstruction `json:"refund,omitzero"`
 	MoneySeenPaise              int64              `json:"money_seen_paise,omitzero"`

@@ -45,13 +45,17 @@ type ApplyReceiptCancelCommand struct {
 //
 //   - no choice (the token applied, released, or held past packed, F10): the ref to the cancelled receipt is cleared;
 //   - back_to_quotation: [order.Order.ReturnToQuotation] (a confirmed or packed order asks for its stock release);
-//   - keep: [order.Order.KeepWithoutToken];
+//   - keep: [order.Order.KeepWithoutToken] (any live order past its token goes on without it);
 //   - cancel_order: the money on the order besides the receipt and the cheques in hand for it are read again under O and
-//     P; changed from what the person was shown, the step fails (money_changed) and leaves the order as it is; else the
-//     order is cancelled with the person's money choice and refund instruction (Task 10's settlement moves the money).
+//     P; changed from what the person was shown, the step fails (money_changed) and the order is not cancelled; else
+//     the order is cancelled with the person's money choice and refund instruction (Task 10's settlement moves the
+//     money).
 //
-// A choice the order can no longer take (it moved on in the race window, e.g. invoiced) fails (order_moved_on, with the
-// order's state), and the ref to the cancelled receipt is cleared (a fact, not a choice).
+// A choice the order can no longer take, or one made on a state the order has since left in a way that changes it
+// ([movedSince]: e.g. back_to_quotation chosen on confirmed, the order packed since), fails (order_moved_on, with the
+// order's state). A failed step takes only the cancelled receipt off the order, the part every offered choice shares
+// ([dropToken]: token_paid goes back to quotation_approved, any other state drops the ref); nothing is chosen for the
+// person.
 type ApplyReceiptCancelHandler struct {
 	uow          pg.UnitOfWork
 	orders       order.Repository
@@ -109,9 +113,13 @@ func (h ApplyReceiptCancelHandler) Handle(ctx context.Context, cmd ApplyReceiptC
 	return nil
 }
 
-// apply applies the choice to o and returns why it failed, or "" when it was applied.
+// apply applies the choice to o and returns why it failed, or "" when it was applied. A failed choice takes only the
+// cancelled receipt off the order ([dropToken]).
 func (h ApplyReceiptCancelHandler) apply(ctx context.Context, cmd ApplyReceiptCancelCommand, o *order.Order, ref order.TokenRef,
 	now time.Time) (receipteffect.Reason, error) {
+	if movedSince(cmd.ForOrder, o.State()) {
+		return receipteffect.ReasonOrderMovedOn, dropToken(o, ref, cmd.By, now)
+	}
 	var (
 		applied bool
 		err     error
@@ -131,20 +139,46 @@ func (h ApplyReceiptCancelHandler) apply(ctx context.Context, cmd ApplyReceiptCa
 	if err != nil || applied {
 		return "", err
 	}
-	o.ClearToken(ref) // the receipt is cancelled: the order no longer names it (a fact, not a choice)
-	return receipteffect.ReasonOrderMovedOn, nil
+	return receipteffect.ReasonOrderMovedOn, dropToken(o, ref, cmd.By, now)
+}
+
+// movedSince reports whether the order has moved, since the person chose on it (the event's order_state_seen), in a way
+// that changes what the choice means. back_to_quotation and cancel_order act on the order as it was (a confirmed order
+// sent back releases its stock, a packed one is also un-packed; a cancel frees what the order holds then), so any other
+// state is another choice. keep means the same on every live order past its token ([order.Order.KeepWithoutToken]
+// decides). An event without the state seen (the field is optional) is left to the order's own guards.
+func movedSince(f receipt.ForOrder, now order.State) bool {
+	switch f.Choice {
+	case receipt.OrderBackToQuotation, receipt.OrderCancel:
+		return f.OrderStateSeen != "" && f.OrderStateSeen != now
+	}
+	return false
+}
+
+// dropToken takes the cancelled receipt off the order and chooses nothing for the person: it does only what every
+// choice the order offers shares. A token_paid order (offered back to quotation or cancel, both of which leave
+// token_paid) goes back to quotation_approved, as when the money that paid its token is returned
+// ([order.Order.ReopenToken]: it holds no stock); any other order only drops its ref ([order.Order.ClearToken]). The
+// order never keeps a token that is gone.
+func dropToken(o *order.Order, ref order.TokenRef, by membership.ID, now time.Time) error {
+	if o.State() == order.StateTokenPaid {
+		_, err := o.ReopenToken(ref, by, now)
+		return err
+	}
+	o.ClearToken(ref)
+	return nil
 }
 
 // cancelOrder cancels the order as the person chose, under the order's lock and then the customer's money lock, when the
 // order may still be cancelled for its token (token_paid, confirmed or packed) and the money on it besides the receipt
-// is what they were shown, with no cheque in hand for it.
+// is what they were shown, with no cheque in hand for it. Otherwise the step fails (order_moved_on, money_changed) and
+// only the cancelled receipt comes off the order ([dropToken]).
 func (h ApplyReceiptCancelHandler) cancelOrder(ctx context.Context, cmd ApplyReceiptCancelCommand, o *order.Order, ref order.TokenRef,
 	now time.Time) (receipteffect.Reason, error) {
 	switch o.State() {
 	case order.StateTokenPaid, order.StateConfirmed, order.StatePacked:
 	default:
-		o.ClearToken(ref)
-		return receipteffect.ReasonOrderMovedOn, nil
+		return receipteffect.ReasonOrderMovedOn, dropToken(o, ref, cmd.By, now)
 	}
 	if err := h.money.LockMoney(ctx, cmd.TenantID, o.CustomerLeadID().String()); err != nil {
 		return "", fmt.Errorf("lock the customer's money: %w", err)
@@ -160,7 +194,7 @@ func (h ApplyReceiptCancelHandler) cancelOrder(ctx context.Context, cmd ApplyRec
 	f := cmd.ForOrder
 	besides := order.FreedMoney(facts)
 	if len(cheques) > 0 || besides != f.MoneySeenPaise || order.CheckMoneyChoice(besides, f.Money, f.Refund) != nil {
-		return receipteffect.ReasonMoneyChanged, nil // the person decided on other money: the order stays as it is
+		return receipteffect.ReasonMoneyChanged, dropToken(o, ref, cmd.By, now) // the person decided on other money
 	}
 	return "", o.Cancel("token receipt cancelled: "+cmd.Reason, f.Money, f.Refund, cmd.By, cmd.OperatorPersonID, now)
 }

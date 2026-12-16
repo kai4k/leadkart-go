@@ -1629,6 +1629,7 @@ orders.receipt_cancelled.v1 money_seen_paise integer optional
 orders.receipt_cancelled.v1 occurred_at_utc string required
 orders.receipt_cancelled.v1 order_choice string optional
 orders.receipt_cancelled.v1 order_id string optional
+orders.receipt_cancelled.v1 order_state_seen string optional
 orders.receipt_cancelled.v1 reason string required
 orders.receipt_cancelled.v1 receipt_id string required
 orders.receipt_cancelled.v1 refund object? optional

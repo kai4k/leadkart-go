@@ -538,3 +538,123 @@ func TestOrderMoneyReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T)
 		pgtest.UniqueKeysWith(t, ordersPool(t), "orders.receipt_order_effects", "receipt_id").RequireKeyReadsToProbe(t, plan, what)
 	}
 }
+
+// stepOf is the order's step of the company's one receipt cancel, as the receipt_cancelled subscriber builds it from the
+// event in the outbox (no refund instruction in these books).
+func (b moneyBooks) stepOf() command.ApplyReceiptCancelCommand {
+	b.t.Helper()
+	events := ordersOutboxOf[integrationevents.ReceiptCancelledV1](b.t, b.tid)
+	require.Len(b.t, events, 1)
+	ev := events[0]
+	return command.ApplyReceiptCancelCommand{TenantID: b.tid, OrderID: order.ID(ev.OrderID), ReceiptID: receipt.ID(ev.ReceiptID), Reason: ev.Reason,
+		By: membership.ID(ev.ByMembershipID), OperatorPersonID: ev.CancelledByOperatorPersonID, ForOrder: receipt.ForOrder{
+			Choice: receipt.OrderChoice(ev.OrderChoice), OrderStateSeen: order.State(ev.OrderStateSeen), Money: order.MoneyChoice(ev.Money),
+			MoneySeenPaise: ev.MoneySeenPaise}}
+}
+
+// heldTokenOn records a token receipt of 3,000 for the order, has the order take it and holds it, and returns the
+// order as stored after steps and the receipt.
+func (b moneyBooks) heldTokenOn(o *order.Order, steps ...func(*order.Order) error) (*order.Order, receipt.ID) {
+	b.t.Helper()
+	token := b.tokenReceipt(o, 3_000)
+	b.acceptToken(o, token)
+	b.holdToken(o, token)
+	return b.reload(o, steps...), token
+}
+
+// cancelOrderWithToken cancels the token receipt by the books' member, choosing to cancel its order (no other money on
+// it: no money choice).
+func (b moneyBooks) cancelOrderWithToken(token receipt.ID) {
+	b.t.Helper()
+	require.NoError(b.t, b.cancelReceipt(b.tx).Handle(b.ctx, command.CancelReceiptCommand{TenantID: b.tid, By: b.actor,
+		Author: creditapplication.Author{MembershipID: b.actor}, ReceiptID: token, Reason: "entered by mistake", Order: receipt.OrderCancel}))
+}
+
+// requireStep is the order as the step left it and the step's recorded outcome, read through the repositories.
+func (b moneyBooks) requireStep(o *order.Order, token receipt.ID, status receipteffect.Status, reason receipteffect.Reason, state order.State) {
+	b.t.Helper()
+	got := b.reload(o)
+	require.Equal(b.t, state, got.State())
+	_, has := got.TokenRef()
+	require.False(b.t, has, "the order no longer names the cancelled receipt")
+	e, err := adapters.NewReceiptOrderEffectRepository(b.pool, b.tx).GetByID(b.ctx, b.tid, receipteffect.ID(token))
+	require.NoError(b.t, err)
+	require.Equal(b.t, status, e.Status())
+	require.Equal(b.t, reason, e.Reason())
+	require.Equal(b.t, state, e.OrderState())
+	require.Empty(b.t, ordersOutboxOf[integrationevents.OrderCancelledV1](b.t, b.tid), "the order is not cancelled")
+}
+
+// F3a on real books: cancel_order is chosen on a token_paid order with nothing else on it; a cheque of 2,000 for the
+// order clears before the order's step. The step reads the money again under the order's lock and the customer's, finds
+// it changed and records failed / money_changed. It takes only the cancelled token off: the order goes back to
+// quotation_approved (both choices it offered leave token_paid), never left token_paid on money that is gone, and is not
+// cancelled. A redelivery records nothing more.
+func TestApplyReceiptCancel_MoneyChangedOnRealBooks(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o, token := b.heldTokenOn(b.newOrder(lead))
+	require.Equal(t, order.StateTokenPaid, o.State())
+	b.cancelOrderWithToken(token)
+	step := b.stepOf()
+	require.Equal(t, order.StateTokenPaid, step.ForOrder.OrderStateSeen, "order_state_seen round trips")
+	require.Zero(t, step.ForOrder.MoneySeenPaise)
+	cleared := b.chequeOf(lead, true, 2_000, o)
+	require.NoError(t, b.clearCheque(b.tx).Handle(b.ctx, command.ClearChequeCommand{TenantID: b.tid, ChequeID: cleared, By: b.actor}))
+
+	require.NoError(t, b.applyReceiptCancel(b.tx).Handle(b.ctx, step))
+	b.requireStep(o, token, receipteffect.Failed, receipteffect.ReasonMoneyChanged, order.StateQuotationApproved)
+	require.NoError(t, b.applyReceiptCancel(b.tx).Handle(b.ctx, step), "a redelivery")
+	b.requireStep(o, token, receipteffect.Failed, receipteffect.ReasonMoneyChanged, order.StateQuotationApproved)
+}
+
+// Q7 on real books: cancel_order is chosen on a confirmed order, which is packed and invoiced before its step runs. The
+// step records failed / order_moved_on with the order's state (invoiced); the order is not cancelled and only its ref to
+// the cancelled receipt goes.
+func TestApplyReceiptCancel_OrderMovedOnOnRealBooks(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o, token := b.heldTokenOn(b.newOrder(lead), b.confirmed)
+	b.cancelOrderWithToken(token)
+	step := b.stepOf()
+	require.Equal(t, order.StateConfirmed, step.ForOrder.OrderStateSeen)
+	o = b.reload(o, b.packed)
+	b.issue(o, nowUTC(), invoice.Issuer{MembershipID: b.actor})
+
+	require.NoError(t, b.applyReceiptCancel(b.tx).Handle(b.ctx, step))
+	b.requireStep(o, token, receipteffect.Failed, receipteffect.ReasonOrderMovedOn, order.StateInvoiced)
+}
+
+// R1/R3: the order's step of a receipt cancel (O, then P for cancel_order) and a cheque clearance of the same customer
+// (P, then the cheque; its payment names the order, a KEY SHARE that the step's FOR NO KEY UPDATE never waits for)
+// queue on P whichever goes first, and both commit; 40P01 never. The cheque came after the cancel, so the step finds
+// the money changed either way: in hand (the step first) or cleared (the clearance first).
+func TestMoneyLock_ReceiptCancelStepAndChequeClearanceOfItsCustomerQueue(t *testing.T) {
+	for _, stepFirst := range []bool{true, false} {
+		name := map[bool]string{true: "the step holds O and P", false: "the clearance holds P"}[stepFirst]
+		// arch-test:serial — the two writers of one pair, one after the other: each holds a lock on the shared container while RequireQueued watches it
+		t.Run(name, func(t *testing.T) {
+			b := newMoneyBooks(t)
+			lead := uuid.NewString()
+			o, token := b.heldTokenOn(b.newOrder(lead), b.confirmed)
+			b.cancelOrderWithToken(token)
+			cmd := b.stepOf()
+			cheque := b.chequeOf(lead, true, 2_000, o)
+			step := func(uow pg.UnitOfWork) error { return b.applyReceiptCancel(uow).Handle(b.ctx, cmd) }
+			clear := func(uow pg.UnitOfWork) error {
+				return b.clearCheque(uow).Handle(b.ctx, command.ClearChequeCommand{TenantID: b.tid, ChequeID: cheque, By: b.actor})
+			}
+			var queued, e1, e2 error
+			if stepFirst {
+				queued, e1, e2 = pair(t, b, advisoryWait, step, func() error { return clear(b.tx) })
+			} else {
+				queued, e1, e2 = pair(t, b, advisoryWait, clear, func() error { return step(b.tx) })
+			}
+			requireQueuedNoDeadlock(t, queued, e1, e2)
+			b.requireStep(o, token, receipteffect.Failed, receipteffect.ReasonMoneyChanged, order.StateConfirmed)
+			paid, err := adapters.NewPaymentRepository(b.pool, b.tx).ListByOrder(b.ctx, b.tid, o.ID())
+			require.NoError(t, err)
+			require.Len(t, paid, 1, "the cheque cleared")
+		})
+	}
+}

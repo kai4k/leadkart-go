@@ -279,7 +279,7 @@ func receiptCancelled(e receipt.Cancelled) (Event, error) {
 	}
 	f := e.ForOrder
 	return ReceiptCancelledV1{TenantIDClaim: tid, ReceiptID: e.ReceiptID.String(), CustomerLeadID: e.CustomerLeadID, OrderID: e.OrderID,
-		OrderChoice: string(f.Choice), Money: string(f.Money), Refund: refundInstruction(f.Refund), MoneySeenPaise: f.MoneySeenPaise,
+		OrderChoice: string(f.Choice), OrderStateSeen: string(f.OrderStateSeen), Money: string(f.Money), Refund: refundInstruction(f.Refund), MoneySeenPaise: f.MoneySeenPaise,
 		Reason: e.Reason, ByMembershipID: e.Actor.String(), CancelledByMembershipID: e.By.MembershipID.String(),
 		CancelledByOperatorPersonID: e.By.OperatorPersonID, OccurredAtUTC: e.At.UTC()}, nil
 }
