@@ -614,7 +614,7 @@ func TestE2E_OrdersCreditReads(t *testing.T) {
 	}{
 		{"", http.StatusBadRequest, "invalid_filter"},
 		{"?party_id=" + lead + "&target_id=" + opening, http.StatusBadRequest, "invalid_filter"},
-		{"?party_id=not-a-lead", http.StatusUnprocessableEntity, "validation_failed"},
+		{"?party_id=not-a-lead", http.StatusBadRequest, "invalid_id"},
 	} {
 		if r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/credit-applications"+c.query, tok, nil); r.status != c.status || errorCode(t, r.body) != c.code {
 			t.Errorf("list %q: %d %s, want %d %s", c.query, r.status, r.body, c.status, c.code)

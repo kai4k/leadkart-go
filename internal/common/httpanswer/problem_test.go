@@ -76,3 +76,28 @@ func TestWriteProblem(t *testing.T) {
 		})
 	}
 }
+
+// The one query-id rule of a list filter (apply credit 2 T14: the orders and purchase credit-application lists answer
+// alike): blank is no filter, an id is read canonical, anything else is 400 invalid_id naming the parameter.
+func TestQueryID(t *testing.T) {
+	t.Parallel()
+	const id = "0193b4b2-7c1d-7a3e-9f00-1234567890ab"
+	for _, tt := range []struct {
+		raw, want string
+		ok        bool
+		status    int
+	}{
+		{"", "", true, http.StatusOK}, {id, id, true, http.StatusOK}, {"0193B4B2-7C1D-7A3E-9F00-1234567890AB", id, true, http.StatusOK},
+		{"not-a-uuid", "", false, http.StatusBadRequest}, {" " + id, "", false, http.StatusBadRequest},
+	} {
+		rec := httptest.NewRecorder()
+		got, ok := httpanswer.QueryID(rec, "party_id", tt.raw)
+		require.Equal(t, tt.want, got, tt.raw)
+		require.Equal(t, tt.ok, ok, tt.raw)
+		require.Equal(t, tt.status, rec.Code, tt.raw)
+		if !tt.ok {
+			require.JSONEq(t, `{"type":"https://leadkart.api/errors/invalid_id","title":"Bad Request","status":400,"detail":"party_id must be a UUID",
+				"error":"invalid_id","message":"party_id must be a UUID"}`, rec.Body.String(), tt.raw)
+		}
+	}
+}

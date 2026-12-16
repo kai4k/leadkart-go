@@ -92,7 +92,7 @@ func TestOrdersHTTP_CreditReadsNeedPaymentsRead(t *testing.T) {
 	}
 }
 
-// Task 14: the credit-application list takes exactly one filter (400 invalid_filter), each a UUID (422 invalid_id on
+// Task 14: the credit-application list takes exactly one filter (400 invalid_filter), each a UUID (400 invalid_id naming
 // its parameter); the filter's customer, source or target not there is its own 404; a customer's list answers its
 // page with the documents' numbers.
 func TestOrdersHTTP_ListCreditApplications(t *testing.T) {
@@ -110,9 +110,13 @@ func TestOrdersHTTP_ListCreditApplications(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, code, "%q: %v", q, body)
 		require.Equal(t, "invalid_filter", body["error"], "%q", q)
 	}
-	code, body := get("?target_id=not-a-uuid")
-	require.Equal(t, http.StatusUnprocessableEntity, code, "%v", body)
-	require.Equal(t, map[string]any{"target_id": []any{"invalid_id"}}, body["errors"])
+	// the purchase list's contract (one list, one contract on both sides): 400 invalid_id, the same body
+	for _, name := range []string{"party_id", "source_id", "target_id"} {
+		rec := routedAs(t, a, tid, wholeCompany(), http.MethodGet, "/api/v1/orders/credit-applications?"+name+"=not-a-uuid", "")
+		require.Equal(t, http.StatusBadRequest, rec.Code, "%s: %s", name, rec.Body)
+		require.JSONEq(t, `{"type":"https://leadkart.api/errors/invalid_id","title":"Bad Request","status":400,"detail":"`+name+` must be a UUID",
+			"error":"invalid_id","message":"`+name+` must be a UUID"}`, rec.Body.String(), name)
+	}
 	for q, want := range map[string]string{
 		"?party_id=" + uuid.NewString():  "lead_not_found",
 		"?source_id=" + uuid.NewString(): "credit_source_not_found",
@@ -123,7 +127,7 @@ func TestOrdersHTTP_ListCreditApplications(t *testing.T) {
 		require.Equal(t, want, body["error"], "%q", q)
 	}
 
-	code, body = get("?party_id=" + lead)
+	code, body := get("?party_id=" + lead)
 	require.Equal(t, http.StatusOK, code, "%v", body)
 	require.Equal(t, false, body["has_more"])
 	r := rows.row

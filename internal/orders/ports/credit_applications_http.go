@@ -158,9 +158,9 @@ func readSource(ctx context.Context, a app.Application, tid tenant.ID, src comma
 
 // handleListCreditApplications is GET /orders/credit-applications?party_id=|source_id=|target_id=&cursor=&page_size=
 // (apply credit plan 2 T14): one customer's, one source's or one target's applications and reversals, newest first.
-// Exactly one filter (400 invalid_filter); a filter that is no UUID is 422 invalid_id on its parameter. The filter's
-// customer is probed for the caller's lead scope first: 404 lead_not_found, credit_source_not_found or
-// credit_target_not_found for one not there or outside it (ADR 0075).
+// Exactly one filter (400 invalid_filter); a filter that is no UUID is 400 invalid_id ([httpanswer.QueryID]: the
+// purchase list answers alike). The filter's customer is probed for the caller's lead scope first: 404
+// lead_not_found, credit_source_not_found or credit_target_not_found for one not there or outside it (ADR 0075).
 func handleListCreditApplications(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, tid, ok := actorTenant(w, r)
@@ -182,7 +182,7 @@ func handleListCreditApplications(log *slog.Logger, a app.Application) http.Hand
 			name string
 			into *string
 		}{{"party_id", &f.PartyID}, {"source_id", &f.SourceID}, {"target_id", &f.TargetID}} {
-			if *p.into, ok = optionalBodyID(w, p.name, q.Get(p.name)); !ok {
+			if *p.into, ok = httpanswer.QueryID(w, p.name, q.Get(p.name)); !ok {
 				return
 			}
 		}

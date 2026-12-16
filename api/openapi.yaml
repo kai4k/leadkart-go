@@ -7432,9 +7432,9 @@ paths:
         Apply credit plan 2 T14 (plan 1's list, the orders kinds). One customer's credit applications and their
         reversals (`party_id`), one source's (`source_id`: a receipt, an opening credit or an overpaid invoice) or one
         target's (`target_id`: an invoice or an opening bill), newest first (keyset on `created_at`, `id`). Exactly one
-        of the three filters: none, or more than one, is 400 `invalid_filter`. A filter that is no UUID is 422
-        `validation_failed` with `errors.<parameter> = [invalid_id]` (as the apply's ids; purchase's list answers 400
-        `invalid_id`); ids are read canonical. Scope first (ADR 0075): the filter's customer is probed before anything
+        of the three filters: none, or more than one, is 400 `invalid_filter`; a filter that is no UUID is 400
+        `invalid_id` (the purchase list's contract, one body for the same list on both sides); ids are read
+        canonical. Scope first (ADR 0075): the filter's customer is probed before anything
         is listed: a `party_id` not there or outside the caller's lead scope is 404 `lead_not_found`, a source 404
         `credit_source_not_found`, a target 404 `credit_target_not_found` (a document not there, or of a customer
         outside the scope). A reversal names the application it undoes (`reverses_id`), and the application names its
@@ -7457,11 +7457,10 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListCreditApplicationsResponse' }
-        '400': { description: "`invalid_filter` — not exactly one of `party_id`, `source_id`, `target_id`; `invalid_cursor`; `invalid_page_size`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_filter` — not exactly one of `party_id`, `source_id`, `target_id`; `invalid_id` — a filter that is no UUID; `invalid_cursor`; `invalid_page_size` — `page_size` is not a positive integer", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { description: "`lead_not_found`, `credit_source_not_found`, `credit_target_not_found` (not there, or outside the caller's lead scope)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`validation_failed` (`errors.<parameter> = [invalid_id]` on a filter that is no UUID)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/customers/{customerLeadId}/credits:
