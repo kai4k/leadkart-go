@@ -1144,6 +1144,17 @@ type OrdersOrderCancelSettlement struct {
 	OperatorPersonID      pgtype.UUID
 }
 
+// The order's answer to each token receipt (the token saga): accepted, or refused with a reason. Written once in the order's transaction beside the decision; a redelivered receipt gets the stored answer. Never changed or deleted.
+type OrdersOrderTokenAnswer struct {
+	TenantID              pgtype.UUID
+	ReceiptID             pgtype.UUID
+	OrderID               pgtype.UUID
+	Outcome               string
+	Reason                string
+	AnsweredAt            pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+}
+
 // Payment aggregate per BRD §6.4. Append-only receipts ledger; external_reference unique per tenant for webhook idempotency.
 type OrdersPayment struct {
 	ID                     pgtype.UUID

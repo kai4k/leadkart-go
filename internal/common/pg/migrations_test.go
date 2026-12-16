@@ -618,6 +618,8 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"orders.credit_applications":      {"SELECT", "INSERT"},
 		"orders.advance_refunds":          {"SELECT", "INSERT"},
 		"orders.order_cancel_settlements": {"SELECT", "INSERT"},
+		// The order answers a token receipt once; a redelivery reads the answer back (apply credit, the token saga).
+		"orders.order_token_answers": {"SELECT", "INSERT"},
 	}
 	if diff := cmp.Diff(wantSchemaPrivs, pg.SchemaTablePrivileges()); diff != "" {
 		t.Errorf("pg.SchemaTablePrivileges differs from the pinned set (-want +got):\n%s", diff)

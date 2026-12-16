@@ -181,7 +181,7 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	handlers = append(handlers, orderssubscribers.InvoiceReceivableHandlers(orderssubscribers.NewInvoiceReceivableSubscriber(
 		orderscommand.NewOpenInvoiceReceivableHandler(tx, accounts, ordersadapters.NewReceivableStore(pool, tx), tokens)))...)
 	handlers = append(handlers, orderssubscribers.TokenSagaHandlers(orderssubscribers.NewTokenSagaSubscriber(
-		orderscommand.NewAcceptTokenReceiptHandler(tx, orderRepo, receipts, ordersadapters.NewOutboxEnqueuer(), time.Now),
+		orderscommand.NewAcceptTokenReceiptHandler(tx, orderRepo, receipts, ordersadapters.NewTokenAnswerRepository(pool, tx), ordersadapters.NewOutboxEnqueuer(), time.Now),
 		orderscommand.NewHoldEarmarkHandler(tx, accounts, tokens),
 		orderscommand.NewReleaseEarmarkHandler(tx, accounts, receipts, time.Now)))...)
 	handlers = append(handlers, orderssubscribers.Handlers(

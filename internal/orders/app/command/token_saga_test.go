@@ -26,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/tokenanswer/tokenanswertest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -94,13 +95,15 @@ type tokenRig struct {
 	orders   *ordertest.FakeRepository
 	invoices *invoicetest.FakeRepository
 	events   *fakeEnqueuer
+	answered *tokenanswertest.FakeRepository
 	ledger   *tokenLedger
 	orderID  order.ID
 }
 
 func newTokenRig(t *testing.T) *tokenRig {
 	t.Helper()
-	r := &tokenRig{creditBooks: newCreditBooks(), orders: ordertest.NewFakeRepository(), invoices: invoicetest.NewFakeRepository(), events: &fakeEnqueuer{}}
+	r := &tokenRig{creditBooks: newCreditBooks(), orders: ordertest.NewFakeRepository(), invoices: invoicetest.NewFakeRepository(), events: &fakeEnqueuer{},
+		answered: tokenanswertest.NewFakeRepository()}
 	r.ledger = &tokenLedger{lead: r.lead, invoices: r.invoices, apps: r.apps, open: map[string]bool{}, paid: map[string]int64{}}
 	r.orderID = r.orderOf(t, r.lead)
 	return r
@@ -146,7 +149,7 @@ func (r *tokenRig) record(t *testing.T, amount int64) receipt.ID {
 // accept hands the receipt to the order, as the receipt_recorded subscriber does.
 func (r *tokenRig) accept(t *testing.T, id receipt.ID) {
 	t.Helper()
-	require.NoError(t, command.NewAcceptTokenReceiptHandler(fakeUoW{}, r.orders, r.receipts, r.events, now).Handle(t.Context(),
+	require.NoError(t, command.NewAcceptTokenReceiptHandler(fakeUoW{}, r.orders, r.receipts, r.answered, r.events, now).Handle(t.Context(),
 		command.AcceptTokenReceiptCommand{TenantID: r.tid, OrderID: r.orderID, ReceiptID: id, By: r.by}))
 }
 
@@ -362,6 +365,35 @@ func TestAcceptTokenReceipt_RefusesWithTheReason(t *testing.T) {
 			require.Equal(t, tc.want, got.EarmarkReason())
 		})
 	}
+}
+
+// Task 7 review C1: the order remembers its answer to each receipt. A receipt refused because a cleared cheque paid the
+// token, redelivered after that cheque bounced and the order went back to waiting for its token, is refused again with
+// the same reason: the order never takes it (its release is on its way to the money side).
+func TestAcceptTokenReceipt_ARedeliveryAnswersWhatTheOrderAnsweredFirst(t *testing.T) {
+	t.Parallel()
+	r := newTokenRig(t)
+	cheque := order.TokenRef{Kind: order.TokenChequePayment, ID: uuid.NewString()}
+	id := r.record(t, 30_000)
+	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(o *order.Order) (bool, error) { return true, o.RecordToken(cheque, r.by, now()) }))
+	r.accept(t, id)
+	_, refused := r.answers()
+	require.Len(t, refused, 1)
+	require.Equal(t, string(receipt.ReleaseTokenAlreadyRecorded), refused[0].Reason)
+
+	// the cheque bounces after clearance: the order gives its token back and waits for one again
+	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(o *order.Order) (bool, error) { return o.ReopenToken(cheque, r.by, now()) }))
+	require.Equal(t, order.StateQuotationApproved, r.order(t).State())
+
+	r.accept(t, id) // receipt_recorded redelivered before the release was handled (the receipt is still pending)
+	accepted, refused := r.answers()
+	require.Empty(t, accepted, "a refused receipt is never accepted later")
+	require.Len(t, refused, 2)
+	require.Equal(t, refused[0], refused[1], "the same answer, the same reason")
+	o := r.order(t)
+	require.Equal(t, order.StateQuotationApproved, o.State(), "no token_paid")
+	_, has := o.TokenRef()
+	require.False(t, has)
 }
 
 // Every hop of the saga delivered twice acts once: the order takes the token once, the money side holds it once, and

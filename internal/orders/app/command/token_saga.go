@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/tokenanswer"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -146,69 +147,69 @@ type AcceptTokenReceiptCommand struct {
 // AcceptTokenReceiptHandler is the order's answer to a receipt earmarked to it, under the order's row lock only (O): it
 // takes the receipt as its token ([order.Order.RecordToken], quotation_approved → token_paid) and enqueues
 // orders.order_token_accepted.v1, or refuses it and enqueues orders.order_token_refused.v1 with the reason
-// (order_cancelled, token_already_recorded, order_not_awaiting_token). An order already holding the receipt as its token
-// answers accepted again, whatever its state now. The receipt is read in the same transaction without a lock (its
-// earmark moves only under the money lock, which this transaction never takes or waits for): a receipt no longer
-// pending (released by an earlier refusal) gets no answer, so a late redelivery never makes an order take a token whose
-// money went back to the customer.
+// (order_cancelled, token_already_recorded, order_not_awaiting_token).
+//
+// The order answers each receipt once (Task 7 review C1): the answer is written to the order's answer ledger
+// ([tokenanswer.Repository], keyed by the receipt) in the transaction that decides it, and a redelivered receipt gets the
+// stored answer again, never a new decision. Without it, a refusal (a cheque paid the token) followed by the cheque's
+// bounce (the order waits for its token again) would let a redelivery take the receipt whose release is on its way.
+// The ledger is read after the order's lock is taken, so two deliveries of one receipt queue on the order and the second
+// reads the first's answer. The receipt is read in the same transaction without a lock (its earmark moves only under
+// the money lock, which this transaction never takes or waits for), for the order it names.
 type AcceptTokenReceiptHandler struct {
 	uow      pg.UnitOfWork
 	orders   order.Repository
 	receipts receipt.Repository
+	answers  tokenanswer.Repository
 	events   OutboxEnqueuer
 	now      func() time.Time
 }
 
 // NewAcceptTokenReceiptHandler wires the handler. Every dependency is required.
-func NewAcceptTokenReceiptHandler(uow pg.UnitOfWork, orders order.Repository, receipts receipt.Repository, events OutboxEnqueuer,
-	now func() time.Time) AcceptTokenReceiptHandler {
-	if uow == nil || orders == nil || receipts == nil || events == nil || now == nil {
-		panic("command: NewAcceptTokenReceiptHandler needs the unit of work, the orders, the receipts, the outbox and a clock")
+func NewAcceptTokenReceiptHandler(uow pg.UnitOfWork, orders order.Repository, receipts receipt.Repository, answers tokenanswer.Repository,
+	events OutboxEnqueuer, now func() time.Time) AcceptTokenReceiptHandler {
+	if uow == nil || orders == nil || receipts == nil || answers == nil || events == nil || now == nil {
+		panic("command: NewAcceptTokenReceiptHandler needs the unit of work, the orders, the receipts, the answers, the outbox and a clock")
 	}
-	return AcceptTokenReceiptHandler{uow: uow, orders: orders, receipts: receipts, events: events, now: now}
+	return AcceptTokenReceiptHandler{uow: uow, orders: orders, receipts: receipts, answers: answers, events: events, now: now}
 }
 
-// Handle decides under the order's lock and enqueues the answer in the same transaction. A receipt that is not there,
-// or is earmarked to another order, is [order.ErrInvalid] (a malformed event); a domain refusal is the refused answer
-// and returns nil.
+// Handle answers under the order's lock and enqueues the answer in the same transaction: the stored answer when the
+// order answered the receipt before, else a new decision, recorded. A receipt that is not there is receipt.ErrNotFound,
+// one earmarked to another order [order.ErrInvalid] (a malformed event); a domain refusal is the refused answer and
+// returns nil.
 func (h AcceptTokenReceiptHandler) Handle(ctx context.Context, cmd AcceptTokenReceiptCommand) error {
 	tid, err := uuid.Parse(cmd.TenantID.String())
 	if err != nil || cmd.OrderID == "" || cmd.ReceiptID == "" {
 		return fmt.Errorf("orders accept_token_receipt: %w: the company, the order and the receipt are required", order.ErrInvalid)
 	}
-	ref := order.TokenRef{Kind: order.TokenReceipt, ID: cmd.ReceiptID.String()}
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		now := h.now().UTC()
-		accepted := integrationevents.OrderTokenAcceptedV1{TenantIDClaim: tid, OrderID: cmd.OrderID.String(), ReceiptID: ref.ID, AcceptedAtUTC: now}
-		var answer integrationevents.Event
+		var answer *tokenanswer.Answer
 		if err := h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
-			if held, has := o.TokenRef(); has && held == ref {
-				answer = accepted // a redelivery: the order holds it already
+			stored, err := h.answers.GetByID(ctx, cmd.TenantID, tokenanswer.ID(cmd.ReceiptID))
+			switch {
+			case err == nil:
+				answer = stored // a redelivery: the answer the order gave the first time
 				return false, nil
+			case !errors.Is(err, tokenanswer.ErrNotFound):
+				return false, fmt.Errorf("read the order's answer: %w", err)
 			}
-			pending, err := h.pendingFor(ctx, cmd)
-			if err != nil || !pending {
+			moved, decided, err := h.decide(ctx, cmd, o)
+			if err != nil || decided == nil {
 				return false, err
 			}
-			err = o.RecordToken(ref, cmd.By, now)
-			if err == nil {
-				answer = accepted
-				return true, nil
+			if err := h.answers.Add(ctx, decided); err != nil {
+				return false, fmt.Errorf("record the order's answer: %w", err)
 			}
-			reason, refused := tokenRefusal(err)
-			if !refused {
-				return false, err
-			}
-			answer = integrationevents.OrderTokenRefusedV1{TenantIDClaim: tid, OrderID: cmd.OrderID.String(), ReceiptID: ref.ID,
-				Reason: string(reason), RefusedAtUTC: now}
-			return false, nil
+			answer = decided
+			return moved, nil
 		}); err != nil {
 			return err
 		}
 		if answer == nil {
 			return nil
 		}
-		return h.events.EnqueueInTx(ctx, answer)
+		return h.events.EnqueueInTx(ctx, answerEvent(tid, answer))
 	})
 	if err != nil {
 		return fmt.Errorf("orders accept_token_receipt: %w", err)
@@ -216,28 +217,55 @@ func (h AcceptTokenReceiptHandler) Handle(ctx context.Context, cmd AcceptTokenRe
 	return nil
 }
 
-// pendingFor reads the receipt (no lock) and reports whether it still waits for the order's answer. A receipt that is
-// not there is receipt.ErrNotFound; one earmarked to another order is [order.ErrInvalid].
-func (h AcceptTokenReceiptHandler) pendingFor(ctx context.Context, cmd AcceptTokenReceiptCommand) (bool, error) {
+// decide is the order's first answer to the receipt: accepted when the order takes it as its token (moved: the order
+// changed), refused with the reason when the order cannot. A receipt no longer pending (it was released or cancelled
+// without an answer of this order) gets no answer (nil).
+func (h AcceptTokenReceiptHandler) decide(ctx context.Context, cmd AcceptTokenReceiptCommand, o *order.Order) (bool, *tokenanswer.Answer, error) {
 	r, err := h.receipts.GetByID(ctx, cmd.TenantID, cmd.ReceiptID)
 	if err != nil {
-		return false, fmt.Errorf("read the receipt: %w", err)
+		return false, nil, fmt.Errorf("read the receipt: %w", err)
 	}
 	if r.OrderID() != cmd.OrderID.String() {
-		return false, fmt.Errorf("%w: the receipt is not earmarked to the order", order.ErrInvalid)
+		return false, nil, fmt.Errorf("%w: the receipt is not earmarked to the order", order.ErrInvalid)
 	}
-	return r.Earmark() == receipt.EarmarkPending, nil
+	if r.Earmark() != receipt.EarmarkPending {
+		return false, nil, nil
+	}
+	in := tokenanswer.NewInput{TenantID: cmd.TenantID, OrderID: cmd.OrderID.String(), ReceiptID: tokenanswer.ID(cmd.ReceiptID),
+		Outcome: tokenanswer.Accepted, By: cmd.By, At: h.now().UTC()}
+	err = o.RecordToken(order.TokenRef{Kind: order.TokenReceipt, ID: cmd.ReceiptID.String()}, cmd.By, in.At)
+	if err == nil {
+		a, err := tokenanswer.New(in)
+		return true, a, err
+	}
+	reason, refused := tokenRefusal(err)
+	if !refused {
+		return false, nil, err
+	}
+	in.Outcome, in.Reason = tokenanswer.Refused, reason
+	a, err := tokenanswer.New(in)
+	return false, a, err
 }
 
-// tokenRefusal is the release reason of an order's refusal of a token, and false for any other error.
-func tokenRefusal(err error) (receipt.ReleaseReason, bool) {
+// answerEvent is the order's answer on the wire.
+func answerEvent(tid uuid.UUID, a *tokenanswer.Answer) integrationevents.Event {
+	if a.Outcome() == tokenanswer.Accepted {
+		return integrationevents.OrderTokenAcceptedV1{TenantIDClaim: tid, OrderID: a.OrderID(), ReceiptID: a.ReceiptID().String(),
+			AcceptedAtUTC: a.AnsweredAt()}
+	}
+	return integrationevents.OrderTokenRefusedV1{TenantIDClaim: tid, OrderID: a.OrderID(), ReceiptID: a.ReceiptID().String(),
+		Reason: string(a.Reason()), RefusedAtUTC: a.AnsweredAt()}
+}
+
+// tokenRefusal is the reason of an order's refusal of a token, and false for any other error.
+func tokenRefusal(err error) (tokenanswer.Reason, bool) {
 	switch {
 	case errors.Is(err, order.ErrCancelled):
-		return receipt.ReleaseOrderCancelled, true
+		return tokenanswer.ReasonOrderCancelled, true
 	case errors.Is(err, order.ErrTokenAlreadyRecorded):
-		return receipt.ReleaseTokenAlreadyRecorded, true
+		return tokenanswer.ReasonTokenAlreadyRecorded, true
 	case errors.Is(err, order.ErrNotAwaitingToken):
-		return receipt.ReleaseOrderNotAwaitingToken, true
+		return tokenanswer.ReasonOrderNotAwaitingToken, true
 	}
 	return "", false
 }

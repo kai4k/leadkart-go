@@ -23,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt/receipttest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/tokenanswer/tokenanswertest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
@@ -58,7 +59,7 @@ func TestTokenSagaSubscriber_CarriesTheTokenBetweenTheMoneyAndTheOrder(t *testin
 	tokens := command.TokenMoney{Receipts: receipts, Applications: creditapplicationtest.NewFakeRepository(), Balances: creditapplicationtest.NewFakeBalances(),
 		Invoices: invoicetest.NewFakeRepository(), Terms: fakeTerms{}, Now: now, NewApplicationID: func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) }}
 	s := subscribers.NewTokenSagaSubscriber(
-		command.NewAcceptTokenReceiptHandler(fakeUoW{}, orders, receipts, events, now),
+		command.NewAcceptTokenReceiptHandler(fakeUoW{}, orders, receipts, tokenanswertest.NewFakeRepository(), events, now),
 		command.NewHoldEarmarkHandler(fakeUoW{}, &fakeMoneyLock{}, tokens),
 		command.NewReleaseEarmarkHandler(fakeUoW{}, &fakeMoneyLock{}, receipts, now))
 	recorded := func(r *receipt.Receipt) *integrationevents.ReceiptRecordedV1 {

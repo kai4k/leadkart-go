@@ -111,7 +111,8 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	ordersInvoiceReceivableSub := orderssubscribers.NewInvoiceReceivableSubscriber(
 		orderscommand.NewOpenInvoiceReceivableHandler(tx, ordersAccounts, ordersadapters.NewReceivableStore(pool, tx), ordersTokens))
 	ordersTokenSagaSub := orderssubscribers.NewTokenSagaSubscriber(
-		orderscommand.NewAcceptTokenReceiptHandler(tx, ordersOrderRepo, ordersReceipts, ordersadapters.NewOutboxEnqueuer(), time.Now),
+		orderscommand.NewAcceptTokenReceiptHandler(tx, ordersOrderRepo, ordersReceipts, ordersadapters.NewTokenAnswerRepository(pool, tx),
+			ordersadapters.NewOutboxEnqueuer(), time.Now),
 		orderscommand.NewHoldEarmarkHandler(tx, ordersAccounts, ordersTokens),
 		orderscommand.NewReleaseEarmarkHandler(tx, ordersAccounts, ordersReceipts, time.Now))
 

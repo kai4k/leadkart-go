@@ -26,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/tokenanswer"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -55,7 +56,8 @@ func (b moneyBooks) tokenReceipt(o *order.Order, amount int64) receipt.ID {
 // acceptToken is the order's answer to the receipt, as the receipt_recorded subscriber runs it.
 func (b moneyBooks) acceptToken(o *order.Order, id receipt.ID) {
 	b.t.Helper()
-	require.NoError(b.t, command.NewAcceptTokenReceiptHandler(b.tx, adapters.NewOrderRepository(b.pool, b.tx), b.receipts(), adapters.NewOutboxEnqueuer(), time.Now).
+	require.NoError(b.t, command.NewAcceptTokenReceiptHandler(b.tx, adapters.NewOrderRepository(b.pool, b.tx), b.receipts(),
+		adapters.NewTokenAnswerRepository(b.pool, b.tx), adapters.NewOutboxEnqueuer(), time.Now).
 		Handle(b.ctx, command.AcceptTokenReceiptCommand{TenantID: b.tid, OrderID: o.ID(), ReceiptID: id, By: b.actor}))
 }
 
@@ -95,6 +97,55 @@ func TestTokenSaga_OrderCancelledWhileTokenPending(t *testing.T) {
 	require.Equal(t, receipt.EarmarkReleased, got.Earmark())
 	require.Equal(t, receipt.ReleaseOrderCancelled, got.EarmarkReason())
 	require.Equal(t, before+30_000, b.creditToApply(lead), "the released money is credit to apply")
+}
+
+// Task 7 review C1, on real books: the order's answer is stored beside its decision and a redelivery reads it back. A
+// receipt refused because a cleared cheque paid the token is refused again, with the same reason, after the cheque
+// bounced and the order went back to waiting for its token; the order never takes it. The answer is written once (the
+// key refuses a second).
+func TestTokenSaga_ARefusalSurvivesTheChequeBounce(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o := b.newOrder(lead)
+	id := b.tokenReceipt(o, 30_000) // pending: the order has not seen it yet
+	require.NoError(t, b.clearCheque(b.tx).Handle(b.ctx, command.ClearChequeCommand{TenantID: b.tid, ChequeID: b.cheque(lead, true, o), By: b.actor}))
+	paid, err := adapters.NewPaymentRepository(b.pool, b.tx).ListByOrder(b.ctx, b.tid, o.ID())
+	require.NoError(t, err)
+	require.Len(t, paid, 1)
+	cheque := order.TokenRef{Kind: order.TokenChequePayment, ID: paid[0].ID().String()}
+	orders := adapters.NewOrderRepository(b.pool, b.tx)
+	onOrder := func(fn func(*order.Order) (bool, error)) {
+		t.Helper()
+		require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error { return orders.UpdateByID(ctx, b.tid, o.ID(), fn) }))
+	}
+	onOrder(func(x *order.Order) (bool, error) { return true, x.RecordToken(cheque, b.actor, nowUTC()) }) // the cheque's token first
+	_ = ordersOutboxOf[integrationevents.OrderTokenRefusedV1](t, b.tid)
+
+	b.acceptToken(o, id)
+	first := ordersOutboxOf[integrationevents.OrderTokenRefusedV1](t, b.tid)
+	require.Len(t, first, 1)
+	require.Equal(t, "token_already_recorded", first[0].Reason)
+
+	onOrder(func(x *order.Order) (bool, error) { return x.ReopenToken(cheque, b.actor, nowUTC()) }) // the cheque bounced
+	b.acceptToken(o, id)                                                                            // receipt_recorded redelivered
+	again := ordersOutboxOf[integrationevents.OrderTokenRefusedV1](t, b.tid)
+	require.Equal(t, []integrationevents.OrderTokenRefusedV1{first[0], first[0]}, again, "the same answer again, the same reason")
+	require.Empty(t, ordersOutboxOf[integrationevents.OrderTokenAcceptedV1](t, b.tid))
+	got, err := orders.GetByID(b.ctx, b.tid, o.ID())
+	require.NoError(t, err)
+	require.Equal(t, order.StateQuotationApproved, got.State(), "no token_paid")
+
+	answers := adapters.NewTokenAnswerRepository(b.pool, b.tx)
+	stored, err := answers.GetByID(b.ctx, b.tid, tokenanswer.ID(id))
+	require.NoError(t, err)
+	require.Equal(t, tokenanswer.Refused, stored.Outcome())
+	require.Equal(t, tokenanswer.ReasonTokenAlreadyRecorded, stored.Reason())
+	require.Equal(t, b.actor, stored.By(), "the member who recorded the receipt")
+	second, err := tokenanswer.New(tokenanswer.NewInput{TenantID: b.tid, OrderID: o.ID().String(), ReceiptID: tokenanswer.ID(id),
+		Outcome: tokenanswer.Accepted, By: b.actor, At: nowUTC()})
+	require.NoError(t, err)
+	require.ErrorIs(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error { return answers.Add(ctx, second) }),
+		tokenanswer.ErrAlreadyAnswered)
 }
 
 // On real books: a token held before the invoice is applied by the invoice's money step, up to what the invoice owes,
