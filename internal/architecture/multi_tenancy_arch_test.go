@@ -443,6 +443,10 @@ func TestArch_RepoTenantScopedReadsUseTxScopeTenant(t *testing.T) {
 		// across ALL tenants under TxScopePlatform (ADR 0070); the per-tenant
 		// republish that follows runs under the tenant's own scope.
 		"internal/companysettings/adapters/stored_tenants_lister_pg.go",
+		// The stalled-saga gauge (leadkart.saga.stalled) counts each saga's pending records across
+		// every company under TxScopePlatform: read-only counts of the module's own tables, no company.
+		"internal/purchase/adapters/saga_stall_pg.go",
+		"internal/dispatch/adapters/saga_stall_pg.go",
 	}
 
 	type violation struct {

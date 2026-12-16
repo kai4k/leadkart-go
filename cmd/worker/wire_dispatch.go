@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	dispatchcommand "github.com/leadkart/leadkart-go/internal/dispatch/app/command"
 	dispatchquery "github.com/leadkart/leadkart-go/internal/dispatch/app/query"
@@ -31,7 +32,13 @@ func wireDispatch(deps hostDeps) moduleWiring {
 		dispatchcommand.NewCompleteDispatchHandler(dispatchRepo, time.Now),
 		dispatchcommand.NewFailDispatchHandler(dispatchRepo, time.Now),
 	)
-	return moduleWiring{handlers: append(
-		dispatchsubscribers.Handlers(dispatchOrderPacked, dispatchOrderCancelled),
-		dispatchsubscribers.DispatchOutcomeHandlers(dispatchOutcome)...)}
+	return moduleWiring{
+		handlers: append(
+			dispatchsubscribers.Handlers(dispatchOrderPacked, dispatchOrderCancelled),
+			dispatchsubscribers.DispatchOutcomeHandlers(dispatchOutcome)...),
+		// The dispatch saga (design X4E §2): a note dispatching past the stall bound.
+		stalls: map[string]messaging.StallCounter{
+			"dispatch.consignment_note": dispatchadapters.NewSagaStallPG(pool, tx).CountStalledDispatches,
+		},
+	}
 }

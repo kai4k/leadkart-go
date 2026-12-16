@@ -33,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
@@ -251,15 +252,21 @@ func run(ctx context.Context, stdout *os.File) error {
 		return err
 	}
 	var cqrsHandlers []cqrs.EventHandler
+	stalls := map[string]messaging.StallCounter{}
 	periodics := []*river.PeriodicJob{jobs.DeadLetterReplayPeriodicJob()}
 	for _, m := range modules {
 		cqrsHandlers = append(cqrsHandlers, m.handlers...)
 		periodics = append(periodics, m.periodics...)
+		maps.Copy(stalls, m.stalls)
 	}
 	// The handlers marked replay-safe: the dead-letter counter and gauge tell their dead letters from the
 	// ones that wait for a person, and the replay job delivers only theirs.
 	replaySafe := messaging.ReplaySafeHandlerNames(cqrsHandlers)
 	if err := messaging.RegisterDeadLetterGauges(ctx, pool, replaySafe, time.Now, logger); err != nil {
+		return err
+	}
+	// One gauge for every saga, each counted by the module that owns it (a second registration would report twice).
+	if err := messaging.RegisterSagaStallGauge(stalls, time.Now, logger); err != nil {
 		return err
 	}
 	router, err := messaging.NewRouter(messaging.Deps{
