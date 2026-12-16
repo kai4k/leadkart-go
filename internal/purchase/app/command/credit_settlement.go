@@ -96,6 +96,9 @@ type creditSettlement struct {
 	// parties reads the targets' suppliers before the money lock (R2, [creditSettlement.refuseOtherTargets]); a
 	// reversal's targets are always its application's party's
 	parties TargetPartyReader
+	// balances reads the targets' balances under the money lock, in one read ([creditSettlement.check]); only a write
+	// that checks its lines before its first write needs it ([RecordPaymentHandler])
+	balances TargetBalanceReader
 }
 
 // refuseOtherTargets refuses, before the supplier's money lock (R2) and from one read of every target's supplier, the
@@ -107,14 +110,7 @@ func (s creditSettlement) refuseOtherTargets(ctx context.Context, tid tenant.ID,
 	if len(lines) == 0 {
 		return nil
 	}
-	var billIDs, openingIDs []string
-	for _, l := range lines {
-		if l.TargetKind == creditapplication.TargetOpening {
-			openingIDs = append(openingIDs, l.TargetID)
-		} else {
-			billIDs = append(billIDs, l.TargetID)
-		}
-	}
+	billIDs, openingIDs := targetIDs(lines)
 	billParties, openingParties, err := s.parties.TargetParties(ctx, tid, billIDs, openingIDs)
 	if err != nil {
 		return err
@@ -136,26 +132,46 @@ func (s creditSettlement) refuseOtherTargets(ctx context.Context, tid tenant.ID,
 	return nil
 }
 
-// check refuses the first line, in request order, that its target as it stands cannot take ([billRefusal],
-// [openingRefusal]), and changes nothing: a writer under the supplier's money lock runs it before its first write. The
-// targets are read without their row locks: their money moves only under the lock the caller holds (R3), and [apply]
-// judges each again under its row lock. The caller has refused a target that is not there or another supplier's
-// ([refuseOtherTargets]).
-func (s creditSettlement) check(ctx context.Context, tid tenant.ID, appliedOn time.Time, lines []creditapplication.Line) error {
-	for i, l := range lines {
-		var err error
+// targetIDs splits the lines' targets into the bills and the opening payables they name, in request order.
+func targetIDs(lines []creditapplication.Line) (billIDs, openingIDs []string) {
+	for _, l := range lines {
 		if l.TargetKind == creditapplication.TargetOpening {
-			var o *openingpayable.OpeningPayable
-			if o, err = s.openings.GetByID(ctx, tid, openingpayable.ID(l.TargetID)); err == nil {
-				err = openingRefusal(i, o, appliedOn, l.AmountPaise)
-			}
-			err = missingTarget(i, err, openingpayable.ErrNotFound)
+			openingIDs = append(openingIDs, l.TargetID)
 		} else {
-			var b *bill.Bill
-			if b, err = s.bills.GetByID(ctx, tid, bill.ID(l.TargetID)); err == nil {
-				err = billRefusal(i, b, appliedOn, l.AmountPaise)
+			billIDs = append(billIDs, l.TargetID)
+		}
+	}
+	return billIDs, openingIDs
+}
+
+// check refuses the first line, in request order, that its target as it stands cannot take ([billRefusal],
+// [openingRefusal]), and changes nothing: a writer under the supplier's money lock runs it before its first write.
+// Every target's balance comes from one read ([TargetBalanceReader]), without the rows' locks: their money moves only
+// under the lock the caller holds (R3), and [creditSettlement.apply] judges each again under its row lock. The caller
+// has refused a target that is not there or another supplier's ([creditSettlement.refuseOtherTargets]); one missing
+// here is refused as not found all the same.
+func (s creditSettlement) check(ctx context.Context, tid tenant.ID, appliedOn time.Time, lines []creditapplication.Line) error {
+	if len(lines) == 0 {
+		return nil
+	}
+	billIDs, openingIDs := targetIDs(lines)
+	bills, openings, err := s.balances.TargetBalances(ctx, tid, billIDs, openingIDs)
+	if err != nil {
+		return err
+	}
+	for i, l := range lines {
+		if l.TargetKind == creditapplication.TargetOpening {
+			o, ok := openings[l.TargetID]
+			if !ok {
+				return &settlement.LineError{Index: i, Field: "target_id", Err: fmt.Errorf("%w: %s", openingpayable.ErrNotFound, l.TargetID)}
 			}
-			err = missingTarget(i, err, bill.ErrNotFound)
+			err = openingRefusal(i, o, appliedOn, l.AmountPaise)
+		} else {
+			b, ok := bills[l.TargetID]
+			if !ok {
+				return &settlement.LineError{Index: i, Field: "target_id", Err: fmt.Errorf("%w: %s", bill.ErrNotFound, l.TargetID)}
+			}
+			err = billRefusal(i, b, appliedOn, l.AmountPaise)
 		}
 		if err != nil {
 			return err
@@ -186,7 +202,7 @@ func (s creditSettlement) apply(ctx context.Context, tid tenant.ID, fromDebitNot
 // settleBill sets line i against its bill, the party's, under the bill's lock.
 func (s creditSettlement) settleBill(ctx context.Context, tid tenant.ID, fromDebitNote bool, appliedOn time.Time, i int, l creditapplication.Line, now time.Time) error {
 	err := s.bills.UpdateByID(ctx, tid, bill.ID(l.TargetID), func(b *bill.Bill) (bool, error) {
-		if err := billRefusal(i, b, appliedOn, l.AmountPaise); err != nil {
+		if err := billRefusal(i, b.Balance(), appliedOn, l.AmountPaise); err != nil {
 			return false, err
 		}
 		take := b.ApplyPayment
@@ -204,7 +220,7 @@ func (s creditSettlement) settleBill(ctx context.Context, tid tenant.ID, fromDeb
 // settleOpening sets line i against its opening payable, the party's, under the entry's lock.
 func (s creditSettlement) settleOpening(ctx context.Context, tid tenant.ID, appliedOn time.Time, i int, l creditapplication.Line, now time.Time) error {
 	err := s.openings.UpdateByID(ctx, tid, openingpayable.ID(l.TargetID), func(o *openingpayable.OpeningPayable) (bool, error) {
-		if err := openingRefusal(i, o, appliedOn, l.AmountPaise); err != nil {
+		if err := openingRefusal(i, o.Balance(), appliedOn, l.AmountPaise); err != nil {
 			return false, err
 		}
 		if err := o.ApplyPayment(l.AmountPaise, now); err != nil {
@@ -215,44 +231,46 @@ func (s creditSettlement) settleOpening(ctx context.Context, tid tenant.ID, appl
 	return missingTarget(i, err, openingpayable.ErrNotFound)
 }
 
-// billRefusal is line i's refusal by bill b as it stands, or nil, the first met answering (one place for the rule:
-// [creditSettlement.check] and [creditSettlement.apply] both ask it):
+// billRefusal is line i's refusal by a bill whose balance as it stands is b, or nil, the first met answering (one
+// place for the rule: [creditSettlement.check] asks it of the balances read before the first write,
+// [creditSettlement.apply] of each bill under its row lock):
 //
 //   - a bill held for review or owing nothing: target_id, [creditapplication.ErrTargetNotOpen] (a held bill answers
 //     this, never bill.ErrNeedsReview: bill.ApplyDebit does not look at the review, so the hold is checked here for
 //     every source);
 //   - applied before the bill's date: target_id, [creditapplication.ErrAppliedBeforeDocument];
 //   - more than it owes: amount_paise, [creditapplication.ErrExceedsOutstanding] wrapping bill.ErrExceedsOutstanding
-//     ([bill.Bill.CheckTake]).
-func billRefusal(i int, b *bill.Bill, appliedOn time.Time, amount int64) error {
-	if b.Review() != bill.ReviewOK || b.Outstanding() <= 0 {
+//     ([bill.Balance.CheckTake]).
+func billRefusal(i int, b bill.Balance, appliedOn time.Time, amount int64) error {
+	if b.Review != bill.ReviewOK || b.Outstanding <= 0 {
 		return &settlement.LineError{Index: i, Field: "target_id",
-			Err: fmt.Errorf("%w: bill %s is %s with %d outstanding", creditapplication.ErrTargetNotOpen, b.ID(), b.Review(), b.Outstanding())}
+			Err: fmt.Errorf("%w: bill %s is %s with %d outstanding", creditapplication.ErrTargetNotOpen, b.ID, b.Review, b.Outstanding)}
 	}
-	if err := notBefore(i, appliedOn, b.BillDate()); err != nil {
+	if err := notBefore(i, appliedOn, b.BillDate); err != nil {
 		return err
 	}
 	return lineRefusal(i, b.CheckTake(amount))
 }
 
-// openingRefusal is line i's refusal by opening payable o as it stands, or nil, the first met answering (as [billRefusal]):
+// openingRefusal is line i's refusal by an opening payable whose balance as it stands is o, or nil, the first met
+// answering (as [billRefusal]):
 //
 //   - a credit (open_paise below zero; an on-account payment always is one, by its CHECK), which is a source and
 //     never a target, or an entry that owes nothing: target_id, [creditapplication.ErrTargetNotOpen]
-//     ([openingpayable.OpeningPayable.CheckPayment]);
+//     ([openingpayable.Balance.CheckPayment]);
 //   - applied before its bill date: target_id, [creditapplication.ErrAppliedBeforeDocument];
 //   - more than it owes: amount_paise, [creditapplication.ErrExceedsOutstanding] wrapping
 //     openingpayable.ErrExceedsOutstanding.
-func openingRefusal(i int, o *openingpayable.OpeningPayable, appliedOn time.Time, amount int64) error {
+func openingRefusal(i int, o openingpayable.Balance, appliedOn time.Time, amount int64) error {
 	if o.IsCredit() {
 		return &settlement.LineError{Index: i, Field: "target_id",
-			Err: fmt.Errorf("%w: opening payable %s is a credit (%s, %d open)", creditapplication.ErrTargetNotOpen, o.ID(), o.Kind(), o.OpenPaise())}
+			Err: fmt.Errorf("%w: opening payable %s is a credit (%s, %d open)", creditapplication.ErrTargetNotOpen, o.ID, o.Kind, o.OpenPaise)}
 	}
 	refusal := o.CheckPayment(amount)
 	if errors.Is(refusal, creditapplication.ErrTargetNotOpen) {
 		return lineRefusal(i, refusal)
 	}
-	if err := notBefore(i, appliedOn, o.BillDate()); err != nil {
+	if err := notBefore(i, appliedOn, o.BillDate); err != nil {
 		return err
 	}
 	return lineRefusal(i, refusal)

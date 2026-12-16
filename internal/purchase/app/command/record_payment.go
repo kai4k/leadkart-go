@@ -68,8 +68,8 @@ type RecordPaymentHandler struct {
 }
 
 // NewRecordPaymentHandler wires the handler; now, newID and newAppID are required.
-func NewRecordPaymentHandler(uow pg.TenantUnitOfWork, money MoneyLocker, parties TargetPartyReader, payments payment.Repository, apps creditapplication.Repository, bills bill.Repository, openings openingpayable.Repository, suppliers supplier.Repository, cash CashLedger, numbers docnumber.Allocator, now func() time.Time, newID func() payment.ID, newAppID func() creditapplication.ID) RecordPaymentHandler {
-	if parties == nil {
+func NewRecordPaymentHandler(uow pg.TenantUnitOfWork, money MoneyLocker, targets TargetReader, payments payment.Repository, apps creditapplication.Repository, bills bill.Repository, openings openingpayable.Repository, suppliers supplier.Repository, cash CashLedger, numbers docnumber.Allocator, now func() time.Time, newID func() payment.ID, newAppID func() creditapplication.ID) RecordPaymentHandler {
+	if targets == nil {
 		panic("command: NewRecordPaymentHandler parties is required")
 	}
 	if newID == nil || newAppID == nil {
@@ -78,7 +78,7 @@ func NewRecordPaymentHandler(uow pg.TenantUnitOfWork, money MoneyLocker, parties
 	if now == nil {
 		panic("purchase: now is required")
 	}
-	return RecordPaymentHandler{uow: uow, money: money, payments: payments, apps: apps, settle: creditSettlement{bills: bills, openings: openings, parties: parties},
+	return RecordPaymentHandler{uow: uow, money: money, payments: payments, apps: apps, settle: creditSettlement{bills: bills, openings: openings, parties: targets, balances: targets},
 		suppliers: suppliers, cash: cash, numbers: numbers, now: now, newID: newID, newAppID: newAppID}
 }
 
@@ -92,7 +92,7 @@ func NewRecordPaymentHandler(uow pg.TenantUnitOfWork, money MoneyLocker, parties
 //     target in request order, not there, then another supplier's (a *settlement.LineError on target_id,
 //     [creditSettlement.refuseOtherTargets]);
 //  3. under the lock, each line in request order against its target as it stands: target_not_open,
-//     applied_before_document, exceeds_outstanding ([creditSettlement.check]);
+//     applied_before_document, exceeds_outstanding ([creditSettlement.check], every target's balance in one read);
 //  4. last, a refusal only the payment's insert can make.
 func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentCommand) (RecordPaymentResult, error) {
 	if err := requireTenant("record payment", cmd.TenantID); err != nil {

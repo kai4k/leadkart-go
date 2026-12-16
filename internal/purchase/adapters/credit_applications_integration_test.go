@@ -781,3 +781,37 @@ func (b openingBooks) paymentRows() int {
 		b.tid.String(), b.supplier.String()).Scan(&n))
 	return n
 }
+
+// The balances record payment checks its lines against (ListTargetBalances) are the targets' own, as their
+// repositories read them: a bill's review hold, date and outstanding, an opening payable's kind, open amount, date and
+// outstanding. Another company's row, an unknown id and an id that is no uuid answer nothing.
+func TestTargetBalances_AreTheTargetsOwn(t *testing.T) {
+	b := newOpeningBooks(t)
+	other := newOpeningBooks(t)
+	pool := purchasePool(t)
+	owing := b.billOwing(1, 5_000)
+	bill2 := b.billOwing(2, 3_000)
+	open := b.post(b.supplier, "OLD-1", "2026-10-31", 7_000)
+	credit := b.post(b.supplier, "ADV-1", "2026-10-31", -2_000)
+	theirs := other.billOwing(1, 4_000)
+	reader := adapters.NewTargetPartyReader(pool, b.tx)
+
+	bills, openings, err := reader.TargetBalances(t.Context(), b.tid,
+		[]string{owing.String(), bill2.String(), theirs.String(), ids.NewV7().String(), "no-uuid"}, []string{open.String(), credit.String()})
+	require.NoError(t, err)
+
+	billRepo := adapters.NewBillRepository(pool, b.tx)
+	require.Len(t, bills, 2)
+	for _, id := range []bill.ID{owing, bill2} {
+		whole, err := billRepo.GetByID(t.Context(), b.tid, id)
+		require.NoError(t, err)
+		require.Equal(t, whole.Balance(), bills[id.String()])
+	}
+	require.Len(t, openings, 2)
+	for _, id := range []openingpayable.ID{open, credit} {
+		whole, err := b.openings.GetByID(t.Context(), b.tid, id)
+		require.NoError(t, err)
+		require.Equal(t, whole.Balance(), openings[id.String()])
+	}
+	require.True(t, openings[credit.String()].IsCredit())
+}

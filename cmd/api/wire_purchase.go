@@ -73,7 +73,7 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 	newChallanID := func() jobwork.ID { return jobwork.ID(ids.NewV7().String()) }
 	// the supplier's money lock: every write of a supplier's money takes it, and only it (owner 2026-12-15)
 	money := purchaseadapters.NewSupplierMoneyLock(pool)
-	parties := purchaseadapters.NewTargetPartyReader(pool, tx) // the suppliers of a credit write's targets, read before any is locked
+	parties := purchaseadapters.NewTargetPartyReader(pool, tx) // a credit write's targets: their suppliers before any lock, a payment's balances under it
 	newLedgerID := func() string { return ids.NewV7().String() }
 
 	app := purchaseapp.Application{
