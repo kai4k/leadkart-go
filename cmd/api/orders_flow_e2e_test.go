@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -62,7 +63,11 @@ VALUES ($1, $2, $3, $4, current_date - 30, (date_trunc('month', current_date) + 
 // invoice (gapless number) → invoice read → payments list, asserting status
 // codes, wire shapes, and the money math at each hop.
 func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
-	f := newE2EFixture(t)
+	// The invoice number prints the financial year of the business day, so the test runs on a fixed
+	// business clock, never the wall clock: 31 March 2025, 19:00 UTC is already 1 April in India, the
+	// first day of financial year 2025-26.
+	fyStart := time.Date(2025, time.March, 31, 19, 0, 0, 0, time.UTC)
+	f := newE2EFixtureOnBusinessClock(t, func() time.Time { return fyStart })
 	owner := f.registerAndLogin(t, "ordersflow")
 	tok := owner.AccessToken
 
@@ -148,8 +153,8 @@ func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
 	if err := json.Unmarshal(resp.body, &inv); err != nil {
 		t.Fatalf("invoice decode: %v", err)
 	}
-	if inv.NumberDisplay != "INV/26-27/00001" {
-		t.Fatalf("invoice number %q want INV/26-27/00001", inv.NumberDisplay)
+	if inv.NumberDisplay != "INV/25-26/00001" {
+		t.Fatalf("invoice number %q want INV/25-26/00001", inv.NumberDisplay)
 	}
 
 	// Second invoice attempt → 409 (one per order).
