@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 )
 
@@ -23,10 +24,11 @@ import (
 // 409 no_invoice.
 var ErrInvoiceNotFound = errors.New("orders: the order has no invoice")
 
-// ErrReceivableOpening is money judged on an order whose invoice is issued but whose receivable has not opened yet:
-// orders.invoice_issued.v1's money step opens it a moment after the issue (plan 2 Task 3, F4). The write is refused,
-// to be tried again in a few seconds. Map to 409 receivable_opening. The order refund cap (Task 10) reuses it.
-var ErrReceivableOpening = errors.New("orders: the invoice's balance is still opening; try again in a few seconds")
+// ErrReceivableOpening is money judged on an order whose invoice is issued but whose receivable has not opened yet
+// ([receivable.ErrOpening], the same value, so a credit application's line refusal and the write-off's answer alike).
+// The write is refused, to be tried again in a few seconds. Map to 409 receivable_opening. The order refund cap (Task
+// 10) and the credit writes reuse it.
+var ErrReceivableOpening = receivable.ErrOpening
 
 // ErrWriteOffOutlived is an approval of a write-off request whose amount is no longer outstanding (a
 // payment or a credit note came in while it waited). The request is superseded in the same

@@ -359,3 +359,62 @@ func TestApplyCredit_RefusalsNameNoOtherParty(t *testing.T) {
 		})
 	}
 }
+
+// An invoice issued whose receivable has not opened yet is no "not found": it answers receivable_opening (409, as the
+// write-off does), as a source and, on its line, as a target. Nothing is written; its customer is still checked first.
+func TestApplyCredit_AnInvoiceStillOpening(t *testing.T) {
+	t.Parallel()
+	opening := func(b *creditBooks, lead string) string {
+		id := uuid.NewString()
+		b.balances.Put(creditapplication.Balance{Ref: creditapplication.DocRef{Kind: creditapplication.TargetInvoice, ID: id}, PartyID: lead,
+			DocumentDate: day("2026-05-01"), ReceivableOpening: true})
+		return id
+	}
+	t.Run("as the source", func(t *testing.T) {
+		t.Parallel()
+		b := newCreditBooks()
+		_, err := b.applyCredit().Handle(t.Context(), b.applyCmd(creditapplication.SourceInvoice, opening(b, b.lead),
+			invoiceLine(b.doc(creditapplication.TargetInvoice, b.lead, 9_000), 1_000)))
+		require.ErrorIs(t, err, command.ErrReceivableOpening)
+		var le *settlement.LineError
+		require.NotErrorAs(t, err, &le)
+		require.Zero(t, b.apps.Batches)
+	})
+	t.Run("as a target", func(t *testing.T) {
+		t.Parallel()
+		b := newCreditBooks()
+		_, err := b.applyCredit().Handle(t.Context(), b.applyCmd(creditapplication.SourceOpening, b.onAccountOpening(5_000),
+			invoiceLine(b.doc(creditapplication.TargetInvoice, b.lead, 9_000), 1_000), invoiceLine(opening(b, b.lead), 1_000)))
+		require.ErrorIs(t, err, command.ErrReceivableOpening)
+		var le *settlement.LineError
+		require.ErrorAs(t, err, &le)
+		require.Equal(t, 1, le.Index)
+		require.Equal(t, "target_id", le.Field)
+		require.Zero(t, b.apps.Batches)
+	})
+	t.Run("another customer's, as a target", func(t *testing.T) {
+		t.Parallel()
+		b := newCreditBooks()
+		_, err := b.applyCredit().Handle(t.Context(), b.applyCmd(creditapplication.SourceOpening, b.onAccountOpening(5_000),
+			invoiceLine(opening(b, uuid.NewString()), 1_000)))
+		require.ErrorIs(t, err, creditapplication.ErrNotSameParty)
+		require.Empty(t, b.money.locked, "refused before the money lock")
+	})
+}
+
+// A receipt set against an invoice whose receivable has not opened yet is refused receivable_opening on the line, and
+// takes no number.
+func TestRecordReceipt_AnInvoiceStillOpening(t *testing.T) {
+	t.Parallel()
+	b := newCreditBooks()
+	id := uuid.NewString()
+	b.balances.Put(creditapplication.Balance{Ref: creditapplication.DocRef{Kind: creditapplication.TargetInvoice, ID: id}, PartyID: b.lead,
+		DocumentDate: day("2026-05-01"), ReceivableOpening: true})
+	_, err := b.recordReceipt().Handle(t.Context(), b.receiptCmd(invoiceLine(id, 1_000)))
+	require.ErrorIs(t, err, command.ErrReceivableOpening)
+	var le *settlement.LineError
+	require.ErrorAs(t, err, &le)
+	require.Equal(t, "target_id", le.Field)
+	require.Empty(t, b.receipts.Receipts)
+	b.requireNoNumberTaken(t)
+}

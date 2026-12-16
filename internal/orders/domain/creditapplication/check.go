@@ -6,6 +6,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
 // Source is the document holding the credit a write sets against targets, as the caller read it under the
@@ -35,9 +36,10 @@ type Source struct {
 //  3. the source holds credit at all (src.NoCredit);
 //  4. the lines' sum is within the source's credit ([ErrExceedsCredit]);
 //  5. per line, in order: the target is there (a [settlement.LineError] on "target_id" of [ErrNotFound]); is of
-//     that customer ([ErrNotSameParty]); is open, an invoice or opening that owes at least 1 paisa and no
-//     on-account opening ([ErrTargetNotOpen]); is not dated after appliedOn ([ErrAppliedBeforeDocument]); owes at
-//     least the line's amount (a LineError on "amount_paise" of [ErrExceedsOutstanding]).
+//     that customer ([ErrNotSameParty]); has its receivable (an invoice still opening is [receivable.ErrOpening]);
+//     is open, an invoice or opening that owes at least 1 paisa and no on-account opening ([ErrTargetNotOpen]); is
+//     not dated after appliedOn ([ErrAppliedBeforeDocument]); owes at least the line's amount (a LineError on
+//     "amount_paise" of [ErrExceedsOutstanding]).
 //
 // The line-shaped refusals are *settlement.LineError values wrapping the sentinel, so the port reports them as
 // errors["applications[i].<field>"]; the rest are the sentinels wrapped with detail. No refusal names another
@@ -67,6 +69,8 @@ func CheckLines(src Source, party string, balances map[DocRef]Balance, lines []L
 			return &settlement.LineError{Index: i, Field: "target_id", Err: ErrNotFound}
 		case b.PartyID != party:
 			return &settlement.LineError{Index: i, Field: "target_id", Err: ErrNotSameParty}
+		case b.ReceivableOpening:
+			return &settlement.LineError{Index: i, Field: "target_id", Err: receivable.ErrOpening}
 		case b.OutstandingPaise < 1 || b.OnAccount:
 			return &settlement.LineError{Index: i, Field: "target_id", Err: ErrTargetNotOpen}
 		case on.Before(fieldcheck.CalendarDate(b.DocumentDate)):

@@ -145,8 +145,8 @@ func (h ApplyCreditHandler) refuseOtherParties(ctx context.Context, cmd ApplyCre
 // useSource checks the lines against the source's credit, read under P ([creditapplication.CheckLines]: the source's
 // refusals first, then each line): a receipt's money on account under its row lock ([receipt.Receipt.Credit], so a
 // cancelled, pending or held receipt answers source_not_credit before any line; it then gives up the sum), an
-// opening's or invoice's -outstanding (at least 1, else source_not_credit; its receivable moves when the applications
-// are inserted).
+// opening's or invoice's -outstanding (at least 1, else source_not_credit; an invoice whose receivable has not
+// opened yet is [ErrReceivableOpening]; its receivable moves when the applications are inserted).
 func (h ApplyCreditHandler) useSource(ctx context.Context, cmd ApplyCreditCommand, balances map[creditapplication.DocRef]creditapplication.Balance,
 	appliedOn time.Time, sum int64, now time.Time) error {
 	if cmd.SourceKind == creditapplication.SourceReceipt {
@@ -163,7 +163,10 @@ func (h ApplyCreditHandler) useSource(ctx context.Context, cmd ApplyCreditComman
 	b := balances[sourceDoc(cmd.SourceKind, cmd.SourceID)]
 	src := creditapplication.Source{Kind: cmd.SourceKind, ID: cmd.SourceID, PartyID: b.PartyID, DocumentDate: b.DocumentDate,
 		CreditPaise: -b.OutstandingPaise}
-	if b.OutstandingPaise > -1 {
+	switch {
+	case b.ReceivableOpening: // issued, its receivable not open yet: no balance to apply (receivable_opening)
+		src.NoCredit = fmt.Errorf("%w: the invoice's receivable has not opened yet", ErrReceivableOpening)
+	case b.OutstandingPaise > -1:
 		src.NoCredit = fmt.Errorf("%w: the %s owes %d", creditapplication.ErrSourceNotCredit, cmd.SourceKind, b.OutstandingPaise)
 	}
 	return creditapplication.CheckLines(src, cmd.PartyID, balances, cmd.Lines, appliedOn)

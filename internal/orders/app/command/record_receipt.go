@@ -78,8 +78,8 @@ func NewRecordReceiptHandler(uow pg.UnitOfWork, money MoneyLocker, receipts rece
 //     amount included);
 //  2. from an unlocked read of the bills' customers, before P: a bill that is not there or is another customer's (a
 //     *settlement.LineError on target_id);
-//  3. under P, [creditapplication.CheckLines] against the bills as they stand (a line's target_not_open,
-//     applied_before_document, exceeds_outstanding);
+//  3. under P, [creditapplication.CheckLines] against the bills as they stand (a line's receivable_opening,
+//     target_not_open, applied_before_document, exceeds_outstanding);
 //  4. after the number: receipt.ErrDuplicateReference (the company's unique reference; the rollback gives the number
 //     back).
 func (h RecordReceiptHandler) Handle(ctx context.Context, cmd RecordReceiptCommand) (RecordReceiptResult, error) {

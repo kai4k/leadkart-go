@@ -9,6 +9,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
 // checkFixture is a receipt of 10000 dated 2026-12-10 and two open invoices of one customer.
@@ -233,4 +234,25 @@ func TestCheckLines_RefusalsNameNoCustomer(t *testing.T) {
 	require.NotContains(t, err.Error(), f.src.PartyID)
 	require.NotContains(t, err.Error(), party)
 	require.NotContains(t, err.Error(), f.src.ID)
+}
+
+// An invoice issued whose receivable has not opened yet (its money step follows the issue by event) has no balance to
+// settle: a line naming it is refused receivable_opening on target_id, after its customer and before anything its
+// placeholder numbers would say.
+func TestCheckLines_AnInvoiceStillOpeningIsNoTarget(t *testing.T) {
+	t.Parallel()
+	f := newCheckFixture()
+	b := f.balances[f.ref(1)]
+	b.ReceivableOpening, b.OutstandingPaise = true, 0
+	f.balances[f.ref(1)] = b
+	err := f.check()
+	var le *settlement.LineError
+	require.ErrorAs(t, err, &le)
+	require.Equal(t, 1, le.Index)
+	require.Equal(t, "target_id", le.Field)
+	require.ErrorIs(t, err, receivable.ErrOpening)
+
+	b.PartyID = newID()
+	f.balances[f.ref(1)] = b
+	require.ErrorIs(t, f.check(), creditapplication.ErrNotSameParty, "another customer's, first")
 }

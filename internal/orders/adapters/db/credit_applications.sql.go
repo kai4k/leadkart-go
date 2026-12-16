@@ -124,36 +124,55 @@ func (q *Queries) InsertCreditApplications(ctx context.Context, arg InsertCredit
 }
 
 const listCreditBalances = `-- name: ListCreditBalances :many
-SELECT v.document_kind, v.document_id, v.customer_lead_id, v.issued_at, v.outstanding_paise,
-       COALESCE(o.kind, '')::text AS opening_kind, o.bill_date AS opening_bill_date
-FROM   (SELECT unnest($1::text[]) AS kind,
-               unnest($2::uuid[])   AS id) AS u
-JOIN   orders.receivables v ON v.tenant_id = $3 AND v.document_kind = u.kind AND v.document_id = u.id
-LEFT   JOIN orders.opening_receivables o ON o.tenant_id = v.tenant_id AND o.id = v.opening_receivable_id
+SELECT u.kind::text AS document_kind, u.id::uuid AS document_id,
+       COALESCE(v.customer_lead_id,
+                (SELECT r.customer_lead_id FROM orders.orders r
+                 WHERE  r.tenant_id = $1
+                   AND  r.id = (SELECT i.order_id FROM orders.invoices i
+                                WHERE i.tenant_id = $1 AND i.id = u.id AND u.kind = 'invoice'))) AS customer_lead_id,
+       COALESCE(v.issued_at,
+                (SELECT i.issued_at FROM orders.invoices i
+                 WHERE  i.tenant_id = $1 AND i.id = u.id AND u.kind = 'invoice')) AS issued_at,
+       COALESCE(v.outstanding_paise, 0)::bigint AS outstanding_paise,
+       (v.document_id IS NULL)::boolean AS receivable_opening,
+       COALESCE((SELECT o.kind FROM orders.opening_receivables o
+                 WHERE  o.tenant_id = v.tenant_id AND o.id = v.opening_receivable_id), '')::text AS opening_kind,
+       (SELECT o.bill_date FROM orders.opening_receivables o
+        WHERE  o.tenant_id = v.tenant_id AND o.id = v.opening_receivable_id) AS opening_bill_date
+FROM   (SELECT unnest($2::text[]) AS kind,
+               unnest($3::uuid[])   AS id) AS u
+LEFT   JOIN orders.receivables v ON v.tenant_id = $1 AND v.document_kind = u.kind AND v.document_id = u.id
 `
 
 type ListCreditBalancesParams struct {
+	TenantID pgtype.UUID
 	Kinds    []string
 	Ids      []pgtype.UUID
-	TenantID pgtype.UUID
 }
 
 type ListCreditBalancesRow struct {
-	DocumentKind     string
-	DocumentID       pgtype.UUID
-	CustomerLeadID   pgtype.UUID
-	IssuedAt         pgtype.Timestamptz
-	OutstandingPaise int64
-	OpeningKind      string
-	OpeningBillDate  pgtype.Date
+	DocumentKind      string
+	DocumentID        pgtype.UUID
+	CustomerLeadID    pgtype.UUID
+	IssuedAt          pgtype.Timestamptz
+	OutstandingPaise  int64
+	ReceivableOpening bool
+	OpeningKind       string
+	OpeningBillDate   pgtype.Date
 }
 
 // What each named document owes, for the line check of an application write (creditapplication.BalanceReader), read
 // under the customer's money lock: its receivable by the projection's key (tenant_id, document_kind, document_id), one
 // probe per document named, and an opening's own row by its key, for its kind (an on-account opening is a credit,
-// never a target) and its bill date. The arrays are parallel: kinds[i] names the kind of ids[i].
+// never a target) and its bill date (scalar sub-selects too: with the projection left-joined, a join became a bitmap
+// read of the company's openings under a generic plan). An invoice issued whose receivable has not opened yet (orders.invoice_issued.v1's
+// money step opens it a moment after the issue) answers receivable_opening, owing 0, with its issue instant and its
+// order's customer: the invoice and its order are probed by their keys, in scalar sub-selects the planner never turns
+// into a join (a join became a bitmap read of the company's invoices under a generic plan), and only when the
+// projection has no row for it. One row per ref named; a ref of no document has no customer (the caller drops it).
+// The arrays are parallel: kinds[i] names the kind of ids[i].
 func (q *Queries) ListCreditBalances(ctx context.Context, arg ListCreditBalancesParams) ([]ListCreditBalancesRow, error) {
-	rows, err := q.db.Query(ctx, listCreditBalances, arg.Kinds, arg.Ids, arg.TenantID)
+	rows, err := q.db.Query(ctx, listCreditBalances, arg.TenantID, arg.Kinds, arg.Ids)
 	if err != nil {
 		return nil, err
 	}
@@ -167,6 +186,7 @@ func (q *Queries) ListCreditBalances(ctx context.Context, arg ListCreditBalances
 			&i.CustomerLeadID,
 			&i.IssuedAt,
 			&i.OutstandingPaise,
+			&i.ReceivableOpening,
 			&i.OpeningKind,
 			&i.OpeningBillDate,
 		); err != nil {

@@ -64,10 +64,28 @@ FROM   (SELECT unnest(sqlc.arg('invoice_ids')::uuid[]) AS id) AS u;
 -- What each named document owes, for the line check of an application write (creditapplication.BalanceReader), read
 -- under the customer's money lock: its receivable by the projection's key (tenant_id, document_kind, document_id), one
 -- probe per document named, and an opening's own row by its key, for its kind (an on-account opening is a credit,
--- never a target) and its bill date. The arrays are parallel: kinds[i] names the kind of ids[i].
-SELECT v.document_kind, v.document_id, v.customer_lead_id, v.issued_at, v.outstanding_paise,
-       COALESCE(o.kind, '')::text AS opening_kind, o.bill_date AS opening_bill_date
+-- never a target) and its bill date (scalar sub-selects too: with the projection left-joined, a join became a bitmap
+-- read of the company's openings under a generic plan). An invoice issued whose receivable has not opened yet (orders.invoice_issued.v1's
+-- money step opens it a moment after the issue) answers receivable_opening, owing 0, with its issue instant and its
+-- order's customer: the invoice and its order are probed by their keys, in scalar sub-selects the planner never turns
+-- into a join (a join became a bitmap read of the company's invoices under a generic plan), and only when the
+-- projection has no row for it. One row per ref named; a ref of no document has no customer (the caller drops it).
+-- The arrays are parallel: kinds[i] names the kind of ids[i].
+SELECT u.kind::text AS document_kind, u.id::uuid AS document_id,
+       COALESCE(v.customer_lead_id,
+                (SELECT r.customer_lead_id FROM orders.orders r
+                 WHERE  r.tenant_id = sqlc.arg('tenant_id')
+                   AND  r.id = (SELECT i.order_id FROM orders.invoices i
+                                WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = u.id AND u.kind = 'invoice'))) AS customer_lead_id,
+       COALESCE(v.issued_at,
+                (SELECT i.issued_at FROM orders.invoices i
+                 WHERE  i.tenant_id = sqlc.arg('tenant_id') AND i.id = u.id AND u.kind = 'invoice')) AS issued_at,
+       COALESCE(v.outstanding_paise, 0)::bigint AS outstanding_paise,
+       (v.document_id IS NULL)::boolean AS receivable_opening,
+       COALESCE((SELECT o.kind FROM orders.opening_receivables o
+                 WHERE  o.tenant_id = v.tenant_id AND o.id = v.opening_receivable_id), '')::text AS opening_kind,
+       (SELECT o.bill_date FROM orders.opening_receivables o
+        WHERE  o.tenant_id = v.tenant_id AND o.id = v.opening_receivable_id) AS opening_bill_date
 FROM   (SELECT unnest(sqlc.arg('kinds')::text[]) AS kind,
                unnest(sqlc.arg('ids')::uuid[])   AS id) AS u
-JOIN   orders.receivables v ON v.tenant_id = sqlc.arg('tenant_id') AND v.document_kind = u.kind AND v.document_id = u.id
-LEFT   JOIN orders.opening_receivables o ON o.tenant_id = v.tenant_id AND o.id = v.opening_receivable_id;
+LEFT   JOIN orders.receivables v ON v.tenant_id = sqlc.arg('tenant_id') AND v.document_kind = u.kind AND v.document_id = u.id;

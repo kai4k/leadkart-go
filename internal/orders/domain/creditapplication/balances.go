@@ -24,6 +24,10 @@ type Balance struct {
 	OutstandingPaise int64
 	// OnAccount is true for an opening receivable that is a credit itself (an on-account opening): never a target.
 	OnAccount bool
+	// ReceivableOpening is true for an invoice issued whose receivable has not opened yet (its money step follows the
+	// issue by event): it has no balance, so OutstandingPaise is 0 and means nothing. Never a target or a source until it
+	// opens (receivable.ErrOpening, 409 receivable_opening).
+	ReceivableOpening bool
 }
 
 // BalanceReader reads what targets owe. It is a plain read, meant to run under the caller's money lock (P) in the

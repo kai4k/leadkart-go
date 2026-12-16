@@ -35,10 +35,11 @@ func NewCreditBalances(pool *pgxpool.Pool, tx *pg.Transactor) *CreditBalances {
 
 var _ creditapplication.BalanceReader = (*CreditBalances)(nil)
 
-// Balances satisfies [creditapplication.BalanceReader]: each named document's receivable that exists, keyed by its ref.
+// Balances satisfies [creditapplication.BalanceReader]: each named document's receivable that exists, keyed by its ref,
+// and each named invoice issued whose receivable has not opened yet (ReceivableOpening, owing 0, its order's customer).
 // An opening's DocumentDate is its bill date and OnAccount says it is an on-account opening (a credit, never a target);
-// an invoice's DocumentDate is the business day of its issue at the company's offset (the policy replica). A ref with
-// no receivable (or a malformed id) is absent. Joins the caller's transaction when there is one (the money lock's).
+// an invoice's DocumentDate is the business day of its issue at the company's offset (the policy replica). A ref of
+// no such document (or a malformed id) is absent. Joins the caller's transaction when there is one (the money lock's).
 func (b *CreditBalances) Balances(ctx context.Context, tid tenant.ID, refs []creditapplication.DocRef) (map[creditapplication.DocRef]creditapplication.Balance, error) {
 	out := make(map[creditapplication.DocRef]creditapplication.Balance, len(refs))
 	if len(refs) == 0 {
@@ -67,8 +68,12 @@ func (b *CreditBalances) Balances(ctx context.Context, tid tenant.ID, refs []cre
 			return fmt.Errorf("orders repo: credit balances: %w", qerr)
 		}
 		for _, row := range rows {
+			if !row.CustomerLeadID.Valid {
+				continue // names no document: no receivable, and no invoice of the company
+			}
 			ref := creditapplication.DocRef{Kind: creditapplication.TargetKind(row.DocumentKind), ID: optionalID(row.DocumentID)}
-			bal := creditapplication.Balance{Ref: ref, PartyID: optionalID(row.CustomerLeadID), OutstandingPaise: row.OutstandingPaise}
+			bal := creditapplication.Balance{Ref: ref, PartyID: optionalID(row.CustomerLeadID), OutstandingPaise: row.OutstandingPaise,
+				ReceivableOpening: row.ReceivableOpening}
 			if ref.Kind == creditapplication.TargetOpening {
 				bal.DocumentDate = pgconv.TimeFromPgDate(row.OpeningBillDate)
 				bal.OnAccount = row.OpeningKind == string(openingreceivable.KindOnAccount)

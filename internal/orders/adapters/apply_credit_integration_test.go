@@ -52,8 +52,9 @@ func TestRecordReceipt_AppliesAtEntryOnRealBooks(t *testing.T) {
 	cmd := command.RecordReceiptCommand{TenantID: b.tid, By: b.actor, Author: creditapplication.Author{MembershipID: b.actor},
 		CustomerLeadID: lead, AmountPaise: 10_000, Method: string(payment.MethodUPI), Reference: "UTR-" + uuid.NewString()[:8]}
 
-	cmd.Applications = []creditapplication.Line{toInvoice(inv, billed+1)}
-	_, err := b.recordReceipt().Handle(b.ctx, cmd)
+	over := cmd
+	over.AmountPaise, over.Applications = billed+1, []creditapplication.Line{toInvoice(inv, billed+1)} // within the receipt, over the bill
+	_, err := b.recordReceipt().Handle(b.ctx, over)
 	require.ErrorIs(t, err, creditapplication.ErrExceedsOutstanding)
 	var le *settlement.LineError
 	require.ErrorAs(t, err, &le)
@@ -134,4 +135,33 @@ func TestApplyCredit_ConcurrentWritersOfOneReceiptQueue(t *testing.T) {
 	require.Len(t, live, 1)
 	require.Equal(t, inv1.ID().String(), live[0].TargetID())
 	require.Equal(t, receivableColumns{outstanding: owed2}, b.receivableOf(inv2.ID().String()))
+}
+
+// An invoice issued whose receivable has not opened yet (its money step not run) is refused receivable_opening, never
+// "not found": as a target on its line, and as a source. Once its receivable opens, the same apply goes through.
+func TestApplyCredit_AnInvoiceStillOpeningOnRealBooks(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o, issued := b.invoiced(lead)
+	credit := postOnAccount(t, b, lead, -5_000)
+	author := creditapplication.Author{MembershipID: b.actor}
+
+	toIssued := command.ApplyCreditCommand{TenantID: b.tid, Author: author, PartyID: lead, SourceKind: creditapplication.SourceOpening,
+		SourceID: credit, Lines: []creditapplication.Line{toInvoice(issued, 1_000)}}
+	_, err := b.applyCredit(b.tx).Handle(b.ctx, toIssued)
+	require.ErrorIs(t, err, command.ErrReceivableOpening)
+	var le *settlement.LineError
+	require.ErrorAs(t, err, &le)
+	require.Equal(t, "target_id", le.Field)
+
+	_, other := b.invoicedAndOpen(lead)
+	_, err = b.applyCredit(b.tx).Handle(b.ctx, command.ApplyCreditCommand{TenantID: b.tid, Author: author, PartyID: lead,
+		SourceKind: creditapplication.SourceInvoice, SourceID: issued.ID().String(), Lines: []creditapplication.Line{toInvoice(other, 1_000)}})
+	require.ErrorIs(t, err, command.ErrReceivableOpening)
+	require.NotErrorAs(t, err, &le, "the source's refusal")
+
+	require.NoError(t, b.openReceivable(b.tx, o, issued))
+	_, err = b.applyCredit(b.tx).Handle(b.ctx, toIssued)
+	require.NoError(t, err)
+	require.EqualValues(t, 1_000, b.receivableOf(issued.ID().String()).appliedIn)
 }

@@ -204,7 +204,9 @@ func TestCreditApplicationRepo_OneOutboxRowPerBatch(t *testing.T) {
 
 // The balances of the documents an application write names: an invoice issued at 20:00 UTC on 14 December is dated 15
 // December at the company's +05:30; an opening is dated by its bill date, and an on-account opening is no target
-// (OnAccount). An unknown or malformed ref is absent.
+// (OnAccount). An invoice issued whose receivable has not opened yet is answered ReceivableOpening, owing 0, dated and
+// of its order's customer (receivable_opening, never "not found"). An unknown or malformed ref is absent, and so is an
+// invoice's id named as an opening.
 func TestBalances_DatesAndOnAccount(t *testing.T) {
 	b := newMoneyBooks(t)
 	policy := commercepolicy.Default()
@@ -216,11 +218,13 @@ func TestBalances_DatesAndOnAccount(t *testing.T) {
 	require.NoError(t, b.openReceivable(b.tx, o, inv))
 	bill := postOpening(t, b, lead, "OB-3", 7_000)
 	onAccount := postOnAccount(t, b, lead, -2_000)
+	_, issued := b.invoicedAt(lead, time.Date(2026, 12, 14, 20, 0, 0, 0, time.UTC)) // its receivable not opened
 
 	refs := []creditapplication.DocRef{
 		{Kind: creditapplication.TargetInvoice, ID: inv.ID().String()}, {Kind: creditapplication.TargetOpening, ID: bill},
 		{Kind: creditapplication.TargetOpening, ID: onAccount}, {Kind: creditapplication.TargetOpening, ID: inv.ID().String()},
 		{Kind: creditapplication.TargetInvoice, ID: uuid.NewString()}, {Kind: creditapplication.TargetInvoice, ID: "not-a-uuid"},
+		{Kind: creditapplication.TargetInvoice, ID: issued.ID().String()}, {Kind: creditapplication.TargetOpening, ID: issued.ID().String()},
 	}
 	var got map[creditapplication.DocRef]creditapplication.Balance
 	require.NoError(t, b.underMoneyLock(lead, func(ctx context.Context) error {
@@ -231,6 +235,7 @@ func TestBalances_DatesAndOnAccount(t *testing.T) {
 		refs[0]: {Ref: refs[0], PartyID: lead, DocumentDate: date(t, "2026-12-15"), OutstandingPaise: o.Totals().GrandTotalPaise},
 		refs[1]: {Ref: refs[1], PartyID: lead, DocumentDate: date(t, "2026-04-10"), OutstandingPaise: 7_000},
 		refs[2]: {Ref: refs[2], PartyID: lead, DocumentDate: date(t, "2026-04-01"), OutstandingPaise: -2_000, OnAccount: true},
+		refs[6]: {Ref: refs[6], PartyID: lead, DocumentDate: date(t, "2026-12-15"), ReceivableOpening: true},
 	}, got)
 }
 
@@ -265,8 +270,9 @@ func requireOnlyThroughIndexes(t *testing.T, plan, what, table string, want map[
 //     and charged returns, and its credit notes, through their per-document indexes (30,000 rows a table), never the
 //     company's: the allocations through idx_orders_cheque_allocations_order, not cheque_allocations_pkey with the
 //     order as a non-leading condition;
-//   - the balance read probes the projection's key and the opening's key per document named, the orders of the
-//     invoices named their key, never a scan;
+//   - the balance read probes the projection's key and the opening's key per document named (and, for an invoice
+//     whose receivable has not opened, the invoice's and its order's keys), the orders of the invoices named their
+//     key, never a scan;
 //   - an application and an advance refund by key probe their reversal by the reverses key; a source's live
 //     applications walk idx_orders_credit_apps_source backward (oldest first, no sort); a receipt's refunds
 //     idx_orders_advance_refunds_receipt backward, an order's idx_orders_advance_refunds_order.
@@ -462,6 +468,9 @@ func TestCreditReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 		})
 		require.Positive(t, reads, "%s never reads the projection:\n%s", what, plan)
 		pgtest.UniqueKeysWith(t, ordersPool(t), "orders.opening_receivables", "id").RequireProbes(t, plan, what)
+		// an invoice with no receivable yet: the invoice and its order by their keys, never a scan
+		pgtest.UniqueKeysWith(t, ordersPool(t), "orders.invoices", "id").RequireProbes(t, plan, what)
+		pgtest.UniqueKeysWith(t, ordersPool(t), "orders.orders", "id").RequireProbes(t, plan, what)
 	}
 	for mode, plan := range plans("sql/credit_applications.sql", "ListOrdersOfInvoices", map[string]any{"tenant_id": tid, "invoice_ids": invoices}) {
 		pgtest.UniqueKeysWith(t, ordersPool(t), "orders.invoices", "id").RequireProbes(t, plan, "ListOrdersOfInvoices "+mode)
