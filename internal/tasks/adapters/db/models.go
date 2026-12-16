@@ -416,6 +416,33 @@ type IdentityMembershipPermissionOverride struct {
 	ExpiresAt pgtype.Timestamptz
 }
 
+// A person's TOTP second factor; the secret sealed (AES-256-GCM, key_id). One live factor per person; revoked, never deleted. Platform scope only.
+type IdentityMfaFactor struct {
+	ID                   pgtype.UUID
+	PersonID             pgtype.UUID
+	Kind                 string
+	SecretCiphertext     []byte
+	KeyID                string
+	EnrolmentChallengeID *string
+	CreatedAt            pgtype.Timestamptz
+	ConfirmedAt          pgtype.Timestamptz
+	LastUsedStep         *int64
+	RevokedAt            pgtype.Timestamptz
+	RevokeReason         string
+	RevokedByPersonID    pgtype.UUID
+}
+
+// A factor's single-use recovery codes, only as HMAC-SHA256 under the MFA key key_id. Spent or replaced once, never deleted.
+type IdentityMfaRecoveryCode struct {
+	ID        pgtype.UUID
+	FactorID  pgtype.UUID
+	CodeHmac  []byte
+	KeyID     string
+	CreatedAt pgtype.Timestamptz
+	UsedAt    pgtype.Timestamptz
+	RevokedAt pgtype.Timestamptz
+}
+
 // ADR 0055 — permission-elevation approval workflow. Stores Requested → Approved/Denied/Cancelled history; approved grants land on identity.membership_permission_overrides with expires_at bounded.
 type IdentityPermissionRequest struct {
 	ID                    pgtype.UUID
@@ -500,6 +527,8 @@ type IdentityRefreshTokenFamily struct {
 	ProvenMembershipIds []pgtype.UUID
 	// The security stamp of each proven membership when it was proved, in the same order: a switch is refused once the stamp moved.
 	ProvenStamps []pgtype.UUID
+	MfaAt        pgtype.Timestamptz
+	StepUpAt     pgtype.Timestamptz
 }
 
 // ADR 0076 L12. Append-only: one row per manager change of a member (previous and new manager, who, why, when). Never updated, never deleted.

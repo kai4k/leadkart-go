@@ -29,6 +29,7 @@ var privilegeRevokingMigrations = []string{
 	"20261211000003_identity_membership_logins_kept.sql", "20261212060002_imports_claimed_keys_grants.sql",
 	"20261212090006_inventory_stock_requests_grants.sql", "20261214210002_opening_bill_number_fill.sql",
 	"20261215000002_purchase_credit_applications_kept.sql", "20261219100004_identity_impersonation_sessions_kept.sql",
+	"20261219100006_identity_mfa_kept.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -102,6 +103,9 @@ func TablePrivilegeExceptions() map[string][]string {
 		"purchase.credit_applications": {"SELECT", "INSERT"},
 		// An impersonation session is ended, never deleted (production lane Task 12).
 		"identity.impersonation_sessions": {"SELECT", "INSERT", "UPDATE"},
+		// A second factor is revoked and a recovery code spent or replaced, never deleted (production lane Task 13).
+		"identity.mfa_factors":        {"SELECT", "INSERT", "UPDATE"},
+		"identity.mfa_recovery_codes": {"SELECT", "INSERT", "UPDATE"},
 	}
 }
 

@@ -298,6 +298,7 @@ func TestArch_TenantEntitiesCarryTenantID(t *testing.T) {
 		"tenant":            true, // Tenant IS the tenant — no parent tenant
 		"person":            true, // global identity
 		"refreshtoken":      true, // keyed by person (Family)
+		"mfa":               true, // keyed by person (a staff member's second factor)
 		"permission":        true, // closed-set catalogue
 		"passwordpolicy":    true, // value-object policy
 		"impersonation":     true, // platform-issued session
@@ -410,6 +411,7 @@ func TestArch_RepoTenantScopedReadsUseTxScopeTenant(t *testing.T) {
 		"internal/identity/adapters/preference_repository_pg.go", // per-person table (identity.person_preferences, no tenant, no RLS) — platform scope keyed on the token subject
 		"internal/identity/adapters/audit_reader_pg.go",
 		"internal/identity/adapters/impersonation_store_pg.go", // per-operator table (identity.impersonation_sessions, no tenant, no RLS)
+		"internal/identity/adapters/mfa_repository_pg.go",      // per-person tables (identity.mfa_factors, mfa_recovery_codes, no tenant, no RLS)
 		"internal/identity/adapters/outbox_forwarder.go",
 		"internal/identity/adapters/platform_stats_pg.go",
 		"internal/identity/adapters/refresh_token_repository_pg.go",

@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -80,6 +81,62 @@ type IdentityConfig struct {
 	// review ACR-C2): after it, sign-in answers temporary_password_expired and the admin
 	// resets again. Default 24h, at most 7 days (pending owner sign-off, ADR 0069 item 64).
 	TemporaryPasswordTTL time.Duration `koanf:"temporary_password_ttl"`
+
+	// MfaKeys is the MFA keyring (production lane, spec call 8): "<id>:<base64 of 32 random bytes>", comma
+	// separated, the first in front. The front key seals new TOTP secrets (AES-256-GCM) and MACs new
+	// recovery codes; every key opens and verifies what it made, so a rotation puts a new key in front and
+	// keeps the old one until nothing it made is live. REQUIRED in production. Generate a key with
+	// `openssl rand -base64 32`.
+	MfaKeys string `koanf:"mfa_keys"`
+
+	// StaffMfa is "required" (every staff member signs in with a second factor, enrolling at sign-in if
+	// they have none) or "optional" (only the enrolled are asked; the dev stack and the Go e2e harness).
+	// Production refuses optional.
+	StaffMfa string `koanf:"staff_mfa"`
+}
+
+// Staff MFA modes ([IdentityConfig.StaffMfa]).
+const (
+	StaffMfaRequired = "required"
+	StaffMfaOptional = "optional"
+)
+
+// MfaKey is one parsed entry of [IdentityConfig.MfaKeys].
+type MfaKey struct {
+	ID  string
+	Key []byte
+}
+
+// mfaKeyID is a keyring id: short, lower case, stored with every secret and code it made.
+var mfaKeyID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+// MfaKeyring parses MfaKeys, the front key first. Empty is nil, nil.
+func (i IdentityConfig) MfaKeyring() ([]MfaKey, error) {
+	raw := strings.TrimSpace(i.MfaKeys)
+	if raw == "" {
+		return nil, nil
+	}
+	var out []MfaKey
+	seen := map[string]bool{}
+	for entry := range strings.SplitSeq(raw, ",") {
+		id, enc, ok := strings.Cut(strings.TrimSpace(entry), ":")
+		if !ok || !mfaKeyID.MatchString(id) || seen[id] {
+			return nil, errors.New("config: Identity.MfaKeys entries are <id>:<base64>, each id unique, lower case, at most 32 characters")
+		}
+		if isPlaceholder(enc) {
+			return nil, fmt.Errorf("%w: Identity.MfaKeys key %q", ErrPlaceholderSecret, id)
+		}
+		key, ok := decodeBase64Any(enc)
+		if !ok || len(key) != 32 {
+			return nil, fmt.Errorf("config: Identity.MfaKeys key %q must be base64 of exactly 32 bytes (openssl rand -base64 32)", id)
+		}
+		if h := shannonEntropyBits(string(key)); h < minStrongEntropyBits {
+			return nil, fmt.Errorf("config: Identity.MfaKeys key %q entropy too low: %.1f bits < %.0f bits floor", id, h, minStrongEntropyBits)
+		}
+		seen[id] = true
+		out = append(out, MfaKey{ID: id, Key: key})
+	}
+	return out, nil
 }
 
 // MaxTemporaryPasswordTTL bounds [IdentityConfig.TemporaryPasswordTTL]: longer is a
@@ -258,6 +315,11 @@ type RateLimitConfig struct {
 	// global limiter, which keys it by member).
 	CompanyChoice RouteLimit `koanf:"company_choice"`
 
+	// Mfa is the per-PERSON budget of the second-factor routes (the sign-in code, the enrolment
+	// confirmation, the step-up and the account page's factor writes): six codes a minute, a burst of ten,
+	// well inside the sign-in lockout's ten wrong tries.
+	Mfa RouteLimit `koanf:"mfa"`
+
 	// BulkImport is the per-COMPANY budget of every bulk import route together (dry runs and commits,
 	// every kind; POST /api/v1/users/bulk first): one call is one chunk of up to 500 rows. The
 	// default allows a 10,000-row file, which is 20 dry-run and 20 commit chunks, plus re-checks.
@@ -339,9 +401,10 @@ func Defaults() AppConfig {
 			CreateUser:         RouteLimit{PerMinute: 2, Burst: 20},
 			UserActivation:     RouteLimit{PerMinute: 5, Burst: 40},
 			CompanyChoice:      RouteLimit{PerMinute: 10, Burst: 10},
+			Mfa:                RouteLimit{PerMinute: 6, Burst: 10},
 			BulkImport:         RouteLimit{PerMinute: 30, Burst: 60},
 		},
-		Identity: IdentityConfig{TemporaryPasswordTTL: 24 * time.Hour},
+		Identity: IdentityConfig{TemporaryPasswordTTL: 24 * time.Hour, StaffMfa: StaffMfaRequired},
 		// 16 slots x ~19.5 MiB = ~312 MiB of live Argon2 memory (the Go collector needs
 		// headroom on top of it, which is why production sets GOMEMLIMIT, see
 		// docker/compose.prod.yml); at ~30-50 ms an operation that is ~300-500
@@ -450,6 +513,7 @@ func structToMap(cfg AppConfig) map[string]any {
 			"create_user":          rl(cfg.RateLimit.CreateUser),
 			"user_activation":      rl(cfg.RateLimit.UserActivation),
 			"company_choice":       rl(cfg.RateLimit.CompanyChoice),
+			"mfa":                  rl(cfg.RateLimit.Mfa),
 			"bulk_import":          rl(cfg.RateLimit.BulkImport),
 		},
 		"argon2": map[string]any{
@@ -459,6 +523,7 @@ func structToMap(cfg AppConfig) map[string]any {
 		},
 		"identity": map[string]any{
 			"lockout_key": cfg.Identity.LockoutKey, "temporary_password_ttl": cfg.Identity.TemporaryPasswordTTL.String(),
+			"mfa_keys": cfg.Identity.MfaKeys, "staff_mfa": cfg.Identity.StaffMfa,
 		},
 		"listen": map[string]any{
 			"api":          cfg.Listen.API,
@@ -506,6 +571,9 @@ var ErrJWTKeyTooShort = errors.New("config: JWT.SigningKey must be ≥32 bytes (
 
 // ErrMissingLockoutKey is returned in production when Identity.LockoutKey is empty.
 var ErrMissingLockoutKey = errors.New("config: Identity.LockoutKey required in production (set LEADKART_IDENTITY__LOCKOUT_KEY to `openssl rand -base64 32`)")
+
+// ErrMissingMfaKeys is returned in production when Identity.MfaKeys is empty.
+var ErrMissingMfaKeys = errors.New("config: Identity.MfaKeys required in production (set LEADKART_IDENTITY__MFA_KEYS to <id>:<openssl rand -base64 32>)")
 
 // ErrPlaceholderSecret is returned when a `secret:` field carries a
 // known-placeholder value (e.g. `CHANGE_ME`, dev defaults). Refuses

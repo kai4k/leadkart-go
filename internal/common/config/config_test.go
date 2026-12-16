@@ -107,6 +107,7 @@ otel:
 	setEnv(t, minRequired())
 	t.Setenv("LEADKART_CONFIG_FILE", yamlFile)
 	t.Setenv("LEADKART_IDENTITY__LOCKOUT_KEY", "GuFuceASeYJI/9HY9E67i3iDbGag7KAH9bmR2CKvObQ=")
+	t.Setenv("LEADKART_IDENTITY__MFA_KEYS", "k1:3q8wQ4Hn0p5Zb1xVfYcLr9sTt2uKjMa6dEgWiOoPhSk=")
 	t.Setenv("LEADKART_LISTEN__API", ":7777") // env should win over file
 
 	cfg, err := config.Load()
@@ -186,6 +187,7 @@ func TestLoad_HTTPAndRateLimitDefaults(t *testing.T) {
 		CreateUser:         config.RouteLimit{PerMinute: 2, Burst: 20},
 		UserActivation:     config.RouteLimit{PerMinute: 5, Burst: 40},
 		CompanyChoice:      config.RouteLimit{PerMinute: 10, Burst: 10},
+		Mfa:                config.RouteLimit{PerMinute: 6, Burst: 10},
 		BulkImport:         config.RouteLimit{PerMinute: 30, Burst: 60},
 	}
 	if cfg.RateLimit != want {

@@ -31,7 +31,7 @@ ON CONFLICT (id) DO UPDATE SET
 -- name: GetRefreshTokenFamilyByID :one
 SELECT id, person_id, tenant_id, device_label,
        created_at, last_used_at, revoked_at, revoke_reason,
-       proven_membership_ids, proven_stamps
+       proven_membership_ids, proven_stamps, mfa_at, step_up_at
 FROM   identity.refresh_token_families
 WHERE  id = $1;
 
@@ -46,7 +46,7 @@ WHERE  id = $1;
 -- family lock takes a person lock.
 SELECT id, person_id, tenant_id, device_label,
        created_at, last_used_at, revoked_at, revoke_reason,
-       proven_membership_ids, proven_stamps
+       proven_membership_ids, proven_stamps, mfa_at, step_up_at
 FROM   identity.refresh_token_families
 WHERE  id = $1
 FOR NO KEY UPDATE;
@@ -75,7 +75,7 @@ ORDER  BY generation;
 -- Cross-tenant query; non-RLS table per refresh_token canon.
 SELECT id, person_id, tenant_id, device_label,
        created_at, last_used_at, revoked_at, revoke_reason,
-       proven_membership_ids, proven_stamps
+       proven_membership_ids, proven_stamps, mfa_at, step_up_at
 FROM   identity.refresh_token_families
 WHERE  person_id  = $1
   AND  revoked_at IS NULL
@@ -99,7 +99,7 @@ WHERE  person_id = $1;
 -- keeps the scan to the live rows.
 SELECT id, person_id, tenant_id, device_label,
        created_at, last_used_at, revoked_at, revoke_reason,
-       proven_membership_ids, proven_stamps
+       proven_membership_ids, proven_stamps, mfa_at, step_up_at
 FROM   identity.refresh_token_families
 WHERE  tenant_id  = $1
   AND  revoked_at IS NULL

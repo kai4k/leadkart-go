@@ -19,6 +19,7 @@ func validBaseConfig() config.AppConfig {
 	c.Redis.Addr = "localhost:6379"
 	c.JWT.KeyID = "k1"
 	c.JWT.SigningKey = validJWTKey
+	c.Identity.MfaKeys = validMfaKeys
 	return c
 }
 
@@ -595,4 +596,71 @@ func TestValidate_LockoutKeyIsNotTheJWTKeyInAnotherEncoding(t *testing.T) {
 			t.Fatalf("independent keys: %v", err)
 		}
 	})
+}
+
+// Two random 32-byte MFA keys, the first in front.
+const validMfaKeys = "k2:3q8wQ4Hn0p5Zb1xVfYcLr9sTt2uKjMa6dEgWiOoPhSk=,k1:Vb7mXc2NqR8sLt4WzYa1Ke6Jd0Hf9Gp3Ui5OwEnTlQc="
+
+func prodConfig() config.AppConfig {
+	c := validBaseConfig()
+	c.Env = "production"
+	c.HTTP.TrustedProxies = "none"
+	c.Identity.LockoutKey = validLockoutKey
+	return c
+}
+
+// Spec call 8: production runs every staff member on two steps; optional is the dev stack's and the
+// Go e2e harness's only.
+func TestConfig_ProductionRefusesOptionalStaffMfa(t *testing.T) {
+	t.Parallel()
+	if err := config.Validate(prodConfig()); err != nil {
+		t.Fatalf("a valid production config: %v", err)
+	}
+	c := prodConfig()
+	c.Identity.StaffMfa = "optional"
+	if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "StaffMfa") {
+		t.Fatalf("production with optional staff MFA: %v, want a StaffMfa refusal", err)
+	}
+	c.Env = "development"
+	if err := config.Validate(c); err != nil {
+		t.Fatalf("development with optional staff MFA: %v", err)
+	}
+	c.Identity.StaffMfa = "sometimes"
+	if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "StaffMfa") {
+		t.Fatalf("an unknown mode: %v, want a StaffMfa refusal", err)
+	}
+}
+
+func TestConfig_ProductionNeedsMfaKeys(t *testing.T) {
+	t.Parallel()
+	c := prodConfig()
+	c.Identity.MfaKeys = ""
+	if err := config.Validate(c); !errors.Is(err, config.ErrMissingMfaKeys) {
+		t.Fatalf("production without MFA keys: %v, want ErrMissingMfaKeys", err)
+	}
+	for name, bad := range map[string]string{
+		"no id":        ":3q8wQ4Hn0p5Zb1xVfYcLr9sTt2uKjMa6dEgWiOoPhSk=",
+		"no key":       "k1:",
+		"not base64":   "k1:!!!not-base64-at-all!!!",
+		"short":        "k1:c2hvcnQ=",
+		"repeated id":  "k1:3q8wQ4Hn0p5Zb1xVfYcLr9sTt2uKjMa6dEgWiOoPhSk=,k1:Vb7mXc2NqR8sLt4WzYa1Ke6Jd0Hf9Gp3Ui5OwEnTlQc=",
+		"low entropy":  "k1:QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=",
+		"placeholder":  "k1:CHANGE_ME_CHANGE_ME_CHANGE_ME_CHANGE_ME_CHANGE_ME",
+		"empty member": "k1:3q8wQ4Hn0p5Zb1xVfYcLr9sTt2uKjMa6dEgWiOoPhSk=,,",
+	} {
+		c := prodConfig()
+		c.Identity.MfaKeys = bad
+		if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "MfaKeys") {
+			t.Errorf("%s: %v, want an MfaKeys refusal", name, err)
+		}
+	}
+	keys, err := prodConfig().Identity.MfaKeyring()
+	if err != nil || len(keys) != 2 || keys[0].ID != "k2" || len(keys[0].Key) != 32 || keys[1].ID != "k1" {
+		t.Fatalf("MfaKeyring = %+v, %v; want k2 then k1, 32 bytes each", keys, err)
+	}
+	dev := validBaseConfig()
+	dev.Identity.MfaKeys = ""
+	if err := config.Validate(dev); err != nil {
+		t.Fatalf("development without MFA keys: %v", err)
+	}
 }

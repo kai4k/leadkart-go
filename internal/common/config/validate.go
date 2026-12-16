@@ -73,6 +73,9 @@ func Validate(cfg AppConfig) error {
 	if err := validateLockoutKey(cfg); err != nil {
 		return err
 	}
+	if err := validateMfa(cfg); err != nil {
+		return err
+	}
 	if ttl := cfg.Identity.TemporaryPasswordTTL; ttl <= 0 || ttl > MaxTemporaryPasswordTTL {
 		return fmt.Errorf("config: Identity.TemporaryPasswordTTL must be > 0 and at most %v (got %v)", MaxTemporaryPasswordTTL, ttl)
 	}
@@ -112,6 +115,28 @@ func validateLockoutKey(cfg AppConfig) error {
 	}
 	if sameSecret(raw, b, cfg.JWT.SigningKey) {
 		return errors.New("config: Identity.LockoutKey must differ from JWT.SigningKey (a dedicated secret is the point)")
+	}
+	return nil
+}
+
+// validateMfa: the staff MFA mode is required or optional, production refuses optional and needs the
+// keyring; a keyring given anywhere must parse.
+func validateMfa(cfg AppConfig) error {
+	switch cfg.Identity.StaffMfa {
+	case StaffMfaRequired:
+	case StaffMfaOptional:
+		if cfg.Env == "production" {
+			return errors.New("config: Identity.StaffMfa must be required in production (optional is for the dev stack and the e2e harness)")
+		}
+	default:
+		return fmt.Errorf("config: Identity.StaffMfa must be %q or %q (got %q)", StaffMfaRequired, StaffMfaOptional, cfg.Identity.StaffMfa)
+	}
+	keys, err := cfg.Identity.MfaKeyring()
+	if err != nil {
+		return err
+	}
+	if len(keys) == 0 && cfg.Env == "production" {
+		return ErrMissingMfaKeys
 	}
 	return nil
 }
@@ -279,6 +304,7 @@ func validateHTTP(cfg AppConfig) error {
 		{"create_user", cfg.RateLimit.CreateUser},
 		{"user_activation", cfg.RateLimit.UserActivation},
 		{"company_choice", cfg.RateLimit.CompanyChoice},
+		{"mfa", cfg.RateLimit.Mfa},
 		{"bulk_import", cfg.RateLimit.BulkImport},
 	} {
 		// !(>0) also rejects NaN; IsInf rejects +Inf (a limit that never limits).
