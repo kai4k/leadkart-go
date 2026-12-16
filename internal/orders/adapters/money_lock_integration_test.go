@@ -1134,3 +1134,25 @@ func TestMoneyLock_CancelOrderAndChequeClearanceOfItsCustomerQueue(t *testing.T)
 		})
 	}
 }
+
+// An invoiced order awaiting its receivable is counted net of the token held for it: the token is the order's money
+// (F22), so the exposure does not jump by the token between the invoice's issue and its money step.
+func TestCustomerExposure_AwaitingReceivableIsNetOfItsHeldToken(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o, _ := b.invoiced(lead)
+	const token = int64(700)
+	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
+	_, err = owner.Exec(b.ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
+			on_account_paise, order_id, earmark, created_at, created_by_membership_id)
+		VALUES (gen_random_uuid(), $1, 1, $2, $3, 'upi', current_date, $3, $4, 'held', now(), gen_random_uuid())`,
+		b.tid.String(), lead, token, o.ID().String())
+	require.NoError(t, err)
+
+	ex, err := b.accounts().Exposure(b.ctx, b.tid, lead, nowUTC())
+	require.NoError(t, err)
+	require.Equal(t, o.Totals().GrandTotalPaise-token, ex.UnbilledPaise, "the held token is the order's money")
+	require.Zero(t, ex.CreditToApplyPaise, "and never the customer's credit to apply")
+}

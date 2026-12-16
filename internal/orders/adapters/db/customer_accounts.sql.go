@@ -28,12 +28,16 @@ SELECT
                   WHERE r.tenant_id = o.tenant_id AND r.order_id = o.id AND r.earmark = 'held' AND r.cancelled_at IS NULL) held
               WHERE o.tenant_id = $1 AND o.customer_lead_id = $2
               AND   o.state IN ('confirmed', 'packed')), 0)::bigint
-    + COALESCE((SELECT SUM(GREATEST(o.grand_total_paise - pay.net, 0))
+    + COALESCE((SELECT SUM(GREATEST(o.grand_total_paise - pay.net - held.paise, 0))
               FROM orders.orders o
               CROSS JOIN LATERAL (
                   SELECT COALESCE(SUM(CASE WHEN p.kind IN ('refund', 'cheque_return', 'transfer_out') THEN -p.amount_paise ELSE p.amount_paise END), 0)::bigint AS net
                   FROM orders.payments p
                   WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id) pay
+              CROSS JOIN LATERAL (
+                  SELECT COALESCE(SUM(r.amount_paise), 0)::bigint AS paise
+                  FROM orders.receipts r
+                  WHERE r.tenant_id = o.tenant_id AND r.order_id = o.id AND r.earmark = 'held' AND r.cancelled_at IS NULL) held
               WHERE o.tenant_id = $1 AND o.customer_lead_id = $2
               AND   o.state IN ('invoiced', 'dispatching', 'dispatched')
               AND   NOT EXISTS (SELECT 1 FROM orders.receivables r
