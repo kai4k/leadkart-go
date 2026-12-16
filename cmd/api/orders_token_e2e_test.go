@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -31,65 +32,142 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
+	orderssubscribers "github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
 
-func TestE2E_OrdersTokenReceiptAppliedOnInvoice(t *testing.T) {
-	f := newE2EFixtureAt(t, time.Now)
-	startOrderEventStack(t, f.Pool)
-	owner := f.registerAndLogin(t, "token-receipt")
+// tokenOrder is one company's order waiting for its token, read and paid through the e2e fixture.
+type tokenOrder struct {
+	f       e2eFixture
+	owner   registeredTenant
+	lead    string
+	orderID string
+	path    string
+}
+
+func newTokenOrder(t *testing.T, f e2eFixture, name string) tokenOrder {
+	t.Helper()
+	owner := f.registerAndLogin(t, name)
 	lead := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
 	_, orderID := f.quoteAndOrder(t, owner.AccessToken, lead)
-	orderPath := "/api/v1/orders/orders/" + orderID
-	read := func() ordersports.OrderDto {
-		var o ordersports.OrderDto
-		r := f.authedJSON(t, http.MethodGet, orderPath, owner.AccessToken, nil)
-		if r.status != http.StatusOK || json.Unmarshal(r.body, &o) != nil {
-			t.Fatalf("read the order: %d %s", r.status, r.body)
-		}
-		return o
-	}
+	return tokenOrder{f: f, owner: owner, lead: lead, orderID: orderID, path: "/api/v1/orders/orders/" + orderID}
+}
 
-	pool, tx := f.Pool, pg.NewTransactor(f.Pool)
+func (o tokenOrder) read(t *testing.T) ordersports.OrderDto {
+	t.Helper()
+	var dto ordersports.OrderDto
+	r := o.f.authedJSON(t, http.MethodGet, o.path, o.owner.AccessToken, nil)
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &dto) != nil {
+		t.Fatalf("read the order: %d %s", r.status, r.body)
+	}
+	return dto
+}
+
+func (o tokenOrder) post(t *testing.T, what string, body any) {
+	t.Helper()
+	if r := o.f.authedJSON(t, http.MethodPost, o.path+"/"+what, o.owner.AccessToken, body); r.status != http.StatusOK {
+		t.Fatalf("%s: %d %s", what, r.status, r.body)
+	}
+}
+
+// recordToken records a receipt of amount for the order through the command the receipts route will call (Task 13).
+func (o tokenOrder) recordToken(t *testing.T, amount int64) orderscommand.RecordReceiptResult {
+	t.Helper()
+	pool, tx := o.f.Pool, pg.NewTransactor(o.f.Pool)
 	record := orderscommand.NewRecordReceiptHandler(tx, ordersadapters.NewCustomerAccountRepository(pool, tx), ordersadapters.NewOrderRepository(pool, tx),
 		ordersadapters.NewReceiptRepository(pool, tx), ordersadapters.NewCreditApplicationRepository(pool, tx), ordersadapters.NewCreditBalances(pool, tx),
 		ordersadapters.NewDocumentNumberAllocator(pool), ordersadapters.NewPolicyReplicaRepository(pool, tx), time.Now,
 		func() receipt.ID { return receipt.ID(ids.NewV7().String()) }, func() creditapplication.ID { return creditapplication.ID(ids.NewV7().String()) })
-	const token = 30_000
-	res, err := record.Handle(tenancy.WithID(t.Context(), tenancy.ID(owner.TenantID)), orderscommand.RecordReceiptCommand{
-		TenantID: tenant.ID(owner.TenantID), By: membership.ID(owner.MembershipID), Author: creditapplication.Author{MembershipID: membership.ID(owner.MembershipID)},
-		CustomerLeadID: lead, AmountPaise: token, Method: "upi", Reference: "UTR-" + uuid.NewString()[:8], OrderID: orderID,
+	by := membership.ID(o.owner.MembershipID)
+	res, err := record.Handle(tenancy.WithID(t.Context(), tenancy.ID(o.owner.TenantID)), orderscommand.RecordReceiptCommand{
+		TenantID: tenant.ID(o.owner.TenantID), By: by, Author: creditapplication.Author{MembershipID: by},
+		CustomerLeadID: o.lead, AmountPaise: amount, Method: "upi", Reference: "UTR-" + uuid.NewString()[:8], OrderID: o.orderID,
 	})
 	if err != nil {
 		t.Fatalf("record the token receipt: %v", err)
 	}
+	return res
+}
+
+// Task 7 review Minor 1, through the real outbox, forwarder, router and dead-letter replayer: the money side's hold is
+// stuck (its gate closed, the delivery times out and is dead-lettered) while the order, which took the receipt as its
+// token, is confirmed, packed and auto-invoiced, and the invoice's money step finds nothing held. The acceptance replayed
+// after the invoice still applies the token, once: a second replay run finds the dead letter replayed already.
+func TestE2E_OrdersTokenAcceptedAfterTheInvoiceAppliesOnce(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	hold := orderssubscribers.HandlerHoldEarmark
+	g := newGates(hold) // closed
+	stack := startFulfilmentStackWith(t, f.Pool, fulfilmentOptions{wrap: g.wrap, handlerTimeout: 300 * time.Millisecond})
+	o := newTokenOrder(t, f, "token-late")
+	const token = 30_000
+	o.recordToken(t, token)
+
+	waitFor(t, "the order takes the receipt as its token", func() bool { return o.read(t).State == "token_paid" })
+	deadLetters := func() int { return messagingtest.DeadLetterCount(t.Context(), t, f.Pool, hold) }
+	waitFor(t, "the hold is dead-lettered", func() bool { return deadLetters() == 1 })
+	o.post(t, "confirm", nil)
+	o.post(t, "pack", ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100})
+	var dto ordersports.OrderDto
+	waitFor(t, "the auto-invoice's receivable opens owing the whole invoice", func() bool {
+		dto = o.read(t)
+		return dto.Receivable != nil && dto.Receivable.OutstandingPaise == dto.GrandTotalPaise
+	})
+	if dto.Token == nil || dto.Token.Earmark != "pending" || dto.Token.AppliedPaise != 0 {
+		t.Fatalf("before the late acceptance the token is still pending: %+v", dto.Token)
+	}
+
+	g.set(true, hold)
+	replay := func() int {
+		n, err := stack.replayer.ReplayDueFor(t.Context(), time.Now().Add(24*time.Hour), 100, hold)
+		if err != nil {
+			t.Fatalf("replay: %v", err)
+		}
+		return n
+	}
+	if n := replay(); n != 1 {
+		t.Fatalf("replayed %d dead letters of the hold, want 1", n)
+	}
+	waitFor(t, "the late acceptance applies the token to the invoice", func() bool {
+		dto = o.read(t)
+		return dto.Receivable != nil && dto.Receivable.OutstandingPaise == dto.GrandTotalPaise-token && dto.Token != nil && dto.Token.Earmark == "applied"
+	})
+	if dto.Token.AppliedPaise != token {
+		t.Fatalf("applied %d, want %d", dto.Token.AppliedPaise, token)
+	}
+	if n := replay(); n != 0 {
+		t.Fatalf("a second replay run replayed %d, want 0", n)
+	}
+	if got := o.read(t); got.Receivable.OutstandingPaise != got.GrandTotalPaise-token || got.Token.AppliedPaise != token {
+		t.Fatalf("applied once: outstanding %d, applied %d", got.Receivable.OutstandingPaise, got.Token.AppliedPaise)
+	}
+}
+
+func TestE2E_OrdersTokenReceiptAppliedOnInvoice(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	startOrderEventStack(t, f.Pool)
+	o := newTokenOrder(t, f, "token-receipt")
+	const token = 30_000
+	res := o.recordToken(t, token)
 
 	waitFor(t, "the order takes the receipt as its token and the money side holds it", func() bool {
-		o := read()
-		return o.State == "token_paid" && o.Token != nil && o.Token.Earmark == "held"
+		dto := o.read(t)
+		return dto.State == "token_paid" && dto.Token != nil && dto.Token.Earmark == "held"
 	})
-	if tk := read().Token; tk.Kind != "receipt" || tk.ReceiptID != res.ReceiptID.String() || tk.Number != res.Number || tk.AmountPaise != token || tk.Applying {
+	if tk := o.read(t).Token; tk.Kind != "receipt" || tk.ReceiptID != res.ReceiptID.String() || tk.Number != res.Number || tk.AmountPaise != token || tk.Applying {
 		t.Fatalf("the order's token: %+v", tk)
 	}
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/confirm", owner.AccessToken, nil); r.status != http.StatusOK {
-		t.Fatalf("confirm: %d %s", r.status, r.body)
-	}
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/pack", owner.AccessToken,
-		ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100}); r.status != http.StatusOK {
-		t.Fatalf("pack: %d %s", r.status, r.body)
-	}
+	o.post(t, "confirm", nil)
+	o.post(t, "pack", ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100})
 	// the order event stack runs no auto-invoice: the invoice is issued on its route, as the auto-invoice would
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/invoice", owner.AccessToken, nil); r.status != http.StatusOK {
-		t.Fatalf("invoice: %d %s", r.status, r.body)
-	}
-	var o ordersports.OrderDto
+	o.post(t, "invoice", nil)
+	var dto ordersports.OrderDto
 	waitFor(t, "the invoice's money step applies the token to the invoice", func() bool {
-		o = read()
-		return o.Receivable != nil && o.Receivable.OutstandingPaise == o.GrandTotalPaise-token
+		dto = o.read(t)
+		return dto.Receivable != nil && dto.Receivable.OutstandingPaise == dto.GrandTotalPaise-token
 	})
-	if o.State != "invoiced" {
-		t.Fatalf("the order after the invoice: %s", o.State)
+	if dto.State != "invoiced" {
+		t.Fatalf("the order after the invoice: %s", dto.State)
 	}
-	if o.Token == nil || o.Token.Earmark != "applied" || o.Token.AppliedPaise != token || o.Token.Applying || o.Token.Stalled || len(o.StalledReceipts) != 0 {
-		t.Fatalf("the order's token after the invoice: %+v", o.Token)
+	if tk := dto.Token; tk == nil || tk.Earmark != "applied" || tk.AppliedPaise != token || tk.Applying || tk.Stalled || len(dto.StalledReceipts) != 0 {
+		t.Fatalf("the order's token after the invoice: %+v", tk)
 	}
 }
