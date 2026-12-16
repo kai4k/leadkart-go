@@ -293,6 +293,20 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 		require.NotContains(t, plan, `"Node Type": "Seq Scan"`, "%s plan: the credit to apply scans a table:\n%s", mode, plan)
 	}
 
+	// The exact index set of each mode and scope (review M2). The company: the open rows through tenant_open_due, the
+	// accounts by key, the credit holders through the two partial credit indexes. A rep's scope under a custom plan
+	// reads its open arm through idx_orders_receivables_customer: the scope's 40 customers' receivables (open, paid
+	// and credits alike), bounded by the scope, rather than walking the company's open rows; a generic plan, which
+	// cannot see the scope's size, walks tenant_open_due as the company does. Never the receipts' history indexes.
+	company := []string{"customer_accounts_pkey", "idx_orders_receipts_customer_on_account", "idx_orders_receivables_tenant_credits",
+		"idx_orders_receivables_tenant_open_due"}
+	want := map[string][]string{
+		"custom plan (restricted=false)":  company,
+		"generic plan (restricted=false)": company,
+		"custom plan (restricted=true)": {"customer_accounts_pkey", "idx_orders_receipts_customer_on_account", "idx_orders_receivables_customer",
+			"idx_orders_receivables_tenant_credits"},
+		"generic plan (restricted=true)": company,
+	}
 	st := pgtest.ShippedStatement(t, "sql/customer_accounts.sql", "ListCustomerAccountsPage")
 	for _, restricted := range []bool{false, true} {
 		leads := []string{}
@@ -316,13 +330,8 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 			require.NoError(t, dbtx.Rollback(ctx))
 			require.NoError(t, err)
 			names := pgtest.IndexNames(got)
-			require.Contains(t, names, "customer_accounts_pkey", "%s: the accounts are not read by key:\n%s", what, got)
-			require.Contains(t, names, "idx_orders_receivables_tenant_credits", "%s: the customers holding a credit receivable are not read by its index:\n%s", what, got)
-			require.Contains(t, names, "idx_orders_receipts_customer_on_account", "%s: the customers with money on account are not read by its index:\n%s", what, got)
+			require.Equal(t, want[what], names, "%s reads another index set:\n%s", what, got)
 			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s scans a table:\n%s", what, got)
-			if !restricted {
-				require.Contains(t, names, "idx_orders_receivables_tenant_open_due", "%s: the open receivables read another index:\n%s", what, got)
-			}
 		}
 	}
 }
