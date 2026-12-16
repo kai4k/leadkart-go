@@ -93,3 +93,25 @@ SELECT EXISTS (SELECT 1
                WHERE  p.tenant_id = sqlc.arg('tenant_id')
                AND    p.external_reference = sqlc.arg('reference')::text
                AND    p.external_reference <> '')::boolean AS taken;
+
+-- name: GetReturnsAfterSettlement :one
+-- What the bank returned on a cancelled order after its settlement (owner ruling, the late bounce): the cheque_return
+-- payments recorded after the settlement's moment, through idx_orders_payments_tenant_order_received (the order's
+-- payments); and the settlement's order_transfer receipt while it stands, through idx_orders_receipts_customer_created
+-- from the settlement's moment on (the transfer is written in the settlement's transaction, at its moment; a second of
+-- slack for the clock's rounding; one per settlement, judged standing outside the walk so it stays on that index), the
+-- order's customer probed by orders_pkey.
+SELECT (SELECT COALESCE(SUM(p.amount_paise), 0)
+        FROM   orders.payments p
+        WHERE  p.tenant_id = sqlc.arg('tenant_id') AND p.order_id = sqlc.arg('order_id')
+        AND    p.kind = 'cheque_return' AND p.recorded_at > sqlc.arg('settled_at')::timestamptz)::bigint AS returned_paise,
+       (SELECT r.id
+        FROM   orders.orders o
+        CROSS  JOIN LATERAL (SELECT x.id, x.cancelled_at
+                             FROM   orders.receipts x
+                             WHERE  x.tenant_id = o.tenant_id AND x.customer_lead_id = o.customer_lead_id
+                             AND    x.created_at >= sqlc.arg('settled_at')::timestamptz - interval '1 second'
+                             AND    x.from_order_id = o.id
+                             LIMIT  1) r
+        WHERE  o.tenant_id = sqlc.arg('tenant_id') AND o.id = sqlc.arg('order_id')
+        AND    r.cancelled_at IS NULL)::uuid AS transfer_receipt_id;

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,11 +22,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
 // OrderMoney is the pgx/sqlc-backed reader of an order's money (command.OrderMoneyReader, query.OrderMoneyReader,
-// command.TokenLiveReader).
+// query.SettlementAftermathReader, command.TokenLiveReader).
 type OrderMoney struct {
 	tx *pg.Transactor
 	q  *db.Queries
@@ -109,6 +111,27 @@ func (m *OrderMoney) PaymentReferenceTaken(ctx context.Context, tid tenant.ID, r
 		return nil
 	})
 	return taken, err
+}
+
+// GetReturnsAfterSettlement satisfies query.SettlementAftermathReader: in one statement, the cheque returns recorded on
+// the order after settledAt and the settlement's order_transfer receipt while it stands. A malformed id names no order:
+// nothing returned.
+func (m *OrderMoney) GetReturnsAfterSettlement(ctx context.Context, tid tenant.ID, orderID string, settledAt time.Time) (query.ReturnsAfterSettlement, error) {
+	tenantID, oid, err := tenantAndID(tid, orderID)
+	if err != nil {
+		return query.ReturnsAfterSettlement{}, nil
+	}
+	var out query.ReturnsAfterSettlement
+	err = m.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+		row, qerr := m.q.WithTx(tx).GetReturnsAfterSettlement(ctx, db.GetReturnsAfterSettlementParams{TenantID: tenantID, OrderID: oid,
+			SettledAt: pgconv.PgRequiredTimestamp(settledAt)})
+		if qerr != nil {
+			return fmt.Errorf("orders repo: returns after the settlement: %w", qerr)
+		}
+		out = query.ReturnsAfterSettlement{ReturnedPaise: row.ReturnedPaise, TransferReceiptID: optionalID(row.TransferReceiptID)}
+		return nil
+	})
+	return out, err
 }
 
 // IsTokenLive satisfies command.TokenLiveReader: whether the money a token_paid order names as its token still pays it,

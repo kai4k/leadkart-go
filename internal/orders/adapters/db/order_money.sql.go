@@ -101,6 +101,47 @@ func (q *Queries) GetOrderMoneyFacts(ctx context.Context, arg GetOrderMoneyFacts
 	return i, err
 }
 
+const getReturnsAfterSettlement = `-- name: GetReturnsAfterSettlement :one
+SELECT (SELECT COALESCE(SUM(p.amount_paise), 0)
+        FROM   orders.payments p
+        WHERE  p.tenant_id = $1 AND p.order_id = $2
+        AND    p.kind = 'cheque_return' AND p.recorded_at > $3::timestamptz)::bigint AS returned_paise,
+       (SELECT r.id
+        FROM   orders.orders o
+        CROSS  JOIN LATERAL (SELECT x.id, x.cancelled_at
+                             FROM   orders.receipts x
+                             WHERE  x.tenant_id = o.tenant_id AND x.customer_lead_id = o.customer_lead_id
+                             AND    x.created_at >= $3::timestamptz - interval '1 second'
+                             AND    x.from_order_id = o.id
+                             LIMIT  1) r
+        WHERE  o.tenant_id = $1 AND o.id = $2
+        AND    r.cancelled_at IS NULL)::uuid AS transfer_receipt_id
+`
+
+type GetReturnsAfterSettlementParams struct {
+	TenantID  pgtype.UUID
+	OrderID   pgtype.UUID
+	SettledAt pgtype.Timestamptz
+}
+
+type GetReturnsAfterSettlementRow struct {
+	ReturnedPaise     int64
+	TransferReceiptID pgtype.UUID
+}
+
+// What the bank returned on a cancelled order after its settlement (owner ruling, the late bounce): the cheque_return
+// payments recorded after the settlement's moment, through idx_orders_payments_tenant_order_received (the order's
+// payments); and the settlement's order_transfer receipt while it stands, through idx_orders_receipts_customer_created
+// from the settlement's moment on (the transfer is written in the settlement's transaction, at its moment; a second of
+// slack for the clock's rounding; one per settlement, judged standing outside the walk so it stays on that index), the
+// order's customer probed by orders_pkey.
+func (q *Queries) GetReturnsAfterSettlement(ctx context.Context, arg GetReturnsAfterSettlementParams) (GetReturnsAfterSettlementRow, error) {
+	row := q.db.QueryRow(ctx, getReturnsAfterSettlement, arg.TenantID, arg.OrderID, arg.SettledAt)
+	var i GetReturnsAfterSettlementRow
+	err := row.Scan(&i.ReturnedPaise, &i.TransferReceiptID)
+	return i, err
+}
+
 const isChequeTokenLive = `-- name: IsChequeTokenLive :one
 SELECT EXISTS (SELECT 1
                FROM   orders.payments p

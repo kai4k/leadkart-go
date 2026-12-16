@@ -15562,6 +15562,8 @@ components:
         kept_paise: { type: integer, format: int64, minimum: 0 }
         refunded_paise: { type: integer, format: int64, minimum: 0 }
         stalled: { type: boolean }
+        returned_after_settlement_paise: { type: integer, format: int64, minimum: 1, description: 'Cheque money the bank returned on the order after its settlement was recorded (a cleared cheque that bounced late). The return is the bank''s fact and the settlement is not undone; the person decides. Absent when nothing came back.' }
+        transfer_receipt_id: { type: string, format: uuid, description: 'With `returned_after_settlement_paise` on a `keep_as_advance` settlement: the order_transfer receipt that kept the money as an advance, while it stands. The return left it unfunded; the person may cancel that receipt (the receipt cancel) to undo the advance.' }
 
     RecordPaymentRequest:
       type: object

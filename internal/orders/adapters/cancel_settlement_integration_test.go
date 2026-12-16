@@ -25,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cancelsettlement"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
@@ -121,11 +122,12 @@ func (b moneyBooks) heldOn(o *order.Order, amount int64) receipt.ID {
 	return id
 }
 
-// clearedCheque clears a cheque of amount allocated to the order.
-func (b moneyBooks) clearedCheque(o *order.Order, amount int64) {
+// clearedCheque clears a cheque of amount allocated to the order and answers it.
+func (b moneyBooks) clearedCheque(o *order.Order, amount int64) cheque.ID {
 	b.t.Helper()
 	id := b.chequeOf(o.CustomerLeadID().String(), true, amount, o)
 	require.NoError(b.t, b.clearCheque(b.tx).Handle(b.ctx, command.ClearChequeCommand{TenantID: b.tid, ChequeID: id, By: b.actor}))
+	return id
 }
 
 // refundToday is a refund instruction by NEFT dated the company's business day.
@@ -353,7 +355,7 @@ func TestSettleOrderCancellation_RecordsAFailedOutcome(t *testing.T) {
 	require.EqualValues(t, 30_000, r.OnAccountPaise())
 
 	got := b.reload(o)
-	res, err := query.NewOrderCancellationHandler(adapters.NewCancelSettlementRepository(b.pool, b.tx), time.Now).Handle(b.ctx,
+	res, err := query.NewOrderCancellationHandler(adapters.NewCancelSettlementRepository(b.pool, b.tx), adapters.NewOrderMoney(b.pool, b.tx), time.Now).Handle(b.ctx,
 		query.OrderCancellationQuery{TenantID: b.tid, Order: query.OrderViewOf(got)})
 	require.NoError(t, err)
 	require.Equal(t, &query.CancellationView{Money: "refund", Settlement: query.SettlementFailed, FailureReason: "refund_dated_before_money"},
@@ -525,4 +527,82 @@ func TestSettleOrderCancellation_AnInvoicedOrdersFailedOutcomeKeepsItsNote(t *te
 		Kind: string(payment.KindRefund), Method: string(payment.MethodNEFT), AmountPaise: 30_000, RecordedByMembership: b.actor})
 	require.NoError(t, err, "refunded by hand")
 	require.Zero(t, b.receivableOf(inv.ID().String()).outstanding)
+}
+
+// bounceCleared records the bank's late return of a cleared cheque (a bounce after clearance), with no customer charge:
+// its cheque_return payments land on the orders it paid, as the bank's fact.
+func (b moneyBooks) bounceCleared(id cheque.ID) {
+	b.t.Helper()
+	zero := int64(0)
+	require.NoError(b.t, command.NewBounceChequeHandler(b.tx, b.accounts(), adapters.NewChequeRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx),
+		adapters.NewOrderRepository(b.pool, b.tx), adapters.NewOutboxEnqueuer(), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now, b.newPayID).Handle(b.ctx,
+		command.BounceChequeCommand{TenantID: b.tid, ChequeID: id, Reason: cheque.ReasonInsufficientFunds, CustomerChargePaise: &zero, By: b.actor}))
+}
+
+// cancellationOf is the order read's cancellation, as the route answers it.
+func (b moneyBooks) cancellationOf(o *order.Order) *query.CancellationView {
+	b.t.Helper()
+	res, err := query.NewOrderCancellationHandler(adapters.NewCancelSettlementRepository(b.pool, b.tx), adapters.NewOrderMoney(b.pool, b.tx), time.Now).Handle(b.ctx,
+		query.OrderCancellationQuery{TenantID: b.tid, Order: query.OrderViewOf(b.reload(o))})
+	require.NoError(b.t, err)
+	require.NotNil(b.t, res.Cancellation)
+	return res.Cancellation
+}
+
+// Owner ruling (the late bounce): a cleared cheque bounces after its order was cancelled and settled. The bank's return
+// is written as always (a cheque_return on the order) and the settlement is not undone; the order read shows what came
+// back after it. Kept as an advance by the transfer pair, the read names the transfer's receipt, the advance the return
+// left unfunded, so the person can cancel it.
+func TestSettleOrderCancellation_AChequeReturnedAfterAKeepIsShownWithItsTransfer(t *testing.T) {
+	b := newMoneyBooks(t)
+	o := b.newOrder(uuid.NewString())
+	id := b.clearedCheque(o, 5_000)
+	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyKeepAsAdvance, nil))
+	b.settle(b.cancelledStep(o))
+	b.requireSettled(o, cancelsettlement.MoneyKeep, 5_000, 0)
+	require.Empty(t, b.cancellationOf(o).ReturnedAfterSettlementPaise, "nothing came back yet")
+	var transfer string
+	for _, e := range ordersOutboxOf[integrationevents.ReceiptRecordedV1](t, b.tid) {
+		if e.FromOrderID == o.ID().String() {
+			transfer = e.ReceiptID
+		}
+	}
+	require.NotEmpty(t, transfer)
+
+	b.bounceCleared(id)
+	require.Equal(t, map[payment.Kind]int64{payment.KindFull: 5_000, payment.KindTransferOut: 5_000, payment.KindChequeReturn: 5_000}, b.paymentsOf(o),
+		"the bank's return is written")
+	b.requireSettled(o, cancelsettlement.MoneyKeep, 5_000, 0) // never undone by itself
+	got := b.cancellationOf(o)
+	require.EqualValues(t, 5_000, got.ReturnedAfterSettlementPaise)
+	require.Equal(t, transfer, got.TransferReceiptID)
+}
+
+// The late bounce after a refund settlement: the return is shown; no receipt is named (the refund kept no advance).
+func TestSettleOrderCancellation_AChequeReturnedAfterARefundIsShown(t *testing.T) {
+	b := newMoneyBooks(t)
+	o := b.newOrder(uuid.NewString())
+	id := b.clearedCheque(o, 5_000)
+	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyRefund, b.refundToday()))
+	b.settle(b.cancelledStep(o))
+	b.bounceCleared(id)
+	got := b.cancellationOf(o)
+	require.EqualValues(t, 5_000, got.ReturnedAfterSettlementPaise)
+	require.Empty(t, got.TransferReceiptID)
+}
+
+// A bounce before the settlement runs is money the settlement already saw (the order nets to zero, nothing to keep):
+// the read shows nothing returned after it.
+func TestSettleOrderCancellation_AChequeReturnedBeforeTheSettlementIsNotShown(t *testing.T) {
+	b := newMoneyBooks(t)
+	o := b.newOrder(uuid.NewString())
+	id := b.clearedCheque(o, 5_000)
+	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyKeepAsAdvance, nil))
+	b.bounceCleared(id)
+	require.Zero(t, b.cancellationOf(o).ReturnedAfterSettlementPaise, "pending: nothing after a settlement")
+	b.settle(b.cancelledStep(o))
+	b.requireSettled(o, cancelsettlement.MoneyKeep, 0, 0)
+	got := b.cancellationOf(o)
+	require.Zero(t, got.ReturnedAfterSettlementPaise)
+	require.Empty(t, got.TransferReceiptID)
 }

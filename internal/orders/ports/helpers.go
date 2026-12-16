@@ -299,7 +299,8 @@ func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id orde
 		}
 		if c := cancelled.Cancellation; c != nil {
 			dto.Cancellation = &CancellationDto{Money: c.Money, Settlement: c.Settlement, FailureReason: c.FailureReason, KeptPaise: c.KeptPaise,
-				RefundedPaise: c.RefundedPaise, Stalled: c.Stalled}
+				RefundedPaise: c.RefundedPaise, Stalled: c.Stalled, ReturnedAfterSettlementPaise: c.ReturnedAfterSettlementPaise,
+				TransferReceiptID: c.TransferReceiptID}
 		}
 	}
 	return dto, nil

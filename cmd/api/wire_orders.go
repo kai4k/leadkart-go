@@ -214,7 +214,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			OrderReceivable:          ordersquery.NewOrderReceivableHandler(balances),
 			OrderToken:               ordersquery.NewOrderTokenHandler(receipts, payments, cheques, creditApplications, now),
 			MoneyOnOrder:             ordersquery.NewMoneyOnOrderHandler(orderMoney),
-			OrderCancellation:        ordersquery.NewOrderCancellationHandler(ordersadapters.NewCancelSettlementRepository(pool, tx), now),
+			OrderCancellation:        ordersquery.NewOrderCancellationHandler(ordersadapters.NewCancelSettlementRepository(pool, tx), orderMoney, now),
 			ChequesInHandForOrder:    ordersquery.NewChequesInHandForOrderHandler(orderMoney),
 			ListWriteOffsByOrder:     ordersquery.NewListWriteOffsByOrderHandler(orders, writeOffs, leadAssignments),
 			GetTargets:               ordersquery.NewGetTargetsHandler(targetReader, people, products, policyReplica, now),

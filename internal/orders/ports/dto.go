@@ -244,6 +244,12 @@ type CancellationDto struct {
 	KeptPaise     int64  `json:"kept_paise"`
 	RefundedPaise int64  `json:"refunded_paise"`
 	Stalled       bool   `json:"stalled"`
+	// ReturnedAfterSettlementPaise is the cheque money the bank returned on the order after its settlement (a cleared
+	// cheque that bounced late); TransferReceiptID the settlement's order_transfer receipt that kept that money as an
+	// advance, while it stands: the advance the return left unfunded, for the person to cancel. Both absent when nothing
+	// came back.
+	ReturnedAfterSettlementPaise int64  `json:"returned_after_settlement_paise,omitzero"`
+	TransferReceiptID            string `json:"transfer_receipt_id,omitzero"`
 }
 
 // StockReleaseDto is an order's wait for its stock release: asked at RequestedAt; Stalled once the answer is overdue

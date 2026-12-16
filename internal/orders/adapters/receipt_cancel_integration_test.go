@@ -430,6 +430,9 @@ func TestReceiptOrderEffectRepo_RoundTrip(t *testing.T) {
 //     (IsChequeTokenLive);
 //   - a cancel's refund reference probes uq_orders_payments_external_reference (IsPaymentReferenceTaken; a third of the
 //     payments carry a reference);
+//   - the cheque returns after a settlement read the order's payments through idx_orders_payments_tenant_order_received,
+//     and its transfer receipt the customer's receipts through idx_orders_receipts_customer_created from the settlement's
+//     moment, the order probed by its key (GetReturnsAfterSettlement);
 //   - GetReceiptOrderEffect probes the ledger's key.
 //
 // No Seq Scan and no Sort anywhere.
@@ -554,6 +557,12 @@ func TestOrderMoneyReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T)
 	for mode, plan := range plans("IsPaymentReferenceTaken", map[string]any{"tenant_id": tid, "reference": "UTR-4"}) {
 		what := "IsPaymentReferenceTaken " + mode
 		requireOnlyThroughIndexes(t, plan, what, "payments", map[string]string{"uq_orders_payments_external_reference": "external_reference"})
+	}
+	for mode, plan := range plans("GetReturnsAfterSettlement", map[string]any{"tenant_id": tid, "order_id": key("ord", 5), "settled_at": time.Now().Add(-time.Hour)}) {
+		what := "GetReturnsAfterSettlement " + mode
+		pgtest.UniqueKeysWith(t, ordersPool(t), "orders.orders", "id").RequireProbes(t, plan, what)
+		requireOnlyThroughIndexes(t, plan, what, "payments", map[string]string{"idx_orders_payments_tenant_order_received": "order_id"})
+		requireOnlyThroughIndexes(t, plan, what, "receipts", map[string]string{"idx_orders_receipts_customer_created": "customer_lead_id"})
 	}
 	for mode, plan := range plans("GetReceiptOrderEffect", map[string]any{"tenant_id": tid, "receipt_id": key("r", 5)}) {
 		what := "GetReceiptOrderEffect " + mode
