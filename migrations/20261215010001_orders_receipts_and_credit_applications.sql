@@ -105,10 +105,10 @@ CREATE TABLE orders.receipts (
     CONSTRAINT fk_orders_receipts_from_order FOREIGN KEY (tenant_id, from_order_id) REFERENCES orders.orders (tenant_id, id)
 );
 
--- a non-empty reference (bank UTR, UPI ref) is the company's once: a retried entry is refused; a transfer's reference
--- (the source order's number) may repeat
+-- a non-empty reference (bank UTR, UPI ref) is the company's once among its live receipts: a retried entry is refused, a
+-- cancelled receipt frees its reference; a transfer's reference (the source order's number) may repeat
 CREATE UNIQUE INDEX uq_orders_receipts_reference ON orders.receipts (tenant_id, reference)
-    WHERE reference <> '' AND method <> 'order_transfer';
+    WHERE reference <> '' AND method <> 'order_transfer' AND cancelled_at IS NULL;
 -- the company's receipts and one customer's, newest first
 CREATE INDEX idx_orders_receipts_tenant_created   ON orders.receipts (tenant_id, created_at DESC, id DESC);
 CREATE INDEX idx_orders_receipts_customer_created ON orders.receipts (tenant_id, customer_lead_id, created_at DESC, id DESC);

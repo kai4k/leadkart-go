@@ -1,5 +1,5 @@
 // Package receipttest provides the in-memory FakeRepository implementing [receipt.Repository]: a missing or
-// foreign-tenant receipt is ErrNotFound, a non-empty reference is unique per company (a transfer's is exempt),
+// foreign-tenant receipt is ErrNotFound, a non-empty reference is unique among a company's live receipts (a cancelled one frees it; a transfer's is exempt),
 // and the events drained on Add and UpdateByID are kept in Events. One fake per test: it carries no lock, so it
 // must not be shared across parallel tests.
 package receipttest
@@ -36,7 +36,7 @@ func (r *FakeRepository) Add(_ context.Context, rc *receipt.Receipt) error {
 	}
 	if ref := rc.Reference(); ref != "" && rc.Method() != payment.MethodOrderTransfer {
 		for _, e := range r.Receipts {
-			if e.TenantID() == rc.TenantID() && e.Reference() == ref && e.Method() != payment.MethodOrderTransfer {
+			if e.TenantID() == rc.TenantID() && e.Reference() == ref && !e.IsCancelled() && e.Method() != payment.MethodOrderTransfer {
 				return receipt.ErrDuplicateReference
 			}
 		}

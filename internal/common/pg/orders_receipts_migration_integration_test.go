@@ -100,7 +100,7 @@ func requireRefused(t *testing.T, what string, err error, want, constraint strin
 // amount; an earmark names an order and an order is named only by an earmark; a pending or held earmark keeps the
 // whole amount; a released one says why, and only it; an order transfer names the order it came from and is never a
 // token; a cancelled receipt is whole, unrefunded, and carries a reason and exactly one author (a member, or the
-// operator's person: ADR 0080). A non-empty reference is the company's once, except a transfer's (the source order's
+// operator's person: ADR 0080). A non-empty reference is the company's once, while live (a cancelled receipt frees it), except a transfer's (the source order's
 // number may repeat). The application role may insert and update a receipt, never delete one (ADR 0071). The number
 // series takes `receipt` and `refund`, and no unknown kind.
 func TestOrdersReceiptsMigration_ReceiptChecks(t *testing.T) {
@@ -167,6 +167,19 @@ func TestOrdersReceiptsMigration_ReceiptChecks(t *testing.T) {
 	ref := with(func(r *receiptRow) { r.reference = "UTR-1" })
 	ref.add(ctx, t, db)
 	requireRefused(t, "a reference the company used", ref.insertErr(ctx, t, db), "23505", "uq_orders_receipts_reference")
+	// a cancelled receipt frees its reference: record it again once the first is cancelled; while one is live, a repeat clashes
+	const cancelRef = `UPDATE orders.receipts SET cancelled_at = now(), cancel_reason = 'keyed twice', cancelled_by_membership_id = gen_random_uuid() WHERE id = $1`
+	freed := with(func(r *receiptRow) { r.reference = "UTR-FREED" })
+	freedID := freed.add(ctx, t, db)
+	requireRefused(t, "a live reference again", freed.insertErr(ctx, t, db), "23505", "uq_orders_receipts_reference")
+	if _, err := db.ExecContext(ctx, cancelRef, freedID); err != nil {
+		t.Fatalf("cancel the receipt: %v", err)
+	}
+	if err := freed.insertErr(ctx, t, db); err != nil {
+		t.Errorf("a reference its cancelled receipt freed: %v, want accepted", err)
+	}
+	freed.add(ctx, t, db)
+	requireRefused(t, "the freed reference while live again", freed.insertErr(ctx, t, db), "23505", "uq_orders_receipts_reference")
 	upi := with(func(r *receiptRow) { r.method, r.reference = "upi", "UPI-9" })
 	upi.add(ctx, t, db)
 	requireRefused(t, "a upi reference the company used", upi.insertErr(ctx, t, db), "23505", "uq_orders_receipts_reference")
