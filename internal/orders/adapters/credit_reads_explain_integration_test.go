@@ -10,6 +10,8 @@ package adapters_test
 
 import (
 	"context"
+	"fmt"
+	"regexp"
 	"slices"
 	"testing"
 	"time"
@@ -29,24 +31,32 @@ var creditReadTables = []string{"orders.credit_applications", "orders.receipts",
 // customer g % 400's (a customer is one company's: 400 is a multiple of 5), the customer's document i = g / 400 (75 of
 // each kind a customer), in the states production leaves them:
 //   - receipt md5(seed || 'r' || g), RCT g + 1, received over the last 300 days: most set against bills (nothing on
-//     account); by i, one in ten with money on account, one in fifty cancelled (whole), one in fifty pending and one in
-//     fifty held for an order (whole, on its order), one in fifty a token applied at its invoice (nothing on account);
+//     account); by i, one in ten money on account (1,000.00, the credits the applications draw on), one in fifty
+//     cancelled (whole), one in fifty pending and one in fifty held for an order (whole, on its order), one in fifty a
+//     token applied at its invoice (nothing on account);
 //   - invoice md5(seed || 'inv' || g) of order md5(seed || 'ord' || g), and its receivable: most owing, one in fifty
-//     (by i) paid and given a credit note after (overpaid, below zero);
-//   - opening md5(seed || 'op' || g) and its receivable: a bill owing, one in ten (by i) an opening credit (below zero).
+//     (by i) paid and credited in full after (a full return: overpaid, below zero);
+//   - opening md5(seed || 'op' || g) and its receivable: a bill owing, one in ten (by i) an opening credit (on account,
+//     below zero).
 //
-// Then 30,000 applications: application g of company g % 5 and of customer c sets a receipt's, an opening credit's or an
-// overpaid invoice's credit (by fives) against an invoice or an opening bill (by parity), both documents customer c's,
-// about ten a source and two a target. c is the customer g % 400, but for one in five (by fives) the company's large
-// customer, customer g % 5 (a fifth of the company's entries); half of those are from its large receipt, receipt g % 5.
-// A reversal undoes every tenth.
+// Then 30,000 applications of 0.01 each, application g of company g % 5 and of customer c: c is the customer g % 400,
+// but for one in five (by fives) the company's large customer, customer g % 5 (a fifth of the company's entries). By
+// fives, each sets one of c's credits against one of c's bills that owe: a receipt on account (i % 10 = 0), an opening
+// credit (i % 10 = 1) or an overpaid invoice (i % 50 = 9), against an invoice or an opening bill (by parity) with i % 10
+// in 2..8, about two entries a target; half of the large customer's from its large receipt, receipt g % 5. A reversal
+// undoes every tenth. Last, the documents carry what the entries moved, as the write keeps them: each receipt's money on
+// account, each source's applied_out_paise and each target's applied_in_paise, the receivable's outstanding with them.
 func seedCreditReads(t *testing.T, owner *pgx.Conn, seed string) {
 	t.Helper()
+	// the seeded companies' entries, net: an application +amount, a reversal -amount
+	const net = `SELECT tenant_id, %[1]s_kind AS kind, %[1]s_id AS id, sum(CASE WHEN reverses_id IS NULL THEN amount_paise ELSE -amount_paise END) AS net
+		FROM orders.credit_applications WHERE tenant_id IN (SELECT md5($1::text || k)::uuid FROM generate_series(0, 4) k) GROUP BY 1, 2, 3`
 	for _, s := range []string{
 		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id,
 		        earmark, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id)
-		   SELECT md5($1::text || 'r' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'c' || (g % 400))::uuid, 100, 'neft',
-		          current_date - (g % 300), CASE WHEN (g / 400) % 10 = 0 OR (g / 400) % 50 IN (7, 13, 23) THEN 100 ELSE 0 END,
+		   SELECT md5($1::text || 'r' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'c' || (g % 400))::uuid,
+		          CASE WHEN (g / 400) % 10 = 0 THEN 100000 ELSE 100 END, 'neft', current_date - (g % 300),
+		          CASE WHEN (g / 400) % 10 = 0 THEN 100000 WHEN (g / 400) % 50 IN (7, 13, 23) THEN 100 ELSE 0 END,
 		          CASE WHEN (g / 400) % 50 IN (13, 23, 33) THEN md5($1::text || 'ord' || g)::uuid END,
 		          CASE (g / 400) % 50 WHEN 13 THEN 'pending' WHEN 23 THEN 'held' WHEN 33 THEN 'applied' ELSE 'none' END,
 		          now() - (g || ' minutes')::interval, gen_random_uuid(),
@@ -62,43 +72,65 @@ func seedCreditReads(t *testing.T, owner *pgx.Conn, seed string) {
 		        credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
 		   SELECT md5($1::text || (g % 5))::uuid, md5($1::text || 'inv' || g)::uuid, md5($1::text || 'ord' || g)::uuid,
 		          md5($1::text || 'c' || (g % 400))::uuid, 'INV/2026-27/' || g, now() - (g || ' minutes')::interval, 1000,
-		          CASE WHEN (g / 400) % 50 = 9 THEN 1000 ELSE 0 END, CASE WHEN (g / 400) % 50 = 9 THEN 200 ELSE 0 END,
-		          CASE WHEN (g / 400) % 50 = 9 THEN -200 ELSE 1000 END, now(), gen_random_uuid(), current_date + 30
+		          CASE WHEN (g / 400) % 50 = 9 THEN 1000 ELSE 0 END, CASE WHEN (g / 400) % 50 = 9 THEN 1000 ELSE 0 END,
+		          CASE WHEN (g / 400) % 50 = 9 THEN -1000 ELSE 1000 END, now(), gen_random_uuid(), current_date + 30
 		   FROM generate_series(0, 29999) g`,
 		`INSERT INTO orders.opening_receivables (id, tenant_id, customer_lead_id, kind, number, bill_date, due_on, terms_days, open_paise, import_id,
 		        created_at, created_by_membership_id)
 		   SELECT md5($1::text || 'op' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'c' || (g % 400))::uuid,
 		          CASE WHEN (g / 400) % 10 = 1 THEN 'on_account' ELSE 'bill' END, CASE WHEN (g / 400) % 10 = 1 THEN 'OA-' ELSE 'OLD-' END || g,
 		          current_date - 400 + (g % 90), current_date - 400 + (g % 90) + CASE WHEN (g / 400) % 10 = 1 THEN 0 ELSE 30 END,
-		          CASE WHEN (g / 400) % 10 = 1 THEN 0 ELSE 30 END, CASE WHEN (g / 400) % 10 = 1 THEN -300 ELSE 1000 END, gen_random_uuid(), now(),
+		          CASE WHEN (g / 400) % 10 = 1 THEN 0 ELSE 30 END, CASE WHEN (g / 400) % 10 = 1 THEN -100000 ELSE 1000 END, gen_random_uuid(), now(),
 		          gen_random_uuid()
 		   FROM generate_series(0, 29999) g`,
 		`INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise,
 		        credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
 		   SELECT md5($1::text || (g % 5))::uuid, md5($1::text || 'op' || g)::uuid, md5($1::text || 'c' || (g % 400))::uuid,
 		          CASE WHEN (g / 400) % 10 = 1 THEN 'OA-' ELSE 'OLD-' END || g, now(),
-		          CASE WHEN (g / 400) % 10 = 1 THEN -300 ELSE 1000 END, 0, 0, CASE WHEN (g / 400) % 10 = 1 THEN -300 ELSE 1000 END, now(),
+		          CASE WHEN (g / 400) % 10 = 1 THEN -100000 ELSE 1000 END, 0, 0, CASE WHEN (g / 400) % 10 = 1 THEN -100000 ELSE 1000 END, now(),
 		          gen_random_uuid(), current_date - 370 + (g % 90)
 		   FROM generate_series(0, 29999) g`,
+		// the source's i: a receipt on account 10 * (g / 400 % 8), an opening credit 1 + 10 * (g / 400 % 8), an overpaid
+		// invoice 9 + 50 * (g / 400 % 2); the target's 2 + 10 * (g / 400 % 7) + g / 2800 % 7 (i % 10 in 2..8: a bill)
 		`INSERT INTO orders.credit_applications (id, tenant_id, party_id, source_kind, source_id, target_kind, target_id, amount_paise, applied_on,
 		        created_at, created_by_membership_id)
-		   SELECT md5($1::text || 'ca' || s.g)::uuid, md5($1::text || (s.g % 5))::uuid, md5($1::text || 'c' || s.c)::uuid,
-		          CASE WHEN (s.g / 5) % 10 = 1 THEN 'receipt' ELSE (ARRAY['receipt', 'opening', 'invoice'])[1 + (s.g / 5) % 3] END,
+		   SELECT md5($1::text || 'ca' || s.g)::uuid, md5($1::text || (s.g % 5))::uuid, md5($1::text || 'c' || s.c)::uuid, s.kind,
 		          md5($1::text || CASE WHEN (s.g / 5) % 10 = 1 THEN 'r' || (s.g % 5)
-		                               ELSE (ARRAY['r', 'op', 'inv'])[1 + (s.g / 5) % 3] || (s.c + 400 * ((s.g / 400) % 7)) END)::uuid,
+		                               WHEN s.kind = 'receipt' THEN 'r' || (s.c + 400 * 10 * ((s.g / 400) % 8))
+		                               WHEN s.kind = 'opening' THEN 'op' || (s.c + 400 * (1 + 10 * ((s.g / 400) % 8)))
+		                               ELSE 'inv' || (s.c + 400 * (9 + 50 * ((s.g / 400) % 2))) END)::uuid,
 		          (ARRAY['invoice', 'opening'])[1 + s.g % 2],
-		          md5($1::text || (ARRAY['inv', 'op'])[1 + s.g % 2] || (15200 + s.c + 400 * ((s.g / 400) % 37)))::uuid,
-		          100, current_date, now() - (s.g || ' minutes')::interval, gen_random_uuid()
-		   FROM (SELECT g, CASE WHEN (g / 5) % 10 IN (0, 1) THEN g % 5 ELSE g % 400 END AS c FROM generate_series(1, 30000) g) s`,
+		          md5($1::text || (ARRAY['inv', 'op'])[1 + s.g % 2] || (s.c + 400 * (2 + 10 * ((s.g / 400) % 7) + (s.g / 2800) % 7)))::uuid,
+		          1, current_date, now() - (s.g || ' minutes')::interval, gen_random_uuid()
+		   FROM (SELECT g, CASE WHEN (g / 5) % 10 IN (0, 1) THEN g % 5 ELSE g % 400 END AS c,
+		                CASE WHEN (g / 5) % 10 = 1 THEN 'receipt' ELSE (ARRAY['receipt', 'opening', 'invoice'])[1 + (g / 5) % 3] END AS kind
+		         FROM generate_series(1, 30000) g) s`,
 		`INSERT INTO orders.credit_applications (id, tenant_id, party_id, source_kind, source_id, target_kind, target_id, amount_paise, reverses_id,
 		        reason, applied_on, created_at, operator_person_id)
 		   SELECT md5($1::text || 'rev' || a.g)::uuid, a.tenant_id, a.party_id, a.source_kind, a.source_id, a.target_kind, a.target_id, a.amount_paise,
 		          a.id, 'undone', current_date, a.created_at + interval '1 second', gen_random_uuid()
 		   FROM (SELECT ca.*, g FROM generate_series(10, 30000, 10) g JOIN orders.credit_applications ca ON ca.id = md5($1::text || 'ca' || g)::uuid) a`,
+		// what the entries moved: a receipt's money on account, a credit's applied out, a bill's applied in
+		`UPDATE orders.receipts r SET on_account_paise = r.on_account_paise - s.net
+		   FROM (` + fmt.Sprintf(net, "source") + `) s WHERE s.kind = 'receipt' AND r.tenant_id = s.tenant_id AND r.id = s.id`,
+		`UPDATE orders.receivables v SET applied_out_paise = s.net, outstanding_paise = v.outstanding_paise + s.net
+		   FROM (` + fmt.Sprintf(net, "source") + `) s
+		   WHERE s.kind IN ('opening', 'invoice') AND v.tenant_id = s.tenant_id AND v.document_kind = s.kind AND v.document_id = s.id`,
+		`UPDATE orders.receivables v SET applied_in_paise = s.net, outstanding_paise = v.outstanding_paise - s.net
+		   FROM (` + fmt.Sprintf(net, "target") + `) s
+		   WHERE v.tenant_id = s.tenant_id AND v.document_kind = s.kind AND v.document_id = s.id`,
 	} {
 		_, err := owner.Exec(t.Context(), s, seed)
 		require.NoError(t, err)
 	}
+	// every source still holds credit and every target still owes: the entries never went past either
+	var overdrawn int
+	require.NoError(t, owner.QueryRow(t.Context(), `SELECT
+		(SELECT count(*) FROM orders.receipts WHERE tenant_id IN (SELECT md5($1::text || k)::uuid FROM generate_series(0, 4) k)
+		   AND amount_paise = 100000 AND on_account_paise <= 0)
+		+ (SELECT count(*) FROM orders.receivables WHERE tenant_id IN (SELECT md5($1::text || k)::uuid FROM generate_series(0, 4) k)
+		   AND ((applied_out_paise > 0 AND outstanding_paise >= 0) OR (applied_in_paise > 0 AND outstanding_paise <= 0)))`, seed).Scan(&overdrawn))
+	require.Zero(t, overdrawn, "a seeded entry overdrew its source or overpaid its target")
 	for _, table := range creditReadTables {
 		_, err := owner.Exec(t.Context(), `ANALYZE `+table)
 		require.NoError(t, err)
@@ -141,11 +173,12 @@ func gateKey(t *testing.T, owner *pgx.Conn, seed, tag string, g int) string {
 // its index in order with the company, the filter and the keyset in its Index Cond, stopping at the page, and probes
 // each row's reversal through uq_orders_credit_applications_reverses: exactly those two indexes, no Seq Scan, no Sort.
 // The page's documents' numbers (ListCreditDocumentNumbers, read after the page is cut) are a probe of each document's
-// key, a receipt's, an invoice's or an opening's, one per document named, never a table's rows.
+// key, a receipt's, an invoice's, or an opening's receivable (where its number lives), one per document named, never a
+// table's rows.
 func TestCreditApplicationLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	const seed = "cal"
 	owner, tid := creditReadsGate(t, seed)
-	party, source, target := gateKey(t, owner, seed, "c", 0), gateKey(t, owner, seed, "r", 0), gateKey(t, owner, seed, "inv", 15210)
+	party, source, target := gateKey(t, owner, seed, "c", 0), gateKey(t, owner, seed, "r", 0), gateKey(t, owner, seed, "inv", 810)
 	for column, id := range map[string]string{"party_id": party, "source_id": source} {
 		var entries int
 		require.NoError(t, owner.QueryRow(t.Context(), `SELECT count(*) FROM orders.credit_applications WHERE tenant_id = $1 AND `+column+` = $2`,
@@ -189,13 +222,16 @@ func TestCreditApplicationLists_UseTheirIndexUnderCustomAndGenericPlans(t *testi
 		kinds, ids = append(kinds, kind), append(ids, gateKey(t, owner, seed, tag, g))
 	}
 	keys := map[string]pgtest.UniqueKeys{}
-	keyIndexes := map[string]bool{}
-	for _, table := range []string{"orders.receipts", "orders.invoices", "orders.opening_receivables"} {
+	keyIndexes := map[string]bool{"receivables_pkey": true}
+	for _, table := range []string{"orders.receipts", "orders.invoices"} {
 		keys[table] = pgtest.UniqueKeysWith(t, ordersPool(t), table, "id")
 		for name := range keys[table].Indexes {
 			keyIndexes[name] = true
 		}
 	}
+	// the projection's key (tenant_id, document_kind, document_id), its kind a cast varchar the key probe matcher does
+	// not read, so its probe is pinned here (as TestCreditReads_ pins ListCreditBalances')
+	pkCond := regexp.MustCompile(`\btenant_id = .*\(document_kind\)::text = [^A].*\bdocument_id = [^A]`)
 	st := pgtest.ShippedStatement(t, "sql/credit_applications.sql", "ListCreditDocumentNumbers")
 	for mode, plan := range st.PlanBoth(t, ordersPool(t), tid, st.Args(t, nil, map[string]any{"tenant_id": tid, "kinds": kinds, "ids": ids})...) {
 		what := "ListCreditDocumentNumbers " + mode
@@ -205,6 +241,17 @@ func TestCreditApplicationLists_UseTheirIndexUnderCustomAndGenericPlans(t *testi
 		for table, k := range keys {
 			k.RequireProbes(t, plan, what+" "+table)
 		}
+		receivables := 0
+		pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+			require.NotContains(t, []string{"Seq Scan", "Bitmap Heap Scan", "Sort"}, n.NodeType, "%s: %s of %s:\n%s", what, n.NodeType, n.Relation, plan)
+			if n.Relation == "receivables" {
+				receivables++
+				require.Equal(t, "Index Scan", n.NodeType, "%s:\n%s", what, plan)
+				require.Equal(t, "receivables_pkey", n.IndexName, "%s:\n%s", what, plan)
+				require.Regexp(t, pkCond, n.IndexCond, "%s probes an opening's receivable without fixing its key:\n%s", what, plan)
+			}
+		})
+		require.Positive(t, receivables, "%s never reads an opening's number from its receivable:\n%s", what, plan)
 	}
 }
 

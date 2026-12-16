@@ -43,12 +43,9 @@ var (
 // exactly one), each on its own index.
 func (r *CreditReader) ListCreditApplications(ctx context.Context, tenantID tenant.ID, f query.CreditApplicationFilter, cursor pagination.Cursor,
 	limit int) ([]query.CreditApplicationRow, error) {
-	key := f.TargetID
-	switch {
-	case f.PartyID != "":
-		key = f.PartyID
-	case f.SourceID != "":
-		key = f.SourceID
+	key, list, err := creditApplicationList(f)
+	if err != nil {
+		return nil, err
 	}
 	tid, id, err := tenantAndID(tenantID, key)
 	if err != nil {
@@ -58,33 +55,11 @@ func (r *CreditReader) ListCreditApplications(ctx context.Context, tenantID tena
 	if err != nil {
 		return nil, err
 	}
-	at, cur := pgconv.PgRequiredTimestamp(curAt), pgconv.PgUUID(curID)
 	//nolint:gosec // limit is a clamped page size + 1 (at most 201)
-	n := int32(limit)
+	page := creditApplicationPage{tid: tid, id: id, at: pgconv.PgRequiredTimestamp(curAt), cur: pgconv.PgUUID(curID), n: int32(limit)}
 	out := []query.CreditApplicationRow{}
 	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		q := r.q.WithTx(tx)
-		var rows []db.ListCreditApplicationsByPartyRow
-		var qerr error
-		switch {
-		case f.PartyID != "":
-			rows, qerr = q.ListCreditApplicationsByParty(ctx, db.ListCreditApplicationsByPartyParams{TenantID: tid, PartyID: id, CursorCreatedAt: at,
-				CursorID: cur, RowLimit: n})
-		case f.SourceID != "":
-			var src []db.ListCreditApplicationsBySourceRow
-			src, qerr = q.ListCreditApplicationsBySource(ctx, db.ListCreditApplicationsBySourceParams{TenantID: tid, SourceID: id, CursorCreatedAt: at,
-				CursorID: cur, RowLimit: n})
-			for _, x := range src {
-				rows = append(rows, db.ListCreditApplicationsByPartyRow(x))
-			}
-		default:
-			var tgt []db.ListCreditApplicationsByTargetRow
-			tgt, qerr = q.ListCreditApplicationsByTarget(ctx, db.ListCreditApplicationsByTargetParams{TenantID: tid, TargetID: id, CursorCreatedAt: at,
-				CursorID: cur, RowLimit: n})
-			for _, x := range tgt {
-				rows = append(rows, db.ListCreditApplicationsByPartyRow(x))
-			}
-		}
+		rows, qerr := list(ctx, r.q.WithTx(tx), page)
 		if qerr != nil {
 			return fmt.Errorf("orders credit reads: list applications: %w", qerr)
 		}
@@ -97,6 +72,68 @@ func (r *CreditReader) ListCreditApplications(ctx context.Context, tenantID tena
 		return nil, err
 	}
 	return out, nil
+}
+
+// creditApplicationPage binds one page of a credit-application list: the company, the filter's id, the keyset and
+// the row limit.
+type creditApplicationPage struct {
+	tid, id pgtype.UUID
+	at      pgtype.Timestamptz
+	cur     pgtype.UUID
+	n       int32
+}
+
+// creditApplicationStatement reads one page by one of the three list statements, which answer the same columns.
+type creditApplicationStatement func(ctx context.Context, q *db.Queries, p creditApplicationPage) ([]db.ListCreditApplicationsByPartyRow, error)
+
+// creditApplicationList is the filter's id and its statement, the one choice of the list: the handler passes exactly
+// one filter, so any other filter is a programming error, never a read of one of the lists.
+func creditApplicationList(f query.CreditApplicationFilter) (string, creditApplicationStatement, error) {
+	switch {
+	case f.PartyID != "" && f.SourceID == "" && f.TargetID == "":
+		return f.PartyID, func(ctx context.Context, q *db.Queries, p creditApplicationPage) ([]db.ListCreditApplicationsByPartyRow, error) {
+			return q.ListCreditApplicationsByParty(ctx, db.ListCreditApplicationsByPartyParams{TenantID: p.tid, PartyID: p.id, CursorCreatedAt: p.at,
+				CursorID: p.cur, RowLimit: p.n})
+		}, nil
+	case f.SourceID != "" && f.PartyID == "" && f.TargetID == "":
+		return f.SourceID, func(ctx context.Context, q *db.Queries, p creditApplicationPage) ([]db.ListCreditApplicationsByPartyRow, error) {
+			rows, err := q.ListCreditApplicationsBySource(ctx, db.ListCreditApplicationsBySourceParams{TenantID: p.tid, SourceID: p.id,
+				CursorCreatedAt: p.at, CursorID: p.cur, RowLimit: p.n})
+			return asPartyRows(rows, func(x db.ListCreditApplicationsBySourceRow) db.ListCreditApplicationsByPartyRow {
+				return db.ListCreditApplicationsByPartyRow(x)
+			}), err
+		}, nil
+	case f.TargetID != "" && f.PartyID == "" && f.SourceID == "":
+		return f.TargetID, func(ctx context.Context, q *db.Queries, p creditApplicationPage) ([]db.ListCreditApplicationsByPartyRow, error) {
+			rows, err := q.ListCreditApplicationsByTarget(ctx, db.ListCreditApplicationsByTargetParams{TenantID: p.tid, TargetID: p.id,
+				CursorCreatedAt: p.at, CursorID: p.cur, RowLimit: p.n})
+			return asPartyRows(rows, func(x db.ListCreditApplicationsByTargetRow) db.ListCreditApplicationsByPartyRow {
+				return db.ListCreditApplicationsByPartyRow(x)
+			}), err
+		}, nil
+	}
+	return "", nil, fmt.Errorf("orders credit reads: list applications: the filter names %d of party, source and target, want exactly one",
+		countSet(f.PartyID, f.SourceID, f.TargetID))
+}
+
+// asPartyRows converts the rows of one list statement to the party list's identical row type.
+func asPartyRows[S any](in []S, conv func(S) db.ListCreditApplicationsByPartyRow) []db.ListCreditApplicationsByPartyRow { // arch-test:bare-any-generic — a row-type conversion of sqlc's identical rows.
+	out := make([]db.ListCreditApplicationsByPartyRow, 0, len(in))
+	for _, x := range in {
+		out = append(out, conv(x))
+	}
+	return out
+}
+
+// countSet counts the values given.
+func countSet(vs ...string) int {
+	n := 0
+	for _, v := range vs {
+		if v != "" {
+			n++
+		}
+	}
+	return n
 }
 
 func creditApplicationListRow(x db.ListCreditApplicationsByPartyRow) query.CreditApplicationRow {

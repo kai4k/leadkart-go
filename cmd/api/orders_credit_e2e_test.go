@@ -582,7 +582,11 @@ func TestE2E_OrdersCreditReads(t *testing.T) {
 	owner := f.registerAndLogin(t, "creditreads")
 	tok := owner.AccessToken
 	lead := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
-	yesterday := expiry.BusinessDay(time.Now(), 330).AddDate(0, 0, -1).Format(time.DateOnly)
+	today, err := time.Parse(time.DateOnly, businessToday())
+	if err != nil {
+		t.Fatal(err)
+	}
+	yesterday := today.AddDate(0, 0, -1).Format(time.DateOnly)
 	older := recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: lead, AmountPaise: 10_000, Method: "neft", ReceivedOn: yesterday})
 	newer := recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: lead, AmountPaise: 5_000, Method: "upi"})
 	opening := postOpeningBill(t, f, owner, lead, 3_000)

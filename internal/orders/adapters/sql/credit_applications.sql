@@ -143,16 +143,18 @@ ORDER  BY page.created_at DESC, page.id DESC;
 
 -- name: ListCreditDocumentNumbers :many
 -- The numbers of the documents a page of applications names, as people know them: a receipt's sequence (the caller
--- formats RCT-0001), an invoice's number, an opening's own (maybe empty). One key probe per document named, by its
--- kind, in scalar sub-selects the planner never turns into a join. A document not there answers 0 and no number. The arrays
--- are parallel: kinds[i] names the kind of ids[i].
+-- formats RCT-0001), an invoice's number, an opening's own (maybe empty). An opening's number is read where the
+-- receivables read model carries it (invoice_number, kept by SetOpeningReceivableNumber), the one place ListCustomerCredits
+-- reads it too. One key probe per document named, by its kind, in scalar sub-selects the planner never turns into a
+-- join. A document not there answers 0 and no number. The arrays are parallel: kinds[i] names the kind of ids[i].
 SELECT u.kind::text AS document_kind, u.id::uuid AS document_id,
        COALESCE(CASE u.kind
            WHEN 'receipt' THEN (SELECT r.number_seq FROM orders.receipts r WHERE r.tenant_id = sqlc.arg('tenant_id') AND r.id = u.id)
        END, 0)::bigint AS receipt_seq,
        COALESCE(CASE u.kind
            WHEN 'invoice' THEN (SELECT i.number_display FROM orders.invoices i WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = u.id)
-           WHEN 'opening' THEN (SELECT o.number FROM orders.opening_receivables o WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.id = u.id)
+           WHEN 'opening' THEN (SELECT v.invoice_number FROM orders.receivables v
+                                WHERE v.tenant_id = sqlc.arg('tenant_id') AND v.document_kind = 'opening' AND v.document_id = u.id)
        END, '')::text AS number
 FROM   (SELECT unnest(sqlc.arg('kinds')::text[]) AS kind,
                unnest(sqlc.arg('ids')::uuid[])   AS id) AS u;

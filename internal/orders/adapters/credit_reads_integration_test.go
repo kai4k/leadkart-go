@@ -86,6 +86,7 @@ func TestCustomerCredits_EveryKindOfCredit(t *testing.T) {
 	cancelled := b.newOrder(lead)           // released: the order was cancelled while its token was pending
 	token := b.tokenReceipt(cancelled, 9_000)
 	require.NoError(t, b.cancelOrder(b.tx, cancelled, order.MoneyKeepAsAdvance, nil))
+	// drain the outbox of what came before, so the refusal read below is the one this token's acceptance writes
 	_ = ordersOutboxOf[integrationevents.OrderTokenRefusedV1](t, b.tid)
 	b.acceptToken(cancelled, token)
 	refused := ordersOutboxOf[integrationevents.OrderTokenRefusedV1](t, b.tid)
