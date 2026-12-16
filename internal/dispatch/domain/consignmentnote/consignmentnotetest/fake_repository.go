@@ -126,3 +126,29 @@ func (l *FakeOrderNotesLocker) LockOrderNotes(_ context.Context, _ tenant.ID, or
 	l.Locked = append(l.Locked, orderID)
 	return nil
 }
+
+// FakeCancellationRepository is an in-memory [consignmentnote.CancellationRepository]: the first cancel per order.
+type FakeCancellationRepository struct {
+	ByOrder map[consignmentnote.OrderID]consignmentnote.OrderCancellation
+}
+
+// NewFakeCancellationRepository constructs an empty fake.
+func NewFakeCancellationRepository() *FakeCancellationRepository {
+	return &FakeCancellationRepository{ByOrder: make(map[consignmentnote.OrderID]consignmentnote.OrderCancellation)}
+}
+
+var _ consignmentnote.CancellationRepository = (*FakeCancellationRepository)(nil)
+
+// Add satisfies [consignmentnote.CancellationRepository]: a cancel already recorded is kept.
+func (r *FakeCancellationRepository) Add(_ context.Context, _ tenant.ID, orderID consignmentnote.OrderID, c consignmentnote.OrderCancellation) error {
+	if _, ok := r.ByOrder[orderID]; !ok {
+		r.ByOrder[orderID] = c
+	}
+	return nil
+}
+
+// GetByOrderID satisfies [consignmentnote.CancellationRepository].
+func (r *FakeCancellationRepository) GetByOrderID(_ context.Context, _ tenant.ID, orderID consignmentnote.OrderID) (consignmentnote.OrderCancellation, bool, error) {
+	c, ok := r.ByOrder[orderID]
+	return c, ok, nil
+}

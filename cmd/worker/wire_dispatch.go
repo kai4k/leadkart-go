@@ -7,7 +7,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	dispatchcommand "github.com/leadkart/leadkart-go/internal/dispatch/app/command"
-	dispatchquery "github.com/leadkart/leadkart-go/internal/dispatch/app/query"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	dispatchsubscribers "github.com/leadkart/leadkart-go/internal/dispatch/ports/subscribers"
 )
@@ -22,12 +21,13 @@ func wireDispatch(deps hostDeps) moduleWiring {
 	dispatchRepo := dispatchadapters.NewConsignmentNoteRepository(pool, tx)
 	// the latest reopen of each order, read and written under the order's note lock its writers take first
 	dispatchReopens, dispatchLock := dispatchadapters.NewOrderReopenRepository(pool), dispatchadapters.NewOrderNotesLocker(pool)
+	// the orders cancelled before their note existed (a late create of that note lands failed)
+	dispatchCancellations := dispatchadapters.NewOrderCancellationRepository(pool)
 	newConsignmentNoteID := func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }
-	dispatchCreate := dispatchcommand.NewCreateConsignmentNoteHandler(tx, dispatchRepo, dispatchLock, dispatchReopens, time.Now, newConsignmentNoteID)
+	dispatchCreate := dispatchcommand.NewCreateConsignmentNoteHandler(tx, dispatchRepo, dispatchLock, dispatchReopens, dispatchCancellations, time.Now, newConsignmentNoteID)
 	dispatchOrderPacked := dispatchsubscribers.NewOrderPackedIngestor(dispatchCreate)
 	dispatchOrderCancelled := dispatchsubscribers.NewOrderCancelledSubscriber(
-		dispatchquery.NewGetConsignmentNoteByOrderHandler(dispatchRepo),
-		dispatchcommand.NewCancelForOrderHandler(dispatchRepo, time.Now),
+		dispatchcommand.NewCancelForOrderHandler(tx, dispatchRepo, dispatchLock, dispatchCancellations, time.Now),
 		logger,
 	)
 	dispatchOutcome := dispatchsubscribers.NewDispatchOutcomeSubscriber(

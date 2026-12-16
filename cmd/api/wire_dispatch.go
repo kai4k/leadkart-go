@@ -45,7 +45,7 @@ func wireDispatch(deps hostDeps) dispatchapp.Application {
 		OrderLeads:      bridges.NewOrderLeads(tx),
 		Commands: dispatchapp.Commands{
 			CreateConsignmentNote: dispatchcommand.NewCreateConsignmentNoteHandler(tx, repo, dispatchadapters.NewOrderNotesLocker(pool),
-				dispatchadapters.NewOrderReopenRepository(pool), now, newID),
+				dispatchadapters.NewOrderReopenRepository(pool), dispatchadapters.NewOrderCancellationRepository(pool), now, newID),
 			RequestDispatch: dispatchcommand.NewRequestDispatchHandler(repo, customerAddress, newAttemptID, now, messaging.SagaStalled),
 			MarkInTransit:   dispatchcommand.NewMarkInTransitHandler(repo, now),
 			MarkDelivered:   dispatchcommand.NewMarkDeliveredHandler(repo, now),

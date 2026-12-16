@@ -39,7 +39,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	dispatchcommand "github.com/leadkart/leadkart-go/internal/dispatch/app/command"
-	dispatchquery "github.com/leadkart/leadkart-go/internal/dispatch/app/query"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
 	dispatchsubscribers "github.com/leadkart/leadkart-go/internal/dispatch/ports/subscribers"
@@ -119,8 +118,9 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	// quotation, apply credit plan 2 T8).
 	dispatchRepo := dispatchadapters.NewConsignmentNoteRepository(pool, tx)
 	dispatchReopens, dispatchLock := dispatchadapters.NewOrderReopenRepository(pool), dispatchadapters.NewOrderNotesLocker(pool)
+	dispatchCancellations := dispatchadapters.NewOrderCancellationRepository(pool)
 	dispatchPacked := dispatchsubscribers.NewOrderPackedIngestor(
-		dispatchcommand.NewCreateConsignmentNoteHandler(tx, dispatchRepo, dispatchLock, dispatchReopens, time.Now,
+		dispatchcommand.NewCreateConsignmentNoteHandler(tx, dispatchRepo, dispatchLock, dispatchReopens, dispatchCancellations, time.Now,
 			func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }))
 
 	// Orders: auto-invoice on pack, dispatched on the consignment note.
@@ -138,7 +138,7 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 		inventorycommand.NewReleaseOrderStockHandler(tx, batches, movements, movements, time.Now, newMID),
 		inventorycommand.NewReleaseReopenedOrderStockHandler(tx, inventoryRequests, batches, movements, movements, inventoryOutbox, time.Now, newMID), log)
 	dispatchCancelled := dispatchsubscribers.NewOrderCancelledSubscriber(
-		dispatchquery.NewGetConsignmentNoteByOrderHandler(dispatchRepo), dispatchcommand.NewCancelForOrderHandler(dispatchRepo, time.Now), log)
+		dispatchcommand.NewCancelForOrderHandler(tx, dispatchRepo, dispatchLock, dispatchCancellations, time.Now), log)
 	dispatchOutcome := dispatchsubscribers.NewDispatchOutcomeSubscriber(
 		dispatchcommand.NewCompleteDispatchHandler(dispatchRepo, time.Now), dispatchcommand.NewFailDispatchHandler(tx, dispatchRepo, dispatchLock, dispatchReopens, time.Now))
 

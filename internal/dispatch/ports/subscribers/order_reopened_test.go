@@ -22,6 +22,7 @@ type reopenRig struct {
 	packed   *subscribers.OrderPackedIngestor
 	reopened *subscribers.OrderReopenedSubscriber
 	outcome  *subscribers.DispatchOutcomeSubscriber
+	cancel   *subscribers.OrderCancelledSubscriber
 	lock     *consignmentnotetest.FakeOrderNotesLocker
 	tid      tenant.ID
 	orderID  consignmentnote.OrderID
@@ -30,14 +31,16 @@ type reopenRig struct {
 func newReopenRig(t *testing.T) *reopenRig {
 	t.Helper()
 	notes, reopens, lock := consignmentnotetest.NewFakeRepository(), consignmentnotetest.NewFakeReopenRepository(), &consignmentnotetest.FakeOrderNotesLocker{}
+	cancellations := consignmentnotetest.NewFakeCancellationRepository()
 	return &reopenRig{
 		notes: notes, tid: tenant.ID(ids.NewV7().String()), orderID: consignmentnote.OrderID(ids.NewV7().String()),
-		packed: subscribers.NewOrderPackedIngestor(command.NewCreateConsignmentNoteHandler(fakeUoW{}, notes, lock, reopens, fixedNow,
+		packed: subscribers.NewOrderPackedIngestor(command.NewCreateConsignmentNoteHandler(fakeUoW{}, notes, lock, reopens, cancellations, fixedNow,
 			func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) })),
 		reopened: subscribers.NewOrderReopenedSubscriber(command.NewWithdrawForReopenHandler(fakeUoW{}, notes, lock, reopens)),
 		outcome: subscribers.NewDispatchOutcomeSubscriber(command.NewCompleteDispatchHandler(notes, fixedNow),
 			command.NewFailDispatchHandler(fakeUoW{}, notes, lock, reopens, fixedNow)),
-		lock: lock,
+		cancel: subscribers.NewOrderCancelledSubscriber(command.NewCancelForOrderHandler(fakeUoW{}, notes, lock, cancellations, fixedNow), silentLog()),
+		lock:   lock,
 	}
 }
 
@@ -128,8 +131,7 @@ func TestOrderCancelled_FailsAWithdrawnNote(t *testing.T) {
 	r := newReopenRig(t)
 	r.pack(t, fixedNow().Add(-time.Hour), "BlueDart")
 	r.reopen(t, fixedNow(), "packed")
-	h, _ := buildCancelHandlerOn(t, r.notes)
-	require.NoError(t, h.Handle(t.Context(), cancelledEvent(r.tid.String(), r.orderID.String(), "quotation_approved")))
+	require.NoError(t, r.cancel.Handle(t.Context(), cancelledEvent(r.tid.String(), r.orderID.String(), "quotation_approved")))
 	require.Equal(t, consignmentnote.StatusFailed, r.note(t).Status())
 }
 
@@ -197,4 +199,36 @@ func TestFailDispatch_WithoutAReopenStaysDispatchFailed(t *testing.T) {
 	require.NoError(t, cn.RequestDispatch(attempt.String(), "DKT-1", cn.CreatedByMembershipID(), fixedNow()))
 	require.NoError(t, r.outcome.HandleRefused(t.Context(), refusedEvent(cn, attempt, "order_not_invoiced")))
 	require.Equal(t, consignmentnote.StatusDispatchFailed, r.note(t).Status())
+}
+
+// Task 8 review minor 3: a packed order is reopened and then cancelled at quotation, and the first pack's create lags
+// both (each reaches a different Dispatch handler). The cancel finds no note and is recorded; the late create of the
+// older pack finds it and makes the note failed for the cancelled order, not withdrawn. Either order of the reopen and
+// the cancel ends the same.
+func TestOrderCancelled_AReopenedOrdersLateFirstPackLandsFailed(t *testing.T) {
+	t.Parallel()
+	packedAt, reopenedAt := fixedNow().Add(-2*time.Hour), fixedNow().Add(-time.Hour)
+	for name, first := range map[string]string{"reopen then cancel": "reopen", "cancel then reopen": "cancel"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newReopenRig(t)
+			cancel := func() {
+				require.NoError(t, r.cancel.Handle(t.Context(), cancelledEvent(r.tid.String(), r.orderID.String(), "quotation_approved")))
+			}
+			if first == "reopen" {
+				r.reopen(t, reopenedAt, "packed")
+				cancel()
+			} else {
+				cancel()
+				r.reopen(t, reopenedAt, "packed")
+			}
+			r.pack(t, packedAt, "BlueDart") // late
+			cn := r.note(t)
+			require.Equal(t, consignmentnote.StatusFailed, cn.Status(), "the cancel wins over the reopen")
+			require.Equal(t, "order cancelled: customer withdrew", cn.FailureReason())
+
+			r.pack(t, packedAt, "BlueDart") // redelivered
+			require.Equal(t, consignmentnote.StatusFailed, r.note(t).Status())
+		})
+	}
 }

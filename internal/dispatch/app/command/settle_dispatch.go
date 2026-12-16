@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -110,33 +111,76 @@ func (h FailDispatchHandler) Handle(ctx context.Context, cmd FailDispatchCommand
 
 // CancelForOrderCommand fails the note of an order that was cancelled.
 type CancelForOrderCommand struct {
-	TenantID          tenant.ID
+	TenantID    tenant.ID
+	OrderID     consignmentnote.OrderID
+	Reason      string
+	CancelledBy membership.ID
+	// CancelledAt is the cancel's moment (orders.order_cancelled.v1); zero means now.
+	CancelledAt time.Time
+	// NoteExpected says the order was cancelled at a state whose note exists or is being made (packed or later): a note
+	// not yet there is [consignmentnote.ErrNotFound], and the caller waits for it, instead of a recorded cancel.
+	NoteExpected bool
+}
+
+// CancelForOrderResult names the note the cancel failed; empty when there was none and the cancel was recorded.
+type CancelForOrderResult struct {
 	ConsignmentNoteID consignmentnote.ID
-	Reason            string
-	CancelledBy       membership.ID
 }
 
-// CancelForOrderHandler fails a note whose order was cancelled, from any non-terminal status.
+// CancelForOrderHandler fails a note whose order was cancelled, from any non-terminal status. With no note, the cancel
+// is recorded (apply credit plan 2 T8 review minor 3): a reopened order's first pack that reaches Dispatch after the
+// cancel finds it and lands failed. It runs in one transaction that first takes the order's note lock, the lock the
+// pack's create takes, so the cancel and the create see each other.
 type CancelForOrderHandler struct {
-	notes consignmentnote.Repository
-	now   func() time.Time
+	uow           pg.UnitOfWork
+	notes         consignmentnote.Repository
+	lock          consignmentnote.OrderNotesLocker
+	cancellations consignmentnote.CancellationRepository
+	now           func() time.Time
 }
 
-// NewCancelForOrderHandler wires the handler.
-func NewCancelForOrderHandler(notes consignmentnote.Repository, now func() time.Time) CancelForOrderHandler {
-	if notes == nil || now == nil {
-		panic("command: NewCancelForOrderHandler notes and now required")
+// NewCancelForOrderHandler wires the handler. Every dependency is required.
+func NewCancelForOrderHandler(uow pg.UnitOfWork, notes consignmentnote.Repository, lock consignmentnote.OrderNotesLocker,
+	cancellations consignmentnote.CancellationRepository, now func() time.Time,
+) CancelForOrderHandler {
+	if uow == nil || notes == nil || lock == nil || cancellations == nil || now == nil {
+		panic("command: NewCancelForOrderHandler requires the unit of work, the notes, the order's note lock, the cancel record and now")
 	}
-	return CancelForOrderHandler{notes: notes, now: now}
+	return CancelForOrderHandler{uow: uow, notes: notes, lock: lock, cancellations: cancellations, now: now}
 }
 
-// Handle fails the note; a delivered note is the domain's refusal (goods handed over: a human resolves it).
-func (h CancelForOrderHandler) Handle(ctx context.Context, cmd CancelForOrderCommand) error {
-	return h.notes.UpdateByID(ctx, cmd.TenantID, cmd.ConsignmentNoteID, func(cn *consignmentnote.ConsignmentNote) (bool, error) {
-		prior := cn.Status()
-		if err := cn.CancelForOrder(cmd.Reason, cmd.CancelledBy, h.now()); err != nil {
-			return false, err
+// Handle fails the order's note; a delivered note is the domain's refusal (goods handed over: a human resolves it). With
+// no note, an expected one is [consignmentnote.ErrNotFound]; otherwise the cancel is recorded.
+func (h CancelForOrderHandler) Handle(ctx context.Context, cmd CancelForOrderCommand) (CancelForOrderResult, error) {
+	var out CancelForOrderResult
+	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := h.lock.LockOrderNotes(ctx, cmd.TenantID, cmd.OrderID); err != nil { // before any note row lock
+			return fmt.Errorf("lock the order's notes: %w", err)
 		}
-		return cn.Status() != prior, nil
+		note, err := h.notes.GetByOrderID(ctx, cmd.TenantID, cmd.OrderID)
+		switch {
+		case errors.Is(err, consignmentnote.ErrNotFound) && cmd.NoteExpected:
+			return err
+		case errors.Is(err, consignmentnote.ErrNotFound):
+			at := cmd.CancelledAt
+			if at.IsZero() {
+				at = h.now()
+			}
+			return h.cancellations.Add(ctx, cmd.TenantID, cmd.OrderID, consignmentnote.OrderCancellation{Reason: cmd.Reason, By: cmd.CancelledBy, At: at})
+		case err != nil:
+			return fmt.Errorf("load consignment note: %w", err)
+		}
+		out.ConsignmentNoteID = note.ID()
+		return h.notes.UpdateByID(ctx, cmd.TenantID, note.ID(), func(cn *consignmentnote.ConsignmentNote) (bool, error) {
+			prior := cn.Status()
+			if err := cn.CancelForOrder(cmd.Reason, cmd.CancelledBy, h.now()); err != nil {
+				return false, err
+			}
+			return cn.Status() != prior, nil
+		})
 	})
+	if err != nil {
+		return CancelForOrderResult{}, fmt.Errorf("dispatch cancel_for_order: %w", err)
+	}
+	return out, nil
 }

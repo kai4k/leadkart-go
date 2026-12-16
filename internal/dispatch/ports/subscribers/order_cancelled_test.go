@@ -8,7 +8,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
-	"github.com/leadkart/leadkart-go/internal/dispatch/app/query"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote/consignmentnotetest"
 	"github.com/leadkart/leadkart-go/internal/dispatch/ports/subscribers"
@@ -19,16 +18,18 @@ import (
 
 func buildCancelHandler(t *testing.T) (*subscribers.OrderCancelledSubscriber, *consignmentnotetest.FakeRepository) {
 	t.Helper()
-	return buildCancelHandlerOn(t, consignmentnotetest.NewFakeRepository())
+	repo := consignmentnotetest.NewFakeRepository()
+	return buildCancelHandlerOn(t, repo, consignmentnotetest.NewFakeCancellationRepository()), repo
 }
 
-func buildCancelHandlerOn(t *testing.T, repo *consignmentnotetest.FakeRepository) (*subscribers.OrderCancelledSubscriber, *consignmentnotetest.FakeRepository) {
+func buildCancelHandlerOn(
+	t *testing.T, repo *consignmentnotetest.FakeRepository, cancellations *consignmentnotetest.FakeCancellationRepository,
+) *subscribers.OrderCancelledSubscriber {
 	t.Helper()
 	return subscribers.NewOrderCancelledSubscriber(
-		query.NewGetConsignmentNoteByOrderHandler(repo),
-		command.NewCancelForOrderHandler(repo, fixedNow),
+		command.NewCancelForOrderHandler(fakeUoW{}, repo, &consignmentnotetest.FakeOrderNotesLocker{}, cancellations, fixedNow),
 		silentLog(),
-	), repo
+	)
 }
 
 func seedPendingNote(t *testing.T, repo *consignmentnotetest.FakeRepository, tenantID tenant.ID, orderID consignmentnote.OrderID) *consignmentnote.ConsignmentNote {
@@ -112,4 +113,21 @@ func TestOrderCancelled_FailsADispatchingNote(t *testing.T) {
 
 	require.Equal(t, consignmentnote.StatusFailed, repo.Store[cn.ID()].Status())
 	require.False(t, repo.Store[cn.ID()].CompleteDispatch(attempt.String(), fixedNow()))
+}
+
+// Task 8 review minor 3: an order cancelled before its note exists, at a state with no note to wait for, is recorded in
+// Dispatch's own schema (the order's note lock taken first), so a reopened order's first pack that reaches Dispatch
+// after the cancel lands failed, as the cancel would have made it.
+func TestOrderCancelled_WithNoNoteRecordsTheCancel(t *testing.T) {
+	t.Parallel()
+	repo, cancellations := consignmentnotetest.NewFakeRepository(), consignmentnotetest.NewFakeCancellationRepository()
+	h := buildCancelHandlerOn(t, repo, cancellations)
+	evt := cancelledEvent(ids.NewV7().String(), ids.NewV7().String(), "quotation_approved")
+	require.NoError(t, h.Handle(t.Context(), evt))
+	got, ok := cancellations.ByOrder[consignmentnote.OrderID(evt.OrderID)]
+	require.True(t, ok)
+	require.Equal(t, "customer withdrew", got.Reason)
+	require.Equal(t, membership.ID(evt.CancelledByMembership), got.By)
+	require.Equal(t, fixedNow(), got.At)
+	require.NoError(t, h.Handle(t.Context(), evt), "a redelivery acks")
 }

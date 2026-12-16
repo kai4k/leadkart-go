@@ -66,12 +66,13 @@ type CreateConsignmentNoteResult struct {
 // F7): the reopen and the pack reach Dispatch in either order, so the note is
 // decided by the stored times, never by arrival.
 type CreateConsignmentNoteHandler struct {
-	uow     pg.UnitOfWork
-	notes   consignmentnote.Repository
-	lock    consignmentnote.OrderNotesLocker
-	reopens consignmentnote.ReopenRepository
-	now     func() time.Time
-	newID   func() consignmentnote.ID
+	uow           pg.UnitOfWork
+	notes         consignmentnote.Repository
+	lock          consignmentnote.OrderNotesLocker
+	reopens       consignmentnote.ReopenRepository
+	cancellations consignmentnote.CancellationRepository
+	now           func() time.Time
+	newID         func() consignmentnote.ID
 }
 
 // NewCreateConsignmentNoteHandler wires the handler.
@@ -80,19 +81,21 @@ func NewCreateConsignmentNoteHandler(
 	notes consignmentnote.Repository,
 	lock consignmentnote.OrderNotesLocker,
 	reopens consignmentnote.ReopenRepository,
+	cancellations consignmentnote.CancellationRepository,
 	now func() time.Time,
 	newID func() consignmentnote.ID,
 ) CreateConsignmentNoteHandler {
-	if now == nil || lock == nil || reopens == nil {
-		panic("command: NewCreateConsignmentNoteHandler now, the order's note lock and the reopen record required")
+	if now == nil || lock == nil || reopens == nil || cancellations == nil {
+		panic("command: NewCreateConsignmentNoteHandler now, the order's note lock, the reopen record and the cancel record required")
 	}
-	return CreateConsignmentNoteHandler{uow: uow, notes: notes, lock: lock, reopens: reopens, now: now, newID: newID}
+	return CreateConsignmentNoteHandler{uow: uow, notes: notes, lock: lock, reopens: reopens, cancellations: cancellations, now: now, newID: newID}
 }
 
 // Handle executes the create flow, in one transaction that first takes the order's note lock, then reads its latest reopen:
 //
-//   - no note yet: a pack older than the order's recorded reopen creates the note withdrawn (the reopen reached Dispatch
-//     first); any other pack creates it pending, serving that pack;
+//   - no note yet: an order whose cancel was recorded (it reached Dispatch first) gets the note failed; a pack older
+//     than the order's recorded reopen creates it withdrawn (the reopen reached Dispatch first); any other pack creates
+//     it pending, serving that pack;
 //   - a note: a pack newer than the note's refreshes a pending, withdrawn or dispatch_failed note to pending with the
 //     pack's carrier, boxes, weight and delivery date (withdrawn again at once when the order's recorded
 //     reopen is after that pack); an older or equal pack (a redelivery), or the HTTP route (no pack
@@ -146,8 +149,8 @@ func (h CreateConsignmentNoteHandler) Handle(
 		if err != nil {
 			return fmt.Errorf("construct: %w", err)
 		}
-		if reopened {
-			cn.Withdraw(reopenedAt) // a pack older than the recorded reopen: the note lands withdrawn
+		if err := h.settleNew(ctx, cmd, cn, reopenedAt, reopened); err != nil {
+			return err
 		}
 		if err := h.notes.Add(ctx, cn); err != nil {
 			// Concurrent insert won the race — re-load + treat as
@@ -199,4 +202,26 @@ func (h CreateConsignmentNoteHandler) repack(
 		return CreateConsignmentNoteResult{}, fmt.Errorf("repack: %w", err)
 	}
 	return result, nil
+}
+
+// settleNew decides a new note by the order's records, read under the order's note lock: an order whose cancel was
+// recorded before the note existed gets the note failed, as the cancel would have made it (review minor 3: the cancel
+// wins over a reopen); otherwise a pack older than the recorded reopen lands withdrawn.
+func (h CreateConsignmentNoteHandler) settleNew(
+	ctx context.Context, cmd CreateConsignmentNoteCommand, cn *consignmentnote.ConsignmentNote, reopenedAt time.Time, reopened bool,
+) error {
+	cancel, cancelled, err := h.cancellations.GetByOrderID(ctx, cmd.TenantID, cmd.OrderID)
+	if err != nil {
+		return fmt.Errorf("load the order's cancel: %w", err)
+	}
+	if cancelled {
+		if err := cn.CancelForOrder(cancel.Reason, cancel.By, h.now()); err != nil {
+			return fmt.Errorf("fail the cancelled order's note: %w", err)
+		}
+		return nil
+	}
+	if reopened {
+		cn.Withdraw(reopenedAt) // a pack older than the recorded reopen: the note lands withdrawn
+	}
+	return nil
 }

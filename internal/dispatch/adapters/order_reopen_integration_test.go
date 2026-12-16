@@ -83,6 +83,39 @@ func TestOrderReopenRepository_KeepsTheLaterReopen(t *testing.T) {
 	require.Error(t, adapters.NewOrderNotesLocker(pool).LockOrderNotes(ctx, tid, order), "outside a transaction the lock would serialise nothing")
 }
 
+// Apply credit plan 2 T8 review minor 3, on a real Postgres: the cancel record keeps the first cancel of an order, answers
+// false for an order never cancelled, and refuses to run outside a transaction (it is read under the order's note lock).
+func TestOrderCancellationRepository_KeepsTheFirstCancel(t *testing.T) {
+	pool := dispatchPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewOrderCancellationRepository(pool)
+	tid, by := tenant.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid))
+	order, never := consignmentnote.OrderID(ids.NewV7().String()), consignmentnote.OrderID(ids.NewV7().String())
+	first := consignmentnote.OrderCancellation{Reason: "customer left", By: by, At: nowUTC()}
+
+	require.NoError(t, tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := repo.Add(ctx, tid, order, first); err != nil {
+			return err
+		}
+		return repo.Add(ctx, tid, order, consignmentnote.OrderCancellation{Reason: "again", By: by, At: nowUTC().Add(time.Hour)}) // kept out
+	}))
+	require.NoError(t, tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		got, ok, err := repo.GetByOrderID(ctx, tid, order)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, first.Reason, got.Reason)
+		require.Equal(t, by, got.By)
+		require.True(t, got.At.Equal(first.At), "the first cancel is kept: %s", got.At)
+		_, ok, err = repo.GetByOrderID(ctx, tid, never)
+		require.NoError(t, err)
+		require.False(t, ok)
+		return nil
+	}))
+	_, _, err := repo.GetByOrderID(ctx, tid, order)
+	require.Error(t, err, "outside a transaction the order's note lock guards nothing")
+}
+
 // F7, the interleaving the order lock exists for: the reopen's withdraw records the reopen (no note yet) and is still
 // open when the first pack's create arrives. The create queues on the order's note lock, and once the withdraw commits it
 // sees the reopen and lands its older pack's note withdrawn, never pending for an order back at quotation.
@@ -110,7 +143,7 @@ func TestOrderReopen_TheFirstPacksCreateQueuesBehindTheWithdrawAndLandsWithdrawn
 	}
 	proceeded, createDone := make(chan struct{}), make(chan error, 1)
 	go func() {
-		_, err := command.NewCreateConsignmentNoteHandler(tx, notes, lock, reopens, nowUTC, func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }).
+		_, err := command.NewCreateConsignmentNoteHandler(tx, notes, lock, reopens, adapters.NewOrderCancellationRepository(pool), nowUTC, func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }).
 			Handle(ctx, command.CreateConsignmentNoteCommand{TenantID: tid, OrderID: order, CustomerLeadID: consignmentnote.LeadID(ids.NewV7().String()),
 				CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 500, CreatedByMembershipID: by, RulesJudgedAt: packedAt, PackedAt: packedAt})
 		close(proceeded)

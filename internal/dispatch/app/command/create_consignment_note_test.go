@@ -48,6 +48,7 @@ func newCreateHandler(t *testing.T) (command.CreateConsignmentNoteHandler, *cons
 		repo,
 		&consignmentnotetest.FakeOrderNotesLocker{},
 		consignmentnotetest.NewFakeReopenRepository(),
+		consignmentnotetest.NewFakeCancellationRepository(),
 		fixedNow,
 		func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) },
 	)

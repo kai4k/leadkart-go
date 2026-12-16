@@ -18,14 +18,17 @@ import (
 )
 
 const (
+	orderStockReleaseMigration      = 20261215010008
 	stockRequestOrderKindsMigration = 20261215010009
 	notesWithdrawnMigration         = 20261215010010
+	orderRecordsKeptMigration       = 20261215010011
 )
 
 // Apply credit plan 2 T8: an existing note serves the pack it was created for (packed_at filled from its own created_at,
 // pre-launch), withdrawn_at is set exactly while a note is withdrawn, and the Downs refuse while a withdrawn note, a
-// recorded reopen, or an order reservation or release is in the ledger (roll forward instead); emptied, they run and
-// the set applies again.
+// recorded reopen, an order reservation or release in the ledger, an order waiting for its stock release, or a recorded
+// order cancel exists (roll forward instead); emptied, they run and the set applies again (fix round: 010008's and
+// 010011's guards).
 func TestMigration_ApplyCreditStockRelease_FillConstraintsAndDownGuards(t *testing.T) {
 	dsn := startPostgres(t)
 	db, err := goose.OpenDBWithDriver("pgx", dsn)
@@ -94,7 +97,32 @@ func TestMigration_ApplyCreditStockRelease_FillConstraintsAndDownGuards(t *testi
 	if err := goose.DownToContext(ctx, db, dir, stockRequestOrderKindsMigration-1); err != nil {
 		t.Fatalf("down once the ledger holds no order kind: %v", err)
 	}
-	if err := goose.UpToContext(ctx, db, dir, notesWithdrawnMigration); err != nil {
+
+	// an order waiting for its stock release stops 010008's Down
+	replicaExec(ctx, t, db, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items,
+		subtotal_paise, tax_paise, grand_total_paise, created_at, created_by_membership_id, number_seq, seller_membership_id,
+		company_state_code, place_of_supply, round_off_rule, stock_release_request_id, stock_release_requested_at)
+		VALUES ($1, $2, $3, $4, 'quotation_approved', '[]'::jsonb, 1000, 0, 1000, $5, $6, 1, $6, '29', '29', false, $7, $5)`,
+		orderID, tenantID, uuid.NewString(), uuid.NewString(), at, actor, uuid.NewString())
+	requireDownRefused(ctx, t, db, dir, orderStockReleaseMigration-1, "an order waits for its stock release")
+	exec(ctx, t, db, `UPDATE orders.orders SET stock_release_request_id = NULL, stock_release_requested_at = NULL WHERE id = $1`, orderID)
+	if err := goose.DownToContext(ctx, db, dir, orderStockReleaseMigration-1); err != nil {
+		t.Fatalf("down once no order waits for its stock release: %v", err)
+	}
+	exec(ctx, t, db, `DELETE FROM orders.orders WHERE id = $1`, orderID)
+
+	// a recorded order cancel stops 010011's Down
+	if err := goose.UpToContext(ctx, db, dir, orderRecordsKeptMigration); err != nil {
+		t.Fatalf("up to the kept order records: %v", err)
+	}
+	exec(ctx, t, db, `INSERT INTO dispatch.order_cancellations (tenant_id, order_id, reason, cancelled_at, created_by_membership_id) VALUES ($1, $2, 'customer left', $3, $4)`,
+		tenantID, orderID, at, actor)
+	requireDownRefused(ctx, t, db, dir, orderRecordsKeptMigration-1, "an order cancel is recorded")
+	exec(ctx, t, db, `DELETE FROM dispatch.order_cancellations WHERE tenant_id = $1`, tenantID)
+	if err := goose.DownToContext(ctx, db, dir, orderRecordsKeptMigration-1); err != nil {
+		t.Fatalf("down once no cancel is recorded: %v", err)
+	}
+	if err := goose.UpToContext(ctx, db, dir, orderRecordsKeptMigration); err != nil {
 		t.Fatalf("up again: %v", err)
 	}
 }
@@ -104,5 +132,24 @@ func requireDownRefused(ctx context.Context, t *testing.T, db *sql.DB, dir strin
 	t.Helper()
 	if err := goose.DownToContext(ctx, db, dir, version); err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("down to %d: %v; want a refusal naming %q", version, err, want)
+	}
+}
+
+// replicaExec runs one statement with foreign keys off (session_replication_role = replica): the row's parents are not
+// the point of a migration guard test.
+func replicaExec(ctx context.Context, t *testing.T, db *sql.DB, query string, args ...any) {
+	t.Helper()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+		t.Fatalf("replica: %v (rollback: %v)", err, tx.Rollback())
+	}
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		t.Fatalf("exec: %v (rollback: %v)", err, tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
 	}
 }

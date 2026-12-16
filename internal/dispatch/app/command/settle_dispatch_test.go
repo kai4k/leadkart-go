@@ -72,8 +72,12 @@ func TestCancelForOrder_FailsADispatchingNote(t *testing.T) {
 	tID, cnID, attempt := dispatchingNote(t, repo)
 	actor := ids.NewV7().String()
 
-	require.NoError(t, command.NewCancelForOrderHandler(repo, fixedNow).Handle(t.Context(),
-		command.CancelForOrderCommand{TenantID: tID, ConsignmentNoteID: cnID, Reason: "customer left", CancelledBy: membershipOf(actor)}))
+	note, err := repo.GetByID(t.Context(), tID, cnID)
+	require.NoError(t, err)
+	out, err := command.NewCancelForOrderHandler(fakeUoW{}, repo, &consignmentnotetest.FakeOrderNotesLocker{}, consignmentnotetest.NewFakeCancellationRepository(), fixedNow).
+		Handle(t.Context(), command.CancelForOrderCommand{TenantID: tID, OrderID: note.OrderID(), Reason: "customer left", CancelledBy: membershipOf(actor), NoteExpected: true})
+	require.NoError(t, err)
+	require.Equal(t, cnID, out.ConsignmentNoteID)
 
 	got, _ := repo.GetByID(t.Context(), tID, cnID)
 	require.Equal(t, consignmentnote.StatusFailed, got.Status())

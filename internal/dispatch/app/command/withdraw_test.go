@@ -34,7 +34,7 @@ func newNoteRig(t *testing.T) *noteRig {
 	t.Helper()
 	r := &noteRig{notes: consignmentnotetest.NewFakeRepository(), reopens: consignmentnotetest.NewFakeReopenRepository(),
 		lock: &consignmentnotetest.FakeOrderNotesLocker{}, cmd: sampleCreateCmd()}
-	r.create = command.NewCreateConsignmentNoteHandler(fakeUoW{}, r.notes, r.lock, r.reopens, fixedNow,
+	r.create = command.NewCreateConsignmentNoteHandler(fakeUoW{}, r.notes, r.lock, r.reopens, consignmentnotetest.NewFakeCancellationRepository(), fixedNow,
 		func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) })
 	r.withdraw = command.NewWithdrawForReopenHandler(fakeUoW{}, r.notes, r.lock, r.reopens)
 	return r

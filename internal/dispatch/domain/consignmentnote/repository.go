@@ -40,7 +40,7 @@ type Repository interface {
 
 // OrderNotesLocker is the order's note lock (apply credit plan 2 T8, F7): a transaction-scoped lock on the (tenant,
 // order) pair, held until the transaction on ctx (required) ends. Every writer that decides an order's note by the
-// order's recorded facts (the pack's create, the reopen's withdraw, a dispatch failure) takes it first, before
+// order's recorded facts (the pack's create, the reopen's withdraw, a dispatch failure, a cancel) takes it first, before
 // it reads the reopen record or locks the note row, so they run one after the other and each sees what the other
 // committed; there may be no note and no reopen row yet to lock. Lock order: this lock, then the note row; no writer
 // takes them the other way round.
@@ -59,4 +59,24 @@ type ReopenRepository interface {
 	Add(ctx context.Context, tenantID tenant.ID, orderID OrderID, reopenedAt time.Time, by membership.ID) error
 	// GetByOrderID returns the latest recorded reopen of the order; false when the order was never reopened.
 	GetByOrderID(ctx context.Context, tenantID tenant.ID, orderID OrderID) (time.Time, bool, error)
+}
+
+// OrderCancellation is an order's cancel as Dispatch records it when the cancel finds no note (apply credit plan 2 T8
+// review minor 3): Reason and By as orders.order_cancelled.v1 names them, At its moment.
+type OrderCancellation struct {
+	Reason string
+	By     membership.ID
+	At     time.Time
+}
+
+// CancellationRepository is Dispatch's record of the orders cancelled before their note existed
+// (dispatch.order_cancellations). A reopened order's first pack may reach Dispatch after its cancel (the reopen, the
+// cancel at quotation and the pack's create reach different handlers in any order); that late create finds the cancel
+// here and makes the note failed, as the cancel would have. Its callers read and write it under the order's note lock
+// ([OrderNotesLocker]), in the transaction on ctx (required). A cancel is recorded once and never changed or deleted.
+type CancellationRepository interface {
+	// Add records the order's cancel; one already recorded is kept (a redelivery).
+	Add(ctx context.Context, tenantID tenant.ID, orderID OrderID, c OrderCancellation) error
+	// GetByOrderID returns the order's recorded cancel; false when none is recorded.
+	GetByOrderID(ctx context.Context, tenantID tenant.ID, orderID OrderID) (OrderCancellation, bool, error)
 }
