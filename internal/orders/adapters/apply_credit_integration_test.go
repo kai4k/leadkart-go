@@ -165,3 +165,28 @@ func TestApplyCredit_AnInvoiceStillOpeningOnRealBooks(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1_000, b.receivableOf(issued.ID().String()).appliedIn)
 }
+
+// One write reads the company's policy once (its business day, and the business day an invoice is dated by): the
+// unlocked read of the documents' customers and the read under the money lock take the offset from it, and neither
+// reads the policy again.
+func TestApplyCredit_ReadsThePolicyOncePerWrite(t *testing.T) {
+	b, counter := tracedMoneyBooks(t)
+	lead := uuid.NewString()
+	_, inv := b.invoicedAndOpen(lead)
+	credit := postOnAccount(t, b, lead, -5_000)
+	author := creditapplication.Author{MembershipID: b.actor}
+
+	counter.Reset()
+	_, err := b.applyCredit(b.tx).Handle(b.ctx, command.ApplyCreditCommand{TenantID: b.tid, Author: author, PartyID: lead,
+		SourceKind: creditapplication.SourceOpening, SourceID: credit, Lines: []creditapplication.Line{toInvoice(inv, 1_000)}})
+	require.NoError(t, err)
+	counts := counter.Counts()
+	require.Equal(t, 1, counts["GetPolicyReplica"], "apply credit")
+	require.Equal(t, 2, counts["ListCreditBalances"], "the customers before the lock, the balances under it")
+
+	counter.Reset()
+	_, err = b.recordReceipt().Handle(b.ctx, command.RecordReceiptCommand{TenantID: b.tid, By: b.actor, Author: author, CustomerLeadID: lead,
+		AmountPaise: 1_000, Method: string(payment.MethodUPI), Applications: []creditapplication.Line{toInvoice(inv, 1_000)}})
+	require.NoError(t, err)
+	require.Equal(t, 1, counter.Counts()["GetPolicyReplica"], "record receipt")
+}

@@ -30,9 +30,11 @@ type Balance struct {
 	ReceivableOpening bool
 }
 
-// BalanceReader reads what targets owe. It is a plain read, meant to run under the caller's money lock (P) in the
-// transaction that adds the batch, so [CheckLines] sees the numbers the write will change. An unknown ref is
-// absent from the map; the caller answers a settlement.LineError of ErrNotFound for it.
+// BalanceReader reads what documents owe. It is a plain read, meant to run under the caller's money lock (P) in the
+// transaction that adds the batch, so [CheckLines] sees the numbers the write will change; a writer may also read it
+// before P for what never changes (a document's customer, that it exists). An unknown ref is absent from the map; the
+// caller answers a settlement.LineError of ErrNotFound for it. offsetMinutes is the company's business-day offset
+// east of UTC (an invoice is dated by the business day of its issue), which the writer read once with its business day.
 type BalanceReader interface {
-	Balances(ctx context.Context, tid tenant.ID, refs []DocRef) (map[DocRef]Balance, error)
+	Balances(ctx context.Context, tid tenant.ID, offsetMinutes int, refs []DocRef) (map[DocRef]Balance, error)
 }

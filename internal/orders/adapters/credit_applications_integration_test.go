@@ -21,7 +21,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
@@ -203,16 +202,12 @@ func TestCreditApplicationRepo_OneOutboxRowPerBatch(t *testing.T) {
 }
 
 // The balances of the documents an application write names: an invoice issued at 20:00 UTC on 14 December is dated 15
-// December at the company's +05:30; an opening is dated by its bill date, and an on-account opening is no target
+// December at the offset the writer passes (+05:30); an opening is dated by its bill date, and an on-account opening is no target
 // (OnAccount). An invoice issued whose receivable has not opened yet is answered ReceivableOpening, owing 0, dated and
 // of its order's customer (receivable_opening, never "not found"). An unknown or malformed ref is absent, and so is an
 // invoice's id named as an opening.
 func TestBalances_DatesAndOnAccount(t *testing.T) {
 	b := newMoneyBooks(t)
-	policy := commercepolicy.Default()
-	policy.Expiry.BusinessDayUTCOffsetMinutes = 330
-	_, err := adapters.NewPolicyReplicaRepository(b.pool, b.tx).StoreIfNewer(b.ctx, b.tid, commercepolicy.Versioned{Version: 1, Policy: policy})
-	require.NoError(t, err)
 	lead := uuid.NewString()
 	o, inv := b.invoicedAt(lead, time.Date(2026, 12, 14, 20, 0, 0, 0, time.UTC))
 	require.NoError(t, b.openReceivable(b.tx, o, inv))
@@ -228,7 +223,8 @@ func TestBalances_DatesAndOnAccount(t *testing.T) {
 	}
 	var got map[creditapplication.DocRef]creditapplication.Balance
 	require.NoError(t, b.underMoneyLock(lead, func(ctx context.Context) error {
-		got, err = adapters.NewCreditBalances(b.pool, b.tx).Balances(ctx, b.tid, refs)
+		var err error
+		got, err = adapters.NewCreditBalances(b.pool, b.tx).Balances(ctx, b.tid, 330, refs) // the company's +05:30
 		return err
 	}))
 	require.Equal(t, map[creditapplication.DocRef]creditapplication.Balance{

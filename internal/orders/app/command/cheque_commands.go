@@ -38,11 +38,18 @@ type chequeClock struct {
 }
 
 func (c chequeClock) today(ctx context.Context, tid tenant.ID) (time.Time, error) {
+	day, _, err := c.businessDay(ctx, tid)
+	return day, err
+}
+
+// businessDay is the company's business day and its UTC offset in minutes, from one read of the terms: a writer that
+// also dates documents by the offset (an invoice's business day of issue) reads the policy once.
+func (c chequeClock) businessDay(ctx context.Context, tid tenant.ID) (day time.Time, offsetMinutes int, err error) {
 	_, offset, err := c.terms.InvoiceTerms(ctx, tid)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("read the business day: %w", err)
+		return time.Time{}, 0, fmt.Errorf("read the business day: %w", err)
 	}
-	return expiry.BusinessDay(c.now(), offset), nil
+	return expiry.BusinessDay(c.now(), offset), offset, nil
 }
 
 // dayOr is d, or the business date when d is unset. A d after the business date is
@@ -53,6 +60,12 @@ func (c chequeClock) dayOr(ctx context.Context, tid tenant.ID, d time.Time) (tim
 	if err != nil {
 		return time.Time{}, err
 	}
+	return notAfter(today, d)
+}
+
+// notAfter is [chequeClock.dayOr] on a business day already read: d, or today when d is unset; a d after today is
+// [ErrFutureDate].
+func notAfter(today, d time.Time) (time.Time, error) {
 	if d.IsZero() {
 		return today, nil
 	}

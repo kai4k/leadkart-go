@@ -78,7 +78,12 @@ func (h ApplyCreditHandler) Handle(ctx context.Context, cmd ApplyCreditCommand) 
 	if cmd.TenantID == "" {
 		return SourceRef{}, errors.New("orders apply_credit: tenant id required")
 	}
-	appliedOn, err := h.clock.dayOr(ctx, cmd.TenantID, fieldcheck.CalendarDate(cmd.AppliedOn))
+	// the policy, once: the business day the date is judged on, and the offset the documents are dated by
+	today, offset, err := h.clock.businessDay(ctx, cmd.TenantID)
+	if err != nil {
+		return SourceRef{}, fmt.Errorf("orders apply_credit: %w", err)
+	}
+	appliedOn, err := notAfter(today, fieldcheck.CalendarDate(cmd.AppliedOn))
 	if err != nil {
 		return SourceRef{}, fmt.Errorf("orders apply_credit: %w", err)
 	}
@@ -93,13 +98,13 @@ func (h ApplyCreditHandler) Handle(ctx context.Context, cmd ApplyCreditCommand) 
 		refs = append(refs, sourceDoc(cmd.SourceKind, cmd.SourceID))
 	}
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		if err := h.refuseOtherParties(ctx, cmd, refs); err != nil {
+		if err := h.refuseOtherParties(ctx, cmd, offset, refs); err != nil {
 			return err
 		}
 		if err := h.money.LockMoney(ctx, cmd.TenantID, cmd.PartyID); err != nil {
 			return fmt.Errorf("lock the customer's money: %w", err)
 		}
-		balances, err := h.balances.Balances(ctx, cmd.TenantID, refs)
+		balances, err := h.balances.Balances(ctx, cmd.TenantID, offset, refs)
 		if err != nil {
 			return fmt.Errorf("read the balances: %w", err)
 		}
@@ -117,8 +122,8 @@ func (h ApplyCreditHandler) Handle(ctx context.Context, cmd ApplyCreditCommand) 
 // refuseOtherParties refuses, from an unlocked read of facts that never change (a receipt's customer, a document's
 // customer and that it exists), a source or a target that is not there or is another customer's, before P is taken
 // (one balances read for every document, the receipt by its key).
-func (h ApplyCreditHandler) refuseOtherParties(ctx context.Context, cmd ApplyCreditCommand, refs []creditapplication.DocRef) error {
-	seen, err := h.balances.Balances(ctx, cmd.TenantID, refs)
+func (h ApplyCreditHandler) refuseOtherParties(ctx context.Context, cmd ApplyCreditCommand, offset int, refs []creditapplication.DocRef) error {
+	seen, err := h.balances.Balances(ctx, cmd.TenantID, offset, refs)
 	if err != nil {
 		return fmt.Errorf("read the documents' customers: %w", err)
 	}

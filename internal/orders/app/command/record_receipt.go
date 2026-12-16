@@ -86,7 +86,12 @@ func (h RecordReceiptHandler) Handle(ctx context.Context, cmd RecordReceiptComma
 	if cmd.TenantID == "" {
 		return RecordReceiptResult{}, errors.New("orders record_receipt: tenant id required")
 	}
-	receivedOn, err := h.clock.dayOr(ctx, cmd.TenantID, fieldcheck.CalendarDate(cmd.ReceivedOn))
+	// the policy, once: the business day the date is judged on, and the offset the bills are dated by
+	today, offset, err := h.clock.businessDay(ctx, cmd.TenantID)
+	if err != nil {
+		return RecordReceiptResult{}, fmt.Errorf("orders record_receipt: %w", err)
+	}
+	receivedOn, err := notAfter(today, fieldcheck.CalendarDate(cmd.ReceivedOn))
 	if err != nil {
 		return RecordReceiptResult{}, fmt.Errorf("orders record_receipt: %w", err)
 	}
@@ -108,7 +113,7 @@ func (h RecordReceiptHandler) Handle(ctx context.Context, cmd RecordReceiptComma
 	var out RecordReceiptResult
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		if batch != nil {
-			seen, err := h.balances.Balances(ctx, cmd.TenantID, lineRefs(cmd.Applications))
+			seen, err := h.balances.Balances(ctx, cmd.TenantID, offset, lineRefs(cmd.Applications))
 			if err != nil {
 				return fmt.Errorf("read the bills' customers: %w", err)
 			}
@@ -120,7 +125,7 @@ func (h RecordReceiptHandler) Handle(ctx context.Context, cmd RecordReceiptComma
 			return fmt.Errorf("lock the customer's money: %w", err)
 		}
 		if batch != nil {
-			if err := h.checkLines(ctx, cmd, id, receivedOn); err != nil {
+			if err := h.checkLines(ctx, cmd, id, receivedOn, offset); err != nil {
 				return err
 			}
 		}
@@ -150,8 +155,8 @@ func (h RecordReceiptHandler) Handle(ctx context.Context, cmd RecordReceiptComma
 
 // checkLines reads the named bills under P and checks the applications against them, the new receipt's amount the
 // credit they may take.
-func (h RecordReceiptHandler) checkLines(ctx context.Context, cmd RecordReceiptCommand, id receipt.ID, receivedOn time.Time) error {
-	balances, err := h.balances.Balances(ctx, cmd.TenantID, lineRefs(cmd.Applications))
+func (h RecordReceiptHandler) checkLines(ctx context.Context, cmd RecordReceiptCommand, id receipt.ID, receivedOn time.Time, offset int) error {
+	balances, err := h.balances.Balances(ctx, cmd.TenantID, offset, lineRefs(cmd.Applications))
 	if err != nil {
 		return fmt.Errorf("read the balances: %w", err)
 	}

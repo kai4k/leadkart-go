@@ -23,14 +23,13 @@ import (
 
 // CreditBalances is the pgx/sqlc-backed [creditapplication.BalanceReader].
 type CreditBalances struct {
-	tx     *pg.Transactor
-	q      *db.Queries
-	policy *PolicyReplicaRepository
+	tx *pg.Transactor
+	q  *db.Queries
 }
 
 // NewCreditBalances wires the reader.
 func NewCreditBalances(pool *pgxpool.Pool, tx *pg.Transactor) *CreditBalances {
-	return &CreditBalances{tx: tx, q: db.New(pool), policy: NewPolicyReplicaRepository(pool, tx)}
+	return &CreditBalances{tx: tx, q: db.New(pool)}
 }
 
 var _ creditapplication.BalanceReader = (*CreditBalances)(nil)
@@ -38,9 +37,10 @@ var _ creditapplication.BalanceReader = (*CreditBalances)(nil)
 // Balances satisfies [creditapplication.BalanceReader]: each named document's receivable that exists, keyed by its ref,
 // and each named invoice issued whose receivable has not opened yet (ReceivableOpening, owing 0, its order's customer).
 // An opening's DocumentDate is its bill date and OnAccount says it is an on-account opening (a credit, never a target);
-// an invoice's DocumentDate is the business day of its issue at the company's offset (the policy replica). A ref of
-// no such document (or a malformed id) is absent. Joins the caller's transaction when there is one (the money lock's).
-func (b *CreditBalances) Balances(ctx context.Context, tid tenant.ID, refs []creditapplication.DocRef) (map[creditapplication.DocRef]creditapplication.Balance, error) {
+// an invoice's DocumentDate is the business day of its issue at offsetMinutes, the caller's (this read never reads
+// the policy). A ref of no such document (or a malformed id) is absent. Joins the caller's transaction when there is
+// one (the money lock's).
+func (b *CreditBalances) Balances(ctx context.Context, tid tenant.ID, offsetMinutes int, refs []creditapplication.DocRef) (map[creditapplication.DocRef]creditapplication.Balance, error) {
 	out := make(map[creditapplication.DocRef]creditapplication.Balance, len(refs))
 	if len(refs) == 0 {
 		return out, nil
@@ -58,11 +58,6 @@ func (b *CreditBalances) Balances(ctx context.Context, tid tenant.ID, refs []cre
 		kinds, ids = append(kinds, string(ref.Kind)), append(ids, id)
 	}
 	err = b.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
-		v, perr := b.policy.ReadPolicy(ctx, tid)
-		if perr != nil {
-			return perr
-		}
-		offset := v.Policy.Expiry.BusinessDayUTCOffsetMinutes
 		rows, qerr := b.q.WithTx(tx).ListCreditBalances(ctx, db.ListCreditBalancesParams{TenantID: tenantUUID, Kinds: kinds, Ids: ids})
 		if qerr != nil {
 			return fmt.Errorf("orders repo: credit balances: %w", qerr)
@@ -78,7 +73,7 @@ func (b *CreditBalances) Balances(ctx context.Context, tid tenant.ID, refs []cre
 				bal.DocumentDate = pgconv.TimeFromPgDate(row.OpeningBillDate)
 				bal.OnAccount = row.OpeningKind == string(openingreceivable.KindOnAccount)
 			} else {
-				bal.DocumentDate = expiry.BusinessDay(pgconv.TimeFromPg(row.IssuedAt), offset)
+				bal.DocumentDate = expiry.BusinessDay(pgconv.TimeFromPg(row.IssuedAt), offsetMinutes)
 			}
 			out[ref] = bal
 		}
