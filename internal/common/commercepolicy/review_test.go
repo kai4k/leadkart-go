@@ -152,6 +152,8 @@ func TestApply_ADocumentPrefixMustFitTheSixteenCharacterNumber(t *testing.T) {
 			"":                 commercepolicy.CodeInvalidFormat,
 			"inv":              commercepolicy.CodeInvalidFormat,
 			"IN/V":             commercepolicy.CodeInvalidFormat,
+			"0INV":             commercepolicy.CodeInvalidFormat, // the e-invoice document number may not start with 0
+			"1A":               commercepolicy.CodeInvalidFormat,
 		} {
 			_, errs := applyAt(p, changes(t, map[string]any{key: raw}))
 			if got := codesOf(t, errs, key); !slices.Equal(got, []string{want}) {

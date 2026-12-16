@@ -59,8 +59,14 @@ type Setting struct {
 	ptr func(*Policy) any
 }
 
-// codeRE is the alphabet of a document prefix; its length is bounded by MaxDocPrefixLength.
-var codeRE = regexp.MustCompile(`^[A-Z0-9]+$`)
+// codeRE is the shape of a document prefix: a letter, then letters and digits (the e-invoice
+// document number may not start with 0, "/" or "-"); its length is bounded by MaxDocPrefixLength.
+var codeRE = regexp.MustCompile(`^[A-Z][A-Z0-9]*$`)
+
+// IsDocPrefixShape reports whether s has the shape of a document prefix (its length is checked where
+// the whole number is printed).
+func IsDocPrefixShape(s string) bool { return codeRE.MatchString(s) }
+
 var fyRE = regexp.MustCompile(`^(\d{4})-(\d{2})$`)
 
 // registry lists every patchable setting in display order. The GST rate list is

@@ -152,9 +152,6 @@ func SeriesAt(p commercepolicy.Policy, kind Kind, at time.Time) Series {
 	return Series{Kind: kind, Prefix: prefix, FinancialYear: FinancialYearAt(at, p.Expiry.BusinessDayUTCOffsetMinutes)}
 }
 
-// prefixPattern is a printable prefix: the alphabet of the doc prefix settings.
-var prefixPattern = regexp.MustCompile(`^[A-Z0-9]+$`)
-
 // Number is an immutable allocated invoice/credit-note/cancellation number,
 // printed PREFIX/YY-YY/NNNNN (INV/26-27/00047): at most
 // [commercepolicy.MaxDocumentNumberLength] characters (CGST Rule 46(b), the
@@ -180,8 +177,8 @@ func NewInSeries(s Series, seq int64) (Number, error) {
 	if seq <= 0 {
 		return Number{}, fmt.Errorf("%w: seq must be positive (got %d)", ErrInvalid, seq)
 	}
-	if !prefixPattern.MatchString(s.Prefix) {
-		return Number{}, fmt.Errorf("%w: prefix %q must be A-Z and 0-9", ErrInvalid, s.Prefix)
+	if !commercepolicy.IsDocPrefixShape(s.Prefix) {
+		return Number{}, fmt.Errorf("%w: prefix %q must be a letter, then letters and digits", ErrInvalid, s.Prefix)
 	}
 	display := fmt.Sprintf("%s/%s/%0*d", s.Prefix, s.FinancialYear.Short(), commercepolicy.DocumentNumberSerialDigits, seq)
 	if len(display) > commercepolicy.MaxDocumentNumberLength {

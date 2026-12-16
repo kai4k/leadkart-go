@@ -212,7 +212,7 @@ func TestNewInSeries_RefusesANumberOverSixteenCharacters(t *testing.T) {
 	if _, err := invoicenumber.NewInSeries(s, 100000); !errors.Is(err, invoicenumber.ErrInvalid) {
 		t.Errorf("TAX1/26-27/100000 is 17 characters: got %v, want ErrInvalid", err)
 	}
-	for _, bad := range []string{"", "tax", "TA/X", "TAXES"} {
+	for _, bad := range []string{"", "tax", "TA/X", "TAXES", "0INV", "1A"} {
 		s.Prefix = bad
 		if _, err := invoicenumber.NewInSeries(s, 1); !errors.Is(err, invoicenumber.ErrInvalid) {
 			t.Errorf("prefix %q: got %v, want ErrInvalid", bad, err)

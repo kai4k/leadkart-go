@@ -8739,8 +8739,8 @@ paths:
         `invalid_characters`), `expected_version`, `changes`; nothing is changed. Changing
         `payment.advance_mode` to `percent` or `fixed` needs `payment.advance_value` in the
         same patch (`value_required`); the invoice and credit-note prefixes must differ
-        from each other and from the cancellation notes' `CN` (`duplicate`), and are A-Z
-        and 0-9 (`invalid_format`) of at most 4 characters, so `PREFIX/YY-YY/NNNNN` fits
+        from each other and from the cancellation notes' `CN` (`duplicate`), and are a letter
+        then letters and digits (`invalid_format`) of at most 4 characters, so `PREFIX/YY-YY/NNNNN` fits
         the 16 characters of CGST Rule 46(b) (`too_long`). The body is read strictly: an unknown key, trailing data, or a group
         or setting named twice is `400 invalid_body`. Option sets and bounds: `GET` `options`.
       parameters:
@@ -11614,8 +11614,8 @@ components:
           type: object
           required: [invoice_prefix, credit_note_prefix]
           properties:
-            invoice_prefix: { type: string, pattern: '^[A-Z0-9]{1,4}$', description: 'Printed before the short financial year and the five-digit serial: INV/26-27/00047 (at most 16 characters, Rule 46(b)).' }
-            credit_note_prefix: { type: string, pattern: '^[A-Z0-9]{1,4}$', description: 'Printed before the short financial year and the five-digit serial: CDN/26-27/00001.' }
+            invoice_prefix: { type: string, pattern: '^[A-Z][A-Z0-9]{0,3}$', description: 'Printed before the short financial year and the five-digit serial: INV/26-27/00047 (at most 16 characters, Rule 46(b)).' }
+            credit_note_prefix: { type: string, pattern: '^[A-Z][A-Z0-9]{0,3}$', description: 'Printed before the short financial year and the five-digit serial: CDN/26-27/00001.' }
         einvoice:
           type: object
           required: [mode]
