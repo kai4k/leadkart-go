@@ -65,6 +65,7 @@ const stockRequestsWait = "%inventory.stock_requests%"
 //   - the void holds r1: the reserve queues, fails on the key once the void commits, reads r1 again and answers Voided,
 //     holding nothing.
 func TestReserveAgainstTheReopenVoid_QueueOnTheRequestKey(t *testing.T) {
+	// arch-test:serial — an integration test on the shared container (serial by default); each subtest holds a transaction open
 	t.Run("the reserve holds the request: the void queues, then its retry releases the hold", func(t *testing.T) {
 		rig := newReservationRig(t)
 		p, b := rig.seedStockedBatch(t, 100)
@@ -106,6 +107,7 @@ func TestReserveAgainstTheReopenVoid_QueueOnTheRequestKey(t *testing.T) {
 		require.Equal(t, stockrequest.OutcomeDone, done.Outcome())
 	})
 
+	// arch-test:serial — as the first subtest: one held transaction at a time keeps the queue watch unambiguous
 	t.Run("the void holds the request: the reserve queues, then answers Voided", func(t *testing.T) {
 		rig := newReservationRig(t)
 		p, b := rig.seedStockedBatch(t, 100)
