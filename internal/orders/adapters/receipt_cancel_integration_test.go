@@ -563,6 +563,13 @@ func TestOrderMoneyReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T)
 		pgtest.UniqueKeysWith(t, ordersPool(t), "orders.orders", "id").RequireProbes(t, plan, what)
 		requireOnlyThroughIndexes(t, plan, what, "payments", map[string]string{"idx_orders_payments_tenant_order_received": "order_id"})
 		requireOnlyThroughIndexes(t, plan, what, "receipts", map[string]string{"idx_orders_receipts_customer_created": "customer_lead_id"})
+		// the receipt range is bounded on both sides (a lower bound alone walks every later receipt of the customer)
+		pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+			if n.Relation == "receipts" {
+				require.Regexp(t, `created_at >= .*created_at <= `, n.IndexCond, "%s walks the customer's receipts from the settlement on, unbounded:\n%s", what, plan)
+			}
+		})
+		pgtest.UniqueKeysWith(t, ordersPool(t), "orders.order_cancel_settlements", "order_id").RequireProbes(t, plan, what)
 	}
 	for mode, plan := range plans("GetReceiptOrderEffect", map[string]any{"tenant_id": tid, "receipt_id": key("r", 5)}) {
 		what := "GetReceiptOrderEffect " + mode
