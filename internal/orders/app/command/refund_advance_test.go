@@ -1,6 +1,7 @@
 package command_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -181,4 +182,43 @@ func TestRefundAdvance_ReverseShape(t *testing.T) {
 		}
 	}
 	t.Fatal("no reversal written")
+}
+
+// countingRefunds counts the rows a handler offers the advance refunds' repository.
+type countingRefunds struct {
+	advancerefund.Repository
+	adds int
+}
+
+func (c *countingRefunds) Add(ctx context.Context, a *advancerefund.Refund) error {
+	c.adds++
+	return c.Repository.Add(ctx, a)
+}
+
+// Q6, as F7: a refund's reversal reads the refund again under the customer's money lock. Another reversal of it commits
+// while this one waits for the lock: the re-read finds it reversed and refuses already_reversed before anything is
+// written. The receipt has two refunds, so its own bound (never more back than was refunded) cannot catch a second
+// give-back: only the re-read does.
+func TestReverseAdvanceRefund_ReadsTheRefundAgainUnderTheLock(t *testing.T) {
+	t.Parallel()
+	b := newCreditBooks()
+	refunds := advancerefundtest.NewFakeRepository()
+	r := b.onAccount4000(t)
+	first, err := b.refundAdvance(refunds).Handle(t.Context(), b.refundCmd(r.ID(), 1_000))
+	require.NoError(t, err)
+	_, err = b.refundAdvance(refunds).Handle(t.Context(), b.refundCmd(r.ID(), 1_000))
+	require.NoError(t, err)
+	cmd := command.ReverseAdvanceRefundCommand{TenantID: b.tid, Author: b.author, AdvanceRefundID: first.RefundID, Reason: "paid twice"}
+	counting := &countingRefunds{Repository: refunds}
+	lock := &hookedLock{fakeMoneyLock: &fakeMoneyLock{}, then: func() {
+		_, err := b.reverseRefund(refunds).Handle(t.Context(), cmd) // the racing reversal commits first
+		require.NoError(t, err)
+	}}
+
+	_, err = command.NewReverseAdvanceRefundHandler(fakeUoW{}, lock, b.receipts, counting, fakeTerms{days: 30, offset: 330}, now,
+		func() advancerefund.ID { return advancerefund.ID(uuid.NewString()) }).Handle(t.Context(), cmd)
+	require.ErrorIs(t, err, advancerefund.ErrAlreadyReversed)
+	require.Zero(t, counting.adds, "refused on the re-read, before the unique key could answer")
+	require.EqualValues(t, 1_000, r.RefundedPaise(), "the money came back once")
+	require.EqualValues(t, 3_000, r.OnAccountPaise())
 }

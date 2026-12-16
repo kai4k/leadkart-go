@@ -1,6 +1,7 @@
 package command_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/google/uuid"
@@ -102,4 +103,43 @@ func TestReverseCreditApplication_Refusals(t *testing.T) {
 			require.Equal(t, c.locked, len(b.money.locked) > 0)
 		})
 	}
+}
+
+// countingApps counts the batches a handler offers the applications' repository.
+type countingApps struct {
+	creditapplication.Repository
+	adds int
+}
+
+func (c *countingApps) Add(ctx context.Context, b *creditapplication.Batch) error {
+	c.adds++
+	return c.Repository.Add(ctx, b)
+}
+
+// F7: a reversal reads the application again under the customer's money lock. Another reversal of it commits while this
+// one waits for the lock: the re-read finds it reversed and refuses already_reversed before anything is written, so the
+// receipt's money is not given back twice and no reversal reaches the unique key. The receipt has two applications, so
+// its own bound (never more back than was applied) cannot catch a second give-back: only the re-read does.
+func TestReverseCreditApplication_ReadsTheApplicationAgainUnderTheLock(t *testing.T) {
+	t.Parallel()
+	b := newCreditBooks()
+	r := b.storedReceipt(t, b.lead, nil)
+	x, y := b.doc(creditapplication.TargetOpening, b.lead, 50_000), b.doc(creditapplication.TargetOpening, b.lead, 50_000)
+	_, err := b.applyCredit().Handle(t.Context(), b.applyCmd(creditapplication.SourceReceipt, r.ID().String(), openingLine(x, 3_000), openingLine(y, 3_000)))
+	require.NoError(t, err)
+	live, err := b.apps.ListLiveBySource(t.Context(), b.tid, r.ID().String())
+	require.NoError(t, err)
+	require.Len(t, live, 2)
+	cmd := command.ReverseCreditApplicationCommand{TenantID: b.tid, Author: b.author, ApplicationID: live[0].ID(), Reason: "wrong bill"}
+	apps := &countingApps{Repository: b.apps}
+	lock := &hookedLock{fakeMoneyLock: &fakeMoneyLock{}, then: func() {
+		_, err := b.reverseApplication().Handle(t.Context(), cmd) // the racing reversal commits first
+		require.NoError(t, err)
+	}}
+
+	_, err = command.NewReverseCreditApplicationHandler(fakeUoW{}, lock, apps, b.receipts, fakeTerms{days: 30, offset: 330}, now,
+		func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) }).Handle(t.Context(), cmd)
+	require.ErrorIs(t, err, creditapplication.ErrAlreadyReversed)
+	require.Zero(t, apps.adds, "refused on the re-read, before the unique key could answer")
+	require.EqualValues(t, 7_000, r.OnAccountPaise(), "the money came back once")
 }

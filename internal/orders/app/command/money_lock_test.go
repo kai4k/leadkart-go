@@ -37,6 +37,21 @@ func (f *fakeMoneyLock) LockMoneyOfMany(_ context.Context, _ tenant.ID, leads []
 	return nil
 }
 
+// hookedLock is a money lock that runs then once, the moment a handler takes it: the commit of another writer this one
+// queued behind on the customer's money lock.
+type hookedLock struct {
+	*fakeMoneyLock
+	then func()
+}
+
+func (l *hookedLock) LockMoney(ctx context.Context, tid tenant.ID, lead string) error {
+	if then := l.then; then != nil {
+		l.then = nil
+		then()
+	}
+	return l.fakeMoneyLock.LockMoney(ctx, tid, lead)
+}
+
 // noOrderLocks is an order repository a money write may read but never lock: a row lock of an order under the
 // customer's money lock is the wait the lock rules forbid (R3).
 type noOrderLocks struct {
