@@ -73,9 +73,12 @@ AND    r.cancelled_at IS NULL;
 
 -- name: GetReceiptsByIDs :many
 -- A handful of receipts by primary key in one read (an order's earmarked receipts on the order read), in id order,
--- unlocked.
+-- unlocked: one probe of the key (tenant_id, id) per asked id (`LIMIT 1`: exact, the key is unique), a distinct list. Written as `id = ANY($2)`, a generic
+-- plan walked a customer index of the company with the ids as an index filter.
 SELECT sqlc.embed(r)
-FROM   orders.receipts r
-WHERE  r.tenant_id = sqlc.arg('tenant_id')
-AND    r.id = ANY(sqlc.arg('ids')::uuid[])
+FROM   unnest(sqlc.arg('ids')::uuid[]) AS x(id)
+CROSS  JOIN LATERAL (SELECT k.id FROM orders.receipts k
+                     WHERE  k.tenant_id = sqlc.arg('tenant_id') AND k.id = x.id
+                     LIMIT  1) hit
+JOIN   orders.receipts r ON r.tenant_id = sqlc.arg('tenant_id') AND r.id = hit.id
 ORDER  BY r.id;

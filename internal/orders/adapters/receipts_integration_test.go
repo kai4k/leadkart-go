@@ -176,6 +176,16 @@ func TestReceiptRepo_RoundTripAndDuplicateReference(t *testing.T) {
 	cancels := ordersOutboxOf[integrationevents.ReceiptCancelledV1](t, b.tid)
 	require.Len(t, cancels, 1)
 	require.Equal(t, o.ID().String(), cancels[0].OrderID)
+
+	// a cancelled receipt frees its reference (one live receipt per reference): record it again; a repeat while it is live is refused
+	first := b.newReceipt(lead, func(in *receipt.NewInput) { in.Reference = "UTR-2" })
+	b.addReceipt(first)
+	b.updateReceipt(first, func(r *receipt.Receipt) error { return r.Cancel("keyed twice", canceller, nowUTC().Add(time.Hour)) })
+	again := b.newReceipt(lead, func(in *receipt.NewInput) { in.Reference = "UTR-2" })
+	b.addReceipt(again)
+	require.ErrorIs(t, b.underMoneyLock(lead, func(ctx context.Context) error {
+		return b.receipts().Add(ctx, b.newReceipt(lead, func(in *receipt.NewInput) { in.Reference = "UTR-2" }))
+	}), receipt.ErrDuplicateReference)
 }
 
 // The earmark reads walk idx_orders_receipts_order_earmarked: an order's receipts still earmarked are the pending and
@@ -257,6 +267,20 @@ func TestReceiptRepo_EarmarkedReadsUseTheirIndex(t *testing.T) {
 				}
 			})
 		}
+	}
+
+	// the id-list read probes the primary key (tenant_id, id) once per id: no Seq Scan, no Sort beyond the id order of a handful
+	byIDs := pgtest.ShippedStatement(t, "sql/receipts.sql", "GetReceiptsByIDs")
+	probeIDs := []string{uuid.NewString(), uuid.NewString()}
+	for mode, plan := range byIDs.PlanBoth(t, ordersPool(t), tid, byIDs.Args(t, nil, map[string]any{"tenant_id": tid, "ids": probeIDs})...) {
+		what := "GetReceiptsByIDs " + mode
+		require.Equal(t, []string{"receipts_pkey"}, pgtest.IndexNames(plan), "%s reads another index:\n%s", what, plan)
+		pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+			require.NotEqual(t, "Seq Scan", n.NodeType, "%s: Seq Scan of %s:\n%s", what, n.Relation, plan)
+			if n.IndexName != "" {
+				require.Regexp(t, `\btenant_id = `, n.IndexCond, "%s walks the key without fixing tenant_id:\n%s", what, plan)
+			}
+		})
 	}
 }
 

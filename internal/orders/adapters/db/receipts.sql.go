@@ -133,15 +133,17 @@ func (q *Queries) GetReceiptForUpdate(ctx context.Context, arg GetReceiptForUpda
 
 const getReceiptsByIDs = `-- name: GetReceiptsByIDs :many
 SELECT r.id, r.tenant_id, r.number_seq, r.customer_lead_id, r.amount_paise, r.method, r.from_order_id, r.reference, r.received_on, r.notes, r.on_account_paise, r.refunded_paise, r.order_id, r.earmark, r.earmark_reason, r.version, r.created_at, r.created_by_membership_id, r.cancelled_at, r.cancel_reason, r.cancelled_by_membership_id, r.cancelled_by_operator_person_id
-FROM   orders.receipts r
-WHERE  r.tenant_id = $1
-AND    r.id = ANY($2::uuid[])
+FROM   unnest($1::uuid[]) AS x(id)
+CROSS  JOIN LATERAL (SELECT k.id FROM orders.receipts k
+                     WHERE  k.tenant_id = $2 AND k.id = x.id
+                     LIMIT  1) hit
+JOIN   orders.receipts r ON r.tenant_id = $2 AND r.id = hit.id
 ORDER  BY r.id
 `
 
 type GetReceiptsByIDsParams struct {
-	TenantID pgtype.UUID
 	Ids      []pgtype.UUID
+	TenantID pgtype.UUID
 }
 
 type GetReceiptsByIDsRow struct {
@@ -149,9 +151,10 @@ type GetReceiptsByIDsRow struct {
 }
 
 // A handful of receipts by primary key in one read (an order's earmarked receipts on the order read), in id order,
-// unlocked.
+// unlocked: one probe of the key (tenant_id, id) per asked id (`LIMIT 1`: exact, the key is unique), a distinct list. Written as `id = ANY($2)`, a generic
+// plan walked a customer index of the company with the ids as an index filter.
 func (q *Queries) GetReceiptsByIDs(ctx context.Context, arg GetReceiptsByIDsParams) ([]GetReceiptsByIDsRow, error) {
-	rows, err := q.db.Query(ctx, getReceiptsByIDs, arg.TenantID, arg.Ids)
+	rows, err := q.db.Query(ctx, getReceiptsByIDs, arg.Ids, arg.TenantID)
 	if err != nil {
 		return nil, err
 	}
