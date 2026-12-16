@@ -478,12 +478,13 @@ func TestOrderMoneyReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T)
 		          now() - (g || ' minutes')::interval, gen_random_uuid()
 		   FROM generate_series(0, 89999) g`,
 		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id,
-		        cheque_id, cheque_presentation, external_reference)
+		        cheque_id, cheque_presentation, external_reference, customer_lead_id)
 		   SELECT md5($1::text || 'pay' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'ord' || (g % 30000))::uuid,
 		          CASE WHEN g % 33 = 0 THEN 'cheque_return' WHEN g % 7 = 0 AND g % 3 <> 0 THEN 'refund' ELSE 'full' END,
 		          CASE WHEN g % 3 = 0 THEN 'cheque' ELSE 'neft' END, 100, now() - (g || ' minutes')::interval, now(), gen_random_uuid(),
 		          CASE WHEN g % 3 = 0 THEN md5($1::text || 'pchq' || (g / 33))::uuid END, CASE WHEN g % 3 = 0 THEN 1 END,
-		          CASE WHEN g % 3 <> 0 AND g % 2 = 0 THEN 'UTR-' || g ELSE '' END
+		          CASE WHEN g % 3 <> 0 AND g % 2 = 0 THEN 'UTR-' || g ELSE '' END,
+		          md5($1::text || 'c' || ((g % 30000) % 400))::uuid
 		   FROM generate_series(0, 59999) g`,
 		`INSERT INTO orders.credit_applications (id, tenant_id, party_id, source_kind, source_id, target_kind, target_id, amount_paise, applied_on,
 		        created_at, created_by_membership_id)

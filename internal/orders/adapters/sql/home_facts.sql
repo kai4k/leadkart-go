@@ -120,6 +120,9 @@ LIMIT  sqlc.arg('row_limit');
 -- day_zero is the first instant of the business day received_on_from, and a payment's day is the whole days
 -- since it (a fixed UTC offset has 24-hour days); a receipt's day is its date less received_on_from. No timestamptz is
 -- cast to a date, so the database session's TimeZone never matters (review RG1-I5).
+-- The receipts arm sums each day inside the arm (fix round, review M1): a walk of idx_orders_receipts_tenant_received
+-- feeds that grouping in index order with no Sort, which keeps a generic plan off idx_orders_receipts_customer_received
+-- (both partial on cancelled_at IS NULL and tenant-led); the reader plans it as any other read.
 SELECT x.day_index, sum(x.paise)::bigint AS paise
 FROM (
     SELECT (floor(extract(epoch FROM (p.received_at - sqlc.arg('day_zero')::timestamptz)) / 86400))::int AS day_index,
@@ -184,22 +187,22 @@ ORDER  BY x.day_index DESC, x.at DESC, x.id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeRecentPaymentsOfLeads :many
--- The same list for a restricted scope: for each of the caller's customer leads, its newest row_limit payments (its
--- orders through idx_orders_orders_tenant_lead_created and their payments through
--- idx_orders_payments_tenant_order_received) and its newest row_limit receipts (idx_orders_receipts_customer_received,
--- walked in the list's order: received_on, created_at, id, newest first); then the newest row_limit of those, in the
--- one order HomeRecentPayments uses (F28). Per lead, so the planner can never trade it for a walk of the company's
--- newest money filtered row by row (review RG1-I3): the cost is bounded by the scope's own orders and receipts.
+-- The same list for a restricted scope: for each of the caller's customer leads, its newest row_limit payments
+-- (idx_orders_payments_customer_received: a payment names its order's customer, migration 20261215010015) and its newest
+-- row_limit receipts (idx_orders_receipts_customer_received), each walked in the list's order (newest first) and stopped
+-- at its LIMIT (fix round, review M6: the payments arm once read each lead's orders and all their payments, and sorted
+-- them); then the newest row_limit of those, in the one order HomeRecentPayments uses (F28). Per lead, so the planner
+-- can never trade it for a walk of the company's newest money filtered row by row (review RG1-I3): the cost is
+-- 2 x row_limit rows a lead, never a lead's history.
 SELECT x.id, x.customer_lead_id, x.amount_paise, x.day_index, x.at
 FROM   unnest(sqlc.arg('lead_ids')::uuid[]) AS l(id)
 CROSS  JOIN LATERAL (
-    (SELECT p.id, o.customer_lead_id, p.amount_paise,
+    (SELECT p.id, p.customer_lead_id, p.amount_paise,
             (floor(extract(epoch FROM (p.received_at - sqlc.arg('day_zero')::timestamptz)) / 86400))::int AS day_index,
             p.received_at AS at
-     FROM   orders.orders o
-     JOIN   orders.payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
-     WHERE  o.tenant_id = sqlc.arg('tenant_id')
-     AND    o.customer_lead_id = l.id
+     FROM   orders.payments p
+     WHERE  p.tenant_id = sqlc.arg('tenant_id')
+     AND    p.customer_lead_id = l.id
      AND    p.kind NOT IN ('refund', 'cheque_return', 'transfer_out')
      ORDER  BY p.received_at DESC, p.id DESC
      LIMIT  sqlc.arg('row_limit'))

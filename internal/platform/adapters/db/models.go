@@ -1201,6 +1201,7 @@ type OrdersPayment struct {
 	RecordedByMembershipID pgtype.UUID
 	ChequeID               pgtype.UUID
 	ChequePresentation     *int32
+	CustomerLeadID         pgtype.UUID
 }
 
 type OrdersPaymentReminderLog struct {

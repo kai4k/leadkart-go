@@ -106,8 +106,8 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		   FROM orders.invoices i JOIN orders.orders x ON x.tenant_id = i.tenant_id AND x.id = i.order_id
 		   JOIN perf_products pr ON pr.rn = 1 + (x.number_seq % 300)
 		   WHERE i.tenant_id = $1::uuid`,
-		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id)
-		   SELECT gen_random_uuid(), $1::uuid, x.id, 'full', 'upi', x.grand_total_paise, x.completed_at, x.completed_at, $2::uuid
+		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id, customer_lead_id)
+		   SELECT gen_random_uuid(), $1::uuid, x.id, 'full', 'upi', x.grand_total_paise, x.completed_at, x.completed_at, $2::uuid, x.customer_lead_id
 		   FROM orders.orders x WHERE x.tenant_id = $1::uuid AND x.state = 'complete' AND x.completed_at IS NOT NULL
 		   AND (extract(epoch FROM x.created_at)::bigint / 1500) % 7 <> 0`,
 		`INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise, credited_paise, outstanding_paise, created_by_membership_id, due_on)

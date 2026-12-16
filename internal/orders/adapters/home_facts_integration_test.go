@@ -294,8 +294,8 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		 SELECT i.tenant_id, i.id, 0, 'invoice', o.seller_membership_id, o.customer_lead_id, md5('gp' || (o.number_seq % 300))::uuid, i.issued_at, o.subtotal_paise, 10, md5('gm')::uuid
 		 FROM orders.invoices i JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
 		 WHERE i.tenant_id = $1::uuid OR i.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)`,
-		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id)
-		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'full', 'upi', o.grand_total_paise, o.completed_at, o.completed_at, md5('gm')::uuid
+		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id, customer_lead_id)
+		 SELECT gen_random_uuid(), o.tenant_id, o.id, 'full', 'upi', o.grand_total_paise, o.completed_at, o.completed_at, md5('gm')::uuid, o.customer_lead_id
 		 FROM orders.orders o WHERE (o.tenant_id = $1::uuid OR o.tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k))
 		   AND o.state = 'complete' AND o.number_seq % 7 <> 0`,
 		// plan 2 Task 11: receipts at the volume a company records them (fix round, review M1: a receipt for every seventh
@@ -351,17 +351,6 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		require.NoError(t, err)
 	}
 	pgtest.SeedTail(t, owner, tail, tailed...)
-}
-
-// planIndexes lists the indexes a JSON plan reads (for a failure message).
-func planIndexes(plan string) []string {
-	var out []string
-	for _, line := range strings.Split(plan, "\n") {
-		if _, after, ok := strings.Cut(line, `"Index Name": "`); ok {
-			out = append(out, strings.TrimSuffix(strings.TrimSpace(after), `",`))
-		}
-	}
-	return out
 }
 
 // The Home statements as the application runs them, under RLS: the month count and the
@@ -436,9 +425,6 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		generic    []string // the generic plan's indexes, when they differ from the custom plan's
 		restricted bool     // planned with the rep's scope
 		noSort     bool
-		// joins: the statement also reads the rows its payments name, by their keys, so its own
-		// indexes must be among those it reads; every other statement reads exactly its own
-		joins bool
 		// scopeBound: what the custom plan of a scope must also fix in every index condition
 		scopeBound string
 		// orderedArms: indexes an arm walks in the list's order under its own LIMIT (the scan's parent is the Limit: no
@@ -480,9 +466,11 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		// under its LIMIT, then one sort of at most 2 x row_limit rows; a payment's order is a key probe
 		"HomeRecentPayments": {{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received", "orders_pkey"},
 			orderedArms: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received"}, boundedSort: true}},
-		// a scope: per lead, its receipts walked in the list's order (idx_orders_receipts_customer_received)
-		"HomeRecentPaymentsOfLeads": {{indexes: []string{"idx_orders_orders_tenant_lead_created", "idx_orders_payments_tenant_order_received", "idx_orders_receipts_customer_received"},
-			restricted: true, joins: true, orderedArms: []string{"idx_orders_receipts_customer_received"}}},
+		// a scope: per lead, its newest payments and its newest receipts, each walked in the list's order under its LIMIT
+		// (fix round, review M6: the payments arm read and sorted each lead's whole payment history through its orders),
+		// then one sort of what those LIMITs bounded; exactly these indexes, in both plan modes
+		"HomeRecentPaymentsOfLeads": {{indexes: []string{"idx_orders_payments_customer_received", "idx_orders_receipts_customer_received"}, restricted: true,
+			orderedArms: []string{"idx_orders_payments_customer_received", "idx_orders_receipts_customer_received"}, boundedSort: true}},
 		"HomeTopProducts":   {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
 		"HomeSalesBySeller": {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
 		// bill-wise, at the stored outstanding (plan 2 Task 11): the open rows alone
@@ -552,13 +540,7 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 				if mode == "generic" && g.generic != nil {
 					want = g.generic
 				}
-				if g.joins {
-					for _, index := range want {
-						require.Contains(t, got, `"Index Name": "`+index+`"`, "%s does not use %s (it uses %v):\n%s", what, index, planIndexes(got), got)
-					}
-				} else {
-					require.Equal(t, slices.Sorted(slices.Values(want)), pgtest.IndexNames(got), "%s reads other indexes than its own:\n%s", what, got)
-				}
+				require.Equal(t, slices.Sorted(slices.Values(want)), pgtest.IndexNames(got), "%s reads other indexes than its own:\n%s", what, got)
 				if bounded[name] {
 					pgtest.ParsePlan(t, got).Walk(func(n pgtest.PlanNode) {
 						if n.IndexName == "" {
