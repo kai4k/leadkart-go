@@ -313,3 +313,19 @@ func TestRecordReceipt_DateInTheFuture(t *testing.T) {
 	_, err = b.recordReceipt().Handle(t.Context(), cmd)
 	require.NoError(t, err)
 }
+
+// A bill of another customer is refused from the unlocked read, before a duplicate reference (which only the receipt's
+// insert finds, after the number): the line's refusal, no lock, no number.
+func TestRecordReceipt_AnotherCustomersBillOutranksADuplicateReference(t *testing.T) {
+	t.Parallel()
+	b := newCreditBooks()
+	b.storedReceipt(t, b.lead, func(in *receipt.NewInput) { in.Reference = "UTR-1" })
+	cmd := b.receiptCmd(invoiceLine(b.doc(creditapplication.TargetInvoice, uuid.NewString(), 9_000), 1_000))
+	_, err := b.recordReceipt().Handle(t.Context(), cmd)
+	require.ErrorIs(t, err, creditapplication.ErrNotSameParty)
+	require.NotErrorIs(t, err, receipt.ErrDuplicateReference)
+	require.Len(t, b.receipts.Receipts, 1, "only the stored one")
+	require.Zero(t, b.apps.Batches)
+	require.Empty(t, b.money.locked, "decided before the money lock")
+	b.requireNoNumberTaken(t)
+}

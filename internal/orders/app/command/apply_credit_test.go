@@ -418,3 +418,51 @@ func TestRecordReceipt_AnInvoiceStillOpening(t *testing.T) {
 	require.Empty(t, b.receipts.Receipts)
 	b.requireNoNumberTaken(t)
 }
+
+// A target's refusal decided by an immutable fact (not there, another customer's) outranks every refusal of the
+// source's state and every later line: it is answered from the unlocked read, so no money lock is taken.
+func TestApplyCredit_ImmutableFactRefusalsComeFirst(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		cmd  func(t *testing.T, b *creditBooks, other string) command.ApplyCreditCommand
+		want error
+	}{
+		"a cancelled receipt, another customer's bill": {
+			cmd: func(t *testing.T, b *creditBooks, other string) command.ApplyCreditCommand {
+				rc := b.storedReceipt(t, b.lead, nil)
+				require.NoError(t, rc.Cancel("entered twice", b.author, now()))
+				return b.applyCmd(creditapplication.SourceReceipt, rc.ID().String(), invoiceLine(b.doc(creditapplication.TargetInvoice, other, 9_000), 1_000))
+			},
+			want: creditapplication.ErrNotSameParty,
+		},
+		"a sum over the credit, a missing bill": {
+			cmd: func(t *testing.T, b *creditBooks, _ string) command.ApplyCreditCommand {
+				rc := b.storedReceipt(t, b.lead, nil)
+				return b.applyCmd(creditapplication.SourceReceipt, rc.ID().String(),
+					invoiceLine(b.doc(creditapplication.TargetInvoice, b.lead, 99_000), 10_001), invoiceLine(uuid.NewString(), 1))
+			},
+			want: creditapplication.ErrNotFound,
+		},
+		"a source dated after the day applied, another customer's bill": {
+			cmd: func(t *testing.T, b *creditBooks, other string) command.ApplyCreditCommand {
+				rc := b.storedReceipt(t, b.lead, func(in *receipt.NewInput) { in.ReceivedOn = day("2026-05-31") })
+				cmd := b.applyCmd(creditapplication.SourceReceipt, rc.ID().String(), invoiceLine(b.doc(creditapplication.TargetInvoice, other, 9_000), 1_000))
+				cmd.AppliedOn = day("2026-05-25")
+				return cmd
+			},
+			want: creditapplication.ErrNotSameParty,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newCreditBooks()
+			_, err := b.applyCredit().Handle(t.Context(), tc.cmd(t, b, uuid.NewString()))
+			require.ErrorIs(t, err, tc.want)
+			var le *settlement.LineError
+			require.ErrorAs(t, err, &le, "the line's refusal, not the source's")
+			require.Equal(t, "target_id", le.Field)
+			require.Empty(t, b.money.locked, "decided before the money lock")
+			require.Zero(t, b.apps.Batches)
+		})
+	}
+}
