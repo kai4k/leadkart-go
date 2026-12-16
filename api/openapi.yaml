@@ -15110,7 +15110,7 @@ components:
                 days_left: { type: integer }
             recent_activity:
               type: object
-              description: 'Owner, `orders.payments.read` (the payments list''s own permission). The two newest payments received (`kind` `payment_received`), inside the caller''s orders scope; other kinds are not produced yet.'
+              description: 'Owner, `orders.payments.read` (the payments list''s own permission). The two newest payments received (`kind` `payment_received`), inside the caller''s orders scope: receipts (not cancelled, not an order transfer) and payments on an order (cleared cheque money, hand payments; not a refund, a returned cheque or a transfer out), in one order, newest business day first; an item''s `id` is the receipt''s or the payment''s id. Other kinds are not produced yet.'
               required: [items]
               properties:
                 items:
@@ -15200,7 +15200,7 @@ components:
                       temperature: { type: string }
             collections:
               type: object
-              description: 'Accounts, `orders.payments.read`. Seven business days, oldest first, what came in per day (refunds are not collections).'
+              description: 'Accounts, `orders.payments.read`. Seven business days, oldest first, what came in per day: receipts (not cancelled) on the day received, and payments on an order (cleared cheque money on the day the bank took it, hand payments on the day received), less a cheque that came back. Order refunds, advance refunds and an order transfer (its `transfer_out` payment and `order_transfer` receipt: money already counted once) are not collections.'
               required: [today_paise, week_paise, days]
               properties:
                 today_paise: { type: integer, format: int64 }

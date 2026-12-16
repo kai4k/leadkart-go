@@ -4,16 +4,17 @@
 // from the sum of its open bills. An on-account receipt (money the customer paid that the old books
 // never set against a bill) is a third kind: a credit on its account, never a bill, never paid.
 //
-// It counts like an invoice in receivables, ageing, the customer's balance and the credit exposure,
-// and it takes receipts (payments, never cheque allocations: ruling 17). A negative open amount is an
-// opening credit, an advance the customer paid: it nets the balance and the exposure and is never aged.
-// No receipt is ever allocated from it to a bill (ruling 16), but on the read side it covers the
-// customer's open opening bills, oldest due first, in the ageing, overdue and due-alert reads (preflight
-// m16), and an on-account receipt covers them the same way. The supplier side differs on purpose: an
-// opening payable's credit stays on account (package openingpayable).
+// It counts like an invoice in receivables, ageing, the customer's balance and the credit exposure. It is
+// settled only by credit applications (apply-credit spec, plan 2): a receipt, an opening credit or an overpaid
+// invoice of the same customer applied to it; it never takes a payment of its own. A negative open amount is an
+// opening credit, an advance the customer paid, and an on-account receipt is one too: each is credit to apply
+// (it nets the customer's balance, is never aged and is never listed as owed) and a source of applications. A
+// credit covers a bill only once it is applied to it; until then every bill ages and is alerted whole. The
+// supplier side keeps the same rule for opening payables (package openingpayable).
 //
-// Immutable after [New]: a released bill keeps its imported values. What is still owed is the
-// receivables projection's (open less net payments), never a field of this aggregate.
+// Immutable after [New]: a released bill keeps its imported values. What is still owed is the receivables
+// projection's stored settlement (open less the credit applied to it, plus its own credit applied to other
+// bills), never a field of this aggregate.
 package openingreceivable
 
 import (

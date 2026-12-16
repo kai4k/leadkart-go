@@ -121,7 +121,7 @@ func TestReceivables_OpeningBillAgesLikeAnInvoice(t *testing.T) {
 // An opening credit (an advance received) is credit to apply: it nets the customer's balance on the accounts list
 // (open bills less the credit to apply), but is never aged or listed, and it covers no bill until it is applied: the
 // invoice ages whole, and the exposure is gross (Task 12 nets the credit to apply there).
-func TestReceivables_OpeningCreditNetsTheBalanceAndExposureButIsNotAged(t *testing.T) {
+func TestReceivables_OpeningCreditNetsTheBalanceButNotTheExposureAndIsNotAged(t *testing.T) {
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid := tenant.ID(uuid.NewString())
