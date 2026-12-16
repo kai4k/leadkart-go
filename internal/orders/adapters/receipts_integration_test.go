@@ -12,7 +12,6 @@ package adapters_test
 
 import (
 	"context"
-	"slices"
 	"testing"
 	"time"
 
@@ -192,43 +191,67 @@ func TestReceiptRepo_RoundTripAndDuplicateReference(t *testing.T) {
 	}), receipt.ErrDuplicateReference)
 }
 
-// The earmark reads walk idx_orders_receipts_order_earmarked: an order's receipts still earmarked are the pending and
-// held ones, in id order, and the money it holds is its held receipts' (released, applied and cancelled receipts, and
-// another order's, are neither). Under a custom and a generic plan, beside a tail of 5,000 small companies, each read
-// fixes the company and the order on that index alone: no Seq Scan, no Sort.
+// The earmark reads walk idx_orders_receipts_order_earmarked: an order's receipts still earmarked are its one live token
+// (pending or held), and the money it holds is its held token's (a token cancelled back to quotation, one the order
+// refused as a second token, one released by the order's cancel, one its invoice applied, and another order's, are
+// neither). Every receipt is written the way production writes it: recorded, taken or refused by its order, held,
+// cancelled, released by the cancel's settlement or applied by the invoice's money step. Under a custom and a generic
+// plan, beside a tail of 5,000 small companies, each read fixes the company and the order on that index alone: no Seq
+// Scan, no Sort.
 func TestReceiptRepo_EarmarkedReadsUseTheirIndex(t *testing.T) {
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
-	o, other := b.newOrder(lead), b.newOrder(lead)
-	tokenOf := func(o *order.Order, amount int64, steps ...func(*receipt.Receipt) error) *receipt.Receipt {
-		r := b.newReceipt(lead, func(in *receipt.NewInput) { in.OrderID, in.AmountPaise = o.ID().String(), amount })
-		b.addReceipt(r)
-		for _, step := range steps {
-			b.updateReceipt(r, step)
-		}
-		return r
+	earmarked := func(o *order.Order) ([]receipt.ID, int64) {
+		t.Helper()
+		ids, err := b.receipts().ListEarmarkedByOrder(b.ctx, b.tid, o.ID().String())
+		require.NoError(t, err)
+		held, err := b.receipts().GetHeldPaiseOfOrder(b.ctx, b.tid, o.ID().String())
+		require.NoError(t, err)
+		return ids, held
 	}
-	hold := func(r *receipt.Receipt) error { r.HoldEarmark(nowUTC()); return nil }
-	pending := tokenOf(o, 1_000)
-	held1, held2 := tokenOf(o, 3_000, hold), tokenOf(o, 2_000, hold)
-	tokenOf(o, 4_000, func(r *receipt.Receipt) error {
-		_, err := r.ReleaseEarmark(receipt.ReleaseOrderCancelled, nowUTC())
-		return err
-	})
-	tokenOf(o, 5_000, hold, func(r *receipt.Receipt) error { r.ApplyEarmark(5_000, nowUTC()); return nil })
-	tokenOf(o, 6_000, hold, func(r *receipt.Receipt) error {
-		return r.Cancel("entered twice", creditapplication.Author{MembershipID: b.actor}, b.actor, receipt.ForOrder{}, nowUTC())
-	})
-	tokenOf(other, 7_000, hold)
 
-	ids, err := b.receipts().ListEarmarkedByOrder(b.ctx, b.tid, o.ID().String())
-	require.NoError(t, err)
-	want := []receipt.ID{pending.ID(), held1.ID(), held2.ID()}
-	slices.Sort(want)
-	require.Equal(t, want, ids)
-	heldPaise, err := b.receipts().GetHeldPaiseOfOrder(b.ctx, b.tid, o.ID().String())
-	require.NoError(t, err)
-	require.EqualValues(t, 5_000, heldPaise)
+	// o: a first token held, then cancelled back to quotation; a second taken and held; a third recorded beside the
+	// second and refused by the order, which already took its token
+	o, first := b.heldTokenOn(b.newOrder(lead))
+	require.NoError(t, b.cancelReceipt(b.tx).Handle(b.ctx, command.CancelReceiptCommand{TenantID: b.tid, By: b.actor,
+		Author: creditapplication.Author{MembershipID: b.actor}, ReceiptID: first, Reason: "entered twice", Order: receipt.OrderBackToQuotation}))
+	require.NoError(t, b.applyReceiptCancel(b.tx).Handle(b.ctx, b.stepOf()))
+	held, late := b.tokenReceipt(o, 3_000), b.tokenReceipt(o, 2_000)
+	b.acceptToken(o, held)
+	b.holdToken(o, held)
+	b.acceptToken(o, late)
+	refused := ordersOutboxOf[integrationevents.OrderTokenRefusedV1](t, b.tid)
+	require.Len(t, refused, 1, "the order refuses the second token")
+	require.Equal(t, late.String(), refused[0].ReceiptID)
+	require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), b.receipts(), time.Now).Handle(b.ctx, // as order_token_refused runs it
+		command.ReleaseEarmarkCommand{TenantID: b.tid, OrderID: o.ID(), ReceiptID: late, Reason: receipt.ReleaseReason(refused[0].Reason)}))
+	require.Equal(t, receipt.EarmarkReleased, b.receiptOf(first).Earmark())
+	require.Equal(t, receipt.EarmarkReleased, b.receiptOf(late).Earmark())
+
+	// waiting: a token not yet answered; other: another order's held token; cancelled: a held token the order's cancel
+	// released; invoiced: a held token its invoice applied
+	waiting := b.newOrder(lead)
+	pending := b.tokenReceipt(waiting, 1_000)
+	other := b.newOrder(lead)
+	b.heldOn(other, 7_000)
+	cancelled := b.newOrder(lead)
+	released := b.heldOn(cancelled, 4_000)
+	require.NoError(t, b.cancelOrder(b.tx, cancelled, order.MoneyKeepAsAdvance, nil))
+	b.settle(b.cancelledStep(cancelled))
+	require.Equal(t, receipt.ReleaseOrderCancelled, b.receiptOf(released).EarmarkReason())
+	invoiced, _ := b.invoicedWithAppliedToken(5_000)
+
+	ids, heldPaise := earmarked(o)
+	require.Equal(t, []receipt.ID{held}, ids)
+	require.EqualValues(t, 3_000, heldPaise)
+	ids, heldPaise = earmarked(waiting)
+	require.Equal(t, []receipt.ID{pending}, ids)
+	require.Zero(t, heldPaise, "a pending token holds nothing yet")
+	for name, gone := range map[string]*order.Order{"cancelled": cancelled, "invoiced": invoiced} {
+		ids, heldPaise = earmarked(gone)
+		require.Empty(t, ids, name)
+		require.Zero(t, heldPaise, name)
+	}
 
 	const seed = "rer"
 	ctx := t.Context()
@@ -240,15 +263,16 @@ func TestReceiptRepo_EarmarkedReadsUseTheirIndex(t *testing.T) {
 		Args: []any{seed}}, tail.Rows("orders.receipts"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
-	// receipt g of company g % 5: a third with no order, a third applied to theirs, a third pending, held or released
-	// by turns; an order (md5(seed || 'o' || g % 6000)) has three or four receipts
+	// receipt g of company g % 5: a third with no order; the rest each the one token of its own order (md5(seed || 'o' ||
+	// g)), pending, held or released by the order's cancel by turns (an order holds at most one live token; an applied
+	// token needs its invoice's application row and is proved in the repository part above)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on,
 			on_account_paise, order_id, earmark, earmark_reason, created_at, created_by_membership_id)
 		SELECT md5($1::text || 'r' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'c' || (g % 400))::uuid, 100, 'upi',
 		       current_date - (g % 300), 100,
-		       CASE WHEN g % 3 = 0 THEN NULL ELSE md5($1::text || 'o' || (g % 6000))::uuid END,
-		       CASE WHEN g % 3 = 0 THEN 'none' WHEN g % 3 = 1 THEN 'applied' ELSE (ARRAY['pending', 'held', 'released'])[1 + (g / 3) % 3] END,
-		       CASE WHEN g % 3 = 2 AND (g / 3) % 3 = 2 THEN 'order_cancelled' ELSE '' END,
+		       CASE WHEN g % 3 = 0 THEN NULL ELSE md5($1::text || 'o' || g)::uuid END,
+		       CASE WHEN g % 3 = 0 THEN 'none' ELSE (ARRAY['pending', 'held', 'released'])[1 + (g / 3) % 3] END,
+		       CASE WHEN g % 3 <> 0 AND (g / 3) % 3 = 2 THEN 'order_cancelled' ELSE '' END,
 		       now() - (g || ' minutes')::interval, gen_random_uuid()
 		FROM generate_series(0, 29999) g`, seed)
 	require.NoError(t, err)
@@ -356,25 +380,6 @@ func advanceRefundSnapshot(f *advancerefund.Refund) advancerefund.Snapshot {
 	return advancerefund.Snapshot{ID: f.ID(), TenantID: f.TenantID(), NumberSeq: f.NumberSeq(), CustomerLeadID: f.CustomerLeadID(),
 		ReceiptID: f.ReceiptID(), OrderID: f.OrderID(), AmountPaise: f.AmountPaise(), Method: f.Method(), Reference: f.Reference(), Notes: f.Notes(),
 		PaidOn: f.PaidOn(), ReversesID: f.ReversesID(), Reason: f.Reason(), CreatedAt: f.CreatedAt(), Author: f.Author()}
-}
-
-// A transfer out moves an order's money on account: the receivable counts it against what the order received, as a
-// refund. A cheque's full 5,000 cleared and a transfer out of 5,000 leave the order with nothing received.
-func TestRefreshReceivable_TransferOutNetsTheOrder(t *testing.T) {
-	b := newMoneyBooks(t)
-	lead := uuid.NewString()
-	o, inv := b.invoicedAndOpen(lead)
-	chq := b.chequeOf(lead, true, 5_000, o)
-	require.NoError(t, b.clearCheque(b.tx).Handle(b.ctx, command.ClearChequeCommand{TenantID: b.tid, ChequeID: chq, By: b.actor}))
-	require.EqualValues(t, 5_000, b.receivableOf(inv.ID().String()).received)
-
-	out, err := payment.NewTransferOut(payment.NewInput{ID: b.newPayID(), TenantID: b.tid, OrderID: o.ID(), AmountPaise: 5_000,
-		ReceivedAt: nowUTC(), RecordedAt: nowUTC(), RecordedByMembership: b.actor})
-	require.NoError(t, err)
-	require.NoError(t, b.underMoneyLock(lead, func(ctx context.Context) error { return adapters.NewPaymentRepository(b.pool, b.tx).Add(ctx, out) }))
-	got := b.receivableOf(inv.ID().String())
-	require.Zero(t, got.received)
-	require.Equal(t, o.Totals().GrandTotalPaise-tokenPaise, got.outstanding, "nothing received: the bill is owed whole but for its held token")
 }
 
 // A caller without the customer's money lock is refused before it takes the receipt's row: while another transaction

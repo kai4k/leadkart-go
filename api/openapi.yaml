@@ -6274,6 +6274,9 @@ paths:
     post:
       tags: [orders]
       summary: Reject a quotation (with reason)
+      description: |
+        A quotation outside the caller's lead scope is 404 `quotation_not_found` before any check of the body but its JSON
+        (a missing `reason`, 400 `reason_required`, included).
       parameters:
         - { $ref: '#/components/parameters/QuotationId' }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -8138,8 +8141,9 @@ paths:
         cancel's settlement (by `orders.order_cancelled.v1`); the order's `cancellation` shows it pending, then
         settled (with `kept_paise` / `refunded_paise`) or failed (with `failure_reason`: the invoice is still reversed and
         the receipts released, only the money choice failed: act by hand).
-        An order outside the caller's lead scope is 404 `order_not_found` before a malformed `refund.refunded_on` (400
-        `invalid_date`) and any 409 or 422.
+        An order outside the caller's lead scope is 404 `order_not_found` before any check of the body but its JSON (a
+        missing `reason`, 400 `reason_required`; a refund without `orders.payments.record`, 403; a malformed
+        `refund.refunded_on`, 400 `invalid_date`) and any 409 or 422.
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
         - { $ref: '#/components/parameters/XCommandId' }

@@ -75,6 +75,8 @@ func TestE2E_OrdersWrites_OutsideTheScopeAre404AndNeverRun(t *testing.T) {
 		{"revise", quote("revise"), ordersports.ReviseQuotationRequest{Items: ordersSampleItems(t, f, owner.AccessToken)}, unknownQuote, quoteID, "quotation_not_found", nil},
 		{"approve", quote("approve"), nil, unknownQuote, quoteID, "quotation_not_found", nil},
 		{"reject", quote("reject"), ordersports.RejectQuotationRequest{Reason: "no"}, unknownQuote, quoteID, "quotation_not_found", nil},
+		// the scope probe answers before every body check, a missing reason (400 reason_required) included
+		{"reject without a reason", quote("reject"), ordersports.RejectQuotationRequest{}, unknownQuote, quoteID, "quotation_not_found", nil},
 		{"token receipt", func(string) string { return "/api/v1/orders/receipts" }, nil, unknownOrder, orderID, "order_not_found",
 			func(id string) any {
 				return ordersports.RecordReceiptRequest{CustomerLeadID: otherLead, AmountPaise: 100, Method: "upi",
@@ -84,6 +86,7 @@ func TestE2E_OrdersWrites_OutsideTheScopeAre404AndNeverRun(t *testing.T) {
 		{"pack", order("pack"), ordersports.PackOrderRequest{CarrierName: "c", BoxCount: 1, WeightGrams: 1}, unknownOrder, orderID, "order_not_found", nil},
 		{"invoice", order("invoice"), nil, unknownOrder, orderID, "order_not_found", nil},
 		{"cancel", order("cancel"), ordersports.CancelOrderRequest{Reason: "no"}, unknownOrder, orderID, "order_not_found", nil},
+		{"cancel without a reason", order("cancel"), ordersports.CancelOrderRequest{}, unknownOrder, orderID, "order_not_found", nil},
 		// the scope probe answers before a malformed refund date
 		{"cancel with a malformed refund date", order("cancel"), ordersports.CancelOrderRequest{Reason: "no",
 			Refund: &ordersports.RefundInstruction{Method: "upi", RefundedOn: "15-12-2026"}}, unknownOrder, orderID, "order_not_found", nil},
@@ -109,6 +112,14 @@ func TestE2E_OrdersWrites_OutsideTheScopeAre404AndNeverRun(t *testing.T) {
 				t.Errorf("out of scope %d %s differs from unknown %d %s", out.status, out.body, unknown.status, unknown.body)
 			}
 		})
+	}
+
+	// in scope, the body checks still answer: the owner (all scope) without a reason is 400 reason_required
+	for name, path := range map[string]string{"cancel": "/api/v1/orders/orders/" + orderID + "/cancel", "reject": "/api/v1/orders/quotations/" + quoteID + "/reject"} {
+		if r := f.authedJSON(t, http.MethodPost, path, owner.AccessToken, ordersports.ReasonRequest{}); r.status != http.StatusBadRequest ||
+			errorCode(t, r.body) != "reason_required" {
+			t.Errorf("%s in scope without a reason: %d %s, want 400 reason_required", name, r.status, r.body)
+		}
 	}
 
 	// nothing ran

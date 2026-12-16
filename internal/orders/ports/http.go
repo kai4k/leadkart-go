@@ -471,11 +471,12 @@ func handleRejectQuotation(log *slog.Logger, a app.Application) http.Handler {
 		if !decode(w, r, &req) {
 			return
 		}
-		if strings.TrimSpace(req.Reason) == "" {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeReasonRequired, "reason is required")
+		if !requireQuotationInScope(w, log, r, a, tid, id, "reject quotation") {
 			return
 		}
-		if !requireQuotationInScope(w, log, r, a, tid, id, "reject quotation") {
+		// every body check after the scope probe: a quotation outside the scope is told apart by nothing
+		if strings.TrimSpace(req.Reason) == "" {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeReasonRequired, "reason is required")
 			return
 		}
 		err := a.Commands.RejectQuotation.Handle(r.Context(), command.RejectQuotationCommand{
@@ -629,13 +630,17 @@ func handleCancelOrder(log *slog.Logger, a app.Application) http.Handler {
 		if !decode(w, r, &req) {
 			return
 		}
-		if strings.TrimSpace(req.Reason) == "" {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeReasonRequired, "reason is required")
-			return
-		}
 		// the operator's person when staff cancel inside the company's operator scope: the settlement's author pair
 		_, operator, ok := creditAuthor(w, r)
 		if !ok {
+			return
+		}
+		if !requireOrderInScope(w, log, r, a, tid, id, "cancel order") {
+			return
+		}
+		// every body check after the scope probe: an order outside the scope is told apart by nothing
+		if strings.TrimSpace(req.Reason) == "" {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeReasonRequired, "reason is required")
 			return
 		}
 		canRefund := authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Payments.Record)
@@ -643,10 +648,6 @@ func handleCancelOrder(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeNotPermitted, "a refund needs the right to record payments")
 			return
 		}
-		if !requireOrderInScope(w, log, r, a, tid, id, "cancel order") {
-			return
-		}
-		// after the scope probe: a malformed refund date never tells an order outside the scope apart
 		refund, ok := refundInstruction(w, req.Refund)
 		if !ok {
 			return
