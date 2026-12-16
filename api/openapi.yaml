@@ -8735,13 +8735,15 @@ paths:
         `errors{"<group>.<setting>": [<code>]}` (codes: `out_of_range`, `invalid_type`,
         `not_an_option`, `required`, `duplicate`, `too_many`, `not_in_allowed`,
         `value_required`, `value_not_allowed`, `invalid_format`, `too_long`, `in_future`,
-        `unknown_setting`, `managed_elsewhere`) or on `reason` (`required`, `too_long`,
+        `unknown_setting`, `managed_elsewhere`, `series_too_long`) or on `reason` (`required`, `too_long`,
         `invalid_characters`), `expected_version`, `changes`; nothing is changed. Changing
         `payment.advance_mode` to `percent` or `fixed` needs `payment.advance_value` in the
         same patch (`value_required`); the invoice and credit-note prefixes must differ
-        from each other and from the cancellation notes' `CN` (`duplicate`), and are a letter
-        then letters and digits (`invalid_format`) of at most 4 characters, so `PREFIX/YY-YY/NNNNN` fits
-        the 16 characters of CGST Rule 46(b) (`too_long`). The body is read strictly: an unknown key, trailing data, or a group
+        from each other, from the cancellation notes' `CN` and from every prefix the other series
+        printed this financial year (`duplicate`: a printed number is unique across the company's
+        series), and are a letter then letters and digits (`invalid_format`) of at most 4 characters, so
+        `PREFIX/YY-YY/NNNNN` fits the 16 characters of CGST Rule 46(b) (`too_long`); a new prefix under
+        which the series' next number this financial year would not fit is `series_too_long`. The body is read strictly: an unknown key, trailing data, or a group
         or setting named twice is `400 invalid_body`. Option sets and bounds: `GET` `options`.
       parameters:
         - $ref: '#/components/parameters/XCommandId'

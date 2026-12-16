@@ -117,7 +117,7 @@ func TestChangeSettings_TheScheduleModeCannotGoOffWhileAProductCarriesAClass(t *
 	repo := commercesettingstest.NewFakeRepository()
 	off := patch(t, map[string]any{"drug_schedule.mode": commercepolicy.DrugScheduleOff})
 
-	h := command.NewChangeSettingsHandler(repo, fakeUsage{scheduled: 3}, now)
+	h := command.NewChangeSettingsHandler(repo, fakeUsage{scheduled: 3}, fakeSeries{}, now)
 	_, err := h.Handle(t.Context(), command.ChangeSettingsCommand{
 		TenantID: tenantID, ExpectedVersion: 0, ActorMembershipID: member, MayManageTax: true, Reason: "retire", Changes: off,
 	})
@@ -128,7 +128,7 @@ func TestChangeSettings_TheScheduleModeCannotGoOffWhileAProductCarriesAClass(t *
 		t.Fatal("a refused change must store nothing")
 	}
 
-	free := command.NewChangeSettingsHandler(repo, fakeUsage{}, now)
+	free := command.NewChangeSettingsHandler(repo, fakeUsage{}, fakeSeries{}, now)
 	res, err := free.Handle(t.Context(), command.ChangeSettingsCommand{
 		TenantID: tenantID, ExpectedVersion: 0, ActorMembershipID: member, MayManageTax: true, Reason: "retire", Changes: off,
 	})
@@ -140,7 +140,7 @@ func TestChangeSettings_TheScheduleModeCannotGoOffWhileAProductCarriesAClass(t *
 func TestChangeSettings_TheClassListAndTheOffsetAreRegistrySettingsOrManagedElsewhere(t *testing.T) {
 	t.Parallel()
 	repo := commercesettingstest.NewFakeRepository()
-	h := command.NewChangeSettingsHandler(repo, fakeUsage{}, now)
+	h := command.NewChangeSettingsHandler(repo, fakeUsage{}, fakeSeries{}, now)
 	_, err := h.Handle(t.Context(), command.ChangeSettingsCommand{
 		TenantID: tenantID, ExpectedVersion: 0, MayManageTax: true, Reason: "x",
 		Changes: patch(t, map[string]any{"drug_schedule.classes": []any{}}),

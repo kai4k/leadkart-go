@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -339,5 +340,29 @@ func TestE2E_CompanySettings_TenantsDoNotSeeEachOther(t *testing.T) {
 	hist := csDecode[csports.ListHistoryResponse](t, f.authedJSON(t, http.MethodGet, csHistory, b.AccessToken, nil), http.StatusOK)
 	if got.Version != 0 || got.Policy.Expiry.StopMonthsBefore != 1 || len(rates.Items) != 0 || len(hist.Items) != 0 {
 		t.Fatalf("tenant B saw tenant A: v%d expiry %d rates %d history %d", got.Version, got.Policy.Expiry.StopMonthsBefore, len(rates.Items), len(hist.Items))
+	}
+}
+
+// Review m1: a printed number is unique per company across the invoice and credit-note series. A
+// prefix the invoices printed this financial year is refused for the credit notes (their serials would
+// print the same numbers again), even after the invoices moved to another prefix.
+func TestE2E_CompanySettings_APrefixTheInvoicesPrintedIsRefusedForCreditNotes(t *testing.T) {
+	// The business clock (after the fixtures' GST confirmation date of 30 October 2026) decides the
+	// financial year both of the printed numbers and of the series a prefix is judged against.
+	at := time.Date(2026, time.November, 2, 6, 30, 0, 0, time.UTC)
+	f := newE2EFixtureOnBusinessClock(t, func() time.Time { return at })
+	tok := f.registerAndLogin(t, "cs-series").AccessToken
+	invoicedOrderID(t, f, tok, "CS-SERIES") // INV/26-27/00001
+
+	cur := csDecode[csports.SettingsDto](t, f.authedJSON(t, http.MethodGet, csSettings, tok, nil), http.StatusOK)
+	moved := csDecode[csports.SettingsDto](t, f.authedJSON(t, http.MethodPatch, csSettings, tok,
+		csPatch(cur.Version, "new series name", map[string]map[string]any{"doc": {"invoice_prefix": "TAX"}})), http.StatusOK)
+	r := f.authedJSON(t, http.MethodPatch, csSettings, tok,
+		csPatch(moved.Version, "reuse the old name", map[string]map[string]any{"doc": {"credit_note_prefix": "INV"}}))
+	if r.status != http.StatusUnprocessableEntity || errorCode(t, r.body) != "validation_failed" {
+		t.Fatalf("credit-note prefix INV: %d %s", r.status, r.body)
+	}
+	if got := csFieldErrors(t, r)["doc.credit_note_prefix"]; !slices.Equal(got, []string{commercepolicy.CodeDuplicate}) {
+		t.Fatalf("errors = %v, want doc.credit_note_prefix: [duplicate]", csFieldErrors(t, r))
 	}
 }
