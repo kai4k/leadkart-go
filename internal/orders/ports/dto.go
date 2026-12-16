@@ -204,6 +204,9 @@ type OrderDto struct {
 	// cannot be confirmed until then (409 order_stock_release_pending). On the single read, the order write answers and
 	// the list row (read from the order's own row).
 	StockRelease *StockReleaseDto `json:"stock_release,omitzero"`
+	// Cancellation is a cancelled order's money and its settlement: on the single read (and the order write answers) to a
+	// caller holding orders.payments.read; absent before the cancel.
+	Cancellation *CancellationDto `json:"cancellation,omitzero"`
 	// CreditTermsDays is the credit terms the order was confirmed under; CreditOverride is set when it
 	// was confirmed past a credit hold; CreditWarnings is on a confirm answer only, when the company
 	// warns instead of blocking.
@@ -228,6 +231,18 @@ type OrderTokenDto struct {
 	Earmark      string `json:"earmark,omitzero"`
 	Applying     bool   `json:"applying"`
 	Stalled      bool   `json:"stalled"`
+}
+
+// CancellationDto is a cancelled order's money: what the person chose (none, keep_as_advance, refund) and its settlement
+// (pending; settled with what was kept as an advance and refunded; failed with why, nothing moved: the person acts by
+// hand). A pending settlement reads Stalled once it has waited past the saga's stall time; it never times out.
+type CancellationDto struct {
+	Money         string `json:"money"`
+	Settlement    string `json:"settlement"`
+	FailureReason string `json:"failure_reason,omitzero"`
+	KeptPaise     int64  `json:"kept_paise"`
+	RefundedPaise int64  `json:"refunded_paise"`
+	Stalled       bool   `json:"stalled"`
 }
 
 // StockReleaseDto is an order's wait for its stock release: asked at RequestedAt; Stalled once the answer is overdue
@@ -328,9 +343,36 @@ type InvoiceOrderResponse struct {
 	NumberDisplay string `json:"number_display"`
 }
 
-// CancelOrderRequest is the body for POST /orders/{id}/cancel.
+// CancelOrderRequest is the body for POST /orders/{id}/cancel: why, and what the money on the order does (spec
+// "Cancelling with money on it": the person decides). Money is required while money is on the order (keep_as_advance,
+// refund); Refund goes with refund only and needs orders.payments.record.
 type CancelOrderRequest struct {
-	Reason string `json:"reason"`
+	Reason string             `json:"reason"`
+	Money  string             `json:"money,omitzero"`
+	Refund *RefundInstruction `json:"refund,omitzero"`
+}
+
+// RefundInstruction is how money is paid back: a payment method (a cheque included, not order_transfer), the bank
+// reference (optional) and the day (not after the business day, not before the money came in).
+type RefundInstruction struct {
+	Method     string    `json:"method"`
+	Reference  string    `json:"reference,omitzero"`
+	RefundedOn time.Time `json:"refunded_on"`
+}
+
+// ChequesInHandProblem is the 409 order_has_cheques_in_hand of a cancel while cheques allocated to the order are still in
+// hand or deposited: they are listed, so the person hands them back or re-allocates them first.
+type ChequesInHandProblem struct {
+	httpanswer.Problem
+	Cheques []ChequeInHandDto `json:"cheques"`
+}
+
+// ChequeInHandDto is a cheque allocated to the order that has not cleared yet.
+type ChequeInHandDto struct {
+	ID          string `json:"id"`
+	Number      string `json:"number"`
+	AmountPaise int64  `json:"amount_paise"`
+	Status      string `json:"status"`
 }
 
 // ----- Payment / Invoice ----------------------------------------------------

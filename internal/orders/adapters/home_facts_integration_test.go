@@ -533,3 +533,37 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		}
 	}
 }
+
+// F21 (Task 10): a transfer out (a cancelled order's money moved onto the customer's account) is not a collection: the
+// money came in once, as the payment it moves. On a day with a payment of 500 and a transfer out of it, Home's collected
+// that day is 500 (the transfer neither adds nor takes away), and the recent payments list the payment only, for the
+// company and for a restricted scope.
+func TestHomeCollectedByDay_SkipsATransfer(t *testing.T) {
+	pool := ordersPool(t)
+	tx := pg.NewTransactor(pool)
+	facts := adapters.NewHomeFacts(pool, tx)
+	payments := adapters.NewPaymentRepository(pool, tx)
+	tid := tenant.ID(uuid.NewString())
+	lead := uuid.NewString()
+	o := seedOrderAt(t, adapters.NewOrderRepository(pool, tx), tid, lead, time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC))
+	at := time.Date(2026, 11, 23, 6, 0, 0, 0, time.UTC)
+	addPayment(t, payments, tid, o.ID().String(), payment.KindFull, 500, at)
+	out, err := payment.NewTransferOut(payment.NewInput{ID: payment.ID(uuid.NewString()), TenantID: tid, OrderID: o.ID(), AmountPaise: 500,
+		ReceivedAt: at.Add(time.Hour), RecordedAt: at.Add(time.Hour), RecordedByMembership: membership.ID(uuid.NewString())})
+	require.NoError(t, err)
+	require.NoError(t, underOrderMoneyLock(t, tx, tid, o.ID().String(), func(ctx context.Context) error { return payments.Add(ctx, out) }))
+
+	from, to := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)
+	for name, r := range map[string]homefacts.LeadRestriction{"the company": {}, "a restricted scope": {Restricted: true, LeadIDs: []string{lead}}} {
+		require.NoError(t, tx.WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
+			got, err := facts.CollectedByDay(ctx, tenancy.ID(tid), r, from, to, 330)
+			require.NoError(t, err)
+			require.Equal(t, []homefacts.DayAmount{{Date: "2026-11-23", Paise: 500}}, got, name)
+			recent, err := facts.RecentPayments(ctx, tenancy.ID(tid), r, 10)
+			require.NoError(t, err)
+			require.Len(t, recent, 1, name)
+			require.EqualValues(t, 500, recent[0].AmountPaise, name)
+			return nil
+		}))
+	}
+}

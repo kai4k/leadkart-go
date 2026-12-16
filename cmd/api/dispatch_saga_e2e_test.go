@@ -478,7 +478,7 @@ func TestE2E_DispatchSaga_OrdersRefusalFailsTheNote(t *testing.T) {
 	t.Run("a cancelled order's note is failed with it and is not dispatched", func(t *testing.T) {
 		// arch-test:serial — the scenarios share one stack and one company; each runs to completion first.
 		c, _, cBatch := r.oneLine(t, "SG-CANC", 20)
-		if x := r.f.authedJSON(t, http.MethodPost, c.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "changed mind"}); x.status != http.StatusOK {
+		if x := r.f.authedJSON(t, http.MethodPost, c.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "changed mind", Money: "keep_as_advance"}); x.status != http.StatusOK {
 			t.Fatalf("cancel: %d %s", x.status, x.body)
 		}
 		waitFor(t, "the cancel releases the hold", func() bool { _, reserved := r.stockOf(t, cBatch); return reserved == 0 })
@@ -720,7 +720,7 @@ func TestE2E_DispatchSaga_CancelWhileDispatchingIsRefused(t *testing.T) {
 		n, _ := r.movementsOf(t, o.orderID, "outbound")
 		return n == 1 && r.orderState(t, o.orderID) == "dispatching"
 	})
-	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "too late"}); x.status != http.StatusConflict || errorCode(t, x.body) != "order_dispatch_in_progress" {
+	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "too late", Money: "keep_as_advance"}); x.status != http.StatusConflict || errorCode(t, x.body) != "order_dispatch_in_progress" {
 		t.Fatalf("cancel while dispatching: %d %s; want 409 order_dispatch_in_progress", x.status, x.body)
 	}
 	if x := r.dispatch(t, o.noteID, "ANOTHER"); x.status != http.StatusConflict || errorCode(t, x.body) != "dispatch_in_progress" {
@@ -740,7 +740,7 @@ func TestE2E_DispatchSaga_ACancelledOrderFailsADispatchingNote(t *testing.T) {
 	o, _, batchID := r.oneLine(t, "SG-CANCELLED", 20)
 
 	r.dispatched(t, o.noteID, "BDX-Y")
-	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "changed mind"}); x.status != http.StatusOK {
+	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "changed mind", Money: "keep_as_advance"}); x.status != http.StatusOK {
 		t.Fatalf("cancel: %d %s", x.status, x.body)
 	}
 	r.waitNote(t, o.noteID, "failed")
@@ -1300,7 +1300,7 @@ func TestE2E_DispatchSaga_OrdersRefusesACancelledOrderBeforeTheCancelReachesTheN
 	}})
 	o, _, batchID := r.oneLine(t, "SG-CANCELFIRST", 20)
 
-	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "changed mind"}); x.status != http.StatusOK {
+	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "changed mind", Money: "keep_as_advance"}); x.status != http.StatusOK {
 		t.Fatalf("cancel: %d %s", x.status, x.body)
 	}
 	if n := r.note(t, o.noteID); n.Status != "pending" {

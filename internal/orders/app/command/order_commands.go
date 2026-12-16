@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -579,37 +581,101 @@ func (h CompleteOrderHandler) Handle(ctx context.Context, cmd CompleteOrderComma
 	})
 }
 
-// CancelOrderCommand cancels a non-terminal order; the drained
-// OrderCancelledV1 fires the compensation subscribers (ADR 0063 §4).
+// CancelOrderCommand cancels a non-terminal order, with the person's word for the money on it; the drained
+// OrderCancelledV1 carries it to the cancel's settlement and the other modules' compensations (ADR 0063 §4).
 type CancelOrderCommand struct {
-	TenantID              tenant.ID
-	OrderID               order.ID
-	Reason                string
+	TenantID tenant.ID
+	OrderID  order.ID
+	Reason   string
+	// CancelledByMembership is the membership the order moves with (an operator's session membership included);
+	// OperatorPersonID is LeadKart's operator person when staff cancel inside the company's operator scope, else "" (the
+	// settlement's author pair).
 	CancelledByMembership membership.ID
+	OperatorPersonID      string
+	// Money is what the money on the order does (keep_as_advance, refund; "" when none is on it) and Refund how a refund
+	// is paid back (with refund only). Go never picks one (spec "Cancelling with money on it").
+	Money  order.MoneyChoice
+	Refund *order.RefundInstruction
+	// CanRefund is whether the caller may record payments (a refund needs it, 403 otherwise).
+	CanRefund bool
 }
 
-// CancelOrderHandler runs the cancel transition.
+// CancelOrderHandler cancels an order in ONE tenant transaction under the order's row lock (O) and then its customer's
+// money lock (P), rule R1 (F3a): under both, the cheques in hand for the order and the money the cancel frees are read
+// and the person's choice checked against them, so the check and the cancel are one step against every money writer (a
+// cheque clearing, a token receipt recorded, a refund). The money moves later, in the cancel's settlement
+// ([SettleOrderCancellationHandler]), by the order's cancelled event.
 type CancelOrderHandler struct {
-	orders order.Repository
-	now    func() time.Time
+	uow     pg.UnitOfWork
+	orders  order.Repository
+	money   MoneyLocker
+	onOrder OrderMoneyReader
+	clock   chequeClock
 }
 
-// NewCancelOrderHandler wires the handler.
-func NewCancelOrderHandler(orders order.Repository, now func() time.Time) CancelOrderHandler {
-	if now == nil {
-		panic("NewCancelOrderHandler requires a clock")
+// NewCancelOrderHandler wires the handler; terms gives the business day (and its offset, the day money came in). Every
+// dependency is required.
+func NewCancelOrderHandler(uow pg.UnitOfWork, orders order.Repository, money MoneyLocker, onOrder OrderMoneyReader, terms InvoiceTermsReader,
+	now func() time.Time) CancelOrderHandler {
+	if uow == nil || orders == nil || money == nil || onOrder == nil || terms == nil || now == nil {
+		panic("command: NewCancelOrderHandler needs the unit of work, the orders, the money lock, the order money, the terms and a clock")
 	}
-	return CancelOrderHandler{orders: orders, now: now}
+	return CancelOrderHandler{uow: uow, orders: orders, money: money, onOrder: onOrder, clock: newChequeClock(terms, now)}
 }
 
-// Handle runs the cancel transition.
+// Handle cancels the order. Refusals, the first met answering (a refusal writes nothing):
+//
+//  1. the input alone, before any read or lock: the reason ([order.CheckCancellationReason], order.ErrInvalid), then
+//     the money fields ([checkMoneyInput]: errors.money invalid, errors.refund
+//     not_allowed or required, [ErrRefundNotPermitted], errors["refund.method"] invalid, errors["refund.refunded_on"]
+//     required or date_in_future);
+//  2. under O: order.ErrNotFound, the order's own refusal ([order.Order.CheckCancel]: order.ErrDispatchInProgress,
+//     order.ErrInvalidTransition); a cancelled order is a no-op;
+//  3. under O then P ([checkCancelMoney]): a cheque for the order in hand or deposited (*order.ChequesInHandError, 409
+//     order_has_cheques_in_hand), the money choice against the money the cancel frees (errors.money required), a refund
+//     dated before that money came in (errors["refund.refunded_on"] before_money);
+//  4. the cancel's own input again ([order.Order.Cancel]).
 func (h CancelOrderHandler) Handle(ctx context.Context, cmd CancelOrderCommand) error {
-	return h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
-		prior := o.State()
-		// no money choice yet: the cancel's money step (the person's choice, read under O then P) is Task 10's (F15)
-		if err := o.Cancel(cmd.Reason, "", nil, cmd.CancelledByMembership, "", h.now().UTC()); err != nil {
-			return false, fmt.Errorf("orders cancel_order: %w", err)
-		}
-		return o.State() != prior, nil
+	if cmd.TenantID == "" {
+		return errors.New("orders cancel_order: tenant id required")
+	}
+	today, offset, err := h.clock.businessDay(ctx, cmd.TenantID)
+	if err != nil {
+		return fmt.Errorf("orders cancel_order: %w", err)
+	}
+	if _, err := order.CheckCancellationReason(cmd.Reason); err != nil {
+		return fmt.Errorf("orders cancel_order: %w", err)
+	}
+	if err := checkMoneyInput(cmd.Money, cmd.Refund, cmd.CanRefund, today); err != nil {
+		return err
+	}
+	if cmd.Money == order.MoneyRefund && cmd.Refund == nil {
+		return &FieldError{Field: "refund", Reason: "required", Err: order.ErrRefundRequired}
+	}
+	refund := cmd.Refund
+	if refund != nil {
+		refund = &order.RefundInstruction{Method: refund.Method, Reference: strings.TrimSpace(refund.Reference),
+			RefundedOn: fieldcheck.CalendarDate(refund.RefundedOn)}
+	}
+	now := h.clock.now().UTC()
+	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		return h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
+			if o.State() == order.StateCancelled {
+				return false, nil // cancelled already: a cancel again changes nothing
+			}
+			if err := o.CheckCancel(); err != nil {
+				return false, fmt.Errorf("orders cancel_order: %w", err)
+			}
+			if err := h.money.LockMoney(ctx, cmd.TenantID, o.CustomerLeadID().String()); err != nil {
+				return false, fmt.Errorf("orders cancel_order: lock the customer's money: %w", err)
+			}
+			if _, err := checkCancelMoney(ctx, h.onOrder, cmd.TenantID, o.ID().String(), "", cmd.Money, refund, offset); err != nil {
+				return false, err
+			}
+			if err := o.Cancel(cmd.Reason, cmd.Money, refund, cmd.CancelledByMembership, cmd.OperatorPersonID, now); err != nil {
+				return false, fmt.Errorf("orders cancel_order: %w", err)
+			}
+			return true, nil
+		})
 	})
 }

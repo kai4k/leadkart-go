@@ -37,6 +37,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
@@ -453,12 +454,15 @@ func TestMoneyLock_ConfirmAndRefundOfOneCustomerNeverDeadlock(t *testing.T) {
 					Handle(b.ctx, command.ConfirmOrderCommand{TenantID: b.tid, OrderID: o.ID(), ConfirmedByMembership: b.actor})
 				return err
 			}
-			refund := func(uow pg.UnitOfWork) error {
-				_, err := command.NewRecordPaymentHandler(uow, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx), time.Now, b.newPayID).
-					Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: o.ID(), Kind: string(payment.KindRefund), Method: string(payment.MethodUPI),
+			pay := func(uow pg.UnitOfWork, kind payment.Kind) error {
+				_, err := command.NewRecordPaymentHandler(uow, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx),
+					adapters.NewOrderMoney(b.pool, b.tx), time.Now, b.newPayID).
+					Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: o.ID(), Kind: string(kind), Method: string(payment.MethodUPI),
 						AmountPaise: 500, RecordedByMembership: b.actor})
 				return err
 			}
+			require.NoError(t, pay(b.tx, payment.KindFull), "money paid on the order, so a refund of it is within its cap (T10)")
+			refund := func(uow pg.UnitOfWork) error { return pay(uow, payment.KindRefund) }
 			var queued, e1, e2 error
 			if refundFirst {
 				queued, e1, e2 = pair(t, b, advisoryWait, refund, func() error { return confirm(b.tx) })
@@ -471,8 +475,8 @@ func TestMoneyLock_ConfirmAndRefundOfOneCustomerNeverDeadlock(t *testing.T) {
 			require.Equal(t, order.StateConfirmed, got.State())
 			paid, err := adapters.NewPaymentRepository(b.pool, b.tx).ListByOrder(b.ctx, b.tid, o.ID())
 			require.NoError(t, err)
-			require.Len(t, paid, 1)
-			require.Equal(t, payment.KindRefund, paid[0].Kind())
+			require.Len(t, paid, 2, "the money paid and its refund")
+			require.Equal(t, payment.KindRefund, paid[1].Kind())
 		})
 	}
 }
@@ -1037,6 +1041,96 @@ func TestMoneyLock_RecordNeverOutlivesItsTransaction(t *testing.T) {
 			require.NotZero(t, firstPID)
 			require.Equal(t, firstPID, secondPID, "both transactions ran on the one backend")
 			require.ErrorIs(t, err, adapters.ErrMoneyLockNotHeld, "the next transaction on the same connection does not inherit the lock")
+		})
+	}
+}
+
+// Spec "Refunds" (Task 10): one invoice's credit is never both refunded and applied. An invoice overpaid by 2,000
+// (outstanding −2,000): a refund of 2,000 on its order and an application of the same 2,000 to the customer's opening
+// bill queue on the customer's money lock, both ways round; the second reads the credit the first left (none) and is
+// refused (the refund exceeds_credit; the application exceeds_credit or source_not_credit, the invoice no longer a
+// credit). 40P01 never; the invoice owes 0.
+func TestMoneyLock_RefundAndApplicationOfOneInvoiceCreditQueue(t *testing.T) {
+	for _, refundFirst := range []bool{true, false} {
+		name := map[bool]string{true: "the refund holds P", false: "the application holds P"}[refundFirst]
+		// arch-test:serial — the two writers of one pair, one after the other: each holds a lock on the shared container while RequireQueued watches it
+		t.Run(name, func(t *testing.T) {
+			b := newMoneyBooks(t)
+			lead := uuid.NewString()
+			o, inv := b.invoicedAndOpen(lead)
+			b.clearedCheque(o, inv.GrandTotalPaise()+2_000)
+			require.EqualValues(t, -2_000, b.receivableOf(inv.ID().String()).outstanding)
+			bill := postOpening(t, b, lead, "OB-7", 10_000)
+			refund := func(uow pg.UnitOfWork) error {
+				_, err := command.NewRecordPaymentHandler(uow, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx),
+					adapters.NewOrderMoney(b.pool, b.tx), time.Now, b.newPayID).Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: o.ID(),
+					Kind: string(payment.KindRefund), Method: string(payment.MethodNEFT), AmountPaise: 2_000, RecordedByMembership: b.actor})
+				return err
+			}
+			apply := func(uow pg.UnitOfWork) error {
+				_, err := b.applyCredit(uow).Handle(b.ctx, command.ApplyCreditCommand{TenantID: b.tid, Author: creditapplication.Author{MembershipID: b.actor},
+					PartyID: lead, SourceKind: creditapplication.SourceInvoice, SourceID: inv.ID().String(),
+					Lines: []creditapplication.Line{{TargetKind: creditapplication.TargetOpening, TargetID: bill, AmountPaise: 2_000}}})
+				return err
+			}
+			var queued, first, second error
+			if refundFirst {
+				queued, first, second = pair(t, b, advisoryWait, refund, func() error { return apply(b.tx) })
+			} else {
+				queued, first, second = pair(t, b, advisoryWait, apply, func() error { return refund(b.tx) })
+			}
+			require.False(t, pg.IsDeadlock(first), "40P01: %v", first)
+			require.False(t, pg.IsDeadlock(second), "40P01: %v", second)
+			require.NoError(t, queued, "the second writer queues behind the first on the customer's money lock")
+			require.NoError(t, first)
+			if refundFirst {
+				require.True(t, errors.Is(second, creditapplication.ErrExceedsCredit) || errors.Is(second, creditapplication.ErrSourceNotCredit),
+					"the application finds the credit refunded: %v", second)
+			} else {
+				require.ErrorIs(t, second, creditapplication.ErrExceedsCredit, "the refund finds the credit applied")
+			}
+			require.Zero(t, b.receivableOf(inv.ID().String()).outstanding, "the credit went once")
+		})
+	}
+}
+
+// F3a (Task 10, R1): an order cancel takes the order's lock, then the customer's money lock; a cheque clearance of the
+// customer takes the money lock. Clearance first (a cheque allocated to the order): the cancel holds O and waits for P,
+// then reads the money the clearance left (a payment, no cheque in hand) and asks for the person's choice (errors.money
+// required), cancelling nothing. Cancel first (nothing on the order): the clearance of a cheque for the customer's other
+// order queues on P and both commit. 40P01 never.
+func TestMoneyLock_CancelOrderAndChequeClearanceOfItsCustomerQueue(t *testing.T) {
+	for _, cancelFirst := range []bool{true, false} {
+		name := map[bool]string{true: "the cancel holds O and P", false: "the clearance holds P"}[cancelFirst]
+		// arch-test:serial — the two writers of one pair, one after the other: each holds a lock on the shared container while RequireQueued watches it
+		t.Run(name, func(t *testing.T) {
+			b := newMoneyBooks(t)
+			lead := uuid.NewString()
+			o := b.newOrder(lead)
+			chequeFor := o
+			if cancelFirst {
+				chequeFor = b.newOrder(lead)
+			}
+			chq := b.chequeOf(lead, true, 5_000, chequeFor)
+			clear := func(uow pg.UnitOfWork) error {
+				return b.clearCheque(uow).Handle(b.ctx, command.ClearChequeCommand{TenantID: b.tid, ChequeID: chq, By: b.actor})
+			}
+			cancel := func(uow pg.UnitOfWork) error { return b.cancelOrder(uow, o, "", nil) }
+			if cancelFirst {
+				queued, e1, e2 := pair(t, b, advisoryWait, cancel, func() error { return clear(b.tx) })
+				requireQueuedNoDeadlock(t, queued, e1, e2)
+				require.Equal(t, order.StateCancelled, b.reload(o).State())
+				return
+			}
+			queued, first, second := pair(t, b, advisoryWait, clear, func() error { return cancel(b.tx) })
+			require.False(t, pg.IsDeadlock(first), "40P01: %v", first)
+			require.False(t, pg.IsDeadlock(second), "40P01: %v", second)
+			require.NoError(t, queued, "the cancel holds the order and queues behind the clearance on the customer's money lock")
+			require.NoError(t, first)
+			var field *command.FieldError
+			require.ErrorAs(t, second, &field, "the cancel sees the cleared cheque's money and asks the person")
+			require.Equal(t, "money", field.Field)
+			require.Equal(t, order.StateQuotationApproved, b.reload(o).State(), "not cancelled")
 		})
 	}
 }

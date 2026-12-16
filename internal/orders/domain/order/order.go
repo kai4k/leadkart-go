@@ -671,11 +671,8 @@ func (o *Order) Cancel(reason string, money MoneyChoice, refund *RefundInstructi
 	if o.state == StateCancelled {
 		return nil
 	}
-	if o.state == StateDispatching {
-		return ErrDispatchInProgress
-	}
-	if o.state == StateComplete {
-		return fmt.Errorf("%w: cannot cancel completed order", ErrInvalidTransition)
+	if err := o.CheckCancel(); err != nil {
+		return err
 	}
 	reason, err := cancelInput(reason, money, refund, actor, operatorPersonID, now)
 	if err != nil {
@@ -704,12 +701,9 @@ func (o *Order) Cancel(reason string, money MoneyChoice, refund *RefundInstructi
 // money choice in the set or none, a refund instruction exactly with the choice to refund (its method and day named),
 // an actor, an operator person that is a uuid when given, and the moment.
 func cancelInput(reason string, money MoneyChoice, refund *RefundInstruction, actor membership.ID, operatorPersonID string, now time.Time) (string, error) {
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		return "", fmt.Errorf("%w: cancellation reason required", ErrInvalid)
-	}
-	if err := textlimit.Chars("reason", reason, MaxCancellationReasonChars); err != nil { // DB CHECK length() <= 1000
-		return "", fmt.Errorf("%w: %w", ErrInvalid, err)
+	reason, err := CheckCancellationReason(reason)
+	if err != nil {
+		return "", err
 	}
 	switch {
 	case money != "" && !money.IsValid():
@@ -776,3 +770,29 @@ func (o *Order) PullEvents() []Event {
 }
 
 func (o *Order) recordEvent(e Event) { o.events = append(o.events, e) }
+
+// CheckCancel is the order's own refusal of a cancel, known before anything else is read: a dispatching order is
+// [ErrDispatchInProgress] (the dispatch must settle first), a complete one [ErrInvalidTransition]; any other state may
+// be cancelled (a cancelled one again is [Order.Cancel]'s no-op). It changes nothing.
+func (o *Order) CheckCancel() error {
+	switch o.state {
+	case StateDispatching:
+		return ErrDispatchInProgress
+	case StateComplete:
+		return fmt.Errorf("%w: cannot cancel completed order", ErrInvalidTransition)
+	}
+	return nil
+}
+
+// CheckCancellationReason is a cancel's reason, trimmed, or its refusal ([ErrInvalid]: empty, or past
+// [MaxCancellationReasonChars] characters, the DB CHECK). Pure: a writer runs it before it reads or locks anything.
+func CheckCancellationReason(reason string) (string, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return "", fmt.Errorf("%w: cancellation reason required", ErrInvalid)
+	}
+	if err := textlimit.Chars("reason", reason, MaxCancellationReasonChars); err != nil { // DB CHECK length() <= 1000
+		return "", fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	return reason, nil
+}

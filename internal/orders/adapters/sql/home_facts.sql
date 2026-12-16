@@ -131,7 +131,8 @@ LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeCollectedByDay :many
 -- What came in per business day over [received_from, received_to): the payments window
--- is a short range of idx_orders_payments_tenant_received. Refunds are not collections; a cheque that
+-- is a short range of idx_orders_payments_tenant_received. Refunds are not collections, nor is a transfer out (a
+-- cancelled order's money moved onto the customer's account, Task 10, F21: the money came in once); a cheque that
 -- comes back after it cleared (`cheque_return`) takes its money back on the day it came back, so it
 -- counts negative that day.
 -- The business day comes from the one Go conversion (expiry.DayStart / expiry.BusinessDay at
@@ -144,7 +145,7 @@ SELECT (floor(extract(epoch FROM (p.received_at - sqlc.arg('day_zero')::timestam
        sum(CASE WHEN p.kind = 'cheque_return' THEN -p.amount_paise ELSE p.amount_paise END)::bigint AS paise
 FROM   orders.payments p
 WHERE  p.tenant_id = sqlc.arg('tenant_id')
-AND    p.kind <> 'refund'
+AND    p.kind NOT IN ('refund', 'transfer_out')
 AND    p.received_at >= sqlc.arg('received_from')::timestamptz
 AND    p.received_at <  sqlc.arg('received_to')::timestamptz
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR EXISTS (
@@ -164,7 +165,7 @@ SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
 FROM   (SELECT w.id, w.tenant_id, w.order_id, w.amount_paise, w.received_at
         FROM   orders.payments w
         WHERE  w.tenant_id = sqlc.arg('tenant_id')
-        AND    w.kind NOT IN ('refund', 'cheque_return')
+        AND    w.kind NOT IN ('refund', 'cheque_return', 'transfer_out')
         ORDER  BY w.received_at DESC, w.id DESC
         LIMIT  sqlc.arg('row_limit')) p
 JOIN   orders.orders o ON o.tenant_id = p.tenant_id AND o.id = p.order_id
@@ -184,7 +185,7 @@ CROSS  JOIN LATERAL (
     JOIN   orders.payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
     WHERE  o.tenant_id = sqlc.arg('tenant_id')
     AND    o.customer_lead_id = l.id
-    AND    p.kind NOT IN ('refund', 'cheque_return')
+    AND    p.kind NOT IN ('refund', 'cheque_return', 'transfer_out')
     ORDER  BY p.received_at DESC, p.id DESC
     LIMIT  sqlc.arg('row_limit')
 ) x

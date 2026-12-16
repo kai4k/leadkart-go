@@ -7815,7 +7815,16 @@ paths:
   /api/v1/orders/orders/{orderId}/cancel:
     post:
       tags: [orders]
-      summary: Cancel an order (with reason)
+      summary: Cancel an order (with reason, and what the money on it does)
+      description: |
+        The person decides what the money on the order does (apply credit plan 2 T10; spec "Cancelling with money
+        on it"): `money` is required while money is on the order (a token receipt pending or held, cleared cheque
+        money, or, invoiced, what the bill took in less any write-off). `keep_as_advance` keeps all of it with the
+        customer as credit to apply; `refund` pays all of it back by `refund` (method, reference, day) and needs
+        `orders.payments.record`. Go never picks one. The check runs under the order's lock and the customer's money
+        lock, so it and the cancel are one step against every money writer. The money moves afterwards, in the
+        cancel's settlement (by `orders.order_cancelled.v1`); the order's `cancellation` shows it pending, then
+        settled (with `kept_paise` / `refunded_paise`) or failed (with `failure_reason`, nothing moved: act by hand).
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -7835,15 +7844,19 @@ paths:
         '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '403':
+          description: "`permission_required` — `money: refund` without `orders.payments.record` (checked before any lock); otherwise the tenant scope is read-only."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`order_dispatch_in_progress` — a dispatch attempt holds the order (state `dispatching`): the goods are being shipped, so it is cancelled once the attempt has settled (dispatched, or back to `invoiced` when Inventory refused). Otherwise the order is already terminal (`invalid_state_transition`)."
+          description: "`order_has_cheques_in_hand` — cheques allocated to the order are still in hand or deposited: hand them back or allocate them elsewhere, then cancel; the body then also carries `cheques`: `[{id, number, amount_paise, status}]` (`status` `in_hand` or `deposited`). `order_dispatch_in_progress` — a dispatch attempt holds the order (state `dispatching`): the goods are being shipped, so it is cancelled once the attempt has settled (dispatched, or back to `invoiced` when Inventory refused). Otherwise the order is already terminal (`invalid_state_transition`)."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '500': { $ref: '#/components/responses/InternalServerError' }
-        '422': { description: "`reason_too_long` — over 1000 characters; otherwise validation (`validation_failed`); `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`reason_too_long` — over 1000 characters; `reason_invalid_characters` — the reason holds the NUL character (U+0000); otherwise `validation_failed`, with the field: `errors.money` = `required` (money is on the order and no choice was made) or `invalid`; `errors.refund` = `required` (refund without its instruction) or `not_allowed` (an instruction without `money: refund`); `errors[\"refund.method\"]` = `invalid` (not a payment method, or `order_transfer`); `errors[\"refund.refunded_on\"]` = `required`, `date_in_future` (after the company's business day) or `before_money` (before the newest money it pays back came in)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/orders/orders/{orderId}/complete:
     post:
@@ -7906,6 +7919,10 @@ paths:
         The order must exist in the caller's company: an unknown id, or another
         company's order, is `404 order_not_found` and nothing is written (it
         used to answer 201 and store a payment that belonged to no order).
+        A `refund` is capped, under the customer's money lock, at what the order may pay back (apply credit plan 2
+        T10): with an invoice, its credit not yet applied (`max(0, -outstanding)`); never invoiced, its money paid (net
+        payments). More is `409 exceeds_credit`; an invoice whose receivable has not opened yet is `409
+        receivable_opening` (try again in a moment). One credit is never both refunded and applied.
         Other payment rules (part payments, an amount over the balance, a state
         check) are not enforced yet: they wait for an owner decision.
       parameters:
@@ -7930,7 +7947,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { description: "`order_not_found` — no such order in the caller's company (an unknown id or another company's order); nothing is written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409':
-          description: Duplicate external reference
+          description: "`payment_duplicate_reference` — the external reference is the company's already; `exceeds_credit` — a refund past the order's credit not yet applied (or its money paid, never invoiced); `receivable_opening` — a refund on an invoice whose receivable has not opened yet"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -15319,6 +15336,9 @@ components:
           type: array
           description: "Every receipt still earmarked to the order that has waited past the saga's stall time (pending, or held while its application to the invoice waits), the token's included: a receipt behind another token, waiting for its refusal, is seen too. Same audience as `token`; absent when none."
           items: { $ref: '#/components/schemas/StalledReceiptDto' }
+        cancellation:
+          $ref: '#/components/schemas/CancellationDto'
+          description: "A cancelled order's money and its settlement: on the single read and the order write answers to a caller holding `orders.payments.read`; absent before the cancel."
         stock_release:
           type: object
           description: "Present while the order, sent back to quotation, waits for Inventory to release its stock (apply credit plan 2 T8): it cannot be confirmed until then (409 `order_stock_release_pending`). Pending is visible and never timed out: `stalled` says it has waited past the saga's stall time. On the single read and the order write answers and on the list row (read from the order's own row), so a stalled release shows in the list."
@@ -15508,6 +15528,33 @@ components:
       required: [reason]
       properties:
         reason: { type: string, minLength: 1 }
+        money:
+          type: string
+          enum: [keep_as_advance, refund]
+          description: 'What the money on the order does; required while money is on it (422 `errors.money` = `required`). Go never picks one.'
+        refund:
+          $ref: '#/components/schemas/RefundInstruction'
+          description: 'How a refund is paid back: with `money: refund` only (required then).'
+
+    RefundInstruction:
+      type: object
+      required: [method, refunded_on]
+      properties:
+        method: { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline], description: 'How the money was paid back (a cheque included; never order_transfer).' }
+        reference: { type: string, maxLength: 100, description: 'The bank reference (UTR, cheque number); optional.' }
+        refunded_on: { type: string, format: date, description: 'The day it was paid back: not after the business day, not before the newest money it pays back came in.' }
+
+    CancellationDto:
+      type: object
+      required: [money, settlement, kept_paise, refunded_paise, stalled]
+      description: "A cancelled order's money (apply credit plan 2 T10). `money` is the person's choice (`none` when no money was on the order). `settlement` is `pending` until the cancel's settlement runs (`stalled` once it has waited past the saga's stall time; never timed out), `settled` with what was kept as an advance (a transfer included) and refunded, or `failed` with why: nothing moved by the choice, the person refunds or applies the money by hand."
+      properties:
+        money: { type: string, enum: [none, keep_as_advance, refund] }
+        settlement: { type: string, enum: [pending, settled, failed] }
+        failure_reason: { type: string, enum: [refund_dated_before_money, refund_exceeds_credit] }
+        kept_paise: { type: integer, format: int64, minimum: 0 }
+        refunded_paise: { type: integer, format: int64, minimum: 0 }
+        stalled: { type: boolean }
 
     RecordPaymentRequest:
       type: object

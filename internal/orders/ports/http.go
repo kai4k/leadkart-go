@@ -18,12 +18,14 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
 // AddRoutes registers Orders HTTP handlers on mux per Mat Ryer 2024 canon.
@@ -637,12 +639,27 @@ func handleCancelOrder(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeReasonRequired, "reason is required")
 			return
 		}
+		// the operator's person when staff cancel inside the company's operator scope: the settlement's author pair
+		_, operator, ok := creditAuthor(w, r)
+		if !ok {
+			return
+		}
+		canRefund := authn.Satisfies(r.Context(), permission.IdentityPermissions.Orders.Payments.Record)
+		if req.Money == string(order.MoneyRefund) && !canRefund {
+			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeNotPermitted, "a refund needs the right to record payments")
+			return
+		}
 		if !requireOrderInScope(w, log, r, a, tid, id, "cancel order") {
 			return
 		}
-		err := a.Commands.CancelOrder.Handle(r.Context(), command.CancelOrderCommand{
-			TenantID: tid, OrderID: id, Reason: req.Reason, CancelledByMembership: actor,
-		})
+		cmd := command.CancelOrderCommand{
+			TenantID: tid, OrderID: id, Reason: req.Reason, CancelledByMembership: actor, OperatorPersonID: operator,
+			Money: order.MoneyChoice(req.Money), CanRefund: canRefund,
+		}
+		if rf := req.Refund; rf != nil {
+			cmd.Refund = &order.RefundInstruction{Method: rf.Method, Reference: rf.Reference, RefundedOn: rf.RefundedOn}
+		}
+		err := a.Commands.CancelOrder.Handle(r.Context(), cmd)
 		writeOrderResult(w, log, r, a, tid, id, "cancel order", err)
 	})
 }
@@ -753,6 +770,11 @@ func handleRecordPayment(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
 		case errors.Is(err, payment.ErrAlreadyExistsForExternalReference):
 			httpanswer.WriteProblem(w, http.StatusConflict, errCodePaymentConflict, "")
+		case errors.Is(err, creditapplication.ErrExceedsCredit):
+			// a refund past the invoice's credit not yet applied, or past the money paid on an order never invoiced
+			httpanswer.WriteProblem(w, http.StatusConflict, errCodeExceedsCredit, "the refund is more than the order's credit not yet applied")
+		case errors.Is(err, receivable.ErrOpening):
+			httpanswer.WriteProblem(w, http.StatusConflict, errCodeReceivableOpening, receivable.ErrOpening.Error())
 		case errors.Is(err, textlimit.ErrInvalid):
 			te, _ := textlimit.Of(err)
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())

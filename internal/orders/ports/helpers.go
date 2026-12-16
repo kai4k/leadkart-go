@@ -292,6 +292,14 @@ func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id orde
 			dto.StalledReceipts = append(dto.StalledReceipts, StalledReceiptDto{ReceiptID: s.ReceiptID, Number: s.Number, Earmark: s.Earmark,
 				WaitingSince: s.Since})
 		}
+		cancelled, err := a.Queries.OrderCancellation.Handle(ctx, query.OrderCancellationQuery{TenantID: tid, Order: *v})
+		if err != nil {
+			return OrderDto{}, err
+		}
+		if c := cancelled.Cancellation; c != nil {
+			dto.Cancellation = &CancellationDto{Money: c.Money, Settlement: c.Settlement, FailureReason: c.FailureReason, KeptPaise: c.KeptPaise,
+				RefundedPaise: c.RefundedPaise, Stalled: c.Stalled}
+		}
 	}
 	return dto, nil
 }
@@ -413,6 +421,8 @@ func mapPricing(w http.ResponseWriter, err error) bool {
 func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	var hold *command.CreditHoldError
 	switch {
+	case mapCancelMoney(w, err):
+		// a cancel's money refusal (Task 10)
 	case errors.As(err, &hold):
 		reasons := make([]string, len(hold.Reasons))
 		for i, rs := range hold.Reasons {
@@ -577,4 +587,42 @@ func paymentToDto(v query.PaymentView) PaymentDto {
 		ID: v.ID, OrderID: v.OrderID, Kind: v.Kind, Method: v.Method,
 		AmountPaise: v.AmountPaise, ExternalReference: v.ExternalReference, ReceivedAt: v.ReceivedAt,
 	}
+}
+
+// writeChequesInHand answers 409 order_has_cheques_in_hand with the cheques allocated to the order still in hand or
+// deposited (F3b): the person hands them back or re-allocates them, then cancels.
+func writeChequesInHand(w http.ResponseWriter, e *order.ChequesInHandError) {
+	const msg = "cheques for this order are still in hand or deposited; hand them back or allocate them elsewhere, then cancel"
+	out := make([]ChequeInHandDto, len(e.Cheques))
+	for i, c := range e.Cheques {
+		out[i] = ChequeInHandDto(c)
+	}
+	httpanswer.WriteJSON(w, http.StatusConflict, ChequesInHandProblem{
+		Problem: httpanswer.Problem{
+			Type: httpanswer.ProblemType(errCodeOrderHasChequesInHand), Title: http.StatusText(http.StatusConflict), Status: http.StatusConflict,
+			Detail: msg, Error: errCodeOrderHasChequesInHand, Message: msg,
+		},
+		Cheques: out,
+	})
+}
+
+// mapCancelMoney answers a cancel's money refusal and reports whether err was one: a field (errors.money, errors.refund,
+// errors["refund.method"], errors["refund.refunded_on"]: 422 validation_failed), cheques still in hand for the order
+// (409 order_has_cheques_in_hand), a refund without the right to record payments (403 permission_required).
+func mapCancelMoney(w http.ResponseWriter, err error) bool {
+	var (
+		field   *command.FieldError
+		cheques *order.ChequesInHandError
+	)
+	switch {
+	case errors.As(err, &field):
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidation, map[string][]string{field.Field: {field.Reason}})
+	case errors.As(err, &cheques):
+		writeChequesInHand(w, cheques)
+	case errors.Is(err, command.ErrRefundNotPermitted):
+		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeNotPermitted, "a refund needs the right to record payments")
+	default:
+		return false
+	}
+	return true
 }

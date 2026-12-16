@@ -145,6 +145,8 @@ func orderEventStackHandler(name string) bool {
 		orderssubscribers.HandlerOpenInvoiceReceivable,
 		orderssubscribers.HandlerAcceptTokenReceipt, orderssubscribers.HandlerHoldEarmark, orderssubscribers.HandlerReleaseEarmark,
 		orderssubscribers.HandlerApplyReceiptCancel,
+		// a cancelled order's money: the cancel's settlement (T10)
+		orderssubscribers.HandlerCancelCompensation,
 		// an order sent back to quotation: Inventory releases, the order waits for the answer, Dispatch withdraws the note
 		inventorysubscribers.HandlerReleaseOnOrderReopened, orderssubscribers.HandlerStockReleased, dispatchsubscribers.HandlerWithdrawOnOrderReopened,
 	}, name)

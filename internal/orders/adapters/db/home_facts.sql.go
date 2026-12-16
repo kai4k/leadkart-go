@@ -154,7 +154,7 @@ SELECT (floor(extract(epoch FROM (p.received_at - $1::timestamptz)) / 86400))::i
        sum(CASE WHEN p.kind = 'cheque_return' THEN -p.amount_paise ELSE p.amount_paise END)::bigint AS paise
 FROM   orders.payments p
 WHERE  p.tenant_id = $2
-AND    p.kind <> 'refund'
+AND    p.kind NOT IN ('refund', 'transfer_out')
 AND    p.received_at >= $3::timestamptz
 AND    p.received_at <  $4::timestamptz
 AND    (NOT $5::boolean OR EXISTS (
@@ -180,7 +180,8 @@ type HomeCollectedByDayRow struct {
 }
 
 // What came in per business day over [received_from, received_to): the payments window
-// is a short range of idx_orders_payments_tenant_received. Refunds are not collections; a cheque that
+// is a short range of idx_orders_payments_tenant_received. Refunds are not collections, nor is a transfer out (a
+// cancelled order's money moved onto the customer's account, Task 10, F21: the money came in once); a cheque that
 // comes back after it cleared (`cheque_return`) takes its money back on the day it came back, so it
 // counts negative that day.
 // The business day comes from the one Go conversion (expiry.DayStart / expiry.BusinessDay at
@@ -858,7 +859,7 @@ SELECT p.id, o.customer_lead_id, p.amount_paise, p.received_at
 FROM   (SELECT w.id, w.tenant_id, w.order_id, w.amount_paise, w.received_at
         FROM   orders.payments w
         WHERE  w.tenant_id = $1
-        AND    w.kind NOT IN ('refund', 'cheque_return')
+        AND    w.kind NOT IN ('refund', 'cheque_return', 'transfer_out')
         ORDER  BY w.received_at DESC, w.id DESC
         LIMIT  $2) p
 JOIN   orders.orders o ON o.tenant_id = p.tenant_id AND o.id = p.order_id
@@ -916,7 +917,7 @@ CROSS  JOIN LATERAL (
     JOIN   orders.payments p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
     WHERE  o.tenant_id = $2
     AND    o.customer_lead_id = l.id
-    AND    p.kind NOT IN ('refund', 'cheque_return')
+    AND    p.kind NOT IN ('refund', 'cheque_return', 'transfer_out')
     ORDER  BY p.received_at DESC, p.id DESC
     LIMIT  $3
 ) x

@@ -215,9 +215,6 @@ func (h RecordChequeHandler) Handle(ctx context.Context, cmd RecordChequeCommand
 	if err != nil {
 		return "", fmt.Errorf("orders record_cheque: %w", err)
 	}
-	if err := checkAllocationOrders(ctx, h.orders, cmd.TenantID, cmd.CustomerLeadID, cmd.Allocations); err != nil {
-		return "", fmt.Errorf("orders record_cheque: %w", err)
-	}
 	c, err := cheque.New(cheque.NewInput{
 		ID: h.newID(), TenantID: cmd.TenantID, CustomerLeadID: cmd.CustomerLeadID, Number: cmd.Number, DraweeBank: cmd.DraweeBank,
 		DraweeIFSC: cmd.DraweeIFSC, DraweeMICR: cmd.DraweeMICR, DrawerName: cmd.DrawerName, AmountPaise: cmd.AmountPaise,
@@ -230,6 +227,11 @@ func (h RecordChequeHandler) Handle(ctx context.Context, cmd RecordChequeCommand
 	if err := h.money.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		if err := h.money.money.LockMoney(ctx, cmd.TenantID, cmd.CustomerLeadID); err != nil {
 			return fmt.Errorf("lock the customer's money: %w", err)
+		}
+		// the orders under P (read unlocked): an order cancel holds its order and this customer's money lock from its
+		// cheques-in-hand check to its commit, so a cancel this cheque queued behind is seen (F3b)
+		if err := checkAllocationOrders(ctx, h.orders, cmd.TenantID, cmd.CustomerLeadID, cmd.Allocations); err != nil {
+			return err
 		}
 		return h.money.cheques.Add(ctx, c)
 	}); err != nil {
@@ -308,11 +310,12 @@ func (h RecordChequeSeriesHandler) Handle(ctx context.Context, cmd RecordChequeS
 	}
 	ids := make([]cheque.ID, 0, len(cmd.Cheques))
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		if err := checkAllocationOrders(ctx, h.orders, cmd.TenantID, cmd.CustomerLeadID, all); err != nil {
-			return err
-		}
 		if err := h.money.LockMoney(ctx, cmd.TenantID, cmd.CustomerLeadID); err != nil {
 			return fmt.Errorf("lock the customer's money: %w", err)
+		}
+		// under P, so an order cancel this series queued behind is seen (F3b)
+		if err := checkAllocationOrders(ctx, h.orders, cmd.TenantID, cmd.CustomerLeadID, all); err != nil {
+			return err
 		}
 		for i, s := range cmd.Cheques {
 			c, err := cheque.New(cheque.NewInput{

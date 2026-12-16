@@ -80,8 +80,7 @@ func TestTokenSaga_OrderCancelledWhileTokenPending(t *testing.T) {
 	o := b.newOrder(lead)
 	id := b.tokenReceipt(o, 30_000)
 	before := b.creditToApply(lead)
-	require.NoError(t, command.NewCancelOrderHandler(adapters.NewOrderRepository(b.pool, b.tx), time.Now).Handle(b.ctx,
-		command.CancelOrderCommand{TenantID: b.tid, OrderID: o.ID(), Reason: "customer changed mind", CancelledByMembership: b.actor}))
+	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyKeepAsAdvance, nil), "the pending token is money on the order: the person keeps it as an advance")
 	_ = ordersOutboxOf[integrationevents.OrderTokenRefusedV1](t, b.tid) // drain what came before
 
 	b.acceptToken(o, id)

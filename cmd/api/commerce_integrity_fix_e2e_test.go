@@ -79,7 +79,7 @@ func TestE2E_Commerce_NULInTextIs422NeverA500(t *testing.T) {
 	if n := ordersPaymentCount(t, f, tok, orderPath); n != 0 {
 		t.Fatalf("a refused payment was recorded: %d rows", n)
 	}
-	want("cancel reason", post(orderPath+"/cancel", ordersports.CancelOrderRequest{Reason: nul}), "reason_invalid_characters")
+	want("cancel reason", post(orderPath+"/cancel", ordersports.CancelOrderRequest{Reason: nul, Money: "keep_as_advance"}), "reason_invalid_characters")
 	if got := ordersState(t, f, tok, orderPath); got != "quotation_approved" {
 		t.Fatalf("a refused cancel moved the order to %s", got)
 	}
@@ -204,7 +204,7 @@ func TestE2E_Idempotency_A204CommandIsReplayed(t *testing.T) {
 	// Every other 204 command is replayed the same way.
 	retried("confirm", orderPath+"/confirm", nil)
 	retried("pack", orderPath+"/pack", ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100})
-	retried("cancel", orderPath+"/cancel", ordersports.CancelOrderRequest{Reason: "customer withdrew"})
+	retried("cancel", orderPath+"/cancel", ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "keep_as_advance"})
 }
 
 // TestE2E_Inventory_LimitsCountCharactersNotBytes is M2 over the wire and

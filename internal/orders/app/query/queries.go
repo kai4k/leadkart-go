@@ -91,7 +91,10 @@ type OrderView struct {
 	CompletedAt        *time.Time
 	CancelledAt        *time.Time
 	CancellationReason string
-	CreatedAt          time.Time
+	// CancelMoney is what a cancelled order's money does, as the person chose on the cancel (keep_as_advance, refund), "" when
+	// none was on it or the order is not cancelled.
+	CancelMoney string
+	CreatedAt   time.Time
 	// CreditTermsDays is the credit terms the order was confirmed under (nil before confirm);
 	// CreditOverrideReason / CreditOverrideAt are set when it was confirmed past a credit hold.
 	CreditTermsDays      *int
@@ -481,6 +484,7 @@ func OrderViewOf(o *order.Order) OrderView {
 		CompletedAt:          o.CompletedAt(),
 		CancelledAt:          o.CancelledAt(),
 		CancellationReason:   o.CancellationReason(),
+		CancelMoney:          string(o.CancelMoney()),
 		CreatedAt:            o.CreatedAt(),
 		TokenKind:            string(ref.Kind),
 		TokenID:              ref.ID,

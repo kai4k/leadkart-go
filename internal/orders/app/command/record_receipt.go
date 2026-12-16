@@ -83,7 +83,8 @@ func NewRecordReceiptHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.
 //     receipt.ErrChequeUseRegister, receipt.ErrTransferBySettlementOnly, receipt.ErrInvalid, applications above the
 //     amount included);
 //  2. from unlocked reads before P: a token receipt's order that is not there (order.ErrNotFound), is another
-//     customer's (creditapplication.ErrNotSameParty) or is not waiting for its token (order.ErrNotAwaitingToken); a
+//     customer's (creditapplication.ErrNotSameParty) or is not waiting for its token (order.ErrNotAwaitingToken); the
+//     order read again under P (still unlocked) refuses the same, so a cancel that held P first is seen; a
 //     bill that is not there or is another customer's (a *settlement.LineError on target_id);
 //  3. under P, [creditapplication.CheckLines] against the bills as they stand (a line's receivable_opening,
 //     target_not_open, applied_before_document, exceeds_outstanding);
@@ -119,22 +120,19 @@ func (h RecordReceiptHandler) Handle(ctx context.Context, cmd RecordReceiptComma
 	}
 	var out RecordReceiptResult
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		if cmd.OrderID != "" {
-			if err := h.orderAwaitsToken(ctx, cmd); err != nil {
-				return err
-			}
-		}
-		if batch != nil {
-			seen, err := h.balances.Balances(ctx, cmd.TenantID, offset, lineRefs(cmd.Applications))
-			if err != nil {
-				return fmt.Errorf("read the bills' customers: %w", err)
-			}
-			if err := targetsOfParty(seen, cmd.CustomerLeadID, cmd.Applications); err != nil {
-				return err
-			}
+		if err := h.checkUnlocked(ctx, cmd, batch != nil, offset); err != nil {
+			return err
 		}
 		if err := h.money.LockMoney(ctx, cmd.TenantID, cmd.CustomerLeadID); err != nil {
 			return fmt.Errorf("lock the customer's money: %w", err)
+		}
+		if cmd.OrderID != "" {
+			// again under P: an order cancel holds its order's lock and this customer's money lock (O then P) from its money
+			// check to its commit, so a cancel this receipt queued behind is seen and the receipt never lands pending on an
+			// order cancelled without it (its settlement settles only the money the person was asked about)
+			if err := h.orderAwaitsToken(ctx, cmd); err != nil {
+				return err
+			}
 		}
 		if batch != nil {
 			if err := h.checkLines(ctx, cmd, id, receivedOn, offset); err != nil {
@@ -194,4 +192,22 @@ func (h RecordReceiptHandler) checkLines(ctx context.Context, cmd RecordReceiptC
 	src := creditapplication.Source{Kind: creditapplication.SourceReceipt, ID: id.String(), PartyID: cmd.CustomerLeadID, DocumentDate: receivedOn,
 		CreditPaise: cmd.AmountPaise}
 	return creditapplication.CheckLines(src, cmd.CustomerLeadID, balances, cmd.Applications, receivedOn)
+}
+
+// checkUnlocked is the refusals of the unlocked reads before P: a token receipt's order ([RecordReceiptHandler.orderAwaitsToken])
+// and, when the receipt is applied at entry, its bills' customer ([targetsOfParty]).
+func (h RecordReceiptHandler) checkUnlocked(ctx context.Context, cmd RecordReceiptCommand, applied bool, offset int) error {
+	if cmd.OrderID != "" {
+		if err := h.orderAwaitsToken(ctx, cmd); err != nil {
+			return err
+		}
+	}
+	if !applied {
+		return nil
+	}
+	seen, err := h.balances.Balances(ctx, cmd.TenantID, offset, lineRefs(cmd.Applications))
+	if err != nil {
+		return fmt.Errorf("read the bills' customers: %w", err)
+	}
+	return targetsOfParty(seen, cmd.CustomerLeadID, cmd.Applications)
 }

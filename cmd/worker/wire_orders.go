@@ -15,9 +15,12 @@ import (
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	ordersjobs "github.com/leadkart/leadkart-go/internal/orders/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	orderssubscribers "github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
 
@@ -27,7 +30,7 @@ import (
 //	orders.order_packed.v1            → auto-invoice (packed → invoiced)
 //	dispatch.consignment_note_created → attach (links the note; no state change)
 //	dispatch.consignment_delivered    → attach + deliver (the order is already dispatched)
-//	orders.order_cancelled.v1         → cancellation-note compensation
+//	orders.order_cancelled.v1         → the cancel's settlement: cancellation note, earmarks released, money kept or refunded
 //	imports.held_rows_released.v1     → the released rows of Orders' import kinds, retried
 //	dispatch.consignment_dispatch_requested.v1 → the dispatch decision (locks the order, asks Inventory)
 //	inventory.order_stock_shipped.v1  → the order dispatched
@@ -62,10 +65,6 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	ordersAttach := orderscommand.NewAttachConsignmentHandler(ordersOrderRepo)
 	ordersDeliver := orderscommand.NewMarkOrderDeliveredHandler(ordersOrderRepo, time.Now)
 	ordersAccounts := ordersadapters.NewCustomerAccountRepository(pool, tx)
-	ordersMint := orderscommand.NewMintCreditNoteHandler(tx, ordersAccounts, ordersOrderRepo, orderscommand.MintCreditNoteDeps{
-		CreditNotes: ordersCreditNoteRepo, Invoices: ordersInvoiceRepo, Allocator: ordersAllocator, Now: time.Now, NewCreditNoteID: newOrdersCreditNoteID,
-	})
-	ordersCompensate := orderscommand.NewCompensateOrderCancellationHandler(ordersInvoiceRepo, ordersCreditNoteRepo, ordersMint)
 	// The dispatch saga (design X4E §2): Dispatch asks, Orders decides against its ledger and hands the
 	// confirmed items to Inventory, and Inventory's answer settles the order.
 	ordersDispatchRequests := ordersadapters.NewDispatchRequestRepository(pool, tx)
@@ -77,7 +76,6 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	ordersAutoInvoiceSub := orderssubscribers.NewAutoInvoiceSubscriber(ordersInvoiceOrder)
 	ordersConsignmentCreatedSub := orderssubscribers.NewConsignmentCreatedSubscriber(ordersAttach, logger)
 	ordersConsignmentDeliveredSub := orderssubscribers.NewConsignmentDeliveredSubscriber(ordersAttach, ordersDeliver, logger)
-	ordersCancelCompensationSub := orderssubscribers.NewCancelCompensationSubscriber(ordersCompensate)
 	// companysettings.policy_changed.v1 -> Orders' replica of the company commerce
 	// policy (ADR 0070): stored only when the version is newer, so replay is harmless.
 	ordersPolicyReplica := ordersadapters.NewPolicyReplicaRepository(pool, tx)
@@ -105,6 +103,20 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	// saga (T7): a receipt recorded for an order reaches the order, which takes it as its token or refuses it in its own
 	// transaction; the money side holds or releases it in its own.
 	ordersReceipts := ordersadapters.NewReceiptRepository(pool, tx)
+	// The cancel's settlement (apply credit plan 2 T10): the money on a cancelled order is kept as an advance or refunded,
+	// as the person chose on the cancel, under the customer's money lock, and the outcome recorded once.
+	ordersCancelCompensationSub := orderssubscribers.NewCancelCompensationSubscriber(orderscommand.NewSettleOrderCancellationHandler(tx, ordersAccounts,
+		orderscommand.SettleOrderCancellationDeps{
+			Orders: ordersOrderRepo, Settlements: ordersadapters.NewCancelSettlementRepository(pool, tx), Receipts: ordersReceipts,
+			Payments: ordersadapters.NewPaymentRepository(pool, tx), Refunds: ordersadapters.NewAdvanceRefundRepository(pool, tx),
+			Numbers: ordersadapters.NewDocumentNumberAllocator(pool), OnOrder: ordersadapters.NewOrderMoney(pool, tx),
+			Receivables: ordersadapters.NewReceivableStore(pool, tx), Terms: ordersPolicyReplica,
+			Notes: orderscommand.MintCreditNoteDeps{CreditNotes: ordersCreditNoteRepo, Invoices: ordersInvoiceRepo, Allocator: ordersAllocator,
+				Now: time.Now, NewCreditNoteID: newOrdersCreditNoteID},
+			NewPaymentID: func() payment.ID { return payment.ID(ids.NewV7().String()) },
+			NewReceiptID: func() receipt.ID { return receipt.ID(ids.NewV7().String()) },
+			NewRefundID:  func() advancerefund.ID { return advancerefund.ID(ids.NewV7().String()) },
+		}, time.Now))
 	ordersTokens := orderscommand.TokenMoney{
 		Receipts: ordersReceipts, Applications: ordersadapters.NewCreditApplicationRepository(pool, tx),
 		Balances: ordersadapters.NewCreditBalances(pool, tx), Invoices: ordersInvoiceRepo, Terms: ordersPolicyReplica, Now: time.Now,

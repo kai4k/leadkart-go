@@ -461,12 +461,12 @@ func TestE2E_Orders_TextOverItsDatabaseLimitIs422(t *testing.T) {
 	want("payment notes 2001", resp.status, resp.body, "notes_too_long")
 
 	// Cancel reason.
-	resp = f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: strings.Repeat("c", 1001)})
+	resp = f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: strings.Repeat("c", 1001), Money: "keep_as_advance"})
 	want("cancel reason 1001", resp.status, resp.body, "reason_too_long")
 	if got := ordersState(t, f, tok, orderPath); got == "cancelled" {
 		t.Fatal("refused cancel changed the order")
 	}
-	resp = f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: strings.Repeat("é", 1000)})
+	resp = f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: strings.Repeat("é", 1000), Money: "keep_as_advance"})
 	if resp.status != http.StatusOK {
 		t.Fatalf("cancel reason at 1000: status %d body %s; want 200", resp.status, resp.body)
 	}

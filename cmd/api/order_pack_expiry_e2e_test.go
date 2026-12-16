@@ -50,8 +50,12 @@ import (
 	inventorysubscribers "github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 	orderssubscribers "github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
@@ -195,9 +199,22 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	handlers = append(handlers, orderssubscribers.ReceiptCancelledHandlers(orderssubscribers.NewReceiptCancelledSubscriber(
 		orderscommand.NewApplyReceiptCancelHandler(tx, orderRepo, ordersadapters.NewReceiptOrderEffectRepository(pool, tx), accounts,
 			ordersadapters.NewOrderMoney(pool, tx), time.Now, func() string { return ids.NewV7().String() })))...)
+	// A cancelled order's money: the cancel's settlement under the customer's money lock (T10), built as cmd/worker builds it.
+	settle := orderscommand.NewSettleOrderCancellationHandler(tx, accounts, orderscommand.SettleOrderCancellationDeps{
+		Orders: orderRepo, Settlements: ordersadapters.NewCancelSettlementRepository(pool, tx), Receipts: receipts, Payments: payments,
+		Refunds: ordersadapters.NewAdvanceRefundRepository(pool, tx), Numbers: ordersadapters.NewDocumentNumberAllocator(pool),
+		OnOrder: ordersadapters.NewOrderMoney(pool, tx), Receivables: ordersadapters.NewReceivableStore(pool, tx),
+		Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx),
+		Notes: orderscommand.MintCreditNoteDeps{CreditNotes: ordersadapters.NewCreditNoteRepository(pool, tx), Invoices: ordersadapters.NewInvoiceRepository(pool, tx),
+			Allocator: ordersadapters.NewInvoiceNumberAllocator(pool), Now: time.Now,
+			NewCreditNoteID: func() creditnote.ID { return creditnote.ID(ids.NewV7().String()) }},
+		NewPaymentID: func() payment.ID { return payment.ID(ids.NewV7().String()) },
+		NewReceiptID: func() receipt.ID { return receipt.ID(ids.NewV7().String()) },
+		NewRefundID:  func() advancerefund.ID { return advancerefund.ID(ids.NewV7().String()) },
+	}, time.Now)
 	handlers = append(handlers, orderssubscribers.Handlers(
 		orderssubscribers.NewAutoInvoiceSubscriber(invoiceOrder),
-		orderssubscribers.NewConsignmentCreatedSubscriber(attach, log), nil, nil, nil, nil)...)
+		orderssubscribers.NewConsignmentCreatedSubscriber(attach, log), nil, orderssubscribers.NewCancelCompensationSubscriber(settle), nil, nil)...)
 	if opts.keep != nil {
 		kept := handlers[:0]
 		for _, h := range handlers {
@@ -347,7 +364,7 @@ func TestE2E_Orders_AnOrderHoldingExpiredStockCannotBePackedInvoicedOrDispatched
 	dispatchRefusedWith(t, f, tok, noteID, "BDX-1", "order_not_invoiced")
 
 	// The order is not stuck: it can still be cancelled.
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "stock expired"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "stock expired", Money: "keep_as_advance"}); r.status != http.StatusOK {
 		t.Fatalf("cancel: %d %s", r.status, r.body)
 	}
 }
@@ -428,7 +445,7 @@ func TestE2E_Orders_AnInvoiceEventArrivingAfterTheExpiryIssuesNoInvoice(t *testi
 		return tx.QueryRow(t.Context(), `SELECT id::text FROM dispatch.consignment_notes WHERE order_id = $1`, orderID).Scan(&noteID)
 	})
 	dispatchRefusedWith(t, f, tok, noteID, "BDX-1", "order_not_invoiced")
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "stock expired"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "stock expired", Money: "keep_as_advance"}); r.status != http.StatusOK {
 		t.Fatalf("cancel: %d %s", r.status, r.body)
 	}
 }

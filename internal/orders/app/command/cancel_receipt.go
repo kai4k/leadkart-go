@@ -180,23 +180,33 @@ func checkCancelInput(cmd CancelReceiptCommand, today time.Time) error {
 		}
 		return nil
 	}
+	return checkMoneyInput(cmd.Money, cmd.Refund, cmd.CanRefund, today)
+}
+
+// checkMoneyInput refuses what a cancel's money fields alone decide, before any read or lock (an order's cancel, and a
+// receipt cancel that cancels its order): a choice outside the set ([FieldError] money invalid); a refund instruction
+// without the choice to refund ([FieldError] refund not_allowed); a refund by a caller who may not record payments
+// ([ErrRefundNotPermitted], 403); the instruction's method, one the payments know and not order_transfer ([FieldError]
+// refund.method invalid), and its day, named and not after the business day today ([FieldError] refund.refunded_on
+// required, date_in_future).
+func checkMoneyInput(money order.MoneyChoice, refund *order.RefundInstruction, canRefund bool, today time.Time) error {
 	switch {
-	case cmd.Money != "" && !cmd.Money.IsValid():
+	case money != "" && !money.IsValid():
 		return &FieldError{Field: "money", Reason: "invalid", Err: order.ErrInvalid}
-	case cmd.Refund != nil && cmd.Money != order.MoneyRefund:
+	case refund != nil && money != order.MoneyRefund:
 		return &FieldError{Field: "refund", Reason: "not_allowed", Err: order.ErrInvalid}
-	case cmd.Money == order.MoneyRefund && !cmd.CanRefund:
+	case money == order.MoneyRefund && !canRefund:
 		return ErrRefundNotPermitted
-	case cmd.Refund == nil:
+	case refund == nil:
 		return nil
 	}
-	if m := payment.Method(cmd.Refund.Method); !m.IsValid() || m == payment.MethodOrderTransfer {
+	if m := payment.Method(refund.Method); !m.IsValid() || m == payment.MethodOrderTransfer {
 		return &FieldError{Field: "refund.method", Reason: "invalid", Err: order.ErrInvalid}
 	}
-	if cmd.Refund.RefundedOn.IsZero() {
+	if refund.RefundedOn.IsZero() {
 		return &FieldError{Field: "refund.refunded_on", Reason: "required", Err: order.ErrRefundRequired}
 	}
-	if fieldcheck.CalendarDate(cmd.Refund.RefundedOn).After(today) {
+	if fieldcheck.CalendarDate(refund.RefundedOn).After(today) {
 		return &FieldError{Field: "refund.refunded_on", Reason: "date_in_future", Err: ErrFutureDate}
 	}
 	return nil
@@ -301,25 +311,36 @@ func recheckOrderChoice(choice receipt.OrderChoice, r *receipt.Receipt, o *order
 // order (F3b), and a refund dated before the newest of that money (F18). It is the money the person was asked about,
 // carried to the order's step (MoneySeenPaise), which refuses the cancel when it has changed (F3a).
 func (h CancelReceiptHandler) moneyBesides(ctx context.Context, cmd CancelReceiptCommand, r *receipt.Receipt, offset int) (int64, error) {
-	cheques, err := h.onOrder.ListChequesInHandForOrder(ctx, cmd.TenantID, r.OrderID())
+	return checkCancelMoney(ctx, h.onOrder, cmd.TenantID, r.OrderID(), r.ID().String(), cmd.Money, cmd.Refund, offset)
+}
+
+// checkCancelMoney is the money check of a cancel of the order, run under the customer's money lock (for the order's own
+// cancel, under the order's lock first, R1): a cheque allocated to the order still in hand or deposited refuses
+// (*order.ChequesInHandError, F3b); the money the cancel frees, leaving exceptReceiptID out ("" for none;
+// [order.FreedMoney]), must have its choice ([order.CheckMoneyChoice]: [FieldError] money or refund required); a refund is
+// never dated before the newest of that money came in ([FieldError] refund.refunded_on before_money, F18). It returns the
+// money the person was asked about.
+func checkCancelMoney(ctx context.Context, onOrder OrderMoneyReader, tid tenant.ID, orderID, exceptReceiptID string, money order.MoneyChoice,
+	refund *order.RefundInstruction, offset int) (int64, error) {
+	cheques, err := onOrder.ListChequesInHandForOrder(ctx, tid, orderID)
 	if err != nil {
 		return 0, fmt.Errorf("read the order's cheques in hand: %w", err)
 	}
 	if len(cheques) > 0 {
 		return 0, &order.ChequesInHandError{Cheques: cheques}
 	}
-	facts, err := h.onOrder.GetOrderMoneyFacts(ctx, cmd.TenantID, r.OrderID(), r.ID().String())
+	facts, err := onOrder.GetOrderMoneyFacts(ctx, tid, orderID, exceptReceiptID)
 	if err != nil {
 		return 0, fmt.Errorf("read the money on the order: %w", err)
 	}
-	besides := order.FreedMoney(facts)
-	if err := order.CheckMoneyChoice(besides, cmd.Money, cmd.Refund); err != nil {
+	freed := order.FreedMoney(facts)
+	if err := order.CheckMoneyChoice(freed, money, refund); err != nil {
 		return 0, moneyChoiceField(err)
 	}
-	if cmd.Refund != nil && fieldcheck.CalendarDate(cmd.Refund.RefundedOn).Before(newestMoneyOn(facts, offset)) {
+	if refund != nil && fieldcheck.CalendarDate(refund.RefundedOn).Before(newestMoneyOn(facts, offset)) {
 		return 0, &FieldError{Field: "refund.refunded_on", Reason: "before_money", Err: ErrRefundBeforeMoney}
 	}
-	return besides, nil
+	return freed, nil
 }
 
 // moneyChoiceField is a refusal of [order.CheckMoneyChoice] on its field.

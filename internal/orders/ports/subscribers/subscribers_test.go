@@ -18,17 +18,25 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund/advancerefundtest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cancelsettlement/cancelsettlementtest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote/creditnotetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest/dispatchrequesttest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber/documentnumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment/paymenttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt/receipttest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
@@ -93,7 +101,27 @@ type fixture struct {
 	created     *subscribers.ConsignmentCreatedSubscriber
 	delivered   *subscribers.ConsignmentDeliveredSubscriber
 	cancelComp  *subscribers.CancelCompensationSubscriber
+
+	settlements *cancelsettlementtest.FakeRepository
 }
+
+// invoicedOpen is the order money of the fixture's books: an order with an invoice has its receivable open; nothing is
+// paid or earmarked (the settlement here issues the cancellation note only).
+type invoicedOpen struct{ orders *ordertest.FakeRepository }
+
+func (m invoicedOpen) GetOrderMoneyFacts(ctx context.Context, tid tenant.ID, orderID, _ string) (order.MoneyFacts, error) {
+	o, err := m.orders.GetByID(ctx, tid, order.ID(orderID))
+	if err != nil {
+		return order.MoneyFacts{}, err
+	}
+	return order.MoneyFacts{State: o.State(), Invoiced: o.InvoiceID() != "", ReceivableOpen: true}, nil
+}
+
+func (invoicedOpen) ListChequesInHandForOrder(context.Context, tenant.ID, string) ([]order.ChequeRef, error) {
+	return nil, nil
+}
+
+func (invoicedOpen) RefreshReceivable(context.Context, tenant.ID, order.ID) error { return nil }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
@@ -113,13 +141,20 @@ func newFixture(t *testing.T) *fixture {
 	invoiceOrder := command.NewInvoiceOrderHandler(uow, f.orders, f.invoices, alloc, command.InvoiceOrderDeps{Stock: f.stock, HeldGaps: f.stock, Parties: quotationtest.SupplyStates{}, Terms: fakeTerms{}, Events: nopEnqueuer{}}, now, newInvoiceID)
 	attach := command.NewAttachConsignmentHandler(f.orders)
 	deliver := command.NewMarkOrderDeliveredHandler(f.orders, now)
-	mint := command.NewMintCreditNoteHandler(uow, &fakeMoneyLock{}, f.orders, command.MintCreditNoteDeps{CreditNotes: f.notes, Invoices: f.invoices, Allocator: alloc, Now: now, NewCreditNoteID: newNoteID})
-	compensate := command.NewCompensateOrderCancellationHandler(f.invoices, f.notes, mint)
+	f.settlements = cancelsettlementtest.NewFakeRepository()
+	settle := command.NewSettleOrderCancellationHandler(uow, &fakeMoneyLock{}, command.SettleOrderCancellationDeps{
+		Orders: f.orders, Settlements: f.settlements, Receipts: receipttest.NewFakeRepository(), Payments: paymenttest.NewFakeRepository(),
+		Refunds: advancerefundtest.NewFakeRepository(), Numbers: documentnumbertest.NewFakeAllocator(), OnOrder: invoicedOpen{f.orders},
+		Receivables: invoicedOpen{f.orders}, Terms: fakeTerms{},
+		Notes:        command.MintCreditNoteDeps{CreditNotes: f.notes, Invoices: f.invoices, Allocator: alloc, Now: now, NewCreditNoteID: newNoteID},
+		NewPaymentID: func() payment.ID { return payment.ID(uuid.NewString()) }, NewReceiptID: func() receipt.ID { return receipt.ID(uuid.NewString()) },
+		NewRefundID: func() advancerefund.ID { return advancerefund.ID(uuid.NewString()) },
+	}, now)
 
 	f.autoInvoice = subscribers.NewAutoInvoiceSubscriber(invoiceOrder)
 	f.created = subscribers.NewConsignmentCreatedSubscriber(attach, silentLog())
 	f.delivered = subscribers.NewConsignmentDeliveredSubscriber(attach, deliver, silentLog())
-	f.cancelComp = subscribers.NewCancelCompensationSubscriber(compensate)
+	f.cancelComp = subscribers.NewCancelCompensationSubscriber(settle)
 
 	// Seed an order at `packed` — the state at which the saga races begin.
 	o, err := order.New(order.NewInput{NumberSeq: 1,
@@ -317,22 +352,34 @@ func TestCancelCompensation_MintsCancellationNote(t *testing.T) {
 	require.Equal(t, inv.GrandTotalPaise(), notes[0].AmountPaise())
 	require.Equal(t, "CN/2026-27/00001", notes[0].Number().String())
 
-	// Replay: acks, no second note.
+	require.Equal(t, 1, f.settlements.Len(), "the settlement is recorded")
+
+	// Replay: acks, no second note, one settlement.
 	require.NoError(t, f.cancelComp.Handle(t.Context(), evt))
 	notes, err = f.notes.ListByInvoice(t.Context(), f.tenantID, inv.ID())
 	require.NoError(t, err)
 	require.Len(t, notes, 1)
+	require.Equal(t, 1, f.settlements.Len())
+
+	// A malformed event (no member) and an order that is not there are never retried.
+	bad := f.cancelledEvent(order.StateInvoiced, "x")
+	bad.CancelledByMembership = ""
+	require.True(t, messaging.IsNonRetryable(f.cancelComp.Handle(t.Context(), bad)))
+	gone := f.cancelledEvent(order.StateInvoiced, "x")
+	gone.OrderID = uuid.NewString()
+	require.True(t, messaging.IsNonRetryable(f.cancelComp.Handle(t.Context(), gone)))
 }
 
 // TestCancelCompensation_NoReversalOutsideInvoicedWindow: pre-invoice cancels
 // have nothing to reverse; post-delivery cancels are operator-driven returns.
-// Both ack without minting.
+// Both ack without minting, and record the (empty) settlement.
 func TestCancelCompensation_NoReversalOutsideInvoicedWindow(t *testing.T) {
 	t.Parallel()
 	for _, prior := range []order.State{order.StateTokenPaid, order.StateConfirmed, order.StatePacked, order.StateDelivered} {
 		f := newFixture(t)
 		require.NoError(t, f.cancelComp.Handle(t.Context(), f.cancelledEvent(prior, "changed mind")))
 		require.Empty(t, f.notes.Store, "prior=%s must not mint", prior)
+		require.Equal(t, 1, f.settlements.Len(), "prior=%s is settled", prior)
 	}
 }
 

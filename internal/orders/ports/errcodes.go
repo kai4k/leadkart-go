@@ -20,6 +20,11 @@ const (
 	// errCodeOrderTokenWithdrawn: the money that paid a token_paid order's token is gone (its receipt cancelled, its cheque
 	// line returned) and the order's own step is still on its way, so it cannot be confirmed (409).
 	errCodeOrderTokenWithdrawn = "order_token_withdrawn"
+	// errCodeOrderHasChequesInHand: cheques allocated to the order are still in hand or deposited, so it cannot be cancelled
+	// until they are handed back or re-allocated (409, F3b); the body lists them.
+	errCodeOrderHasChequesInHand = "order_has_cheques_in_hand"
+	// errCodeExceedsCredit: a refund on an order past its invoice's credit not yet applied, or past its money paid (409).
+	errCodeExceedsCredit = settlement.CodeExceedsCredit
 	// errCodeOrderNotPacked: the order is not packed (sent back to quotation, or cancelled), so it cannot be invoiced (409).
 	errCodeOrderNotPacked    = "order_not_packed"
 	errCodeInvoiceConflict   = "invoice_already_exists"

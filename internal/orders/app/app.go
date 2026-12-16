@@ -131,6 +131,8 @@ type Queries struct {
 	// credit plan 2 T9).
 	MoneyOnOrder          query.MoneyOnOrderHandler
 	ChequesInHandForOrder query.ChequesInHandForOrderHandler
+	// OrderCancellation is a cancelled order's money and its settlement (apply credit plan 2 T10).
+	OrderCancellation query.OrderCancellationHandler
 	// ListWriteOffsByOrder is an order's write-offs, oldest first.
 	ListWriteOffsByOrder query.ListWriteOffsByOrderHandler
 	// ListReceivables is what customers owe, oldest due date first; GetReceivable is one invoice's
