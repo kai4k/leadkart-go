@@ -59,7 +59,8 @@ type Setting struct {
 	ptr func(*Policy) any
 }
 
-var codeRE = regexp.MustCompile(`^[A-Z0-9]{1,4}$`)
+// codeRE is the alphabet of a document prefix; its length is bounded by MaxDocPrefixLength.
+var codeRE = regexp.MustCompile(`^[A-Z0-9]+$`)
 var fyRE = regexp.MustCompile(`^(\d{4})-(\d{2})$`)
 
 // registry lists every patchable setting in display order. The GST rate list is
@@ -302,6 +303,14 @@ func Validate(p Policy) FieldErrors {
 		errs.add("doc.invoice_prefix", CodeDuplicate)
 		errs.add("doc.credit_note_prefix", CodeDuplicate)
 	}
+	// The cancellation-note series prints CN and counts on its own: a company prefix of
+	// CN would print one number twice in a financial year.
+	if c.Doc.InvoicePrefix == CancellationNotePrefix {
+		errs.add("doc.invoice_prefix", CodeDuplicate)
+	}
+	if c.Doc.CreditNotePrefix == CancellationNotePrefix {
+		errs.add("doc.credit_note_prefix", CodeDuplicate)
+	}
 	validateTierOrder(errs, "approvals.discount_limit_bps", c.Approvals.DiscountLimitBps)
 	validateTierOrder(errs, "approvals.write_off_limit_paise", c.Approvals.WriteOffLimitPaise)
 	for _, code := range validateGSTRates(c.Tax.GSTRates) {
@@ -416,6 +425,10 @@ func (s Setting) checkString(x string) string {
 	if s.Kind == KindCode {
 		if !codeRE.MatchString(x) {
 			return CodeInvalidFormat
+		}
+		// The prefix is printed in a number of at most 16 characters (Rule 46(b)).
+		if len(x) > MaxDocPrefixLength {
+			return CodeTooLong
 		}
 		return ""
 	}

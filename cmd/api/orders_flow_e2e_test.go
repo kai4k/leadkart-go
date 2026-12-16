@@ -148,8 +148,8 @@ func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
 	if err := json.Unmarshal(resp.body, &inv); err != nil {
 		t.Fatalf("invoice decode: %v", err)
 	}
-	if inv.NumberDisplay != "INV/2026-27/00001" {
-		t.Fatalf("invoice number %q want INV/2026-27/00001", inv.NumberDisplay)
+	if inv.NumberDisplay != "INV/26-27/00001" {
+		t.Fatalf("invoice number %q want INV/26-27/00001", inv.NumberDisplay)
 	}
 
 	// Second invoice attempt → 409 (one per order).

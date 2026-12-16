@@ -55,8 +55,8 @@ func (f *FakeAllocator) Allocate(
 		f.ForceError = nil
 		return invoicenumber.Number{}, err
 	}
-	fy := invoicenumber.FinancialYearAt(at, f.Policy.Expiry.BusinessDayUTCOffsetMinutes)
-	key := string(tenantID) + "|" + string(fy) + "|" + string(kind)
+	series := invoicenumber.SeriesAt(f.Policy, kind, at)
+	key := string(tenantID) + "|" + string(series.FinancialYear) + "|" + string(kind)
 	f.Sequences[key]++
-	return invoicenumber.New(kind, fy, f.Sequences[key])
+	return invoicenumber.NewInSeries(series, f.Sequences[key])
 }

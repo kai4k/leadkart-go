@@ -1307,6 +1307,13 @@ A supplier's credit (money a payment holds on account, an opening credit importe
   - Doc fix: `/purchase/suppliers/{supplierId}/ledger-entries` was documented as gated `purchase.suppliers.read`; its gate is (and was) `purchase.bills.read` or `purchase.payments.read`.
 - **What the web must do.** Send `applications` with `target_kind` from the payment form; replace "apply advance" with `POST /purchase/credit-applications` (offer a source's credit against the supplier's open bills, oldest first), refresh from the answer (204: refetch nothing, show saved); offer Undo on an application (`/reversals`, ask a reason) and Cancel on a payment (`/cancellations`, ask a reason); show a cancelled payment struck through with its reason, and `applied_paise` / `on_account_paise` on it; switch on the codes above and map `errors["applications[i]...."]` to the line. List a source's, a target's or a supplier's applications from `GET /purchase/credit-applications` (offer Undo on a row without `reversed_by_id` that reverses nothing), and offer a supplier's credits from `GET /purchase/suppliers/{supplierId}/credits`.
 
+## 5af. Invoice and credit-note numbers fit 16 characters; their year is the IST business day's (branch `fix/invoice-numbering`, 2026-12-17; gap audit S05 / Q3 / Q4)
+
+- **Number format.** An invoice, credit note or cancellation note number is `PREFIX/YY-YY/NNNNN`, at most 16 characters (CGST Rule 46(b), the e-invoice document number): `INV/26-27/00047`, `CDN/26-27/00001`, `CN/26-27/00001`. It was `INV/2026-27/00047` (17). The serial stays gapless per company, kind and financial year. `number_display` is the printed number as issued; the web shows it and never builds or parses one. Pre-launch: numbers issued before this change are not rewritten.
+- **The prefixes are read.** `doc.invoice_prefix` and `doc.credit_note_prefix` now print on new invoices and credit notes (a cancellation note prints `CN`). A change applies to the next number; the counter does not restart. The web may show both settings (no longer "not read yet").
+- **New refusals on `PATCH /company/commerce-settings`** (`422 validation_failed`, per key): `too_long` for a prefix over 4 characters (it would push the number past 16); `invalid_format` for an empty prefix or one outside A-Z and 0-9 (as before); `duplicate` for a prefix equal to the other one (as before) or to `CN`.
+- **Financial year.** A document's year is the company's business day's (IST by default), never the UTC date's: one issued on 1 April between 00:00 and 05:30 IST is in the new year's series.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

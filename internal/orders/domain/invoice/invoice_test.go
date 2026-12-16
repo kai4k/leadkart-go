@@ -59,7 +59,7 @@ func TestInvoice_New_HappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	if inv.Number().String() != "INV/2026-27/00047" {
+	if inv.Number().String() != "INV/26-27/00047" {
 		t.Errorf("Number=%s", inv.Number())
 	}
 	if inv.GrandTotalPaise() != 682500 {

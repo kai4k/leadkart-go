@@ -183,6 +183,10 @@ func TestE2E_CompanySettings_RefusalsNameTheSettingWithStableCodes(t *testing.T)
 		{"gst rates are not patched", map[string]map[string]any{"tax": {"gst_rates": []any{}}}, "tax.gst_rates", "managed_elsewhere"},
 		{"percent advance needs a value", map[string]map[string]any{"payment": {"advance_mode": "percent"}}, "payment.advance_value", "value_required"},
 		{"default outside the allowed set", map[string]map[string]any{"fulfilment": {"shortage_allowed": []string{"refuse"}}}, "fulfilment.shortage_default", "not_in_allowed"},
+		// S05: PREFIX/YY-YY/NNNNN must fit Rule 46(b)'s 16 characters.
+		{"an invoice prefix past the 16-character number", map[string]map[string]any{"doc": {"invoice_prefix": "INVCE"}}, "doc.invoice_prefix", "too_long"},
+		{"a credit-note prefix past the 16-character number", map[string]map[string]any{"doc": {"credit_note_prefix": "CREDIT"}}, "doc.credit_note_prefix", "too_long"},
+		{"the cancellation notes' prefix", map[string]map[string]any{"doc": {"credit_note_prefix": "CN"}}, "doc.credit_note_prefix", "duplicate"},
 	}
 	for _, tc := range cases {
 		r := patch(0, "because", tc.changes)

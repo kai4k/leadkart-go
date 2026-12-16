@@ -63,7 +63,7 @@ func storePolicy(t *testing.T, tid tenant.ID, p commercepolicy.Policy) {
 
 // TestInvoiceNumberAllocator_Sequential pins the core gapless contract:
 // successive allocations for one (tenant, fy, kind) return 1, 2, 3 … and the
-// display string is the canonical INV/2026-27/00001 form.
+// display string is the canonical INV/26-27/00001 form.
 func TestInvoiceNumberAllocator_Sequential(t *testing.T) {
 	tx := pg.NewTransactor(ordersPool(t))
 	tid := tenant.ID(uuid.NewString())
@@ -75,8 +75,8 @@ func TestInvoiceNumberAllocator_Sequential(t *testing.T) {
 	require.Equal(t, int64(1), n1.Seq())
 	require.Equal(t, int64(2), n2.Seq())
 	require.Equal(t, int64(3), n3.Seq())
-	require.Equal(t, "INV/2026-27/00001", n1.String())
-	require.Equal(t, "INV/2026-27/00003", n3.String())
+	require.Equal(t, "INV/26-27/00001", n1.String())
+	require.Equal(t, "INV/26-27/00003", n3.String())
 }
 
 // TestInvoiceNumberAllocator_IndependentPerKindFYTenant asserts each
@@ -126,6 +126,29 @@ func TestInvoiceNumberAllocator_FinancialYearFromStoredOffset(t *testing.T) {
 
 	n := allocate(t, tx, tid, time.Date(2027, time.April, 1, 5, 29, 0, 0, ist), invoicenumber.KindInvoice)
 	require.Equal(t, invoicenumber.FinancialYear("2026-27"), n.FinancialYear(), "at UTC it is still 31 March")
+}
+
+// TestInvoiceNumberAllocator_PrintsTheCompanyPrefixesInSixteenCharacters pins S05 / Q3: the number is
+// the company's doc.invoice_prefix / doc.credit_note_prefix, the short financial year and a five-digit
+// serial, at most 16 characters (CGST Rule 46(b)); a cancellation note prints CN.
+func TestInvoiceNumberAllocator_PrintsTheCompanyPrefixesInSixteenCharacters(t *testing.T) {
+	tx := pg.NewTransactor(ordersPool(t))
+	tid := tenant.ID(uuid.NewString())
+	p := commercepolicy.Default()
+	p.Doc.InvoicePrefix, p.Doc.CreditNotePrefix = "TAX1", "CR"
+	storePolicy(t, tid, p)
+
+	for kind, want := range map[invoicenumber.Kind]string{
+		invoicenumber.KindInvoice:          "TAX1/26-27/00001",
+		invoicenumber.KindCreditNote:       "CR/26-27/00001",
+		invoicenumber.KindCancellationNote: "CN/26-27/00001",
+	} {
+		n := allocate(t, tx, tid, inFY2026, kind)
+		require.Equal(t, want, n.String(), kind)
+		require.LessOrEqual(t, len(n.String()), commercepolicy.MaxDocumentNumberLength)
+	}
+	// The default policy prints INV.
+	require.Equal(t, "INV/27-28/00001", allocate(t, tx, tenant.ID(uuid.NewString()), inFY2027, invoicenumber.KindInvoice).String())
 }
 
 // TestInvoiceNumberAllocator_RollbackIsGapless asserts a rolled-back tx rolls

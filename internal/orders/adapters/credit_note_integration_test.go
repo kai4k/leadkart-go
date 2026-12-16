@@ -131,7 +131,7 @@ func TestCreditNoteRepository_RoundTripAndCancellationUniqueness(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, notes, 1)
 	require.Equal(t, invoicenumber.KindCancellationNote, notes[0].Kind())
-	require.Equal(t, "CN/2026-27/00001", notes[0].Number().String())
+	require.Equal(t, "CN/26-27/00001", notes[0].Number().String())
 	require.Equal(t, int64(94500), notes[0].AmountPaise())
 	// GOR-I6: the lines, the taxable value and the heads round-trip
 	want := creditOf(94500)

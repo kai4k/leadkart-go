@@ -27,5 +27,5 @@ func TestInvoiceOrder_NumbersInTheFinancialYearOfTheISTBusinessDay(t *testing.T)
 	res, err := h.Handle(t.Context(), command.InvoiceOrderCommand{TenantID: tid, OrderID: orderID, IssuedByMembership: actor})
 
 	require.NoError(t, err)
-	require.Equal(t, "INV/2027-28/00001", res.NumberDisplay)
+	require.Equal(t, "INV/27-28/00001", res.NumberDisplay)
 }

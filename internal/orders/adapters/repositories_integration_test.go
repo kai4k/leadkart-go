@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -237,6 +238,8 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 	require.Equal(t, inv.ID(), got.ID())
 	require.Equal(t, int64(1), got.Number().Seq())
 	require.Equal(t, invoicenumber.KindInvoice, got.Number().Kind())
+	require.Equal(t, inv.Number().String(), got.Number().String(), "the printed number reads back as stored")
+	require.LessOrEqual(t, len(got.Number().String()), commercepolicy.MaxDocumentNumberLength)
 	require.Equal(t, inv.Totals(), got.Totals(), "PUR-I26: the heads and the round-off are stored")
 	require.Equal(t, inv.TaxBasis(), got.TaxBasis(), "PUR-I26: the place of supply is stored")
 	require.Equal(t, []invoice.TaxLine{{HSNCode: "30049099", UQC: invoice.UQCPacks, Quantity: 10, GSTRateBps: 1800, TaxableValuePaise: 90010, IGSTPaise: 16202, TaxAmountPaise: 16202}},

@@ -8734,12 +8734,14 @@ paths:
         A refusal names the setting: `422 validation_failed` with
         `errors{"<group>.<setting>": [<code>]}` (codes: `out_of_range`, `invalid_type`,
         `not_an_option`, `required`, `duplicate`, `too_many`, `not_in_allowed`,
-        `value_required`, `value_not_allowed`, `invalid_format`, `in_future`,
+        `value_required`, `value_not_allowed`, `invalid_format`, `too_long`, `in_future`,
         `unknown_setting`, `managed_elsewhere`) or on `reason` (`required`, `too_long`,
         `invalid_characters`), `expected_version`, `changes`; nothing is changed. Changing
         `payment.advance_mode` to `percent` or `fixed` needs `payment.advance_value` in the
         same patch (`value_required`); the invoice and credit-note prefixes must differ
-        (`duplicate`). The body is read strictly: an unknown key, trailing data, or a group
+        from each other and from the cancellation notes' `CN` (`duplicate`), and are A-Z
+        and 0-9 (`invalid_format`) of at most 4 characters, so `PREFIX/YY-YY/NNNNN` fits
+        the 16 characters of CGST Rule 46(b) (`too_long`). The body is read strictly: an unknown key, trailing data, or a group
         or setting named twice is `400 invalid_body`. Option sets and bounds: `GET` `options`.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
@@ -11612,8 +11614,8 @@ components:
           type: object
           required: [invoice_prefix, credit_note_prefix]
           properties:
-            invoice_prefix: { type: string, pattern: '^[A-Z0-9]{1,4}$' }
-            credit_note_prefix: { type: string, pattern: '^[A-Z0-9]{1,4}$' }
+            invoice_prefix: { type: string, pattern: '^[A-Z0-9]{1,4}$', description: 'Printed before the short financial year and the five-digit serial: INV/26-27/00047 (at most 16 characters, Rule 46(b)).' }
+            credit_note_prefix: { type: string, pattern: '^[A-Z0-9]{1,4}$', description: 'Printed before the short financial year and the five-digit serial: CDN/26-27/00001.' }
         einvoice:
           type: object
           required: [mode]
@@ -16012,7 +16014,7 @@ components:
         id:                  { type: string, format: uuid }
         order_id:            { type: string, format: uuid }
         invoice_id:          { type: string, format: uuid }
-        number_display:      { type: string, description: 'gapless, e.g. CDN/2026-27/00001' }
+        number_display:      { type: string, description: 'gapless, e.g. CDN/26-27/00001 (the company prefix, the short financial year, at most 16 characters)' }
         kind:                { type: string, enum: [credit_note, cancellation_note] }
         reason:              { type: string }
         taxable_value_paise: { type: integer, format: int64, minimum: 1 }

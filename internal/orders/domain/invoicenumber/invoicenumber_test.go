@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 )
 
@@ -98,11 +99,11 @@ func TestNumber_Format(t *testing.T) {
 		seq  int64
 		want string
 	}{
-		{invoicenumber.KindInvoice, "2026-27", 47, "INV/2026-27/00047"},
-		{invoicenumber.KindCreditNote, "2026-27", 1, "CDN/2026-27/00001"},
-		{invoicenumber.KindCancellationNote, "2026-27", 1234, "CN/2026-27/01234"},
-		{invoicenumber.KindInvoice, "2026-27", 99999, "INV/2026-27/99999"},
-		{invoicenumber.KindInvoice, "2026-27", 100000, "INV/2026-27/100000"}, // overflow widens
+		{invoicenumber.KindInvoice, "2026-27", 47, "INV/26-27/00047"},
+		{invoicenumber.KindCreditNote, "2026-27", 1, "CDN/26-27/00001"},
+		{invoicenumber.KindCancellationNote, "2026-27", 1234, "CN/26-27/01234"},
+		{invoicenumber.KindInvoice, "2026-27", 99999, "INV/26-27/99999"},
+		{invoicenumber.KindInvoice, "2026-27", 100000, "INV/26-27/100000"}, // widens while it fits 16
 	}
 	for _, c := range cases {
 		n, err := invoicenumber.New(c.kind, c.fy, c.seq)
@@ -140,7 +141,7 @@ func TestFormat_ConvenienceMatchesNumberString(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Format: %v", err)
 	}
-	want := "INV/2026-27/00047"
+	want := "INV/26-27/00047"
 	if got != want {
 		t.Errorf("Format got %s want %s", got, want)
 	}
@@ -160,5 +161,80 @@ func TestKindPrefix(t *testing.T) {
 	}
 	if got := invoicenumber.Kind("nonsense").Prefix(); got != "" {
 		t.Errorf("Prefix(nonsense) got %s want empty", got)
+	}
+}
+
+func TestFinancialYear_Short(t *testing.T) {
+	t.Parallel()
+	for fy, want := range map[invoicenumber.FinancialYear]string{"2026-27": "26-27", "2099-00": "99-00", "2000-01": "00-01"} {
+		if got := fy.Short(); got != want {
+			t.Errorf("%s.Short() = %q, want %q", fy, got, want)
+		}
+	}
+}
+
+// S05 / Q3: the number is the company's prefix, the short financial year and a five-digit serial, at
+// most 16 characters (CGST Rule 46(b)); the series is the kind's in the year of the IST business day.
+func TestSeriesAt_ReadsThePrefixesAndTheBusinessDay(t *testing.T) {
+	t.Parallel()
+	p := commercepolicy.Default()
+	p.Doc.InvoicePrefix, p.Doc.CreditNotePrefix = "TAX1", "CR"
+	at := time.Date(2027, time.March, 31, 18, 40, 0, 0, time.UTC) // 1 April 00:10 IST
+	cases := []struct {
+		kind invoicenumber.Kind
+		want string
+	}{
+		{invoicenumber.KindInvoice, "TAX1/27-28/00047"},
+		{invoicenumber.KindCreditNote, "CR/27-28/00047"},
+		{invoicenumber.KindCancellationNote, "CN/27-28/00047"},
+	}
+	for _, c := range cases {
+		s := invoicenumber.SeriesAt(p, c.kind, at)
+		n, err := invoicenumber.NewInSeries(s, 47)
+		if err != nil {
+			t.Fatalf("NewInSeries(%+v): %v", s, err)
+		}
+		if n.String() != c.want || n.FinancialYear() != "2027-28" || n.Kind() != c.kind || n.Seq() != 47 {
+			t.Errorf("%s: got %s (%s, %s, %d), want %s", c.kind, n, n.Kind(), n.FinancialYear(), n.Seq(), c.want)
+		}
+		if len(n.String()) > commercepolicy.MaxDocumentNumberLength {
+			t.Errorf("%s is over %d characters", n, commercepolicy.MaxDocumentNumberLength)
+		}
+	}
+}
+
+func TestNewInSeries_RefusesANumberOverSixteenCharacters(t *testing.T) {
+	t.Parallel()
+	s := invoicenumber.Series{Kind: invoicenumber.KindInvoice, Prefix: "TAX1", FinancialYear: "2026-27"}
+	if n, err := invoicenumber.NewInSeries(s, 99999); err != nil || n.String() != "TAX1/26-27/99999" {
+		t.Fatalf("the last number that fits: %s, %v", n, err)
+	}
+	if _, err := invoicenumber.NewInSeries(s, 100000); !errors.Is(err, invoicenumber.ErrInvalid) {
+		t.Errorf("TAX1/26-27/100000 is 17 characters: got %v, want ErrInvalid", err)
+	}
+	for _, bad := range []string{"", "tax", "TA/X", "TAXES"} {
+		s.Prefix = bad
+		if _, err := invoicenumber.NewInSeries(s, 1); !errors.Is(err, invoicenumber.ErrInvalid) {
+			t.Errorf("prefix %q: got %v, want ErrInvalid", bad, err)
+		}
+	}
+}
+
+// A stored number reads back as it was printed, whatever the company's prefix is today.
+func TestRestore_KeepsThePrintedNumber(t *testing.T) {
+	t.Parallel()
+	n := invoicenumber.Restore(invoicenumber.KindInvoice, "2026-27", 47, "TAX1/26-27/00047")
+	if n.String() != "TAX1/26-27/00047" || n.Kind() != invoicenumber.KindInvoice || n.FinancialYear() != "2026-27" || n.Seq() != 47 {
+		t.Errorf("Restore: got %s (%s, %s, %d)", n, n.Kind(), n.FinancialYear(), n.Seq())
+	}
+}
+
+// The kinds' default prefixes are the policy defaults, so a company that never set one prints them.
+func TestKindPrefix_IsThePolicyDefault(t *testing.T) {
+	t.Parallel()
+	d := commercepolicy.Default()
+	if invoicenumber.KindInvoice.Prefix() != d.Doc.InvoicePrefix || invoicenumber.KindCreditNote.Prefix() != d.Doc.CreditNotePrefix ||
+		invoicenumber.KindCancellationNote.Prefix() != commercepolicy.CancellationNotePrefix {
+		t.Error("a kind's default prefix differs from the policy default")
 	}
 }

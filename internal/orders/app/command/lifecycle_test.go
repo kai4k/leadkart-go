@@ -143,7 +143,7 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 		TenantID: tid, OrderID: orderID, IssuedByMembership: actor,
 	})
 	require.NoError(t, err)
-	require.Equal(t, "INV/2026-27/00001", invRes.NumberDisplay)
+	require.Equal(t, "INV/26-27/00001", invRes.NumberDisplay)
 	// The due date is the business date plus the 30-day terms, written once on the invoice.
 	issued, err := invoices.GetByID(ctx, tid, invRes.InvoiceID)
 	require.NoError(t, err)
@@ -297,7 +297,7 @@ func TestMintCreditNote(t *testing.T) {
 		Reason: "order cancelled post-invoice", Lines: []creditnote.LineRequest{{Line: 0, TaxablePaise: 100800}}, IssuedByMembership: membership.ID(uuid.NewString()),
 	})
 	require.NoError(t, err)
-	require.Equal(t, "CN/2026-27/00001", res.NumberDisplay)
+	require.Equal(t, "CN/26-27/00001", res.NumberDisplay)
 }
 
 // TestRecordPayment records a balance receipt + rejects a duplicate external

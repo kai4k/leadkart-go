@@ -55,7 +55,7 @@ func TestCreditNote_New_HappyPath(t *testing.T) {
 	if c.Kind() != invoicenumber.KindCreditNote {
 		t.Errorf("kind=%s", c.Kind())
 	}
-	if c.Number().String() != "CDN/2026-27/00001" {
+	if c.Number().String() != "CDN/26-27/00001" {
 		t.Errorf("number=%s", c.Number())
 	}
 }

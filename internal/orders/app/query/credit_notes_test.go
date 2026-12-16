@@ -75,7 +75,7 @@ func TestListCreditNotesByOrder(t *testing.T) {
 	require.EqualValues(t, 2500, got[1].AmountPaise)
 	require.Equal(t, orderID.String(), got[0].OrderID)
 	require.Equal(t, cnInvoiceID, got[0].InvoiceID)
-	require.Equal(t, "CDN/2026-27/00001", got[0].NumberDisplay)
+	require.Equal(t, "CDN/26-27/00001", got[0].NumberDisplay)
 	require.Equal(t, "damaged in transit", got[0].Reason)
 
 	for name, scope := range map[string]leadscope.Scope{"a peer": scopeOf(t, leadscope.Input{MembershipID: scopePeer}), "the zero scope": {}} {

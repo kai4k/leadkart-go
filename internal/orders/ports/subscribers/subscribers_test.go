@@ -303,7 +303,7 @@ func TestCancelCompensation_MintsCancellationNote(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, notes, 1)
 	require.Equal(t, inv.GrandTotalPaise(), notes[0].AmountPaise())
-	require.Equal(t, "CN/2026-27/00001", notes[0].Number().String())
+	require.Equal(t, "CN/26-27/00001", notes[0].Number().String())
 
 	// Replay: acks, no second note.
 	require.NoError(t, f.cancelComp.Handle(t.Context(), evt))

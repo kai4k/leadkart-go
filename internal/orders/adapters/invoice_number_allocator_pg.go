@@ -45,8 +45,9 @@ var ErrNoTx = errors.New("orders: invoice-number allocation must run inside a Uo
 
 // Allocate returns the next gapless number of the document issued at at. It
 // reads the company's commerce policy (the replica, defaults when none is
-// stored) to place at in its financial year, lazily creates the sequence row,
-// then atomically increments + returns last_used, all inside the ctx tx.
+// stored) for the series of at (its financial year, the kind's prefix), lazily
+// creates the sequence row, then atomically increments + returns last_used, all
+// inside the ctx tx.
 func (a *InvoiceNumberAllocator) Allocate(
 	ctx context.Context, tenantID tenant.ID, at time.Time, kind invoicenumber.Kind,
 ) (invoicenumber.Number, error) {
@@ -66,7 +67,8 @@ func (a *InvoiceNumberAllocator) Allocate(
 	if err != nil {
 		return invoicenumber.Number{}, fmt.Errorf("orders: read numbering policy: %w", err)
 	}
-	fy := invoicenumber.FinancialYearAt(at, policy.Policy.Expiry.BusinessDayUTCOffsetMinutes)
+	series := invoicenumber.SeriesAt(policy.Policy, kind, at)
+	fy := series.FinancialYear
 	if err := q.EnsureInvoiceNumberSequence(ctx, db.EnsureInvoiceNumberSequenceParams{
 		TenantID:      pgconv.PgUUID(tid),
 		FinancialYear: fy.String(),
@@ -82,5 +84,5 @@ func (a *InvoiceNumberAllocator) Allocate(
 	if err != nil {
 		return invoicenumber.Number{}, fmt.Errorf("orders: allocate invoice number: %w", err)
 	}
-	return invoicenumber.New(kind, fy, seq)
+	return invoicenumber.NewInSeries(series, seq)
 }
