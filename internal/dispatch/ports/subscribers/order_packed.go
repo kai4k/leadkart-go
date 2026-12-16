@@ -81,7 +81,11 @@ func (h *OrderPackedIngestor) Handle(ctx context.Context, evt *ordersevents.Orde
 		PackedAt: evt.PackedAtUTC,
 	})
 	if err != nil {
-		// retry — DB hiccup or transient; idempotent so safe.
+		// retry — DB hiccup or transient; idempotent so safe. A newer pack of a dispatching note is one such transient
+		// state (consignmentnote.ErrDispatchInProgress, T8 re-review N1): the refresh waits for the attempt to settle. The
+		// retry is the router's, bounded like any other (Retry, then PoisonQueue to common.dead_letter); this handler is
+		// not ReplaySafe, so a person replays the dead letter, which is safe: the create decides by the stored pack, reopen
+		// and cancel, so a late pack refreshes only a note of an older pack and is withdrawn again by a later reopen.
 		return fmt.Errorf("dispatch subscribers: create consignment note: %w", err)
 	}
 	return nil

@@ -365,15 +365,19 @@ type Repack struct {
 }
 
 // Repack refreshes the note for a pack newer than the one it serves: a pending, withdrawn or dispatch_failed note becomes
-// pending with the pack's details and moment. An older or equal pack (a redelivery), or a note past dispatch, changes
-// nothing; it reports whether the note moved. The pack rules are the ones [New] checks.
+// pending with the pack's details and moment. An older or equal pack (a redelivery), or a note past dispatch (dispatched
+// is history: the goods left under its attempt), changes nothing; it reports whether the note moved. A newer pack of a
+// dispatching note is [ErrDispatchInProgress] (T8 re-review N1): the attempt is running, so the refresh waits for it to
+// settle (the caller retries) rather than being dropped. The pack rules are the ones [New] checks.
 func (cn *ConsignmentNote) Repack(p Repack) (bool, error) {
-	switch cn.status {
-	case StatusPending, StatusWithdrawn, StatusDispatchFailed:
-	default:
+	if !p.PackedAt.After(cn.packedAt) {
 		return false, nil
 	}
-	if !p.PackedAt.After(cn.packedAt) {
+	switch cn.status {
+	case StatusPending, StatusWithdrawn, StatusDispatchFailed:
+	case StatusDispatching:
+		return false, ErrDispatchInProgress
+	default:
 		return false, nil
 	}
 	judgedAt := p.RulesJudgedAt

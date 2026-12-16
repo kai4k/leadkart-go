@@ -107,3 +107,24 @@ func TestConsignmentNote_AWithdrawnNoteIsNotDispatchedAndFailsOnCancel(t *testin
 	require.NoError(t, cn.CancelForOrder("customer withdrew", actor, t2))
 	require.Equal(t, consignmentnote.StatusFailed, cn.Status())
 }
+
+// Task 8 re-review N1: a newer pack that finds the note dispatching is not dropped. The attempt is running, so the
+// refresh waits for it to settle: Repack answers ErrDispatchInProgress (retryable) and changes nothing. A redelivered
+// (older or equal) pack is still a no-op.
+func TestConsignmentNote_ANewerPackOfADispatchingNoteWaitsForTheAttempt(t *testing.T) {
+	t.Parallel()
+	cn := packedNote(t)
+	require.NoError(t, cn.RequestDispatch(newAttempt(), "DKT-4", membership.ID(ids.NewV7().String()), t0))
+	_ = cn.PullEvents()
+	moved, err := cn.Repack(repackAt(t2))
+	require.ErrorIs(t, err, consignmentnote.ErrDispatchInProgress)
+	require.False(t, moved)
+	require.Equal(t, consignmentnote.StatusDispatching, cn.Status())
+	require.Equal(t, t0, cn.PackedAt())
+	require.Equal(t, "BlueDart", cn.CarrierName())
+	for _, at := range []time.Time{t0, t0.Add(-time.Minute)} {
+		moved, err = cn.Repack(repackAt(at))
+		require.NoError(t, err, "a pack not newer than the note's is a redelivery")
+		require.False(t, moved)
+	}
+}

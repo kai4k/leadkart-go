@@ -98,8 +98,10 @@ func NewCreateConsignmentNoteHandler(
 //     it pending, serving that pack;
 //   - a note: a pack newer than the note's refreshes a pending, withdrawn or dispatch_failed note to pending with the
 //     pack's carrier, boxes, weight and delivery date (withdrawn again at once when the order's recorded
-//     reopen is after that pack); an older or equal pack (a redelivery), or the HTTP route (no pack
-//     moment), answers AlreadyExisted and changes nothing.
+//     reopen is after that pack); a newer pack of a dispatching note is
+//     [consignmentnote.ErrDispatchInProgress] (the caller retries once the attempt settles, T8 re-review N1); an older or
+//     equal pack (a redelivery), a note past dispatch, or the HTTP route (no pack moment), answers AlreadyExisted and
+//     changes nothing.
 func (h CreateConsignmentNoteHandler) Handle(
 	ctx context.Context, cmd CreateConsignmentNoteCommand,
 ) (CreateConsignmentNoteResult, error) {
