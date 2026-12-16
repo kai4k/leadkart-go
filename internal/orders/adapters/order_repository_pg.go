@@ -269,6 +269,7 @@ func updateOrderParams(o *order.Order) (db.UpdateOrderParams, error) {
 		ReservationRequestID:         pgUUIDFromStringOrNull(o.ReservationRequestID()),
 		StockReleaseRequestID:        pgUUIDFromStringOrNull(releaseID),
 		StockReleaseRequestedAt:      pgconv.PgTimestampPtr(releaseAt),
+		CancelMoney:                  cancelMoneyToPg(o.CancelMoney()),
 	}, nil
 }
 
@@ -380,6 +381,7 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 		ReservationRequestID:    stringFromPgUUID(row.ReservationRequestID),
 		StockReleaseRequestID:   stringFromPgUUID(row.StockReleaseRequestID),
 		StockReleaseRequestedAt: pgconv.TimePtrFromPg(row.StockReleaseRequestedAt),
+		CancelMoney:             order.MoneyChoice(strFromPtr(row.CancelMoney)),
 	}), nil
 }
 
@@ -397,4 +399,13 @@ func drainOrderEvents(ctx context.Context, tx pgx.Tx, o *order.Order) error {
 		asAny[i] = e
 	}
 	return drainEventsToOutbox(ctx, tx, tid, asAny)
+}
+
+// cancelMoneyToPg is the cancel's money choice as its column: NULL for none.
+func cancelMoneyToPg(m order.MoneyChoice) *string {
+	if m == "" {
+		return nil
+	}
+	s := string(m)
+	return &s
 }

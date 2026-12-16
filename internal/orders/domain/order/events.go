@@ -47,13 +47,20 @@ func (AdvancedEvent) isOrderEvent() {}
 // state. PriorState (the state at cancel-time) drives compensation: invoiced
 // fires the Invoice → CreditNote subscriber; dispatched also fires the
 // Dispatch → cancel-consignment subscriber.
+//
+// Money is the person's choice for the money on the order ("" when none was on it) and Refund how a refunded order's
+// money is paid back (nil unless Money is refund): the settlement moves the money by them. CancelledByOperatorPersonID
+// is LeadKart's operator person when staff cancelled inside the company's operator scope, else "".
 type CancelledEvent struct {
-	OrderID               ID
-	TenantID              tenant.ID
-	PriorState            State
-	Reason                string
-	CancelledAt           time.Time
-	CancelledByMembership membership.ID
+	OrderID                     ID
+	TenantID                    tenant.ID
+	PriorState                  State
+	Reason                      string
+	Money                       MoneyChoice
+	Refund                      *RefundInstruction
+	CancelledAt                 time.Time
+	CancelledByMembership       membership.ID
+	CancelledByOperatorPersonID string
 }
 
 func (CancelledEvent) isOrderEvent() {}

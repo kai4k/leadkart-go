@@ -161,3 +161,59 @@ func replicaExec(ctx context.Context, t *testing.T, db *sql.DB, query string, ar
 		t.Fatal(err)
 	}
 }
+
+const (
+	orderCancelMoneyMigration   = 20261215010012
+	receiptEffectsKeptMigration = 20261215010013
+)
+
+// Apply credit plan 2 T9: only a cancelled order names its cancel's money choice, from the set; the Down refuses while a
+// receipt cancel's order step is recorded or an order's cancel names its money choice (roll forward instead), and runs
+// once neither is left.
+func TestMigration_OrdersOrderCancelMoney_ConstraintsAndDownGuard(t *testing.T) {
+	dsn := startPostgres(t)
+	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := pg.EnsureGooseDialect(); err != nil {
+		t.Fatalf("dialect: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
+	defer cancel()
+	dir := migrationsDir(t)
+	if err := goose.UpToContext(ctx, db, dir, receiptEffectsKeptMigration); err != nil {
+		t.Fatalf("up: %v", err)
+	}
+	at := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	tenantID, orderID, actor := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	replicaExec(ctx, t, db, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items,
+		subtotal_paise, tax_paise, grand_total_paise, created_at, created_by_membership_id, number_seq, seller_membership_id,
+		company_state_code, place_of_supply, round_off_rule)
+		VALUES ($1, $2, $3, $4, 'confirmed', '[]'::jsonb, 1000, 0, 1000, $5, $6, 1, $6, '29', '29', false)`,
+		orderID, tenantID, uuid.NewString(), uuid.NewString(), at, actor)
+	if _, err := db.ExecContext(ctx, `UPDATE orders.orders SET cancel_money = 'refund' WHERE id = $1`, orderID); err == nil ||
+		!strings.Contains(err.Error(), "orders_orders_cancel_money_cancelled_check") {
+		t.Fatalf("a money choice on an order not cancelled: %v, want orders_orders_cancel_money_cancelled_check", err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE orders.orders SET state = 'cancelled', cancel_money = 'split' WHERE id = $1`, orderID); err == nil {
+		t.Fatal("a money choice outside the set was accepted")
+	}
+	exec(ctx, t, db, `UPDATE orders.orders SET state = 'cancelled', cancel_money = 'keep_as_advance' WHERE id = $1`, orderID)
+	requireDownRefused(ctx, t, db, dir, orderCancelMoneyMigration-1, "names its money choice")
+
+	exec(ctx, t, db, `UPDATE orders.orders SET cancel_money = NULL WHERE id = $1`, orderID)
+	replicaExec(ctx, t, db, `INSERT INTO orders.receipt_order_effects (tenant_id, receipt_id, order_id, status, reason, order_state, occurred_at,
+		created_by_membership_id) VALUES ($1, $2, $3, 'applied', '', 'cancelled', $4, $5)`, tenantID, uuid.NewString(), orderID, at, actor)
+	requireDownRefused(ctx, t, db, dir, orderCancelMoneyMigration-1, "order steps are recorded")
+
+	exec(ctx, t, db, `DELETE FROM orders.receipt_order_effects WHERE tenant_id = $1`, tenantID)
+	if err := goose.DownToContext(ctx, db, dir, orderCancelMoneyMigration-1); err != nil {
+		t.Fatalf("down once nothing is recorded: %v", err)
+	}
+	exec(ctx, t, db, `DELETE FROM orders.orders WHERE id = $1`, orderID)
+	if err := goose.UpToContext(ctx, db, dir, receiptEffectsKeptMigration); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+}

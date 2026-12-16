@@ -1,0 +1,353 @@
+package command
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+)
+
+// Refusals of a receipt cancel's choice for its order and its money (spec "Cancelling with money on it").
+var (
+	// ErrOrderChoice — the choice for the receipt's order is missing, not in the set, or given for a receipt of no
+	// order (422 validation_failed, errors.order = ["required"] | ["invalid"] | ["not_allowed"]; a [*FieldError]).
+	ErrOrderChoice = errors.New("orders cancel_receipt: the choice for the receipt's order")
+	// ErrOrderChoiceNotAllowed — the order's state does not offer the choice (409 order_choice_not_allowed): keep on a
+	// token_paid order, any choice once the token is applied or the order is past packed.
+	ErrOrderChoiceNotAllowed = errors.New("orders cancel_receipt: the order does not offer this choice")
+	// ErrRefundNotPermitted — a refund asked by a caller who may not record payments (403).
+	ErrRefundNotPermitted = errors.New("orders cancel_receipt: a refund needs the right to record payments")
+	// ErrRefundBeforeMoney — the refund is dated before the newest money it pays back came in (422 validation_failed,
+	// errors["refund.refunded_on"] = ["before_money"], F18).
+	ErrRefundBeforeMoney = errors.New("orders cancel_receipt: the refund is dated before the money")
+)
+
+// FieldError is a refusal of one field of a write: 422 validation_failed with errors[Field] = [Reason]. Err is the
+// sentinel it is (errors.Is), so a caller that does not map fields still knows the refusal.
+type FieldError struct {
+	Field  string
+	Reason string
+	Err    error
+}
+
+// Error names the field and why.
+func (e *FieldError) Error() string { return fmt.Sprintf("%v: %s %s", e.Err, e.Field, e.Reason) }
+
+// Unwrap is the sentinel.
+func (e *FieldError) Unwrap() error { return e.Err }
+
+// OrderMoneyReader reads what an order's money stands at (one statement: [order.MoneyFacts]) and the cheques allocated
+// to it not cleared yet, in the caller's transaction. Both readers of a cancel's money ask it: the receipt cancel under
+// the customer's money lock, the order's step under the order's lock and the customer's.
+type OrderMoneyReader interface {
+	// GetOrderMoneyFacts reads the order's money facts, leaving exceptReceiptID ("" for none) out of the earmarked
+	// figures, or order.ErrNotFound.
+	GetOrderMoneyFacts(ctx context.Context, tid tenant.ID, orderID, exceptReceiptID string) (order.MoneyFacts, error)
+	// ListChequesInHandForOrder reads the cheques allocated to the order in hand or deposited, in id order.
+	ListChequesInHandForOrder(ctx context.Context, tid tenant.ID, orderID string) ([]order.ChequeRef, error)
+}
+
+// CancelReceiptCommand is the input of POST /receipts/{id}/cancellations: cancel a receipt entered by mistake, and say
+// what its order does (one step: the person decides, nothing silent).
+type CancelReceiptCommand struct {
+	TenantID tenant.ID
+	// By is the membership the order's step moves the order with (actorTenant: an operator's session membership
+	// included, F8).
+	By membership.ID
+	// Author is who cancels it: a member, or LeadKart's operator person inside the company's operator scope.
+	Author    creditapplication.Author
+	ReceiptID receipt.ID
+	// Reason is why (1 to receipt.MaxCancelReasonChars characters once trimmed); each reversal carries it too.
+	Reason string
+	// Order is the person's choice for a token receipt's order ([receipt.OrderChoice]; "" when none is left).
+	Order receipt.OrderChoice
+	// Money and Refund are the order cancel's money fields, with Order cancel_order only (ruling Q4).
+	Money  order.MoneyChoice
+	Refund *order.RefundInstruction
+	// CanRefund is whether the caller may record payments (a refund needs it, 403 otherwise).
+	CanRefund bool
+}
+
+// CancelReceiptHandler cancels a receipt in ONE tenant transaction under the customer's money lock (P, the lock rules
+// R1-R5 of [MoneyLocker]); it never locks the order. The receipt and its order are read without a lock first: what the
+// person may choose for the order is decided on them ([orderChoices]), before P. Under P, for cancel_order, the money on
+// the order besides this receipt is measured ([order.FreedMoney]) and the money choice checked against it, and a cheque
+// still in hand for the order refuses. Then, under the receipt's row lock, the choice is decided again on the receipt as
+// it stands (its earmark may have moved), every live application from it gives its amount back and is reversed (their
+// inserts make the targets owe again), and the receipt is cancelled: a held token is released (receipt_cancelled). Its
+// event, orders.receipt_cancelled.v1, carries the choice to the order's step ([ApplyReceiptCancelHandler]).
+type CancelReceiptHandler struct {
+	uow      pg.UnitOfWork
+	money    MoneyLocker
+	orders   order.Repository
+	receipts receipt.Repository
+	apps     creditapplication.Repository
+	onOrder  OrderMoneyReader
+	clock    chequeClock
+	newAppID func() creditapplication.ID
+}
+
+// NewCancelReceiptHandler wires the handler; terms gives the business day, now and newAppID are required.
+func NewCancelReceiptHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.Repository, receipts receipt.Repository, apps creditapplication.Repository,
+	onOrder OrderMoneyReader, terms InvoiceTermsReader, now func() time.Time, newAppID func() creditapplication.ID) CancelReceiptHandler {
+	if uow == nil || money == nil || orders == nil || receipts == nil || apps == nil || onOrder == nil || newAppID == nil {
+		panic("command: NewCancelReceiptHandler needs the unit of work, the money lock, the orders, the receipts, the applications, the order money and newAppID")
+	}
+	return CancelReceiptHandler{uow: uow, money: money, orders: orders, receipts: receipts, apps: apps, onOrder: onOrder,
+		clock: newChequeClock(terms, now), newAppID: newAppID}
+}
+
+// Handle cancels the receipt. Refusals, the first met answering (a refusal writes nothing):
+//
+//  1. the input alone, before any read: the choice outside the set ([FieldError] order invalid); money fields with a
+//     choice other than cancel_order ([FieldError] money / refund not_allowed); for a refund, [ErrRefundNotPermitted]
+//     without the right, then the instruction's method ([FieldError] refund.method invalid) and day after the business
+//     day ([FieldError] refund.refunded_on date_in_future, [ErrFutureDate]);
+//  2. from the unlocked read: receipt.ErrNotFound, receipt.ErrAlreadyCancelled, receipt.ErrEarmarkPending (409
+//     receipt_token_pending), then the choice against the receipt's earmark and its order's state ([orderChoices]:
+//     [FieldError] order required or not_allowed, [ErrOrderChoiceNotAllowed]);
+//  3. under P, for cancel_order: a cheque for the order in hand or deposited (*order.ChequesInHandError, 409
+//     order_has_cheques_in_hand), then [order.CheckMoneyChoice] on the money besides this receipt ([FieldError] money or
+//     refund required), then a refund dated before that money came in ([FieldError] refund.refunded_on before_money);
+//  4. under the receipt's row lock: the choice again ([ErrOrderChoiceNotAllowed] when the earmark moved meanwhile), then
+//     the receipt's own refusals (receipt.ErrRefunded, receipt.ErrInvalid for the reason and the author).
+func (h CancelReceiptHandler) Handle(ctx context.Context, cmd CancelReceiptCommand) error {
+	if cmd.TenantID == "" {
+		return errors.New("orders cancel_receipt: tenant id required")
+	}
+	today, offset, err := h.clock.businessDay(ctx, cmd.TenantID)
+	if err != nil {
+		return fmt.Errorf("orders cancel_receipt: %w", err)
+	}
+	if err := checkCancelInput(cmd, today); err != nil {
+		return err
+	}
+	now := h.clock.now().UTC()
+	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		seen, o, err := h.readUnlocked(ctx, cmd)
+		if err != nil {
+			return err
+		}
+		if err := h.money.LockMoney(ctx, cmd.TenantID, seen.CustomerLeadID()); err != nil {
+			return fmt.Errorf("lock the customer's money: %w", err)
+		}
+		forOrder := receipt.ForOrder{Choice: cmd.Order, Money: cmd.Money, Refund: cmd.Refund}
+		if cmd.Order == receipt.OrderCancel {
+			if forOrder.MoneySeenPaise, err = h.moneyBesides(ctx, cmd, seen, offset); err != nil {
+				return err
+			}
+		}
+		return h.receipts.UpdateByID(ctx, cmd.TenantID, cmd.ReceiptID, func(r *receipt.Receipt) (bool, error) {
+			if err := checkOrderChoice(cmd.Order, r, o); err != nil {
+				return false, err // the earmark moved while this cancel waited for P
+			}
+			return true, h.cancel(ctx, cmd, r, forOrder, today, now)
+		})
+	})
+}
+
+// checkCancelInput refuses what the input alone decides: the choice outside the set, money fields with a choice other
+// than cancel_order, and for a refund the right to record payments, the instruction's method and its day.
+func checkCancelInput(cmd CancelReceiptCommand, today time.Time) error {
+	if !cmd.Order.IsValid() {
+		return &FieldError{Field: "order", Reason: "invalid", Err: ErrOrderChoice}
+	}
+	if cmd.Order != receipt.OrderCancel {
+		switch {
+		case cmd.Money != "":
+			return &FieldError{Field: "money", Reason: "not_allowed", Err: order.ErrInvalid}
+		case cmd.Refund != nil:
+			return &FieldError{Field: "refund", Reason: "not_allowed", Err: order.ErrInvalid}
+		}
+		return nil
+	}
+	switch {
+	case cmd.Money != "" && !cmd.Money.IsValid():
+		return &FieldError{Field: "money", Reason: "invalid", Err: order.ErrInvalid}
+	case cmd.Refund != nil && cmd.Money != order.MoneyRefund:
+		return &FieldError{Field: "refund", Reason: "not_allowed", Err: order.ErrInvalid}
+	case cmd.Money == order.MoneyRefund && !cmd.CanRefund:
+		return ErrRefundNotPermitted
+	case cmd.Refund == nil:
+		return nil
+	}
+	if m := payment.Method(cmd.Refund.Method); !m.IsValid() || m == payment.MethodOrderTransfer {
+		return &FieldError{Field: "refund.method", Reason: "invalid", Err: order.ErrInvalid}
+	}
+	if cmd.Refund.RefundedOn.IsZero() {
+		return &FieldError{Field: "refund.refunded_on", Reason: "required", Err: order.ErrRefundRequired}
+	}
+	if fieldcheck.CalendarDate(cmd.Refund.RefundedOn).After(today) {
+		return &FieldError{Field: "refund.refunded_on", Reason: "date_in_future", Err: ErrFutureDate}
+	}
+	return nil
+}
+
+// readUnlocked reads the receipt and its order without a lock (the receipt's customer and order never change; the
+// order is not this transaction's to lock), refuses a receipt cancelled or still pending, and decides the choice on what
+// it read ([checkOrderChoice]).
+func (h CancelReceiptHandler) readUnlocked(ctx context.Context, cmd CancelReceiptCommand) (*receipt.Receipt, *order.Order, error) {
+	seen, err := h.receipts.GetByID(ctx, cmd.TenantID, cmd.ReceiptID)
+	if err != nil {
+		return nil, nil, err
+	}
+	switch {
+	case seen.IsCancelled():
+		return nil, nil, fmt.Errorf("%w: %s", receipt.ErrAlreadyCancelled, seen.ID())
+	case seen.Earmark() == receipt.EarmarkPending:
+		return nil, nil, fmt.Errorf("%w: %s", receipt.ErrEarmarkPending, seen.ID())
+	}
+	var o *order.Order
+	if seen.OrderID() != "" {
+		if o, err = h.orders.GetByID(ctx, cmd.TenantID, order.ID(seen.OrderID())); err != nil {
+			return nil, nil, fmt.Errorf("read the receipt's order: %w", err)
+		}
+	}
+	if err := checkOrderChoice(cmd.Order, seen, o); err != nil {
+		return nil, nil, err
+	}
+	return seen, o, nil
+}
+
+// orderChoices is what the person may choose for the order of receipt r (o: its order, nil for none), the spec's table
+// (F10): a held token whose order still takes it as its token offers back_to_quotation and cancel_order on a token_paid
+// order, and keep too on a confirmed or packed one; any other receipt offers none (a receipt of no order, released, or
+// applied, or a held token whose order is past packed: its cancel releases it). earmarked says whether the receipt still
+// names its order as its token (held or applied): a choice there is refused as the order's state (409), elsewhere as
+// the field (422).
+func orderChoices(r *receipt.Receipt, o *order.Order) (choices []receipt.OrderChoice, earmarked bool) {
+	switch r.Earmark() {
+	case receipt.EarmarkApplied:
+		return nil, true
+	case receipt.EarmarkHeld:
+	default:
+		return nil, false
+	}
+	if o == nil {
+		return nil, true
+	}
+	if ref, ok := o.TokenRef(); !ok || ref != (order.TokenRef{Kind: order.TokenReceipt, ID: r.ID().String()}) {
+		return nil, true
+	}
+	switch o.State() {
+	case order.StateTokenPaid:
+		return []receipt.OrderChoice{receipt.OrderBackToQuotation, receipt.OrderCancel}, true
+	case order.StateConfirmed, order.StatePacked:
+		return []receipt.OrderChoice{receipt.OrderKeep, receipt.OrderBackToQuotation, receipt.OrderCancel}, true
+	}
+	return nil, true
+}
+
+// checkOrderChoice refuses a choice the receipt and its order do not offer ([orderChoices]): none given where one is
+// offered (errors.order required), one given for a receipt that keeps no order waiting (errors.order not_allowed), one
+// the order's state does not offer ([ErrOrderChoiceNotAllowed]).
+func checkOrderChoice(choice receipt.OrderChoice, r *receipt.Receipt, o *order.Order) error {
+	choices, earmarked := orderChoices(r, o)
+	switch {
+	case choice == receipt.OrderNoChoice && len(choices) > 0:
+		return &FieldError{Field: "order", Reason: "required", Err: ErrOrderChoice}
+	case choice == receipt.OrderNoChoice || slices.Contains(choices, choice):
+		return nil
+	case !earmarked:
+		return &FieldError{Field: "order", Reason: "not_allowed", Err: ErrOrderChoice}
+	}
+	return fmt.Errorf("%w: %s with the receipt %s", ErrOrderChoiceNotAllowed, choice, r.Earmark())
+}
+
+// moneyBesides measures, under P, the money on the receipt's order besides this receipt (what cancelling the order
+// would free: [order.FreedMoney]) and checks the money choice against it, after refusing a cheque still in hand for the
+// order (F3b), and a refund dated before the newest of that money (F18). It is the money the person was asked about,
+// carried to the order's step (MoneySeenPaise), which refuses the cancel when it has changed (F3a).
+func (h CancelReceiptHandler) moneyBesides(ctx context.Context, cmd CancelReceiptCommand, r *receipt.Receipt, offset int) (int64, error) {
+	cheques, err := h.onOrder.ListChequesInHandForOrder(ctx, cmd.TenantID, r.OrderID())
+	if err != nil {
+		return 0, fmt.Errorf("read the order's cheques in hand: %w", err)
+	}
+	if len(cheques) > 0 {
+		return 0, &order.ChequesInHandError{Cheques: cheques}
+	}
+	facts, err := h.onOrder.GetOrderMoneyFacts(ctx, cmd.TenantID, r.OrderID(), r.ID().String())
+	if err != nil {
+		return 0, fmt.Errorf("read the money on the order: %w", err)
+	}
+	besides := order.FreedMoney(facts)
+	if err := order.CheckMoneyChoice(besides, cmd.Money, cmd.Refund); err != nil {
+		return 0, moneyChoiceField(err)
+	}
+	if cmd.Refund != nil && fieldcheck.CalendarDate(cmd.Refund.RefundedOn).Before(newestMoneyOn(facts, offset)) {
+		return 0, &FieldError{Field: "refund.refunded_on", Reason: "before_money", Err: ErrRefundBeforeMoney}
+	}
+	return besides, nil
+}
+
+// moneyChoiceField is a refusal of [order.CheckMoneyChoice] on its field.
+func moneyChoiceField(err error) error {
+	switch {
+	case errors.Is(err, order.ErrMoneyChoiceRequired):
+		return &FieldError{Field: "money", Reason: "required", Err: err}
+	case errors.Is(err, order.ErrRefundRequired):
+		return &FieldError{Field: "refund", Reason: "required", Err: err}
+	}
+	return &FieldError{Field: "money", Reason: "invalid", Err: err}
+}
+
+// newestMoneyOn is the newest business day the order's money came in: an earmarked receipt's received_on, a payment's
+// moment on the company's day, credit applied to its invoice. Zero when none.
+func newestMoneyOn(f order.MoneyFacts, offset int) time.Time {
+	newest := f.NewestEarmarkedOn
+	if !f.NewestPaymentAt.IsZero() {
+		newest = laterOf(newest, expiry.BusinessDay(f.NewestPaymentAt, offset))
+	}
+	return laterOf(newest, f.NewestAppliedOn)
+}
+
+func laterOf(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+// cancel gives every live application of the receipt its amount back, cancels the receipt with the person's word to its
+// order, and writes a reversal of each application (dated the business day, with the cancel's reason and author). It
+// runs inside the receipt's row lock under P, so a reversal of one of its applications queues behind it; the
+// applications are read there, and the receipt's cancelled event reaches the outbox after the reversals.
+func (h CancelReceiptHandler) cancel(ctx context.Context, cmd CancelReceiptCommand, r *receipt.Receipt, forOrder receipt.ForOrder, today, now time.Time) error {
+	live, err := h.apps.ListLiveBySource(ctx, cmd.TenantID, r.ID().String())
+	if err != nil {
+		return fmt.Errorf("list the receipt's applications: %w", err)
+	}
+	reversals := make([]*creditapplication.Batch, 0, len(live))
+	for _, a := range live {
+		reversal, err := creditapplication.NewReversal(a, cmd.Reason, cmd.Author, today, now, h.newAppID())
+		if err != nil {
+			return err
+		}
+		reversals = append(reversals, reversal)
+	}
+	for _, a := range live {
+		if err := r.RestoreCredit(a.AmountPaise(), now); err != nil {
+			return err
+		}
+	}
+	if err := r.Cancel(cmd.Reason, cmd.Author, cmd.By, forOrder, now); err != nil {
+		return err
+	}
+	for _, reversal := range reversals {
+		if err := h.apps.Add(ctx, reversal); err != nil {
+			return fmt.Errorf("write the reversal: %w", err)
+		}
+	}
+	return nil
+}

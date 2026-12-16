@@ -148,7 +148,9 @@ func TestReceiptRepo_RoundTripAndDuplicateReference(t *testing.T) {
 	})
 	b.requireStoredReceipt(held)
 	canceller := creditapplication.Author{MembershipID: membership.ID(uuid.NewString())}
-	cancelled := b.updateReceipt(token, func(r *receipt.Receipt) error { return r.Cancel("entered twice", canceller, nowUTC().Add(time.Hour)) })
+	cancelled := b.updateReceipt(token, func(r *receipt.Receipt) error {
+		return r.Cancel("entered twice", canceller, b.actor, receipt.ForOrder{}, nowUTC().Add(time.Hour))
+	})
 	require.Equal(t, receipt.EarmarkReleased, cancelled.Earmark())
 	require.Equal(t, receipt.ReleaseReceiptCancelled, cancelled.EarmarkReason())
 	require.Equal(t, canceller, cancelled.CancelledBy())
@@ -180,7 +182,9 @@ func TestReceiptRepo_RoundTripAndDuplicateReference(t *testing.T) {
 	// a cancelled receipt frees its reference (one live receipt per reference): record it again; a repeat while it is live is refused
 	first := b.newReceipt(lead, func(in *receipt.NewInput) { in.Reference = "UTR-2" })
 	b.addReceipt(first)
-	b.updateReceipt(first, func(r *receipt.Receipt) error { return r.Cancel("keyed twice", canceller, nowUTC().Add(time.Hour)) })
+	b.updateReceipt(first, func(r *receipt.Receipt) error {
+		return r.Cancel("keyed twice", canceller, b.actor, receipt.ForOrder{}, nowUTC().Add(time.Hour))
+	})
 	again := b.newReceipt(lead, func(in *receipt.NewInput) { in.Reference = "UTR-2" })
 	b.addReceipt(again)
 	require.ErrorIs(t, b.underMoneyLock(lead, func(ctx context.Context) error {
@@ -213,7 +217,7 @@ func TestReceiptRepo_EarmarkedReadsUseTheirIndex(t *testing.T) {
 	})
 	tokenOf(o, 5_000, hold, func(r *receipt.Receipt) error { r.ApplyEarmark(5_000, nowUTC()); return nil })
 	tokenOf(o, 6_000, hold, func(r *receipt.Receipt) error {
-		return r.Cancel("entered twice", creditapplication.Author{MembershipID: b.actor}, nowUTC())
+		return r.Cancel("entered twice", creditapplication.Author{MembershipID: b.actor}, b.actor, receipt.ForOrder{}, nowUTC())
 	})
 	tokenOf(other, 7_000, hold)
 

@@ -209,7 +209,7 @@ func TestApplyCredit_Refusals(t *testing.T) {
 		"source_not_credit: a cancelled receipt": {
 			cmd: func(t *testing.T, s setup) command.ApplyCreditCommand {
 				rc := s.b.storedReceipt(t, s.b.lead, nil)
-				require.NoError(t, rc.Cancel("entered twice", s.b.author, now()))
+				require.NoError(t, rc.Cancel("entered twice", s.b.author, s.b.by, receipt.ForOrder{}, now()))
 				return s.b.applyCmd(creditapplication.SourceReceipt, rc.ID().String(), invoiceLine(s.inv, 1_000))
 			},
 			want: creditapplication.ErrSourceNotCredit, locked: true,
@@ -277,7 +277,7 @@ func TestApplyCredit_SourceRefusalsComeBeforeAnyLine(t *testing.T) {
 		"a cancelled receipt, a line over its bill": {
 			cmd: func(t *testing.T, b *creditBooks, inv string) command.ApplyCreditCommand {
 				rc := b.storedReceipt(t, b.lead, nil)
-				require.NoError(t, rc.Cancel("entered twice", b.author, now()))
+				require.NoError(t, rc.Cancel("entered twice", b.author, b.by, receipt.ForOrder{}, now()))
 				return b.applyCmd(creditapplication.SourceReceipt, rc.ID().String(), invoiceLine(inv, 9_001))
 			},
 			want: creditapplication.ErrSourceNotCredit,
@@ -430,7 +430,7 @@ func TestApplyCredit_ImmutableFactRefusalsComeFirst(t *testing.T) {
 		"a cancelled receipt, another customer's bill": {
 			cmd: func(t *testing.T, b *creditBooks, other string) command.ApplyCreditCommand {
 				rc := b.storedReceipt(t, b.lead, nil)
-				require.NoError(t, rc.Cancel("entered twice", b.author, now()))
+				require.NoError(t, rc.Cancel("entered twice", b.author, b.by, receipt.ForOrder{}, now()))
 				return b.applyCmd(creditapplication.SourceReceipt, rc.ID().String(), invoiceLine(b.doc(creditapplication.TargetInvoice, other, 9_000), 1_000))
 			},
 			want: creditapplication.ErrNotSameParty,

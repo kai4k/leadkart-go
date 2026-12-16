@@ -1158,6 +1158,7 @@ type OrdersOrder struct {
 	ReservationRequestID    pgtype.UUID
 	StockReleaseRequestID   pgtype.UUID
 	StockReleaseRequestedAt pgtype.Timestamptz
+	CancelMoney             *string
 }
 
 // The money side of an order's cancel (ADR 0086 §2), one row per order: none, keep_as_advance or refund, with what was kept and refunded; outcome failed (with failure_reason) when it could not be settled as chosen. Append-only.
@@ -1262,6 +1263,18 @@ type OrdersReceipt struct {
 	CancelReason                string
 	CancelledByMembershipID     pgtype.UUID
 	CancelledByOperatorPersonID pgtype.UUID
+}
+
+// How a token receipt cancel's order step ended (the receipt-cancel saga): applied, or failed with why (order_moved_on, money_changed) and the order's state then. One row per receipt, written in the order's transaction; a redelivery finds it. Never changed or deleted.
+type OrdersReceiptOrderEffect struct {
+	TenantID              pgtype.UUID
+	ReceiptID             pgtype.UUID
+	OrderID               pgtype.UUID
+	Status                string
+	Reason                string
+	OrderState            string
+	OccurredAt            pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
 }
 
 // What customers owe, one row per invoice: billed, received (payments less refunds), credited and outstanding. A projection written in the transaction of the invoice, payment or credit note that changes it; read by the Home summary.

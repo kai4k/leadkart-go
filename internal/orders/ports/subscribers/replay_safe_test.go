@@ -90,3 +90,14 @@ func TestStockReleasedHandlers_AreReplaySafe(t *testing.T) {
 	require.Equal(t, "orders.subscribers.StockReleased", subscribers.HandlerStockReleased)
 	require.Empty(t, subscribers.StockReleasedHandlers(nil))
 }
+
+// Apply credit plan 2 T9: the order's step of a receipt cancel is replay-safe: its ledger decides (a recorded step is
+// never run again), and a late first delivery runs on the order as it is then, recording failed when the order moved on
+// or the money changed, never applying a choice the order can no longer take.
+func TestReceiptCancelledHandlers_AreReplaySafe(t *testing.T) {
+	t.Parallel()
+	handlers := subscribers.ReceiptCancelledHandlers(&subscribers.ReceiptCancelledSubscriber{})
+	require.Equal(t, []string{subscribers.HandlerApplyReceiptCancel}, messaging.ReplaySafeHandlerNames(handlers))
+	require.Equal(t, "orders.subscribers.ApplyReceiptCancel", subscribers.HandlerApplyReceiptCancel)
+	require.Empty(t, subscribers.ReceiptCancelledHandlers(nil))
+}

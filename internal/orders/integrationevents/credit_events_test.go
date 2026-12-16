@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
@@ -65,22 +66,24 @@ func TestFromDomainEvent_ReceiptRecorded(t *testing.T) {
 	require.ErrorIs(t, err, integrationevents.ErrInvalidUUID, "the recorder is required")
 }
 
-// A receipt's cancel is orders.receipt_cancelled.v1 with its author pair: a member's cancel carries the member as the
-// actor (by_membership_id) and in the pair; an operator's carries the person in the pair and needs the actor membership
-// the order handler moves the order with, which the bare domain event cannot carry (plan 2 Task 9 adds it).
+// A receipt's cancel is orders.receipt_cancelled.v1: by_membership_id is the actor the order's step moves the order with
+// (a member's own membership, or an operator's session membership, F8) and the author pair says who cancelled it (the
+// member, or the operator person). The person's word to the order travels with it: order_choice, and for
+// cancel_order the money choice, the refund instruction and the money they were shown.
 func TestFromDomainEvent_ReceiptCancelled(t *testing.T) {
 	t.Parallel()
-	tid, id, lead, by, order := newUUID(), newUUID(), newUUID(), newUUID(), newUUID()
-	e := receipt.Cancelled{ReceiptID: receipt.ID(id), TenantID: tenant.ID(tid), CustomerLeadID: lead, OrderID: order, AmountPaise: 10000,
-		Reason: "entered twice", By: creditapplication.Author{MembershipID: membership.ID(by)}, At: creditAt}
+	tid, id, lead, by, ord := newUUID(), newUUID(), newUUID(), newUUID(), newUUID()
+	e := receipt.Cancelled{ReceiptID: receipt.ID(id), TenantID: tenant.ID(tid), CustomerLeadID: lead, OrderID: ord, AmountPaise: 10000,
+		Reason: "entered twice", By: creditapplication.Author{MembershipID: membership.ID(by)}, Actor: membership.ID(by), At: creditAt}
 	got, err := integrationevents.FromDomainEvent(e)
 	require.NoError(t, err)
-	require.Equal(t, integrationevents.ReceiptCancelledV1{TenantIDClaim: uuid.MustParse(tid), ReceiptID: id, CustomerLeadID: lead, OrderID: order,
+	require.Equal(t, integrationevents.ReceiptCancelledV1{TenantIDClaim: uuid.MustParse(tid), ReceiptID: id, CustomerLeadID: lead, OrderID: ord,
 		Reason: "entered twice", ByMembershipID: by, CancelledByMembershipID: by, OccurredAtUTC: creditAt}, got)
 	require.Equal(t, "orders.receipt_cancelled.v1", got.Topic())
 	keys := wireKeys(t, got)
-	require.NotContains(t, keys, "order_choice")
-	require.NotContains(t, keys, "cancelled_by_operator_person_id")
+	for _, k := range []string{"order_choice", "cancelled_by_operator_person_id", "money", "refund", "money_seen_paise"} {
+		require.NotContains(t, keys, k)
+	}
 
 	plain := e
 	plain.OrderID = ""
@@ -88,10 +91,55 @@ func TestFromDomainEvent_ReceiptCancelled(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, wireKeys(t, got), "order_id")
 
+	// an operator's cancel: the session membership moves the order, the person is the author
+	person, session := newUUID(), newUUID()
+	on := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
 	operator := e
-	operator.By = creditapplication.Author{OperatorPersonID: newUUID()}
-	_, err = integrationevents.FromDomainEvent(operator)
+	operator.By, operator.Actor = creditapplication.Author{OperatorPersonID: person}, membership.ID(session)
+	operator.ForOrder = receipt.ForOrder{Choice: receipt.OrderCancel, Money: order.MoneyRefund,
+		Refund: &order.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: on}, MoneySeenPaise: 5000}
+	got, err = integrationevents.FromDomainEvent(operator)
+	require.NoError(t, err)
+	require.Equal(t, integrationevents.ReceiptCancelledV1{TenantIDClaim: uuid.MustParse(tid), ReceiptID: id, CustomerLeadID: lead, OrderID: ord,
+		OrderChoice: "cancel_order", Money: "refund", Refund: &integrationevents.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: on},
+		MoneySeenPaise: 5000, Reason: "entered twice", ByMembershipID: session, CancelledByOperatorPersonID: person, OccurredAtUTC: creditAt}, got)
+	require.NotContains(t, wireKeys(t, got), "cancelled_by_membership_id")
+
+	noActor := operator
+	noActor.Actor = ""
+	_, err = integrationevents.FromDomainEvent(noActor)
 	require.ErrorIs(t, err, integrationevents.ErrInvalidUUID, "by_membership_id is required")
+}
+
+// An order's cancel is orders.order_cancelled.v1 with the person's money choice and, for a refund, how it is paid back
+// (the settlement moves the money by them); an operator's cancel names the operator person. All three are optional:
+// a cancel with no money on the order carries none of them.
+func TestFromDomainEvent_OrderCancelledCarriesTheMoneyChoice(t *testing.T) {
+	t.Parallel()
+	tid, oid, actor, person := newUUID(), newUUID(), newUUID(), newUUID()
+	on := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	e := order.CancelledEvent{OrderID: order.ID(oid), TenantID: tenant.ID(tid), PriorState: order.StateConfirmed, Reason: "customer withdrew",
+		Money: order.MoneyRefund, Refund: &order.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: on}, CancelledAt: creditAt,
+		CancelledByMembership: membership.ID(actor), CancelledByOperatorPersonID: person}
+	got, err := integrationevents.FromDomainEvent(e)
+	require.NoError(t, err)
+	require.Equal(t, integrationevents.OrderCancelledV1{OrderID: oid, TenantIDClaim: uuid.MustParse(tid), PriorState: "confirmed",
+		Reason: "customer withdrew", Money: "refund", Refund: &integrationevents.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: on},
+		CancelledAtUTC: creditAt, CancelledByMembership: actor, CancelledByOperatorPersonID: person}, got)
+
+	plain := e
+	plain.Money, plain.Refund, plain.CancelledByOperatorPersonID = "", nil, ""
+	got, err = integrationevents.FromDomainEvent(plain)
+	require.NoError(t, err)
+	keys := wireKeys(t, got)
+	for _, k := range []string{"money", "refund", "cancelled_by_operator_person_id"} {
+		require.NotContains(t, keys, k)
+	}
+
+	bad := e
+	bad.CancelledByOperatorPersonID = "staff"
+	_, err = integrationevents.FromDomainEvent(bad)
+	require.ErrorIs(t, err, integrationevents.ErrInvalidUUID)
 }
 
 // One write of applications is one orders.credit_applied.v1, its items in the order the write named them; a reversal is

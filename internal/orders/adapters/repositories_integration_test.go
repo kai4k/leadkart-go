@@ -174,7 +174,7 @@ func TestOrderRepository_CancelDrainsOutbox(t *testing.T) {
 	o := newApprovedOrder(t, repo, tid, actor)
 
 	err := repo.UpdateByID(t.Context(), tid, o.ID(), func(ord *order.Order) (bool, error) {
-		if cerr := ord.Cancel("customer withdrew", actor, nowUTC()); cerr != nil {
+		if cerr := ord.Cancel("customer withdrew", "", nil, actor, "", nowUTC()); cerr != nil {
 			return false, cerr
 		}
 		return true, nil

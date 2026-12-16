@@ -1,0 +1,87 @@
+// order_money_pg.go — the pgx/sqlc-backed read of the money on an order a cancel frees (apply credit plan 2 Task 9):
+// the order's money facts in one statement (GetOrderMoneyFacts) and the cheques allocated to it still in hand or
+// deposited (ListChequesInHandForOrder), each in the caller's transaction when there is one (the money lock's, or the
+// order's and the money lock's), so what is measured is what the caller's locks hold still.
+
+package adapters
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+)
+
+// OrderMoney is the pgx/sqlc-backed reader of an order's money (command.OrderMoneyReader, query.OrderMoneyReader).
+type OrderMoney struct {
+	tx *pg.Transactor
+	q  *db.Queries
+}
+
+// NewOrderMoney wires the reader.
+func NewOrderMoney(pool *pgxpool.Pool, tx *pg.Transactor) *OrderMoney {
+	return &OrderMoney{tx: tx, q: db.New(pool)}
+}
+
+// GetOrderMoneyFacts reads what the order's money stands at, leaving exceptReceiptID ("" for none) out of the earmarked
+// figures, or [order.ErrNotFound]. Joins the caller's transaction when there is one.
+func (m *OrderMoney) GetOrderMoneyFacts(ctx context.Context, tid tenant.ID, orderID, exceptReceiptID string) (order.MoneyFacts, error) {
+	tenantID, oid, err := tenantAndID(tid, orderID)
+	if err != nil {
+		return order.MoneyFacts{}, order.ErrNotFound
+	}
+	except, err := optionalUUID("except receipt id", exceptReceiptID)
+	if err != nil {
+		return order.MoneyFacts{}, err
+	}
+	var out order.MoneyFacts
+	err = m.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+		row, qerr := m.q.WithTx(tx).GetOrderMoneyFacts(ctx, db.GetOrderMoneyFactsParams{TenantID: tenantID, OrderID: oid, ExceptReceiptID: except})
+		if errors.Is(qerr, pgx.ErrNoRows) {
+			return order.ErrNotFound
+		}
+		if qerr != nil {
+			return fmt.Errorf("orders repo: order money facts: %w", qerr)
+		}
+		out = order.MoneyFacts{State: order.State(row.State), Invoiced: row.Invoiced, ReceivableOpen: row.ReceivableOpen,
+			BilledPaise: row.BilledPaise, CreditedPaise: row.CreditedPaise, WrittenOffPaise: row.WrittenOffPaise,
+			OutstandingPaise: row.OutstandingPaise, EarmarkedPaise: row.EarmarkedPaise, NetPaymentsPaise: row.NetPaymentsPaise,
+			NewestEarmarkedOn: pgconv.TimeFromPgDate(row.NewestEarmarkedOn), NewestPaymentAt: pgconv.TimeFromPg(row.NewestPaymentAt),
+			NewestAppliedOn: pgconv.TimeFromPgDate(row.NewestAppliedOn)}
+		return nil
+	})
+	return out, err
+}
+
+// ListChequesInHandForOrder reads the cheques allocated to the order still in hand or deposited, in id order. Joins the
+// caller's transaction when there is one.
+func (m *OrderMoney) ListChequesInHandForOrder(ctx context.Context, tid tenant.ID, orderID string) ([]order.ChequeRef, error) {
+	tenantID, oid, err := tenantAndID(tid, orderID)
+	if err != nil {
+		return []order.ChequeRef{}, nil // a malformed id names no order, so no cheque of one
+	}
+	var out []order.ChequeRef
+	err = m.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := m.q.WithTx(tx).ListChequesInHandForOrder(ctx, db.ListChequesInHandForOrderParams{TenantID: tenantID, OrderID: oid})
+		if qerr != nil {
+			return fmt.Errorf("orders repo: cheques in hand for order: %w", qerr)
+		}
+		out = make([]order.ChequeRef, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, order.ChequeRef{ID: optionalID(r.ID), Number: r.ChequeNumber, AmountPaise: r.AmountPaise, Status: r.State})
+		}
+		return nil
+	})
+	slices.SortFunc(out, func(a, b order.ChequeRef) int { return cmp.Compare(a.ID, b.ID) })
+	return out, err
+}

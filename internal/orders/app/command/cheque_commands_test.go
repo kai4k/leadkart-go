@@ -322,7 +322,7 @@ func TestCheque_CancelledOrderCannotBeAllocated(t *testing.T) {
 	t.Parallel()
 	r := newChequeRig(t)
 	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(o *order.Order) (bool, error) {
-		return true, o.Cancel("customer withdrew", r.actor, now())
+		return true, o.Cancel("customer withdrew", "", nil, r.actor, "", now())
 	}))
 	_, err := r.record.Handle(t.Context(), r.newCmd("004551", command.AllocationInput{OrderID: r.orderID.String(), AmountPaise: 1}))
 	require.ErrorIs(t, err, command.ErrAllocationOrder)

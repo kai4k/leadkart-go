@@ -126,6 +126,14 @@ func New(in NewInput) (*Refund, error) {
 	return r, nil
 }
 
+// CheckNew is [New]'s refusal of in, its number aside: a writer runs it before it takes the customer's money lock and
+// the refund's number, so a refund the input alone refuses takes neither. It is pure: what it builds is dropped.
+func CheckNew(in NewInput) error {
+	in.NumberSeq = 1 // the number is taken last, once every check has passed
+	_, err := New(in)
+	return err
+}
+
 // NewReversal undoes the refund of: an unnumbered row of the same receipt, customer, amount, method and reference,
 // naming it, with the reason (trimmed, 1 to [MaxReasonChars] characters) and author given. Its paid_on is the
 // calendar date on (the caller passes the company's business day), never before the refund's own PaidOn

@@ -44,6 +44,14 @@ type Commands struct {
 	// customer's open bills. Both are money writes under the customer's money lock.
 	RecordReceipt command.RecordReceiptHandler
 	ApplyCredit   command.ApplyCreditHandler
+	// ReverseCreditApplication undoes an application of credit with a reversing entry; CancelReceipt cancels a receipt
+	// entered by mistake, with the person's choice for its order (the order applies it by event); RefundAdvance pays
+	// money on a receipt's account back (RFD-0001) and ReverseAdvanceRefund undoes one. All are money writes under the
+	// customer's money lock.
+	ReverseCreditApplication command.ReverseCreditApplicationHandler
+	CancelReceipt            command.CancelReceiptHandler
+	RefundAdvance            command.RefundAdvanceHandler
+	ReverseAdvanceRefund     command.ReverseAdvanceRefundHandler
 	// FillOpeningReceivableNumber fills the number of an opening bill imported without one, once.
 	FillOpeningReceivableNumber command.FillOpeningReceivableNumberHandler
 	MintCreditNote              command.MintCreditNoteHandler
@@ -119,6 +127,10 @@ type Queries struct {
 	OrderReceivable query.OrderReceivableHandler
 	// OrderToken is the money that pays an order's token (a token receipt and its earmark, or a cheque line).
 	OrderToken query.OrderTokenHandler
+	// MoneyOnOrder is the money a cancel of an order frees; ChequesInHandForOrder the cheques still coming to it (apply
+	// credit plan 2 T9).
+	MoneyOnOrder          query.MoneyOnOrderHandler
+	ChequesInHandForOrder query.ChequesInHandForOrderHandler
 	// ListWriteOffsByOrder is an order's write-offs, oldest first.
 	ListWriteOffsByOrder query.ListWriteOffsByOrderHandler
 	// ListReceivables is what customers owe, oldest due date first; GetReceivable is one invoice's

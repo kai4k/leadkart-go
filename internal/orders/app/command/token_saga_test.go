@@ -82,7 +82,11 @@ func (l *tokenLedger) Balances(ctx context.Context, tid tenant.ID, offset int, r
 func (l *tokenLedger) appliedTo(invoiceID string) int64 {
 	var sum int64
 	for _, a := range l.apps.Rows {
-		if a.TargetID() == invoiceID {
+		switch {
+		case a.TargetID() != invoiceID:
+		case a.ReversesID() != "":
+			sum -= a.AmountPaise() // a reversal gives its amount back
+		default:
 			sum += a.AmountPaise()
 		}
 	}
@@ -333,7 +337,9 @@ func TestAcceptTokenReceipt_RefusesWithTheReason(t *testing.T) {
 		want   receipt.ReleaseReason
 		state  order.State
 	}{
-		{"cancelled", func(o *order.Order, by membership.ID) error { return o.Cancel("customer changed mind", by, now()) },
+		{"cancelled", func(o *order.Order, by membership.ID) error {
+			return o.Cancel("customer changed mind", "", nil, by, "", now())
+		},
 			receipt.ReleaseOrderCancelled, order.StateCancelled},
 		{"token paid by a cheque", func(o *order.Order, by membership.ID) error { return o.RecordToken(cheque, by, now()) },
 			receipt.ReleaseTokenAlreadyRecorded, order.StateTokenPaid},

@@ -161,7 +161,7 @@ func TestOrder_DispatchedIsReachedOnlyThroughDispatching(t *testing.T) {
 		}
 	}
 	c := advanceTo(t, order.StateInvoiced)
-	if err := c.Cancel("changed mind", actor, now); err != nil {
+	if err := c.Cancel("changed mind", "", nil, actor, "", now); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.StartDispatch(actor, now); !errors.Is(err, order.ErrInvalidTransition) {

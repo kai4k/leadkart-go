@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt/receipttest"
@@ -19,6 +20,9 @@ import (
 var now = time.Date(2026, 12, 15, 10, 30, 0, 0, time.UTC)
 
 func newID() string { return ids.NewV7().String() }
+
+// actor is the membership a cancel moves the receipt's order with (an operator's session membership included).
+var actor = membership.ID(newID())
 
 func member() creditapplication.Author {
 	return creditapplication.Author{MembershipID: membership.ID(newID())}
@@ -223,7 +227,7 @@ func TestReceipt_PendingOrHeldIsNoSourceAndNoRefund(t *testing.T) {
 	require.NoError(t, rel.Refund(10000, now))
 
 	c := mustNew(t, nil)
-	require.NoError(t, c.Cancel("wrong", member(), now))
+	require.NoError(t, c.Cancel("wrong", member(), actor, receipt.ForOrder{}, now))
 	require.ErrorIs(t, c.UseCredit(1, now), creditapplication.ErrSourceNotCredit)
 	require.ErrorIs(t, c.Refund(1, now), creditapplication.ErrSourceNotCredit)
 }
@@ -267,38 +271,38 @@ func TestReceipt_Cancel(t *testing.T) {
 	t.Parallel()
 	by := member()
 
-	require.ErrorIs(t, token(t).Cancel("x", by, now), receipt.ErrEarmarkPending)
+	require.ErrorIs(t, token(t).Cancel("x", by, actor, receipt.ForOrder{}, now), receipt.ErrEarmarkPending)
 
 	ref := mustNew(t, nil)
 	require.NoError(t, ref.Refund(1, now))
-	require.ErrorIs(t, ref.Cancel("x", by, now), receipt.ErrRefunded)
+	require.ErrorIs(t, ref.Cancel("x", by, actor, receipt.ForOrder{}, now), receipt.ErrRefunded)
 
 	part := mustNew(t, func(in *receipt.NewInput) { in.AppliedPaise = 1 })
-	require.ErrorIs(t, part.Cancel("x", by, now), receipt.ErrInvalid)
+	require.ErrorIs(t, part.Cancel("x", by, actor, receipt.ForOrder{}, now), receipt.ErrInvalid)
 
 	plain := mustNew(t, nil)
-	require.ErrorIs(t, plain.Cancel("  ", by, now), receipt.ErrInvalid, "a reason")
-	require.ErrorIs(t, plain.Cancel("x", creditapplication.Author{}, now), receipt.ErrInvalid, "an author")
-	require.ErrorIs(t, plain.Cancel(strings.Repeat("é", 501), by, now), receipt.ErrInvalid)
+	require.ErrorIs(t, plain.Cancel("  ", by, actor, receipt.ForOrder{}, now), receipt.ErrInvalid, "a reason")
+	require.ErrorIs(t, plain.Cancel("x", creditapplication.Author{}, actor, receipt.ForOrder{}, now), receipt.ErrInvalid, "an author")
+	require.ErrorIs(t, plain.Cancel(strings.Repeat("é", 501), by, actor, receipt.ForOrder{}, now), receipt.ErrInvalid)
 	require.False(t, plain.IsCancelled())
 	plain.PullEvents()
 	at := now.Add(time.Hour)
-	require.NoError(t, plain.Cancel(" entered twice ", by, at))
+	require.NoError(t, plain.Cancel(" entered twice ", by, actor, receipt.ForOrder{}, at))
 	require.True(t, plain.IsCancelled())
 	require.Equal(t, "entered twice", plain.CancelReason())
 	require.Equal(t, by, plain.CancelledBy())
 	require.Equal(t, at, *plain.CancelledAt())
 	require.Equal(t, []receipt.Event{receipt.Cancelled{ReceiptID: plain.ID(), TenantID: plain.TenantID(), CustomerLeadID: plain.CustomerLeadID(),
-		AmountPaise: 10000, Reason: "entered twice", By: by, At: at}}, plain.PullEvents())
-	require.ErrorIs(t, plain.Cancel("again", by, now), receipt.ErrAlreadyCancelled)
+		AmountPaise: 10000, Reason: "entered twice", By: by, Actor: actor, At: at}}, plain.PullEvents())
+	require.ErrorIs(t, plain.Cancel("again", by, actor, receipt.ForOrder{}, now), receipt.ErrAlreadyCancelled)
 
 	// already cancelled wins over every other refusal
-	require.ErrorIs(t, plain.Cancel("", creditapplication.Author{}, now), receipt.ErrAlreadyCancelled)
+	require.ErrorIs(t, plain.Cancel("", creditapplication.Author{}, actor, receipt.ForOrder{}, now), receipt.ErrAlreadyCancelled)
 
 	h := held(t)
 	h.PullEvents()
 	hBy := member()
-	require.NoError(t, h.Cancel("token entered by mistake", hBy, at))
+	require.NoError(t, h.Cancel("token entered by mistake", hBy, actor, receipt.ForOrder{}, at))
 	require.Equal(t, receipt.EarmarkReleased, h.Earmark())
 	require.Equal(t, receipt.ReleaseReceiptCancelled, h.EarmarkReason())
 	evs := h.PullEvents()
@@ -306,10 +310,58 @@ func TestReceipt_Cancel(t *testing.T) {
 	require.Equal(t, receipt.TokenReleased{ReceiptID: h.ID(), TenantID: h.TenantID(), OrderID: h.OrderID(),
 		Reason: receipt.ReleaseReceiptCancelled, At: at}, evs[0])
 	require.Equal(t, receipt.Cancelled{ReceiptID: h.ID(), TenantID: h.TenantID(), CustomerLeadID: h.CustomerLeadID(), OrderID: h.OrderID(),
-		AmountPaise: 10000, Reason: "token entered by mistake", By: hBy, At: at}, evs[1])
+		AmountPaise: 10000, Reason: "token entered by mistake", By: hBy, Actor: actor, At: at}, evs[1])
 
 	op := mustNew(t, nil)
-	require.NoError(t, op.Cancel("staff fix", creditapplication.Author{OperatorPersonID: newID()}, now), "an operator's person")
+	require.NoError(t, op.Cancel("staff fix", creditapplication.Author{OperatorPersonID: newID()}, actor, receipt.ForOrder{}, now), "an operator's person")
+}
+
+// A cancel carries the person's word to the receipt's order (spec "Cancelling with money on it": nothing is decided
+// silently): the choice, and for cancel_order the money choice, the refund instruction and the money they were shown.
+// None of it is receipt state; it travels in [receipt.Cancelled] with the actor the order moves with (an operator's
+// session membership, the operator person in the author pair). A choice needs an order, money goes only with
+// cancel_order, and the actor is required.
+func TestReceipt_CancelCarriesTheChoiceForItsOrder(t *testing.T) {
+	t.Parallel()
+	person := creditapplication.Author{OperatorPersonID: newID()}
+	session := membership.ID(newID())
+	refund := &order.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)}
+	want := receipt.ForOrder{Choice: receipt.OrderCancel, Money: order.MoneyRefund, Refund: refund, MoneySeenPaise: 5000}
+
+	h := held(t)
+	h.PullEvents()
+	require.NoError(t, h.Cancel("token entered by mistake", person, session, want, now))
+	evs := h.PullEvents()
+	require.Len(t, evs, 2)
+	got, ok := evs[1].(receipt.Cancelled)
+	require.True(t, ok)
+	require.Equal(t, want, got.ForOrder)
+	require.Equal(t, session, got.Actor)
+	require.Equal(t, person, got.By)
+	require.Equal(t, person, h.CancelledBy(), "the operator person is the author stored")
+
+	for _, c := range []struct {
+		name  string
+		r     *receipt.Receipt
+		f     receipt.ForOrder
+		actor membership.ID
+	}{
+		{"a choice outside the set", held(t), receipt.ForOrder{Choice: "drop"}, session},
+		{"a choice for a receipt of no order", mustNew(t, nil), receipt.ForOrder{Choice: receipt.OrderKeep}, session},
+		{"money with keep", held(t), receipt.ForOrder{Choice: receipt.OrderKeep, Money: order.MoneyKeepAsAdvance}, session},
+		{"a refund with back to quotation", held(t), receipt.ForOrder{Choice: receipt.OrderBackToQuotation, Refund: refund}, session},
+		{"money seen with no choice", held(t), receipt.ForOrder{MoneySeenPaise: 1}, session},
+		{"a money choice outside the set", held(t), receipt.ForOrder{Choice: receipt.OrderCancel, Money: "split"}, session},
+		{"a refund instruction with keep as advance", held(t), receipt.ForOrder{Choice: receipt.OrderCancel, Money: order.MoneyKeepAsAdvance, Refund: refund}, session},
+		{"no actor", held(t), receipt.ForOrder{Choice: receipt.OrderKeep}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, c.r.Cancel("x", person, c.actor, c.f, now), receipt.ErrInvalid)
+			require.False(t, c.r.IsCancelled(), "a refused cancel changes nothing")
+			require.NotEqual(t, receipt.EarmarkReleased, c.r.Earmark())
+		})
+	}
 }
 
 func TestReceipt_ChequeGoesToTheRegister(t *testing.T) {
@@ -481,7 +533,7 @@ func TestReceipt_CreditDoesNotMove(t *testing.T) {
 	require.Zero(t, got)
 
 	cancelled := mustNew(t, nil)
-	require.NoError(t, cancelled.Cancel("entered twice", member(), now))
+	require.NoError(t, cancelled.Cancel("entered twice", member(), actor, receipt.ForOrder{}, now))
 	for name, r := range map[string]*receipt.Receipt{"cancelled": cancelled, "pending": token(t), "held": held(t)} {
 		_, err := r.Credit()
 		require.ErrorIs(t, err, creditapplication.ErrSourceNotCredit, name)

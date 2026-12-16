@@ -28,6 +28,7 @@ import (
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
@@ -98,6 +99,10 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 	creditBalances := ordersadapters.NewCreditBalances(pool, tx)
 	newReceiptID := func() receipt.ID { return receipt.ID(ids.NewV7().String()) }
 	newCreditApplicationID := func() creditapplication.ID { return creditapplication.ID(ids.NewV7().String()) }
+	// apply credit plan 2 T9: the money a cancel frees, advance refunds
+	orderMoney := ordersadapters.NewOrderMoney(pool, tx)
+	advanceRefunds := ordersadapters.NewAdvanceRefundRepository(pool, tx)
+	newAdvanceRefundID := func() advancerefund.ID { return advancerefund.ID(ids.NewV7().String()) }
 	clearCheque := orderscommand.NewClearChequeHandler(tx, customerAccounts, cheques, payments, enqueuer, policyReplica, now, newPaymentID)
 
 	// Which orders a caller sees follows the lead's assignee and the reporting hierarchy
@@ -162,6 +167,10 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			RecordPayment:               orderscommand.NewRecordPaymentHandler(tx, customerAccounts, orders, payments, now, newPaymentID),
 			RecordReceipt:               orderscommand.NewRecordReceiptHandler(tx, customerAccounts, orders, receipts, creditApplications, creditBalances, documentNumbers, policyReplica, now, newReceiptID, newCreditApplicationID),
 			ApplyCredit:                 orderscommand.NewApplyCreditHandler(tx, customerAccounts, receipts, creditApplications, creditBalances, policyReplica, now, newCreditApplicationID),
+			ReverseCreditApplication:    orderscommand.NewReverseCreditApplicationHandler(tx, customerAccounts, creditApplications, receipts, policyReplica, now, newCreditApplicationID),
+			CancelReceipt:               orderscommand.NewCancelReceiptHandler(tx, customerAccounts, orders, receipts, creditApplications, orderMoney, policyReplica, now, newCreditApplicationID),
+			RefundAdvance:               orderscommand.NewRefundAdvanceHandler(tx, customerAccounts, receipts, advanceRefunds, documentNumbers, policyReplica, now, newAdvanceRefundID),
+			ReverseAdvanceRefund:        orderscommand.NewReverseAdvanceRefundHandler(tx, customerAccounts, receipts, advanceRefunds, policyReplica, now, newAdvanceRefundID),
 			FillOpeningReceivableNumber: orderscommand.NewFillOpeningReceivableNumberHandler(openingReceivables),
 			MintCreditNote: orderscommand.NewMintCreditNoteHandler(tx, customerAccounts, orders, orderscommand.MintCreditNoteDeps{
 				CreditNotes: creditNotes, Invoices: invoices, Allocator: allocator, Now: now, NewCreditNoteID: newCreditNoteID,
@@ -204,6 +213,8 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			PricingRules:             ordersquery.NewPricingRulesHandler(approvalReads),
 			OrderReceivable:          ordersquery.NewOrderReceivableHandler(balances),
 			OrderToken:               ordersquery.NewOrderTokenHandler(receipts, payments, cheques, creditApplications, now),
+			MoneyOnOrder:             ordersquery.NewMoneyOnOrderHandler(orderMoney),
+			ChequesInHandForOrder:    ordersquery.NewChequesInHandForOrderHandler(orderMoney),
 			ListWriteOffsByOrder:     ordersquery.NewListWriteOffsByOrderHandler(orders, writeOffs, leadAssignments),
 			GetTargets:               ordersquery.NewGetTargetsHandler(targetReader, people, products, policyReplica, now),
 			GetTargetHistory:         ordersquery.NewGetTargetHistoryHandler(targetReader, people, products),

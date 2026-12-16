@@ -132,7 +132,8 @@ var orderEventRecorders sync.Map
 
 // orderEventStackHandler is the set of handlers the order event stack runs: the stock pair, the dispatch saga's five
 // steps, the note's compensation for a cancelled order, the cheque token (an order takes a cleared cheque line as
-// its token by event) and the invoice's money step (an issued invoice opens its receivable by event).
+// its token by event), the invoice's money step (an issued invoice opens its receivable by event), the token saga and the
+// order's step of a token receipt's cancel.
 func orderEventStackHandler(name string) bool {
 	return slices.Contains([]string{
 		inventorysubscribers.HandlerReserveStock, inventorysubscribers.HandlerReleaseStock,
@@ -143,6 +144,7 @@ func orderEventStackHandler(name string) bool {
 		orderssubscribers.HandlerTakeChequeToken, orderssubscribers.HandlerReturnChequeToken,
 		orderssubscribers.HandlerOpenInvoiceReceivable,
 		orderssubscribers.HandlerAcceptTokenReceipt, orderssubscribers.HandlerHoldEarmark, orderssubscribers.HandlerReleaseEarmark,
+		orderssubscribers.HandlerApplyReceiptCancel,
 		// an order sent back to quotation: Inventory releases, the order waits for the answer, Dispatch withdraws the note
 		inventorysubscribers.HandlerReleaseOnOrderReopened, orderssubscribers.HandlerStockReleased, dispatchsubscribers.HandlerWithdrawOnOrderReopened,
 	}, name)

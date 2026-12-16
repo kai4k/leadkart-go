@@ -246,7 +246,7 @@ func TestOrder_Cancel_FromVariousStates(t *testing.T) {
 	{
 		o, _ := order.New(sampleNewInput(t))
 		o.PullEvents()
-		if err := o.Cancel("customer changed mind", actor, fixedNow().Add(time.Hour)); err != nil {
+		if err := o.Cancel("customer changed mind", "", nil, actor, "", fixedNow().Add(time.Hour)); err != nil {
 			t.Fatalf("cancel from quotation_approved: %v", err)
 		}
 		if o.State() != order.StateCancelled {
@@ -274,7 +274,7 @@ func TestOrder_Cancel_FromVariousStates(t *testing.T) {
 		require.NoError(t, o.AttachInvoice("inv-1", actor, fixedNow().Add(4*time.Hour)))
 		o.PullEvents()
 
-		if err := o.Cancel("warehouse damage", actor, fixedNow().Add(5*time.Hour)); err != nil {
+		if err := o.Cancel("warehouse damage", "", nil, actor, "", fixedNow().Add(5*time.Hour)); err != nil {
 			t.Fatalf("cancel from invoiced: %v", err)
 		}
 		events := o.PullEvents()
@@ -303,7 +303,7 @@ func TestOrder_CancelFromCompleteIsRejected(t *testing.T) {
 	require.NoError(t, o.MarkDelivered(actor, fixedNow().Add(6*time.Hour)))
 	require.NoError(t, o.MarkComplete(actor, fixedNow().Add(7*time.Hour)))
 
-	if err := o.Cancel("too late", actor, fixedNow().Add(8*time.Hour)); !errors.Is(err, order.ErrInvalidTransition) {
+	if err := o.Cancel("too late", "", nil, actor, "", fixedNow().Add(8*time.Hour)); !errors.Is(err, order.ErrInvalidTransition) {
 		t.Errorf("cancel from complete: got %v want ErrInvalidTransition", err)
 	}
 }
@@ -312,10 +312,10 @@ func TestOrder_CancelIdempotent(t *testing.T) {
 	t.Parallel()
 	o, _ := order.New(sampleNewInput(t))
 	actor := membership.ID(ids.NewV7().String())
-	require.NoError(t, o.Cancel("first", actor, fixedNow().Add(time.Hour)))
+	require.NoError(t, o.Cancel("first", "", nil, actor, "", fixedNow().Add(time.Hour)))
 	o.PullEvents()
 
-	if err := o.Cancel("second", actor, fixedNow().Add(2*time.Hour)); err != nil {
+	if err := o.Cancel("second", "", nil, actor, "", fixedNow().Add(2*time.Hour)); err != nil {
 		t.Fatalf("second Cancel: %v", err)
 	}
 	if got := len(o.PullEvents()); got != 0 {
@@ -386,7 +386,7 @@ func TestOrder_Cancel_ReasonTooLong(t *testing.T) {
 	}
 	actor := membership.ID(ids.NewV7().String())
 
-	err = o.Cancel(strings.Repeat("é", 1001), actor, fixedNow())
+	err = o.Cancel(strings.Repeat("é", 1001), "", nil, actor, "", fixedNow())
 	te, ok := textlimit.Of(err)
 	if !errors.Is(err, order.ErrInvalid) || !ok || te.Code() != "reason_too_long" {
 		t.Fatalf("want ErrInvalid + reason_too_long, got %v", err)
@@ -394,7 +394,7 @@ func TestOrder_Cancel_ReasonTooLong(t *testing.T) {
 	if o.State() == order.StateCancelled {
 		t.Fatal("a refused cancel must not change the state")
 	}
-	if err := o.Cancel(strings.Repeat("é", 1000), actor, fixedNow()); err != nil {
+	if err := o.Cancel(strings.Repeat("é", 1000), "", nil, actor, "", fixedNow()); err != nil {
 		t.Fatalf("1000 characters must be accepted: %v", err)
 	}
 }
@@ -509,7 +509,7 @@ func TestOrder_CancelWhileDispatchingIsRefused(t *testing.T) {
 	o, actor := invoicedOrder(t)
 	require.NoError(t, o.StartDispatch(actor, fixedNow().Add(time.Hour)))
 	o.PullEvents()
-	err := o.Cancel("changed my mind", actor, fixedNow().Add(2*time.Hour))
+	err := o.Cancel("changed my mind", "", nil, actor, "", fixedNow().Add(2*time.Hour))
 	require.ErrorIs(t, err, order.ErrDispatchInProgress)
 	require.Equal(t, order.StateDispatching, o.State())
 	require.Empty(t, o.PullEvents())

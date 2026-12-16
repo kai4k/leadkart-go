@@ -572,7 +572,8 @@ func NewCancelOrderHandler(orders order.Repository, now func() time.Time) Cancel
 func (h CancelOrderHandler) Handle(ctx context.Context, cmd CancelOrderCommand) error {
 	return h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
 		prior := o.State()
-		if err := o.Cancel(cmd.Reason, cmd.CancelledByMembership, h.now().UTC()); err != nil {
+		// no money choice yet: the cancel's money step (the person's choice, read under O then P) is Task 10's (F15)
+		if err := o.Cancel(cmd.Reason, "", nil, cmd.CancelledByMembership, "", h.now().UTC()); err != nil {
 			return false, fmt.Errorf("orders cancel_order: %w", err)
 		}
 		return o.State() != prior, nil

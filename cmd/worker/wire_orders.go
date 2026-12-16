@@ -39,6 +39,7 @@ import (
 //	orders.order_token_accepted.v1    → the receipt is held for the order (applied when its invoice owes)
 //	orders.order_token_refused.v1     → the receipt is released with the reason
 //	inventory.order_stock_released.v1 → an order sent back to quotation may be confirmed again
+//	orders.receipt_cancelled.v1       → the order applies the choice its token receipt's cancel made (recorded)
 func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
 	ordersOrderRepo := ordersadapters.NewOrderRepository(pool, tx)
@@ -128,6 +129,11 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	handlers = append(handlers, orderssubscribers.TokenSagaHandlers(ordersTokenSagaSub)...)
 	// An order sent back to quotation waits for Inventory to release its stock (apply credit plan 2 T8).
 	handlers = append(handlers, orderssubscribers.StockReleasedHandlers(orderssubscribers.NewStockReleasedSubscriber(orderscommand.NewStockReleasedHandler(ordersOrderRepo)))...)
+	// A token receipt cancelled: the order applies the person's choice in its own transaction and records how it ended
+	// (apply credit plan 2 T9, the receipt-cancel saga).
+	handlers = append(handlers, orderssubscribers.ReceiptCancelledHandlers(orderssubscribers.NewReceiptCancelledSubscriber(
+		orderscommand.NewApplyReceiptCancelHandler(tx, ordersOrderRepo, ordersadapters.NewReceiptOrderEffectRepository(pool, tx), ordersAccounts,
+			ordersadapters.NewOrderMoney(pool, tx), time.Now, func() string { return ids.NewV7().String() })))...)
 	return moduleWiring{
 		handlers:  handlers,
 		periodics: []*river.PeriodicJob{ordersjobs.ReceivableScanPeriodicJob()},

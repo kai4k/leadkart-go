@@ -188,7 +188,7 @@ func TestTakeChequeToken_CancelledOrderIsANoOp(t *testing.T) {
 	r := newChequeRig(t)
 	r.clearedCheque(t, "004631", 25000)
 	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(x *order.Order) (bool, error) {
-		return true, x.Cancel("customer withdrew", r.actor, now())
+		return true, x.Cancel("customer withdrew", "", nil, r.actor, "", now())
 	}))
 	r.take(t, r.paidEvents()[0])
 	require.Equal(t, order.StateCancelled, r.orderState(t))

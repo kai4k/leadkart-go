@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -108,6 +109,8 @@ type Order struct {
 	completedAt        *time.Time
 	cancelledAt        *time.Time
 	cancellationReason string
+	// cancelMoney is what the cancel did with the money on the order: the person's choice, "" when none was on it.
+	cancelMoney MoneyChoice
 
 	createdAt             time.Time
 	createdByMembershipID membership.ID
@@ -268,24 +271,26 @@ func New(in NewInput) (*Order, error) {
 
 // Snapshot is the persistence DTO for [UnmarshalFromDB].
 type Snapshot struct {
-	ID                    ID
-	TenantID              tenant.ID
-	ApprovedQuotationID   quotation.ID
-	CustomerLeadID        quotation.CustomerLeadID
-	State                 State
-	ConfirmedItems        []quotation.LineItem
-	TaxBasis              quotation.TaxBasis
-	Totals                quotation.Totals
-	InvoiceID             string
-	ConsignmentNoteID     string
-	ConfirmedAt           *time.Time
-	PackedAt              *time.Time
-	InvoicedAt            *time.Time
-	DispatchedAt          *time.Time
-	DeliveredAt           *time.Time
-	CompletedAt           *time.Time
-	CancelledAt           *time.Time
-	CancellationReason    string
+	ID                  ID
+	TenantID            tenant.ID
+	ApprovedQuotationID quotation.ID
+	CustomerLeadID      quotation.CustomerLeadID
+	State               State
+	ConfirmedItems      []quotation.LineItem
+	TaxBasis            quotation.TaxBasis
+	Totals              quotation.Totals
+	InvoiceID           string
+	ConsignmentNoteID   string
+	ConfirmedAt         *time.Time
+	PackedAt            *time.Time
+	InvoicedAt          *time.Time
+	DispatchedAt        *time.Time
+	DeliveredAt         *time.Time
+	CompletedAt         *time.Time
+	CancelledAt         *time.Time
+	CancellationReason  string
+	// CancelMoney is the cancel's money choice, "" when none (not cancelled, or no money on the order).
+	CancelMoney           MoneyChoice
 	CreatedAt             time.Time
 	CreatedByMembershipID membership.ID
 	SellerMembershipID    membership.ID
@@ -326,6 +331,7 @@ func UnmarshalFromDB(s Snapshot) *Order {
 		completedAt:           s.CompletedAt,
 		cancelledAt:           s.CancelledAt,
 		cancellationReason:    s.CancellationReason,
+		cancelMoney:           s.CancelMoney,
 		createdAt:             s.CreatedAt,
 		createdByMembershipID: s.CreatedByMembershipID,
 		sellerMembershipID:    s.SellerMembershipID,
@@ -650,7 +656,13 @@ func (o *Order) MarkComplete(actor membership.ID, now time.Time) error {
 // Cancel transitions any non-terminal state → cancelled with reason. The
 // cancel-time state decides which compensation subscribers fire (ADR 0063 §4).
 // Idempotent on self.
-func (o *Order) Cancel(reason string, actor membership.ID, now time.Time) error {
+//
+// money is the person's choice for the money on the order ("" when none is on it; [CheckMoneyChoice] is the caller's
+// check against the money it measured) and is stored; refund is how a refunded order's money is paid back, never
+// order state: it travels in the [CancelledEvent] to the settlement. actor is the membership the order moves with (an
+// operator's session membership included); operatorPersonID is LeadKart's operator person when staff cancel inside the
+// company's operator scope, else "" (the settlement's author pair).
+func (o *Order) Cancel(reason string, money MoneyChoice, refund *RefundInstruction, actor membership.ID, operatorPersonID string, now time.Time) error {
 	if o.state == StateCancelled {
 		return nil
 	}
@@ -660,32 +672,59 @@ func (o *Order) Cancel(reason string, actor membership.ID, now time.Time) error 
 	if o.state == StateComplete {
 		return fmt.Errorf("%w: cannot cancel completed order", ErrInvalidTransition)
 	}
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		return fmt.Errorf("%w: cancellation reason required", ErrInvalid)
-	}
-	if err := textlimit.Chars("reason", reason, MaxCancellationReasonChars); err != nil { // DB CHECK length() <= 1000
-		return fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-	if actor == "" {
-		return fmt.Errorf("%w: actor required", ErrInvalid)
-	}
-	if now.IsZero() {
-		return fmt.Errorf("%w: now required", ErrInvalid)
+	reason, err := cancelInput(reason, money, refund, actor, operatorPersonID, now)
+	if err != nil {
+		return err
 	}
 	priorState := o.state
 	o.state = StateCancelled
 	o.cancellationReason = reason
 	o.cancelledAt = &now
+	o.cancelMoney = money
 	o.recordEvent(CancelledEvent{
-		OrderID:               o.id,
-		TenantID:              o.tenantID,
-		PriorState:            priorState,
-		Reason:                reason,
-		CancelledAt:           now,
-		CancelledByMembership: actor,
+		OrderID:                     o.id,
+		TenantID:                    o.tenantID,
+		PriorState:                  priorState,
+		Reason:                      reason,
+		Money:                       money,
+		Refund:                      refund,
+		CancelledAt:                 now,
+		CancelledByMembership:       actor,
+		CancelledByOperatorPersonID: operatorPersonID,
 	})
 	return nil
+}
+
+// cancelInput checks a cancel's input and returns its reason trimmed: 1 to [MaxCancellationReasonChars] characters, a
+// money choice in the set or none, a refund instruction exactly with the choice to refund (its method and day named),
+// an actor, an operator person that is a uuid when given, and the moment.
+func cancelInput(reason string, money MoneyChoice, refund *RefundInstruction, actor membership.ID, operatorPersonID string, now time.Time) (string, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return "", fmt.Errorf("%w: cancellation reason required", ErrInvalid)
+	}
+	if err := textlimit.Chars("reason", reason, MaxCancellationReasonChars); err != nil { // DB CHECK length() <= 1000
+		return "", fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	switch {
+	case money != "" && !money.IsValid():
+		return "", fmt.Errorf("%w: money choice %q", ErrInvalid, money)
+	case (refund != nil) != (money == MoneyRefund):
+		return "", fmt.Errorf("%w: a refund instruction goes with, and only with, the choice to refund", ErrInvalid)
+	case refund != nil:
+		if err := refund.check(); err != nil {
+			return "", err
+		}
+	}
+	if operatorPersonID != "" {
+		if err := fieldcheck.UUID(ErrInvalid, "operator_person_id", operatorPersonID); err != nil {
+			return "", err
+		}
+	}
+	if err := requireActorAndTime(actor, now); err != nil {
+		return "", err
+	}
+	return reason, nil
 }
 
 // advance is the shared transition primitive: validate (self-idempotent,

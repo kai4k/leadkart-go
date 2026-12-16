@@ -67,7 +67,9 @@ type TokenApplied struct {
 func (TokenApplied) isReceiptEvent() {}
 
 // Cancelled — a receipt entered by mistake was cancelled: it keeps its number, and its money no longer counts. OrderID
-// is the order it was earmarked to, or ""; By is who cancelled it.
+// is the order it was earmarked to, or ""; By is who cancelled it (the author pair), Actor the membership the order's
+// step moves the order with (an operator's session membership included, F8), and ForOrder the person's word to the
+// order (their choice, and for cancel_order the money choice, the refund instruction and the money they were shown).
 type Cancelled struct {
 	ReceiptID      ID
 	TenantID       tenant.ID
@@ -76,6 +78,8 @@ type Cancelled struct {
 	AmountPaise    int64
 	Reason         string
 	By             creditapplication.Author
+	Actor          membership.ID
+	ForOrder       ForOrder
 	At             time.Time
 }
 

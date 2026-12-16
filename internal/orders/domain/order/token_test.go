@@ -51,7 +51,7 @@ func TestOrder_RecordTokenIsIdempotentOnItsRef(t *testing.T) {
 
 	cancelled, err := order.New(sampleNewInput(t))
 	require.NoError(t, err)
-	require.NoError(t, cancelled.Cancel("customer withdrew", actor, at))
+	require.NoError(t, cancelled.Cancel("customer withdrew", "", nil, actor, "", at))
 	require.ErrorIs(t, cancelled.RecordToken(ref, actor, at), order.ErrCancelled)
 
 	confirmed, err := order.New(sampleNewInput(t))

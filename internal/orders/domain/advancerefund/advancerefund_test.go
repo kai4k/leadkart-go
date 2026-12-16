@@ -181,3 +181,22 @@ func TestFakeRepository_OneReversalPerRefund(t *testing.T) {
 	_, err = repo.GetByID(t.Context(), tenant.ID(newID()), in.ID)
 	require.ErrorIs(t, err, advancerefund.ErrNotFound)
 }
+
+// CheckNew is New's refusal with the number aside: a writer runs it before it takes the customer's money lock and the
+// RFD number, so a refund its input alone refuses takes neither. It builds nothing.
+func TestAdvanceRefund_CheckNewRefusesWhatNewRefuses(t *testing.T) {
+	t.Parallel()
+	in := input()
+	in.NumberSeq = 0
+	require.NoError(t, advancerefund.CheckNew(in), "the number is taken last")
+	for name, mutate := range map[string]func(*advancerefund.NewInput){
+		"order transfer": func(x *advancerefund.NewInput) { x.Method = payment.MethodOrderTransfer },
+		"amount 0":       func(x *advancerefund.NewInput) { x.AmountPaise = 0 },
+		"no author":      func(x *advancerefund.NewInput) { x.Author = creditapplication.Author{} },
+		"no day":         func(x *advancerefund.NewInput) { x.PaidOn = time.Time{} },
+	} {
+		bad := input()
+		mutate(&bad)
+		require.ErrorIs(t, advancerefund.CheckNew(bad), advancerefund.ErrInvalid, name)
+	}
+}

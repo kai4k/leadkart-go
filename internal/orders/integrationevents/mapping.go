@@ -36,26 +36,7 @@ func FromDomainEvent(d any) (Event, error) {
 
 	// ----- Order ------------------------------------------------------------
 	case order.CancelledEvent:
-		oID, err := parseUUID("order_id", e.OrderID.String())
-		if err != nil {
-			return nil, err
-		}
-		tID, err := parseUUID("tenant_id", e.TenantID.String())
-		if err != nil {
-			return nil, err
-		}
-		actor, err := parseUUID("cancelled_by_membership_id", e.CancelledByMembership.String())
-		if err != nil {
-			return nil, err
-		}
-		return OrderCancelledV1{
-			OrderID:               oID.String(),
-			TenantIDClaim:         tID,
-			PriorState:            e.PriorState.String(),
-			Reason:                e.Reason,
-			CancelledAtUTC:        e.CancelledAt.UTC(),
-			CancelledByMembership: actor.String(),
-		}, nil
+		return orderCancelled(e)
 
 	// CreatedEvent + AdvancedEvent carry no cross-module payload on their own —
 	// the enriched OrderConfirmedV1 / OrderPackedV1 are published by the
@@ -281,21 +262,50 @@ func receiptRecorded(e receipt.Recorded) (Event, error) {
 		RecordedByMembershipID: e.By.String(), OccurredAtUTC: e.At.UTC()}, nil
 }
 
-// receiptCancelled maps a cancel. by_membership_id is required (the order handler's actor): a member's cancel names
-// the member; an operator person's cancel has no membership in the bare domain event, so it is refused here rather
-// than published without its actor.
+// receiptCancelled maps a cancel. by_membership_id is the actor the order's step moves the order with (required: a
+// member's own membership, or an operator's session membership, F8); the author pair says who cancelled it. The person's
+// word to the order travels with it: the choice, and for cancel_order the money choice, the refund instruction and the
+// money they were shown.
 func receiptCancelled(e receipt.Cancelled) (Event, error) {
 	tid, err := parseUUID("tenant_id", e.TenantID.String())
 	if err != nil {
 		return nil, err
 	}
 	if err := checkUUIDs(uuidField{"receipt_id", e.ReceiptID.String(), false}, uuidField{"customer_lead_id", e.CustomerLeadID, false},
-		uuidField{"by_membership_id", e.By.MembershipID.String(), false}, uuidField{"order_id", e.OrderID, true}); err != nil {
+		uuidField{"by_membership_id", e.Actor.String(), false}, uuidField{"order_id", e.OrderID, true},
+		uuidField{"cancelled_by_membership_id", e.By.MembershipID.String(), true},
+		uuidField{"cancelled_by_operator_person_id", e.By.OperatorPersonID, true}); err != nil {
 		return nil, err
 	}
+	f := e.ForOrder
 	return ReceiptCancelledV1{TenantIDClaim: tid, ReceiptID: e.ReceiptID.String(), CustomerLeadID: e.CustomerLeadID, OrderID: e.OrderID,
-		Reason: e.Reason, ByMembershipID: e.By.MembershipID.String(), CancelledByMembershipID: e.By.MembershipID.String(),
+		OrderChoice: string(f.Choice), Money: string(f.Money), Refund: refundInstruction(f.Refund), MoneySeenPaise: f.MoneySeenPaise,
+		Reason: e.Reason, ByMembershipID: e.Actor.String(), CancelledByMembershipID: e.By.MembershipID.String(),
 		CancelledByOperatorPersonID: e.By.OperatorPersonID, OccurredAtUTC: e.At.UTC()}, nil
+}
+
+// orderCancelled maps an order's cancel with the person's money choice, its refund instruction and the operator person
+// who cancelled inside the company's scope (each omitted when there is none).
+func orderCancelled(e order.CancelledEvent) (Event, error) {
+	tid, err := parseUUID("tenant_id", e.TenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	if err := checkUUIDs(uuidField{"order_id", e.OrderID.String(), false}, uuidField{"cancelled_by_membership_id", e.CancelledByMembership.String(), false},
+		uuidField{"cancelled_by_operator_person_id", e.CancelledByOperatorPersonID, true}); err != nil {
+		return nil, err
+	}
+	return OrderCancelledV1{OrderID: e.OrderID.String(), TenantIDClaim: tid, PriorState: e.PriorState.String(), Reason: e.Reason,
+		Money: string(e.Money), Refund: refundInstruction(e.Refund), CancelledAtUTC: e.CancelledAt.UTC(),
+		CancelledByMembership: e.CancelledByMembership.String(), CancelledByOperatorPersonID: e.CancelledByOperatorPersonID}, nil
+}
+
+// refundInstruction is the wire form of a refund instruction, nil for none. The day is a calendar date (UTC midnight).
+func refundInstruction(r *order.RefundInstruction) *RefundInstruction {
+	if r == nil {
+		return nil
+	}
+	return &RefundInstruction{Method: r.Method, Reference: r.Reference, RefundedOn: r.RefundedOn.UTC()}
 }
 
 // creditApplied is one write's applications of one source, its items in the order the write named them.

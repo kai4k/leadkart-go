@@ -1,0 +1,632 @@
+package command_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect/receipteffecttest"
+)
+
+// rigMoney is the rig's order money over its fakes ([command.OrderMoneyReader]): the order's state and invoice, the
+// invoice's receivable as the token ledger keeps it, the receipts still earmarked to it, and the cheque money the test
+// puts on it (cleared: Paid, at PaidAt; in hand or deposited: InHand).
+type rigMoney struct {
+	r      *tokenRig
+	paid   int64
+	paidAt time.Time
+	inHand []order.ChequeRef
+	reads  int
+}
+
+func (m *rigMoney) GetOrderMoneyFacts(ctx context.Context, tid tenant.ID, orderID, except string) (order.MoneyFacts, error) {
+	m.reads++
+	o, err := m.r.orders.GetByID(ctx, tid, order.ID(orderID))
+	if err != nil {
+		return order.MoneyFacts{}, err
+	}
+	f := order.MoneyFacts{State: o.State(), Invoiced: o.InvoiceID() != "", NetPaymentsPaise: m.paid, NewestPaymentAt: m.paidAt}
+	if f.Invoiced && m.r.ledger.open[o.InvoiceID()] {
+		inv, err := m.r.invoices.GetByID(ctx, tid, invoice.ID(o.InvoiceID()))
+		if err != nil {
+			return order.MoneyFacts{}, err
+		}
+		f.ReceivableOpen, f.BilledPaise = true, inv.GrandTotalPaise()
+		f.OutstandingPaise = inv.GrandTotalPaise() - m.r.ledger.paid[o.InvoiceID()] - m.r.ledger.appliedTo(o.InvoiceID())
+	}
+	for _, rc := range m.r.receipts.Receipts {
+		earmarked := rc.Earmark() == receipt.EarmarkPending || rc.Earmark() == receipt.EarmarkHeld
+		if rc.OrderID() == orderID && earmarked && !rc.IsCancelled() && rc.ID().String() != except {
+			f.EarmarkedPaise += rc.AmountPaise()
+			if rc.ReceivedOn().After(f.NewestEarmarkedOn) {
+				f.NewestEarmarkedOn = rc.ReceivedOn()
+			}
+		}
+	}
+	return f, nil
+}
+
+func (m *rigMoney) ListChequesInHandForOrder(context.Context, tenant.ID, string) ([]order.ChequeRef, error) {
+	return m.inHand, nil
+}
+
+// cancelRig is the token rig with both steps of a receipt's cancel: the money side (P) and the order's step (O, and P
+// for cancel_order), and the order step's ledger.
+type cancelRig struct {
+	*tokenRig
+	money   *rigMoney
+	effects *receipteffecttest.FakeRepository
+	// operator is LeadKart's operator person, for an operator's cancel
+	operator string
+}
+
+func newCancelRig(t *testing.T) *cancelRig {
+	t.Helper()
+	r := &cancelRig{tokenRig: newTokenRig(t), effects: receipteffecttest.NewFakeRepository(), operator: uuid.NewString()}
+	r.money = &rigMoney{r: r.tokenRig}
+	return r
+}
+
+func (r *cancelRig) cancelHandler() command.CancelReceiptHandler {
+	return command.NewCancelReceiptHandler(fakeUoW{}, r.tokenRig.money, r.orders, r.receipts, r.apps, r.money, fakeTerms{days: 30, offset: 330}, now,
+		func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) })
+}
+
+func (r *cancelRig) applyHandler() command.ApplyReceiptCancelHandler {
+	return command.NewApplyReceiptCancelHandler(fakeUoW{}, r.orders, r.effects, r.tokenRig.money, r.money, now, uuid.NewString)
+}
+
+// cancelCmd cancels the receipt by the rig's member with the choice for its order.
+func (r *cancelRig) cancelCmd(id receipt.ID, choice receipt.OrderChoice) command.CancelReceiptCommand {
+	return command.CancelReceiptCommand{TenantID: r.tid, By: r.by, Author: creditapplication.Author{MembershipID: r.by}, ReceiptID: id,
+		Reason: "entered by mistake", Order: choice, CanRefund: true}
+}
+
+// heldToken records a token of amount for the rig's order and has the order take it (token_paid, held).
+func (r *cancelRig) heldToken(t *testing.T, amount int64) receipt.ID {
+	t.Helper()
+	id := r.record(t, amount)
+	r.accept(t, id)
+	r.hold(t, id)
+	require.Equal(t, receipt.EarmarkHeld, r.receipt(t, id).Earmark())
+	return id
+}
+
+// step moves the rig's order by one of its own transitions.
+func (r *cancelRig) step(t *testing.T, move func(o *order.Order) error) {
+	t.Helper()
+	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(o *order.Order) (bool, error) { return true, move(o) }))
+}
+
+func (r *cancelRig) confirm(t *testing.T) {
+	t.Helper()
+	r.step(t, func(o *order.Order) error { return o.Confirm(r.by, now(), uuid.NewString()) })
+}
+
+func (r *cancelRig) pack(t *testing.T) {
+	t.Helper()
+	r.step(t, func(o *order.Order) error { return o.MarkPacked(r.by, now()) })
+}
+
+// cancelled is the receipt's cancelled event the money side drained (the one of its cancel).
+func (r *cancelRig) cancelled(t *testing.T, id receipt.ID) receipt.Cancelled {
+	t.Helper()
+	for _, e := range r.receipts.Events {
+		if c, ok := e.(receipt.Cancelled); ok && c.ReceiptID == id {
+			return c
+		}
+	}
+	t.Fatalf("receipt %s has no cancelled event", id)
+	return receipt.Cancelled{}
+}
+
+// deliver runs the order's step on the receipt's cancelled event, as the receipt_cancelled subscriber does.
+func (r *cancelRig) deliver(t *testing.T, c receipt.Cancelled) {
+	t.Helper()
+	require.NoError(t, r.applyHandler().Handle(t.Context(), command.ApplyReceiptCancelCommand{TenantID: r.tid, OrderID: order.ID(c.OrderID),
+		ReceiptID: c.ReceiptID, Reason: c.Reason, By: c.Actor, OperatorPersonID: c.By.OperatorPersonID, ForOrder: c.ForOrder}))
+}
+
+func (r *cancelRig) effect(t *testing.T, id receipt.ID) *receipteffect.Effect {
+	t.Helper()
+	e, err := r.effects.GetByID(t.Context(), r.tid, receipteffect.ID(id))
+	require.NoError(t, err)
+	return e
+}
+
+// requireFieldError is a *command.FieldError on field for reason.
+func requireFieldError(t *testing.T, err error, field, reason string) {
+	t.Helper()
+	var fe *command.FieldError
+	require.ErrorAs(t, err, &fe, "want errors[%s] = [%s], got %v", field, reason, err)
+	require.Equal(t, field, fe.Field)
+	require.Equal(t, reason, fe.Reason)
+}
+
+// Every row of the spec's table ("Cancelling with money on it", F10): what the person may choose for the order follows
+// the receipt's earmark and the order's state, read before any lock. A receipt of no order (or one its order released)
+// takes no choice (422 errors.order not_allowed); a held token on a token_paid order chooses back to quotation or
+// cancel_order, on a confirmed or packed one also keep, and a missing choice is required; past packed, or once applied,
+// no choice is left (409 order_choice_not_allowed); a pending token cannot be cancelled yet (409 receipt_token_pending).
+// A refusal writes nothing and takes no lock.
+func TestCancelReceipt_ChoiceTable(t *testing.T) {
+	t.Parallel()
+	type setup func(t *testing.T, r *cancelRig) receipt.ID
+	plain := func(t *testing.T, r *cancelRig) receipt.ID { return r.storedReceipt(t, r.lead, nil).ID() }
+	held := func(states ...func(*testing.T, *cancelRig)) setup {
+		return func(t *testing.T, r *cancelRig) receipt.ID {
+			id := r.heldToken(t, 30_000)
+			for _, s := range states {
+				s(t, r)
+			}
+			return id
+		}
+	}
+	confirmed := func(t *testing.T, r *cancelRig) { r.confirm(t) }
+	packed := func(t *testing.T, r *cancelRig) { r.pack(t) }
+	invoiced := func(t *testing.T, r *cancelRig) { r.issue(t, invoice.Issuer{MembershipID: r.by}) }
+	pending := func(t *testing.T, r *cancelRig) receipt.ID { return r.record(t, 30_000) }
+	released := func(t *testing.T, r *cancelRig) receipt.ID {
+		id := r.record(t, 30_000)
+		r.release(t, id, receipt.ReleaseOrderNotAwaitingToken)
+		return id
+	}
+	applied := func(t *testing.T, r *cancelRig) receipt.ID {
+		id := r.heldToken(t, 30_000)
+		r.openReceivable(t, r.issue(t, invoice.Issuer{MembershipID: r.by}))
+		require.Equal(t, receipt.EarmarkApplied, r.receipt(t, id).Earmark())
+		return id
+	}
+
+	type want struct {
+		ok     bool
+		field  string // a *FieldError on errors.order with this reason
+		reason string
+		err    error // else this sentinel
+	}
+	ok := want{ok: true}
+	required := want{field: "order", reason: "required"}
+	notWanted := want{field: "order", reason: "not_allowed"}
+	notAllowed := want{err: command.ErrOrderChoiceNotAllowed}
+	for _, c := range []struct {
+		name   string
+		setup  setup
+		choice receipt.OrderChoice
+		want   want
+	}{
+		{"no order, no choice", plain, "", ok},
+		{"no order, a choice", plain, receipt.OrderKeep, notWanted},
+		{"released, a choice", released, receipt.OrderBackToQuotation, notWanted},
+		{"released, no choice", released, "", ok},
+		{"token_paid, missing", held(), "", required},
+		{"token_paid, keep", held(), receipt.OrderKeep, notAllowed},
+		{"token_paid, back to quotation", held(), receipt.OrderBackToQuotation, ok},
+		{"token_paid, cancel the order (nothing else on it)", held(), receipt.OrderCancel, ok},
+		{"confirmed, missing", held(confirmed), "", required},
+		{"confirmed, keep", held(confirmed), receipt.OrderKeep, ok},
+		{"confirmed, back to quotation", held(confirmed), receipt.OrderBackToQuotation, ok},
+		{"packed, keep", held(confirmed, packed), receipt.OrderKeep, ok},
+		{"packed, back to quotation", held(confirmed, packed), receipt.OrderBackToQuotation, ok},
+		{"held while invoiced, a choice", held(invoiced), receipt.OrderKeep, notAllowed},
+		{"held while invoiced, no choice", held(invoiced), "", ok},
+		{"applied, a choice", applied, receipt.OrderBackToQuotation, notAllowed},
+		{"applied, no choice", applied, "", ok},
+		{"pending", pending, "", want{err: receipt.ErrEarmarkPending}},
+		{"a choice outside the set", held(), "drop", want{field: "order", reason: "invalid"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := newCancelRig(t)
+			id := c.setup(t, r)
+			r.tokenRig.money.locked = nil
+			events := len(r.receipts.Events)
+			err := r.cancelHandler().Handle(t.Context(), r.cancelCmd(id, c.choice))
+			if c.want.ok {
+				require.NoError(t, err)
+				require.True(t, r.receipt(t, id).IsCancelled())
+				require.Equal(t, c.choice, r.cancelled(t, id).ForOrder.Choice)
+				return
+			}
+			if c.want.field != "" {
+				requireFieldError(t, err, c.want.field, c.want.reason)
+			} else {
+				require.ErrorIs(t, err, c.want.err)
+			}
+			require.False(t, r.receipt(t, id).IsCancelled(), "nothing written")
+			require.Len(t, r.receipts.Events, events)
+			if c.want.field != "money" {
+				require.Empty(t, r.tokenRig.money.locked, "refused before any lock")
+			}
+		})
+	}
+}
+
+// cancel_order takes the order cancel's money fields (ruling Q4), checked against the money on the order besides this
+// receipt, under the customer's money lock (F2, F3): the order also holds a cleared cheque of 5,000. No money choice is
+// required; a refund without its instruction is required; a refund dated before the cheque's money is before_money
+// (F18); a refund after the business day is date_in_future; a refund without the right to record payments is refused
+// (403); keep_as_advance goes through and the event carries it with the money the person was shown; and with any other
+// choice the money fields are not allowed.
+func TestCancelReceipt_CancelOrderCarriesTheMoneyChoice(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T) (*cancelRig, receipt.ID) {
+		r := newCancelRig(t)
+		id := r.heldToken(t, 30_000)
+		r.confirm(t)
+		r.money.paid, r.money.paidAt = 5_000, time.Date(2026, 5, 30, 20, 0, 0, 0, time.UTC) // 2026-05-31 at +05:30
+		return r, id
+	}
+	refund := func(day0 string) *order.RefundInstruction {
+		return &order.RefundInstruction{Method: string(payment.MethodNEFT), Reference: "UTR-R", RefundedOn: day(day0)}
+	}
+	for _, c := range []struct {
+		name          string
+		cmd           func(command.CancelReceiptCommand) command.CancelReceiptCommand
+		field, reason string
+		err           error
+	}{
+		{"no money choice", func(c command.CancelReceiptCommand) command.CancelReceiptCommand { return c }, "money", "required", nil},
+		{"a refund without its instruction", func(c command.CancelReceiptCommand) command.CancelReceiptCommand {
+			c.Money = order.MoneyRefund
+			return c
+		}, "refund", "required", nil},
+		{"a refund dated before the cheque's money", func(c command.CancelReceiptCommand) command.CancelReceiptCommand {
+			c.Money, c.Refund = order.MoneyRefund, refund("2026-05-30")
+			return c
+		}, "refund.refunded_on", "before_money", nil},
+		{"a refund after the business day", func(c command.CancelReceiptCommand) command.CancelReceiptCommand {
+			c.Money, c.Refund = order.MoneyRefund, refund("2026-06-02")
+			return c
+		}, "refund.refunded_on", "date_in_future", nil},
+		{"a refund by an unknown method", func(c command.CancelReceiptCommand) command.CancelReceiptCommand {
+			c.Money, c.Refund = order.MoneyRefund, refund("2026-05-31")
+			c.Refund.Method = "barter"
+			return c
+		}, "refund.method", "invalid", nil},
+		{"a refund without the right to record payments", func(c command.CancelReceiptCommand) command.CancelReceiptCommand {
+			c.Money, c.Refund, c.CanRefund = order.MoneyRefund, refund("2026-05-31"), false
+			return c
+		}, "", "", command.ErrRefundNotPermitted},
+		{"an instruction with keep as advance", func(c command.CancelReceiptCommand) command.CancelReceiptCommand {
+			c.Money, c.Refund = order.MoneyKeepAsAdvance, refund("2026-05-31")
+			return c
+		}, "refund", "not_allowed", nil},
+		{"money with the choice to keep the order", func(c command.CancelReceiptCommand) command.CancelReceiptCommand {
+			c.Order, c.Money = receipt.OrderKeep, order.MoneyKeepAsAdvance
+			return c
+		}, "money", "not_allowed", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r, id := setup(t)
+			err := r.cancelHandler().Handle(t.Context(), c.cmd(r.cancelCmd(id, receipt.OrderCancel)))
+			if c.err != nil {
+				require.ErrorIs(t, err, c.err)
+			} else {
+				requireFieldError(t, err, c.field, c.reason)
+			}
+			require.False(t, r.receipt(t, id).IsCancelled(), "nothing written")
+		})
+	}
+
+	r, id := setup(t)
+	cmd := r.cancelCmd(id, receipt.OrderCancel)
+	cmd.Money = order.MoneyKeepAsAdvance
+	require.NoError(t, r.cancelHandler().Handle(t.Context(), cmd))
+	got := r.cancelled(t, id).ForOrder
+	require.Equal(t, receipt.ForOrder{Choice: receipt.OrderCancel, Money: order.MoneyKeepAsAdvance, MoneySeenPaise: 5_000}, got)
+
+	r, id = setup(t)
+	cmd = r.cancelCmd(id, receipt.OrderCancel)
+	cmd.Money, cmd.Refund = order.MoneyRefund, refund("2026-05-31")
+	require.NoError(t, r.cancelHandler().Handle(t.Context(), cmd), "a refund dated the day the cheque's money came")
+	require.Equal(t, refund("2026-05-31"), r.cancelled(t, id).ForOrder.Refund)
+}
+
+// F3b: a cheque allocated to the order still in hand or deposited is money coming; cancel_order refuses (409
+// order_has_cheques_in_hand), listing it, and writes nothing: the person hands it back or re-allocates it first.
+func TestCancelReceipt_CancelOrderRefusesChequesInHand(t *testing.T) {
+	t.Parallel()
+	r := newCancelRig(t)
+	id := r.heldToken(t, 30_000)
+	r.confirm(t)
+	cheque := order.ChequeRef{ID: uuid.NewString(), Number: "000451", AmountPaise: 7_000, Status: "deposited"}
+	r.money.inHand = []order.ChequeRef{cheque}
+	cmd := r.cancelCmd(id, receipt.OrderCancel)
+	cmd.Money = order.MoneyKeepAsAdvance
+
+	err := r.cancelHandler().Handle(t.Context(), cmd)
+	var inHand *order.ChequesInHandError
+	require.ErrorAs(t, err, &inHand)
+	require.ErrorIs(t, err, order.ErrChequesInHand)
+	require.Equal(t, []order.ChequeRef{cheque}, inHand.Cheques)
+	require.False(t, r.receipt(t, id).IsCancelled())
+	require.Equal(t, receipt.EarmarkHeld, r.receipt(t, id).Earmark())
+}
+
+// F10: an applied token's cancel takes no choice; its application is reversed, and the order's step clears the ref to it
+// (a fact) and records the step applied: the receipt's order effect is never left pending.
+func TestCancelReceipt_AppliedTokenHasNoPendingEffect(t *testing.T) {
+	t.Parallel()
+	r := newCancelRig(t)
+	id := r.heldToken(t, 30_000)
+	r.openReceivable(t, r.issue(t, invoice.Issuer{MembershipID: r.by}))
+	require.NoError(t, r.cancelHandler().Handle(t.Context(), r.cancelCmd(id, "")))
+	c := r.cancelled(t, id)
+	require.Equal(t, r.orderID.String(), c.OrderID, "the event names the order")
+
+	r.deliver(t, c)
+	_, has := r.order(t).TokenRef()
+	require.False(t, has, "the ref to the cancelled receipt is cleared")
+	require.Equal(t, order.StateInvoiced, r.order(t).State())
+	e := r.effect(t, id)
+	require.Equal(t, receipteffect.Applied, e.Status())
+	require.Equal(t, order.StateInvoiced, e.OrderState())
+}
+
+// F10 row "held + any state past packed": the order is invoiced while its token is still held (the second before the
+// receivable's event applies it). A choice is not allowed; with none the receipt is cancelled and released
+// (receipt_cancelled), and the receivable's event then applies nothing.
+func TestCancelReceipt_HeldWhileInvoicedTakesNoChoice(t *testing.T) {
+	t.Parallel()
+	r := newCancelRig(t)
+	id := r.heldToken(t, 30_000)
+	inv := r.issue(t, invoice.Issuer{MembershipID: r.by})
+
+	require.ErrorIs(t, r.cancelHandler().Handle(t.Context(), r.cancelCmd(id, receipt.OrderKeep)), command.ErrOrderChoiceNotAllowed)
+	require.NoError(t, r.cancelHandler().Handle(t.Context(), r.cancelCmd(id, "")))
+	got := r.receipt(t, id)
+	require.True(t, got.IsCancelled())
+	require.Equal(t, receipt.EarmarkReleased, got.Earmark())
+	require.Equal(t, receipt.ReleaseReceiptCancelled, got.EarmarkReason())
+
+	r.openReceivable(t, inv)
+	require.Empty(t, r.apps.Rows, "the receivable's event applies nothing")
+	require.EqualValues(t, 100_000, r.outstanding(t, inv))
+}
+
+// Only the applications that stand are reversed: one already reversed is left as it is; the receipt's money is on
+// account again and it is cancelled, the reversals carrying the cancel's reason and author.
+func TestCancelReceipt_ReversesOnlyLiveApplications(t *testing.T) {
+	t.Parallel()
+	r := newCancelRig(t)
+	rc := r.storedReceipt(t, r.lead, nil)
+	a := r.doc(creditapplication.TargetOpening, r.lead, 50_000)
+	b := r.doc(creditapplication.TargetOpening, r.lead, 50_000)
+	_, err := r.applyCredit().Handle(t.Context(), r.applyCmd(creditapplication.SourceReceipt, rc.ID().String(), openingLine(a, 2_000), openingLine(b, 3_000)))
+	require.NoError(t, err)
+	live, err := r.apps.ListLiveBySource(t.Context(), r.tid, rc.ID().String())
+	require.NoError(t, err)
+	require.Len(t, live, 2)
+	_, err = r.reverseApplication().Handle(t.Context(), command.ReverseCreditApplicationCommand{TenantID: r.tid, Author: r.author,
+		ApplicationID: live[0].ID(), Reason: "wrong bill"})
+	require.NoError(t, err)
+	rows := len(r.apps.Rows)
+
+	require.NoError(t, r.cancelHandler().Handle(t.Context(), r.cancelCmd(rc.ID(), "")))
+	require.True(t, rc.IsCancelled())
+	require.EqualValues(t, 10_000, rc.OnAccountPaise())
+	require.Len(t, r.apps.Rows, rows+1, "one reversal: the live application's")
+	left, err := r.apps.ListLiveBySource(t.Context(), r.tid, rc.ID().String())
+	require.NoError(t, err)
+	require.Empty(t, left)
+	for _, x := range r.apps.Rows {
+		if x.ReversesID() == live[1].ID() {
+			require.Equal(t, "entered by mistake", x.Reason())
+			require.Equal(t, creditapplication.Author{MembershipID: r.by}, x.Author())
+			require.Equal(t, businessDay, x.AppliedOn())
+		}
+	}
+}
+
+// An applied token cancelled: its application is reversed and the invoice owes it again; the money side moves no order.
+func TestCancelReceipt_InvoicedTokenOwesAgain(t *testing.T) {
+	t.Parallel()
+	r := newCancelRig(t)
+	id := r.heldToken(t, 30_000)
+	inv := r.issue(t, invoice.Issuer{MembershipID: r.by})
+	r.openReceivable(t, inv)
+	require.EqualValues(t, 70_000, r.outstanding(t, inv))
+	drained := len(r.orders.DrainedEvents)
+
+	require.NoError(t, r.cancelHandler().Handle(t.Context(), r.cancelCmd(id, "")))
+	require.EqualValues(t, 100_000, r.outstanding(t, inv), "the invoice owes the token again")
+	require.Len(t, r.orders.DrainedEvents, drained, "no order event")
+	require.Equal(t, []string{r.lead}, r.tokenRig.money.locked[len(r.tokenRig.money.locked)-1:])
+}
+
+// The order's step on each choice (O; cancel_order O then P), each recorded applied in its transaction:
+// token_paid back to quotation; confirmed kept without its token; packed back to quotation asks for its stock release;
+// cancel_order cancels it with the person's money choice and refund instruction. An operator's cancel moves the order
+// with the session's membership (by_membership_id) and names the operator person on the order's cancel. A redelivery
+// changes nothing.
+func TestApplyReceiptCancel_EachChoice(t *testing.T) {
+	t.Parallel()
+	refund := &order.RefundInstruction{Method: string(payment.MethodNEFT), Reference: "UTR-R", RefundedOn: day("2026-05-31")}
+	for _, c := range []struct {
+		name     string
+		states   []func(*cancelRig, *testing.T)
+		choice   receipt.OrderChoice
+		operator bool
+		check    func(t *testing.T, r *cancelRig, o *order.Order)
+	}{
+		{"token_paid back to quotation", nil, receipt.OrderBackToQuotation, false, func(t *testing.T, _ *cancelRig, o *order.Order) {
+			require.Equal(t, order.StateQuotationApproved, o.State())
+		}},
+		{"confirmed kept", []func(*cancelRig, *testing.T){(*cancelRig).confirm}, receipt.OrderKeep, false, func(t *testing.T, _ *cancelRig, o *order.Order) {
+			require.Equal(t, order.StateConfirmed, o.State())
+			_, has := o.TokenRef()
+			require.False(t, has, "the ref is cleared")
+		}},
+		{"packed back to quotation", []func(*cancelRig, *testing.T){(*cancelRig).confirm, (*cancelRig).pack}, receipt.OrderBackToQuotation, false,
+			func(t *testing.T, _ *cancelRig, o *order.Order) {
+				require.Equal(t, order.StateQuotationApproved, o.State())
+				release, since := o.StockReleasePending()
+				require.NotEmpty(t, release, "its stock release is asked for")
+				require.NotNil(t, since)
+			}},
+		{"cancel the order", []func(*cancelRig, *testing.T){(*cancelRig).confirm}, receipt.OrderCancel, false, func(t *testing.T, r *cancelRig, o *order.Order) {
+			require.Equal(t, order.StateCancelled, o.State())
+			require.Equal(t, order.MoneyRefund, o.CancelMoney())
+			require.Equal(t, "token receipt cancelled: entered by mistake", o.CancellationReason())
+			ce := lastCancelled(t, r)
+			require.Equal(t, refund, ce.Refund)
+			require.Equal(t, r.by, ce.CancelledByMembership)
+			require.Empty(t, ce.CancelledByOperatorPersonID)
+		}},
+		{"an operator cancels the order", []func(*cancelRig, *testing.T){(*cancelRig).confirm}, receipt.OrderCancel, true,
+			func(t *testing.T, r *cancelRig, o *order.Order) {
+				require.Equal(t, order.StateCancelled, o.State())
+				ce := lastCancelled(t, r)
+				require.Equal(t, r.by, ce.CancelledByMembership, "the session's membership moves the order")
+				require.Equal(t, r.operator, ce.CancelledByOperatorPersonID, "the operator person is named")
+			}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := newCancelRig(t)
+			id := r.heldToken(t, 30_000)
+			for _, s := range c.states {
+				s(r, t)
+			}
+			r.money.paid = 5_000
+			cmd := r.cancelCmd(id, c.choice)
+			if c.choice == receipt.OrderCancel {
+				cmd.Money, cmd.Refund = order.MoneyRefund, refund
+			}
+			if c.operator {
+				cmd.Author = creditapplication.Author{OperatorPersonID: r.operator}
+			}
+			require.NoError(t, r.cancelHandler().Handle(t.Context(), cmd))
+			ev := r.cancelled(t, id)
+			require.Equal(t, r.by, ev.Actor)
+
+			r.deliver(t, ev)
+			o := r.order(t)
+			c.check(t, r, o)
+			e := r.effect(t, id)
+			require.Equal(t, receipteffect.Applied, e.Status())
+			require.Empty(t, e.Reason())
+			require.Equal(t, o.State(), e.OrderState())
+			require.Equal(t, r.by, e.By())
+
+			state, drained := o.State(), len(r.orders.DrainedEvents)
+			r.deliver(t, ev)
+			require.Equal(t, state, r.order(t).State(), "a redelivery changes nothing")
+			require.Len(t, r.orders.DrainedEvents, drained)
+			require.Equal(t, 1, r.effects.Len())
+		})
+	}
+}
+
+// lastCancelled is the order's last cancelled event.
+func lastCancelled(t *testing.T, r *cancelRig) order.CancelledEvent {
+	t.Helper()
+	for i := len(r.orders.DrainedEvents) - 1; i >= 0; i-- {
+		if ce, ok := r.orders.DrainedEvents[i].(order.CancelledEvent); ok {
+			return ce
+		}
+	}
+	t.Fatal("the order was not cancelled")
+	return order.CancelledEvent{}
+}
+
+// Q7: cancel_order is accepted on a confirmed order, but the order is invoiced before its step runs. The step fails,
+// recorded (never silent, never another choice made for the person): the receipt stays cancelled, the order stays
+// invoiced and is not cancelled, its ref to the cancelled receipt is cleared (a fact), and the outcome is failed /
+// order_moved_on with the order's state then. No settlement starts. A redelivery records nothing more.
+func TestCancelReceipt_OrderMovedOnRecordsFailedEffect(t *testing.T) {
+	t.Parallel()
+	r := newCancelRig(t)
+	id := r.heldToken(t, 30_000)
+	r.confirm(t)
+	cmd := r.cancelCmd(id, receipt.OrderCancel)
+	cmd.Money = order.MoneyKeepAsAdvance
+	r.money.paid = 5_000
+	require.NoError(t, r.cancelHandler().Handle(t.Context(), cmd))
+	r.issue(t, invoice.Issuer{MembershipID: r.by}) // packed and invoiced before the order's step runs
+
+	ev := r.cancelled(t, id)
+	r.deliver(t, ev)
+	require.True(t, r.receipt(t, id).IsCancelled())
+	o := r.order(t)
+	require.Equal(t, order.StateInvoiced, o.State())
+	_, has := o.TokenRef()
+	require.False(t, has, "the ref to the cancelled receipt is cleared")
+	e := r.effect(t, id)
+	require.Equal(t, receipteffect.Failed, e.Status())
+	require.Equal(t, receipteffect.ReasonOrderMovedOn, e.Reason())
+	require.Equal(t, order.StateInvoiced, e.OrderState())
+	for _, d := range r.orders.DrainedEvents {
+		_, isCancel := d.(order.CancelledEvent)
+		require.False(t, isCancel, "no settlement: the order was not cancelled")
+	}
+
+	r.deliver(t, ev)
+	require.Equal(t, 1, r.effects.Len())
+	require.Equal(t, receipteffect.Failed, r.effect(t, id).Status())
+}
+
+// F3a: the person was shown 5,000 of other money on the order; a cheque payment of 2,000 clears before the order's step.
+// The step re-reads the money under the order's lock and the customer's, finds it changed, records failed /
+// money_changed and leaves the order as it is (not cancelled). A cheque newly in hand fails it the same way.
+func TestCancelReceipt_CancelOrderMoneyChangedRecordsFailed(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(r *cancelRig){
+		"a cheque payment cleared": func(r *cancelRig) { r.money.paid += 2_000 },
+		"a cheque now in hand": func(r *cancelRig) {
+			r.money.inHand = []order.ChequeRef{{ID: uuid.NewString(), Number: "000777", AmountPaise: 2_000, Status: "in_hand"}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newCancelRig(t)
+			id := r.heldToken(t, 30_000)
+			r.confirm(t)
+			r.money.paid = 5_000
+			cmd := r.cancelCmd(id, receipt.OrderCancel)
+			cmd.Money = order.MoneyKeepAsAdvance
+			require.NoError(t, r.cancelHandler().Handle(t.Context(), cmd))
+			ev := r.cancelled(t, id)
+			require.EqualValues(t, 5_000, ev.ForOrder.MoneySeenPaise)
+
+			change(r)
+			reads := r.money.reads
+			r.tokenRig.money.locked = nil
+			r.deliver(t, ev)
+			require.Greater(t, r.money.reads, reads, "the money is read again")
+			require.Equal(t, []string{r.lead}, r.tokenRig.money.locked, "under the customer's money lock")
+			require.Equal(t, order.StateConfirmed, r.order(t).State(), "the order is left as it is")
+			e := r.effect(t, id)
+			require.Equal(t, receipteffect.Failed, e.Status())
+			require.Equal(t, receipteffect.ReasonMoneyChanged, e.Reason())
+			require.Equal(t, order.StateConfirmed, e.OrderState())
+		})
+	}
+}
+
+// A receipt with no order raises no order step; the order's step ignores a cancel of a receipt its order does not name
+// (no ledger row), and a malformed command (no actor) is refused.
+func TestApplyReceiptCancel_OnlyTheOrdersOwnToken(t *testing.T) {
+	t.Parallel()
+	r := newCancelRig(t)
+	other := receipt.ID(uuid.NewString())
+	require.NoError(t, r.applyHandler().Handle(t.Context(), command.ApplyReceiptCancelCommand{TenantID: r.tid, OrderID: r.orderID, ReceiptID: other,
+		Reason: "x", By: r.by}))
+	require.Zero(t, r.effects.Len())
+	err := r.applyHandler().Handle(t.Context(), command.ApplyReceiptCancelCommand{TenantID: r.tid, OrderID: r.orderID, ReceiptID: other, Reason: "x",
+		By: membership.ID("")})
+	require.ErrorIs(t, err, order.ErrInvalid)
+}

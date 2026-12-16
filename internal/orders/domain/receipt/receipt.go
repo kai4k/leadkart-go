@@ -20,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 )
 
@@ -372,13 +373,67 @@ func (r *Receipt) RestoreRefund(amount int64, _ time.Time) error {
 	return nil
 }
 
+// OrderChoice is what the person who cancels a token receipt chose for the order it is earmarked to (spec "Cancelling
+// with money on it": one step, the person decides, nothing silent). The order's own step applies it, by the receipt's
+// cancelled event, in its own transaction.
+type OrderChoice string
+
+// The closed set. "" is no choice: a receipt of no order, or one whose order has no choice left (its token applied to
+// the invoice, or the order past packed).
+const (
+	OrderNoChoice        OrderChoice = ""
+	OrderBackToQuotation OrderChoice = "back_to_quotation"
+	OrderKeep            OrderChoice = "keep"
+	OrderCancel          OrderChoice = "cancel_order"
+)
+
+// IsValid reports whether c is in the closed set ("" included).
+func (c OrderChoice) IsValid() bool {
+	switch c {
+	case OrderNoChoice, OrderBackToQuotation, OrderKeep, OrderCancel:
+		return true
+	}
+	return false
+}
+
+// ForOrder is a cancel's word to the receipt's order: the person's choice and, for cancel_order, the order cancel's
+// money choice (order.MoneyChoice), its refund instruction, and MoneySeenPaise, the money on the order besides this
+// receipt that the person was asked about (the order's step refuses the cancel when it has changed, F3a). It is no
+// receipt state: it travels in [Cancelled].
+type ForOrder struct {
+	Choice         OrderChoice
+	Money          order.MoneyChoice
+	Refund         *order.RefundInstruction
+	MoneySeenPaise int64
+}
+
+// check refuses a word the receipt's order cannot take: a choice outside the set, a choice for a receipt of no order,
+// money fields with any choice but cancel_order, a money choice outside the set, a refund instruction without the choice
+// to refund.
+func (f ForOrder) check(orderID string) error {
+	switch {
+	case !f.Choice.IsValid():
+		return fmt.Errorf("%w: order choice %q", ErrInvalid, f.Choice)
+	case f.Choice != OrderNoChoice && orderID == "":
+		return fmt.Errorf("%w: the receipt is earmarked to no order", ErrInvalid)
+	case f.Choice != OrderCancel && (f.Money != "" || f.Refund != nil || f.MoneySeenPaise != 0):
+		return fmt.Errorf("%w: money goes with the choice to cancel the order only", ErrInvalid)
+	case f.Money != "" && !f.Money.IsValid():
+		return fmt.Errorf("%w: money choice %q", ErrInvalid, f.Money)
+	case (f.Refund != nil) != (f.Money == order.MoneyRefund):
+		return fmt.Errorf("%w: a refund instruction goes with, and only with, the choice to refund", ErrInvalid)
+	}
+	return nil
+}
+
 // Cancel marks a receipt entered by mistake cancelled: it keeps its number, and its money no longer counts. The
 // checks run in this order: already cancelled ([ErrAlreadyCancelled]); still pending for its order
 // ([ErrEarmarkPending]); partly refunded ([ErrRefunded]); partly applied ([ErrInvalid], reverse the applications
-// first); then the reason (trimmed, 1 to [MaxCancelReasonChars] characters) and the author (a member, or LeadKart's
-// operator person inside the company's operator scope, ADR 0080, exactly one). A held receipt is released first
-// (reason receipt_cancelled, F23). It records [TokenReleased] for that and [Cancelled].
-func (r *Receipt) Cancel(reason string, by creditapplication.Author, now time.Time) error {
+// first); then the reason (trimmed, 1 to [MaxCancelReasonChars] characters), the author (a member, or LeadKart's
+// operator person inside the company's operator scope, ADR 0080, exactly one), the actor (the membership the order's
+// step moves the order with: an operator's session membership, F8) and the word to the order ([ForOrder]). A held
+// receipt is released first (reason receipt_cancelled, F23). It records [TokenReleased] for that and [Cancelled].
+func (r *Receipt) Cancel(reason string, by creditapplication.Author, actor membership.ID, forOrder ForOrder, now time.Time) error {
 	switch {
 	case r.cancelledAt != nil:
 		return fmt.Errorf("%w: %s", ErrAlreadyCancelled, r.id)
@@ -396,12 +451,18 @@ func (r *Receipt) Cancel(reason string, by creditapplication.Author, now time.Ti
 	if err := by.Check(ErrInvalid); err != nil {
 		return err
 	}
+	if err := fieldcheck.UUID(ErrInvalid, "actor", actor.String()); err != nil {
+		return err
+	}
+	if err := forOrder.check(r.orderID); err != nil {
+		return err
+	}
 	_, _ = r.ReleaseEarmark(ReleaseReceiptCancelled, now) // a held receipt moves; the reason is in the set
 	at := now.UTC()
 	r.cancelledAt, r.cancelReason, r.cancelledBy = &at, reason, by
 	r.version++
 	r.recordEvent(Cancelled{ReceiptID: r.id, TenantID: r.tenantID, CustomerLeadID: r.customerLeadID, OrderID: r.orderID, AmountPaise: r.amount,
-		Reason: reason, By: by, At: at})
+		Reason: reason, By: by, Actor: actor, ForOrder: forOrder, At: at})
 	return nil
 }
 

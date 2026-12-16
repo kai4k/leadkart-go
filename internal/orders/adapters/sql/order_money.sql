@@ -1,0 +1,61 @@
+-- Orders module — the money on an order a cancel frees (apply credit plan 2 Task 9, F2/F3/F4): read in the caller's
+-- transaction (a receipt cancel's money check under the customer's money lock, the order's step under the order's lock
+-- and the customer's), so what the person is asked about and what the cancel settles are one read apart from nothing.
+-- Each figure is a scalar sub-select on its own key or index, bounded by the one order.
+
+-- name: GetOrderMoneyFacts :one
+-- What the order's money stands at: its state; its invoice and whether that invoice's receivable has opened (the
+-- receivables key (tenant_id, invoice_id), absent while orders.invoice_issued.v1 is on its way, F4) with the figures a
+-- cancellation note works on; the money of its receipts still earmarked to it (pending or held, not cancelled: the
+-- predicate of idx_orders_receipts_order_earmarked) and the newest day one was received; its payments net (refunds,
+-- cheque returns and transfers out negative) and the newest moment money was paid (full and token kinds); the newest
+-- day credit was applied to its invoice. except_receipt_id leaves one receipt out of the earmarked figures (the receipt
+-- being cancelled); NULL leaves none out. A row only when the order is there.
+SELECT o.state,
+       (o.invoice_id IS NOT NULL)::boolean AS invoiced,
+       (rv.billed_paise IS NOT NULL)::boolean AS receivable_open,
+       COALESCE(rv.billed_paise, 0)::bigint      AS billed_paise,
+       COALESCE(rv.credited_paise, 0)::bigint    AS credited_paise,
+       COALESCE(rv.written_off_paise, 0)::bigint AS written_off_paise,
+       COALESCE(rv.outstanding_paise, 0)::bigint AS outstanding_paise,
+       (SELECT COALESCE(SUM(r.amount_paise), 0)
+        FROM   orders.receipts r
+        WHERE  r.tenant_id = o.tenant_id AND r.order_id = o.id
+        AND    r.earmark IN ('pending', 'held') AND r.cancelled_at IS NULL
+        AND    (sqlc.narg('except_receipt_id')::uuid IS NULL OR r.id <> sqlc.narg('except_receipt_id')::uuid))::bigint AS earmarked_paise,
+       (SELECT MAX(r.received_on)
+        FROM   orders.receipts r
+        WHERE  r.tenant_id = o.tenant_id AND r.order_id = o.id
+        AND    r.earmark IN ('pending', 'held') AND r.cancelled_at IS NULL
+        AND    (sqlc.narg('except_receipt_id')::uuid IS NULL OR r.id <> sqlc.narg('except_receipt_id')::uuid))::date AS newest_earmarked_on,
+       (SELECT COALESCE(SUM(CASE WHEN p.kind IN ('refund', 'cheque_return', 'transfer_out') THEN -p.amount_paise ELSE p.amount_paise END), 0)
+        FROM   orders.payments p
+        WHERE  p.tenant_id = o.tenant_id AND p.order_id = o.id)::bigint AS net_payments_paise,
+       (SELECT MAX(p.received_at)
+        FROM   orders.payments p
+        WHERE  p.tenant_id = o.tenant_id AND p.order_id = o.id AND p.kind IN ('full', 'token'))::timestamptz AS newest_payment_at,
+       (SELECT MAX(a.applied_on)
+        FROM   orders.credit_applications a
+        WHERE  a.tenant_id = o.tenant_id AND a.target_id = o.invoice_id AND a.target_kind = 'invoice'
+        AND    a.reverses_id IS NULL)::date AS newest_applied_on
+FROM   orders.orders o
+LEFT   JOIN LATERAL (SELECT x.billed_paise, x.credited_paise, x.written_off_paise, x.outstanding_paise
+                     FROM   orders.receivables x
+                     WHERE  x.tenant_id = o.tenant_id AND x.invoice_id = o.invoice_id
+                     LIMIT  1) rv ON TRUE
+WHERE  o.tenant_id = sqlc.arg('tenant_id')
+AND    o.id        = sqlc.arg('order_id');
+
+-- name: ListChequesInHandForOrder :many
+-- The cheques allocated to the order that have not cleared yet, in hand or deposited (money coming, F3b): the order's
+-- allocations through idx_orders_cheque_allocations_order, each cheque probed by its key (cheques_pkey, LIMIT 1: the key
+-- is unique). A handful per order; the adapter sorts them by id.
+SELECT k.id, k.cheque_number, k.amount_paise, k.state
+FROM   orders.cheque_allocations a
+CROSS  JOIN LATERAL (SELECT c.id, c.cheque_number, c.amount_paise, c.state
+                     FROM   orders.cheques c
+                     WHERE  c.tenant_id = a.tenant_id AND c.id = a.cheque_id
+                     LIMIT  1) k
+WHERE  a.tenant_id = sqlc.arg('tenant_id')
+AND    a.order_id  = sqlc.arg('order_id')
+AND    k.state IN ('in_hand', 'deposited');

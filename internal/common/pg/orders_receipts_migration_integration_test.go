@@ -787,3 +787,42 @@ func TestOrdersCreditToApply_ReadsThePartialIndexes(t *testing.T) {
 		})
 	}
 }
+
+const insertReceiptOrderEffect = `INSERT INTO orders.receipt_order_effects (tenant_id, receipt_id, order_id, status, reason, order_state, occurred_at,
+	created_by_membership_id) VALUES ($1, $2, $3, $4, $5, $6, now(), $7)`
+
+// A receipt cancel's order step is recorded once and kept (ADR 0071, ADR 0086): one row per receipt, append-only for the
+// role (UPDATE and DELETE are 42501, migration 20261215010013), a failed step says why and an applied one does not, the
+// reason and the order's state are in their sets, and the order and the receipt exist.
+func TestOrdersReceiptOrderEffectsMigration_AppendOnly(t *testing.T) {
+	ctx, db, conn := receiptsDB(t)
+	tenant, receipt, order, by := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	ownerRow(ctx, t, db, insertReceiptOrderEffect, tenant, receipt, order, "failed", "order_moved_on", "invoiced", by)
+	ownerRow(ctx, t, db, insertReceiptOrderEffect, tenant, uuid.NewString(), order, "applied", "", "cancelled", by)
+	ownerRow(ctx, t, db, insertReceiptOrderEffect, tenant, uuid.NewString(), order, "failed", "money_changed", "confirmed", by)
+	for _, c := range []struct {
+		name, want, constraint string
+		args                   []any
+	}{
+		{"a second row for one receipt", "23505", "receipt_order_effects_pkey", []any{tenant, receipt, order, "applied", "", "invoiced", by}},
+		{"failed without a reason", "23514", "orders_receipt_order_effects_reason_check", []any{tenant, uuid.NewString(), order, "failed", "", "invoiced", by}},
+		{"applied with a reason", "23514", "orders_receipt_order_effects_reason_check", []any{tenant, uuid.NewString(), order, "applied", "order_moved_on", "invoiced", by}},
+		{"a status outside the set", "23514", "receipt_order_effects_status_check", []any{tenant, uuid.NewString(), order, "pending", "", "invoiced", by}},
+		{"a reason outside the set", "23514", "receipt_order_effects_reason_check", []any{tenant, uuid.NewString(), order, "failed", "bank_down", "invoiced", by}},
+		{"an order state outside the set", "23514", "receipt_order_effects_order_state_check", []any{tenant, uuid.NewString(), order, "applied", "", "lost", by}},
+	} {
+		requireRefused(t, c.name, ownerErr(ctx, t, db, insertReceiptOrderEffect, c.args...), c.want, c.constraint)
+	}
+	for _, c := range []struct{ name, want, q string }{
+		{"UPDATE as the role", "42501", `UPDATE orders.receipt_order_effects SET status = 'applied' WHERE receipt_id = $1`},
+		{"DELETE as the role", "42501", `DELETE FROM orders.receipt_order_effects WHERE receipt_id = $1`},
+	} {
+		if got, msg := appStatementState(ctx, t, conn, tenant, c.q, receipt); got != c.want {
+			t.Errorf("%s: SQLSTATE %q (%s), want %q", c.name, got, msg, c.want)
+		}
+	}
+	got, msg := appStatementState(ctx, t, conn, tenant, insertReceiptOrderEffect, tenant, uuid.NewString(), uuid.NewString(), "applied", "", "invoiced", by)
+	if got != "23503" || !strings.Contains(msg, "fk_orders_receipt_order_effects_") {
+		t.Errorf("a step of no order or receipt: SQLSTATE %q (%s), want 23503 on a fk_orders_receipt_order_effects_ key", got, msg)
+	}
+}
