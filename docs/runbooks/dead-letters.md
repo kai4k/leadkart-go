@@ -1,0 +1,463 @@
+# Dead letters and stuck sagas
+
+A handler that fails every retry, or runs past its attempt timeout twice, is dead-lettered: its message is kept in
+`common.dead_letter` for good (ADR 0071), with the handler's name, the reason and the raw payload. The replay job
+(`common.dead_letter_replay`, at most 3 replays with backoff) delivers a timed-out dead letter again, but only for a
+handler its module marked with `messaging.ReplaySafe`. Every other handler's dead letter waits for a person: this page
+says, per handler, what the missed event leaves and how to put it right.
+
+A saga record (a goods receipt, a goods-return debit note, a consignment note being dispatched) that waits more than
+5 minutes for its answer is stalled; "Stuck sagas" below says what the person sees and what they press.
+
+## Symptoms
+
+- `DeadLetterNeedsPerson`: `leadkart_messaging_dead_lettered_total{replay_safe="false"}` rose in the last 10 minutes.
+  One handler below has a message it will never apply on its own.
+- `DeadLetterReplaysExhausted`: a replay-safe handler's dead letter stayed unreplayed for an hour (its 3 replays ran
+  out, or the replay job is not running: see `worker-down.md`).
+- `SagaStalled`: `leadkart_saga_stalled{saga="…"} > 0` for 15 minutes.
+- A customer reports that something "never happened" (a task, a reminder, a notification, an invoice, a stock hold).
+
+## Check
+
+Dead letters of the last day, newest first (run as the owner role, `psql "$OWNER_DSN"`):
+
+```sql
+SELECT d.dead_lettered_at, d.handler_name, d.topic, d.message_id, left(d.reason, 200) AS reason,
+       d.metadata ->> 'tenant_id' AS tenant_id,
+       EXISTS (SELECT 1 FROM common.dead_letter_replay r WHERE r.dead_letter_id = d.id) AS replayed
+FROM   common.dead_letter d
+WHERE  d.dead_lettered_at > now() - interval '1 day'
+ORDER  BY d.dead_lettered_at DESC
+LIMIT  50;
+```
+
+Then find the handler's section below (`### <handler_name>`) and follow it.
+
+## Fix
+
+Follow the handler's section. The order of work is always:
+
+1. Fix the cause the `reason` names (a deploy that broke the handler, a database that refused, a bad payload from a
+   producer bug). A handler that keeps failing will dead-letter the next message too.
+2. Apply the section's remedy: an in-app action the company or LeadKart staff can take, a scan or sweep that repairs it
+   by itself, or (where the section says so) an engineer's one-off action.
+3. Never copy a dead letter back onto the outbox by hand. No section below proves a hand re-publish safe: the replay job
+   is the only path that re-delivers, and only for replay-safe handlers.
+
+## Verify
+
+- The section's check query shows the state repaired (the task exists, the stock is held, the note is linked).
+- No new dead letter for the handler since the fix: rerun the Check query.
+- `leadkart_messaging_dead_letters_unreplayed{handler="…"}` stays where it is (a dead letter is kept, never removed);
+  the alert that matters is the counter, which must stay flat from the fix on.
+
+## Tell
+
+- The company whose record was affected, through its administrator: what did not happen, when, and what was done.
+  Wording: "On <date> a step that should have happened automatically after <action> did not run. We have <remedy>. Nothing
+  else in your account was affected." Never name the handler or paste the payload.
+- The owner, for every dead letter of an Identity, Orders or Inventory handler, and whenever a remedy needed an
+  engineer.
+
+## How to read a dead letter
+
+The payload is the event's JSON exactly as the producer wrote it; the metadata holds the tenant, the event type and the
+correlation id that joins the API and BFF log lines (see `errors.md`).
+
+```sql
+SELECT d.id, d.handler_name, d.topic, d.dead_lettered_at, d.reason,
+       convert_from(d.payload, 'UTF8')::jsonb AS event,
+       d.metadata
+FROM   common.dead_letter d
+WHERE  d.handler_name = '<handler name>'
+AND    d.dead_lettered_at > now() - interval '7 days'
+ORDER  BY d.dead_lettered_at DESC;
+```
+
+The event's own ids (`order_id`, `lead_id`, `tenant_id`, `membership_id`, `consignment_note_id`, …) name the record to
+open in the app. `metadata ->> 'event_type'` is the event's wire name (for example `orders.order_confirmed.v1`).
+
+## Stuck sagas
+
+A saga record is stalled when it is still waiting for its answer 5 minutes after its request was last sent
+(`messaging.SagaStallAfter`). The gauge `leadkart.saga.stalled` counts them per saga; the record itself shows the person
+a "waiting too long" state with one action. Pressing it sends the same request again under the same id, so the other
+module answers from its ledger and nothing moves twice.
+
+#### `purchase.goods_receipt`
+
+- **The person sees:** a goods receipt "Waiting for stock" past 5 minutes, with **Try again**.
+- **Action:** **Try again** (`POST /v1/purchase/goods-receipts/{receiptId}/retry`, `purchase.goods_receipts.manage`).
+- **Check:** `SELECT id, tenant_id, number_seq, requested_at FROM purchase.goods_receipts WHERE status = 'pending' AND
+  requested_at < now() - interval '5 minutes';`
+- **If it stays stuck:** Inventory is not answering: check the worker (`worker-down.md`) and the dead letters of the
+  Inventory stock-request handlers.
+
+#### `purchase.debit_note`
+
+- **The person sees:** a goods-return debit note "Waiting for stock" past 5 minutes, with **Try again**.
+- **Action:** **Try again** (`POST /v1/purchase/debit-notes/{noteId}/retry`).
+- **Check:** `SELECT id, tenant_id, number_seq, requested_at FROM purchase.debit_notes WHERE status = 'pending' AND
+  requested_at < now() - interval '5 minutes';`
+- **If it stays stuck:** as for a goods receipt.
+
+#### `dispatch.consignment_note`
+
+- **The person sees:** a consignment note "Dispatching" past 5 minutes, with **Send again**.
+- **Action:** **Send again**: the same dispatch request with the same docket
+  (`POST /v1/dispatch/consignment-notes/{consignmentNoteId}/dispatch`); a stalled attempt is re-sent under its id.
+- **Check:** `SELECT id, tenant_id, order_id, dispatch_requested_at FROM dispatch.consignment_notes WHERE status =
+  'dispatching' AND dispatch_requested_at < now() - interval '5 minutes';`
+- **If it stays stuck:** Orders or Inventory is not answering: check the worker and their dead letters.
+
+## Handlers that wait for a person
+
+Each section: what the handler does, what a missed event leaves, the check, the remedy, who to tell. `<tenant>` and the
+other placeholders come from the dead letter's event (see "How to read a dead letter").
+
+### companysettings.subscribers.SeedSettings
+
+- **Does:** on `identity.tenant_registered.v1`, stores the new company's commerce policy version 1 (the defaults and
+  the statutory GST rates) and announces it to Orders, Inventory and Purchase.
+- **Missed:** the company has no stored policy: reads answer the defaults at version 0, the replicas hold nothing and
+  the GST rates list is empty.
+- **Check:** `SELECT tenant_id, version FROM companysettings.commerce_policy WHERE tenant_id = '<tenant>';` (no row: not
+  seeded).
+- **Remedy:** the company administrator opens Company settings and saves the policy (any change stores the first
+  version and announces it), then adds the GST rates the company uses under GST rates.
+- **Tell:** the company administrator, before they raise their first order.
+
+### crm.subscribers.CreateCallbackReminder
+
+- **Does:** on `crm.call_logged.v1` with a callback window, creates the pending callback reminder for the lead.
+- **Missed:** the rep is not reminded to call back at the time the contact asked for.
+- **Check:** `SELECT id FROM crm.reminders WHERE source_call_log_id = '<call_log_id>';` (no row: missed).
+- **Remedy:** the rep (or their manager) adds the reminder on the lead in the app at the window the call recorded.
+- **Tell:** the rep who logged the call.
+
+### crm.subscribers.IngestLeadPurchased
+
+- **Does:** on `platform.lead_purchased.v1`, creates the purchased lead in the buying company's CRM.
+- **Missed:** the company paid for a lead that is not in its CRM.
+- **Check:** `SELECT id FROM crm.crm_leads WHERE tenant_id = '<tenant>' AND source_purchase_id = '<purchase_id>';`
+- **Remedy:** engineer: fix the cause, then deliver the purchase to CRM again (the command is idempotent on the
+  purchase id, so a second run creates nothing twice); until then, LeadKart staff send the lead's details to the company
+  administrator by hand.
+- **Tell:** the company administrator and the owner (a paid lead is missing).
+
+### crm.subscribers.MemberHandover
+
+- **Does:** on `identity.membership_left.v1` with a hand-over plan, moves the leaver's leads to the receivers and
+  reports the result to Identity.
+- **Missed:** the leaver's leads stay with the leaver; the leaver's page shows the leads hand-over as not reported.
+- **Check:** `SELECT * FROM identity.member_handover_results WHERE handover_id = '<handover_id>';` (no `leads` row).
+- **Remedy:** an administrator opens the leaver and presses **Retry hand-over**
+  (`POST /v1/users/{userId}/handover-retries`): what already moved stays, the rest moves.
+- **Tell:** the administrator who deactivated the member.
+
+### crm.subscribers.MemberHandoverRetry
+
+- **Does:** on `identity.member_handover_requested.v1` (an administrator's retry), runs the leads hand-over again.
+- **Missed:** the retry did nothing; the hand-over still shows the leads as not reported.
+- **Check:** as for `crm.subscribers.MemberHandover`.
+- **Remedy:** fix the cause, then **Retry hand-over** again.
+- **Tell:** the administrator who retried.
+
+### crm.subscribers.MembershipLeftCustody
+
+- **Does:** on `identity.membership_left.v1`, hands the leaver's reminders to their manager in the custody projection
+  at once.
+- **Missed:** the leaver's reminders reach the manager only at the next hourly custody sweep.
+- **Check:** the next sweep's run in the worker log (`reminder custody sweep`).
+- **Remedy:** none needed: the hourly sweep repairs it. If the sweep is also failing, treat it as `worker-down.md`.
+- **Tell:** nobody, unless the sweep failed too.
+
+### crm.subscribers.MembershipReactivatedCustody
+
+- **Does:** on `identity.membership_reactivated.v1`, gives a returning member their reminders back in the custody
+  projection at once.
+- **Missed:** the member sees their reminders only after the next hourly custody sweep.
+- **Check:** as for `crm.subscribers.MembershipLeftCustody`.
+- **Remedy:** none needed: the hourly sweep repairs it.
+- **Tell:** nobody, unless the sweep failed too.
+
+### dispatch.subscribers.CreateConsignmentNoteOnOrderPacked
+
+- **Does:** on `orders.order_packed.v1`, creates the order's pending consignment note.
+- **Missed:** a packed order has no consignment note, so it cannot be dispatched from Dispatch.
+- **Check:** `SELECT id FROM dispatch.consignment_notes WHERE tenant_id = '<tenant>' AND order_id = '<order_id>';`
+- **Remedy:** the dispatcher creates the consignment note for the order in the app
+  (`POST /v1/dispatch/consignment-notes`); the order's existing note is found by its order, so none is made twice.
+- **Tell:** the company's dispatcher.
+
+### dispatch.subscribers.OrderCancelled
+
+- **Does:** on `orders.order_cancelled.v1`, fails the order's consignment note so the warehouse pulls it from the
+  carrier flow. A note already delivered is a real conflict and dead-letters on purpose.
+- **Missed:** a cancelled order's note still shows as pending, dispatching or in transit.
+- **Check:** `SELECT id, status FROM dispatch.consignment_notes WHERE tenant_id = '<tenant>' AND order_id = '<order_id>';`
+- **Remedy:** the dispatcher marks the note failed with the reason "order cancelled"
+  (`POST /v1/dispatch/consignment-notes/{id}/failed`). A delivered note on a cancelled order needs the company to
+  record the return (a credit note on the order): goods were handed over.
+- **Tell:** the company's dispatcher and accounts.
+
+### identity.subscribers.HandoverLeadsResult
+
+- **Does:** on `crm.leads_handed_over.v1`, stores the leads result of a leaver's hand-over and, when it is the last
+  result, emits the hand-over completion (the digests' input).
+- **Missed:** the leaver's page shows the leads as not reported though they moved; no digest is sent.
+- **Check:** as for `crm.subscribers.MemberHandover`; the leads are already with their receivers.
+- **Remedy:** an administrator presses **Retry hand-over**: CRM reports again (nothing moves twice) and the result is
+  stored.
+- **Tell:** the administrator who deactivated the member.
+
+### identity.subscribers.HandoverTasksResult
+
+- **Does:** on `tasks.work_items_handed_over.v1`, stores the tasks result of a leaver's hand-over (and the completion
+  when last).
+- **Missed:** as for the leads result, for tasks.
+- **Check:** `SELECT * FROM identity.member_handover_results WHERE handover_id = '<handover_id>';` (no `tasks` row).
+- **Remedy:** **Retry hand-over**.
+- **Tell:** the administrator who deactivated the member.
+
+### identity.subscribers.ReuseDetectedSIEM
+
+- **Does:** on a refresh-token reuse, writes the security log line the SIEM search reads.
+- **Missed:** one reuse is not in the security log; the family was still revoked (that is a separate, replay-safe
+  handler).
+- **Check:** the dead letter's payload names the person and the family.
+- **Remedy:** record the event by hand in the incident notes (person, time, family); if it is one of several, follow
+  `breach-cert-in.md`.
+- **Tell:** the owner.
+
+### inventory.subscribers.ReserveStock
+
+- **Does:** on `orders.order_confirmed.v1`, holds FEFO stock for the order (or reports a shortfall).
+- **Missed:** the confirmed order holds no stock: it can be packed, but its dispatch fails with `order_stock_not_held`,
+  and the stock can be sold to someone else meanwhile. A late reserve is never replayed: on an order cancelled since,
+  it would hold stock for good (ADR 0071).
+- **Check:** the order's stock hold on the order page (no held batches), or the dispatch refusal
+  `order_stock_not_held`.
+- **Remedy:** the company cancels the order with the reason "stock was not held" and raises it again; the new
+  confirmation holds stock.
+- **Tell:** the company's order manager.
+
+### notifications.subscribers.BatchExpiredOnHand
+
+- **Does:** on `inventory.batch_expired_on_hand.v1`, tells the stock managers a batch has expired with stock on hand.
+- **Missed:** one inbox notice. The claim is about today, so a late one could be false.
+- **Check:** the Inventory expiry list shows the batch.
+- **Remedy:** none needed: Inventory's daily expiry scan raises it again while it is still true.
+- **Tell:** nobody.
+
+### notifications.subscribers.BatchExpiringSoon
+
+- **Does:** on `inventory.batch_expiring_soon.v1`, tells the stock managers a batch expires soon.
+- **Missed:** one inbox notice.
+- **Check:** the Inventory expiry list.
+- **Remedy:** none needed: the daily scan raises it again while it is true.
+- **Tell:** nobody.
+
+### notifications.subscribers.EmailChangeRequested
+
+- **Does:** on `identity.email_change_requested.v1`, tells everyone who may decide a sign-in email change that it waits.
+- **Missed:** the request waits unseen.
+- **Check:** the pending request on the requester's page (Users, or Operator → People for staff requests).
+- **Remedy:** tell the deciders (the company's administrators above the requester, or LeadKart staff) that it waits;
+  they decide it from the person's page.
+- **Tell:** the deciders.
+
+### notifications.subscribers.EmailChangeRerouted
+
+- **Does:** on `identity.email_change_request_rerouted.v1`, tells LeadKart staff a company request is now theirs.
+- **Missed:** staff do not see the request waiting.
+- **Check:** as for `notifications.subscribers.EmailChangeRequested`.
+- **Remedy:** a staff member decides it from the person's page in Operator.
+- **Tell:** LeadKart staff.
+
+### notifications.subscribers.InvoiceDueSoon
+
+- **Does:** on `orders.invoice_due_soon.v1`, tells accounts and the customer's lead owner an invoice is due soon.
+- **Missed:** one notice; a claim about now (a late one for an invoice paid since would be false).
+- **Check:** the invoice's due date and balance in Orders.
+- **Remedy:** none needed: the daily receivables scan raises it again while it is true.
+- **Tell:** nobody.
+
+### notifications.subscribers.InvoiceOverdue
+
+- **Does:** on `orders.invoice_overdue.v1`, tells accounts and the lead owner an invoice is overdue.
+- **Missed:** one notice.
+- **Check:** the invoice in Orders.
+- **Remedy:** none needed: the daily scan raises it again while it is true.
+- **Tell:** nobody.
+
+### notifications.subscribers.ProductBelowReorderLevel
+
+- **Does:** on `inventory.product_below_reorder_level.v1`, tells the stock managers a product is below its reorder
+  level.
+- **Missed:** one notice.
+- **Check:** the product's stock against its reorder level in Inventory.
+- **Remedy:** none needed: the next stock movement or scan below the level raises it again.
+- **Tell:** nobody.
+
+### notifications.subscribers.PurchaseBillDue
+
+- **Does:** on `purchase.bill_due.v1`, tells the supplier-payment readers a bill is coming due.
+- **Missed:** one notice; "due" is a claim about the day.
+- **Check:** the bill in Purchase.
+- **Remedy:** none needed: the daily purchase scan raises it again.
+- **Tell:** nobody.
+
+### notifications.subscribers.PurchaseOrderOverdue
+
+- **Does:** on `purchase.order_overdue.v1`, tells the purchase-order readers an order is past its expected date.
+- **Missed:** one notice.
+- **Check:** the purchase order in Purchase.
+- **Remedy:** none needed: the daily purchase scan raises it again.
+- **Tell:** nobody.
+
+### notifications.subscribers.WorkItemOverdue
+
+- **Does:** on `tasks.work_item_overdue.v1`, tells the assignee their task is overdue.
+- **Missed:** one notice; the task itself still shows overdue in Tasks.
+- **Check:** the task in Tasks.
+- **Remedy:** none needed: the overdue scan raises it again while the task stays open.
+- **Tell:** nobody.
+
+### orders.subscribers.AutoInvoice
+
+- **Does:** on `orders.order_packed.v1`, invoices the order (packed → invoiced) with the next gapless number.
+- **Missed:** a packed order stays uninvoiced, so it cannot be dispatched (`order_not_invoiced`).
+- **Check:** `SELECT id, number_display FROM orders.invoices WHERE tenant_id = '<tenant>' AND order_id = '<order_id>';`
+- **Remedy:** the company invoices the order from the order page (**Invoice**,
+  `POST /v1/orders/orders/{orderId}/invoice`); the manual path and this handler share the one invoice per order.
+- **Tell:** the company's accounts.
+
+### orders.subscribers.CancelCompensation
+
+- **Does:** on `orders.order_cancelled.v1`, mints the cancellation credit note reversing an invoiced order's invoice.
+- **Missed:** a cancelled order's invoice is still owed in the books.
+- **Check:** `SELECT id FROM orders.credit_notes WHERE tenant_id = '<tenant>' AND invoice_id = '<invoice_id>';`
+- **Remedy:** engineer: fix the cause, then run the cancellation compensation for the order once (it is unique per
+  invoice, so a second note is refused); until then accounts must not chase the invoice.
+- **Tell:** the company's accounts and the owner.
+
+### orders.subscribers.ConsignmentCreated
+
+- **Does:** on `dispatch.consignment_note_created.v1`, links the order to its consignment note (no state change).
+- **Missed:** the order page does not show its note; delivery still works (the delivered step links a missing note).
+- **Check:** the order page's consignment link.
+- **Remedy:** none needed for the flow; the link appears when the delivery is recorded.
+- **Tell:** nobody.
+
+### orders.subscribers.ConsignmentDelivered
+
+- **Does:** on `dispatch.consignment_delivered.v1`, links the note if needed and moves the order to delivered. A
+  delivery for an order that is not dispatched is a real conflict and dead-letters on purpose.
+- **Missed:** the note shows delivered, the order does not.
+- **Check:** the order's state against the note's (`dispatch.consignment_notes.status = 'delivered'`).
+- **Remedy:** read the order's history: if the order was cancelled after the goods left, the company records the
+  return (credit note); if it is dispatched, an engineer delivers it again once the cause is fixed.
+- **Tell:** the company's order manager.
+
+### orders.subscribers.HeldRowsReleased
+
+- **Does:** on `imports.held_rows_released.v1`, lands the held import rows of Orders' kinds (customer accounts, opening
+  receivables) that a retry released.
+- **Missed:** those rows stay held in the Import inbox.
+- **Check:** the Import inbox of the import named in the event.
+- **Remedy:** the company retries the held rows from the Import inbox (`POST /v1/orders/customer-accounts/bulk/retry`
+  or `/v1/orders/opening-receivables/bulk/retry`).
+- **Tell:** the person who ran the import.
+
+### platform.subscribers.InitialiseLeadCredits
+
+- **Does:** on `identity.tenant_registered.v1`, creates the company's zero lead-credit balance.
+- **Missed:** the company has no credit row; its balance reads as not found until the first top-up.
+- **Check:** `SELECT tenant_id, balance FROM platform.lead_credits WHERE tenant_id = '<tenant>';`
+- **Remedy:** LeadKart staff's first top-up for the company creates the row; nothing else is needed.
+- **Tell:** nobody, unless the company asked about its balance.
+
+### tasks.subscribers.CallLogged
+
+- **Does:** on `crm.call_logged.v1`, creates the callback work item for the rep (and closes an open one for the same
+  call).
+- **Missed:** the rep's task list lacks the callback.
+- **Check:** `SELECT id FROM tasks.work_items WHERE tenant_id = '<tenant>' AND source_entity_id = '<call_log_id>';`
+- **Remedy:** the rep adds the callback task in Tasks.
+- **Tell:** the rep.
+
+### tasks.subscribers.ChequeBounced
+
+- **Does:** on `orders.cheque_bounced.v1`, creates the "send the Section 138 demand notice" task with its deadline.
+- **Missed:** nobody is reminded of the legal notice deadline (30 days from the bank's memo).
+- **Check:** the cheque's follow-up tasks in Tasks.
+- **Remedy:** the person who recorded the bounce adds the task with the notice deadline the cheque shows. Do this the
+  same day: the deadline is statutory.
+- **Tell:** the company's accounts.
+
+### tasks.subscribers.ChequeComplaintFiled
+
+- **Does:** on `orders.cheque_complaint_filed.v1`, closes the complaint-window task.
+- **Missed:** a task stays open for a step already done.
+- **Check:** the cheque's open tasks.
+- **Remedy:** the assignee completes the task in Tasks.
+- **Tell:** nobody.
+
+### tasks.subscribers.ChequeNoticeSent
+
+- **Does:** on `orders.cheque_notice_sent.v1`, closes the notice task and creates the payment-due and complaint-window
+  task.
+- **Missed:** the complaint window (statutory) is not tracked.
+- **Check:** the cheque's tasks.
+- **Remedy:** the assignee completes the notice task and adds the complaint-window task with the dates the cheque shows.
+- **Tell:** the company's accounts.
+
+### tasks.subscribers.ChequeRepresented
+
+- **Does:** on `orders.cheque_represented.v1`, closes the cheque's open follow-up tasks.
+- **Missed:** tasks stay open for a cheque already presented again.
+- **Check:** the cheque's open tasks.
+- **Remedy:** the assignee completes them in Tasks.
+- **Tell:** nobody.
+
+### tasks.subscribers.ChequeSettled
+
+- **Does:** on `orders.cheque_settled.v1`, closes the cheque's open follow-up tasks.
+- **Missed:** tasks stay open for a settled cheque.
+- **Check:** the cheque's open tasks.
+- **Remedy:** the assignee completes them in Tasks.
+- **Tell:** nobody.
+
+### tasks.subscribers.LeadAssigned
+
+- **Does:** on `crm.lead_assigned.v1`, moves the lead's open tasks to the new assignee.
+- **Missed:** the lead's open tasks stay with the previous assignee.
+- **Check:** the lead's open tasks and their assignees in Tasks.
+- **Remedy:** a manager reassigns the lead's open tasks to the lead's current owner in Tasks.
+- **Tell:** both reps.
+
+### tasks.subscribers.LeadConverted
+
+- **Does:** on `crm.lead_converted.v1`, creates the 90-day follow-up for the converting rep.
+- **Missed:** no 90-day follow-up.
+- **Check:** `SELECT id FROM tasks.work_items WHERE tenant_id = '<tenant>' AND source_entity_id = '<lead_id>';`
+- **Remedy:** the rep adds the follow-up task 90 days after the conversion.
+- **Tell:** the rep.
+
+### tasks.subscribers.MemberHandover
+
+- **Does:** on `identity.membership_left.v1` with a plan, moves the leaver's open tasks and reports the result.
+- **Missed:** the leaver's open tasks stay with the leaver; the hand-over shows tasks as not reported.
+- **Check:** `SELECT * FROM identity.member_handover_results WHERE handover_id = '<handover_id>';` (no `tasks` row).
+- **Remedy:** **Retry hand-over** on the leaver.
+- **Tell:** the administrator who deactivated the member.
+
+### tasks.subscribers.MemberHandoverRetry
+
+- **Does:** on `identity.member_handover_requested.v1`, runs the tasks hand-over again.
+- **Missed:** the retry moved no tasks.
+- **Check:** as for `tasks.subscribers.MemberHandover`.
+- **Remedy:** fix the cause, then **Retry hand-over** again.
+- **Tell:** the administrator who retried.
