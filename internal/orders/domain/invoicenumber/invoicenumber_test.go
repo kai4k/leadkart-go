@@ -59,6 +59,37 @@ func TestFromDate(t *testing.T) {
 	}
 }
 
+// TestFinancialYearAt pins the year of a document to the company's business day, never UTC's:
+// at IST (330 minutes east) the new year starts at 1 April 00:00 IST, which is 31 March 18:30 UTC.
+func TestFinancialYearAt(t *testing.T) {
+	t.Parallel()
+	ist := time.FixedZone("IST", 330*60)
+	cases := []struct {
+		name string
+		at   time.Time
+		want invoicenumber.FinancialYear
+	}{
+		{"31 Mar 23:59:59 IST", time.Date(2027, 3, 31, 23, 59, 59, 0, ist), "2026-27"},
+		{"1 Apr 00:00 IST", time.Date(2027, 4, 1, 0, 0, 0, 0, ist), "2027-28"},
+		{"1 Apr 05:29 IST (still 31 Mar in UTC)", time.Date(2027, 4, 1, 5, 29, 0, 0, ist), "2027-28"},
+		{"1 Apr 05:30 IST", time.Date(2027, 4, 1, 5, 30, 0, 0, ist), "2027-28"},
+		{"the UTC instant of 1 Apr 00:00 IST", time.Date(2027, 3, 31, 18, 30, 0, 0, time.UTC), "2027-28"},
+		{"the UTC instant one second earlier", time.Date(2027, 3, 31, 18, 29, 59, 0, time.UTC), "2026-27"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := invoicenumber.FinancialYearAt(c.at, 330); got != c.want {
+				t.Errorf("FinancialYearAt(%s, 330) = %s, want %s", c.at.UTC().Format(time.RFC3339), got, c.want)
+			}
+		})
+	}
+	// At UTC itself the year turns at UTC midnight.
+	if got := invoicenumber.FinancialYearAt(time.Date(2027, 3, 31, 23, 59, 0, 0, time.UTC), 0); got != "2026-27" {
+		t.Errorf("FinancialYearAt(31 Mar 23:59 UTC, 0) = %s, want 2026-27", got)
+	}
+}
+
 func TestNumber_Format(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

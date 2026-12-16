@@ -11,10 +11,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -41,11 +43,12 @@ var _ invoicenumber.Allocator = (*InvoiceNumberAllocator)(nil)
 // allocating outside a tx would leak a number on any later rollback.
 var ErrNoTx = errors.New("orders: invoice-number allocation must run inside a UoW tx")
 
-// Allocate returns the next gapless number for (tenant, fy, kind). It lazily
-// creates the sequence row, then atomically increments + returns last_used,
-// both inside the ctx tx.
+// Allocate returns the next gapless number of the document issued at at. It
+// reads the company's commerce policy (the replica, defaults when none is
+// stored) to place at in its financial year, lazily creates the sequence row,
+// then atomically increments + returns last_used, all inside the ctx tx.
 func (a *InvoiceNumberAllocator) Allocate(
-	ctx context.Context, tenantID tenant.ID, fy invoicenumber.FinancialYear, kind invoicenumber.Kind,
+	ctx context.Context, tenantID tenant.ID, at time.Time, kind invoicenumber.Kind,
 ) (invoicenumber.Number, error) {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
@@ -56,6 +59,14 @@ func (a *InvoiceNumberAllocator) Allocate(
 		return invoicenumber.Number{}, fmt.Errorf("orders: parse tenant id %q: %w", tenantID, err)
 	}
 	q := a.q.WithTx(tx)
+	policy, err := loadPolicyReplica(ctx, q, tid)
+	if errors.Is(err, ErrPolicyReplicaNotFound) {
+		policy, err = commercepolicy.Initial(), nil
+	}
+	if err != nil {
+		return invoicenumber.Number{}, fmt.Errorf("orders: read numbering policy: %w", err)
+	}
+	fy := invoicenumber.FinancialYearAt(at, policy.Policy.Expiry.BusinessDayUTCOffsetMinutes)
 	if err := q.EnsureInvoiceNumberSequence(ctx, db.EnsureInvoiceNumberSequenceParams{
 		TenantID:      pgconv.PgUUID(tid),
 		FinancialYear: fy.String(),

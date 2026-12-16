@@ -13,6 +13,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -39,7 +40,7 @@ func TestInvoiceNumberAllocator_ConcurrentAllocationsAreUniqueAndGapless(t *test
 	tx := pg.NewTransactor(ordersPool(t))
 	alloc := adapters.NewInvoiceNumberAllocator(ordersPool(t))
 	tid := tenant.ID(uuid.NewString())
-	fy := invoicenumber.FinancialYear("2026-27")
+	at := time.Date(2026, time.June, 1, 6, 30, 0, 0, time.UTC)
 
 	results := make(chan int64, totalAlloc)
 	errs := make(chan error, totalAlloc)
@@ -50,7 +51,7 @@ func TestInvoiceNumberAllocator_ConcurrentAllocationsAreUniqueAndGapless(t *test
 			for i := 0; i < perRacer; i++ {
 				ctx := tenancy.WithID(testCtx, tenancy.ID(tid.String()))
 				err := tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-					n, aerr := alloc.Allocate(ctx, tid, fy, invoicenumber.KindInvoice)
+					n, aerr := alloc.Allocate(ctx, tid, at, invoicenumber.KindInvoice)
 					if aerr != nil {
 						return aerr
 					}

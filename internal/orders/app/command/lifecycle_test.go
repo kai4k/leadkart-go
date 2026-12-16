@@ -233,7 +233,7 @@ func TestCompensateOrderCancellation(t *testing.T) {
 	orderID := seedOrderRow(t, lockOrders, tid)
 
 	// Seed the invoice the compensation reverses.
-	num, err := alloc.Allocate(ctx, tid, "2026-27", "invoice")
+	num, err := alloc.Allocate(ctx, tid, now(), "invoice")
 	require.NoError(t, err)
 	inv, err := invoice.New(invoice.NewInput{
 		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),

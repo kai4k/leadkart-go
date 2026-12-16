@@ -199,12 +199,12 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 	actor := membership.ID(uuid.NewString())
 	// invoices.order_id now FKs orders.orders — seed the parent order.
 	orderID := newApprovedOrder(t, orderRepo, tid, actor).ID()
-	fy := invoicenumber.FromDate(nowUTC())
+	at := nowUTC()
 
 	var inv *invoice.Invoice
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	err := tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		num, aerr := alloc.Allocate(ctx, tid, fy, invoicenumber.KindInvoice)
+		num, aerr := alloc.Allocate(ctx, tid, at, invoicenumber.KindInvoice)
 		if aerr != nil {
 			return aerr
 		}
@@ -244,7 +244,7 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 
 	// Second invoice for the same order is rejected.
 	dupErr := tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		num, aerr := alloc.Allocate(ctx, tid, fy, invoicenumber.KindInvoice)
+		num, aerr := alloc.Allocate(ctx, tid, at, invoicenumber.KindInvoice)
 		require.NoError(t, aerr)
 		dup, berr := invoice.New(invoice.NewInput{
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),

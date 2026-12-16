@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 )
 
 // ErrInvalid is the sentinel for VO / input invariant violations.
@@ -92,14 +94,23 @@ func ParseFinancialYear(raw string) (FinancialYear, error) {
 	return FinancialYear(raw), nil
 }
 
-// FromDate returns the Indian financial year containing t (April 1 – March 31).
-func FromDate(t time.Time) FinancialYear {
-	year := t.Year()
-	if int(t.Month()) < 4 {
+// FromDate returns the Indian financial year containing the calendar date day (April 1 – March 31).
+// day is a date-only value (a business day); for an instant use [FinancialYearAt].
+func FromDate(day time.Time) FinancialYear {
+	year := day.Year()
+	if day.Month() < time.April {
 		year--
 	}
 	tail := (year + 1) % 100
 	return FinancialYear(fmt.Sprintf("%04d-%02d", year, tail))
+}
+
+// FinancialYearAt is the financial year of a document issued at the instant at: the year of the
+// company's business day then (expiry.BusinessDay at offsetMinutes east of UTC, the company's
+// expiry.business_day_utc_offset_minutes), never the UTC date. An invoice issued on 1 April between
+// 00:00 and 05:30 IST is in the new year.
+func FinancialYearAt(at time.Time, offsetMinutes int) FinancialYear {
+	return FromDate(expiry.BusinessDay(at, offsetMinutes))
 }
 
 // Number is an immutable allocated invoice/credit-note/cancellation number.

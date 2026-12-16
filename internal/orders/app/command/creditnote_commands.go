@@ -204,7 +204,7 @@ func (h MintCreditNoteHandler) Handle(ctx context.Context, cmd MintCreditNoteCom
 				return err
 			}
 		}
-		num, err := h.allocator.Allocate(ctx, cmd.TenantID, invoicenumber.FromDate(now), kind)
+		num, err := h.allocator.Allocate(ctx, cmd.TenantID, now, kind)
 		if err != nil {
 			return fmt.Errorf("allocate number: %w", err)
 		}
