@@ -7841,7 +7841,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Invalid transition or invoice already exists
+          description: "`invalid_state_transition` or `invoice_already_exists`; `order_stock_expired` — the order holds stock past its printed expiry; `number_series_full` — the company's invoice series has no number left this financial year within 16 characters (CGST Rule 46(b)): nothing is issued and the order stays `packed`; a shorter `doc.invoice_prefix` leaves room for more."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -8041,7 +8041,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/TenantNotActive' }
+        '409': { description: "`tenant_not_active` — the company is suspended (see TenantNotActive); `number_series_full` — the company's credit-note series has no number left this financial year within 16 characters (CGST Rule 46(b)): nothing is minted; a shorter `doc.credit_note_prefix` leaves room for more.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`credit_note_exceeds_invoice` — the notes on the invoice, this one included, would pass its grand total; `credit_note_limit_reached` — the invoice already carries 50 credit notes (the most allowed); `reason_too_long` — over 1000 characters; `credit_note_invalid` — a field is invalid; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 

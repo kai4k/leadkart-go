@@ -27,6 +27,11 @@ import (
 // ErrInvalid is the sentinel for VO / input invariant violations.
 var ErrInvalid = errors.New("invoicenumber: invalid")
 
+// ErrSeriesFull is the refusal of a number that would print over 16 characters: the series has no
+// number left this financial year under its prefix (a shorter prefix leaves room for more). The
+// transaction that took the serial rolls back, so the series keeps no gap.
+var ErrSeriesFull = errors.New("invoicenumber: the series has no number left this financial year within 16 characters")
+
 // Kind tags the document class; each kind has its own independent sequence.
 type Kind string
 
@@ -155,8 +160,8 @@ type Number struct {
 
 // NewInSeries constructs the seq-th number of series s. seq must be the
 // last_used value freshly allocated inside the surrounding tx. A number that
-// would print over 16 characters (a prefix outside A-Z0-9 or too long, a
-// serial past what fits) is [ErrInvalid]: it is never issued.
+// would print over 16 characters is never issued: a prefix that is not one is
+// [ErrInvalid], a serial past what fits beside it is [ErrSeriesFull].
 func NewInSeries(s Series, seq int64) (Number, error) {
 	if !s.Kind.IsValid() {
 		return Number{}, fmt.Errorf("%w: kind %q not in catalogue", ErrInvalid, s.Kind)
@@ -167,12 +172,12 @@ func NewInSeries(s Series, seq int64) (Number, error) {
 	if seq <= 0 {
 		return Number{}, fmt.Errorf("%w: seq must be positive (got %d)", ErrInvalid, seq)
 	}
-	if !commercepolicy.IsDocPrefixShape(s.Prefix) {
-		return Number{}, fmt.Errorf("%w: prefix %q must be a letter, then letters and digits", ErrInvalid, s.Prefix)
+	if !commercepolicy.IsDocPrefixShape(s.Prefix) || len(s.Prefix) > commercepolicy.MaxDocPrefixLength {
+		return Number{}, fmt.Errorf("%w: prefix %q must be a letter, then letters and digits, at most %d", ErrInvalid, s.Prefix, commercepolicy.MaxDocPrefixLength)
 	}
 	display := fmt.Sprintf("%s/%s/%0*d", s.Prefix, s.FinancialYear.Short(), commercepolicy.DocumentNumberSerialDigits, seq)
 	if len(display) > commercepolicy.MaxDocumentNumberLength {
-		return Number{}, fmt.Errorf("%w: %s is over %d characters", ErrInvalid, display, commercepolicy.MaxDocumentNumberLength)
+		return Number{}, fmt.Errorf("%w: %s is over %d characters", ErrSeriesFull, display, commercepolicy.MaxDocumentNumberLength)
 	}
 	return Number{kind: s.Kind, financialYear: s.FinancialYear, seq: seq, display: display}, nil
 }

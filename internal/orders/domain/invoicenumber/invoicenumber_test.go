@@ -213,8 +213,8 @@ func TestNewInSeries_RefusesANumberOverSixteenCharacters(t *testing.T) {
 	if n, err := invoicenumber.NewInSeries(s, 99999); err != nil || n.String() != "TAX1/26-27/99999" {
 		t.Fatalf("the last number that fits: %s, %v", n, err)
 	}
-	if _, err := invoicenumber.NewInSeries(s, 100000); !errors.Is(err, invoicenumber.ErrInvalid) {
-		t.Errorf("TAX1/26-27/100000 is 17 characters: got %v, want ErrInvalid", err)
+	if _, err := invoicenumber.NewInSeries(s, 100000); !errors.Is(err, invoicenumber.ErrSeriesFull) {
+		t.Errorf("TAX1/26-27/100000 is 17 characters: got %v, want ErrSeriesFull (review I1: a typed refusal, never a 500)", err)
 	}
 	for _, bad := range []string{"", "tax", "TA/X", "TAXES", "0INV", "1A"} {
 		s.Prefix = bad
