@@ -14528,7 +14528,7 @@ components:
         withdrawn_at:             { type: string, format: date-time, description: 'When the order went back to quotation and withdrew the note; present only while `withdrawn`' }
         pending_repack:
           type: object
-          description: 'The order was packed again while this note was `dispatching` (after it went back to quotation): that pack waits on the note. If the running attempt fails, the note becomes `pending` with this pack (or `withdrawn` if the order went back to quotation again after it) and the field is gone; if the attempt succeeds, the note stays `dispatched` with its docket and this pack stays as a record ("packed again at …"). Absent when none'
+          description: 'The order was packed again while this note was `dispatching` (after it went back to quotation): that pack waits on the note. If the running attempt fails, the note becomes `pending` with this pack (or `withdrawn` if the order went back to quotation again after it) and the field is gone; if the attempt succeeds, the note stays `dispatched` with its docket and this pack stays as a record ("packed again at …"). On a `failed` note (the order was cancelled) the stored pack stays as a record and is never applied. Absent when none'
           required: [packed_at, carrier_name, box_count, weight_grams]
           properties:
             packed_at:            { type: string, format: date-time }

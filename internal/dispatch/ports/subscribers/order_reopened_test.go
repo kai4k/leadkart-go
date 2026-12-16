@@ -348,3 +348,24 @@ func TestCreateConsignmentNote_AnOlderPackNeverOverwritesANewerStoredOne(t *test
 	require.Equal(t, t3, r.note(t).PackedAt())
 	require.Equal(t, "Gati", r.note(t).CarrierName())
 }
+
+// A repack is recorded on a dispatching note, then the order is cancelled (the note fails), then Orders' late refusal of
+// the attempt arrives: the note stays failed and the stored pack stays as a record, never applied.
+func TestCreateConsignmentNote_ACancelWhileAPackWaitsKeepsTheNoteFailed(t *testing.T) {
+	t.Parallel()
+	t0 := fixedNow().Add(-4 * time.Hour)
+	t1, t2 := t0.Add(time.Hour), t0.Add(2*time.Hour)
+	r := newReopenRig(t)
+	cn, attempt := r.dispatchingAt(t, t0)
+	r.reopen(t, t1, "packed")
+	require.NoError(t, r.packAt(t, t2, "Delhivery"))
+	require.NoError(t, r.cancel.Handle(t.Context(), cancelledEvent(r.tid.String(), r.orderID.String(), "packed")))
+	require.Equal(t, consignmentnote.StatusFailed, r.note(t).Status())
+
+	require.NoError(t, r.outcome.HandleRefused(t.Context(), refusedEvent(cn, attempt, "order_not_invoiced")))
+	got := r.note(t)
+	require.Equal(t, consignmentnote.StatusFailed, got.Status(), "a cancelled order's note is never revived")
+	require.Equal(t, t0, got.PackedAt())
+	require.NotNil(t, got.PendingRepack(), "the stored pack stays as a record")
+	require.Equal(t, t2, got.PendingRepack().PackedAt)
+}
