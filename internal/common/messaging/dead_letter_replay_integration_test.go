@@ -52,7 +52,7 @@ func startReplayRig(t *testing.T, pool *pgxpool.Pool, retry messaging.RetryConfi
 		Subscriber: bus, Publisher: bus, Logger: log,
 		IdempotencyInbox: messaging.NewIdempotentReceiver(pool),
 		AuditWriter:      audit.NewWriter(pool, log, time.Now),
-		DeadLetters:      messaging.NewDeadLetterWriter(pool, log, time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(pool, log, time.Now, nil),
 		CloseTimeout:     2 * time.Second,
 		Retry:            retry,
 		HandlerTimeout:   attemptTimeout,

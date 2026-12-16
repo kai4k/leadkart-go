@@ -36,3 +36,13 @@ Erasure is not decided; it is not built, and nothing here is a design for it. It
 ## Fitness function
 
 `TestArch_RouteHasSpecOperation` and `TestArch_BFFRouteGateTable` fail if a removed route comes back without an OpenAPI operation and a gate row; `TestArch_NoDropColumnWithoutADRRef` ties the two column-dropping migrations to this ADR. The end-to-end tests `TestE2E_RemovedErasureRoutes_AreGone` and `TestE2E_PersonAndCompanyLifecycle_OnlyActiveInactiveAndActiveSuspended` (integration tag) pin the behaviour.
+
+## Amendment 2026-12-17: the dead-letter metric exists
+
+The "dead-letter log and metric" above is now built (production lane, Task 9). Every persist counts on
+`leadkart.messaging.dead_lettered` (attributes `handler`, `topic`, `replay_safe`), also when the row could not be
+written; `replay_safe=false` is a dead letter the replay job never delivers, and the `DeadLetterNeedsPerson` alert pages
+on it. The gauge `leadkart.messaging.dead_letters.unreplayed` (attributes `handler`, `replay_safe`) reports the dead
+letters of the last 30 days with no `common.dead_letter_replay` row (index `idx_dead_letter_time`). River jobs count
+`leadkart.jobs.failed` per failed attempt and `leadkart.jobs.discarded` when the last attempt failed. Each handler that
+is not replay-safe has its written remedy in `docs/runbooks/dead-letters.md`.

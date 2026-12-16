@@ -26,6 +26,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivermigrate"
+	"go.opentelemetry.io/otel"
 )
 
 // Migrate runs River's own up-migrations against pool. Idempotent: a no-op if
@@ -130,6 +131,9 @@ func NewClient(cfg Config) (*Client, error) {
 	if cfg.Pool == nil {
 		return nil, errors.New("jobs: Pool required")
 	}
+	if cfg.Logger == nil {
+		return nil, errors.New("jobs: Logger required")
+	}
 	if cfg.Workers == nil {
 		return nil, errors.New("jobs: Workers required (call river.NewWorkers + AddWorker before NewClient)")
 	}
@@ -139,11 +143,17 @@ func NewClient(cfg Config) (*Client, error) {
 			river.QueueDefault: {MaxWorkers: 10},
 		}
 	}
+	errHandler, err := newErrorHandler(cfg.Logger, otel.Meter(jobsMeterName))
+	if err != nil {
+		return nil, err
+	}
 	rcfg := &river.Config{
 		Queues:       queues,
 		Workers:      cfg.Workers,
 		PeriodicJobs: cfg.PeriodicJobs,
 		Logger:       cfg.Logger,
+		// Counts failed attempts and discards ([FailedCounterName], [DiscardedCounterName]).
+		ErrorHandler: errHandler,
 	}
 	c, err := river.NewClient(riverpgxv5.New(cfg.Pool), rcfg)
 	if err != nil {

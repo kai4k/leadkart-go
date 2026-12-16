@@ -255,7 +255,7 @@ func startStampCascade(t *testing.T, pool *pgxpool.Pool, wiring identityWiring) 
 		Logger:           silentLogger(),
 		IdempotencyInbox: messaging.NewIdempotentReceiver(pool),
 		AuditWriter:      audit.NewWriter(pool, silentLogger(), time.Now),
-		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLogger(), time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLogger(), time.Now, nil),
 		CloseTimeout:     2 * time.Second,
 		Retry: messaging.RetryConfig{
 			MaxRetries:      1,
