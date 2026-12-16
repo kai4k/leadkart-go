@@ -452,33 +452,36 @@ type TaxLineDto struct {
 // with its due date and the due status derived on the company's business date. Only status
 // `overdue` is red. The document is an invoice (invoice_id and order_id set) or an opening receivable
 // (opening_receivable_id set; invoice_number is the old books' bill number, empty for a difference).
-// outstanding_paise is the stored settlement, already net of credit_applied_paise, the customer credit applied to
-// the bill by applications (plan 2 Task 11).
+// outstanding_paise is the stored settlement (plan 2 Task 11), already net of credit_applied_paise, the customer credit
+// applied to the bill by applications, and of applied_out_paise, the bill's own credit applied to other bills.
+// customer_credit_to_apply_paise is the customer's credit not applied to any bill yet (the same for each of their bills).
 // customer_phone_e164 is absent for a customer imported without a phone (workbook importer).
 type ReceivableDto struct {
-	DocumentKind        string     `json:"document_kind"`
-	DocumentID          string     `json:"document_id"`
-	InvoiceID           *string    `json:"invoice_id"`
-	OrderID             *string    `json:"order_id"`
-	OpeningReceivableID *string    `json:"opening_receivable_id"`
-	CustomerLeadID      string     `json:"customer_lead_id"`
-	CustomerName        string     `json:"customer_name"`
-	CustomerPhoneE164   string     `json:"customer_phone_e164,omitzero"`
-	InvoiceNumber       string     `json:"invoice_number"`
-	IssuedAt            time.Time  `json:"issued_at"`
-	DueOn               string     `json:"due_on"`
-	Status              string     `json:"status"`
-	DaysPastDue         int        `json:"days_past_due"`
-	Bucket              string     `json:"bucket"`
-	BilledPaise         int64      `json:"billed_paise"`
-	ReceivedPaise       int64      `json:"received_paise"`
-	CreditedPaise       int64      `json:"credited_paise"`
-	WrittenOffPaise     int64      `json:"written_off_paise"`
-	ChargesPaise        int64      `json:"charges_paise"`
-	OutstandingPaise    int64      `json:"outstanding_paise"`
-	CreditAppliedPaise  int64      `json:"credit_applied_paise"`
-	InChequesPaise      int64      `json:"in_cheques_paise"`
-	LastRemindedAt      *time.Time `json:"last_reminded_at"`
+	DocumentKind               string     `json:"document_kind"`
+	DocumentID                 string     `json:"document_id"`
+	InvoiceID                  *string    `json:"invoice_id"`
+	OrderID                    *string    `json:"order_id"`
+	OpeningReceivableID        *string    `json:"opening_receivable_id"`
+	CustomerLeadID             string     `json:"customer_lead_id"`
+	CustomerName               string     `json:"customer_name"`
+	CustomerPhoneE164          string     `json:"customer_phone_e164,omitzero"`
+	InvoiceNumber              string     `json:"invoice_number"`
+	IssuedAt                   time.Time  `json:"issued_at"`
+	DueOn                      string     `json:"due_on"`
+	Status                     string     `json:"status"`
+	DaysPastDue                int        `json:"days_past_due"`
+	Bucket                     string     `json:"bucket"`
+	BilledPaise                int64      `json:"billed_paise"`
+	ReceivedPaise              int64      `json:"received_paise"`
+	CreditedPaise              int64      `json:"credited_paise"`
+	WrittenOffPaise            int64      `json:"written_off_paise"`
+	ChargesPaise               int64      `json:"charges_paise"`
+	OutstandingPaise           int64      `json:"outstanding_paise"`
+	CreditAppliedPaise         int64      `json:"credit_applied_paise"`
+	AppliedOutPaise            int64      `json:"applied_out_paise"`
+	CustomerCreditToApplyPaise int64      `json:"customer_credit_to_apply_paise"`
+	InChequesPaise             int64      `json:"in_cheques_paise"`
+	LastRemindedAt             *time.Time `json:"last_reminded_at"`
 }
 
 // OpeningReceivableDto is one opening receivable (GET /orders/opening-receivables/{id}): what the customer

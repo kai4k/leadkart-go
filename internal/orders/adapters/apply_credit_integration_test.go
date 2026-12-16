@@ -32,6 +32,23 @@ func (b moneyBooks) recordReceipt() command.RecordReceiptHandler {
 		func() receipt.ID { return receipt.ID(uuid.NewString()) }, newApplicationID)
 }
 
+// singleReadSettlement is what GET /orders/receivables/{invoiceId} answers of a bill's settlement.
+type singleReadSettlement struct{ appliedIn, appliedOut, outstanding, creditToApply int64 }
+
+// requireSingleReadAddsUp reads one invoice's receivable as the single read does (ReceivableStore.Get): the applied
+// columns, the stored outstanding and the customer's credit to apply are want, and the row adds up (billed - received -
+// credited - written off + charges - applied in + applied out = outstanding), as the list's rows do.
+func requireSingleReadAddsUp(t *testing.T, b moneyBooks, invoiceID string, want singleReadSettlement) {
+	t.Helper()
+	got, err := adapters.NewReceivableStore(b.pool, b.tx).Get(b.ctx, b.tid, invoiceID)
+	require.NoError(t, err)
+	require.Equal(t, want, singleReadSettlement{
+		appliedIn: got.CreditAppliedPaise, appliedOut: got.AppliedOutPaise, outstanding: got.OutstandingPaise, creditToApply: got.CustomerCreditToApplyPaise,
+	})
+	require.Equal(t, got.OutstandingPaise, got.BilledPaise-got.ReceivedPaise-got.CreditedPaise-got.WrittenOffPaise+got.ChargesPaise-
+		got.CreditAppliedPaise+got.AppliedOutPaise, "the single read adds up")
+}
+
 func (b moneyBooks) applyCredit(uow pg.UnitOfWork) command.ApplyCreditHandler {
 	return command.NewApplyCreditHandler(uow, b.accounts(), b.receipts(), b.applications(), adapters.NewCreditBalances(b.pool, b.tx),
 		adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now, newApplicationID)
@@ -69,6 +86,7 @@ func TestRecordReceipt_AppliesAtEntryOnRealBooks(t *testing.T) {
 	require.EqualValues(t, 4_000, got.OnAccountPaise())
 	require.Equal(t, b.actor, got.CreatedBy())
 	require.Equal(t, receivableColumns{appliedIn: 6_000, outstanding: billed - 6_000}, b.receivableOf(inv.ID().String()))
+	requireSingleReadAddsUp(t, b, inv.ID().String(), singleReadSettlement{appliedIn: 6_000, outstanding: billed - 6_000, creditToApply: 4_000})
 	live, err := b.applications().ListLiveBySource(b.ctx, b.tid, res.ReceiptID.String())
 	require.NoError(t, err)
 	require.Len(t, live, 1)

@@ -53,8 +53,8 @@ type ReceivableView struct {
 	// CreditAppliedPaise is the customer credit applied to the document (its applied_in, the applications naming it
 	// as their target, net of reversals); AppliedOutPaise is the document's own credit used (its applied_out: an
 	// overpaid invoice or an opening credit as a source). OutstandingPaise is the stored outstanding, already net of
-	// both (the list only). CustomerCreditToApplyPaise is what stands to the customer's credit and is not yet
-	// applied (orders.customer_credit_to_apply_paise), read for each listed row.
+	// both. CustomerCreditToApplyPaise is what stands to the customer's credit and is not yet applied
+	// (orders.customer_credit_to_apply_paise), read for each listed row and once for the single read.
 	CreditAppliedPaise         int64
 	AppliedOutPaise            int64
 	CustomerCreditToApplyPaise int64

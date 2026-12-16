@@ -15631,7 +15631,7 @@ components:
     ReceivableDto:
       type: object
       description: 'One invoice''s receivable (`document_kind: invoice`, `invoice_id` and `order_id` set) or one opening receivable''s (`document_kind: opening`, `opening_receivable_id` set; `invoice_number` is the old books'' bill number, empty for a ledger difference).'
-      required: [document_kind, document_id, invoice_id, order_id, opening_receivable_id, customer_lead_id, customer_name, invoice_number, issued_at, due_on, status, days_past_due, bucket, billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, credit_applied_paise, in_cheques_paise, last_reminded_at]
+      required: [document_kind, document_id, invoice_id, order_id, opening_receivable_id, customer_lead_id, customer_name, invoice_number, issued_at, due_on, status, days_past_due, bucket, billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, credit_applied_paise, applied_out_paise, customer_credit_to_apply_paise, in_cheques_paise, last_reminded_at]
       properties:
         document_kind:       { type: string, enum: [invoice, opening] }
         document_id:         { type: string, format: uuid, description: 'The invoice''s or the opening receivable''s id; the list''s keyset.' }
@@ -15651,9 +15651,11 @@ components:
         received_paise:      { type: integer, format: int64 }
         credited_paise:      { type: integer, format: int64 }
         written_off_paise:   { type: integer, format: int64 }
-        charges_paise:       { type: integer, format: int64, minimum: 0, description: 'GOR-M14: the bounce charges owed on the order, on top of the bill; the row adds up: billed − received − credited − written off + charges = outstanding.' }
-        outstanding_paise:   { type: integer, format: int64, description: 'billed − received (refunds and cheque returns negative) − credited − written off + bounce charges owed on the order.' }
+        charges_paise:       { type: integer, format: int64, minimum: 0, description: 'GOR-M14: the bounce charges owed on the order, on top of the bill; the row adds up: billed − received − credited − written off + charges − credit applied (`credit_applied_paise`) + applied out (`applied_out_paise`) = outstanding.' }
+        outstanding_paise:   { type: integer, format: int64, description: 'billed − received (refunds and cheque returns negative) − credited − written off + bounce charges owed on the order − the customer credit applied to the bill + the bill''s own credit applied to other bills (plan 2 Task 11: the stored settlement).' }
         credit_applied_paise: { type: integer, format: int64, minimum: 0, description: 'The customer credit applied to the bill (receipts, opening credits, an overpaid invoice), net of reversals; already in `outstanding_paise`.' }
+        applied_out_paise:   { type: integer, format: int64, minimum: 0, description: 'The bill''s own credit (an overpaid invoice, an opening credit) applied to other bills, net of reversals; already in `outstanding_paise`.' }
+        customer_credit_to_apply_paise: { type: integer, format: int64, minimum: 0, description: 'What stands to the customer''s credit and is not applied to any bill yet (receipts on account, not cancelled and not kept for an order, and receivables below zero); the same on each of the customer''s bills. Not in `outstanding_paise`: a credit covers a bill only once it is applied.' }
         in_cheques_paise:    { type: integer, format: int64, description: 'Allocated by cheques still in hand or deposited; NOT subtracted from outstanding.' }
         last_reminded_at:    { type: [string, 'null'], format: date-time }
 

@@ -131,6 +131,7 @@ func TestCreditApplicationRepo_InvoiceSourceMovesItsAppliedOut(t *testing.T) {
 	require.NoError(t, b.addApplications(lead, apply))
 	require.Equal(t, receivableColumns{appliedOut: 1_000, outstanding: billed + 1_000}, b.receivableOf(inv.ID().String()))
 	require.Equal(t, receivableColumns{appliedIn: 1_000, outstanding: 49_000}, b.receivableOf(opening))
+	requireSingleReadAddsUp(t, b, inv.ID().String(), singleReadSettlement{appliedOut: 1_000, outstanding: billed + 1_000})
 
 	of, err := b.applications().GetByID(b.ctx, b.tid, apply.Applications()[0].ID())
 	require.NoError(t, err)

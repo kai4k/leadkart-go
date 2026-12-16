@@ -46,9 +46,13 @@ FROM   (SELECT r.tenant_id, r.document_kind, r.document_id, r.invoice_id, r.orde
 ORDER  BY p.due_on, p.document_id;
 
 -- name: GetReceivable :one
+-- One invoice's receivable, with the same settlement as a list row (plan 2 Task 11 fix round): the stored outstanding,
+-- the credit applied to it (applied_in_paise) and its own credit used (applied_out_paise), and its customer's credit
+-- to apply (orders.customer_credit_to_apply_paise, once for the one row).
 SELECT invoice_id, order_id, customer_lead_id, invoice_number, issued_at, due_on,
-       billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, in_cheques_paise,
-       last_reminded_at
+       billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise,
+       applied_in_paise, applied_out_paise, in_cheques_paise, last_reminded_at,
+       orders.customer_credit_to_apply_paise(tenant_id, customer_lead_id)::bigint AS customer_credit_to_apply_paise
 FROM   orders.receivables
 WHERE  tenant_id  = sqlc.arg('tenant_id')
 AND    invoice_id = sqlc.arg('invoice_id');

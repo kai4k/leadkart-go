@@ -15,7 +15,9 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -72,6 +74,12 @@ func (o tokenOrder) post(t *testing.T, what string, body any) {
 // recordToken records a receipt of amount for the order through the command the receipts route will call (Task 13).
 func (o tokenOrder) recordToken(t *testing.T, amount int64) orderscommand.RecordReceiptResult {
 	t.Helper()
+	return o.recordReceipt(t, amount, o.orderID)
+}
+
+// recordReceipt records a receipt of amount from the order's customer, for orderID ("" = on account).
+func (o tokenOrder) recordReceipt(t *testing.T, amount int64, orderID string) orderscommand.RecordReceiptResult {
+	t.Helper()
 	pool, tx := o.f.Pool, pg.NewTransactor(o.f.Pool)
 	record := orderscommand.NewRecordReceiptHandler(tx, ordersadapters.NewCustomerAccountRepository(pool, tx), ordersadapters.NewOrderRepository(pool, tx),
 		ordersadapters.NewReceiptRepository(pool, tx), ordersadapters.NewCreditApplicationRepository(pool, tx), ordersadapters.NewCreditBalances(pool, tx),
@@ -80,10 +88,10 @@ func (o tokenOrder) recordToken(t *testing.T, amount int64) orderscommand.Record
 	by := membership.ID(o.owner.MembershipID)
 	res, err := record.Handle(tenancy.WithID(t.Context(), tenancy.ID(o.owner.TenantID)), orderscommand.RecordReceiptCommand{
 		TenantID: tenant.ID(o.owner.TenantID), By: by, Author: creditapplication.Author{MembershipID: by},
-		CustomerLeadID: o.lead, AmountPaise: amount, Method: "upi", Reference: "UTR-" + uuid.NewString()[:8], OrderID: o.orderID,
+		CustomerLeadID: o.lead, AmountPaise: amount, Method: "upi", Reference: "UTR-" + uuid.NewString()[:8], OrderID: orderID,
 	})
 	if err != nil {
-		t.Fatalf("record the token receipt: %v", err)
+		t.Fatalf("record the receipt: %v", err)
 	}
 	return res
 }
@@ -169,5 +177,78 @@ func TestE2E_OrdersTokenReceiptAppliedOnInvoice(t *testing.T) {
 	}
 	if tk := dto.Token; tk == nil || tk.Earmark != "applied" || tk.AppliedPaise != token || tk.Applying || tk.Stalled || len(dto.StalledReceipts) != 0 {
 		t.Fatalf("the order's token after the invoice: %+v", tk)
+	}
+}
+
+// receivableSettlementWire is the settlement of one ReceivableDto as the wire carries it: a field the answer leaves out
+// is nil, so the test proves each is served, not only that it is zero.
+type receivableSettlementWire struct {
+	DocumentID                 string `json:"document_id"`
+	OutstandingPaise           *int64 `json:"outstanding_paise"`
+	CreditAppliedPaise         *int64 `json:"credit_applied_paise"`
+	AppliedOutPaise            *int64 `json:"applied_out_paise"`
+	CustomerCreditToApplyPaise *int64 `json:"customer_credit_to_apply_paise"`
+}
+
+// Plan 2 Task 11 fix round (review I1, I2): an invoice with its token applied answers the same settlement on the single
+// read and on the list: the credit applied to it, its own credit used elsewhere (none), the stored outstanding net of
+// both, and its customer's credit not applied yet (an advance recorded on account after the invoice), which the web's
+// "credit not applied" note on the due lists reads.
+func TestE2E_Receivables_AnInvoiceAnswersItsAppliedCreditAndTheCreditToApply(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	startOrderEventStack(t, f.Pool)
+	o := newTokenOrder(t, f, "receivable-settlement")
+	const token, advance = 30_000, 5_000
+	o.recordToken(t, token)
+	waitFor(t, "the money side holds the token", func() bool {
+		dto := o.read(t)
+		return dto.State == "token_paid" && dto.Token != nil && dto.Token.Earmark == "held"
+	})
+	o.post(t, "confirm", nil)
+	o.post(t, "pack", ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100})
+	o.post(t, "invoice", nil)
+	var order ordersports.OrderDto
+	waitFor(t, "the token is applied to the invoice", func() bool {
+		order = o.read(t)
+		return order.Receivable != nil && order.Receivable.OutstandingPaise == order.GrandTotalPaise-token
+	})
+	o.recordReceipt(t, advance, "")
+
+	want := receivableSettlementWire{DocumentID: order.InvoiceID}
+	owed, applied, none, toApply := order.GrandTotalPaise-token, int64(token), int64(0), int64(advance)
+	want.OutstandingPaise, want.CreditAppliedPaise, want.AppliedOutPaise, want.CustomerCreditToApplyPaise = &owed, &applied, &none, &toApply
+	show := func(w receivableSettlementWire) string {
+		v := func(p *int64) string {
+			if p == nil {
+				return "absent"
+			}
+			return strconv.FormatInt(*p, 10)
+		}
+		return fmt.Sprintf("{%s outstanding %s applied in %s applied out %s to apply %s}", w.DocumentID, v(w.OutstandingPaise),
+			v(w.CreditAppliedPaise), v(w.AppliedOutPaise), v(w.CustomerCreditToApplyPaise))
+	}
+
+	r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/receivables/"+order.InvoiceID, o.owner.AccessToken, nil)
+	var one receivableSettlementWire
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &one) != nil {
+		t.Fatalf("read the receivable: %d %s", r.status, r.body)
+	}
+	if show(one) != show(want) {
+		t.Errorf("single read: got %s, want %s", show(one), show(want))
+	}
+
+	r = f.authedJSON(t, http.MethodGet, "/api/v1/orders/receivables", o.owner.AccessToken, nil)
+	var page struct {
+		Items []receivableSettlementWire `json:"items"`
+	}
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &page) != nil {
+		t.Fatalf("list the receivables: %d %s", r.status, r.body)
+	}
+	if len(page.Items) != 1 || show(page.Items[0]) != show(want) {
+		rows := make([]string, 0, len(page.Items))
+		for _, it := range page.Items {
+			rows = append(rows, show(it))
+		}
+		t.Errorf("list: got %v, want [%s]", rows, show(want))
 	}
 }

@@ -13,8 +13,9 @@ import (
 
 const getReceivable = `-- name: GetReceivable :one
 SELECT invoice_id, order_id, customer_lead_id, invoice_number, issued_at, due_on,
-       billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, in_cheques_paise,
-       last_reminded_at
+       billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise,
+       applied_in_paise, applied_out_paise, in_cheques_paise, last_reminded_at,
+       orders.customer_credit_to_apply_paise(tenant_id, customer_lead_id)::bigint AS customer_credit_to_apply_paise
 FROM   orders.receivables
 WHERE  tenant_id  = $1
 AND    invoice_id = $2
@@ -26,22 +27,28 @@ type GetReceivableParams struct {
 }
 
 type GetReceivableRow struct {
-	InvoiceID        pgtype.UUID
-	OrderID          pgtype.UUID
-	CustomerLeadID   pgtype.UUID
-	InvoiceNumber    string
-	IssuedAt         pgtype.Timestamptz
-	DueOn            pgtype.Date
-	BilledPaise      int64
-	ReceivedPaise    int64
-	CreditedPaise    int64
-	WrittenOffPaise  int64
-	ChargesPaise     int64
-	OutstandingPaise int64
-	InChequesPaise   int64
-	LastRemindedAt   pgtype.Timestamptz
+	InvoiceID                  pgtype.UUID
+	OrderID                    pgtype.UUID
+	CustomerLeadID             pgtype.UUID
+	InvoiceNumber              string
+	IssuedAt                   pgtype.Timestamptz
+	DueOn                      pgtype.Date
+	BilledPaise                int64
+	ReceivedPaise              int64
+	CreditedPaise              int64
+	WrittenOffPaise            int64
+	ChargesPaise               int64
+	OutstandingPaise           int64
+	AppliedInPaise             int64
+	AppliedOutPaise            int64
+	InChequesPaise             int64
+	LastRemindedAt             pgtype.Timestamptz
+	CustomerCreditToApplyPaise int64
 }
 
+// One invoice's receivable, with the same settlement as a list row (plan 2 Task 11 fix round): the stored outstanding,
+// the credit applied to it (applied_in_paise) and its own credit used (applied_out_paise), and its customer's credit
+// to apply (orders.customer_credit_to_apply_paise, once for the one row).
 func (q *Queries) GetReceivable(ctx context.Context, arg GetReceivableParams) (GetReceivableRow, error) {
 	row := q.db.QueryRow(ctx, getReceivable, arg.TenantID, arg.InvoiceID)
 	var i GetReceivableRow
@@ -58,8 +65,11 @@ func (q *Queries) GetReceivable(ctx context.Context, arg GetReceivableParams) (G
 		&i.WrittenOffPaise,
 		&i.ChargesPaise,
 		&i.OutstandingPaise,
+		&i.AppliedInPaise,
+		&i.AppliedOutPaise,
 		&i.InChequesPaise,
 		&i.LastRemindedAt,
+		&i.CustomerCreditToApplyPaise,
 	)
 	return i, err
 }
