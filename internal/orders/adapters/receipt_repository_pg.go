@@ -140,6 +140,39 @@ func (r *ReceiptRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, 
 	return drainReceiptEvents(ctx, tx, tid, rc)
 }
 
+// GetByIDs satisfies [receipt.Repository]: the receipts named that are there, unlocked, in id order, in one read. Joins
+// the caller's transaction when there is one.
+func (r *ReceiptRepository) GetByIDs(ctx context.Context, tenantID tenant.ID, ids []receipt.ID) ([]*receipt.Receipt, error) {
+	if len(ids) == 0 {
+		return []*receipt.Receipt{}, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	raw := make([]string, len(ids))
+	for i, id := range ids {
+		raw[i] = id.String()
+	}
+	pids, err := pgconv.ParseUUIDs("receipt id", raw)
+	if err != nil {
+		return nil, err
+	}
+	var out []*receipt.Receipt
+	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.q.WithTx(tx).GetReceiptsByIDs(ctx, db.GetReceiptsByIDsParams{TenantID: tid, Ids: pids})
+		if qerr != nil {
+			return fmt.Errorf("orders repo: get receipts: %w", qerr)
+		}
+		out = make([]*receipt.Receipt, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, receiptFromRow(row.OrdersReceipt))
+		}
+		return nil
+	})
+	return out, err
+}
+
 // ListEarmarkedByOrder satisfies [receipt.Repository]: the ids of the order's receipts still earmarked (pending or
 // held, not cancelled), in id order. Joins the caller's transaction when there is one.
 func (r *ReceiptRepository) ListEarmarkedByOrder(ctx context.Context, tenantID tenant.ID, orderID string) ([]receipt.ID, error) {

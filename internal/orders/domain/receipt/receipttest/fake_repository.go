@@ -55,6 +55,19 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id recei
 	return rc, nil
 }
 
+// GetByIDs returns the tenant's receipts named that are there, in id order.
+func (r *FakeRepository) GetByIDs(_ context.Context, tenantID tenant.ID, ids []receipt.ID) ([]*receipt.Receipt, error) {
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	out := make([]*receipt.Receipt, 0, len(sorted))
+	for _, id := range slices.Compact(sorted) {
+		if rc, ok := r.Receipts[id]; ok && rc.TenantID() == tenantID {
+			out = append(out, rc)
+		}
+	}
+	return out, nil
+}
+
 // UpdateByID runs the mutator on the stored receipt and drains its events when it persists.
 func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id receipt.ID, mutator func(*receipt.Receipt) (bool, error)) error {
 	rc, err := r.GetByID(ctx, tenantID, id)

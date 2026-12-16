@@ -70,3 +70,12 @@ WHERE  r.tenant_id = sqlc.arg('tenant_id')
 AND    r.order_id  = sqlc.arg('order_id')
 AND    r.earmark   = 'held'
 AND    r.cancelled_at IS NULL;
+
+-- name: GetReceiptsByIDs :many
+-- A handful of receipts by primary key in one read (an order's earmarked receipts on the order read), in id order,
+-- unlocked.
+SELECT sqlc.embed(r)
+FROM   orders.receipts r
+WHERE  r.tenant_id = sqlc.arg('tenant_id')
+AND    r.id = ANY(sqlc.arg('ids')::uuid[])
+ORDER  BY r.id;

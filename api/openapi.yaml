@@ -15298,6 +15298,10 @@ components:
         token:
           $ref: '#/components/schemas/OrderTokenDto'
           description: "The money that pays the order's token: on the single read and the order write answers to a caller holding `orders.payments.read`, once a token receipt was recorded for the order or a cleared cheque line paid it; absent from the list and before any token money."
+        stalled_receipts:
+          type: array
+          description: "Every receipt still earmarked to the order that has waited past the saga's stall time (pending, or held while its application to the invoice waits), the token's included: a receipt behind another token, waiting for its refusal, is seen too. Same audience as `token`; absent when none."
+          items: { $ref: '#/components/schemas/StalledReceiptDto' }
         credit_terms_days:   { type: integer, minimum: 0, maximum: 365, description: 'The credit terms the order was confirmed under; the invoice copies them. Absent before confirm.' }
         credit_override:
           type: object
@@ -15316,16 +15320,27 @@ components:
     OrderTokenDto:
       type: object
       description: "The money that pays an order's token (apply credit, the token saga): a receipt earmarked to the order, or a cleared cheque line's payment. A receipt is recorded `pending`; the order takes it as its token by event (`token_paid`) and it is `held`; once the order's invoice is issued it is `applied` to the invoice, up to what the invoice still owes (the rest stays on the customer's account). A receipt the order refused is `released` (its money is the customer's credit) and no longer the order's token. Pending is visible and never timed out: `stalled` says it has waited past the saga's stall time."
-      required: [kind, number, amount_paise, applying, stalled]
+      required: [kind, number, amount_paise, applied_paise, applying, stalled]
       properties:
         kind: { type: string, enum: [receipt, cheque_payment] }
         receipt_id: { type: string, format: uuid, description: 'Kind `receipt` only.' }
         payment_id: { type: string, format: uuid, description: 'Kind `cheque_payment` only: the full payment the cleared cheque line wrote.' }
         number: { type: string, example: 'RCT-0007', description: "The receipt's number, or the cheque's." }
-        amount_paise: { type: integer, format: int64, minimum: 0, description: "The token's money, from the receipt or the payment rows: 0 for a cheque line the bank took back after it cleared." }
+        amount_paise: { type: integer, format: int64, minimum: 0, description: "The token's money, from the receipt or the payment rows: the receipt's full amount; 0 for a cheque line the bank took back after it cleared." }
+        applied_paise: { type: integer, format: int64, minimum: 0, description: "What of an applied receipt reached the order's invoice: less than `amount_paise` when the invoice owed less (the rest stays on the customer's account); 0 before it is applied, and for a cheque line." }
         earmark: { type: string, enum: [pending, held, applied, released], description: 'Kind `receipt` only: where the receipt stands with the order.' }
         applying: { type: boolean, description: 'True while the order is invoiced and its receipt is still held: the invoice''s money step is applying it.' }
         stalled: { type: boolean, description: 'True when a pending receipt, or its application to the invoice, has waited past the saga''s stall time (ADR 0086 §5).' }
+
+    StalledReceiptDto:
+      type: object
+      description: "A receipt earmarked to an order that has waited past the saga's stall time (ADR 0086 §5: pending is visible and never timed out)."
+      required: [receipt_id, number, earmark, waiting_since]
+      properties:
+        receipt_id: { type: string, format: uuid }
+        number: { type: string, example: 'RCT-0008' }
+        earmark: { type: string, enum: [pending, held], description: '`pending`: the order''s answer, or the money side''s hold or release of it, has not arrived; `held`: its application to the invoice waits.' }
+        waiting_since: { type: string, format: date-time, description: 'When the wait began: the receipt''s recording (pending), or the order''s invoicing (held).' }
 
     OrderReceivableDto:
       type: object

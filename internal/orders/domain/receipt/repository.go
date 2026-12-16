@@ -23,6 +23,9 @@ type Repository interface {
 	// GetByID returns the receipt or [ErrNotFound].
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Receipt, error)
 
+	// GetByIDs returns the receipts named that are there, unlocked, in id order, in one read.
+	GetByIDs(ctx context.Context, tenantID tenant.ID, ids []ID) ([]*Receipt, error)
+
 	// UpdateByID row-locks the receipt (FOR NO KEY UPDATE, under the customer's money lock), runs mutator,
 	// persists its amounts, earmark, cancellation and version and drains events when it returns (true, nil);
 	// (false, nil) is a no-op; an error rolls back. Joins a surrounding transaction.

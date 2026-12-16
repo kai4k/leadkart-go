@@ -100,6 +100,10 @@ type OrderView struct {
 	// CreditOverrideByName is the overrider's display name (filled by the handlers; empty without a
 	// member directory or for a member gone from it).
 	CreditOverrideByName string
+	// TokenKind and TokenID name the money that paid the order's token (receipt or cheque_payment, the receipt or the
+	// payment), "" for none; the order read's token is read from them ([OrderTokenHandler]), never shown as they are.
+	TokenKind string
+	TokenID   string
 }
 
 // QuotationView is the read projection of a Quotation aggregate (current
@@ -432,6 +436,7 @@ func paymentViewOf(p *payment.Payment) PaymentView {
 // it too, so the list and the single read can never disagree on a field.
 func OrderViewOf(o *order.Order) OrderView {
 	overrideBy, overrideReason, overrideAt := o.CreditOverride()
+	ref, _ := o.TokenRef()
 	return OrderView{
 		CreditTermsDays:      o.CreditTermsDays(),
 		CreditOverrideBy:     overrideBy.String(),
@@ -459,6 +464,8 @@ func OrderViewOf(o *order.Order) OrderView {
 		CancelledAt:          o.CancelledAt(),
 		CancellationReason:   o.CancellationReason(),
 		CreatedAt:            o.CreatedAt(),
+		TokenKind:            string(ref.Kind),
+		TokenID:              ref.ID,
 	}
 }
 

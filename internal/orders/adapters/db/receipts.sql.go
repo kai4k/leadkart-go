@@ -131,6 +131,68 @@ func (q *Queries) GetReceiptForUpdate(ctx context.Context, arg GetReceiptForUpda
 	return i, err
 }
 
+const getReceiptsByIDs = `-- name: GetReceiptsByIDs :many
+SELECT r.id, r.tenant_id, r.number_seq, r.customer_lead_id, r.amount_paise, r.method, r.from_order_id, r.reference, r.received_on, r.notes, r.on_account_paise, r.refunded_paise, r.order_id, r.earmark, r.earmark_reason, r.version, r.created_at, r.created_by_membership_id, r.cancelled_at, r.cancel_reason, r.cancelled_by_membership_id, r.cancelled_by_operator_person_id
+FROM   orders.receipts r
+WHERE  r.tenant_id = $1
+AND    r.id = ANY($2::uuid[])
+ORDER  BY r.id
+`
+
+type GetReceiptsByIDsParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+type GetReceiptsByIDsRow struct {
+	OrdersReceipt OrdersReceipt
+}
+
+// A handful of receipts by primary key in one read (an order's earmarked receipts on the order read), in id order,
+// unlocked.
+func (q *Queries) GetReceiptsByIDs(ctx context.Context, arg GetReceiptsByIDsParams) ([]GetReceiptsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, getReceiptsByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetReceiptsByIDsRow
+	for rows.Next() {
+		var i GetReceiptsByIDsRow
+		if err := rows.Scan(
+			&i.OrdersReceipt.ID,
+			&i.OrdersReceipt.TenantID,
+			&i.OrdersReceipt.NumberSeq,
+			&i.OrdersReceipt.CustomerLeadID,
+			&i.OrdersReceipt.AmountPaise,
+			&i.OrdersReceipt.Method,
+			&i.OrdersReceipt.FromOrderID,
+			&i.OrdersReceipt.Reference,
+			&i.OrdersReceipt.ReceivedOn,
+			&i.OrdersReceipt.Notes,
+			&i.OrdersReceipt.OnAccountPaise,
+			&i.OrdersReceipt.RefundedPaise,
+			&i.OrdersReceipt.OrderID,
+			&i.OrdersReceipt.Earmark,
+			&i.OrdersReceipt.EarmarkReason,
+			&i.OrdersReceipt.Version,
+			&i.OrdersReceipt.CreatedAt,
+			&i.OrdersReceipt.CreatedByMembershipID,
+			&i.OrdersReceipt.CancelledAt,
+			&i.OrdersReceipt.CancelReason,
+			&i.OrdersReceipt.CancelledByMembershipID,
+			&i.OrdersReceipt.CancelledByOperatorPersonID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertReceipt = `-- name: InsertReceipt :exec
 
 INSERT INTO orders.receipts (

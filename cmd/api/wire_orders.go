@@ -203,7 +203,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			QuotationDiscount:        ordersquery.NewQuotationDiscountHandler(approvalReads),
 			PricingRules:             ordersquery.NewPricingRulesHandler(approvalReads),
 			OrderReceivable:          ordersquery.NewOrderReceivableHandler(balances),
-			OrderToken:               ordersquery.NewOrderTokenHandler(orders, receipts, payments, cheques, now),
+			OrderToken:               ordersquery.NewOrderTokenHandler(receipts, payments, cheques, creditApplications, now),
 			ListWriteOffsByOrder:     ordersquery.NewListWriteOffsByOrderHandler(orders, writeOffs, leadAssignments),
 			GetTargets:               ordersquery.NewGetTargetsHandler(targetReader, people, products, policyReplica, now),
 			GetTargetHistory:         ordersquery.NewGetTargetHistoryHandler(targetReader, people, products),

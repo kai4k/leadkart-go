@@ -196,6 +196,10 @@ type OrderDto struct {
 	// caller holding orders.payments.read, once a token receipt was recorded for the order or a cheque line paid it;
 	// absent from the list.
 	Token *OrderTokenDto `json:"token,omitzero"`
+	// StalledReceipts lists every receipt still earmarked to the order (pending, or held while its application to the
+	// invoice waits) that has waited past the saga's stall time, the token's included; same audience as Token, absent
+	// when none.
+	StalledReceipts []StalledReceiptDto `json:"stalled_receipts,omitzero"`
 	// CreditTermsDays is the credit terms the order was confirmed under; CreditOverride is set when it
 	// was confirmed past a credit hold; CreditWarnings is on a confirm answer only, when the company
 	// warns instead of blocking.
@@ -208,16 +212,27 @@ type OrderDto struct {
 // cheque line's payment. Earmark is the receipt's (pending: the order has not answered; held; applied: set against the
 // invoice; released); Applying is true while the order is invoiced and the receipt still held; Stalled is true when a
 // pending receipt or an application has waited past the saga's stall time. AmountPaise is the token's money from the
-// receipt or the payment rows (0 for a cheque line the bank took back).
+// receipt or the payment rows (0 for a cheque line the bank took back); AppliedPaise is what of an applied receipt
+// reached the order's invoice (less than the amount when the invoice owed less; 0 before it is applied, and for a cheque).
 type OrderTokenDto struct {
-	Kind        string `json:"kind"`
-	ReceiptID   string `json:"receipt_id,omitzero"`
-	PaymentID   string `json:"payment_id,omitzero"`
-	Number      string `json:"number"`
-	AmountPaise int64  `json:"amount_paise"`
-	Earmark     string `json:"earmark,omitzero"`
-	Applying    bool   `json:"applying"`
-	Stalled     bool   `json:"stalled"`
+	Kind         string `json:"kind"`
+	ReceiptID    string `json:"receipt_id,omitzero"`
+	PaymentID    string `json:"payment_id,omitzero"`
+	Number       string `json:"number"`
+	AmountPaise  int64  `json:"amount_paise"`
+	AppliedPaise int64  `json:"applied_paise"`
+	Earmark      string `json:"earmark,omitzero"`
+	Applying     bool   `json:"applying"`
+	Stalled      bool   `json:"stalled"`
+}
+
+// StalledReceiptDto is a receipt earmarked to the order that has waited past the saga's stall time: pending since
+// WaitingSince (it was recorded), or held since the order was invoiced (its application waits).
+type StalledReceiptDto struct {
+	ReceiptID    string    `json:"receipt_id"`
+	Number       string    `json:"number"`
+	Earmark      string    `json:"earmark"`
+	WaitingSince time.Time `json:"waiting_since"`
 }
 
 // OrderReceivableDto is an order's invoice receivable on the order: outstanding = billed − net

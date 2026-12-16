@@ -23,8 +23,8 @@ const (
 	HandlerReleaseEarmark     = "orders.subscribers.ReleaseEarmark"
 )
 
-// arch-test:idempotency-via-state-machine — the order's token ref and the receipt's earmark decide: a redelivered
-// receipt answers accepted again (the order holds it) or nothing (the receipt was released), a redelivered acceptance
+// arch-test:idempotency-via-state-machine — the order's answer ledger and the receipt's earmark decide: a redelivered
+// receipt gets the answer the order stored for it the first time, a redelivered acceptance
 // finds the receipt held or applied, a redelivered refusal finds it released (only a pending receipt is released).
 
 // TokenSagaSubscriber carries a token receipt between the money and the order (a token is a receipt earmarked to its
@@ -89,8 +89,8 @@ func TokenSagaHandlers(s *TokenSagaSubscriber) []cqrs.EventHandler {
 		return nil
 	}
 	return []cqrs.EventHandler{
-		// Replay-safe: under the order's lock the order takes the receipt only while the receipt is still pending, and
-		// answers accepted again for the ref it holds, so a late delivery never takes a token whose money was released.
+		// Replay-safe: under the order's lock the order sends the answer it stored for the receipt (its answer ledger), and
+		// decides only a receipt it never answered and that is still pending, so a late delivery never changes an answer.
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerAcceptTokenReceipt, s.HandleReceiptRecorded)),
 		// Replay-safe: only a pending receipt is held and only a held one applied, each under its row lock.
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerHoldEarmark, s.HandleAccepted)),

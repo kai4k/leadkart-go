@@ -89,7 +89,7 @@ func TestE2E_OrdersTokenReceiptAppliedOnInvoice(t *testing.T) {
 	if o.State != "invoiced" {
 		t.Fatalf("the order after the invoice: %s", o.State)
 	}
-	if o.Token == nil || o.Token.Earmark != "applied" || o.Token.Applying || o.Token.Stalled {
+	if o.Token == nil || o.Token.Earmark != "applied" || o.Token.AppliedPaise != token || o.Token.Applying || o.Token.Stalled || len(o.StalledReceipts) != 0 {
 		t.Fatalf("the order's token after the invoice: %+v", o.Token)
 	}
 }
