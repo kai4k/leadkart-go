@@ -19,7 +19,7 @@ SELECT
     (COALESCE((SELECT SUM(GREATEST(o.grand_total_paise - pay.net - held.paise, 0))
               FROM orders.orders o
               CROSS JOIN LATERAL (
-                  SELECT COALESCE(SUM(CASE WHEN p.kind IN ('refund', 'cheque_return', 'transfer_out') THEN -p.amount_paise ELSE p.amount_paise END), 0)::bigint AS net
+                  SELECT COALESCE(SUM(CASE WHEN p.kind IN ('refund', 'cheque_return') THEN -p.amount_paise ELSE p.amount_paise END), 0)::bigint AS net
                   FROM orders.payments p
                   WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id) pay
               CROSS JOIN LATERAL (
@@ -31,7 +31,7 @@ SELECT
     + COALESCE((SELECT SUM(GREATEST(o.grand_total_paise - pay.net - held.paise, 0))
               FROM orders.orders o
               CROSS JOIN LATERAL (
-                  SELECT COALESCE(SUM(CASE WHEN p.kind IN ('refund', 'cheque_return', 'transfer_out') THEN -p.amount_paise ELSE p.amount_paise END), 0)::bigint AS net
+                  SELECT COALESCE(SUM(CASE WHEN p.kind IN ('refund', 'cheque_return') THEN -p.amount_paise ELSE p.amount_paise END), 0)::bigint AS net
                   FROM orders.payments p
                   WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id) pay
               CROSS JOIN LATERAL (
@@ -75,8 +75,9 @@ type CustomerExposureRow struct {
 // (orders.customer_credit_to_apply_paise, the one statement of it): the gate nets the exposure by it and covers the
 // overdue part with it (plan 2 Task 12).
 // Unbilled: a confirmed or packed order (idx_orders_orders_customer_unbilled) is its total less its net payments (a
-// refund, a cheque return or a transfer out takes away) and less the receipts it holds as its token
-// (idx_orders_receipts_order_earmarked, F22: a held token is the order's money, never the customer's credit to apply).
+// refund or a cheque return takes away; a transfer out is only on a cancelled order never invoiced) and less the
+// receipts it holds as its token (idx_orders_receipts_order_earmarked, F22: a held token is the order's money, never the
+// customer's credit to apply).
 // An invoice opens its receivable by event (orders.invoice_issued.v1, plan 2 Task 3, pre-flight F4): an order with an
 // invoice and no receivable row yet is still counted as unbilled (its own arm, through idx_orders_orders_customer_invoicing,
 // whose predicate bounds it to the open window: invoiced, dispatching or dispatched; migration 20261215010006), so it
