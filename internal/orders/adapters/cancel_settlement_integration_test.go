@@ -183,6 +183,9 @@ func TestSettleOrderCancellation_KeepsChequeMoneyAsAnAdvance(t *testing.T) {
 	b.settle(step)
 
 	require.Equal(t, map[payment.Kind]int64{payment.KindFull: 5_000, payment.KindTransferOut: 5_000}, b.paymentsOf(o), "the order nets to zero")
+	facts, err := adapters.NewOrderMoney(b.pool, b.tx).GetOrderMoneyFacts(b.ctx, b.tid, o.ID().String(), "")
+	require.NoError(t, err)
+	require.Zero(t, facts.NetPaymentsPaise, "order_money.sql nets the transfer out against the cheque's payment")
 	var recorded []integrationevents.ReceiptRecordedV1
 	for _, e := range ordersOutboxOf[integrationevents.ReceiptRecordedV1](t, b.tid) {
 		if e.FromOrderID != "" {

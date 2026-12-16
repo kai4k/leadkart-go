@@ -990,3 +990,51 @@ type ApplyCreditRequest struct {
 	AppliedOn    string               `json:"applied_on,omitzero"`
 	Applications []ApplicationLineDto `json:"applications"`
 }
+
+// CreditApplicationDto is one entry of the credit-application list (apply credit plan 2 T14; plan 1's shape): an
+// application of a customer's credit (a receipt's money on account, an opening credit, an overpaid invoice) to an
+// invoice or an opening bill, or a reversal (reverses_id set) undoing one. The numbers are as people know them
+// (RCT-0001, the invoice's number, the opening's own, maybe empty); created_by_membership_id is the member who wrote
+// it, absent when LeadKart support did (created_by_support).
+type CreditApplicationDto struct {
+	ID                    string    `json:"id"`
+	PartyID               string    `json:"party_id"`
+	SourceKind            string    `json:"source_kind"`
+	SourceID              string    `json:"source_id"`
+	SourceNumber          string    `json:"source_number"`
+	TargetKind            string    `json:"target_kind"`
+	TargetID              string    `json:"target_id"`
+	TargetNumber          string    `json:"target_number"`
+	AmountPaise           int64     `json:"amount_paise"`
+	AppliedOn             string    `json:"applied_on"`
+	ReversesID            string    `json:"reverses_id,omitzero"`
+	ReversedByID          string    `json:"reversed_by_id,omitzero"`
+	Reason                string    `json:"reason"`
+	CreatedAt             time.Time `json:"created_at"`
+	CreatedByMembershipID string    `json:"created_by_membership_id,omitzero"`
+	CreatedBySupport      bool      `json:"created_by_support"`
+}
+
+// ListCreditApplicationsResponse is GET /orders/credit-applications: the keyset envelope shared by every list (ADR 0038).
+type ListCreditApplicationsResponse struct {
+	Items      []CreditApplicationDto `json:"items"`
+	HasMore    bool                   `json:"has_more"`
+	NextCursor string                 `json:"next_cursor,omitempty"`
+}
+
+// CustomerCreditDto is one credit of a customer still to apply: a receipt's money on account, an opening credit or an
+// overpaid invoice, with its number, its date (the one an application of it is checked against) and what it holds.
+type CustomerCreditDto struct {
+	SourceKind     string `json:"source_kind"`
+	SourceID       string `json:"source_id"`
+	Number         string `json:"number"`
+	Date           string `json:"date"`
+	AvailablePaise int64  `json:"available_paise"`
+}
+
+// CustomerCreditsDto is GET /orders/customers/{customerLeadId}/credits: what stands to the customer's credit, oldest
+// date first, and their sum (the customer account's credit_to_apply_paise).
+type CustomerCreditsDto struct {
+	CreditToApplyPaise int64               `json:"credit_to_apply_paise"`
+	Credits            []CustomerCreditDto `json:"credits"`
+}

@@ -97,6 +97,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 	receipts := ordersadapters.NewReceiptRepository(pool, tx)
 	creditApplications := ordersadapters.NewCreditApplicationRepository(pool, tx)
 	creditBalances := ordersadapters.NewCreditBalances(pool, tx)
+	creditReader := ordersadapters.NewCreditReader(pool, tx)
 	newReceiptID := func() receipt.ID { return receipt.ID(ids.NewV7().String()) }
 	newCreditApplicationID := func() creditapplication.ID { return creditapplication.ID(ids.NewV7().String()) }
 	// apply credit plan 2 T9: the money a cancel frees, advance refunds
@@ -221,6 +222,8 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			OrderReceiptEffects:      ordersquery.NewOrderReceiptEffectsHandler(receiptEffects),
 			CreditRecordScope:        ordersquery.NewCreditRecordScopeHandler(creditApplications, advanceRefunds, leadAssignments),
 			CreditDocumentsScope:     ordersquery.NewCreditDocumentsScopeHandler(receipts, creditBalances, leadAssignments),
+			ListCreditApplications:   ordersquery.NewListCreditApplicationsHandler(creditReader, receipts, creditBalances, leadAssignments),
+			GetCustomerCredits:       ordersquery.NewGetCustomerCreditsHandler(creditReader, leadAssignments, businessDay),
 			ListWriteOffsByOrder:     ordersquery.NewListWriteOffsByOrderHandler(orders, writeOffs, leadAssignments),
 			GetTargets:               ordersquery.NewGetTargetsHandler(targetReader, people, products, policyReplica, now),
 			GetTargetHistory:         ordersquery.NewGetTargetHistoryHandler(targetReader, people, products),

@@ -7425,6 +7425,75 @@ paths:
         '409': { description: "`exceeds_credit`, `exceeds_outstanding`, `target_not_open`, `source_not_credit`, `receivable_opening`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`not_same_party`, `applied_before_document`, `date_in_future`, `validation_failed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
+    get:
+      tags: [orders]
+      summary: A customer's, a source's or a target's credit applications, newest first (cursor-paginated)
+      description: |
+        Apply credit plan 2 T14 (plan 1's list, the orders kinds). One customer's credit applications and their
+        reversals (`party_id`), one source's (`source_id`: a receipt, an opening credit or an overpaid invoice) or one
+        target's (`target_id`: an invoice or an opening bill), newest first (keyset on `created_at`, `id`). Exactly one
+        of the three filters: none, or more than one, is 400 `invalid_filter`. A filter that is no UUID is 422
+        `validation_failed` with `errors.<parameter> = [invalid_id]` (as the apply's ids; purchase's list answers 400
+        `invalid_id`); ids are read canonical. Scope first (ADR 0075): the filter's customer is probed before anything
+        is listed: a `party_id` not there or outside the caller's lead scope is 404 `lead_not_found`, a source 404
+        `credit_source_not_found`, a target 404 `credit_target_not_found` (a document not there, or of a customer
+        outside the scope). A reversal names the application it undoes (`reverses_id`), and the application names its
+        reversal (`reversed_by_id`). `source_number` and `target_number` are the documents' numbers as people know them:
+        a receipt's `RCT-0001`, an invoice's number, an opening's own (maybe empty). The author is the member
+        (`created_by_membership_id`) or LeadKart support (`created_by_support: true`, an operator inside the company's
+        operator scope, never named). Gate `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - { name: party_id, in: query, required: false, schema: { type: string, format: uuid }, description: 'The customer lead.' }
+        - { name: source_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: target_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: A page of credit applications
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListCreditApplicationsResponse' }
+        '400': { description: "`invalid_filter` — not exactly one of `party_id`, `source_id`, `target_id`; `invalid_cursor`; `invalid_page_size`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`lead_not_found`, `credit_source_not_found`, `credit_target_not_found` (not there, or outside the caller's lead scope)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (`errors.<parameter> = [invalid_id]` on a filter that is no UUID)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/customers/{customerLeadId}/credits:
+    get:
+      tags: [orders]
+      summary: A customer's credits still to apply
+      description: |
+        Apply credit plan 2 T14. What stands to the customer's credit, still to apply: its receipts' money on account
+        (a receipt cancelled, or pending or held for an order, holds none; a token released by its order does), its
+        opening credits (an opening receivable below zero) and its overpaid invoices (below zero). One row per credit,
+        oldest `date` first (a receipt's `received_on`, an opening's bill date, an invoice's business day of issue: the
+        date an application of it is checked against); `credit_to_apply_paise` is their sum, the customer account's
+        `credit_to_apply_paise`. `number`: a receipt's `RCT-0001`, an invoice's number, an opening's own (maybe empty).
+        Read through the live credits only, never the customer's history. 400 `invalid_customer_lead_id` for an id that
+        is no UUID; 404 `lead_not_found` for a customer not there or outside the caller's lead scope (ADR 0075). Gate
+        `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - { name: customerLeadId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The customer's credits
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerCreditsDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`lead_not_found` (not there, or outside the caller's lead scope)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/credit-applications/{applicationId}/reversals:
     post:
@@ -15936,6 +16005,57 @@ components:
         items:       { type: array, items: { $ref: '#/components/schemas/ReceiptRowDto' } }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+
+    CreditApplicationDto:
+      type: object
+      additionalProperties: false
+      description: 'One credit application (a customer''s credit set against an invoice or an opening bill), or a reversal undoing one (`reverses_id`). Its net effect is `+amount_paise`, a reversal''s `-amount_paise`.'
+      required: [id, party_id, source_kind, source_id, source_number, target_kind, target_id, target_number, amount_paise, applied_on, reason, created_at, created_by_support]
+      properties:
+        id: { type: string, format: uuid }
+        party_id: { type: string, format: uuid, description: The customer lead. }
+        source_kind: { type: string, enum: [receipt, opening, invoice] }
+        source_id: { type: string, format: uuid }
+        source_number: { type: string, example: RCT-0004, description: 'A receipt''s `RCT-0001`, an invoice''s number, an opening''s own number (maybe empty).' }
+        target_kind: { type: string, enum: [invoice, opening] }
+        target_id: { type: string, format: uuid }
+        target_number: { type: string, description: 'An invoice''s number, or an opening''s own number (maybe empty).' }
+        amount_paise: { type: integer, format: int64, minimum: 1 }
+        applied_on: { type: string, format: date }
+        reverses_id: { type: string, format: uuid, description: 'Set on a reversal: the application it undoes.' }
+        reversed_by_id: { type: string, format: uuid, description: 'Set on an application that was undone: its reversal.' }
+        reason: { type: string, description: 'Why a reversal undid its application; empty on an application.' }
+        created_at: { type: string, format: date-time }
+        created_by_membership_id: { type: string, format: uuid, description: 'The member who wrote it; absent when LeadKart support did.' }
+        created_by_support: { type: boolean, description: 'Written by LeadKart support inside the company''s operator scope (the person is never named).' }
+
+    ListCreditApplicationsResponse:
+      type: object
+      additionalProperties: false
+      required: [items, has_more]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/CreditApplicationDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+
+    CustomerCreditsDto:
+      type: object
+      additionalProperties: false
+      required: [credit_to_apply_paise, credits]
+      properties:
+        credit_to_apply_paise: { type: integer, format: int64, description: 'The sum of the credits: the customer account''s `credit_to_apply_paise`.' }
+        credits:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [source_kind, source_id, number, date, available_paise]
+            properties:
+              source_kind: { type: string, enum: [receipt, opening, invoice] }
+              source_id: { type: string, format: uuid }
+              number: { type: string, description: 'A receipt''s `RCT-0001`, an invoice''s number, an opening''s own number (maybe empty).' }
+              date: { type: string, format: date, description: 'A receipt''s `received_on`, an opening''s bill date, an invoice''s business day of issue.' }
+              available_paise: { type: integer, format: int64, minimum: 1, description: 'What it still holds to apply.' }
 
     OrderEffectDto:
       type: object

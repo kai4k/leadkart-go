@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -153,4 +154,73 @@ func readSource(ctx context.Context, a app.Application, tid tenant.ID, src comma
 	}
 	// a write answers only after the command accepted the kind; an unknown one was refused before any read
 	return nil, fmt.Errorf("orders: read the source: kind %q", src.Kind)
+}
+
+// handleListCreditApplications is GET /orders/credit-applications?party_id=|source_id=|target_id=&cursor=&page_size=
+// (apply credit plan 2 T14): one customer's, one source's or one target's applications and reversals, newest first.
+// Exactly one filter (400 invalid_filter); a filter that is no UUID is 422 invalid_id on its parameter. The filter's
+// customer is probed for the caller's lead scope first: 404 lead_not_found, credit_source_not_found or
+// credit_target_not_found for one not there or outside it (ADR 0075).
+func handleListCreditApplications(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, tid, ok := actorTenant(w, r)
+		if !ok {
+			return
+		}
+		q := r.URL.Query()
+		cursor, err := pagination.Decode(q.Get("cursor"))
+		if err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
+			return
+		}
+		size, ok := httpanswer.PageSize(w, q.Get("page_size"))
+		if !ok {
+			return
+		}
+		var f query.CreditApplicationFilter
+		for _, p := range []struct {
+			name string
+			into *string
+		}{{"party_id", &f.PartyID}, {"source_id", &f.SourceID}, {"target_id", &f.TargetID}} {
+			if *p.into, ok = optionalBodyID(w, p.name, q.Get(p.name)); !ok {
+				return
+			}
+		}
+		scope, err := orderScope(r.Context(), a)
+		if err != nil {
+			internal(w, log, r, "list credit applications: scope", err)
+			return
+		}
+		page, err := a.Queries.ListCreditApplications.Handle(r.Context(), query.ListCreditApplicationsQuery{TenantID: tid, Filter: f, Cursor: cursor,
+			PageSize: size, Scope: scope})
+		switch {
+		case errors.Is(err, query.ErrInvalidFilter):
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidFilter, "give exactly one of party_id, source_id, target_id")
+			return
+		case errors.Is(err, query.ErrCustomerNotFound):
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
+			return
+		case errors.Is(err, query.ErrCreditSourceNotFound):
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeCreditSourceNotFound, "")
+			return
+		case errors.Is(err, query.ErrCreditTargetNotFound):
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeCreditTargetNotFound, "")
+			return
+		case err != nil:
+			internal(w, log, r, "list credit applications", err)
+			return
+		}
+		out := ListCreditApplicationsResponse{Items: make([]CreditApplicationDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		for _, v := range page.Items {
+			out.Items = append(out.Items, creditApplicationDto(v))
+		}
+		httpanswer.WriteJSON(w, http.StatusOK, out)
+	})
+}
+
+func creditApplicationDto(v query.CreditApplicationRow) CreditApplicationDto {
+	return CreditApplicationDto{ID: v.ID, PartyID: v.PartyID, SourceKind: string(v.SourceKind), SourceID: v.SourceID, SourceNumber: v.SourceNumber,
+		TargetKind: string(v.TargetKind), TargetID: v.TargetID, TargetNumber: v.TargetNumber, AmountPaise: v.AmountPaise,
+		AppliedOn: v.AppliedOn.Format(dateLayout), ReversesID: v.ReversesID, ReversedByID: v.ReversedByID, Reason: v.Reason, CreatedAt: v.CreatedAt,
+		CreatedByMembershipID: v.Author.MembershipID.String(), CreatedBySupport: v.Author.OperatorPersonID != ""}
 }

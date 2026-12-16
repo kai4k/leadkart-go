@@ -236,3 +236,41 @@ func handleSetCustomerAccount(log *slog.Logger, a app.Application) http.Handler 
 		})
 	})
 }
+
+// handleGetCustomerCredits is GET /orders/customers/{customerLeadId}/credits (apply credit plan 2 T14): what stands to
+// the customer's credit, each credit oldest date first, and their sum: its receipts' money on account (not cancelled,
+// not pending or held for an order), its opening credits and its overpaid invoices. 400 invalid_customer_lead_id for
+// an id that is no UUID; 404 lead_not_found for a customer not there or outside the caller's lead scope (ADR 0075).
+func handleGetCustomerCredits(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, tid, ok := actorTenant(w, r)
+		if !ok {
+			return
+		}
+		lead, ok := authn.CanonicalID(r.PathValue("customerLeadId"))
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCustomerLead, "customerLeadId must be a UUID")
+			return
+		}
+		scope, err := orderScope(r.Context(), a)
+		if err != nil {
+			internal(w, log, r, "get customer credits: scope", err)
+			return
+		}
+		v, err := a.Queries.GetCustomerCredits.Handle(r.Context(), query.GetCustomerCreditsQuery{TenantID: tid, CustomerLeadID: lead, Scope: scope})
+		switch {
+		case errors.Is(err, query.ErrCustomerNotFound):
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
+			return
+		case err != nil:
+			internal(w, log, r, "get customer credits", err)
+			return
+		}
+		out := CustomerCreditsDto{CreditToApplyPaise: v.CreditToApplyPaise, Credits: make([]CustomerCreditDto, 0, len(v.Credits))}
+		for _, c := range v.Credits {
+			out.Credits = append(out.Credits, CustomerCreditDto{SourceKind: string(c.SourceKind), SourceID: c.SourceID, Number: c.Number,
+				Date: c.Date.Format(dateLayout), AvailablePaise: c.AvailablePaise})
+		}
+		httpanswer.WriteJSON(w, http.StatusOK, out)
+	})
+}

@@ -141,6 +141,10 @@ type Queries struct {
 	OrderReceiptEffects  query.OrderReceiptEffectsHandler
 	CreditRecordScope    query.CreditRecordScopeHandler
 	CreditDocumentsScope query.CreditDocumentsScopeHandler
+	// ListCreditApplications is one customer's, source's or target's credit applications and reversals, newest first;
+	// GetCustomerCredits is what stands to a customer's credit, oldest first (apply credit plan 2 T14).
+	ListCreditApplications query.ListCreditApplicationsHandler
+	GetCustomerCredits     query.GetCustomerCreditsHandler
 	// ListWriteOffsByOrder is an order's write-offs, oldest first.
 	ListWriteOffsByOrder query.ListWriteOffsByOrderHandler
 	// ListReceivables is what customers owe, oldest due date first; GetReceivable is one invoice's

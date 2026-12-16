@@ -6,13 +6,13 @@
 // arch-test:no-synctest — the token saga and the receipt cancel's order step run through the real outbox forwarder and
 // routers against a real Postgres; virtual time cannot model that.
 //
-// arch-test:raw-sql-justified — no route lists an orders credit application (Task 14 adds it), so the reversal reads
-// its id from orders.credit_applications in the company's own transaction.
+// arch-test:raw-sql-justified — no route lists a customer's opening receivables by bill number, so openingIDs reads
+// them from orders.opening_receivables in the company's own transaction.
 
 // Apply credit plan 2 Task 13, through the real server: receipts (money received, with or without bills, a token for an
 // order), the application of a customer's credit to its bills and its reversal, a receipt's cancel with the person's
 // choice for its order, the refund of money on account and its reversal, each write replayed once by its X-Command-Id,
-// and the lead scope of every one of them.
+// and the lead scope of every one of them; and Task 14's reads, the credit-application lists and a customer's credits.
 
 package main
 
@@ -165,22 +165,27 @@ func TestE2E_OrdersReceipt_WithAndWithoutBills(t *testing.T) {
 	}
 }
 
-// creditApplicationIDs are the company's application rows naming target, oldest first (no route lists them until Task 14).
-func creditApplicationIDs(t *testing.T, f e2eFixture, tenantID, target string) []string {
+// creditApplicationIDs are the applications and reversals naming target, oldest first, as the caller lists them
+// (GET /orders/credit-applications?target_id=, newest first; one page holds them).
+func creditApplicationIDs(t *testing.T, f e2eFixture, tok, target string) []string {
 	t.Helper()
-	var ids []string
-	if err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id::text FROM orders.credit_applications WHERE tenant_id = $1 AND target_id = $2 ORDER BY created_at, id`,
-			tenantID, target)
-		if err != nil {
-			return err
-		}
-		ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
-		return err
-	}); err != nil {
-		t.Fatalf("read the applications: %v", err)
+	page := listCreditApplications(t, f, tok, "target_id="+target)
+	ids := make([]string, 0, len(page.Items))
+	for i := len(page.Items) - 1; i >= 0; i-- {
+		ids = append(ids, page.Items[i].ID)
 	}
 	return ids
+}
+
+// listCreditApplications is one page of GET /orders/credit-applications?<filter>, requiring 200.
+func listCreditApplications(t *testing.T, f e2eFixture, tok, filter string) ordersports.ListCreditApplicationsResponse {
+	t.Helper()
+	r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/credit-applications?page_size=100&"+filter, tok, nil)
+	var page ordersports.ListCreditApplicationsResponse
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &page) != nil {
+		t.Fatalf("list the credit applications (%s): %d %s", filter, r.status, r.body)
+	}
+	return page
 }
 
 // openingIDs are the customer's opening receivables by bill number ("" for the difference), in the company's own
@@ -245,7 +250,7 @@ func TestE2E_OrdersOpeningCreditAppliedOldestFirstThenUndone(t *testing.T) {
 		t.Fatalf("after the apply: older %+v, newer %+v", o, n)
 	}
 
-	apps := creditApplicationIDs(t, w.f, w.owner.TenantID, newer)
+	apps := creditApplicationIDs(t, w.f, tok, newer)
 	if len(apps) != 1 {
 		t.Fatalf("the newer bill's applications: %v", apps)
 	}
@@ -399,12 +404,12 @@ func TestE2E_OrdersCreditWrites_ReplayWritesOnce(t *testing.T) {
 	opening := postOpeningBill(t, f, owner, lead, 3_000)
 	once("apply", "/api/v1/orders/credit-applications", ordersports.ApplyCreditRequest{PartyID: lead, SourceKind: "receipt", SourceID: source.ID,
 		Applications: []ordersports.ApplicationLineDto{{TargetKind: "opening", TargetID: opening, AmountPaise: 2_000}}}, http.StatusOK)
-	apps := creditApplicationIDs(t, f, owner.TenantID, opening)
+	apps := creditApplicationIDs(t, f, owner.AccessToken, opening)
 	if len(apps) != 1 {
 		t.Fatalf("applications after a replayed apply: %v, want 1", apps)
 	}
 	once("reverse the application", "/api/v1/orders/credit-applications/"+apps[0]+"/reversals", ordersports.ReasonRequest{Reason: "wrong"}, http.StatusOK)
-	if got := creditApplicationIDs(t, f, owner.TenantID, opening); len(got) != 2 {
+	if got := creditApplicationIDs(t, f, owner.AccessToken, opening); len(got) != 2 {
 		t.Fatalf("rows after a replayed reversal: %v, want the application and one reversal", got)
 	}
 	once("cancel", receiptsPath+"/"+source.ID+"/cancellations", ordersports.CancelReceiptRequest{Reason: "entered twice"}, http.StatusOK)
@@ -455,7 +460,7 @@ func TestE2E_OrdersReceipts_LeadScope(t *testing.T) {
 	if r.status != http.StatusOK {
 		t.Fatalf("the owner applies: %d %s", r.status, r.body)
 	}
-	app := creditApplicationIDs(t, f, owner.TenantID, opening)[0]
+	app := creditApplicationIDs(t, f, owner.AccessToken, opening)[0]
 
 	r = f.authedJSON(t, http.MethodGet, receiptsPath, repTok, nil)
 	var list ordersports.ListReceiptsResponse
@@ -541,6 +546,98 @@ func TestE2E_OrdersReceipts_LeadScope(t *testing.T) {
 	}
 	if got := readReceipt(t, f, owner.AccessToken, theirs); got.CancelledAt != nil || got.RefundedPaise != 1_000 || got.OnAccountPaise != 8_000 {
 		t.Fatalf("the out-of-scope writes changed the receipt: %+v", got.ReceiptRowDto)
+	}
+
+	// Task 14: the credit reads probe the filter's customer first; another customer's is as one that does not exist
+	for _, c := range []struct{ path, code string }{
+		{"/api/v1/orders/credit-applications?party_id=" + other, "lead_not_found"},
+		{"/api/v1/orders/credit-applications?source_id=" + theirs, "credit_source_not_found"},
+		{"/api/v1/orders/credit-applications?target_id=" + opening, "credit_target_not_found"},
+		{"/api/v1/orders/customers/" + other + "/credits", "lead_not_found"},
+	} {
+		if r := f.authedJSON(t, http.MethodGet, c.path, repTok, nil); r.status != http.StatusNotFound || errorCode(t, r.body) != c.code {
+			t.Errorf("GET %s outside the scope: %d %s, want 404 %s", c.path, r.status, r.body, c.code)
+		}
+	}
+	if page := listCreditApplications(t, f, owner.AccessToken, "source_id="+theirs); len(page.Items) != 1 || page.Items[0].ID != app {
+		t.Errorf("the owner lists the receipt's applications: %+v, want the one applied", page.Items)
+	}
+	if page := listCreditApplications(t, f, repTok, "party_id="+mine); len(page.Items) != 0 || page.HasMore {
+		t.Errorf("the rep lists their customer's applications: %+v, want none", page)
+	}
+	r = f.authedJSON(t, http.MethodGet, "/api/v1/orders/customers/"+mine+"/credits", repTok, nil)
+	var credits ordersports.CustomerCreditsDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &credits) != nil || credits.CreditToApplyPaise != 1_000 || len(credits.Credits) != 1 ||
+		credits.Credits[0].SourceID != own {
+		t.Errorf("the rep reads their customer's credits: %d %s, want the receipt's 1,000", r.status, r.body)
+	}
+}
+
+// Task 14, through the real server: a customer's receipts on account and an application of one to an opening bill. The
+// three lists (the customer's, the receipt's, the bill's) answer the application with both numbers; exactly one filter,
+// each a UUID. The customer's credits list each receipt's money on account, oldest first, and their sum is the
+// customer account's credit to apply.
+func TestE2E_OrdersCreditReads(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	owner := f.registerAndLogin(t, "creditreads")
+	tok := owner.AccessToken
+	lead := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
+	yesterday := expiry.BusinessDay(time.Now(), 330).AddDate(0, 0, -1).Format(time.DateOnly)
+	older := recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: lead, AmountPaise: 10_000, Method: "neft", ReceivedOn: yesterday})
+	newer := recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: lead, AmountPaise: 5_000, Method: "upi"})
+	opening := postOpeningBill(t, f, owner, lead, 3_000)
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/credit-applications", tok, ordersports.ApplyCreditRequest{PartyID: lead, SourceKind: "receipt",
+		SourceID: older, Applications: []ordersports.ApplicationLineDto{{TargetKind: "opening", TargetID: opening, AmountPaise: 2_000}}})
+	if r.status != http.StatusOK {
+		t.Fatalf("apply: %d %s", r.status, r.body)
+	}
+	r = f.authedJSON(t, http.MethodGet, "/api/v1/orders/opening-receivables/"+opening, tok, nil)
+	bill := decodeInto[ordersports.OpeningReceivableDto](t, r.body)
+	olderNumber := readReceipt(t, f, tok, older).Number
+
+	for _, filter := range []string{"party_id=" + lead, "source_id=" + older, "target_id=" + opening} {
+		page := listCreditApplications(t, f, tok, filter)
+		if len(page.Items) != 1 || page.HasMore {
+			t.Fatalf("%s: %+v, want the one application", filter, page)
+		}
+		got := page.Items[0]
+		if got.PartyID != lead || got.SourceKind != "receipt" || got.SourceID != older || got.SourceNumber != olderNumber || got.TargetKind != "opening" ||
+			got.TargetID != opening || got.TargetNumber != bill.Number || got.AmountPaise != 2_000 || got.ReversesID != "" ||
+			got.CreatedByMembershipID != owner.MembershipID || got.CreatedBySupport {
+			t.Errorf("%s: %+v, want the application with %s and %s", filter, got, olderNumber, bill.Number)
+		}
+	}
+	for _, c := range []struct {
+		query  string
+		status int
+		code   string
+	}{
+		{"", http.StatusBadRequest, "invalid_filter"},
+		{"?party_id=" + lead + "&target_id=" + opening, http.StatusBadRequest, "invalid_filter"},
+		{"?party_id=not-a-lead", http.StatusUnprocessableEntity, "validation_failed"},
+	} {
+		if r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/credit-applications"+c.query, tok, nil); r.status != c.status || errorCode(t, r.body) != c.code {
+			t.Errorf("list %q: %d %s, want %d %s", c.query, r.status, r.body, c.status, c.code)
+		}
+	}
+
+	r = f.authedJSON(t, http.MethodGet, "/api/v1/orders/customers/"+lead+"/credits", tok, nil)
+	credits := decodeInto[ordersports.CustomerCreditsDto](t, r.body)
+	want := []ordersports.CustomerCreditDto{
+		{SourceKind: "receipt", SourceID: older, Number: olderNumber, Date: yesterday, AvailablePaise: 8_000},
+		{SourceKind: "receipt", SourceID: newer, Number: readReceipt(t, f, tok, newer).Number, Date: businessToday(), AvailablePaise: 5_000},
+	}
+	if r.status != http.StatusOK || credits.CreditToApplyPaise != 13_000 || len(credits.Credits) != 2 || credits.Credits[0] != want[0] ||
+		credits.Credits[1] != want[1] {
+		t.Fatalf("the customer's credits: %d %s, want %+v summing 13,000", r.status, r.body, want)
+	}
+	r = f.authedJSON(t, http.MethodGet, "/api/v1/orders/customer-accounts/"+lead, tok, nil)
+	if account := decodeInto[ordersports.CustomerAccountDto](t, r.body); r.status != http.StatusOK || account.CreditToApplyPaise != credits.CreditToApplyPaise {
+		t.Errorf("the customer account: %d %s, want credit_to_apply_paise %d", r.status, r.body, credits.CreditToApplyPaise)
+	}
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/customers/not-a-lead/credits", tok, nil); r.status != http.StatusBadRequest ||
+		errorCode(t, r.body) != "invalid_customer_lead_id" {
+		t.Errorf("credits of no UUID: %d %s, want 400 invalid_customer_lead_id", r.status, r.body)
 	}
 }
 

@@ -123,6 +123,258 @@ func (q *Queries) InsertCreditApplications(ctx context.Context, arg InsertCredit
 	return err
 }
 
+const listCreditApplicationsByParty = `-- name: ListCreditApplicationsByParty :many
+SELECT page.id, page.party_id, page.source_kind, page.source_id, page.target_kind, page.target_id, page.amount_paise, page.reverses_id,
+       page.reason, page.applied_on, page.created_at, page.created_by_membership_id, page.operator_person_id,
+       (SELECT r.id FROM orders.credit_applications r WHERE r.tenant_id = page.tenant_id AND r.reverses_id = page.id) AS reversed_by_id
+FROM   (SELECT a.id, a.tenant_id, a.party_id, a.source_kind, a.source_id, a.target_kind, a.target_id, a.amount_paise, a.reverses_id, a.reason,
+               a.applied_on, a.created_at, a.created_by_membership_id, a.operator_person_id
+        FROM   orders.credit_applications a
+        WHERE  a.tenant_id = $1
+        AND    a.party_id  = $2
+        AND    (a.created_at, a.id) < ($3::timestamptz, $4::uuid)
+        ORDER  BY a.created_at DESC, a.id DESC
+        LIMIT  $5) page
+ORDER  BY page.created_at DESC, page.id DESC
+`
+
+type ListCreditApplicationsByPartyParams struct {
+	TenantID        pgtype.UUID
+	PartyID         pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListCreditApplicationsByPartyRow struct {
+	ID                    pgtype.UUID
+	PartyID               pgtype.UUID
+	SourceKind            string
+	SourceID              pgtype.UUID
+	TargetKind            string
+	TargetID              pgtype.UUID
+	AmountPaise           int64
+	ReversesID            pgtype.UUID
+	Reason                string
+	AppliedOn             pgtype.Date
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+	ReversedByID          pgtype.UUID
+}
+
+// One customer's applications and reversals, newest first (GET /orders/credit-applications?party_id=, apply credit plan 2
+// Task 14): the page is cut in the sub-select, walking idx_orders_credit_apps_party from the keyset (created_at, id) and
+// stopping at row_limit, and only the page's rows are probed for their reversal through
+// uq_orders_credit_applications_reverses (a scalar sub-select: at most one row, never turned into a join). The
+// documents' numbers are read after the page is cut (ListCreditDocumentNumbers), never for the row read past it.
+func (q *Queries) ListCreditApplicationsByParty(ctx context.Context, arg ListCreditApplicationsByPartyParams) ([]ListCreditApplicationsByPartyRow, error) {
+	rows, err := q.db.Query(ctx, listCreditApplicationsByParty,
+		arg.TenantID,
+		arg.PartyID,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCreditApplicationsByPartyRow
+	for rows.Next() {
+		var i ListCreditApplicationsByPartyRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PartyID,
+			&i.SourceKind,
+			&i.SourceID,
+			&i.TargetKind,
+			&i.TargetID,
+			&i.AmountPaise,
+			&i.ReversesID,
+			&i.Reason,
+			&i.AppliedOn,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.OperatorPersonID,
+			&i.ReversedByID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCreditApplicationsBySource = `-- name: ListCreditApplicationsBySource :many
+SELECT page.id, page.party_id, page.source_kind, page.source_id, page.target_kind, page.target_id, page.amount_paise, page.reverses_id,
+       page.reason, page.applied_on, page.created_at, page.created_by_membership_id, page.operator_person_id,
+       (SELECT r.id FROM orders.credit_applications r WHERE r.tenant_id = page.tenant_id AND r.reverses_id = page.id) AS reversed_by_id
+FROM   (SELECT a.id, a.tenant_id, a.party_id, a.source_kind, a.source_id, a.target_kind, a.target_id, a.amount_paise, a.reverses_id, a.reason,
+               a.applied_on, a.created_at, a.created_by_membership_id, a.operator_person_id
+        FROM   orders.credit_applications a
+        WHERE  a.tenant_id = $1
+        AND    a.source_id = $2
+        AND    (a.created_at, a.id) < ($3::timestamptz, $4::uuid)
+        ORDER  BY a.created_at DESC, a.id DESC
+        LIMIT  $5) page
+ORDER  BY page.created_at DESC, page.id DESC
+`
+
+type ListCreditApplicationsBySourceParams struct {
+	TenantID        pgtype.UUID
+	SourceID        pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListCreditApplicationsBySourceRow struct {
+	ID                    pgtype.UUID
+	PartyID               pgtype.UUID
+	SourceKind            string
+	SourceID              pgtype.UUID
+	TargetKind            string
+	TargetID              pgtype.UUID
+	AmountPaise           int64
+	ReversesID            pgtype.UUID
+	Reason                string
+	AppliedOn             pgtype.Date
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+	ReversedByID          pgtype.UUID
+}
+
+// One source's applications and reversals (a receipt's, an opening credit's, an overpaid invoice's), newest first: as
+// ListCreditApplicationsByParty, walking idx_orders_credit_apps_source.
+func (q *Queries) ListCreditApplicationsBySource(ctx context.Context, arg ListCreditApplicationsBySourceParams) ([]ListCreditApplicationsBySourceRow, error) {
+	rows, err := q.db.Query(ctx, listCreditApplicationsBySource,
+		arg.TenantID,
+		arg.SourceID,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCreditApplicationsBySourceRow
+	for rows.Next() {
+		var i ListCreditApplicationsBySourceRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PartyID,
+			&i.SourceKind,
+			&i.SourceID,
+			&i.TargetKind,
+			&i.TargetID,
+			&i.AmountPaise,
+			&i.ReversesID,
+			&i.Reason,
+			&i.AppliedOn,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.OperatorPersonID,
+			&i.ReversedByID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCreditApplicationsByTarget = `-- name: ListCreditApplicationsByTarget :many
+SELECT page.id, page.party_id, page.source_kind, page.source_id, page.target_kind, page.target_id, page.amount_paise, page.reverses_id,
+       page.reason, page.applied_on, page.created_at, page.created_by_membership_id, page.operator_person_id,
+       (SELECT r.id FROM orders.credit_applications r WHERE r.tenant_id = page.tenant_id AND r.reverses_id = page.id) AS reversed_by_id
+FROM   (SELECT a.id, a.tenant_id, a.party_id, a.source_kind, a.source_id, a.target_kind, a.target_id, a.amount_paise, a.reverses_id, a.reason,
+               a.applied_on, a.created_at, a.created_by_membership_id, a.operator_person_id
+        FROM   orders.credit_applications a
+        WHERE  a.tenant_id = $1
+        AND    a.target_id = $2
+        AND    (a.created_at, a.id) < ($3::timestamptz, $4::uuid)
+        ORDER  BY a.created_at DESC, a.id DESC
+        LIMIT  $5) page
+ORDER  BY page.created_at DESC, page.id DESC
+`
+
+type ListCreditApplicationsByTargetParams struct {
+	TenantID        pgtype.UUID
+	TargetID        pgtype.UUID
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListCreditApplicationsByTargetRow struct {
+	ID                    pgtype.UUID
+	PartyID               pgtype.UUID
+	SourceKind            string
+	SourceID              pgtype.UUID
+	TargetKind            string
+	TargetID              pgtype.UUID
+	AmountPaise           int64
+	ReversesID            pgtype.UUID
+	Reason                string
+	AppliedOn             pgtype.Date
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+	ReversedByID          pgtype.UUID
+}
+
+// One target's applications and reversals (an invoice's, an opening bill's), newest first: as
+// ListCreditApplicationsByParty, walking idx_orders_credit_apps_target.
+func (q *Queries) ListCreditApplicationsByTarget(ctx context.Context, arg ListCreditApplicationsByTargetParams) ([]ListCreditApplicationsByTargetRow, error) {
+	rows, err := q.db.Query(ctx, listCreditApplicationsByTarget,
+		arg.TenantID,
+		arg.TargetID,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCreditApplicationsByTargetRow
+	for rows.Next() {
+		var i ListCreditApplicationsByTargetRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PartyID,
+			&i.SourceKind,
+			&i.SourceID,
+			&i.TargetKind,
+			&i.TargetID,
+			&i.AmountPaise,
+			&i.ReversesID,
+			&i.Reason,
+			&i.AppliedOn,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.OperatorPersonID,
+			&i.ReversedByID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCreditBalances = `-- name: ListCreditBalances :many
 SELECT u.kind::text AS document_kind, u.id::uuid AS document_id,
        COALESCE(v.customer_lead_id,
@@ -189,6 +441,125 @@ func (q *Queries) ListCreditBalances(ctx context.Context, arg ListCreditBalances
 			&i.ReceivableOpening,
 			&i.OpeningKind,
 			&i.OpeningBillDate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCreditDocumentNumbers = `-- name: ListCreditDocumentNumbers :many
+SELECT u.kind::text AS document_kind, u.id::uuid AS document_id,
+       COALESCE(CASE u.kind
+           WHEN 'receipt' THEN (SELECT r.number_seq FROM orders.receipts r WHERE r.tenant_id = $1 AND r.id = u.id)
+       END, 0)::bigint AS receipt_seq,
+       COALESCE(CASE u.kind
+           WHEN 'invoice' THEN (SELECT i.number_display FROM orders.invoices i WHERE i.tenant_id = $1 AND i.id = u.id)
+           WHEN 'opening' THEN (SELECT o.number FROM orders.opening_receivables o WHERE o.tenant_id = $1 AND o.id = u.id)
+       END, '')::text AS number
+FROM   (SELECT unnest($2::text[]) AS kind,
+               unnest($3::uuid[])   AS id) AS u
+`
+
+type ListCreditDocumentNumbersParams struct {
+	TenantID pgtype.UUID
+	Kinds    []string
+	Ids      []pgtype.UUID
+}
+
+type ListCreditDocumentNumbersRow struct {
+	DocumentKind string
+	DocumentID   pgtype.UUID
+	ReceiptSeq   int64
+	Number       string
+}
+
+// The numbers of the documents a page of applications names, as people know them: a receipt's sequence (the caller
+// formats RCT-0001), an invoice's number, an opening's own (maybe empty). One key probe per document named, by its
+// kind, in scalar sub-selects the planner never turns into a join. A document not there answers 0 and no number. The arrays
+// are parallel: kinds[i] names the kind of ids[i].
+func (q *Queries) ListCreditDocumentNumbers(ctx context.Context, arg ListCreditDocumentNumbersParams) ([]ListCreditDocumentNumbersRow, error) {
+	rows, err := q.db.Query(ctx, listCreditDocumentNumbers, arg.TenantID, arg.Kinds, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCreditDocumentNumbersRow
+	for rows.Next() {
+		var i ListCreditDocumentNumbersRow
+		if err := rows.Scan(
+			&i.DocumentKind,
+			&i.DocumentID,
+			&i.ReceiptSeq,
+			&i.Number,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCustomerCredits = `-- name: ListCustomerCredits :many
+SELECT 'receipt'::text AS source_kind, r.id AS source_id, r.number_seq, ''::text AS number, r.received_on AS doc_on,
+       NULL::timestamptz AS issued_at, r.on_account_paise AS available_paise
+FROM   orders.receipts r
+WHERE  r.tenant_id = $1 AND r.customer_lead_id = $2
+AND    r.on_account_paise > 0 AND r.cancelled_at IS NULL AND r.earmark NOT IN ('pending', 'held')
+UNION ALL
+SELECT v.document_kind::text, v.document_id, 0::bigint, v.invoice_number,
+       (SELECT o.bill_date FROM orders.opening_receivables o WHERE o.tenant_id = v.tenant_id AND o.id = v.opening_receivable_id),
+       CASE WHEN v.document_kind = 'invoice' THEN v.issued_at END, -v.outstanding_paise
+FROM   orders.receivables v
+WHERE  v.tenant_id = $1 AND v.customer_lead_id = $2 AND v.outstanding_paise < 0
+`
+
+type ListCustomerCreditsParams struct {
+	TenantID       pgtype.UUID
+	CustomerLeadID pgtype.UUID
+}
+
+type ListCustomerCreditsRow struct {
+	SourceKind     string
+	SourceID       pgtype.UUID
+	NumberSeq      int64
+	Number         string
+	DocOn          pgtype.Date
+	IssuedAt       pgtype.Timestamptz
+	AvailablePaise int64
+}
+
+// What stands to one customer's credit, one row per credit still to apply (GET /orders/customers/{id}/credits): its
+// receipts' money on account (not cancelled, not pending or held for an order) and its receivables below zero (an
+// opening credit, an overpaid invoice). The same two sets orders.customer_credit_to_apply_paise sums, each arm spelling
+// its partial index's predicate (idx_orders_receipts_customer_on_account, idx_orders_receivables_tenant_credits): the
+// live credits only, never the customer's history. A receipt is dated received_on, an opening its bill date (its key
+// probed), an invoice by the business day of issued_at, which the caller reads (doc_on NULL; issued_at only for an
+// invoice). In no order: the caller sorts the live set.
+func (q *Queries) ListCustomerCredits(ctx context.Context, arg ListCustomerCreditsParams) ([]ListCustomerCreditsRow, error) {
+	rows, err := q.db.Query(ctx, listCustomerCredits, arg.TenantID, arg.CustomerLeadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCustomerCreditsRow
+	for rows.Next() {
+		var i ListCustomerCreditsRow
+		if err := rows.Scan(
+			&i.SourceKind,
+			&i.SourceID,
+			&i.NumberSeq,
+			&i.Number,
+			&i.DocOn,
+			&i.IssuedAt,
+			&i.AvailablePaise,
 		); err != nil {
 			return nil, err
 		}
