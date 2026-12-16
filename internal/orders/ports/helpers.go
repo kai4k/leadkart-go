@@ -435,7 +435,7 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 				Type: httpanswer.ProblemType(errCodeCreditHold), Title: http.StatusText(http.StatusConflict), Status: http.StatusConflict,
 				Detail: "the customer's credit is on hold", Error: errCodeCreditHold, Message: "the customer's credit is on hold",
 			},
-			Reasons: reasons, ExposurePaise: hold.ExposurePaise, LimitPaise: hold.LimitPaise,
+			Reasons: reasons, ExposurePaise: hold.ExposurePaise, LimitPaise: hold.LimitPaise, CreditToApplyPaise: hold.CreditToApplyPaise,
 		})
 	case errors.Is(err, command.ErrTermsNeedManage):
 		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeTermsNeedManage, err.Error())

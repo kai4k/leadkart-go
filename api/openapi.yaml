@@ -6833,9 +6833,11 @@ paths:
       summary: A customer's credit account
       description: |
         The credit terms, limit and hold agreed with one customer lead, and the position the credit gate
-        judges it by: `exposure_paise` (open receivables plus orders confirmed but not yet invoiced),
-        `overdue_paise`, `oldest_due_on` and `state` (`ok`, `over_limit`, `overdue` or `on_hold`, in that
-        rising rank). A null `terms_days` or `limit_paise` means the company default; the `effective_*`
+        judges it by: `exposure_paise` (open receivables plus orders confirmed but not yet invoiced, less
+        `credit_to_apply_paise`, the credit not applied to any bill yet; negative when the credit is more),
+        `overdue_paise` (bill-wise: the open bills past due after the grace days; the account reads `overdue`
+        only when it is more than `credit_to_apply_paise`), `oldest_due_on` and `state` (`ok`, `over_limit`,
+        `overdue` or `on_hold`, in that rising rank). A null `terms_days` or `limit_paise` means the company default; the `effective_*`
         fields say what applies (a limit of 0 means no limit). A customer nobody set anything for reads
         as all defaults at version 0. A lead outside the caller's scope is 404 `customer_account_not_found`
         (ADR 0075). Gate `orders.payments.read`.
@@ -7694,12 +7696,15 @@ paths:
       description: |
         Runs the credit gate first (only when the company turned `credit.enabled` on), inside the
         confirm transaction with the customer's credit lock held: the customer's exposure (open
-        receivables plus orders confirmed but not yet invoiced, net of their payments) plus what is still
-        UNPAID of this order (its grand total less the payments it already has: an advance or a token is
-        no credit) against the limit, any receivable past due plus `credit.overdue_grace_days` (when
-        `credit.block_on_overdue`), and a manual hold. Under `credit.enforcement=block` a hold is 409
-        `credit_hold` with the `reasons` (`over_limit`, `overdue`, `on_hold`), `exposure_paise` and
-        `limit_paise`; under `warn` the confirm goes ahead and the answer carries `credit_warnings`. The
+        receivables plus orders confirmed but not yet invoiced, net of their payments and, confirmed or
+        packed, the token receipts they hold, less the customer's credit to apply: receipts on account and receivables below
+        zero) plus what is still UNPAID of this order (its grand total less the payments and the token it
+        already has: an advance or a token is no credit) against the limit; the open bills past due before
+        the business day less `credit.overdue_grace_days` (when `credit.block_on_overdue`) hold only when
+        they are more than the credit to apply; and a manual hold. Under `credit.enforcement=block` a hold
+        is 409 `credit_hold` with the `reasons` (`over_limit`, `overdue`, `on_hold`), `exposure_paise`
+        (net of the credit to apply), `limit_paise` and `credit_to_apply_paise`; under `warn` the confirm
+        goes ahead and the answer carries `credit_warnings`. The
         body is optional: `credit_override_reason` confirms past a hold and needs `orders.credit.override`
         (a held confirm that carries a reason from a caller without it is 403 `credit_override_denied`);
         `credit_terms_days` asks for credit terms for this order (else the quotation's), and longer than
@@ -7730,7 +7735,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "Invalid state transition; `credit_hold` (the body then also carries `reasons`, `exposure_paise` and `limit_paise`); `order_stock_release_pending` — the order went back to quotation and Inventory has not released its stock yet (the order read shows `stock_release`); try again once it is gone; or `order_token_withdrawn` — the money that paid the token_paid order's token was taken away (its token receipt cancelled, or its cheque line returned after clearance) and the order's own step is still on its way; the order's token money is no longer there, so it cannot be confirmed until a token is in place again or the order is changed; refetch it"
+          description: "Invalid state transition; `credit_hold` (the body then also carries `reasons`, `exposure_paise` (net of the credit to apply), `limit_paise` and `credit_to_apply_paise`); `order_stock_release_pending` — the order went back to quotation and Inventory has not released its stock yet (the order read shows `stock_release`); try again once it is gone; or `order_token_withdrawn` — the money that paid the token_paid order's token was taken away (its token receipt cancelled, or its cheque line returned after clearance) and the order's own step is still on its way; the order's token money is no longer there, so it cannot be confirmed until a token is in place again or the order is changed; refetch it"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -15779,7 +15784,7 @@ components:
 
     CustomerAccountDto:
       type: object
-      required: [customer_lead_id, customer_name, terms_days, effective_terms_days, limit_paise, effective_limit_paise, default_terms_days, default_limit_paise, hold, hold_reason, version, exposure_paise, overdue_paise, oldest_due_on, state]
+      required: [customer_lead_id, customer_name, terms_days, effective_terms_days, limit_paise, effective_limit_paise, default_terms_days, default_limit_paise, hold, hold_reason, version, exposure_paise, credit_to_apply_paise, overdue_paise, oldest_due_on, state]
       properties:
         customer_lead_id: { type: string, format: uuid }
         customer_name: { type: string }
@@ -15792,8 +15797,9 @@ components:
         hold: { type: string, enum: [auto, on, off] }
         hold_reason: { type: string }
         version: { type: integer, format: int64, description: '0 for an account nobody set anything for.' }
-        exposure_paise: { type: integer, format: int64, description: 'Open receivables plus orders confirmed but not yet invoiced.' }
-        overdue_paise: { type: integer, format: int64 }
+        exposure_paise: { type: integer, format: int64, description: 'What the limit is judged by: open receivables plus orders confirmed but not yet invoiced (each less its payments; a confirmed or packed one also less the token receipt it holds), less `credit_to_apply_paise`; negative when the credit is more.' }
+        credit_to_apply_paise: { type: integer, format: int64, minimum: 0, description: 'What stands to the customer''s credit and is not applied yet: receipts on account (not cancelled, not kept for an order) and receivables below zero (opening credits, overpaid invoices). The exposure is net of it, and it covers `overdue_paise` before the account reads `overdue`.' }
+        overdue_paise: { type: integer, format: int64, description: 'Bill-wise: the open bills past due after `credit.overdue_grace_days`.' }
         oldest_due_on: { type: string, format: date, nullable: true }
         state: { type: string, enum: [ok, over_limit, overdue, on_hold] }
 

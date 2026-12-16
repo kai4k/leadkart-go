@@ -243,7 +243,7 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 	if err := o.SnapshotCreditTerms(terms); err != nil {
 		return nil, err
 	}
-	ex, err := h.exposure.Exposure(ctx, cmd.TenantID, lead, now)
+	ex, err := h.exposure.Exposure(ctx, cmd.TenantID, lead, overdueCutoff(rules, now))
 	if err != nil {
 		return nil, fmt.Errorf("read customer exposure: %w", err)
 	}
@@ -251,7 +251,7 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 	if err != nil {
 		return nil, err
 	}
-	d := customeraccount.Evaluate(gateInputFor(rules, acc, ex, unpaid, now))
+	d := customeraccount.Evaluate(gateInputFor(rules, acc, ex, unpaid))
 	switch {
 	case d.Blocked && cmd.OverrideReason != "" && cmd.CanOverride:
 		if err := o.RecordCreditOverride(cmd.ConfirmedByMembership, cmd.OverrideReason, now); err != nil {
@@ -260,7 +260,7 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 	case d.Blocked && cmd.OverrideReason != "":
 		return nil, ErrCreditOverrideDenied
 	case d.Blocked:
-		return nil, &CreditHoldError{Reasons: d.Reasons, ExposurePaise: d.ExposurePaise, LimitPaise: d.LimitPaise}
+		return nil, &CreditHoldError{Reasons: d.Reasons, ExposurePaise: d.ExposurePaise, LimitPaise: d.LimitPaise, CreditToApplyPaise: ex.CreditToApplyPaise}
 	}
 	if !d.Warned {
 		return nil, nil

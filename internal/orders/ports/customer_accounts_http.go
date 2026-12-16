@@ -29,21 +29,25 @@ const (
 // CustomerAccountDto is a customer's credit account and the position the gate judges it by. A null
 // terms_days or limit_paise means the company default (the effective_* fields say what applies).
 type CustomerAccountDto struct {
-	CustomerLeadID      string  `json:"customer_lead_id"`
-	CustomerName        string  `json:"customer_name"`
-	TermsDays           *int    `json:"terms_days"`
-	EffectiveTermsDays  int     `json:"effective_terms_days"`
-	LimitPaise          *int64  `json:"limit_paise"`
-	EffectiveLimitPaise int64   `json:"effective_limit_paise"`
-	DefaultTermsDays    int     `json:"default_terms_days"`
-	DefaultLimitPaise   int64   `json:"default_limit_paise"`
-	Hold                string  `json:"hold"`
-	HoldReason          string  `json:"hold_reason"`
-	Version             int64   `json:"version"`
-	ExposurePaise       int64   `json:"exposure_paise"`
-	OverduePaise        int64   `json:"overdue_paise"`
-	OldestDueOn         *string `json:"oldest_due_on"`
-	State               string  `json:"state"`
+	CustomerLeadID      string `json:"customer_lead_id"`
+	CustomerName        string `json:"customer_name"`
+	TermsDays           *int   `json:"terms_days"`
+	EffectiveTermsDays  int    `json:"effective_terms_days"`
+	LimitPaise          *int64 `json:"limit_paise"`
+	EffectiveLimitPaise int64  `json:"effective_limit_paise"`
+	DefaultTermsDays    int    `json:"default_terms_days"`
+	DefaultLimitPaise   int64  `json:"default_limit_paise"`
+	Hold                string `json:"hold"`
+	HoldReason          string `json:"hold_reason"`
+	Version             int64  `json:"version"`
+	// ExposurePaise is what the limit is judged by: the open bills plus the orders confirmed but not yet owed on a bill,
+	// less CreditToApplyPaise (negative when the credit is more). The credit to apply also covers OverduePaise (the
+	// open bills past due, bill-wise) before the account reads overdue.
+	ExposurePaise      int64   `json:"exposure_paise"`
+	CreditToApplyPaise int64   `json:"credit_to_apply_paise"`
+	OverduePaise       int64   `json:"overdue_paise"`
+	OldestDueOn        *string `json:"oldest_due_on"`
+	State              string  `json:"state"`
 }
 
 // CustomerAccountRowDto is one row of GET /orders/customer-accounts: what the customer owes on open
@@ -91,8 +95,9 @@ func customerAccountToDto(v query.CustomerAccountView) CustomerAccountDto {
 		CustomerLeadID: a.LeadID(), CustomerName: v.CustomerName, TermsDays: a.TermsDays(), EffectiveTermsDays: v.EffectiveTermsDays,
 		LimitPaise: a.LimitPaise(), EffectiveLimitPaise: v.EffectiveLimitPaise,
 		DefaultTermsDays: v.DefaultTermsDays, DefaultLimitPaise: v.DefaultLimitPaise, Hold: string(a.Hold()), HoldReason: a.HoldReason(),
-		Version: a.Version(), ExposurePaise: v.ExposurePaise, OverduePaise: v.OverduePaise, OldestDueOn: dateStr(v.OldestDueOn),
-		State: string(v.State),
+		Version: a.Version(), ExposurePaise: v.ExposurePaise, CreditToApplyPaise: v.CreditToApplyPaise, OverduePaise: v.OverduePaise,
+		OldestDueOn: dateStr(v.OldestDueOn),
+		State:       string(v.State),
 	}
 }
 

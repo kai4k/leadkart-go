@@ -77,6 +77,8 @@ type CreditHoldError struct {
 	Reasons       []customeraccount.Reason
 	ExposurePaise int64
 	LimitPaise    int64
+	// CreditToApplyPaise is the credit to apply the exposure is net of and the overdue part is covered by.
+	CreditToApplyPaise int64
 }
 
 // Error implements error.
@@ -102,14 +104,20 @@ type CreditRulesReader interface {
 	CreditRules(ctx context.Context, tenantID tenant.ID) (CreditRules, error)
 }
 
-// gateInputFor builds the credit gate's input from the rules, the account and the exposure.
-func gateInputFor(rules CreditRules, acc *customeraccount.Account, ex customeraccount.Exposure, orderTotalPaise int64, now time.Time) customeraccount.GateInput {
+// gateInputFor builds the credit gate's input from the rules, the account and the exposure: the limit judged net of the
+// credit to apply, the overdue part (read at the cutoff [overdueCutoff]) covered by it.
+func gateInputFor(rules CreditRules, acc *customeraccount.Account, ex customeraccount.Exposure, orderTotalPaise int64) customeraccount.GateInput {
 	return customeraccount.GateInput{
 		Enabled: rules.Enabled, Enforcement: rules.Enforcement, DefaultLimitPaise: rules.DefaultLimitPaise,
-		BlockOnOverdue: rules.BlockOnOverdue, OverdueGraceDays: rules.OverdueGraceDays, Account: acc,
-		ExposurePaise: ex.TotalPaise(), OrderTotalPaise: orderTotalPaise, OldestDueOn: ex.OldestDueOn,
-		Today: expiry.BusinessDay(now, rules.OffsetMinutes),
+		BlockOnOverdue: rules.BlockOnOverdue, Account: acc,
+		ExposurePaise: ex.TotalPaise(), OrderTotalPaise: orderTotalPaise, OverduePaise: ex.OverduePaise, CreditToApplyPaise: ex.CreditToApplyPaise,
 	}
+}
+
+// overdueCutoff is the day a bill must fall due before to be overdue for the gate: the company's business day at now
+// less its overdue grace days.
+func overdueCutoff(rules CreditRules, now time.Time) time.Time {
+	return expiry.BusinessDay(now, rules.OffsetMinutes).AddDate(0, 0, -rules.OverdueGraceDays)
 }
 
 // SetCustomerAccountCommand replaces a customer's credit terms, limit and hold (orders.credit.manage).

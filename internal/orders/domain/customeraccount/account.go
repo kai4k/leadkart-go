@@ -221,18 +221,25 @@ func (a *Account) PullChanges() []Change {
 	return out
 }
 
-// Exposure is what one customer owes or will owe: open receivables, the unpaid part of orders
-// confirmed but not yet invoiced, and the oldest due date among the open receivables.
+// Exposure is what one customer owes or will owe and what stands to their credit: the open bills gross (each at its
+// stored outstanding), the unpaid part of orders confirmed but not yet owed on a bill, the credit not applied to any
+// bill yet, and the oldest due date among the open bills.
 type Exposure struct {
 	ReceivablePaise int64
 	UnbilledPaise   int64
-	OldestDueOn     *time.Time
-	// OverduePaise is the part of the receivables whose due date is before the cutoff asked for.
+	// CreditToApplyPaise is what stands to the customer's credit and is not yet applied: receipts on account and
+	// receivables below zero (orders.customer_credit_to_apply_paise).
+	CreditToApplyPaise int64
+	OldestDueOn        *time.Time
+	// OverduePaise is the part of the open bills whose due date is before the cutoff asked for (bill-wise, gross).
 	OverduePaise int64
 }
 
-// TotalPaise is the whole exposure.
-func (e Exposure) TotalPaise() int64 { return e.ReceivablePaise + e.UnbilledPaise }
+// TotalPaise is the exposure the limit is judged by: the open bills and the unbilled orders, net of the credit to
+// apply (negative when the credit is more than both).
+func (e Exposure) TotalPaise() int64 {
+	return e.ReceivablePaise + e.UnbilledPaise - e.CreditToApplyPaise
+}
 
 // ExposureReader answers one customer's credit position and serialises the writers of it.
 type ExposureReader interface {
@@ -275,19 +282,19 @@ const (
 	ReasonOnHold    Reason = "on_hold"
 )
 
-// GateInput is everything the gate reads. Exposure is open receivables plus orders confirmed but
-// not yet invoiced; OldestDueOn is the oldest due date among open receivables.
+// GateInput is everything the gate reads. ExposurePaise is [Exposure.TotalPaise]: the open bills and the orders
+// confirmed but not yet owed on a bill, net of the credit to apply. OverduePaise is the part of the open bills due
+// before the cutoff (the business day less the company's overdue grace days); CreditToApplyPaise covers it.
 type GateInput struct {
-	Enabled           bool
-	Enforcement       string // "warn" or "block"
-	DefaultLimitPaise int64
-	BlockOnOverdue    bool
-	OverdueGraceDays  int
-	Account           *Account
-	ExposurePaise     int64
-	OrderTotalPaise   int64
-	OldestDueOn       *time.Time
-	Today             time.Time // the business date
+	Enabled            bool
+	Enforcement        string // "warn" or "block"
+	DefaultLimitPaise  int64
+	BlockOnOverdue     bool
+	Account            *Account
+	ExposurePaise      int64
+	OrderTotalPaise    int64
+	OverduePaise       int64
+	CreditToApplyPaise int64
 }
 
 // Decision is the gate's answer. Blocked stops the confirm; Warned lets it through with the reasons.
@@ -313,11 +320,9 @@ func (in GateInput) hold() Hold {
 	return in.Account.hold
 }
 
+// overdue is the overdue hold: what is overdue past the cutoff is more than the credit that stands to cover it.
 func (in GateInput) overdue() bool {
-	if !in.BlockOnOverdue || in.OldestDueOn == nil {
-		return false
-	}
-	return in.OldestDueOn.AddDate(0, 0, in.OverdueGraceDays).Before(in.Today)
+	return in.BlockOnOverdue && in.OverduePaise > in.CreditToApplyPaise
 }
 
 // Evaluate is the credit gate. A manual hold ("on") always blocks; "off" never holds; "auto"

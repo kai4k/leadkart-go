@@ -137,12 +137,17 @@ INSERT INTO orders.customer_account_history (
 );
 
 -- name: CustomerExposure :one
--- What one customer owes or will owe: open receivables (their oldest due date too) and the
--- unpaid part of orders confirmed or packed but not yet invoiced. Each part reads one index.
+-- What one customer owes or will owe and what stands to their credit: open receivables (their oldest due date too),
+-- the unpaid part of orders confirmed or packed but not yet invoiced, and the credit to apply. Each part reads one index.
 -- Opening receivables count like invoices (migration 20261210040001). The stored settlement (plan 2 Task 11, F5): the
 -- receivable part is the open bills gross, each at its stored outstanding (net of the credit applied to it), and the
--- overdue part and the oldest due date are the bills'; a credit not yet applied (a receipt on account, an opening
--- credit, an overpaid invoice) covers no bill here. Task 12 nets the credit to apply for the gate.
+-- overdue part and the oldest due date are the bills' (ageing, Home and the due alerts stay bill-wise). The credit not
+-- applied yet (a receipt on account, an opening credit, an overpaid invoice) is its own column, credit_to_apply_paise
+-- (orders.customer_credit_to_apply_paise, the one statement of it): the gate nets the exposure by it and covers the
+-- overdue part with it (plan 2 Task 12).
+-- Unbilled: a confirmed or packed order (idx_orders_orders_customer_unbilled) is its total less its net payments (a
+-- refund, a cheque return or a transfer out takes away) and less the receipts it holds as its token
+-- (idx_orders_receipts_order_earmarked, F22: a held token is the order's money, never the customer's credit to apply).
 -- An invoice opens its receivable by event (orders.invoice_issued.v1, plan 2 Task 3, pre-flight F4): an order with an
 -- invoice and no receivable row yet is still counted as unbilled (its own arm, through idx_orders_orders_customer_invoicing,
 -- whose predicate bounds it to the open window: invoiced, dispatching or dispatched; migration 20261215010006), so it
@@ -154,24 +159,29 @@ SELECT
     COALESCE(owed.open_paise, 0)::bigint AS receivable_paise,
     owed.oldest_due_on::date AS oldest_due_on,
     owed.overdue_paise::bigint AS overdue_paise,
-    (COALESCE((SELECT SUM(GREATEST(o.grand_total_paise - pay.net, 0))
+    (COALESCE((SELECT SUM(GREATEST(o.grand_total_paise - pay.net - held.paise, 0))
               FROM orders.orders o
               CROSS JOIN LATERAL (
-                  SELECT COALESCE(SUM(CASE WHEN p.kind IN ('refund', 'cheque_return') THEN -p.amount_paise ELSE p.amount_paise END), 0)::bigint AS net
+                  SELECT COALESCE(SUM(CASE WHEN p.kind IN ('refund', 'cheque_return', 'transfer_out') THEN -p.amount_paise ELSE p.amount_paise END), 0)::bigint AS net
                   FROM orders.payments p
                   WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id) pay
+              CROSS JOIN LATERAL (
+                  SELECT COALESCE(SUM(r.amount_paise), 0)::bigint AS paise
+                  FROM orders.receipts r
+                  WHERE r.tenant_id = o.tenant_id AND r.order_id = o.id AND r.earmark = 'held' AND r.cancelled_at IS NULL) held
               WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.customer_lead_id = sqlc.arg('customer_lead_id')
               AND   o.state IN ('confirmed', 'packed')), 0)::bigint
     + COALESCE((SELECT SUM(GREATEST(o.grand_total_paise - pay.net, 0))
               FROM orders.orders o
               CROSS JOIN LATERAL (
-                  SELECT COALESCE(SUM(CASE WHEN p.kind IN ('refund', 'cheque_return') THEN -p.amount_paise ELSE p.amount_paise END), 0)::bigint AS net
+                  SELECT COALESCE(SUM(CASE WHEN p.kind IN ('refund', 'cheque_return', 'transfer_out') THEN -p.amount_paise ELSE p.amount_paise END), 0)::bigint AS net
                   FROM orders.payments p
                   WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id) pay
               WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.customer_lead_id = sqlc.arg('customer_lead_id')
               AND   o.state IN ('invoiced', 'dispatching', 'dispatched')
               AND   NOT EXISTS (SELECT 1 FROM orders.receivables r
-                                WHERE r.tenant_id = o.tenant_id AND r.invoice_id = o.invoice_id)), 0)::bigint)::bigint AS unbilled_paise
+                                WHERE r.tenant_id = o.tenant_id AND r.invoice_id = o.invoice_id)), 0)::bigint)::bigint AS unbilled_paise,
+    orders.customer_credit_to_apply_paise(sqlc.arg('tenant_id'), sqlc.arg('customer_lead_id'))::bigint AS credit_to_apply_paise
 FROM (
     SELECT SUM(r.outstanding_paise) AS open_paise,
            MIN(r.due_on) AS oldest_due_on,

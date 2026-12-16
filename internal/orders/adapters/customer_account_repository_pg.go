@@ -447,7 +447,7 @@ func (r *CustomerAccountRepository) ListAccounts(ctx context.Context, tenantID t
 	return out, err
 }
 
-// Exposure reads what the customer owes or will owe.
+// Exposure reads what the customer owes or will owe and the credit to apply, in one statement (CustomerExposure).
 func (r *CustomerAccountRepository) Exposure(ctx context.Context, tenantID tenant.ID, leadID string, overdueBefore time.Time) (customeraccount.Exposure, error) {
 	tid, lid, err := parseAccountKey(tenantID, leadID)
 	if err != nil {
@@ -459,7 +459,8 @@ func (r *CustomerAccountRepository) Exposure(ctx context.Context, tenantID tenan
 		if qerr != nil {
 			return fmt.Errorf("customer account: exposure: %w", qerr)
 		}
-		out = customeraccount.Exposure{ReceivablePaise: row.ReceivablePaise, UnbilledPaise: row.UnbilledPaise, OverduePaise: row.OverduePaise}
+		out = customeraccount.Exposure{ReceivablePaise: row.ReceivablePaise, UnbilledPaise: row.UnbilledPaise, CreditToApplyPaise: row.CreditToApplyPaise,
+			OverduePaise: row.OverduePaise}
 		if row.OldestDueOn.Valid {
 			d := pgconv.TimeFromPgDate(row.OldestDueOn)
 			out.OldestDueOn = &d

@@ -298,12 +298,14 @@ type ConfirmOrderRequest struct {
 	CreditTermsDays *int `json:"credit_terms_days,omitzero"`
 }
 
-// CreditHoldProblem is the 409 credit_hold body: the problem plus why, and the position judged.
+// CreditHoldProblem is the 409 credit_hold body: the problem plus why, and the position judged: the exposure net of the
+// credit to apply, the limit, and the credit to apply (which also covers the overdue part).
 type CreditHoldProblem struct {
 	httpanswer.Problem
-	Reasons       []string `json:"reasons"`
-	ExposurePaise int64    `json:"exposure_paise"`
-	LimitPaise    int64    `json:"limit_paise"`
+	Reasons            []string `json:"reasons"`
+	ExposurePaise      int64    `json:"exposure_paise"`
+	LimitPaise         int64    `json:"limit_paise"`
+	CreditToApplyPaise int64    `json:"credit_to_apply_paise"`
 }
 
 // ChequeOnOpenSlipProblem is the 409 cheque_on_open_slip of a single-cheque deposit or hand-back while a

@@ -252,3 +252,32 @@ func TestE2E_Receivables_AnInvoiceAnswersItsAppliedCreditAndTheCreditToApply(t *
 		t.Errorf("list: got %v, want [%s]", rows, show(want))
 	}
 }
+
+// customerAccountWire is the credit position of one CustomerAccountDto as the wire carries it: a field the answer leaves
+// out is nil, so the test proves it is served, not only that it is zero.
+type customerAccountWire struct {
+	ExposurePaise      *int64 `json:"exposure_paise"`
+	CreditToApplyPaise *int64 `json:"credit_to_apply_paise"`
+	OverduePaise       *int64 `json:"overdue_paise"`
+	State              string `json:"state"`
+}
+
+// Plan 2 Task 12: the single account read answers the credit to apply, and its exposure is net of it. A customer with
+// no bills and no unbilled order (the order waits for its token) holding an advance of 5,000 on account reads a credit
+// to apply of 5,000 and an exposure of −5,000.
+func TestE2E_CustomerAccount_AnswersTheCreditToApplyAndTheNetExposure(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	o := newTokenOrder(t, f, "account-credit")
+	const advance = 5_000
+	o.recordReceipt(t, advance, "")
+
+	r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/customer-accounts/"+o.lead, o.owner.AccessToken, nil)
+	var got customerAccountWire
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &got) != nil {
+		t.Fatalf("read the account: %d %s", r.status, r.body)
+	}
+	if got.CreditToApplyPaise == nil || *got.CreditToApplyPaise != advance || got.ExposurePaise == nil || *got.ExposurePaise != -advance ||
+		got.OverduePaise == nil || *got.OverduePaise != 0 || got.State != "ok" {
+		t.Errorf("account: %s, want credit_to_apply_paise %d, exposure_paise %d, overdue_paise 0, state ok", r.body, advance, -advance)
+	}
+}

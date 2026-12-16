@@ -119,9 +119,9 @@ func TestReceivables_OpeningBillAgesLikeAnInvoice(t *testing.T) {
 }
 
 // An opening credit (an advance received) is credit to apply: it nets the customer's balance on the accounts list
-// (open bills less the credit to apply), but is never aged or listed, and it covers no bill until it is applied: the
-// invoice ages whole, and the exposure is gross (Task 12 nets the credit to apply there).
-func TestReceivables_OpeningCreditNetsTheBalanceButNotTheExposureAndIsNotAged(t *testing.T) {
+// (open bills less the credit to apply) and the exposure the credit gate judges (Task 12), but is never aged or listed,
+// and it covers no bill until it is applied: the open bills stay gross and the invoice ages whole.
+func TestReceivables_OpeningCreditNetsTheBalanceAndTheExposureButIsNotAged(t *testing.T) {
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid := tenant.ID(uuid.NewString())
@@ -142,6 +142,8 @@ func TestReceivables_OpeningCreditNetsTheBalanceButNotTheExposureAndIsNotAged(t 
 	require.Equal(t, billed, ex.ReceivablePaise, "the open bills, gross: no credit covers a bill until it is applied")
 	require.Equal(t, billed, ex.OverduePaise, "the invoice ages whole")
 	require.Equal(t, "2027-01-01", ex.OldestDueOn.Format(time.DateOnly))
+	require.Equal(t, int64(30_000), ex.CreditToApplyPaise, "the opening credit is credit to apply")
+	require.Equal(t, billed-30_000, ex.TotalPaise(), "the exposure is net of the credit to apply")
 
 	list, err := adapters.NewCustomerAccountRepository(pool, tx).ListAccounts(ctx, tid, query.CustomerAccountFilter{OverdueBefore: after}, pagination.Cursor{}, 10)
 	require.NoError(t, err)

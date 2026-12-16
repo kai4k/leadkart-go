@@ -31,10 +31,14 @@ type CustomerAccountView struct {
 	// credit.default_limit_paise): what a null on the account falls back to.
 	DefaultTermsDays  int
 	DefaultLimitPaise int64
-	ExposurePaise     int64
-	OverduePaise      int64
-	OldestDueOn       *time.Time
-	State             customeraccount.State
+	// ExposurePaise is what the limit is judged by: the open bills gross plus the orders confirmed but not yet owed on a
+	// bill, less CreditToApplyPaise (what stands to the customer's credit and is not applied yet; it also covers the
+	// overdue part before the account reads overdue).
+	ExposurePaise      int64
+	CreditToApplyPaise int64
+	OverduePaise       int64
+	OldestDueOn        *time.Time
+	State              customeraccount.State
 }
 
 // CustomerAccountRow is one customer of the Payments > Customers list: what they owe on open invoices
@@ -224,12 +228,13 @@ func (h GetCustomerAccountHandler) Handle(ctx context.Context, q GetCustomerAcco
 	}
 	in := customeraccount.GateInput{
 		Enabled: c.Enabled, Enforcement: c.Enforcement, DefaultLimitPaise: c.DefaultLimitPaise, BlockOnOverdue: c.BlockOnOverdue,
-		OverdueGraceDays: c.OverdueGraceDays, Account: acc, ExposurePaise: ex.TotalPaise(), OldestDueOn: ex.OldestDueOn, Today: today,
+		Account: acc, ExposurePaise: ex.TotalPaise(), OverduePaise: ex.OverduePaise, CreditToApplyPaise: ex.CreditToApplyPaise,
 	}
 	view := CustomerAccountView{
 		Account: acc, EffectiveTermsDays: customeraccount.ResolveTerms(nil, acc, c.DefaultTermsDays), EffectiveLimitPaise: c.DefaultLimitPaise,
 		DefaultTermsDays: c.DefaultTermsDays, DefaultLimitPaise: c.DefaultLimitPaise,
-		ExposurePaise: ex.TotalPaise(), OverduePaise: ex.OverduePaise, OldestDueOn: ex.OldestDueOn, State: customeraccount.StateOf(in),
+		ExposurePaise: ex.TotalPaise(), CreditToApplyPaise: ex.CreditToApplyPaise, OverduePaise: ex.OverduePaise, OldestDueOn: ex.OldestDueOn,
+		State: customeraccount.StateOf(in),
 	}
 	if acc.LimitPaise() != nil {
 		view.EffectiveLimitPaise = *acc.LimitPaise()

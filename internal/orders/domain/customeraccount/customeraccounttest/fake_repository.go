@@ -133,10 +133,12 @@ func (r *FakeRepository) UpdateByID(ctx context.Context, tid tenant.ID, lead str
 	return nil
 }
 
-// FakeExposure answers a fixed credit position per customer and counts the locks taken.
+// FakeExposure answers a fixed credit position per customer, counts the locks taken and records the overdue cutoff
+// each read asked for.
 type FakeExposure struct {
-	ByLead map[string]customeraccount.Exposure
-	Locked []string
+	ByLead        map[string]customeraccount.Exposure
+	Locked        []string
+	OverdueBefore []time.Time
 }
 
 // NewFakeExposure returns an empty position (nothing owed) for every customer.
@@ -146,8 +148,9 @@ func NewFakeExposure() *FakeExposure {
 
 var _ customeraccount.ExposureReader = (*FakeExposure)(nil)
 
-// Exposure returns the position set for the lead.
-func (f *FakeExposure) Exposure(_ context.Context, _ tenant.ID, lead string, _ time.Time) (customeraccount.Exposure, error) {
+// Exposure returns the position set for the lead and records the cutoff.
+func (f *FakeExposure) Exposure(_ context.Context, _ tenant.ID, lead string, overdueBefore time.Time) (customeraccount.Exposure, error) {
+	f.OverdueBefore = append(f.OverdueBefore, overdueBefore)
 	return f.ByLead[lead], nil
 }
 

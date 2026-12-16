@@ -3,6 +3,7 @@ package command_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -98,7 +99,6 @@ func ptr[T any](v T) *T { return &v }
 
 func TestConfirmOrder_CreditGate(t *testing.T) {
 	t.Parallel()
-	overdue := now().AddDate(0, 0, -10)
 	tests := []struct {
 		name       string
 		rules      fakeRules
@@ -111,6 +111,7 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 		wantErr    error
 		wantTerms  int
 		wantByOver bool
+		wantCredit int64 // the credit to apply the hold answers
 	}{
 		{name: "credit off confirms", rules: creditOff(), exposure: customeraccount.Exposure{ReceivablePaise: 1 << 40}, wantTerms: 30},
 		{name: "within the limit", rules: creditOn(1_000_000, "block"), exposure: customeraccount.Exposure{ReceivablePaise: 100}, wantTerms: 30},
@@ -132,8 +133,23 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 			wantHold: []customeraccount.Reason{customeraccount.ReasonOverLimit},
 		},
 		{
-			name: "overdue holds", rules: creditOn(0, "block"), exposure: customeraccount.Exposure{ReceivablePaise: 10, OldestDueOn: &overdue},
+			name: "overdue holds", rules: creditOn(0, "block"), exposure: customeraccount.Exposure{ReceivablePaise: 10, OverduePaise: 10},
 			wantHold: []customeraccount.Reason{customeraccount.ReasonOverdue},
+		},
+		{
+			// plan 2 Task 12: the credit to apply covers the overdue part; the hold is only for what is overdue beyond it
+			name: "overdue covered by the credit to apply confirms", rules: creditOn(0, "block"),
+			exposure: customeraccount.Exposure{ReceivablePaise: 10, OverduePaise: 10, CreditToApplyPaise: 10}, wantTerms: 30,
+		},
+		{
+			name: "overdue beyond the credit to apply holds and answers the credit", rules: creditOn(0, "block"),
+			exposure: customeraccount.Exposure{ReceivablePaise: 10, OverduePaise: 10, CreditToApplyPaise: 9},
+			wantHold: []customeraccount.Reason{customeraccount.ReasonOverdue}, wantCredit: 9,
+		},
+		{
+			// the limit is judged net: 90,000 owed less 30,000 of credit plus the 69,500 still unpaid of the order is 129,500
+			name: "the limit is judged net of the credit to apply", rules: creditOn(129_500, "block"),
+			exposure: customeraccount.Exposure{ReceivablePaise: 90_000, CreditToApplyPaise: 30_000}, wantTerms: 30,
 		},
 		{
 			name: "warn mode confirms with warnings", rules: creditOn(100_000, "warn"), exposure: customeraccount.Exposure{ReceivablePaise: 50_000},
@@ -216,6 +232,7 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 				var hold *command.CreditHoldError
 				require.ErrorAs(t, err, &hold)
 				require.Equal(t, tc.wantHold, hold.Reasons)
+				require.Equal(t, tc.wantCredit, hold.CreditToApplyPaise)
 				require.Equal(t, order.StateTokenPaid, o.State(), "a held confirm changes nothing")
 				require.Empty(t, enq.events, "and publishes nothing")
 			default:
@@ -230,6 +247,21 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 			require.Contains(t, exposure.Locked, lead, "the customer's credit lock is taken before the position is read")
 		})
 	}
+}
+
+// The overdue part is asked for at the company's business day less its overdue grace days (plan 2 Task 12): the clock
+// reads 2026-06-01 12:00 UTC, which is 2026-06-02 at a company 14 hours east, and 3 grace days put the cutoff on 2026-05-30.
+func TestConfirmOrder_CreditGateAsksTheOverdueAtTheBusinessDayLessGrace(t *testing.T) {
+	t.Parallel()
+	p := tokenPaidQuoted(t, nil)
+	rules := creditOn(0, "block")
+	rules.rules.OverdueGraceDays, rules.rules.OffsetMinutes = 3, 14*60
+	exposure := customeraccounttest.NewFakeExposure()
+	h := command.NewConfirmOrderHandler(fakeUoW{}, p.orders, p.quotes, p.payments, receipttest.NewFakeRepository(), liveTokens{}, &fakeEnqueuer{},
+		customeraccounttest.NewFakeRepository(), exposure, rules, now, uuid.NewString)
+	_, err := h.Handle(t.Context(), command.ConfirmOrderCommand{TenantID: p.tid, OrderID: p.orderID, ConfirmedByMembership: p.actor})
+	require.NoError(t, err)
+	require.Equal(t, []time.Time{time.Date(2026, 5, 30, 0, 0, 0, 0, time.UTC)}, exposure.OverdueBefore)
 }
 
 func TestConfirmOrder_AnAlreadyConfirmedOrderIsNotJudgedAgain(t *testing.T) {
