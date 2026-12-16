@@ -40,7 +40,7 @@ type Repository interface {
 
 // OrderNotesLocker is the order's note lock (apply credit plan 2 T8, F7): a transaction-scoped lock on the (tenant,
 // order) pair, held until the transaction on ctx (required) ends. Every writer that decides an order's note by the
-// order's recorded facts (the pack's create, the reopen's withdraw) takes it first, before
+// order's recorded facts (the pack's create, the reopen's withdraw, a dispatch failure) takes it first, before
 // it reads the reopen record or locks the note row, so they run one after the other and each sees what the other
 // committed; there may be no note and no reopen row yet to lock. Lock order: this lock, then the note row; no writer
 // takes them the other way round.

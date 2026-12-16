@@ -32,7 +32,7 @@ func wireDispatch(deps hostDeps) moduleWiring {
 	)
 	dispatchOutcome := dispatchsubscribers.NewDispatchOutcomeSubscriber(
 		dispatchcommand.NewCompleteDispatchHandler(dispatchRepo, time.Now),
-		dispatchcommand.NewFailDispatchHandler(dispatchRepo, time.Now),
+		dispatchcommand.NewFailDispatchHandler(tx, dispatchRepo, dispatchLock, dispatchReopens, time.Now),
 	)
 	dispatchOrderReopened := dispatchsubscribers.NewOrderReopenedSubscriber(
 		dispatchcommand.NewWithdrawForReopenHandler(tx, dispatchRepo, dispatchLock, dispatchReopens))

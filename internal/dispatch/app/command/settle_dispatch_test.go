@@ -44,7 +44,7 @@ func TestFailDispatch_SettlesTheNoteWithTheCode(t *testing.T) {
 	t.Parallel()
 	repo := consignmentnotetest.NewFakeRepository()
 	tID, cnID, attempt := dispatchingNote(t, repo)
-	h := command.NewFailDispatchHandler(repo, fixedNow)
+	h := command.NewFailDispatchHandler(fakeUoW{}, repo, &consignmentnotetest.FakeOrderNotesLocker{}, consignmentnotetest.NewFakeReopenRepository(), fixedNow)
 
 	cmd := command.FailDispatchCommand{TenantID: tID, ConsignmentNoteID: cnID, AttemptID: attempt, Code: consignmentnote.FailureOrderStockExpired}
 	require.NoError(t, h.Handle(t.Context(), cmd))
@@ -60,7 +60,7 @@ func TestFailDispatch_ACodeOutsideTheListIsRefused(t *testing.T) {
 	t.Parallel()
 	repo := consignmentnotetest.NewFakeRepository()
 	tID, cnID, attempt := dispatchingNote(t, repo)
-	err := command.NewFailDispatchHandler(repo, fixedNow).Handle(t.Context(),
+	err := command.NewFailDispatchHandler(fakeUoW{}, repo, &consignmentnotetest.FakeOrderNotesLocker{}, consignmentnotetest.NewFakeReopenRepository(), fixedNow).Handle(t.Context(),
 		command.FailDispatchCommand{TenantID: tID, ConsignmentNoteID: cnID, AttemptID: attempt, Code: "made_up"})
 	require.ErrorIs(t, err, consignmentnote.ErrInvalid)
 	requireStatus(t, repo, tID, cnID, consignmentnote.StatusDispatching)

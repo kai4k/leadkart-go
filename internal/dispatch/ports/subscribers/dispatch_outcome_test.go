@@ -18,7 +18,7 @@ import (
 )
 
 func newOutcome(repo *consignmentnotetest.FakeRepository) *subscribers.DispatchOutcomeSubscriber {
-	return subscribers.NewDispatchOutcomeSubscriber(command.NewCompleteDispatchHandler(repo, fixedNow), command.NewFailDispatchHandler(repo, fixedNow))
+	return subscribers.NewDispatchOutcomeSubscriber(command.NewCompleteDispatchHandler(repo, fixedNow), command.NewFailDispatchHandler(fakeUoW{}, repo, &consignmentnotetest.FakeOrderNotesLocker{}, consignmentnotetest.NewFakeReopenRepository(), fixedNow))
 }
 
 // dispatchingNote is a note with an attempt running.

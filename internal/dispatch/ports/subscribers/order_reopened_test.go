@@ -21,6 +21,8 @@ type reopenRig struct {
 	notes    *consignmentnotetest.FakeRepository
 	packed   *subscribers.OrderPackedIngestor
 	reopened *subscribers.OrderReopenedSubscriber
+	outcome  *subscribers.DispatchOutcomeSubscriber
+	lock     *consignmentnotetest.FakeOrderNotesLocker
 	tid      tenant.ID
 	orderID  consignmentnote.OrderID
 }
@@ -33,6 +35,9 @@ func newReopenRig(t *testing.T) *reopenRig {
 		packed: subscribers.NewOrderPackedIngestor(command.NewCreateConsignmentNoteHandler(fakeUoW{}, notes, lock, reopens, fixedNow,
 			func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) })),
 		reopened: subscribers.NewOrderReopenedSubscriber(command.NewWithdrawForReopenHandler(fakeUoW{}, notes, lock, reopens)),
+		outcome: subscribers.NewDispatchOutcomeSubscriber(command.NewCompleteDispatchHandler(notes, fixedNow),
+			command.NewFailDispatchHandler(fakeUoW{}, notes, lock, reopens, fixedNow)),
+		lock: lock,
 	}
 }
 
@@ -85,6 +90,7 @@ func TestWithdrawOnOrderReopened(t *testing.T) {
 		require.NoError(t, cn.RequestDispatch(ids.NewV7().String(), "DKT-1", cn.CreatedByMembershipID(), packedAt))
 		_, err := cn.FailDispatch(cn.DispatchAttemptID(), consignmentnote.FailureOrderNotInvoiced, packedAt)
 		require.NoError(t, err)
+		require.Equal(t, consignmentnote.StatusDispatchFailed, r.note(t).Status(), "the note was dispatch_failed before the reopen")
 		r.reopen(t, fixedNow(), "packed")
 		require.Equal(t, consignmentnote.StatusWithdrawn, r.note(t).Status())
 	})
@@ -125,4 +131,70 @@ func TestOrderCancelled_FailsAWithdrawnNote(t *testing.T) {
 	h, _ := buildCancelHandlerOn(t, r.notes)
 	require.NoError(t, h.Handle(t.Context(), cancelledEvent(r.tid.String(), r.orderID.String(), "quotation_approved")))
 	require.Equal(t, consignmentnote.StatusFailed, r.note(t).Status())
+}
+
+// Task 8 review important 1 (F7, a third interleaving): the order is packed at t0, reopened at t1, packed again at t2 and
+// reopened again at t3, and the t3 withdraw reaches Dispatch before the t2 create. The withdraw finds the note already
+// withdrawn and records t3; the late t2 pack refreshes the note, then meets the recorded t3 reopen: the note ends
+// withdrawn at t3, serving the t2 pack, never pending for an order back at quotation. The t4 pack makes it pending.
+func TestCreateConsignmentNote_RepackOlderThanALaterReopenLandsWithdrawn(t *testing.T) {
+	t.Parallel()
+	t0 := fixedNow().Add(-4 * time.Hour)
+	t1, t2, t3, t4 := t0.Add(time.Hour), t0.Add(2*time.Hour), t0.Add(3*time.Hour), t0.Add(4*time.Hour)
+	r := newReopenRig(t)
+	r.pack(t, t0, "BlueDart")
+	r.reopen(t, t1, "packed")
+	require.Equal(t, consignmentnote.StatusWithdrawn, r.note(t).Status())
+	r.reopen(t, t3, "packed")  // the second reopen's withdraw, before the t2 create
+	r.pack(t, t2, "Delhivery") // late
+	cn := r.note(t)
+	require.Equal(t, consignmentnote.StatusWithdrawn, cn.Status(), "the late t2 pack must not revive a note the t3 reopen withdrew")
+	require.Equal(t, t3, *cn.WithdrawnAt())
+	require.Equal(t, t2, cn.PackedAt(), "the note serves the t2 pack, withdrawn")
+	require.Equal(t, "Delhivery", cn.CarrierName())
+
+	r.pack(t, t4, "Gati")
+	cn = r.note(t)
+	require.Equal(t, consignmentnote.StatusPending, cn.Status())
+	require.Equal(t, t4, cn.PackedAt())
+	require.Nil(t, cn.WithdrawnAt())
+}
+
+// Task 8 review important 2: a packed order is reopened while its note is dispatching (the withdraw skips a dispatching
+// note, and records the reopen), then Orders refuses the attempt. The failure lands under the order's note lock and meets
+// the recorded reopen: the note ends withdrawn, not a retryable dispatch_failed note for an order back at quotation.
+func TestFailDispatch_AReopenedOrdersFailedDispatchLandsWithdrawn(t *testing.T) {
+	t.Parallel()
+	packedAt := fixedNow().Add(-2 * time.Hour)
+	r := newReopenRig(t)
+	r.pack(t, packedAt, "BlueDart")
+	cn := r.note(t)
+	attempt := uuid.New()
+	require.NoError(t, cn.RequestDispatch(attempt.String(), "DKT-1", cn.CreatedByMembershipID(), packedAt.Add(time.Minute)))
+	reopenedAt := fixedNow().Add(-time.Hour)
+	r.reopen(t, reopenedAt, "packed")
+	require.Equal(t, consignmentnote.StatusDispatching, r.note(t).Status(), "a dispatching note is not withdrawn by the reopen")
+
+	r.lock.Locked = nil
+	require.NoError(t, r.outcome.HandleRefused(t.Context(), refusedEvent(cn, attempt, "order_not_invoiced")))
+	got := r.note(t)
+	require.Equal(t, consignmentnote.StatusWithdrawn, got.Status())
+	require.Equal(t, reopenedAt, *got.WithdrawnAt())
+	require.Empty(t, got.DispatchFailureCode())
+	require.Equal(t, []consignmentnote.OrderID{r.orderID}, r.lock.Locked, "the failure takes the order's note lock first")
+
+	require.NoError(t, r.outcome.HandleRefused(t.Context(), refusedEvent(cn, attempt, "order_not_invoiced")), "a redelivery acks")
+	require.Equal(t, consignmentnote.StatusWithdrawn, r.note(t).Status())
+}
+
+// A failed dispatch of an order never reopened stays dispatch_failed (retryable).
+func TestFailDispatch_WithoutAReopenStaysDispatchFailed(t *testing.T) {
+	t.Parallel()
+	r := newReopenRig(t)
+	r.pack(t, fixedNow().Add(-time.Hour), "BlueDart")
+	cn := r.note(t)
+	attempt := uuid.New()
+	require.NoError(t, cn.RequestDispatch(attempt.String(), "DKT-1", cn.CreatedByMembershipID(), fixedNow()))
+	require.NoError(t, r.outcome.HandleRefused(t.Context(), refusedEvent(cn, attempt, "order_not_invoiced")))
+	require.Equal(t, consignmentnote.StatusDispatchFailed, r.note(t).Status())
 }

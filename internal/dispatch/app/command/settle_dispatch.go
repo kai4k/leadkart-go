@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// The three handlers below end a dispatch attempt (design X4E §2). Each is one UpdateByID on the note and
-// guarded by the note's own state and attempt id: an answer for another attempt, or for a note no longer
+// The three handlers below end a dispatch attempt (design X4E §2). Each is one UpdateByID on the note (the failure's
+// under the order's note lock, beside the order's recorded reopen) and guarded by the note's own state and attempt id: an answer for another attempt, or for a note no longer
 // dispatching, changes nothing, so a redelivery or a late answer is absorbed.
 
 // CompleteDispatchCommand is Orders' answer that the goods left: the order is dispatched and the stock shipped.
@@ -54,24 +55,52 @@ type FailDispatchCommand struct {
 	Code              consignmentnote.FailureCode
 }
 
-// FailDispatchHandler settles an attempt as dispatch_failed.
+// FailDispatchHandler settles an attempt as dispatch_failed. A note of an order sent back to quotation while it was
+// dispatching (the reopen's withdraw skips a dispatching note, and records the reopen) is withdrawn as it fails (apply
+// credit plan 2 T8 review important 2): the failure runs in one transaction that first takes the order's note lock, the
+// lock the pack's create and the reopen's withdraw take, then reads the order's recorded reopen.
 type FailDispatchHandler struct {
-	notes consignmentnote.Repository
-	now   func() time.Time
+	uow     pg.UnitOfWork
+	notes   consignmentnote.Repository
+	lock    consignmentnote.OrderNotesLocker
+	reopens consignmentnote.ReopenRepository
+	now     func() time.Time
 }
 
-// NewFailDispatchHandler wires the handler.
-func NewFailDispatchHandler(notes consignmentnote.Repository, now func() time.Time) FailDispatchHandler {
-	if notes == nil || now == nil {
-		panic("command: NewFailDispatchHandler notes and now required")
+// NewFailDispatchHandler wires the handler. Every dependency is required.
+func NewFailDispatchHandler(uow pg.UnitOfWork, notes consignmentnote.Repository, lock consignmentnote.OrderNotesLocker,
+	reopens consignmentnote.ReopenRepository, now func() time.Time,
+) FailDispatchHandler {
+	if uow == nil || notes == nil || lock == nil || reopens == nil || now == nil {
+		panic("command: NewFailDispatchHandler requires the unit of work, the notes, the order's note lock, the reopen record and now")
 	}
-	return FailDispatchHandler{notes: notes, now: now}
+	return FailDispatchHandler{uow: uow, notes: notes, lock: lock, reopens: reopens, now: now}
 }
 
-// Handle moves a dispatching note of this attempt to dispatch_failed with the code.
+// Handle moves a dispatching note of this attempt to dispatch_failed with the code; when the order's recorded reopen is
+// after the pack the note serves, the failed note is withdrawn in the same transaction. The note is read first, unlocked,
+// only to learn its order (an immutable fact); the lock order is the order's note lock, then the note row.
 func (h FailDispatchHandler) Handle(ctx context.Context, cmd FailDispatchCommand) error {
-	err := h.notes.UpdateByID(ctx, cmd.TenantID, cmd.ConsignmentNoteID, func(cn *consignmentnote.ConsignmentNote) (bool, error) {
-		return cn.FailDispatch(cmd.AttemptID, cmd.Code, h.now())
+	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		note, err := h.notes.GetByID(ctx, cmd.TenantID, cmd.ConsignmentNoteID)
+		if err != nil {
+			return err
+		}
+		if err := h.lock.LockOrderNotes(ctx, cmd.TenantID, note.OrderID()); err != nil {
+			return fmt.Errorf("lock the order's notes: %w", err)
+		}
+		reopenedAt, reopened, err := h.reopens.GetByOrderID(ctx, cmd.TenantID, note.OrderID())
+		if err != nil {
+			return fmt.Errorf("load the order's reopen: %w", err)
+		}
+		return h.notes.UpdateByID(ctx, cmd.TenantID, cmd.ConsignmentNoteID, func(cn *consignmentnote.ConsignmentNote) (bool, error) {
+			failed, err := cn.FailDispatch(cmd.AttemptID, cmd.Code, h.now())
+			if err != nil {
+				return false, err
+			}
+			withdrew := reopened && cn.Withdraw(reopenedAt) // only a note whose pack is before the reopen
+			return failed || withdrew, nil
+		})
 	})
 	if err != nil {
 		return fmt.Errorf("fail dispatch: %w", err)

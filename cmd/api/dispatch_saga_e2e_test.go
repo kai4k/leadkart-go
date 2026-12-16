@@ -868,7 +868,7 @@ func TestE2E_DispatchSaga_EachStepCommitsOnItsOwnOnAOneConnectionPool(t *testing
 	request := dispatchcommand.NewRequestDispatchHandler(notes, bridges.CustomerAddress{Facts: crmquery.NewLeadAddressFactsHandler(crmadapters.NewLeadDirectory(one, tx))},
 		func() string { return ids.NewV7().String() }, time.Now, messaging.SagaStalled)
 	complete := dispatchcommand.NewCompleteDispatchHandler(notes, time.Now)
-	fail := dispatchcommand.NewFailDispatchHandler(notes, time.Now)
+	fail := dispatchcommand.NewFailDispatchHandler(tx, notes, dispatchadapters.NewOrderNotesLocker(one), dispatchadapters.NewOrderReopenRepository(one), time.Now)
 
 	// run takes one dispatch through every step and returns the refusal's reason ("" when the goods shipped).
 	run := func(t *testing.T, o readyOrder) string {

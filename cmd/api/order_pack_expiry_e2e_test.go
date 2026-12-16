@@ -140,7 +140,7 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	dispatchCancelled := dispatchsubscribers.NewOrderCancelledSubscriber(
 		dispatchquery.NewGetConsignmentNoteByOrderHandler(dispatchRepo), dispatchcommand.NewCancelForOrderHandler(dispatchRepo, time.Now), log)
 	dispatchOutcome := dispatchsubscribers.NewDispatchOutcomeSubscriber(
-		dispatchcommand.NewCompleteDispatchHandler(dispatchRepo, time.Now), dispatchcommand.NewFailDispatchHandler(dispatchRepo, time.Now))
+		dispatchcommand.NewCompleteDispatchHandler(dispatchRepo, time.Now), dispatchcommand.NewFailDispatchHandler(tx, dispatchRepo, dispatchLock, dispatchReopens, time.Now))
 
 	// The dispatch saga (design X4E §2): Orders decides against its ledger, Inventory ships the hold against the
 	// confirmed items, and the answers settle the order and the note. Built the way cmd/worker builds them.

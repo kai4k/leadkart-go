@@ -94,7 +94,8 @@ func NewCreateConsignmentNoteHandler(
 //   - no note yet: a pack older than the order's recorded reopen creates the note withdrawn (the reopen reached Dispatch
 //     first); any other pack creates it pending, serving that pack;
 //   - a note: a pack newer than the note's refreshes a pending, withdrawn or dispatch_failed note to pending with the
-//     pack's carrier, boxes, weight and delivery date; an older or equal pack (a redelivery), or the HTTP route (no pack
+//     pack's carrier, boxes, weight and delivery date (withdrawn again at once when the order's recorded
+//     reopen is after that pack); an older or equal pack (a redelivery), or the HTTP route (no pack
 //     moment), answers AlreadyExisted and changes nothing.
 func (h CreateConsignmentNoteHandler) Handle(
 	ctx context.Context, cmd CreateConsignmentNoteCommand,
@@ -120,7 +121,7 @@ func (h CreateConsignmentNoteHandler) Handle(
 		existing, err := h.notes.GetByOrderID(ctx, cmd.TenantID, cmd.OrderID)
 		switch {
 		case err == nil:
-			result, err = h.repack(ctx, cmd, existing.ID())
+			result, err = h.repack(ctx, cmd, existing.ID(), reopenedAt, reopened)
 			return err
 		case errors.Is(err, consignmentnote.ErrNotFound):
 			// fall through to insert
@@ -170,8 +171,12 @@ func (h CreateConsignmentNoteHandler) Handle(
 }
 
 // repack answers a pack for an order whose note exists: a pack event newer than the note's pack refreshes it; the HTTP
-// route (no pack moment) and an older or equal pack leave it as it is.
-func (h CreateConsignmentNoteHandler) repack(ctx context.Context, cmd CreateConsignmentNoteCommand, id consignmentnote.ID) (CreateConsignmentNoteResult, error) {
+// route (no pack moment) and an older or equal pack leave it as it is. A refreshed note then meets the order's recorded
+// reopen (review important 1): a reopen after this pack (it reached Dispatch first, finding the note already withdrawn)
+// withdraws the refreshed note again, so a late pack never revives a note for an order back at quotation.
+func (h CreateConsignmentNoteHandler) repack(
+	ctx context.Context, cmd CreateConsignmentNoteCommand, id consignmentnote.ID, reopenedAt time.Time, reopened bool,
+) (CreateConsignmentNoteResult, error) {
 	result := CreateConsignmentNoteResult{ConsignmentNoteID: id, AlreadyExisted: true}
 	if cmd.PackedAt.IsZero() {
 		return result, nil
@@ -181,8 +186,14 @@ func (h CreateConsignmentNoteHandler) repack(ctx context.Context, cmd CreateCons
 			CarrierName: cmd.CarrierName, BoxCount: cmd.BoxCount, WeightGrams: cmd.WeightGrams, ExpectedDeliveryAt: cmd.ExpectedDeliveryAt,
 			PackedAt: cmd.PackedAt, RulesJudgedAt: cmd.RulesJudgedAt,
 		})
-		result.Repacked = moved
-		return moved, err
+		if err != nil || !moved {
+			return false, err
+		}
+		result.Repacked = true
+		if reopened {
+			cn.Withdraw(reopenedAt) // only when this pack is before the recorded reopen
+		}
+		return true, nil
 	})
 	if err != nil {
 		return CreateConsignmentNoteResult{}, fmt.Errorf("repack: %w", err)

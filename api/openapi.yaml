@@ -14504,7 +14504,7 @@ components:
         order_id:                 { type: string, format: uuid }
         order_number_display:     { type: string, example: 'SO-0412', description: 'RW2-2: the order''s human number (one batched read per page); empty when the order is not found' }
         customer_name:            { type: string, description: 'RW2-2: the order''s customer (the lead''s contact name); empty when the lead is gone, as on OrderDto' }
-        status:                   { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed, withdrawn], description: '`withdrawn` — the order went back to quotation after the pack this note serves: never dispatched; the order''s next pack makes it `pending` again with that pack''s carrier, boxes, weight and delivery date; a cancelled order fails it' }
+        status:                   { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed, withdrawn], description: '`withdrawn` — the order went back to quotation after the pack this note serves: never dispatched; a note that was `dispatching` when the order went back is withdrawn once the attempt fails; the order''s next pack makes it `pending` again with that pack''s carrier, boxes, weight and delivery date; a cancelled order fails it' }
         carrier_name:             { type: string }
         docket_number:            { type: string }
         box_count:                { type: integer, format: int32, minimum: 1 }
