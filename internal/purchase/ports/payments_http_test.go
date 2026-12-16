@@ -209,6 +209,7 @@ func TestRefusals_ApplyCreditVocabulary(t *testing.T) {
 		{creditapplication.ErrNotReversible, http.StatusConflict, settlement.CodeReversalNotReversible},
 		{creditapplication.ErrAppliedBeforeDocument, http.StatusUnprocessableEntity, settlement.CodeAppliedBeforeDocument},
 		{payment.ErrAlreadyCancelled, http.StatusConflict, settlement.CodeAlreadyCancelled},
+		{payment.ErrDuplicateReference, http.StatusConflict, settlement.CodePaymentDuplicateReference},
 		{creditapplication.ErrNotFound, http.StatusNotFound, "credit_application_not_found"},
 		{creditapplication.ErrInvalid, http.StatusUnprocessableEntity, "invalid_credit_application"},
 		// a source's own shape refusal wraps its aggregate's class: the specific apply-credit row answers first

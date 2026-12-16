@@ -138,3 +138,16 @@ func TestPayment_CancelByOperatorPerson(t *testing.T) {
 		CancelledBy: operator})
 	require.Equal(t, operator, read.CancelledBy())
 }
+
+// CheckNew is New's refusal, decided before the number is taken: it needs none and builds nothing.
+func TestCheckNew_IsNewsRefusalWithoutANumber(t *testing.T) {
+	t.Parallel()
+	in := input(10000, 6000)
+	in.NumberSeq = 0
+	require.NoError(t, payment.CheckNew(in))
+	in.AppliedPaise = 10001
+	require.ErrorIs(t, payment.CheckNew(in), payment.ErrInvalid, "applications above the amount")
+	in = input(0, 0)
+	in.NumberSeq = 0
+	require.ErrorIs(t, payment.CheckNew(in), payment.ErrInvalid)
+}

@@ -11,6 +11,74 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const listTargetBalances = `-- name: ListTargetBalances :many
+SELECT 'bill'::text AS target_kind, t.id, t.review, ''::text AS kind, 0::bigint AS open_paise, t.bill_date, t.outstanding_paise
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id) x
+CROSS  JOIN LATERAL (SELECT b.id, b.tenant_id, b.review, b.bill_date, b.outstanding_paise
+                     FROM   purchase.bills b
+                     WHERE  b.id = x.id
+                     LIMIT  1) t
+WHERE  t.tenant_id = $2::uuid
+UNION ALL
+SELECT 'opening'::text AS target_kind, t.id, ''::text AS review, t.kind, t.open_paise, t.bill_date, t.outstanding_paise
+FROM   (SELECT DISTINCT unnest($3::uuid[]) AS id) x
+CROSS  JOIN LATERAL (SELECT o.id, o.tenant_id, o.kind, o.open_paise, o.bill_date, o.outstanding_paise
+                     FROM   purchase.opening_payables o
+                     WHERE  o.id = x.id
+                     LIMIT  1) t
+WHERE  t.tenant_id = $2::uuid
+`
+
+type ListTargetBalancesParams struct {
+	BillIds    []pgtype.UUID
+	TenantID   pgtype.UUID
+	OpeningIds []pgtype.UUID
+}
+
+type ListTargetBalancesRow struct {
+	TargetKind       string
+	ID               pgtype.UUID
+	Review           string
+	Kind             string
+	OpenPaise        int64
+	BillDate         pgtype.Date
+	OutstandingPaise int64
+}
+
+// How each bill and opening payable a payment names stands, in one read under the supplier's money lock, before the
+// payment's first write (record payment's check of its lines): exactly what the line rules read. A bill: its review
+// hold, bill date and outstanding (kind and open_paise blank). An opening payable: its kind, open_paise, bill date and
+// outstanding (review blank). Their money moves only under the lock the reader holds, so the read stands until the
+// write. Shaped as ListTargetSuppliers: one probe of the table's primary key per asked id, the company checked outside
+// the probe; each asked id is taken once; an unknown or another company's id answers nothing.
+func (q *Queries) ListTargetBalances(ctx context.Context, arg ListTargetBalancesParams) ([]ListTargetBalancesRow, error) {
+	rows, err := q.db.Query(ctx, listTargetBalances, arg.BillIds, arg.TenantID, arg.OpeningIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTargetBalancesRow
+	for rows.Next() {
+		var i ListTargetBalancesRow
+		if err := rows.Scan(
+			&i.TargetKind,
+			&i.ID,
+			&i.Review,
+			&i.Kind,
+			&i.OpenPaise,
+			&i.BillDate,
+			&i.OutstandingPaise,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTargetSuppliers = `-- name: ListTargetSuppliers :many
 SELECT 'bill'::text AS target_kind, t.id, t.supplier_id
 FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id) x

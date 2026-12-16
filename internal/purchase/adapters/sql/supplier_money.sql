@@ -48,3 +48,26 @@ CROSS  JOIN LATERAL (SELECT o.id, o.tenant_id, o.supplier_id
                      WHERE  o.id = x.id
                      LIMIT  1) t
 WHERE  t.tenant_id = sqlc.arg('tenant_id')::uuid;
+
+-- name: ListTargetBalances :many
+-- How each bill and opening payable a payment names stands, in one read under the supplier's money lock, before the
+-- payment's first write (record payment's check of its lines): exactly what the line rules read. A bill: its review
+-- hold, bill date and outstanding (kind and open_paise blank). An opening payable: its kind, open_paise, bill date and
+-- outstanding (review blank). Their money moves only under the lock the reader holds, so the read stands until the
+-- write. Shaped as ListTargetSuppliers: one probe of the table's primary key per asked id, the company checked outside
+-- the probe; each asked id is taken once; an unknown or another company's id answers nothing.
+SELECT 'bill'::text AS target_kind, t.id, t.review, ''::text AS kind, 0::bigint AS open_paise, t.bill_date, t.outstanding_paise
+FROM   (SELECT DISTINCT unnest(sqlc.arg('bill_ids')::uuid[]) AS id) x
+CROSS  JOIN LATERAL (SELECT b.id, b.tenant_id, b.review, b.bill_date, b.outstanding_paise
+                     FROM   purchase.bills b
+                     WHERE  b.id = x.id
+                     LIMIT  1) t
+WHERE  t.tenant_id = sqlc.arg('tenant_id')::uuid
+UNION ALL
+SELECT 'opening'::text AS target_kind, t.id, ''::text AS review, t.kind, t.open_paise, t.bill_date, t.outstanding_paise
+FROM   (SELECT DISTINCT unnest(sqlc.arg('opening_ids')::uuid[]) AS id) x
+CROSS  JOIN LATERAL (SELECT o.id, o.tenant_id, o.kind, o.open_paise, o.bill_date, o.outstanding_paise
+                     FROM   purchase.opening_payables o
+                     WHERE  o.id = x.id
+                     LIMIT  1) t
+WHERE  t.tenant_id = sqlc.arg('tenant_id')::uuid;

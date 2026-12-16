@@ -223,19 +223,49 @@ func calendarDate(t time.Time) time.Time {
 // none (T9 review m5): the credit application's own Applied or Reversed event is the event of this change, in the
 // same transaction, and nothing consumes a per-payable settlement event.
 func (o *OpeningPayable) ApplyPayment(amount int64, now time.Time) error {
-	if o.kind == KindOnAccount || o.outstanding <= 0 {
-		return fmt.Errorf("%w: opening payable %s owes nothing (%s, %d outstanding)", creditapplication.ErrTargetNotOpen, o.id, o.kind, o.outstanding)
-	}
-	if err := validate.Positive(ErrInvalid, "amount_paise", amount); err != nil {
+	if err := o.Balance().CheckPayment(amount); err != nil {
 		return err
-	}
-	if amount > o.outstanding {
-		return fmt.Errorf("%w: %d owed, %d asked", ErrExceedsOutstanding, o.outstanding, amount)
 	}
 	o.paid += amount
 	o.outstanding -= amount
 	o.touch(now)
 	return nil
+}
+
+// Balance is what an opening payable owes as it stands: the fields a settlement of it reads (its kind, what it was
+// opened at, its bill date and what is outstanding), taken from the whole entry ([OpeningPayable.Balance]) or read
+// alone (a credit write checking its targets in one read before its first write).
+type Balance struct {
+	ID          ID
+	Kind        Kind
+	OpenPaise   int64
+	BillDate    time.Time
+	Outstanding int64
+}
+
+// IsCredit reports an advance paid to the supplier (OpenPaise < 0): a source of credit, never a target.
+func (b Balance) IsCredit() bool { return b.OpenPaise < 0 }
+
+// CheckPayment is the refusal of [OpeningPayable.ApplyPayment] of amount, or nil, in this order: not open
+// ([creditapplication.ErrTargetNotOpen]), a non-positive amount ([ErrInvalid]), more than is owed
+// ([ErrExceedsOutstanding]). It is pure, the one place of the rule: the entry's own payment asks it, and so can a
+// writer deciding a refusal before its first write.
+func (b Balance) CheckPayment(amount int64) error {
+	if b.Kind == KindOnAccount || b.Outstanding <= 0 {
+		return fmt.Errorf("%w: opening payable %s owes nothing (%s, %d outstanding)", creditapplication.ErrTargetNotOpen, b.ID, b.Kind, b.Outstanding)
+	}
+	if err := validate.Positive(ErrInvalid, "amount_paise", amount); err != nil {
+		return err
+	}
+	if amount > b.Outstanding {
+		return fmt.Errorf("%w: %d owed, %d asked", ErrExceedsOutstanding, b.Outstanding, amount)
+	}
+	return nil
+}
+
+// Balance is the entry's [Balance] as it stands.
+func (o *OpeningPayable) Balance() Balance {
+	return Balance{ID: o.id, Kind: o.kind, OpenPaise: o.openPaise, BillDate: o.billDate, Outstanding: o.outstanding}
 }
 
 // ReversePayment puts back on what is owed an amount an application had paid, when that application is
@@ -335,7 +365,7 @@ func UnmarshalFromDB(s Snapshot) *OpeningPayable {
 }
 
 // IsCredit reports an advance paid to the supplier (OpenPaise < 0).
-func (o *OpeningPayable) IsCredit() bool { return o.openPaise < 0 }
+func (o *OpeningPayable) IsCredit() bool { return o.Balance().IsCredit() }
 
 // ID returns the primary key.
 func (o *OpeningPayable) ID() ID { return o.id }

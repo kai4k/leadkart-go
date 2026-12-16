@@ -10194,7 +10194,12 @@ paths:
         UUID (`supplier_id`, a `target_id`) is 422 `validation_failed` with `errors.<field>: [invalid_id]`;
         ids are compared canonical. Cash above 10,000 rupees to one supplier in a day answers a
         `cash_over_limit` warning, never a refusal (Income Tax Act s.40A(3)). A supplier switched off can
-        still be paid. Gate `purchase.payments.record`.
+        still be paid. One live payment per reference: a non-empty `reference` (trimmed, compared exactly)
+        that a live (not cancelled) supplier payment of the company already carries is 409
+        `payment_duplicate_reference`, as a customer payment's repeat is; it answers after every other
+        refusal, and the refused payment takes no number. A cancelled payment's reference does not count,
+        so a payment keyed wrong is corrected by cancelling it (`/cancellations`) and recording it again
+        with the same UTR. An empty `reference` repeats freely. Gate `purchase.payments.record`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -10209,7 +10214,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`exceeds_outstanding`, `target_not_open`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`exceeds_outstanding`, `target_not_open`, `payment_duplicate_reference`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`invalid_payment`, `invalid_credit_application`, `not_same_party`, `applied_before_document`, `date_in_future`, `validation_failed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -16804,7 +16809,7 @@ components:
         supplier_id: { type: string, format: uuid }
         amount_paise: { type: integer, format: int64, minimum: 1 }
         method: { type: string, enum: [neft, rtgs, upi, cheque, cash] }
-        reference: { type: string, maxLength: 100 }
+        reference: { type: string, maxLength: 100, description: "UTR, UPI reference or cheque number. Trimmed; a non-empty one is unique among the company's live (not cancelled) supplier payments (409 `payment_duplicate_reference`)." }
         paid_on: { type: string, format: date }
         applications: { type: array, maxItems: 100, description: 'What the payment settles at once (credit applications from it, dated `paid_on`); the rest is on account.', items: { $ref: '#/components/schemas/PurchaseApplicationLine' } }
 
