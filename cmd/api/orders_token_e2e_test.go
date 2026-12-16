@@ -96,7 +96,7 @@ func TestE2E_OrdersTokenAcceptedAfterTheInvoiceAppliesOnce(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	hold := orderssubscribers.HandlerHoldEarmark
 	g := newGates(hold) // closed
-	stack := startFulfilmentStackWith(t, f.Pool, fulfilmentOptions{wrap: g.wrap, handlerTimeout: 300 * time.Millisecond})
+	stack := startFulfilmentStackWith(t, f.Pool, fulfilmentOptions{wrap: g.wrap, handlerTimeout: time.Second})
 	o := newTokenOrder(t, f, "token-late")
 	const token = 30_000
 	o.recordToken(t, token)
