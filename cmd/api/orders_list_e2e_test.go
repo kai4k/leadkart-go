@@ -186,7 +186,11 @@ func TestE2E_OrdersList_Orders(t *testing.T) {
 		t.Fatalf("bad cursor: %d %s", st, body)
 	}
 	// a cursor that decodes but names no UUID is as invalid as one that does not decode (it was a 500)
-	notUUID := url.QueryEscape(pagination.Encode(pagination.Cursor{SortValue: time.Now().UTC(), ID: "not-a-uuid"}))
+	token, err := pagination.Encode(pagination.Cursor{SortValue: time.Now().UTC(), ID: "not-a-uuid"})
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	notUUID := url.QueryEscape(token)
 	for path, list := range map[string]func() int{
 		"orders":     func() int { st, _, _ := listOrders(t, f, tok, "?cursor="+notUUID, nil); return st },
 		"quotations": func() int { st, _, _ := listQuotations(t, f, tok, "?cursor="+notUUID, nil); return st },

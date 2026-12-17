@@ -1,0 +1,18 @@
+package listquery
+
+import (
+	"net/http"
+	u "net/url"
+)
+
+type query = u.Values
+
+// A request, without a spec: flagged.
+func FromRequest(r *http.Request) string { return r.URL.Query().Get("a") }
+
+type parser struct{}
+
+// Another type's method: flagged.
+func (parser) Parse(q u.Values) string { return q.Get("a") }
+
+// A test helper is not a production reader: never flagged.

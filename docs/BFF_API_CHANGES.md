@@ -1397,6 +1397,31 @@ A customer's money is about to be recorded as receipts and set against invoices 
 - **New `409 number_series_full`** on `POST /orders/orders/{orderId}/invoice` and `POST /orders/orders/{orderId}/credit-notes`: the company's series has no number left this financial year that prints within 16 characters (with a 4-character prefix, past serial 99,999). Nothing is issued and nothing moves (the order stays `packed`). Show it as "the invoice (credit-note) series is full this year; a shorter prefix in Business rules leaves room for more".
 - **Financial year.** A document's year is the company's business day's (IST by default), never the UTC date's: one issued on 1 April between 00:00 and 05:30 IST is in the new year's series.
 
+## 5ag. List sort and filter (branch `feat/list-framework`, 2026-12-17; ADR 00NN, W3 lists plan 1)
+
+The framework every list adopts in the W3 module rollouts; no list changes its wire in this branch but the cursor.
+
+- **Cursor v2 (now, every list).** Every `next_cursor` carries a version and the sort it was issued for. A cursor issued before this deploy, for another sort, or tampered with is `400 invalid_cursor`: restart that list from its first page (drop the cursor and refetch), once, and never retry the same cursor. Keep treating cursors as opaque.
+- **Sort (as each list adopts it).** `sort=<key>:<dir>` (`dir` `asc` or `desc`); `sort=<key>` alone is the key's first offered direction (in a narrowed view, the view's); omitted is the list's default; send `sort` once (a repeated `sort` is `invalid_sort`). Each list offers a closed set: the `enum` in its `sort` parameter's schema (the default is the schema's `default`; the shape is under "Contract shape"), and a view served by its own statement offers only its entry in `x-view-sorts`, an extension on that same `sort` parameter (view to offered values, the first the view's default). The list answers the applied value as `sort`. The tiebreak is the id, in the sort's direction.
+- **Filters (as each list adopts them).** Multi-value filters are repeated parameters (`stage=new&stage=won`, blanks dropped, duplicates folded, at most 25 values). Date ranges are `<f>_from` and `<f>_to` (`YYYY-MM-DD`, inclusive, the company's business day). Amount ranges are `<f>_min` and `<f>_max` (whole non-negative paise). Flags are `k=true` (`false` or blank is off). Owner filters are `owner=<membership id>` (repeated), `team=<membership id>` (one; the member and everyone under them) and `owner=none` (the unassigned pool, alone); an owner outside the caller's scope is dropped silently, so a filter naming only such owners answers an empty page, never a 403. Phone search takes what a person types: 10 digits are an exact match, 4 to 9 a prefix. A text search (`q`) and a phone search (`phone`) are sent once (twice is `invalid_filter`). A list reads only the filters its operation documents; any other query parameter is ignored, as before.
+- **List keys.** Every list has one key, `<module>.<list>` (`crm.leads`, `crm.follow_ups`), a report `reports.<kebab-key>`: the list operation's own `x-list-key` (every operation with a `sort` parameter has one), and the document's top-level `x-web-only-lists` for the lists with no Go list route (`targets.targets`, `notifications.inbox`). Use them as `ListConfig.key` and for saved views.
+- **Codes** (`400`, RFC 9457: `error` is the code, `detail` the sentence; an adopted list's `400` is `ListQueryRefused` in the contract): `invalid_sort` (a `sort` value the list does not offer, or `sort` sent more than once; `detail` lists the offered values, comma-separated, in the list's order), `sort_not_offered` (an offered sort the view or filter excludes, its `x-view-sorts`; `detail` names the view), `too_many_values` (more than 25 distinct values of one repeated filter), `invalid_filter` (a filter value the list does not take, `owner=none` beside another owner or a team included, or `q` or `phone` sent twice), `invalid_<f>_from`, `invalid_<f>_to`, `invalid_<f>_range` (a date range that is not `YYYY-MM-DD` or ends before it starts), `invalid_<f>_min`, `invalid_<f>_max`, `invalid_<f>_range` (an amount range that is not whole non-negative paise or whose max is below its min), `phone_query_too_short` (fewer than 4 digits), `search_query_too_short`, `search_query_too_long`, `invalid_cursor`, `invalid_page_size`; a customer name search that matches too many customers stays `customer_query_too_broad`. Switch on the code, never on `detail`.
+- **Contract shape (for the generator; ADR 00NN §1 has the two components verbatim).** A list operation's `sort` parameter is `schema: { allOf: [ { $ref: '#/components/schemas/ListSort' }, { enum: [<offered values, in order>] } ], default: <the first> }` with `x-view-sorts` beside `schema` when a view narrows, and its `400` is `{ $ref: '#/components/responses/ListQueryRefused' }`. `ListSort` is a string matching `^[a-z][a-z0-9_]*(:(asc|desc))?$`. Read the offered values from the `allOf` member that holds `enum`. The two components are not in the document until the first list adopts the grammar (W3-3, CRM): today no operation carries `x-list-key`.
+
+```yaml
+- name: sort
+  in: query
+  schema:
+    allOf:
+      - $ref: '#/components/schemas/ListSort'
+      - enum: ['last_contacted:desc', 'last_contacted:asc', 'name:asc']
+    default: 'last_contacted:desc'
+  x-view-sorts:
+    closed: ['name:asc']
+# and under the operation's responses:
+'400': { $ref: '#/components/responses/ListQueryRefused' }
+```
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

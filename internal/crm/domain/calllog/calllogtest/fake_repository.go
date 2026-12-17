@@ -108,7 +108,7 @@ func (r *FakeRepository) ListPageByLead(_ context.Context, tenantID tenant.ID, l
 	}
 	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), func(c *calllog.CallLog) pagination.Cursor {
 		return pagination.Cursor{SortValue: c.LoggedAt(), ID: c.ID().String()}
-	}), nil
+	})
 }
 
 // ForLead is a test helper, not part of [calllog.Repository]: every call log of the (tenant, leadID)

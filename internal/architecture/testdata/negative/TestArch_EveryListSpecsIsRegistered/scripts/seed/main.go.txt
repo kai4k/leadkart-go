@@ -1,0 +1,6 @@
+package main
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// The scripts tree is scanned too: flagged.
+var seeded = listquery.ListSpec{Key: "orders.seeded"}

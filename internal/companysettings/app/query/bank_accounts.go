@@ -74,9 +74,12 @@ func (h ListBankAccountsHandler) Handle(ctx context.Context, q ListBankAccountsQ
 	if err != nil {
 		return pagination.Page[BankAccountView]{}, fmt.Errorf("list bank accounts: %w", err)
 	}
-	page := pagination.BuildPage(rows, size, func(v BankAccountView) pagination.Cursor {
+	page, err := pagination.BuildPage(rows, size, func(v BankAccountView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
 	})
+	if err != nil {
+		return pagination.Page[BankAccountView]{}, err
+	}
 	if page.Items == nil {
 		page.Items = []BankAccountView{}
 	}

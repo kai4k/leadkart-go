@@ -136,9 +136,12 @@ func (h ListCreditApplicationsHandler) Handle(ctx context.Context, q ListCreditA
 	if err != nil {
 		return pagination.Page[CreditApplicationRow]{}, fmt.Errorf("orders list_credit_applications: %w", err)
 	}
-	page := pagination.BuildPage(rows, size, func(r CreditApplicationRow) pagination.Cursor {
+	page, err := pagination.BuildPage(rows, size, func(r CreditApplicationRow) pagination.Cursor {
 		return pagination.Cursor{SortValue: r.CreatedAt, ID: r.ID}
 	})
+	if err != nil {
+		return pagination.Page[CreditApplicationRow]{}, fmt.Errorf("orders list_credit_applications: %w", err)
+	}
 	if page.Items == nil {
 		page.Items = []CreditApplicationRow{}
 	}

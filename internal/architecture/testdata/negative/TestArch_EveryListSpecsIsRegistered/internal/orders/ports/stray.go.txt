@@ -1,0 +1,12 @@
+package ports
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// A zero-value spec outside listspecs.go, filled and sealed in init: it never reaches the registry.
+// The var and the Seal call are flagged (only the registry seals).
+var stray listquery.ListSpec
+
+func init() {
+	stray.Key = "orders.stray"
+	_ = listquery.Seal(&stray)
+}

@@ -147,6 +147,11 @@ func TestWriteRecorder_CountsAndLogsAFailedWrite(t *testing.T) {
 	}
 }
 
+// stalledAnswerSlack bounds how long past authn.AuditWriteTimeout the answer may take. Generous on purpose:
+// without the cut the stalled writer holds the answer until the test times out, so any finite bound proves the
+// cut, while a tight one fails under CPU load or Windows timer delay (seen as "answer 201 after 3.xs").
+const stalledAnswerSlack = 10 * time.Second
+
 // stalledAuditWriter never answers: it waits for its context, as a hung Postgres would.
 type stalledAuditWriter struct{}
 
@@ -177,8 +182,8 @@ func TestWriteRecorder_AStalledAuditTableDoesNotHoldTheAnswer(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 	took := time.Since(started)
-	if resp.StatusCode != http.StatusCreated || took > authn.AuditWriteTimeout+time.Second {
-		t.Fatalf("answer %d after %v, want 201 within %v", resp.StatusCode, took, authn.AuditWriteTimeout+time.Second)
+	if resp.StatusCode != http.StatusCreated || took > authn.AuditWriteTimeout+stalledAnswerSlack {
+		t.Fatalf("answer %d after %v, want 201 within %v", resp.StatusCode, took, authn.AuditWriteTimeout+stalledAnswerSlack)
 	}
 	if got := writeFailureCount(t, reader); got != 1 {
 		t.Errorf("failure counter = %d, want 1 for the timed-out row", got)

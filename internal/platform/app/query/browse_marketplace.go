@@ -87,5 +87,5 @@ func (h BrowseMarketplaceHandler) Handle(
 	}
 	return pagination.BuildPage(views, size, func(v MarketplaceLeadView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.VerifiedAt, ID: v.ID}
-	}), nil
+	})
 }

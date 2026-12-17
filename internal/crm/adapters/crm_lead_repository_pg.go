@@ -283,7 +283,11 @@ func (r *CrmLeadRepository) ListPage(
 	next := ""
 	if hasMore && len(items) > 0 {
 		last := items[len(items)-1]
-		next = pagination.Encode(pagination.Cursor{SortValue: last.CreatedAt(), ID: last.ID().String()})
+		token, err := pagination.Encode(pagination.Cursor{SortValue: last.CreatedAt(), ID: last.ID().String()})
+		if err != nil {
+			return pagination.Page[*crmlead.CrmLead]{}, err
+		}
+		next = token
 	}
 	return pagination.Page[*crmlead.CrmLead]{
 		Items:      items,

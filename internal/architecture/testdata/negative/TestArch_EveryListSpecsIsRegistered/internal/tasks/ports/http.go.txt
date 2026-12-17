@@ -1,0 +1,6 @@
+package ports
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// ListSpecs declared outside listspecs.go.
+func ListSpecs() []*listquery.ListSpec { return nil }

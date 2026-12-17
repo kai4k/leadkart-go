@@ -1,0 +1,4 @@
+internal/demo/ports/http.go:handleListThings
+internal/demo/app/query/things.go:ListEveryThing
+internal/demo/ports/http.go:handleListAll
+internal/demo/app/query/things.go:ListAll

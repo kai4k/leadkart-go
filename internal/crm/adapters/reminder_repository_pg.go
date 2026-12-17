@@ -195,7 +195,11 @@ func (r *ReminderRepository) ListPagePending(
 	next := ""
 	if hasMore && len(items) > 0 {
 		last := items[len(items)-1]
-		next = pagination.Encode(pagination.Cursor{SortValue: last.DueAt(), ID: last.ID().String()})
+		token, err := pagination.Encode(pagination.Cursor{SortValue: last.DueAt(), ID: last.ID().String()})
+		if err != nil {
+			return pagination.Page[*reminder.Reminder]{}, err
+		}
+		next = token
 	}
 	return pagination.Page[*reminder.Reminder]{
 		Items:      items,

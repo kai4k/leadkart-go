@@ -61,9 +61,12 @@ func (h ListTenantsPageHandler) Handle(ctx context.Context, q ListTenantsPageQue
 	for _, t := range rows {
 		views = append(views, projectTenant(t))
 	}
-	page := pagination.BuildPage(views, size, func(v TenantView) pagination.Cursor {
+	page, err := pagination.BuildPage(views, size, func(v TenantView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
 	})
+	if err != nil {
+		return TenantsPageView{}, err
+	}
 	if page.Items == nil {
 		page.Items = []TenantView{}
 	}

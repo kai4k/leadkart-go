@@ -1,0 +1,5 @@
+package listquery
+
+import "net/url"
+
+func Unchecked(q url.Values) string { return q.Get("a") }
