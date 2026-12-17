@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -281,4 +282,23 @@ func TestFakeRepository_OneReversalPerApplication(t *testing.T) {
 
 	_, err = repo.GetByID(t.Context(), tenant.ID(newID()), first.ID())
 	require.ErrorIs(t, err, creditapplication.ErrNotFound, "another company's entry")
+}
+
+// Final review contract Minor 7: an input refusal names its field (fieldcheck.Error), so the port answers errors[field].
+func TestNewBatch_RefusalsNameTheirField(t *testing.T) {
+	t.Parallel()
+	twice := inv(1000)
+	for field, in := range map[string]creditapplication.NewInput{
+		"applications":                 input(),
+		"source_kind":                  func() creditapplication.NewInput { in := input(inv(1000)); in.SourceKind = "cash"; return in }(),
+		"applications[0].target_kind":  input(creditapplication.Line{TargetKind: "order", TargetID: newID(), AmountPaise: 1000}),
+		"applications[1].target_id":    input(twice, twice),
+		"applications[0].amount_paise": input(inv(0)),
+	} {
+		_, err := creditapplication.NewBatch(in)
+		require.ErrorIs(t, err, creditapplication.ErrInvalid, field)
+		fe, ok := fieldcheck.Of(err)
+		require.True(t, ok, "%s: %v", field, err)
+		require.Equal(t, field, fe.Field)
+	}
 }

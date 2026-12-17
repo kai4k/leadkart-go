@@ -188,7 +188,7 @@ func (in NewInput) check() error {
 		}
 	}
 	if !in.SourceKind.IsValid() {
-		return fmt.Errorf("%w: source_kind %q is not receipt, opening or invoice", ErrInvalid, in.SourceKind)
+		return fieldcheck.Invalid(ErrInvalid, "source_kind", "invalid", "source_kind %q is not receipt, opening or invoice", in.SourceKind)
 	}
 	if in.AppliedOn.IsZero() || in.Now.IsZero() || in.NewID == nil {
 		return fmt.Errorf("%w: applied_on, now and an id factory are required", ErrInvalid)
@@ -197,7 +197,11 @@ func (in NewInput) check() error {
 		return err
 	}
 	if len(in.Lines) == 0 || len(in.Lines) > settlement.MaxApplications {
-		return fmt.Errorf("%w: between 1 and %d applications", ErrInvalid, settlement.MaxApplications)
+		code := "required"
+		if len(in.Lines) > 0 {
+			code = "too_many"
+		}
+		return fieldcheck.Invalid(ErrInvalid, "applications", code, "between 1 and %d applications", settlement.MaxApplications)
 	}
 	type target struct {
 		kind TargetKind
@@ -210,7 +214,7 @@ func (in NewInput) check() error {
 		}
 		key := target{l.TargetKind, l.TargetID}
 		if seen[key] {
-			return fmt.Errorf("%w: applications[%d]: %s %s is applied to twice", ErrInvalid, i, l.TargetKind, l.TargetID)
+			return fieldcheck.Invalid(ErrInvalid, fmt.Sprintf("applications[%d].target_id", i), "duplicate", "applications[%d]: %s %s is applied to twice", i, l.TargetKind, l.TargetID)
 		}
 		seen[key] = true
 	}
@@ -221,13 +225,13 @@ func (in NewInput) check() error {
 func (l Line) check(i int, sourceID string) error {
 	pre := fmt.Sprintf("applications[%d]", i)
 	if !l.TargetKind.IsValid() {
-		return fmt.Errorf("%w: %s: target_kind %q is not invoice or opening", ErrInvalid, pre, l.TargetKind)
+		return fieldcheck.Invalid(ErrInvalid, pre+".target_kind", "invalid", "%s: target_kind %q is not invoice or opening", pre, l.TargetKind)
 	}
 	if err := fieldcheck.UUID(ErrInvalid, pre+".target_id", l.TargetID); err != nil {
 		return err
 	}
 	if l.TargetID == sourceID {
-		return fmt.Errorf("%w: %s: a source never applies to itself", ErrInvalid, pre)
+		return fieldcheck.Invalid(ErrInvalid, pre+".target_id", "not_allowed", "%s: a source never applies to itself", pre)
 	}
 	return fieldcheck.Positive(ErrInvalid, pre+".amount_paise", l.AmountPaise)
 }

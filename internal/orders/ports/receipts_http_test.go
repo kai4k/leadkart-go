@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -213,6 +214,8 @@ func TestMapCreditWrite_EveryRefusalIsTyped(t *testing.T) {
 			"applications[0].target_id"},
 		{"a text past its limit", fmt.Errorf("%w: %w", receipt.ErrInvalid, &textlimit.Error{Field: "reference", Max: 100, Unit: textlimit.UnitChars}), 422,
 			"reference_too_long", ""},
+		{"a field of the input", fieldcheck.Positive(receipt.ErrInvalid, "amount_paise", 0), 422, "validation_failed", "amount_paise"},
+		{"a reason left blank", textOnly(fieldcheck.Text(advancerefund.ErrInvalid, "reason", " ", 10, false)), 422, "validation_failed", "reason"},
 		{"a receipt's input", receipt.ErrInvalid, 422, "validation_failed", ""},
 		{"an application's input", creditapplication.ErrInvalid, 422, "validation_failed", ""},
 		{"a refund's input", advancerefund.ErrInvalid, 422, "validation_failed", ""},
@@ -329,3 +332,5 @@ func TestOrdersHTTP_MalformedIDsAnswerInvalidID(t *testing.T) {
 		require.Equal(t, "invalid_id", got.Error, "%s %s", c.method, c.path)
 	}
 }
+
+func textOnly(_ string, err error) error { return err }

@@ -102,7 +102,7 @@ func New(in NewInput) (*Refund, error) {
 		return nil, fmt.Errorf("%w: number_seq, paid_on and now are required", ErrInvalid)
 	}
 	if !in.Method.IsValid() || in.Method == payment.MethodOrderTransfer {
-		return nil, fmt.Errorf("%w: method %q is not a way to pay money back", ErrInvalid, in.Method)
+		return nil, fieldcheck.Invalid(ErrInvalid, "method", "invalid", "method %q is not a way to pay money back", in.Method)
 	}
 	if err := fieldcheck.Positive(ErrInvalid, "amount_paise", in.AmountPaise); err != nil {
 		return nil, err

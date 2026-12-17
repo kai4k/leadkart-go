@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -554,5 +555,22 @@ func TestReceipt_CreditDoesNotMove(t *testing.T) {
 	for name, r := range map[string]*receipt.Receipt{"cancelled": cancelled, "pending": token(t), "held": held(t)} {
 		_, err := r.Credit()
 		require.ErrorIs(t, err, creditapplication.ErrSourceNotCredit, name)
+	}
+}
+
+// Final review contract Minor 7: an input refusal names its field (fieldcheck.Error), so the port answers errors[field].
+func TestNew_RefusalsNameTheirField(t *testing.T) {
+	t.Parallel()
+	for field, mutate := range map[string]func(*receipt.NewInput){
+		"method":       func(in *receipt.NewInput) { in.Method = "barter" },
+		"amount_paise": func(in *receipt.NewInput) { in.AmountPaise = 0 },
+	} {
+		in := input()
+		mutate(&in)
+		_, err := receipt.New(in)
+		require.ErrorIs(t, err, receipt.ErrInvalid, field)
+		fe, ok := fieldcheck.Of(err)
+		require.True(t, ok, "%s: %v", field, err)
+		require.Equal(t, field, fe.Field)
 	}
 }

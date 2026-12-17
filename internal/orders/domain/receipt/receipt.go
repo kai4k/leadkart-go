@@ -165,7 +165,7 @@ func New(in NewInput) (*Receipt, error) {
 		return nil, ErrTransferBySettlementOnly
 	}
 	if !in.Method.IsValid() {
-		return nil, fmt.Errorf("%w: method %q not in catalogue", ErrInvalid, in.Method)
+		return nil, fieldcheck.Invalid(ErrInvalid, "method", "invalid", "method %q not in catalogue", in.Method)
 	}
 	r, err := base(in.ID, in.TenantID, in.NumberSeq, in.CustomerLeadID, in.AmountPaise, in.ReceivedOn, in.By, in.Now)
 	if err != nil {
