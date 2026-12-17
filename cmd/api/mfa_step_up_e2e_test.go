@@ -209,6 +209,51 @@ func TestE2E_MeMfaEnrolmentConfirmation_AnswersCodesAndNoToken(t *testing.T) {
 	}
 }
 
+// Review Focus 1, the middle leg (review sec2 M-11; round 2 item 5): a staff member who lost the
+// authenticator steps up from Security with a recovery code (spent: it never steps up again), replaces
+// the authenticator, and from then on only the new authenticator and the new codes sign in: the old
+// authenticator and the old set (revoked with the factor they belonged to) are refused.
+func TestE2E_MeMfa_StepUpWithARecoveryCodeThenReplaceTheAuthenticator(t *testing.T) {
+	f, _ := mfaFixture(t, config.StaffMfaRequired)
+	staff := f.registerStaff(t, false)
+	token := f.mfaChallenge(t, staff.email, staff.password, ports.ErrCodeMfaEnrolmentRequired)
+	lostSecret := f.enrol(t, token).Secret
+	enrolled := f.confirmEnrolment(t, token, lostSecret)
+	if enrolled.Session == nil || len(enrolled.RecoveryCodes) != 10 {
+		t.Fatalf("the enrolment answered %+v, want a session and ten codes", enrolled)
+	}
+	oldCodes, access := enrolled.RecoveryCodes, enrolled.Session.AccessToken
+
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/auth/step-up", access, ports.MfaCodeOnlyRequest{Code: oldCodes[0]})
+	f.wantStatus(t, "a step-up with a recovery code", r, http.StatusOK)
+	stepped := decodeInto[ports.StepUpResponse](t, r.body).AccessToken
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/auth/step-up", stepped, ports.MfaCodeOnlyRequest{Code: oldCodes[0]}); r.status != http.StatusForbidden || errCodeOf(r) != ports.ErrCodeMfaCodeInvalid {
+		t.Fatalf("the spent recovery code again: %d %s, want 403 mfa_code_invalid", r.status, r.body)
+	}
+
+	en := f.authedJSON(t, http.MethodPost, "/api/v1/auth/me/mfa/enrolment", stepped, nil)
+	f.wantStatus(t, "replacing the authenticator after a recovery-code step-up", en, http.StatusOK)
+	newSecret := decodeInto[ports.MfaSecretResponse](t, en.body).Secret
+	c := f.authedJSON(t, http.MethodPost, "/api/v1/auth/me/mfa/enrolment/confirmation", stepped,
+		ports.MfaCodeOnlyRequest{Code: totpAt(t, newSecret, time.Now())})
+	f.wantStatus(t, "the replacement's confirmation", c, http.StatusOK)
+	newCodes := decodeInto[ports.RecoveryCodesResponse](t, c.body).RecoveryCodes
+	if len(newCodes) != 10 {
+		t.Fatalf("%d new recovery codes, want 10", len(newCodes))
+	}
+
+	token = f.mfaChallenge(t, staff.email, staff.password, ports.ErrCodeMfaRequired)
+	next := time.Now().Add(30 * time.Second) // the confirmation spent the current step
+	for what, code := range map[string]string{"the lost authenticator": totpAt(t, lostSecret, next), "an old recovery code": oldCodes[1]} {
+		if r := f.postJSON(t, "/api/v1/auth/login/mfa", ports.MfaCodeRequest{MfaToken: token, Code: code}); r.status != http.StatusUnauthorized || errCodeOf(r) != ports.ErrCodeMfaCodeInvalid {
+			t.Fatalf("%s at sign-in: %d %s, want 401 mfa_code_invalid", what, r.status, r.body)
+		}
+	}
+	r = f.postJSON(t, "/api/v1/auth/login/mfa", ports.MfaCodeRequest{MfaToken: token, Code: totpAt(t, newSecret, next)})
+	f.wantStatus(t, "the new authenticator at sign-in", r, http.StatusOK)
+	wantSecondFactorSession(t, decodeInto[ports.LoginResponse](t, r.body))
+}
+
 // Review sec2 I-2: self enrolment is offered only to staff replacing a factor they hold; nothing in
 // optional mode enrols an unenrolled person, and a company member is never offered it.
 func TestE2E_MeMfaEnrolment_NotOfferedWithoutAHeldFactor(t *testing.T) {

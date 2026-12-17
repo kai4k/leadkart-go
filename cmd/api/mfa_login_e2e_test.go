@@ -8,6 +8,7 @@ import (
 	"encoding/base32"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -310,6 +311,28 @@ func TestE2E_Login_MfaThenCompanyChoice(t *testing.T) {
 	r = f.postJSON(t, "/api/v1/auth/login/company", ports.CompanyChoiceRequest{CompanyChoiceToken: choice.CompanyChoiceToken, MembershipID: two.person.membershipID})
 	f.wantStatus(t, "choose zeta", r, http.StatusOK)
 	wantSecondFactorSession(t, decodeInto[ports.LoginResponse](t, r.body))
+}
+
+// Review sec2 M-8 (round 2 item 6): a challenge is used once on the multi-company path too. Its right
+// code opens no session there (it answers the company choice), yet a second good code on the same
+// challenge (the authenticator's next step) is refused as a spent challenge and mints no second choice.
+func TestE2E_Login_AMultiCompanyChallengeIsUsedOnce(t *testing.T) {
+	f, w := mfaFixture(t, config.StaffMfaOptional)
+	two := f.activeInTwo(t)
+	secret := seedFactor(t, w, two.person.personID)
+	token := f.mfaChallenge(t, two.person.email, two.person.password, ports.ErrCodeMfaRequired)
+	r := f.postJSON(t, "/api/v1/auth/login/mfa", ports.MfaCodeRequest{MfaToken: token, Code: totpAt(t, secret, time.Now())})
+	if r.status != http.StatusForbidden || errCodeOf(r) != ports.ErrCodeCompanyChoiceRequired {
+		t.Fatalf("the first code: %d %s, want 403 company_choice_required", r.status, r.body)
+	}
+
+	r = f.postJSON(t, "/api/v1/auth/login/mfa", ports.MfaCodeRequest{MfaToken: token, Code: totpAt(t, secret, time.Now().Add(30*time.Second))})
+	if r.status != http.StatusUnauthorized || errCodeOf(r) != ports.ErrCodeMfaChallengeExpired {
+		t.Fatalf("a second good code on the spent challenge: %d %s, want 401 mfa_challenge_expired", r.status, r.body)
+	}
+	if strings.Contains(string(r.body), "company_choice_token") {
+		t.Fatalf("the spent challenge minted another company choice: %s", r.body)
+	}
 }
 
 func TestE2E_Login_OptionalModeAsksOnlyEnrolled(t *testing.T) {
