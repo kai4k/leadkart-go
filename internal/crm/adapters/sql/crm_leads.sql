@@ -489,23 +489,28 @@ CROSS  JOIN LATERAL (SELECT ld.id
                      LIMIT  sqlc.arg('row_limit')::int) l
 LIMIT  sqlc.arg('row_limit')::int;
 
--- name: SearchLeadIDsByGSTIN :many
--- Leads with exactly this GSTIN (upper-cased and trimmed by the caller as the key is), ids only. Served by
--- idx_crm_leads_tenant_gstin_key.
-SELECT id
-FROM   crm.crm_leads
-WHERE  tenant_id = $1
-  AND  gstin_key = sqlc.arg('gstin')::text
-ORDER  BY id
-LIMIT  sqlc.arg('row_limit')::int;
 
--- name: SearchLeadIDsByGSTINAssignedTo :many
--- SearchLeadIDsByGSTIN inside a restricted lead scope: the same exact key, then the member filter (a GSTIN
--- names a few leads at most, so the key's own rows are the whole read).
+
+-- name: SearchLeadIDsByNameUnassigned :many
+-- SearchLeadIDsByName over the unassigned pool, for a lead scope that sees it: the same name-key range
+-- behind the (company, no assignee) prefix of idx_crm_leads_tenant_assignee_name_key_id (NULL is a key value
+-- of a btree), so the read touches only pool matches.
 SELECT id
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
-  AND  gstin_key = sqlc.arg('gstin')::text
-  AND  assignee_membership_id = ANY(sqlc.arg('assignees')::uuid[])
-ORDER  BY id
+  AND  assignee_membership_id IS NULL
+  AND  contact_name_key >= lower(sqlc.arg('name_prefix')::text)
+  AND  contact_name_key <  (lower(sqlc.arg('name_prefix')::text) || chr(1114111))
+ORDER  BY contact_name_key, id
+LIMIT  sqlc.arg('row_limit')::int;
+
+-- name: SearchLeadIDsByPhoneUnassigned :many
+-- SearchLeadIDsByPhone over the unassigned pool (see SearchLeadIDsByNameUnassigned).
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  assignee_membership_id IS NULL
+  AND  phone_key >= sqlc.arg('digits')::text
+  AND  phone_key <  (sqlc.arg('digits')::text || chr(1114111))
+ORDER  BY phone_key, id
 LIMIT  sqlc.arg('row_limit')::int;

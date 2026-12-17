@@ -33,11 +33,11 @@ type LeadContactReader interface {
 	Contacts(ctx context.Context, tenantID tenancy.ID, leadIDs []string) (map[string]leadcontact.Contact, error)
 }
 
-// LeadSearcher finds leads by name or phone, ids only, over the company (the follow-ups read applies the
-// caller's lead scope itself).
+// LeadSearcher finds leads by name or phone, ids only, inside the caller's lead scope (nil = the company; the
+// members of the scope and the unassigned-pool entry otherwise), so the cap counts only what the caller may see.
 type LeadSearcher interface {
-	SearchByName(ctx context.Context, tenantID tenancy.ID, query string, limit int) ([]string, error)
-	SearchByPhone(ctx context.Context, tenantID tenancy.ID, query string, limit int) ([]string, error)
+	FindByName(ctx context.Context, tenantID tenancy.ID, query string, scope []string, limit int) ([]string, error)
+	FindByPhone(ctx context.Context, tenantID tenancy.ID, query string, scope []string, limit int) ([]string, error)
 }
 
 // The due buckets of the worklist, on the company's business day.
@@ -134,6 +134,9 @@ func (h ListFollowUpsHandler) owners(ctx context.Context, q ListFollowUpsQuery, 
 	}
 	slices.Sort(owners)
 	f.Owners = slices.Compact(owners)
+	if f.Owners == nil {
+		f.Owners = []string{} // a team of nobody: an empty page, never "filter off"
+	}
 	return nil
 }
 
@@ -181,7 +184,7 @@ func (h ListFollowUpsHandler) leads(ctx context.Context, q ListFollowUpsQuery) (
 	for _, s := range []struct {
 		text string
 		find func(context.Context, tenancy.ID, string, int) ([]string, error)
-	}{{q.Name, h.searchName}, {q.Phone, h.searchPhone}} {
+	}{{q.Name, h.searchName(q.LeadScope)}, {q.Phone, h.searchPhone(q.LeadScope)}} {
 		if s.text == "" {
 			continue
 		}
@@ -247,10 +250,15 @@ func latest(a *time.Time, b time.Time) *time.Time {
 	return &b
 }
 
-func (h ListFollowUpsHandler) searchName(ctx context.Context, t tenancy.ID, q string, limit int) ([]string, error) {
-	return h.search.SearchByName(ctx, t, q, limit)
+// searchName and searchPhone bind the caller's lead scope to the search.
+func (h ListFollowUpsHandler) searchName(scope []string) func(context.Context, tenancy.ID, string, int) ([]string, error) {
+	return func(ctx context.Context, t tenancy.ID, q string, limit int) ([]string, error) {
+		return h.search.FindByName(ctx, t, q, scope, limit)
+	}
 }
 
-func (h ListFollowUpsHandler) searchPhone(ctx context.Context, t tenancy.ID, q string, limit int) ([]string, error) {
-	return h.search.SearchByPhone(ctx, t, q, limit)
+func (h ListFollowUpsHandler) searchPhone(scope []string) func(context.Context, tenancy.ID, string, int) ([]string, error) {
+	return func(ctx context.Context, t tenancy.ID, q string, limit int) ([]string, error) {
+		return h.search.FindByPhone(ctx, t, q, scope, limit)
+	}
 }

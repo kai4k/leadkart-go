@@ -1145,87 +1145,6 @@ func (q *Queries) RecomputeLeadNextFollowUp(ctx context.Context, arg RecomputeLe
 	return err
 }
 
-const searchLeadIDsByGSTIN = `-- name: SearchLeadIDsByGSTIN :many
-SELECT id
-FROM   crm.crm_leads
-WHERE  tenant_id = $1
-  AND  gstin_key = $2::text
-ORDER  BY id
-LIMIT  $3::int
-`
-
-type SearchLeadIDsByGSTINParams struct {
-	TenantID pgtype.UUID
-	Gstin    string
-	RowLimit int32
-}
-
-// Leads with exactly this GSTIN (upper-cased and trimmed by the caller as the key is), ids only. Served by
-// idx_crm_leads_tenant_gstin_key.
-func (q *Queries) SearchLeadIDsByGSTIN(ctx context.Context, arg SearchLeadIDsByGSTINParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, searchLeadIDsByGSTIN, arg.TenantID, arg.Gstin, arg.RowLimit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []pgtype.UUID
-	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const searchLeadIDsByGSTINAssignedTo = `-- name: SearchLeadIDsByGSTINAssignedTo :many
-SELECT id
-FROM   crm.crm_leads
-WHERE  tenant_id = $1::uuid
-  AND  gstin_key = $2::text
-  AND  assignee_membership_id = ANY($3::uuid[])
-ORDER  BY id
-LIMIT  $4::int
-`
-
-type SearchLeadIDsByGSTINAssignedToParams struct {
-	TenantID  pgtype.UUID
-	Gstin     string
-	Assignees []pgtype.UUID
-	RowLimit  int32
-}
-
-// SearchLeadIDsByGSTIN inside a restricted lead scope: the same exact key, then the member filter (a GSTIN
-// names a few leads at most, so the key's own rows are the whole read).
-func (q *Queries) SearchLeadIDsByGSTINAssignedTo(ctx context.Context, arg SearchLeadIDsByGSTINAssignedToParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, searchLeadIDsByGSTINAssignedTo,
-		arg.TenantID,
-		arg.Gstin,
-		arg.Assignees,
-		arg.RowLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []pgtype.UUID
-	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const searchLeadIDsByName = `-- name: SearchLeadIDsByName :many
 SELECT id
 FROM   crm.crm_leads
@@ -1326,6 +1245,46 @@ func (q *Queries) SearchLeadIDsByNameAssignedTo(ctx context.Context, arg SearchL
 	return items, nil
 }
 
+const searchLeadIDsByNameUnassigned = `-- name: SearchLeadIDsByNameUnassigned :many
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1::uuid
+  AND  assignee_membership_id IS NULL
+  AND  contact_name_key >= lower($2::text)
+  AND  contact_name_key <  (lower($2::text) || chr(1114111))
+ORDER  BY contact_name_key, id
+LIMIT  $3::int
+`
+
+type SearchLeadIDsByNameUnassignedParams struct {
+	TenantID   pgtype.UUID
+	NamePrefix string
+	RowLimit   int32
+}
+
+// SearchLeadIDsByName over the unassigned pool, for a lead scope that sees it: the same name-key range
+// behind the (company, no assignee) prefix of idx_crm_leads_tenant_assignee_name_key_id (NULL is a key value
+// of a btree), so the read touches only pool matches.
+func (q *Queries) SearchLeadIDsByNameUnassigned(ctx context.Context, arg SearchLeadIDsByNameUnassignedParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, searchLeadIDsByNameUnassigned, arg.TenantID, arg.NamePrefix, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const searchLeadIDsByPhone = `-- name: SearchLeadIDsByPhone :many
 SELECT id
 FROM   crm.crm_leads
@@ -1397,6 +1356,44 @@ func (q *Queries) SearchLeadIDsByPhoneAssignedTo(ctx context.Context, arg Search
 		arg.Digits,
 		arg.RowLimit,
 	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchLeadIDsByPhoneUnassigned = `-- name: SearchLeadIDsByPhoneUnassigned :many
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1::uuid
+  AND  assignee_membership_id IS NULL
+  AND  phone_key >= $2::text
+  AND  phone_key <  ($2::text || chr(1114111))
+ORDER  BY phone_key, id
+LIMIT  $3::int
+`
+
+type SearchLeadIDsByPhoneUnassignedParams struct {
+	TenantID pgtype.UUID
+	Digits   string
+	RowLimit int32
+}
+
+// SearchLeadIDsByPhone over the unassigned pool (see SearchLeadIDsByNameUnassigned).
+func (q *Queries) SearchLeadIDsByPhoneUnassigned(ctx context.Context, arg SearchLeadIDsByPhoneUnassignedParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, searchLeadIDsByPhoneUnassigned, arg.TenantID, arg.Digits, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}

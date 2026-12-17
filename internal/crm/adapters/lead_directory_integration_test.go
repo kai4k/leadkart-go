@@ -11,6 +11,7 @@ package adapters_test
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"strconv"
 	"testing"
@@ -156,6 +157,11 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 		       '+9197' || lpad(g::text, 8, '0'), md5('dm' || (g % 300))::uuid, now() - (g || ' minutes')::interval
 		FROM generate_series(1, 300000) g`)
 	require.NoError(t, err)
+	// and company 0's unassigned pool: 5,000 leads no member holds, so the pool searches are priced on a real pool
+	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at)
+		SELECT gen_random_uuid(), md5('dt0')::uuid, 'new', 'warm', 'Pool ' || md5(g::text), '+9196' || lpad(g::text, 8, '0'), now() - (g || ' seconds')::interval
+		FROM generate_series(1, 5000) g`)
+	require.NoError(t, err)
 	// beside the long tail of one-lead companies (crmTail), which also gathers the statistics
 	pgtest.SeedTail(t, owner, tail, "crm.crm_leads")
 	var tenantID uuid.UUID
@@ -185,8 +191,8 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 	scoped := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByNameAssignedTo")
 	phone := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByPhone")
 	phoneScoped := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByPhoneAssignedTo")
-	gstin := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByGSTIN")
-	gstinScoped := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByGSTINAssignedTo")
+	namePool := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByNameUnassigned")
+	phonePool := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByPhoneUnassigned")
 	// who holds leads (the sales targets' people): one probe per member of an index that starts
 	// with (tenant, assignee); every such index answers it alike
 	owners := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListMembersHoldingLeads")
@@ -249,8 +255,8 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 		{"phone search, exact", phone, phone.Args(t, []any{tenantID}, map[string]any{"digits": "9700001234", "row_limit": 2001}), []string{"idx_crm_leads_tenant_phone_key"}, nil},
 		{"phone search, prefix", phone, phone.Args(t, []any{tenantID}, map[string]any{"digits": "97000", "row_limit": 2001}), []string{"idx_crm_leads_tenant_phone_key"}, nil},
 		{"phone search, team scope", phoneScoped, phoneScoped.Args(t, nil, map[string]any{"tenant_id": tenantID, "assignees": team, "digits": "97000", "row_limit": 2001}), []string{"idx_crm_leads_tenant_assignee_phone_key"}, perMemberOn("idx_crm_leads_tenant_assignee_phone_key", true)},
-		{"gstin search", gstin, gstin.Args(t, []any{tenantID}, map[string]any{"gstin": "23ABCDE1234F1Z5", "row_limit": 2001}), []string{"idx_crm_leads_tenant_gstin_key"}, nil},
-		{"gstin search, team scope", gstinScoped, gstinScoped.Args(t, nil, map[string]any{"tenant_id": tenantID, "assignees": team, "gstin": "23ABCDE1234F1Z5", "row_limit": 2001}), []string{"idx_crm_leads_tenant_gstin_key"}, nil},
+		{"search, the pool", namePool, namePool.Args(t, nil, map[string]any{"tenant_id": tenantID, "name_prefix": "Pool A", "row_limit": 2001}), []string{"idx_crm_leads_pool_name_key_id"}, nil},
+		{"phone search, the pool", phonePool, phonePool.Args(t, nil, map[string]any{"tenant_id": tenantID, "digits": "96000", "row_limit": 2001}), []string{"idx_crm_leads_pool_phone_key"}, nil},
 		{"lead owners of a team", owners, owners.Args(t, nil, map[string]any{"tenant_id": tenantID, "member_ids": team}), byAssignee, nil},
 	}
 	for _, tc := range cases {
@@ -275,9 +281,8 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 	}
 }
 
-// A phone is found by its whole number or its first digits, however it is typed; a GSTIN only by all of it
-// (case and spaces aside); a lead of another company or outside the scope never.
-func TestLeadDirectory_PhoneAndGSTINSearch(t *testing.T) {
+// A phone is found by its whole number or its first digits, however it is typed; a lead of another company or outside the scope never.
+func TestLeadDirectory_PhoneSearch(t *testing.T) {
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)
@@ -318,14 +323,49 @@ func TestLeadDirectory_PhoneAndGSTINSearch(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{mine.String()}, scoped, "inside the rep's scope only")
 
-	byGSTIN, err := dir.SearchByGSTIN(tctx, tenancy.ID(tid), " 23abcde1234f1z5 ", 10)
-	require.NoError(t, err)
-	require.Len(t, byGSTIN, 2, "exact, case and spaces aside, own company only")
-	require.Contains(t, byGSTIN, mine.String())
-	none, err := dir.SearchByGSTIN(tctx, tenancy.ID(tid), "23ABCDE1234F1Z", 10)
-	require.NoError(t, err)
-	require.Empty(t, none, "a GSTIN is found by all of it, never by its start")
-	scopedG, err := dir.SearchByGSTINAssignedTo(tctx, tenancy.ID(tid), "23ABCDE1234F1Z5", []string{rep}, 10)
-	require.NoError(t, err)
-	require.Equal(t, []string{mine.String()}, scopedG)
+}
+
+// A scoped search finds only the scope's leads (its members' and, when the scope names it, the pool), by name and by
+// phone, and its cap counts only those: a company full of the same name never makes a rep's search too broad.
+func TestLeadDirectory_ScopedSearchCountsOnlyTheScope(t *testing.T) {
+	pool := crmRepoFixture(t)
+	ctx := t.Context()
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewCrmLeadRepository(pool, tx)
+	dir := adapters.NewLeadDirectory(pool, tx)
+	tid := tenant.ID(ids.NewV7().String())
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	actor, rep, other := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	n := 0
+	add := func(name, assignee string) crmlead.ID {
+		n++
+		phone := fmt.Sprintf("+9198765%05d", n)
+		l, err := crmlead.New(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: name, PhoneE164: phone, City: "Indore", Pincode: "452001"}, actor, now)
+		require.NoError(t, err)
+		if assignee != "" {
+			require.NoError(t, l.Assign(assignee, actor, "", now))
+		}
+		require.NoError(t, repo.Add(withTenantCtxFromString(ctx, tid.String()), l))
+		return l.ID()
+	}
+	mine, pooled := add("Sharma Mine", rep), add("Sharma Pool", "")
+	for range 6 {
+		add("Sharma Theirs", other)
+	}
+	tctx := tenancy.WithID(ctx, tenancy.ID(tid.String()))
+	find := func(by func(context.Context, tenancy.ID, string, []string, int) ([]string, error), text string, scope []string, limit int) []string {
+		out, err := by(tctx, tenancy.ID(tid), text, scope, limit)
+		require.NoError(t, err)
+		return out
+	}
+	for name, by := range map[string]struct {
+		fn   func(context.Context, tenancy.ID, string, []string, int) ([]string, error)
+		text string
+	}{"name": {dir.FindByName, "sharma"}, "phone": {dir.FindByPhone, "98765"}} {
+		require.Len(t, find(by.fn, by.text, nil, 20), 8, "%s: no scope is the company", name)
+		require.Equal(t, []string{mine.String()}, find(by.fn, by.text, []string{rep}, 20), "%s: the rep's own book only", name)
+		require.ElementsMatch(t, []string{mine.String(), pooled.String()}, find(by.fn, by.text, []string{rep, crmlead.UnassignedPool}, 20), "%s: and the pool when the scope has it", name)
+		require.Empty(t, find(by.fn, by.text, []string{}, 20), "%s: an empty scope finds nothing", name)
+		require.Len(t, find(by.fn, by.text, []string{rep, crmlead.UnassignedPool}, 3), 2, "%s: the cap counts only what the scope sees", name)
+	}
 }

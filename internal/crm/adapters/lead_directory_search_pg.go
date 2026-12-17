@@ -13,6 +13,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/crm/app/query"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 )
 
 // leadIDSearch runs one id-only lead search statement in the tenant's transaction.
@@ -86,26 +88,58 @@ func (d *LeadDirectory) SearchByPhoneAssignedTo(ctx context.Context, tenantID te
 	})
 }
 
-// SearchByGSTIN satisfies the consumers' lead-contact ports: the ids of the tenant's leads with exactly this
-// GSTIN (case and surrounding spaces ignored); a blank query finds nothing.
-func (d *LeadDirectory) SearchByGSTIN(ctx context.Context, tenantID tenancy.ID, query string, limit int) ([]string, error) {
-	key := strings.ToUpper(strings.TrimSpace(query))
-	if key == "" {
-		return []string{}, nil
+// poolEntry reports whether a lead scope names the unassigned pool, and the members without that entry.
+func poolEntry(scope []string) (members []string, pool bool) {
+	for _, s := range scope {
+		if s == crmlead.UnassignedPool {
+			pool = true
+			continue
+		}
+		members = append(members, s)
 	}
-	return d.searchIDs(ctx, tenantID, "gstin", func(ctx context.Context, q *db.Queries, tid pgtype.UUID) ([]pgtype.UUID, error) {
-		return q.SearchLeadIDsByGSTIN(ctx, db.SearchLeadIDsByGSTINParams{TenantID: tid, Gstin: key, RowLimit: int32(limit)}) //nolint:gosec // as above
-	})
+	return members, pool
 }
 
-// SearchByGSTINAssignedTo is SearchByGSTIN inside a restricted lead scope.
-func (d *LeadDirectory) SearchByGSTINAssignedTo(ctx context.Context, tenantID tenancy.ID, query string, assignees []string, limit int) ([]string, error) {
-	key := strings.ToUpper(strings.TrimSpace(query))
-	members, err := memberUUIDs(assignees)
-	if err != nil || key == "" || len(members) == 0 {
+var _ query.LeadSearcher = (*LeadDirectory)(nil)
+
+// FindByName satisfies [query.LeadSearcher]: the company's leads whose name starts with the text (a nil scope), or
+// those inside the lead scope: the members' leads and, when the scope names it, the unassigned pool. The cap
+// counts only what the scope sees.
+func (d *LeadDirectory) FindByName(ctx context.Context, tenantID tenancy.ID, text string, scope []string, limit int) ([]string, error) {
+	if scope == nil {
+		return d.SearchByName(ctx, tenantID, text, limit)
+	}
+	prefix := strings.TrimSpace(text)
+	if prefix == "" {
+		return []string{}, nil
+	}
+	members, pool := poolEntry(scope)
+	out, err := d.SearchByNameAssignedTo(ctx, tenantID, prefix, members, limit)
+	if err != nil || !pool {
+		return out, err
+	}
+	pooled, err := d.searchIDs(ctx, tenantID, "pool name", func(ctx context.Context, q *db.Queries, tid pgtype.UUID) ([]pgtype.UUID, error) {
+		return q.SearchLeadIDsByNameUnassigned(ctx, db.SearchLeadIDsByNameUnassignedParams{TenantID: tid, NamePrefix: prefix, RowLimit: int32(limit)}) //nolint:gosec // the caller's cap, a few thousand at most
+	})
+	return append(out, pooled...), err
+}
+
+// FindByPhone is [LeadDirectory.FindByName] for a phone prefix.
+func (d *LeadDirectory) FindByPhone(ctx context.Context, tenantID tenancy.ID, text string, scope []string, limit int) ([]string, error) {
+	if scope == nil {
+		return d.SearchByPhone(ctx, tenantID, text, limit)
+	}
+	digits, err := phoneDigits(text)
+	if err != nil || digits == "" {
 		return []string{}, err
 	}
-	return d.searchIDs(ctx, tenantID, "scoped gstin", func(ctx context.Context, q *db.Queries, tid pgtype.UUID) ([]pgtype.UUID, error) {
-		return q.SearchLeadIDsByGSTINAssignedTo(ctx, db.SearchLeadIDsByGSTINAssignedToParams{TenantID: tid, Gstin: key, Assignees: members, RowLimit: int32(limit)}) //nolint:gosec // as above
+	members, pool := poolEntry(scope)
+	out, err := d.SearchByPhoneAssignedTo(ctx, tenantID, digits, members, limit)
+	if err != nil || !pool {
+		return out, err
+	}
+	pooled, err := d.searchIDs(ctx, tenantID, "pool phone", func(ctx context.Context, q *db.Queries, tid pgtype.UUID) ([]pgtype.UUID, error) {
+		return q.SearchLeadIDsByPhoneUnassigned(ctx, db.SearchLeadIDsByPhoneUnassignedParams{TenantID: tid, Digits: digits, RowLimit: int32(limit)}) //nolint:gosec // as above
 	})
+	return append(out, pooled...), err
 }

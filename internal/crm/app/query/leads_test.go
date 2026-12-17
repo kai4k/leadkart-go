@@ -176,3 +176,17 @@ func TestListLeads_PoolOnlyForTheUnassignedReader(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, plain.Items)
 }
+
+// A `team` with nobody under them (a stale id, another company's) is an empty page, never the caller's whole scope.
+func TestListLeads_ATeamOfNobodyIsAnEmptyPage(t *testing.T) {
+	t.Parallel()
+	repo := crmleadtest.NewFakeRepository()
+	assignedLead(t, repo, "Some lead", "01923400-0000-7000-8000-cccccccc00b1", pinnedNow())
+	h := listHandler(repo, fakeTeam{under: map[string][]string{}})
+
+	got, err := h.Handle(t.Context(), query.ListLeadsQuery{TenantID: testTenantID, Scope: leadscope.All(),
+		Owners: listquery.OwnerQuery{Team: "01923400-0000-7000-8000-cccccccc00ff"}})
+	require.NoError(t, err)
+	require.Empty(t, got.Items)
+	require.NotNil(t, got.Items, "an empty page is [], never null")
+}

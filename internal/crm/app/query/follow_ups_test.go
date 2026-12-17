@@ -229,3 +229,37 @@ func TestGetFollowUp_OutsideTheCallersScopeIsNotFound(t *testing.T) {
 		t.Fatalf("a lead inside the scope: %v", err)
 	}
 }
+
+// A `team` with nobody under them is an empty page, never the caller's whole scope (ADR 0089 section 6).
+func TestListFollowUps_ATeamOfNobodyIsAnEmptyPage(t *testing.T) {
+	t.Parallel()
+	reminders := remindertest.NewFakeRepository()
+	seedReminder(t, reminders, assigneeA, pinnedNow().Add(time.Hour))
+	h := querytest.FollowUpsWith(reminders, pinnedNow(), nil, nil, querytest.Team(map[string][]string{assigneeB: {}}))
+	page, err := h.Handle(t.Context(), query.ListFollowUpsQuery{TenantID: testTenantID, Sort: asc(), Owners: listquery.OwnerQuery{Team: "01923400-0000-7000-8000-aaaaaaaa00ff"}})
+	if err != nil || len(page.Items) != 0 {
+		t.Fatalf("a team of nobody = %d rows, %v; want an empty page", len(page.Items), err)
+	}
+}
+
+// A name search looks inside the caller's lead scope: a rep's own three Sharmas are an answer, not "too broad", and
+// the refusal never counts leads the caller may not see.
+func TestListFollowUps_ASearchCountsOnlyTheScope(t *testing.T) {
+	t.Parallel()
+	reminders := remindertest.NewFakeRepository()
+	names, assignee := map[string]string{}, map[string]string{}
+	for i := range query.MaxSearchedLeads + 20 {
+		id := ids.NewV7().String()
+		names[id], assignee[id] = "Sharma "+id, assigneeB
+		if i < 3 {
+			assignee[id] = assigneeA
+		}
+	}
+	h := querytest.FollowUpsWith(reminders, pinnedNow(), nil, querytest.Leads{Names: names, Assignee: assignee}, nil)
+	if _, err := h.Handle(t.Context(), query.ListFollowUpsQuery{TenantID: testTenantID, Sort: asc(), Name: "sharma", LeadScope: []string{assigneeA}}); err != nil {
+		t.Fatalf("a rep with 3 Sharmas: %v, want an answer", err)
+	}
+	if _, err := h.Handle(t.Context(), query.ListFollowUpsQuery{TenantID: testTenantID, Sort: asc(), Name: "sharma"}); !errors.Is(err, query.ErrSearchTooBroad) {
+		t.Fatalf("the unscoped caller: %v, want ErrSearchTooBroad", err)
+	}
+}

@@ -267,6 +267,9 @@ func (h ListLeadsHandler) Handle(ctx context.Context, q ListLeadsQuery) (paginat
 			requested = append(requested, n.ID)
 		}
 	}
+	if q.Owners.Team != "" && len(requested) == 0 && !q.Owners.Unassigned {
+		return pagination.Page[LeadView]{Items: []LeadView{}}, nil // a team of nobody asks for nobody: an empty page, never the whole scope
+	}
 	members, pool, restricted := q.Scope.Narrow(requested, q.Owners.Unassigned)
 	if len(requested) == 0 && !q.Owners.Unassigned {
 		pool = restricted && q.Scope.SeesUnassigned()
