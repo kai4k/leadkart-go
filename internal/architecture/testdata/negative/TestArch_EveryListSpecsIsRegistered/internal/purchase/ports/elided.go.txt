@@ -1,0 +1,6 @@
+package ports
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// Specs whose type is elided inside a map of slices of pointers: flagged.
+var byView = map[string][]*listquery.ListSpec{"open": {{Key: "purchase.open"}}}

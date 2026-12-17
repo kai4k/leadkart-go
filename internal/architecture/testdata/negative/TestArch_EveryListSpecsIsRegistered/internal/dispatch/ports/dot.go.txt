@@ -1,0 +1,9 @@
+package ports
+
+import . "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// A literal through a dot import: flagged.
+func dispatchSpec() *ListSpec { return &ListSpec{Key: "dispatch.hidden"} }
+
+// A Seal call through a dot import: flagged.
+func sealDispatch() error { return Seal(dispatchSpec()) }

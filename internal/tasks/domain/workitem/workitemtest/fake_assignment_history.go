@@ -44,5 +44,5 @@ func (r *FakeRepository) ListByWorkItem(_ context.Context, _ tenant.ID, id worki
 	}
 	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), func(a workitem.Assignment) pagination.Cursor {
 		return pagination.Cursor{SortValue: a.At, ID: a.ID}
-	}), nil
+	})
 }

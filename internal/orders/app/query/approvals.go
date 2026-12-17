@@ -201,7 +201,7 @@ func (h ApprovalReads) list(ctx context.Context, q ListApprovalsQuery) (paginati
 	}
 	return pagination.BuildPage(views, size, func(v ApprovalView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
-	}), nil
+	})
 }
 
 // GetApprovalQuery selects one request.
@@ -456,7 +456,7 @@ func (h ListWriteOffsByOrderHandler) Handle(ctx context.Context, q ListWriteOffs
 	}
 	return pagination.BuildPage(out, size, func(v WriteOffView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.IssuedAt, ID: v.ID}
-	}), nil
+	})
 }
 
 // policy reads the company's commerce policy from Orders' replica.

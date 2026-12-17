@@ -55,6 +55,7 @@ var kernelLeaves = map[string]string{
 	"refdata/pincode": "the pincode table",
 	"leadcontact":     "the Contact value Orders, Dispatch and Home read (its ports moved to their consumers)",
 	"settlement":      "the oldest-first settlement rule and the apply-credit refusal vocabulary; Orders and Purchase",
+	"listquery":       "list query grammar: sort, multi-value, ranges, search (ADR 0089)",
 }
 
 // kernelProtocols are shared algorithms co-owned by the modules named.

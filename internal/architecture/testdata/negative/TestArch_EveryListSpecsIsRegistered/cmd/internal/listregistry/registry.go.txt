@@ -1,0 +1,22 @@
+package listregistry
+
+import (
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
+	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
+	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
+)
+
+// The registry file holds the web-only lists: allowed.
+var webOnly = []*listquery.ListSpec{{Key: "targets.targets"}}
+
+// The registry file declares and seals specs: allowed, the one place Seal is named.
+var registered []*listquery.ListSpec
+
+func seal() error { return listquery.Seal(webOnly[0]) }
+
+var sealOne = listquery.Seal
+
+func all() []*listquery.ListSpec {
+	return append(append(crmports.ListSpecs(), platformports.ListSpecs()...), inventoryports.ListSpecs()...)
+}

@@ -1,0 +1,6 @@
+package query
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// A pointer to a spec literal in a query package: flagged.
+func spec() *listquery.ListSpec { return &listquery.ListSpec{Key: "platform.hidden"} }

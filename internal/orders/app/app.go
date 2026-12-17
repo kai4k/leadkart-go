@@ -43,6 +43,8 @@ type Commands struct {
 	// customer's open bills. Both are money writes under the customer's money lock.
 	RecordReceipt command.RecordReceiptHandler
 	ApplyCredit   command.ApplyCreditHandler
+	// ApplyImportCredits applies an import's credits oldest first for every customer, one transaction per customer.
+	ApplyImportCredits command.ApplyImportCreditsHandler
 	// ReverseCreditApplication undoes an application of credit with a reversing entry; CancelReceipt cancels a receipt
 	// entered by mistake, with the person's choice for its order (the order applies it by event); RefundAdvance pays
 	// money on a receipt's account back (RFD-0001) and ReverseAdvanceRefund undoes one. All are money writes under the
@@ -141,6 +143,8 @@ type Queries struct {
 	// GetCustomerCredits is what stands to a customer's credit, oldest first (apply credit plan 2 T14).
 	ListCreditApplications query.ListCreditApplicationsHandler
 	GetCustomerCredits     query.GetCustomerCreditsHandler
+	// ImportCreditPreview is an import's credits proposed oldest first per customer (apply credit 3).
+	ImportCreditPreview query.ImportCreditPreviewHandler
 	// ListWriteOffsByOrder is an order's write-offs, oldest first.
 	ListWriteOffsByOrder query.ListWriteOffsByOrderHandler
 	// ListReceivables is what customers owe, oldest due date first; GetReceivable is one invoice's

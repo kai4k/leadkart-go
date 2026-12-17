@@ -1,0 +1,42 @@
+# The fixture TestListSpecs_MatchOpenAPISortEnums checks a demo list spec against: a list operation in
+# the one shape ADR 0089 §1 requires (sort schema allOf ListSort + enum, default beside it; 400 ListQueryRefused).
+openapi: 3.1.0
+info: { title: list spec fixture, version: '0' }
+x-web-only-lists: [demo.web]
+paths:
+  /api/v1/demo/items:
+    parameters:
+      - { name: created_to, in: query, schema: { type: string, format: date } }
+    get:
+      x-list-key: demo.items
+      parameters:
+        - { $ref: '#/components/parameters/Stage' }
+        - { name: created_from, in: query, schema: { type: string, format: date } }
+        - name: sort
+          in: query
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['created:desc', 'name:asc']
+            default: 'created:desc'
+          x-view-sorts:
+            archived: ['created:desc']
+      responses:
+        '200': { description: ok }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+    post:
+      responses:
+        '201': { description: created }
+components:
+  parameters:
+    Stage:
+      name: stage
+      in: query
+      schema: { type: array, items: { type: string } }
+  responses:
+    ListQueryRefused:
+      description: A list query the shared grammar refused.
+  schemas:
+    ListSort:
+      type: string
+      pattern: '^[a-z][a-z0-9_]*(:(asc|desc))?$'

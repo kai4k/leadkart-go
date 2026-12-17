@@ -1,0 +1,3 @@
+# a paged handler and a module's zero-parameter list declarations are not unbounded handlers
+internal/demo/ports/http.go:handleListPagedThings
+internal/demo/ports/http.go:ListSpecs

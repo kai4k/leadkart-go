@@ -1,0 +1,11 @@
+package ports
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// A local alias outside listspecs.go: the alias is flagged, and so is every spec built or declared
+// through it.
+type spec = listquery.ListSpec
+
+var hidden spec
+
+func aliased() *spec { return &spec{Key: "purchase.aliased"} }

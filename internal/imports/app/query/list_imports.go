@@ -79,5 +79,5 @@ func (h ListImportsHandler) Handle(ctx context.Context, q ListImportsQuery) (pag
 	}
 	return pagination.BuildPage(views, size, func(v ImportView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.StartedAt, ID: v.ID}
-	}), nil
+	})
 }

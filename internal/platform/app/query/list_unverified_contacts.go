@@ -74,7 +74,7 @@ func (h ListUnverifiedContactsHandler) Handle(
 			SortValue: parseSortValue(v.CreatedAt),
 			ID:        v.ID,
 		}
-	}), nil
+	})
 }
 
 // parseSortValue inverts the reader-side RFC3339Nano serialisation. Returns

@@ -47,5 +47,5 @@ func (r *FakeRepository) ListByLead(_ context.Context, _ tenant.ID, leadID crmle
 	}
 	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), func(a reminder.Assignment) pagination.Cursor {
 		return pagination.Cursor{SortValue: a.At, ID: a.ID}
-	}), nil
+	})
 }

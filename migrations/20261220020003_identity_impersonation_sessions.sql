@@ -11,7 +11,7 @@
 -- event of a session the process ends itself still names it), the start and the expiry. An end never
 -- deletes the row: it sets ended_at and end_reason, once (the UPDATE is guarded by ended_at IS NULL,
 -- so of two concurrent ends one wins and one end event is written). The application role holds no
--- DELETE on the table (20261219100004).
+-- DELETE on the table (20261220020004).
 --
 -- RLS POSITION. No tenant to scope by: a session is the operator's, a platform person, and every read
 -- and write runs under the platform scope from internal/identity/adapters/sql/impersonation_sessions.sql

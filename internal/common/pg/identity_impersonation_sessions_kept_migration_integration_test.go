@@ -14,7 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 )
 
-const identityImpersonationSessionsKeptMigration = 20261219100004
+const identityImpersonationSessionsKeptMigration = 20261220020004
 
 // TestMigration_ImpersonationSessionsKept (production lane Task 12): an impersonation session is ended,
 // never deleted. After the migration the application role reads, inserts and updates the table but

@@ -89,6 +89,15 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		          CASE WHEN g % 3 <> 0 THEN 'none' ELSE (ARRAY['pending', 'held', 'applied', 'released', 'released'])[1 + (g / 15) % 5] END AS earmark,
 		          CASE WHEN g % 3 <> 0 THEN '' ELSE (ARRAY['', '', '', 'order_cancelled', 'receipt_cancelled'])[1 + (g / 15) % 5] END AS reason,
 		          (g % 3 <> 0 AND g % 50 = 1) OR (g % 3 = 0 AND (g / 15) % 5 = 4) AS cancelled) x`,
+		// one large customer (customer 55 of company 0, outside the rep's scope, which already holds its 37): 3,000 more, sixty pages of
+		// the list, so the customer's page is cut from many rows, the case its index orders for. Without them a customer
+		// held less than a page and the planner, estimating a handful of rows, sometimes chose a bitmap scan and a sort of
+		// them (a third of the runs).
+		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, earmark,
+		        earmark_reason, created_at, created_by_membership_id)
+		   SELECT md5($1::text || 'big' || g)::uuid, md5($1::text || 0)::uuid, 30001 + g, md5($1::text || 'c' || 55)::uuid, 100, 'upi',
+		          current_date - (g % 300), 100, 'none', '', now() - ((30000 + g) || ' minutes')::interval, gen_random_uuid()
+		   FROM generate_series(0, 2999) g`,
 		// the recorded order step of every receipt cancelled with an order choice: applied (the order went back), or failed
 		// order_moved_on (the order was invoiced meanwhile)
 		`INSERT INTO orders.receipt_order_effects (tenant_id, receipt_id, order_id, status, reason, order_state, occurred_at, created_by_membership_id)
@@ -110,9 +119,9 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	pgtest.SeedTail(t, owner, tail, "orders.receipts") // and analysed
 
 	tid := tenant.ID(pgtest.Company(seed, 0))
-	var customer, orderID string
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'c' || 5)::uuid::text, md5($1::text || 'o' || 15)::uuid::text`, seed).
-		Scan(&customer, &orderID))
+	var customer, bigCustomer, orderID string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'c' || 5)::uuid::text, md5($1::text || 'c' || 55)::uuid::text, md5($1::text || 'o' || 15)::uuid::text`, seed).
+		Scan(&customer, &bigCustomer, &orderID))
 	rows, err := owner.Query(ctx, `SELECT md5($1::text || 'c' || (5 + 5 * k))::uuid::text FROM generate_series(0, 9) k`, seed)
 	require.NoError(t, err)
 	scope, err := pgx.CollectRows(rows, pgx.RowTo[string])
@@ -130,7 +139,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	}{
 		{"the company's list as it opens", query.ReceiptFilter{}, pagination.Cursor{}, "tenant_created", false},
 		{"a later page", query.ReceiptFilter{}, later, "tenant_created", false},
-		{"one customer", query.ReceiptFilter{CustomerLeadID: customer}, pagination.Cursor{}, "customer_created", false},
+		{"one customer", query.ReceiptFilter{CustomerLeadID: bigCustomer}, pagination.Cursor{}, "customer_created", false},
 		{"one order", query.ReceiptFilter{OrderID: orderID}, pagination.Cursor{}, "order", false},
 		{"a rep's scope", query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope}, pagination.Cursor{}, "customer_created", true},
 		// a rep on one customer's page and on one order's: the scope narrows what the customer's or the order's index returns

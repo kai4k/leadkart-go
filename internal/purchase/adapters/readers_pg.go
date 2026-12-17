@@ -106,12 +106,15 @@ func tenantUUID(tenantID tenant.ID) (pgtype.UUID, error) {
 func idStr(u pgtype.UUID) string { return pgconv.UUIDFromPg(u).String() }
 
 // pageOf builds the wire page of a result fetched with limit(p) rows; an empty page has an empty list, never null.
-func pageOf[T any](rows []T, p query.Page, cur func(T) pagination.Cursor) pagination.Page[T] { // arch-test:bare-any-generic — pure container builder.
-	out := pagination.BuildPage(rows, p.PageSize, cur)
+func pageOf[T any](rows []T, p query.Page, cur func(T) pagination.Cursor) (pagination.Page[T], error) { // arch-test:bare-any-generic — pure container builder.
+	out, err := pagination.BuildPage(rows, p.PageSize, cur)
+	if err != nil {
+		return pagination.Page[T]{}, err
+	}
 	if out.Items == nil {
 		out.Items = []T{}
 	}
-	return out
+	return out, nil
 }
 
 // readKeyset is the shared shape of a created-at keyset list: bind the tenant and the cursor, fetch
@@ -135,7 +138,7 @@ func readKeyset[T any](ctx context.Context, r *Reader, tenantID tenant.ID, p que
 	if err != nil {
 		return pagination.Page[T]{}, fmt.Errorf("purchase reader: list: %w", err)
 	}
-	return pageOf(rows, p, cur), nil
+	return pageOf(rows, p, cur)
 }
 
 // SupplierIDsByName satisfies [query.SupplierSearcher]: the suppliers whose name starts with prefix,

@@ -1,0 +1,14 @@
+package tablehttp
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// A kernel builder constructs specs for the modules that call it from their listspecs.go: allowed by
+// rule (the module keeps the one instance the registry seals).
+func SummarySpec(key, route string) *listquery.ListSpec {
+	return &listquery.ListSpec{Key: key, Route: route}
+}
+
+// A kernel type holding a spec: allowed by the same rule.
+type Summary struct {
+	spec *listquery.ListSpec
+}

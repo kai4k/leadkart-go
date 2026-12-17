@@ -305,7 +305,11 @@ func (r *FakeRepository) ListPage(_ context.Context, tenantID tenant.ID, f crmle
 	next := ""
 	if hasMore {
 		last := out[len(out)-1]
-		next = pagination.Encode(pagination.Cursor{SortValue: last.CreatedAt(), ID: last.ID().String()})
+		token, err := pagination.Encode(pagination.Cursor{SortValue: last.CreatedAt(), ID: last.ID().String()})
+		if err != nil {
+			return pagination.Page[*crmlead.CrmLead]{}, err
+		}
+		next = token
 	}
 	return pagination.Page[*crmlead.CrmLead]{Items: out, HasMore: hasMore, NextCursor: next}, nil
 }

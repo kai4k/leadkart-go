@@ -1,0 +1,3 @@
+# a subscribers package is the worker's to host; the API may link ports
+cmd/worker:internal/orders/ports/subscribers
+cmd/worker:internal/inventory/ports

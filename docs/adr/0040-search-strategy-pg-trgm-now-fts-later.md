@@ -3,6 +3,8 @@
 **Status:** Accepted
 **Date:** 2026-05-18
 
+**Amended 2026-12-17:** new list searches are prefix ranges over stored `COLLATE "C"` keys, [ADR 0089](0089-list-sort-and-filter.md) §Search (trigram behind row-level security fell back to a bitmap scan of the company).
+
 ## Context
 
 The frontend backend wishlist (committed at `fbca944`) calls for server-side search across multiple resources:

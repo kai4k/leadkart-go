@@ -224,9 +224,12 @@ func (h ListChequesPageHandler) Handle(ctx context.Context, q ListChequesPageQue
 	if err := fillOrderRefs(ctx, h.rows, q.TenantID, views); err != nil {
 		return pagination.Page[ChequeView]{}, fmt.Errorf("orders list_cheques: %w", err)
 	}
-	page := pagination.BuildPage(views, size, func(v ChequeView) pagination.Cursor {
+	page, err := pagination.BuildPage(views, size, func(v ChequeView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.Cheque.ChequeDate(), ID: v.Cheque.ID().String()}
 	})
+	if err != nil {
+		return pagination.Page[ChequeView]{}, err
+	}
 	if page.Items == nil {
 		page.Items = []ChequeView{}
 	}

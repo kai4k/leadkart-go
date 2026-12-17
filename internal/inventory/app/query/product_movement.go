@@ -68,9 +68,12 @@ func (h ListProductMovementsPageHandler) Handle(ctx context.Context, q ListProdu
 	if err != nil {
 		return pagination.Page[ProductMovementView]{}, fmt.Errorf("list product movements: %w", err)
 	}
-	page := pagination.BuildPage(rows, size, func(v ProductMovementView) pagination.Cursor {
+	page, err := pagination.BuildPage(rows, size, func(v ProductMovementView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.OccurredAt, ID: v.ID}
 	})
+	if err != nil {
+		return pagination.Page[ProductMovementView]{}, err
+	}
 	if page.Items == nil {
 		page.Items = []ProductMovementView{}
 	}

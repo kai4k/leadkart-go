@@ -14,7 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 )
 
-const identityMfaKeptMigration = 20261219100006
+const identityMfaKeptMigration = 20261220020006
 
 // TestMigration_MfaTablesKept (production lane Task 13): a factor is revoked and a recovery code spent
 // or replaced, never deleted. After the migration the application role reads, inserts and updates both

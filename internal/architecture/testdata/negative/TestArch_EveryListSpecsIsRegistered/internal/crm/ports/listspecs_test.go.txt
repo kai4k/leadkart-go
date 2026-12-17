@@ -1,0 +1,10 @@
+package ports
+
+import (
+	"testing"
+
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+)
+
+// A test seals what it needs: tests are not production sources.
+func TestSealed(t *testing.T) { _ = listquery.Seal(leads) }

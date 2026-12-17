@@ -19,8 +19,8 @@ import (
 func TestListAllTenants_RefusesABadPageSizeAndATamperedCursor(t *testing.T) {
 	t.Parallel()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	tampered := base64.RawURLEncoding.EncodeToString([]byte(`{"s":"2026-11-27T00:00:00Z","i":"not-a-uuid"}`))
-	sortOnly := base64.RawURLEncoding.EncodeToString([]byte(`{"s":"2026-11-27T00:00:00Z"}`))
+	tampered := base64.RawURLEncoding.EncodeToString([]byte(`{"v":2,"s":"2026-11-27T00:00:00Z","i":"not-a-uuid"}`))
+	sortOnly := base64.RawURLEncoding.EncodeToString([]byte(`{"v":2,"s":"2026-11-27T00:00:00Z"}`))
 	for name, tc := range map[string]struct{ query, code string }{
 		"page_size not a number": {"page_size=abc", ErrCodeInvalidPageSize},
 		"page_size zero":         {"page_size=0", ErrCodeInvalidPageSize},

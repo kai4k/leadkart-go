@@ -144,11 +144,11 @@ func TestMigrationsApplyCleanly(t *testing.T) {
 		"member_handover_retries", // 20261130010007 (each re-send of a stored plan / ADR 0077, LVR-I4)
 		"email_change_requests",   // 20261203020002 (a member's sign-in email change and its decision / ADR 0078)
 		"membership_logins",       // 20261209000001 (the login of one membership: a login is (company, email) / ADR 0079 amendment)
-		"impersonation_sessions",  // 20261219100003 (an operator's impersonation session, ended never deleted / production lane Task 12)
-		"mfa_factors",             // 20261219100005 (a person's TOTP factor, the secret sealed / production lane Task 13)
-		"mfa_recovery_codes",      // 20261219100005 (its single-use recovery codes, HMAC only / production lane Task 13)
-		"mfa_challenges",          // 20261219100005 (a sign-in challenge's strikes and single use / review sec2 M-1, M-8)
-		"mfa_attempt_budgets",     // 20261219100005 (a person's budget of the MFA routes, shared by every replica / round 2 item 2)
+		"impersonation_sessions",  // 20261220020003 (an operator's impersonation session, ended never deleted / production lane Task 12)
+		"mfa_factors",             // 20261220020005 (a person's TOTP factor, the secret sealed / production lane Task 13)
+		"mfa_recovery_codes",      // 20261220020005 (its single-use recovery codes, HMAC only / production lane Task 13)
+		"mfa_challenges",          // 20261220020005 (a sign-in challenge's strikes and single use / review sec2 M-1, M-8)
+		"mfa_attempt_budgets",     // 20261220020005 (a person's budget of the MFA routes, shared by every replica / round 2 item 2)
 	}
 	var count int
 	if err := db.QueryRow(`

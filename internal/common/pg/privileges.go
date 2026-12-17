@@ -31,7 +31,7 @@ var privilegeRevokingMigrations = []string{
 	"20261215000002_purchase_credit_applications_kept.sql", "20261217010002_orders_receipts_and_credit_applications_kept.sql",
 	"20261217010007_orders_token_answers.sql", "20261217010011_dispatch_order_records_kept.sql",
 	"20261217010013_orders_receipt_order_effects_kept.sql",
-	"20261219100004_identity_impersonation_sessions_kept.sql", "20261219100006_identity_mfa_kept.sql",
+	"20261220020004_identity_impersonation_sessions_kept.sql", "20261220020006_identity_mfa_kept.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after

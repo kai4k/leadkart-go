@@ -1,0 +1,6 @@
+package ports
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// A list spec kept as a package var outside listspecs.go escapes the registry: flagged.
+var browseListSpec = listquery.ListSpec{Key: "platform.browse", Route: "GET /api/v1/marketplace/leads"}

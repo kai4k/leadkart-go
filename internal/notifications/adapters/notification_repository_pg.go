@@ -235,9 +235,12 @@ func (r *NotificationRepository) ListPageForRecipient(ctx context.Context, tenan
 	if err != nil {
 		return pagination.Page[*notification.Notification]{}, err
 	}
-	page := pagination.BuildPage(out, pageSize, func(n *notification.Notification) pagination.Cursor {
+	page, err := pagination.BuildPage(out, pageSize, func(n *notification.Notification) pagination.Cursor {
 		return pagination.Cursor{SortValue: n.CreatedAt(), ID: n.ID().String()}
 	})
+	if err != nil {
+		return pagination.Page[*notification.Notification]{}, err
+	}
 	if page.Items == nil {
 		page.Items = []*notification.Notification{}
 	}

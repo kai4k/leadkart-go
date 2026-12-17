@@ -16,8 +16,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-
-	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 )
 
 var (
@@ -166,28 +164,10 @@ type Beginner interface {
 // statement runs under with the row security production runs it under.
 func (s Statement) PlanBoth(t testing.TB, db Beginner, tenantID string, args ...any) map[string]string {
 	t.Helper()
-	ctx := t.Context()
-	out := map[string]string{}
-	for mode, plan := range map[string]func(pgx.Tx) (string, error){
-		"custom":  func(tx pgx.Tx) (string, error) { return s.Plan(ctx, tx, args...) },
-		"generic": func(tx pgx.Tx) (string, error) { return s.GenericPlan(ctx, tx, args...) },
-	} {
-		tx, err := db.Begin(ctx)
-		if err != nil {
-			t.Fatalf("pgtest: PlanBoth: begin: %v", err)
-			return nil
-		}
-		rlstest.SetSessionTenant(t, ctx, tx, tenantID)
-		got, err := plan(tx)
-		if rerr := tx.Rollback(ctx); rerr != nil {
-			t.Fatalf("pgtest: PlanBoth: rollback: %v", rerr)
-		}
-		if err != nil {
-			t.Fatalf("pgtest: PlanBoth: %s plan: %v", mode, err)
-		}
-		out[mode] = got
+	return map[string]string{
+		string(Custom):  planUnder(t, db, tenantID, Custom, s, args),
+		string(Generic): planUnder(t, db, tenantID, Generic, s, args),
 	}
-	return out
 }
 
 // explainUnderSavepoint runs one EXPLAIN under a savepoint of tx, rolled back whatever the outcome.

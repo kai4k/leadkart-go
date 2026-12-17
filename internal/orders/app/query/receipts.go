@@ -149,9 +149,12 @@ func (h ListReceiptsPageHandler) Handle(ctx context.Context, q ListReceiptsPageQ
 		return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
 	}
 	h.measure.record(ctx, "receipts", q.TenantID, q.Scope, restricted, len(leadIDs), started)
-	page := pagination.BuildPage(rows, size, func(r ReceiptRow) pagination.Cursor {
+	page, err := pagination.BuildPage(rows, size, func(r ReceiptRow) pagination.Cursor {
 		return pagination.Cursor{SortValue: r.CreatedAt, ID: r.ID}
 	})
+	if err != nil {
+		return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
+	}
 	now := h.now()
 	views := make([]ReceiptRowView, len(page.Items)) // the page's rows only: the extra row read for HasMore is never named
 	for i := range page.Items {

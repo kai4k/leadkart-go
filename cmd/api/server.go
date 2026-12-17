@@ -11,6 +11,7 @@ import (
 
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/leadkart/leadkart-go/cmd/internal/listregistry"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/openapi"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
@@ -76,6 +77,14 @@ func newServer(
 	var cfg serverConfig
 	for _, o := range opts {
 		o(&cfg)
+	}
+	// Every registered list spec is sealed before a route is registered: a list handler parses only
+	// through its sealed instance (ADR 0089 §4). A registry that cannot seal (a key registered twice, a
+	// ListSpecs answering a new spec on each call, a spec sealed outside the registry) is a programming
+	// error, refused like a conflicting mux pattern: every test that builds the server meets it first
+	// (TestPublicServer_RefusesARegistryThatCannotSeal).
+	if err := listregistry.Seal(); err != nil {
+		panic("list registry: " + err.Error())
 	}
 	mux := http.NewServeMux()
 	addRootHelpers(mux)

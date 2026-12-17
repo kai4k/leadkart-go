@@ -41,5 +41,5 @@ func KeysetPage[Row, Item any]( // arch-test:bare-any-generic — pure container
 	for _, row := range rows {
 		items = append(items, toItem(row))
 	}
-	return pagination.BuildPage(items, clamped, cursorOf), nil
+	return pagination.BuildPage(items, clamped, cursorOf)
 }
