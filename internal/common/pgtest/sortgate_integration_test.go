@@ -104,6 +104,11 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 		{"no plan mode", pgtest.SortGateRow{
 			Name: "name:asc", Statement: byName, Named: nameArgs, Tenant: company, WantIndexes: []string{"idx_sortgate_tenant_name"},
 		}, []string{"states no plan mode"}},
+		{"an index named twice", func() pgtest.SortGateRow {
+			r := right
+			r.WantIndexes = []string{"idx_sortgate_tenant_name", "idx_sortgate_tenant_name"}
+			return r
+		}(), []string{"WantIndexes names idx_sortgate_tenant_name twice"}},
 		{"an unknown plan mode", pgtest.SortGateRow{
 			Name: "name:asc", Statement: byName, Named: nameArgs, Tenant: company, Modes: []pgtest.PlanMode{"auto"},
 			WantIndexes: []string{"idx_sortgate_tenant_name"},

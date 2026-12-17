@@ -42,6 +42,11 @@ type SortGateRow struct {
 // the row's company (each in its own rolled-back transaction, as [Statement.PlanBoth] does) and
 // requires exactly the row's indexes, no Seq Scan, and exactly WantSorts Sort nodes (Sort and
 // Incremental Sort alike).
+//
+// Each plan runs with only the row's company set (`app.tenant_id`). A platform-scope (all-tenant)
+// reader is gated by passing a db whose session already holds `app.is_platform` (a connection set
+// with rlstest.SetSessionPlatform; the row's Tenant stays the anchor company), so the plan is the one
+// the all-tenant reader gets.
 func SortGate(t *testing.T, db Beginner, rows []SortGateRow) {
 	t.Helper()
 	for _, row := range rows {
@@ -65,6 +70,12 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 	want := slices.Sorted(slices.Values(row.WantIndexes))
 	if want == nil {
 		want = []string{}
+	}
+	for i := 1; i < len(want); i++ {
+		if want[i] == want[i-1] {
+			t.Errorf("SortGate %s: WantIndexes names %s twice (a plan reads each index once in this list)", row.Name, want[i])
+			return
+		}
 	}
 	args := row.Statement.Args(t, row.Positional, row.Named)
 	for _, mode := range row.Modes {
