@@ -191,7 +191,7 @@ func NewOwnerDirectory(tx *pg.Transactor) OwnerDirectory {
 
 // NewActiveMembers binds Notifications' "can this person be told" to Identity's member status.
 func NewActiveMembers(tx *pg.Transactor) ActiveMembers {
-	return ActiveMembers{Query: identityquery.NewIsActiveMemberHandler(identityadapters.NewMemberStatuses(identityadapters.NewMembershipRepository(tx.Pool(), tx)))}
+	return ActiveMembers{Query: identityquery.NewIsActiveMemberHandler(identityadapters.NewMemberStatuses(identityadapters.NewMembershipRepository(tx.Pool(), tx), identityadapters.NewPersonRepository(tx.Pool(), tx)))}
 }
 
 // NewLeadConvertedRecipients binds the conversion notice's addressees to CRM's lead owner and the reporting tree.

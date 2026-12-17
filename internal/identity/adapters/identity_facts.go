@@ -123,15 +123,19 @@ func (f *SignedInElsewhereFacts) PersonName(ctx context.Context, id person.ID) (
 	return p.DisplayName(), nil
 }
 
-// MemberStatuses implements [query.ActiveMemberReader]: one member's status in a company.
-type MemberStatuses struct{ memberships membership.Repository }
+// MemberStatuses implements [query.ActiveMemberReader]: one member's status in a company, as far as they can be told
+// anything: a person who is globally suspended or switched off reads as Inactive whatever the membership says.
+type MemberStatuses struct {
+	memberships membership.Repository
+	persons     person.Repository
+}
 
 // NewMemberStatuses wires the adapter.
-func NewMemberStatuses(m membership.Repository) *MemberStatuses {
-	if m == nil {
-		panic("adapters: NewMemberStatuses memberships required")
+func NewMemberStatuses(m membership.Repository, p person.Repository) *MemberStatuses {
+	if m == nil || p == nil {
+		panic("adapters: NewMemberStatuses memberships and persons required")
 	}
-	return &MemberStatuses{memberships: m}
+	return &MemberStatuses{memberships: m, persons: p}
 }
 
 var _ query.ActiveMemberReader = (*MemberStatuses)(nil)
@@ -142,6 +146,16 @@ func (s *MemberStatuses) MemberStatus(ctx context.Context, tenantID tenant.ID, i
 	m, err := s.memberships.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return membership.StatusUnknown, err
+	}
+	if m.Status() != membership.StatusActive {
+		return m.Status(), nil
+	}
+	p, err := s.persons.GetByID(ctx, m.PersonID())
+	if err != nil {
+		return membership.StatusUnknown, err
+	}
+	if p.IsGloballySuspended() || !p.IsActive() {
+		return membership.StatusInactive, nil
 	}
 	return m.Status(), nil
 }
