@@ -86,6 +86,16 @@ never oneself, staff's by a super user only): the factor and codes are revoked, 
 rotates and every session ends. A reset and a recovery code used are security notices in the person's
 inbox (`account_security`).
 
+**5a. The way back for a sole super user.** Nobody can reset them through the API: never oneself, and staff by a
+super user only. `cmd/mfa-reset --email --reason`, run on the server, does it through the staff reset's own
+function (`MfaServerResetHandler` over `MfaResetHandler`), so there is one rule for what a reset does. It asks for
+no authority, because whoever holds the database's credentials has it already, and no route reaches it. The
+revocation, `identity.mfa_reset.v1` (nil `by_person_id`) and the audit row name no person; the row
+(`mfa_reset.factor_reset`, in the same transaction) holds the reason. It never resets a password: with both, one
+command on the server would be a whole sign-in. Not in `cmd/bootstrap`, a seeder that never restores access. After
+any reset the next one to sign in with the password enrols, so the person must be ready
+(`docs/runbooks/locked-out-super-user.md`). Two super users make it unnecessary.
+
 **6. No replay capture.** The MFA routes under `/api/v1/auth/` are outside the `X-Command-Id` store (their
 answers hold secrets or tokens and a stored copy would be permanent); only `mfa-resets` replays
 (`TestArch_MfaRoutesHaveNoReplayCapture`).
@@ -118,6 +128,8 @@ answers hold secrets or tokens and a stored copy would be permanent); only `mfa-
   attack, the order of one attempt and the notice of wrong codes; `TestCodeCount_WhatMayBeTriedBetweenTwoRightCodes`
   (`internal/identity/domain/mfa/code_lock_test.go`): the bound for a person who signs in; `MfaCodeCountsContract`
   (`internal/identity/identitytest`) holds the SQL statements to the domain's rule.
+- `TestMfaServerReset_*` (`internal/identity/app/command/mfa_server_reset_test.go`) and `cmd/mfa-reset`'s integration
+  test: the server reset does what the staff reset does, is audited with no actor, and leaves the password alone.
 - `TestMfaChallenge_TheTokenTellsNothingThatChangesWithASignIn` (`internal/identity/app/jwt/mfa_challenge_test.go`).
 - The end-to-end suites `cmd/api/mfa_login_e2e_test.go` and `cmd/api/mfa_step_up_e2e_test.go` (sign-in order,
   lockout counts, parallel wrong codes, step-up, impersonation gate, self-service, reset).

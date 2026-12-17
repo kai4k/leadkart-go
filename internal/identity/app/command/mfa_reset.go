@@ -83,9 +83,9 @@ func (h MfaResetHandler) Handle(ctx context.Context, cmd MfaResetCommand) error 
 	if cmd.PersonID.IsZero() {
 		return ErrPersonNotFound
 	}
-	reason := strings.TrimSpace(cmd.Reason)
-	if n := utf8.RuneCountInString(reason); n < MinMfaResetReason || n > MaxMfaResetReason {
-		return ErrMfaResetReason
+	reason, err := mfaResetReason(cmd.Reason)
+	if err != nil {
+		return err
 	}
 	if !cmd.Actor.IsPlatformOperator() && !cmd.Actor.IsSuperUser() {
 		return authority.ErrNoAuthority
@@ -102,24 +102,8 @@ func (h MfaResetHandler) Handle(ctx context.Context, cmd MfaResetCommand) error 
 		return err
 	}
 	err = h.staff.run(ctx, cmd.Actor, cmd.PersonID, func(ctx context.Context) error {
-		factorID, err := h.revokeFactor(ctx, cmd.PersonID, reason, by.String(), now)
-		if err != nil {
-			return err
-		}
-		if err := h.codes.Reset(ctx, cmd.PersonID.String()); err != nil {
-			return fmt.Errorf("reset the code count: %w", err)
-		}
-		for _, m := range current {
-			if err := h.logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {
-				return true, l.RotateSecurityStamp(revokeReasonMfaReset, now)
-			}); err != nil {
-				return fmt.Errorf("rotate a login: %w", err)
-			}
-		}
-		if err := revokeFamilies(ctx, h.families, cmd.PersonID, "", revokeReasonMfaReset, now); err != nil {
-			return err
-		}
-		return h.announce(ctx, cmd.PersonID, factorID, by, current, now)
+		_, err := h.reset(ctx, cmd.PersonID, reason, by, current, now)
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("mfa_reset: %w", err)
@@ -127,7 +111,39 @@ func (h MfaResetHandler) Handle(ctx context.Context, cmd MfaResetCommand) error 
 	return nil
 }
 
-func (h MfaResetHandler) revokeFactor(ctx context.Context, who person.ID, reason, by string, now time.Time) (string, error) {
+func mfaResetReason(raw string) (string, error) {
+	reason := strings.TrimSpace(raw)
+	if n := utf8.RuneCountInString(reason); n < MinMfaResetReason || n > MaxMfaResetReason {
+		return "", ErrMfaResetReason
+	}
+	return reason, nil
+}
+
+// reset is what every reset does, in the caller's transaction and under its person guard, once the caller
+// decided it may: see [MfaResetHandler]. by is the staff member, empty for [MfaServerResetHandler]. It
+// answers the factor that was live.
+func (h MfaResetHandler) reset(ctx context.Context, who person.ID, reason string, by person.ID, current []*membership.Membership, now time.Time) (string, error) {
+	factorID, err := h.revokeFactor(ctx, who, reason, by, now)
+	if err != nil {
+		return "", err
+	}
+	if err := h.codes.Reset(ctx, who.String()); err != nil {
+		return "", fmt.Errorf("reset the code count: %w", err)
+	}
+	for _, m := range current {
+		if err := h.logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {
+			return true, l.RotateSecurityStamp(revokeReasonMfaReset, now)
+		}); err != nil {
+			return "", fmt.Errorf("rotate a login: %w", err)
+		}
+	}
+	if err := revokeFamilies(ctx, h.families, who, "", revokeReasonMfaReset, now); err != nil {
+		return "", err
+	}
+	return factorID, h.announce(ctx, who, factorID, by, current, now)
+}
+
+func (h MfaResetHandler) revokeFactor(ctx context.Context, who person.ID, reason string, by person.ID, now time.Time) (string, error) {
 	live, err := h.factors.GetLive(ctx, who.String())
 	switch {
 	case errors.Is(err, mfa.ErrFactorNotFound):
@@ -154,9 +170,12 @@ func (h MfaResetHandler) revokeFactor(ctx context.Context, who person.ID, reason
 
 // revokeOne revokes factor id; never opening its secret, so a factor whose key is gone still resets
 // (review sec1 I2).
-func (h MfaResetHandler) revokeOne(ctx context.Context, id, reason, by string, now time.Time) error {
+func (h MfaResetHandler) revokeOne(ctx context.Context, id, reason string, by person.ID, now time.Time) error {
 	err := h.factors.UpdateByID(ctx, id, func(f *mfa.Factor) (bool, error) {
-		return true, f.Revoke(reason, by, now)
+		if by.IsZero() {
+			return true, f.RevokeOnServer(reason, now)
+		}
+		return true, f.Revoke(reason, by.String(), now)
 	})
 	if errors.Is(err, mfa.ErrRevoked) {
 		return ErrMfaNotEnrolled
@@ -172,9 +191,11 @@ func (h MfaResetHandler) announce(ctx context.Context, who person.ID, factorID s
 	if err != nil {
 		return err
 	}
-	byID, err := uuid.Parse(by.String())
-	if err != nil {
-		return fmt.Errorf("mfa reset event: by: %w", err)
+	var byID uuid.UUID
+	if !by.IsZero() {
+		if byID, err = uuid.Parse(by.String()); err != nil {
+			return fmt.Errorf("mfa reset event: by: %w", err)
+		}
 	}
 	evt := integrationevents.MfaResetV1{PersonID: pid, FactorID: fid, ByPersonID: byID, OccurredAtUTC: now.UTC()}
 	if active := activeOf(current); len(active) > 0 {

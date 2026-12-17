@@ -56,7 +56,8 @@ func (e MfaRecoveryCodeUsedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
 // MfaResetV1 is LeadKart staff resetting a person's second factor (a lost phone, from the platform
 // surface): the factor and its codes were revoked and every session of the person ended, in one
-// transaction; the next sign-in enrols again where the mode asks. ByPersonID is the staff member.
+// transaction; the next sign-in enrols again where the mode asks. ByPersonID is the staff member (the nil uuid: the
+// operator command cmd/mfa-reset, run on the server).
 // The notifications module tells the person (a security notice).
 type MfaResetV1 struct {
 	platformMarker

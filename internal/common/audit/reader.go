@@ -89,3 +89,8 @@ type AccessFilter struct {
 // secret to the front MFA key (review sec1 I2): an operator command outside the API. The factor and
 // its person, the key it left and the key it moved to, and the operator's reason; never the secret.
 const ActionMfaFactorResealed = "mfa_keys.factor_resealed"
+
+// ActionMfaServerReset is the row cmd/mfa-reset writes, in the transaction that resets one person's second
+// factor (production lane B round 5): an operator command outside the API, so no actor. The person, the
+// factor and the operator's reason; never the email or a secret.
+const ActionMfaServerReset = "mfa_reset.factor_reset"

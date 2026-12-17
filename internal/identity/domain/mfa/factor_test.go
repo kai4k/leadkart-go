@@ -138,3 +138,23 @@ func TestFactor_OTPAuthURINamesLeadKart(t *testing.T) {
 		t.Fatalf("OTPAuthURI = %s", got)
 	}
 }
+
+// Round 5, F2: an operator command on the server ends a factor with no person to name: the revocation says
+// why and leaves who empty, and [mfa.Factor.Revoke] still refuses to leave it out.
+func TestFactor_RevokeOnServerNamesNobody(t *testing.T) {
+	t.Parallel()
+	now := enrolledAt.Add(time.Hour)
+	f := confirmed(t)
+	if err := f.Revoke("lost phone", "", now); !errors.Is(err, mfa.ErrInvalidFactor) {
+		t.Fatalf("a revocation by nobody: %v, want ErrInvalidFactor", err)
+	}
+	if err := f.RevokeOnServer(" ", now); !errors.Is(err, mfa.ErrInvalidFactor) {
+		t.Fatalf("a revocation for no reason: %v, want ErrInvalidFactor", err)
+	}
+	if err := f.RevokeOnServer("lost phone", now); err != nil || !f.IsRevoked() || f.RevokedBy() != "" || f.RevokeReason() != "lost phone" {
+		t.Fatalf("RevokeOnServer: %v, revoked %t by %q for %q", err, f.IsRevoked(), f.RevokedBy(), f.RevokeReason())
+	}
+	if err := f.RevokeOnServer("again", now); !errors.Is(err, mfa.ErrRevoked) {
+		t.Fatalf("a second one: %v, want ErrRevoked", err)
+	}
+}

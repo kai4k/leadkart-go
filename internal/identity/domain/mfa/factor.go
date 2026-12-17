@@ -203,12 +203,25 @@ func (f *Factor) acceptStep(code string, box SecretBox, now time.Time) error {
 // Revoke ends the factor and its recovery codes, for reason, by the person by (the holder, or the
 // staff member who reset it).
 func (f *Factor) Revoke(reason, by string, now time.Time) error {
+	if !f.IsRevoked() && by == "" {
+		return fmt.Errorf("%w: a revocation needs who made it", ErrInvalidFactor)
+	}
+	return f.revoke(reason, by, now)
+}
+
+// RevokeOnServer is [Factor.Revoke] by an operator command run on the server (cmd/mfa-reset): no person
+// made it, so [Factor.RevokedBy] stays empty and the command's audit row says where it came from.
+func (f *Factor) RevokeOnServer(reason string, now time.Time) error {
+	return f.revoke(reason, "", now)
+}
+
+func (f *Factor) revoke(reason, by string, now time.Time) error {
 	if f.IsRevoked() {
 		return ErrRevoked
 	}
 	reason = strings.TrimSpace(reason)
-	if reason == "" || len(reason) > MaxRevokeReason || by == "" {
-		return fmt.Errorf("%w: a revocation needs a reason of at most %d bytes and who made it", ErrInvalidFactor, MaxRevokeReason)
+	if reason == "" || len(reason) > MaxRevokeReason {
+		return fmt.Errorf("%w: a revocation needs a reason of at most %d bytes", ErrInvalidFactor, MaxRevokeReason)
 	}
 	f.revokedAt, f.revokeReason, f.revokedBy = now.UTC(), reason, by
 	for i := range f.codes {
@@ -300,7 +313,7 @@ func (f *Factor) RevokedAt() time.Time { return f.revokedAt }
 // RevokeReason is why it was revoked, "" while live.
 func (f *Factor) RevokeReason() string { return f.revokeReason }
 
-// RevokedBy is who revoked it, "" while live.
+// RevokedBy is who revoked it, "" while live or when [Factor.RevokeOnServer] did.
 func (f *Factor) RevokedBy() string { return f.revokedBy }
 
 // IsRevoked reports whether it was revoked.

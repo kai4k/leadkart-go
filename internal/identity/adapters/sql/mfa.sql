@@ -117,9 +117,9 @@ WHERE  GREATEST(b.tat + make_interval(secs => sqlc.arg(emission_secs)::float8), 
 -- The theoretical arrival time of a person's MFA budget (the wait of a refused spend).
 SELECT tat FROM identity.mfa_attempt_budgets WHERE person_id = sqlc.arg(person_id);
 
--- name: AddMfaFactorResealedAudit :exec
--- The audit row of one factor moved to the front key by cmd/mfa-keys (review sec1 I2), in the
--- factor's transaction: no actor (an operator command), no company; never the secret.
+-- name: AddMfaOperatorCommandAudit :exec
+-- The audit row of an operator command on one factor (cmd/mfa-keys moving it to the front key, review sec1
+-- I2; cmd/mfa-reset), in the factor's transaction: no actor, no company; never the secret.
 INSERT INTO common.audit_log_entry (id, action, occurred_at_utc, duration_ms, succeeded, payload)
 VALUES (sqlc.arg(id), sqlc.arg(action), sqlc.arg(occurred_at_utc), 0, true, sqlc.arg(payload));
 

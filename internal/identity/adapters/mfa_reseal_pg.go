@@ -2,16 +2,13 @@ package adapters
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
-	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 )
@@ -49,7 +46,7 @@ func ResealMfaFactors(ctx context.Context, r *MfaRepositoryPG, box mfa.SecretBox
 }
 
 func auditReseal(ctx context.Context, q *db.Queries, f *mfa.Factor, from, reason string, at time.Time) error {
-	payload, err := json.Marshal(struct {
+	return addMfaOperatorAudit(ctx, q, audit.ActionMfaFactorResealed, at, struct {
 		FactorID string `json:"factor_id"`
 		PersonID string `json:"person_id"`
 		FromKey  string `json:"from_key_id"`
@@ -57,17 +54,4 @@ func auditReseal(ctx context.Context, q *db.Queries, f *mfa.Factor, from, reason
 		Reason   string `json:"reason"`
 		Source   string `json:"source"`
 	}{FactorID: f.ID(), PersonID: f.PersonID(), FromKey: from, ToKey: f.KeyID(), Reason: reason, Source: "cmd/mfa-keys"})
-	if err != nil {
-		return err
-	}
-	id, err := pgconv.ParseUUID("audit id", ids.NewV7().String())
-	if err != nil {
-		return err
-	}
-	if err := q.AddMfaFactorResealedAudit(ctx, db.AddMfaFactorResealedAuditParams{
-		ID: id, Action: audit.ActionMfaFactorResealed, OccurredAtUtc: pgconv.PgRequiredTimestamp(at), Payload: payload,
-	}); err != nil {
-		return fmt.Errorf("audit the reseal: %w", err)
-	}
-	return nil
 }
