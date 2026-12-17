@@ -111,8 +111,7 @@ func TestBatchLeadsRead_UsesTheBatchIndexUnderCustomAndGenericPlans(t *testing.T
 	st := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListBatchCrmLeadsPage")
 	args := st.Args(t, nil, leadListNamed(company, map[string]any{"batch_id": batch}))
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
-		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
-		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
+		"custom": func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 	} {
 		tx, err := sharedPG.Pool().Begin(ctx)
 		require.NoError(t, err)

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 )
 
@@ -25,11 +26,13 @@ type leadSortGate struct {
 	stmt              string
 	desc              bool
 	company, assignee string
-	// memberSorts is the Sort nodes of one member's read: 1 where the planner, pricing an assignee on the
-	// table-wide row estimate (a few rows), sorts the member's rows of a partial index instead of walking it
-	// in order. The sort sees only that member's rows of that index, never the company.
-	memberSorts int
-	cursor      func(desc bool) map[string]any
+	// nullableSegment marks a read of a partial index (a nullable sort's segment). One member's read of it
+	// either walks the index in order or, when the planner prices the member at fewer rows than the page (it
+	// prices an assignee on the table-wide estimate, which a different ANALYZE sample moves), reads that
+	// member's rows of the index and sorts them. Which it picks is the planner's cost call, so the gate states
+	// the bound that holds either way (requireMemberRangeOnly) instead of a Sort count.
+	nullableSegment bool
+	cursor          func(desc bool) map[string]any
 }
 
 func timeCursor(desc bool) map[string]any {
@@ -60,17 +63,17 @@ func numCursor(desc bool) map[string]any {
 }
 
 var leadSortGates = []leadSortGate{
-	{"CreatedDesc", true, "idx_crm_leads_tenant_created", "idx_crm_leads_tenant_assignee_created", 0, timeCursor},
-	{"CreatedAsc", false, "idx_crm_leads_tenant_created", "idx_crm_leads_tenant_assignee_created", 0, timeCursor},
-	{"LastContactedDesc", true, "idx_crm_leads_tenant_last_contacted", "idx_crm_leads_assignee_last_contacted", 1, timeCursor},
-	{"LastContactedAsc", false, "idx_crm_leads_tenant_last_contacted", "idx_crm_leads_assignee_last_contacted", 1, timeCursor},
-	{"LastContactedNullsDesc", true, "idx_crm_leads_tenant_never_contacted", "idx_crm_leads_assignee_never_contacted", 1, idCursor},
-	{"LastContactedNullsAsc", false, "idx_crm_leads_tenant_never_contacted", "idx_crm_leads_assignee_never_contacted", 1, idCursor},
-	{"NextFollowUpAsc", false, "idx_crm_leads_tenant_next_follow_up", "idx_crm_leads_assignee_next_follow_up", 1, timeCursor},
-	{"NextFollowUpNullsAsc", false, "idx_crm_leads_tenant_no_follow_up", "idx_crm_leads_assignee_no_follow_up", 1, idCursor},
-	{"NameAsc", false, "idx_crm_leads_tenant_name_key_id", "idx_crm_leads_tenant_assignee_name_key_id", 0, textCursor},
-	{"NameDesc", true, "idx_crm_leads_tenant_name_key_id", "idx_crm_leads_tenant_assignee_name_key_id", 0, textCursor},
-	{"TemperatureDesc", true, "idx_crm_leads_tenant_temperature_rank", "idx_crm_leads_assignee_temperature_rank", 0, numCursor},
+	{"CreatedDesc", true, "idx_crm_leads_tenant_created", "idx_crm_leads_tenant_assignee_created", false, timeCursor},
+	{"CreatedAsc", false, "idx_crm_leads_tenant_created", "idx_crm_leads_tenant_assignee_created", false, timeCursor},
+	{"LastContactedDesc", true, "idx_crm_leads_tenant_last_contacted", "idx_crm_leads_assignee_last_contacted", true, timeCursor},
+	{"LastContactedAsc", false, "idx_crm_leads_tenant_last_contacted", "idx_crm_leads_assignee_last_contacted", true, timeCursor},
+	{"LastContactedNullsDesc", true, "idx_crm_leads_tenant_never_contacted", "idx_crm_leads_assignee_never_contacted", true, idCursor},
+	{"LastContactedNullsAsc", false, "idx_crm_leads_tenant_never_contacted", "idx_crm_leads_assignee_never_contacted", true, idCursor},
+	{"NextFollowUpAsc", false, "idx_crm_leads_tenant_next_follow_up", "idx_crm_leads_assignee_next_follow_up", true, timeCursor},
+	{"NextFollowUpNullsAsc", false, "idx_crm_leads_tenant_no_follow_up", "idx_crm_leads_assignee_no_follow_up", true, idCursor},
+	{"NameAsc", false, "idx_crm_leads_tenant_name_key_id", "idx_crm_leads_tenant_assignee_name_key_id", false, textCursor},
+	{"NameDesc", true, "idx_crm_leads_tenant_name_key_id", "idx_crm_leads_tenant_assignee_name_key_id", false, textCursor},
+	{"TemperatureDesc", true, "idx_crm_leads_tenant_temperature_rank", "idx_crm_leads_assignee_temperature_rank", false, numCursor},
 }
 
 // Every lead-list statement is served by the index of its sort, in order, with no Sort node, for the
@@ -104,6 +107,7 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 	}
 
 	var rows []pgtest.SortGateRow
+	var nullable []memberRead
 	for _, g := range leadSortGates {
 		company := leadListNamed(tenantID, g.cursor(g.desc))
 		rows = append(rows, pgtest.SortGateRow{
@@ -118,17 +122,62 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 		for i, m := range members {
 			scoped := leadListNamed(tenantID, g.cursor(g.desc))
 			scoped["owner_restricted"], scoped["owner_member"] = true, uuid.MustParse(m)
-			rows = append(rows, pgtest.SortGateRow{
+			row := pgtest.SortGateRow{
 				Name:        fmt.Sprintf("member %d %s", i, g.stmt),
 				Statement:   pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListCrmLeadsBy"+g.stmt),
 				Named:       scoped,
 				Tenant:      tenantID.String(),
 				Modes:       []pgtest.PlanMode{pgtest.Custom},
 				WantIndexes: []string{g.assignee},
-				WantSorts:   g.memberSorts,
-				SortBound:   "one member's rows of the sort's partial index",
-			})
+			}
+			if g.nullableSegment {
+				nullable = append(nullable, memberRead{row, m})
+				continue
+			}
+			rows = append(rows, row)
 		}
 	}
 	pgtest.SortGate(t, sharedPG.Pool(), rows)
+	for _, mr := range nullable {
+		t.Run(mr.row.Name, func(t *testing.T) {
+			t.Parallel()
+			requireMemberRangeOnly(t, mr)
+		})
+	}
+}
+
+type memberRead struct {
+	row    pgtest.SortGateRow
+	member string
+}
+
+// requireMemberRangeOnly is the gate of one member's read of a partial index: its index and nothing else, no
+// Seq Scan, at most one Sort, and every scan of that index bounded by the company and the member
+// (`tenant_id = … AND assignee_membership_id = …` in its index condition), so whatever the planner sorts is
+// that member's rows of the index, never the company's.
+func requireMemberRangeOnly(t *testing.T, mr memberRead) {
+	t.Helper()
+	ctx := t.Context()
+	args := mr.row.Statement.Args(t, nil, mr.row.Named)
+	tx, err := sharedPG.Pool().Begin(ctx)
+	require.NoError(t, err)
+	rlstest.SetSessionTenant(t, ctx, tx, mr.row.Tenant)
+	plan, err := mr.row.Statement.Plan(ctx, tx, args...)
+	require.NoError(t, tx.Rollback(ctx))
+	require.NoError(t, err)
+	require.Equal(t, mr.row.WantIndexes, pgtest.IndexNames(plan), "plan:\n%s", plan)
+	sorts := 0
+	pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+		switch n.NodeType {
+		case "Seq Scan":
+			t.Errorf("plan scans the table:\n%s", plan)
+		case "Sort", "Incremental Sort":
+			sorts++
+		}
+		if n.IndexName != "" {
+			require.Contains(t, n.IndexCond, "tenant_id = '"+mr.row.Tenant+"'", "plan:\n%s", plan)
+			require.Contains(t, n.IndexCond, "assignee_membership_id = '"+mr.member+"'", "the index read is not bounded by the member:\n%s", plan)
+		}
+	})
+	require.LessOrEqual(t, sorts, 1, "plan:\n%s", plan)
 }

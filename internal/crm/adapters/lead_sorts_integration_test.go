@@ -102,6 +102,12 @@ func sortedOrder(key string, desc, nullsFirst bool) func(a, b sortedLead) int {
 
 func seedSortedLeads(t *testing.T, tid uuid.UUID, members []uuid.UUID) []sortedLead {
 	t.Helper()
+	return seedSortedLeadsNamed(t, tid, members, []string{"Anil", "anil", "Bina", "Chetan", "Chetan", "Dev", "Esha", "Farid"})
+}
+
+// seedSortedLeadsNamed seeds the book with these names, cycled (a name that repeats is a tie on the name sort).
+func seedSortedLeadsNamed(t *testing.T, tid uuid.UUID, members []uuid.UUID, names []string) []sortedLead {
+	t.Helper()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
@@ -109,7 +115,6 @@ func seedSortedLeads(t *testing.T, tid uuid.UUID, members []uuid.UUID) []sortedL
 	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: "tenant_id = $1", Args: []any{tid}})
 	base := time.Date(2026, 12, 1, 6, 0, 0, 0, time.UTC)
 	at := func(h int) *time.Time { x := base.Add(time.Duration(h) * time.Hour); return &x }
-	names := []string{"Anil", "anil", "Bina", "Chetan", "Chetan", "Dev", "Esha", "Farid"}
 	temps := []string{"hot", "warm", "cold", "dead"}
 	var out []sortedLead
 	for i := range 31 {
@@ -253,5 +258,57 @@ func TestLeadSorts_PagesAcrossTheNullBoundary(t *testing.T) {
 			seen[it.Lead.ID().String()] = true
 		}
 		require.Equal(t, tc.nullsFirst, page.Items[0].LastContactedAt.IsZero(), "%s: which block comes first", tc.sort)
+	}
+}
+
+// A team's list, read one member at a time and merged in Go, is in exactly the order Postgres gives the
+// same list read as the whole company: every sort and direction, paged to its end, over names that differ
+// in case, carry accents or are Devanagari, with equal names, equal times and nulls. The oracle is the
+// database's own order of the company read, not a model written here.
+func TestLeadSorts_TeamMergeOrdersAsPostgresDoes(t *testing.T) {
+	pool := crmRepoFixture(t)
+	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
+	tid := uuid.New()
+	members := []uuid.UUID{uuid.New(), uuid.New(), uuid.New()}
+	book := seedSortedLeadsNamed(t, tid, members, []string{
+		"Anil", "anil", "ANIL", "Ánil", "ánil", "Éric", "eric", "Zoë", "zoe", "Ñandu",
+		"अनिल", "आशा", "अनिल", "इंदु", "अ", "अनि", "Ṭeja", "aníl",
+	})
+	tctx := withTenantCtxFromString(t.Context(), tid.String())
+	walk := func(owner crmlead.OwnerFilter, sort listquery.Sort, kind pagination.ValueKind) []string {
+		var ids []string
+		var cursor pagination.Cursor
+		for pages := 0; ; pages++ {
+			require.Less(t, pages, 60, "the cursor never ends")
+			page, err := repo.ListSorted(tctx, tenant.ID(tid.String()), crmlead.ListFilter{Owner: owner}, sort, cursor, 3)
+			require.NoError(t, err)
+			for _, it := range page.Items {
+				ids = append(ids, it.Lead.ID().String())
+			}
+			if !page.HasMore {
+				return ids
+			}
+			cursor, err = pagination.DecodeFor(page.NextCursor, sort.String(), kind)
+			require.NoError(t, err)
+		}
+	}
+	for _, s := range leadSortKinds {
+		team := map[uuid.UUID]bool{members[0]: true, members[1]: true}
+		whole := walk(crmlead.OwnerFilter{}, s.sort, s.kind)
+		require.Len(t, whole, len(book))
+		inTeam := map[string]bool{}
+		for _, l := range book {
+			if (l.assignee != nil && team[*l.assignee]) || l.assignee == nil {
+				inTeam[l.id.String()] = true
+			}
+		}
+		var want []string
+		for _, id := range whole {
+			if inTeam[id] {
+				want = append(want, id)
+			}
+		}
+		got := walk(crmlead.OwnerFilter{Restricted: true, Members: []string{members[0].String(), members[1].String()}, Pool: true}, s.sort, s.kind)
+		require.Equal(t, want, got, "%s: the merged team list (two members and the pool) is not the company's order", s.sort)
 	}
 }

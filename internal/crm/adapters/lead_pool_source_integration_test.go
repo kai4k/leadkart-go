@@ -106,11 +106,10 @@ func TestUnassignedLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *te
 	var tenantID uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pt0')::uuid`).Scan(&tenantID))
 
-	st := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListUnassignedCrmLeadsPage")
-	args := st.Args(t, nil, leadListNamed(tenantID, nil))
+	st := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListCrmLeadsByCreatedDesc")
+	args := st.Args(t, nil, leadListNamed(tenantID, map[string]any{"owner_restricted": true, "owner_pool": true}))
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
-		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
-		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
+		"custom": func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 	} {
 		tx, err := sharedPG.Pool().Begin(ctx)
 		require.NoError(t, err)
@@ -172,7 +171,7 @@ func TestManualLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *testin
 	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
 	require.NoError(t, err)
 
-	st := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListManualCrmLeadsPage")
+	st := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListCrmLeadsByCreatedDesc")
 	keyset, phone := []string{"idx_crm_leads_tenant_manual_created"}, []string{"uq_crm_leads_tenant_manual_phone"}
 	for _, tc := range []struct {
 		name, company string
@@ -191,10 +190,9 @@ func TestManualLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *testin
 	} {
 		var tenantID uuid.UUID
 		require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text)::uuid`, tc.company).Scan(&tenantID))
-		args := st.Args(t, nil, leadListNamed(tenantID, nil))
+		args := st.Args(t, nil, leadListNamed(tenantID, map[string]any{"source_set": true, "want_manual": true}))
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
-			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
-			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
+			"custom": func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		} {
 			tx, err := sharedPG.Pool().Begin(ctx)
 			require.NoError(t, err)

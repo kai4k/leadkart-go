@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -23,9 +22,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// ErrViewNeedsDefaultSort is a handover or ?missing= list asked for a sort its statement does not serve
-// (the port offers such a view only its default, ListSpec.ViewSorts): a handler bug, never the client's.
-var ErrViewNeedsDefaultSort = errors.New("crm lead list: this view serves only created:desc")
+//go:generate go run ./leadlistsgen
+
+// ErrViewNeedsDefaultSort is a handover batch, ?missing= or imported-source list asked for a sort its statement does not serve (the port offers
+// that view only its default, ListSpec.ViewSorts): a handler bug, never the client's.
+var ErrViewNeedsDefaultSort = errors.New("crm lead list: the handover batch and ?missing= views serve only created:desc")
 
 // leadListArgs is every parameter any lead list statement takes; its field names are the sqlc Params'
 // (lead_list_args_gen.go copies them into each statement's own struct).
@@ -271,13 +272,12 @@ func (r *CrmLeadRepository) pageUnit(ctx context.Context, q *db.Queries, tenantI
 		return nil, nil // nobody: an empty page, never the company
 	}
 	desc := sort.Desc()
-	if sort.String() == "created:desc" {
-		a.bind(pagination.ValueTime, true, c, true)
-		if rows, handled, err := r.dedicatedPage(ctx, q, f, a); handled {
-			return rows, err
+	if view := viewStatement(f, sort); view != nil {
+		if sort.String() != "created:desc" {
+			return nil, ErrViewNeedsDefaultSort
 		}
-	} else if f.Missing != "" || f.BatchID != "" {
-		return nil, ErrViewNeedsDefaultSort
+		a.bind(pagination.ValueTime, true, c, true)
+		return view(ctx, q, a)
 	}
 	ls, ok := leadSorts[sort.String()]
 	if !ok {
@@ -308,27 +308,6 @@ func (r *CrmLeadRepository) pageUnit(ctx context.Context, q *db.Queries, tenantI
 		out = append(out, rows...)
 	}
 	return out, nil
-}
-
-// dedicatedPage routes created:desc to the statement of its own partial index (the pool, the manual slice,
-// the customers, a handover batch); handled false means the company statement serves it.
-func (r *CrmLeadRepository) dedicatedPage(ctx context.Context, q *db.Queries, f crmlead.ListFilter, a leadListArgs) ([]db.CrmCrmLead, bool, error) {
-	only := func(s crmlead.Source) bool { return len(f.Sources) == 1 && f.Sources[0] == s }
-	switch {
-	case f.BatchID != "":
-		rows, err := q.ListBatchCrmLeadsPage(ctx, a.forListBatchCrmLeadsPage())
-		return rows, true, err
-	case only(crmlead.SourceManual) && !f.Owner.PoolOnly():
-		rows, err := q.ListManualCrmLeadsPage(ctx, a.forListManualCrmLeadsPage())
-		return rows, true, err
-	case f.Owner.PoolOnly():
-		rows, err := q.ListUnassignedCrmLeadsPage(ctx, a.forListUnassignedCrmLeadsPage())
-		return rows, true, err
-	case f.Missing != "" || only(crmlead.SourceImported):
-		rows, err := q.ListCustomerCrmLeadsPage(ctx, a.forListCustomerCrmLeadsPage())
-		return rows, true, err
-	}
-	return nil, false, nil
 }
 
 // ListPage satisfies [crmlead.Repository]: the list in its default order (created:desc), as the commands
@@ -437,8 +416,6 @@ func (r *CrmLeadRepository) GetListed(ctx context.Context, tenantID tenant.ID, i
 	return out, err
 }
 
-var _ = time.Time{}
-
 // pageRows reads one page of the list. An owner filter naming several assignees (a team's book, with or
 // without the pool) is read one assignee at a time, each through that assignee's own index range and
 // ordered by the sort's index, and the pages are merged: the work is bounded by the assignees times the page,
@@ -509,6 +486,9 @@ func dirSign(c int, desc bool) int {
 	return c
 }
 
+// byName orders by the stored key, which is COLLATE "C" (migration 20261126100033): byte order, exactly what
+// strings.Compare does, so the merge of several members' pages is the order Postgres gives the whole list
+// (TestLeadSorts_TeamMergeOrdersAsPostgresDoes).
 func byName(desc bool) func(a, b db.CrmCrmLead) int {
 	key := func(r db.CrmCrmLead) string {
 		if r.ContactNameKey == nil {
@@ -546,4 +526,23 @@ func resumeSegment(c pagination.Cursor, nullsFirst bool, segments int) int {
 		return 0
 	}
 	return 1
+}
+
+// viewStatement is the statement of a view that has one of its own (created:desc only, ListSpec.ViewSorts), or
+// nil: the handover batch and the customers (?missing=, and the imported source: today every imported lead is a
+// customer, Task 9 of the plan revisits that), each because its ordinary statement fails its plan
+// gate (see batchStatement and customerStatement in leadlistsgen).
+func viewStatement(f crmlead.ListFilter, sort listquery.Sort) leadSorter {
+	importedDefault := len(f.Sources) == 1 && f.Sources[0] == crmlead.SourceImported && sort.String() == "created:desc"
+	switch {
+	case f.BatchID != "":
+		return func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
+			return q.ListBatchCrmLeadsPage(ctx, a.forListBatchCrmLeadsPage())
+		}
+	case f.Missing != "" || importedDefault:
+		return func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
+			return q.ListCustomerCrmLeadsPage(ctx, a.forListCustomerCrmLeadsPage())
+		}
+	}
+	return nil
 }
