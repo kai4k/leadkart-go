@@ -106,6 +106,11 @@ func replayableMethod(m string) bool {
 // `ttl` is the per-record retention; 0 means [DefaultTTL].
 // `keyer` extracts the per-caller scope; nil → [DefaultCallerKeyer].
 //
+// In-flight claim: two requests at once under one command id never both run. The claim is kept in this process's memory
+// (flights.go), so it holds for ONE api instance, which is how production runs; before a second instance serves the same
+// callers the claim must move to the store (a row or advisory lock keyed by caller and id), or two instances can still run
+// one command twice. Look at this again before scaling out.
+//
 // `log` is required: a failed store write does not change the answer the caller
 // gets, but it means the command cannot be replayed, so it is logged at ERROR.
 func Middleware(store Store, now func() time.Time, ttl time.Duration, keyer CallerKeyer, log *slog.Logger) func(http.Handler) http.Handler {
