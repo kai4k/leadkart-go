@@ -23,6 +23,10 @@ SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE crm.reminders ADD COLUMN lead_owner_membership_id uuid NULL;
 
+-- Both tables are FORCE ROW LEVEL SECURITY: under a table owner without BYPASSRLS the fill reaches no row unless the
+-- migration declares itself platform-wide (as 20261119000001 does).
+SELECT set_config('app.is_platform', 'true', true);
+
 UPDATE crm.reminders r
 SET    lead_owner_membership_id = l.assignee_membership_id
 FROM   crm.crm_leads l
