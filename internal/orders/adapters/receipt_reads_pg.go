@@ -91,7 +91,7 @@ func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenant.ID
 					ID: pgconv.UUIDFromPg(x.ID).String(), Number: documentnumber.Format(documentnumber.KindReceipt, x.NumberSeq),
 					CustomerLeadID: pgconv.UUIDFromPg(x.CustomerLeadID).String(), AmountPaise: x.AmountPaise, OnAccountPaise: x.OnAccountPaise,
 					RefundedPaise: x.RefundedPaise, Method: x.Method, Reference: x.Reference, ReceivedOn: pgconv.TimeFromPgDate(x.ReceivedOn),
-					OrderID: optionalID(x.OrderID), Earmark: x.Earmark, EarmarkReason: x.EarmarkReason, CancelledAt: pgconv.TimePtrFromPg(x.CancelledAt),
+					OrderID: optionalID(x.OrderID), OrderNumber: orderNumber(x.OrderNumberSeq), Earmark: x.Earmark, EarmarkReason: x.EarmarkReason, CancelledAt: pgconv.TimePtrFromPg(x.CancelledAt),
 				},
 				CreatedAt: pgconv.TimeFromPg(x.CreatedAt), OrderInvoicedAt: pgconv.TimePtrFromPg(x.OrderInvoicedAt), OrderEffectPending: x.OrderEffectPending,
 			})
@@ -102,4 +102,12 @@ func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenant.ID
 		return nil, err
 	}
 	return out, nil
+}
+
+// orderNumber is an order's number as people know it (SO-0042), "" when the receipt has no order (0: none).
+func orderNumber(seq int64) string {
+	if seq == 0 {
+		return ""
+	}
+	return documentnumber.Format(documentnumber.KindSalesOrder, seq)
 }

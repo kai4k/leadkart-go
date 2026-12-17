@@ -302,7 +302,7 @@ func handleReverseAdvanceRefund(log *slog.Logger, a app.Application) http.Handle
 func receiptRowToDto(v query.ReceiptRowView) ReceiptRowDto {
 	return ReceiptRowDto{ID: v.ID, Number: v.Number, CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, AmountPaise: v.AmountPaise,
 		OnAccountPaise: v.OnAccountPaise, RefundedPaise: v.RefundedPaise, Method: v.Method, Reference: v.Reference,
-		ReceivedOn: v.ReceivedOn.Format(dateLayout), OrderID: v.OrderID, Earmark: v.Earmark, EarmarkReason: v.EarmarkReason,
+		ReceivedOn: v.ReceivedOn.Format(dateLayout), OrderID: v.OrderID, OrderNumber: v.OrderNumber, Earmark: v.Earmark, EarmarkReason: v.EarmarkReason,
 		CancelledAt: v.CancelledAt, Stalled: v.Stalled}
 }
 

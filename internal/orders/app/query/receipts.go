@@ -54,7 +54,9 @@ type ReceiptRowView struct {
 	ReceivedOn     time.Time
 	// OrderID is the order the receipt is earmarked to ("" for none); Earmark none | pending | held | applied |
 	// released; EarmarkReason why a released one was released.
-	OrderID       string
+	OrderID string
+	// OrderNumber is the number of the order the receipt is earmarked to (SO-0042), "" for none.
+	OrderNumber   string
 	Earmark       string
 	EarmarkReason string
 	CancelledAt   *time.Time
@@ -278,6 +280,7 @@ func (h GetReceiptHandler) Handle(ctx context.Context, q GetReceiptQuery) (Recei
 		if o, err = h.orders.GetByID(ctx, q.TenantID, order.ID(r.OrderID())); err != nil {
 			return ReceiptView{}, fmt.Errorf("orders get_receipt: the receipt's order: %w", err)
 		}
+		v.OrderNumber = documentnumber.Format(documentnumber.KindSalesOrder, o.NumberSeq())
 		if r.Earmark() == receipt.EarmarkHeld {
 			row.OrderInvoicedAt = o.InvoicedAt()
 		}

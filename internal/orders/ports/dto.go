@@ -926,6 +926,7 @@ type ReceiptRowDto struct {
 	Reference      string     `json:"reference"`
 	ReceivedOn     string     `json:"received_on"`
 	OrderID        string     `json:"order_id,omitzero"`
+	OrderNumber    string     `json:"order_number,omitzero"`
 	Earmark        string     `json:"earmark"`
 	EarmarkReason  string     `json:"earmark_reason,omitzero"`
 	CancelledAt    *time.Time `json:"cancelled_at,omitzero"`

@@ -352,3 +352,15 @@ func TestGetReceipt_CancelOffer(t *testing.T) {
 	b.settling[invoice] = true
 	require.ErrorIs(t, read(plain).Refusal, creditapplication.ErrOrderSettling)
 }
+
+// AC3b item 4: a receipt held for an order names the order's number (the order the money is held for); one for no order
+// has none.
+func TestGetReceipt_NamesItsOrder(t *testing.T) {
+	t.Parallel()
+	b := newReceiptBooks()
+	o := b.order(t)
+	token := b.tokenFor(t, o)
+	v, err := b.handler().Handle(t.Context(), query.GetReceiptQuery{TenantID: b.tid, ReceiptID: token.ID(), Scope: leadscope.All()})
+	require.NoError(t, err)
+	require.Equal(t, "SO-0042", v.OrderNumber)
+}

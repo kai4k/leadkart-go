@@ -313,6 +313,9 @@ func (q *Queries) ListEarmarkedReceiptIDsByOrder(ctx context.Context, arg ListEa
 const listReceiptsPage = `-- name: ListReceiptsPage :many
 SELECT r.id, r.number_seq, r.customer_lead_id, r.amount_paise, r.on_account_paise, r.refunded_paise, r.method, r.reference,
        r.received_on, r.order_id, r.earmark, r.earmark_reason, r.created_at, r.cancelled_at,
+       COALESCE(CASE WHEN r.order_id IS NOT NULL
+             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = r.tenant_id AND o.id = r.order_id)
+        END, 0)::bigint AS order_number_seq,
        (CASE WHEN r.earmark = 'held'
              THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = r.tenant_id AND o.id = r.order_id)
         END)::timestamptz AS order_invoiced_at,
@@ -359,6 +362,7 @@ type ListReceiptsPageRow struct {
 	EarmarkReason      string
 	CreatedAt          pgtype.Timestamptz
 	CancelledAt        pgtype.Timestamptz
+	OrderNumberSeq     int64
 	OrderInvoicedAt    pgtype.Timestamptz
 	OrderEffectPending bool
 }
@@ -371,7 +375,8 @@ type ListReceiptsPageRow struct {
 // of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE): the order's
 // invoiced_at for a receipt held as its token (a held token waits for the invoice's money step from then), and whether a
 // cancelled receipt's order step is still on its way (its order still names it as its token and no outcome is
-// recorded). EXPLAIN-gated per filter shape (receipt_reads_explain_integration_test.go).
+// recorded). The order's number_seq rides along the same way (a probe of the order's key per page row: never one read per
+// row from the handler). EXPLAIN-gated per filter shape (receipt_reads_explain_integration_test.go).
 func (q *Queries) ListReceiptsPage(ctx context.Context, arg ListReceiptsPageParams) ([]ListReceiptsPageRow, error) {
 	rows, err := q.db.Query(ctx, listReceiptsPage,
 		arg.TenantID,
@@ -405,6 +410,7 @@ func (q *Queries) ListReceiptsPage(ctx context.Context, arg ListReceiptsPagePara
 			&i.EarmarkReason,
 			&i.CreatedAt,
 			&i.CancelledAt,
+			&i.OrderNumberSeq,
 			&i.OrderInvoicedAt,
 			&i.OrderEffectPending,
 		); err != nil {

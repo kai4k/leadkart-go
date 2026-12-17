@@ -19,13 +19,16 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
@@ -424,4 +427,23 @@ func TestReceiptRepo_TheOperatorWhoRecordedItRoundTrips(t *testing.T) {
 	b.requireStoredReceipt(byMember)
 	require.NotEmpty(t, byStaff.CreatedByOperatorPersonID())
 	require.Empty(t, byMember.CreatedByOperatorPersonID())
+}
+
+// AC3b item 4: the receipts list names the order each receipt is earmarked to, in the one statement that reads the page
+// (no read per row); a receipt for no order has no number.
+func TestReceiptList_NamesTheOrderOfEachRow(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o := b.newOrder(lead)
+	token := b.newReceipt(lead, func(in *receipt.NewInput) { in.OrderID = o.ID().String() })
+	plain := b.newReceipt(lead, nil)
+	b.addReceipt(token)
+	b.addReceipt(plain)
+	rows, err := adapters.NewReceiptReader(b.pool, b.tx).ListReceiptsPage(b.ctx, b.tid, query.ReceiptFilter{}, pagination.Cursor{}, 51)
+	require.NoError(t, err)
+	got := map[string]string{}
+	for _, r := range rows {
+		got[r.ID] = r.OrderNumber
+	}
+	require.Equal(t, map[string]string{token.ID().String(): documentnumber.Format(documentnumber.KindSalesOrder, o.NumberSeq()), plain.ID().String(): ""}, got)
 }

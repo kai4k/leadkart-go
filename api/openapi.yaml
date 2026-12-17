@@ -16218,6 +16218,7 @@ components:
         reference: { type: string }
         received_on: { type: string, format: date }
         order_id: { type: string, format: uuid, description: 'The order the receipt is earmarked to (its token); absent for none.' }
+        order_number: { type: string, example: 'SO-0042', description: 'The number of that order, read with the page (never one read per row); absent with `order_id`.' }
         earmark: { type: string, enum: [none, pending, held, applied, released], description: '`pending`: the order has not answered; `held`: the order took it as its token (whole, no credit); `applied`: set against the order''s invoice; `released`: the customer''s credit again.' }
         earmark_reason: { type: string, enum: [order_cancelled, token_already_recorded, order_not_awaiting_token, receipt_cancelled], description: 'Why a released receipt was released.' }
         cancelled_at: { type: string, format: date-time }
