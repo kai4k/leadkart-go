@@ -3,9 +3,10 @@
 -- The reader runs custom plans (JoinTxPgxTenantCustomPlans), so the optional filters fold away per call. A list
 -- that names several owners runs the statement once per owner (the owner arm naming that one member, through
 -- idx_crm_reminders_pending_assignee_due) and the adapter merges the pages; the company read walks
--- idx_crm_reminders_tenant_pending_due. A caller with a lead scope reads the ListScoped twins: the scope's leads
--- first, then their pending reminders (idx_crm_reminders_tenant_lead_due), sorted outside a MATERIALIZED expression;
--- the pool (leads nobody owns) is its own ListPool twin, walked in due order. The adapter merges the arms.
+-- idx_crm_reminders_tenant_pending_due. A caller with a lead scope reads one lead owner at a time (the ListOwned twins, one seek
+-- each on idx_crm_reminders_owner_pending_due) and the pool (the ListPool twins, one seek on idx_crm_reminders_pool_pending_due):
+-- the owner of a reminder's lead is projected onto the reminder. The adapter merges the units by due time and id, then checks the
+-- page's leads against the caller's real scope by primary key.
 
 -- name: ListFollowUpsByDueAsc :many
 -- Sort due:asc.
@@ -15,7 +16,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  state = 'pending'
@@ -38,7 +39,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  state = 'pending'
@@ -53,87 +54,15 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
 ORDER  BY due_at DESC, id DESC
 LIMIT  sqlc.arg('page_size')::int;
 
--- name: ListScopedFollowUpsByDueAsc :many
--- Sort due:asc. For a caller with a lead scope: the scope's leads first, then their pending reminders, sorted here (a scope's pending set is few).
-WITH filtered AS MATERIALIZED (
-  SELECT id, tenant_id, lead_id, assigned_to_membership_id,
-       created_by_membership_id, source_call_log_id,
-       type, state,
-       due_at, notes,
-       sent_at, marked_sent_by_membership_id,
-       cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
-  FROM   crm.reminders
-  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
-  AND  state = 'pending'
-  AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
-  AND  (sqlc.narg('mine')::uuid IS NULL
-        OR assigned_to_membership_id = sqlc.narg('mine')::uuid OR responsible_membership_id = sqlc.narg('mine')::uuid)
-  AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
-  AND  (sqlc.narg('lead_ids')::uuid[] IS NULL OR lead_id = ANY(sqlc.narg('lead_ids')::uuid[]))
-  AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
-  AND  (sqlc.narg('due_to')::timestamptz IS NULL OR due_at < sqlc.narg('due_to')::timestamptz)
-  AND  lead_id IN (
-            SELECT l.id FROM crm.crm_leads l
-            WHERE  l.tenant_id = sqlc.arg('tenant_id')::uuid
-              AND  l.assignee_membership_id = ANY(sqlc.arg('lead_assignees')::uuid[]))
-    AND  (due_at, id) > (sqlc.arg('cursor_time')::timestamptz, sqlc.arg('cursor_id')::uuid))
+-- name: ListOwnedFollowUpsByDueAsc :many
+-- Sort due:asc. For the leads one member owns: one seek on the projected lead owner, in due order.
 SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        created_by_membership_id, source_call_log_id,
        type, state,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
-FROM   filtered
-ORDER  BY due_at ASC, id ASC
-LIMIT  sqlc.arg('page_size')::int;
-
--- name: ListScopedFollowUpsByDueDesc :many
--- Sort due:desc. For a caller with a lead scope: the scope's leads first, then their pending reminders, sorted here (a scope's pending set is few).
-WITH filtered AS MATERIALIZED (
-  SELECT id, tenant_id, lead_id, assigned_to_membership_id,
-       created_by_membership_id, source_call_log_id,
-       type, state,
-       due_at, notes,
-       sent_at, marked_sent_by_membership_id,
-       cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
-  FROM   crm.reminders
-  WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
-  AND  state = 'pending'
-  AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
-  AND  (sqlc.narg('mine')::uuid IS NULL
-        OR assigned_to_membership_id = sqlc.narg('mine')::uuid OR responsible_membership_id = sqlc.narg('mine')::uuid)
-  AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
-  AND  (sqlc.narg('lead_ids')::uuid[] IS NULL OR lead_id = ANY(sqlc.narg('lead_ids')::uuid[]))
-  AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
-  AND  (sqlc.narg('due_to')::timestamptz IS NULL OR due_at < sqlc.narg('due_to')::timestamptz)
-  AND  lead_id IN (
-            SELECT l.id FROM crm.crm_leads l
-            WHERE  l.tenant_id = sqlc.arg('tenant_id')::uuid
-              AND  l.assignee_membership_id = ANY(sqlc.arg('lead_assignees')::uuid[]))
-    AND  (due_at, id) < (sqlc.arg('cursor_time')::timestamptz, sqlc.arg('cursor_id')::uuid))
-SELECT id, tenant_id, lead_id, assigned_to_membership_id,
-       created_by_membership_id, source_call_log_id,
-       type, state,
-       due_at, notes,
-       sent_at, marked_sent_by_membership_id,
-       cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
-FROM   filtered
-ORDER  BY due_at DESC, id DESC
-LIMIT  sqlc.arg('page_size')::int;
-
--- name: ListPoolFollowUpsByDueAsc :many
--- Sort due:asc. For the leads nobody owns: the company's pending reminders in due order, each kept when its lead is in the pool.
-SELECT id, tenant_id, lead_id, assigned_to_membership_id,
-       created_by_membership_id, source_call_log_id,
-       type, state,
-       due_at, notes,
-       sent_at, marked_sent_by_membership_id,
-       cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  state = 'pending'
@@ -144,23 +73,68 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('lead_ids')::uuid[] IS NULL OR lead_id = ANY(sqlc.narg('lead_ids')::uuid[]))
   AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
   AND  (sqlc.narg('due_to')::timestamptz IS NULL OR due_at < sqlc.narg('due_to')::timestamptz)
-  AND  lead_id IN (
-            SELECT l.id FROM crm.crm_leads l
-            WHERE  l.tenant_id = sqlc.arg('tenant_id')::uuid
-              AND  l.assignee_membership_id IS NULL)
+  AND  lead_owner_membership_id = sqlc.arg('lead_owner')::uuid
+  AND  (due_at, id) > (sqlc.arg('cursor_time')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY due_at ASC, id ASC
+LIMIT  sqlc.arg('page_size')::int;
+
+-- name: ListOwnedFollowUpsByDueDesc :many
+-- Sort due:desc. For the leads one member owns: one seek on the projected lead owner, in due order.
+SELECT id, tenant_id, lead_id, assigned_to_membership_id,
+       created_by_membership_id, source_call_log_id,
+       type, state,
+       due_at, notes,
+       sent_at, marked_sent_by_membership_id,
+       cancelled_at, cancelled_by_membership_id, cancel_reason,
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
+FROM   crm.reminders
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  state = 'pending'
+  AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
+  AND  (sqlc.narg('mine')::uuid IS NULL
+        OR assigned_to_membership_id = sqlc.narg('mine')::uuid OR responsible_membership_id = sqlc.narg('mine')::uuid)
+  AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
+  AND  (sqlc.narg('lead_ids')::uuid[] IS NULL OR lead_id = ANY(sqlc.narg('lead_ids')::uuid[]))
+  AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
+  AND  (sqlc.narg('due_to')::timestamptz IS NULL OR due_at < sqlc.narg('due_to')::timestamptz)
+  AND  lead_owner_membership_id = sqlc.arg('lead_owner')::uuid
+  AND  (due_at, id) < (sqlc.arg('cursor_time')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY due_at DESC, id DESC
+LIMIT  sqlc.arg('page_size')::int;
+
+-- name: ListPoolFollowUpsByDueAsc :many
+-- Sort due:asc. For the leads nobody owns: one seek on the pool's partial index, in due order.
+SELECT id, tenant_id, lead_id, assigned_to_membership_id,
+       created_by_membership_id, source_call_log_id,
+       type, state,
+       due_at, notes,
+       sent_at, marked_sent_by_membership_id,
+       cancelled_at, cancelled_by_membership_id, cancel_reason,
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
+FROM   crm.reminders
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  state = 'pending'
+  AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
+  AND  (sqlc.narg('mine')::uuid IS NULL
+        OR assigned_to_membership_id = sqlc.narg('mine')::uuid OR responsible_membership_id = sqlc.narg('mine')::uuid)
+  AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
+  AND  (sqlc.narg('lead_ids')::uuid[] IS NULL OR lead_id = ANY(sqlc.narg('lead_ids')::uuid[]))
+  AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
+  AND  (sqlc.narg('due_to')::timestamptz IS NULL OR due_at < sqlc.narg('due_to')::timestamptz)
+  AND  lead_owner_membership_id IS NULL
   AND  (due_at, id) > (sqlc.arg('cursor_time')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY due_at ASC, id ASC
 LIMIT  sqlc.arg('page_size')::int;
 
 -- name: ListPoolFollowUpsByDueDesc :many
--- Sort due:desc. For the leads nobody owns: the company's pending reminders in due order, each kept when its lead is in the pool.
+-- Sort due:desc. For the leads nobody owns: one seek on the pool's partial index, in due order.
 SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        created_by_membership_id, source_call_log_id,
        type, state,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  state = 'pending'
@@ -171,10 +145,7 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('lead_ids')::uuid[] IS NULL OR lead_id = ANY(sqlc.narg('lead_ids')::uuid[]))
   AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
   AND  (sqlc.narg('due_to')::timestamptz IS NULL OR due_at < sqlc.narg('due_to')::timestamptz)
-  AND  lead_id IN (
-            SELECT l.id FROM crm.crm_leads l
-            WHERE  l.tenant_id = sqlc.arg('tenant_id')::uuid
-              AND  l.assignee_membership_id IS NULL)
+  AND  lead_owner_membership_id IS NULL
   AND  (due_at, id) < (sqlc.arg('cursor_time')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY due_at DESC, id DESC
 LIMIT  sqlc.arg('page_size')::int;

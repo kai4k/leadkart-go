@@ -18,7 +18,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  lead_id   = $2
@@ -56,6 +56,7 @@ func (q *Queries) FindPendingMatureForLead(ctx context.Context, arg FindPendingM
 		&i.CreatedAt,
 		&i.ResponsibleMembershipID,
 		&i.DueNotifiedAt,
+		&i.LeadOwnerMembershipID,
 	)
 	return i, err
 }
@@ -67,7 +68,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  id = $2
@@ -100,6 +101,7 @@ func (q *Queries) GetReminderByID(ctx context.Context, arg GetReminderByIDParams
 		&i.CreatedAt,
 		&i.ResponsibleMembershipID,
 		&i.DueNotifiedAt,
+		&i.LeadOwnerMembershipID,
 	)
 	return i, err
 }
@@ -111,7 +113,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  id = $2
@@ -148,6 +150,7 @@ func (q *Queries) GetReminderByIDForUpdate(ctx context.Context, arg GetReminderB
 		&i.CreatedAt,
 		&i.ResponsibleMembershipID,
 		&i.DueNotifiedAt,
+		&i.LeadOwnerMembershipID,
 	)
 	return i, err
 }
@@ -161,7 +164,7 @@ INSERT INTO crm.reminders (
     due_at, notes,
     sent_at, marked_sent_by_membership_id,
     cancelled_at, cancelled_by_membership_id, cancel_reason,
-    created_at, responsible_membership_id, due_notified_at
+    created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -169,7 +172,7 @@ INSERT INTO crm.reminders (
     $9, $10,
     $11, $12,
     $13, $14, $15,
-    $16, $17, $18
+    $16, $17, $18, $19
 )
 `
 
@@ -192,6 +195,7 @@ type InsertReminderParams struct {
 	CreatedAt                pgtype.Timestamptz
 	ResponsibleMembershipID  pgtype.UUID
 	DueNotifiedAt            pgtype.Timestamptz
+	LeadOwnerMembershipID    pgtype.UUID
 }
 
 // Reminder queries — crm.reminders is RLS+FORCE per slice A.2
@@ -232,6 +236,7 @@ func (q *Queries) InsertReminder(ctx context.Context, arg InsertReminderParams) 
 		arg.CreatedAt,
 		arg.ResponsibleMembershipID,
 		arg.DueNotifiedAt,
+		arg.LeadOwnerMembershipID,
 	)
 	return err
 }
@@ -243,7 +248,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  lead_id = $2
@@ -301,6 +306,7 @@ func (q *Queries) ListClosedRemindersPageByLead(ctx context.Context, arg ListClo
 			&i.CreatedAt,
 			&i.ResponsibleMembershipID,
 			&i.DueNotifiedAt,
+			&i.LeadOwnerMembershipID,
 		); err != nil {
 			return nil, err
 		}
@@ -368,6 +374,50 @@ func (q *Queries) ListConvertedLeadsForMatureScanAllTenants(ctx context.Context,
 	return items, nil
 }
 
+const listLeadsInScope = `-- name: ListLeadsInScope :many
+SELECT l.id
+FROM   crm.crm_leads l
+WHERE  l.tenant_id = $1::uuid
+  AND  l.id = ANY($2::uuid[])
+  AND  (l.assignee_membership_id = ANY($3::uuid[])
+        OR ($4::bool AND l.assignee_membership_id IS NULL))
+`
+
+type ListLeadsInScopeParams struct {
+	TenantID pgtype.UUID
+	LeadIds  []pgtype.UUID
+	Members  []pgtype.UUID
+	Pool     bool
+}
+
+// Of the named leads, those the caller's lead scope names: owned by one of the members, or in the pool when the scope
+// says so. The follow-ups worklist checks each page of reminders with this against the lead itself, by primary key, so
+// who may see a row never rests on the lead_owner_membership_id projection. Bounded by the page.
+func (q *Queries) ListLeadsInScope(ctx context.Context, arg ListLeadsInScopeParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listLeadsInScope,
+		arg.TenantID,
+		arg.LeadIds,
+		arg.Members,
+		arg.Pool,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingReminderHolders = `-- name: ListPendingReminderHolders :many
 SELECT DISTINCT tenant_id, assigned_to_membership_id, responsible_membership_id
 FROM   crm.reminders
@@ -409,7 +459,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders rem
 WHERE  rem.tenant_id = $1
   AND  rem.state = 'pending'
@@ -485,6 +535,7 @@ func (q *Queries) ListPendingRemindersPage(ctx context.Context, arg ListPendingR
 			&i.CreatedAt,
 			&i.ResponsibleMembershipID,
 			&i.DueNotifiedAt,
+			&i.LeadOwnerMembershipID,
 		); err != nil {
 			return nil, err
 		}
@@ -541,6 +592,35 @@ func (q *Queries) ListRemindersDueToNotifyAllTenants(ctx context.Context, arg Li
 		return nil, err
 	}
 	return items, nil
+}
+
+const projectLeadOwnerOnPendingReminders = `-- name: ProjectLeadOwnerOnPendingReminders :execrows
+UPDATE crm.reminders r
+SET    lead_owner_membership_id = l.assignee_membership_id
+FROM   crm.crm_leads l
+WHERE  r.tenant_id = $1::uuid
+  AND  r.lead_id = $2::uuid
+  AND  r.state = 'pending'
+  AND  l.tenant_id = r.tenant_id
+  AND  l.id = r.lead_id
+  AND  r.lead_owner_membership_id IS DISTINCT FROM l.assignee_membership_id
+`
+
+type ProjectLeadOwnerOnPendingRemindersParams struct {
+	TenantID pgtype.UUID
+	LeadID   pgtype.UUID
+}
+
+// The read-model column lead_owner_membership_id (NULL = the pool) of one lead's pending reminders, set from the
+// lead's CURRENT owner read here, in the statement, never from an event: a late, repeated or reordered delivery writes
+// the same value. One lead per transaction. Updates only the rows that differ. The lead's row is read, not locked: the
+// value is a projection that the creation path and the next owner change write again.
+func (q *Queries) ProjectLeadOwnerOnPendingReminders(ctx context.Context, arg ProjectLeadOwnerOnPendingRemindersParams) (int64, error) {
+	result, err := q.db.Exec(ctx, projectLeadOwnerOnPendingReminders, arg.TenantID, arg.LeadID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setPendingRemindersResponsible = `-- name: SetPendingRemindersResponsible :execrows

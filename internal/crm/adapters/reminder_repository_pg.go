@@ -298,6 +298,7 @@ func insertReminderRow(ctx context.Context, q *db.Queries, r *reminder.Reminder)
 		CreatedAt:                pgconv.PgRequiredTimestamp(r.CreatedAt()),
 		ResponsibleMembershipID:  uuidParamOpt(r.ResponsibleMembershipID()),
 		DueNotifiedAt:            pgconv.PgTimestamp(r.DueNotifiedAt()),
+		LeadOwnerMembershipID:    uuidParamOpt(r.LeadOwnerProjection()), // the read model of the worklist; NULL = the pool
 	}); err != nil {
 		// Translate the partial-unique-index 23505 fires (the
 		// callback-pending + mature-pending guards) into the domain

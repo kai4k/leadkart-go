@@ -47,3 +47,10 @@ type LeadProjection interface {
 	// reminders, NULL when it has none.
 	RecomputeNextFollowUp(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) error
 }
+
+// ReminderLeadOwnerProjection keeps the owner of a lead on the lead's pending reminders (the follow-ups worklist's read
+// model): a projection written by its own statement, never by the reminder aggregate.
+type ReminderLeadOwnerProjection interface {
+	// ProjectLeadOwner sets, for the lead's pending reminders, the lead's current owner read now (NULL = the pool).
+	ProjectLeadOwner(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) error
+}

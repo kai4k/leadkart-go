@@ -24,7 +24,7 @@ INSERT INTO crm.reminders (
     due_at, notes,
     sent_at, marked_sent_by_membership_id,
     cancelled_at, cancelled_by_membership_id, cancel_reason,
-    created_at, responsible_membership_id, due_notified_at
+    created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -32,7 +32,7 @@ INSERT INTO crm.reminders (
     $9, $10,
     $11, $12,
     $13, $14, $15,
-    $16, $17, $18
+    $16, $17, $18, $19
 );
 
 -- name: GetReminderByID :one
@@ -42,7 +42,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  id = $2;
@@ -57,7 +57,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  id = $2
@@ -126,7 +126,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders rem
 WHERE  rem.tenant_id = $1
   AND  rem.state = 'pending'
@@ -156,7 +156,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  lead_id = $2
@@ -176,7 +176,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  lead_id   = $2
@@ -214,3 +214,29 @@ WHERE  r.state = 'pending'
                    WHERE  l.tenant_id = r.tenant_id AND l.id = r.lead_id AND l.stage = 'lost')
 ORDER  BY r.due_at, r.id
 LIMIT  sqlc.arg('row_limit');
+
+-- name: ProjectLeadOwnerOnPendingReminders :execrows
+-- The read-model column lead_owner_membership_id (NULL = the pool) of one lead's pending reminders, set from the
+-- lead's CURRENT owner read here, in the statement, never from an event: a late, repeated or reordered delivery writes
+-- the same value. One lead per transaction. Updates only the rows that differ. The lead's row is read, not locked: the
+-- value is a projection that the creation path and the next owner change write again.
+UPDATE crm.reminders r
+SET    lead_owner_membership_id = l.assignee_membership_id
+FROM   crm.crm_leads l
+WHERE  r.tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  r.lead_id = sqlc.arg('lead_id')::uuid
+  AND  r.state = 'pending'
+  AND  l.tenant_id = r.tenant_id
+  AND  l.id = r.lead_id
+  AND  r.lead_owner_membership_id IS DISTINCT FROM l.assignee_membership_id;
+
+-- name: ListLeadsInScope :many
+-- Of the named leads, those the caller's lead scope names: owned by one of the members, or in the pool when the scope
+-- says so. The follow-ups worklist checks each page of reminders with this against the lead itself, by primary key, so
+-- who may see a row never rests on the lead_owner_membership_id projection. Bounded by the page.
+SELECT l.id
+FROM   crm.crm_leads l
+WHERE  l.tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  l.id = ANY(sqlc.arg('lead_ids')::uuid[])
+  AND  (l.assignee_membership_id = ANY(sqlc.arg('members')::uuid[])
+        OR (sqlc.arg('pool')::bool AND l.assignee_membership_id IS NULL));

@@ -66,7 +66,7 @@ func TestWiring_TheCrmListHandlersAreOnTheRouterAndTheScanIsAWorker(t *testing.T
 	for _, want := range []string{
 		crmsubscribers.HandlerLeadLastContacted, crmsubscribers.HandlerLeadNextFollowUp, crmsubscribers.HandlerLeadNextFollowUpSent,
 		crmsubscribers.HandlerLeadNextFollowUpCancelled, crmsubscribers.HandlerLeadNextFollowUpReassigned,
-		crmsubscribers.HandlerLeadNextFollowUpRescheduled, crmsubscribers.HandlerLeadLostReminders,
+		crmsubscribers.HandlerLeadNextFollowUpRescheduled, crmsubscribers.HandlerLeadLostReminders, crmsubscribers.HandlerReminderLeadOwner,
 		crmsubscribers.HandlerCreateCallbackReminder,
 	} {
 		if !slices.Contains(names, want) {

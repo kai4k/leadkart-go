@@ -34,35 +34,35 @@ func (a followUpArgs) forListFollowUpsByDueDesc() db.ListFollowUpsByDueDescParam
 	}
 }
 
-func (a followUpArgs) forListScopedFollowUpsByDueAsc() db.ListScopedFollowUpsByDueAscParams {
-	return db.ListScopedFollowUpsByDueAscParams{
-		TenantID:      a.TenantID,
-		Owner:         a.Owner,
-		Mine:          a.Mine,
-		Types:         a.Types,
-		LeadIds:       a.LeadIds,
-		DueFrom:       a.DueFrom,
-		DueTo:         a.DueTo,
-		LeadAssignees: a.LeadAssignees,
-		CursorTime:    a.CursorTime,
-		CursorID:      a.CursorID,
-		PageSize:      a.PageSize,
+func (a followUpArgs) forListOwnedFollowUpsByDueAsc() db.ListOwnedFollowUpsByDueAscParams {
+	return db.ListOwnedFollowUpsByDueAscParams{
+		TenantID:   a.TenantID,
+		Owner:      a.Owner,
+		Mine:       a.Mine,
+		Types:      a.Types,
+		LeadIds:    a.LeadIds,
+		DueFrom:    a.DueFrom,
+		DueTo:      a.DueTo,
+		LeadOwner:  a.LeadOwner,
+		CursorTime: a.CursorTime,
+		CursorID:   a.CursorID,
+		PageSize:   a.PageSize,
 	}
 }
 
-func (a followUpArgs) forListScopedFollowUpsByDueDesc() db.ListScopedFollowUpsByDueDescParams {
-	return db.ListScopedFollowUpsByDueDescParams{
-		TenantID:      a.TenantID,
-		Owner:         a.Owner,
-		Mine:          a.Mine,
-		Types:         a.Types,
-		LeadIds:       a.LeadIds,
-		DueFrom:       a.DueFrom,
-		DueTo:         a.DueTo,
-		LeadAssignees: a.LeadAssignees,
-		CursorTime:    a.CursorTime,
-		CursorID:      a.CursorID,
-		PageSize:      a.PageSize,
+func (a followUpArgs) forListOwnedFollowUpsByDueDesc() db.ListOwnedFollowUpsByDueDescParams {
+	return db.ListOwnedFollowUpsByDueDescParams{
+		TenantID:   a.TenantID,
+		Owner:      a.Owner,
+		Mine:       a.Mine,
+		Types:      a.Types,
+		LeadIds:    a.LeadIds,
+		DueFrom:    a.DueFrom,
+		DueTo:      a.DueTo,
+		LeadOwner:  a.LeadOwner,
+		CursorTime: a.CursorTime,
+		CursorID:   a.CursorID,
+		PageSize:   a.PageSize,
 	}
 }
 

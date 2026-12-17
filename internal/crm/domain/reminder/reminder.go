@@ -133,6 +133,11 @@ type Reminder struct {
 
 	createdAt time.Time
 
+	// leadOwner is the owner of the reminder's lead, carried to the store for the follow-ups worklist's read model
+	// (empty = the pool). A projection, not reminder state: no rule of this aggregate reads or decides on it, and a
+	// reminder loaded from the store does not carry it back.
+	leadOwner string
+
 	events []Event
 }
 
@@ -326,6 +331,14 @@ func UnmarshalFromDB(s Snapshot) *Reminder {
 }
 
 // ----- Getters --------------------------------------------------------------
+
+// ProjectLeadOwner records, before the reminder is first stored, who owns its lead (empty: nobody), for the read
+// model only.
+func (r *Reminder) ProjectLeadOwner(owner string) { r.leadOwner = owner }
+
+// LeadOwnerProjection is the owner [Reminder.ProjectLeadOwner] recorded, for the store to write; the aggregate
+// itself never reads it.
+func (r *Reminder) LeadOwnerProjection() string { return r.leadOwner }
 
 // ID returns the reminder primary key.
 func (r *Reminder) ID() ID { return r.id }

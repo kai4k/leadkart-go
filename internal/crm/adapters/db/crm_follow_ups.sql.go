@@ -19,7 +19,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1::uuid
   AND  state = 'pending'
@@ -53,9 +53,10 @@ type ListFollowUpsByDueAscParams struct {
 // The reader runs custom plans (JoinTxPgxTenantCustomPlans), so the optional filters fold away per call. A list
 // that names several owners runs the statement once per owner (the owner arm naming that one member, through
 // idx_crm_reminders_pending_assignee_due) and the adapter merges the pages; the company read walks
-// idx_crm_reminders_tenant_pending_due. A caller with a lead scope reads the ListScoped twins: the scope's leads
-// first, then their pending reminders (idx_crm_reminders_tenant_lead_due), sorted outside a MATERIALIZED expression;
-// the pool (leads nobody owns) is its own ListPool twin, walked in due order. The adapter merges the arms.
+// idx_crm_reminders_tenant_pending_due. A caller with a lead scope reads one lead owner at a time (the ListOwned twins, one seek
+// each on idx_crm_reminders_owner_pending_due) and the pool (the ListPool twins, one seek on idx_crm_reminders_pool_pending_due):
+// the owner of a reminder's lead is projected onto the reminder. The adapter merges the units by due time and id, then checks the
+// page's leads against the caller's real scope by primary key.
 // Sort due:asc.
 func (q *Queries) ListFollowUpsByDueAsc(ctx context.Context, arg ListFollowUpsByDueAscParams) ([]CrmReminder, error) {
 	rows, err := q.db.Query(ctx, listFollowUpsByDueAsc,
@@ -96,6 +97,7 @@ func (q *Queries) ListFollowUpsByDueAsc(ctx context.Context, arg ListFollowUpsBy
 			&i.CreatedAt,
 			&i.ResponsibleMembershipID,
 			&i.DueNotifiedAt,
+			&i.LeadOwnerMembershipID,
 		); err != nil {
 			return nil, err
 		}
@@ -114,7 +116,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1::uuid
   AND  state = 'pending'
@@ -183,6 +185,189 @@ func (q *Queries) ListFollowUpsByDueDesc(ctx context.Context, arg ListFollowUpsB
 			&i.CreatedAt,
 			&i.ResponsibleMembershipID,
 			&i.DueNotifiedAt,
+			&i.LeadOwnerMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOwnedFollowUpsByDueAsc = `-- name: ListOwnedFollowUpsByDueAsc :many
+SELECT id, tenant_id, lead_id, assigned_to_membership_id,
+       created_by_membership_id, source_call_log_id,
+       type, state,
+       due_at, notes,
+       sent_at, marked_sent_by_membership_id,
+       cancelled_at, cancelled_by_membership_id, cancel_reason,
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
+FROM   crm.reminders
+WHERE  tenant_id = $1::uuid
+  AND  state = 'pending'
+  AND  ($2::uuid IS NULL OR assigned_to_membership_id = $2::uuid)
+  AND  ($3::uuid IS NULL
+        OR assigned_to_membership_id = $3::uuid OR responsible_membership_id = $3::uuid)
+  AND  ($4::text[] IS NULL OR type = ANY($4::text[]))
+  AND  ($5::uuid[] IS NULL OR lead_id = ANY($5::uuid[]))
+  AND  ($6::timestamptz IS NULL OR due_at >= $6::timestamptz)
+  AND  ($7::timestamptz IS NULL OR due_at < $7::timestamptz)
+  AND  lead_owner_membership_id = $8::uuid
+  AND  (due_at, id) > ($9::timestamptz, $10::uuid)
+ORDER  BY due_at ASC, id ASC
+LIMIT  $11::int
+`
+
+type ListOwnedFollowUpsByDueAscParams struct {
+	TenantID   pgtype.UUID
+	Owner      pgtype.UUID
+	Mine       pgtype.UUID
+	Types      []string
+	LeadIds    []pgtype.UUID
+	DueFrom    pgtype.Timestamptz
+	DueTo      pgtype.Timestamptz
+	LeadOwner  pgtype.UUID
+	CursorTime pgtype.Timestamptz
+	CursorID   pgtype.UUID
+	PageSize   int32
+}
+
+// Sort due:asc. For the leads one member owns: one seek on the projected lead owner, in due order.
+func (q *Queries) ListOwnedFollowUpsByDueAsc(ctx context.Context, arg ListOwnedFollowUpsByDueAscParams) ([]CrmReminder, error) {
+	rows, err := q.db.Query(ctx, listOwnedFollowUpsByDueAsc,
+		arg.TenantID,
+		arg.Owner,
+		arg.Mine,
+		arg.Types,
+		arg.LeadIds,
+		arg.DueFrom,
+		arg.DueTo,
+		arg.LeadOwner,
+		arg.CursorTime,
+		arg.CursorID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CrmReminder
+	for rows.Next() {
+		var i CrmReminder
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.LeadID,
+			&i.AssignedToMembershipID,
+			&i.CreatedByMembershipID,
+			&i.SourceCallLogID,
+			&i.Type,
+			&i.State,
+			&i.DueAt,
+			&i.Notes,
+			&i.SentAt,
+			&i.MarkedSentByMembershipID,
+			&i.CancelledAt,
+			&i.CancelledByMembershipID,
+			&i.CancelReason,
+			&i.CreatedAt,
+			&i.ResponsibleMembershipID,
+			&i.DueNotifiedAt,
+			&i.LeadOwnerMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOwnedFollowUpsByDueDesc = `-- name: ListOwnedFollowUpsByDueDesc :many
+SELECT id, tenant_id, lead_id, assigned_to_membership_id,
+       created_by_membership_id, source_call_log_id,
+       type, state,
+       due_at, notes,
+       sent_at, marked_sent_by_membership_id,
+       cancelled_at, cancelled_by_membership_id, cancel_reason,
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
+FROM   crm.reminders
+WHERE  tenant_id = $1::uuid
+  AND  state = 'pending'
+  AND  ($2::uuid IS NULL OR assigned_to_membership_id = $2::uuid)
+  AND  ($3::uuid IS NULL
+        OR assigned_to_membership_id = $3::uuid OR responsible_membership_id = $3::uuid)
+  AND  ($4::text[] IS NULL OR type = ANY($4::text[]))
+  AND  ($5::uuid[] IS NULL OR lead_id = ANY($5::uuid[]))
+  AND  ($6::timestamptz IS NULL OR due_at >= $6::timestamptz)
+  AND  ($7::timestamptz IS NULL OR due_at < $7::timestamptz)
+  AND  lead_owner_membership_id = $8::uuid
+  AND  (due_at, id) < ($9::timestamptz, $10::uuid)
+ORDER  BY due_at DESC, id DESC
+LIMIT  $11::int
+`
+
+type ListOwnedFollowUpsByDueDescParams struct {
+	TenantID   pgtype.UUID
+	Owner      pgtype.UUID
+	Mine       pgtype.UUID
+	Types      []string
+	LeadIds    []pgtype.UUID
+	DueFrom    pgtype.Timestamptz
+	DueTo      pgtype.Timestamptz
+	LeadOwner  pgtype.UUID
+	CursorTime pgtype.Timestamptz
+	CursorID   pgtype.UUID
+	PageSize   int32
+}
+
+// Sort due:desc. For the leads one member owns: one seek on the projected lead owner, in due order.
+func (q *Queries) ListOwnedFollowUpsByDueDesc(ctx context.Context, arg ListOwnedFollowUpsByDueDescParams) ([]CrmReminder, error) {
+	rows, err := q.db.Query(ctx, listOwnedFollowUpsByDueDesc,
+		arg.TenantID,
+		arg.Owner,
+		arg.Mine,
+		arg.Types,
+		arg.LeadIds,
+		arg.DueFrom,
+		arg.DueTo,
+		arg.LeadOwner,
+		arg.CursorTime,
+		arg.CursorID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CrmReminder
+	for rows.Next() {
+		var i CrmReminder
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.LeadID,
+			&i.AssignedToMembershipID,
+			&i.CreatedByMembershipID,
+			&i.SourceCallLogID,
+			&i.Type,
+			&i.State,
+			&i.DueAt,
+			&i.Notes,
+			&i.SentAt,
+			&i.MarkedSentByMembershipID,
+			&i.CancelledAt,
+			&i.CancelledByMembershipID,
+			&i.CancelReason,
+			&i.CreatedAt,
+			&i.ResponsibleMembershipID,
+			&i.DueNotifiedAt,
+			&i.LeadOwnerMembershipID,
 		); err != nil {
 			return nil, err
 		}
@@ -201,7 +386,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1::uuid
   AND  state = 'pending'
@@ -212,10 +397,7 @@ WHERE  tenant_id = $1::uuid
   AND  ($5::uuid[] IS NULL OR lead_id = ANY($5::uuid[]))
   AND  ($6::timestamptz IS NULL OR due_at >= $6::timestamptz)
   AND  ($7::timestamptz IS NULL OR due_at < $7::timestamptz)
-  AND  lead_id IN (
-            SELECT l.id FROM crm.crm_leads l
-            WHERE  l.tenant_id = $1::uuid
-              AND  l.assignee_membership_id IS NULL)
+  AND  lead_owner_membership_id IS NULL
   AND  (due_at, id) > ($8::timestamptz, $9::uuid)
 ORDER  BY due_at ASC, id ASC
 LIMIT  $10::int
@@ -234,7 +416,7 @@ type ListPoolFollowUpsByDueAscParams struct {
 	PageSize   int32
 }
 
-// Sort due:asc. For the leads nobody owns: the company's pending reminders in due order, each kept when its lead is in the pool.
+// Sort due:asc. For the leads nobody owns: one seek on the pool's partial index, in due order.
 func (q *Queries) ListPoolFollowUpsByDueAsc(ctx context.Context, arg ListPoolFollowUpsByDueAscParams) ([]CrmReminder, error) {
 	rows, err := q.db.Query(ctx, listPoolFollowUpsByDueAsc,
 		arg.TenantID,
@@ -274,6 +456,7 @@ func (q *Queries) ListPoolFollowUpsByDueAsc(ctx context.Context, arg ListPoolFol
 			&i.CreatedAt,
 			&i.ResponsibleMembershipID,
 			&i.DueNotifiedAt,
+			&i.LeadOwnerMembershipID,
 		); err != nil {
 			return nil, err
 		}
@@ -292,7 +475,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1::uuid
   AND  state = 'pending'
@@ -303,10 +486,7 @@ WHERE  tenant_id = $1::uuid
   AND  ($5::uuid[] IS NULL OR lead_id = ANY($5::uuid[]))
   AND  ($6::timestamptz IS NULL OR due_at >= $6::timestamptz)
   AND  ($7::timestamptz IS NULL OR due_at < $7::timestamptz)
-  AND  lead_id IN (
-            SELECT l.id FROM crm.crm_leads l
-            WHERE  l.tenant_id = $1::uuid
-              AND  l.assignee_membership_id IS NULL)
+  AND  lead_owner_membership_id IS NULL
   AND  (due_at, id) < ($8::timestamptz, $9::uuid)
 ORDER  BY due_at DESC, id DESC
 LIMIT  $10::int
@@ -325,7 +505,7 @@ type ListPoolFollowUpsByDueDescParams struct {
 	PageSize   int32
 }
 
-// Sort due:desc. For the leads nobody owns: the company's pending reminders in due order, each kept when its lead is in the pool.
+// Sort due:desc. For the leads nobody owns: one seek on the pool's partial index, in due order.
 func (q *Queries) ListPoolFollowUpsByDueDesc(ctx context.Context, arg ListPoolFollowUpsByDueDescParams) ([]CrmReminder, error) {
 	rows, err := q.db.Query(ctx, listPoolFollowUpsByDueDesc,
 		arg.TenantID,
@@ -365,252 +545,7 @@ func (q *Queries) ListPoolFollowUpsByDueDesc(ctx context.Context, arg ListPoolFo
 			&i.CreatedAt,
 			&i.ResponsibleMembershipID,
 			&i.DueNotifiedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listScopedFollowUpsByDueAsc = `-- name: ListScopedFollowUpsByDueAsc :many
-WITH filtered AS MATERIALIZED (
-  SELECT id, tenant_id, lead_id, assigned_to_membership_id,
-       created_by_membership_id, source_call_log_id,
-       type, state,
-       due_at, notes,
-       sent_at, marked_sent_by_membership_id,
-       cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
-  FROM   crm.reminders
-  WHERE  tenant_id = $2::uuid
-  AND  state = 'pending'
-  AND  ($3::uuid IS NULL OR assigned_to_membership_id = $3::uuid)
-  AND  ($4::uuid IS NULL
-        OR assigned_to_membership_id = $4::uuid OR responsible_membership_id = $4::uuid)
-  AND  ($5::text[] IS NULL OR type = ANY($5::text[]))
-  AND  ($6::uuid[] IS NULL OR lead_id = ANY($6::uuid[]))
-  AND  ($7::timestamptz IS NULL OR due_at >= $7::timestamptz)
-  AND  ($8::timestamptz IS NULL OR due_at < $8::timestamptz)
-  AND  lead_id IN (
-            SELECT l.id FROM crm.crm_leads l
-            WHERE  l.tenant_id = $2::uuid
-              AND  l.assignee_membership_id = ANY($9::uuid[]))
-    AND  (due_at, id) > ($10::timestamptz, $11::uuid))
-SELECT id, tenant_id, lead_id, assigned_to_membership_id,
-       created_by_membership_id, source_call_log_id,
-       type, state,
-       due_at, notes,
-       sent_at, marked_sent_by_membership_id,
-       cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
-FROM   filtered
-ORDER  BY due_at ASC, id ASC
-LIMIT  $1::int
-`
-
-type ListScopedFollowUpsByDueAscParams struct {
-	PageSize      int32
-	TenantID      pgtype.UUID
-	Owner         pgtype.UUID
-	Mine          pgtype.UUID
-	Types         []string
-	LeadIds       []pgtype.UUID
-	DueFrom       pgtype.Timestamptz
-	DueTo         pgtype.Timestamptz
-	LeadAssignees []pgtype.UUID
-	CursorTime    pgtype.Timestamptz
-	CursorID      pgtype.UUID
-}
-
-type ListScopedFollowUpsByDueAscRow struct {
-	ID                       pgtype.UUID
-	TenantID                 pgtype.UUID
-	LeadID                   pgtype.UUID
-	AssignedToMembershipID   pgtype.UUID
-	CreatedByMembershipID    pgtype.UUID
-	SourceCallLogID          pgtype.UUID
-	Type                     string
-	State                    string
-	DueAt                    pgtype.Timestamptz
-	Notes                    string
-	SentAt                   pgtype.Timestamptz
-	MarkedSentByMembershipID pgtype.UUID
-	CancelledAt              pgtype.Timestamptz
-	CancelledByMembershipID  pgtype.UUID
-	CancelReason             string
-	CreatedAt                pgtype.Timestamptz
-	ResponsibleMembershipID  pgtype.UUID
-	DueNotifiedAt            pgtype.Timestamptz
-}
-
-// Sort due:asc. For a caller with a lead scope: the scope's leads first, then their pending reminders, sorted here (a scope's pending set is few).
-func (q *Queries) ListScopedFollowUpsByDueAsc(ctx context.Context, arg ListScopedFollowUpsByDueAscParams) ([]ListScopedFollowUpsByDueAscRow, error) {
-	rows, err := q.db.Query(ctx, listScopedFollowUpsByDueAsc,
-		arg.PageSize,
-		arg.TenantID,
-		arg.Owner,
-		arg.Mine,
-		arg.Types,
-		arg.LeadIds,
-		arg.DueFrom,
-		arg.DueTo,
-		arg.LeadAssignees,
-		arg.CursorTime,
-		arg.CursorID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListScopedFollowUpsByDueAscRow
-	for rows.Next() {
-		var i ListScopedFollowUpsByDueAscRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.LeadID,
-			&i.AssignedToMembershipID,
-			&i.CreatedByMembershipID,
-			&i.SourceCallLogID,
-			&i.Type,
-			&i.State,
-			&i.DueAt,
-			&i.Notes,
-			&i.SentAt,
-			&i.MarkedSentByMembershipID,
-			&i.CancelledAt,
-			&i.CancelledByMembershipID,
-			&i.CancelReason,
-			&i.CreatedAt,
-			&i.ResponsibleMembershipID,
-			&i.DueNotifiedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listScopedFollowUpsByDueDesc = `-- name: ListScopedFollowUpsByDueDesc :many
-WITH filtered AS MATERIALIZED (
-  SELECT id, tenant_id, lead_id, assigned_to_membership_id,
-       created_by_membership_id, source_call_log_id,
-       type, state,
-       due_at, notes,
-       sent_at, marked_sent_by_membership_id,
-       cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
-  FROM   crm.reminders
-  WHERE  tenant_id = $2::uuid
-  AND  state = 'pending'
-  AND  ($3::uuid IS NULL OR assigned_to_membership_id = $3::uuid)
-  AND  ($4::uuid IS NULL
-        OR assigned_to_membership_id = $4::uuid OR responsible_membership_id = $4::uuid)
-  AND  ($5::text[] IS NULL OR type = ANY($5::text[]))
-  AND  ($6::uuid[] IS NULL OR lead_id = ANY($6::uuid[]))
-  AND  ($7::timestamptz IS NULL OR due_at >= $7::timestamptz)
-  AND  ($8::timestamptz IS NULL OR due_at < $8::timestamptz)
-  AND  lead_id IN (
-            SELECT l.id FROM crm.crm_leads l
-            WHERE  l.tenant_id = $2::uuid
-              AND  l.assignee_membership_id = ANY($9::uuid[]))
-    AND  (due_at, id) < ($10::timestamptz, $11::uuid))
-SELECT id, tenant_id, lead_id, assigned_to_membership_id,
-       created_by_membership_id, source_call_log_id,
-       type, state,
-       due_at, notes,
-       sent_at, marked_sent_by_membership_id,
-       cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id, due_notified_at
-FROM   filtered
-ORDER  BY due_at DESC, id DESC
-LIMIT  $1::int
-`
-
-type ListScopedFollowUpsByDueDescParams struct {
-	PageSize      int32
-	TenantID      pgtype.UUID
-	Owner         pgtype.UUID
-	Mine          pgtype.UUID
-	Types         []string
-	LeadIds       []pgtype.UUID
-	DueFrom       pgtype.Timestamptz
-	DueTo         pgtype.Timestamptz
-	LeadAssignees []pgtype.UUID
-	CursorTime    pgtype.Timestamptz
-	CursorID      pgtype.UUID
-}
-
-type ListScopedFollowUpsByDueDescRow struct {
-	ID                       pgtype.UUID
-	TenantID                 pgtype.UUID
-	LeadID                   pgtype.UUID
-	AssignedToMembershipID   pgtype.UUID
-	CreatedByMembershipID    pgtype.UUID
-	SourceCallLogID          pgtype.UUID
-	Type                     string
-	State                    string
-	DueAt                    pgtype.Timestamptz
-	Notes                    string
-	SentAt                   pgtype.Timestamptz
-	MarkedSentByMembershipID pgtype.UUID
-	CancelledAt              pgtype.Timestamptz
-	CancelledByMembershipID  pgtype.UUID
-	CancelReason             string
-	CreatedAt                pgtype.Timestamptz
-	ResponsibleMembershipID  pgtype.UUID
-	DueNotifiedAt            pgtype.Timestamptz
-}
-
-// Sort due:desc. For a caller with a lead scope: the scope's leads first, then their pending reminders, sorted here (a scope's pending set is few).
-func (q *Queries) ListScopedFollowUpsByDueDesc(ctx context.Context, arg ListScopedFollowUpsByDueDescParams) ([]ListScopedFollowUpsByDueDescRow, error) {
-	rows, err := q.db.Query(ctx, listScopedFollowUpsByDueDesc,
-		arg.PageSize,
-		arg.TenantID,
-		arg.Owner,
-		arg.Mine,
-		arg.Types,
-		arg.LeadIds,
-		arg.DueFrom,
-		arg.DueTo,
-		arg.LeadAssignees,
-		arg.CursorTime,
-		arg.CursorID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListScopedFollowUpsByDueDescRow
-	for rows.Next() {
-		var i ListScopedFollowUpsByDueDescRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.LeadID,
-			&i.AssignedToMembershipID,
-			&i.CreatedByMembershipID,
-			&i.SourceCallLogID,
-			&i.Type,
-			&i.State,
-			&i.DueAt,
-			&i.Notes,
-			&i.SentAt,
-			&i.MarkedSentByMembershipID,
-			&i.CancelledAt,
-			&i.CancelledByMembershipID,
-			&i.CancelReason,
-			&i.CreatedAt,
-			&i.ResponsibleMembershipID,
-			&i.DueNotifiedAt,
+			&i.LeadOwnerMembershipID,
 		); err != nil {
 			return nil, err
 		}

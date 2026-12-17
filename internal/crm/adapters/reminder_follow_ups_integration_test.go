@@ -104,6 +104,7 @@ func TestReminderRepository_ListFollowUpsHonoursTheLeadScope(t *testing.T) {
 		for j := range 2 {
 			r, err := reminder.NewManualReminder(reminder.ID(ids.NewV7().String()), tid, l.ID(), ann, actor, now.Add(time.Duration(i*2+j)*time.Hour), "call", now)
 			require.NoError(t, err)
+			r.ProjectLeadOwner(owner) // what the creation path writes from the lead
 			require.NoError(t, reminders.Add(tctx, r))
 			byLead[r.ID().String()] = map[int]string{0: "ann", 1: "bob", 2: "pool"}[i]
 		}
