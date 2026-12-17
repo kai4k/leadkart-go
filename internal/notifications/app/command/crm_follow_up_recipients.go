@@ -1,0 +1,22 @@
+package command
+
+import (
+	"context"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+)
+
+// ActiveMemberChecker is whether a member is Active in the company: a person who left or an inactive member is
+// told nothing. Notifications cannot read the identity schema, so the composition root binds it to Identity.
+type ActiveMemberChecker interface {
+	IsActive(ctx context.Context, tenantID tenant.ID, member membership.ID) (bool, error)
+}
+
+// LeadConvertedRecipientResolver names who is told that a lead converted: the lead's owner when they are not the one
+// who converted it, and the owner's direct manager (the nearest Active member above them), never the converter and
+// never twice. Notifications cannot read the identity or CRM schemas, so the composition root binds it to CRM's
+// lead-owner read and Identity's reporting tree.
+type LeadConvertedRecipientResolver interface {
+	LeadConvertedRecipients(ctx context.Context, tenantID tenant.ID, leadID string, convertedBy membership.ID) ([]membership.ID, error)
+}

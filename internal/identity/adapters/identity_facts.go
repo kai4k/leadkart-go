@@ -122,3 +122,26 @@ func (f *SignedInElsewhereFacts) PersonName(ctx context.Context, id person.ID) (
 	}
 	return p.DisplayName(), nil
 }
+
+// MemberStatuses implements [query.ActiveMemberReader]: one member's status in a company.
+type MemberStatuses struct{ memberships membership.Repository }
+
+// NewMemberStatuses wires the adapter.
+func NewMemberStatuses(m membership.Repository) *MemberStatuses {
+	if m == nil {
+		panic("adapters: NewMemberStatuses memberships required")
+	}
+	return &MemberStatuses{memberships: m}
+}
+
+var _ query.ActiveMemberReader = (*MemberStatuses)(nil)
+
+// MemberStatus satisfies [query.ActiveMemberReader]: [membership.ErrNotFound] for a member the company does not have.
+func (s *MemberStatuses) MemberStatus(ctx context.Context, tenantID tenant.ID, id membership.ID) (membership.Status, error) {
+	ctx = tenancy.WithID(ctx, tenancy.ID(tenantID.String()))
+	m, err := s.memberships.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return membership.StatusUnknown, err
+	}
+	return m.Status(), nil
+}

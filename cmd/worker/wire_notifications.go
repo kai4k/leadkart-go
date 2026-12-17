@@ -63,5 +63,11 @@ func wireNotifications(deps hostDeps) moduleWiring {
 	signedInElsewhere := bridges.NewSignedInElsewhere(tx)
 	handlers = append(handlers, notificationssubscribers.SignedInElsewhereHandlers(
 		notificationssubscribers.NewSignedInElsewhereSubscriber(notificationsCreate, signedInElsewhere, logger))...)
+	// Follow-ups (Task 7): a due reminder tells the member who must act (the responsible, else the assignee) while
+	// they are Active; a conversion tells the lead's owner and their direct manager, never the converter.
+	activeMembers := bridges.NewActiveMembers(tx)
+	handlers = append(handlers, notificationssubscribers.CrmFollowUpHandlers(
+		notificationssubscribers.NewReminderDueSubscriber(notificationsCreate, activeMembers, logger),
+		notificationssubscribers.NewLeadConvertedSubscriber(notificationsCreate, bridges.NewLeadConvertedRecipients(tx, reminderTree), logger))...)
 	return moduleWiring{handlers: handlers}
 }
