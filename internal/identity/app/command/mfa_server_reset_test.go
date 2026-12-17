@@ -104,7 +104,7 @@ func TestMfaServerReset_DoesWhatTheStaffResetDoesAndLeavesThePasswordAlone(t *te
 	if err != nil {
 		t.Fatalf("reset: %v", err)
 	}
-	if done != (command.MfaServerReset{PersonID: r.who, FactorID: live.ID(), Logins: 1}) {
+	if done != (command.MfaServerReset{PersonID: r.who, Name: "Sole Owner", FactorID: live.ID(), Logins: 1}) {
 		t.Fatalf("it says it did %+v", done)
 	}
 	if _, err := r.factors.GetLive(t.Context(), r.who.String()); !errors.Is(err, mfa.ErrFactorNotFound) {
