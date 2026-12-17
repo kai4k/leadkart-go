@@ -89,13 +89,10 @@ func (r *PolicyReplicaRepository) ReadPolicy(ctx context.Context, tenantID tenan
 	}
 	var out commercepolicy.Versioned
 	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		got, gerr := loadPolicyReplica(ctx, r.q.WithTx(tx), tid)
+		got, gerr := readPolicyOrInitial(ctx, r.q.WithTx(tx), tid)
 		out = got
 		return gerr
 	})
-	if errors.Is(err, ErrPolicyReplicaNotFound) {
-		return commercepolicy.Initial(), nil
-	}
 	if err != nil {
 		return commercepolicy.Versioned{}, fmt.Errorf("orders policy replica: read: %w", err)
 	}
@@ -150,4 +147,14 @@ func loadPolicyReplica(ctx context.Context, q *db.Queries, tid uuid.UUID) (comme
 		return commercepolicy.Versioned{}, err
 	}
 	return commercepolicy.Versioned{Version: row.Version, Policy: pol}, nil
+}
+
+// readPolicyOrInitial is the replica's one fallback: the stored policy, or the defaults at version 0
+// (commercepolicy.Initial) when none is stored yet. Every reader of the replica goes through it.
+func readPolicyOrInitial(ctx context.Context, q *db.Queries, tid uuid.UUID) (commercepolicy.Versioned, error) {
+	v, err := loadPolicyReplica(ctx, q, tid)
+	if errors.Is(err, ErrPolicyReplicaNotFound) {
+		return commercepolicy.Initial(), nil
+	}
+	return v, err
 }

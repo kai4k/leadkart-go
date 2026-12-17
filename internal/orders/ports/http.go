@@ -298,6 +298,8 @@ func handleMintCreditNote(log *slog.Logger, a app.Application) http.Handler {
 			}
 			httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, code, err.Error(),
 				map[string][]string{fmt.Sprintf("lines[%d].taxable_value_paise", le.Index): {code}})
+		case writeSeriesFull(w, err):
+			// the credit-note series has no number left this financial year within 16 characters
 		case errors.Is(err, creditnote.ErrExceedsInvoice):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeCreditNoteExceedsInvoice, err.Error())
 		case errors.Is(err, creditnote.ErrTooManyCreditNotes):
@@ -609,6 +611,8 @@ func handleInvoiceOrder(log *slog.Logger, a app.Application) http.Handler {
 // mapInvoiceOrder maps a failed invoice of an order (err is never nil).
 func mapInvoiceOrder(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
 	switch {
+	case writeSeriesFull(w, err):
+		// the series has no number left this financial year within 16 characters
 	case completenesshttp.WriteProblem(w, err):
 		// the company, the buyer or a held batch misses a field invoicing needs (422 missing_field)
 	case errors.Is(err, order.ErrNotFound):
@@ -788,4 +792,16 @@ func handleRecordPayment(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "record payment", err)
 		}
 	})
+}
+
+// writeSeriesFull answers 409 number_series_full when the invoice or credit-note series has no number
+// left this financial year that prints within 16 characters (Rule 46(b)); it reports whether it
+// answered. Nothing was issued: the serial's transaction rolled back.
+func writeSeriesFull(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, invoicenumber.ErrSeriesFull) {
+		return false
+	}
+	httpanswer.WriteProblem(w, http.StatusConflict, errCodeNumberSeriesFull,
+		"the series has no number left this financial year within 16 characters; a shorter prefix in the business rules leaves room for more")
+	return true
 }

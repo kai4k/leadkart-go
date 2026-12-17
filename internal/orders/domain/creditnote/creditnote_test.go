@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote/creditnotetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 )
 
 func fixedNow() time.Time { return time.Date(2026, 5, 26, 12, 0, 0, 0, time.UTC) }
@@ -28,7 +29,7 @@ func credit(amount int64) creditnote.Credit {
 
 func sampleCDN(t *testing.T, tID tenant.ID, invID invoice.ID, kind invoicenumber.Kind, seq int64) *creditnote.CreditNote {
 	t.Helper()
-	n := invoicenumber.MustNew(kind, "2026-27", seq)
+	n := invoicenumbertest.Number(kind, "2026-27", seq)
 	in := creditnote.NewInput{
 		ID:                 creditnote.ID(ids.NewV7().String()),
 		TenantID:           tID,
@@ -55,7 +56,7 @@ func TestCreditNote_New_HappyPath(t *testing.T) {
 	if c.Kind() != invoicenumber.KindCreditNote {
 		t.Errorf("kind=%s", c.Kind())
 	}
-	if c.Number().String() != "CDN/2026-27/00001" {
+	if c.Number().String() != "CDN/26-27/00001" {
 		t.Errorf("number=%s", c.Number())
 	}
 }
@@ -66,7 +67,7 @@ func TestCreditNote_New_RejectsInvalid(t *testing.T) {
 		ID:                 creditnote.ID(ids.NewV7().String()),
 		TenantID:           tenant.ID(ids.NewV7().String()),
 		InvoiceID:          invoice.ID(ids.NewV7().String()),
-		Number:             invoicenumber.MustNew(invoicenumber.KindCreditNote, "2026-27", 1),
+		Number:             invoicenumbertest.Number(invoicenumber.KindCreditNote, "2026-27", 1),
 		Kind:               invoicenumber.KindCreditNote,
 		Reason:             "test",
 		Credit:             credit(100),

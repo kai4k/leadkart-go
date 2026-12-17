@@ -34,6 +34,9 @@ const (
 	errCodeCreditNoteInvalid = "credit_note_invalid"
 	// errCodeStockExpired: the order holds stock past its printed expiry, so it cannot be packed (409).
 	errCodeStockExpired = "order_stock_expired"
+	// errCodeNumberSeriesFull: the invoice or credit-note series has no number left this financial year
+	// within 16 characters (409; review I1).
+	errCodeNumberSeriesFull = "number_series_full"
 	// errCodeCreditNoteExceedsInvoice: the notes would add up to more than the invoice (422).
 	errCodeCreditNoteExceedsInvoice = "credit_note_exceeds_invoice" //nolint:gosec // G101: error code, not a credential
 	errCodeCreditNoteLimitReached   = "credit_note_limit_reached"   // creditnote.MaxCreditNotesPerInvoice (RG2-M11)

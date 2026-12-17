@@ -167,7 +167,7 @@ func issueNoteInTx(ctx context.Context, d MintCreditNoteDeps, cmd MintCreditNote
 			return MintCreditNoteResult{}, err
 		}
 	}
-	num, err := d.Allocator.Allocate(ctx, cmd.TenantID, invoicenumber.FromDate(now), kind)
+	num, err := d.Allocator.Allocate(ctx, cmd.TenantID, now, kind)
 	if err != nil {
 		return MintCreditNoteResult{}, fmt.Errorf("allocate number: %w", err)
 	}

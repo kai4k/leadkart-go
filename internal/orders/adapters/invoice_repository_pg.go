@@ -195,10 +195,8 @@ func invoiceRowToAggregate(row db.OrdersInvoice) (*invoice.Invoice, error) {
 	if err != nil {
 		return nil, err
 	}
-	num, err := invoicenumber.New(invoicenumber.Kind(row.NumberKind), invoicenumber.FinancialYear(row.NumberFinancialYear), row.NumberSeq)
-	if err != nil {
-		return nil, fmt.Errorf("orders repo: rebuild invoice number: %w", err)
-	}
+	// the number as it was printed: the legal record, never re-derived from today's prefix
+	num := invoicenumber.Restore(invoicenumber.Kind(row.NumberKind), invoicenumber.FinancialYear(row.NumberFinancialYear), row.NumberSeq, row.NumberDisplay)
 	basis, totals := salesTax(quotation.TaxBasis{CompanyState: row.CompanyStateCode, PlaceOfSupply: row.PlaceOfSupply, RoundOff: row.RoundOffRule}, row.SubtotalPaise,
 		row.CgstPaise, row.SgstPaise, row.IgstPaise, row.RoundOffPaise, row.GrandTotalPaise)
 	return invoice.UnmarshalFromDB(invoice.Snapshot{

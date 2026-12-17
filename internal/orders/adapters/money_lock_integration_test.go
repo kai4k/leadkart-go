@@ -165,7 +165,7 @@ func (b moneyBooks) issue(o *order.Order, issuedAt time.Time, issuer invoice.Iss
 	b.t.Helper()
 	var inv *invoice.Invoice
 	require.NoError(b.t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		num, err := adapters.NewInvoiceNumberAllocator(b.pool).Allocate(ctx, b.tid, invoicenumber.FromDate(nowUTC()), invoicenumber.KindInvoice)
+		num, err := adapters.NewInvoiceNumberAllocator(b.pool).Allocate(ctx, b.tid, nowUTC(), invoicenumber.KindInvoice)
 		if err != nil {
 			return err
 		}

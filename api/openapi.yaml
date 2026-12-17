@@ -8188,7 +8188,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`invoice_already_exists` — the order is invoiced already. `order_not_packed` — the order is not packed (and has no invoice): it went back to quotation, or was cancelled, after its pack; pack it again to invoice it. `order_stock_expired` — a held batch is past its printed expiry. Otherwise `invalid_state_transition`."
+          description: "`invoice_already_exists` — the order is invoiced already. `order_not_packed` — the order is not packed (and has no invoice): it went back to quotation, or was cancelled, after its pack; pack it again to invoice it. `order_stock_expired` — a held batch is past its printed expiry. `number_series_full` — the company's invoice series has no number left this financial year within 16 characters (CGST Rule 46(b)): nothing is issued and the order stays `packed`; a shorter `doc.invoice_prefix` leaves room for more. Otherwise `invalid_state_transition`."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -8409,7 +8409,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/TenantNotActive' }
+        '409': { description: "`tenant_not_active` — the company is suspended (see TenantNotActive); `number_series_full` — the company's credit-note series has no number left this financial year within 16 characters (CGST Rule 46(b)): nothing is minted; a shorter `doc.credit_note_prefix` leaves room for more.", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`credit_note_exceeds_invoice` — the notes on the invoice, this one included, would pass its grand total; `credit_note_limit_reached` — the invoice already carries 50 credit notes (the most allowed); `reason_too_long` — over 1000 characters; `credit_note_invalid` — a field is invalid; `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
@@ -9103,12 +9103,16 @@ paths:
         A refusal names the setting: `422 validation_failed` with
         `errors{"<group>.<setting>": [<code>]}` (codes: `out_of_range`, `invalid_type`,
         `not_an_option`, `required`, `duplicate`, `too_many`, `not_in_allowed`,
-        `value_required`, `value_not_allowed`, `invalid_format`, `in_future`,
-        `unknown_setting`, `managed_elsewhere`) or on `reason` (`required`, `too_long`,
+        `value_required`, `value_not_allowed`, `invalid_format`, `too_long`, `in_future`,
+        `unknown_setting`, `managed_elsewhere`, `series_too_long`) or on `reason` (`required`, `too_long`,
         `invalid_characters`), `expected_version`, `changes`; nothing is changed. Changing
         `payment.advance_mode` to `percent` or `fixed` needs `payment.advance_value` in the
         same patch (`value_required`); the invoice and credit-note prefixes must differ
-        (`duplicate`). The body is read strictly: an unknown key, trailing data, or a group
+        from each other, from the cancellation notes' `CN` and from every prefix the other series
+        printed this financial year (`duplicate`: a printed number is unique across the company's
+        series), and are a letter then letters and digits (`invalid_format`) of at most 4 characters, so
+        `PREFIX/YY-YY/NNNNN` fits the 16 characters of CGST Rule 46(b) (`too_long`); a new prefix under
+        which the series' next number this financial year would not fit is `series_too_long`. The body is read strictly: an unknown key, trailing data, or a group
         or setting named twice is `400 invalid_body`. Option sets and bounds: `GET` `options`.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
@@ -11992,8 +11996,8 @@ components:
           type: object
           required: [invoice_prefix, credit_note_prefix]
           properties:
-            invoice_prefix: { type: string, pattern: '^[A-Z0-9]{1,4}$' }
-            credit_note_prefix: { type: string, pattern: '^[A-Z0-9]{1,4}$' }
+            invoice_prefix: { type: string, pattern: '^[A-Z][A-Z0-9]{0,3}$', description: 'Printed before the short financial year and the five-digit serial: INV/26-27/00047 (at most 16 characters, Rule 46(b)).' }
+            credit_note_prefix: { type: string, pattern: '^[A-Z][A-Z0-9]{0,3}$', description: 'Printed before the short financial year and the five-digit serial: CDN/26-27/00001.' }
         einvoice:
           type: object
           required: [mode]
@@ -16669,7 +16673,7 @@ components:
         id:                  { type: string, format: uuid }
         order_id:            { type: string, format: uuid }
         invoice_id:          { type: string, format: uuid }
-        number_display:      { type: string, description: 'gapless, e.g. CDN/2026-27/00001' }
+        number_display:      { type: string, description: 'gapless, e.g. CDN/26-27/00001 (the company prefix, the short financial year, at most 16 characters)' }
         kind:                { type: string, enum: [credit_note, cancellation_note] }
         reason:              { type: string }
         taxable_value_paise: { type: integer, format: int64, minimum: 1 }

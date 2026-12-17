@@ -25,10 +25,13 @@ func wireCompanySettings(deps hostDeps) companysettingsapp.Application {
 	// Inventory knows which drug schedule classes products carry; this module cannot read
 	// its schema, so the composition root binds the port to an Inventory query.
 	usage := bridges.NewScheduleUsage(tx)
+	// Orders knows what the invoice and credit-note series printed; a document prefix change is judged
+	// against it through the same kind of bridge.
+	series := bridges.NewNumberSeries(tx, now)
 
 	return companysettingsapp.Application{
 		Commands: companysettingsapp.Commands{
-			ChangeSettings: companysettingscommand.NewChangeSettingsHandler(repo, usage, now),
+			ChangeSettings: companysettingscommand.NewChangeSettingsHandler(repo, usage, series, now),
 			AddGSTRate:     companysettingscommand.NewAddGSTRateHandler(repo, now, newRateID),
 			UpdateGSTRate:  companysettingscommand.NewUpdateGSTRateHandler(repo, now),
 

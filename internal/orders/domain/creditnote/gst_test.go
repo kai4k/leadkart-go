@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
@@ -27,7 +28,7 @@ func issue(t *testing.T, basis quotation.TaxBasis, items ...quotation.LineItem) 
 	require.NoError(t, err)
 	inv, err := invoice.New(invoice.NewInput{
 		ID: invoice.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()), OrderID: order.ID(ids.NewV7().String()),
-		Number: invoicenumber.MustNew(invoicenumber.KindInvoice, "2026-27", 1), LineItems: items, TaxBasis: basis, Totals: totals, TaxRule: rule,
+		Number: invoicenumbertest.Number(invoicenumber.KindInvoice, "2026-27", 1), LineItems: items, TaxBasis: basis, Totals: totals, TaxRule: rule,
 		IssuedAt: fixedNow(), Issuer: invoice.Issuer{MembershipID: membership.ID(ids.NewV7().String())}, TermsDays: 30, DueOn: time.Date(2026, 6, 25, 0, 0, 0, 0, time.UTC),
 	})
 	require.NoError(t, err)
@@ -43,7 +44,7 @@ func note(t *testing.T, inv *invoice.Invoice, c creditnote.Credit, seq int64) *c
 	t.Helper()
 	n, err := creditnote.New(creditnote.NewInput{
 		ID: creditnote.ID(ids.NewV7().String()), TenantID: inv.TenantID(), InvoiceID: inv.ID(),
-		Number: invoicenumber.MustNew(invoicenumber.KindCreditNote, "2026-27", seq), Kind: invoicenumber.KindCreditNote,
+		Number: invoicenumbertest.Number(invoicenumber.KindCreditNote, "2026-27", seq), Kind: invoicenumber.KindCreditNote,
 		Reason: "return", Credit: c, IssuedAt: fixedNow(), IssuedByMembership: membership.ID(ids.NewV7().String()),
 	})
 	require.NoError(t, err)
@@ -189,7 +190,7 @@ func TestCancellationCredit_CreditsWhatIsLeftLessTheWriteOff(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, left-tc.writtenOff, got.AmountPaise, "billed − credited − written off, to the paisa")
 			n, err := creditnote.New(creditnote.NewInput{ID: creditnote.ID(ids.NewV7().String()), TenantID: tc.inv.TenantID(), InvoiceID: tc.inv.ID(),
-				Number: invoicenumber.MustNew(invoicenumber.KindCancellationNote, "2026-27", 1), Kind: invoicenumber.KindCancellationNote,
+				Number: invoicenumbertest.Number(invoicenumber.KindCancellationNote, "2026-27", 1), Kind: invoicenumber.KindCancellationNote,
 				Reason: "order cancelled", Credit: got, IssuedAt: fixedNow(), IssuedByMembership: membership.ID(ids.NewV7().String())})
 			require.NoError(t, err, "a note the aggregate takes: heads within the lines, a round-off of a rupee at most")
 			for _, l := range got.Lines {

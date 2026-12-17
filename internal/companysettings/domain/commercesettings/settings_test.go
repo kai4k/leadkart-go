@@ -474,3 +474,44 @@ func slabIDs() map[int]string {
 		1800: "0197a2c0-0000-7000-8000-000000001800", 4000: "0197a2c0-0000-7000-8000-000000004000",
 	}
 }
+
+// Review I1 / m1: a prefix change is judged against what the series printed this financial year.
+func TestChange_ADocPrefixIsJudgedAgainstTheIssuedSeries(t *testing.T) {
+	t.Parallel()
+	t.Run("a prefix the series has no room for", func(t *testing.T) {
+		t.Parallel()
+		s := fresh(t)
+		_, err := s.Change(commercesettings.ChangeInput{
+			Changes: patch(t, map[string]any{"doc.invoice_prefix": "TAX1"}), Actor: actor, MayManage: true, Now: t0,
+			Series: commercepolicy.IssuedSeries{InvoiceLastSerial: 99_999},
+		})
+		if got := commercepolicy.Fields(err)["doc.invoice_prefix"]; !slices.Equal(got, []string{commercepolicy.CodeSeriesTooLong}) {
+			t.Fatalf("err = %v, want series_too_long on doc.invoice_prefix", err)
+		}
+		if s.Version() != 0 {
+			t.Fatal("refused patch must not bump")
+		}
+	})
+	t.Run("a prefix the other series printed", func(t *testing.T) {
+		t.Parallel()
+		s := fresh(t)
+		_, err := s.Change(commercesettings.ChangeInput{
+			Changes: patch(t, map[string]any{"doc.credit_note_prefix": "TAX"}), Actor: actor, MayManage: true, Now: t0,
+			Series: commercepolicy.IssuedSeries{InvoicePrefixes: []string{"TAX"}},
+		})
+		if got := commercepolicy.Fields(err)["doc.credit_note_prefix"]; !slices.Equal(got, []string{commercepolicy.CodeDuplicate}) {
+			t.Fatalf("err = %v, want duplicate on doc.credit_note_prefix", err)
+		}
+	})
+	t.Run("a prefix that fits and was never printed", func(t *testing.T) {
+		t.Parallel()
+		s := fresh(t)
+		_, err := s.Change(commercesettings.ChangeInput{
+			Changes: patch(t, map[string]any{"doc.invoice_prefix": "TAX"}), Actor: actor, MayManage: true, MayManageTax: true, Reason: "new series name", Now: t0,
+			Series: commercepolicy.IssuedSeries{InvoiceLastSerial: 99_999, CreditNotePrefixes: []string{"CDN"}},
+		})
+		if err != nil || s.Policy().Doc.InvoicePrefix != "TAX" {
+			t.Fatalf("err = %v prefix %q", err, s.Policy().Doc.InvoicePrefix)
+		}
+	})
+}

@@ -57,7 +57,7 @@ func seedInvoiceGraph(t *testing.T, tx *pg.Transactor, tid tenant.ID, actor memb
 		if err := orders.Add(ctx, o); err != nil {
 			return err
 		}
-		num, err := alloc.Allocate(ctx, tid, invoicenumber.FromDate(nowUTC()), invoicenumber.KindInvoice)
+		num, err := alloc.Allocate(ctx, tid, nowUTC(), invoicenumber.KindInvoice)
 		if err != nil {
 			return err
 		}
@@ -100,7 +100,7 @@ func mintNote(t *testing.T, tx *pg.Transactor, repo *adapters.CreditNoteReposito
 		if err := lockInvoiceCustomer(ctx, tx, tid, invID); err != nil {
 			return err
 		}
-		num, err := alloc.Allocate(ctx, tid, invoicenumber.FromDate(nowUTC()), kind)
+		num, err := alloc.Allocate(ctx, tid, nowUTC(), kind)
 		if err != nil {
 			return err
 		}
@@ -138,7 +138,7 @@ func TestCreditNoteRepository_RoundTripAndCancellationUniqueness(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, notes, 1)
 	require.Equal(t, invoicenumber.KindCancellationNote, notes[0].Kind())
-	require.Equal(t, "CN/2026-27/00001", notes[0].Number().String())
+	require.Equal(t, "CN/26-27/00001", notes[0].Number().String())
 	require.Equal(t, int64(94500), notes[0].AmountPaise())
 	// GOR-I6: the lines, the taxable value and the heads round-trip
 	want := creditOf(94500)
@@ -173,7 +173,7 @@ func mintNoteSeqProbe(t *testing.T, tx *pg.Transactor, tid tenant.ID) (int64, er
 	var seq int64
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	err := tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		n, err := alloc.Allocate(ctx, tid, invoicenumber.FromDate(nowUTC()), invoicenumber.KindCancellationNote)
+		n, err := alloc.Allocate(ctx, tid, nowUTC(), invoicenumber.KindCancellationNote)
 		if err != nil {
 			return err
 		}
