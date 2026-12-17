@@ -2,12 +2,14 @@ package command
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -32,4 +34,16 @@ type HeldRowReader interface {
 // on ctx (adapters.OutboxEnqueuer).
 type ImportEventEnqueuer interface {
 	EnqueueInTx(ctx context.Context, events ...integrationevents.Event) error
+}
+
+// LeadProjection keeps the two columns a lead's list sorts by (migration 20261221010002): when the lead
+// was last called and its next follow-up. Both are projections of events CRM raised itself, written only
+// by their own statements, never by the lead aggregate; each is idempotent under replay (a time that only
+// moves forward, a value recomputed from state).
+type LeadProjection interface {
+	// SetLastContacted records a call logged at loggedAt: the column only moves forward.
+	SetLastContacted(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, loggedAt time.Time) error
+	// RecomputeNextFollowUp sets the lead's next follow-up to the earliest due time of its pending
+	// reminders, NULL when it has none.
+	RecomputeNextFollowUp(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) error
 }

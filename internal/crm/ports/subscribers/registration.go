@@ -64,3 +64,20 @@ func OwnerRelinkHandlers(sub *OwnerRelinkSubscriber) []cqrs.EventHandler {
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOwnerRelinkEmailChanged, sub.HandleEmailChanged)),
 	}
 }
+
+// LeadProjectionHandlers returns the cqrs handlers that keep a lead's last-contacted and next-follow-up
+// columns current. A nil subscriber registers none.
+func LeadProjectionHandlers(sub *LeadProjectionSubscriber) []cqrs.EventHandler {
+	if sub == nil {
+		return nil
+	}
+	// Replay-safe: the last-contacted write only moves forward and the next follow-up is recomputed from
+	// state, so a late or repeated delivery writes the same value.
+	return []cqrs.EventHandler{
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerLeadLastContacted, sub.HandleCallLogged)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerLeadNextFollowUp, sub.HandleReminderCreated)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerLeadNextFollowUpSent, sub.HandleReminderMarkedSent)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerLeadNextFollowUpCancelled, sub.HandleReminderCancelled)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerLeadNextFollowUpReassigned, sub.HandleReminderReassigned)),
+	}
+}

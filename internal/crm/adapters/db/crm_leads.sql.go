@@ -135,7 +135,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  id = $1
 `
@@ -189,6 +190,12 @@ func (q *Queries) GetCrmLeadByID(ctx context.Context, id pgtype.UUID) (CrmCrmLea
 		&i.SourceKey,
 		&i.PendingOwnerMobile,
 		&i.PendingOwnerEmail,
+		&i.LastContactedAt,
+		&i.NextFollowUpAt,
+		&i.PhoneKey,
+		&i.CityKey,
+		&i.GstinKey,
+		&i.TemperatureRank,
 	)
 	return i, err
 }
@@ -206,7 +213,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE
@@ -263,6 +271,12 @@ func (q *Queries) GetCrmLeadByIDForUpdate(ctx context.Context, id pgtype.UUID) (
 		&i.SourceKey,
 		&i.PendingOwnerMobile,
 		&i.PendingOwnerEmail,
+		&i.LastContactedAt,
+		&i.NextFollowUpAt,
+		&i.PhoneKey,
+		&i.CityKey,
+		&i.GstinKey,
+		&i.TemperatureRank,
 	)
 	return i, err
 }
@@ -280,7 +294,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1
 `
@@ -337,6 +352,12 @@ func (q *Queries) GetCrmLeadByPurchaseID(ctx context.Context, sourcePurchaseID p
 		&i.SourceKey,
 		&i.PendingOwnerMobile,
 		&i.PendingOwnerEmail,
+		&i.LastContactedAt,
+		&i.NextFollowUpAt,
+		&i.PhoneKey,
+		&i.CityKey,
+		&i.GstinKey,
+		&i.TemperatureRank,
 	)
 	return i, err
 }
@@ -556,7 +577,8 @@ INSERT INTO crm.crm_leads (
     gstin, address_line1, address_line2, drug_licence_numbers, contact_person, extra_profile,
     import_id, source_key, converted_at, converted_by_membership_id,
     created_at, created_by_membership_id, operator_person_id,
-    assignee_membership_id, assigned_at, assignment_version, pending_owner_mobile, pending_owner_email
+    assignee_membership_id, assigned_at, assignment_version, pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 )
 SELECT u.id, $1::uuid, u.stage, u.temperature,
        u.contact_name, NULLIF(u.phone_e164, ''), u.city, u.district, NULLIF(u.state_code, ''), u.pincode,
@@ -705,7 +727,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads l
 WHERE  l.tenant_id = $1
   AND  l.id IN (SELECT h.lead_id FROM crm.assignment_history h
@@ -854,6 +877,12 @@ func (q *Queries) ListBatchCrmLeadsPage(ctx context.Context, arg ListBatchCrmLea
 			&i.SourceKey,
 			&i.PendingOwnerMobile,
 			&i.PendingOwnerEmail,
+			&i.LastContactedAt,
+			&i.NextFollowUpAt,
+			&i.PhoneKey,
+			&i.CityKey,
+			&i.GstinKey,
+			&i.TemperatureRank,
 		); err != nil {
 			return nil, err
 		}
@@ -983,7 +1012,7 @@ func (q *Queries) ListCrmLeadIDsBySourceKeys(ctx context.Context, arg ListCrmLea
 }
 
 const listCrmLeadsForUpdate = `-- name: ListCrmLeadsForUpdate :many
-SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email
+SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank
 FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id ORDER BY id) x
 CROSS  JOIN LATERAL (
     SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
@@ -998,7 +1027,8 @@ CROSS  JOIN LATERAL (
            created_at, created_by_membership_id, assignment_version,
            profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
            gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-           pending_owner_mobile, pending_owner_email
+           pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
     FROM   crm.crm_leads ld
     WHERE  ld.id = x.id
     FOR    UPDATE) l
@@ -1072,6 +1102,12 @@ func (q *Queries) ListCrmLeadsForUpdate(ctx context.Context, arg ListCrmLeadsFor
 			&i.SourceKey,
 			&i.PendingOwnerMobile,
 			&i.PendingOwnerEmail,
+			&i.LastContactedAt,
+			&i.NextFollowUpAt,
+			&i.PhoneKey,
+			&i.CityKey,
+			&i.GstinKey,
+			&i.TemperatureRank,
 		); err != nil {
 			return nil, err
 		}
@@ -1096,7 +1132,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  ($2::text IS NULL OR stage = $2::text)
@@ -1229,6 +1266,12 @@ func (q *Queries) ListCrmLeadsPage(ctx context.Context, arg ListCrmLeadsPagePara
 			&i.SourceKey,
 			&i.PendingOwnerMobile,
 			&i.PendingOwnerEmail,
+			&i.LastContactedAt,
+			&i.NextFollowUpAt,
+			&i.PhoneKey,
+			&i.CityKey,
+			&i.GstinKey,
+			&i.TemperatureRank,
 		); err != nil {
 			return nil, err
 		}
@@ -1253,7 +1296,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  stage = 'converted'
@@ -1398,6 +1442,12 @@ func (q *Queries) ListCustomerCrmLeadsPage(ctx context.Context, arg ListCustomer
 			&i.SourceKey,
 			&i.PendingOwnerMobile,
 			&i.PendingOwnerEmail,
+			&i.LastContactedAt,
+			&i.NextFollowUpAt,
+			&i.PhoneKey,
+			&i.CityKey,
+			&i.GstinKey,
+			&i.TemperatureRank,
 		); err != nil {
 			return nil, err
 		}
@@ -1516,7 +1566,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  source_purchase_id IS NULL
@@ -1654,6 +1705,12 @@ func (q *Queries) ListManualCrmLeadsPage(ctx context.Context, arg ListManualCrmL
 			&i.SourceKey,
 			&i.PendingOwnerMobile,
 			&i.PendingOwnerEmail,
+			&i.LastContactedAt,
+			&i.NextFollowUpAt,
+			&i.PhoneKey,
+			&i.CityKey,
+			&i.GstinKey,
+			&i.TemperatureRank,
 		); err != nil {
 			return nil, err
 		}
@@ -1767,7 +1824,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  assignee_membership_id IS NULL
@@ -1899,6 +1957,12 @@ func (q *Queries) ListUnassignedCrmLeadsPage(ctx context.Context, arg ListUnassi
 			&i.SourceKey,
 			&i.PendingOwnerMobile,
 			&i.PendingOwnerEmail,
+			&i.LastContactedAt,
+			&i.NextFollowUpAt,
+			&i.PhoneKey,
+			&i.CityKey,
+			&i.GstinKey,
+			&i.TemperatureRank,
 		); err != nil {
 			return nil, err
 		}
@@ -1908,6 +1972,30 @@ func (q *Queries) ListUnassignedCrmLeadsPage(ctx context.Context, arg ListUnassi
 		return nil, err
 	}
 	return items, nil
+}
+
+const recomputeLeadNextFollowUp = `-- name: RecomputeLeadNextFollowUp :exec
+UPDATE crm.crm_leads l
+SET    next_follow_up_at = (SELECT min(r.due_at)
+                            FROM   crm.reminders r
+                            WHERE  r.tenant_id = $1::uuid
+                              AND  r.lead_id = $2::uuid
+                              AND  r.state = 'pending')
+WHERE  l.tenant_id = $1::uuid
+  AND  l.id = $2::uuid
+`
+
+type RecomputeLeadNextFollowUpParams struct {
+	TenantID pgtype.UUID
+	LeadID   pgtype.UUID
+}
+
+// The projection of the earliest pending reminder, recomputed from state (never from the event that
+// announced it), so a replay or a reordered event cannot resurrect a reminder that is done. The one writer
+// of next_follow_up_at. Served by idx_crm_reminders_tenant_lead_due.
+func (q *Queries) RecomputeLeadNextFollowUp(ctx context.Context, arg RecomputeLeadNextFollowUpParams) error {
+	_, err := q.db.Exec(ctx, recomputeLeadNextFollowUp, arg.TenantID, arg.LeadID)
+	return err
 }
 
 const searchLeadIDsByName = `-- name: SearchLeadIDsByName :many
@@ -2008,6 +2096,27 @@ func (q *Queries) SearchLeadIDsByNameAssignedTo(ctx context.Context, arg SearchL
 		return nil, err
 	}
 	return items, nil
+}
+
+const setLeadLastContacted = `-- name: SetLeadLastContacted :exec
+UPDATE crm.crm_leads
+SET    last_contacted_at = $1::timestamptz
+WHERE  tenant_id = $2::uuid
+  AND  id = $3::uuid
+  AND  (last_contacted_at IS NULL OR last_contacted_at < $1::timestamptz)
+`
+
+type SetLeadLastContactedParams struct {
+	LoggedAt pgtype.Timestamptz
+	TenantID pgtype.UUID
+	LeadID   pgtype.UUID
+}
+
+// The projection of the latest call: only ever forward (a call logged out of order, or an import's older
+// calls, never move it back). The one writer of last_contacted_at.
+func (q *Queries) SetLeadLastContacted(ctx context.Context, arg SetLeadLastContactedParams) error {
+	_, err := q.db.Exec(ctx, setLeadLastContacted, arg.LoggedAt, arg.TenantID, arg.LeadID)
+	return err
 }
 
 const updateCrmLead = `-- name: UpdateCrmLead :exec

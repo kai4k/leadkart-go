@@ -42,6 +42,7 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 		crmcommand.NewClaimOwnersHandler(tx, crmLeads, ownerDirectory, crmHistory, time.Now, newCrmHistoryID, ids.NewV7).WithPersons(ownerDirectory))
 	crmHeldRowsReleased := crmsubscribers.NewHeldRowsReleasedSubscriber(crmImportCustomers, logger)
 	crmCallback := crmsubscribers.NewCallbackReminderCreator(crmCreateReminder)
+	crmLeadProjection := crmsubscribers.NewLeadProjectionSubscriber(crmadapters.NewLeadProjectionPG(pool, tx))
 	// ADR 0076 L4: a leaver's reminders are owned by their effective manager, on the row. The scan writes
 	// it at creation, the membership events refresh it the moment a member leaves or returns, and the
 	// hourly custody sweep repairs the rest. All three read the shared tree reader.
@@ -62,7 +63,7 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 	}
 	return moduleWiring{
 		handlers: append(append(crmsubscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody, handover), crmsubscribers.HeldRowsReleasedHandlers(crmHeldRowsReleased)...),
-			crmsubscribers.OwnerRelinkHandlers(crmOwnerRelink)...),
+			append(crmsubscribers.OwnerRelinkHandlers(crmOwnerRelink), crmsubscribers.LeadProjectionHandlers(crmLeadProjection)...)...),
 		periodics: []*river.PeriodicJob{
 			river.NewPeriodicJob(
 				river.PeriodicInterval(crmjobs.MatureLeadScanInterval),

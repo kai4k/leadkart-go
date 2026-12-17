@@ -80,11 +80,13 @@ func (e CrmReminderCancelledV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 //
 // Wire alias: `crm.reminder_reassigned.v1`.
 type CrmReminderReassignedV1 struct {
-	ReminderID               uuid.UUID `json:"reminder_id"`
-	TenantIDClaim            uuid.UUID `json:"tenant_id"`
-	LeadID                   uuid.UUID `json:"lead_id"`
-	PreviousAssignee         uuid.UUID `json:"previous_assignee"`
-	NewAssigneeMembershipID  uuid.UUID `json:"new_assignee_membership_id"`
+	ReminderID              uuid.UUID `json:"reminder_id"`
+	TenantIDClaim           uuid.UUID `json:"tenant_id"`
+	LeadID                  uuid.UUID `json:"lead_id"`
+	PreviousAssignee        uuid.UUID `json:"previous_assignee"`
+	NewAssigneeMembershipID uuid.UUID `json:"new_assignee_membership_id"`
+	// FromLeadID is the lead the reminder came from when a merge moved it to LeadID (zero when it did not move).
+	FromLeadID               uuid.UUID `json:"from_lead_id,omitzero"`
 	ReassignedByMembershipID uuid.UUID `json:"reassigned_by_membership_id,omitzero"` // zero when platform staff made the move
 	ActOperatorID            uuid.UUID `json:"act_operator_id,omitzero"`             // the platform person behind a move made by staff
 	Reason                   string    `json:"reason,omitzero"`
