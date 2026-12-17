@@ -97,7 +97,7 @@ type MfaChallengeStrikes interface {
 // MfaSettings is the second factor's wiring, shared by the sign-in and the signed-in MFA routes.
 // The zero value (no Factors) asks nobody (unit tests of the password path).
 type MfaSettings struct {
-	// Log and RequestID report a lock notice that could not be written (round 3, M-D); both optional.
+	// Log reports a lock notice that could not be written (round 3, M-D); RequestID names the request in that line (optional).
 	Log       *slog.Logger
 	RequestID func(context.Context) string
 	Factors   mfa.Repository
@@ -136,8 +136,8 @@ func (s MfaSettings) asks(ctx context.Context, who person.ID, platform bool) (en
 
 // WithMfa returns the login with its second factor wired.
 func (h LoginHandler) WithMfa(s MfaSettings) LoginHandler {
-	if s.Factors == nil || s.Box == nil || s.Events == nil || s.Attempts == nil || s.Strikes == nil || s.NewFactorID == nil || s.Rand == nil {
-		panic("command: WithMfa factors, box, events, attempts, strikes, factor ids and randomness required")
+	if s.Factors == nil || s.Box == nil || s.Log == nil || s.Events == nil || s.Attempts == nil || s.Strikes == nil || s.NewFactorID == nil || s.Rand == nil {
+		panic("command: WithMfa factors, box, logger, events, attempts, strikes, factor ids and randomness required")
 	}
 	h.mfa = s
 	return h
@@ -726,13 +726,9 @@ func (h LoginHandler) tellLockOrLog(ctx context.Context, held *mfa.Factor, outs 
 	if err == nil {
 		return
 	}
-	log := h.mfa.Log
-	if log == nil {
-		log = slog.Default()
-	}
 	var requestID string
 	if h.mfa.RequestID != nil {
 		requestID = h.mfa.RequestID(ctx)
 	}
-	log.ErrorContext(ctx, "mfa: the second-factor lock notice was not written", "request_id", requestID, "err", err)
+	h.mfa.Log.ErrorContext(ctx, "mfa: the second-factor lock notice was not written", "request_id", requestID, "err", err)
 }

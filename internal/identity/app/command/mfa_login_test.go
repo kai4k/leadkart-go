@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/base32"
 	"errors"
+	"io"
+	"log/slog"
 	"slices"
 	"sync"
 	"testing"
@@ -58,7 +60,7 @@ func newMfaRigWith(t *testing.T, required bool, attempts command.MfaAttemptSpend
 		held = wrap(factors)
 	}
 	rig.handler = rig.handler.WithMfa(command.MfaSettings{
-		Log: base.Log, RequestID: base.RequestID,
+		Log: logOr(base.Log), RequestID: base.RequestID,
 		Factors: held, Box: testBox, Required: required, Events: enqueuer,
 		Attempts: attempts, Strikes: newFakeStrikes(),
 		NewFactorID: func() string { return ids.NewV7().String() }, Rand: rand.Reader,
@@ -332,4 +334,12 @@ func (b *mfaBudget) TakePasswordProven(_ context.Context, personID string) (bool
 	was := b.proven[personID]
 	delete(b.proven, personID)
 	return was, nil
+}
+
+// logOr is the logger given, or one that discards (the rigs that do not read the log).
+func logOr(l *slog.Logger) *slog.Logger {
+	if l != nil {
+		return l
+	}
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
