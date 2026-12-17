@@ -51,6 +51,135 @@ func oneValue(q url.Values, key string, valid func(string) bool) (string, error)
 	return vs[0], nil
 }
 
+// enumValues reads a multi-value filter of a closed set the domain parses.
+func enumValues[T any](q url.Values, key string, parse func(string) (T, error)) ([]T, error) {
+	vs, err := anyOf(q, key, func(s string) bool { _, e := parse(s); return e == nil })
+	if err != nil {
+		return nil, err
+	}
+	out := make([]T, 0, len(vs))
+	for _, v := range vs {
+		t, _ := parse(v)
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// the multi-value filters that are plain text lists, and the field each lands in
+var textFilters = []struct {
+	key   string
+	valid func(string) bool
+	dst   func(*crmlead.ListFilter) *[]string
+}{
+	{"city", always, func(f *crmlead.ListFilter) *[]string { return &f.Cities }},
+	{"district", always, func(f *crmlead.ListFilter) *[]string { return &f.Districts }},
+	{"state", func(s string) bool { _, e := gststate.CurrentByCode(s); return e == nil }, func(f *crmlead.ListFilter) *[]string { return &f.States }},
+	{"pincode", pincodeRE.MatchString, func(f *crmlead.ListFilter) *[]string { return &f.Pincodes }},
+	{"business_type", always, func(f *crmlead.ListFilter) *[]string { return &f.BusinessTypes }},
+	{"medicine_system", always, func(f *crmlead.ListFilter) *[]string { return &f.MedicineSystems }},
+	{"product_range", always, func(f *crmlead.ListFilter) *[]string { return &f.ProductRanges }},
+	{"dosage_form", always, func(f *crmlead.ListFilter) *[]string { return &f.DosageForms }},
+}
+
+// parseLeadSets reads the repeatable filters.
+func parseLeadSets(q url.Values, f *crmlead.ListFilter) (err error) {
+	if f.Stages, err = enumValues(q, "stage", crmlead.ParseStage); err != nil {
+		return err
+	}
+	if f.Temperatures, err = enumValues(q, "temperature", crmlead.ParseTemperature); err != nil {
+		return err
+	}
+	if f.Sources, err = enumValues(q, "source", crmlead.ParseSource); err != nil {
+		return err
+	}
+	for _, tf := range textFilters {
+		vs, err := anyOf(q, tf.key, tf.valid)
+		if err != nil {
+			return err
+		}
+		*tf.dst(f) = vs
+	}
+	return nil
+}
+
+// parseLeadSearch reads the search boxes: name, phone and GSTIN, one at a time.
+func parseLeadSearch(q url.Values, f *crmlead.ListFilter) (err error) {
+	if f.NameQuery, err = leadsList.PrefixQuery(q, "name", 1, 200); err != nil {
+		return err
+	}
+	phone, err := leadsList.PhoneQuery(q, "phone")
+	if err != nil {
+		return err
+	}
+	if phone.Exact {
+		f.PhoneExact = phone.Digits
+	} else {
+		f.PhonePrefix = phone.Digits
+	}
+	if f.GSTIN, err = leadsList.PrefixQuery(q, "gstin", 15, 15); err != nil {
+		return err
+	}
+	if countNonEmpty(f.NameQuery, phone.Digits, f.GSTIN) > 1 {
+		return refusal(listquery.CodeInvalidFilter, "name, phone and gstin are searched one at a time")
+	}
+	return nil
+}
+
+// parseLeadDays reads the date filters and the flags.
+func parseLeadDays(q url.Values, r *listLeadsRequest) (err error) {
+	for field, dst := range map[string]*listquery.DateRange{"created": &r.days.Created, "converted": &r.days.Converted, "last_contacted": &r.days.LastContacted} {
+		if *dst, err = leadsList.ParseDateRange(q, field); err != nil {
+			return err
+		}
+	}
+	since, err := oneValue(q, "not_contacted_since", func(s string) bool { _, e := time.Parse(time.DateOnly, s); return e == nil })
+	if err != nil {
+		return err
+	}
+	if since != "" {
+		d, _ := time.Parse(time.DateOnly, since)
+		r.days.NotContactedSince = &d
+	}
+	if r.days.FollowUp, err = oneValue(q, "follow_up", func(s string) bool { return slices.Contains(query.FollowUpBuckets(), s) }); err != nil {
+		return err
+	}
+	f := &r.filter
+	for key, dst := range map[string]*bool{"has_phone": &f.HasPhone, "has_gst": &f.HasGST, "has_drug_licence": &f.HasDrugLicence} {
+		if *dst, err = leadsList.Flag(q, key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// parseLeadViews reads the list's own params: the customers' gaps, the handover batch and queue.
+func parseLeadViews(q url.Values, r *listLeadsRequest) error {
+	f := &r.filter
+	if raw := strings.TrimSpace(q.Get("missing")); raw != "" {
+		if !slices.Contains(crmlead.GapFields(), raw) {
+			return &filterRefusal{code: errCodeInvalidMissingFilter, msg: "missing must be one of " + strings.Join(crmlead.GapFields(), ", ")}
+		}
+		f.Missing = raw
+	}
+	if raw := strings.TrimSpace(q.Get("handover")); raw != "" {
+		canon, ok := authn.CanonicalID(raw)
+		if !ok {
+			return refusal(listquery.CodeInvalidFilter, "handover must be a UUID")
+		}
+		f.BatchID = canon
+	}
+	if status := strings.TrimSpace(q.Get("assignee_status")); status != "" {
+		if status != "left" {
+			return &filterRefusal{code: errCodeInvalidAssigneeStatus, msg: "assignee_status must be left"}
+		}
+		r.left = true
+	}
+	if r.owners.Unassigned && (f.BatchID != "" || r.left) {
+		return refusal(listquery.CodeInvalidFilter, "owner=none cannot be combined with assignee_status or handover")
+	}
+	return nil
+}
+
 // parseListLeads reads the whole query through the sealed leads spec. Every refusal is a
 // *listquery.Error or a pagination.ErrInvalidCursor (answered by httpanswer.ListQueryProblem), or a
 // *filterRefusal for the list's own older params.
@@ -62,119 +191,16 @@ func parseListLeads(q url.Values) (listLeadsRequest, error) {
 		}
 	}
 	var err error
-	f := &r.filter
-	if vs, err := anyOf(q, "stage", func(s string) bool { _, e := crmlead.ParseStage(s); return e == nil }); err != nil {
-		return r, err
-	} else {
-		for _, v := range vs {
-			st, _ := crmlead.ParseStage(v)
-			f.Stages = append(f.Stages, st)
-		}
-	}
-	if vs, err := anyOf(q, "temperature", func(s string) bool { _, e := crmlead.ParseTemperature(s); return e == nil }); err != nil {
-		return r, err
-	} else {
-		for _, v := range vs {
-			t, _ := crmlead.ParseTemperature(v)
-			f.Temperatures = append(f.Temperatures, t)
-		}
-	}
-	if vs, err := anyOf(q, "source", func(s string) bool { _, e := crmlead.ParseSource(s); return e == nil }); err != nil {
-		return r, err
-	} else {
-		for _, v := range vs {
-			s, _ := crmlead.ParseSource(v)
-			f.Sources = append(f.Sources, s)
-		}
-	}
-	if f.Cities, err = anyOf(q, "city", always); err != nil {
-		return r, err
-	}
-	if f.Districts, err = anyOf(q, "district", always); err != nil {
-		return r, err
-	}
-	if f.States, err = anyOf(q, "state", func(s string) bool { _, e := gststate.CurrentByCode(s); return e == nil }); err != nil {
-		return r, err
-	}
-	if f.Pincodes, err = anyOf(q, "pincode", pincodeRE.MatchString); err != nil {
-		return r, err
-	}
-	if f.BusinessTypes, err = anyOf(q, "business_type", always); err != nil {
-		return r, err
-	}
-	if f.MedicineSystems, err = anyOf(q, "medicine_system", always); err != nil {
-		return r, err
-	}
-	if f.ProductRanges, err = anyOf(q, "product_range", always); err != nil {
-		return r, err
-	}
-	if f.DosageForms, err = anyOf(q, "dosage_form", always); err != nil {
-		return r, err
-	}
-	if f.NameQuery, err = leadsList.PrefixQuery(q, "name", 1, 200); err != nil {
-		return r, err
-	}
-	phone, err := leadsList.PhoneQuery(q, "phone")
-	if err != nil {
-		return r, err
-	}
-	if phone.Exact {
-		f.PhoneExact = phone.Digits
-	} else {
-		f.PhonePrefix = phone.Digits
-	}
-	if f.GSTIN, err = leadsList.PrefixQuery(q, "gstin", 15, 15); err != nil {
-		return r, err
-	}
-	if asked := countNonEmpty(f.NameQuery, phone.Digits, f.GSTIN); asked > 1 {
-		return r, refusal(listquery.CodeInvalidFilter, "name, phone and gstin are searched one at a time")
-	}
-	for field, dst := range map[string]*listquery.DateRange{"created": &r.days.Created, "converted": &r.days.Converted, "last_contacted": &r.days.LastContacted} {
-		if *dst, err = leadsList.ParseDateRange(q, field); err != nil {
+	for _, parse := range []func() error{
+		func() error { return parseLeadSets(q, &r.filter) },
+		func() error { return parseLeadSearch(q, &r.filter) },
+		func() error { return parseLeadDays(q, &r) },
+		func() (err error) { r.owners, err = leadsList.Owners(q); return err },
+		func() error { return parseLeadViews(q, &r) },
+	} {
+		if err = parse(); err != nil {
 			return r, err
 		}
-	}
-	since, err := oneValue(q, "not_contacted_since", func(s string) bool { _, e := time.Parse(time.DateOnly, s); return e == nil })
-	if err != nil {
-		return r, err
-	}
-	if since != "" {
-		d, _ := time.Parse(time.DateOnly, since)
-		r.days.NotContactedSince = &d
-	}
-	if r.days.FollowUp, err = oneValue(q, "follow_up", func(s string) bool { return slices.Contains(query.FollowUpBuckets(), s) }); err != nil {
-		return r, err
-	}
-	for key, dst := range map[string]*bool{"has_phone": &f.HasPhone, "has_gst": &f.HasGST, "has_drug_licence": &f.HasDrugLicence} {
-		if *dst, err = leadsList.Flag(q, key); err != nil {
-			return r, err
-		}
-	}
-	if r.owners, err = leadsList.Owners(q); err != nil {
-		return r, err
-	}
-	// the views of the list's own params
-	if raw := strings.TrimSpace(q.Get("missing")); raw != "" {
-		if !slices.Contains(crmlead.GapFields(), raw) {
-			return r, &filterRefusal{code: errCodeInvalidMissingFilter, msg: "missing must be one of " + strings.Join(crmlead.GapFields(), ", ")}
-		}
-		f.Missing = raw
-	}
-	if raw := strings.TrimSpace(q.Get("handover")); raw != "" {
-		canon, ok := authn.CanonicalID(raw)
-		if !ok {
-			return r, refusal(listquery.CodeInvalidFilter, "handover must be a UUID")
-		}
-		f.BatchID = canon
-	}
-	if status := strings.TrimSpace(q.Get("assignee_status")); status != "" {
-		if status != "left" {
-			return r, &filterRefusal{code: errCodeInvalidAssigneeStatus, msg: "assignee_status must be left"}
-		}
-		r.left = true
-	}
-	if r.owners.Unassigned && (f.BatchID != "" || r.left) {
-		return r, refusal(listquery.CodeInvalidFilter, "owner=none cannot be combined with assignee_status or handover")
 	}
 	opt, err := leadsList.ParseSortQueryFor(leadsView(r), q)
 	if err != nil {

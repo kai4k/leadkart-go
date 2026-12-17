@@ -296,20 +296,7 @@ func (r *CrmLeadRepository) pageUnit(ctx context.Context, q *db.Queries, tenantI
 			segs = append(segs, segment{true, nulls})
 		}
 	}
-	// the walk resumes in the segment the cursor stands in; a first page starts at the first segment
-	start := 0
-	if c.ID != "" && len(segs) > 1 {
-		switch {
-		case c.Null:
-			for i, s := range segs {
-				if s.nulls {
-					start = i
-				}
-			}
-		case ls.nullsFirst:
-			start = 1
-		}
-	}
+	start := resumeSegment(c, ls.nullsFirst, len(segs))
 	var out []db.CrmCrmLead
 	for i := start; i < len(segs) && len(out) < int(limit); i++ {
 		a.PageSize = limit - int32(len(out)) //nolint:gosec // bounded by limit, itself ≤ 201
@@ -549,4 +536,14 @@ func byTemperature(a, b db.CrmCrmLead) int {
 		return c
 	}
 	return byTime(func(r db.CrmCrmLead) pgtype.Timestamptz { return r.CreatedAt }, true, false)(a, b)
+}
+
+// resumeSegment is the segment a walk resumes in: a first page starts at the first; a cursor stands in the
+// null segment when it says so, else in the non-null one. Segments are [non-null, nulls], or [nulls,
+// non-null] for a nulls-first sort; a sort without nulls has one.
+func resumeSegment(c pagination.Cursor, nullsFirst bool, segments int) int {
+	if c.ID == "" || segments < 2 || c.Null == nullsFirst {
+		return 0
+	}
+	return 1
 }
