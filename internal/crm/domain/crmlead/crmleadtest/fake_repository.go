@@ -438,7 +438,7 @@ var ErrSortNotFaked = errors.New("crmleadtest: the fake serves created:desc and 
 // ListSorted serves created:desc and created:asc (only the stages, temperatures and owner filters apply; the
 // adapter's integration tests cover the rest); any other sort is [ErrSortNotFaked], never silently another order.
 // A next cursor is issued for the sort asked, as the adapter's are.
-func (r *FakeRepository) ListSorted(ctx context.Context, tenantID tenant.ID, f crmlead.ListFilter, sort listquery.Sort, cursor pagination.Cursor, pageSize int) (pagination.Page[crmlead.Listed], error) {
+func (r *FakeRepository) ListSorted(_ context.Context, tenantID tenant.ID, f crmlead.ListFilter, sort listquery.Sort, cursor pagination.Cursor, pageSize int) (pagination.Page[crmlead.Listed], error) {
 	desc := true // no sort named is the default, created:desc
 	if sort != (listquery.Sort{}) {
 		if k := sort.String(); k != "created:desc" && k != "created:asc" {

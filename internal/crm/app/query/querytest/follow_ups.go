@@ -83,7 +83,7 @@ func (l Leads) find(scope []string, limit int, match func(string) bool) []string
 			continue
 		}
 		a := l.Assignee[id]
-		if scope != nil && !slices.Contains(scope, a) && !(a == "" && slices.Contains(scope, crmlead.UnassignedPool)) {
+		if scope != nil && !slices.Contains(scope, a) && (a != "" || !slices.Contains(scope, crmlead.UnassignedPool)) {
 			continue
 		}
 		out = append(out, id)
