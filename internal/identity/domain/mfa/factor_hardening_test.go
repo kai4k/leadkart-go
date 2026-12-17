@@ -152,8 +152,8 @@ func TestMfaHolders_RedactInEveryPrinter(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, sealed := f.SealedSecret()
-	leaks := []string{string(testSecret), mfa.EncodeSecret(testSecret), hex.EncodeToString(testSecret), fmt.Sprint(testSecret),
-		string(sealed), hex.EncodeToString(sealed), fmt.Sprint(sealed), hex.EncodeToString(hashed[0]), fmt.Sprint(hashed[0])}
+	leaks := []string{string(testSecret), mfa.EncodeSecret(testSecret), hex.EncodeToString(testSecret), fmt.Sprintf("%d", testSecret),
+		string(sealed), hex.EncodeToString(sealed), fmt.Sprintf("%d", sealed), hex.EncodeToString(hashed[0]), fmt.Sprintf("%d", hashed[0])}
 	for _, p := range identitytest.RedactionProblems(f, f.ID(), leaks...) {
 		t.Error(p)
 	}

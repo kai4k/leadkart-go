@@ -262,10 +262,10 @@ func TestLoad_RejectsBadTrustedProxies(t *testing.T) {
 func TestMfaKey_RedactsInEveryPrinter(t *testing.T) {
 	t.Parallel()
 	key := config.MfaKey{ID: "k1", Key: bytes.Repeat([]byte{7}, 32)}
-	for _, p := range identitytest.RedactionProblems(key, "k1", string(key.Key), fmt.Sprint(key.Key), hex.EncodeToString(key.Key), "7 7 7") {
+	for _, p := range identitytest.RedactionProblems(key, "k1", string(key.Key), fmt.Sprintf("%d", key.Key), hex.EncodeToString(key.Key), "7 7 7") {
 		t.Error(p)
 	}
-	for _, p := range identitytest.RedactionProblems(&key, "k1", string(key.Key), fmt.Sprint(key.Key), hex.EncodeToString(key.Key), "7 7 7") {
+	for _, p := range identitytest.RedactionProblems(&key, "k1", string(key.Key), fmt.Sprintf("%d", key.Key), hex.EncodeToString(key.Key), "7 7 7") {
 		t.Error(p)
 	}
 }

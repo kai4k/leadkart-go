@@ -14,7 +14,6 @@ package adapters_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -104,7 +103,7 @@ func TestMfaReads_UseTheirIndexes(t *testing.T) {
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(ctx))
 			require.NoError(t, err)
-			require.True(t, strings.Contains(got, `"Index Name": "`+tc.index+`"`), "%s %s plan does not use %s:\n%s", tc.name, mode, tc.index, got)
+			require.Contains(t, got, `"Index Name": "`+tc.index+`"`, "%s %s plan does not use %s:\n%s", tc.name, mode, tc.index, got)
 			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s %s plan scans the table:\n%s", tc.name, mode, got)
 			require.NotContains(t, got, `"Node Type": "Sort"`, "%s %s plan sorts:\n%s", tc.name, mode, got)
 		}

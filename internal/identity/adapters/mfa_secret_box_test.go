@@ -129,7 +129,7 @@ func TestSecretBox_BindsKeyAndContext(t *testing.T) {
 func TestMfaKeyring_RedactsInEveryPrinter(t *testing.T) {
 	t.Parallel()
 	key := mfaKey(t, "k1", 7)
-	leaks := []string{string(key.Secret), fmt.Sprint(key.Secret), hex.EncodeToString(key.Secret), "7 7 7", "map["}
+	leaks := []string{string(key.Secret), fmt.Sprintf("%d", key.Secret), hex.EncodeToString(key.Secret), "7 7 7", "map["}
 	for _, p := range identitytest.RedactionProblems(key, "k1", leaks...) {
 		t.Error(p)
 	}
