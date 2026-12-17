@@ -222,36 +222,31 @@ func updateOnlyOnTrue(t *testing.T, r mfaRig) {
 	t.Helper()
 	f := r.live(t, r.newPerson(t))
 	r.add(t, f)
+	revoke := func(f *mfa.Factor) {
+		if err := f.Revoke("contract", f.PersonID(), mfaContractNow); err != nil {
+			t.Fatalf("Revoke: %v", err)
+		}
+	}
 	r.update(t, f.ID(), func(f *mfa.Factor) (bool, error) {
-		f.RecordCodeLock()
+		revoke(f)
 		return false, nil
 	})
 	boom := errors.New("contract: fn failed")
 	if err := r.repo.UpdateByID(t.Context(), f.ID(), func(f *mfa.Factor) (bool, error) {
-		f.RecordCodeLock()
+		revoke(f)
 		return true, boom
 	}); !errors.Is(err, boom) {
 		t.Fatalf("fn's error: %v, want it answered", err)
 	}
-	streak := func() int {
-		t.Helper()
-		var n int
-		r.update(t, f.ID(), func(f *mfa.Factor) (bool, error) {
-			n = f.CodeLockStreak()
-			return false, nil
-		})
-		return n
-	}
-	if n := streak(); n != 0 {
-		t.Fatalf("streak %d after a false and a failed fn, want 0 (nothing stored)", n)
+	if got, err := r.repo.GetLive(t.Context(), f.PersonID()); err != nil || got.IsRevoked() {
+		t.Fatalf("after a false and a failed fn: %v (%v), want the factor as it was (nothing stored)", got, err)
 	}
 	r.update(t, f.ID(), func(f *mfa.Factor) (bool, error) {
-		f.RecordCodeLock()
+		revoke(f)
 		return true, nil
 	})
-	if n := streak(); n != 1 {
-		t.Fatalf("streak %d after a true fn, want 1", n)
-	}
+	got, err := r.repo.GetLive(t.Context(), f.PersonID())
+	wantNotFound(t, "GetLive after a true fn revoked it", got, err)
 	if err := r.repo.UpdateByID(t.Context(), uuid.NewString(), func(*mfa.Factor) (bool, error) { return true, nil }); !errors.Is(err, mfa.ErrFactorNotFound) {
 		t.Fatalf("UpdateByID of no factor: %v, want ErrFactorNotFound", err)
 	}

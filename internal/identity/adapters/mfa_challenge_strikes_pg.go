@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 )
 
 // MfaChallengeStrikesPG counts the code attempts of each sign-in challenge on its row in
@@ -139,44 +140,92 @@ func (b *MfaAttemptBudgetPG) Spend(ctx context.Context, personID string, now tim
 	return false, max(pgconv.TimeFromPg(tat).Add(b.emission-b.tolerance).Sub(now), time.Second), nil
 }
 
-// NotePasswordProven records on the person's budget row that a correct password was given in the window
-// that ends at their next lock or full sign-in (round 3, I-A): one atomic upsert, in a transaction of its
-// own (it outlives a refused request).
-func (b *MfaAttemptBudgetPG) NotePasswordProven(ctx context.Context, personID string, now time.Time) error {
+// MfaCodeCountsPG keeps each person's wrong second-factor codes and the lock on them on their row in
+// identity.mfa_attempt_budgets (round 4), the row [MfaAttemptBudgetPG] spends first: one atomic statement
+// counts a code, so every replica and every route shares one count. Every method joins the caller's
+// transaction, or runs in one of its own under TxScopePlatform.
+type MfaCodeCountsPG struct {
+	tx *pg.Transactor
+	q  *db.Queries
+}
+
+// NewMfaCodeCountsPG wires the counts.
+func NewMfaCodeCountsPG(pool *pgxpool.Pool, tx *pg.Transactor) *MfaCodeCountsPG {
+	if pool == nil || tx == nil {
+		panic("adapters: NewMfaCodeCountsPG pool and tx required")
+	}
+	return &MfaCodeCountsPG{tx: tx, q: db.New(pool)}
+}
+
+var _ mfa.CodeCounts = (*MfaCodeCountsPG)(nil)
+
+// run parses the person and runs fn in the ambient transaction, or in one of its own.
+func (c *MfaCodeCountsPG) run(ctx context.Context, what, personID string, fn func(ctx context.Context, q *db.Queries, person pgtype.UUID) error) error {
 	person, err := pgconv.ParseUUID("person id", personID)
 	if err != nil {
-		return fmt.Errorf("mfa password note: %w", err)
+		return fmt.Errorf("mfa code counts: %s: %w", what, err)
 	}
-	err = b.tx.WithinTxPgx(context.WithoutCancel(ctx), pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
-		return b.q.WithTx(tx).NoteMfaPasswordProven(ctx, db.NoteMfaPasswordProvenParams{PersonID: person, Now: pgconv.PgRequiredTimestamp(now)})
-	})
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		err = fn(ctx, c.q.WithTx(tx), person)
+	} else {
+		err = c.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error { return fn(ctx, c.q.WithTx(tx), person) })
+	}
 	if err != nil {
-		return fmt.Errorf("mfa password note: %w", err)
+		return fmt.Errorf("mfa code counts: %s: %w", what, err)
 	}
 	return nil
 }
 
-// TakePasswordProven answers whether a correct password was noted and clears the note, in one atomic
-// statement; it joins the caller's transaction when one is open (a lock or a sign-in commits it with the
-// rest), else runs in its own.
-func (b *MfaAttemptBudgetPG) TakePasswordProven(ctx context.Context, personID string) (bool, error) {
-	person, err := pgconv.ParseUUID("person id", personID)
-	if err != nil {
-		return false, fmt.Errorf("mfa password take: %w", err)
-	}
-	var n int64
-	run := func(ctx context.Context, tx pgx.Tx) error {
-		var err error
-		n, err = b.q.WithTx(tx).TakeMfaPasswordProven(ctx, person)
+// Get satisfies [mfa.CodeCounts].
+func (c *MfaCodeCountsPG) Get(ctx context.Context, personID string) (mfa.CodeCount, error) {
+	var out mfa.CodeCount
+	err := c.run(ctx, "get", personID, func(ctx context.Context, q *db.Queries, person pgtype.UUID) error {
+		row, err := q.GetMfaCodeCount(ctx, person)
+		out = mfa.CodeCount{Failed: int(row.FailedCodes), LockedUntil: pgconv.TimeFromPg(row.CodeLockedUntil)}
 		return err
+	})
+	return out, err
+}
+
+// Register satisfies [mfa.CodeCounts]. The attempt is refused with an error when the person has no row.
+func (c *MfaCodeCountsPG) Register(ctx context.Context, personID string, p mfa.CodeLockPolicy, now time.Time) (mfa.CodeAttempt, error) {
+	locks := make([]float64, len(p.Locks))
+	for i, d := range p.Locks {
+		locks[i] = d.Seconds()
 	}
-	if tx, ok := pg.TxFromContext(ctx); ok {
-		err = run(ctx, tx)
-	} else {
-		err = b.tx.WithinTxPgx(ctx, pg.TxScopePlatform, run)
-	}
+	var out mfa.CodeAttempt
+	err := c.run(ctx, "register", personID, func(ctx context.Context, q *db.Queries, person pgtype.UUID) error {
+		row, err := q.RegisterMfaCode(ctx, db.RegisterMfaCodeParams{
+			PersonID: person, Now: pgconv.PgRequiredTimestamp(now), PerLock: int32(p.PerLock), LockSecs: locks, //nolint:gosec // a policy knob, small
+		})
+		out = mfa.CodeAttempt{Counted: row.Counted, Failed: int(row.FailedCodes), LockedUntil: pgconv.TimeFromPg(row.CodeLockedUntil)}
+		return err
+	})
 	if err != nil {
-		return false, fmt.Errorf("mfa password take: %w", err)
+		return mfa.CodeAttempt{}, err
 	}
-	return n == 1, nil
+	return out, nil
+}
+
+// Clear satisfies [mfa.CodeCounts].
+func (c *MfaCodeCountsPG) Clear(ctx context.Context, personID string, own, now time.Time) (bool, time.Time, error) {
+	var (
+		cleared bool
+		until   time.Time
+	)
+	err := c.run(ctx, "clear", personID, func(ctx context.Context, q *db.Queries, person pgtype.UUID) error {
+		row, err := q.ClearMfaCodes(ctx, db.ClearMfaCodesParams{PersonID: person, Now: pgconv.PgRequiredTimestamp(now), OwnLock: pgconv.PgTimestamp(own)})
+		if cleared = row.Cleared; !cleared {
+			until = pgconv.TimeFromPg(row.LockedUntil)
+		}
+		return err
+	})
+	return cleared, until, err
+}
+
+// Reset satisfies [mfa.CodeCounts].
+func (c *MfaCodeCountsPG) Reset(ctx context.Context, personID string) error {
+	return c.run(ctx, "reset", personID, func(ctx context.Context, q *db.Queries, person pgtype.UUID) error {
+		return q.ResetMfaCodes(ctx, person)
+	})
 }

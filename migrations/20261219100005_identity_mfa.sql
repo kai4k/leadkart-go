@@ -8,9 +8,8 @@
 -- factor, unconfirmed and unrevoked (uq_mfa_factors_pending_person): a replacement waits pending
 -- beside the live factor it replaces, which is revoked only when the replacement is confirmed (review
 -- sec2 I-1). enrolment_challenge_id is the jti of the sign-in challenge that enrolled a pending
--- factor, so the same challenge gets the same factor back. code_lock_streak counts the second-factor
--- locks in a row since the holder's last successful sign-in (each doubles the next lock, review sec2
--- I-3). identity.mfa_recovery_codes holds each recovery code only as an HMAC under the keyring entry
+-- factor, so the same challenge gets the same factor back.
+-- identity.mfa_recovery_codes holds each recovery code only as an HMAC under the keyring entry
 -- key_id names, so a rotation that puts a new key in front keeps every issued code working while its
 -- key stays configured. A code is spent (used_at) or replaced (revoked_at) once, never deleted. The
 -- key_id indexes answer "what does this key still seal" (cmd/mfa-keys), so an old key retires only
@@ -46,7 +45,6 @@ CREATE TABLE identity.mfa_factors (
     revoked_at             timestamptz NULL,
     revoke_reason          text        NOT NULL DEFAULT '' CHECK (length(revoke_reason) <= 500),
     revoked_by_person_id   uuid        NULL,
-    code_lock_streak       integer     NOT NULL DEFAULT 0 CHECK (code_lock_streak >= 0),
     CONSTRAINT mfa_factors_revocation_has_reason CHECK ((revoked_at IS NULL) = (revoke_reason = ''))
 );
 
@@ -104,14 +102,15 @@ COMMENT ON TABLE identity.mfa_challenges IS 'A sign-in challenge''s code attempt
 -- One row per person: the theoretical arrival time of the GCRA (RateLimit.Mfa), spent in one atomic upsert every
 -- replica shares (round 2 item 2), so N replicas allow the budget once, not N times.
 CREATE TABLE identity.mfa_attempt_budgets (
-    person_id uuid        PRIMARY KEY REFERENCES identity.persons (id),
-    tat       timestamptz NOT NULL,
-    -- A correct password was given since the person's last lock or full sign-in (round 3, I-A): the lock that
-    -- follows is told as "password right, second factor wrong". Set and taken in one atomic statement.
-    password_proven boolean NOT NULL DEFAULT false
+    person_id         uuid        PRIMARY KEY REFERENCES identity.persons (id),
+    tat               timestamptz NOT NULL,
+    -- Wrong codes of the held factor since the last right one (or a reset), over every route and company; no window.
+    failed_codes      integer     NOT NULL DEFAULT 0 CHECK (failed_codes >= 0),
+    -- No code is checked before this time: set by every tenth wrong code in a row, for twice as long each time (round 4).
+    code_locked_until timestamptz NULL
 );
 
-COMMENT ON TABLE identity.mfa_attempt_budgets IS 'A person''s budget of the MFA routes (GCRA theoretical arrival time), shared by every replica. Kept, never deleted. Platform scope only.';
+COMMENT ON TABLE identity.mfa_attempt_budgets IS 'A person''s budget of the MFA routes (GCRA theoretical arrival time) and the lockout of their second-factor codes, shared by every replica. Kept, never deleted. Platform scope only.';
 
 ALTER TABLE identity.refresh_token_families
     ADD COLUMN mfa_at     timestamptz NULL,

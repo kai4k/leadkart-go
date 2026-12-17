@@ -33,13 +33,14 @@ import (
 // has no factor and the mode is required), carrying a challenge token ([jwt.MfaChallengeTTL]);
 // the factor step then goes on exactly as the password-only sign-in would have.
 //
-// The lockout. The password's attempt is NOT cleared when a factor is asked: it stays counted on
+// The lockouts. The password's attempt is NOT cleared when a factor is asked: it stays counted on
 // every login it was tried on until the factor is given, and each code attempt is registered like
 // a password attempt (one atomic count on each offered login, before the code is checked). So the
-// password plus wrong codes share the one 10-try lockout, a right code clears the count with the
-// session (in its transaction), and knowing the password does not reset the count a code guesser
-// builds. A challenge allows [MfaChallengeAttempts] code attempts, then answers
-// mfa_challenge_expired.
+// password plus wrong codes share the login's one 10-try lockout, a right code clears the count
+// with the session (in its transaction), and knowing the password does not reset the count a code
+// guesser builds. That lockout has a window; the person's own count of wrong codes has none (see
+// [LoginHandler.attemptCode]). A challenge allows [MfaChallengeAttempts] code attempts, then
+// answers mfa_challenge_expired.
 
 // MfaChallengeAttempts is how many code attempts one challenge token allows.
 const MfaChallengeAttempts = 5
@@ -58,12 +59,6 @@ type MfaAttemptSpender interface {
 	// Spend takes one attempt of the person's budget at now; spent, ok is false and retryAfter the
 	// wait until the next.
 	Spend(ctx context.Context, personID string, now time.Time) (ok bool, retryAfter time.Duration, err error)
-	// NotePasswordProven records, on the person's budget row in one atomic statement, that a correct
-	// password was given in the window that ends at the person's next lock or full sign-in (round 3, I-A).
-	NotePasswordProven(ctx context.Context, personID string, now time.Time) error
-	// TakePasswordProven answers whether a correct password was noted and clears the note, in one atomic
-	// statement. It joins the transaction open in ctx, when there is one.
-	TakePasswordProven(ctx context.Context, personID string) (bool, error)
 }
 
 // spendMfaAttempt takes one attempt of the person's MFA budget, or refuses with
@@ -109,6 +104,8 @@ type MfaSettings struct {
 	// Attempts is the per-person budget of the MFA routes (RateLimit.Mfa), kept where every replica
 	// shares it (round 2 item 2).
 	Attempts MfaAttemptSpender
+	// Codes is each person's count of wrong codes of the factor they hold and the lock on them (round 4).
+	Codes mfa.CodeCounts
 	// Strikes counts the code attempts of each challenge on its row, shared by every replica (at most
 	// [MfaChallengeAttempts] in its lifetime), and spends it once (review sec2 M-1, M-8).
 	Strikes     MfaChallengeStrikes
@@ -136,8 +133,8 @@ func (s MfaSettings) asks(ctx context.Context, who person.ID, platform bool) (en
 
 // WithMfa returns the login with its second factor wired.
 func (h LoginHandler) WithMfa(s MfaSettings) LoginHandler {
-	if s.Factors == nil || s.Box == nil || s.Log == nil || s.Events == nil || s.Attempts == nil || s.Strikes == nil || s.NewFactorID == nil || s.Rand == nil {
-		panic("command: WithMfa factors, box, logger, events, attempts, strikes, factor ids and randomness required")
+	if s.Factors == nil || s.Box == nil || s.Log == nil || s.Events == nil || s.Attempts == nil || s.Codes == nil || s.Strikes == nil || s.NewFactorID == nil || s.Rand == nil {
+		panic("command: WithMfa factors, box, logger, events, attempts, code counts, strikes, factor ids and randomness required")
 	}
 	h.mfa = s
 	return h
@@ -173,8 +170,9 @@ var ErrMfaChallengeExpired = errors.New("mfa: the challenge expired; sign in aga
 // factor to step up with; self enrolment of a person who is not staff). Wire: 403 mfa_not_offered.
 var ErrMfaNotOffered = errors.New("mfa: not offered to this person")
 
-// MfaCodeInvalidError is a wrong code: the attempt is counted toward the sign-in lockout, and
-// AttemptsLeft is the countdown (401 mfa_code_invalid on login/mfa*, 403 on a signed-in route).
+// MfaCodeInvalidError is a wrong code: the attempt is counted toward the sign-in lockout and, a held
+// factor's, the person's code lockout; AttemptsLeft is the fewer of the tries either leaves (401
+// mfa_code_invalid on login/mfa*, 403 on a signed-in route).
 type MfaCodeInvalidError struct{ AttemptsLeft int }
 
 func (e *MfaCodeInvalidError) Error() string { return "mfa: code invalid" }
@@ -182,16 +180,6 @@ func (e *MfaCodeInvalidError) Error() string { return "mfa: code invalid" }
 // errMfaWrongCode is the factor check's refusal inside the session transaction (rolled back); the
 // caller answers the attempt's countdown.
 var errMfaWrongCode = errors.New("mfa: wrong code")
-
-// mfaRefusal is a wrong code's answer from the attempt's registration: the lock when it locked,
-// else the countdown.
-func mfaRefusal(outs map[membership.ID]person.LockoutOutcome, now time.Time) error {
-	r := login.RefusalOf(outs, now)
-	if r.Locked() {
-		return newLockedError(r.LockedUntil, now)
-	}
-	return &MfaCodeInvalidError{AttemptsLeft: max(person.MaxFailedLogins-r.Failed, 0)}
-}
 
 // challenge answers a verified person who must give a second factor: the logins the password
 // proved (usable) are re-read under the person lock and bound into the token (their stamps, one
@@ -277,9 +265,9 @@ func (m MfaLoginHandler) Handle(ctx context.Context, cmd MfaLoginCommand) (Login
 		case err != nil:
 			return fmt.Errorf("login: read the factor: %w", err)
 		}
-		return m.h.authenticate(ctx, live.ID(), cmd.Code, now, membership.ID(c.Offered[0]), true)
+		return m.h.authenticate(ctx, live.ID(), cmd.Code, now, membership.ID(c.Offered[0]))
 	}
-	res, choice, err := m.h.afterFactor(ctx, c, prove)
+	res, choice, err := m.h.afterFactor(ctx, c, m.h.guessOf(cmd.Code), prove)
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -292,10 +280,9 @@ func (m MfaLoginHandler) Handle(ctx context.Context, cmd MfaLoginCommand) (Login
 // authenticate checks code against the person's factor id under its row lock, in the ambient
 // transaction: a TOTP step is accepted once; a recovery code is spent and its use is announced
 // ([integrationevents.MfaRecoveryCodeUsedV1]). A wrong code is [errMfaWrongCode]; a factor
-// revoked or unconfirmed meanwhile is [ErrMfaChallengeExpired]. A sign-in (signIn) ends the factor's
-// streak of second-factor locks in the same write. notify is the login whose company
+// revoked or unconfirmed meanwhile is [ErrMfaChallengeExpired]. notify is the login whose company
 // inbox is told of a recovery code spent.
-func (h LoginHandler) authenticate(ctx context.Context, factorID, code string, now time.Time, notify membership.ID, signIn bool) error {
+func (h LoginHandler) authenticate(ctx context.Context, factorID, code string, now time.Time, notify membership.ID) error {
 	var recovery bool
 	var left int
 	var owner string
@@ -305,9 +292,6 @@ func (h LoginHandler) authenticate(ctx context.Context, factorID, code string, n
 			return false, err
 		}
 		left, owner = f.RecoveryCodesLeft(), f.PersonID()
-		if signIn {
-			f.ClearCodeLockStreak() // a successful sign-in ends the streak of locks (review sec2 I-3)
-		}
 		return true, nil
 	})
 	switch {
@@ -317,12 +301,6 @@ func (h LoginHandler) authenticate(ctx context.Context, factorID, code string, n
 		return ErrMfaChallengeExpired
 	case err != nil:
 		return fmt.Errorf("mfa: verify the code: %w", err)
-	}
-	if signIn {
-		// the full sign-in ends the window: the note of a right password goes with the streak
-		if _, err := h.mfa.Attempts.TakePasswordProven(ctx, owner); err != nil {
-			return fmt.Errorf("mfa: clear the password note: %w", err)
-		}
 	}
 	if !recovery {
 		return nil
@@ -374,22 +352,23 @@ func (h LoginHandler) challengeClaims(ctx context.Context, token string, enrol b
 	return c, nil
 }
 
-// afterFactor runs one code attempt of challenge c and, when prove accepts the code, goes on as the
-// password-only sign-in. In order:
+// afterFactor runs one code attempt of challenge c (g: the guess at the held factor, nil for an enrolment's
+// first code) and, when prove accepts the code, goes on as the password-only sign-in. In order:
 //
 //  1. One of the challenge's [MfaChallengeAttempts] is counted on its row (none left, or the challenge
 //     spent: [ErrMfaChallengeExpired]).
-//  2. The attempt is registered on each offered login, as a password attempt is: a login an earlier
-//     attempt locked answers the lock and checks no code.
+//  2. The attempt is registered on each offered login, as a password attempt is, and a guess on the
+//     person's code count ([LoginHandler.attemptCode]): a lock an earlier attempt set on either answers
+//     the lock and checks no code.
 //  3. In ONE transaction: the person row (no key update), prove (the code, under the factor's row
-//     lock), the success clear of this attempt's count on each offered login, the offered logins
+//     lock), the success clear of the code count and of this attempt's count on each offered login, the offered logins
 //     re-read under a SHARE lock (their stamps' fingerprint and the sessions the person opened must
 //     still be the challenge's), then either the session (one company; its family's mfa_at set) or,
 //     for several, nothing more: the company choice token is issued after the commit, carrying the
 //     second factor's time so the session it opens records it.
 //  4. A wrong code rolls the transaction back and answers the registration's countdown (or the lock
 //     it set); every lock the attempt set that still stands is announced.
-func (h LoginHandler) afterFactor(ctx context.Context, c jwt.MfaChallengeClaims, prove func(ctx context.Context, now time.Time) error) (LoginResult, *CompanyChoice, error) {
+func (h LoginHandler) afterFactor(ctx context.Context, c jwt.MfaChallengeClaims, g guess, prove func(ctx context.Context, now time.Time) error) (LoginResult, *CompanyChoice, error) {
 	var expires time.Time
 	if c.ExpiresAt != nil {
 		expires = c.ExpiresAt.Time
@@ -401,29 +380,21 @@ func (h LoginHandler) afterFactor(ctx context.Context, c jwt.MfaChallengeClaims,
 	if spent || n > MfaChallengeAttempts {
 		return LoginResult{}, nil, ErrMfaChallengeExpired
 	}
-	who := person.ID(c.Subject)
 	ids := make([]membership.ID, len(c.Offered))
 	for i, id := range c.Offered {
 		ids[i] = membership.ID(id)
 	}
-	now := h.now()
-	held, err := h.heldFactor(ctx, who)
+	var res LoginResult
+	var choice *CompanyChoice
+	err = h.attemptCode(ctx, person.ID(c.Subject), ids, g, func(ctx context.Context, a codeAttempt) error {
+		var err error
+		res, choice, err = h.factorSession(ctx, c, a, prove)
+		return err
+	})
 	if err != nil {
 		return LoginResult{}, nil, err
 	}
-	outs, err := h.logins.UpdateByIDsOnFailedLogins(ctx, ids, h.codeLockout(held), now)
-	if err != nil {
-		return LoginResult{}, nil, fmt.Errorf("login: register code attempt: %w", err)
-	}
-	res, choice, err := h.factorSession(ctx, c, who, outs, now, prove)
-	if err != nil {
-		// a challenge exists only after a right password: the notice's condition holds
-		h.tellLockOrLog(ctx, held, outs, now, true)
-	}
-	if aerr := h.announceLocks(ctx, outs, now); aerr != nil {
-		return LoginResult{}, nil, aerr
-	}
-	return res, choice, err
+	return res, choice, nil
 }
 
 // heldFactor is the person's live factor, nil when they hold none.
@@ -438,104 +409,27 @@ func (h LoginHandler) heldFactor(ctx context.Context, who person.ID) (*mfa.Facto
 	return f, nil
 }
 
-// codeLockout is the lockout policy of a code attempt against held: the standard one, its lock
-// doubled per second-factor lock in a row the holder has tripped, up to [mfa.MaxCodeLock] (review
-// sec2 I-3). No factor held (an enrolment): the standard policy.
-func (h LoginHandler) codeLockout(held *mfa.Factor) login.LockoutPolicy {
-	p := h.lockout
-	if held != nil {
-		p.LockFor = mfa.CodeLockFor(p.LockFor, held.CodeLockStreak())
-	}
-	return p
-}
-
-// tellLock records a lock an attempt tripped for a person who holds a live factor, whichever step
-// tripped it (the password or a code; round 3, I-A): the streak goes up, so the next lock doubles, and
-// the person is told once per lock ([integrationevents.MfaCodeLockoutV1], a security notice: the
-// password was right, the second factor was not) when the lock's window held a correct password:
-// passwordKnown (a code attempt, a step-up) or the note on the person's budget row, taken here in the
-// same transaction. Nothing when no factor is held or the attempt locked nothing.
-func (h LoginHandler) tellLock(ctx context.Context, held *mfa.Factor, outs map[membership.ID]person.LockoutOutcome, now time.Time, passwordKnown bool) error {
-	if held == nil {
-		return nil
-	}
-	var notify membership.ID
-	var until time.Time
-	for _, id := range slices.Sorted(maps.Keys(outs)) {
-		if o := outs[id]; o.JustLocked && o.LockedAt(now) {
-			notify, until = id, o.LockedUntil
-			break
-		}
-	}
-	if notify == "" {
-		return nil
-	}
-	pid, fid, err := mfaEventIDs(held.PersonID(), held.ID())
-	if err != nil {
-		return err
-	}
-	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		var streak int
-		if err := h.mfa.Factors.UpdateByID(ctx, held.ID(), func(f *mfa.Factor) (bool, error) {
-			f.RecordCodeLock()
-			streak = f.CodeLockStreak()
-			return true, nil
-		}); err != nil {
-			return fmt.Errorf("mfa: record the lock: %w", err)
-		}
-		proven, err := h.mfa.Attempts.TakePasswordProven(ctx, held.PersonID())
-		if err != nil {
-			return fmt.Errorf("mfa: take the password note: %w", err)
-		}
-		if !passwordKnown && !proven {
-			return nil
-		}
-		l, err := h.logins.GetByID(ctx, notify)
-		if err != nil {
-			return fmt.Errorf("mfa: read the login told: %w", err)
-		}
-		return h.mfa.Events.EnqueueInTx(ctx, integrationevents.MfaCodeLockoutV1{
-			PersonID: pid, FactorID: fid, LockedUntil: until.UTC(), Streak: streak,
-			NotifyTenantID: l.Owner().TenantID.String(), NotifyMembershipID: notify.String(), OccurredAtUTC: now.UTC(),
-		})
-	})
-	if err != nil {
-		return fmt.Errorf("mfa: tell the lock: %w", err)
-	}
-	return nil
-}
-
-// factorSession is [LoginHandler.afterFactor] steps 2 to 4 once the attempt is registered as outs.
-func (h LoginHandler) factorSession(ctx context.Context, c jwt.MfaChallengeClaims, who person.ID,
-	outs map[membership.ID]person.LockoutOutcome, now time.Time, prove func(ctx context.Context, now time.Time) error,
-) (LoginResult, *CompanyChoice, error) {
-	for _, id := range slices.Sorted(maps.Keys(outs)) {
-		if o := outs[id]; o.LockedAt(now) && !o.JustLocked {
-			return LoginResult{}, nil, newLockedError(o.LockedUntil, now)
-		}
-	}
-	s := &factorStep{h: h, o: h.opener(), c: c, who: who, outs: outs, now: now, prove: prove}
+// factorSession is [LoginHandler.afterFactor] step 3, for the attempt registered as a.
+func (h LoginHandler) factorSession(ctx context.Context, c jwt.MfaChallengeClaims, a codeAttempt, prove func(ctx context.Context, now time.Time) error) (LoginResult, *CompanyChoice, error) {
+	s := &factorStep{h: h, o: h.opener(), c: c, who: a.who, attempt: a, prove: prove}
 	s.o.op = "login mfa"
 	if len(c.Offered) == 1 {
 		res, err := s.o.open(ctx, sessionStart{
 			check: credentialCheck{
-				person: who, before: s.before, refused: ErrMfaChallengeExpired,
+				person: a.who, before: s.before, refused: ErrMfaChallengeExpired,
 				proof: func(ctx context.Context, _ *person.Person, _ *login.Login) ([]refreshtoken.Proof, error) {
 					return s.reproof(ctx)
 				},
 			},
-			membership: membership.ID(c.Offered[0]), deviceLabel: deviceLabelOr(c.DeviceLabel), mfaAt: now,
+			membership: membership.ID(c.Offered[0]), deviceLabel: deviceLabelOr(c.DeviceLabel), mfaAt: a.now,
 		})
-		if err != nil {
-			return s.answer(err)
-		}
-		return res, nil, nil
+		return res, nil, err
 	}
 	proofs, addr, err := s.proveSeveral(ctx)
 	if err != nil {
-		return s.answer(err)
+		return LoginResult{}, nil, err
 	}
-	choice, err := h.companyChoiceAfterFactor(ctx, who, addr, proofs, s.opened, now)
+	choice, err := h.companyChoiceAfterFactor(ctx, a.who, addr, proofs, s.opened, a.now)
 	if err != nil {
 		return LoginResult{}, nil, err
 	}
@@ -545,27 +439,30 @@ func (h LoginHandler) factorSession(ctx context.Context, c jwt.MfaChallengeClaim
 // factorStep is one code attempt of a challenge inside the session transaction: the steps
 // [LoginHandler.factorSession] runs before the session opens or the company choice is issued.
 type factorStep struct {
-	h      LoginHandler
-	o      sessionOpener
-	c      jwt.MfaChallengeClaims
-	who    person.ID
-	outs   map[membership.ID]person.LockoutOutcome
-	now    time.Time
-	prove  func(ctx context.Context, now time.Time) error
-	opened int
+	h   LoginHandler
+	o   sessionOpener
+	c   jwt.MfaChallengeClaims
+	who person.ID
+	// attempt is the code attempt as registered (zero where a challenge is only rechecked).
+	attempt codeAttempt
+	prove   func(ctx context.Context, now time.Time) error
+	opened  int
 }
 
 // before locks the person, proves the code, spends the challenge (single use on every path), clears
-// this attempt's count on each offered login and
-// counts the sessions the person opened.
+// the person's code count and this attempt's count on each offered login and counts the sessions the
+// person opened.
 func (s *factorStep) before(ctx context.Context) error {
 	if err := s.o.lockPerson(ctx, s.who, ErrMfaChallengeExpired); err != nil {
 		return err
 	}
-	if err := s.prove(ctx, s.now); err != nil {
+	if err := s.prove(ctx, s.attempt.now); err != nil {
 		return err
 	}
 	if err := s.spend(ctx); err != nil {
+		return err
+	}
+	if err := s.h.clearCodes(ctx, s.attempt); err != nil {
 		return err
 	}
 	if err := s.clearAttempts(ctx); err != nil {
@@ -581,10 +478,10 @@ func (s *factorStep) before(ctx context.Context) error {
 // clearAttempts is the success clear of this attempt's count on each offered login (a lock the
 // attempt itself set is its own to lift).
 func (s *factorStep) clearAttempts(ctx context.Context) error {
-	for _, id := range slices.Sorted(maps.Keys(s.outs)) {
+	for _, id := range slices.Sorted(maps.Keys(s.attempt.logins)) {
 		own := time.Time{}
-		if s.outs[id].JustLocked {
-			own = s.outs[id].LockedUntil
+		if o := s.attempt.logins[id]; o.JustLocked {
+			own = o.LockedUntil
 		}
 		cleared, err := s.h.logins.UpdateByIDOnSuccessfulLogin(ctx, id, s.h.now(), own)
 		switch {
@@ -593,7 +490,7 @@ func (s *factorStep) clearAttempts(ctx context.Context) error {
 		case err != nil:
 			return fmt.Errorf("login: clear attempt: %w", err)
 		case !cleared.Cleared:
-			return newLockedError(cleared.LockedUntil, s.now)
+			return newLockedError(cleared.LockedUntil, s.attempt.now)
 		}
 	}
 	return nil
@@ -644,14 +541,6 @@ func (s *factorStep) proveSeveral(ctx context.Context) ([]refreshtoken.Proof, em
 	return proofs, addr, err
 }
 
-// answer maps a refused attempt: a wrong code is [MfaCodeInvalidError] with the tries left.
-func (s *factorStep) answer(err error) (LoginResult, *CompanyChoice, error) {
-	if errors.Is(err, errMfaWrongCode) {
-		return LoginResult{}, nil, mfaRefusal(s.outs, s.now)
-	}
-	return LoginResult{}, nil, refusalItself(err)
-}
-
 // companyChoiceAfterFactor is the company choice of a person whose factor step proved several
 // companies: the offered companies, in the order the sign-in listed them (by name), and a choice token
 // bound to the same fingerprint and session count, carrying the second factor's time.
@@ -698,7 +587,7 @@ func activePlatformMember(candidates []signin.Candidate) bool {
 // spend marks the challenge used inside the transaction that proved the code: a second right code on
 // the same challenge (the next step, another recovery code) finds it spent (review sec2 M-8).
 func (s *factorStep) spend(ctx context.Context) error {
-	ok, err := s.h.mfa.Strikes.Spend(ctx, s.c.ID, s.now)
+	ok, err := s.h.mfa.Strikes.Spend(ctx, s.c.ID, s.attempt.now)
 	switch {
 	case err != nil:
 		return fmt.Errorf("login: spend the challenge: %w", err)
@@ -706,29 +595,4 @@ func (s *factorStep) spend(ctx context.Context) error {
 		return ErrMfaChallengeExpired
 	}
 	return nil
-}
-
-// heldFactorIfWired is [LoginHandler.heldFactor] for the password step, which also runs where no second
-// factor is wired (the password-only handler): nil then.
-func (h LoginHandler) heldFactorIfWired(ctx context.Context, who person.ID) (*mfa.Factor, error) {
-	if h.mfa.Factors == nil {
-		return nil, nil //nolint:nilnil // no second factor wired: nobody holds one
-	}
-	return h.heldFactor(ctx, who)
-}
-
-// tellLockOrLog is [LoginHandler.tellLock] for an attempt that has its own answer: a notice that cannot be
-// written never replaces that answer and never skips the lock's announcement (round 3, M-D). The lock itself
-// stands and the streak is written in the same transaction as the notice, so a failure here loses both; it
-// is logged with the request id for the operator.
-func (h LoginHandler) tellLockOrLog(ctx context.Context, held *mfa.Factor, outs map[membership.ID]person.LockoutOutcome, now time.Time, passwordKnown bool) {
-	err := h.tellLock(ctx, held, outs, now, passwordKnown)
-	if err == nil {
-		return
-	}
-	var requestID string
-	if h.mfa.RequestID != nil {
-		requestID = h.mfa.RequestID(ctx)
-	}
-	h.mfa.Log.ErrorContext(ctx, "mfa: the second-factor lock notice was not written", "request_id", requestID, "err", err)
 }

@@ -15,7 +15,7 @@ import (
 //   - the replacement's confirmation (the held factor revoked and the new one live, one transaction),
 //   - the operator's reset (revoked; it also rotates every login's stamp, which evicts the guard),
 //   - not writers of liveness: the reseal (a key moves), a TOTP step or recovery code spent, the codes
-//     regenerated, the lock streak.
+//     regenerated.
 //
 // The cached session guard carries "holds a second factor", so every liveness change must reach it. The
 // repository every writer goes through is wrapped with a hook ([mfa.WithLivenessHook]); the Postgres wiring
@@ -123,7 +123,7 @@ func TestMfaWriters_AnOperatorResetsRevocationEvictsTheGuard(t *testing.T) {
 	}
 }
 
-// What does not change whether a person holds a live factor does not evict: a code spent, a lock streak.
+// What does not change whether a person holds a live factor does not evict: a code spent.
 func TestMfaWriters_AWriteThatLeavesLivenessAloneEvictsNothing(t *testing.T) {
 	t.Parallel()
 	rig, h := hookedRig(t, false)

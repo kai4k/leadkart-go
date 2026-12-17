@@ -122,25 +122,12 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 	for i, c := range tried {
 		ids[i] = c.Company.MembershipID
 	}
-	// A person who holds a live factor locks under the escalating policy at every step (round 3, I-A).
-	held, err := h.heldFactorIfWired(ctx, p.ID())
-	if err != nil {
-		return verifiedLogin{}, err
-	}
-	outs, err := h.logins.UpdateByIDsOnFailedLogins(ctx, ids, h.codeLockout(held), now)
+	outs, err := h.logins.UpdateByIDsOnFailedLogins(ctx, ids, h.lockout, now)
 	if err != nil {
 		return verifiedLogin{}, fmt.Errorf("login: register attempt: %w", err)
 	}
-	v, err := h.verifyRegistered(ctx, cmd, verifiedLogin{person: p, attempts: outs, at: now, refused: attemptRefusal(outs, now), platform: activePlatformMember(candidates), held: held}, tried)
-	if err == nil && held != nil {
-		// the window now holds a right password: a lock before the next full sign-in is told as the second factor's
-		err = h.mfa.Attempts.NotePasswordProven(ctx, p.ID().String(), now)
-		if err != nil {
-			err = fmt.Errorf("login: note the right password: %w", err)
-		}
-	}
+	v, err := h.verifyRegistered(ctx, cmd, verifiedLogin{person: p, attempts: outs, at: now, refused: attemptRefusal(outs, now), platform: activePlatformMember(candidates)}, tried)
 	if err != nil {
-		h.tellLockOrLog(ctx, held, outs, now, false)
 		if aerr := h.announceLocks(ctx, outs, now); aerr != nil {
 			return verifiedLogin{}, aerr
 		}

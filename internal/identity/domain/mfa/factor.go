@@ -59,7 +59,6 @@ type Factor struct {
 	revokedAt            time.Time
 	revokeReason         string
 	revokedBy            string
-	codeLockStreak       int
 	codes                []RecoveryCode
 }
 
@@ -74,7 +73,6 @@ type FactorRecord struct {
 	StepUsed                           bool
 	RevokedAt                          time.Time
 	RevokeReason, RevokedBy            string
-	CodeLockStreak                     int
 	Codes                              []RecoveryCode
 }
 
@@ -103,7 +101,7 @@ func UnmarshalFactorFromDB(r FactorRecord) *Factor {
 		id: r.ID, personID: r.PersonID, enrolmentChallengeID: r.EnrolmentChallengeID, keyID: r.KeyID,
 		sealed: r.SealedSecret, createdAt: r.CreatedAt.UTC(), confirmedAt: utcOrZero(r.ConfirmedAt),
 		lastUsedStep: r.LastUsedStep, stepUsed: r.StepUsed, revokedAt: utcOrZero(r.RevokedAt),
-		revokeReason: r.RevokeReason, revokedBy: r.RevokedBy, codeLockStreak: r.CodeLockStreak, codes: r.Codes,
+		revokeReason: r.RevokeReason, revokedBy: r.RevokedBy, codes: r.Codes,
 	}
 }
 
@@ -293,20 +291,6 @@ func (f *Factor) IsPending() bool { return !f.IsConfirmed() && !f.IsRevoked() }
 // KeyID is the key its secret is sealed under.
 func (f *Factor) KeyID() string { return f.keyID }
 
-// CodeLockStreak is how many second-factor locks in a row its holder's sign-ins tripped since the last
-// successful one.
-func (f *Factor) CodeLockStreak() int { return f.codeLockStreak }
-
-// RecordCodeLock counts one more second-factor lock in the streak.
-func (f *Factor) RecordCodeLock() { f.codeLockStreak++ }
-
-// ClearCodeLockStreak ends the streak after a successful sign-in; reports whether there was one.
-func (f *Factor) ClearCodeLockStreak() bool {
-	had := f.codeLockStreak > 0
-	f.codeLockStreak = 0
-	return had
-}
-
 // LastUsedStep is the last step a code was accepted from, and whether there was one.
 func (f *Factor) LastUsedStep() (int64, bool) { return f.lastUsedStep, f.stepUsed }
 
@@ -381,22 +365,6 @@ func (f *Factor) Authenticate(code string, box SecretBox, now time.Time) (recove
 
 // EncodeSecret is a secret as authenticator apps take it typed in: base32, no padding.
 func EncodeSecret(secret []byte) string { return secretEncoding.EncodeToString(secret) }
-
-// MaxCodeLock caps a second-factor lock (review sec2 I-3).
-const MaxCodeLock = 24 * time.Hour
-
-// CodeLockFor is how long the lock a code attempt trips lasts after streak consecutive locks: base,
-// doubled per lock in the streak, at most [MaxCodeLock] (review sec2 I-3: 15 min, 30, 60, 120, ...).
-func CodeLockFor(base time.Duration, streak int) time.Duration {
-	d := base
-	for range max(streak, 0) {
-		if d >= MaxCodeLock {
-			break
-		}
-		d *= 2
-	}
-	return min(d, MaxCodeLock)
-}
 
 // String names the factor and its state, never its secret or a code.
 func (f *Factor) String() string {

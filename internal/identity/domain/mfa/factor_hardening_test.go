@@ -128,15 +128,6 @@ func TestCodeLockFor_DoublesPerConsecutiveLockCappedAtADay(t *testing.T) {
 	if got := mfa.CodeLockFor(base, 400); got != mfa.MaxCodeLock {
 		t.Errorf("a long streak: %v, want the cap", got)
 	}
-	f := confirmed(t)
-	f.RecordCodeLock()
-	f.RecordCodeLock()
-	if f.CodeLockStreak() != 2 {
-		t.Fatalf("streak %d after two locks, want 2", f.CodeLockStreak())
-	}
-	if !f.ClearCodeLockStreak() || f.CodeLockStreak() != 0 || f.ClearCodeLockStreak() {
-		t.Fatal("a successful sign-in clears the streak once")
-	}
 }
 
 // Round 2 item 11: the factor, its codes and a stored record redact in every printer, MarshalText

@@ -9,12 +9,19 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	identityevents "github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
@@ -158,6 +165,83 @@ func TestE2E_StepUp_WrongCodeCountsTowardLockout(t *testing.T) {
 	}
 	if r := f.loginRaw(t, staff.email, staff.password); r.status != http.StatusLocked {
 		t.Fatalf("the password after the lock: %d %s, want 423", r.status, r.body)
+	}
+}
+
+// Round 4: five wrong codes stand, then twenty come at once, half stepping up and half signing in. They share
+// one count: only the five guesses left are checked, the codes lock once and the person is told once. The lock
+// refuses a right code too, and LeadKart staff resetting the factor takes the count and the lock away.
+func TestE2E_MfaCodes_ParallelWrongCodesSetOneLockAndOneNotice(t *testing.T) {
+	f, _ := mfaFixture(t, config.StaffMfaRequired)
+	staff, session, secret := f.enrolledStaff(t)
+	challenges := [2]string{}
+	for i := range challenges {
+		challenges[i] = f.mfaChallenge(t, staff.email, staff.password, ports.ErrCodeMfaRequired)
+	}
+	counts := adapters.NewMfaCodeCountsPG(f.Pool, pg.NewTransactor(f.Pool))
+	for range mfa.CodesPerLock / 2 {
+		if _, err := counts.Register(t.Context(), staff.personID, mfa.StandardCodeLockPolicy(), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var (
+		wg    sync.WaitGroup
+		start = make(chan struct{})
+		got   [20]httpResp
+	)
+	for i := range got {
+		wg.Go(func() {
+			<-start
+			if i%2 == 0 {
+				got[i] = f.authedJSON(t, http.MethodPost, "/api/v1/auth/step-up", session.AccessToken, ports.MfaCodeOnlyRequest{Code: "000000"})
+				return
+			}
+			got[i] = f.postJSON(t, "/api/v1/auth/login/mfa", ports.MfaCodeRequest{MfaToken: challenges[i/2%2], Code: "000000"})
+		})
+	}
+	close(start)
+	wg.Wait()
+	wrong := 0
+	for _, r := range got {
+		switch {
+		case errCodeOf(r) == ports.ErrCodeMfaCodeInvalid:
+			wrong++
+		case r.status != http.StatusLocked:
+			t.Fatalf("a parallel wrong code: %d %s, want mfa_code_invalid or 423", r.status, r.body)
+		}
+	}
+	if wrong >= mfa.CodesPerLock/2 {
+		t.Fatalf("%d codes answered as wrong, want fewer than the five guesses left (the fifth locks)", wrong)
+	}
+	if c, err := counts.Get(t.Context(), staff.personID); err != nil || c.Failed != mfa.CodesPerLock || !c.LockedAt(time.Now()) {
+		t.Fatalf("after the parallel codes: %+v (%v), want ten counted and a lock", c, err)
+	}
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/auth/step-up", session.AccessToken, ports.MfaCodeOnlyRequest{Code: totpAt(t, secret, time.Now().Add(30*time.Second))}); r.status != http.StatusLocked {
+		t.Fatalf("a right code during the lock: %d %s, want 423", r.status, r.body)
+	}
+	var told []identityevents.MfaCodeLockoutV1
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, f.Pool) {
+		if row.Message.Metadata.Get(messaging.HeaderEventType) != (identityevents.MfaCodeLockoutV1{}).Topic() {
+			continue
+		}
+		var e identityevents.MfaCodeLockoutV1
+		if err := json.Unmarshal(row.Message.Payload, &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.PersonID.String() == staff.personID {
+			told = append(told, e)
+		}
+	}
+	if len(told) != 1 || told[0].Streak != 1 {
+		t.Fatalf("notices of the lock: %+v, want one, of streak 1", told)
+	}
+
+	_, op := resetOperator(t, f)
+	f.wantStatus(t, "reset", f.authedJSON(t, http.MethodPost, "/api/v1/platform/persons/"+staff.personID+"/mfa-resets", op,
+		ports.MfaResetRequest{Reason: "lost phone, ticket 4412"}), http.StatusOK)
+	if c, err := counts.Get(t.Context(), staff.personID); err != nil || c != (mfa.CodeCount{}) {
+		t.Fatalf("after the reset: %+v (%v), want no count and no lock", c, err)
 	}
 }
 

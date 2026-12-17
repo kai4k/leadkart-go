@@ -47,28 +47,35 @@ type MfaResetCommand struct {
 // transaction, under the staff credential guard (staff, never on oneself, LeadKart staff by a super
 // user only, ADR 0078; the operator stepped up in the last [mfa.StepUpFreshFor] when the gate asks,
 // review sec2 M-9), the person's live factor, its codes and any pending replacement are revoked
-// (without opening a secret), every login of theirs
-// rotates its stamp and every session ends; [integrationevents.MfaResetV1] tells the person. The
-// next sign-in enrols again where the mode asks. Lock order: person, factor, logins, sessions.
+// (without opening a secret), the count of wrong codes and the lock on them end (round 4), every login of
+// theirs rotates its stamp and every session ends; [integrationevents.MfaResetV1] tells the person. The
+// next sign-in enrols again where the mode asks. Lock order: person, factor, code count, logins, sessions.
 type MfaResetHandler struct {
 	staff    staffScope
 	logins   login.Repository
 	families refreshtoken.Repository
 	factors  mfa.Repository
+	codes    MfaCodeResetter
 	events   MfaEventEnqueuer
 	stepUp   StepUpGate
 	now      func() time.Time
 }
 
+// MfaCodeResetter takes a person's count of wrong codes and the lock on them back to zero, in the ambient
+// transaction ([mfa.CodeCounts]).
+type MfaCodeResetter interface {
+	Reset(ctx context.Context, personID string) error
+}
+
 // NewMfaResetHandler wires the reset.
 func NewMfaResetHandler(guard PersonChangeGuard, memberships membership.Repository, logins login.Repository,
-	families refreshtoken.Repository, factors mfa.Repository, events MfaEventEnqueuer, now func() time.Time,
+	families refreshtoken.Repository, factors mfa.Repository, codes MfaCodeResetter, events MfaEventEnqueuer, now func() time.Time,
 ) MfaResetHandler {
-	if memberships == nil || logins == nil || families == nil || factors == nil || events == nil || now == nil {
-		panic("command: NewMfaResetHandler memberships, logins, families, factors, events and now required")
+	if memberships == nil || logins == nil || families == nil || factors == nil || codes == nil || events == nil || now == nil {
+		panic("command: NewMfaResetHandler memberships, logins, families, factors, code counts, events and now required")
 	}
 	return MfaResetHandler{staff: staffScope{memberships: memberships, guard: guard}, logins: logins,
-		families: families, factors: factors, events: events, now: now}
+		families: families, factors: factors, codes: codes, events: events, now: now}
 }
 
 // Handle resets. See [MfaResetHandler].
@@ -98,6 +105,9 @@ func (h MfaResetHandler) Handle(ctx context.Context, cmd MfaResetCommand) error 
 		factorID, err := h.revokeFactor(ctx, cmd.PersonID, reason, by.String(), now)
 		if err != nil {
 			return err
+		}
+		if err := h.codes.Reset(ctx, cmd.PersonID.String()); err != nil {
+			return fmt.Errorf("reset the code count: %w", err)
 		}
 		for _, m := range current {
 			if err := h.logins.UpdateByID(ctx, login.OwnerOf(m), func(l *login.Login) (bool, error) {

@@ -3,16 +3,15 @@
 -- (adapters.MfaRepositoryPG). The secret arrives sealed; the clock is the caller's.
 INSERT INTO identity.mfa_factors
     (id, person_id, kind, secret_ciphertext, key_id, enrolment_challenge_id, created_at, confirmed_at,
-     last_used_step, revoked_at, revoke_reason, revoked_by_person_id, code_lock_streak)
+     last_used_step, revoked_at, revoke_reason, revoked_by_person_id)
 VALUES (sqlc.arg(id), sqlc.arg(person_id), 'totp', sqlc.arg(secret_ciphertext), sqlc.arg(key_id),
         sqlc.narg(enrolment_challenge_id), sqlc.arg(created_at), sqlc.narg(confirmed_at),
-        sqlc.narg(last_used_step), sqlc.narg(revoked_at), sqlc.arg(revoke_reason), sqlc.narg(revoked_by_person_id),
-        sqlc.arg(code_lock_streak));
+        sqlc.narg(last_used_step), sqlc.narg(revoked_at), sqlc.arg(revoke_reason), sqlc.narg(revoked_by_person_id));
 
 -- name: GetMfaFactorForUpdate :one
 -- The factor under a row lock: a code is used once and a step accepted once across replicas.
 SELECT id, person_id, secret_ciphertext, key_id, enrolment_challenge_id, created_at, confirmed_at,
-       last_used_step, revoked_at, revoke_reason, revoked_by_person_id, code_lock_streak
+       last_used_step, revoked_at, revoke_reason, revoked_by_person_id
 FROM   identity.mfa_factors
 WHERE  id = sqlc.arg(id)
 FOR UPDATE;
@@ -20,7 +19,7 @@ FOR UPDATE;
 -- name: GetLiveMfaFactorByPerson :one
 -- The person's live factor: confirmed and unrevoked (uq_mfa_factors_live_person).
 SELECT id, person_id, secret_ciphertext, key_id, enrolment_challenge_id, created_at, confirmed_at,
-       last_used_step, revoked_at, revoke_reason, revoked_by_person_id, code_lock_streak
+       last_used_step, revoked_at, revoke_reason, revoked_by_person_id
 FROM   identity.mfa_factors
 WHERE  person_id = sqlc.arg(person_id)
   AND  revoked_at IS NULL
@@ -29,7 +28,7 @@ WHERE  person_id = sqlc.arg(person_id)
 -- name: GetPendingMfaFactorByPerson :one
 -- The person's pending factor: unconfirmed and unrevoked (uq_mfa_factors_pending_person).
 SELECT id, person_id, secret_ciphertext, key_id, enrolment_challenge_id, created_at, confirmed_at,
-       last_used_step, revoked_at, revoke_reason, revoked_by_person_id, code_lock_streak
+       last_used_step, revoked_at, revoke_reason, revoked_by_person_id
 FROM   identity.mfa_factors
 WHERE  person_id = sqlc.arg(person_id)
   AND  revoked_at IS NULL
@@ -40,7 +39,7 @@ UPDATE identity.mfa_factors
 SET    secret_ciphertext = sqlc.arg(secret_ciphertext), key_id = sqlc.arg(key_id),
        confirmed_at = sqlc.narg(confirmed_at), last_used_step = sqlc.narg(last_used_step),
        revoked_at = sqlc.narg(revoked_at), revoke_reason = sqlc.arg(revoke_reason),
-       revoked_by_person_id = sqlc.narg(revoked_by_person_id), code_lock_streak = sqlc.arg(code_lock_streak)
+       revoked_by_person_id = sqlc.narg(revoked_by_person_id)
 WHERE  id = sqlc.arg(id);
 
 -- name: ListLiveMfaRecoveryCodes :many
@@ -124,16 +123,62 @@ SELECT tat FROM identity.mfa_attempt_budgets WHERE person_id = sqlc.arg(person_i
 INSERT INTO common.audit_log_entry (id, action, occurred_at_utc, duration_ms, succeeded, payload)
 VALUES (sqlc.arg(id), sqlc.arg(action), sqlc.arg(occurred_at_utc), 0, true, sqlc.arg(payload));
 
--- name: NoteMfaPasswordProven :exec
--- A correct password was given in the person's current window (round 3, I-A): one atomic upsert on the budget row
--- (a new row spends nothing: its arrival time is now).
-INSERT INTO identity.mfa_attempt_budgets AS b (person_id, tat, password_proven)
-VALUES (sqlc.arg(person_id), sqlc.arg(now)::timestamptz, true)
-ON CONFLICT (person_id) DO UPDATE SET password_proven = true;
+-- name: RegisterMfaCode :one
+-- ONE atomic statement counts one code of the factor a person holds, before the code is checked (round 4).
+-- Mirrors mfa.CodeCount.Register (identitytest.MfaCodeCountsContract pins it): the row is locked, then a code
+-- given while a lock stands changes nothing (counted false: it must not be checked); any other adds one, and
+-- the one that makes a multiple of per_lock sets the lock, the nth for lock_secs[n], the last repeating. No
+-- window: only ClearMfaCodes and ResetMfaCodes take the count back to 0. The numbers are the domain's
+-- (mfa.CodeLockPolicy). No row: the caller spent no attempt of the budget first, and no code is checked.
+UPDATE identity.mfa_attempt_budgets b
+SET    failed_codes      = CASE WHEN cur.locked THEN cur.failed_codes ELSE cur.failed_codes + 1 END,
+       code_locked_until = CASE
+           WHEN cur.locked THEN cur.code_locked_until
+           WHEN (cur.failed_codes + 1) % sqlc.arg(per_lock)::int = 0
+               THEN sqlc.arg(now)::timestamptz + make_interval(secs => (sqlc.arg(lock_secs)::float8[])[
+                    LEAST((cur.failed_codes + 1) / sqlc.arg(per_lock)::int, cardinality(sqlc.arg(lock_secs)::float8[]))])
+       END
+FROM (
+    SELECT y.person_id, y.failed_codes, y.code_locked_until,
+           COALESCE(y.code_locked_until > sqlc.arg(now)::timestamptz, false) AS locked
+    FROM   identity.mfa_attempt_budgets y
+    WHERE  y.person_id = sqlc.arg(person_id)
+    FOR    NO KEY UPDATE
+) cur
+WHERE  b.person_id = cur.person_id
+RETURNING (NOT cur.locked)::boolean AS counted, b.failed_codes, b.code_locked_until;
 
--- name: TakeMfaPasswordProven :execrows
--- Reads and clears the note of a right password in one statement: one row when it was set.
+-- name: GetMfaCodeCount :one
+-- A person's wrong codes since the last right one and the lock on their codes; zero and NULL when the person
+-- has no row yet (an aggregate over at most one row, so there is always an answer).
+SELECT COALESCE(max(failed_codes), 0)::int AS failed_codes, max(code_locked_until)::timestamptz AS code_locked_until
+FROM   identity.mfa_attempt_budgets
+WHERE  person_id = sqlc.arg(person_id);
+
+-- name: ClearMfaCodes :one
+-- A right code's clear: the count and the lock go, unless a lock stands at now that another attempt set
+-- (own_lock: the one this attempt's own registration set, NULL for every other). Mirrors
+-- mfa.CodeCount.ClearableBy. locked_until is the lock that stood.
+WITH cur AS (
+    SELECT y.person_id, y.code_locked_until
+    FROM   identity.mfa_attempt_budgets AS y
+    WHERE  y.person_id = sqlc.arg(person_id)
+    FOR NO KEY UPDATE OF y
+), cleared AS (
+    UPDATE identity.mfa_attempt_budgets b
+    SET    failed_codes = 0, code_locked_until = NULL
+    FROM   cur
+    WHERE  b.person_id = cur.person_id
+      AND  (cur.code_locked_until IS NULL
+            OR cur.code_locked_until <= sqlc.arg(now)::timestamptz
+            OR cur.code_locked_until = sqlc.narg(own_lock)::timestamptz)
+    RETURNING b.person_id
+)
+SELECT EXISTS (SELECT 1 FROM cleared) AS cleared, cur.code_locked_until AS locked_until
+FROM   cur;
+
+-- name: ResetMfaCodes :exec
+-- LeadKart staff reset the factor: the count and the lock end with it.
 UPDATE identity.mfa_attempt_budgets
-SET    password_proven = false
-WHERE  person_id = sqlc.arg(person_id)
-  AND  password_proven;
+SET    failed_codes = 0, code_locked_until = NULL
+WHERE  person_id = sqlc.arg(person_id);

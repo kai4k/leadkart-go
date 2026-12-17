@@ -18,3 +18,11 @@ func TestMfaFakeRepository_HonoursTheRepositoryContract(t *testing.T) {
 			func(*testing.T) string { return uuid.NewString() })
 	})
 }
+
+// The fake counts codes as the domain and the Postgres statement do (round 4).
+func TestMfaFakeCodeCounts_HonourTheContract(t *testing.T) {
+	t.Parallel()
+	t.Run("code counts contract", func(t *testing.T) { // arch-test:serial — one contract; its cases share one store
+		identitytest.MfaCodeCountsContract(t, mfatest.NewFakeCodeCounts(), func(*testing.T) string { return uuid.NewString() })
+	})
+}

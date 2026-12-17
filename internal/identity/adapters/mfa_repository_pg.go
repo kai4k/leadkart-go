@@ -60,7 +60,6 @@ type mfaFactorRow struct {
 	RevokedAt            pgtype.Timestamptz
 	RevokeReason         string
 	RevokedByPersonID    pgtype.UUID
-	CodeLockStreak       int32
 }
 
 // Add satisfies [mfa.Repository].
@@ -82,7 +81,6 @@ func (r *MfaRepositoryPG) Add(ctx context.Context, f *mfa.Factor) error {
 			EnrolmentChallengeID: pgconv.ZeroToNil(f.EnrolmentChallengeID()), CreatedAt: pgconv.PgRequiredTimestamp(f.CreatedAt()),
 			ConfirmedAt: pgconv.PgTimestamp(f.ConfirmedAt()), LastUsedStep: pgconv.PtrIf(step, used),
 			RevokedAt: pgconv.PgTimestamp(f.RevokedAt()), RevokeReason: f.RevokeReason(), RevokedByPersonID: revokedBy,
-			CodeLockStreak: int32(min(f.CodeLockStreak(), maxLockStreak)), //nolint:gosec // bounded just above
 		})
 		if err := slotViolation(err); err != nil {
 			return err
@@ -90,9 +88,6 @@ func (r *MfaRepositoryPG) Add(ctx context.Context, f *mfa.Factor) error {
 		return r.writeCodes(ctx, q, id, nil, f.RecoveryCodes())
 	})
 }
-
-// maxLockStreak bounds the stored streak (the lock it doubles is capped long before).
-const maxLockStreak = 1 << 16
 
 // slotViolation maps the one-live and one-pending indexes to their domain errors.
 func slotViolation(err error) error {
@@ -140,7 +135,7 @@ func (r *MfaRepositoryPG) UpdateByID(ctx context.Context, id string, fn func(*mf
 		_, err = q.UpdateMfaFactor(ctx, db.UpdateMfaFactorParams{
 			ID: key, SecretCiphertext: sealed, KeyID: keyID, ConfirmedAt: pgconv.PgTimestamp(f.ConfirmedAt()),
 			LastUsedStep: pgconv.PtrIf(step, used), RevokedAt: pgconv.PgTimestamp(f.RevokedAt()), RevokeReason: f.RevokeReason(),
-			RevokedByPersonID: revokedBy, CodeLockStreak: int32(min(f.CodeLockStreak(), maxLockStreak)), //nolint:gosec // bounded just above
+			RevokedByPersonID: revokedBy,
 		})
 		if err := slotViolation(err); err != nil {
 			return err
@@ -266,7 +261,7 @@ func (r *MfaRepositoryPG) hydrate(ctx context.Context, q *db.Queries, row mfaFac
 		KeyID: row.KeyID, SealedSecret: row.SecretCiphertext,
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), ConfirmedAt: pgconv.TimeFromPg(row.ConfirmedAt),
 		StepUsed: row.LastUsedStep != nil, RevokedAt: pgconv.TimeFromPg(row.RevokedAt), RevokeReason: row.RevokeReason,
-		CodeLockStreak: int(row.CodeLockStreak), Codes: codes,
+		Codes: codes,
 	}
 	if row.EnrolmentChallengeID != nil {
 		rec.EnrolmentChallengeID = *row.EnrolmentChallengeID

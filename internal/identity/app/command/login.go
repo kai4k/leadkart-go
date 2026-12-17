@@ -317,7 +317,6 @@ func (h LoginHandler) Handle(ctx context.Context, cmd LoginCommand) (LoginResult
 		return LoginResult{}, err
 	}
 	res, err := h.session(ctx, cmd, v)
-	h.tellLockOrLog(ctx, v.held, v.attempts, v.at, false)
 	// Whatever the session step did (committed, refused, failed, the request gone), each lock the
 	// attempt set that still stands is announced (fix round 4, R3-1).
 	if aerr := h.announceLocks(ctx, v.attempts, v.at); aerr != nil {

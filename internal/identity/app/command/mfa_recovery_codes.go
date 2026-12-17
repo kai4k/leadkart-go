@@ -152,7 +152,7 @@ func (e MeMfaEnrolmentConfirmHandler) Handle(ctx context.Context, cmd MeMfaEnrol
 	endOthers := func(ctx context.Context, now time.Time) error {
 		return revokeFamilies(ctx, e.h.families, s.PersonID, s.FamilyID, revokeReasonMfaReplaced, now)
 	}
-	if err := e.h.signedInCode(ctx, s, prove, endOthers); err != nil {
+	if err := e.h.signedInCode(ctx, s, nil, prove, endOthers); err != nil {
 		return nil, err
 	}
 	return codes, nil

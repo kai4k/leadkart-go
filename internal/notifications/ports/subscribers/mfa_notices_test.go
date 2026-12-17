@@ -81,7 +81,11 @@ func TestMfaNotices_LockoutReplacementAndNewCodes(t *testing.T) {
 		require.Equal(t, notification.CategoryAccountSecurity, n.Category())
 		byType[n.SourceEntityType()] = n
 	}
-	require.Contains(t, byType[subscribers.SourceMfaCodeLockout].Body(), "password")
+	// Round 4: the lock is on the codes, and a session can reach it without the password being entered again.
+	locked := byType[subscribers.SourceMfaCodeLockout].Body()
+	require.Contains(t, locked, "codes are paused until "+lock.LockedUntil.UTC().Format("2 Jan"))
+	require.Contains(t, locked, "change your password")
+	require.NotContains(t, locked, "sign-in locked")
 	require.Contains(t, byType[subscribers.SourceMfaReplaced].Body(), "authenticator")
 	require.Contains(t, byType[subscribers.SourceMfaRecoveryCodesRegenerated].Body(), "recovery codes")
 }

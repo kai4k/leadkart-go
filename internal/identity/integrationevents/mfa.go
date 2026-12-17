@@ -98,11 +98,12 @@ func (MfaRecoveryCodesRegeneratedV1) Topic() string {
 // OccurredAt implements [Event].
 func (e MfaRecoveryCodesRegeneratedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
-// MfaCodeLockoutV1 is a sign-in lock tripped by wrong second-factor codes after the password was
-// right (review sec2 I-3): the strongest sign this system sees that someone holds the person's
-// password. One per lock. Streak is how many such locks in a row this one is (1 the first); each
-// doubles the next lock's length, up to a day. The notifications module tells the person (a
-// security notice).
+// MfaCodeLockoutV1 is the lock on a person's second-factor codes that every tenth wrong code in a row
+// sets, at sign-in after a right password or stepping up inside a session (review sec2 I-3, round 4): the
+// strongest sign this system sees that someone holds the person's password or session. One per lock,
+// committed with it; a lock of wrong passwords alone is never one. Streak is how many such locks in a row
+// this one is (1 the first); each doubles the next lock's length, up to a day. The notifications module
+// tells the person (a security notice).
 type MfaCodeLockoutV1 struct {
 	platformMarker
 

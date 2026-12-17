@@ -17,6 +17,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa/mfatest"
@@ -34,6 +35,7 @@ import (
 type mfaRig struct {
 	wiredLoginRig
 	factors *mfatest.FakeRepository
+	codes   *mfatest.FakeCodeCounts
 	events  *sentEvents
 }
 
@@ -53,7 +55,8 @@ func newMfaRigWithBudget(t *testing.T, required bool, attempts command.MfaAttemp
 // (the logger and the request id source) carried over.
 func newMfaRigWith(t *testing.T, required bool, attempts command.MfaAttemptSpender, enqueuer command.MfaEventEnqueuer, events *sentEvents, base command.MfaSettings, wrap func(mfa.Repository) mfa.Repository) mfaRig {
 	t.Helper()
-	rig := newLoginRig(t)
+	codes := mfatest.NewFakeCodeCounts()
+	rig := newLoginRigOver(t, codeCountUoW{codes})
 	factors := mfatest.NewFakeRepository()
 	var held mfa.Repository = factors
 	if wrap != nil {
@@ -62,10 +65,23 @@ func newMfaRigWith(t *testing.T, required bool, attempts command.MfaAttemptSpend
 	rig.handler = rig.handler.WithMfa(command.MfaSettings{
 		Log: logOr(base.Log), RequestID: base.RequestID,
 		Factors: held, Box: testBox, Required: required, Events: enqueuer,
-		Attempts: attempts, Strikes: newFakeStrikes(),
+		Attempts: attempts, Codes: codes, Strikes: newFakeStrikes(),
 		NewFactorID: func() string { return ids.NewV7().String() }, Rand: rand.Reader,
 	})
-	return mfaRig{wiredLoginRig: rig, factors: factors, events: events}
+	return mfaRig{wiredLoginRig: rig, factors: factors, codes: codes, events: events}
+}
+
+// codeCountUoW is a unit of work whose rollback the code counts see: what a refused transaction did to them is
+// undone, as Postgres undoes it (the other fakes write nothing a refused code attempt must undo).
+type codeCountUoW struct{ codes *mfatest.FakeCodeCounts }
+
+func (u codeCountUoW) WithinTx(ctx context.Context, _ pg.TxScope, fn func(context.Context) error) error {
+	restore := u.codes.Snapshot()
+	err := fn(ctx)
+	if err != nil {
+		restore()
+	}
+	return err
 }
 
 // seedConfirmedFactor gives personID a confirmed factor whose last used step is two minutes before
@@ -105,8 +121,6 @@ type mfaBudget struct {
 	err    error
 	people []string
 	at     []time.Time
-	// proven is the note of a right password, by person (the budget row's flag)
-	proven map[string]bool
 }
 
 func (b *mfaBudget) Spend(_ context.Context, personID string, now time.Time) (bool, time.Duration, error) {
@@ -316,24 +330,6 @@ func (f *fakeStrikes) Spend(_ context.Context, jti string, _ time.Time) (bool, e
 	}
 	f.spent[jti] = true
 	return true, nil
-}
-
-func (b *mfaBudget) NotePasswordProven(_ context.Context, personID string, _ time.Time) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.proven == nil {
-		b.proven = map[string]bool{}
-	}
-	b.proven[personID] = true
-	return nil
-}
-
-func (b *mfaBudget) TakePasswordProven(_ context.Context, personID string) (bool, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	was := b.proven[personID]
-	delete(b.proven, personID)
-	return was, nil
 }
 
 // logOr is the logger given, or one that discards (the rigs that do not read the log).

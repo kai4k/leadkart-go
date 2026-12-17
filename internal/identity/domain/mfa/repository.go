@@ -1,6 +1,9 @@
 package mfa
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Repository keeps factors with their live recovery codes (one aggregate: a code is used or replaced
 // only through its factor, under the factor's row lock, so a code is used once and a TOTP step is
@@ -22,4 +25,21 @@ type Repository interface {
 	// GetForChallenge is the person's pending factor that the sign-in challenge challengeID enrolled;
 	// [ErrFactorNotFound] if none.
 	GetForChallenge(ctx context.Context, personID, challengeID string) (*Factor, error)
+}
+
+// CodeCounts keeps each person's count of wrong second-factor codes and the lock on them ([CodeCount]), one
+// count a person shared by every replica. Register commits whatever happens to the rest of the attempt unless
+// its caller opened a transaction; every method joins one that is open. A person who never spent an attempt of
+// the MFA budget has no row: Register refuses them with an error (no code is checked uncounted).
+type CodeCounts interface {
+	// Get is the person's count (zero when they have none).
+	Get(ctx context.Context, personID string) (CodeCount, error)
+	// Register is [CodeCount.Register] on the stored count in one atomic statement, so of N codes at once no more
+	// are counted, and so checked, than the next lock leaves.
+	Register(ctx context.Context, personID string, p CodeLockPolicy, now time.Time) (CodeAttempt, error)
+	// Clear takes the count and the lock back to zero after a right code, if [CodeCount.ClearableBy] (own,
+	// now); else it changes nothing and answers the lock that stands.
+	Clear(ctx context.Context, personID string, own, now time.Time) (cleared bool, lockedUntil time.Time, err error)
+	// Reset takes them back to zero whatever stands: the factor was reset.
+	Reset(ctx context.Context, personID string) error
 }

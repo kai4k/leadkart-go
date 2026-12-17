@@ -234,9 +234,10 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	mfaStore := adapters.NewMfaRepositoryPG(pool, tx)
 	mfaFactors := mfa.WithLivenessHook(mfaStore, adapters.GuardEvictionHook(stampCache))
 	mfaRequired := staffMfaRequired(cfg)
+	mfaCodes := adapters.NewMfaCodeCountsPG(pool, tx)
 	login = login.WithMfa(command.MfaSettings{
 		Factors: mfaFactors, Box: mfaBox, Required: mfaRequired,
-		Events: adapters.NewOutboxEnqueuer(), Attempts: adapters.NewMfaAttemptBudgetPG(pool, tx, mfaAttemptLimit(cfg.RateLimit)), Strikes: adapters.NewMfaChallengeStrikesPG(pool, tx),
+		Events: adapters.NewOutboxEnqueuer(), Attempts: adapters.NewMfaAttemptBudgetPG(pool, tx, mfaAttemptLimit(cfg.RateLimit)), Codes: mfaCodes, Strikes: adapters.NewMfaChallengeStrikesPG(pool, tx),
 		NewFactorID: func() string { return ids.NewV7().String() }, Rand: crand.Reader,
 		Log: slog.Default(), RequestID: httpmw.CorrelationIDFromContext,
 	})
@@ -268,7 +269,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				MeMfaEnrolment:        login.NewMeMfaEnrolment(),
 				MeMfaEnrolmentConfirm: login.NewMeMfaEnrolmentConfirm(),
 				MfaRecoveryCodes:      login.NewMfaRecoveryCodes(),
-				MfaReset:              command.NewMfaResetHandler(personChangeGuard, memberships, logins, families, mfaFactors, adapters.NewOutboxEnqueuer(), now).WithStepUp(command.StepUpGate{Factors: mfaFactors, Required: mfaRequired}),
+				MfaReset:              command.NewMfaResetHandler(personChangeGuard, memberships, logins, families, mfaFactors, mfaCodes, adapters.NewOutboxEnqueuer(), now).WithStepUp(command.StepUpGate{Factors: mfaFactors, Required: mfaRequired}),
 				Refresh:               command.NewRefreshHandler(families, persons, logins, memberships, tenants, permResolver, issuer, tokenAttempts.refresh, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey),
 				Logout:                command.NewLogoutHandler(families, persons, tx, now),
 				SavePreferences:       command.NewSavePreferencesHandler(preferences, now),

@@ -199,7 +199,7 @@ func (e MfaEnrolmentConfirmHandler) Handle(ctx context.Context, cmd MfaEnrolment
 		codes, err = e.h.confirmFactor(ctx, f.ID(), cmd.Code, now, "")
 		return err
 	}
-	res, choice, err := e.h.afterFactor(ctx, c, prove)
+	res, choice, err := e.h.afterFactor(ctx, c, nil, prove)
 	if err != nil {
 		return MfaEnrolmentResult{}, err
 	}

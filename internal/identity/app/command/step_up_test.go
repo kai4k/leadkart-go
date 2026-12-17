@@ -131,7 +131,7 @@ func TestMfaStatusHandler_ReportsTheConfirmedFactor(t *testing.T) {
 func TestMfaResetHandler_RefusesWithoutAReasonOrAuthority(t *testing.T) {
 	t.Parallel()
 	rig := newMfaRig(t, false)
-	h := command.NewMfaResetHandler(command.PersonChangeGuard{}, rig.memberships, rig.logins, rig.families, rig.factors, rig.events, func() time.Time { return testNow })
+	h := command.NewMfaResetHandler(command.PersonChangeGuard{}, rig.memberships, rig.logins, rig.families, rig.factors, rig.codes, rig.events, func() time.Time { return testNow })
 	p := newUUIDPerson(t)
 	if err := h.Handle(t.Context(), command.MfaResetCommand{PersonID: p.ID(), Reason: "short"}); !errors.Is(err, command.ErrMfaResetReason) {
 		t.Fatalf("a 5-character reason: %v, want ErrMfaResetReason", err)

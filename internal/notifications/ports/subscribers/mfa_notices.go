@@ -71,13 +71,14 @@ func (h *MfaNoticesSubscriber) HandleRecoveryCodeUsed(ctx context.Context, evt *
 	})
 }
 
-// HandleCodeLockout is the typed cqrs handler for identity.mfa_code_lockout.v1: the password was
-// right and the second factor was not, until the sign-in locked (review sec2 I-3). One per lock.
+// HandleCodeLockout is the typed cqrs handler for identity.mfa_code_lockout.v1: after a right password,
+// or inside a session, wrong second-factor codes locked the person's codes (review sec2 I-3, round 4).
+// One per lock.
 func (h *MfaNoticesSubscriber) HandleCodeLockout(ctx context.Context, evt *identityevents.MfaCodeLockoutV1) error {
 	return h.tell(ctx, mfaNotice{
 		tenantID: evt.NotifyTenantID, membershipID: evt.NotifyMembershipID, source: SourceMfaCodeLockout,
-		title: "Someone signed in with your password but not your second factor",
-		body: "Your password was entered correctly, then wrong two-step codes until sign-in locked until " +
+		title: "Wrong two-step codes were entered for your account",
+		body: "Someone with your password, or using a session of yours, entered wrong two-step codes again and again. Your codes are paused until " +
 			evt.LockedUntil.UTC().Format(lockedUntilLayout) + ". If this was not you, change your password now and contact support.",
 		id: noticeID(evt.PersonID, evt.OccurredAtUTC),
 	})

@@ -10,7 +10,7 @@ type LivenessHook func(ctx context.Context, personID string)
 // WithLivenessHook wraps r so that every write of a factor that changes whether its person holds a live
 // factor runs hook (round 3, M-F): the one place every writer of the second factor goes through, so no
 // writer can forget what a cache of "holds a second factor" must hear. Reads and writes that leave the
-// person's liveness as it was (a TOTP step spent, codes replaced, a lock streak) run no hook.
+// person's liveness as it was (a TOTP step spent, codes replaced) run no hook.
 func WithLivenessHook(r Repository, hook LivenessHook) Repository {
 	if r == nil || hook == nil {
 		panic("mfa: WithLivenessHook needs a repository and a hook")

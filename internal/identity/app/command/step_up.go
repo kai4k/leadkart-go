@@ -18,10 +18,11 @@ import (
 // ----- Step-up and the signed-in second-factor routes (production lane Task 15) -----------------
 //
 // A step-up is a second-factor code given again inside a signed-in session (spec call 9). Each code
-// attempt counts toward the session login's 10-try lockout exactly as a code at sign-in does: the
-// attempt is registered first, and a right code clears it in the transaction that records what the
-// code proved. A wrong code answers [MfaCodeInvalidError]; on these routes the wire answer is 403
-// (pre-flight F-S1), so the web's server never refreshes and replays a wrong code.
+// attempt counts toward the session login's 10-try lockout and the person's code lockout exactly as a
+// code at sign-in does ([LoginHandler.attemptCode]): the attempt is registered first, and a right code
+// clears it in the transaction that records what the code proved. A wrong code answers
+// [MfaCodeInvalidError]; on these routes the wire answer is 403 (pre-flight F-S1), so the web's server
+// never refreshes and replays a wrong code.
 
 // ErrStepUpRequired refuses an action that needs a recent step-up (impersonation start, a new
 // factor in place of one held, new recovery codes): the session's last step-up is older than
@@ -94,49 +95,26 @@ func (h LoginHandler) confirmedFactor(ctx context.Context, who person.ID) (*mfa.
 	return f, nil
 }
 
-// signedInCode runs one code attempt of signed-in session s: the person's MFA budget is spent, the
-// attempt registered on the session's login, then in ONE transaction the person row is held, prove
-// checks the code, the attempt's count is cleared and then runs; the lock outcomes are announced
-// last. A wrong code is [MfaCodeInvalidError] with the tries left (or the lock it set); a lock it
-// trips doubles per lock in a row and is told to the person (review sec2 I-3).
-func (h LoginHandler) signedInCode(ctx context.Context, s SignedInSession, prove, then func(ctx context.Context, now time.Time) error) error {
+// signedInCode runs one code attempt of signed-in session s (g: the guess at the held factor, nil for a
+// replacement's first code; see [LoginHandler.attemptCode]): the person's MFA budget is spent, the
+// attempt registered on the session's login and the code count, then in ONE transaction the person row
+// is held, prove checks the code, both counts are cleared and then runs. A wrong code is
+// [MfaCodeInvalidError] with the tries left (or the lock it set).
+func (h LoginHandler) signedInCode(ctx context.Context, s SignedInSession, g guess, prove, then func(ctx context.Context, now time.Time) error) error {
 	if h.mfa.Factors == nil {
 		return ErrMfaNotOffered
 	}
 	if err := h.spendMfaAttempt(ctx, s.PersonID.String()); err != nil {
 		return err
 	}
-	now := h.now()
-	held, err := h.heldFactor(ctx, s.PersonID)
-	if err != nil {
-		return err
-	}
-	outs, err := h.logins.UpdateByIDsOnFailedLogins(ctx, []membership.ID{s.LoginID}, h.codeLockout(held), now)
-	if err != nil {
-		return fmt.Errorf("mfa: register code attempt: %w", err)
-	}
-	err = h.codeInTx(ctx, s, outs, now, prove, then)
-	if err != nil {
-		h.tellLockOrLog(ctx, held, outs, now, true)
-	}
-	if aerr := h.announceLocks(ctx, outs, now); aerr != nil {
-		return aerr
-	}
-	if errors.Is(err, errMfaWrongCode) {
-		return mfaRefusal(outs, now)
-	}
-	return refusalItself(err)
+	return h.attemptCode(ctx, s.PersonID, []membership.ID{s.LoginID}, g, func(ctx context.Context, a codeAttempt) error {
+		return h.codeInTx(ctx, s, a, prove, then)
+	})
 }
 
-func (h LoginHandler) codeInTx(ctx context.Context, s SignedInSession, outs map[membership.ID]person.LockoutOutcome, now time.Time,
-	prove, then func(ctx context.Context, now time.Time) error,
-) error {
-	o := outs[s.LoginID]
-	if o.LockedAt(now) && !o.JustLocked {
-		return newLockedError(o.LockedUntil, now)
-	}
+func (h LoginHandler) codeInTx(ctx context.Context, s SignedInSession, a codeAttempt, prove, then func(ctx context.Context, now time.Time) error) error {
 	own := time.Time{}
-	if o.JustLocked {
+	if o := a.logins[s.LoginID]; o.JustLocked {
 		own = o.LockedUntil
 	}
 	return h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
@@ -145,26 +123,29 @@ func (h LoginHandler) codeInTx(ctx context.Context, s SignedInSession, outs map[
 		if err := opener.lockPerson(ctx, s.PersonID, ErrSessionNotCurrent); err != nil {
 			return err
 		}
-		if err := prove(ctx, now); err != nil {
+		if err := prove(ctx, a.now); err != nil {
 			return err
 		}
-		cleared, err := h.logins.UpdateByIDOnSuccessfulLogin(ctx, s.LoginID, now, own)
+		if err := h.clearCodes(ctx, a); err != nil {
+			return err
+		}
+		cleared, err := h.logins.UpdateByIDOnSuccessfulLogin(ctx, s.LoginID, a.now, own)
 		switch {
 		case errors.Is(err, login.ErrNotFound):
 			return ErrSessionNotCurrent
 		case err != nil:
 			return fmt.Errorf("mfa: clear attempt: %w", err)
 		case !cleared.Cleared:
-			return newLockedError(cleared.LockedUntil, now)
+			return newLockedError(cleared.LockedUntil, a.now)
 		}
-		return then(ctx, now)
+		return then(ctx, a.now)
 	})
 }
 
 // signedInProof is prove for a code of the confirmed factor f given in session s.
 func (h LoginHandler) signedInProof(f *mfa.Factor, code string, s SignedInSession) func(ctx context.Context, now time.Time) error {
 	return func(ctx context.Context, now time.Time) error {
-		err := h.authenticate(ctx, f.ID(), code, now, s.LoginID, false)
+		err := h.authenticate(ctx, f.ID(), code, now, s.LoginID)
 		if errors.Is(err, ErrMfaChallengeExpired) {
 			return ErrMfaNotOffered // the factor was revoked since it was read
 		}
@@ -206,7 +187,7 @@ func (s StepUpHandler) Handle(ctx context.Context, cmd StepUpCommand) (StepUpRes
 		return StepUpResult{}, err
 	}
 	var at time.Time
-	err = s.h.signedInCode(ctx, cmd.Session, s.h.signedInProof(f, cmd.Code, cmd.Session), func(ctx context.Context, now time.Time) error {
+	err = s.h.signedInCode(ctx, cmd.Session, s.h.guessOf(cmd.Code), s.h.signedInProof(f, cmd.Code, cmd.Session), func(ctx context.Context, now time.Time) error {
 		at = now
 		err := s.h.families.UpdateByID(ctx, cmd.Session.FamilyID, func(fam *refreshtoken.Family) (bool, error) {
 			if fam.PersonID() != cmd.Session.PersonID {

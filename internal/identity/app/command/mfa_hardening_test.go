@@ -16,8 +16,7 @@ import (
 
 // Final review fix wave (production lane B): replacement keeps the held factor until the new one is
 // confirmed (sec2 I-1), self enrolment is staff only and needs a step-up proven with the held factor
-// on both legs (sec2 I-2), and a correct password followed by wrong codes is told to the person, the
-// lock doubling per lock in a row (sec2 I-3).
+// on both legs (sec2 I-2). The code lock (sec2 I-3, replaced by round 4) is in mfa_code_lock_test.go.
 
 const staffPassword = "correct horse battery staple"
 
@@ -169,65 +168,6 @@ func TestMeMfaEnrolment_OfferedOnlyToStaffWithAFactor(t *testing.T) {
 	if _, err := rig.handler.NewMeMfaEnrolment().Handle(t.Context(), staff); !errors.Is(err, command.ErrMfaNotOffered) {
 		t.Fatalf("an unenrolled staff member in optional: %v, want ErrMfaNotOffered", err)
 	}
-}
-
-// sec2 I-3: a correct password followed by wrong codes trips a lock that is told to the person once
-// (a security notice), and each lock in a row doubles; a successful sign-in ends the streak.
-func TestMfaLogin_ASecondFactorLockIsToldOnceAndDoubles(t *testing.T) {
-	t.Parallel()
-	rig := newMfaRig(t, false)
-	s, _, secret := signedInWithFactor(t, rig)
-	lockouts := func() []integrationevents.MfaCodeLockoutV1 {
-		var out []integrationevents.MfaCodeLockoutV1
-		for _, e := range rig.events.got {
-			if l, ok := e.(integrationevents.MfaCodeLockoutV1); ok {
-				out = append(out, l)
-			}
-		}
-		return out
-	}
-	guessUntilLocked := func() error {
-		var last error
-		for range 2 { // two challenges: 1 + 5, then 1 + 3 attempts reach the 10-try lock
-			ch := rig.passwordStep(t, s.PersonID)
-			for range command.MfaChallengeAttempts {
-				_, last = rig.handler.NewMfaLogin().Handle(t.Context(), command.MfaLoginCommand{Token: ch.Challenge.Token, Code: "000000"})
-				if errors.Is(last, command.ErrAccountLocked) {
-					return last
-				}
-			}
-		}
-		return last
-	}
-	for i, want := range []time.Duration{15 * time.Minute, 30 * time.Minute, time.Hour} {
-		start := *rig.clock
-		if err := guessUntilLocked(); !errors.Is(err, command.ErrAccountLocked) {
-			t.Fatalf("lock %d: %v, want the lock", i+1, err)
-		}
-		got := lockouts()
-		if len(got) != i+1 {
-			t.Fatalf("lock %d: %d notices, want one per lock", i+1, len(got))
-		}
-		if until := got[i].LockedUntil; !until.Equal(start.Add(want)) || got[i].NotifyMembershipID != s.LoginID.String() {
-			t.Fatalf("lock %d: notice %+v, want locked until +%v told to the login", i+1, got[i], want)
-		}
-		*rig.clock = start.Add(want + login.StandardLockoutPolicy().Window + time.Minute)
-	}
-	ch := rig.passwordStep(t, s.PersonID)
-	if _, err := rig.handler.NewMfaLogin().Handle(t.Context(), command.MfaLoginCommand{Token: ch.Challenge.Token, Code: codeAt(t, secret, *rig.clock)}); err != nil {
-		t.Fatalf("the right code after the locks: %v", err)
-	}
-	if f, _ := rig.factors.GetLive(t.Context(), s.PersonID.String()); f.CodeLockStreak() != 0 {
-		t.Fatalf("streak %d after a successful sign-in, want 0", f.CodeLockStreak())
-	}
-	start := *rig.clock
-	if err := guessUntilLocked(); !errors.Is(err, command.ErrAccountLocked) {
-		t.Fatal(err)
-	}
-	if got := lockouts(); !got[len(got)-1].LockedUntil.Equal(start.Add(15 * time.Minute)) {
-		t.Fatalf("the lock after a reset streak: %+v, want 15 minutes again", got[len(got)-1])
-	}
-
 }
 
 // sec2 M-7: the enrolment start rechecks the challenge: a password changed since it was issued spends it.

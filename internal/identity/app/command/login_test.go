@@ -27,6 +27,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
@@ -353,6 +354,12 @@ type wiredLoginRig struct {
 // fakes via the returned struct's repo handles before calling Handle.
 func newLoginRig(t *testing.T) wiredLoginRig {
 	t.Helper()
+	return newLoginRigOver(t, fakeUoW{})
+}
+
+// newLoginRigOver is newLoginRig over the unit of work given.
+func newLoginRigOver(t *testing.T, uow pg.UnitOfWork) wiredLoginRig {
+	t.Helper()
 
 	dummy, err := argon2.Hash("dummy-handler-unit-test")
 	if err != nil {
@@ -388,7 +395,7 @@ func newLoginRig(t *testing.T) wiredLoginRig {
 
 	h := command.NewLoginHandler(
 		router, logins, families, tenants, persons, resolver, issuer,
-		now, 14*24*time.Hour, 14*24*time.Hour, dummy, mintFamilyID, newFakePhantomLockout(), fakeUoW{},
+		now, 14*24*time.Hour, 14*24*time.Hour, dummy, mintFamilyID, newFakePhantomLockout(), uow,
 	)
 	return wiredLoginRig{
 		handler: h, router: router, families: families, tenants: tenants,

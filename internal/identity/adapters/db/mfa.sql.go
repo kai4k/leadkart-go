@@ -14,11 +14,10 @@ import (
 const addMfaFactor = `-- name: AddMfaFactor :exec
 INSERT INTO identity.mfa_factors
     (id, person_id, kind, secret_ciphertext, key_id, enrolment_challenge_id, created_at, confirmed_at,
-     last_used_step, revoked_at, revoke_reason, revoked_by_person_id, code_lock_streak)
+     last_used_step, revoked_at, revoke_reason, revoked_by_person_id)
 VALUES ($1, $2, 'totp', $3, $4,
         $5, $6, $7,
-        $8, $9, $10, $11,
-        $12)
+        $8, $9, $10, $11)
 `
 
 type AddMfaFactorParams struct {
@@ -33,7 +32,6 @@ type AddMfaFactorParams struct {
 	RevokedAt            pgtype.Timestamptz
 	RevokeReason         string
 	RevokedByPersonID    pgtype.UUID
-	CodeLockStreak       int32
 }
 
 // MFA factors (production lane Task 13): every statement runs under the platform scope
@@ -51,7 +49,6 @@ func (q *Queries) AddMfaFactor(ctx context.Context, arg AddMfaFactorParams) erro
 		arg.RevokedAt,
 		arg.RevokeReason,
 		arg.RevokedByPersonID,
-		arg.CodeLockStreak,
 	)
 	return err
 }
@@ -105,6 +102,47 @@ func (q *Queries) AddMfaRecoveryCode(ctx context.Context, arg AddMfaRecoveryCode
 		arg.RevokedAt,
 	)
 	return err
+}
+
+const clearMfaCodes = `-- name: ClearMfaCodes :one
+WITH cur AS (
+    SELECT y.person_id, y.code_locked_until
+    FROM   identity.mfa_attempt_budgets AS y
+    WHERE  y.person_id = $1
+    FOR NO KEY UPDATE OF y
+), cleared AS (
+    UPDATE identity.mfa_attempt_budgets b
+    SET    failed_codes = 0, code_locked_until = NULL
+    FROM   cur
+    WHERE  b.person_id = cur.person_id
+      AND  (cur.code_locked_until IS NULL
+            OR cur.code_locked_until <= $2::timestamptz
+            OR cur.code_locked_until = $3::timestamptz)
+    RETURNING b.person_id
+)
+SELECT EXISTS (SELECT 1 FROM cleared) AS cleared, cur.code_locked_until AS locked_until
+FROM   cur
+`
+
+type ClearMfaCodesParams struct {
+	PersonID pgtype.UUID
+	Now      pgtype.Timestamptz
+	OwnLock  pgtype.Timestamptz
+}
+
+type ClearMfaCodesRow struct {
+	Cleared     bool
+	LockedUntil pgtype.Timestamptz
+}
+
+// A right code's clear: the count and the lock go, unless a lock stands at now that another attempt set
+// (own_lock: the one this attempt's own registration set, NULL for every other). Mirrors
+// mfa.CodeCount.ClearableBy. locked_until is the lock that stood.
+func (q *Queries) ClearMfaCodes(ctx context.Context, arg ClearMfaCodesParams) (ClearMfaCodesRow, error) {
+	row := q.db.QueryRow(ctx, clearMfaCodes, arg.PersonID, arg.Now, arg.OwnLock)
+	var i ClearMfaCodesRow
+	err := row.Scan(&i.Cleared, &i.LockedUntil)
+	return i, err
 }
 
 const countLiveMfaRecoveryCodesByKey = `-- name: CountLiveMfaRecoveryCodesByKey :many
@@ -206,7 +244,7 @@ func (q *Queries) EndMfaRecoveryCode(ctx context.Context, arg EndMfaRecoveryCode
 
 const getLiveMfaFactorByPerson = `-- name: GetLiveMfaFactorByPerson :one
 SELECT id, person_id, secret_ciphertext, key_id, enrolment_challenge_id, created_at, confirmed_at,
-       last_used_step, revoked_at, revoke_reason, revoked_by_person_id, code_lock_streak
+       last_used_step, revoked_at, revoke_reason, revoked_by_person_id
 FROM   identity.mfa_factors
 WHERE  person_id = $1
   AND  revoked_at IS NULL
@@ -225,7 +263,6 @@ type GetLiveMfaFactorByPersonRow struct {
 	RevokedAt            pgtype.Timestamptz
 	RevokeReason         string
 	RevokedByPersonID    pgtype.UUID
-	CodeLockStreak       int32
 }
 
 // The person's live factor: confirmed and unrevoked (uq_mfa_factors_live_person).
@@ -244,7 +281,6 @@ func (q *Queries) GetLiveMfaFactorByPerson(ctx context.Context, personID pgtype.
 		&i.RevokedAt,
 		&i.RevokeReason,
 		&i.RevokedByPersonID,
-		&i.CodeLockStreak,
 	)
 	return i, err
 }
@@ -261,9 +297,29 @@ func (q *Queries) GetMfaAttemptBudget(ctx context.Context, personID pgtype.UUID)
 	return tat, err
 }
 
+const getMfaCodeCount = `-- name: GetMfaCodeCount :one
+SELECT COALESCE(max(failed_codes), 0)::int AS failed_codes, max(code_locked_until)::timestamptz AS code_locked_until
+FROM   identity.mfa_attempt_budgets
+WHERE  person_id = $1
+`
+
+type GetMfaCodeCountRow struct {
+	FailedCodes     int32
+	CodeLockedUntil pgtype.Timestamptz
+}
+
+// A person's wrong codes since the last right one and the lock on their codes; zero and NULL when the person
+// has no row yet (an aggregate over at most one row, so there is always an answer).
+func (q *Queries) GetMfaCodeCount(ctx context.Context, personID pgtype.UUID) (GetMfaCodeCountRow, error) {
+	row := q.db.QueryRow(ctx, getMfaCodeCount, personID)
+	var i GetMfaCodeCountRow
+	err := row.Scan(&i.FailedCodes, &i.CodeLockedUntil)
+	return i, err
+}
+
 const getMfaFactorForUpdate = `-- name: GetMfaFactorForUpdate :one
 SELECT id, person_id, secret_ciphertext, key_id, enrolment_challenge_id, created_at, confirmed_at,
-       last_used_step, revoked_at, revoke_reason, revoked_by_person_id, code_lock_streak
+       last_used_step, revoked_at, revoke_reason, revoked_by_person_id
 FROM   identity.mfa_factors
 WHERE  id = $1
 FOR UPDATE
@@ -281,7 +337,6 @@ type GetMfaFactorForUpdateRow struct {
 	RevokedAt            pgtype.Timestamptz
 	RevokeReason         string
 	RevokedByPersonID    pgtype.UUID
-	CodeLockStreak       int32
 }
 
 // The factor under a row lock: a code is used once and a step accepted once across replicas.
@@ -300,14 +355,13 @@ func (q *Queries) GetMfaFactorForUpdate(ctx context.Context, id pgtype.UUID) (Ge
 		&i.RevokedAt,
 		&i.RevokeReason,
 		&i.RevokedByPersonID,
-		&i.CodeLockStreak,
 	)
 	return i, err
 }
 
 const getPendingMfaFactorByPerson = `-- name: GetPendingMfaFactorByPerson :one
 SELECT id, person_id, secret_ciphertext, key_id, enrolment_challenge_id, created_at, confirmed_at,
-       last_used_step, revoked_at, revoke_reason, revoked_by_person_id, code_lock_streak
+       last_used_step, revoked_at, revoke_reason, revoked_by_person_id
 FROM   identity.mfa_factors
 WHERE  person_id = $1
   AND  revoked_at IS NULL
@@ -326,7 +380,6 @@ type GetPendingMfaFactorByPersonRow struct {
 	RevokedAt            pgtype.Timestamptz
 	RevokeReason         string
 	RevokedByPersonID    pgtype.UUID
-	CodeLockStreak       int32
 }
 
 // The person's pending factor: unconfirmed and unrevoked (uq_mfa_factors_pending_person).
@@ -345,7 +398,6 @@ func (q *Queries) GetPendingMfaFactorByPerson(ctx context.Context, personID pgty
 		&i.RevokedAt,
 		&i.RevokeReason,
 		&i.RevokedByPersonID,
-		&i.CodeLockStreak,
 	)
 	return i, err
 }
@@ -413,21 +465,66 @@ func (q *Queries) ListMfaFactorIDsSealedOutside(ctx context.Context, frontKeyID 
 	return items, nil
 }
 
-const noteMfaPasswordProven = `-- name: NoteMfaPasswordProven :exec
-INSERT INTO identity.mfa_attempt_budgets AS b (person_id, tat, password_proven)
-VALUES ($1, $2::timestamptz, true)
-ON CONFLICT (person_id) DO UPDATE SET password_proven = true
+const registerMfaCode = `-- name: RegisterMfaCode :one
+UPDATE identity.mfa_attempt_budgets b
+SET    failed_codes      = CASE WHEN cur.locked THEN cur.failed_codes ELSE cur.failed_codes + 1 END,
+       code_locked_until = CASE
+           WHEN cur.locked THEN cur.code_locked_until
+           WHEN (cur.failed_codes + 1) % $1::int = 0
+               THEN $2::timestamptz + make_interval(secs => ($3::float8[])[
+                    LEAST((cur.failed_codes + 1) / $1::int, cardinality($3::float8[]))])
+       END
+FROM (
+    SELECT y.person_id, y.failed_codes, y.code_locked_until,
+           COALESCE(y.code_locked_until > $2::timestamptz, false) AS locked
+    FROM   identity.mfa_attempt_budgets y
+    WHERE  y.person_id = $4
+    FOR    NO KEY UPDATE
+) cur
+WHERE  b.person_id = cur.person_id
+RETURNING (NOT cur.locked)::boolean AS counted, b.failed_codes, b.code_locked_until
 `
 
-type NoteMfaPasswordProvenParams struct {
-	PersonID pgtype.UUID
+type RegisterMfaCodeParams struct {
+	PerLock  int32
 	Now      pgtype.Timestamptz
+	LockSecs []float64
+	PersonID pgtype.UUID
 }
 
-// A correct password was given in the person's current window (round 3, I-A): one atomic upsert on the budget row
-// (a new row spends nothing: its arrival time is now).
-func (q *Queries) NoteMfaPasswordProven(ctx context.Context, arg NoteMfaPasswordProvenParams) error {
-	_, err := q.db.Exec(ctx, noteMfaPasswordProven, arg.PersonID, arg.Now)
+type RegisterMfaCodeRow struct {
+	Counted         bool
+	FailedCodes     int32
+	CodeLockedUntil pgtype.Timestamptz
+}
+
+// ONE atomic statement counts one code of the factor a person holds, before the code is checked (round 4).
+// Mirrors mfa.CodeCount.Register (identitytest.MfaCodeCountsContract pins it): the row is locked, then a code
+// given while a lock stands changes nothing (counted false: it must not be checked); any other adds one, and
+// the one that makes a multiple of per_lock sets the lock, the nth for lock_secs[n], the last repeating. No
+// window: only ClearMfaCodes and ResetMfaCodes take the count back to 0. The numbers are the domain's
+// (mfa.CodeLockPolicy). No row: the caller spent no attempt of the budget first, and no code is checked.
+func (q *Queries) RegisterMfaCode(ctx context.Context, arg RegisterMfaCodeParams) (RegisterMfaCodeRow, error) {
+	row := q.db.QueryRow(ctx, registerMfaCode,
+		arg.PerLock,
+		arg.Now,
+		arg.LockSecs,
+		arg.PersonID,
+	)
+	var i RegisterMfaCodeRow
+	err := row.Scan(&i.Counted, &i.FailedCodes, &i.CodeLockedUntil)
+	return i, err
+}
+
+const resetMfaCodes = `-- name: ResetMfaCodes :exec
+UPDATE identity.mfa_attempt_budgets
+SET    failed_codes = 0, code_locked_until = NULL
+WHERE  person_id = $1
+`
+
+// LeadKart staff reset the factor: the count and the lock end with it.
+func (q *Queries) ResetMfaCodes(ctx context.Context, personID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, resetMfaCodes, personID)
 	return err
 }
 
@@ -512,29 +609,13 @@ func (q *Queries) StrikeMfaChallenge(ctx context.Context, arg StrikeMfaChallenge
 	return i, err
 }
 
-const takeMfaPasswordProven = `-- name: TakeMfaPasswordProven :execrows
-UPDATE identity.mfa_attempt_budgets
-SET    password_proven = false
-WHERE  person_id = $1
-  AND  password_proven
-`
-
-// Reads and clears the note of a right password in one statement: one row when it was set.
-func (q *Queries) TakeMfaPasswordProven(ctx context.Context, personID pgtype.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, takeMfaPasswordProven, personID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const updateMfaFactor = `-- name: UpdateMfaFactor :execrows
 UPDATE identity.mfa_factors
 SET    secret_ciphertext = $1, key_id = $2,
        confirmed_at = $3, last_used_step = $4,
        revoked_at = $5, revoke_reason = $6,
-       revoked_by_person_id = $7, code_lock_streak = $8
-WHERE  id = $9
+       revoked_by_person_id = $7
+WHERE  id = $8
 `
 
 type UpdateMfaFactorParams struct {
@@ -545,7 +626,6 @@ type UpdateMfaFactorParams struct {
 	RevokedAt         pgtype.Timestamptz
 	RevokeReason      string
 	RevokedByPersonID pgtype.UUID
-	CodeLockStreak    int32
 	ID                pgtype.UUID
 }
 
@@ -558,7 +638,6 @@ func (q *Queries) UpdateMfaFactor(ctx context.Context, arg UpdateMfaFactorParams
 		arg.RevokedAt,
 		arg.RevokeReason,
 		arg.RevokedByPersonID,
-		arg.CodeLockStreak,
 		arg.ID,
 	)
 	if err != nil {

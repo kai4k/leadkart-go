@@ -51,7 +51,7 @@ const (
 	SourceMfaReset            = "mfa_reset"
 	SourceMfaRecoveryCodeUsed = "mfa_recovery_code_used"
 	// SourceMfaCodeLockout, SourceMfaReplaced and SourceMfaRecoveryCodesRegenerated are the notices of a
-	// second-factor lock after a right password and of the person's own factor changes (review sec2
+	// lock on the second-factor codes and of the person's own factor changes (review sec2
 	// I-3, M-10).
 	SourceMfaCodeLockout              = "mfa_code_lockout"
 	SourceMfaReplaced                 = "mfa_replaced"

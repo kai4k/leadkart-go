@@ -108,7 +108,7 @@ func clone(f *mfa.Factor) *mfa.Factor {
 	return mfa.UnmarshalFactorFromDB(mfa.FactorRecord{
 		ID: f.ID(), PersonID: f.PersonID(), EnrolmentChallengeID: f.EnrolmentChallengeID(), KeyID: keyID, SealedSecret: sealed,
 		CreatedAt: f.CreatedAt(), ConfirmedAt: f.ConfirmedAt(), LastUsedStep: step, StepUsed: used, RevokedAt: f.RevokedAt(),
-		RevokeReason: f.RevokeReason(), RevokedBy: f.RevokedBy(), CodeLockStreak: f.CodeLockStreak(), Codes: codes,
+		RevokeReason: f.RevokeReason(), RevokedBy: f.RevokedBy(), Codes: codes,
 	})
 }
 
