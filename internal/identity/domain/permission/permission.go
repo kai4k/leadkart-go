@@ -123,8 +123,9 @@ type crmLeadsPermissions struct{ Read, Assign, Manage, ReadTeam, ReadAll, ReadUn
 // aggregates are gated through these four (no per-aggregate permission
 // proliferation per ADR 0036 closed-set discipline).
 type crmPermissions struct {
-	Leads     crmLeadsPermissions
-	Customers crmCustomersPermissions
+	Leads             crmLeadsPermissions
+	DistributionRules crmDistributionRulesPermissions
+	Customers         crmCustomersPermissions
 }
 
 // crmCustomersPermissions: Import lands the company's customers through the workbook importer's
@@ -137,8 +138,26 @@ type crmCustomersPermissions struct{ Import string }
 // surface added in ADR 0059. The Platform module ports gate on these
 // strings via authn.RequirePermission / RequireAnyPermission.
 type platformUnverifiedContactsPermissions struct{ Manage string }
-type platformMarketplacePermissions struct{ Browse, Purchase string }
-type platformLeadCreditsPermissions struct{ Read, Topup string }
+type marketplaceLeadsPermissions struct{ Browse, Purchase string }
+type marketplacePurchasesPermissions struct{ Read string }
+type marketplaceWalletPermissions struct{ Read string }
+
+// marketplacePermissions are the company-side marketplace names (tenant plane, ADR 0065 amendment):
+// browse and buy leads, read purchases and the lead wallet.
+type marketplacePermissions struct {
+	Leads     marketplaceLeadsPermissions
+	Purchases marketplacePurchasesPermissions
+	Wallet    marketplaceWalletPermissions
+}
+
+// platformLeadEntitlementsPermissions lets staff set a company's free allowance; platformMarketplaceCataloguePermissions
+// lets staff manage the catalogue and tiers. Both are platform-reserved.
+type platformLeadEntitlementsPermissions struct{ Manage string }
+type platformMarketplaceCataloguePermissions struct{ Manage string }
+
+// crmDistributionRulesPermissions gates a company's lead distribution rules.
+type crmDistributionRulesPermissions struct{ Manage string }
+type platformLeadCreditsPermissions struct{ Topup string }
 
 // inventoryCatalogPermissions cover Product master reads + writes
 // (name, SKU, dosage form, pack size, HSN, gst_rate_bps, is_active,
@@ -349,9 +368,11 @@ var IdentityPermissions = struct {
 
 	// Platform bounded context (ADR 0059) — verification pipeline +
 	// marketplace + lead credits.
-	PlatformUnverifiedContacts platformUnverifiedContactsPermissions
-	PlatformMarketplace        platformMarketplacePermissions
-	PlatformLeadCredits        platformLeadCreditsPermissions
+	PlatformUnverifiedContacts   platformUnverifiedContactsPermissions
+	Marketplace                  marketplacePermissions
+	PlatformLeadEntitlements     platformLeadEntitlementsPermissions
+	PlatformMarketplaceCatalogue platformMarketplaceCataloguePermissions
+	PlatformLeadCredits          platformLeadCreditsPermissions
 
 	// Inventory bounded context (ADR 0061) — Product / Batch /
 	// StockMovement aggregates per BRD §6.5.
@@ -436,18 +457,21 @@ var IdentityPermissions = struct {
 
 			ReadUnassigned: "crm.leads.read_unassigned",
 		},
-		Customers: crmCustomersPermissions{Import: "crm.customers.import"},
+		Customers:         crmCustomersPermissions{Import: "crm.customers.import"},
+		DistributionRules: crmDistributionRulesPermissions{Manage: "crm.distribution_rules.manage"},
 	},
 
 	PlatformUnverifiedContacts: platformUnverifiedContactsPermissions{
 		Manage: "platform.unverified_contacts.manage",
 	},
-	PlatformMarketplace: platformMarketplacePermissions{
-		Browse:   "platform.marketplace.browse",
-		Purchase: "platform.marketplace.purchase",
+	Marketplace: marketplacePermissions{
+		Leads:     marketplaceLeadsPermissions{Browse: "marketplace.leads.browse", Purchase: "marketplace.leads.purchase"},
+		Purchases: marketplacePurchasesPermissions{Read: "marketplace.purchases.read"},
+		Wallet:    marketplaceWalletPermissions{Read: "marketplace.wallet.read"},
 	},
+	PlatformLeadEntitlements:     platformLeadEntitlementsPermissions{Manage: "platform.lead_entitlements.manage"},
+	PlatformMarketplaceCatalogue: platformMarketplaceCataloguePermissions{Manage: "platform.marketplace_catalogue.manage"},
 	PlatformLeadCredits: platformLeadCreditsPermissions{
-		Read:  "platform.lead_credits.read",
 		Topup: "platform.lead_credits.topup",
 	},
 	Inventory: inventoryPermissions{
@@ -585,12 +609,13 @@ func allNames() []string {
 
 		// CRM bounded context (ADR 0060).
 		p.Crm.Leads.Read, p.Crm.Leads.Assign, p.Crm.Leads.Manage, p.Crm.Leads.ReadTeam, p.Crm.Leads.ReadAll, p.Crm.Leads.ReadUnassigned,
-		p.Crm.Customers.Import,
+		p.Crm.Customers.Import, p.Crm.DistributionRules.Manage,
 
 		// Platform bounded context (ADR 0059).
 		p.PlatformUnverifiedContacts.Manage,
-		p.PlatformMarketplace.Browse, p.PlatformMarketplace.Purchase,
-		p.PlatformLeadCredits.Read, p.PlatformLeadCredits.Topup,
+		p.Marketplace.Leads.Browse, p.Marketplace.Leads.Purchase, p.Marketplace.Purchases.Read, p.Marketplace.Wallet.Read,
+		p.PlatformLeadEntitlements.Manage, p.PlatformMarketplaceCatalogue.Manage,
+		p.PlatformLeadCredits.Topup,
 
 		// Inventory bounded context (ADR 0061).
 		p.Inventory.Catalog.Read, p.Inventory.Catalog.Manage, p.Inventory.Catalog.Import,

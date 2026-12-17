@@ -148,6 +148,7 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 	}
 	// PUR-I13: the godown picks the supplier of a receipt; accounts picks the product and batch of a return
 	purchaseGodown := []string{pu.Suppliers.Read, pu.Orders.Read, pu.Receipts.Manage, pu.Materials.Read}
+	marketplaceRead := []string{p.Marketplace.Leads.Browse, p.Marketplace.Purchases.Read, p.Marketplace.Wallet.Read}
 	purchaseAccounts := slices.Concat(invRead, []string{
 		pu.Suppliers.Read, pu.Orders.Read, pu.Bills.Read, pu.Bills.Manage, pu.Payments.Read, pu.Payments.Record, pu.JobWork.Read,
 	})
@@ -157,9 +158,9 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 		role.SystemRoles.Tenant.Administrator:       []string{p.Meta.TenantAdmin},
 		role.SystemRoles.Tenant.OfficeAdministrator: slices.Concat([]string{p.Meta.TenantAdmin}, invRead, tasksTeam, ordersRead),
 		role.SystemRoles.Tenant.SeniorManager: slices.Concat(tasksTeam, directory, approver, crmManager, invRead,
-			[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet, discounts, purchaseView),
+			[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet, discounts, purchaseView, marketplaceRead),
 		role.SystemRoles.Tenant.OfficeExecutive: tasksMember,
-		role.SystemRoles.Tenant.SalesManager:    slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet, discounts),
+		role.SystemRoles.Tenant.SalesManager:    slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet, discounts, marketplaceRead),
 		role.SystemRoles.Tenant.SalesExecutive:  slices.Concat(tasksMember, ordersExec, crmExec),
 		role.SystemRoles.Tenant.AccountsManager: slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage},
 			[]string{p.Orders.WriteOffs.Manage, p.Orders.WriteOffs.Approve},
@@ -479,5 +480,22 @@ func TestApplyDefaultRoles_RejectsZeroTenantID(t *testing.T) {
 	repo := newFakeRoleRepo()
 	if _, err := seed.ApplyDefaultRoles(t.Context(), repo, tenant.ID(""), testNow); err == nil {
 		t.Fatal("ApplyDefaultRoles with zero tenantID: expected error")
+	}
+}
+
+func TestDefaultRoleCatalog_ManagersBrowseAndRead(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	r := role.SystemRoles.Tenant
+	for _, s := range seed.DefaultRoleCatalog() {
+		managers := s.Name == r.SeniorManager || s.Name == r.SalesManager
+		for _, n := range []string{p.Marketplace.Leads.Browse, p.Marketplace.Purchases.Read, p.Marketplace.Wallet.Read} {
+			if got := slices.Contains(s.Permissions, n); got != managers {
+				t.Errorf("%s holds %s = %v, want %v", s.Name, n, got, managers)
+			}
+		}
+		if slices.Contains(s.Permissions, p.Marketplace.Leads.Purchase) {
+			t.Errorf("%s must not hold purchase by default", s.Name)
+		}
 	}
 }

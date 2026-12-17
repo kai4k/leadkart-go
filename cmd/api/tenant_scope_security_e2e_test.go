@@ -88,7 +88,7 @@ func TestE2E_TenantScope_PermissionRequestsRejectScope(t *testing.T) {
 func TestE2E_TenantScope_LeadPurchaseRejectsScope(t *testing.T) {
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "scopebuy")
-	op := f.mintPlatformTokenWith(t, []string{permission.IdentityPermissions.PlatformMarketplace.Purchase}, true)
+	op := f.mintPlatformTokenWith(t, []string{permission.IdentityPermissions.Marketplace.Leads.Purchase}, true)
 	r := f.doWithHeaders(t, http.MethodPost, "/api/v1/platform/marketplace/leads/"+unknownTenantID+"/purchase", op, struct{}{}, scopeHdr(b.TenantID))
 	if r.status != http.StatusForbidden || decodeErrorCode(t, r.body) != "tenant_scope_not_supported" {
 		t.Fatalf("purchase under scope: %d %s", r.status, r.body)

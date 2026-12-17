@@ -104,6 +104,10 @@ func DefaultRoleCatalog() []RoleSpec {
 	// carries the bundle for tenant-wide oversight.
 	dispatchOps := []string{p.Dispatch.ConsignmentNotes.Read, p.Dispatch.ConsignmentNotes.Manage}
 
+	// Marketplace (owner 2026-12-17): managers browse leads for sale, read their purchases and the
+	// allowance; buying stays with tenant.admin or a grant the owner gives.
+	marketplaceRead := []string{p.Marketplace.Leads.Browse, p.Marketplace.Purchases.Read, p.Marketplace.Wallet.Read}
+
 	// Orders permission policy per BRD §6.4: sales roles own the quote→order
 	// flow. ordersFull (managers + owner) drives the full lifecycle; ordersExec
 	// (sales executives) can quote + record payments + view; ordersRead
@@ -214,12 +218,12 @@ func DefaultRoleCatalog() []RoleSpec {
 			Name:           role.SystemRoles.Tenant.SeniorManager,
 			HierarchyLevel: role.HierarchyLevelSeniorManager,
 			Permissions: slices.Concat(tasksTeam, directory, approver, crmManager, invRead,
-				[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet, discountApprover, purchaseView),
+				[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet, discountApprover, purchaseView, marketplaceRead),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.SalesManager,
 			HierarchyLevel: role.HierarchyLevelManager,
-			Permissions:    slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet, discountApprover),
+			Permissions:    slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet, discountApprover, marketplaceRead),
 		},
 		{
 			Name:           role.SystemRoles.Tenant.AccountsManager,

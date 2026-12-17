@@ -64,13 +64,13 @@ func AddRoutes(
 
 	// Marketplace browse — held by every tenant role.
 	browse := authn.RequirePermission(verifier, stampValidator,
-		permission.IdentityPermissions.PlatformMarketplace.Browse)
+		permission.IdentityPermissions.Marketplace.Leads.Browse)
 	mux.Handle("GET /api/v1/platform/marketplace/leads",
 		browse(handleBrowseMarketplace(log, a)))
 
 	// Marketplace purchase — tenant-facing, so NO requirePlatform.
 	purchase := authn.RequirePermission(verifier, stampValidator,
-		permission.IdentityPermissions.PlatformMarketplace.Purchase)
+		permission.IdentityPermissions.Marketplace.Leads.Purchase)
 	mux.Handle("POST /api/v1/platform/marketplace/leads/{id}/purchase",
 		authn.RejectTenantScope(purchase(handlePurchaseLead(log, a))))
 
@@ -83,7 +83,7 @@ func AddRoutes(
 
 	// LeadCredits read — held by every tenant role and Platform.
 	read := authn.RequirePermission(verifier, stampValidator,
-		permission.IdentityPermissions.PlatformLeadCredits.Read)
+		permission.IdentityPermissions.Marketplace.Wallet.Read)
 	// Reads the SCOPED tenant's wallet: an explicit marker, because the
 	// /platform/ group is otherwise ignored by the central scope table.
 	mux.Handle("GET /api/v1/platform/lead-credits/balance",

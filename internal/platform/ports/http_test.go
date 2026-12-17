@@ -281,7 +281,7 @@ func TestHandleTopupLeadCredits_Platform_OK(t *testing.T) {
 func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 	t.Parallel()
 
-	claims := tenantClaims([]string{permission.IdentityPermissions.PlatformMarketplace.Purchase})
+	claims := tenantClaims([]string{permission.IdentityPermissions.Marketplace.Leads.Purchase})
 
 	contacts := platformtest.NewFakeUnverifiedContactRepository()
 	leads := platformtest.NewFakePlatformLeadRepository()

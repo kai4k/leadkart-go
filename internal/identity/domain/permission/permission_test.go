@@ -186,3 +186,24 @@ func TestDataCompletenessPermission_Catalogue(t *testing.T) {
 		t.Fatalf("%s: known %v, implied by tenant.admin %v", name, permission.IsKnown(name), permission.ImpliedByTenantAdmin(name))
 	}
 }
+
+func TestCatalogue_MarketplaceNames(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	for _, n := range []string{
+		"marketplace.leads.browse", "marketplace.leads.purchase", "marketplace.purchases.read", "marketplace.wallet.read",
+		"platform.lead_entitlements.manage", "platform.marketplace_catalogue.manage", "crm.distribution_rules.manage",
+	} {
+		if !permission.IsKnown(n) {
+			t.Errorf("%s must be a known permission", n)
+		}
+	}
+	for _, n := range []string{"platform.marketplace.browse", "platform.marketplace.purchase", "platform.lead_credits.read"} {
+		if permission.IsKnown(n) {
+			t.Errorf("%s must be retired", n)
+		}
+	}
+	if p.Marketplace.Leads.Browse != "marketplace.leads.browse" || p.Crm.DistributionRules.Manage != "crm.distribution_rules.manage" {
+		t.Fatal("accessors must carry the route-aligned names")
+	}
+}

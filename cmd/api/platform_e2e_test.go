@@ -139,9 +139,9 @@ func (f platformE2E) mintBuyerToken(t *testing.T, r registeredTenant) string {
 		FamilyID:      session,
 		IsPlatform:    false,
 		Permissions: []string{
-			permission.IdentityPermissions.PlatformMarketplace.Browse,
-			permission.IdentityPermissions.PlatformMarketplace.Purchase,
-			permission.IdentityPermissions.PlatformLeadCredits.Read,
+			permission.IdentityPermissions.Marketplace.Leads.Browse,
+			permission.IdentityPermissions.Marketplace.Leads.Purchase,
+			permission.IdentityPermissions.Marketplace.Wallet.Read,
 		},
 	})
 	if err != nil {
@@ -156,10 +156,10 @@ func (f platformE2E) mintPlatformOperatorToken(t *testing.T) string {
 	t.Helper()
 	return mintOperatorJWTExact(t, f.id, "", []string{
 		permission.IdentityPermissions.PlatformUnverifiedContacts.Manage,
-		permission.IdentityPermissions.PlatformMarketplace.Browse,
-		permission.IdentityPermissions.PlatformMarketplace.Purchase,
+		permission.IdentityPermissions.Marketplace.Leads.Browse,
+		permission.IdentityPermissions.Marketplace.Leads.Purchase,
 		permission.IdentityPermissions.PlatformLeadCredits.Topup,
-		permission.IdentityPermissions.PlatformLeadCredits.Read,
+		permission.IdentityPermissions.Marketplace.Wallet.Read,
 	}, false)
 }
 
