@@ -379,58 +379,58 @@ func TestArch_ListHandlersBoundedByPaginationShape(t *testing.T) {
 		// (nine seeded, BRD Appendix C.5), written only by migrations: there
 		// is no write endpoint, and no tenant can add a row.
 		"handleListProductCategories": "platform reference table shared.product_category_gst_defaults: one row per product category, written only by migrations",
-		// Not a handler: a module's list declarations (ADR 00NN, list sort and filter), a fixed slice of
-		// ListSpec values built in code; it reads no data and is called once by cmd/internal/listregistry.
-		"ListSpecs": "a module's list declarations (ADR 00NN): a fixed set of ListSpec values in code, no data read",
 	}
 
-	type violation struct {
-		file string
-		fn   string
-	}
-	var violations []violation
+	runGate(t, "TestArch_ListHandlersBoundedByPaginationShape", func(t *testing.T, root, ext string) []finding {
+		return checkListHandlersBounded(t, root, ext, allow)
+	})
+}
 
-	for _, mod := range modulesUnderInternal(t) {
-		for _, sub := range []string{"app/query", "ports"} {
-			dir := filepath.Join(internalDir(t), mod, sub)
-			walkGoFiles(t, dir, false, func(path string, src []byte) {
-				_, f := parseFile(t, path, src)
-				body := string(src)
-				fileBoundsViaPage := strings.Contains(body, "Page[") ||
-					strings.Contains(body, "pagination.Cursor")
-				for _, decl := range f.Decls {
-					fd, ok := decl.(*ast.FuncDecl)
-					if !ok || fd.Body == nil {
-						continue
-					}
-					name := fd.Name.Name
-					if !strings.HasPrefix(name, "List") && !strings.HasPrefix(name, "Search") &&
-						!strings.HasPrefix(name, "handleList") && !strings.HasPrefix(name, "handleSearch") {
-						continue
-					}
-					if _, ok := allow[name]; ok {
-						continue
-					}
-					funcText := body[fd.Body.Pos()-1 : fd.Body.End()]
-					if strings.Contains(funcText, "ClampPageSize") ||
-						strings.Contains(funcText, "Page[") ||
-						strings.Contains(funcText, "HasMore") ||
-						strings.Contains(funcText, "NextCursor") ||
-						strings.Contains(funcText, "Paged.Handle") ||
-						strings.Contains(funcText, "Page.Handle") ||
-						fileBoundsViaPage {
-						continue
-					}
-					violations = append(violations, violation{file: path, fn: name})
-				}
-			})
+// listHandlerDirRE is a module's query handlers and ports, the places a list handler lives.
+var listHandlerDirRE = regexp.MustCompile(`^internal/([a-z]+)/(app/query|ports)/`)
+
+// checkListHandlersBounded reports "<file>:<func>" for each List*, Search*, handleList* or
+// handleSearch* function of a module's app/query or ports that shows no bound and is not in allow.
+//
+// A function with no parameters is not a handler and is skipped: with no input it reads no request
+// and no store (package singletons are banned by TestArch_NoPackageSingletons), so it can only build
+// a fixed value: a module's list declarations, `ListSpecs()` (ADR 00NN). Every real handler takes
+// its dependencies or its request: `(log, app.Application)` factories, `(ctx, tenant, ...)` readers.
+func checkListHandlersBounded(t *testing.T, root, ext string, allow map[string]string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
+		if m := listHandlerDirRE.FindStringSubmatch(rel); m == nil || m[1] == "common" || m[1] == "architecture" {
+			return
 		}
-	}
-
-	if len(violations) > 0 {
-		t.Errorf("List/Search handler returns unbounded results — wrap in pagination.Page[T], call ClampPageSize, or add a domain-bounded allow-list entry with cited invariant (ADR 0038 + GitHub REST / Stripe pagination canon):")
-		for _, v := range violations {
-			t.Logf("  %s — %s", v.file, v.fn)
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
 		}
-	}
+		body := string(src)
+		fileBoundsViaPage := strings.Contains(body, "Page[") || strings.Contains(body, "pagination.Cursor")
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Body == nil || fd.Type.Params.NumFields() == 0 {
+				continue
+			}
+			name := fd.Name.Name
+			if !strings.HasPrefix(name, "List") && !strings.HasPrefix(name, "Search") &&
+				!strings.HasPrefix(name, "handleList") && !strings.HasPrefix(name, "handleSearch") {
+				continue
+			}
+			if _, ok := allow[name]; ok {
+				continue
+			}
+			funcText := body[fd.Body.Pos()-1 : fd.Body.End()-1]
+			if fileBoundsViaPage || strings.Contains(funcText, "ClampPageSize") ||
+				strings.Contains(funcText, "Page[") || strings.Contains(funcText, "HasMore") ||
+				strings.Contains(funcText, "NextCursor") || strings.Contains(funcText, "Paged.Handle") ||
+				strings.Contains(funcText, "Page.Handle") {
+				continue
+			}
+			out = append(out, finding{key: rel + ":" + name, msg: "List/Search handler returns unbounded results — wrap in pagination.Page[T], call ClampPageSize, or add a domain-bounded allow-list entry with cited invariant (ADR 0038 + GitHub REST / Stripe pagination canon)"})
+		}
+	})
+	return out
 }

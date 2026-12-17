@@ -1,0 +1,8 @@
+package query
+
+import "context"
+
+// A query reader with parameters that returns the whole table: caught.
+func ListEveryThing(ctx context.Context, tenant string) ([]string, error) {
+	return readAll(ctx, tenant)
+}

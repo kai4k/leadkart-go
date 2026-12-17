@@ -1,0 +1,28 @@
+package ports
+
+import (
+	"log/slog"
+	"net/http"
+
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/demo/app"
+)
+
+// A real handler that answers every row: caught.
+func handleListThings(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rows, _ := a.Queries.AllThings.Handle(r.Context())
+		writeJSON(w, rows)
+	})
+}
+
+// A handler that clamps its page: allowed.
+func handleListPagedThings(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		size := pagination.ClampPageSize(0)
+		writeJSON(w, size)
+	})
+}
+
+// The module's list declarations: no parameters, no data read; not a handler.
+func ListSpecs() []listquery.ListSpec { return []listquery.ListSpec{} }
