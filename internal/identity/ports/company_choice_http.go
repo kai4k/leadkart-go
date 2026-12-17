@@ -33,6 +33,7 @@ func writeCompanyChoiceRequired(w http.ResponseWriter, err error) bool {
 	for i, c := range required.Choice.Companies {
 		companies[i] = companyOption(c.MembershipID, c.TenantID, c.DisplayName)
 	}
+	noStore(w) // the token is a credential (round 3, M-C)
 	httpanswer.WriteJSON(w, http.StatusForbidden, CompanyChoiceRequiredProblem{
 		Problem:            httpanswer.NewProblem(http.StatusForbidden, ErrCodeCompanyChoiceRequired, "choose the company to sign in to"),
 		CompanyChoiceToken: required.Choice.Token,
