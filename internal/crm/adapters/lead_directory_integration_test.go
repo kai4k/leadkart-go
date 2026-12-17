@@ -358,6 +358,11 @@ func TestLeadDirectory_ScopedSearchCountsOnlyTheScope(t *testing.T) {
 		require.NoError(t, err)
 		return out
 	}
+	// digits the port already read (a number typed 00123 is the digits 0123) are never read a second time
+	for _, scope := range [][]string{nil, {rep}, {rep, crmlead.UnassignedPool}} {
+		_, err := dir.FindByPhone(tctx, tenancy.ID(tid), "0123", scope, 10)
+		require.NoError(t, err, "scope %v", scope)
+	}
 	for name, by := range map[string]struct {
 		fn   func(context.Context, tenancy.ID, string, []string, int) ([]string, error)
 		text string

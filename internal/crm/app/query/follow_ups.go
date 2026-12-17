@@ -33,11 +33,11 @@ type LeadContactReader interface {
 	Contacts(ctx context.Context, tenantID tenancy.ID, leadIDs []string) (map[string]leadcontact.Contact, error)
 }
 
-// LeadSearcher finds leads by name or phone, ids only, inside the caller's lead scope (nil = the company; the
+// LeadSearcher finds leads by name or by phone digits (already read by the port, never parsed twice), ids only, inside the caller's lead scope (nil = the company; the
 // members of the scope and the unassigned-pool entry otherwise), so the cap counts only what the caller may see.
 type LeadSearcher interface {
 	FindByName(ctx context.Context, tenantID tenancy.ID, query string, scope []string, limit int) ([]string, error)
-	FindByPhone(ctx context.Context, tenantID tenancy.ID, query string, scope []string, limit int) ([]string, error)
+	FindByPhone(ctx context.Context, tenantID tenancy.ID, digits string, scope []string, limit int) ([]string, error)
 }
 
 // The due buckets of the worklist, on the company's business day.

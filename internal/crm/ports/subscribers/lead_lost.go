@@ -18,7 +18,9 @@ const HandlerLeadLostReminders = "crm.subscribers.CancelRemindersOfLostLead"
 
 // LeadLostSubscriber ends a lost lead's follow-ups (`crm.lead_lost.v1`): every pending reminder of the lead is cancelled,
 // one per transaction, kept with its reason. A converted lead keeps its reminders; reopening a lead brings none back.
-type LeadLostSubscriber struct{ cancel command.CancelLostLeadRemindersHandler }
+type LeadLostSubscriber struct {
+	cancel command.CancelLostLeadRemindersHandler
+}
 
 // NewLeadLostSubscriber wires the subscriber.
 func NewLeadLostSubscriber(cancel command.CancelLostLeadRemindersHandler) *LeadLostSubscriber {

@@ -68,6 +68,11 @@ func (d *LeadDirectory) SearchByPhone(ctx context.Context, tenantID tenancy.ID, 
 	if err != nil || digits == "" {
 		return []string{}, err
 	}
+	return d.searchByDigits(ctx, tenantID, digits, limit)
+}
+
+// searchByDigits is the company-wide phone search over digits already read ([phoneDigits]).
+func (d *LeadDirectory) searchByDigits(ctx context.Context, tenantID tenancy.ID, digits string, limit int) ([]string, error) {
 	return d.searchIDs(ctx, tenantID, "phone", func(ctx context.Context, q *db.Queries, tid pgtype.UUID) ([]pgtype.UUID, error) {
 		return q.SearchLeadIDsByPhone(ctx, db.SearchLeadIDsByPhoneParams{TenantID: tid, Digits: digits, RowLimit: int32(limit)}) //nolint:gosec // the caller's cap, a few thousand at most
 	})
@@ -79,6 +84,11 @@ func (d *LeadDirectory) SearchByPhoneAssignedTo(ctx context.Context, tenantID te
 	if err != nil || digits == "" {
 		return []string{}, err
 	}
+	return d.searchByDigitsAssignedTo(ctx, tenantID, digits, assignees, limit)
+}
+
+// searchByDigitsAssignedTo is the scoped phone search over digits already read.
+func (d *LeadDirectory) searchByDigitsAssignedTo(ctx context.Context, tenantID tenancy.ID, digits string, assignees []string, limit int) ([]string, error) {
 	members, err := memberUUIDs(assignees)
 	if err != nil || len(members) == 0 {
 		return []string{}, err
@@ -124,17 +134,17 @@ func (d *LeadDirectory) FindByName(ctx context.Context, tenantID tenancy.ID, tex
 	return append(out, pooled...), err
 }
 
-// FindByPhone is [LeadDirectory.FindByName] for a phone prefix.
-func (d *LeadDirectory) FindByPhone(ctx context.Context, tenantID tenancy.ID, text string, scope []string, limit int) ([]string, error) {
-	if scope == nil {
-		return d.SearchByPhone(ctx, tenantID, text, limit)
+// FindByPhone is [LeadDirectory.FindByName] for a phone prefix. digits are the digits a phone search already read
+// (listquery.Phone.Digits: the port parsed the typed text once, so a number typed with a leading zero is not read twice).
+func (d *LeadDirectory) FindByPhone(ctx context.Context, tenantID tenancy.ID, digits string, scope []string, limit int) ([]string, error) {
+	if digits == "" {
+		return []string{}, nil
 	}
-	digits, err := phoneDigits(text)
-	if err != nil || digits == "" {
-		return []string{}, err
+	if scope == nil {
+		return d.searchByDigits(ctx, tenantID, digits, limit)
 	}
 	members, pool := poolEntry(scope)
-	out, err := d.SearchByPhoneAssignedTo(ctx, tenantID, digits, members, limit)
+	out, err := d.searchByDigitsAssignedTo(ctx, tenantID, digits, members, limit)
 	if err != nil || !pool {
 		return out, err
 	}
