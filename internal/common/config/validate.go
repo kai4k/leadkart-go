@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"math"
@@ -139,8 +140,9 @@ func validateMfa(cfg AppConfig) error {
 		return ErrMissingMfaKeys
 	}
 	if !EphemeralMfaKeyAllowed(cfg.Env) {
+		devBytes, _ := decodeBase64Any(devMfaKey) // the committed constant always decodes
 		for _, k := range keys {
-			if strings.HasPrefix(k.ID, devMfaKeyIDPrefix) || strings.Contains(cfg.Identity.MfaKeys, devMfaKey) {
+			if strings.HasPrefix(k.ID, devMfaKeyIDPrefix) || subtle.ConstantTimeCompare(k.Key, devBytes) == 1 {
 				return fmt.Errorf("config: Identity.MfaKeys holds the dev stack's committed key (id %q): refused outside %s and %s", k.ID, EnvDevelopment, EnvTest)
 			}
 		}

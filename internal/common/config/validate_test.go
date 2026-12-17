@@ -765,3 +765,27 @@ func TestConfig_DevMfaKeyRefusedOutsideDevelopment(t *testing.T) {
 		t.Fatal("EphemeralMfaKeyAllowed: want development and test only")
 	}
 }
+
+// Round 3, M-A: the committed dev key is refused by its decoded bytes, whichever base64 form writes it
+// (standard or URL, padded or not), never by its text.
+func TestConfig_DevMfaKeyRefusedInEveryBase64Encoding(t *testing.T) {
+	t.Parallel()
+	const devKey = "J5x3P84gatK44lroUXdtDSISnPsPW360j3yz/TXO2wE="
+	raw, err := base64.StdEncoding.DecodeString(devKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, enc := range map[string]*base64.Encoding{
+		"standard": base64.StdEncoding, "raw standard": base64.RawStdEncoding,
+		"URL": base64.URLEncoding, "raw URL": base64.RawURLEncoding,
+	} {
+		for _, env := range []string{config.EnvStaging, config.EnvProduction} {
+			c := prodConfig()
+			c.Env = env
+			c.Identity.MfaKeys = "k9:" + enc.EncodeToString(raw)
+			if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "MfaKeys") {
+				t.Errorf("the dev key as %s base64 in %s: %v, want an MfaKeys refusal", name, env, err)
+			}
+		}
+	}
+}
