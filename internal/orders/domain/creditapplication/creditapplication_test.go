@@ -198,6 +198,54 @@ func TestNewReversal_Shape(t *testing.T) {
 		AmountPaise: of.AmountPaise(), Reason: "applied to the wrong bill", At: at}, ev)
 }
 
+// A receipt cancelled after N applications reverses them in one batch: one insert, one refresh per document.
+func TestNewReversals_OneBatch(t *testing.T) {
+	t.Parallel()
+	first := applied("", "")
+	snap := func(a *creditapplication.Application, tenantID tenant.ID) *creditapplication.Application {
+		return creditapplication.UnmarshalFromDB(creditapplication.Snapshot{ID: newAppID(), TenantID: tenantID, PartyID: a.PartyID(),
+			SourceKind: a.SourceKind(), SourceID: a.SourceID(), TargetKind: creditapplication.TargetOpening, TargetID: newID(),
+			AmountPaise: 2500, AppliedOn: appliedOn, CreatedAt: appliedOn, Author: member()})
+	}
+	second := snap(first, first.TenantID())
+	reversedIn := func(tenantID tenant.ID) *creditapplication.Application {
+		return creditapplication.UnmarshalFromDB(creditapplication.Snapshot{ID: newAppID(), TenantID: tenantID, PartyID: first.PartyID(),
+			SourceKind: first.SourceKind(), SourceID: first.SourceID(), TargetKind: creditapplication.TargetOpening, TargetID: newID(),
+			AmountPaise: 2500, AppliedOn: appliedOn, CreatedAt: appliedOn, Author: member(), ReversedByID: newAppID()})
+	}
+
+	_, err := creditapplication.NewReversals(nil, "undo", member(), now, now, newAppID)
+	require.ErrorIs(t, err, creditapplication.ErrInvalid, "nothing to reverse")
+	_, err = creditapplication.NewReversals([]*creditapplication.Application{first, snap(first, tenant.ID(newID()))}, "undo", member(), now, now, newAppID)
+	require.ErrorIs(t, err, creditapplication.ErrInvalid, "two companies")
+	_, err = creditapplication.NewReversals([]*creditapplication.Application{first, first}, "undo", member(), now, now, newAppID)
+	require.ErrorIs(t, err, creditapplication.ErrInvalid, "one application twice")
+	_, err = creditapplication.NewReversals([]*creditapplication.Application{first, reversedIn(first.TenantID())}, "undo", member(), now, now, newAppID)
+	require.ErrorIs(t, err, creditapplication.ErrAlreadyReversed)
+
+	by := member()
+	b, err := creditapplication.NewReversals([]*creditapplication.Application{first, second}, " entered by mistake ", by, appliedOn, now, newAppID)
+	require.NoError(t, err)
+	apps := b.Applications()
+	require.Len(t, apps, 2)
+	require.Equal(t, first.ID(), apps[0].ReversesID())
+	require.Equal(t, second.ID(), apps[1].ReversesID())
+	require.NotEqual(t, apps[0].ID(), apps[1].ID())
+	for _, r := range apps {
+		require.Equal(t, "entered by mistake", r.Reason())
+		require.Equal(t, by, r.Author())
+	}
+	require.Equal(t, first.AmountPaise()+second.AmountPaise(), b.TotalPaise())
+	evs := b.PullEvents()
+	require.Len(t, evs, 2)
+	for i, e := range evs {
+		ev, ok := e.(creditapplication.Reversed)
+		require.True(t, ok)
+		require.Equal(t, apps[i].ReversesID(), ev.ApplicationID)
+		require.Equal(t, apps[i].ID(), ev.ReversalID)
+	}
+}
+
 // The fake keeps the adapter's contract: one reversal per application, the live entries of a source, and
 // ReversedByID on read.
 func TestFakeRepository_OneReversalPerApplication(t *testing.T) {

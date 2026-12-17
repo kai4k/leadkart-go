@@ -270,6 +270,34 @@ func NewReversal(of *Application, reason string, author Author, appliedOn, now t
 	return b, nil
 }
 
+// NewReversals reverses applications of one company in one batch, each as [NewReversal] would (same reason, author
+// and dates; one id from newID per entry), its entries and [Reversed] events in the order given: one write for a
+// source undone whole (a receipt cancelled). None, two companies or one application twice is [ErrInvalid]; any
+// entry NewReversal refuses refuses the batch.
+func NewReversals(of []*Application, reason string, author Author, appliedOn, now time.Time, newID func() ID) (*Batch, error) {
+	if len(of) == 0 {
+		return nil, fmt.Errorf("%w: nothing to reverse", ErrInvalid)
+	}
+	out := &Batch{apps: make([]*Application, 0, len(of))}
+	seen := make(map[ID]bool, len(of))
+	for _, a := range of {
+		if a != nil && a.tenantID != of[0].tenantID {
+			return nil, fmt.Errorf("%w: applications of two companies", ErrInvalid)
+		}
+		if a != nil && seen[a.id] {
+			return nil, fmt.Errorf("%w: %s twice", ErrInvalid, a.id)
+		}
+		one, err := NewReversal(a, reason, author, appliedOn, now, newID())
+		if err != nil {
+			return nil, err
+		}
+		seen[a.id] = true
+		out.apps = append(out.apps, one.apps...)
+		out.events = append(out.events, one.events...)
+	}
+	return out, nil
+}
+
 // Applications returns the batch's entries in line order. An entry is immutable once made.
 func (b *Batch) Applications() []*Application { return append([]*Application(nil), b.apps...) }
 

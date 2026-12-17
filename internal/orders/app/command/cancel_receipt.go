@@ -431,7 +431,8 @@ func laterOf(a, b time.Time) time.Time {
 }
 
 // cancel gives every live application of the receipt its amount back, cancels the receipt with the person's word to its
-// order, and writes a reversal of each application (dated the business day, with the cancel's reason and author). It
+// order, and writes the reversals of its applications in one batch (dated the business day, with the cancel's reason
+// and author): one insert and one recompute per document, whatever the number of applications. It
 // runs inside the receipt's row lock under P, so a reversal of one of its applications queues behind it; the
 // applications are read there, and the receipt's cancelled event reaches the outbox after the reversals.
 func (h CancelReceiptHandler) cancel(ctx context.Context, cmd CancelReceiptCommand, r *receipt.Receipt, forOrder receipt.ForOrder, today, now time.Time) error {
@@ -439,13 +440,11 @@ func (h CancelReceiptHandler) cancel(ctx context.Context, cmd CancelReceiptComma
 	if err != nil {
 		return fmt.Errorf("list the receipt's applications: %w", err)
 	}
-	reversals := make([]*creditapplication.Batch, 0, len(live))
-	for _, a := range live {
-		reversal, err := creditapplication.NewReversal(a, cmd.Reason, cmd.Author, today, now, h.newAppID())
-		if err != nil {
+	var reversals *creditapplication.Batch
+	if len(live) > 0 {
+		if reversals, err = creditapplication.NewReversals(live, cmd.Reason, cmd.Author, today, now, h.newAppID); err != nil {
 			return err
 		}
-		reversals = append(reversals, reversal)
 	}
 	for _, a := range live {
 		if err := r.RestoreCredit(a.AmountPaise(), now); err != nil {
@@ -455,10 +454,11 @@ func (h CancelReceiptHandler) cancel(ctx context.Context, cmd CancelReceiptComma
 	if err := r.Cancel(cmd.Reason, cmd.Author, cmd.By, forOrder, now); err != nil {
 		return err
 	}
-	for _, reversal := range reversals {
-		if err := h.apps.Add(ctx, reversal); err != nil {
-			return fmt.Errorf("write the reversal: %w", err)
-		}
+	if reversals == nil {
+		return nil
+	}
+	if err := h.apps.Add(ctx, reversals); err != nil {
+		return fmt.Errorf("write the reversals: %w", err)
 	}
 	return nil
 }

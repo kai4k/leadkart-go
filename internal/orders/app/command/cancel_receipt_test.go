@@ -463,6 +463,26 @@ func TestCancelReceipt_ReversesOnlyLiveApplications(t *testing.T) {
 	}
 }
 
+// A receipt applied in two batches is cancelled with one reversal batch: one write, both applications undone.
+func TestCancelReceipt_ReversesInOneBatch(t *testing.T) {
+	t.Parallel()
+	r := newCancelRig(t)
+	rc := r.storedReceipt(t, r.lead, nil)
+	a := r.doc(creditapplication.TargetOpening, r.lead, 50_000)
+	b := r.doc(creditapplication.TargetOpening, r.lead, 50_000)
+	for _, line := range []creditapplication.Line{openingLine(a, 2_000), openingLine(b, 3_000)} {
+		_, err := r.applyCredit().Handle(t.Context(), r.applyCmd(creditapplication.SourceReceipt, rc.ID().String(), line))
+		require.NoError(t, err)
+	}
+	batches := r.apps.Batches
+
+	require.NoError(t, r.cancelHandler().Handle(t.Context(), r.cancelCmd(rc.ID(), "")))
+	require.Equal(t, batches+1, r.apps.Batches, "one reversal batch")
+	left, err := r.apps.ListLiveBySource(t.Context(), r.tid, rc.ID().String())
+	require.NoError(t, err)
+	require.Empty(t, left)
+}
+
 // An applied token cancelled: its application is reversed and the invoice owes it again; the money side moves no order.
 func TestCancelReceipt_InvoicedTokenOwesAgain(t *testing.T) {
 	t.Parallel()

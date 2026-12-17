@@ -116,6 +116,34 @@ func TestCreditApplicationRepo_RefreshesSourceAndTargets(t *testing.T) {
 	require.Equal(t, receivableColumns{appliedIn: tokenPaise, outstanding: billed}, b.receivableOf(inv.ID().String()), "the refused write moved nothing")
 }
 
+// A source undone whole (a receipt cancelled) writes its reversals as one batch: every live application reversed in
+// one insert, the documents they name recomputed once.
+func TestCreditApplicationRepo_ReversalsOfOneSourceInOneBatch(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	_, inv := b.invoicedAndOpen(lead)
+	billed := b.receivableOf(inv.ID().String()).outstanding
+	opening := postOnAccount(t, b, lead, -5_000)
+	for _, amount := range []int64{1_000, 2_000} {
+		require.NoError(t, b.addApplications(lead, b.batch(lead, creditapplication.SourceOpening, opening,
+			creditapplication.Line{TargetKind: creditapplication.TargetInvoice, TargetID: inv.ID().String(), AmountPaise: amount})))
+	}
+	require.Equal(t, receivableColumns{appliedOut: 3_000, outstanding: -2_000}, b.receivableOf(opening))
+	live, err := b.applications().ListLiveBySource(b.ctx, b.tid, opening)
+	require.NoError(t, err)
+	require.Len(t, live, 2)
+
+	rev, err := creditapplication.NewReversals(live, "entered by mistake", creditapplication.Author{MembershipID: b.actor}, b.today,
+		nowUTC().Add(time.Hour), func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) })
+	require.NoError(t, err)
+	require.NoError(t, b.addApplications(lead, rev))
+	require.Equal(t, receivableColumns{outstanding: -5_000}, b.receivableOf(opening))
+	require.Equal(t, receivableColumns{appliedIn: tokenPaise, outstanding: billed}, b.receivableOf(inv.ID().String()))
+	live, err = b.applications().ListLiveBySource(b.ctx, b.tid, opening)
+	require.NoError(t, err)
+	require.Empty(t, live)
+}
+
 // An invoice as the source: 1,000 of an invoice's credit applied to an opening of the same customer. The invoice's
 // receivable has 1,000 applied out and owes 1,000 more (billed - received - credited - written off + charges + applied
 // out); the opening has 1,000 applied in and owes 1,000 less. The reversal puts both back.
