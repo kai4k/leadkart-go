@@ -19,6 +19,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -325,5 +326,31 @@ func TestE2E_PurchaseAllocationsRouteIsGone(t *testing.T) {
 	got := r.f.authedJSON(t, http.MethodPost, purchaseBase+"/payments/"+p+"/allocations", r.tok, map[string]any{"allocations": []any{}})
 	if got.status != http.StatusNotFound && got.status != http.StatusMethodNotAllowed {
 		t.Fatalf("POST /payments/{id}/allocations: %d %s, want 404 or 405", got.status, got.body)
+	}
+}
+
+// A credit or money write's field refusal names its field on the wire, as orders' does: an empty reason, a line of
+// nothing, a reason past its limit.
+func TestE2E_PurchaseMoneyFieldRefusalsNameTheirField(t *testing.T) {
+	r := newPurchaseRig(t)
+	_, bills := r.creditBills(t, 20, 20)
+	p := r.pay(t, 150000, toBill(bills[0], 50000))
+	field := func(what string, st int, out map[string]any, key, code string) {
+		t.Helper()
+		errs, _ := out["errors"].(map[string]any)
+		got, _ := errs[key].([]any)
+		if st != http.StatusUnprocessableEntity || codeOf(out) != "validation_failed" || len(got) != 1 || got[0] != code {
+			t.Fatalf("%s: %d %v, want 422 validation_failed errors.%s [%s]", what, st, out, key, code)
+		}
+	}
+	st, out := r.post(t, "/payments/"+p+"/cancellations", purchaseports.ReasonRequest{Reason: "  "})
+	field("an empty cancel reason", st, out, "reason", "required")
+	st, out = r.post(t, "/credit-applications/"+r.liveApplication(t, p, bills[0])+"/reversals", purchaseports.ReasonRequest{Reason: ""})
+	field("an empty reversal reason", st, out, "reason", "required")
+	st, out = r.post(t, "/credit-applications", r.applyFrom("payment", p, toBill(bills[1], 0)))
+	field("a line of nothing", st, out, "applications[0].amount_paise", "too_small")
+	if st, out = r.post(t, "/payments/"+p+"/cancellations", purchaseports.ReasonRequest{Reason: strings.Repeat("x", 501)}); st != http.StatusUnprocessableEntity ||
+		codeOf(out) != "reason_too_long" {
+		t.Fatalf("a cancel reason past its limit: %d %v, want 422 reason_too_long", st, out)
 	}
 }

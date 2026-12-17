@@ -1,12 +1,16 @@
 package httpanswer_test
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 )
 
@@ -125,4 +129,36 @@ func TestPathID(t *testing.T) {
 				"error":"invalid_id","message":"applicationId must be a UUID"}`, rec.Body.String(), tt.raw)
 		}
 	}
+}
+
+// A refused input answers once for every module: a text past its limit its own field-named code, a field refusal
+// (fieldcheck.Error) 422 validation_failed with errors[field] = [code]; anything else is not answered.
+func TestWriteInputRefusal(t *testing.T) {
+	t.Parallel()
+	base := errors.New("thing: invalid")
+	for _, tc := range []struct {
+		name string
+		err  error
+		body string
+	}{
+		{"a field refusal", fmt.Errorf("op: %w", fieldcheck.Positive(base, "amount_paise", 0)),
+			`{"type":"https://leadkart.api/errors/validation_failed","title":"Unprocessable Entity","status":422,"detail":"op: thing: invalid: amount_paise must be \u003e 0 (got 0)","error":"validation_failed","message":"op: thing: invalid: amount_paise must be \u003e 0 (got 0)","errors":{"amount_paise":["too_small"]}}`},
+		{"a text past its limit", mustText(t, base, "notes", strings.Repeat("x", 6), 5),
+			`{"type":"https://leadkart.api/errors/notes_too_long","title":"Unprocessable Entity","status":422,"detail":"notes too long (max 5 characters)","error":"notes_too_long","message":"notes too long (max 5 characters)"}`},
+	} {
+		rec := httptest.NewRecorder()
+		require.True(t, httpanswer.WriteInputRefusal(rec, tc.err), tc.name)
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, tc.name)
+		require.JSONEq(t, tc.body, rec.Body.String(), tc.name)
+	}
+	rec := httptest.NewRecorder()
+	require.False(t, httpanswer.WriteInputRefusal(rec, base))
+	require.Equal(t, 0, rec.Body.Len())
+}
+
+func mustText(t *testing.T, base error, name, s string, maxChars int) error {
+	t.Helper()
+	_, err := fieldcheck.Text(base, name, s, maxChars, false)
+	require.Error(t, err)
+	return err
 }

@@ -10568,10 +10568,13 @@ paths:
         `not_same_party`, one dated after `paid_on` is 422 `applied_before_document`, an unknown one is 404
         (`bill_not_found`, `opening_payable_not_found`). A refused line names itself:
         `errors["applications[i].amount_paise"]` or `errors["applications[i].target_id"]` = `[code]`, `i` the
-        line's index in the request. At most 100 lines, distinct targets, each above 0 (422
-        `invalid_credit_application`); their sum at most the amount (422 `invalid_payment`). An id that is no
-        UUID (`supplier_id`, a `target_id`) is 422 `validation_failed` with `errors.<field>: [invalid_id]`;
-        ids are compared canonical. Cash above 10,000 rupees to one supplier in a day answers a
+        line's index in the request. At most 100 lines and distinct targets (422 `invalid_credit_application`),
+        each above 0 (422 `validation_failed`, `errors["applications[i].amount_paise"]: [too_small]`); their
+        sum at most the amount (422 `invalid_payment`). An id that is no UUID (`supplier_id`, a `target_id`)
+        is 422 `validation_failed` with `errors.<field>: [invalid_id]`; ids are compared canonical. A field
+        its own check refuses is 422 `validation_failed` with `errors.<field>: [code]` (`amount_paise`
+        `[too_small]`); a `reference` over 100 characters is 422 `reference_too_long` (a NUL in it
+        `reference_invalid_characters`). Cash above 10,000 rupees to one supplier in a day answers a
         `cash_over_limit` warning, never a refusal (Income Tax Act s.40A(3)). A supplier switched off can
         still be paid. One live payment per reference: a non-empty `reference` (trimmed, compared exactly)
         that a live (not cancelled) supplier payment of the company already carries is 409
@@ -10594,7 +10597,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`exceeds_outstanding`, `target_not_open`, `payment_duplicate_reference`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_payment`, `invalid_credit_application`, `not_same_party`, `applied_before_document`, `date_in_future`, `validation_failed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_payment`, `invalid_credit_application`, `not_same_party`, `applied_before_document`, `date_in_future`, `validation_failed` (`errors.<field>: [code]`: `invalid_id`, `too_small`, `required`), `reference_too_long`, `reference_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -10642,9 +10645,10 @@ paths:
         payment is cancelled: it keeps its number, answers `cancelled_at` and `cancel_reason`, and its money
         no longer counts (it leaves the supplier's `on_account_paise` and is no source of credit, 409
         `source_not_credit`). No field is ever edited: a wrong payment is cancelled and a new one recorded.
-        A second cancel is 409 `already_cancelled`; an unknown payment 404 `payment_not_found`; a reason
-        empty or over 500 characters 422 `invalid_payment`. Gate `purchase.payments.record`; answers the
-        payment as its GET to a holder of `purchase.payments.read`, else 204 (ADR 0074).
+        A second cancel is 409 `already_cancelled`; an unknown payment 404 `payment_not_found`; an empty
+        reason 422 `validation_failed` (`errors.reason: [required]`), one over 500 characters 422
+        `reason_too_long` (a NUL in it `reason_invalid_characters`). Gate `purchase.payments.record`; answers
+        the payment as its GET to a holder of `purchase.payments.read`, else 204 (ADR 0074).
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: paymentId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -10662,7 +10666,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`already_cancelled`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_payment`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (`errors.reason: [required]`), `reason_too_long`, `reason_invalid_characters`, `invalid_payment`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/credit-applications:
@@ -10683,8 +10687,9 @@ paths:
         or a target of another supplier 422 `not_same_party`; `applied_on` before the source's or a target's
         document date 422 `applied_before_document` (payment `paid_on`, opening `bill_date`, debit note its
         business day, bill `bill_date`); `applied_on` after the business day 422 `date_in_future`
-        (`?as_of=` never moves it; omitted it is the business day); 1 to 100 lines, distinct targets, each
-        above 0, a source never applied to itself 422 `invalid_credit_application`; an unknown source 404
+        (`?as_of=` never moves it; omitted it is the business day); 1 to 100 lines, distinct targets, a
+        source never applied to itself 422 `invalid_credit_application`; a line of 0 or less 422
+        `validation_failed` (`errors["applications[i].amount_paise"]: [too_small]`); an unknown source 404
         (`payment_not_found`, `opening_payable_not_found`, `debit_note_not_found`); an unknown target 404
         `bill_not_found` or `opening_payable_not_found` on its line (`errors["applications[i].target_id"]`). An id
         that is no UUID (`party_id`, `source_id`, a `target_id`) is 422 `validation_failed` with
@@ -10719,7 +10724,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`exceeds_credit`, `exceeds_outstanding`, `target_not_open`, `source_not_credit`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`not_same_party`, `applied_before_document`, `date_in_future`, `invalid_credit_application`, `validation_failed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`not_same_party`, `applied_before_document`, `date_in_future`, `invalid_credit_application`, `validation_failed` (`errors.<field>: [code]`: `invalid_id`, `too_small`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -10758,8 +10763,9 @@ paths:
         target and amount, the `reason`, dated the business day. The source holds the credit again and the
         target owes it again, whatever was paid on it since (it is never refused for that). An application is
         undone once: a second time is 409 `already_reversed`; a reversal is never undone itself, 409
-        `reversal_not_reversible`; an unknown application 404 `credit_application_not_found`; a reason empty
-        or over 500 characters 422 `invalid_credit_application`. Gate `purchase.payments.record`; answers the
+        `reversal_not_reversible`; an unknown application 404 `credit_application_not_found`; an empty reason
+        422 `validation_failed` (`errors.reason: [required]`), one over 500 characters 422 `reason_too_long`
+        (a NUL in it `reason_invalid_characters`). Gate `purchase.payments.record`; answers the
         source as its GET, as `POST /purchase/credit-applications` does (ADR 0074).
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
@@ -10786,7 +10792,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`already_reversed`, `reversal_not_reversible`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_credit_application`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (`errors.reason: [required]`), `reason_too_long`, `reason_invalid_characters`, `invalid_credit_application`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/reorder-suggestions:
@@ -10920,7 +10926,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`not_quarantined`, `exceeds_outstanding`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_debit_note`, `supplier_mismatch`, `batch_not_from_supplier`, `item_mismatch`, `bill_line_required`, `missing_field` (`missing{kind: company, field: gstin, action: purchasing}`: record the company GSTIN; `missing{kind: supplier, field: state, action: purchasing}`: a supplier an import brought without its state, set it first, before any batch is checked); `validation_failed` with `errors.<field>: [invalid_id]` for a body id that is no UUID (`supplier_id`, `bill_id`, `lines[i].batch_id`, `lines[i].product_id`; read canonical, so an upper-case UUID names the same record)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_debit_note`, `supplier_mismatch`, `batch_not_from_supplier`, `item_mismatch`, `bill_line_required`, `missing_field` (`missing{kind: company, field: gstin, action: purchasing}`: record the company GSTIN; `missing{kind: supplier, field: state, action: purchasing}`: a supplier an import brought without its state, set it first, before any batch is checked); `validation_failed` with `errors.<field>: [invalid_id]` for a body id that is no UUID (`supplier_id`, `bill_id`, `lines[i].batch_id`, `lines[i].product_id`; read canonical, so an upper-case UUID names the same record), and with `errors.<field>: [code]` for a field its own check refuses (`errors[\"lines[i].description\"]: [required]` on an `expired` or `damaged` line); a line description over 200 characters `lines[i].description_too_long` (a NUL in it `lines[i].description_invalid_characters`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -10981,7 +10987,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`debit_note_failed` (Inventory refused to send the goods back: a failed note is final)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_debit_note`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (`errors.supplier_credit_ref: [required]`), `supplier_credit_ref_too_long`, `supplier_credit_ref_invalid_characters`, `invalid_debit_note`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/debit-notes/{noteId}/retry:

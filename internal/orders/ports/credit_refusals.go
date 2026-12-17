@@ -6,10 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
@@ -84,9 +82,9 @@ type creditWrite struct {
 // validation_failed errors[field]); cheques still in hand for the order (409 order_has_cheques_in_hand with the
 // cheques); an order_transfer by hand (422 errors.method not_allowed); applications on a receipt for an order (422
 // errors.applications not_allowed); a day after the business day (422 date_in_future on the date field); a credit
-// application or source that is not there (404); then [creditRefusals]; a text past its limit (its own code); a field
-// of the input (422 validation_failed errors[field] = [code], [fieldcheck.Error]); an
-// aggregate's invalid input (422 validation_failed). Anything else is logged and answers 500.
+// application or source that is not there (404); then [creditRefusals]; a refused input
+// ([httpanswer.WriteInputRefusal]: a text past its limit its own code, a field refusal 422 validation_failed
+// errors[field] = [code]); an aggregate's invalid input (422 validation_failed). Anything else is logged and answers 500.
 func mapCreditWrite(w http.ResponseWriter, log *slog.Logger, r *http.Request, c creditWrite, err error) {
 	switch {
 	case writeCreditLineRefusal(w, err):
@@ -105,18 +103,14 @@ func mapCreditWrite(w http.ResponseWriter, log *slog.Logger, r *http.Request, c 
 	}
 }
 
-// mapCreditSentinel is the tail of [mapCreditWrite]: the table, a text past its limit, an invalid input, else 500.
+// mapCreditSentinel is the tail of [mapCreditWrite]: the table, a refused input ([httpanswer.WriteInputRefusal]),
+// an invalid input, else 500.
 func mapCreditSentinel(w http.ResponseWriter, log *slog.Logger, r *http.Request, op string, err error) {
 	if f, ok := creditRefusalFor(err); ok {
 		httpanswer.WriteProblem(w, f.status, f.code, err.Error())
 		return
 	}
-	if te, ok := textlimit.Of(err); ok {
-		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
-		return
-	}
-	if fe, ok := fieldcheck.Of(err); ok {
-		httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error(), map[string][]string{fe.Field: {fe.Code}})
+	if httpanswer.WriteInputRefusal(w, err) {
 		return
 	}
 	for _, invalid := range []error{receipt.ErrInvalid, creditapplication.ErrInvalid, advancerefund.ErrInvalid, order.ErrInvalid, payment.ErrInvalid} {
