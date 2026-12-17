@@ -37,10 +37,10 @@ func TestSagaStallPG_PlanReadsOnlyThePendingIndex(t *testing.T) {
 	require.NoError(t, err)
 	// one note in 500 dispatching (requested 0-9 minutes ago), the rest delivered
 	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, docket_number, box_count, weight_grams,
-	        created_at, created_by_membership_id, dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by)
+	        created_at, packed_at, created_by_membership_id, dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by)
 		SELECT gen_random_uuid(), md5('ss' || (g % 5))::uuid, gen_random_uuid(), gen_random_uuid(),
 		       CASE WHEN g % 500 = 0 THEN 'dispatching' ELSE 'delivered' END, 'BlueDart', 'D-' || g, 1, 1000,
-		       now() - (g || ' minutes')::interval, gen_random_uuid(), gen_random_uuid(),
+		       now() - (g || ' minutes')::interval, now() - (g || ' minutes')::interval, gen_random_uuid(), gen_random_uuid(),
 		       now() - ((g % 10) || ' minutes')::interval - (g || ' seconds')::interval, gen_random_uuid()
 		FROM generate_series(1, 25000) g`)
 	require.NoError(t, err)
