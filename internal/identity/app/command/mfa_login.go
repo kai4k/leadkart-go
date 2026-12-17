@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"slices"
 	"time"
@@ -96,8 +97,11 @@ type MfaChallengeStrikes interface {
 // MfaSettings is the second factor's wiring, shared by the sign-in and the signed-in MFA routes.
 // The zero value (no Factors) asks nobody (unit tests of the password path).
 type MfaSettings struct {
-	Factors mfa.Repository
-	Box     mfa.SecretBox
+	// Log and RequestID report a lock notice that could not be written (round 3, M-D); both optional.
+	Log       *slog.Logger
+	RequestID func(context.Context) string
+	Factors   mfa.Repository
+	Box       mfa.SecretBox
 	// Required is the staff mode (config Identity.StaffMfa): true forces a platform member with no
 	// factor to enrol at sign-in; false (optional) asks only a person who holds a factor.
 	Required bool
@@ -414,9 +418,7 @@ func (h LoginHandler) afterFactor(ctx context.Context, c jwt.MfaChallengeClaims,
 	res, choice, err := h.factorSession(ctx, c, who, outs, now, prove)
 	if err != nil {
 		// a challenge exists only after a right password: the notice's condition holds
-		if lerr := h.tellLock(ctx, held, outs, now, true); lerr != nil {
-			return LoginResult{}, nil, lerr
-		}
+		h.tellLockOrLog(ctx, held, outs, now, true)
 	}
 	if aerr := h.announceLocks(ctx, outs, now); aerr != nil {
 		return LoginResult{}, nil, aerr
@@ -713,4 +715,24 @@ func (h LoginHandler) heldFactorIfWired(ctx context.Context, who person.ID) (*mf
 		return nil, nil //nolint:nilnil // no second factor wired: nobody holds one
 	}
 	return h.heldFactor(ctx, who)
+}
+
+// tellLockOrLog is [LoginHandler.tellLock] for an attempt that has its own answer: a notice that cannot be
+// written never replaces that answer and never skips the lock's announcement (round 3, M-D). The lock itself
+// stands and the streak is written in the same transaction as the notice, so a failure here loses both; it
+// is logged with the request id for the operator.
+func (h LoginHandler) tellLockOrLog(ctx context.Context, held *mfa.Factor, outs map[membership.ID]person.LockoutOutcome, now time.Time, passwordKnown bool) {
+	err := h.tellLock(ctx, held, outs, now, passwordKnown)
+	if err == nil {
+		return
+	}
+	log := h.mfa.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	var requestID string
+	if h.mfa.RequestID != nil {
+		requestID = h.mfa.RequestID(ctx)
+	}
+	log.ErrorContext(ctx, "mfa: the second-factor lock notice was not written", "request_id", requestID, "err", err)
 }

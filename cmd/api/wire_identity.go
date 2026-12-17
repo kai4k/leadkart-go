@@ -235,6 +235,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 		Factors: mfaFactors, Box: mfaBox, Required: mfaRequired,
 		Events: adapters.NewOutboxEnqueuer(), Attempts: adapters.NewMfaAttemptBudgetPG(pool, tx, mfaAttemptLimit(cfg.RateLimit)), Strikes: adapters.NewMfaChallengeStrikesPG(pool, tx),
 		NewFactorID: func() string { return ids.NewV7().String() }, Rand: crand.Reader,
+		Log: slog.Default(), RequestID: httpmw.CorrelationIDFromContext,
 	})
 
 	return identityWiring{

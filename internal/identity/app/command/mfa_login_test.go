@@ -43,11 +43,19 @@ func newMfaRig(t *testing.T, required bool) mfaRig {
 // newMfaRigWithBudget is newMfaRig over the per-person MFA budget given.
 func newMfaRigWithBudget(t *testing.T, required bool, attempts command.MfaAttemptSpender) mfaRig {
 	t.Helper()
+	events := &sentEvents{}
+	return newMfaRigWith(t, required, attempts, events, events, command.MfaSettings{})
+}
+
+// newMfaRigWith is the rig over the enqueuer given (which writes to events), with the optional settings of base
+// (the logger and the request id source) carried over.
+func newMfaRigWith(t *testing.T, required bool, attempts command.MfaAttemptSpender, enqueuer command.MfaEventEnqueuer, events *sentEvents, base command.MfaSettings) mfaRig {
+	t.Helper()
 	rig := newLoginRig(t)
 	factors := mfatest.NewFakeRepository()
-	events := &sentEvents{}
 	rig.handler = rig.handler.WithMfa(command.MfaSettings{
-		Factors: factors, Box: testBox, Required: required, Events: events,
+		Log: base.Log, RequestID: base.RequestID,
+		Factors: factors, Box: testBox, Required: required, Events: enqueuer,
 		Attempts: attempts, Strikes: newFakeStrikes(),
 		NewFactorID: func() string { return ids.NewV7().String() }, Rand: rand.Reader,
 	})

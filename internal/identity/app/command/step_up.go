@@ -117,9 +117,7 @@ func (h LoginHandler) signedInCode(ctx context.Context, s SignedInSession, prove
 	}
 	err = h.codeInTx(ctx, s, outs, now, prove, then)
 	if err != nil {
-		if lerr := h.tellLock(ctx, held, outs, now, true); lerr != nil {
-			return lerr
-		}
+		h.tellLockOrLog(ctx, held, outs, now, true)
 	}
 	if aerr := h.announceLocks(ctx, outs, now); aerr != nil {
 		return aerr

@@ -1,7 +1,11 @@
 package command_test
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -139,5 +143,49 @@ func TestMfaLogin_AFullSignInEndsTheStreakWhateverStepTrippedIt(t *testing.T) {
 	}
 	if got := command.LockedUntilFromError(last); !got.Equal(start.Add(15 * time.Minute)) {
 		t.Fatalf("the lock after a full sign-in until %v, want +15 minutes (the streak was reset)", got)
+	}
+}
+
+// failingLockNotices is the outbox that refuses the second-factor lock notice (and only it).
+type failingLockNotices struct{ *sentEvents }
+
+func (f failingLockNotices) EnqueueInTx(ctx context.Context, ev ...integrationevents.Event) error {
+	for _, e := range ev {
+		if _, ok := e.(integrationevents.MfaCodeLockoutV1); ok {
+			return errors.New("outbox down")
+		}
+	}
+	return f.sentEvents.EnqueueInTx(ctx, ev...)
+}
+
+// Round 3, M-D: a lock notice that cannot be written never replaces the answer (the lock) and never skips the
+// lock's own announcement; the failure is logged with the request id.
+func TestMfaLogin_AFailedLockNoticeNeitherReplacesTheAnswerNorSkipsTheAnnouncement(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	events := &sentEvents{}
+	rig := newMfaRigWith(t, false, &mfaBudget{allow: 100}, failingLockNotices{events}, events, command.MfaSettings{
+		Log:       slog.New(slog.NewTextHandler(&logs, nil)),
+		RequestID: func(context.Context) string { return "req-1234" },
+	})
+	s, _, _ := signedInWithFactor(t, rig)
+	var last error
+	for range 2 {
+		ch := rig.passwordStep(t, s.PersonID)
+		for range command.MfaChallengeAttempts {
+			_, last = rig.handler.NewMfaLogin().Handle(t.Context(), command.MfaLoginCommand{Token: ch.Challenge.Token, Code: "000000"})
+			if errors.Is(last, command.ErrAccountLocked) {
+				break
+			}
+		}
+	}
+	if !errors.Is(last, command.ErrAccountLocked) {
+		t.Fatalf("the answer of the locking attempt: %v, want the lock", last)
+	}
+	if n := lockEventsOf(rig.logins.Events, s.LoginID); n != 1 {
+		t.Fatalf("%d lock announcements, want the one the lock is owed", n)
+	}
+	if got := logs.String(); !strings.Contains(got, "req-1234") || !strings.Contains(got, "outbox down") {
+		t.Fatalf("log %q, want the failure with the request id", got)
 	}
 }

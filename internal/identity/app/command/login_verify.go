@@ -140,9 +140,7 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 		}
 	}
 	if err != nil {
-		if lerr := h.tellLock(ctx, held, outs, now, false); lerr != nil {
-			return verifiedLogin{}, lerr
-		}
+		h.tellLockOrLog(ctx, held, outs, now, false)
 		if aerr := h.announceLocks(ctx, outs, now); aerr != nil {
 			return verifiedLogin{}, aerr
 		}
