@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -31,26 +30,34 @@ type CustomerAccountView struct {
 	// credit.default_limit_paise): what a null on the account falls back to.
 	DefaultTermsDays  int
 	DefaultLimitPaise int64
-	ExposurePaise     int64
-	OverduePaise      int64
-	OldestDueOn       *time.Time
-	State             customeraccount.State
+	// ExposurePaise is what the limit is judged by: the open bills gross plus the orders confirmed but not yet owed on a
+	// bill, less CreditToApplyPaise (what stands to the customer's credit and is not applied yet; it also covers the
+	// overdue part before the account reads overdue).
+	ExposurePaise      int64
+	CreditToApplyPaise int64
+	OverduePaise       int64
+	OldestDueOn        *time.Time
+	State              customeraccount.State
 }
 
 // CustomerAccountRow is one customer of the Payments > Customers list: what they owe on open invoices
 // (and how much of it is past due, from the oldest due date), and their account (nil terms or limit =
 // the company default; Version 0 = never set).
 type CustomerAccountRow struct {
-	CustomerLeadID   string
-	CustomerName     string
+	CustomerLeadID string
+	CustomerName   string
+	// OutstandingPaise is the net balance: the open bills less the credit to apply (negative: the customer is in credit).
 	OutstandingPaise int64
-	OverduePaise     int64
-	OldestDueOn      *time.Time
-	TermsDays        *int
-	LimitPaise       *int64
-	Hold             string
-	HoldReason       string
-	Version          int64
+	// CreditToApplyPaise is what stands to the customer's credit and is not yet applied: receipts on account and
+	// receivables below zero (orders.customer_credit_to_apply_paise).
+	CreditToApplyPaise int64
+	OverduePaise       int64
+	OldestDueOn        *time.Time
+	TermsDays          *int
+	LimitPaise         *int64
+	Hold               string
+	HoldReason         string
+	Version            int64
 	// EffectiveTermsDays and EffectiveLimitPaise are what applies (the account's, else the company's).
 	EffectiveTermsDays  int
 	EffectiveLimitPaise int64
@@ -120,10 +127,10 @@ func (h ListCustomerAccountsHandler) Handle(ctx context.Context, q ListCustomerA
 		return pagination.Page[CustomerAccountRow]{Items: []CustomerAccountRow{}}, nil
 	}
 	c := p.Policy.Credit
-	today := expiry.BusinessDay(h.now(), p.Policy.Expiry.BusinessDayUTCOffsetMinutes)
+	cutoff := customeraccount.OverdueCutoff(h.now(), p.Policy.Expiry.BusinessDayUTCOffsetMinutes, c.OverdueGraceDays)
 	size := pagination.ClampPageSize(q.PageSize)
 	rows, err := h.rows.ListAccounts(ctx, q.TenantID, CustomerAccountFilter{
-		RestrictToLeads: restricted, LeadIDs: leadIDs, OverdueBefore: today.AddDate(0, 0, -c.OverdueGraceDays),
+		RestrictToLeads: restricted, LeadIDs: leadIDs, OverdueBefore: cutoff,
 	}, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: %w", err)
@@ -213,19 +220,20 @@ func (h GetCustomerAccountHandler) Handle(ctx context.Context, q GetCustomerAcco
 		return CustomerAccountView{}, fmt.Errorf("orders get_customer_account: %w", err)
 	}
 	c := p.Policy.Credit
-	today := expiry.BusinessDay(h.now(), p.Policy.Expiry.BusinessDayUTCOffsetMinutes)
-	ex, err := h.exposure.Exposure(ctx, q.TenantID, q.CustomerLeadID, today.AddDate(0, 0, -c.OverdueGraceDays))
+	cutoff := customeraccount.OverdueCutoff(h.now(), p.Policy.Expiry.BusinessDayUTCOffsetMinutes, c.OverdueGraceDays)
+	ex, err := h.exposure.Exposure(ctx, q.TenantID, q.CustomerLeadID, cutoff)
 	if err != nil {
 		return CustomerAccountView{}, fmt.Errorf("orders get_customer_account: exposure: %w", err)
 	}
 	in := customeraccount.GateInput{
 		Enabled: c.Enabled, Enforcement: c.Enforcement, DefaultLimitPaise: c.DefaultLimitPaise, BlockOnOverdue: c.BlockOnOverdue,
-		OverdueGraceDays: c.OverdueGraceDays, Account: acc, ExposurePaise: ex.TotalPaise(), OldestDueOn: ex.OldestDueOn, Today: today,
+		Account: acc, ExposurePaise: ex.TotalPaise(), OverduePaise: ex.OverduePaise, CreditToApplyPaise: ex.CreditToApplyPaise,
 	}
 	view := CustomerAccountView{
 		Account: acc, EffectiveTermsDays: customeraccount.ResolveTerms(nil, acc, c.DefaultTermsDays), EffectiveLimitPaise: c.DefaultLimitPaise,
 		DefaultTermsDays: c.DefaultTermsDays, DefaultLimitPaise: c.DefaultLimitPaise,
-		ExposurePaise: ex.TotalPaise(), OverduePaise: ex.OverduePaise, OldestDueOn: ex.OldestDueOn, State: customeraccount.StateOf(in),
+		ExposurePaise: ex.TotalPaise(), CreditToApplyPaise: ex.CreditToApplyPaise, OverduePaise: ex.OverduePaise, OldestDueOn: ex.OldestDueOn,
+		State: customeraccount.StateOf(in),
 	}
 	if acc.LimitPaise() != nil {
 		view.EffectiveLimitPaise = *acc.LimitPaise()

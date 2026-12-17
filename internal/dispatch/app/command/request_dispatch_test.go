@@ -194,7 +194,7 @@ func TestRequestDispatch_AFailedNoteStartsANewAttempt(t *testing.T) {
 	require.NoError(t, h.Handle(t.Context(), requestCmd(tID, cnID, actor)))
 	first, _ := repo.GetByID(t.Context(), tID, cnID)
 	firstAttempt := first.DispatchAttemptID()
-	require.NoError(t, command.NewFailDispatchHandler(repo, fixedNow).Handle(t.Context(), command.FailDispatchCommand{
+	require.NoError(t, command.NewFailDispatchHandler(fakeUoW{}, repo, &consignmentnotetest.FakeOrderNotesLocker{}, consignmentnotetest.NewFakeReopenRepository(), fixedNow).Handle(t.Context(), command.FailDispatchCommand{
 		TenantID: tID, ConsignmentNoteID: cnID, AttemptID: firstAttempt, Code: consignmentnote.FailureOrderNotInvoiced,
 	}))
 	requireStatus(t, repo, tID, cnID, consignmentnote.StatusDispatchFailed)

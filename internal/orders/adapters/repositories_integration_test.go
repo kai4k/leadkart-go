@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -112,9 +112,10 @@ func TestOrderRepository_RoundTripAndUpdate(t *testing.T) {
 	require.Len(t, got.ConfirmedItems(), 1)
 	require.Positive(t, got.GrandTotalPaise())
 
-	// Advance quotation_approved → token_paid via the UpdateFn.
+	// Advance quotation_approved → token_paid via the UpdateFn, by the receipt that paid the token.
+	ref := storedToken(t, tid, o.ID())
 	err = repo.UpdateByID(t.Context(), tid, o.ID(), func(ord *order.Order) (bool, error) {
-		if terr := ord.RecordTokenPayment(actor, nowUTC()); terr != nil {
+		if terr := ord.RecordToken(ref, actor, nowUTC()); terr != nil {
 			return false, terr
 		}
 		return true, nil
@@ -174,7 +175,7 @@ func TestOrderRepository_CancelDrainsOutbox(t *testing.T) {
 	o := newApprovedOrder(t, repo, tid, actor)
 
 	err := repo.UpdateByID(t.Context(), tid, o.ID(), func(ord *order.Order) (bool, error) {
-		if cerr := ord.Cancel("customer withdrew", actor, nowUTC()); cerr != nil {
+		if cerr := ord.Cancel("customer withdrew", "", nil, actor, "", nowUTC()); cerr != nil {
 			return false, cerr
 		}
 		return true, nil
@@ -199,12 +200,12 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 	actor := membership.ID(uuid.NewString())
 	// invoices.order_id now FKs orders.orders — seed the parent order.
 	orderID := newApprovedOrder(t, orderRepo, tid, actor).ID()
-	fy := invoicenumber.FromDate(nowUTC())
+	at := nowUTC()
 
 	var inv *invoice.Invoice
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	err := tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		num, aerr := alloc.Allocate(ctx, tid, fy, invoicenumber.KindInvoice)
+		num, aerr := alloc.Allocate(ctx, tid, at, invoicenumber.KindInvoice)
 		if aerr != nil {
 			return aerr
 		}
@@ -220,9 +221,9 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 			TaxBasis:  quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true},
 			Totals: quotation.Totals{SubtotalPaise: 90010, Tax: quotation.Tax{IGST: 16202}, RoundOffPaise: -12,
 				GrandTotalPaise: 106200},
-			TaxRule:              gsttax.Sales{},
-			IssuedAt:             nowUTC(),
-			IssuedByMembershipID: actor,
+			TaxRule:  gsttax.Sales{},
+			IssuedAt: nowUTC(),
+			Issuer:   invoice.Issuer{MembershipID: actor},
 		})
 		if berr != nil {
 			return berr
@@ -237,6 +238,8 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 	require.Equal(t, inv.ID(), got.ID())
 	require.Equal(t, int64(1), got.Number().Seq())
 	require.Equal(t, invoicenumber.KindInvoice, got.Number().Kind())
+	require.Equal(t, inv.Number().String(), got.Number().String(), "the printed number reads back as stored")
+	require.LessOrEqual(t, len(got.Number().String()), commercepolicy.MaxDocumentNumberLength)
 	require.Equal(t, inv.Totals(), got.Totals(), "PUR-I26: the heads and the round-off are stored")
 	require.Equal(t, inv.TaxBasis(), got.TaxBasis(), "PUR-I26: the place of supply is stored")
 	require.Equal(t, []invoice.TaxLine{{HSNCode: "30049099", UQC: invoice.UQCPacks, Quantity: 10, GSTRateBps: 1800, TaxableValuePaise: 90010, IGSTPaise: 16202, TaxAmountPaise: 16202}},
@@ -244,13 +247,13 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 
 	// Second invoice for the same order is rejected.
 	dupErr := tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		num, aerr := alloc.Allocate(ctx, tid, fy, invoicenumber.KindInvoice)
+		num, aerr := alloc.Allocate(ctx, tid, at, invoicenumber.KindInvoice)
 		require.NoError(t, aerr)
 		dup, berr := invoice.New(invoice.NewInput{
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 			ID: invoice.ID(uuid.NewString()), TenantID: tid, OrderID: orderID, Number: num,
 			LineItems: []quotation.LineItem{gstLine(1, 0, "3004")},
-			Totals:    quotation.Totals{SubtotalPaise: 10, GrandTotalPaise: 10}, TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within, IssuedAt: nowUTC(), IssuedByMembershipID: actor,
+			Totals:    quotation.Totals{SubtotalPaise: 10, GrandTotalPaise: 10}, TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within, IssuedAt: nowUTC(), Issuer: invoice.Issuer{MembershipID: actor},
 		})
 		require.NoError(t, berr)
 		return repo.Add(ctx, dup)
@@ -272,7 +275,7 @@ func TestPaymentRepository_AddListAndDuplicateRef(t *testing.T) {
 			ID:                   payment.ID(uuid.NewString()),
 			TenantID:             tid,
 			OrderID:              orderID,
-			Kind:                 payment.KindToken,
+			Kind:                 payment.KindRefund,
 			Method:               payment.MethodUPI,
 			AmountPaise:          25000,
 			ExternalReference:    ref,
@@ -296,19 +299,20 @@ func TestPaymentRepository_AddListAndDuplicateRef(t *testing.T) {
 	require.ErrorIs(t, repo.Add(ctx, mk(ref)), payment.ErrAlreadyExistsForExternalReference)
 }
 
-// TestPaymentRepository_RefusesAPaymentForAnUnknownOrder pins the foreign key
-// from orders.payments to orders.orders: the database itself refuses a payment
-// whose order does not exist for the tenant, whatever a handler checked.
+// TestPaymentRepository_RefusesAPaymentForAnUnknownOrder: a payment reads its customer from its order, so a payment for
+// an order the company does not have is refused with order.ErrNotFound and nothing is written. The database's own
+// foreign-key refusal is pinned by TestPaymentsForeignKey_RefusesARowForAnUnknownOrder.
 func TestPaymentRepository_RefusesAPaymentForAnUnknownOrder(t *testing.T) {
 	repo := adapters.NewPaymentRepository(ordersPool(t), pg.NewTransactor(ordersPool(t)))
 	tid := tenant.ID(uuid.NewString())
 	actor := membership.ID(uuid.NewString())
+	orderID := order.ID(uuid.NewString())
 
 	p, err := payment.New(payment.NewInput{
 		ID:                   payment.ID(uuid.NewString()),
 		TenantID:             tid,
-		OrderID:              order.ID(uuid.NewString()),
-		Kind:                 payment.KindToken,
+		OrderID:              orderID,
+		Kind:                 payment.KindRefund,
 		Method:               payment.MethodUPI,
 		AmountPaise:          25000,
 		ReceivedAt:           nowUTC(),
@@ -318,9 +322,11 @@ func TestPaymentRepository_RefusesAPaymentForAnUnknownOrder(t *testing.T) {
 	require.NoError(t, err)
 
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
-	addErr := repo.Add(ctx, p)
-	var pgErr *pgconn.PgError
-	require.ErrorAs(t, addErr, &pgErr)
-	require.Equal(t, "23503", pgErr.Code)
-	require.Equal(t, "fk_orders_payments_order", pgErr.ConstraintName)
+	require.ErrorIs(t, repo.Add(ctx, p), order.ErrNotFound)
+
+	list, err := repo.ListByOrder(ctx, tid, orderID)
+	require.NoError(t, err)
+	require.Empty(t, list)
+	_, err = repo.GetByID(ctx, tid, p.ID())
+	require.ErrorIs(t, err, payment.ErrNotFound)
 }

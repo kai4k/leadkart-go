@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -26,7 +27,7 @@ func TestInvoiceOrder_RefusesAnOrderHoldingExpiredStockHoweverLateItIsAsked(t *t
 	guard := &fakeStockGuard{expired: true} // the printed month ended after the pack
 	h := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoices, invoicenumbertest.NewFakeAllocator(), invoiceDeps(guard), now, invID)
 
-	_, err := h.Handle(t.Context(), command.InvoiceOrderCommand{TenantID: tid, OrderID: orderID, IssuedByMembership: actor})
+	_, err := h.Handle(t.Context(), command.InvoiceOrderCommand{TenantID: tid, OrderID: orderID, IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor}})
 
 	require.ErrorIs(t, err, order.ErrStockExpired)
 	require.Equal(t, 1, guard.asked)
@@ -47,7 +48,7 @@ func TestInvoiceOrder_FailsWhenTheStockGuardCannotAnswer(t *testing.T) {
 	boom := errors.New("inventory down")
 	h := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoicetest.NewFakeRepository(), invoicenumbertest.NewFakeAllocator(), invoiceDeps(&fakeStockGuard{err: boom}), now, invID)
 
-	_, err := h.Handle(t.Context(), command.InvoiceOrderCommand{TenantID: tid, OrderID: orderID, IssuedByMembership: actor})
+	_, err := h.Handle(t.Context(), command.InvoiceOrderCommand{TenantID: tid, OrderID: orderID, IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor}})
 
 	require.ErrorIs(t, err, boom)
 	got, gerr := orders.GetByID(t.Context(), tid, orderID)

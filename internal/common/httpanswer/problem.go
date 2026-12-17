@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 )
 
@@ -30,6 +31,9 @@ func ProblemType(code string) string { return problemTypeBase + code }
 
 // ErrCodeInvalidPageSize is the machine code of a page_size that is not a positive integer.
 const ErrCodeInvalidPageSize = "invalid_page_size"
+
+// ErrCodeInvalidID is the machine code of a query or path id that is not a UUID.
+const ErrCodeInvalidID = "invalid_id"
 
 // WriteJSON writes body as JSON with status. A module whose refusal carries members of its own
 // (an RFC 9457 extension: a retry count, the stored version) composes its own envelope and
@@ -83,4 +87,30 @@ func PageSize(w http.ResponseWriter, raw string) (int, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+// QueryID reads an optional id from a list's query value raw ("" is no filter) by the one rule of every query id: read
+// canonical ([ids.Canonical]: an upper-case UUID names the same record); anything else answers 400 invalid_id naming
+// the parameter and false.
+func QueryID(w http.ResponseWriter, name, raw string) (string, bool) {
+	if raw == "" {
+		return "", true
+	}
+	id, err := ids.Canonical(raw)
+	if err != nil {
+		WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidID, name+" must be a UUID")
+		return "", false
+	}
+	return id, true
+}
+
+// PathID reads the request's path value name by the same rule: canonical ([ids.Canonical]); anything else answers 400
+// invalid_id naming the value and false.
+func PathID(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
+	id, err := ids.Canonical(r.PathValue(name))
+	if err != nil {
+		WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidID, name+" must be a UUID")
+		return "", false
+	}
+	return id, true
 }

@@ -171,6 +171,13 @@ func NewScheduleUsage(tx *pg.Transactor) ScheduleUsage {
 	return ScheduleUsage{Query: inventoryquery.NewScheduleUsageHandler(inventoryadapters.NewScheduleUsageReader(tx.Pool(), tx))}
 }
 
+// NewNumberSeries binds the company settings' number-series question to Orders' query.
+func NewNumberSeries(tx *pg.Transactor, now func() time.Time) NumberSeries {
+	pool := tx.Pool()
+	return NumberSeries{Query: ordersquery.NewNumberSeriesHandler(
+		ordersadapters.NewNumberSeriesReader(pool, tx), ordersadapters.NewPolicyReplicaRepository(pool, tx), now)}
+}
+
 // NewOwnerDirectory binds CRM's owner match of imported customers to Identity's members and persons.
 func NewOwnerDirectory(tx *pg.Transactor) OwnerDirectory {
 	pool := tx.Pool()

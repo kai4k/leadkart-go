@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
-	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
@@ -89,6 +89,7 @@ var refusals = []refusal{
 	{creditapplication.ErrAppliedBeforeDocument, http.StatusUnprocessableEntity, settlement.CodeAppliedBeforeDocument},
 	// after the apply-credit rows: a cancelled payment offered as a source is source_not_credit, its own refusal
 	{payment.ErrAlreadyCancelled, http.StatusConflict, settlement.CodeAlreadyCancelled},
+	{payment.ErrDuplicateReference, http.StatusConflict, settlement.CodePaymentDuplicateReference},
 	{debitnote.ErrNotFound, http.StatusNotFound, "debit_note_not_found"},
 	{debitnote.ErrCreditNoteRecorded, http.StatusConflict, "credit_note_recorded"},
 	{jobwork.ErrNotFound, http.StatusNotFound, "job_work_not_found"},
@@ -111,8 +112,14 @@ var refusals = []refusal{
 	{jobwork.ErrInvalid, http.StatusUnprocessableEntity, "invalid_job_work"},
 }
 
-// writeRefusal answers a failed command or query: a known sentinel maps through [refusals]; a text
-// over its limit answers its field-named code; anything else is logged and answers 500.
+// moneyInputClasses are the credit and money aggregates whose field refusal answers like orders'
+// ([httpanswer.WriteInputRefusal]: 422 validation_failed errors[field] = [code], a text past its limit its own code);
+// a bare class refusal of theirs, and every other class, keeps its row's code.
+var moneyInputClasses = []error{payment.ErrInvalid, creditapplication.ErrInvalid, openingpayable.ErrInvalid, debitnote.ErrInvalid}
+
+// writeRefusal answers a failed command or query: a known sentinel maps through [refusals] (a field refusal of a
+// [moneyInputClasses] aggregate answers per field); any other refused input answers through
+// [httpanswer.WriteInputRefusal]; anything else is logged and answers 500.
 func writeRefusal(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	if writeExtendedRefusal(w, err) {
 		return
@@ -121,11 +128,13 @@ func writeRefusal(w http.ResponseWriter, log *slog.Logger, r *http.Request, err 
 		return
 	}
 	if f, ok := refusalFor(err); ok {
+		if slices.Contains(moneyInputClasses, f.target) && httpanswer.WriteInputRefusal(w, err) {
+			return
+		}
 		httpanswer.WriteProblem(w, f.status, f.code, err.Error())
 		return
 	}
-	if te, ok := textlimit.Of(err); ok {
-		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
+	if httpanswer.WriteInputRefusal(w, err) {
 		return
 	}
 	log.ErrorContext(r.Context(), "purchase: "+op, "err", err)

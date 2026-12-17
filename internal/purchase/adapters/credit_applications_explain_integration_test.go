@@ -243,3 +243,138 @@ func TestSupplierCredits_ReadsThePartialIndexes(t *testing.T) {
 		}
 	}
 }
+
+// The read of a credit write's targets' suppliers (ListTargetSuppliers, the supplier money lock's R2) probes each
+// table's primary key, one key per id named, under a custom and a generic plan, with realistic statistics: 5
+// companies of 6,000 of each document over 200 suppliers, beside a tail of 5,000 small companies. A write names up to
+// a hundred targets; never a sequential scan of the company's bills or opening payables.
+func TestTargetSuppliers_ProbeTheirKeysUnderCustomAndGenericPlans(t *testing.T) {
+	ctx := t.Context()
+	const seed = "tsp"
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	tail := creditTail(seed)
+	sharedPG.GiveBack(t, creditGateRows(seed, tail, creditDocumentTables...)...)
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	seedCreditDocuments(t, owner, seed)
+	for _, table := range creditDocumentTables {
+		_, err = owner.Exec(ctx, `ANALYZE `+table)
+		require.NoError(t, err)
+	}
+	pgtest.SeedTail(t, owner, tail, creditDocumentTables...) // and analysed
+
+	tid := pgtest.Company(seed, 0)
+	var billIDs, openingIDs []string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT array_agg(md5($1::text || 'bill' || g)::uuid::text), array_agg(md5($1::text || 'op' || g)::uuid::text)
+		FROM generate_series(0, 495, 5) g`, seed).Scan(&billIDs, &openingIDs)) // company 0's: g % 5 = 0
+	st := pgtest.ShippedStatement(t, "sql/supplier_money.sql", "ListTargetSuppliers")
+	named := map[string]any{"tenant_id": tid, "bill_ids": billIDs, "opening_ids": openingIDs}
+	for mode, plan := range st.PlanBoth(t, purchasePool(t), tid, st.Args(t, nil, named)...) {
+		what := "ListTargetSuppliers " + mode
+		require.Empty(t, seqScanned(t, plan), "%s scans sequentially:\n%s", what, plan)
+		for _, table := range []string{"purchase.bills", "purchase.opening_payables"} {
+			pgtest.UniqueKeysWith(t, purchasePool(t), table, "id").RequireProbes(t, plan, what)
+		}
+	}
+}
+
+// The read of a payment's targets' balances under the supplier's money lock (ListTargetBalances, record payment's
+// check before its first write) probes each table's primary key, one key per id named, under a custom and a generic
+// plan, with realistic statistics: 5 companies of 6,000 of each document over 200 suppliers, beside a tail of 5,000
+// small companies. A payment names up to a hundred targets; never a sequential scan of the company's bills or opening
+// payables.
+func TestTargetBalances_ProbeTheirKeysUnderCustomAndGenericPlans(t *testing.T) {
+	ctx := t.Context()
+	const seed = "tbl"
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	tail := creditTail(seed)
+	sharedPG.GiveBack(t, creditGateRows(seed, tail, creditDocumentTables...)...)
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	seedCreditDocuments(t, owner, seed)
+	for _, table := range creditDocumentTables {
+		_, err = owner.Exec(ctx, `ANALYZE `+table)
+		require.NoError(t, err)
+	}
+	pgtest.SeedTail(t, owner, tail, creditDocumentTables...) // and analysed
+
+	tid := pgtest.Company(seed, 0)
+	var billIDs, openingIDs []string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT array_agg(md5($1::text || 'bill' || g)::uuid::text), array_agg(md5($1::text || 'op' || g)::uuid::text)
+		FROM generate_series(0, 495, 5) g`, seed).Scan(&billIDs, &openingIDs)) // company 0's: g % 5 = 0
+	st := pgtest.ShippedStatement(t, "sql/supplier_money.sql", "ListTargetBalances")
+	named := map[string]any{"tenant_id": tid, "bill_ids": billIDs, "opening_ids": openingIDs}
+	for mode, plan := range st.PlanBoth(t, purchasePool(t), tid, st.Args(t, nil, named)...) {
+		what := "ListTargetBalances " + mode
+		require.Empty(t, seqScanned(t, plan), "%s scans sequentially:\n%s", what, plan)
+		for _, table := range []string{"purchase.bills", "purchase.opening_payables"} {
+			pgtest.UniqueKeysWith(t, purchasePool(t), table, "id").RequireProbes(t, plan, what)
+		}
+	}
+}
+
+// A source's live applications (ListLiveCreditApplicationsBySource) walk the source's entries through
+// idx_purchase_credit_apps_source and probe each one's reversal through uq_purchase_credit_applications_reverses,
+// under a custom and a generic plan, with realistic statistics: 5 companies of 6,000 applications, a large source
+// of a few hundred entries beside ten-entry ones, a reversal on every third, beside a tail of 5,000 small
+// companies. Never a join of the company's reversals as one set (under a generic plan, a merge anti-join read every
+// reversal the company has: its whole history), never a sequential scan.
+func TestLiveCreditApplicationsBySource_ProbeTheirReversalsUnderCustomAndGenericPlans(t *testing.T) {
+	ctx := t.Context()
+	const seed = "lca"
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	tail := creditTail(seed)
+	const table = "purchase.credit_applications"
+	sharedPG.GiveBack(t, creditGateRows(seed, tail, table)...)
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	for _, s := range []string{
+		// application g of company g % 5, of source md5(seed || 'src' || (g % 3000)) (ten each), but by fives one in
+		// ten of the company's large source md5(seed || 'big' || (g % 5)) (600 entries)
+		`INSERT INTO purchase.credit_applications (id, tenant_id, party_id, source_kind, source_id, target_kind, target_id, amount_paise, applied_on,
+		        created_at, created_by_membership_id)
+		   SELECT md5($1::text || 'ca' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'sup' || (1 + g % 200))::uuid, 'payment',
+		          md5($1::text || CASE WHEN (g / 5) % 10 = 0 THEN 'big' || (g % 5) ELSE 'src' || (g % 3000) END)::uuid,
+		          'bill', md5($1::text || 'tgt' || g)::uuid, 100, current_date, now() - (g || ' minutes')::interval, gen_random_uuid()
+		   FROM generate_series(1, 30000) g`,
+		`INSERT INTO purchase.credit_applications (id, tenant_id, party_id, source_kind, source_id, target_kind, target_id, amount_paise, reverses_id,
+		        reason, applied_on, created_at, operator_person_id)
+		   SELECT md5($1::text || 'rev' || a.g)::uuid, a.tenant_id, a.party_id, a.source_kind, a.source_id, a.target_kind, a.target_id, a.amount_paise,
+		          a.id, 'undone', current_date, a.created_at + interval '1 second', gen_random_uuid()
+		   FROM (SELECT ca.*, g FROM generate_series(3, 30000, 3) g JOIN purchase.credit_applications ca ON ca.id = md5($1::text || 'ca' || g)::uuid) a`,
+	} {
+		_, err = owner.Exec(ctx, s, seed)
+		require.NoError(t, err)
+	}
+	_, err = owner.Exec(ctx, `ANALYZE purchase.credit_applications`)
+	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, tail, table) // and analysed
+
+	tid := pgtest.Company(seed, 0)
+	var big, small string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'big0')::uuid::text, md5($1::text || 'src10')::uuid::text`, seed).Scan(&big, &small))
+	reversal := pgtest.UniqueKeysWith(t, purchasePool(t), table, "reverses_id")
+	st := pgtest.ShippedStatement(t, "sql/credit_applications.sql", "ListLiveCreditApplicationsBySource")
+	for name, source := range map[string]string{"large source": big, "small source": small} {
+		named := map[string]any{"tenant_id": tid, "source_id": source}
+		for mode, plan := range st.PlanBoth(t, purchasePool(t), tid, st.Args(t, nil, named)...) {
+			what := "ListLiveCreditApplicationsBySource " + name + " " + mode
+			want := []string{"idx_purchase_credit_apps_source", "uq_purchase_credit_applications_reverses"}
+			slices.Sort(want)
+			require.Equal(t, want, pgtest.IndexNames(plan), "%s reads credit_applications through other indexes:\n%s", what, plan)
+			pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+				require.NotContains(t, []string{"Seq Scan", "Merge Join", "Hash Join", "Hash", "Merge Append"}, n.NodeType, "%s: %s of %s joins or scans the company's reversals as one set:\n%s", what, n.NodeType, n.Relation, plan)
+				if n.IndexName == "idx_purchase_credit_apps_source" {
+					require.Regexp(t, `\btenant_id = .*\bsource_id = `, n.IndexCond, "%s walks the index without fixing tenant_id and source_id:\n%s", what, plan)
+				}
+			})
+			reversal.RequireKeyReadsToProbe(t, plan, what)
+		}
+	}
+}

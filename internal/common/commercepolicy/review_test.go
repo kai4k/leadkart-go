@@ -134,3 +134,47 @@ func TestApply_AnnualReturnFiledIsCappedAndDatesMakeSense(t *testing.T) {
 func applyAt(p commercepolicy.Policy, c commercepolicy.Changes) (commercepolicy.Result, commercepolicy.FieldErrors) {
 	return commercepolicy.Apply(p, c, reviewNow)
 }
+
+// S05 / Q3: an invoice or credit note number is at most 16 characters (CGST Rule 46(b), the e-invoice
+// system's document number): PREFIX/YY-YY/NNNNN. A prefix that cannot fit beside the year and a
+// five-digit serial is refused with too_long; a prefix outside A-Z0-9 with invalid_format.
+func TestApply_ADocumentPrefixMustFitTheSixteenCharacterNumber(t *testing.T) {
+	t.Parallel()
+	p := commercepolicy.Default()
+	if got := commercepolicy.MaxDocPrefixLength; got != 4 {
+		t.Fatalf("MaxDocPrefixLength = %d, want 4 (16 - len(\"/26-27/\") - 5)", got)
+	}
+	for _, key := range []string{"doc.invoice_prefix", "doc.credit_note_prefix"} {
+		for raw, want := range map[string]string{
+			"ABCDE":            commercepolicy.CodeTooLong,
+			"INVOICE":          commercepolicy.CodeTooLong,
+			"ABCDEFGHIJKLMNOP": commercepolicy.CodeTooLong,
+			"":                 commercepolicy.CodeInvalidFormat,
+			"inv":              commercepolicy.CodeInvalidFormat,
+			"IN/V":             commercepolicy.CodeInvalidFormat,
+			"0INV":             commercepolicy.CodeInvalidFormat, // the e-invoice document number may not start with 0
+			"1A":               commercepolicy.CodeInvalidFormat,
+		} {
+			_, errs := applyAt(p, changes(t, map[string]any{key: raw}))
+			if got := codesOf(t, errs, key); !slices.Equal(got, []string{want}) {
+				t.Errorf("%s = %q: codes %v, want [%s]", key, raw, got, want)
+			}
+		}
+	}
+	if _, errs := applyAt(p, changes(t, map[string]any{"doc.invoice_prefix": "TAX1", "doc.credit_note_prefix": "CR"})); errs != nil {
+		t.Errorf("TAX1 / CR fit: %v", errs)
+	}
+}
+
+// The cancellation-note series prints CN; a company prefix equal to it would let two series print
+// the same number in a year.
+func TestApply_ADocumentPrefixMayNotBeTheCancellationNotePrefix(t *testing.T) {
+	t.Parallel()
+	p := commercepolicy.Default()
+	for _, key := range []string{"doc.invoice_prefix", "doc.credit_note_prefix"} {
+		_, errs := applyAt(p, changes(t, map[string]any{key: commercepolicy.CancellationNotePrefix}))
+		if got := codesOf(t, errs, key); !slices.Contains(got, commercepolicy.CodeDuplicate) {
+			t.Errorf("%s = CN: codes %v, want duplicate", key, got)
+		}
+	}
+}

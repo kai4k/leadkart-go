@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -41,11 +42,15 @@ var _ invoicenumber.Allocator = (*InvoiceNumberAllocator)(nil)
 // allocating outside a tx would leak a number on any later rollback.
 var ErrNoTx = errors.New("orders: invoice-number allocation must run inside a UoW tx")
 
-// Allocate returns the next gapless number for (tenant, fy, kind). It lazily
-// creates the sequence row, then atomically increments + returns last_used,
-// both inside the ctx tx.
+// Allocate returns the next gapless number of the document issued at at. It
+// places at in its financial year (the business-day offset of the company's
+// commerce policy, read from the replica), lazily creates the sequence row,
+// atomically increments + returns last_used, and only then reads the kind's
+// prefix: the counter row is held by then, so a prefix change never
+// interleaves (the serial order and the prefix order agree). All inside the
+// ctx tx.
 func (a *InvoiceNumberAllocator) Allocate(
-	ctx context.Context, tenantID tenant.ID, fy invoicenumber.FinancialYear, kind invoicenumber.Kind,
+	ctx context.Context, tenantID tenant.ID, at time.Time, kind invoicenumber.Kind,
 ) (invoicenumber.Number, error) {
 	tx, ok := pg.TxFromContext(ctx)
 	if !ok {
@@ -56,6 +61,11 @@ func (a *InvoiceNumberAllocator) Allocate(
 		return invoicenumber.Number{}, fmt.Errorf("orders: parse tenant id %q: %w", tenantID, err)
 	}
 	q := a.q.WithTx(tx)
+	policy, err := readPolicyOrInitial(ctx, q, tid)
+	if err != nil {
+		return invoicenumber.Number{}, fmt.Errorf("orders: read numbering policy: %w", err)
+	}
+	fy := invoicenumber.FinancialYearAt(at, policy.Policy.Expiry.BusinessDayUTCOffsetMinutes)
 	if err := q.EnsureInvoiceNumberSequence(ctx, db.EnsureInvoiceNumberSequenceParams{
 		TenantID:      pgconv.PgUUID(tid),
 		FinancialYear: fy.String(),
@@ -71,5 +81,10 @@ func (a *InvoiceNumberAllocator) Allocate(
 	if err != nil {
 		return invoicenumber.Number{}, fmt.Errorf("orders: allocate invoice number: %w", err)
 	}
-	return invoicenumber.New(kind, fy, seq)
+	// A fresh statement after the row lock sees every policy committed before this serial was ours.
+	policy, err = readPolicyOrInitial(ctx, q, tid)
+	if err != nil {
+		return invoicenumber.Number{}, fmt.Errorf("orders: read numbering prefix: %w", err)
+	}
+	return invoicenumber.NewInSeries(invoicenumber.Series{Kind: kind, Prefix: invoicenumber.PrefixFor(policy.Policy, kind), FinancialYear: fy}, seq)
 }

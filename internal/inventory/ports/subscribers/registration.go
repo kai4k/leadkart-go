@@ -42,6 +42,10 @@ func Handlers(
 		// therefore always right, and a lost one leaves a cancelled order holding stock for
 		// good (no route releases a hold).
 		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerReleaseStock, release.Handle)))
+		// Replay-safe (apply credit plan 2 T8, F6): the release of an order sent back to quotation is decided once per
+		// release request, and in the same transaction voids the confirm's reserve that has not run, so a late reserve
+		// holds nothing; a late release drains only what is still held. A lost one leaves the order unable to confirm.
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerReleaseOnOrderReopened, release.HandleReopened)))
 	}
 	if policyChanged != nil {
 		// Replay-safe: the replica stores a policy only when its version is newer than

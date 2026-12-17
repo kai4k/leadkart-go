@@ -1,7 +1,6 @@
 package command_test
 
 import (
-	"slices"
 	"testing"
 	"time"
 
@@ -15,7 +14,7 @@ import (
 )
 
 func (w *world) cancelHandler() command.CancelPaymentHandler {
-	return command.NewCancelPaymentHandler(w.uow, w.apps, w.payments, w.bills, w.openings, clock, newAppID)
+	return command.NewCancelPaymentHandler(w.uow, w.money, w.apps, w.payments, w.bills, w.openings, clock, newAppID)
 }
 
 // cancelCmd cancels payment p with reason, by w's member, on the business day.
@@ -141,23 +140,22 @@ func TestCancelPayment_Refusals(t *testing.T) {
 	}
 }
 
-// A cancellation locks in the one settlement order: the payment, then its targets, the bills before the opening
-// payables, each kind by id.
-func TestCancelPayment_LocksInSettlementOrder(t *testing.T) {
+// A cancellation takes its supplier's money lock first, then the payment, then the targets of its live applications.
+func TestCancelPayment_LocksTheSupplierFirst(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	sup := newID()
-	ids := []string{newID(), newID(), newID()}
-	slices.Sort(ids)
-	o1 := w.openingOf(sup, openingpayable.KindBill, 9000, ids[0])
-	b2 := w.openBillOf(sup, 9000, bill.ReviewOK, ids[1])
-	b9 := w.openBillOf(sup, 9000, bill.ReviewOK, ids[2])
+	o1 := w.openingOf(sup, openingpayable.KindBill, 9000, "")
+	b2 := w.openBillOf(sup, 9000, bill.ReviewOK, "")
+	b9 := w.openBillOf(sup, 9000, bill.ReviewOK, "")
 	p := w.advance(sup, 10000)
 	w.applied(sup, creditapplication.SourcePayment, p.String(), toOpening(o1.String(), 1000), toBill(b9.String(), 1000), toBill(b2.String(), 1000))
 	log := &lockLog{}
-	h := command.NewCancelPaymentHandler(w.uow, w.apps, recordingPayments{w.payments, log}, recordingBills{w.bills, log},
+	h := command.NewCancelPaymentHandler(w.uow, recordingMoneyLock{log}, w.apps, recordingPayments{w.payments, log}, recordingBills{w.bills, log},
 		recordingOpenings{w.openings, log}, clock, newAppID)
 
 	require.NoError(t, h.Handle(t.Context(), w.cancelCmd(p, "keyed twice")))
-	require.Equal(t, []string{"payment " + p.String(), "bill " + b2.String(), "bill " + b9.String(), "opening " + o1.String()}, log.locks)
+	require.Equal(t, "money "+sup, log.locks[0])
+	require.Equal(t, "payment "+p.String(), log.locks[1])
+	require.ElementsMatch(t, []string{"bill " + b2.String(), "bill " + b9.String(), "opening " + o1.String()}, log.locks[2:])
 }

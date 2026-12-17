@@ -119,16 +119,16 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 	tail := pgtest.Tail{Seed: "nt", From: 6, To: 5005, Each: 1, Like: pgtest.Company("nt", 0)}
 	sharedPG.GiveBack(t, pgtest.Rows{Table: "dispatch.consignment_notes", Where: `tenant_id IN (SELECT md5('nt' || g)::uuid FROM generate_series(0, 5) g)`},
 		tail.Rows("dispatch.consignment_notes"))
-	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id)
+	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id, packed_at)
 		SELECT gen_random_uuid(), md5('nt0')::uuid, gen_random_uuid(), md5('nl' || (g % 5000))::uuid,
 		       (ARRAY['pending','dispatched','in_transit','delivered','failed'])[1 + g % 5], 'BlueDart', 1, 1000,
-		       now() - (g || ' minutes')::interval, gen_random_uuid()
+		       now() - (g || ' minutes')::interval, gen_random_uuid(), now() - (g || ' minutes')::interval
 		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id)
+	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id, packed_at)
 		SELECT gen_random_uuid(), md5('nt' || (1 + g % 5))::uuid, gen_random_uuid(), md5('no' || (g % 2500))::uuid,
 		       (ARRAY['pending','dispatched','in_transit','delivered','failed'])[1 + g % 5], 'BlueDart', 1, 1000,
-		       now() - (g || ' minutes')::interval, gen_random_uuid()
+		       now() - (g || ' minutes')::interval, gen_random_uuid(), now() - (g || ' minutes')::interval
 		FROM generate_series(1, 20000) g`)
 	require.NoError(t, err)
 	pgtest.SeedTail(t, owner, tail, "dispatch.consignment_notes") // and analysed

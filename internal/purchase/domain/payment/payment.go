@@ -14,10 +14,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
-	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
 // Sentinels.
@@ -102,25 +102,25 @@ type Payment struct {
 // New constructs a payment: what its applications take at entry (AppliedPaise) is 0 to the amount; the rest is on
 // account.
 func New(in NewInput) (*Payment, error) {
-	if err := validate.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "supplier_id", in.SupplierID); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "supplier_id", in.SupplierID); err != nil {
 		return nil, err
 	}
 	if in.NumberSeq <= 0 || in.PaidOn.IsZero() || !in.Method.IsValid() {
 		return nil, fmt.Errorf("%w: number_seq, paid_on and a known method are required", ErrInvalid)
 	}
-	if err := validate.Positive(ErrInvalid, "amount_paise", in.AmountPaise); err != nil {
+	if err := fieldcheck.Positive(ErrInvalid, "amount_paise", in.AmountPaise); err != nil {
 		return nil, err
 	}
-	ref, err := validate.Text(ErrInvalid, "reference", in.Reference, 100, true)
+	ref, err := fieldcheck.Text(ErrInvalid, "reference", in.Reference, 100, true)
 	if err != nil {
 		return nil, err
 	}
@@ -133,6 +133,16 @@ func New(in NewInput) (*Payment, error) {
 		createdAt: now, createdBy: in.Actor}
 	p.recordEvent(Recorded{PaymentID: p.id, TenantID: p.tenantID, SupplierID: p.supplierID, AmountPaise: p.amount, At: now})
 	return p, nil
+}
+
+// CheckNew is [New]'s refusal of in, or nil, decided before the payment's number is taken: the number is the one
+// field it does not judge (it is given 1 when in has none) and the payment New builds is dropped, so it is pure.
+func CheckNew(in NewInput) error {
+	if in.NumberSeq == 0 {
+		in.NumberSeq = 1
+	}
+	_, err := New(in)
+	return err
 }
 
 // UseCredit takes amount off what the payment holds on account, for applications set against bills and opening
@@ -190,7 +200,7 @@ func (p *Payment) Cancel(reason string, by creditapplication.Author, now time.Ti
 	if p.onAccount != p.amount {
 		return fmt.Errorf("%w: %d of %d is applied: reverse its applications first", ErrInvalid, p.amount-p.onAccount, p.amount)
 	}
-	reason, err := validate.Text(ErrInvalid, "reason", reason, MaxCancelReasonChars, false)
+	reason, err := fieldcheck.Text(ErrInvalid, "reason", reason, MaxCancelReasonChars, false)
 	if err != nil {
 		return err
 	}

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
@@ -170,22 +171,22 @@ type Challan struct {
 
 // New constructs an open challan.
 func New(in NewInput) (*Challan, error) {
-	if err := validate.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "job_worker_id", in.JobWorkerID); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "job_worker_id", in.JobWorkerID); err != nil {
 		return nil, err
 	}
 	if in.NumberSeq <= 0 || in.ChallanDate.IsZero() {
 		return nil, fmt.Errorf("%w: number_seq and challan_date are required", ErrInvalid)
 	}
-	purpose, err := validate.Text(ErrInvalid, "purpose", in.Purpose, 500, true)
+	purpose, err := fieldcheck.Text(ErrInvalid, "purpose", in.Purpose, 500, true)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +211,7 @@ func buildLines(in []LineInput) ([]Line, int64, error) {
 	out := make([]Line, 0, len(in))
 	for i, l := range in {
 		pre := fmt.Sprintf("line %d", i+1)
-		if err := validate.UUID(ErrInvalid, pre+" material_id", l.MaterialID); err != nil {
+		if err := fieldcheck.UUID(ErrInvalid, pre+" material_id", l.MaterialID); err != nil {
 			return nil, 0, err
 		}
 		if seen[l.MaterialID] {
@@ -233,11 +234,11 @@ func buildLines(in []LineInput) ([]Line, int64, error) {
 		if !commercepolicy.IsGSTSlab(l.GSTRateBps) {
 			return nil, 0, fmt.Errorf("%w: %s: gst_rate_bps must be a GST slab %v", ErrInvalid, pre, commercepolicy.GSTSlabsBps())
 		}
-		desc, err := validate.Text(ErrInvalid, pre+" description", l.Description, 200, true)
+		desc, err := fieldcheck.Text(ErrInvalid, pre+" description", l.Description, 200, true)
 		if err != nil {
 			return nil, 0, err
 		}
-		uqc, err := validate.Text(ErrInvalid, pre+" uqc", l.UQC, 20, false)
+		uqc, err := fieldcheck.Text(ErrInvalid, pre+" uqc", l.UQC, 20, false)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -256,20 +257,20 @@ func (c *Challan) ReceiveBack(in ReceiptInput, now time.Time) error {
 	if len(c.receipts) >= MaxReceipts {
 		return fmt.Errorf("%w: a challan keeps at most %d receipts", ErrInvalid, MaxReceipts)
 	}
-	ref, err := validate.Text(ErrInvalid, "challan_ref", in.ChallanRef, 100, true)
+	ref, err := fieldcheck.Text(ErrInvalid, "challan_ref", in.ChallanRef, 100, true)
 	if err != nil {
 		return err
 	}
-	fg, err := validate.Text(ErrInvalid, "fg_description", in.FGDescription, 200, true)
+	fg, err := fieldcheck.Text(ErrInvalid, "fg_description", in.FGDescription, 200, true)
 	if err != nil {
 		return err
 	}
-	nature, err := validate.Text(ErrInvalid, "nature_of_job_work", in.NatureOfJobWork, 200, true)
+	nature, err := fieldcheck.Text(ErrInvalid, "nature_of_job_work", in.NatureOfJobWork, 200, true)
 	if err != nil {
 		return err
 	}
 	if in.GRNID != "" {
-		if err := validate.UUID(ErrInvalid, "grn_id", in.GRNID); err != nil {
+		if err := fieldcheck.UUID(ErrInvalid, "grn_id", in.GRNID); err != nil {
 			return err
 		}
 	}

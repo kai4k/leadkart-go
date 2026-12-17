@@ -47,13 +47,49 @@ func (AdvancedEvent) isOrderEvent() {}
 // state. PriorState (the state at cancel-time) drives compensation: invoiced
 // fires the Invoice → CreditNote subscriber; dispatched also fires the
 // Dispatch → cancel-consignment subscriber.
+//
+// Money is the person's choice for the money on the order ("" when none was on it) and Refund how a refunded order's
+// money is paid back (nil unless Money is refund): the settlement moves the money by them. CancelledByOperatorPersonID
+// is LeadKart's operator person when staff cancelled inside the company's operator scope, else "".
 type CancelledEvent struct {
-	OrderID               ID
-	TenantID              tenant.ID
-	PriorState            State
-	Reason                string
-	CancelledAt           time.Time
-	CancelledByMembership membership.ID
+	OrderID                     ID
+	TenantID                    tenant.ID
+	PriorState                  State
+	Reason                      string
+	Money                       MoneyChoice
+	Refund                      *RefundInstruction
+	CancelledAt                 time.Time
+	CancelledByMembership       membership.ID
+	CancelledByOperatorPersonID string
 }
 
 func (CancelledEvent) isOrderEvent() {}
+
+// ReopenedEvent fires when a confirmed or packed order goes back to quotation_approved ([Order.ReturnToQuotation]): it
+// asks Inventory to release the order's stock under ReleaseRequestID, and to void ReservationRequestID (the confirm's
+// reserve) if that has not run yet. PriorState says whether a consignment note may exist (packed).
+type ReopenedEvent struct {
+	OrderID              ID
+	TenantID             tenant.ID
+	PriorState           State
+	ReservationRequestID string
+	ReleaseRequestID     string
+	Reason               string
+	ReopenedAt           time.Time
+	ReopenedByMembership membership.ID
+}
+
+func (ReopenedEvent) isOrderEvent() {}
+
+// TokenMovedEvent fires when the money that paid the order's token was returned but other live money of the order pays
+// it: the order stays token_paid and its token ref moves from Prior to Token.
+type TokenMovedEvent struct {
+	OrderID           ID
+	TenantID          tenant.ID
+	Prior             TokenRef
+	Token             TokenRef
+	MovedAt           time.Time
+	MovedByMembership membership.ID
+}
+
+func (TokenMovedEvent) isOrderEvent() {}

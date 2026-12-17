@@ -8,7 +8,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -23,7 +22,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable/openingreceivabletest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -92,7 +90,6 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	quotes := quotationtest.NewFakeRepository()
 	orders := ordertest.NewFakeRepository()
 	invoices := invoicetest.NewFakeRepository()
-	payments := paymenttest.NewFakeRepository()
 	alloc := invoicenumbertest.NewFakeAllocator()
 	enq := &fakeEnqueuer{}
 	uow := fakeUoW{}
@@ -115,10 +112,7 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	orderID := appr.OrderID
 
 	// Token payment → token_paid.
-	token := command.NewRecordTokenPaymentHandler(uow, orders, payments, now, payID)
-	require.NoError(t, token.Handle(ctx, command.RecordTokenPaymentCommand{
-		TenantID: tid, OrderID: orderID, Method: "upi", AmountPaise: 25000, RecordedByMembership: actor,
-	}))
+	takeToken(t, orders, tid, orderID, actor)
 
 	// Confirm → confirmed + OrderConfirmedV1.
 	confirm := confirmWithoutCredit(uow, orders, enq)
@@ -140,10 +134,10 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	// Invoice → invoiced + gapless number.
 	invoiceOrder := command.NewInvoiceOrderHandler(uow, orders, invoices, alloc, invoiceDeps(stockFresh()), now, invID)
 	invRes, err := invoiceOrder.Handle(ctx, command.InvoiceOrderCommand{
-		TenantID: tid, OrderID: orderID, IssuedByMembership: actor,
+		TenantID: tid, OrderID: orderID, IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor},
 	})
 	require.NoError(t, err)
-	require.Equal(t, "INV/2026-27/00001", invRes.NumberDisplay)
+	require.Equal(t, "INV/26-27/00001", invRes.NumberDisplay)
 	// The due date is the business date plus the 30-day terms, written once on the invoice.
 	issued, err := invoices.GetByID(ctx, tid, invRes.InvoiceID)
 	require.NoError(t, err)
@@ -208,76 +202,12 @@ func TestCancelOrder(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, command.NewCancelOrderHandler(orders, now).Handle(ctx, command.CancelOrderCommand{
+	require.NoError(t, command.NewCancelOrderHandler(fakeUoW{}, orders, &fakeMoneyLock{}, fixedFacts{}, fakeTerms{days: 30, offset: 330}, now).Handle(ctx, command.CancelOrderCommand{
 		TenantID: tid, OrderID: appr.OrderID, Reason: "customer withdrew", CancelledByMembership: actor,
 	}))
 	got, err := orders.GetByID(ctx, tid, appr.OrderID)
 	require.NoError(t, err)
 	require.Equal(t, order.StateCancelled, got.State())
-}
-
-// TestCompensateOrderCancellation pins the cancel-compensation command: an
-// invoiced-state cancel mints a cancellation note for the invoice grand
-// total; a replay is an idempotent no-op; non-reversal prior states mint
-// nothing.
-func TestCompensateOrderCancellation(t *testing.T) {
-	t.Parallel()
-	tid := tenant.ID(uuid.NewString())
-	actor := membership.ID(uuid.NewString())
-	ctx := t.Context()
-	invoices := invoicetest.NewFakeRepository()
-	creditNotes := creditnotetest.NewFakeRepository()
-	alloc := invoicenumbertest.NewFakeAllocator()
-	uow := fakeUoW{}
-	lockOrders := ordertest.NewFakeRepository()
-	orderID := seedOrderRow(t, lockOrders, tid)
-
-	// Seed the invoice the compensation reverses.
-	num, err := alloc.Allocate(ctx, tid, "2026-27", "invoice")
-	require.NoError(t, err)
-	inv, err := invoice.New(invoice.NewInput{
-		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
-		ID: invID(), TenantID: tid, OrderID: orderID, Number: num,
-		LineItems: []quotation.LineItem{{
-			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: 90000, GstRateBps: 1800, HSN: "3004",
-		}},
-		Totals:  quotation.Totals{SubtotalPaise: 90000, Tax: quotation.Tax{CGST: 8100, SGST: 8100}, GrandTotalPaise: 106200},
-		TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within,
-		IssuedAt: now(), IssuedByMembershipID: actor,
-	})
-	require.NoError(t, err)
-	require.NoError(t, invoices.Add(ctx, inv))
-
-	mint := command.NewMintCreditNoteHandler(uow, creditNotes, invoices, lockOrders, alloc, now, cnID)
-	h := command.NewCompensateOrderCancellationHandler(invoices, creditNotes, mint)
-
-	cmd := command.CompensateOrderCancellationCommand{
-		TenantID: tid, OrderID: orderID, PriorState: order.StateInvoiced,
-		Reason: "customer withdrew", IssuedByMembership: actor,
-	}
-	res, err := h.Handle(ctx, cmd)
-	require.NoError(t, err)
-	require.True(t, res.Minted)
-	require.NotEmpty(t, res.CreditNoteID.String())
-	notes, err := creditNotes.ListByInvoice(ctx, tid, inv.ID())
-	require.NoError(t, err)
-	require.Len(t, notes, 1)
-	require.Equal(t, int64(106200), notes[0].AmountPaise())
-
-	// Replay → no error, nothing new.
-	res, err = h.Handle(ctx, cmd)
-	require.NoError(t, err)
-	require.False(t, res.Minted)
-
-	// Prior states outside the reversal window mint nothing.
-	for _, prior := range []order.State{order.StateTokenPaid, order.StateDelivered} {
-		res, err = h.Handle(ctx, command.CompensateOrderCancellationCommand{
-			TenantID: tid, OrderID: order.ID(uuid.NewString()), PriorState: prior,
-			Reason: "x", IssuedByMembership: actor,
-		})
-		require.NoError(t, err)
-		require.False(t, res.Minted)
-	}
 }
 
 // TestMintCreditNote mints a cancellation note with a gapless CN number.
@@ -292,15 +222,15 @@ func TestMintCreditNote(t *testing.T) {
 	uow := fakeUoW{}
 	inv := seedInvoice(t, invoices, orders, alloc, tid, 100800)
 
-	res, err := command.NewMintCreditNoteHandler(uow, creditNotes, invoices, orders, alloc, now, cnID).Handle(ctx, command.MintCreditNoteCommand{
+	res, err := command.NewMintCreditNoteHandler(uow, &fakeMoneyLock{}, orders, command.MintCreditNoteDeps{CreditNotes: creditNotes, Invoices: invoices, Allocator: alloc, Now: now, NewCreditNoteID: cnID}).Handle(ctx, command.MintCreditNoteCommand{
 		TenantID: tid, InvoiceID: inv.ID(), Kind: "cancellation_note",
 		Reason: "order cancelled post-invoice", Lines: []creditnote.LineRequest{{Line: 0, TaxablePaise: 100800}}, IssuedByMembership: membership.ID(uuid.NewString()),
 	})
 	require.NoError(t, err)
-	require.Equal(t, "CN/2026-27/00001", res.NumberDisplay)
+	require.Equal(t, "CN/26-27/00001", res.NumberDisplay)
 }
 
-// TestRecordPayment records a balance receipt + rejects a duplicate external
+// TestRecordPayment records a refund on an order (within what it may pay back) + rejects a duplicate external
 // reference (webhook idempotency).
 func TestRecordPayment(t *testing.T) {
 	t.Parallel()
@@ -309,11 +239,11 @@ func TestRecordPayment(t *testing.T) {
 	payments := paymenttest.NewFakeRepository()
 	orders := ordertest.NewFakeRepository()
 	orderID := seedOrderRow(t, orders, tid)
-	h := command.NewRecordPaymentHandler(orders, openingreceivabletest.NewFakeRepository(), payments, now, payID)
+	h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, fixedFacts{order.MoneyFacts{NetPaymentsPaise: 80000}}, now, payID)
 
 	res, err := h.Handle(ctx, command.RecordPaymentCommand{
 		TenantID: tid, OrderID: orderID,
-		Kind: "full", Method: "neft", AmountPaise: 75000,
+		Kind: "refund", Method: "neft", AmountPaise: 75000,
 		ExternalReference: "UTR-1", RecordedByMembership: membership.ID(uuid.NewString()),
 	})
 	require.NoError(t, err)
@@ -321,7 +251,7 @@ func TestRecordPayment(t *testing.T) {
 
 	_, dupErr := h.Handle(ctx, command.RecordPaymentCommand{
 		TenantID: tid, OrderID: orderID,
-		Kind: "full", Method: "neft", AmountPaise: 1,
+		Kind: "refund", Method: "neft", AmountPaise: 1,
 		ExternalReference: "UTR-1", RecordedByMembership: membership.ID(uuid.NewString()),
 	})
 	require.ErrorIs(t, dupErr, payment.ErrAlreadyExistsForExternalReference)

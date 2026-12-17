@@ -27,3 +27,12 @@ func TestHandlers_OnlyTheTwoDispatchOutcomesAreReplaySafe(t *testing.T) {
 		[]string{subscribers.HandlerOrderDispatched, subscribers.HandlerOrderDispatchRefused},
 		messaging.ReplaySafeHandlerNames(all))
 }
+
+// F12: the withdraw is replay-safe once it decides by the note's pack time (a late reopen keeps a newer pack's note).
+func TestOrderReopenedHandlers_AreReplaySafe(t *testing.T) {
+	t.Parallel()
+	handlers := subscribers.OrderReopenedHandlers(&subscribers.OrderReopenedSubscriber{})
+	require.Equal(t, []string{subscribers.HandlerWithdrawOnOrderReopened}, messaging.ReplaySafeHandlerNames(handlers))
+	require.Equal(t, "dispatch.subscribers.WithdrawOnOrderReopened", subscribers.HandlerWithdrawOnOrderReopened)
+	require.Empty(t, subscribers.OrderReopenedHandlers(nil))
+}

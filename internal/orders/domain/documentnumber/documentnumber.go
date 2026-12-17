@@ -33,6 +33,10 @@ const (
 	KindWriteOff Kind = "write_off"
 	// KindDepositSlip numbers a bank deposit slip (DS-0001).
 	KindDepositSlip Kind = "deposit_slip"
+	// KindReceipt numbers a customer receipt (RCT-0001).
+	KindReceipt Kind = "receipt"
+	// KindRefund numbers an advance refund (RFD-0001).
+	KindRefund Kind = "refund"
 )
 
 // String returns the wire form.
@@ -40,11 +44,15 @@ func (k Kind) String() string { return string(k) }
 
 // IsValid reports whether k is a known kind.
 func (k Kind) IsValid() bool {
-	return k == KindQuotation || k == KindSalesOrder || k == KindWriteOff || k == KindDepositSlip
+	switch k {
+	case KindQuotation, KindSalesOrder, KindWriteOff, KindDepositSlip, KindReceipt, KindRefund:
+		return true
+	}
+	return false
 }
 
 // Prefix is the short display prefix: QT for a quotation, SO for a sales order, WO for a write-off,
-// DS for a deposit slip.
+// DS for a deposit slip, RCT for a receipt, RFD for an advance refund.
 func (k Kind) Prefix() string {
 	switch k {
 	case KindQuotation:
@@ -55,6 +63,10 @@ func (k Kind) Prefix() string {
 		return "WO"
 	case KindDepositSlip:
 		return "DS"
+	case KindReceipt:
+		return "RCT"
+	case KindRefund:
+		return "RFD"
 	}
 	return ""
 }

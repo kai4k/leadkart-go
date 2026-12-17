@@ -123,3 +123,60 @@ func TestWiring_TheOwnerRelinkIsRegistered(t *testing.T) {
 		}
 	}
 }
+
+// Apply credit plan 2 T2: the worker hosts the cheque token (the order takes a cleared cheque line as its token, and
+// gives it back when the line is returned), built once and registered once: without it a cheque never pays a token.
+func TestWiring_TheChequeTokenIsRegistered(t *testing.T) {
+	t.Parallel()
+	f, err := parser.ParseFile(token.NewFileSet(), "wire_orders.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]int{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+			if pkg, ok := sel.X.(*ast.Ident); ok && (pkg.Name == "orderssubscribers" || pkg.Name == "orderscommand") {
+				calls[sel.Sel.Name]++
+			}
+		}
+		return true
+	})
+	for _, want := range []string{"NewChequeTokenSubscriber", "ChequeTokenHandlers", "NewTakeChequeTokenHandler", "NewReturnChequeTokenHandler"} {
+		if calls[want] != 1 {
+			t.Errorf("cmd/worker calls %s %d times, want once", want, calls[want])
+		}
+	}
+}
+
+// Apply credit plan 2 T3: the worker hosts the invoice's money step (an issued invoice opens its receivable by
+// orders.invoice_issued.v1, under the customer's money lock), built once and registered once: without it an invoice
+// is never owed.
+func TestWiring_TheInvoiceReceivableIsRegistered(t *testing.T) {
+	t.Parallel()
+	f, err := parser.ParseFile(token.NewFileSet(), "wire_orders.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]int{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+			if pkg, ok := sel.X.(*ast.Ident); ok && (pkg.Name == "orderssubscribers" || pkg.Name == "orderscommand") {
+				calls[sel.Sel.Name]++
+			}
+		}
+		return true
+	})
+	for _, want := range []string{"NewInvoiceReceivableSubscriber", "InvoiceReceivableHandlers", "NewOpenInvoiceReceivableHandler"} {
+		if calls[want] != 1 {
+			t.Errorf("cmd/worker calls %s %d times, want once", want, calls[want])
+		}
+	}
+}

@@ -34,6 +34,9 @@ func (passThrough) WithinTenantTx(ctx context.Context, _ string, fn func(context
 	return fn(ctx)
 }
 
+// LockMoney is the supplier's money lock of a write with no real transaction: nothing to wait for.
+func (passThrough) LockMoney(context.Context, tenant.ID, string) error { return nil }
+
 type noEvents struct{}
 
 func (noEvents) EnqueueInTx(context.Context, ...integrationevents.Event) error { return nil }

@@ -612,6 +612,19 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"inventory.stock_requests": {"SELECT", "INSERT"},
 		// An application of credit is never rewritten or deleted: an undo is a reversal row (ADR 0071, apply credit).
 		"purchase.credit_applications": {"SELECT", "INSERT"},
+		// A receipt is cancelled, never deleted; an application of customer credit, an advance refund and an order's cancel
+		// settlement are never rewritten or deleted (ADR 0071, apply credit).
+		"orders.receipts":                 {"SELECT", "INSERT", "UPDATE"},
+		"orders.credit_applications":      {"SELECT", "INSERT"},
+		"orders.advance_refunds":          {"SELECT", "INSERT"},
+		"orders.order_cancel_settlements": {"SELECT", "INSERT"},
+		// The order answers a token receipt once; a redelivery reads the answer back (apply credit, the token saga).
+		"orders.order_token_answers": {"SELECT", "INSERT"},
+		// A receipt cancel's order step is recorded once, never changed or deleted (apply credit, the receipt-cancel saga).
+		"orders.receipt_order_effects": {"SELECT", "INSERT"},
+		// Dispatch's reopen record is moved forward, never deleted; its cancel record is written once (apply credit plan 2 T8).
+		"dispatch.order_reopens":       {"SELECT", "INSERT", "UPDATE"},
+		"dispatch.order_cancellations": {"SELECT", "INSERT"},
 	}
 	if diff := cmp.Diff(wantSchemaPrivs, pg.SchemaTablePrivileges()); diff != "" {
 		t.Errorf("pg.SchemaTablePrivileges differs from the pinned set (-want +got):\n%s", diff)

@@ -66,7 +66,8 @@ type GetOpeningPayableForUpdateParams struct {
 	ID       pgtype.UUID
 }
 
-// The row a payment allocation settles, locked so two payments racing for it queue.
+// The row a credit application settles or a number fill writes, locked so a money write and a fill never lose each
+// other's change (two money writes of its supplier already queue on the supplier's money lock).
 func (q *Queries) GetOpeningPayableForUpdate(ctx context.Context, arg GetOpeningPayableForUpdateParams) (PurchaseOpeningPayable, error) {
 	row := q.db.QueryRow(ctx, getOpeningPayableForUpdate, arg.TenantID, arg.ID)
 	var i PurchaseOpeningPayable
@@ -142,7 +143,8 @@ type InsertOpeningPayablesParams struct {
 
 // Purchase module — opening payables (migration 20261210040002): what the company owed its suppliers at
 // the cut-over, from its old books. The row is its own payables projection, like a bill: the imported
-// values are written once, the settlement (paid, outstanding) moves under the row's lock. RLS scopes
+// values are written once, the settlement (paid, applied, outstanding) moves under the supplier's money lock
+// (supplier_money.sql) and the row's lock. RLS scopes
 // every read to the company; the writes key on tenant_id too.
 // One chunk's entries in ONE statement (ADR 0080: a multi-row INSERT ... SELECT FROM unnest, never COPY).
 // The arrays are parallel, one element per entry; has_bill_amount says whether bill_amounts holds the

@@ -14,11 +14,6 @@ import (
 // snapshot. Implemented by the StockMovementRepository (consumer-owned
 // interface per TDL; the adapter satisfies it structurally).
 type ReservationLedger interface {
-	// CountReservationsForOrder returns how many reservation rows exist for
-	// the order (source_reference). The reserve handler no-ops when > 0
-	// (idempotency under at-least-once redelivery).
-	CountReservationsForOrder(ctx context.Context, tenantID tenant.ID, orderRef string) (int64, error)
-
 	// ListOutstandingReservationsForOrder returns the net still-held reserved
 	// quantity per batch for the order. Empty → nothing to release/consume.
 	ListOutstandingReservationsForOrder(ctx context.Context, tenantID tenant.ID, orderRef string) ([]stockmovement.OutstandingReservation, error)

@@ -33,11 +33,13 @@ type SourceRef struct {
 	ID   string
 }
 
-// ReverseCreditApplicationHandler undoes a credit application in ONE tenant transaction, in the one lock order
-// ([creditSettlement]): the source is locked and the application read again under that lock, then the source gets
-// its credit back, the target is locked and owes the amount again, and the reversal is written with its event.
+// ReverseCreditApplicationHandler undoes a credit application in ONE tenant transaction under the money lock of the
+// application's supplier ([creditSettlement]): the application is read again under that lock, then the source is
+// locked and gets its credit back, the target is locked and owes the amount again, and the reversal is written with
+// its event.
 type ReverseCreditApplicationHandler struct {
 	uow      pg.TenantUnitOfWork
+	money    MoneyLocker
 	apps     creditapplication.Repository
 	payments payment.Repository
 	openings openingpayable.Repository
@@ -48,18 +50,18 @@ type ReverseCreditApplicationHandler struct {
 }
 
 // NewReverseCreditApplicationHandler wires the handler; now and newID are required.
-func NewReverseCreditApplicationHandler(uow pg.TenantUnitOfWork, apps creditapplication.Repository, payments payment.Repository, bills bill.Repository, openings openingpayable.Repository, notes debitnote.Repository, now func() time.Time, newID func() creditapplication.ID) ReverseCreditApplicationHandler {
+func NewReverseCreditApplicationHandler(uow pg.TenantUnitOfWork, money MoneyLocker, apps creditapplication.Repository, payments payment.Repository, bills bill.Repository, openings openingpayable.Repository, notes debitnote.Repository, now func() time.Time, newID func() creditapplication.ID) ReverseCreditApplicationHandler {
 	if now == nil || newID == nil {
 		panic("command: NewReverseCreditApplicationHandler now and newID are required")
 	}
-	return ReverseCreditApplicationHandler{uow: uow, apps: apps, payments: payments, openings: openings, notes: notes,
+	return ReverseCreditApplicationHandler{uow: uow, money: money, apps: apps, payments: payments, openings: openings, notes: notes,
 		settle: creditSettlement{bills: bills, openings: openings}, now: now, newID: newID}
 }
 
 // Handle undoes the application and answers its source. Refusals: creditapplication.ErrNotFound (no such
 // application), ErrNotReversible (it is a reversal), ErrAlreadyReversed (it has its reversal, also when one
-// committed while this write waited for the source's lock), ErrInvalid (the reason, the author, no business day).
-// A refusal writes nothing.
+// committed while this write waited for the supplier's money lock), ErrInvalid (the reason, the author, no business
+// day). A refusal writes nothing.
 func (h ReverseCreditApplicationHandler) Handle(ctx context.Context, cmd ReverseCreditApplicationCommand) (SourceRef, error) {
 	if err := requireTenant("reverse credit application", cmd.TenantID); err != nil {
 		return SourceRef{}, err
@@ -71,27 +73,25 @@ func (h ReverseCreditApplicationHandler) Handle(ctx context.Context, cmd Reverse
 	now := h.now()
 	var source SourceRef
 	err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
-		// read once to learn which source to lock; what is reversed is the read under that lock
+		// read once to learn whose money lock to take (an application's party never changes); what is reversed is the
+		// read under that lock, so an undo that committed while this one waited is seen
 		seen, err := h.apps.GetByID(ctx, cmd.TenantID, cmd.ApplicationID)
 		if err != nil {
 			return err
 		}
-		source = SourceRef{Kind: seen.SourceKind(), ID: seen.SourceID()}
-		var of *creditapplication.Application
-		var reversal *creditapplication.Batch
-		err = h.restoreSource(ctx, cmd.TenantID, source, now, func() (int64, error) {
-			fresh, gerr := h.apps.GetByID(ctx, cmd.TenantID, cmd.ApplicationID)
-			if gerr != nil {
-				return 0, gerr
-			}
-			r, rerr := creditapplication.NewReversal(fresh, cmd.Reason, cmd.Author, appliedOn, now, h.newID())
-			if rerr != nil {
-				return 0, rerr
-			}
-			of, reversal = fresh, r
-			return fresh.AmountPaise(), nil
-		})
+		if err := h.money.LockMoney(ctx, cmd.TenantID, seen.PartyID()); err != nil {
+			return err
+		}
+		of, err := h.apps.GetByID(ctx, cmd.TenantID, cmd.ApplicationID)
 		if err != nil {
+			return err
+		}
+		reversal, err := creditapplication.NewReversal(of, cmd.Reason, cmd.Author, appliedOn, now, h.newID())
+		if err != nil {
+			return err
+		}
+		source = SourceRef{Kind: of.SourceKind(), ID: of.SourceID()}
+		if err := h.restoreSource(ctx, cmd.TenantID, source, of.AmountPaise(), now); err != nil {
 			return err
 		}
 		if err := h.settle.reverse(ctx, cmd.TenantID, []*creditapplication.Application{of}, now); err != nil {
@@ -105,33 +105,21 @@ func (h ReverseCreditApplicationHandler) Handle(ctx context.Context, cmd Reverse
 	return source, nil
 }
 
-// restoreSource locks the source and gives it back the amount undo answers; undo runs under the lock.
-func (h ReverseCreditApplicationHandler) restoreSource(ctx context.Context, tid tenant.ID, src SourceRef, now time.Time, undo func() (int64, error)) error {
+// restoreSource locks the source and gives it back amount.
+func (h ReverseCreditApplicationHandler) restoreSource(ctx context.Context, tid tenant.ID, src SourceRef, amount int64, now time.Time) error {
 	switch src.Kind {
 	case creditapplication.SourcePayment:
 		return h.payments.UpdateByID(ctx, tid, payment.ID(src.ID), func(p *payment.Payment) (bool, error) {
-			return giveBack(undo, func(amount int64) error { return p.RestoreCredit(amount, now) })
+			return true, p.RestoreCredit(amount, now)
 		})
 	case creditapplication.SourceOpening:
 		return h.openings.UpdateByID(ctx, tid, openingpayable.ID(src.ID), func(o *openingpayable.OpeningPayable) (bool, error) {
-			return giveBack(undo, func(amount int64) error { return o.RestoreCredit(amount, now) })
+			return true, o.RestoreCredit(amount, now)
 		})
 	case creditapplication.SourceDebitNote:
 		return h.notes.UpdateByID(ctx, tid, debitnote.ID(src.ID), func(d *debitnote.DebitNote) (bool, error) {
-			return giveBack(undo, func(amount int64) error { return d.RestoreCredit(amount, now) })
+			return true, d.RestoreCredit(amount, now)
 		})
 	}
 	return fmt.Errorf("%w: source_kind %q", creditapplication.ErrInvalid, src.Kind)
-}
-
-// giveBack is a source's mutator in a reversal: what undo answers, then the restore of that amount.
-func giveBack(undo func() (int64, error), restore func(amount int64) error) (bool, error) {
-	amount, err := undo()
-	if err != nil {
-		return false, err
-	}
-	if err := restore(amount); err != nil {
-		return false, err
-	}
-	return true, nil
 }

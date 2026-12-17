@@ -41,7 +41,12 @@ func Handlers(
 		handlers = append(handlers, cqrs.NewEventHandler(HandlerConsignmentDelivered, consignmentDelivered.Handle))
 	}
 	if cancelCompensation != nil {
-		handlers = append(handlers, cqrs.NewEventHandler(HandlerCancelCompensation, cancelCompensation.Handle))
+		// Replay-safe (re-review N4): the order is cancelled for good, and orders.order_cancel_settlements holds one
+		// settlement per order (its key), read under the customer's money lock before any step: a late order_cancelled
+		// of a settled order does nothing, and one that never settled (a dead letter, e.g. number_series_full) settles
+		// the cancel as the person chose. Until it does, the order's money waits for it (its pending tokens, its
+		// invoice frozen as a credit source and target), so the replay is what releases it.
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerCancelCompensation, cancelCompensation.Handle)))
 	}
 	if policyChanged != nil {
 		// Replay-safe: the replica stores a policy only when its version is newer than
@@ -56,4 +61,20 @@ func Handlers(
 		handlers = append(handlers, cqrs.NewEventHandler(HandlerHeldRowsReleased, heldRowsReleased.Handle))
 	}
 	return handlers
+}
+
+// ChequeTokenHandlers returns the cheque token's two handlers (orders.order_paid_by_cheque.v1 and
+// orders.cheque_payment_returned.v1); a nil subscriber yields none.
+func ChequeTokenHandlers(s *ChequeTokenSubscriber) []cqrs.EventHandler {
+	if s == nil {
+		return nil
+	}
+	return []cqrs.EventHandler{
+		// Replay-safe: under the order's lock the take checks the order still waits for its token and that the line was
+		// not returned (a cheque_return of the same cheque and presentation), so a late take never pays a returned cheque.
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerTakeChequeToken, s.HandleTake)),
+		// Replay-safe: the return acts only on a token_paid order whose token is that very payment (it moves the token to
+		// the order's oldest other live cheque payment, or reopens the order when there is none); any other is left alone.
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerReturnChequeToken, s.HandleReturn)),
+	}
 }

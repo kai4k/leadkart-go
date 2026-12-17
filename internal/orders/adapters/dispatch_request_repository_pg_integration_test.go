@@ -34,10 +34,11 @@ func dispatchInput(tid tenant.ID, orderID order.ID, actor membership.ID) dispatc
 func invoicedOrderIn(t *testing.T, repo *adapters.OrderRepository, tid tenant.ID, actor membership.ID) order.ID {
 	t.Helper()
 	o := newApprovedOrder(t, repo, tid, actor)
+	ref := storedToken(t, tid, o.ID())
 	require.NoError(t, repo.UpdateByID(t.Context(), tid, o.ID(), func(ord *order.Order) (bool, error) {
 		for _, step := range []func() error{
-			func() error { return ord.RecordTokenPayment(actor, nowUTC()) },
-			func() error { return ord.Confirm(actor, nowUTC()) },
+			func() error { return ord.RecordToken(ref, actor, nowUTC()) },
+			func() error { return ord.Confirm(actor, nowUTC(), uuid.NewString()) },
 			func() error { return ord.MarkPacked(actor, nowUTC()) },
 			func() error { return ord.AttachInvoice(uuid.NewString(), actor, nowUTC()) },
 		} {

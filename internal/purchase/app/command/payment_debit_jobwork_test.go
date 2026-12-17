@@ -20,7 +20,7 @@ import (
 )
 
 func (w *world) payHandler(cashAlready int64) command.RecordPaymentHandler {
-	return command.NewRecordPaymentHandler(w.uow, w.payments, w.apps, w.bills, w.openings, w.suppliers, fakeCash{paid: cashAlready}, w.nums, clock,
+	return command.NewRecordPaymentHandler(w.uow, w.money, w.parties, w.payments, w.apps, w.bills, w.openings, w.suppliers, fakeCash{paid: cashAlready}, w.nums, clock,
 		func() payment.ID { return payment.ID(newID()) }, newAppID)
 }
 
@@ -33,9 +33,10 @@ func (w *world) billed() (supplier.ID, bill.ID) {
 	return sup, out.BillID
 }
 
+// pay is a payment of amount to sup, paid today, with a reference of its own (a company never records one twice).
 func (w *world) pay(sup supplier.ID, amount int64, method payment.Method, lines ...creditapplication.Line) command.RecordPaymentCommand {
 	return command.RecordPaymentCommand{TenantID: w.tenantID, Actor: w.actor, Author: creditapplication.Author{MembershipID: w.actor}, SupplierID: sup.String(), AmountPaise: amount, Method: method,
-		Reference: "UTR1", PaidOn: fixedNow, Applications: lines}
+		Reference: "UTR-" + newID(), PaidOn: fixedNow, Applications: lines}
 }
 
 func TestRecordPaymentHandler_BillWiseAllocationAndAdvance(t *testing.T) {
@@ -155,7 +156,7 @@ func TestRecordPaymentHandler_CashOverTheLimitWarns(t *testing.T) {
 }
 
 func (w *world) noteHandler() command.IssueDebitNoteHandler {
-	return command.NewIssueDebitNoteHandler(w.uow, w.notes, w.bills, w.receipts, w.suppliers, fakeCompany{state: "29"}, w.quarantine, w.nums, clock,
+	return command.NewIssueDebitNoteHandler(w.uow, w.money, w.notes, w.bills, w.receipts, w.suppliers, fakeCompany{state: "29"}, w.quarantine, w.nums, clock,
 		func() debitnote.ID { return debitnote.ID(newID()) })
 }
 

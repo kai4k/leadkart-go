@@ -17,8 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	invports "github.com/leadkart/leadkart-go/internal/inventory/ports"
@@ -65,9 +63,15 @@ func TestE2E_OrderWrites_AnswerTheGETBody(t *testing.T) {
 		t.Fatalf("approve: %d %s", ap.status, ap.body)
 	}
 	path := "/api/v1/orders/orders/" + approved.OrderID
-	f.wantSameAsGet(t, "token payment", f.authedJSON(t, http.MethodPost, path+"/token-payment", tok,
-		ordersports.RecordTokenPaymentRequest{Method: "upi", AmountPaise: 25000, ExternalReference: "UTR-" + uuid.NewString()}), path, tok)
+	payToken(t, f, tok, approved.OrderID, 25000) // a token is a receipt for the order (plan 2 Task 13)
 	f.wantSameAsGet(t, "confirm", f.authedJSON(t, http.MethodPost, path+"/confirm", tok, nil), path, tok)
+
+	// a receipt's write answers the receipt as its GET (plan 2 Task 13)
+	o := readOrder(t, f, tok, approved.OrderID)
+	receipt := recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: o.CustomerLeadID, AmountPaise: 5000, Method: "upi",
+		ReceivedOn: o.CreatedAt.UTC().Format(time.DateOnly)})
+	f.wantSameAsGet(t, "cancel receipt", f.authedJSON(t, http.MethodPost, receiptsPath+"/"+receipt+"/cancellations", tok,
+		ordersports.CancelReceiptRequest{Reason: "entered twice"}), receiptsPath+"/"+receipt, tok)
 }
 
 func TestE2E_OrderWrites_WithoutReadPermission_Answer204(t *testing.T) {

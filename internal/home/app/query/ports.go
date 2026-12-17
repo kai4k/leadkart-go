@@ -60,8 +60,9 @@ type OrdersFacts interface {
 	// CollectedByDay is what came in per business day over [from, to), days with
 	// nothing left out; refunds are not collections.
 	CollectedByDay(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, from, to time.Time, offsetMinutes int) ([]homefacts.DayAmount, error)
-	// RecentPayments returns the newest payments received, at most limit.
-	RecentPayments(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, limit int) ([]homefacts.PaymentRow, error)
+	// RecentPayments returns the newest money received (receipts and cleared cheques), at most limit, newest business
+	// day first; offsetMinutes is the company's business-day offset, which dates a cheque's money on the receipts' day grid.
+	RecentPayments(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, limit, offsetMinutes int) ([]homefacts.PaymentRow, error)
 	// TopProducts is the best-selling products of [from, to) on the sales basis
 	// ([homefacts.BusinessPolicy.Basis]: billed, or orders placed).
 	TopProducts(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, basis string, from, to time.Time, limit int) ([]homefacts.ProductSale, error)

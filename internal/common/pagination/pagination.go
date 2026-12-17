@@ -52,13 +52,15 @@ type Page[T any] struct { // arch-test:bare-any-generic — pure container; T ne
 // Cursor is the typed payload encoded into the opaque base64 token.
 //
 // SortValue is the primary sort column's value at the cursor row.
+// A list whose sort column is nullable (a product's batches, no expiry first) encodes a row with no value as an
+// id alone: the zero SortValue is left out of the token (omitzero), never written as a date.
 // ID is the tiebreaker (always UUIDv7 string in LeadKart).
 //
 // Per ADR 0038 the wire token is opaque — adding fields (direction,
 // filter_hash, format_version) doesn't break clients because they
 // treat the cursor as a blob.
 type Cursor struct {
-	SortValue time.Time `json:"s"`
+	SortValue time.Time `json:"s,omitzero"`
 	ID        string    `json:"i"`
 }
 

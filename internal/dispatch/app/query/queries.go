@@ -40,12 +40,28 @@ type ConsignmentNoteView struct {
 	FailureReason      string
 	// the last dispatch attempt (design X4E §2): when it was asked, whether the answer is overdue (derived on
 	// read with the injected clock, never stored) and, for dispatch_failed, why and when.
-	DispatchRequestedAt   *time.Time
-	Stalled               bool
-	DispatchFailureCode   string
-	DispatchFailedAt      *time.Time
+	DispatchRequestedAt *time.Time
+	Stalled             bool
+	DispatchFailureCode string
+	DispatchFailedAt    *time.Time
+	// PackedAt is the pack of the order the note serves; WithdrawnAt is the reopen (the order sent back to quotation)
+	// that withdrew it, nil unless withdrawn (apply credit plan 2 T8).
+	PackedAt    time.Time
+	WithdrawnAt *time.Time
+	// PendingRepack is a newer pack recorded while the note was dispatching (T8 re-review 2): applied if the attempt
+	// fails, kept as a record if it succeeds; nil when none.
+	PendingRepack         *PendingRepackView
 	CreatedAt             time.Time
 	CreatedByMembershipID string
+}
+
+// PendingRepackView is a pack recorded on a dispatching note: its moment and details.
+type PendingRepackView struct {
+	PackedAt           time.Time
+	CarrierName        string
+	BoxCount           int32
+	WeightGrams        int64
+	ExpectedDeliveryAt *time.Time
 }
 
 // NewConsignmentNoteView projects an aggregate into its read model; the list reader uses it too, so
@@ -70,6 +86,9 @@ func NewConsignmentNoteView(cn *consignmentnote.ConsignmentNote) ConsignmentNote
 		DispatchRequestedAt:   cn.DispatchRequestedAt(),
 		DispatchFailureCode:   cn.DispatchFailureCode().String(),
 		DispatchFailedAt:      cn.DispatchFailedAt(),
+		PackedAt:              cn.PackedAt(),
+		WithdrawnAt:           cn.WithdrawnAt(),
+		PendingRepack:         pendingRepackViewOf(cn.PendingRepack()),
 		CreatedAt:             cn.CreatedAt(),
 		CreatedByMembershipID: cn.CreatedByMembershipID().String(),
 	}
@@ -162,4 +181,13 @@ func (h GetConsignmentNoteByOrderHandler) Handle(ctx context.Context, q GetConsi
 		return nil, fmt.Errorf("dispatch get_consignment_note_by_order: %w", err)
 	}
 	return &views[0], nil
+}
+
+// pendingRepackViewOf is the read model of a pack recorded on the note; nil when none.
+func pendingRepackViewOf(p *consignmentnote.Repack) *PendingRepackView {
+	if p == nil {
+		return nil
+	}
+	return &PendingRepackView{PackedAt: p.PackedAt, CarrierName: p.CarrierName, BoxCount: p.BoxCount, WeightGrams: p.WeightGrams,
+		ExpectedDeliveryAt: p.ExpectedDeliveryAt}
 }

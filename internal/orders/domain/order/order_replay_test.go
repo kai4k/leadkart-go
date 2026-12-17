@@ -23,8 +23,8 @@ func advanceTo(t *testing.T, target order.State) *order.Order {
 		state order.State
 		fn    func() error
 	}{
-		{order.StateTokenPaid, func() error { return o.RecordTokenPayment(actor, now) }},
-		{order.StateConfirmed, func() error { return o.Confirm(actor, now) }},
+		{order.StateTokenPaid, func() error { return o.RecordToken(chequeRef(), actor, now) }},
+		{order.StateConfirmed, func() error { return o.Confirm(actor, now, ids.NewV7().String()) }},
 		{order.StatePacked, func() error { return o.MarkPacked(actor, now) }},
 		{order.StateInvoiced, func() error { return o.AttachInvoice("inv-1", actor, now) }},
 		{order.StateDispatched, func() error {
@@ -161,7 +161,7 @@ func TestOrder_DispatchedIsReachedOnlyThroughDispatching(t *testing.T) {
 		}
 	}
 	c := advanceTo(t, order.StateInvoiced)
-	if err := c.Cancel("changed mind", actor, now); err != nil {
+	if err := c.Cancel("changed mind", "", nil, actor, "", now); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.StartDispatch(actor, now); !errors.Is(err, order.ErrInvalidTransition) {

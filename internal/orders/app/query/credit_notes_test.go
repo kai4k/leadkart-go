@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
@@ -30,20 +31,18 @@ func invoiceWithNotes(t *testing.T, orderID order.ID, amounts ...int64) (*invoic
 	t.Helper()
 	invoices, notes := invoicetest.NewFakeRepository(), creditnotetest.NewFakeRepository()
 	issued := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
-	no, err := invoicenumber.New(invoicenumber.KindInvoice, "2026-27", 1)
-	require.NoError(t, err)
+	no := invoicenumbertest.Number(invoicenumber.KindInvoice, "2026-27", 1)
 	inv, err := invoice.New(invoice.NewInput{
 		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		ID: cnInvoiceID, TenantID: scopeTenant, OrderID: orderID, Number: no,
 		LineItems: []quotation.LineItem{{ProductID: "p", SKU: "S", Description: "d", Quantity: 1, UnitMrpPaise: 10000, UnitSalePaise: 10000, GstRateBps: 1800, HSN: "30049099"}},
 		Totals:    quotation.Totals{SubtotalPaise: 10000, Tax: quotation.Tax{CGST: 900, SGST: 900}, GrandTotalPaise: 11800}, TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within,
-		IssuedAt: issued, IssuedByMembershipID: scopeMe,
+		IssuedAt: issued, Issuer: invoice.Issuer{MembershipID: scopeMe},
 	})
 	require.NoError(t, err)
 	require.NoError(t, invoices.Add(t.Context(), inv))
 	for i, amount := range amounts {
-		n, err := invoicenumber.New(invoicenumber.KindCreditNote, "2026-27", int64(i+1))
-		require.NoError(t, err)
+		n := invoicenumbertest.Number(invoicenumber.KindCreditNote, "2026-27", int64(i+1))
 		cn, err := creditnote.New(creditnote.NewInput{
 			ID: creditnote.ID("0190a000-0000-7000-8000-00000000c0" + string(rune('1'+i))), TenantID: scopeTenant, InvoiceID: inv.ID(), Number: n,
 			Kind: invoicenumber.KindCreditNote, Reason: "damaged in transit",
@@ -75,7 +74,7 @@ func TestListCreditNotesByOrder(t *testing.T) {
 	require.EqualValues(t, 2500, got[1].AmountPaise)
 	require.Equal(t, orderID.String(), got[0].OrderID)
 	require.Equal(t, cnInvoiceID, got[0].InvoiceID)
-	require.Equal(t, "CDN/2026-27/00001", got[0].NumberDisplay)
+	require.Equal(t, "CDN/26-27/00001", got[0].NumberDisplay)
 	require.Equal(t, "damaged in transit", got[0].Reason)
 
 	for name, scope := range map[string]leadscope.Scope{"a peer": scopeOf(t, leadscope.Input{MembershipID: scopePeer}), "the zero scope": {}} {

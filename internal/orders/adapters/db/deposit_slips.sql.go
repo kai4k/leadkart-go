@@ -64,7 +64,7 @@ SELECT id, tenant_id, number_seq, bank_account_id, bank_label, state, deposit_on
 FROM   orders.deposit_slips
 WHERE  tenant_id = $1
 AND    id        = $2
-FOR    UPDATE
+FOR    NO KEY UPDATE
 `
 
 type GetDepositSlipForUpdateParams struct {
@@ -72,6 +72,8 @@ type GetDepositSlipForUpdateParams struct {
 	ID       pgtype.UUID
 }
 
+// The slip row (N). FOR NO KEY UPDATE: UpdateDepositSlip writes the state and the deposit day only (never the key or
+// number_seq), so a slip-cheque line naming the slip (FOR KEY SHARE) never waits for the slip's writer.
 func (q *Queries) GetDepositSlipForUpdate(ctx context.Context, arg GetDepositSlipForUpdateParams) (OrdersDepositSlip, error) {
 	row := q.db.QueryRow(ctx, getDepositSlipForUpdate, arg.TenantID, arg.ID)
 	var i OrdersDepositSlip

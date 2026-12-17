@@ -10,14 +10,17 @@ import (
 
 // OrderReceivableView is what an order's invoice owes, as the receivables projection works it out:
 // outstanding = billed − net received (refunds and cheque returns negative) − credited − written off
-// + bounce charges owed on the order. The web shows it; it never re-computes it (Go is the source of
-// truth). The receivables list row is [ReceivableView].
+// + bounce charges owed on the order − the customer credit applied to it + its own credit applied to other
+// bills. The web shows it; it never re-computes it (Go is the source of truth). The receivables list row is
+// [ReceivableView].
 type OrderReceivableView struct {
 	BilledPaise      int64
 	ReceivedPaise    int64
 	CreditedPaise    int64
 	WrittenOffPaise  int64
 	ChargesPaise     int64 // bounce charges owed on top of the bill (GOR-M14)
+	AppliedInPaise   int64 // the customer credit applied to the invoice (a token receipt included), net of reversals
+	AppliedOutPaise  int64 // the invoice's own credit applied to other bills, net of reversals
 	OutstandingPaise int64
 }
 

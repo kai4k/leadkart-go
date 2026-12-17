@@ -50,7 +50,7 @@ type AlertCandidate struct {
 	OpeningKind string
 	BillDate    time.Time
 	DueOn       time.Time
-	// OutstandingPaise is what is still owed; for an opening, what its customer's opening credits leave.
+	// OutstandingPaise is what is still owed: the stored outstanding, net of the credit applied to it.
 	OutstandingPaise int64
 	// InChequesPaise is what cheques in hand or at the bank promise against it.
 	InChequesPaise int64

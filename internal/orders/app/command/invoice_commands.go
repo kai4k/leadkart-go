@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -15,16 +17,21 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
 // InvoiceOrderCommand advances packed → invoiced: it allocates a gapless
 // invoice number, mints the Invoice from the order's frozen snapshot, and links
 // it back onto the Order — all in ONE UoW tx so the number, the invoice row,
 // and the order transition commit (or roll back) together (ADR 0063 §3).
+// IssuedByMembership is the order's actor (an operator's synthetic membership
+// included); Author is the invoice's issuer pair, stored on the invoice: the
+// route's creditAuthor, the auto-invoice's event actor.
 type InvoiceOrderCommand struct {
 	TenantID           tenant.ID
 	OrderID            order.ID
 	IssuedByMembership membership.ID
+	Author             invoice.Issuer
 }
 
 // InvoiceOrderResult returns the new invoice ID + its display number.
@@ -38,6 +45,7 @@ type InvoiceOrderHandler struct {
 	uow          pg.UnitOfWork
 	orders       order.Repository
 	invoices     invoice.Repository
+	events       OutboxEnqueuer
 	allocator    invoicenumber.Allocator
 	stock        StockExpiryChecker
 	heldGaps     HeldStockInvoiceGapReader
@@ -54,6 +62,8 @@ type InvoiceOrderDeps struct {
 	HeldGaps HeldStockInvoiceGapReader
 	Parties  SupplyStatesReader
 	Terms    InvoiceTermsReader
+	// Events records orders.invoice_issued.v1 in the issue's transaction: the receivable opens by it.
+	Events OutboxEnqueuer
 }
 
 // NewInvoiceOrderHandler wires the handler. Every dep is required: the invoice is issued by an event
@@ -64,21 +74,23 @@ func NewInvoiceOrderHandler(
 	uow pg.UnitOfWork, orders order.Repository, invoices invoice.Repository,
 	allocator invoicenumber.Allocator, deps InvoiceOrderDeps, now func() time.Time, newInvoiceID func() invoice.ID,
 ) InvoiceOrderHandler {
-	if deps.Stock == nil || deps.HeldGaps == nil || deps.Parties == nil || deps.Terms == nil {
-		panic("command: NewInvoiceOrderHandler stock, MRP, parties and invoice terms required")
+	if deps.Stock == nil || deps.HeldGaps == nil || deps.Parties == nil || deps.Terms == nil || deps.Events == nil {
+		panic("command: NewInvoiceOrderHandler stock, MRP, parties, invoice terms and the outbox required")
 	}
 	if now == nil {
 		panic("NewInvoiceOrderHandler requires a clock")
 	}
 	return InvoiceOrderHandler{
-		uow: uow, orders: orders, invoices: invoices, allocator: allocator, stock: deps.Stock, heldGaps: deps.HeldGaps,
+		uow: uow, orders: orders, invoices: invoices, events: deps.Events, allocator: allocator, stock: deps.Stock, heldGaps: deps.HeldGaps,
 		parties: deps.Parties, terms: deps.Terms, now: now, newInvoiceID: newInvoiceID,
 	}
 }
 
 // Handle mints the invoice + attaches it, atomically. Before it does, in this order: the company has
 // its GSTIN and state, the buyer its state, every held batch an MRP (each a [*completeness.MissingError]
-// of invoicing), and no held batch is past its printed expiry ([order.ErrStockExpired]).
+// of invoicing), and no held batch is past its printed expiry ([order.ErrStockExpired]). The issue takes the order's
+// lock only (O, then the invoice number counter): the receivable is opened by orders.invoice_issued.v1, recorded here,
+// in a money transaction under the customer's money lock ([OpenInvoiceReceivableHandler]).
 func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand) (InvoiceOrderResult, error) {
 	if cmd.TenantID == "" {
 		return InvoiceOrderResult{}, errors.New("orders invoice_order: tenant id required")
@@ -92,10 +104,16 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		now := h.now().UTC()
 		return h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
+			// An order with no invoice that is not packed was sent back to quotation (or cancelled) after the pack that
+			// asked for this invoice: nothing is issued. An invoiced order goes on to the one-invoice-per-order key, which
+			// answers invoice.ErrAlreadyExistsForOrder.
+			if o.InvoiceID() == "" && o.State() != order.StatePacked {
+				return false, fmt.Errorf("%w: the order is %s", order.ErrNotPacked, o.State())
+			}
 			if err := h.check(ctx, cmd, seller, o); err != nil {
 				return false, err
 			}
-			num, err := h.allocator.Allocate(ctx, cmd.TenantID, invoicenumber.FromDate(now), invoicenumber.KindInvoice)
+			num, err := h.allocator.Allocate(ctx, cmd.TenantID, now, invoicenumber.KindInvoice)
 			if err != nil {
 				return false, fmt.Errorf("allocate number: %w", err)
 			}
@@ -110,18 +128,18 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 				termsDays = *t
 			}
 			inv, err := invoice.New(invoice.NewInput{
-				TermsDays:            termsDays,
-				DueOn:                expiry.BusinessDay(now, offset).AddDate(0, 0, termsDays),
-				ID:                   h.newInvoiceID(),
-				TenantID:             cmd.TenantID,
-				OrderID:              o.ID(),
-				Number:               num,
-				LineItems:            o.ConfirmedItems(),
-				TaxBasis:             o.TaxBasis(),
-				Totals:               o.Totals(),
-				TaxRule:              salesTax, // the invoice checks the order's figures and builds its per-HSN summary
-				IssuedAt:             now,
-				IssuedByMembershipID: cmd.IssuedByMembership,
+				TermsDays: termsDays,
+				DueOn:     expiry.BusinessDay(now, offset).AddDate(0, 0, termsDays),
+				ID:        h.newInvoiceID(),
+				TenantID:  cmd.TenantID,
+				OrderID:   o.ID(),
+				Number:    num,
+				LineItems: o.ConfirmedItems(),
+				TaxBasis:  o.TaxBasis(),
+				Totals:    o.Totals(),
+				TaxRule:   salesTax, // the invoice checks the order's figures and builds its per-HSN summary
+				IssuedAt:  now,
+				Issuer:    cmd.Author,
 			})
 			if err != nil {
 				return false, fmt.Errorf("construct invoice: %w", err)
@@ -131,6 +149,13 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 			}
 			if err := o.AttachInvoice(inv.ID().String(), cmd.IssuedByMembership, now); err != nil {
 				return false, fmt.Errorf("attach invoice: %w", err)
+			}
+			issued, err := invoiceIssued(inv, o)
+			if err != nil {
+				return false, err
+			}
+			if err := h.events.EnqueueInTx(ctx, issued); err != nil {
+				return false, fmt.Errorf("record the issued invoice: %w", err)
 			}
 			result = InvoiceOrderResult{InvoiceID: inv.ID(), NumberDisplay: num.String()}
 			return true, nil
@@ -172,4 +197,18 @@ func (h InvoiceOrderHandler) check(ctx context.Context, cmd InvoiceOrderCommand,
 		return order.ErrStockExpired
 	}
 	return nil
+}
+
+// invoiceIssued is the orders.invoice_issued.v1 of an invoice just issued for o.
+func invoiceIssued(inv *invoice.Invoice, o *order.Order) (integrationevents.InvoiceIssuedV1, error) {
+	tid, err := uuid.Parse(inv.TenantID().String())
+	if err != nil {
+		return integrationevents.InvoiceIssuedV1{}, fmt.Errorf("parse the tenant id: %w", err)
+	}
+	issuer := inv.Issuer()
+	return integrationevents.InvoiceIssuedV1{
+		TenantIDClaim: tid, InvoiceID: inv.ID().String(), OrderID: o.ID().String(),
+		CustomerLeadID: o.CustomerLeadID().String(), Number: inv.Number().String(), GrandTotalPaise: inv.GrandTotalPaise(),
+		IssuedAtUTC: inv.IssuedAt().UTC(), IssuedByMembershipID: issuer.MembershipID.String(), IssuedByOperatorPersonID: issuer.OperatorPersonID,
+	}, nil
 }

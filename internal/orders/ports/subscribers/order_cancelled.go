@@ -2,8 +2,10 @@ package subscribers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
@@ -14,40 +16,43 @@ import (
 // HandlerCancelCompensation is the CI-stable handler name. DO NOT rename.
 const HandlerCancelCompensation = "orders.subscribers.CancelCompensation"
 
-// arch-test:idempotency-via-natural-key-precheck — the cancellation note is
-// unique per invoice (uq_orders_credit_notes_cancellation); the compensation
-// handler treats ErrCancellationAlreadyExists as success, so replays ack.
+// arch-test:idempotency-via-dedup-ledger — orders.order_cancel_settlements holds one settlement per order, read under the
+// customer's money lock before any step: a redelivered order_cancelled finds it and does nothing.
 
-// CancelCompensationSubscriber is the in-module financial compensation for
-// `orders.order_cancelled.v1` (ADR 0063 §4): a cancel at/after invoicing mints
-// a cancellation note reversing the invoice. Pre-invoice cancels need no
-// reversal; post-delivery cancels are operator-driven returns (partial
-// amounts) and are logged, never auto-minted.
+// CancelCompensationSubscriber is the money side of `orders.order_cancelled.v1` (the cancel saga, ADR 0063 §4, ADR
+// 0086): the cancel's settlement, under the customer's money lock. A cancel at invoicing or after (before delivery)
+// gets its cancellation note; the money on the order is kept as an advance or refunded, as the person chose on the
+// cancel; the outcome is recorded once, settled or failed.
 type CancelCompensationSubscriber struct {
-	compensate command.CompensateOrderCancellationHandler
+	settle command.SettleOrderCancellationHandler
 }
 
 // NewCancelCompensationSubscriber wires the subscriber.
-func NewCancelCompensationSubscriber(compensate command.CompensateOrderCancellationHandler) *CancelCompensationSubscriber {
-	return &CancelCompensationSubscriber{compensate: compensate}
+func NewCancelCompensationSubscriber(settle command.SettleOrderCancellationHandler) *CancelCompensationSubscriber {
+	return &CancelCompensationSubscriber{settle: settle}
 }
 
-// Handle is the typed cqrs handler for `orders.order_cancelled.v1`.
+// Handle is the typed cqrs handler for `orders.order_cancelled.v1`. A malformed event (order.ErrInvalid) or an order
+// that is not there (order.ErrNotFound) is never retried; a failed settlement is recorded by the command and acks.
 func (h *CancelCompensationSubscriber) Handle(ctx context.Context, evt *integrationevents.OrderCancelledV1) error {
-	prior := order.State(evt.PriorState)
-	if prior == order.StateDelivered {
-		// A credit note after delivery is an operator decision: nothing is reversed automatically.
-		return nil
+	cmd := command.SettleOrderCancellationCommand{
+		TenantID:         tenant.ID(evt.TenantIDClaim.String()),
+		OrderID:          order.ID(evt.OrderID),
+		PriorState:       order.State(evt.PriorState),
+		Reason:           evt.Reason,
+		Money:            order.MoneyChoice(evt.Money),
+		By:               membership.ID(evt.CancelledByMembership),
+		OperatorPersonID: evt.CancelledByOperatorPersonID,
 	}
-	_, err := h.compensate.Handle(ctx, command.CompensateOrderCancellationCommand{
-		TenantID:           tenant.ID(evt.TenantIDClaim.String()),
-		OrderID:            order.ID(evt.OrderID),
-		PriorState:         prior,
-		Reason:             evt.Reason,
-		IssuedByMembership: membership.ID(evt.CancelledByMembership),
-	})
-	if err != nil {
-		return fmt.Errorf("orders cancel-compensation: %w", err)
+	if r := evt.Refund; r != nil {
+		cmd.Refund = &order.RefundInstruction{Method: r.Method, Reference: r.Reference, RefundedOn: r.RefundedOn}
+	}
+	err := h.settle.Handle(ctx, cmd)
+	switch {
+	case errors.Is(err, order.ErrInvalid), errors.Is(err, order.ErrNotFound):
+		return messaging.NonRetryable(fmt.Errorf("orders cancel settlement: %w", err))
+	case err != nil:
+		return fmt.Errorf("orders cancel settlement: %w", err)
 	}
 	return nil
 }

@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
@@ -235,10 +236,10 @@ func TermsDays(termsDays int, msmeCapped bool) int {
 }
 
 func checkLine(pre string, l LineInput) error {
-	if err := validate.UUID(ErrInvalid, pre+" grn_id", l.GRNID); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, pre+" grn_id", l.GRNID); err != nil {
 		return err
 	}
-	if err := validate.UUID(ErrInvalid, pre+" item_id", l.ItemID); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, pre+" item_id", l.ItemID); err != nil {
 		return err
 	}
 	if err := validate.Qty(ErrInvalid, pre+" qty", l.Qty, 1); err != nil {
@@ -317,19 +318,19 @@ func (t Terms) check() error {
 // tolerance; it is refused when the supplier's invoice total is further from the lines than the
 // company's tolerance.
 func New(in NewInput) (*Bill, error) {
-	if err := validate.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "supplier_id", in.SupplierID); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "supplier_id", in.SupplierID); err != nil {
 		return nil, err
 	}
-	no, err := validate.Text(ErrInvalid, "invoice_no", in.InvoiceNo, 100, false)
+	no, err := fieldcheck.Text(ErrInvalid, "invoice_no", in.InvoiceNo, 100, false)
 	if err != nil {
 		return nil, err
 	}
@@ -374,7 +375,7 @@ func (b *Bill) AcceptVariance(by membership.ID, now time.Time) error {
 	if b.review != ReviewNeedsReview {
 		return ErrNothingToAccept
 	}
-	if err := validate.UUID(ErrInvalid, "actor", by.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "actor", by.String()); err != nil {
 		return err
 	}
 	if by == b.createdBy {
@@ -443,12 +444,37 @@ func (b *Bill) ReverseDebit(noteID string, amount int64, now time.Time) error {
 	return nil
 }
 
-func (b *Bill) take(amount int64) error {
+// Balance is what a bill owes as it stands: the fields a settlement of it reads (its review hold, its date and what
+// is outstanding), taken from the whole bill ([Bill.Balance]) or read alone (a credit write checking its targets in
+// one read before its first write).
+type Balance struct {
+	ID          ID
+	Review      Review
+	BillDate    time.Time
+	Outstanding int64
+}
+
+// CheckTake is the refusal of taking amount off what is owed ([Bill.ApplyPayment], [Bill.ApplyDebit]), or nil: a
+// non-positive amount is [ErrInvalid], more than is owed [ErrExceedsOutstanding]. It is pure, the one place of the
+// rule: the bill's own take asks it, and so can a writer deciding a refusal before its first write.
+func (b Balance) CheckTake(amount int64) error {
 	if amount <= 0 {
 		return fmt.Errorf("%w: amount must be > 0", ErrInvalid)
 	}
-	if amount > b.outstanding {
-		return fmt.Errorf("%w: %d owed, %d asked", ErrExceedsOutstanding, b.outstanding, amount)
+	if amount > b.Outstanding {
+		return fmt.Errorf("%w: %d owed, %d asked", ErrExceedsOutstanding, b.Outstanding, amount)
+	}
+	return nil
+}
+
+// Balance is the bill's [Balance] as it stands.
+func (b *Bill) Balance() Balance {
+	return Balance{ID: b.id, Review: b.review, BillDate: b.billDate, Outstanding: b.outstanding}
+}
+
+func (b *Bill) take(amount int64) error {
+	if err := b.Balance().CheckTake(amount); err != nil {
+		return err
 	}
 	b.outstanding -= amount
 	return nil

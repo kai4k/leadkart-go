@@ -10,6 +10,8 @@ import "fmt"
 //	pending → dispatching → dispatched → in_transit → delivered (terminal-success)
 //	             ↓  ↑                               ↘ failed    (terminal-failure)
 //	        dispatch_failed
+//	pending, dispatch_failed → withdrawn (the order went back to quotation; its next pack refreshes the note to pending)
+//	withdrawn → failed (the order was cancelled)
 //
 // A note is dispatching while the saga of one attempt runs (Orders locks the order, Inventory ships
 // the stock); it ends dispatched, or dispatch_failed with the refusing module's code. dispatch_failed
@@ -51,6 +53,11 @@ const (
 	// address invalid, refused), or the order was cancelled. Terminal-failure.
 	// Operator manually initiates RTO (return-to-origin) via separate flow.
 	StatusFailed Status = "failed"
+
+	// StatusWithdrawn — the order was sent back to quotation after the pack this note serves: the note is not
+	// dispatched (as a failed one is not). Not terminal: the order's next pack refreshes it to pending, and a
+	// cancelled order fails it.
+	StatusWithdrawn Status = "withdrawn"
 )
 
 // String returns the wire form.
@@ -62,7 +69,7 @@ func (s Status) IsTerminal() bool { return s == StatusDelivered || s == StatusFa
 // IsValid reports whether s is a known catalogue entry.
 func (s Status) IsValid() bool {
 	switch s {
-	case StatusPending, StatusDispatching, StatusDispatchFailed, StatusDispatched, StatusInTransit, StatusDelivered, StatusFailed:
+	case StatusPending, StatusDispatching, StatusDispatchFailed, StatusDispatched, StatusInTransit, StatusDelivered, StatusFailed, StatusWithdrawn:
 		return true
 	}
 	return false
@@ -91,6 +98,8 @@ func canAdvance(cur, target Status) bool {
 		return target == StatusDispatching || target == StatusFailed
 	case StatusDispatched:
 		return target == StatusInTransit || target == StatusDelivered || target == StatusFailed
+	case StatusWithdrawn:
+		return target == StatusFailed
 	case StatusInTransit:
 		return target == StatusDelivered || target == StatusFailed
 	}

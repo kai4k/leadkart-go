@@ -400,50 +400,110 @@ func (q *Queries) ListBatchIDsBySourceKeys(ctx context.Context, arg ListBatchIDs
 }
 
 const listBatchesByProductPage = `-- name: ListBatchesByProductPage :many
-SELECT id, product_id, tenant_id, batch_number,
-       manufacture_date, expiry_date,
-       manufacturer_name, manufacturing_licence_number,
-       mrp_paise, purchase_price_paise,
-       quantity_on_hand, version,
-       created_at, updated_at,
-       created_by_membership_id,
-       quantity_reserved, quantity_quarantined,
-       supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key, opening_stock_pending
-FROM   inventory.batches
-WHERE  product_id = $1
-AND    ($2::boolean OR expiry_date IS NULL OR expiry_date >= $3::date)
-AND    (COALESCE(expiry_date, '9999-12-31'::date), id) < ($4::date, $5::uuid)
-ORDER  BY COALESCE(expiry_date, '9999-12-31'::date) DESC, id DESC
-LIMIT  $6
+WITH RECURSIVE no_expiry AS (
+    SELECT x.id, 1 AS n
+    FROM   (SELECT $2::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.id
+             FROM   inventory.batches y
+             WHERE  y.product_id = $3::uuid
+             AND    y.expiry_date IS NULL
+             AND    y.id < c.id
+             ORDER  BY y.expiry_date DESC NULLS FIRST, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.id, w.n + 1
+    FROM   no_expiry w
+    CROSS  JOIN LATERAL (
+             SELECT y.id
+             FROM   inventory.batches y
+             WHERE  y.product_id = $3::uuid
+             AND    y.expiry_date IS NULL
+             AND    y.id < w.id
+             ORDER  BY y.expiry_date DESC NULLS FIRST, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < $1::integer
+), dated AS (
+    SELECT x.id, x.expiry_date, c.min_expiry, 1 AS n
+    FROM   (SELECT $4::date AS min_expiry, $5::date AS expiry_date, $6::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT y.id, y.expiry_date
+             FROM   inventory.batches y
+             WHERE  y.product_id = $3::uuid
+             AND    y.expiry_date >= c.min_expiry
+             AND    (y.expiry_date, y.id) < (c.expiry_date, c.id)
+             ORDER  BY y.expiry_date DESC NULLS FIRST, y.id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.id, x.expiry_date, w.min_expiry, w.n + 1
+    FROM   dated w
+    CROSS  JOIN LATERAL (
+             SELECT y.id, y.expiry_date
+             FROM   inventory.batches y
+             WHERE  y.product_id = $3::uuid
+             AND    y.expiry_date >= w.min_expiry
+             AND    (y.expiry_date, y.id) < (w.expiry_date, w.id)
+             ORDER  BY y.expiry_date DESC NULLS FIRST, y.id DESC
+             LIMIT  1) x
+    WHERE  w.n < $1::integer
+)
+SELECT t.id, t.product_id, t.tenant_id, t.batch_number,
+       t.manufacture_date, t.expiry_date,
+       t.manufacturer_name, t.manufacturing_licence_number,
+       t.mrp_paise, t.purchase_price_paise,
+       t.quantity_on_hand, t.version,
+       t.created_at, t.updated_at,
+       t.created_by_membership_id,
+       t.quantity_reserved, t.quantity_quarantined,
+       t.supplier_id, t.operator_person_id,
+       t.import_id, t.source_key, t.pending_maker_key, t.opening_stock_pending
+FROM   (SELECT k.id, k.expiry_date
+        FROM   (SELECT id, NULL::date AS expiry_date FROM no_expiry
+                UNION ALL
+                SELECT id, expiry_date FROM dated) k
+        ORDER  BY k.expiry_date DESC NULLS FIRST, k.id DESC
+        LIMIT  $1::integer) p
+JOIN   inventory.batches t ON t.id = p.id
+ORDER  BY p.expiry_date DESC NULLS FIRST, p.id DESC
 `
 
 type ListBatchesByProductPageParams struct {
+	Limit            int32
+	NoExpiryCursorID pgtype.UUID
 	ProductID        pgtype.UUID
-	IncludeExpired   bool
-	MinSellable      pgtype.Date
+	MinExpiry        pgtype.Date
 	CursorExpiryDate pgtype.Date
 	CursorID         pgtype.UUID
-	Limit            int32
 }
 
-// Cursor-paginated list per ADR 0038. Keyset on (expiry_date, id) DESC
-// because FEFO ordering = expiry-first per BRD §6.5. Note: ASC for FEFO
-// would be natural, but to keep the canonical "(sort_value, id) <"
-// predicate consistent with the rest of the platform, we order DESC
-// on (expiry_date, id) — the frontend can reverse for FEFO display.
-// A batch without an expiry (NULL: an imported batch) sorts as 9999-12-31, the first-page sentinel
-// (pagination.FirstPageSortValue), so it leads the list (it waits for its expiry to be filled) and
-// the keyset stays a plain row comparison; it is listed whatever include_expired says (it is not
-// expired, only not sellable).
+// A product's batch list is ordered expiry_date DESC NULLS FIRST, id DESC: the order of idx_batches_product
+// (product_id, expiry_date DESC, id DESC), whose DESC default is NULLS FIRST. A batch without an expiry (an
+// imported one) therefore leads the list (it waits for its expiry to be filled) and is listed whatever
+// include_expired says (it is not expired, only not sellable).
+// A keyset predicate over a nullable column is a disjunction, so the page is the merge of two walks of that
+// index, in ONE statement (one snapshot: a batch whose expiry is filled meanwhile is read once):
+//
+//	the batches without an expiry, after the cursor id: the cursor of a batch without an expiry carries its
+//	  id, the first page uuid.Max, and a cursor on a dated batch uuid.Nil, which ends this walk;
+//	the dated batches from min_expiry (the sellable bound, or -infinity when expired ones are included)
+//	  after the cursor (expiry_date, id): the first page and a cursor in the no-expiry region bind the
+//	  sentinels.
+//
+// Each walk is a recursive chain of LIMIT 1 seeks down the index, at most a page of steps, the page the first
+// keys of the two walks, then read by its keys. Why this shape (the purchase lists' fix, lane PL round 1, C-1):
+// the planner prices a product's rows at the table's frequency times the company's share, a few tens for a
+// product with pages of batches, and then reads them all (a bitmap scan) and sorts them. A seek reads one
+// row whatever the product's size, and binds the product and its bound as parameters of a LATERAL (the
+// cursor behind OFFSET 0), so one parameterised plan serves every product. A page never reads the product's
+// history.
 func (q *Queries) ListBatchesByProductPage(ctx context.Context, arg ListBatchesByProductPageParams) ([]InventoryBatch, error) {
 	rows, err := q.db.Query(ctx, listBatchesByProductPage,
+		arg.Limit,
+		arg.NoExpiryCursorID,
 		arg.ProductID,
-		arg.IncludeExpired,
-		arg.MinSellable,
+		arg.MinExpiry,
 		arg.CursorExpiryDate,
 		arg.CursorID,
-		arg.Limit,
 	)
 	if err != nil {
 		return nil, err

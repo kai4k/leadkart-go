@@ -88,8 +88,8 @@ func startPurchaseSagaStack(t *testing.T, pool *pgxpool.Pool) *purchaseSagaStack
 	outcomes := purchasesubscribers.NewStockOutcomesSubscriber(
 		purchasecommand.NewConfirmReceiptHandler(tx, receipts, materials, time.Now, newLedgerID),
 		purchasecommand.NewFailReceiptHandler(tx, receipts, orders, time.Now),
-		purchasecommand.NewIssueDebitNoteOnReturnHandler(notes, time.Now),
-		purchasecommand.NewFailDebitNoteHandler(tx, notes, bills, time.Now))
+		purchasecommand.NewIssueDebitNoteOnReturnHandler(tx, purchaseadapters.NewSupplierMoneyLock(pool), notes, time.Now),
+		purchasecommand.NewFailDebitNoteHandler(tx, purchaseadapters.NewSupplierMoneyLock(pool), notes, bills, time.Now))
 
 	var handlers []cqrs.EventHandler
 	handlers = append(handlers, inventorysubscribers.Handlers(nil, nil, nil, nil, nil, receiptRecorded, noteRecorded)...)

@@ -50,18 +50,19 @@ type SettingsResult struct {
 type ChangeSettingsHandler struct {
 	settings commercesettings.Repository
 	usage    ScheduleUsageReader
+	series   NumberSeriesReader
 	now      func() time.Time
 }
 
 // NewChangeSettingsHandler wires the handler.
-func NewChangeSettingsHandler(settings commercesettings.Repository, usage ScheduleUsageReader, now func() time.Time) ChangeSettingsHandler {
-	if settings == nil || usage == nil {
-		panic("command: NewChangeSettingsHandler settings and usage required")
+func NewChangeSettingsHandler(settings commercesettings.Repository, usage ScheduleUsageReader, series NumberSeriesReader, now func() time.Time) ChangeSettingsHandler {
+	if settings == nil || usage == nil || series == nil {
+		panic("command: NewChangeSettingsHandler settings, usage and series required")
 	}
 	if now == nil {
 		panic("command: NewChangeSettingsHandler now required")
 	}
-	return ChangeSettingsHandler{settings: settings, usage: usage, now: now}
+	return ChangeSettingsHandler{settings: settings, usage: usage, series: series, now: now}
 }
 
 // Handle runs the change. A stale ExpectedVersion is
@@ -82,12 +83,24 @@ func (h ChangeSettingsHandler) Handle(ctx context.Context, cmd ChangeSettingsCom
 		}
 		scheduled = n
 	}
+	// What the number series printed this year is Orders' fact, read the same way and only when the
+	// patch names a document prefix. A number taken between this read and the commit is judged when
+	// it is taken: a series with no room left is refused there (409 number_series_full).
+	var series commercepolicy.IssuedSeries
+	if changesDocPrefix(cmd.Changes) {
+		s, err := h.series.SeriesThisYear(ctx, cmd.TenantID)
+		if err != nil {
+			return SettingsResult{}, fmt.Errorf("change company settings: read number series: %w", err)
+		}
+		series = s
+	}
 	var out SettingsResult
 	err := h.settings.UpdateByID(ctx, cmd.TenantID, func(s *commercesettings.Settings) (bool, error) {
 		res, err := s.Change(commercesettings.ChangeInput{
 			ExpectedVersion: cmd.ExpectedVersion, Changes: cmd.Changes, Reason: cmd.Reason,
 			Actor:     commercesettings.Actor{MembershipID: cmd.ActorMembershipID, ImpersonatorOperatorID: cmd.ImpersonatorOperatorID},
-			MayManage: cmd.MayManage, MayManageTax: cmd.MayManageTax, ScheduledProducts: scheduled, Now: h.now(),
+			MayManage: cmd.MayManage, MayManageTax: cmd.MayManageTax, ScheduledProducts: scheduled,
+			Series: series, Now: h.now(),
 		})
 		if err != nil {
 			return false, err
