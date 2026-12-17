@@ -64,6 +64,9 @@ type OrderMoneyReader interface {
 	// PaymentReferenceTaken reports whether a payment of the company has the reference already, compared as stored (a
 	// payment's reference is the company's once: uq_orders_payments_external_reference).
 	PaymentReferenceTaken(ctx context.Context, tid tenant.ID, reference string) (bool, error)
+	// ChequeReturnedSincePaise is the cheque money the bank returned on the order (cheque_return payments) recorded after
+	// since: what an order_transfer receipt's cancel undoes ([receipt.Receipt.CheckTransferCancel]).
+	ChequeReturnedSincePaise(ctx context.Context, tid tenant.ID, orderID string, since time.Time) (int64, error)
 }
 
 // CancelReceiptCommand is the input of POST /receipts/{id}/cancellations: cancel a receipt entered by mistake, and say
@@ -126,7 +129,8 @@ func NewCancelReceiptHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.
 //  2. from the unlocked reads: a refund reference another payment has ([checkRefundReference]), receipt.ErrNotFound, receipt.ErrAlreadyCancelled, receipt.ErrEarmarkPending (409
 //     receipt_token_pending), then the choice against the receipt's earmark and its order's state ([orderChoices]:
 //     [FieldError] order required or not_allowed, [ErrOrderChoiceNotAllowed]);
-//  3. under P, for cancel_order: a cheque for the order in hand or deposited (*order.ChequesInHandError, 409
+//  3. under P: an order_transfer receipt no cheque of its order returned since the settlement undoes
+//     (receipt.ErrTransferNotReturned, 409 order_transfer_not_returned); then, for cancel_order: a cheque for the order in hand or deposited (*order.ChequesInHandError, 409
 //     order_has_cheques_in_hand), then [order.CheckMoneyChoice] on the money besides this receipt ([FieldError] money or
 //     refund required), then a refund dated before that money came in ([FieldError] refund.refunded_on before_money);
 //  4. under the receipt's row lock: the order read again (unlocked) and the choice decided again on both ([ErrOrderChoiceNotAllowed] when the earmark or the order's state moved meanwhile), then
@@ -153,6 +157,9 @@ func (h CancelReceiptHandler) Handle(ctx context.Context, cmd CancelReceiptComma
 		}
 		if err := h.money.LockMoney(ctx, cmd.TenantID, seen.CustomerLeadID()); err != nil {
 			return fmt.Errorf("lock the customer's money: %w", err)
+		}
+		if err := h.checkTransferCancel(ctx, cmd.TenantID, seen); err != nil {
+			return err
 		}
 		if seen.OrderID() != "" {
 			if o, err = h.rereadOrder(ctx, cmd, seen); err != nil {
@@ -461,4 +468,18 @@ func (h CancelReceiptHandler) cancel(ctx context.Context, cmd CancelReceiptComma
 		return fmt.Errorf("write the reversals: %w", err)
 	}
 	return nil
+}
+
+// checkTransferCancel refuses, under P, the cancel of an order_transfer receipt no cheque return of its order since the
+// settlement wrote it undoes ([receipt.Receipt.CheckTransferCancel]); the transfer's created_at is the settlement's
+// moment (written in its transaction). Any other receipt reads nothing.
+func (h CancelReceiptHandler) checkTransferCancel(ctx context.Context, tid tenant.ID, r *receipt.Receipt) error {
+	if r.Method() != payment.MethodOrderTransfer {
+		return nil
+	}
+	returned, err := h.onOrder.ChequeReturnedSincePaise(ctx, tid, r.FromOrderID(), r.CreatedAt())
+	if err != nil {
+		return fmt.Errorf("the cheque returns on the transfer's order: %w", err)
+	}
+	return r.CheckTransferCancel(returned)
 }

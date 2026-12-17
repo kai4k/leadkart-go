@@ -42,6 +42,10 @@ func (noMoney) PaymentReferenceTaken(context.Context, tenant.ID, string) (bool, 
 	return false, nil
 }
 
+func (noMoney) ChequeReturnedSincePaise(context.Context, tenant.ID, string, time.Time) (int64, error) {
+	return 0, nil
+}
+
 // The order's step of a receipt cancel runs on orders.receipt_cancelled.v1 with an order: the event's by_membership_id
 // moves the order (an operator's session membership), its author pair's person is named on the order's cancel, and its
 // money fields reach the cancel. A receipt of no order is not the step's. An event of an order that is not there, or

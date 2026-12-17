@@ -42,6 +42,9 @@ var (
 	ErrEarmarkPending = errors.New("receipt: still pending for its order")
 	// ErrRefunded — part of the receipt was paid back: reverse the advance refunds first (409).
 	ErrRefunded = errors.New("receipt: refunded")
+	// ErrTransferNotReturned — an order_transfer receipt is cancelled only to undo a cheque of its order the bank
+	// returned after the settlement; none has come back since (409).
+	ErrTransferNotReturned = errors.New("receipt: no cheque of the transfer's order came back since its settlement")
 )
 
 // Limits mirroring the CHECK constraints of orders.receipts.
@@ -471,6 +474,19 @@ func (r *Receipt) Cancel(reason string, by creditapplication.Author, actor membe
 	r.recordEvent(Cancelled{ReceiptID: r.id, TenantID: r.tenantID, CustomerLeadID: r.customerLeadID, OrderID: r.orderID, AmountPaise: r.amount,
 		Reason: reason, By: by, Actor: actor, ForOrder: forOrder, At: at})
 	return nil
+}
+
+// CheckTransferCancel is the cancel rule of an order_transfer receipt (T10 ruling, the late bounce): the cancelled
+// order's money kept as an advance is cancelled only to undo a cheque of that order the bank returned after the
+// settlement wrote it, so returnedPaise (the cheque money returned on [Receipt.FromOrderID] since this receipt was
+// written) of 0 is [ErrTransferNotReturned]: the cancel would take the advance away while the order's transfer_out
+// stands. The receipt is cancelled whole; when less came back than it holds, the person decides (the ruling). Any
+// other receipt: nil.
+func (r *Receipt) CheckTransferCancel(returnedPaise int64) error {
+	if r.method != payment.MethodOrderTransfer || returnedPaise > 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", ErrTransferNotReturned, r.id)
 }
 
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].

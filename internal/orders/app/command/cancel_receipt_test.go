@@ -34,6 +34,9 @@ type rigMoney struct {
 	taken map[string]bool
 	// referenceReads counts the reads of a refund's reference
 	referenceReads int
+	// returned is the cheque money returned on an order since a moment, by order id; returnsAsked the (order, since) asked
+	returned     map[string]int64
+	returnsAsked []string
 }
 
 func (m *rigMoney) GetOrderMoneyFacts(ctx context.Context, tid tenant.ID, orderID, except string) (order.MoneyFacts, error) {
@@ -70,6 +73,11 @@ func (m *rigMoney) ListChequesInHandForOrder(context.Context, tenant.ID, string)
 func (m *rigMoney) PaymentReferenceTaken(_ context.Context, _ tenant.ID, reference string) (bool, error) {
 	m.referenceReads++
 	return m.taken[reference], nil
+}
+
+func (m *rigMoney) ChequeReturnedSincePaise(_ context.Context, _ tenant.ID, orderID string, since time.Time) (int64, error) {
+	m.returnsAsked = append(m.returnsAsked, orderID+"@"+since.UTC().Format(time.RFC3339))
+	return m.returned[orderID], nil
 }
 
 // cancelRig is the token rig with both steps of a receipt's cancel: the money side (P) and the order's step (O, and P
@@ -481,6 +489,29 @@ func TestCancelReceipt_ReversesInOneBatch(t *testing.T) {
 	left, err := r.apps.ListLiveBySource(t.Context(), r.tid, rc.ID().String())
 	require.NoError(t, err)
 	require.Empty(t, left)
+}
+
+// An order_transfer receipt (the advance a cancelled order's money became) is cancelled only to undo a cheque of that
+// order the bank returned after the settlement: asked under P from the moment the settlement wrote it, none returned is
+// 409 order_transfer_not_returned and writes nothing; a return since lets the person cancel it.
+func TestCancelReceipt_ATransferIsCancelledOnlyAfterAReturn(t *testing.T) {
+	t.Parallel()
+	r := newCancelRig(t)
+	from := uuid.NewString()
+	written := now().Add(-time.Hour)
+	transfer, err := receipt.NewTransfer(receipt.TransferInput{ID: receipt.ID(uuid.NewString()), TenantID: r.tid, NumberSeq: 7,
+		CustomerLeadID: r.lead, FromOrderID: from, OrderNumber: "SO-0042", AmountPaise: 5_000, ReceivedOn: written, By: r.by, Now: written})
+	require.NoError(t, err)
+	require.NoError(t, r.receipts.Add(t.Context(), transfer))
+
+	err = r.cancelHandler().Handle(t.Context(), r.cancelCmd(transfer.ID(), ""))
+	require.ErrorIs(t, err, receipt.ErrTransferNotReturned)
+	require.False(t, r.receipt(t, transfer.ID()).IsCancelled())
+	require.Equal(t, []string{from + "@" + written.UTC().Format(time.RFC3339)}, r.money.returnsAsked, "since the settlement wrote it")
+
+	r.money.returned = map[string]int64{from: 2_000}
+	require.NoError(t, r.cancelHandler().Handle(t.Context(), r.cancelCmd(transfer.ID(), "")))
+	require.True(t, r.receipt(t, transfer.ID()).IsCancelled())
 }
 
 // An applied token cancelled: its application is reversed and the invoice owes it again; the money side moves no order.

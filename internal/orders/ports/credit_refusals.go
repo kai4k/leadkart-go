@@ -40,6 +40,7 @@ var creditRefusals = []creditRefusal{
 	{receipt.ErrAlreadyCancelled, http.StatusConflict, settlement.CodeAlreadyCancelled},
 	{receipt.ErrEarmarkPending, http.StatusConflict, errCodeReceiptTokenPending},
 	{receipt.ErrRefunded, http.StatusConflict, errCodeReceiptRefunded},
+	{receipt.ErrTransferNotReturned, http.StatusConflict, errCodeOrderTransferNotReturned},
 	{order.ErrNotAwaitingToken, http.StatusConflict, errCodeOrderNotAwaitingToken},
 	{order.ErrCancelled, http.StatusConflict, errCodeOrderNotAwaitingToken},
 	{command.ErrOrderChoiceNotAllowed, http.StatusConflict, errCodeOrderChoiceNotAllowed},

@@ -134,6 +134,14 @@ func (m *OrderMoney) GetReturnsAfterSettlement(ctx context.Context, tid tenant.I
 	return out, err
 }
 
+// ChequeReturnedSincePaise satisfies command.OrderMoneyReader: the cheque_return payments of the order recorded after
+// since (GetReturnsAfterSettlement's sum, through the order's payments index), in the caller's transaction. A
+// malformed id names no order: 0.
+func (m *OrderMoney) ChequeReturnedSincePaise(ctx context.Context, tid tenant.ID, orderID string, since time.Time) (int64, error) {
+	got, err := m.GetReturnsAfterSettlement(ctx, tid, orderID, since)
+	return got.ReturnedPaise, err
+}
+
 // IsTokenLive satisfies command.TokenLiveReader: whether the money a token_paid order names as its token still pays it,
 // in one statement by the ref's kind (IsReceiptTokenLive, IsChequeTokenLive). A malformed id names no money: false.
 // Joins the caller's transaction when there is one (the confirm's, under the customer's money lock).

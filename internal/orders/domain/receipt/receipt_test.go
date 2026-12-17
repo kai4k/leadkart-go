@@ -411,6 +411,20 @@ func TestReceipt_NewTransfer(t *testing.T) {
 	}
 }
 
+// An order_transfer receipt (a cancelled order's money kept as an advance) is cancelled only to undo a cheque of its
+// order the bank returned after the settlement (T10 ruling, the late bounce): with none returned since, the cancel
+// would take the advance away while the order's transfer_out stands, so it is refused. Any other receipt has no such
+// rule.
+func TestReceipt_CheckTransferCancel(t *testing.T) {
+	t.Parallel()
+	transfer, err := receipt.NewTransfer(receipt.TransferInput{ID: receipt.ID(newID()), TenantID: tenant.ID(newID()), NumberSeq: 12,
+		CustomerLeadID: newID(), FromOrderID: newID(), OrderNumber: "SO-0042", AmountPaise: 5000, ReceivedOn: now, By: membership.ID(newID()), Now: now})
+	require.NoError(t, err)
+	require.ErrorIs(t, transfer.CheckTransferCancel(0), receipt.ErrTransferNotReturned)
+	require.NoError(t, transfer.CheckTransferCancel(2000), "a cheque came back: the person undoes the transfer")
+	require.NoError(t, mustNew(t, nil).CheckTransferCancel(0), "not a transfer")
+}
+
 func TestFakeRepository_ReferencesAndEarmarks(t *testing.T) {
 	t.Parallel()
 	repo := receipttest.NewFakeRepository()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -139,6 +140,10 @@ func (fixedFacts) ListChequesInHandForOrder(context.Context, tenant.ID, string) 
 
 func (fixedFacts) PaymentReferenceTaken(context.Context, tenant.ID, string) (bool, error) {
 	return false, nil
+}
+
+func (fixedFacts) ChequeReturnedSincePaise(context.Context, tenant.ID, string, time.Time) (int64, error) {
+	return 0, nil
 }
 
 // Spec "Refunds": a refund on an order is capped, under the customer's money lock, at its invoice's credit not yet

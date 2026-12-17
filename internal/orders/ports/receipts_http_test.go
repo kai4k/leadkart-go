@@ -181,6 +181,7 @@ func TestMapCreditWrite_EveryRefusalIsTyped(t *testing.T) {
 		{"already cancelled", receipt.ErrAlreadyCancelled, 409, settlement.CodeAlreadyCancelled, ""},
 		{"token pending", receipt.ErrEarmarkPending, 409, "receipt_token_pending", ""},
 		{"refunded", receipt.ErrRefunded, 409, "receipt_refunded", ""},
+		{"transfer not returned", receipt.ErrTransferNotReturned, 409, "order_transfer_not_returned", ""},
 		{"not awaiting token", order.ErrNotAwaitingToken, 409, "order_not_awaiting_token", ""},
 		{"order cancelled", order.ErrCancelled, 409, "order_not_awaiting_token", ""},
 		{"order choice", command.ErrOrderChoiceNotAllowed, 409, "order_choice_not_allowed", ""},
@@ -272,6 +273,10 @@ func (noOrderMoney) ListChequesInHandForOrder(context.Context, tenant.ID, string
 
 func (noOrderMoney) PaymentReferenceTaken(context.Context, tenant.ID, string) (bool, error) {
 	return false, errors.New("unexpected reference read")
+}
+
+func (noOrderMoney) ChequeReturnedSincePaise(context.Context, tenant.ID, string, time.Time) (int64, error) {
+	return 0, errors.New("unexpected returns read")
 }
 
 // terms330 is a company on 30-day terms whose business day runs at UTC+05:30.

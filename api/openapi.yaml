@@ -7263,7 +7263,9 @@ paths:
         meanwhile) is 409 `order_choice_not_allowed`; cheques for the order still in hand or deposited 409
         `order_has_cheques_in_hand` with their list. Refusals: 404 `receipt_not_found` (not there, or outside the caller's
         lead scope, before any 409/422); 409 `already_cancelled`, `receipt_token_pending` (it still waits for its order's
-        answer), `receipt_refunded` (money was refunded from it), `payment_duplicate_reference` (the refund's reference),
+        answer), `receipt_refunded` (money was refunded from it), `order_transfer_not_returned` (an `order_transfer`
+        receipt, the advance a cancelled order's money became, is cancelled only to undo a cheque of that order the bank
+        returned after the settlement; none has), `payment_duplicate_reference` (the refund's reference),
         `receivable_opening`. The scope probe answers before any check of the body but its JSON (a malformed
         `refund.refunded_on`, 400 `invalid_date`, included). Answers 200 the
         receipt as its GET to a holder of `orders.payments.read` who sees it, else 204. Gate `orders.payments.record`.
@@ -7290,7 +7292,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`already_cancelled`, `receipt_token_pending`, `receipt_refunded`, `order_choice_not_allowed`, `order_has_cheques_in_hand` (the body then also carries `cheques`: `[{id, number, amount_paise, status}]`, as the order cancel's), `payment_duplicate_reference`, `receivable_opening`"
+          description: "`already_cancelled`, `receipt_token_pending`, `receipt_refunded`, `order_transfer_not_returned`, `order_choice_not_allowed`, `order_has_cheques_in_hand` (the body then also carries `cheques`: `[{id, number, amount_paise, status}]`, as the order cancel's), `payment_duplicate_reference`, `receivable_opening`"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }

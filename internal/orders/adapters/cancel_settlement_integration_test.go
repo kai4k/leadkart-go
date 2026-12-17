@@ -663,6 +663,10 @@ func TestSettleOrderCancellation_AChequeReturnedAfterAKeepIsShownWithItsTransfer
 		}
 	}
 	require.NotEmpty(t, transfer)
+	undo := command.CancelReceiptCommand{TenantID: b.tid, By: b.actor, Author: creditapplication.Author{MembershipID: b.actor},
+		ReceiptID: receipt.ID(transfer), Reason: "the cheque came back", CanRefund: true}
+	require.ErrorIs(t, b.cancelReceipt(b.tx).Handle(b.ctx, undo), receipt.ErrTransferNotReturned,
+		"nothing came back: the cancel would take the advance away while the transfer_out stands")
 
 	b.bounceCleared(id)
 	require.Equal(t, map[payment.Kind]int64{payment.KindFull: 5_000, payment.KindTransferOut: 5_000, payment.KindChequeReturn: 5_000}, b.paymentsOf(o),
@@ -671,6 +675,9 @@ func TestSettleOrderCancellation_AChequeReturnedAfterAKeepIsShownWithItsTransfer
 	got := b.cancellationOf(o)
 	require.EqualValues(t, 5_000, got.ReturnedAfterSettlementPaise)
 	require.Equal(t, transfer, got.TransferReceiptID)
+
+	require.NoError(t, b.cancelReceipt(b.tx).Handle(b.ctx, undo), "the person undoes the transfer the return left unfunded")
+	require.Empty(t, b.cancellationOf(o).TransferReceiptID, "no transfer stands")
 }
 
 // The late bounce after a refund settlement: the return is shown; no receipt is named (the refund kept no advance).

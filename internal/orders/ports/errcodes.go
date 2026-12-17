@@ -116,6 +116,9 @@ const (
 	errCodeReceiptTokenPending = "receipt_token_pending"
 	// errCodeReceiptRefunded: the receipt has money refunded, so it cannot be cancelled (409).
 	errCodeReceiptRefunded = "receipt_refunded"
+	// errCodeOrderTransferNotReturned: an order_transfer receipt is cancelled only to undo a cheque of its order the bank
+	// returned after the settlement, and none has (409).
+	errCodeOrderTransferNotReturned = "order_transfer_not_returned"
 	// errCodeOrderChoiceNotAllowed: the receipt's order does not offer that choice (as it stands now) (409).
 	errCodeOrderChoiceNotAllowed = "order_choice_not_allowed"
 	// errCodeDateInFuture: a receipt, application or refund dated after the company's business day (422, on its field).
