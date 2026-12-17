@@ -76,20 +76,27 @@ func PartyDigest(s PartyState) [8]byte {
 // (lower-case, hyphenated, 36 characters) so that ParseFingerprint's keys equal the
 // caller's own ids; any other id, or two parties with one id, is ErrInvalidPartyID.
 func Fingerprint(parties []PartyState) (string, error) {
-	recs := make([][recordLen]byte, 0, len(parties))
-	seen := make(map[string]struct{}, len(parties))
+	digests := make(map[string][8]byte, len(parties))
 	for _, p := range parties {
-		id, ok := partyKey(p.PartyID)
-		if !ok {
-			return "", fmt.Errorf("%w: %q", ErrInvalidPartyID, p.PartyID)
-		}
-		if _, dup := seen[p.PartyID]; dup {
+		if _, dup := digests[p.PartyID]; dup {
 			return "", fmt.Errorf("%w: duplicate %q", ErrInvalidPartyID, p.PartyID)
 		}
-		seen[p.PartyID] = struct{}{}
+		digests[p.PartyID] = PartyDigest(p)
+	}
+	return FingerprintOfDigests(digests)
+}
+
+// FingerprintOfDigests is a [Fingerprint] of parties whose digests are already known: the reduced fingerprint of a
+// confirm that did not reach every party carries the digests the person saw, not new ones. The same id rule applies.
+func FingerprintOfDigests(digests map[string][8]byte) (string, error) {
+	recs := make([][recordLen]byte, 0, len(digests))
+	for id, d := range digests {
+		key, ok := partyKey(id)
+		if !ok {
+			return "", fmt.Errorf("%w: %q", ErrInvalidPartyID, id)
+		}
 		var r [recordLen]byte
-		d := PartyDigest(p)
-		copy(r[:16], id[:])
+		copy(r[:16], key[:])
 		copy(r[16:], d[:])
 		recs = append(recs, r)
 	}

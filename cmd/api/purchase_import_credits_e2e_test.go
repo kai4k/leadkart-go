@@ -15,11 +15,13 @@ package main
 
 import (
 	"net/http"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -31,6 +33,7 @@ import (
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 )
 
@@ -281,5 +284,104 @@ func TestE2E_PurchaseImportCredits_ARacingPaymentNeverOverdrawsTheCredit(t *test
 	}
 	if owes := r.openingOwes(t, ids["ADV-1"]); owes < -1000 || owes > 0 {
 		t.Fatalf("the credit stands at %d, want within -1000..0", owes)
+	}
+}
+
+// seedBigImport posts one import of n suppliers: per supplier an on-account payment of 10.00 and two bills of 6.00. The
+// suppliers are real; the openings are written as the schema owner (the confirm, not the import, is under test).
+func (r purchaseRig) seedBigImport(t *testing.T, importID string, n int) {
+	t.Helper()
+	tid := tenant.ID(r.reg.TenantID)
+	repo := purchaseadapters.NewSupplierRepository(r.f.Pool, pg.NewTransactor(r.f.Pool))
+	sup := make([]string, n)
+	for i := range sup {
+		s, err := supplier.New(supplier.NewInput{ID: supplier.ID(uuid.NewString()), TenantID: tid, Actor: membership.ID(r.reg.MembershipID),
+			Details: supplier.Details{Name: "Carton Co " + strconv.Itoa(i), Kind: supplier.KindPacking, StateCode: "29", PaymentTermsDays: 30}, Now: time.Now().UTC()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.Add(t.Context(), s); err != nil {
+			t.Fatalf("add supplier %d: %v", i, err)
+		}
+		sup[i] = s.ID().String()
+	}
+	ownerDo(t, r.f.Pool, func(conn *pgx.Conn) error {
+		_, err := conn.Exec(t.Context(), `INSERT INTO purchase.opening_payables (id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days,
+		        open_paise, paid_paise, outstanding_paise, import_id, version, created_at, created_by_membership_id, updated_at)
+		   SELECT md5($1::text || 'op' || s.g)::uuid, $1::uuid, ($5::uuid[])[s.j + 1],
+		          CASE WHEN s.m = 0 THEN 'on_account' ELSE 'bill' END, CASE WHEN s.m = 0 THEN 'OA-' ELSE 'B-' END || s.g,
+		          current_date - 200 + s.m, current_date - 200 + s.m + CASE WHEN s.m = 0 THEN 0 ELSE 30 END, CASE WHEN s.m = 0 THEN 0 ELSE 30 END,
+		          CASE WHEN s.m = 0 THEN -1000 ELSE 600 END, 0, CASE WHEN s.m = 0 THEN -1000 ELSE 600 END, $2::uuid, 0, now(), $4::uuid, now()
+		   FROM (SELECT g, g % 3 AS m, g / 3 AS j FROM generate_series(0, $3::int * 3 - 1) g) s`, r.reg.TenantID, importID, n, r.reg.MembershipID, sup)
+		return err
+	})
+}
+
+// A big import is confirmed in as many answers as its time budget needs, each applying exactly what the person saw:
+// following next_fingerprint until nothing remains applies every supplier once. The durations are logged.
+func TestE2E_PurchaseImportCredits_ABigImportConfirmsToTheEnd(t *testing.T) {
+	const suppliers = 327
+	r := newPurchaseRig(t)
+	importID := uuid.NewString()
+	r.seedBigImport(t, importID, suppliers)
+
+	start := time.Now()
+	fp := r.importPreview(t, importID).Fingerprint
+	t.Logf("preview of %d suppliers: %s", suppliers, time.Since(start).Round(time.Millisecond))
+	applied, answers := 0, 0
+	for fp != "" {
+		start = time.Now()
+		x := r.importConfirm(t, r.tok, importID, uuid.NewString(), fp)
+		r.f.wantStatus(t, "confirm", x, http.StatusOK)
+		res := decodeInto[purchaseports.ApplyImportCreditsResponse](t, x.body)
+		t.Logf("confirm %d: applied %d, remaining %d in %s", answers+1, res.AppliedParties, res.RemainingParties, time.Since(start).Round(time.Millisecond))
+		if len(res.Skipped) != 0 || res.AppliedParties+res.RemainingParties == 0 {
+			t.Fatalf("confirm applied %d, remaining %d, skipped %d, want progress and nobody skipped", res.AppliedParties, res.RemainingParties, len(res.Skipped))
+		}
+		applied += res.AppliedParties
+		fp = res.NextFingerprint
+		if answers++; answers > suppliers {
+			t.Fatal("the confirms made no progress")
+		}
+	}
+	if applied != suppliers {
+		t.Fatalf("applied %d suppliers over %d answers, want %d", applied, answers, suppliers)
+	}
+	if n := r.applicationRows(t); n != suppliers*2 {
+		t.Fatalf("applications = %d, want %d", n, suppliers*2)
+	}
+}
+
+// I3 on a real database: one credit of 101.00 against 101 bills of 1.00 is applied, never skipped.
+func TestE2E_PurchaseImportCredits_ACreditAgainst101BillsIsApplied(t *testing.T) {
+	r := newPurchaseRig(t)
+	importID := uuid.NewString()
+	tid := tenant.ID(r.reg.TenantID)
+	var os []*openingpayable.OpeningPayable
+	add := func(kind openingpayable.Kind, number string, open int64) {
+		o, err := openingpayable.New(openingpayable.NewInput{ID: openingpayable.ID(uuid.NewString()), TenantID: tid, SupplierID: r.supplierID, Kind: kind,
+			Number: number, BillDate: purchaseDay().AddDate(0, -2, 0), TermsDays: 30, OpenPaise: open, ImportID: importID,
+			Actor: membership.ID(r.reg.MembershipID), Now: time.Now().UTC()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		os = append(os, o)
+	}
+	add(openingpayable.KindDifference, "", -101)
+	for i := 0; i < 101; i++ {
+		add(openingpayable.KindBill, "B-"+strconv.Itoa(1000+i), 1)
+	}
+	if err := purchaseadapters.NewOpeningPayableRepository(r.f.Pool, pg.NewTransactor(r.f.Pool)).AddMany(t.Context(), tid, os); err != nil {
+		t.Fatal(err)
+	}
+	fp := r.importPreview(t, importID).Fingerprint
+	x := r.importConfirm(t, r.tok, importID, uuid.NewString(), fp)
+	r.f.wantStatus(t, "confirm", x, http.StatusOK)
+	res := decodeInto[purchaseports.ApplyImportCreditsResponse](t, x.body)
+	if res.AppliedParties != 1 || res.Applications != 101 || res.AmountPaise != 101 || len(res.Skipped) != 0 {
+		t.Fatalf("confirm = %s, want the supplier applied with 101 entries", x.body)
+	}
+	if n := r.applicationRows(t); n != 101 {
+		t.Fatalf("applications = %d, want 101", n)
 	}
 }

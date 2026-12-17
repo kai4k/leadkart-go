@@ -165,7 +165,8 @@ func seedImportGate(t *testing.T, seed string) (*pgx.Conn, string) {
 }
 
 // The import's reads walk their own index to the import's rows under a custom and a generic plan: ImportCreditDocuments
-// idx_orders_opening_receivables_import, fixing the company and the import, in the order it answers (no Sort), then
+// idx_orders_opening_receivables_import, fixing the company and the import, with no Sort (the statement has no ORDER BY:
+// the caller groups what it reads), then
 // each opening's receivable by the projection's key; ImportPartyCreditDocuments the customer's own index
 // (idx_orders_opening_receivables_customer), never the import. No Seq Scan.
 func TestImportCreditDocuments_UsesTheImportIndexUnderCustomAndGenericPlans(t *testing.T) {

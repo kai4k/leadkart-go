@@ -62,9 +62,10 @@ type PartyProposal struct {
 	Lines           []ProposalLine
 }
 
-// Proposal is the preview of one import: Fingerprint covers every party read (also those that propose nothing), the
-// totals count what the lines touch, CreditLeftPaise is the import's credit that stays on account after the proposal
-// (every party), and Parties holds the parties with at least one line, by party id.
+// Proposal is the preview of one import: Fingerprint covers the parties that have a line (and only those: a party that
+// proposes nothing is not part of what a person confirms), the totals count what the lines touch, CreditLeftPaise is
+// the import's credit that stays on account after the proposal (every party), and Parties holds the parties with at
+// least one line, by party id.
 type Proposal struct {
 	Fingerprint     string
 	Credits         int // credits that at least one line draws on
@@ -74,26 +75,52 @@ type Proposal struct {
 	Parties         []PartyProposal
 }
 
-// ProposeImport proposes, party by party, the import's credits oldest first, and fingerprints the state it read.
-// ErrInvalidPartyID when a party id is not a canonical UUID.
-func ProposeImport(docs []ImportDocument) (Proposal, error) {
-	states := PartyStatesOf(docs)
-	fp, err := Fingerprint(states)
-	if err != nil {
-		return Proposal{}, err
-	}
-	labels := make(map[string]ImportDocument, len(docs))
+// OnOrBefore keeps the documents dated (bill date) on or before the company's business day: a later document can
+// never be applied (an application is dated the later of its credit's and its bill's date and never after the
+// business day), so no proposal reads it. The input is not changed.
+func OnOrBefore(docs []ImportDocument, today time.Time) (kept []ImportDocument) {
+	kept = make([]ImportDocument, 0, len(docs))
 	for _, d := range docs {
+		if !d.BillDate.After(today) {
+			kept = append(kept, d)
+		}
+	}
+	return kept
+}
+
+// ProposeImport proposes, party by party, the import's credits oldest first, and fingerprints the state it read of the
+// parties that have a line. Documents dated after today (the company's business day) are left out ([OnOrBefore]); their
+// credit counts in the credit left. ErrInvalidPartyID when a party id is not a canonical UUID.
+func ProposeImport(docs []ImportDocument, today time.Time) (Proposal, error) {
+	kept := OnOrBefore(docs, today)
+	futureCredit := map[string]int64{} // credit dated after today, by party: it stays on account
+	var futureTotal int64
+	if len(kept) != len(docs) {
+		inKept := make(map[string]struct{}, len(kept))
+		for _, d := range kept {
+			inKept[d.ID] = struct{}{}
+		}
+		for _, d := range docs {
+			if _, ok := inKept[d.ID]; !ok && d.OutstandingPaise < 0 {
+				futureCredit[d.PartyID] -= d.OutstandingPaise
+				futureTotal -= d.OutstandingPaise
+			}
+		}
+	}
+	labels := make(map[string]ImportDocument, len(kept))
+	for _, d := range kept {
 		labels[d.ID] = d
 	}
-	p := Proposal{Fingerprint: fp, Parties: []PartyProposal{}}
-	for _, s := range states {
+	p := Proposal{Parties: []PartyProposal{}, CreditLeftPaise: futureTotal}
+	var proposing []PartyState
+	for _, s := range PartyStatesOf(kept) {
 		lines, left := ProposeParty(s)
 		p.CreditLeftPaise += left
 		if len(lines) == 0 {
 			continue
 		}
-		pp := PartyProposal{PartyID: s.PartyID, CreditLeftPaise: left, Lines: make([]ProposalLine, 0, len(lines))}
+		proposing = append(proposing, s)
+		pp := PartyProposal{PartyID: s.PartyID, CreditLeftPaise: left + futureCredit[s.PartyID], Lines: make([]ProposalLine, 0, len(lines))}
 		sources, targets := map[string]bool{}, map[string]bool{}
 		for _, l := range lines {
 			src, dst := labels[l.SourceID], labels[l.TargetID]
@@ -107,6 +134,11 @@ func ProposeImport(docs []ImportDocument) (Proposal, error) {
 		p.AmountPaise += pp.AmountPaise
 		p.Parties = append(p.Parties, pp)
 	}
+	fp, err := Fingerprint(proposing)
+	if err != nil {
+		return Proposal{}, err
+	}
+	p.Fingerprint = fp
 	return p, nil
 }
 

@@ -66,16 +66,17 @@ type ImportCreditPreview struct {
 // ImportCreditPreviewHandler proposes an import's credits applied oldest first for every customer, from one unlocked
 // read of the import's openings (the confirm re-reads each customer under its money lock).
 type ImportCreditPreviewHandler struct {
+	today     BusinessDay
 	imports   creditapplication.ImportReader
 	customers customerNames
 }
 
 // NewImportCreditPreviewHandler wires the handler; WithCustomers names the customers.
-func NewImportCreditPreviewHandler(imports creditapplication.ImportReader, opts ...Option) ImportCreditPreviewHandler {
-	if imports == nil {
-		panic("query: NewImportCreditPreviewHandler needs the import reader")
+func NewImportCreditPreviewHandler(imports creditapplication.ImportReader, today BusinessDay, opts ...Option) ImportCreditPreviewHandler {
+	if imports == nil || today == nil {
+		panic("query: NewImportCreditPreviewHandler needs the import reader and the business day")
 	}
-	return ImportCreditPreviewHandler{imports: imports, customers: customerNames{newSettings(opts).customers}}
+	return ImportCreditPreviewHandler{imports: imports, today: today, customers: customerNames{newSettings(opts).customers}}
 }
 
 // Handle answers the preview; [settlement.ErrImportNotFound] when the company has no opening of the import.
@@ -90,7 +91,11 @@ func (h ImportCreditPreviewHandler) Handle(ctx context.Context, q ImportCreditPr
 	if q.RestrictLeads {
 		docs = settlement.InParties(docs, q.LeadIDs)
 	}
-	p, err := settlement.ProposeImport(docs)
+	today, err := h.today(ctx, q.TenantID)
+	if err != nil {
+		return ImportCreditPreview{}, fmt.Errorf("orders import_credit_preview: the business day: %w", err)
+	}
+	p, err := settlement.ProposeImport(docs, today)
 	if err != nil {
 		return ImportCreditPreview{}, fmt.Errorf("orders import_credit_preview: %w", err)
 	}
@@ -111,3 +116,7 @@ func (h ImportCreditPreviewHandler) Handle(ctx context.Context, q ImportCreditPr
 	}
 	return out, nil
 }
+
+// BusinessDay is the company's business day: documents dated after it are left out of a proposal (they can never be
+// applied), exactly as the confirm leaves them out.
+type BusinessDay func(ctx context.Context, tenantID tenant.ID) (time.Time, error)

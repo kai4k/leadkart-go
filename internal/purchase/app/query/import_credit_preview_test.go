@@ -51,7 +51,7 @@ func pday(s string) time.Time {
 func previewOf(t *testing.T, docs importDocs) (query.ImportCreditPreview, error) {
 	t.Helper()
 	h := query.NewImportCreditPreviewHandler(docs, suppliersNamed{supA: "Cipla Depot", supB: "Sun Traders"})
-	return h.Handle(t.Context(), query.ImportCreditPreviewQuery{TenantID: tenant.ID("0190a000-0000-7000-8000-0000000000ff"), ImportID: supA})
+	return h.Handle(t.Context(), query.ImportCreditPreviewQuery{TenantID: tenant.ID("0190a000-0000-7000-8000-0000000000ff"), ImportID: supA, Today: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)})
 }
 
 func TestPurchaseImportCreditPreview_ProposesPerSupplier(t *testing.T) {
@@ -83,4 +83,19 @@ func TestPurchaseImportCreditPreview_UnknownImport(t *testing.T) {
 	t.Parallel()
 	_, err := previewOf(t, importDocs{err: settlement.ErrImportNotFound})
 	require.ErrorIs(t, err, settlement.ErrImportNotFound)
+}
+
+// A document dated after the business day is left out of the proposal and its credit counts as left.
+func TestPurchaseImportCreditPreview_ADocumentAfterTheBusinessDayIsLeftOut(t *testing.T) {
+	t.Parallel()
+	docs := []settlement.ImportDocument{
+		{PartyID: supA, ID: "c1", Number: "ADV", BillDate: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), OutstandingPaise: -1000},
+		{PartyID: supA, ID: "b1", Number: "B-1", MayTakeCredit: true, BillDate: time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC), DueOn: time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC), OutstandingPaise: 600},
+	}
+	h := query.NewImportCreditPreviewHandler(importDocs{docs: docs}, suppliersNamed{})
+	got, err := h.Handle(t.Context(), query.ImportCreditPreviewQuery{TenantID: tenant.ID("0190a000-0000-7000-8000-0000000000ff"), ImportID: supA,
+		Today: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)})
+	require.NoError(t, err)
+	require.Empty(t, got.Parties)
+	require.Equal(t, query.PreviewTotals{CreditLeftPaise: 1000}, got.Totals)
 }

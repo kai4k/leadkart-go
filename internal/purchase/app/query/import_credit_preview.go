@@ -15,6 +15,8 @@ import (
 type ImportCreditPreviewQuery struct {
 	TenantID tenant.ID
 	ImportID string
+	// Today is the company's business day: documents dated after it are left out of the proposal, as the confirm leaves them out.
+	Today time.Time
 }
 
 // PreviewTotals are the totals of a preview (apply credit 3).
@@ -75,7 +77,7 @@ func (h ImportCreditPreviewHandler) Handle(ctx context.Context, q ImportCreditPr
 	if err != nil {
 		return ImportCreditPreview{}, fmt.Errorf("purchase import_credit_preview: %w", err)
 	}
-	p, err := settlement.ProposeImport(docs)
+	p, err := settlement.ProposeImport(docs, q.Today)
 	if err != nil {
 		return ImportCreditPreview{}, fmt.Errorf("purchase import_credit_preview: %w", err)
 	}

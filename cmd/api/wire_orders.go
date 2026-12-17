@@ -8,9 +8,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"go.opentelemetry.io/otel"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
@@ -102,6 +104,14 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 	importCredits := ordersadapters.NewImportCredits(pool, tx)
 	newReceiptID := func() receipt.ID { return receipt.ID(ids.NewV7().String()) }
 	newCreditApplicationID := func() creditapplication.ID { return creditapplication.ID(ids.NewV7().String()) }
+	// the company's business day, as the ordinary apply reads it: the preview leaves out what the confirm cannot apply
+	importBusinessDay := func(ctx context.Context, tid tenant.ID) (time.Time, error) {
+		_, offset, err := policyReplica.InvoiceTerms(ctx, tid)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("read the business day: %w", err)
+		}
+		return expiry.BusinessDay(now(), offset), nil
+	}
 	applyCredit := orderscommand.NewApplyCreditHandler(tx, customerAccounts, receipts, creditApplications, creditBalances, policyReplica, now, newCreditApplicationID)
 	// apply credit plan 2 T9: the money a cancel frees, advance refunds
 	orderMoney := ordersadapters.NewOrderMoney(pool, tx)
@@ -226,7 +236,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			CreditDocumentsScope:     ordersquery.NewCreditDocumentsScopeHandler(receipts, creditBalances, leadAssignments),
 			ListCreditApplications:   ordersquery.NewListCreditApplicationsHandler(creditReader, receipts, creditBalances, leadAssignments),
 			GetCustomerCredits:       ordersquery.NewGetCustomerCreditsHandler(creditReader, leadAssignments, businessDay),
-			ImportCreditPreview:      ordersquery.NewImportCreditPreviewHandler(importCredits, customers),
+			ImportCreditPreview:      ordersquery.NewImportCreditPreviewHandler(importCredits, importBusinessDay, customers),
 			ListWriteOffsByOrder:     ordersquery.NewListWriteOffsByOrderHandler(orders, writeOffs, leadAssignments),
 			GetTargets:               ordersquery.NewGetTargetsHandler(targetReader, people, products, policyReplica, now),
 			GetTargetHistory:         ordersquery.NewGetTargetHistoryHandler(targetReader, people, products),

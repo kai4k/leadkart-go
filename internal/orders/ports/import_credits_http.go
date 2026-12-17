@@ -129,6 +129,9 @@ type ApplyImportCreditsResponse struct {
 	Applications   int                      `json:"applications"`
 	AmountPaise    int64                    `json:"amount_paise"`
 	Skipped        []ImportCreditSkippedDto `json:"skipped"`
+	// RemainingParties and NextFingerprint are set when the run used its time budget: confirm again with NextFingerprint.
+	RemainingParties int    `json:"remaining_parties,omitempty"`
+	NextFingerprint  string `json:"next_fingerprint,omitempty"`
 }
 
 // ImportCreditSkippedDto is a customer the confirm left alone; reason is changed or failed.
@@ -182,7 +185,7 @@ func handleApplyImportCredits(log *slog.Logger, a app.Application) http.Handler 
 			return
 		}
 		out := ApplyImportCreditsResponse{AppliedParties: res.AppliedParties, Applications: res.Applications, AmountPaise: res.AmountPaise,
-			Skipped: make([]ImportCreditSkippedDto, 0, len(res.Skipped))}
+			Skipped: make([]ImportCreditSkippedDto, 0, len(res.Skipped)), RemainingParties: res.Remaining, NextFingerprint: res.NextFingerprint}
 		for _, s := range res.Skipped {
 			out.Skipped = append(out.Skipped, ImportCreditSkippedDto(s))
 		}

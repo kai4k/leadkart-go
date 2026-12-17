@@ -64,6 +64,9 @@ type ApplyImportCreditsResponse struct {
 	Applications   int                      `json:"applications"`
 	AmountPaise    int64                    `json:"amount_paise"`
 	Skipped        []ImportCreditSkippedDto `json:"skipped"`
+	// RemainingParties and NextFingerprint are set when the run used its time budget: confirm again with NextFingerprint.
+	RemainingParties int    `json:"remaining_parties,omitempty"`
+	NextFingerprint  string `json:"next_fingerprint,omitempty"`
 }
 
 // ImportCreditSkippedDto is a supplier the confirm left alone; reason is changed or failed.
@@ -95,7 +98,7 @@ func (s server) importCreditPreview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	v, err := s.a.Queries.ImportCreditPreview.Handle(r.Context(), query.ImportCreditPreviewQuery{TenantID: tid, ImportID: importID})
+	v, err := s.a.Queries.ImportCreditPreview.Handle(r.Context(), query.ImportCreditPreviewQuery{TenantID: tid, ImportID: importID, Today: company.BusinessDay(s.a.Now())})
 	if err != nil {
 		s.fail(w, r, err, "import credit preview")
 		return
@@ -144,7 +147,7 @@ func (s server) applyImportCredits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := ApplyImportCreditsResponse{AppliedParties: res.AppliedParties, Applications: res.Applications, AmountPaise: res.AmountPaise,
-		Skipped: make([]ImportCreditSkippedDto, 0, len(res.Skipped))}
+		Skipped: make([]ImportCreditSkippedDto, 0, len(res.Skipped)), RemainingParties: res.Remaining, NextFingerprint: res.NextFingerprint}
 	for _, sk := range res.Skipped {
 		out.Skipped = append(out.Skipped, ImportCreditSkippedDto(sk))
 	}

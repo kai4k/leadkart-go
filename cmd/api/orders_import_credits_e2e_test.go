@@ -13,15 +13,25 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
+	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
@@ -272,5 +282,163 @@ func TestE2E_OrdersImportCredits_ARacingReceiptNeverOverdrawsTheCredit(t *testin
 	if n := ownerCount(t, w.f.Pool, `SELECT count(*) FROM orders.receivables WHERE tenant_id = $1 AND document_kind = 'opening' AND outstanding_paise < -1000`,
 		w.owner.TenantID); n != 0 {
 		t.Fatalf("an opening credit holds more than the import's 1,000")
+	}
+}
+
+// addCustomer lands a second imported customer of the world, assigned to the member, under the import key.
+func (w *openingReceivablesWorld) addCustomer(t *testing.T, key, assignee string) string {
+	t.Helper()
+	lead := w.f.seedLeadAssignedTo(t, w.owner.TenantID, assignee)
+	origin, err := bulkimport.NewOrigin(uuid.New(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thirty := 30
+	account, err := customeraccount.NewImported(tenant.ID(w.owner.TenantID), lead, &thirty, nil, origin, membership.ID(w.owner.MembershipID), uuid.Nil, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ordersadapters.NewCustomerAccountRepository(w.f.Pool, pg.NewTransactor(w.f.Pool)).
+		AddMany(t.Context(), tenant.ID(w.owner.TenantID), []*customeraccount.Account{account}); err != nil {
+		t.Fatalf("land the customer account: %v", err)
+	}
+	return lead
+}
+
+// M6: the caller's lead scope over HTTP. A sales member who sees only their own customers is proposed only those, and
+// confirming the owner's fingerprint (which covers every customer) applies only theirs, listing nobody else.
+func TestE2E_OrdersImportCredits_LeadScopeOverHTTP(t *testing.T) {
+	w := newOpeningReceivablesWorld(t, "imscope")
+	owner := w.owner
+	p := permission.IdentityPermissions.Orders
+	rep := w.f.createMember(t, owner, "rep")
+	w.f.assignRole(t, owner.AccessToken, rep.membershipID, w.f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
+	w.f.grantOverrides(t, owner.AccessToken, rep.membershipID, []string{p.Payments.Record, p.Payments.Read}, nil)
+	repTok := w.f.loginToken(t, rep.email, rep.password)
+	mine := w.addCustomer(t, "C2", rep.membershipID)
+
+	importID := uuid.New()
+	w.commit(t, importID,
+		orderscommand.ImportOpeningReceivableRow{Key: "C1|OLD-1", PartyKey: "C1", BillNumber: "OLD-1", BillDate: "2026-04-01", OpenAmount: "6"},
+		orderscommand.ImportOpeningReceivableRow{Key: "C1#difference", PartyKey: "C1", Entry: "Opening difference", BillDate: "2026-06-01", OpenAmount: "-10"},
+		orderscommand.ImportOpeningReceivableRow{Key: "C2|OLD-2", PartyKey: "C2", BillNumber: "OLD-2", BillDate: "2026-04-01", OpenAmount: "7"},
+		orderscommand.ImportOpeningReceivableRow{Key: "C2#difference", PartyKey: "C2", Entry: "Opening difference", BillDate: "2026-06-01", OpenAmount: "-5"})
+
+	all := previewFingerprint(t, w, owner.AccessToken, importID)
+	r := w.f.authedJSON(t, http.MethodGet, importCreditsPreviewPath(importID), repTok, nil)
+	w.f.wantStatus(t, "the rep's preview", r, http.StatusOK)
+	got := decodeInto[ordersports.ImportCreditPreviewDto](t, r.body)
+	if len(got.Parties) != 1 || got.Parties[0].PartyID != mine || got.Totals.Parties != 1 || got.Fingerprint == all {
+		t.Fatalf("the rep's preview = %s, want their own customer alone on a fingerprint of their own", r.body)
+	}
+
+	// the owner's fingerprint covers both customers; the rep's confirm reaches theirs only
+	r = w.confirm(t, repTok, importID, uuid.NewString(), all)
+	w.f.wantStatus(t, "the rep's confirm", r, http.StatusOK)
+	res := decodeInto[ordersports.ApplyImportCreditsResponse](t, r.body)
+	if res.AppliedParties != 1 || len(res.Skipped) != 0 || res.RemainingParties != 0 {
+		t.Fatalf("the rep's confirm = %s, want their customer applied and nobody else listed", r.body)
+	}
+	if n := w.openingOwes(t, owner.AccessToken, "OLD-1"); n != 600 {
+		t.Fatalf("the other customer's bill owes %d, want 600 untouched", n)
+	}
+	if n := w.openingOwes(t, owner.AccessToken, "OLD-2"); n != 200 {
+		t.Fatalf("the rep's customer's bill owes %d, want 200", n)
+	}
+}
+
+// seedBigImport posts one import of n customers as the schema owner (foreign keys off: the confirm, not the import, is
+// under test): per customer an on-account credit of 10.00 and two bills of 6.00, with their receivables.
+func (w *openingReceivablesWorld) seedBigImport(t *testing.T, importID uuid.UUID, n int) {
+	t.Helper()
+	ownerDo(t, w.f.Pool, func(conn *pgx.Conn) error {
+		return w.seedBig(t, conn, importID, n)
+	})
+}
+
+func (w *openingReceivablesWorld) seedBig(t *testing.T, conn *pgx.Conn, importID uuid.UUID, n int) error {
+	t.Helper()
+	if _, err := conn.Exec(t.Context(), `SET session_replication_role = replica`); err != nil {
+		return err
+	}
+	const rows = `(SELECT g, g % 3 AS m, g / 3 AS j FROM generate_series(0, $3::int * 3 - 1) g) s`
+	for _, stmt := range []string{
+		`INSERT INTO orders.opening_receivables (id, tenant_id, customer_lead_id, kind, number, bill_date, due_on, terms_days, open_paise, import_id,
+		        created_at, created_by_membership_id)
+		   SELECT md5($1::text || 'op' || s.g)::uuid, $1::uuid, md5($1::text || 'c' || s.j)::uuid,
+		          CASE WHEN s.m = 0 THEN 'on_account' ELSE 'bill' END, CASE WHEN s.m = 0 THEN 'OA-' ELSE 'B-' END || s.g,
+		          current_date - 200 + s.m, current_date - 200 + s.m + CASE WHEN s.m = 0 THEN 0 ELSE 30 END, CASE WHEN s.m = 0 THEN 0 ELSE 30 END,
+		          CASE WHEN s.m = 0 THEN -1000 ELSE 600 END, $2::uuid, now(), $4::uuid
+		   FROM ` + rows,
+		`INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise,
+		        credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
+		   SELECT $1::uuid, md5($1::text || 'op' || s.g)::uuid, md5($1::text || 'c' || s.j)::uuid,
+		          CASE WHEN s.m = 0 THEN 'OA-' ELSE 'B-' END || s.g, now(), CASE WHEN s.m = 0 THEN -1000 ELSE 600 END, 0, 0,
+		          CASE WHEN s.m = 0 THEN -1000 ELSE 600 END, now(), $4::uuid, current_date - 170 + s.m
+		   FROM ` + rows + ` WHERE $2::uuid IS NOT NULL`,
+	} {
+		if _, err := conn.Exec(t.Context(), stmt, w.owner.TenantID, importID, n, w.owner.MembershipID); err != nil {
+			return fmt.Errorf("seed the import: %w", err)
+		}
+	}
+	return nil
+}
+
+// A big import is confirmed in as many answers as its time budget needs, each applying exactly what the person saw:
+// following next_fingerprint until nothing remains applies every customer once. The durations are logged.
+func TestE2E_OrdersImportCredits_ABigImportConfirmsToTheEnd(t *testing.T) {
+	const customers = 612
+	w := newOpeningReceivablesWorld(t, "imbig")
+	tok := w.owner.AccessToken
+	importID := uuid.New()
+	w.seedBigImport(t, importID, customers)
+
+	start := time.Now()
+	fp := previewFingerprint(t, w, tok, importID)
+	t.Logf("preview of %d customers: %s", customers, time.Since(start).Round(time.Millisecond))
+	applied, answers := 0, 0
+	for fp != "" {
+		start = time.Now()
+		r := w.confirm(t, tok, importID, uuid.NewString(), fp)
+		w.f.wantStatus(t, "confirm", r, http.StatusOK)
+		res := decodeInto[ordersports.ApplyImportCreditsResponse](t, r.body)
+		t.Logf("confirm %d: applied %d, remaining %d in %s", answers+1, res.AppliedParties, res.RemainingParties, time.Since(start).Round(time.Millisecond))
+		if len(res.Skipped) != 0 || res.AppliedParties+res.RemainingParties == 0 {
+			t.Fatalf("confirm applied %d, remaining %d, skipped %d, want progress and nobody skipped", res.AppliedParties, res.RemainingParties, len(res.Skipped))
+		}
+		applied += res.AppliedParties
+		fp = res.NextFingerprint
+		if answers++; answers > customers {
+			t.Fatal("the confirms made no progress")
+		}
+	}
+	if applied != customers {
+		t.Fatalf("applied %d customers over %d answers, want %d", applied, answers, customers)
+	}
+	if n := w.applications(t); n != customers*2 {
+		t.Fatalf("applications = %d, want %d", n, customers*2)
+	}
+}
+
+// I3 on a real database: one credit of 101.00 against 101 bills of 1.00 is applied, as two batches, never skipped.
+func TestE2E_OrdersImportCredits_ACreditAgainst101BillsIsApplied(t *testing.T) {
+	w := newOpeningReceivablesWorld(t, "im101")
+	tok := w.owner.AccessToken
+	importID := uuid.New()
+	rows := []orderscommand.ImportOpeningReceivableRow{{Key: "C1#difference", PartyKey: "C1", Entry: "Opening difference", BillDate: "2026-06-01", OpenAmount: "-101"}}
+	for i := 0; i < 101; i++ {
+		rows = append(rows, orderscommand.ImportOpeningReceivableRow{Key: fmt.Sprintf("C1|B-%03d", i), PartyKey: "C1", BillNumber: fmt.Sprintf("B-%03d", i),
+			BillDate: "2026-04-01", OpenAmount: "1"})
+	}
+	w.commit(t, importID, rows...)
+	fp := previewFingerprint(t, w, tok, importID)
+	r := w.confirm(t, tok, importID, uuid.NewString(), fp)
+	w.f.wantStatus(t, "confirm", r, http.StatusOK)
+	res := decodeInto[ordersports.ApplyImportCreditsResponse](t, r.body)
+	if res.AppliedParties != 1 || res.Applications != 101 || res.AmountPaise != 10_100 || len(res.Skipped) != 0 {
+		t.Fatalf("confirm = %s, want the customer applied with 101 entries", r.body)
+	}
+	if n := w.applications(t); n != 101 {
+		t.Fatalf("applications = %d, want 101", n)
 	}
 }

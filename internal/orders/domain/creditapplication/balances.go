@@ -47,7 +47,7 @@ type BalanceReader interface {
 }
 
 // ImportReader reads what one opening-balances import's openings owe now (apply credit 3): the credits and the open
-// bills of the import, as [settlement.ImportDocument]s in party order. It joins the caller's transaction, so a write
+// bills of the import, as [settlement.ImportDocument]s in no particular order (the caller groups them by party). It joins the caller's transaction, so a write
 // reads a party under that party's money lock. An import the company has no opening of is [settlement.ErrImportNotFound].
 type ImportReader interface {
 	// ImportDocuments reads every party of the import.

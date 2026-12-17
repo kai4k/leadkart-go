@@ -7510,7 +7510,7 @@ paths:
         the import of kind `bill` or `difference` that owes at least 1, settled by the oldest-first rule (due date, bill
         date, id). LeadKart invoices and the credits of other imports are never read. Each credit is one application
         batch; the proposal is never written here. `fingerprint` is the state read: the confirm
-        (`POST .../credit-applications`) carries it back and applies only the customers that have not moved since.
+        (`POST .../credit-applications`) carries it back and applies only the customers that have not moved since. The fingerprint covers only the customers with a line. Documents dated after the company business day are left out (they can never be applied) and their credit counts in `totals.credit_left_paise`.
         `parties` lists only customers with at least one line; `totals.parties` counts them; `totals.credits` is the
         credits a line draws on, `totals.bills_settled` the bills a line settles (wholly or in part), and
         `totals.credit_left_paise` the import's credit that stays on account after the proposal (every customer, those
@@ -7545,12 +7545,20 @@ paths:
         credits and bills of the import are read again under the lock, and only a customer whose state is the one the
         fingerprint read is written, one application batch per credit (source `opening`, the credit's id), dated the later
         of the credit's and its latest bill's `bill_date`, by the confirmer (a member, or LeadKart support inside an
-        impersonation session: `created_by_support`). A customer that moved since the preview (a receipt against one of
-        its bills, a new bill or credit), or one that is new, is not written and is listed in `skipped` with reason
-        `changed`; one whose write failed or was refused (a document dated after the company's business day included)
-        rolled back alone and is listed with reason `failed`; every other customer stands. A person previews again to have
-        a skipped customer proposed afresh. `applications` counts the entries written (one per credit and bill it
-        settled). The caller's lead scope narrows the customers (ADR 0075). Idempotent on `X-Command-Id`: a replay answers
+        impersonation session: `created_by_support`). A credit against more than 100 bills is written as several batches of
+        at most 100 in the same transaction. Every customer of the fingerprint that the caller may see is applied, listed in
+        `skipped`, or counted in `remaining_parties`. A customer that moved since the preview (a receipt against one of its
+        bills, a new bill or credit), or proposes nothing now (its bill was paid), is not written and is listed in `skipped`
+        with reason `changed`; one whose write failed or was refused rolled back alone and is listed with reason `failed`;
+        every other customer stands. A customer with a proposal that the fingerprint did not cover is ignored, not listed:
+        the next preview offers it. Documents dated after the company business day are left out of the proposal and so of
+        the fingerprint. A person previews again to have a skipped customer proposed afresh.
+        **Time budget.** No new customer is started after 6 seconds (the BFF gives up at 10): the answer is 200 with
+        `remaining_parties` (the customers not reached) and `next_fingerprint` (the fingerprint reduced to them, with the
+        digests the person saw): confirm again with it until both are absent. At least one customer is tried, so each
+        confirm makes progress. A request cancelled or aborted mid-run is an error, never a 200: nothing is stored under the
+        command id, customers already written stand, and a retry carries on. `applications` counts the entries written (one
+        per credit and bill it settled). The caller's lead scope narrows the customers (ADR 0075). Idempotent on `X-Command-Id`: a replay answers
         the stored 200; a second command id for the same fingerprint finds nothing left to apply. Refusals: a fingerprint
         that is not a preview's 422 `validation_failed` with `errors.fingerprint = [required | invalid]`; an import the
         company has no opening of 404 `import_not_found`; nothing to propose (every credit applied, or none has a bill)
@@ -10764,7 +10772,7 @@ paths:
         an opening payable of the import of kind `bill` or `difference` that owes at least 1, settled by the oldest-first
         rule (due date, bill date, id). Bills, payments and the credits of other imports are never read. Each credit is
         one application batch; the proposal is never written here. `fingerprint` is the state read: the confirm
-        (`POST .../credit-applications`) carries it back and applies only the suppliers that have not moved since. The
+        (`POST .../credit-applications`) carries it back and applies only the suppliers that have not moved since. The fingerprint covers only the suppliers with a line. Documents dated after the business day are left out and their credit counts in `totals.credit_left_paise`. The
         answer has the shape of the orders preview (`ImportCreditPreviewDto`, `party_id` a supplier). `parties` lists only
         suppliers with at least one line; `totals.credit_left_paise` is the import's credit that stays on account after
         the proposal, every supplier included. An import with nothing to apply answers 200 with no party. Payables are
@@ -10798,10 +10806,17 @@ paths:
         fingerprint read is written, one application batch per credit (source `opening`, the credit's id), dated the later
         of the credit's and its latest bill's `bill_date` and never after the company's business day, by the confirmer (a
         member, or LeadKart support inside an impersonation session). A supplier that moved since the preview (a payment
-        against one of its bills, a new bill or credit), or is new, is listed in `skipped` with reason `changed`; one whose
-        write failed or was refused (a document dated after the business day included) rolled back alone and is listed
-        with reason `failed`; every other supplier stands. `applications` counts entries written. Idempotent on
-        `X-Command-Id`. Refusals: a fingerprint that is not a preview's 422 `validation_failed` with
+        against one of its bills, a new bill or credit), or proposes nothing now, is listed in `skipped` with reason
+        `changed`; one whose write failed or was refused rolled back alone and is listed with reason `failed`; every other
+        supplier stands. A supplier with a proposal that the fingerprint did not cover is ignored, not listed. Documents
+        dated after the business day are left out of the proposal and the fingerprint. A credit against more than 100 bills
+        is written as several batches of at most 100. Every supplier of the fingerprint is applied, listed in `skipped` or
+        counted in `remaining_parties`. **Time budget:** no new supplier is started after 6 seconds (the BFF gives up at
+        10): the answer is 200 with `remaining_parties` and `next_fingerprint` (the fingerprint reduced to the suppliers not
+        reached): confirm again with it until both are absent; at least one supplier is tried each time. A cancelled or
+        aborted request is an error, never a 200: nothing is stored under the command id and a retry carries on.
+        `applications` counts entries written. Idempotent on `X-Command-Id`. Refusals: a fingerprint that is not a preview's 422
+        `validation_failed` with
         `errors.fingerprint = [required | invalid]`; an unknown import 404 `import_not_found`; nothing to propose 409
         `nothing_to_apply`. Gate `purchase.payments.record`.
       x-required-permissions: [purchase.payments.record]
@@ -16308,6 +16323,8 @@ components:
         applied_parties: { type: integer }
         applications: { type: integer, description: 'Entries written: one per credit and bill it settled.' }
         amount_paise: { type: integer, format: int64 }
+        remaining_parties: { type: integer, minimum: 1, description: 'Present when the run used its time budget: the parties not reached. Confirm again with next_fingerprint.' }
+        next_fingerprint: { type: string, description: 'Present with remaining_parties: the fingerprint reduced to the parties not reached, with the digests the person saw.' }
         skipped:
           type: array
           items:

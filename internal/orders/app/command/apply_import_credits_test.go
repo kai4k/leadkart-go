@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -27,6 +28,8 @@ type importReaderFake struct {
 	unlockedReads  int
 	unknown        bool
 	partyReadError error
+	// underLock replaces what a customer read under its lock answers (a receipt that committed while the confirm queued)
+	underLock map[string][]settlement.ImportDocument
 }
 
 func (f *importReaderFake) ImportDocuments(context.Context, tenant.ID, string) ([]settlement.ImportDocument, error) {
@@ -46,6 +49,9 @@ func (f *importReaderFake) ImportPartyDocuments(_ context.Context, _ tenant.ID, 
 		f.lockedAtParty = map[string]bool{}
 	}
 	f.lockedAtParty[party] = len(f.money.locked) > 0 && f.money.locked[len(f.money.locked)-1] == party
+	if moved, ok := f.underLock[party]; ok {
+		return append([]settlement.ImportDocument(nil), moved...), f.partyReadError
+	}
 	return append([]settlement.ImportDocument(nil), f.docs[party]...), f.partyReadError
 }
 
@@ -113,13 +119,17 @@ func (ib *importBooks) all() []settlement.ImportDocument {
 
 func (ib *importBooks) fingerprint(t *testing.T) string {
 	t.Helper()
-	p, err := settlement.ProposeImport(ib.all())
+	p, err := settlement.ProposeImport(ib.all(), businessDay)
 	require.NoError(t, err)
 	return p.Fingerprint
 }
 
 func (ib *importBooks) handler(apps creditapplication.Repository) command.ApplyImportCreditsHandler {
-	apply := command.NewApplyCreditHandler(fakeUoW{}, ib.money, ib.receipts, apps, ib.balances, fakeTerms{days: 30, offset: 330}, now,
+	return ib.handlerAt(apps, now)
+}
+
+func (ib *importBooks) handlerAt(apps creditapplication.Repository, clock func() time.Time) command.ApplyImportCreditsHandler {
+	apply := command.NewApplyCreditHandler(fakeUoW{}, ib.money, ib.receipts, apps, ib.balances, fakeTerms{days: 30, offset: 330}, clock,
 		func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) })
 	return command.NewApplyImportCreditsHandler(apply, ib.imp, namesFake{ib.a: "Gupta Medical", ib.b: "Shah Pharma"}, slog.New(slog.DiscardHandler))
 }
@@ -183,8 +193,9 @@ func TestApplyImportCredits_MovedPartyIsSkipped(t *testing.T) {
 	}
 }
 
-// A customer new since the preview is skipped as changed, never applied on a fingerprint that did not cover it.
-func TestApplyImportCredits_NewPartyIsSkipped(t *testing.T) {
+// A customer new since the preview is ignored, neither applied (the fingerprint did not cover it) nor listed: the next
+// preview offers it.
+func TestApplyImportCredits_NewPartyIsIgnored(t *testing.T) {
 	t.Parallel()
 	ib := newImportBooks()
 	fp := ib.fingerprint(t)
@@ -194,8 +205,8 @@ func TestApplyImportCredits_NewPartyIsSkipped(t *testing.T) {
 	got, err := ib.handler(ib.apps).Handle(t.Context(), ib.cmd(fp))
 	require.NoError(t, err)
 	require.Equal(t, 2, got.AppliedParties)
-	require.Equal(t, []string{c}, []string{got.Skipped[0].PartyID})
-	require.Equal(t, "changed", got.Skipped[0].Reason)
+	require.Empty(t, got.Skipped)
+	require.NotContains(t, ib.money.locked, c)
 }
 
 // One customer's write failing rolls back and lists that customer alone; the rest stand.
@@ -209,17 +220,16 @@ func TestApplyImportCredits_OnePartyFailsAlone(t *testing.T) {
 	require.Len(t, ib.apps.Rows, 1)
 }
 
-// A bill dated after the company's business day cannot be applied against (an application is never dated after it):
-// that customer is listed failed, the others are applied.
-func TestApplyImportCredits_DocumentAfterTheBusinessDayFails(t *testing.T) {
+// A bill dated after the company's business day can never be applied against: it is left out of the proposal and of the
+// fingerprint, so its customer (whose only bill it is) is not offered and not listed, and the others are applied.
+func TestApplyImportCredits_ADocumentAfterTheBusinessDayIsLeftOut(t *testing.T) {
 	t.Parallel()
 	ib := newImportBooks()
 	ib.imp.docs[ib.b] = ib.imp.docs[ib.b][:1] // B keeps its credit; its only bill is dated after the business day
 	ib.put(ib.b, "B-FUTURE", 40, "2026-06-05", "2026-07-05")
 	got, err := ib.handler(ib.apps).Handle(t.Context(), ib.cmd(ib.fingerprint(t)))
 	require.NoError(t, err)
-	require.Equal(t, 1, got.AppliedParties)
-	require.Equal(t, []command.SkippedParty{{PartyID: ib.b, PartyName: "Shah Pharma", Reason: "failed"}}, got.Skipped)
+	require.Equal(t, command.ApplyImportCreditsResult{AppliedParties: 1, Applications: 2, AmountPaise: 1_000}, got)
 }
 
 func TestApplyImportCredits_NothingToApply(t *testing.T) {
@@ -260,7 +270,7 @@ func TestApplyImportCredits_OnlyTheCallersLeads(t *testing.T) {
 	t.Parallel()
 	ib := newImportBooks()
 	mine := settlement.InParties(ib.all(), []string{ib.a})
-	p, err := settlement.ProposeImport(mine)
+	p, err := settlement.ProposeImport(mine, businessDay)
 	require.NoError(t, err)
 	cmd := ib.cmd(p.Fingerprint)
 	cmd.LeadIDs, cmd.RestrictLeads = []string{ib.a}, true
@@ -278,4 +288,130 @@ func TestApplyImportCredits_TakesTheMoneyLockBeforeItReadsTheBalances(t *testing
 	_, err := ib.handler(ib.apps).Handle(t.Context(), ib.cmd(ib.fingerprint(t)))
 	require.NoError(t, err)
 	require.Equal(t, map[string]bool{ib.a: true, ib.b: true}, ib.imp.lockedAtParty)
+}
+
+// cancelAfterApps cancels the request once n batches are written, as the BFF's abort does.
+type cancelAfterApps struct {
+	creditapplication.Repository
+	n      int
+	added  int
+	cancel context.CancelFunc
+}
+
+func (c *cancelAfterApps) Add(ctx context.Context, b *creditapplication.Batch) error {
+	if err := c.Repository.Add(ctx, b); err != nil {
+		return err
+	}
+	if c.added++; c.added == c.n {
+		c.cancel()
+	}
+	return nil
+}
+
+// I1: a cut request is its context error, never a 200 for the part it did (that answer would be stored under the
+// command id and replayed); the customer already written stands.
+func TestApplyImportCredits_ACancelledRequestIsAnErrorNotAnAnswer(t *testing.T) {
+	t.Parallel()
+	ib := newImportBooks()
+	ctx, cancel := context.WithCancel(t.Context())
+	apps := &cancelAfterApps{Repository: ib.apps, n: 1, cancel: cancel} // customer A's one batch
+	_, err := ib.handler(apps).Handle(ctx, ib.cmd(ib.fingerprint(t)))
+	require.ErrorIs(t, err, context.Canceled)
+	require.Len(t, ib.apps.Rows, 2, "customer A stands")
+	require.Equal(t, []string{ib.a}, ib.money.locked, "customer B was never started")
+}
+
+// I2: the run starts no new customer after its time budget and hands the rest back as a fingerprint of what the person
+// saw; confirming it applies exactly the rest.
+func TestApplyImportCredits_TheBudgetLeavesTheRestToANextFingerprint(t *testing.T) {
+	t.Parallel()
+	ib := newImportBooks()
+	fp := ib.fingerprint(t)
+	at := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	slow := func() time.Time { at = at.Add(4 * time.Second); return at }
+	got, err := ib.handlerAt(ib.apps, slow).Handle(t.Context(), ib.cmd(fp))
+	require.NoError(t, err)
+	require.Equal(t, 1, got.AppliedParties)
+	require.Equal(t, 1, got.Remaining)
+	require.NotEmpty(t, got.NextFingerprint)
+	require.Equal(t, []string{ib.a}, ib.money.locked, "the customer after the budget is not started")
+
+	rest, err := ib.handler(ib.apps).Handle(t.Context(), ib.cmd(got.NextFingerprint))
+	require.NoError(t, err)
+	require.Equal(t, command.ApplyImportCreditsResult{AppliedParties: 1, Applications: 1, AmountPaise: 300}, rest)
+	require.Equal(t, []string{ib.a, ib.b}, ib.money.locked)
+}
+
+// I3: a credit against more than 100 bills is written as batches of at most 100 in the customer's one transaction.
+func TestApplyImportCredits_ACreditOfManyBillsIsSeveralBatches(t *testing.T) {
+	t.Parallel()
+	for _, bills := range []int{101, 250} {
+		ib := newImportBooks()
+		ib.imp.docs = map[string][]settlement.ImportDocument{}
+		ib.put(ib.a, "OA-LUMP", -int64(bills), "2026-04-01", "2026-04-01")
+		for i := 0; i < bills; i++ {
+			ib.put(ib.a, "A-"+time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, i).Format("0102"), 1, "2026-04-10", day("2026-05-01").AddDate(0, 0, i).Format(time.DateOnly))
+		}
+		got, err := ib.handler(ib.apps).Handle(t.Context(), ib.cmd(ib.fingerprint(t)))
+		require.NoError(t, err, bills)
+		require.Equal(t, command.ApplyImportCreditsResult{AppliedParties: 1, Applications: bills, AmountPaise: int64(bills)}, got, bills)
+		require.Equal(t, (bills+99)/100, ib.apps.Batches, bills)
+		require.Len(t, ib.apps.Rows, bills)
+		require.Equal(t, []string{ib.a}, ib.money.locked, "one lock for the customer's batches")
+		for _, e := range ib.apps.Events {
+			if applied, ok := e.(creditapplication.Applied); ok {
+				require.LessOrEqual(t, len(applied.Items), 100)
+			}
+		}
+	}
+}
+
+// I4: a customer in the preview that proposes nothing now (its only bill was paid) is listed changed, not dropped;
+// every customer of the fingerprint is applied, skipped or remaining.
+func TestApplyImportCredits_APartyWhoseProposalIsGoneIsListed(t *testing.T) {
+	t.Parallel()
+	ib := newImportBooks()
+	fp := ib.fingerprint(t)
+	ib.imp.docs[ib.b] = ib.imp.docs[ib.b][:1] // B's only bill was paid: just its credit is read now
+	got, err := ib.handler(ib.apps).Handle(t.Context(), ib.cmd(fp))
+	require.NoError(t, err)
+	require.Equal(t, 1, got.AppliedParties)
+	require.Equal(t, []command.SkippedParty{{PartyID: ib.b, PartyName: "Shah Pharma", Reason: "changed"}}, got.Skipped)
+	require.Zero(t, got.Remaining)
+}
+
+// M1: a receipt that committed while the confirm queued on the customer's lock is seen by the read under the lock:
+// the digest check there, not the unlocked one, skips the customer. The unlocked read here still shows the old state.
+func TestApplyImportCredits_TheDigestUnderTheLockSkipsAMovedCustomer(t *testing.T) {
+	t.Parallel()
+	ib := newImportBooks()
+	fp := ib.fingerprint(t)
+	moved := append([]settlement.ImportDocument(nil), ib.imp.docs[ib.a]...)
+	moved[2].OutstandingPaise = 100 // A's newer bill was paid down while the confirm queued
+	ib.imp.underLock = map[string][]settlement.ImportDocument{ib.a: moved}
+	got, err := ib.handler(ib.apps).Handle(t.Context(), ib.cmd(fp))
+	require.NoError(t, err)
+	require.Equal(t, 1, got.AppliedParties)
+	require.Equal(t, []command.SkippedParty{{PartyID: ib.a, PartyName: "Gupta Medical", Reason: "changed"}}, got.Skipped)
+	for _, a := range ib.apps.Rows {
+		require.Equal(t, ib.b, a.PartyID(), "customer A wrote nothing")
+	}
+}
+
+// M4: every batch leaves the event an ordinary application leaves (the write is the ordinary one), one per batch.
+func TestApplyImportCredits_EveryBatchLeavesItsEvent(t *testing.T) {
+	t.Parallel()
+	ib := newImportBooks()
+	_, err := ib.handler(ib.apps).Handle(t.Context(), ib.cmd(ib.fingerprint(t)))
+	require.NoError(t, err)
+	require.Len(t, ib.apps.Events, ib.apps.Batches)
+	var items int
+	for _, e := range ib.apps.Events {
+		applied, ok := e.(creditapplication.Applied)
+		require.True(t, ok)
+		require.Equal(t, creditapplication.SourceOpening, applied.SourceKind)
+		require.Equal(t, ib.tid, applied.TenantID)
+		items += len(applied.Items)
+	}
+	require.Equal(t, 3, items)
 }

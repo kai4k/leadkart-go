@@ -17,7 +17,7 @@ func TestProposeImport_PerPartyTotalsAndLabels(t *testing.T) {
 		{PartyID: partyB, ID: "c2", Number: "CN-1", MayTakeCredit: true, BillDate: day(t, "2026-01-01"), DueOn: day(t, "2026-01-01"), OutstandingPaise: -300},
 		{PartyID: partyB, ID: "b3", Number: "B-3", MayTakeCredit: true, BillDate: day(t, "2026-01-02"), DueOn: day(t, "2026-02-01"), OutstandingPaise: 500},
 	}
-	p, err := settlement.ProposeImport(docs)
+	p, err := settlement.ProposeImport(docs, day(t, "2026-12-31"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestProposeImport_CreditWithoutBillsStaysLeft(t *testing.T) {
 	docs := []settlement.ImportDocument{
 		{PartyID: partyA, ID: "c1", BillDate: day(t, "2026-01-01"), OutstandingPaise: -700},
 	}
-	p, err := settlement.ProposeImport(docs)
+	p, err := settlement.ProposeImport(docs, day(t, "2026-12-31"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestProposeImport_OnAccountNeverTakesCredit(t *testing.T) {
 		{PartyID: partyA, ID: "c1", BillDate: day(t, "2026-01-01"), OutstandingPaise: -700},
 		{PartyID: partyA, ID: "oa", MayTakeCredit: false, BillDate: day(t, "2026-01-01"), OutstandingPaise: 50},
 	}
-	p, err := settlement.ProposeImport(docs)
+	p, err := settlement.ProposeImport(docs, day(t, "2026-12-31"))
 	if err != nil {
 		t.Fatal(err)
 	}
