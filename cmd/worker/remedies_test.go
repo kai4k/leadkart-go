@@ -191,3 +191,30 @@ func TestRemedyGaps_TheReplaySafeSectionNamesTheReplayCommand(t *testing.T) {
 		t.Fatalf("a section that sends on-call to an engineer: %v, want one gap", gaps)
 	}
 }
+
+// Round 3, N-3: ADR 0071 must agree with the code on the consignment delivery: it is marked replay-safe, so it is
+// named among the handlers delivered again, never among those that "stay for a person".
+func TestADR0071_AgreesThatTheConsignmentDeliveryIsReplaySafe(t *testing.T) {
+	t.Parallel()
+	const delivered = "orders.subscribers.ConsignmentDelivered"
+	safe := map[string]bool{}
+	for _, m := range wiredModules(t) {
+		for _, name := range messaging.ReplaySafeHandlerNames(m.handlers) {
+			safe[name] = true
+		}
+	}
+	if !safe[delivered] {
+		t.Fatalf("%s is no longer replay-safe: this test and the ADR are stale", delivered)
+	}
+	doc, err := os.ReadFile("../../docs/adr/0071-data-is-retained-erasure-is-deferred.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(doc)
+	if strings.Contains(text, "link and delivery steps") {
+		t.Error("ADR 0071 still lists the consignment delivery step among the handlers that wait for a person")
+	}
+	if !strings.Contains(text, "the consignment delivery") {
+		t.Error("ADR 0071 does not name the consignment delivery among the replay-safe handlers")
+	}
+}
