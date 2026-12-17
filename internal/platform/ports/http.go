@@ -46,26 +46,29 @@ func AddRoutes(
 	// sensitive, it exposes the whole pipeline including PII.
 	platformContactsGate := authn.RequirePlatformGate(verifier, stampValidator)(
 		permission.IdentityPermissions.PlatformUnverifiedContacts.Manage)
+	// The console is platform staff only, never a company's: every route is wrapped in authn.RejectTenantScope, so an operator who
+	// entered a company's scope (X-Tenant-Id) is refused (403 tenant_scope_not_supported), not shown the platform's queue under a
+	// company's header.
 	mux.Handle("POST /api/v1/platform/unverified-contacts",
-		platformContactsGate(handleCreateUnverifiedContact(log, a)))
+		authn.RejectTenantScope(platformContactsGate(handleCreateUnverifiedContact(log, a))))
 	mux.Handle("POST /api/v1/platform/unverified-contacts/{id}/calls",
-		platformContactsGate(handleLogVerificationCall(log, a)))
+		authn.RejectTenantScope(platformContactsGate(handleLogVerificationCall(log, a))))
 	mux.Handle("POST /api/v1/platform/unverified-contacts/{id}/verify",
-		platformContactsGate(handleVerifyUnverifiedContact(log, a)))
+		authn.RejectTenantScope(platformContactsGate(handleVerifyUnverifiedContact(log, a))))
 	mux.Handle("POST /api/v1/platform/unverified-contacts/{id}/reject",
-		platformContactsGate(handleRejectUnverifiedContact(log, a)))
+		authn.RejectTenantScope(platformContactsGate(handleRejectUnverifiedContact(log, a))))
 	mux.Handle("GET /api/v1/platform/unverified-contacts",
-		platformContactsGate(handleListUnverifiedContacts(log, a)))
+		authn.RejectTenantScope(platformContactsGate(handleListUnverifiedContacts(log, a))))
 	mux.Handle("GET /api/v1/platform/unverified-contacts/{id}",
-		platformContactsGate(handleGetContact(log, a)))
+		authn.RejectTenantScope(platformContactsGate(handleGetContact(log, a))))
 	mux.Handle("GET /api/v1/platform/unverified-contacts/{id}/calls",
-		platformContactsGate(handleListContactCalls(log, a)))
+		authn.RejectTenantScope(platformContactsGate(handleListContactCalls(log, a))))
 	mux.Handle("PATCH /api/v1/platform/unverified-contacts/{id}",
-		platformContactsGate(handleEditContact(log, a)))
+		authn.RejectTenantScope(platformContactsGate(handleEditContact(log, a))))
 	mux.Handle("POST /api/v1/platform/unverified-contacts/{id}/do-not-contact",
-		platformContactsGate(handleSetDoNotContact(log, a, true)))
+		authn.RejectTenantScope(platformContactsGate(handleSetDoNotContact(log, a, true))))
 	mux.Handle("POST /api/v1/platform/unverified-contacts/{id}/do-not-contact/lift",
-		platformContactsGate(handleSetDoNotContact(log, a, false)))
+		authn.RejectTenantScope(platformContactsGate(handleSetDoNotContact(log, a, false))))
 
 	AddMarketplaceRoutes(mux, log, a, verifier, stampValidator)
 	AddWalletRoutes(mux, log, a, verifier, stampValidator)

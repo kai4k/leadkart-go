@@ -204,19 +204,6 @@ func contactDetail(row db.PlatformUnverifiedContact) query.ContactDetail {
 	}
 }
 
-// int32Clamp narrows an int to int32 in [1, 1<<30]. App-layer ClampPageSize
-// already bounds [1, 200]; this guards the sqlc int32 cast against overflow
-// (gosec).
-func int32Clamp(n int) int32 {
-	if n <= 0 {
-		return 1
-	}
-	if n > 1<<30 {
-		return 1 << 30
-	}
-	return int32(n)
-}
-
 // compareContacts orders two contacts as the sort does: by its value, then by id the same way.
 func compareContacts(a, b query.UnverifiedContactView, sort listquery.Sort) int {
 	at, bt := a.CreatedAt, b.CreatedAt

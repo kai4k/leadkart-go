@@ -62,7 +62,7 @@ type ContactCall struct {
 	LoggedByMembership string
 }
 
-// The sort keys of a contact's calls (its OpenAPI enum values are "logged_at:desc" and "logged_at:asc").
+// SortCallLoggedAt is the sort key of a contact's calls (its OpenAPI enum values are "logged_at:desc" and "logged_at:asc").
 const SortCallLoggedAt = "logged_at"
 
 // ContactReader is the read side of one contact and its calls, declared with its consumers. Both answer
