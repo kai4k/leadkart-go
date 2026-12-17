@@ -122,8 +122,8 @@ func TestDecodeRejectsATamperedCursor(t *testing.T) {
 		"id not a uuid":        pagination.Encode(pagination.Cursor{SortValue: at, ID: "1 OR 1=1"}),
 		"id a number":          pagination.Encode(pagination.Cursor{SortValue: at, ID: "42"}),
 		"id not canonical":     pagination.Encode(pagination.Cursor{SortValue: at, ID: "{019234ab-cd56-7890-abcd-ef0123456789}"}),
-		"only a sort value":    tamper(`{"s":"2026-05-18T12:34:56Z"}`),
-		"id of the wrong type": tamper(`{"s":"2026-05-18T12:34:56Z","i":7}`),
+		"only a sort value":    tamper(`{"v":2,"s":"2026-05-18T12:34:56Z"}`),
+		"id of the wrong type": tamper(`{"v":2,"s":"2026-05-18T12:34:56Z","i":7}`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -281,7 +281,7 @@ func TestCursorWithoutASortValue_CarriesNoDate(t *testing.T) {
 	id := uuid.NewString()
 	token := pagination.Encode(pagination.Cursor{ID: id})
 	raw, err := base64.RawURLEncoding.DecodeString(token)
-	if err != nil || string(raw) != `{"i":"`+id+`"}` {
+	if err != nil || string(raw) != `{"v":2,"i":"`+id+`"}` {
 		t.Fatalf("token = %s, %v; want an id alone", raw, err)
 	}
 	got, err := pagination.Decode(token)

@@ -42,8 +42,8 @@ type Cursor struct {
 	V         uint8     `json:"v"`           // CursorVersion (2), written by Encode
 	Key       string    `json:"k,omitempty"` // "<key>:<dir>", "" for a list's single fixed order
 	SortValue time.Time `json:"s,omitzero"`  // a time or date value
-	Num       *int64    `json:"n,omitempty"` // a money, quantity or rank value
-	Text      *string   `json:"t,omitempty"` // a text key value (at most 512 bytes)
+	Num       *int64    `json:"n,omitzero"`   // a money, quantity or rank value
+	Text      *string   `json:"t,omitzero"`   // a text key value (at most 512 bytes)
 	Null      bool      `json:"z,omitempty"` // the row has no sort value: the walk is in the null segment
 	ID        string    `json:"i"`
 }
@@ -108,3 +108,4 @@ A list's export route and the reports framework parse through the list's `ListSp
 ## Fitness function
 
 - `TestDecodeRejectsATamperedCursor` (`internal/common/pagination`): a cursor this API did not issue is `ErrInvalidCursor`, never a 500.
+- `TestDecodeFor_RefusesAnotherSortsCursor`, `TestDecodeFor_RefusesAVersionOneCursor`, `TestDecodeFor_RefusesMissingOrForeignValue`, `TestDecodeFor_RoundTripsANullRow`, `TestDecode_KeepsTheNullableTimeRule` (`internal/common/pagination`): cursor v2 refuses another sort's, a pre-v2 and a tampered cursor; a null row is a cursor state only a nullable kind takes.
