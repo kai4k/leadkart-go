@@ -413,6 +413,7 @@ func TestArch_RepoTenantScopedReadsUseTxScopeTenant(t *testing.T) {
 		"internal/identity/adapters/impersonation_store_pg.go",   // per-operator table (identity.impersonation_sessions, no tenant, no RLS)
 		"internal/identity/adapters/mfa_repository_pg.go",        // per-person tables (identity.mfa_factors, mfa_recovery_codes, no tenant, no RLS)
 		"internal/identity/adapters/mfa_challenge_strikes_pg.go", // per-person table (identity.mfa_challenges, no tenant, no RLS)
+		"internal/identity/adapters/mfa_reseal_pg.go",            // per-person table (identity.mfa_factors) and its audit row, no tenant
 		"internal/identity/adapters/outbox_forwarder.go",
 		"internal/identity/adapters/platform_stats_pg.go",
 		"internal/identity/adapters/refresh_token_repository_pg.go",

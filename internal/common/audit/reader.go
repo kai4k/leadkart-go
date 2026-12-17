@@ -84,3 +84,8 @@ type AccessFilter struct {
 	From       time.Time // inclusive
 	To         time.Time // exclusive
 }
+
+// ActionMfaFactorResealed is the row cmd/mfa-keys writes, in the transaction that moves one factor's
+// secret to the front MFA key (review sec1 I2): an operator command outside the API. The factor and
+// its person, the key it left and the key it moved to, and the operator's reason; never the secret.
+const ActionMfaFactorResealed = "mfa_keys.factor_resealed"

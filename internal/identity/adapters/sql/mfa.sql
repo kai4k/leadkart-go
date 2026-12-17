@@ -101,3 +101,9 @@ UPDATE identity.mfa_challenges
 SET    spent_at = sqlc.arg(spent_at)
 WHERE  jti = sqlc.arg(jti)
   AND  spent_at IS NULL;
+
+-- name: AddMfaFactorResealedAudit :exec
+-- The audit row of one factor moved to the front key by cmd/mfa-keys (review sec1 I2), in the
+-- factor's transaction: no actor (an operator command), no company; never the secret.
+INSERT INTO common.audit_log_entry (id, action, occurred_at_utc, duration_ms, succeeded, payload)
+VALUES (sqlc.arg(id), sqlc.arg(action), sqlc.arg(occurred_at_utc), 0, true, sqlc.arg(payload));
