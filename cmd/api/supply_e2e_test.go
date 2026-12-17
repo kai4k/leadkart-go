@@ -551,7 +551,9 @@ func TestE2E_Supply_DoNotContactFollowsTheNumber(t *testing.T) {
 	op := f.mintPlatformOperatorToken(t)
 	req := supplyForm("Asked To Stop Traders")
 	c := f.createContact(t, op, req).ContactID
-	post := func(path string, body any) httpResp { return f.id.authedJSON(t, http.MethodPost, contactsPath+path, op, body) }
+	post := func(path string, body any) httpResp {
+		return f.id.authedJSON(t, http.MethodPost, contactsPath+path, op, body)
+	}
 
 	if r := post("/"+c+"/do-not-contact", platformports.DoNotContactRequest{Reason: "asked us to stop"}); r.status != http.StatusOK {
 		t.Fatalf("mark: %d %s", r.status, r.body)

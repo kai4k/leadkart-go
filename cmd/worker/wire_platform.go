@@ -28,5 +28,6 @@ func wirePlatform(deps hostDeps) moduleWiring {
 		platformcommand.NewConfirmPurchaseHandler(tx, leads, outboxEnq, time.Now),
 		platformcommand.NewFailPurchaseHandler(leads, time.Now))
 	return moduleWiring{handlers: platformsubscribers.Handlers(registered, renamed, purchases,
-		platformsubscribers.NewUnlistLeadOnDoNotContact(platformcommand.NewUnlistLeadHandler(leads, time.Now)))}
+		platformsubscribers.NewUnlistLeadOnDoNotContact(platformcommand.NewUnlistLeadWhileMarkedHandler(tx,
+			platformadapters.NewUnverifiedContactRepository(pool, tx), platformcommand.NewUnlistLeadHandler(leads, time.Now))))}
 }
