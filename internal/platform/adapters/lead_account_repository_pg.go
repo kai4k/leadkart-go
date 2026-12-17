@@ -108,7 +108,7 @@ func (r *LeadAccountRepository) UpdateByID(
 			}
 			return fmt.Errorf("lead account repo: lock: %w", err)
 		}
-		a := accountFromRow(row)
+		a := accountFromRow(db.GetLeadAccountRow(row))
 		commit, err := updateFn(a)
 		if err != nil || !commit {
 			return err
@@ -154,7 +154,7 @@ func (r *LeadAccountRepository) runInTx(ctx context.Context, fn func(context.Con
 	return r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, fn)
 }
 
-func accountFromRow(row db.PlatformLeadAccount) *leadaccount.LeadAccount {
+func accountFromRow(row db.GetLeadAccountRow) *leadaccount.LeadAccount {
 	e := leadaccount.Entitlement{
 		Mode: leadaccount.PricingMode(row.PricingMode), AllowanceTotal: intPtr(row.AllowanceTotal), DailyCap: intPtr(row.DailyCap),
 	}

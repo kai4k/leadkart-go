@@ -2,10 +2,10 @@ package leadaccount
 
 import (
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 )
 
 // istOffsetMinutes is the business day's zone, IST (design call 25): the daily cap counts IST days and the
@@ -38,24 +38,24 @@ func NewEntitlement(mode PricingMode, allowance *int, endsOn *time.Time, dailyCa
 	switch mode {
 	case ModePaid:
 		if allowance != nil || endsOn != nil || dailyCap != nil {
-			return Entitlement{}, fmt.Errorf("%w: a paid account carries no allowance, end date or daily cap", ErrInvalid)
+			return Entitlement{}, fieldcheck.Invalid(ErrInvalid, paidLimitField(allowance, endsOn), "not_allowed", "a paid account carries no allowance, end date or daily cap")
 		}
 		return Entitlement{Mode: ModePaid}, nil
 	case ModeComplimentary:
 	default:
-		return Entitlement{}, fmt.Errorf("%w: mode %q is neither paid nor complimentary", ErrInvalid, mode)
+		return Entitlement{}, fieldcheck.Invalid(ErrInvalid, "mode", "invalid", "mode %q is neither paid nor complimentary", mode)
 	}
 	if allowance != nil && (*allowance < 1 || *allowance > MaxCount) {
-		return Entitlement{}, fmt.Errorf("%w: allowance_total must be 1 to %d", ErrInvalid, MaxCount)
+		return Entitlement{}, fieldcheck.Invalid(ErrInvalid, "allowance_total", "out_of_range", "allowance_total must be 1 to %d", MaxCount)
 	}
 	if dailyCap != nil && (*dailyCap < 1 || *dailyCap > MaxCount) {
-		return Entitlement{}, fmt.Errorf("%w: daily_cap must be 1 to %d", ErrInvalid, MaxCount)
+		return Entitlement{}, fieldcheck.Invalid(ErrInvalid, "daily_cap", "out_of_range", "daily_cap must be 1 to %d", MaxCount)
 	}
 	e := Entitlement{Mode: ModeComplimentary, AllowanceTotal: cloneInt(allowance), DailyCap: cloneInt(dailyCap)}
 	if endsOn != nil {
 		d := dateOf(*endsOn)
 		if d.Before(dateOf(today)) {
-			return Entitlement{}, fmt.Errorf("%w: ends_on is before today", ErrInvalid)
+			return Entitlement{}, fieldcheck.Invalid(ErrInvalid, "ends_on", "in_the_past", "ends_on is before today")
 		}
 		e.EndsOn = &d
 	}
@@ -135,4 +135,15 @@ func cloneInt(p *int) *int {
 	}
 	v := *p
 	return &v
+}
+
+// paidLimitField names the first limit a paid account was given, the field the refusal is about.
+func paidLimitField(allowance *int, endsOn *time.Time) string {
+	switch {
+	case allowance != nil:
+		return "allowance_total"
+	case endsOn != nil:
+		return "ends_on"
+	}
+	return "daily_cap"
 }

@@ -146,3 +146,39 @@ type LeadWalletResponse struct {
 	BalancePaisa   int64   `json:"balance_paisa"`
 	Block          *string `json:"block"`
 }
+
+// ----- Lead entitlements (staff) --------------------------------------------
+
+// EntitlementDto is one company's entitlement as staff read it: what they set and what the company has used. A null
+// allowance_total / allowance_left is unlimited; ends_on and daily_cap null are none.
+type EntitlementDto struct {
+	TenantID       string  `json:"tenant_id"`
+	CompanyName    string  `json:"company_name"`
+	Slug           string  `json:"slug"`
+	Mode           string  `json:"mode"`
+	AllowanceTotal *int    `json:"allowance_total"`
+	AllowanceUsed  int     `json:"allowance_used"`
+	AllowanceLeft  *int    `json:"allowance_left"`
+	EndsOn         *string `json:"ends_on"`
+	DailyCap       *int    `json:"daily_cap"`
+	UsedToday      int     `json:"used_today"`
+	SetAt          *string `json:"set_at"`
+	SetByPersonID  *string `json:"set_by_person_id"`
+}
+
+// ListEntitlementsResponse is a page of entitlements; sort is the sort the server applied.
+type ListEntitlementsResponse struct {
+	Items      []EntitlementDto `json:"items"`
+	HasMore    bool             `json:"has_more"`
+	NextCursor string           `json:"next_cursor,omitzero"`
+	Sort       string           `json:"sort"`
+}
+
+// SetEntitlementRequest is the PUT body: the whole entitlement and the reason for it (1 to 500 characters).
+type SetEntitlementRequest struct {
+	Mode           string  `json:"mode"`
+	AllowanceTotal *int    `json:"allowance_total"`
+	EndsOn         *string `json:"ends_on"`
+	DailyCap       *int    `json:"daily_cap"`
+	Reason         string  `json:"reason"`
+}

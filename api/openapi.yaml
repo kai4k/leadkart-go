@@ -3905,6 +3905,103 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/v1/platform/lead-entitlements:
+    get:
+      tags: [Platform]
+      x-list-key: platform.lead_entitlements
+      summary: List the companies' free-allowance entitlements (staff)
+      description: |
+        Requires `platform.lead_entitlements.manage`. One row per company: the mode, the allowance staff set and what the
+        company has used. Filters: `mode` (repeated), `ended=true` (the end date has passed), `q` (prefix of the company
+        name, 2 to 100 characters). Companies with no end date sort last under `ends_on:asc`.
+      parameters:
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['allowance_used:desc', 'ends_on:asc', 'company_name:asc']
+            default: 'allowance_used:desc'
+        - name: mode
+          in: query
+          required: false
+          schema: { type: array, items: { type: string, enum: [paid, complimentary] } }
+          style: form
+          explode: true
+        - name: ended
+          in: query
+          required: false
+          schema: { type: boolean }
+        - name: q
+          in: query
+          required: false
+          schema: { type: string, minLength: 2, maxLength: 100 }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListEntitlementsResponse' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/v1/platform/lead-entitlements/{tenantId}:
+    get:
+      tags: [Platform]
+      summary: Get one company's entitlement (staff)
+      description: Requires `platform.lead_entitlements.manage`. 404 `tenant_not_found` when the company has no account.
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EntitlementDto' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Platform]
+      summary: Set one company's entitlement (staff, inside the company's scope)
+      description: |
+        Requires `platform.lead_entitlements.manage`. The company is named in the path and the write runs inside its
+        scope: without one, 400 `tenant_scope_reason_required`. Replaces the whole entitlement; the reason (1 to 500
+        characters) and the operator are kept with it and published as `platform.lead_entitlement_set.v1`. What the
+        allowance already took stays counted. Answers 200 with the entitlement as the GET (ADR 0074), 204 when the
+        caller may not read it. A refusal names its field: 422 `validation_failed` with `errors{<field>: [<rule>]}`
+        for `mode`, `allowance_total`, `ends_on`, `daily_cap`, `reason`. 404 `tenant_not_found`.
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetEntitlementRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EntitlementDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
   /api/v1/inventory/products:
     post:
       parameters:
@@ -11657,6 +11754,21 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
+    ListQueryRefused:
+      description: |
+        A list query the shared grammar refused (ADR 00NN, list sort and filter); `error` is the code, `detail` the
+        sentence. `invalid_sort`: a `sort` value the list does not offer, or `sort` sent more than once (`detail`
+        lists the offered values, comma-separated, in the list's order). `sort_not_offered`: an offered sort the
+        view or filter excludes (its `x-view-sorts`; `detail` names the view). `too_many_values`: more than 25
+        distinct values of one repeated filter. `invalid_filter`: a filter value the list does not take
+        (`owner=none` beside another owner or a team included). `invalid_<f>_from`, `invalid_<f>_to`,
+        `invalid_<f>_range`: a date range that is not `YYYY-MM-DD` or ends before it starts. `invalid_<f>_min`,
+        `invalid_<f>_max`, `invalid_<f>_range`: an amount range that is not whole non-negative paise or whose max
+        is below its min. `phone_query_too_short` (fewer than 4 digits), `search_query_too_short`,
+        `search_query_too_long`; `invalid_cursor`, `invalid_page_size`.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
     Unauthorized:
       description: Missing or invalid bearer token
       content:
@@ -14433,6 +14545,54 @@ components:
         used_today:      { type: integer }
         balance_paisa:   { type: integer, format: int64 }
         block:           { type: string, nullable: true, enum: [allowance_exhausted, daily_cap_reached, entitlement_ended, paid_mode_unavailable], description: "Why buying is refused today; null when nothing blocks." }
+
+    EntitlementDto:
+      type: object
+      required: [tenant_id, company_name, slug, mode, allowance_total, allowance_used, allowance_left, ends_on, daily_cap, used_today, set_at, set_by_person_id]
+      properties:
+        tenant_id:        { type: string, format: uuid }
+        company_name:     { type: string }
+        slug:             { type: string, description: "The company's slug; staff enter its scope with it." }
+        mode:             { type: string, enum: [paid, complimentary] }
+        allowance_total:  { type: integer, nullable: true, description: "Free purchases staff granted; null is unlimited." }
+        allowance_used:   { type: integer }
+        allowance_left:   { type: integer, nullable: true }
+        ends_on:          { type: string, format: date, nullable: true, description: "Last day (inclusive, IST) the entitlement buys." }
+        daily_cap:        { type: integer, nullable: true }
+        used_today:       { type: integer, description: "Purchases of today, the IST business day." }
+        set_at:           { type: string, format: date-time, nullable: true, description: "When staff last set it; null: never." }
+        set_by_person_id: { type: string, format: uuid, nullable: true }
+
+    ListEntitlementsResponse:
+      type: object
+      required: [items, has_more, sort]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/EntitlementDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+        sort:        { type: string, description: "The sort the server applied." }
+
+    SetEntitlementRequest:
+      type: object
+      additionalProperties: false
+      required: [mode, reason]
+      properties:
+        mode:            { type: string, enum: [paid, complimentary] }
+        allowance_total: { type: integer, nullable: true, minimum: 1, maximum: 1000000, description: "Complimentary only; null is unlimited." }
+        ends_on:         { type: string, format: date, nullable: true, description: "Complimentary only; not before today (IST)." }
+        daily_cap:       { type: integer, nullable: true, minimum: 1, maximum: 1000000, description: "Complimentary only." }
+        reason:          { type: string, minLength: 1, maxLength: 500 }
+
+    ListSort:
+      type: string
+      pattern: '^[a-z][a-z0-9_]*(:(asc|desc))?$'
+      description: |
+        A list's sort (ADR 00NN, list sort and filter): `<key>:<dir>`, `dir` `asc` or `desc`; `<key>` alone is the key's
+        first offered direction; omitted is the list's default (the first value of its `sort` enum). Each list
+        offers a closed set, its `sort` parameter's `enum`; a view served by its own statement offers only its
+        `x-view-sorts` entry. The tiebreak is always the id, in the sort's direction. The list answers the sort it
+        applied as `sort`. Filters are repeated parameters (`stage=new&stage=won`, at most 25 values); date ranges
+        `<f>_from` and `<f>_to` (`YYYY-MM-DD`, inclusive); amount ranges `<f>_min` and `<f>_max` (paise).
 
     BulkImportSuppliersRequest:
       type: object

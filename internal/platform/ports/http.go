@@ -61,6 +61,7 @@ func AddRoutes(
 
 	AddMarketplaceRoutes(mux, log, a, verifier, stampValidator)
 	AddWalletRoutes(mux, log, a, verifier, stampValidator)
+	AddEntitlementRoutes(mux, log, a, verifier, stampValidator)
 }
 
 // ----- Handlers ------------------------------------------------------------

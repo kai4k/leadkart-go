@@ -29,6 +29,7 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 	leads := platformadapters.NewPlatformLeadRepository(pool, tx)
 	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
 	tiers := platformadapters.NewLeadTierReader(pool)
+	accountReader := platformadapters.NewLeadAccountReader(pool, tx)
 	contactReader := platformadapters.NewUnverifiedContactReader(pool, tx)
 	outboxEnq := platformadapters.NewOutboxEnqueuer()
 
@@ -46,11 +47,14 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, leads, outboxEnq, now, newLeadID),
 			RejectUnverifiedContact: platformcommand.NewRejectUnverifiedContactHandler(contacts, now),
 			PurchaseLead:            platformcommand.NewPurchaseLeadHandler(tx, leads, accounts, tiers, outboxEnq, now, newPurchaseID),
+			SetEntitlement:          platformcommand.NewSetEntitlementHandler(accounts, now),
 		},
 		Queries: platformapp.Queries{
 			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(contactReader),
 			BrowseMarketplace:      platformquery.NewBrowseMarketplaceHandler(leads),
 			GetLeadAccount:         platformquery.NewGetLeadAccountHandler(accounts, now),
+			ListEntitlements:       platformquery.NewListEntitlementsHandler(accountReader, now),
+			GetEntitlement:         platformquery.NewGetEntitlementHandler(accounts, now),
 		},
 	}
 }

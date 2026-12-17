@@ -1399,6 +1399,7 @@ type PlatformLeadAccount struct {
 	UpdatedAt                pgtype.Timestamptz
 	EntitlementSetAt         pgtype.Timestamptz
 	EntitlementSetByPersonID pgtype.UUID
+	CompanyNameKey           *string
 }
 
 // The lead account's append-only ledger, one row per (purchase_id, kind): a redelivered charge finds its row and is a no-op. SELECT and INSERT only.

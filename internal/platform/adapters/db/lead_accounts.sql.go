@@ -19,9 +19,28 @@ FROM   platform.lead_accounts
 WHERE  tenant_id = $1
 `
 
-func (q *Queries) GetLeadAccount(ctx context.Context, tenantID pgtype.UUID) (PlatformLeadAccount, error) {
+type GetLeadAccountRow struct {
+	TenantID                 pgtype.UUID
+	CompanyName              string
+	CompanySlug              string
+	BalancePaisa             int64
+	PricingMode              string
+	AllowanceTotal           *int32
+	AllowanceUsed            int32
+	EndsOn                   pgtype.Date
+	DailyCap                 *int32
+	UsedOn                   pgtype.Date
+	UsedToday                int32
+	Version                  int64
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+	EntitlementSetAt         pgtype.Timestamptz
+	EntitlementSetByPersonID pgtype.UUID
+}
+
+func (q *Queries) GetLeadAccount(ctx context.Context, tenantID pgtype.UUID) (GetLeadAccountRow, error) {
 	row := q.db.QueryRow(ctx, getLeadAccount, tenantID)
-	var i PlatformLeadAccount
+	var i GetLeadAccountRow
 	err := row.Scan(
 		&i.TenantID,
 		&i.CompanyName,
@@ -52,10 +71,29 @@ WHERE  tenant_id = $1
 FOR UPDATE
 `
 
+type GetLeadAccountForUpdateRow struct {
+	TenantID                 pgtype.UUID
+	CompanyName              string
+	CompanySlug              string
+	BalancePaisa             int64
+	PricingMode              string
+	AllowanceTotal           *int32
+	AllowanceUsed            int32
+	EndsOn                   pgtype.Date
+	DailyCap                 *int32
+	UsedOn                   pgtype.Date
+	UsedToday                int32
+	Version                  int64
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+	EntitlementSetAt         pgtype.Timestamptz
+	EntitlementSetByPersonID pgtype.UUID
+}
+
 // The row lock a charge, a rename and an entitlement change take: two purchases of one company run in turn.
-func (q *Queries) GetLeadAccountForUpdate(ctx context.Context, tenantID pgtype.UUID) (PlatformLeadAccount, error) {
+func (q *Queries) GetLeadAccountForUpdate(ctx context.Context, tenantID pgtype.UUID) (GetLeadAccountForUpdateRow, error) {
 	row := q.db.QueryRow(ctx, getLeadAccountForUpdate, tenantID)
-	var i PlatformLeadAccount
+	var i GetLeadAccountForUpdateRow
 	err := row.Scan(
 		&i.TenantID,
 		&i.CompanyName,
@@ -174,6 +212,342 @@ func (q *Queries) InsertLeadAccountEntry(ctx context.Context, arg InsertLeadAcco
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const listLeadAccountsByAllowanceUsedDesc = `-- name: ListLeadAccountsByAllowanceUsedDesc :many
+
+SELECT tenant_id, company_name, company_name_key, company_slug, pricing_mode, allowance_total, allowance_used, ends_on,
+       daily_cap, used_on, used_today, entitlement_set_at, entitlement_set_by_person_id
+FROM   platform.lead_accounts
+WHERE  (allowance_used, tenant_id) < ($1::int, $2::uuid)
+AND    ($3::text[] IS NULL OR pricing_mode = ANY($3::text[]))
+AND    COALESCE(ends_on, $4::date) < $5::date
+AND    ($6::text IS NULL OR (company_name_key >= $6::text AND company_name_key < $7::text))
+ORDER  BY allowance_used DESC, tenant_id DESC
+LIMIT  $8
+`
+
+type ListLeadAccountsByAllowanceUsedDescParams struct {
+	CursorNum  int32
+	CursorID   pgtype.UUID
+	Modes      []string
+	NoEnd      pgtype.Date
+	EndsBefore pgtype.Date
+	QFrom      *string
+	QTo        *string
+	PageSize   int32
+}
+
+type ListLeadAccountsByAllowanceUsedDescRow struct {
+	TenantID                 pgtype.UUID
+	CompanyName              string
+	CompanyNameKey           *string
+	CompanySlug              string
+	PricingMode              string
+	AllowanceTotal           *int32
+	AllowanceUsed            int32
+	EndsOn                   pgtype.Date
+	DailyCap                 *int32
+	UsedOn                   pgtype.Date
+	UsedToday                int32
+	EntitlementSetAt         pgtype.Timestamptz
+	EntitlementSetByPersonID pgtype.UUID
+}
+
+// Staff's list of company entitlements (ADR 00NN, list sort and filter): one statement per offered sort, each walking
+// its own index, every one bound by a keyset (the first page included). modes (NULL = off) and the company-name range
+// (NULL = off) are optional; ended is a date pair bound always, so no catch-all arm stands over the sort: a company with
+// no end date counts as ending on no_end, and the rows kept end before ends_before (off: no_end the first day,
+// ends_before the last; on: no_end the last, ends_before today, so only companies whose end date has passed).
+func (q *Queries) ListLeadAccountsByAllowanceUsedDesc(ctx context.Context, arg ListLeadAccountsByAllowanceUsedDescParams) ([]ListLeadAccountsByAllowanceUsedDescRow, error) {
+	rows, err := q.db.Query(ctx, listLeadAccountsByAllowanceUsedDesc,
+		arg.CursorNum,
+		arg.CursorID,
+		arg.Modes,
+		arg.NoEnd,
+		arg.EndsBefore,
+		arg.QFrom,
+		arg.QTo,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLeadAccountsByAllowanceUsedDescRow
+	for rows.Next() {
+		var i ListLeadAccountsByAllowanceUsedDescRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.CompanyName,
+			&i.CompanyNameKey,
+			&i.CompanySlug,
+			&i.PricingMode,
+			&i.AllowanceTotal,
+			&i.AllowanceUsed,
+			&i.EndsOn,
+			&i.DailyCap,
+			&i.UsedOn,
+			&i.UsedToday,
+			&i.EntitlementSetAt,
+			&i.EntitlementSetByPersonID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLeadAccountsByCompanyNameAsc = `-- name: ListLeadAccountsByCompanyNameAsc :many
+SELECT tenant_id, company_name, company_name_key, company_slug, pricing_mode, allowance_total, allowance_used, ends_on,
+       daily_cap, used_on, used_today, entitlement_set_at, entitlement_set_by_person_id
+FROM   platform.lead_accounts
+WHERE  (company_name_key, tenant_id) > ($1::text, $2::uuid)
+AND    ($3::text[] IS NULL OR pricing_mode = ANY($3::text[]))
+AND    COALESCE(ends_on, $4::date) < $5::date
+AND    ($6::text IS NULL OR (company_name_key >= $6::text AND company_name_key < $7::text))
+ORDER  BY company_name_key ASC, tenant_id ASC
+LIMIT  $8
+`
+
+type ListLeadAccountsByCompanyNameAscParams struct {
+	CursorText string
+	CursorID   pgtype.UUID
+	Modes      []string
+	NoEnd      pgtype.Date
+	EndsBefore pgtype.Date
+	QFrom      *string
+	QTo        *string
+	PageSize   int32
+}
+
+type ListLeadAccountsByCompanyNameAscRow struct {
+	TenantID                 pgtype.UUID
+	CompanyName              string
+	CompanyNameKey           *string
+	CompanySlug              string
+	PricingMode              string
+	AllowanceTotal           *int32
+	AllowanceUsed            int32
+	EndsOn                   pgtype.Date
+	DailyCap                 *int32
+	UsedOn                   pgtype.Date
+	UsedToday                int32
+	EntitlementSetAt         pgtype.Timestamptz
+	EntitlementSetByPersonID pgtype.UUID
+}
+
+func (q *Queries) ListLeadAccountsByCompanyNameAsc(ctx context.Context, arg ListLeadAccountsByCompanyNameAscParams) ([]ListLeadAccountsByCompanyNameAscRow, error) {
+	rows, err := q.db.Query(ctx, listLeadAccountsByCompanyNameAsc,
+		arg.CursorText,
+		arg.CursorID,
+		arg.Modes,
+		arg.NoEnd,
+		arg.EndsBefore,
+		arg.QFrom,
+		arg.QTo,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLeadAccountsByCompanyNameAscRow
+	for rows.Next() {
+		var i ListLeadAccountsByCompanyNameAscRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.CompanyName,
+			&i.CompanyNameKey,
+			&i.CompanySlug,
+			&i.PricingMode,
+			&i.AllowanceTotal,
+			&i.AllowanceUsed,
+			&i.EndsOn,
+			&i.DailyCap,
+			&i.UsedOn,
+			&i.UsedToday,
+			&i.EntitlementSetAt,
+			&i.EntitlementSetByPersonID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLeadAccountsByEndsOnAsc = `-- name: ListLeadAccountsByEndsOnAsc :many
+SELECT tenant_id, company_name, company_name_key, company_slug, pricing_mode, allowance_total, allowance_used, ends_on,
+       daily_cap, used_on, used_today, entitlement_set_at, entitlement_set_by_person_id
+FROM   platform.lead_accounts
+WHERE  ends_on IS NOT NULL
+AND    (ends_on, tenant_id) > ($1::date, $2::uuid)
+AND    ($3::text[] IS NULL OR pricing_mode = ANY($3::text[]))
+AND    COALESCE(ends_on, $4::date) < $5::date
+AND    ($6::text IS NULL OR (company_name_key >= $6::text AND company_name_key < $7::text))
+ORDER  BY ends_on ASC, tenant_id ASC
+LIMIT  $8
+`
+
+type ListLeadAccountsByEndsOnAscParams struct {
+	CursorDate pgtype.Date
+	CursorID   pgtype.UUID
+	Modes      []string
+	NoEnd      pgtype.Date
+	EndsBefore pgtype.Date
+	QFrom      *string
+	QTo        *string
+	PageSize   int32
+}
+
+type ListLeadAccountsByEndsOnAscRow struct {
+	TenantID                 pgtype.UUID
+	CompanyName              string
+	CompanyNameKey           *string
+	CompanySlug              string
+	PricingMode              string
+	AllowanceTotal           *int32
+	AllowanceUsed            int32
+	EndsOn                   pgtype.Date
+	DailyCap                 *int32
+	UsedOn                   pgtype.Date
+	UsedToday                int32
+	EntitlementSetAt         pgtype.Timestamptz
+	EntitlementSetByPersonID pgtype.UUID
+}
+
+// The rows that have an end date, soonest first.
+func (q *Queries) ListLeadAccountsByEndsOnAsc(ctx context.Context, arg ListLeadAccountsByEndsOnAscParams) ([]ListLeadAccountsByEndsOnAscRow, error) {
+	rows, err := q.db.Query(ctx, listLeadAccountsByEndsOnAsc,
+		arg.CursorDate,
+		arg.CursorID,
+		arg.Modes,
+		arg.NoEnd,
+		arg.EndsBefore,
+		arg.QFrom,
+		arg.QTo,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLeadAccountsByEndsOnAscRow
+	for rows.Next() {
+		var i ListLeadAccountsByEndsOnAscRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.CompanyName,
+			&i.CompanyNameKey,
+			&i.CompanySlug,
+			&i.PricingMode,
+			&i.AllowanceTotal,
+			&i.AllowanceUsed,
+			&i.EndsOn,
+			&i.DailyCap,
+			&i.UsedOn,
+			&i.UsedToday,
+			&i.EntitlementSetAt,
+			&i.EntitlementSetByPersonID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLeadAccountsWithoutEndAsc = `-- name: ListLeadAccountsWithoutEndAsc :many
+SELECT tenant_id, company_name, company_name_key, company_slug, pricing_mode, allowance_total, allowance_used, ends_on,
+       daily_cap, used_on, used_today, entitlement_set_at, entitlement_set_by_person_id
+FROM   platform.lead_accounts
+WHERE  ends_on IS NULL
+AND    tenant_id > $1::uuid
+AND    ($2::text[] IS NULL OR pricing_mode = ANY($2::text[]))
+AND    $3::date < $4::date
+AND    ($5::text IS NULL OR (company_name_key >= $5::text AND company_name_key < $6::text))
+ORDER  BY tenant_id ASC
+LIMIT  $7
+`
+
+type ListLeadAccountsWithoutEndAscParams struct {
+	CursorID   pgtype.UUID
+	Modes      []string
+	NoEnd      pgtype.Date
+	EndsBefore pgtype.Date
+	QFrom      *string
+	QTo        *string
+	PageSize   int32
+}
+
+type ListLeadAccountsWithoutEndAscRow struct {
+	TenantID                 pgtype.UUID
+	CompanyName              string
+	CompanyNameKey           *string
+	CompanySlug              string
+	PricingMode              string
+	AllowanceTotal           *int32
+	AllowanceUsed            int32
+	EndsOn                   pgtype.Date
+	DailyCap                 *int32
+	UsedOn                   pgtype.Date
+	UsedToday                int32
+	EntitlementSetAt         pgtype.Timestamptz
+	EntitlementSetByPersonID pgtype.UUID
+}
+
+// The null segment of the end-date sort: no end date (unlimited in time), last ascending, by id.
+func (q *Queries) ListLeadAccountsWithoutEndAsc(ctx context.Context, arg ListLeadAccountsWithoutEndAscParams) ([]ListLeadAccountsWithoutEndAscRow, error) {
+	rows, err := q.db.Query(ctx, listLeadAccountsWithoutEndAsc,
+		arg.CursorID,
+		arg.Modes,
+		arg.NoEnd,
+		arg.EndsBefore,
+		arg.QFrom,
+		arg.QTo,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLeadAccountsWithoutEndAscRow
+	for rows.Next() {
+		var i ListLeadAccountsWithoutEndAscRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.CompanyName,
+			&i.CompanyNameKey,
+			&i.CompanySlug,
+			&i.PricingMode,
+			&i.AllowanceTotal,
+			&i.AllowanceUsed,
+			&i.EndsOn,
+			&i.DailyCap,
+			&i.UsedOn,
+			&i.UsedToday,
+			&i.EntitlementSetAt,
+			&i.EntitlementSetByPersonID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateLeadAccount = `-- name: UpdateLeadAccount :execrows

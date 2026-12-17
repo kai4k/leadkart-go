@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/config"
+	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
@@ -36,6 +37,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	inventoryapp "github.com/leadkart/leadkart-go/internal/inventory/app"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
 	platformadapters "github.com/leadkart/leadkart-go/internal/platform/adapters"
@@ -99,15 +101,20 @@ func newPlatformE2E(t *testing.T) platformE2E {
 			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, leads, outboxEnq, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: platformcommand.NewRejectUnverifiedContactHandler(contacts, now),
 			PurchaseLead:            platformcommand.NewPurchaseLeadHandler(tx, leads, accounts, tiers, outboxEnq, now, func() string { return ids.NewV7().String() }),
+			SetEntitlement:          platformcommand.NewSetEntitlementHandler(accounts, now),
 		},
 		Queries: platformapp.Queries{
 			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(reader),
 			BrowseMarketplace:      platformquery.NewBrowseMarketplaceHandler(leads),
 			GetLeadAccount:         platformquery.NewGetLeadAccountHandler(accounts, now),
+			ListEntitlements:       platformquery.NewListEntitlementsHandler(platformadapters.NewLeadAccountReader(pool, tx), now),
+			GetEntitlement:         platformquery.NewGetEntitlementHandler(accounts, now),
 		},
 	}
 
-	srv := httptest.NewServer(newServer(silentLogger(), wiring.App, platformApp, inventoryapp.Application{}, crmapp.Application{}, tasksapp.Application{}, dispatchapp.Application{}, ordersapp.Application{}, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator))
+	// the replay of X-Command-Id is the public chain's (idempotency middleware): the marketplace e2e tests exercise it
+	idem := idempotency.Middleware(idempotency.NewPostgresStore(pool), time.Now, 0, authn.IdempotencyCallerKeyer(wiring.Issuer), silentLogger())
+	srv := httptest.NewServer(idem(newServer(silentLogger(), wiring.App, platformApp, inventoryapp.Application{}, crmapp.Application{}, tasksapp.Application{}, dispatchapp.Application{}, ordersapp.Application{}, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator)))
 	t.Cleanup(srv.Close)
 
 	return platformE2E{

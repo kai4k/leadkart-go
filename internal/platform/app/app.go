@@ -26,6 +26,7 @@ type Commands struct {
 	VerifyUnverifiedContact command.VerifyUnverifiedContactHandler
 	RejectUnverifiedContact command.RejectUnverifiedContactHandler
 	PurchaseLead            command.PurchaseLeadHandler
+	SetEntitlement          command.SetEntitlementHandler
 }
 
 // Queries aggregates the Platform read-side query handlers.
@@ -33,4 +34,6 @@ type Queries struct {
 	ListUnverifiedContacts query.ListUnverifiedContactsHandler
 	BrowseMarketplace      query.BrowseMarketplaceHandler
 	GetLeadAccount         query.GetLeadAccountHandler
+	ListEntitlements       query.ListEntitlementsHandler
+	GetEntitlement         query.GetEntitlementHandler
 }

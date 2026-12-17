@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 )
 
 // TenantID is the account's key (the company).
@@ -149,9 +151,9 @@ func (a *LeadAccount) ChangeEntitlement(e Entitlement, byPerson, reason string, 
 	if _, err := uuid.Parse(strings.TrimSpace(byPerson)); err != nil {
 		return fmt.Errorf("%w: the operator person is required", ErrInvalid)
 	}
-	reason = strings.TrimSpace(reason)
-	if reason == "" || len(reason) > maxReason {
-		return fmt.Errorf("%w: reason must be 1 to %d characters", ErrInvalid, maxReason)
+	reason, err := fieldcheck.Text(ErrInvalid, "reason", reason, maxReason, false)
+	if err != nil {
+		return err
 	}
 	a.entitlement = e
 	a.entitlementSetAt, a.entitlementSetBy = &now, byPerson

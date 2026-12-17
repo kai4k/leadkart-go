@@ -1438,6 +1438,18 @@ Permission names: `platform.marketplace.browse` → `marketplace.leads.browse`; 
 
 Lead account (Task 3, D1): a company holds a wallet in paisa and a free allowance staff set; there are no credits and no top-ups. `GET /lead-wallet` `mode` is `paid` or `complimentary`; `block` is why buying is refused today (`allowance_exhausted`, `daily_cap_reached`, `entitlement_ended`, `paid_mode_unavailable`), null when nothing blocks. A company with no staff-set entitlement is `paid`, and paid buying is gated off until a payment gateway exists, so `POST /marketplace/purchases` answers 409 with the same codes. A purchase under the allowance costs 0 paisa (`amount_paisa: 0`).
 
+## 5ai. Staff set a company's free allowance (Task 4; branch `feat/w2-marketplace`, 2026-12-18)
+
+| Route | Gate | Answer |
+| --- | --- | --- |
+| `GET /platform/lead-entitlements?mode=&ended=&q=&sort=&cursor=&page_size=` | `platform.lead_entitlements.manage` (platform operator) | page of `EntitlementDto` plus `sort`. `sort` is `allowance_used:desc` (default), `ends_on:asc` (companies with no end date last) or `company_name:asc`; `mode` repeats (`paid`, `complimentary`); `ended=true` keeps the companies whose end date has passed; `q` is a prefix of the company name (2 to 100 characters). A cursor of another sort is 400 `invalid_cursor`. |
+| `GET /platform/lead-entitlements/{tenantId}` | the same; the path names the company | `EntitlementDto`; 404 `tenant_not_found` |
+| `PUT /platform/lead-entitlements/{tenantId}` body `{mode, allowance_total\|null, ends_on\|null, daily_cap\|null, reason}` | the same | 200 `EntitlementDto` as the GET (204 for a caller who may not read it). Runs inside the company's scope: with no scope reason, 400 `tenant_scope_reason_required`. |
+
+`EntitlementDto` is `{tenant_id, company_name, slug, mode, allowance_total|null, allowance_used, allowance_left|null, ends_on|null, daily_cap|null, used_today, set_at|null, set_by_person_id|null}`; `slug` is what the operator enters the company's scope with.
+
+A refused body is 422 `validation_failed` with `errors[field] = [rule]` (the shared field refusal, not a code of its own): `mode` `invalid`; `allowance_total` and `daily_cap` `out_of_range` (1 to 1,000,000); `ends_on` `in_the_past` (or `invalid` when not `YYYY-MM-DD`); `reason` `required` or `too_long` (1 to 500 characters); a paid company with an allowance, end date or daily cap is `not_allowed` on that field. This replaces the plan's `invalid_entitlement` and `reason_required` codes (Go ruling 4: a body field at fault uses the one input refusal). What the allowance already took stays counted when staff lower the total.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

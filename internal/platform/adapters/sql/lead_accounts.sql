@@ -55,3 +55,57 @@ INSERT INTO platform.lead_account_entries (
     $1, $2, $3, $4, $5, $6, $7, $8, $9
 )
 ON CONFLICT (purchase_id, kind) DO NOTHING;
+
+-- Staff's list of company entitlements (ADR 00NN, list sort and filter): one statement per offered sort, each walking
+-- its own index, every one bound by a keyset (the first page included). modes (NULL = off) and the company-name range
+-- (NULL = off) are optional; ended is a date pair bound always, so no catch-all arm stands over the sort: a company with
+-- no end date counts as ending on no_end, and the rows kept end before ends_before (off: no_end the first day,
+-- ends_before the last; on: no_end the last, ends_before today, so only companies whose end date has passed).
+
+-- name: ListLeadAccountsByAllowanceUsedDesc :many
+SELECT tenant_id, company_name, company_name_key, company_slug, pricing_mode, allowance_total, allowance_used, ends_on,
+       daily_cap, used_on, used_today, entitlement_set_at, entitlement_set_by_person_id
+FROM   platform.lead_accounts
+WHERE  (allowance_used, tenant_id) < (sqlc.arg('cursor_num')::int, sqlc.arg('cursor_id')::uuid)
+AND    (sqlc.narg('modes')::text[] IS NULL OR pricing_mode = ANY(sqlc.narg('modes')::text[]))
+AND    COALESCE(ends_on, sqlc.arg('no_end')::date) < sqlc.arg('ends_before')::date
+AND    (sqlc.narg('q_from')::text IS NULL OR (company_name_key >= sqlc.narg('q_from')::text AND company_name_key < sqlc.narg('q_to')::text))
+ORDER  BY allowance_used DESC, tenant_id DESC
+LIMIT  sqlc.arg('page_size');
+
+-- name: ListLeadAccountsByEndsOnAsc :many
+-- The rows that have an end date, soonest first.
+SELECT tenant_id, company_name, company_name_key, company_slug, pricing_mode, allowance_total, allowance_used, ends_on,
+       daily_cap, used_on, used_today, entitlement_set_at, entitlement_set_by_person_id
+FROM   platform.lead_accounts
+WHERE  ends_on IS NOT NULL
+AND    (ends_on, tenant_id) > (sqlc.arg('cursor_date')::date, sqlc.arg('cursor_id')::uuid)
+AND    (sqlc.narg('modes')::text[] IS NULL OR pricing_mode = ANY(sqlc.narg('modes')::text[]))
+AND    COALESCE(ends_on, sqlc.arg('no_end')::date) < sqlc.arg('ends_before')::date
+AND    (sqlc.narg('q_from')::text IS NULL OR (company_name_key >= sqlc.narg('q_from')::text AND company_name_key < sqlc.narg('q_to')::text))
+ORDER  BY ends_on ASC, tenant_id ASC
+LIMIT  sqlc.arg('page_size');
+
+-- name: ListLeadAccountsWithoutEndAsc :many
+-- The null segment of the end-date sort: no end date (unlimited in time), last ascending, by id.
+SELECT tenant_id, company_name, company_name_key, company_slug, pricing_mode, allowance_total, allowance_used, ends_on,
+       daily_cap, used_on, used_today, entitlement_set_at, entitlement_set_by_person_id
+FROM   platform.lead_accounts
+WHERE  ends_on IS NULL
+AND    tenant_id > sqlc.arg('cursor_id')::uuid
+AND    (sqlc.narg('modes')::text[] IS NULL OR pricing_mode = ANY(sqlc.narg('modes')::text[]))
+AND    sqlc.arg('no_end')::date < sqlc.arg('ends_before')::date
+AND    (sqlc.narg('q_from')::text IS NULL OR (company_name_key >= sqlc.narg('q_from')::text AND company_name_key < sqlc.narg('q_to')::text))
+ORDER  BY tenant_id ASC
+LIMIT  sqlc.arg('page_size');
+
+-- name: ListLeadAccountsByCompanyNameAsc :many
+SELECT tenant_id, company_name, company_name_key, company_slug, pricing_mode, allowance_total, allowance_used, ends_on,
+       daily_cap, used_on, used_today, entitlement_set_at, entitlement_set_by_person_id
+FROM   platform.lead_accounts
+WHERE  (company_name_key, tenant_id) > (sqlc.arg('cursor_text')::text, sqlc.arg('cursor_id')::uuid)
+AND    (sqlc.narg('modes')::text[] IS NULL OR pricing_mode = ANY(sqlc.narg('modes')::text[]))
+AND    COALESCE(ends_on, sqlc.arg('no_end')::date) < sqlc.arg('ends_before')::date
+AND    (sqlc.narg('q_from')::text IS NULL OR (company_name_key >= sqlc.narg('q_from')::text AND company_name_key < sqlc.narg('q_to')::text))
+ORDER  BY company_name_key ASC, tenant_id ASC
+LIMIT  sqlc.arg('page_size');
