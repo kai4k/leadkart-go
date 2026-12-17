@@ -47,8 +47,10 @@ Follow the handler's section. The order of work is always:
    producer bug). A handler that keeps failing will dead-letter the next message too.
 2. Apply the section's remedy: an in-app action the company or LeadKart staff can take, a scan or sweep that repairs it
    by itself, or (where the section says so) an engineer's one-off action.
-3. Never copy a dead letter back onto the outbox by hand. No section below proves a hand re-publish safe: the replay job
-   is the only path that re-delivers, and only for replay-safe handlers.
+3. Never copy a dead letter back onto the outbox by hand. The only way to deliver one again is the replay job (it picks
+   timed-out dead letters of replay-safe handlers) or, for a replay-safe handler that failed for another reason,
+   `go run ./cmd/worker replay-dead-letter` (see "Replay-safe handlers that failed without timing out"); it refuses
+   every other handler, whose dead letters wait for the section's own remedy.
 
 ## Verify
 
@@ -120,29 +122,45 @@ module answers from its ledger and nothing moves twice.
 
 A handler its module marked `messaging.ReplaySafe` is idempotent on its own key, so the replay job delivers its
 dead letters again, but only the ones that timed out (`replayable="true"`). One that failed for another reason (the
-reason does not start with `handler attempt timed out`) is never replayed and waits for a person like any other.
+reason does not start with `handler attempt timed out`) is never replayed by the job and waits for a person like any
+other. For these handlers, and only these, the person puts it right in two steps: fix the cause the `reason` names,
+then deliver the same message again with the worker's own command (a transaction that records the replay and puts the
+event back on the outbox, which the running worker delivers; the inbox keeps a late success from running the handler
+twice; it refuses any handler that is not replay-safe, and answers when no dead letter of the pair waits):
+
+`go run ./cmd/worker replay-dead-letter -handler <handler name> -message-id <message_id of the dead letter>`
+
+(run it with the worker's environment, `LEADKART_POSTGRES__DSN` and the rest; `message_id` and `handler_name` are
+columns of the Check query below).
 
 - **Check:** the replay-safe dead letters of the last day that will not be replayed:
   `SELECT d.dead_lettered_at, d.handler_name, d.message_id, left(d.reason, 200) AS reason FROM common.dead_letter d WHERE d.dead_lettered_at > now() - interval '1 day' AND NOT starts_with(d.reason, 'handler attempt timed out') AND NOT EXISTS (SELECT 1 FROM common.dead_letter_replay r WHERE r.dead_letter_id = d.id) ORDER BY d.dead_lettered_at DESC;`
   (keep the rows whose `handler_name` has no `### ` section below: those are the replay-safe ones).
-- **Remedy:** fix the cause the `reason` names first. Then, by handler:
+- **Remedy:** fix the cause the `reason` names, then run the replay command above for each row. By handler, what the
+  missed event leaves and how to see it repaired:
   - `crm.subscribers.IngestLeadPurchased` (a paid lead is not in the company's CRM; check
-    `SELECT id FROM crm.crm_leads WHERE tenant_id = '<tenant>' AND source_purchase_id = '<purchase_id>';`): an engineer
-    delivers the purchase again once the cause is fixed (the purchase id is unique, `uq_crm_leads_source_purchase`, so
-    a second delivery creates nothing twice); until then LeadKart staff send the lead's details to the company
-    administrator by hand.
+    `SELECT id FROM crm.crm_leads WHERE tenant_id = '<tenant>' AND source_purchase_id = '<purchase_id>';`): replay it;
+    the purchase id is unique (`uq_crm_leads_source_purchase`), so a second delivery creates nothing twice. Until the
+    lead appears LeadKart staff send its details to the company administrator by hand.
   - `orders.subscribers.ConsignmentDelivered` (the note shows delivered, the order does not; check
     `SELECT o.state, o.delivered_at, o.cancelled_at, n.status AS note_status FROM orders.orders o JOIN dispatch.consignment_notes n ON n.tenant_id = o.tenant_id AND n.order_id = o.id WHERE o.tenant_id = '<tenant>' AND o.id = '<order_id>';`):
     a delivery for an order that is not dispatched is a real conflict and dead-letters on purpose. If the order was
-    cancelled after the goods left, the company records the return (credit note). If it is still `dispatched`, an
-    engineer delivers the event again once the cause is fixed: a redelivery to an order already delivered or later
-    is a no-op that writes nothing, so it moves only an order still dispatched. Tell the company's order manager.
+    cancelled after the goods left, the company records the return (credit note) and nothing is replayed. If it is
+    still `dispatched`, replay it once the cause is fixed: a redelivery to an order already delivered or later is a
+    no-op that writes nothing, so it moves only an order still dispatched. Tell the company's order manager.
+  - `orders.subscribers.CancelCompensation` (a cancelled order's invoice is still owed in the books; check
+    `SELECT id FROM orders.credit_notes WHERE tenant_id = '<tenant>' AND invoice_id = '<invoice_id>';` and
+    `SELECT 1 FROM orders.order_cancel_settlements WHERE tenant_id = '<tenant>' AND order_id = '<order_id>';`): replay
+    it; the cancel settlement is one row per order, read before any step, so a replay of a settled order does nothing
+    and one that never settled settles it as the person chose. Until it does, the order's money waits (its pending
+    tokens, its invoice frozen as a credit source and target) and accounts must not chase the invoice. Tell the
+    company's accounts and the owner.
   - a `notifications.subscribers.*` notice (`Mfa*` included): the notice was not sent. For a security notice (a
     second-factor lock, a factor replaced, new recovery codes, a reset, a recovery code used) LeadKart staff tell the
-    person by email; for any other notice nothing else is needed.
-  - any other replay-safe handler: its module's ADR names the command that repairs the record; an engineer runs it
-    once the cause is fixed.
-- **Tell:** the owner for a paid lead or a security notice; the company administrator for a missing lead.
+    person by email, and replay it once the cause is fixed; for any other notice nothing else is needed.
+  - any other replay-safe handler: replay it once the cause is fixed, and check the record its module's ADR names.
+- **Tell:** the owner for a paid lead, a cancel settlement or a security notice; the company administrator for a
+  missing lead.
 
 ## Handlers that wait for a person
 
@@ -364,19 +382,6 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Remedy:** the company invoices the order from the order page (**Invoice**,
   `POST /v1/orders/orders/{orderId}/invoice`); the manual path and this handler share the one invoice per order.
 - **Tell:** the company's accounts.
-
-### orders.subscribers.CancelCompensation
-
-- **Does:** on `orders.order_cancelled.v1`, mints the cancellation credit note reversing an invoiced order's invoice.
-- **Missed:** a cancelled order's invoice is still owed in the books.
-- **Check:** `SELECT id FROM orders.credit_notes WHERE tenant_id = '<tenant>' AND invoice_id = '<invoice_id>';`
-- **Remedy:** fix the cause, then the company's accounts (or LeadKart staff inside an impersonation session of the
-  company) reverse the invoice with an operator credit note: read the invoice's items on the order page (Invoice),
-  then `POST /api/v1/orders/orders/{orderId}/credit-notes` (`orders.orders.manage`) with an
-  `X-Command-Id` and one line per invoice line at its full taxable value. The notes on one invoice never pass its
-  grand total (`422 credit_note_exceeds_invoice`), so a second note is refused, not doubled;
-  until then accounts must not chase the invoice.
-- **Tell:** the company's accounts and the owner.
 
 ### orders.subscribers.ConsignmentCreated
 

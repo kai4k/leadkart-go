@@ -85,6 +85,14 @@ func main() {
 	// cmd/api/main.go. The binary itself becomes the probe per
 	// chainguard's "single-binary healthcheck" canon. Hits the worker
 	// admin listener's /alive endpoint.
+	if len(os.Args) >= 2 && os.Args[1] == replayCommand {
+		if err := runReplay(context.Background(), os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "leadkart-worker %s: %v\n", replayCommand, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	if len(os.Args) >= 2 && (os.Args[1] == "-healthcheck" || os.Args[1] == "--healthcheck") {
 		if err := healthcheck(); err != nil {
 			fmt.Fprintf(os.Stderr, "leadkart-worker healthcheck: %v\n", err)

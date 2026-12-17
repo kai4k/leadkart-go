@@ -477,3 +477,45 @@ func TestDeadLetterReplay_ConcurrentRunsReplayEachDeadLetterOnce(t *testing.T) {
 		t.Fatalf("%d messages reached the outbox, want %d", len(perMessage), letters)
 	}
 }
+
+// Round 3, N-1: a replay-safe handler whose event failed for another reason than a timeout (a bug, since
+// fixed) is never replayed by the job; ReplayNow (the runbook's replay-dead-letter) delivers it, once, through the
+// inbox, with the dead letter kept; another handler's dead letter is refused. Not run without Docker.
+func TestDeadLetterReplay_ReplayNowDeliversAReplaySafeHandlersNonTimeoutDeadLetter(t *testing.T) {
+	pool := inboxFixture(t)
+	const handler = "test.replay.now.Handler"
+	var broken atomic.Bool
+	broken.Store(true)
+	var successes atomic.Int32
+	h := messaging.ReplaySafe(cqrs.NewEventHandler(handler, func(_ context.Context, _ *pubsubTestEvent) error {
+		if broken.Load() {
+			return errors.New("a bug, fixed since")
+		}
+		successes.Add(1)
+		return nil
+	}))
+	rig := startReplayRig(t, pool, fastRetry, 150*time.Millisecond, h)
+	publishTestEvents(t, pool, 1)
+	waitUntil(t, 10*time.Second, "the failed event is dead-lettered", func() bool {
+		return messagingtest.DeadLetterCount(t.Context(), t, pool, handler) == 1
+	})
+	msgID := messagingtest.DeadLetterMessageIDs(t.Context(), t, pool, handler)[0]
+	if n, err := rig.replayer.ReplayDue(t.Context(), time.Now().Add(24*time.Hour), 10); err != nil || n != 0 {
+		t.Fatalf("the job replayed %d, %v; want none for a failure that was not a timeout", n, err)
+	}
+
+	broken.Store(false)
+	if n, err := rig.replayer.ReplayNow(t.Context(), time.Now(), handler, msgID); err != nil || n != 1 {
+		t.Fatalf("ReplayNow = %d, %v; want 1", n, err)
+	}
+	waitUntil(t, 10*time.Second, "the replayed event reaches the handler", func() bool { return successes.Load() == 1 })
+	if n, err := rig.replayer.ReplayNow(t.Context(), time.Now(), handler, msgID); err != nil || n != 0 {
+		t.Fatalf("a second ReplayNow = %d, %v; want none (replayed already)", n, err)
+	}
+	if got := messagingtest.DeadLetterCount(t.Context(), t, pool, handler); got != 1 {
+		t.Fatalf("the dead letter must be kept: %d rows", got)
+	}
+	if _, err := rig.replayer.ReplayNow(t.Context(), time.Now(), "test.replay.now.Other", msgID); !errors.Is(err, messaging.ErrNotReplaySafe) {
+		t.Fatalf("another handler: %v, want ErrNotReplaySafe", err)
+	}
+}

@@ -51,6 +51,9 @@ func wiredModules(t *testing.T) []moduleWiring {
 // out (review ops I-1): its dead letters are not replayable, so they wait for a person too.
 const replaySafeSection = "## Replay-safe handlers that failed without timing out"
 
+// replayCommandLine is the command the replay-safe section gives on-call (round 3, N-1): the worker's own operator command.
+const replayCommandLine = "go run ./cmd/worker replay-dead-letter"
+
 // checkLine is a section's "- **Check:**" bullet with its continuation lines ("" when it has none).
 var checkLine = regexp.MustCompile(`(?m)^- \*\*Check:\*\* .*(?:\n  .*)*`)
 
@@ -100,6 +103,11 @@ func remedyGaps(doc string, all []string, safe map[string]bool) []string {
 	}
 	if body, ok := sections[strings.TrimPrefix(replaySafeSection, "## ")]; !ok || !hasRunnableCheck(body) {
 		gaps = append(gaps, fmt.Sprintf("no %q section with a check query (a replay-safe dead letter that did not time out is never replayed)", replaySafeSection))
+	} else if !strings.Contains(body, replayCommandLine) {
+		gaps = append(gaps, fmt.Sprintf("%q names no replay command (`%s`): on-call has no way to deliver a replay-safe dead letter that did not time out", replaySafeSection, replayCommandLine))
+	}
+	if strings.Contains(doc, "engineer delivers") {
+		gaps = append(gaps, "the runbook sends on-call to an engineer to deliver an event again: name the replay command instead")
 	}
 	return gaps
 }
@@ -165,5 +173,21 @@ func TestWorker_EverySagaReportsItsStall(t *testing.T) {
 		if !strings.Contains(string(doc), "`"+s+"`") {
 			t.Errorf("%s: \"Stuck sagas\" does not name `%s`", deadLettersRunbook, s)
 		}
+	}
+}
+
+// Round 3, N-1: the replay-safe section must name the replay command, and no section may hand the replay to an
+// unnamed engineer.
+func TestRemedyGaps_TheReplaySafeSectionNamesTheReplayCommand(t *testing.T) {
+	t.Parallel()
+	section := "## Replay-safe handlers that failed without timing out\n\n- **Check:** `SELECT 1;`\n"
+	if gaps := remedyGaps(section, nil, nil); len(gaps) != 1 || !strings.Contains(gaps[0], "replay command") {
+		t.Fatalf("a section without the command: %v, want one gap naming the replay command", gaps)
+	}
+	if gaps := remedyGaps(section+"- run `"+replayCommandLine+" -handler h -message-id m`\n", nil, nil); len(gaps) != 0 {
+		t.Fatalf("a section with the command: %v, want none", gaps)
+	}
+	if gaps := remedyGaps(section+"`"+replayCommandLine+"` an engineer delivers the purchase again\n", nil, nil); len(gaps) != 1 {
+		t.Fatalf("a section that sends on-call to an engineer: %v, want one gap", gaps)
 	}
 }
