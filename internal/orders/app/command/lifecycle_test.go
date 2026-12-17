@@ -239,7 +239,7 @@ func TestRecordPayment(t *testing.T) {
 	payments := paymenttest.NewFakeRepository()
 	orders := ordertest.NewFakeRepository()
 	orderID := seedOrderRow(t, orders, tid)
-	h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, fixedFacts{order.MoneyFacts{NetPaymentsPaise: 80000}}, now, payID)
+	h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, fixedFacts{order.MoneyFacts{NetPaymentsPaise: 80000}}, now, fakeTerms{days: 30}, payID)
 
 	res, err := h.Handle(ctx, command.RecordPaymentCommand{
 		TenantID: tid, OrderID: orderID,

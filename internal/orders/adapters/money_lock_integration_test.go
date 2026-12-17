@@ -472,7 +472,7 @@ func TestMoneyLock_ConfirmAndRefundOfOneCustomerNeverDeadlock(t *testing.T) {
 			}
 			pay := func(uow pg.UnitOfWork, kind payment.Kind) error {
 				_, err := command.NewRecordPaymentHandler(uow, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx),
-					adapters.NewOrderMoney(b.pool, b.tx), time.Now, b.newPayID).
+					adapters.NewOrderMoney(b.pool, b.tx), time.Now, adapters.NewPolicyReplicaRepository(b.pool, b.tx), b.newPayID).
 					Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: o.ID(), Kind: string(kind), Method: string(payment.MethodUPI),
 						AmountPaise: 500, RecordedByMembership: b.actor})
 				return err
@@ -1094,7 +1094,7 @@ func TestMoneyLock_RefundAndApplicationOfOneInvoiceCreditQueue(t *testing.T) {
 			bill := postOpening(t, b, lead, "OB-7", 10_000)
 			refund := func(uow pg.UnitOfWork) error {
 				_, err := command.NewRecordPaymentHandler(uow, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx),
-					adapters.NewOrderMoney(b.pool, b.tx), time.Now, b.newPayID).Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: o.ID(),
+					adapters.NewOrderMoney(b.pool, b.tx), time.Now, adapters.NewPolicyReplicaRepository(b.pool, b.tx), b.newPayID).Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: o.ID(),
 					Kind: string(payment.KindRefund), Method: string(payment.MethodNEFT), AmountPaise: 2_000, RecordedByMembership: b.actor})
 				return err
 			}

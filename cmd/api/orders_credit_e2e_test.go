@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -994,5 +995,56 @@ func TestE2E_OrdersReceiptsListSortFilterSearchAndCursor(t *testing.T) {
 		if r.status != http.StatusBadRequest || errorCode(t, r.body) != tc.code {
 			t.Errorf("list receipts %q: %d %s, want 400 %s", tc.query, r.status, r.body, tc.code)
 		}
+	}
+}
+
+// AC3b part 3 item 5: an order refund may name the day it was paid (paid_on) over HTTP. The day is answered as the payment's
+// received_at; one after the business day is 422 paid_on date_in_future; one before the money came in is 422 paid_on
+// before_money; paid_on beside received_at, and a day that is no date, are refused.
+func TestE2E_OrdersRefundNamesTheDayItWasPaid(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	startFulfilmentStack(t, f.Pool)
+	tok := f.registerAndLogin(t, "refundday").AccessToken
+	lead := f.leadFor(t, tok)
+	_, orderID := f.quoteAndOrder(t, tok, lead)
+	orderPath := "/api/v1/orders/orders/" + orderID
+	clearedChequeOn(t, f, tok, lead, orderID, 25_000) // money paid on the order that a refund may pay back
+	today, err := time.Parse(time.DateOnly, businessToday())
+	if err != nil {
+		t.Fatalf("business today: %v", err)
+	}
+	refund := func(req ordersports.RecordPaymentRequest) httpResp {
+		req.Kind, req.Method, req.AmountPaise = "refund", "upi", 1_000
+		return f.authedJSON(t, http.MethodPost, orderPath+"/payments", tok, req)
+	}
+	expect := func(what string, r httpResp, status int, code string) {
+		t.Helper()
+		if r.status != status || (code != "" && !strings.Contains(string(r.body), code)) {
+			t.Errorf("%s: %d %s, want %d %s", what, r.status, r.body, status, code)
+		}
+	}
+	expect("a day after the business day", refund(ordersports.RecordPaymentRequest{PaidOn: today.AddDate(0, 0, 1).Format(time.DateOnly)}), http.StatusUnprocessableEntity, "date_in_future")
+	expect("a day before the money came in", refund(ordersports.RecordPaymentRequest{PaidOn: today.AddDate(0, 0, -3).Format(time.DateOnly)}), http.StatusUnprocessableEntity, "before_money")
+	expect("a day that is no date", refund(ordersports.RecordPaymentRequest{PaidOn: "yesterday"}), http.StatusBadRequest, "invalid_date")
+	at := time.Now()
+	expect("paid_on beside received_at", refund(ordersports.RecordPaymentRequest{PaidOn: today.Format(time.DateOnly), ReceivedAt: &at}), http.StatusUnprocessableEntity, "conflicts_with_received_at")
+	expect("today", refund(ordersports.RecordPaymentRequest{PaidOn: today.Format(time.DateOnly)}), http.StatusCreated, "")
+
+	r := f.authedJSON(t, http.MethodGet, orderPath+"/payments", tok, nil)
+	var list ordersports.ListPaymentsResponse
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &list) != nil {
+		t.Fatalf("list the order's payments: %d %s", r.status, r.body)
+	}
+	found := false
+	for _, p := range list.Payments {
+		if p.Kind == "refund" {
+			found = true
+			if !expiry.BusinessDay(p.ReceivedAt, 330).Equal(today) { // the day itself, or now when the business day is ahead of UTC
+				t.Errorf("the refund's received_at %s, want the day it was paid %s", p.ReceivedAt, today)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("the refund is not on the order's payments: %s", r.body)
 	}
 }

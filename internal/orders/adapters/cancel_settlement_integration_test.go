@@ -529,7 +529,7 @@ func TestRefund_CappedOnRealBooks(t *testing.T) {
 	o, inv := b.invoiced(uuid.NewString())
 	refund := func(amount int64) error {
 		_, err := command.NewRecordPaymentHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx),
-			adapters.NewOrderMoney(b.pool, b.tx), time.Now, b.newPayID).Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: o.ID(),
+			adapters.NewOrderMoney(b.pool, b.tx), time.Now, adapters.NewPolicyReplicaRepository(b.pool, b.tx), b.newPayID).Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: o.ID(),
 			Kind: string(payment.KindRefund), Method: string(payment.MethodNEFT), AmountPaise: amount, RecordedByMembership: b.actor})
 		return err
 	}
@@ -551,7 +551,7 @@ func (b moneyBooks) payReference(reference string, amount int64) {
 	other := b.newOrder(uuid.NewString())
 	b.clearedCheque(other, amount)
 	_, err := command.NewRecordPaymentHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx),
-		adapters.NewOrderMoney(b.pool, b.tx), time.Now, b.newPayID).Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: other.ID(),
+		adapters.NewOrderMoney(b.pool, b.tx), time.Now, adapters.NewPolicyReplicaRepository(b.pool, b.tx), b.newPayID).Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: other.ID(),
 		Kind: string(payment.KindRefund), Method: string(payment.MethodNEFT), AmountPaise: amount, ExternalReference: reference, RecordedByMembership: b.actor})
 	require.NoError(b.t, err)
 }
@@ -630,7 +630,7 @@ func TestSettleOrderCancellation_AnInvoicedOrdersFailedOutcomeKeepsItsNote(t *te
 	require.Empty(t, b.paymentsOf(o), "the choice moved no money")
 
 	_, err = command.NewRecordPaymentHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx),
-		adapters.NewOrderMoney(b.pool, b.tx), time.Now, b.newPayID).Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: o.ID(),
+		adapters.NewOrderMoney(b.pool, b.tx), time.Now, adapters.NewPolicyReplicaRepository(b.pool, b.tx), b.newPayID).Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: o.ID(),
 		Kind: string(payment.KindRefund), Method: string(payment.MethodNEFT), AmountPaise: 30_000, RecordedByMembership: b.actor})
 	require.NoError(t, err, "refunded by hand")
 	require.Zero(t, b.receivableOf(inv.ID().String()).outstanding)

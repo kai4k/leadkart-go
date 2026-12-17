@@ -414,6 +414,10 @@ type RecordPaymentRequest struct {
 	ExternalReference string     `json:"external_reference,omitzero"`
 	Notes             string     `json:"notes,omitzero"`
 	ReceivedAt        *time.Time `json:"received_at,omitzero"`
+	// PaidOn is the day the refund was paid, YYYY-MM-DD (400 invalid_date otherwise); absent is today, the company's business
+	// day. Not after today (422 paid_on date_in_future) and not before the newest money it pays back came in (422 paid_on
+	// before_money). It is stored as the payment's received_at, so it excludes received_at (422 paid_on conflicts_with_received_at).
+	PaidOn string `json:"paid_on,omitzero"`
 }
 
 // RecordPaymentResponse returns the new payment ID.

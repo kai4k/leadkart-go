@@ -107,7 +107,7 @@ func approvedOrderApp(t *testing.T) (app.Application, tenant.ID, order.ID) {
 	now := testNow
 	a := app.Application{Leads: knownLeadSource{}, LeadTeam: noTeam{},
 		Commands: app.Commands{
-			RecordPayment: command.NewRecordPaymentHandler(inlineUoW{}, refusingMoney{}, orders, paymenttest.NewFakeRepository(), noOrderMoney{}, now,
+			RecordPayment: command.NewRecordPaymentHandler(inlineUoW{}, refusingMoney{}, orders, paymenttest.NewFakeRepository(), noOrderMoney{}, now, terms330{},
 				func() payment.ID { return payment.ID(uuid.NewString()) }),
 			RecordReceipt: command.NewRecordReceiptHandler(inlineUoW{}, refusingMoney{}, orders, receipttest.NewFakeRepository(),
 				creditapplicationtest.NewFakeRepository(), noBalances{}, documentnumbertest.NewFakeAllocator(), terms330{}, now,

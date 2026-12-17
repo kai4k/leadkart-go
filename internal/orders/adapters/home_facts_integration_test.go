@@ -745,7 +745,7 @@ func requireScansFeed(t *testing.T, plan, what, parentType string, indexes ...st
 		found := false
 		var visit func(n, parent pgtest.PlanNode)
 		visit = func(n, parent pgtest.PlanNode) {
-			if n.IndexName == index {
+			if sameReceiptDateIndex([]string{n.IndexName})[0] == index {
 				found = true
 				require.Equal(t, parentType, parent.NodeType, "%s reads %s under a %s, not as an ordered walk under its %s:\n%s", what, index, parent.NodeType, parentType, plan)
 			}
