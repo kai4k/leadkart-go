@@ -160,7 +160,7 @@ func TestChargeAccount_ReplayChargesOnceAndRepeatsTheAnswer(t *testing.T) {
 // The account's answer is final, a refusal too (ruling 7 as corrected in fix wave 1). After a decline, staff raise the
 // allowance and the same request is delivered again: the purchase stays declined, nothing is charged, the allowance is as
 func TestChargeAccount_DeclineIsFinalEvenAfterTheAllowanceIsRaised(t *testing.T) {
-// it was, and the recorded decline is repeated so a lost answer heals.
+	// it was, and the recorded decline is repeated so a lost answer heals.
 	t.Parallel()
 	f := newSaga(t)
 	tenant := platformlead.TenantID(ids.NewV7().String())

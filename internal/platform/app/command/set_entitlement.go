@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -20,18 +21,31 @@ type SetEntitlementCommand struct {
 	Reason         string
 }
 
-// SetEntitlementHandler replaces a company's entitlement under the account's lock: one aggregate, one transaction.
+// CompanyRef is a company's name and slug, as its lead account keeps them.
+type CompanyRef struct{ Name, Slug string }
+
+// ErrCompanyNotFound is the directory's answer for a company that is not registered.
+var ErrCompanyNotFound = errors.New("company not found")
+
+// CompanyNamer names a registered company: the port to Identity, which owns the name and the slug.
+type CompanyNamer interface {
+	Company(ctx context.Context, tenant leadaccount.TenantID) (CompanyRef, error)
+}
+
+// SetEntitlementHandler replaces a company's entitlement under the account's lock: one aggregate, one transaction. A registered
+// company that has no account (its registration event was lost) gets one first, so staff always have a way out.
 type SetEntitlementHandler struct {
-	accounts leadaccount.Repository
-	now      func() time.Time
+	accounts  leadaccount.Repository
+	companies CompanyNamer
+	now       func() time.Time
 }
 
 // NewSetEntitlementHandler wires the handler.
-func NewSetEntitlementHandler(accounts leadaccount.Repository, now func() time.Time) SetEntitlementHandler {
+func NewSetEntitlementHandler(accounts leadaccount.Repository, companies CompanyNamer, now func() time.Time) SetEntitlementHandler {
 	if now == nil {
 		panic("command: NewSetEntitlementHandler now required")
 	}
-	return SetEntitlementHandler{accounts: accounts, now: now}
+	return SetEntitlementHandler{accounts: accounts, companies: companies, now: now}
 }
 
 // Handle sets the entitlement. A refusal names its field (a *fieldcheck.Error matching [leadaccount.ErrInvalid]);
@@ -42,14 +56,41 @@ func (h SetEntitlementHandler) Handle(ctx context.Context, cmd SetEntitlementCom
 	if err != nil {
 		return fmt.Errorf("set entitlement: %w", err)
 	}
-	err = h.accounts.UpdateByID(ctx, cmd.TenantID, func(a *leadaccount.LeadAccount) (bool, error) {
-		if err := a.ChangeEntitlement(e, cmd.ByPerson, cmd.Reason, now); err != nil {
-			return false, err
+	set := func() error {
+		return h.accounts.UpdateByID(ctx, cmd.TenantID, func(a *leadaccount.LeadAccount) (bool, error) {
+			if err := a.ChangeEntitlement(e, cmd.ByPerson, cmd.Reason, now); err != nil {
+				return false, err
+			}
+			return true, nil
+		})
+	}
+	err = set()
+	if errors.Is(err, leadaccount.ErrNotFound) {
+		if err = h.createAccount(ctx, cmd.TenantID, now); err == nil {
+			err = set()
 		}
-		return true, nil
-	})
+	}
 	if err != nil {
 		return fmt.Errorf("set entitlement: %w", err)
+	}
+	return nil
+}
+
+// createAccount gives a registered company its account; a company that is not registered stays [leadaccount.ErrNotFound].
+func (h SetEntitlementHandler) createAccount(ctx context.Context, id leadaccount.TenantID, now time.Time) error {
+	ref, err := h.companies.Company(ctx, id)
+	if errors.Is(err, ErrCompanyNotFound) {
+		return leadaccount.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("name the company: %w", err)
+	}
+	a, err := leadaccount.NewForTenant(id, ref.Name, ref.Slug, now)
+	if err != nil {
+		return fmt.Errorf("new account: %w", err)
+	}
+	if err := h.accounts.Add(ctx, a); err != nil && !errors.Is(err, leadaccount.ErrExists) {
+		return fmt.Errorf("add account: %w", err)
 	}
 	return nil
 }

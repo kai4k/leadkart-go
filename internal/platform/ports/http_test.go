@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -377,4 +378,18 @@ func (r leadPurchaseReader) GetPurchase(ctx context.Context, tenant platformlead
 		return platformlead.PurchaseSnapshot{}, platformlead.ErrPurchaseNotFound
 	}
 	return p.Snapshot(), nil
+}
+
+// A company with no lead account (its registration event was lost) is refused as one with no allowance and paid mode off,
+// before any slot of the lead is held.
+func TestHandleRequestPurchase_CompanyWithoutAccountIsRefusedBeforeASlotIsHeld(t *testing.T) {
+	t.Parallel()
+	claims := tenantClaims([]string{permission.IdentityPermissions.Marketplace.Leads.Purchase})
+	a, _, _ := buildApp(t)
+	mux := wireMux(t, claims, a)
+
+	rec := doRequest(t, mux, "POST", "/api/v1/marketplace/purchases", ports.RequestPurchaseBody{LeadID: ids.NewV7().String()})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "paid_mode_unavailable") {
+		t.Fatalf("status=%d body=%s, want 409 paid_mode_unavailable", rec.Code, rec.Body.String())
+	}
 }

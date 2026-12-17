@@ -2,6 +2,8 @@ package subscribers
 
 import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
+
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 )
 
 // arch-test:idempotency-via-router-middleware — wire-up file only; the cqrs
@@ -19,7 +21,8 @@ import (
 func Handlers(ingest *TenantRegisteredIngestor, rename *TenantProfileUpdatedIngestor, purchases *PurchaseSagaSubscriber) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
 	if ingest != nil {
-		handlers = append(handlers, cqrs.NewEventHandler(HandlerInitialiseLeadAccount, ingest.Handle))
+		// idempotent (an account that exists is a no-op), so a dead letter may be replayed at any time
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerInitialiseLeadAccount, ingest.Handle)))
 	}
 	if rename != nil {
 		handlers = append(handlers, cqrs.NewEventHandler(HandlerRenameLeadAccount, rename.Handle))

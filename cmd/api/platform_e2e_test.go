@@ -20,6 +20,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"net/http"
 	"testing"
 	"time"
@@ -105,7 +106,7 @@ func newPlatformE2E(t *testing.T) platformE2E {
 			ChargeAccount:           platformcommand.NewChargeAccountHandler(tx, accounts, outboxEnq, now),
 			ConfirmPurchase:         platformcommand.NewConfirmPurchaseHandler(tx, leads, outboxEnq, now),
 			FailPurchase:            platformcommand.NewFailPurchaseHandler(leads, now),
-			SetEntitlement:          platformcommand.NewSetEntitlementHandler(accounts, now),
+			SetEntitlement:          platformcommand.NewSetEntitlementHandler(accounts, bridges.NewLeadAccountCompany(tx), now),
 		},
 		Queries: platformapp.Queries{
 			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(reader),

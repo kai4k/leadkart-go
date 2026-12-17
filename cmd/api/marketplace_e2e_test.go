@@ -242,3 +242,22 @@ func (f platformE2E) openAccount(t *testing.T, c registeredTenant) {
 		t.Fatalf("open account: %v", err)
 	}
 }
+
+// A registered company with no lead account (its registration event was lost) is not stuck: staff setting its entitlement
+// creates the account, named from the company, and the company can then buy.
+func TestE2E_Entitlement_SetCreatesTheMissingAccount(t *testing.T) {
+	f := newPlatformE2E(t)
+	company := f.id.registerAndLogin(t, "noacct")
+	op := entitlementManager(t, f)
+	reason := map[string]string{"X-Tenant-Scope-Reason": "support ticket 7302"}
+
+	r := f.id.doWithHeaders(t, http.MethodPut, "/api/v1/platform/lead-entitlements/"+company.TenantID, op, entitlementBody(4), reason)
+	var dto platformports.EntitlementDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &dto) != nil || dto.Slug != company.Slug || dto.CompanyName == "" || dto.AllowanceTotal == nil || *dto.AllowanceTotal != 4 {
+		t.Fatalf("PUT for a company with no account: %d %s", r.status, r.body)
+	}
+	missing := f.id.doWithHeaders(t, http.MethodPut, "/api/v1/platform/lead-entitlements/"+unknownTenantID, op, entitlementBody(4), reason)
+	if missing.status != http.StatusNotFound {
+		t.Errorf("PUT for a company that does not exist: %d %s, want 404", missing.status, missing.body)
+	}
+}

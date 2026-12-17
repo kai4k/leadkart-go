@@ -65,3 +65,14 @@ func TestPurchaseSaga_AnAnswerNoRetryCanMendDeadLettersAtOnce(t *testing.T) {
 		t.Errorf("declined answer for an unknown lead = %v, want a non-retryable error", err)
 	}
 }
+
+// A company's account is made once whatever the delivery (an account that exists is a no-op), so the registration step is
+// replay-safe: a dead letter of it is replayed by the job, not left for a person.
+func TestHandlers_TheRegistrationStepIsReplaySafe(t *testing.T) {
+	t.Parallel()
+	h, _ := buildHandler(t)
+	got := messaging.ReplaySafeHandlerNames(subscribers.Handlers(h, nil, nil))
+	if len(got) != 1 || got[0] != subscribers.HandlerInitialiseLeadAccount {
+		t.Fatalf("replay-safe = %v, want only %s", got, subscribers.HandlerInitialiseLeadAccount)
+	}
+}

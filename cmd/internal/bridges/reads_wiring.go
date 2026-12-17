@@ -188,3 +188,8 @@ func NewOwnerDirectory(tx *pg.Transactor) OwnerDirectory {
 		Persons: identityquery.NewCurrentMembershipsOfPersonHandler(members),
 	}
 }
+
+// NewLeadAccountCompany binds the platform's lead account to Identity's company name and slug.
+func NewLeadAccountCompany(tx *pg.Transactor) LeadAccountCompany {
+	return LeadAccountCompany{Query: identityquery.NewCompanyIdentityHandler(identityadapters.NewTenantRepository(tx.Pool(), tx))}
+}
