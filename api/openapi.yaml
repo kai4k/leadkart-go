@@ -348,6 +348,10 @@ paths:
             admin. A person who only left companies stays `401 invalid_credentials`.
             The three extensions are on `ErrorResponse` (every error answer references it);
             `CompanyChoiceRequiredProblem` is the same body with them required.
+          headers:
+            Cache-Control:
+              description: On the answers that carry a token (`company_choice_required`, `mfa_required`, `mfa_enrolment_required`); absent on the others.
+              schema: { type: string, enum: [no-store] }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -506,8 +510,15 @@ paths:
         inbox). An auth write: no `X-Command-Id` replay capture (the answer holds tokens).
 
         The password's attempt stays counted while the factor is asked, and each code attempt is
-        counted like a password attempt on the same 10-try lockout (`423` after ten); a right code
-        clears the count. One challenge allows five code attempts, then `401 mfa_challenge_expired`.
+        counted like a password attempt on the same 10-try sign-in lockout (15 minutes); a right code
+        clears the count. Wrong codes are also counted per PERSON, across their companies, sign-in and
+        step-up, authenticator and recovery codes, with no time window: every tenth wrong code in a row
+        locks the codes (`423`) for 15 minutes, then 30, then an hour, doubling up to 24 hours, and the
+        person is told once per lock. While locked no code is checked, a right one included. Only a right
+        code, or LeadKart staff resetting the factor, takes that count back to zero: neither waiting
+        nor a password change or reset does. `attempts_left` is the fewer tries of the two counts.
+        `POST /api/v1/auth/login` never reports the code lock: a right password answers `mfa_required`.
+        One challenge allows five code attempts, then `401 mfa_challenge_expired`.
         Limited per PERSON (`rate_limit.mfa`, default 6/min burst 10).
       requestBody:
         required: true
@@ -533,14 +544,18 @@ paths:
             `company_choice_required` (`CompanyChoiceRequiredProblem`) for a person whose password
             proved several companies; else as the login after the password: `account_suspended`,
             `temporary_password_expired`, `tenant_suspended`, `tenant_not_active`.
+          headers:
+            Cache-Control:
+              description: On `company_choice_required`, which carries a token; absent on the others.
+              schema: { type: string, enum: [no-store] }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '423':
-          description: 'The sign-in is locked (the 10-try sign-in lockout, which codes share); Retry-After carries the seconds until it unlocks.'
+          description: 'The person''s codes are locked, or the sign-in is (the 10-try sign-in lockout, which codes share); a code is not checked meanwhile. Retry-After carries the seconds until a code may be tried.'
           headers:
             Retry-After:
-              description: Seconds until the account unlocks.
+              description: Seconds until a code may be tried again.
               schema:
                 type: integer
                 minimum: 1
@@ -643,8 +658,12 @@ paths:
         carries `step_up_at`). Starting impersonation needs a step-up in the last 5 minutes; every
         request into another company needs one in the last 8 hours (`403 step_up_required`).
         A wrong code is `403 mfa_code_invalid` with `attempts_left` and NO `WWW-Authenticate` (never
-        refresh and replay it); it counts toward the session login's 10-try lockout. Refused to an
-        impersonation token. Never captured for `X-Command-Id` replay (its answer is a token).
+        refresh and replay it); it counts toward the session login's 10-try lockout and toward the
+        person's own count of wrong codes, the one `POST /api/v1/auth/login/mfa` counts on: every tenth
+        wrong code in a row locks the codes (`423`) for 15 minutes, doubling up to 24 hours, and neither
+        waiting nor a password change or reset takes the count back, only a right code or a factor reset.
+        Refused to an impersonation token. Never captured for `X-Command-Id` replay (its answer is a
+        token).
       requestBody:
         required: true
         content:
@@ -666,7 +685,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '423':
-          description: 'The sign-in is locked (the 10-try lockout codes share); Retry-After carries the seconds until it unlocks.'
+          description: 'The person''s codes are locked, or the sign-in is (the 10-try lockout codes share); a code is not checked meanwhile. Retry-After carries the seconds until a code may be tried.'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -12290,8 +12309,9 @@ components:
           type: integer
           minimum: 0
           description: |
-            Also on `mfa_code_invalid` (a wrong second-factor code, counted on the same lockout).
-            Only on `401 invalid_credentials` of the login: how many more wrong passwords may be
+            On `mfa_code_invalid`: how many more wrong second-factor codes may be tried before a `423`,
+            the fewer of what the sign-in lockout and the person's count of wrong codes leave.
+            On `401 invalid_credentials` of the login: how many more wrong passwords may be
             tried before the account pauses (`423`). Present on EVERY `401 invalid_credentials`
             of the login, for every address, with the same countdown. A right password that
             cannot become a session (no active membership, the credential changed meanwhile)

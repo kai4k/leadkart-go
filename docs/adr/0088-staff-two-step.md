@@ -24,7 +24,21 @@ then must-change-password. A person with a confirmed factor is always asked; wit
 (production refuses `optional`) a platform member with none enrols at first sign-in. The challenge is a
 5-minute JWT (audience `leadkart-mfa`) bound to the proved logins' stamps and the session count, five code
 attempts each. The password's attempt stays counted until the factor is given; each code attempt counts
-toward the same 10-try lockout; a right code clears it with the session.
+toward the same 10-try sign-in lockout (15 minutes, the same for everyone); a right code clears it with the
+session.
+
+**2a. Wrong codes have a count of their own** (`failed_codes` and `code_locked_until` on the person's row of
+`identity.mfa_attempt_budgets`), because the sign-in lockout's 15-minute window can be waited out: nine codes,
+a pause, nine more, all day. One count per person, for every company, for sign-in and step-up, for
+authenticator and recovery codes, with no window. Each code is registered in one atomic statement before it is
+checked, so parallel codes are never checked more often than the guesses left; every tenth wrong code in a row
+sets, in that statement, a lock of 15 minutes doubling per lock up to 24 hours. While it stands no code is
+checked, a right one included, and none is counted. Only a right code (in the transaction of the session or
+step-up it opens) or the staff reset of the factor takes the count back to zero (NIST 800-63B 5.2.2 counts
+consecutive failures); waiting, a password change, a password reset, new recovery codes and a replacement
+authenticator do not. The best attack left checks at most 80 codes on the first day and 10 a day after it,
+against a million codes. The lock and its one security notice (`identity.mfa_code_lockout.v1`) commit
+together. The password step never reports this lock.
 
 **3. Step-up.** `POST /auth/step-up` records a step-up on the session (`refresh_token_families.step_up_at`,
 carried by every refresh, company choice and switch; the access token's `step_up_at` claim). Starting
@@ -55,7 +69,11 @@ answers hold secrets or tokens and a stored copy would be permanent); only `mfa-
 
 - Every MFA limit is shared by every replica, none in process: a challenge's code attempts and its single use
   on its row (`identity.mfa_challenges`), the per-person budget (`RateLimit.Mfa`, a GCRA on
-  `identity.mfa_attempt_budgets`) and the lockout on the logins.
+  `identity.mfa_attempt_budgets`), the count of wrong codes and its lock (the same row) and the lockout on the
+  logins.
+- Someone who holds a person's password or session can keep the person's codes locked, up to 24 hours at a
+  time. The person is told at every lock; the way out is a new password (the attacker no longer reaches the
+  code step) and a staff reset of the factor, which ends the lock.
 - In `optional` mode both gates ask every holder of a live factor: the scope gate reads the session guard's
   factor bit (`identity:session_guards:v2`, at most 30 s behind a reset, which also rotates the stamps), so a
   token whose `amr` lacks the factor is not stepped up. Production runs `required`.
@@ -70,5 +88,8 @@ answers hold secrets or tokens and a stored copy would be permanent); only `mfa-
   domain's.
 - `TestTenantScope_StepUpWindow` (`internal/identity/ports/authn/step_up_window_test.go`): the 8-hour scope gate,
   both doors, both modes.
+- The `TestMfaCodes_*` tests (`internal/identity/app/command/mfa_lock_escalation_test.go`): the code lock's rules, the
+  waited-out window and a simulated five days of the best attack; `MfaCodeCountsContract`
+  (`internal/identity/identitytest`) holds the SQL statements to the domain's rule.
 - The end-to-end suites `cmd/api/mfa_login_e2e_test.go` and `cmd/api/mfa_step_up_e2e_test.go` (sign-in order,
-  lockout counts, step-up, impersonation gate, self-service, reset).
+  lockout counts, parallel wrong codes, step-up, impersonation gate, self-service, reset).

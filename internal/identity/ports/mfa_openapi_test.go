@@ -87,3 +87,56 @@ func TestOpenAPI_SelfEnrolmentIsAStaffReplacementBehindAStepUp(t *testing.T) {
 		t.Error("start: the 200 carries a secret and declares no Cache-Control: no-store")
 	}
 }
+
+// Round 4, M-C and the second-factor lock: the two 403s that carry a token (a company choice, a challenge)
+// declare the Cache-Control Go sends, and the code routes say the lock a wrong code can set is the codes' own,
+// with no window and ended only by a right code or a reset.
+func TestOpenAPI_CompanyChoiceIsNeverCachedAndTheCodeLockIsDescribed(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../../api/openapi.yaml")
+	if err != nil {
+		t.Fatalf("read the spec: %v", err)
+	}
+	var spec struct {
+		Paths map[string]struct {
+			Post struct {
+				Description string `yaml:"description"`
+				Responses   map[string]struct {
+					Description string `yaml:"description"`
+					Headers     map[string]struct {
+						Schema struct {
+							Enum []string `yaml:"enum"`
+						} `yaml:"schema"`
+					} `yaml:"headers"`
+				} `yaml:"responses"`
+			} `yaml:"post"`
+		} `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(raw, &spec); err != nil {
+		t.Fatalf("parse the spec: %v", err)
+	}
+	choices := 0
+	for path, p := range spec.Paths {
+		refused := p.Post.Responses["403"]
+		if !strings.Contains(refused.Description, "company_choice_required") {
+			continue
+		}
+		choices++
+		if enum := refused.Headers["Cache-Control"].Schema.Enum; len(enum) != 1 || enum[0] != "no-store" {
+			t.Errorf("%s: the 403 carries a company-choice token and declares Cache-Control %v, want no-store", path, enum)
+		}
+	}
+	if choices != 2 {
+		t.Errorf("%d routes answer company_choice_required, want the login and its second factor", choices)
+	}
+	for _, path := range []string{"/api/v1/auth/login/mfa", "/api/v1/auth/step-up"} {
+		for _, text := range []string{"every tenth wrong code in a row", "15 minutes", "24 hours", "nor a password change"} {
+			if !strings.Contains(strings.Join(strings.Fields(spec.Paths[path].Post.Description), " "), text) {
+				t.Errorf("%s: the description does not say %q", path, text)
+			}
+		}
+		if !strings.Contains(spec.Paths[path].Post.Responses["423"].Description, "codes are locked") {
+			t.Errorf("%s: the 423 does not name the code lock", path)
+		}
+	}
+}
