@@ -28,16 +28,20 @@ type Application struct {
 // use case. New use cases extend this struct, never reach into a
 // shared service abstraction.
 type Commands struct {
-	RegisterTenant    command.RegisterTenantHandler
-	Login             command.LoginHandler
-	ChooseCompany     command.ChooseCompanyHandler
-	SwitchCompany     command.SwitchCompanyHandler
-	Refresh           command.RefreshHandler
-	Logout            command.LogoutHandler
-	SavePreferences   command.SavePreferencesHandler
-	ChangePassword    command.ChangePasswordHandler
-	RevokeSession     command.RevokeSessionHandler
-	RevokeAllSessions command.RevokeAllSessionsHandler
+	RegisterTenant command.RegisterTenantHandler
+	Login          command.LoginHandler
+	ChooseCompany  command.ChooseCompanyHandler
+	SwitchCompany  command.SwitchCompanyHandler
+	// Staff two-step sign-in (production lane Task 14).
+	MfaLogin            command.MfaLoginHandler
+	MfaEnrolment        command.MfaEnrolmentHandler
+	MfaEnrolmentConfirm command.MfaEnrolmentConfirmHandler
+	Refresh             command.RefreshHandler
+	Logout              command.LogoutHandler
+	SavePreferences     command.SavePreferencesHandler
+	ChangePassword      command.ChangePasswordHandler
+	RevokeSession       command.RevokeSessionHandler
+	RevokeAllSessions   command.RevokeAllSessionsHandler
 
 	// Tenant management.
 	UpdateTenantProfile            command.UpdateTenantProfileHandler

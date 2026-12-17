@@ -277,6 +277,9 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		"email":             true, // singleton sub-resource: a person's one sign-in email, replaced by PUT (ADR 0078), like /manager
 		"search":            true,
 		"login":             true,
+		"mfa":               true, // uncountable: the second factor of a sign-in (staff two-step sign-in), like /login
+		"enrolment":         true, // singleton sub-resource: the one factor being set up (staff two-step sign-in)
+		"confirmation":      true, // verb-as-resource: confirming the factor being set up, like /email-confirmation
 		"logout":            true,
 		"refresh":           true,
 		"register":          true,

@@ -130,6 +130,7 @@ func (h ChooseCompanyHandler) Handle(ctx context.Context, cmd ChooseCompanyComma
 		},
 		membership:  cmd.MembershipID,
 		deviceLabel: cmd.DeviceLabel,
+		mfaAt:       unixTime(claims.MfaAt),
 	})
 }
 
@@ -240,6 +241,8 @@ func (h SwitchCompanyHandler) Handle(ctx context.Context, cmd SwitchCompanyComma
 		membership:  cmd.MembershipID,
 		deviceLabel: current.DeviceLabel(),
 		from:        cmd.CurrentFamily,
+		mfaAt:       current.MfaAt(),
+		stepUpAt:    current.StepUpAt(),
 	})
 }
 
@@ -303,6 +306,10 @@ type sessionStart struct {
 	membership  membership.ID
 	deviceLabel string
 	from        refreshtoken.FamilyID
+	// mfaAt is when the sign-in gave its second factor (zero: none): the family's mfa_at, the token's amr.
+	mfaAt time.Time
+	// stepUpAt is the step-up the new session keeps (a switch keeps the one it moves from).
+	stepUpAt time.Time
 }
 
 // sessionRead is what the session transaction read under its locks: the new family and the
@@ -386,6 +393,8 @@ func (o sessionOpener) open(ctx context.Context, s sessionStart) (LoginResult, e
 		// password_change_required on every non-allowlisted route until it clears.
 		MustChangePassword: mustChange,
 		FamilyID:           family.ID().String(),
+		Amr:                jwt.AmrOf(family.MfaAt()),
+		StepUpAt:           family.StepUpAt(),
 	})
 	if err != nil {
 		return LoginResult{}, fmt.Errorf("%s: issue jwt: %w", o.op, err)
@@ -440,6 +449,12 @@ func (o sessionOpener) insertSession(ctx context.Context, s sessionStart, member
 		)
 		if err != nil {
 			return fmt.Errorf("%s: construct family: %w", o.op, err)
+		}
+		if !s.mfaAt.IsZero() {
+			family.RecordSecondFactor(s.mfaAt)
+		}
+		if !s.stepUpAt.IsZero() {
+			family.KeepStepUp(s.stepUpAt)
 		}
 		if err := o.families.Add(ctx, family); err != nil {
 			return fmt.Errorf("%s: persist family: %w", o.op, err)
@@ -619,4 +634,12 @@ func reproved(proofs []refreshtoken.Proof, id membership.ID, stamp string) []ref
 		}
 	}
 	return append(proofs, refreshtoken.Proof{MembershipID: id.String(), Stamp: stamp})
+}
+
+// unixTime is unix seconds as a time, the zero time for zero.
+func unixTime(sec int64) time.Time {
+	if sec == 0 {
+		return time.Time{}
+	}
+	return time.Unix(sec, 0).UTC()
 }

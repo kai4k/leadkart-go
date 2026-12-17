@@ -1307,6 +1307,18 @@ A supplier's credit (money a payment holds on account, an opening credit importe
   - Doc fix: `/purchase/suppliers/{supplierId}/ledger-entries` was documented as gated `purchase.suppliers.read`; its gate is (and was) `purchase.bills.read` or `purchase.payments.read`.
 - **What the web must do.** Send `applications` with `target_kind` from the payment form; replace "apply advance" with `POST /purchase/credit-applications` (offer a source's credit against the supplier's open bills, oldest first), refresh from the answer (204: refetch nothing, show saved); offer Undo on an application (`/reversals`, ask a reason) and Cancel on a payment (`/cancellations`, ask a reason); show a cancelled payment struck through with its reason, and `applied_paise` / `on_account_paise` on it; switch on the codes above and map `errors["applications[i]...."]` to the line. List a source's, a target's or a supplier's applications from `GET /purchase/credit-applications` (offer Undo on a row without `reversed_by_id` that reverses nothing), and offer a supplier's credits from `GET /purchase/suppliers/{supplierId}/credits`.
 
+## 5ae. Staff two-step sign-in (branch `feat/production-app`, production lane Tasks 14 and 15; spec 2026-12-17 "Two-step sign-in: order and modes")
+
+A person with a confirmed second factor (TOTP, 6 digits, or a one-time recovery code `xxxxx-xxxxx`) is asked for it at every sign-in; with `staff_mfa = required` (production) a platform staff member with none enrols at first sign-in. The order is fixed: password, then the factor, then the company choice or the session.
+
+- **`POST /auth/login` answers `403 mfa_required` or `403 mfa_enrolment_required`** when the password was right and a factor is due. The body carries `mfa_token` (5 minutes) and `expires_at` (`ErrorResponse` extensions). The attempt stays counted until the factor is given; a password attempt that locks the sign-in answers `423`, never a challenge.
+- **New `POST /auth/login/mfa` `{mfa_token, code}`**: answers as the login would after the password: `200` the session, or `403 company_choice_required` (`company_choice_token`, the companies the password proved). A wrong code is `401 mfa_code_invalid` with `attempts_left` (it counts toward the 10-try lockout like a wrong password); a token that is malformed, expired, stale or spent is `401 mfa_challenge_expired` (5 wrong codes spend it: sign in again). `423` once the lockout stands.
+- **New `POST /auth/login/mfa/enrolment` `{mfa_token}`** (the `mfa_enrolment_required` token only; any other token is `401 mfa_challenge_expired`): `200 {secret, otpauth_uri}` for the authenticator (the QR code is the `otpauth_uri`). The same token answers the same factor; a new challenge replaces a factor never confirmed.
+- **New `POST /auth/login/mfa/enrolment/confirmation` `{mfa_token, code}`**: `200 {recovery_codes, session?, company_choice?}`: the ten recovery codes, shown once, and the continuation (one of `session` (a `LoginResponse`) or `company_choice` (`company_choice_token`, `expires_at`, `companies`)). A person who must change a temporary password still gets the codes with the session.
+- **Tokens carry the factor.** The access token gains `amr` (`["pwd"]` or `["pwd","otp"]`) and `step_up_at` (unix seconds, absent until a step-up); refresh, company choice and company switch keep them.
+- **The BFF proxy refuses these three routes** (they answer tokens): the BFF calls them from its own sign-in actions and keeps `mfa_token` server-side, like `company_choice_token` (web Task 5 `TOKEN_ENDPOINTS`). Their bodies carry a code or a secret: never captured for replay (every `/auth/` route is ineligible for `X-Command-Id`).
+- **Events.** `identity.mfa_enrolled.v1` (`at_sign_in`), `identity.mfa_recovery_code_used.v1` (`codes_left`).
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
@@ -1368,6 +1380,9 @@ Generated from the identity module's `ports.AddRoutes`, then the import log's (`
 | `POST /api/v1/auth/login` | public (no token) | n/a |
 | `POST /api/v1/auth/login/companies` | public (no token) | n/a |
 | `POST /api/v1/auth/login/company` | public (no token) | n/a |
+| `POST /api/v1/auth/login/mfa` | public (no token) | n/a |
+| `POST /api/v1/auth/login/mfa/enrolment` | public (no token) | n/a |
+| `POST /api/v1/auth/login/mfa/enrolment/confirmation` | public (no token) | n/a |
 | `POST /api/v1/auth/refresh` | public (no token) | n/a |
 | `POST /api/v1/auth/logout` | public (no token) | n/a |
 | `POST /api/v1/auth/change-password` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |

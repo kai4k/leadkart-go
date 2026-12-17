@@ -81,8 +81,10 @@ type fakeAuthRouter struct {
 	tenantStatus tenant.Status
 	// more are further memberships of a person, by email (ADR 0079: Active in several
 	// companies); names and statuses name a company and override tenantStatus for it.
-	more     map[email.Address][]*membership.Membership
-	names    map[tenant.ID]string
+	more  map[email.Address][]*membership.Membership
+	names map[tenant.ID]string
+	// slugs name a company's slug (the platform company's staff sign in with a second factor).
+	slugs    map[tenant.ID]string
 	statuses map[tenant.ID]tenant.Status
 	// logins are the memberships' logins (ADR 0079 amendment: a login is (company, email)); the
 	// rig's login handler reads the same fake.
@@ -253,7 +255,7 @@ func (f *fakeAuthRouter) ResolveByEmail(ctx context.Context, e email.Address) (*
 			continue
 		}
 		c := signin.Candidate{
-			Company: signin.Company{MembershipID: m.ID(), TenantID: m.TenantID(), DisplayName: f.names[m.TenantID()], TenantStatus: f.status(m.TenantID())},
+			Company: signin.Company{MembershipID: m.ID(), TenantID: m.TenantID(), Slug: f.slugs[m.TenantID()], DisplayName: f.names[m.TenantID()], TenantStatus: f.status(m.TenantID())},
 			Active:  m.Status() == membership.StatusActive,
 		}
 		if l, err := f.credentials().GetByID(ctx, m.ID()); err == nil && l.PersonID() == row.p.ID() {

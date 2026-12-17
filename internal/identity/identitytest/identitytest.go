@@ -171,3 +171,27 @@ func CountPersonsWithEmail(t testing.TB, pool *pgxpool.Pool, email string) int {
 	}
 	return n
 }
+
+// CountMfaFactors returns how many second factors of the person are live and how many revoked
+// (production lane Task 14: a new sign-in enrolment revokes the earlier challenge's factor).
+func CountMfaFactors(t testing.TB, pool *pgxpool.Pool, personID string) (live, revoked int) {
+	t.Helper()
+	const q = `SELECT count(*) FILTER (WHERE revoked_at IS NULL), count(*) FILTER (WHERE revoked_at IS NOT NULL)
+		FROM identity.mfa_factors WHERE person_id = $1`
+	if err := pool.QueryRow(t.Context(), q, personID).Scan(&live, &revoked); err != nil {
+		t.Fatalf("identitytest.CountMfaFactors(%s): %v", personID, err)
+	}
+	return live, revoked
+}
+
+// CountUsedRecoveryCodes returns how many recovery codes of the person's factors were spent.
+func CountUsedRecoveryCodes(t testing.TB, pool *pgxpool.Pool, personID string) int {
+	t.Helper()
+	var n int
+	const q = `SELECT count(*) FROM identity.mfa_recovery_codes c
+		JOIN identity.mfa_factors f ON f.id = c.factor_id WHERE f.person_id = $1 AND c.used_at IS NOT NULL`
+	if err := pool.QueryRow(t.Context(), q, personID).Scan(&n); err != nil {
+		t.Fatalf("identitytest.CountUsedRecoveryCodes(%s): %v", personID, err)
+	}
+	return n
+}

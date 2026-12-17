@@ -112,6 +112,17 @@ type Claims struct {
 	// own) and dies with it. A token without one is refused (401 unauthenticated).
 	FamilyID string `json:"family_id,omitzero"`
 
+	// Amr is how the session's sign-in authenticated (RFC 8176): ["pwd"], or ["pwd","otp"] when a
+	// second factor was given at sign-in (the family's mfa_at; production lane Task 14). A refresh
+	// carries the family's value.
+	Amr []string `json:"amr,omitzero"`
+
+	// StepUpAt is when the session last stepped up with a second factor (unix seconds), omitted when
+	// it never did: the family's step_up_at, carried by every refresh (production lane Task 15). The
+	// impersonation gate wants it within [StepUpFreshFor], a scoped request into another company
+	// within [StepUpLastsFor].
+	StepUpAt int64 `json:"step_up_at,omitzero"`
+
 	// Act carries the RFC 8693 actor claim for impersonation tokens.
 	// Nil for regular tokens. Read-only at the verification layer;
 	// only the Issue() path populates it.
@@ -174,6 +185,10 @@ type IssueArgs struct {
 	// FamilyID mints the family_id claim: login and refresh pass the session's
 	// refresh-token family; an impersonation token passes its operator's.
 	FamilyID string
+
+	// Amr and StepUpAt mint the amr and step_up_at claims from the session's family (zero omits).
+	Amr      []string
+	StepUpAt time.Time
 
 	// Optional overrides for the impersonation path (ADR 0045).
 	Audience string        // default AudienceClaim
@@ -253,6 +268,8 @@ func (i *Issuer) Issue(args IssueArgs) (string, error) {
 
 		MustChangePassword: args.MustChangePassword,
 		FamilyID:           args.FamilyID,
+		Amr:                args.Amr,
+		StepUpAt:           unixOrZero(args.StepUpAt),
 		Act:                args.Act,
 	}
 	tok := jwtv5.NewWithClaims(jwtv5.SigningMethodHS256, claims)
@@ -381,6 +398,9 @@ type CompanyChoiceClaims struct {
 	Stamp   string   `json:"stamp"`
 	Opened  int      `json:"opened"`
 	Offered []string `json:"offered"`
+	// MfaAt is when the sign-in gave its second factor (unix seconds; zero: none): the session the
+	// choice opens records it as its family's mfa_at (production lane Task 14).
+	MfaAt int64 `json:"mfa_at,omitzero"`
 }
 
 // Current reports whether the choice is still good for a person whose security stamp is now stamp
@@ -401,6 +421,7 @@ type CompanyChoiceArgs struct {
 	SecurityStamp string
 	Opened        int
 	Offered       []string
+	MfaAt         time.Time
 }
 
 // IssueCompanyChoice mints a company-choice token for a.PersonID, bound to a.SecurityStamp and
@@ -428,6 +449,7 @@ func (i *Issuer) IssueCompanyChoice(a CompanyChoiceArgs) (token string, expiresA
 		Stamp:   a.SecurityStamp,
 		Opened:  a.Opened,
 		Offered: a.Offered,
+		MfaAt:   unixOrZero(a.MfaAt),
 	}
 	tok := jwtv5.NewWithClaims(jwtv5.SigningMethodHS256, claims)
 	tok.Header["kid"] = i.current.KeyID

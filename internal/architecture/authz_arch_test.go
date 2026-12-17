@@ -23,6 +23,11 @@ var selfServiceRoutes = map[string]string{
 	// earned is the credential; it names the person and the memberships offered.
 	"POST /api/v1/auth/login/companies": "public: lists what a company-choice token offers",
 	"POST /api/v1/auth/login/company":   "public: exchanges a company-choice token for a session",
+	// Public: the second factor at sign-in (production lane Task 14); the signed MFA challenge token a
+	// right password earned is the credential, and names the person and the memberships proved.
+	"POST /api/v1/auth/login/mfa":                        "public: exchanges an MFA challenge and a code for a session or a company choice",
+	"POST /api/v1/auth/login/mfa/enrolment":              "public: the MFA challenge's unconfirmed factor (its secret, once per challenge)",
+	"POST /api/v1/auth/login/mfa/enrolment/confirmation": "public: confirms the challenge's factor; recovery codes and the session or company choice",
 	// Self-service identity: the caller's own credential, sessions, activity.
 	"POST /api/v1/auth/change-password":       "self: own credential (ADR 0053)",
 	"GET /api/v1/auth/sessions":               "self: own refresh families",

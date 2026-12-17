@@ -5,6 +5,7 @@ import (
 	"encoding/base32"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -253,3 +254,42 @@ func utcOrZero(t time.Time) time.Time {
 	}
 	return t.UTC()
 }
+
+// TOTPCodePattern and RecoveryCodePattern are the two shapes one code field takes (spec "API
+// contract sketch"; api/openapi.yaml MfaCode states both): six digits, or a recovery code (case,
+// spaces and the dash ignored).
+const (
+	TOTPCodePattern     = `^[0-9]{6}$`
+	RecoveryCodePattern = `^[a-z2-7]{5}-?[a-z2-7]{5}$`
+)
+
+var (
+	totpCodeFormat     = regexp.MustCompile(TOTPCodePattern)
+	recoveryCodeFormat = regexp.MustCompile(RecoveryCodePattern)
+)
+
+// Authenticate checks code, a TOTP code or a recovery code told apart by format, against a confirmed
+// factor at now: a TOTP step is accepted once ([Factor.Verify]), a recovery code is spent
+// ([Factor.UseRecoveryCode]). recovery reports a recovery code was spent. Anything else is
+// [ErrCodeInvalid] (a revoked or unconfirmed factor answers its own error).
+func (f *Factor) Authenticate(code string, box SecretBox, now time.Time) (recovery bool, err error) {
+	code = strings.TrimSpace(code)
+	switch {
+	case totpCodeFormat.MatchString(code):
+		return false, f.Verify(code, now)
+	case recoveryCodeFormat.MatchString(strings.ToLower(code)):
+		if f.IsRevoked() {
+			return false, ErrRevoked
+		}
+		if !f.IsConfirmed() {
+			return false, ErrNotConfirmed
+		}
+		if f.UseRecoveryCode(RecoveryCandidates(code, box), now) {
+			return true, nil
+		}
+	}
+	return false, ErrCodeInvalid
+}
+
+// EncodeSecret is a secret as authenticator apps take it typed in: base32, no padding.
+func EncodeSecret(secret []byte) string { return secretEncoding.EncodeToString(secret) }

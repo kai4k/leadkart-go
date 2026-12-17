@@ -1,0 +1,190 @@
+package command_test
+
+import (
+	"crypto/rand"
+	"encoding/base32"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/pquerna/otp"
+	"github.com/pquerna/otp/totp"
+
+	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa/mfatest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
+)
+
+// Staff two-step sign-in (production lane Task 14): the command layer over per-aggregate fakes.
+// The wire, the lockout counts and the modes are proven end to end in cmd/api
+// (mfa_login_e2e_test.go).
+
+// mfaRig is the login rig with its second factor wired (optional mode) over fakes.
+type mfaRig struct {
+	wiredLoginRig
+	factors *mfatest.FakeRepository
+	events  *sentEvents
+}
+
+func newMfaRig(t *testing.T, required bool) mfaRig {
+	t.Helper()
+	rig := newLoginRig(t)
+	factors := mfatest.NewFakeRepository()
+	events := &sentEvents{}
+	rig.handler = rig.handler.WithMfa(command.MfaSettings{
+		Factors: factors, Box: mfatest.NewFakeBox("k1"), Required: required, Events: events,
+		Attempts: &budget{allow: 100}, Strikes: &budget{allow: command.MfaChallengeAttempts},
+		NewFactorID: func() string { return ids.NewV7().String() }, Rand: rand.Reader,
+	})
+	return mfaRig{wiredLoginRig: rig, factors: factors, events: events}
+}
+
+// seedConfirmedFactor gives personID a confirmed factor whose last used step is two minutes before
+// testNow, and answers its base32 secret.
+func seedConfirmedFactor(t *testing.T, factors *mfatest.FakeRepository, personID string) string {
+	t.Helper()
+	secret := []byte("0123456789abcdefghij")
+	b32 := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(secret)
+	past := testNow.Add(-2 * time.Minute)
+	f, err := mfa.NewFactor(ids.NewV7().String(), personID, "", secret, past)
+	if err != nil {
+		t.Fatalf("NewFactor: %v", err)
+	}
+	if err := f.Confirm(codeAt(t, b32, past), past); err != nil {
+		t.Fatalf("Confirm: %v", err)
+	}
+	if err := factors.Add(t.Context(), f); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	return b32
+}
+
+func codeAt(t *testing.T, b32 string, at time.Time) string {
+	t.Helper()
+	code, err := totp.GenerateCodeCustom(b32, at, totp.ValidateOpts{Period: 30, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1})
+	if err != nil {
+		t.Fatalf("totp: %v", err)
+	}
+	return code
+}
+
+func TestMfaLoginHandler_AnEnrolledPersonIsAskedThenSignsInWithTheCode(t *testing.T) {
+	t.Parallel()
+	rig := newMfaRig(t, false)
+	const plain = "correct horse battery staple"
+	p := newTestPerson(t)
+	tn := newTenantWithSlug(t, "acme")
+	seedLoginCandidate(t, rig.wiredLoginRig, p, activeMembership(t, p, tn), plain)
+	if err := rig.tenants.Add(t.Context(), tn); err != nil {
+		t.Fatalf("tenants.Add: %v", err)
+	}
+	secret := seedConfirmedFactor(t, rig.factors, p.ID().String())
+
+	_, err := rig.handler.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: plain, DeviceLabel: "unit"})
+	var required *command.MfaRequiredError
+	if !errors.As(err, &required) || required.Enrol || required.Challenge.Token == "" {
+		t.Fatalf("Handle: %v, want mfa_required with a challenge", err)
+	}
+	if fams, _ := rig.families.ListActiveForPerson(t.Context(), p.ID()); len(fams) != 0 {
+		t.Fatalf("%d sessions before the second factor, want none", len(fams))
+	}
+
+	wrong := command.MfaLoginCommand{Token: required.Challenge.Token, Code: "000000"}
+	_, err = rig.handler.NewMfaLogin().Handle(t.Context(), wrong)
+	var invalid *command.MfaCodeInvalidError
+	if !errors.As(err, &invalid) || invalid.AttemptsLeft != 8 {
+		t.Fatalf("a wrong code: %v, want mfa_code_invalid with 8 attempts left", err)
+	}
+
+	res, err := rig.handler.NewMfaLogin().Handle(t.Context(), command.MfaLoginCommand{Token: required.Challenge.Token, Code: codeAt(t, secret, testNow)})
+	if err != nil {
+		t.Fatalf("the right code: %v", err)
+	}
+	claims, err := rig.issuer.Verify(res.AccessToken)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !slices.Equal(claims.Amr, []string{"pwd", "otp"}) {
+		t.Fatalf("amr %v, want [pwd otp]", claims.Amr)
+	}
+	fams, err := rig.families.ListActiveForPerson(t.Context(), p.ID())
+	if err != nil || len(fams) != 1 || !fams[0].MfaAt().Equal(testNow) {
+		t.Fatalf("sessions %v (%v), want one with mfa_at at the code's time", fams, err)
+	}
+}
+
+func TestMfaEnrolmentHandler_RequiredStaffEnrolAndConfirm(t *testing.T) {
+	t.Parallel()
+	rig := newMfaRig(t, true)
+	const plain = "correct horse battery staple"
+	p := newUUIDPerson(t)
+	tn := newTenantWithSlug(t, "platform")
+	rig.router.slugs = map[tenant.ID]string{tn.ID(): tenant.PlatformSlug}
+	seedLoginCandidate(t, rig.wiredLoginRig, p, activeMembership(t, p, tn), plain)
+	if err := rig.tenants.Add(t.Context(), tn); err != nil {
+		t.Fatalf("tenants.Add: %v", err)
+	}
+
+	_, err := rig.handler.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: plain, DeviceLabel: "unit"})
+	var required *command.MfaRequiredError
+	if !errors.As(err, &required) || !required.Enrol {
+		t.Fatalf("Handle: %v, want mfa_enrolment_required", err)
+	}
+	first, err := rig.handler.NewMfaEnrolment().Handle(t.Context(), required.Challenge.Token)
+	if err != nil {
+		t.Fatalf("enrolment: %v", err)
+	}
+	again, err := rig.handler.NewMfaEnrolment().Handle(t.Context(), required.Challenge.Token)
+	if err != nil || again != first {
+		t.Fatalf("enrolment again: %+v (%v), want the same factor %+v", again, err, first)
+	}
+	out, err := rig.handler.NewMfaEnrolmentConfirm().Handle(t.Context(), command.MfaEnrolmentConfirmCommand{
+		Token: required.Challenge.Token, Code: codeAt(t, first.Secret, testNow),
+	})
+	if err != nil {
+		t.Fatalf("confirmation: %v", err)
+	}
+	if len(out.RecoveryCodes) != mfa.RecoveryCodeCount || out.Session == nil || out.Choice != nil {
+		t.Fatalf("confirmation %+v, want ten codes and a session", out)
+	}
+	if len(rig.events.got) != 1 {
+		t.Fatalf("events %v, want one enrolment", rig.events.got)
+	}
+	if e, ok := rig.events.got[0].(integrationevents.MfaEnrolledV1); !ok || !e.AtSignIn || e.PersonID.String() != p.ID().String() {
+		t.Fatalf("event %+v, want the person's enrolment at sign-in", rig.events.got[0])
+	}
+}
+
+func TestMfaHandlers_AnUnverifiableChallengeHasExpired(t *testing.T) {
+	t.Parallel()
+	rig := newMfaRig(t, true)
+	if _, err := rig.handler.NewMfaLogin().Handle(t.Context(), command.MfaLoginCommand{Token: "not-a-token", Code: "123456"}); !errors.Is(err, command.ErrMfaChallengeExpired) {
+		t.Fatalf("login mfa: %v, want ErrMfaChallengeExpired", err)
+	}
+	if _, err := rig.handler.NewMfaEnrolment().Handle(t.Context(), "not-a-token"); !errors.Is(err, command.ErrMfaChallengeExpired) {
+		t.Fatalf("enrolment: %v, want ErrMfaChallengeExpired", err)
+	}
+	if _, err := rig.handler.NewMfaEnrolmentConfirm().Handle(t.Context(), command.MfaEnrolmentConfirmCommand{Token: "x", Code: "123456"}); !errors.Is(err, command.ErrMfaChallengeExpired) {
+		t.Fatalf("confirmation: %v, want ErrMfaChallengeExpired", err)
+	}
+}
+
+// newUUIDPerson is newTestPerson under a UUID id (the MFA events carry the person as a UUID).
+func newUUIDPerson(t *testing.T) *person.Person {
+	t.Helper()
+	addr, err := email.New("staff@example.test")
+	if err != nil {
+		t.Fatalf("email.New: %v", err)
+	}
+	p, err := person.New(person.ID(ids.NewV7().String()), addr, "Staff", "Member", testNow)
+	if err != nil {
+		t.Fatalf("person.New: %v", err)
+	}
+	return p
+}

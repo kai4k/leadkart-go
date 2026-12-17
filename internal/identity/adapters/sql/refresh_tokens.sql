@@ -7,8 +7,8 @@
 INSERT INTO identity.refresh_token_families (
     id, person_id, tenant_id, device_label,
     created_at, last_used_at, revoked_at, revoke_reason,
-    proven_membership_ids, proven_stamps
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);
+    proven_membership_ids, proven_stamps, mfa_at, step_up_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
 
 -- name: UpsertRefreshToken :exec
 -- INSERT-then-UPDATE-on-conflict by token id. The family aggregate
@@ -108,9 +108,11 @@ LIMIT  $2;
 
 -- name: UpdateRefreshTokenFamily :exec
 -- Persists family-level mutable state: last_used_at on every rotate;
--- revoked_at + revoke_reason on Revoke or reuse-detected.
+-- revoked_at + revoke_reason on Revoke or reuse-detected; step_up_at on a step-up
+-- (production lane Task 15). mfa_at is written once, at insert.
 UPDATE identity.refresh_token_families
 SET    last_used_at  = $2,
        revoked_at    = $3,
-       revoke_reason = $4
+       revoke_reason = $4,
+       step_up_at    = $5
 WHERE  id = $1;

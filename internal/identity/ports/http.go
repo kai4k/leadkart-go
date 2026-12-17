@@ -61,6 +61,11 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	// credential (no bearer), so these are credential routes like the login.
 	mux.Handle("POST /api/v1/auth/login/companies", handleLoginCompanies(log, a))
 	mux.Handle("POST /api/v1/auth/login/company", handleLoginCompany(log, a))
+	// Staff two-step sign-in (production lane Task 14): the challenge token in the body is the
+	// credential, like the company choice.
+	mux.Handle("POST /api/v1/auth/login/mfa", handleLoginMfa(log, a))
+	mux.Handle("POST /api/v1/auth/login/mfa/enrolment", handleLoginMfaEnrolment(log, a))
+	mux.Handle("POST /api/v1/auth/login/mfa/enrolment/confirmation", handleLoginMfaEnrolmentConfirmation(log, a))
 	mux.Handle("POST /api/v1/auth/refresh", handleRefresh(log, a))
 	mux.Handle("POST /api/v1/auth/logout", handleLogout(log, a))
 
@@ -624,6 +629,9 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 			return
 		case writeCompanyChoiceRequired(w, err):
 			// The password was verified: the person may sign in to several companies (ADR 0079).
+			return
+		case writeMfaRequired(w, err):
+			// The password was verified: the person gives (or enrols) a second factor first.
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "login failed", "err", err)

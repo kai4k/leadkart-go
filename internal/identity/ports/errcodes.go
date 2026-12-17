@@ -124,6 +124,30 @@ const (
 	//nolint:gosec // G101: error code, not a credential
 	ErrCodeCompanyChoiceExpired = "company_choice_expired"
 
+	// Staff two-step sign-in (production lane Tasks 14 and 15, ADR staff-two-step).
+	//
+	// ErrCodeMfaRequired — a right password of a person who must give a second factor: 403 with
+	// mfa_token and expires_at; no session yet. Answered only after the password verified.
+	ErrCodeMfaRequired = "mfa_required"
+	// ErrCodeMfaEnrolmentRequired — the same, for a staff member with no factor in the required
+	// mode: enrol one through /auth/login/mfa/enrolment first.
+	ErrCodeMfaEnrolmentRequired = "mfa_enrolment_required"
+	// ErrCodeMfaCodeInvalid — a wrong code, counted toward the 10-try sign-in lockout, with
+	// attempts_left: 401 on /auth/login/mfa* (no session exists), 403 with no WWW-Authenticate on
+	// a signed-in route, so the BFF never refreshes and replays it (pre-flight F-S1).
+	ErrCodeMfaCodeInvalid = "mfa_code_invalid"
+	// ErrCodeMfaChallengeExpired — a challenge token that is malformed, expired, spent (five code
+	// attempts) or stale: 401, sign in again.
+	//nolint:gosec // G101: error code, not a credential
+	ErrCodeMfaChallengeExpired = "mfa_challenge_expired"
+	// ErrCodeMfaNotOffered — a second-factor action the person may not take: a step-up with no
+	// factor, a self enrolment of a person who is not staff: 403.
+	ErrCodeMfaNotOffered = "mfa_not_offered"
+	// ErrCodeStepUpRequired — the step-up window lapsed (5 minutes to start impersonation, 8 hours
+	// for a scoped request into another company, 5 minutes for self enrolment and new recovery
+	// codes): 403; the web asks for a code in place (POST /auth/step-up) and retries.
+	ErrCodeStepUpRequired = "step_up_required"
+
 	// ErrCodeStaleToken — the access token's session or security stamp is no longer the
 	// person's (a sign-in elsewhere, a sign-out, a credential change) when a company switch
 	// re-reads them inside its session transaction: 401, the same code authn answers when its

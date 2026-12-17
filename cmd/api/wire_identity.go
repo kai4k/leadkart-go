@@ -4,6 +4,7 @@
 package main
 
 import (
+	crand "crypto/rand"
 	"fmt"
 	"log/slog"
 	"time"
@@ -58,6 +59,8 @@ type identityWiring struct {
 	// ArgonGate bounds concurrent Argon2id work for every command that hashes or
 	// verifies a password (exposed so a wiring test can saturate it).
 	ArgonGate *argon2.Gate
+	// MfaFactors is the second-factor store (exposed so the e2e harness can seed a factor).
+	MfaFactors *adapters.MfaRepositoryPG
 }
 
 // ----- Identity wiring -------------------------------------------------------
@@ -220,6 +223,16 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	phantomLockout := adapters.NewPhantomLockoutRepository(pool, tx, lockoutKey)
 	tokenAttempts := newTokenAttemptLimiters(cfg.RateLimit)
 	login := command.NewLoginHandler(authRouter, logins, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate)
+	mfaBox, err := mfaSecretBox(cfg)
+	if err != nil {
+		return identityWiring{}, err
+	}
+	mfaFactors := adapters.NewMfaRepositoryPG(pool, tx, mfaBox)
+	login = login.WithMfa(command.MfaSettings{
+		Factors: mfaFactors, Box: mfaBox, Required: cfg.Identity.StaffMfa == config.StaffMfaRequired,
+		Events: adapters.NewOutboxEnqueuer(), Attempts: tokenAttempts.mfa, Strikes: tokenAttempts.mfaStrikes,
+		NewFactorID: func() string { return ids.NewV7().String() }, Rand: crand.Reader,
+	})
 
 	return identityWiring{
 		ArgonGate:      argonGate,
@@ -230,6 +243,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 		Janitor:        janitor,
 		Families:       families,
 		Persons:        persons,
+		MfaFactors:     mfaFactors,
 		App: app.Application{
 			Commands: app.Commands{
 				RegisterTenant: command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, families, logins, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
@@ -238,13 +252,16 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				ChooseCompany: login.NewChooseCompany(tokenAttempts.companyChoice),
 				// ADR 0079: a signed-in person moves their one session to another company, on the
 				// same per-person company_choice budget.
-				SwitchCompany:     login.NewSwitchCompany(tokenAttempts.companyChoice),
-				Refresh:           command.NewRefreshHandler(families, persons, logins, memberships, tenants, permResolver, issuer, tokenAttempts.refresh, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey),
-				Logout:            command.NewLogoutHandler(families, persons, tx, now),
-				SavePreferences:   command.NewSavePreferencesHandler(preferences, now),
-				ChangePassword:    command.NewChangePasswordHandler(persons, logins, families, tenants, tx, breachChecker, changePasswordAttempts, now).WithArgonGate(argonGate),
-				RevokeSession:     command.NewRevokeSessionHandler(families, persons, tx, now),
-				RevokeAllSessions: command.NewRevokeAllSessionsHandler(families, persons, tx, now),
+				SwitchCompany:       login.NewSwitchCompany(tokenAttempts.companyChoice),
+				MfaLogin:            login.NewMfaLogin(),
+				MfaEnrolment:        login.NewMfaEnrolment(),
+				MfaEnrolmentConfirm: login.NewMfaEnrolmentConfirm(),
+				Refresh:             command.NewRefreshHandler(families, persons, logins, memberships, tenants, permResolver, issuer, tokenAttempts.refresh, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey),
+				Logout:              command.NewLogoutHandler(families, persons, tx, now),
+				SavePreferences:     command.NewSavePreferencesHandler(preferences, now),
+				ChangePassword:      command.NewChangePasswordHandler(persons, logins, families, tenants, tx, breachChecker, changePasswordAttempts, now).WithArgonGate(argonGate),
+				RevokeSession:       command.NewRevokeSessionHandler(families, persons, tx, now),
+				RevokeAllSessions:   command.NewRevokeAllSessionsHandler(families, persons, tx, now),
 
 				UpdateTenantProfile:            command.NewUpdateTenantProfileHandler(tenants, now),
 				UpdateTenantStatutory:          command.NewUpdateTenantStatutoryHandler(tenants, now),
@@ -390,4 +407,34 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 			},
 		},
 	}, nil
+}
+
+// mfaSecretBox builds the MFA keyring box (config Identity.MfaKeys, the front key seals). Production
+// requires the keyring (config.Validate); elsewhere an empty one gets a random key of this process,
+// with a WARN: every factor enrolled under it is unreadable after a restart.
+func mfaSecretBox(cfg config.AppConfig) (*adapters.MfaSecretBox, error) {
+	ring, err := cfg.Identity.MfaKeyring()
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]adapters.MfaKey, len(ring))
+	for i, k := range ring {
+		keys[i] = adapters.MfaKey{ID: k.ID, Secret: k.Key}
+	}
+	if len(keys) == 0 {
+		if cfg.Env == "production" {
+			return nil, config.ErrMissingMfaKeys
+		}
+		slog.Warn("LEADKART_IDENTITY__MFA_KEYS is not set: second factors are sealed under a random key of this process and are lost at restart. Required in production.")
+		key := make([]byte, 32)
+		if _, err := crand.Read(key); err != nil {
+			return nil, fmt.Errorf("mfa: ephemeral key: %w", err)
+		}
+		keys = []adapters.MfaKey{{ID: "ephemeral", Secret: key}}
+	}
+	box, err := adapters.NewMfaSecretBox(keys)
+	if err != nil {
+		return nil, fmt.Errorf("mfa secret box: %w", err)
+	}
+	return box, nil
 }

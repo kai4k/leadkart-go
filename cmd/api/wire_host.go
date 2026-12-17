@@ -27,6 +27,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
+	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 )
 
 // hostDeps is what the host hands every module's wiring (wire_<module>.go): the one pool and its
@@ -119,6 +120,9 @@ func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 // bulk route spends (one instance, shared by every kind).
 type tokenAttemptLimiters struct {
 	refresh, adminPasswordReset, emailChange, createUser, userActivation, companyChoice, bulkImport *httpmw.KeyedLimiter
+	// mfa is the per-person budget of the second-factor routes (RateLimit.Mfa); mfaStrikes counts the
+	// code attempts of each sign-in challenge (command.MfaChallengeAttempts, never refilled in its life).
+	mfa, mfaStrikes *httpmw.KeyedLimiter
 }
 
 func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
@@ -137,6 +141,8 @@ func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
 		userActivation:     httpmw.NewKeyedLimiter(perSecond(orDefault(rl.UserActivation, defaults.UserActivation))),
 		companyChoice:      httpmw.NewKeyedLimiter(perSecond(orDefault(rl.CompanyChoice, defaults.CompanyChoice))),
 		bulkImport:         httpmw.NewKeyedLimiter(perSecond(orDefault(rl.BulkImport, defaults.BulkImport))),
+		mfa:                httpmw.NewKeyedLimiter(perSecond(orDefault(rl.Mfa, defaults.Mfa))),
+		mfaStrikes:         httpmw.NewKeyedLimiter(httpmw.LimiterConfig{RatePerSecond: mfaStrikeRefill, Burst: command.MfaChallengeAttempts}),
 	}
 }
 
@@ -160,3 +166,7 @@ func perSecond(l config.RouteLimit) httpmw.LimiterConfig {
 func bulkRoutes() []bulkimporthttp.Route {
 	return slices.Concat(identityports.BulkRoutes(), purchaseports.BulkRoutes(), inventoryports.BulkRoutes(), ordersports.BulkRoutes(), crmports.BulkRoutes())
 }
+
+// mfaStrikeRefill refills a challenge's code attempts once a day: far beyond its five-minute life,
+// so a challenge allows command.MfaChallengeAttempts attempts in all.
+const mfaStrikeRefill = 1.0 / (24 * 60 * 60)

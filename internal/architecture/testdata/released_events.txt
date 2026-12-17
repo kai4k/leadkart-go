@@ -682,6 +682,16 @@ identity.membership_switched_off.v1 occurred_at_utc string required
 identity.membership_switched_off.v1 person_id string required
 identity.membership_switched_off.v1 reason string required
 identity.membership_switched_off.v1 tenant_id string required
+identity.mfa_enrolled.v1 $ object required
+identity.mfa_enrolled.v1 at_sign_in boolean required
+identity.mfa_enrolled.v1 factor_id string required
+identity.mfa_enrolled.v1 occurred_at_utc string required
+identity.mfa_enrolled.v1 person_id string required
+identity.mfa_recovery_code_used.v1 $ object required
+identity.mfa_recovery_code_used.v1 codes_left integer required
+identity.mfa_recovery_code_used.v1 factor_id string required
+identity.mfa_recovery_code_used.v1 occurred_at_utc string required
+identity.mfa_recovery_code_used.v1 person_id string required
 identity.permission_request_approved.v1 $ object required
 identity.permission_request_approved.v1 approver_membership_id string required
 identity.permission_request_approved.v1 expires_at_utc string required

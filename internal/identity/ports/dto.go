@@ -1189,3 +1189,54 @@ type UserStatusCountsDto struct {
 	Inactive int `json:"inactive"`
 	Left     int `json:"left"`
 }
+
+// ----- Staff two-step sign-in (production lane Tasks 14 and 15) ----------------------------------
+
+// MfaChallengeProblem is 403 mfa_required / mfa_enrolment_required: the challenge token the factor
+// routes take, and when it expires.
+type MfaChallengeProblem struct {
+	httpanswer.Problem
+
+	MfaToken  string    `json:"mfa_token"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// MfaCodeInvalidProblem is mfa_code_invalid with the tries left before the sign-in pauses.
+type MfaCodeInvalidProblem struct {
+	httpanswer.Problem
+
+	AttemptsLeft int `json:"attempts_left"`
+}
+
+// MfaTokenRequest — POST /api/v1/auth/login/mfa/enrolment.
+type MfaTokenRequest struct {
+	MfaToken string `json:"mfa_token"`
+}
+
+// MfaCodeRequest — POST /api/v1/auth/login/mfa and .../enrolment/confirmation: the challenge and a
+// code (a TOTP code, six digits, or a recovery code xxxxx-xxxxx; Go tells them apart by format).
+type MfaCodeRequest struct {
+	MfaToken string `json:"mfa_token"`
+	Code     string `json:"code"`
+}
+
+// MfaSecretResponse — a new factor's secret (base32) and its otpauth URI (the QR code).
+type MfaSecretResponse struct {
+	Secret     string `json:"secret"`
+	OTPAuthURI string `json:"otpauth_uri"`
+}
+
+// CompanyChoiceDto is the company choice a confirmed enrolment continues to.
+type CompanyChoiceDto struct {
+	CompanyChoiceToken string             `json:"company_choice_token"`
+	ExpiresAt          time.Time          `json:"expires_at"`
+	Companies          []CompanyOptionDto `json:"companies"`
+}
+
+// MfaEnrolmentConfirmationResponse — 200 of POST /api/v1/auth/login/mfa/enrolment/confirmation:
+// always the ten recovery codes, plus exactly one of session or company_choice.
+type MfaEnrolmentConfirmationResponse struct {
+	RecoveryCodes []string          `json:"recovery_codes"`
+	Session       *LoginResponse    `json:"session,omitzero"`
+	CompanyChoice *CompanyChoiceDto `json:"company_choice,omitzero"`
+}

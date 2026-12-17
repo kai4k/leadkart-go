@@ -332,6 +332,14 @@ paths:
             reveals a company, and `companies` lists only those whose password this sign-in
             proved. A password that proves one such company signs straight in (`200`).
 
+            `mfa_required` / `mfa_enrolment_required` (staff two-step sign-in, ADR staff-two-step):
+            the password was CORRECT and the person must give a second factor first (a person with
+            a factor is always asked; with `staff_mfa = required` a staff member with none enrols).
+            Asked before any company choice. The body (`MfaChallengeProblem`) carries `mfa_token`
+            (valid 5 minutes) and `expires_at`; send them to `POST /api/v1/auth/login/mfa` or,
+            to enrol, `POST /api/v1/auth/login/mfa/enrolment` then `.../enrolment/confirmation`.
+            The attempt stays counted until the factor is given.
+
             `membership_switched_off` (review M7, 2026-12-08): the password was CORRECT for no
             Active membership's login but for at least one switched-off (Inactive) one's: that
             company switched their sign-in off. Answered only after the password was verified,
@@ -476,6 +484,147 @@ paths:
           description: |
             `validation_failed` with `errors.membership_id: ["not_offered"]`: the token did not
             offer that membership (or none was sent).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceBusy' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/auth/login/mfa:
+    post:
+      tags: [auth]
+      summary: Answer a sign-in's MFA challenge with a code
+      security: []
+      description: |
+        Staff two-step sign-in (ADR staff-two-step). Takes the `mfa_token` of a `403 mfa_required`
+        login and a `code`: a TOTP code (six digits) or one of the person's recovery codes
+        (`xxxxx-xxxxx`; case, spaces and the dash ignored). Go tells them apart by format. A right
+        code goes on exactly as a password-only sign-in: one company answers `200 LoginResponse`
+        (with `must_change_password`), several answer `403 company_choice_required`. The access
+        token's `amr` is `["pwd","otp"]`. A recovery code is spent (the person is told in their
+        inbox). An auth write: no `X-Command-Id` replay capture (the answer holds tokens).
+
+        The password's attempt stays counted while the factor is asked, and each code attempt is
+        counted like a password attempt on the same 10-try lockout (`423` after ten); a right code
+        clears the count. One challenge allows five code attempts, then `401 mfa_challenge_expired`.
+        Limited per PERSON (`rate_limit.mfa`, default 6/min burst 10).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaCodeRequest' }
+      responses:
+        '200':
+          description: Tokens issued (one company).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: |
+            `mfa_code_invalid` with `attempts_left` (a wrong code, counted toward the lockout), or
+            `mfa_challenge_expired` (the token is malformed, expired, spent or stale: sign in again).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: |
+            `company_choice_required` (`CompanyChoiceRequiredProblem`) for a person whose password
+            proved several companies; else as the login after the password: `account_suspended`,
+            `temporary_password_expired`, `tenant_suspended`, `tenant_not_active`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '423':
+          description: 'The sign-in is locked (the 10-try sign-in lockout, which codes share); Retry-After carries the seconds until it unlocks.'
+          headers:
+            Retry-After:
+              description: Seconds until the account unlocks.
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceBusy' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/auth/login/mfa/enrolment:
+    post:
+      tags: [auth]
+      summary: The authenticator secret of a sign-in's enrolment challenge
+      security: []
+      description: |
+        Takes the `mfa_token` of a `403 mfa_enrolment_required` login (a staff member with no
+        factor, `staff_mfa = required`) and answers the challenge's unconfirmed factor: its base32
+        `secret` and `otpauth_uri` (the QR code). Created on the first call, the SAME factor on every
+        later call with that token (a reload shows the same QR); an unconfirmed factor of an earlier
+        challenge is revoked. An auth write: no `X-Command-Id` replay capture (the answer holds the
+        secret). Limited per PERSON (`rate_limit.mfa`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaTokenRequest' }
+      responses:
+        '200':
+          description: The factor's secret.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MfaSecretResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: '`mfa_challenge_expired`: the token is malformed, expired or not an enrolment challenge, or the person enrolled meanwhile. Sign in again.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/auth/login/mfa/enrolment/confirmation:
+    post:
+      tags: [auth]
+      summary: Confirm a sign-in enrolment with the first code
+      security: []
+      description: |
+        The first TOTP code of the challenge's factor confirms it. One `200`: always the ten
+        `recovery_codes` (shown once; never stored plain), plus exactly one of `session` (the login
+        session, with `must_change_password`) or `company_choice` (send its token to
+        `POST /api/v1/auth/login/company`). Never codes without a continuation, never a continuation
+        without codes. A wrong code is `401 mfa_code_invalid {attempts_left}`, counted like
+        `POST /api/v1/auth/login/mfa`. An auth write: no `X-Command-Id` replay capture.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaCodeRequest' }
+      responses:
+        '200':
+          description: Factor confirmed; recovery codes and the continuation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MfaEnrolmentConfirmationResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: '`mfa_code_invalid` with `attempts_left`, or `mfa_challenge_expired`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: 'As the login after the password: `account_suspended`, `temporary_password_expired`, `tenant_suspended`, `tenant_not_active`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '423':
+          description: 'The sign-in is locked (the 10-try sign-in lockout, which codes share); Retry-After carries the seconds until it unlocks.'
+          headers:
+            Retry-After:
+              description: Seconds until the account unlocks.
+              schema:
+                type: integer
+                minimum: 1
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -11521,6 +11670,7 @@ components:
           type: integer
           minimum: 0
           description: |
+            Also on `mfa_code_invalid` (a wrong second-factor code, counted on the same lockout).
             Only on `401 invalid_credentials` of the login: how many more wrong passwords may be
             tried before the account pauses (`423`). Present on EVERY `401 invalid_credentials`
             of the login, for every address, with the same countdown. A right password that
@@ -11545,6 +11695,7 @@ components:
         period: { type: string, example: '2026-12', description: 'Only on `409 target_version_conflict` of the two `PUT /sales-targets` saves: the month of the stale plan.' }
         product_id: { type: string, format: uuid, description: 'Only on `422 product_inactive` of the two `PUT /sales-targets` saves: the product line to remove.' }
         company_choice_token: { type: string, description: 'Only on `403 company_choice_required` of the login (ADR 0079): opaque, valid 5 minutes, for this person only; never an access token.' }
+        mfa_token: { type: string, description: 'Only on `403 mfa_required` / `mfa_enrolment_required` of the login: opaque, valid 5 minutes, for this person only; never an access token.' }
         expires_at: { type: string, format: date-time, description: 'Only on `403 company_choice_required` of the login: UTC expiry of `company_choice_token`.' }
         companies:
           type: array
@@ -12027,6 +12178,63 @@ components:
         device_label:
           type: string
           description: 'Optional. When empty, derived from User-Agent → RemoteAddr → "Unknown device".'
+
+    MfaCode:
+      type: string
+      description: 'A TOTP code (six digits) or a recovery code (`xxxxx-xxxxx`; case, spaces and the dash ignored). Go tells them apart by format.'
+      anyOf:
+        - { pattern: '^[0-9]{6}$' }
+        - { pattern: '^[a-z2-7]{5}-?[a-z2-7]{5}$' }
+
+    MfaCodeRequest:
+      type: object
+      required: [mfa_token, code]
+      properties:
+        mfa_token: { type: string, description: 'The `mfa_token` of the login''s `403 mfa_required` / `mfa_enrolment_required`.' }
+        code: { $ref: '#/components/schemas/MfaCode' }
+
+    MfaTokenRequest:
+      type: object
+      required: [mfa_token]
+      properties:
+        mfa_token: { type: string }
+
+    MfaSecretResponse:
+      type: object
+      required: [secret, otpauth_uri]
+      properties:
+        secret: { type: string, description: 'The TOTP secret, base32 without padding, for typing in.' }
+        otpauth_uri: { type: string, description: 'otpauth://totp/LeadKart:<email>?secret=…&issuer=LeadKart&algorithm=SHA1&digits=6&period=30 (the QR code).' }
+
+    MfaChallengeProblem:
+      description: The `403 mfa_required` / `mfa_enrolment_required` body of the login — `ErrorResponse` with `mfa_token` and `expires_at`.
+      allOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+        - type: object
+          required: [mfa_token, expires_at]
+
+    CompanyChoiceDto:
+      type: object
+      required: [company_choice_token, expires_at, companies]
+      properties:
+        company_choice_token: { type: string }
+        expires_at: { type: string, format: date-time }
+        companies:
+          type: array
+          items: { $ref: '#/components/schemas/CompanyOptionDto' }
+
+    MfaEnrolmentConfirmationResponse:
+      type: object
+      required: [recovery_codes]
+      description: Always the ten recovery codes, plus exactly one of `session` or `company_choice`.
+      properties:
+        recovery_codes:
+          type: array
+          minItems: 10
+          maxItems: 10
+          items: { type: string, pattern: '^[a-z2-7]{5}-[a-z2-7]{5}$' }
+        session: { $ref: '#/components/schemas/LoginResponse' }
+        company_choice: { $ref: '#/components/schemas/CompanyChoiceDto' }
 
     SwitchCompanyRequest:
       type: object

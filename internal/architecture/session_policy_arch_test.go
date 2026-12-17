@@ -71,6 +71,9 @@ var anonymousAPIRoutes = []string{
 	"POST /api/v1/auth/login",
 	"POST /api/v1/auth/login/companies",
 	"POST /api/v1/auth/login/company",
+	"POST /api/v1/auth/login/mfa",
+	"POST /api/v1/auth/login/mfa/enrolment",
+	"POST /api/v1/auth/login/mfa/enrolment/confirmation",
 	"POST /api/v1/auth/logout",
 	"POST /api/v1/auth/refresh",
 }
