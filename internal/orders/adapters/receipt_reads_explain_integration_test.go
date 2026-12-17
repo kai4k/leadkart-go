@@ -146,7 +146,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		sorts   int
 		bound   string
 	}
-	base := func(desc bool, name string, set map[string]any) map[string]any {
+	base := func(desc bool, set map[string]any) map[string]any {
 		out := map[string]any{"tenant_id": tid.String(), "restrict_leads": false, "lead_ids": []string{}, "methods": []string{}, "statuses": []string{},
 			"searching": false, "number_prefix": "", "reference_prefix": "", "search_lead_ids": nil, "row_limit": 51,
 			"cursor_date": pagination.FirstPageTime(desc), "cursor_num": pagination.FirstPageNum(desc), "cursor_id": uuid.Max.String()}
@@ -171,18 +171,18 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		st := pgtest.ShippedStatement(t, "sql/receipts.sql", s.statement)
 		var rows []pgtest.SortGateRow
 		for _, c := range []shape{
-			{"the company's list as it opens", base(s.desc, "", nil), []string{s.index}, 0, ""},
-			{"a later page", base(s.desc, "", s.later), []string{s.index}, 0, ""},
-			{"one customer", base(s.desc, "", map[string]any{"customer_lead_id": customer}), []string{"idx_orders_receipts_customer_created"}, 1, "one customer's receipts"},
-			{"one order", base(s.desc, "", map[string]any{"order_id": orderID}), []string{"idx_orders_receipts_order"}, 1, "one order's receipts"},
-			{"a rep's scope", base(s.desc, "", map[string]any{"restrict_leads": true, "lead_ids": scope}), []string{"idx_orders_receipts_customer_created"}, 1, "the scope's receipts"},
-			{"cancelled ones", base(s.desc, "", map[string]any{"statuses": []string{"cancelled"}}), []string{s.index}, 0, ""},
-			{"unapplied and partly applied", base(s.desc, "", map[string]any{"statuses": []string{"unapplied", "partly_applied"}}), []string{s.index}, 0, ""},
-			{"one method", base(s.desc, "", map[string]any{"methods": []string{"cash"}}), []string{s.index}, 0, ""},
-			{"half the year's receipts", base(s.desc, "", map[string]any{"received_from": day.AddDate(0, 0, -150), "received_to": day}), []string{s.index}, 0, ""},
-			{"a number", base(s.desc, "", map[string]any{"searching": true, "number_prefix": strings.ToUpper(byNumber), "reference_prefix": strings.ToLower(byNumber)}), searchIndexes, 1, "the receipts the text matches"},
-			{"a reference", base(s.desc, "", map[string]any{"searching": true, "number_prefix": strings.ToUpper(byReference), "reference_prefix": strings.ToLower(byReference)}), searchIndexes, 1, "the receipts the text matches"},
-			{"customers by name", base(s.desc, "", map[string]any{"searching": true, "number_prefix": "SHARMA", "reference_prefix": "sharma", "search_lead_ids": names}), searchIndexes, 1, "the receipts the text matches"},
+			{"the company's list as it opens", base(s.desc, nil), []string{s.index}, 0, ""},
+			{"a later page", base(s.desc, s.later), []string{s.index}, 0, ""},
+			{"one customer", base(s.desc, map[string]any{"customer_lead_id": customer}), []string{"idx_orders_receipts_customer_created"}, 1, "one customer's receipts"},
+			{"one order", base(s.desc, map[string]any{"order_id": orderID}), []string{"idx_orders_receipts_order"}, 1, "one order's receipts"},
+			{"a rep's scope", base(s.desc, map[string]any{"restrict_leads": true, "lead_ids": scope}), []string{"idx_orders_receipts_customer_created"}, 1, "the scope's receipts"},
+			{"cancelled ones", base(s.desc, map[string]any{"statuses": []string{"cancelled"}}), []string{s.index}, 0, ""},
+			{"unapplied and partly applied", base(s.desc, map[string]any{"statuses": []string{"unapplied", "partly_applied"}}), []string{s.index}, 0, ""},
+			{"one method", base(s.desc, map[string]any{"methods": []string{"cash"}}), []string{s.index}, 0, ""},
+			{"half the year's receipts", base(s.desc, map[string]any{"received_from": day.AddDate(0, 0, -150), "received_to": day}), []string{s.index}, 0, ""},
+			{"a number", base(s.desc, map[string]any{"searching": true, "number_prefix": strings.ToUpper(byNumber), "reference_prefix": strings.ToLower(byNumber)}), searchIndexes, 1, "the receipts the text matches"},
+			{"a reference", base(s.desc, map[string]any{"searching": true, "number_prefix": strings.ToUpper(byReference), "reference_prefix": strings.ToLower(byReference)}), searchIndexes, 1, "the receipts the text matches"},
+			{"customers by name", base(s.desc, map[string]any{"searching": true, "number_prefix": "SHARMA", "reference_prefix": "sharma", "search_lead_ids": names}), searchIndexes, 1, "the receipts the text matches"},
 		} {
 			rows = append(rows, pgtest.SortGateRow{Name: s.name + "/" + c.name, Statement: st, Named: c.args, Tenant: tid.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
 				WantIndexes: append(slices.Clone(c.indexes), probes...), WantSorts: c.sorts, SortBound: c.bound})
