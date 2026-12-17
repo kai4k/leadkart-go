@@ -23,6 +23,7 @@ const tasksWorkItemTypesMigration = 20261221010006
 func TestMigration_WorkItemTypesRefusesARetiredTypeRow(t *testing.T) {
 	for _, retired := range []string{"callback_reminder", "reorder_reminder"} {
 		t.Run(retired, func(t *testing.T) {
+			t.Parallel()
 			dsn := startPostgres(t)
 			db, err := goose.OpenDBWithDriver("pgx", dsn)
 			if err != nil {

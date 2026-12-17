@@ -366,6 +366,14 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Remedy:** none needed: the daily purchase scan raises it again.
 - **Tell:** nobody.
 
+### notifications.subscribers.ReminderDue
+
+- **Does:** on `crm.reminder_due.v1`, tells the member a lead follow-up is due (the stand-in while the reminder is held for one), once per reminder and due time.
+- **Missed:** one notice; the reminder still shows in Follow-ups as due.
+- **Check:** `SELECT state, due_at, due_notified_at FROM crm.reminders WHERE tenant_id = '<tenant>' AND id = '<reminder_id>';`
+- **Remedy:** none needed: the follow-up stays on the worklist.
+- **Tell:** nobody.
+
 ### notifications.subscribers.WorkItemOverdue
 
 - **Does:** on `tasks.work_item_overdue.v1`, tells the assignee their task is overdue.
@@ -410,15 +418,6 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Check:** `SELECT tenant_id, balance FROM platform.lead_credits WHERE tenant_id = '<tenant>';`
 - **Remedy:** LeadKart staff's first top-up for the company creates the row; nothing else is needed.
 - **Tell:** nobody, unless the company asked about its balance.
-
-### tasks.subscribers.CallLogged
-
-- **Does:** on `crm.call_logged.v1`, creates the callback work item for the rep (and closes an open one for the same
-  call).
-- **Missed:** the rep's task list lacks the callback.
-- **Check:** `SELECT id FROM tasks.work_items WHERE tenant_id = '<tenant>' AND source_entity_id = '<call_log_id>';`
-- **Remedy:** the rep adds the callback task in Tasks.
-- **Tell:** the rep.
 
 ### tasks.subscribers.ChequeBounced
 
@@ -471,14 +470,6 @@ other placeholders come from the dead letter's event (see "How to read a dead le
   (an assignee other than the lead's owner: not moved).
 - **Remedy:** a manager reassigns the lead's open tasks to the lead's current owner in Tasks.
 - **Tell:** both reps.
-
-### tasks.subscribers.LeadConverted
-
-- **Does:** on `crm.lead_converted.v1`, creates the 90-day follow-up for the converting rep.
-- **Missed:** no 90-day follow-up.
-- **Check:** `SELECT id FROM tasks.work_items WHERE tenant_id = '<tenant>' AND source_entity_id = '<lead_id>';`
-- **Remedy:** the rep adds the follow-up task 90 days after the conversion.
-- **Tell:** the rep.
 
 ### tasks.subscribers.MemberHandover
 
