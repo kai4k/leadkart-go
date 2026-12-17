@@ -123,7 +123,7 @@ func temperaturesParam(ts []crmlead.Temperature) []string {
 
 // bind sets the keyset bound of one segment: the cursor's values when it stands in this segment, else the
 // first page's bounds for the direction.
-func (a *leadListArgs) bind(kind pagination.ValueKind, desc bool, c pagination.Cursor, inSegment bool) {
+func (a *leadListArgs) bind(desc bool, c pagination.Cursor, inSegment bool) {
 	if !inSegment {
 		c = pagination.Cursor{}
 	}
@@ -147,7 +147,6 @@ func (a *leadListArgs) bind(kind pagination.ValueKind, desc bool, c pagination.C
 	if c.Num != nil {
 		a.CursorNum = *c.Num
 	}
-	_ = kind
 }
 
 // leadSorter runs one list statement with its keyset bound and filters set in a.
@@ -159,7 +158,6 @@ type leadSort struct {
 	company      leadSorter // the non-null segment (the whole list for a sort without nulls)
 	companyNulls leadSorter // the null segment; nil for a sort that has none
 	nullsFirst   bool
-	kind         pagination.ValueKind
 	cursor       func(db.CrmCrmLead) pagination.Cursor
 	order        func(a, b db.CrmCrmLead) int // the sort's total order, nulls and the id tiebreak included
 }
@@ -173,7 +171,6 @@ func timeCursor(t pgtype.Timestamptz, id pgtype.UUID) pagination.Cursor {
 
 var leadSorts = map[string]leadSort{
 	"created:desc": {
-		kind:  pagination.ValueTime,
 		order: byTime(func(r db.CrmCrmLead) pgtype.Timestamptz { return r.CreatedAt }, true, false),
 		company: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByCreatedDesc(ctx, a.forListCrmLeadsByCreatedDesc())
@@ -181,7 +178,6 @@ var leadSorts = map[string]leadSort{
 		cursor: func(r db.CrmCrmLead) pagination.Cursor { return timeCursor(r.CreatedAt, r.ID) },
 	},
 	"created:asc": {
-		kind:  pagination.ValueTime,
 		order: byTime(func(r db.CrmCrmLead) pgtype.Timestamptz { return r.CreatedAt }, false, false),
 		company: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByCreatedAsc(ctx, a.forListCrmLeadsByCreatedAsc())
@@ -189,8 +185,8 @@ var leadSorts = map[string]leadSort{
 		cursor: func(r db.CrmCrmLead) pagination.Cursor { return timeCursor(r.CreatedAt, r.ID) },
 	},
 	"last_contacted:desc": {
-		kind: pagination.ValueTime.Nullable(), nullsFirst: false,
-		order: byTime(func(r db.CrmCrmLead) pgtype.Timestamptz { return r.LastContactedAt }, true, false),
+		nullsFirst: false,
+		order:      byTime(func(r db.CrmCrmLead) pgtype.Timestamptz { return r.LastContactedAt }, true, false),
 		company: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByLastContactedDesc(ctx, a.forListCrmLeadsByLastContactedDesc())
 		},
@@ -200,8 +196,8 @@ var leadSorts = map[string]leadSort{
 		cursor: func(r db.CrmCrmLead) pagination.Cursor { return timeCursor(r.LastContactedAt, r.ID) },
 	},
 	"last_contacted:asc": {
-		kind: pagination.ValueTime.Nullable(), nullsFirst: true,
-		order: byTime(func(r db.CrmCrmLead) pgtype.Timestamptz { return r.LastContactedAt }, false, true),
+		nullsFirst: true,
+		order:      byTime(func(r db.CrmCrmLead) pgtype.Timestamptz { return r.LastContactedAt }, false, true),
 		company: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByLastContactedAsc(ctx, a.forListCrmLeadsByLastContactedAsc())
 		},
@@ -211,8 +207,8 @@ var leadSorts = map[string]leadSort{
 		cursor: func(r db.CrmCrmLead) pagination.Cursor { return timeCursor(r.LastContactedAt, r.ID) },
 	},
 	"next_follow_up:asc": {
-		kind: pagination.ValueTime.Nullable(), nullsFirst: false,
-		order: byTime(func(r db.CrmCrmLead) pgtype.Timestamptz { return r.NextFollowUpAt }, false, false),
+		nullsFirst: false,
+		order:      byTime(func(r db.CrmCrmLead) pgtype.Timestamptz { return r.NextFollowUpAt }, false, false),
 		company: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByNextFollowUpAsc(ctx, a.forListCrmLeadsByNextFollowUpAsc())
 		},
@@ -222,7 +218,6 @@ var leadSorts = map[string]leadSort{
 		cursor: func(r db.CrmCrmLead) pagination.Cursor { return timeCursor(r.NextFollowUpAt, r.ID) },
 	},
 	"name:asc": {
-		kind:  pagination.ValueText,
 		order: byName(false),
 		company: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByNameAsc(ctx, a.forListCrmLeadsByNameAsc())
@@ -230,7 +225,6 @@ var leadSorts = map[string]leadSort{
 		cursor: nameCursor,
 	},
 	"name:desc": {
-		kind:  pagination.ValueText,
 		order: byName(true),
 		company: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByNameDesc(ctx, a.forListCrmLeadsByNameDesc())
@@ -238,7 +232,6 @@ var leadSorts = map[string]leadSort{
 		cursor: nameCursor,
 	},
 	"temperature:desc": {
-		kind:  pagination.ValueTimeNum,
 		order: byTemperature,
 		company: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByTemperatureDesc(ctx, a.forListCrmLeadsByTemperatureDesc())
@@ -276,7 +269,7 @@ func (r *CrmLeadRepository) pageUnit(ctx context.Context, q *db.Queries, tenantI
 		if sort.String() != "created:desc" {
 			return nil, ErrViewNeedsDefaultSort
 		}
-		a.bind(pagination.ValueTime, true, c, true)
+		a.bind(true, c, true)
 		return view(ctx, q, a)
 	}
 	ls, ok := leadSorts[sort.String()]
@@ -300,7 +293,7 @@ func (r *CrmLeadRepository) pageUnit(ctx context.Context, q *db.Queries, tenantI
 	var out []db.CrmCrmLead
 	for i := start; i < len(segs) && len(out) < int(limit); i++ {
 		a.PageSize = limit - int32(len(out)) //nolint:gosec // bounded by limit, itself ≤ 201
-		a.bind(ls.kind, desc, c, i == start)
+		a.bind(desc, c, i == start)
 		rows, err := segs[i].run(ctx, q, a)
 		if err != nil {
 			return nil, err

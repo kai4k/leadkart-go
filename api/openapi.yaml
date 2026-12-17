@@ -4663,9 +4663,9 @@ paths:
       description: |
         Returns a cursor-paginated page of CRM leads in the caller's tenant, in the order `sort` names
         (the shared list grammar, ADR 0089). Repeatable filters (`stage`, `temperature`, `source`, `city`,
-        `district`, `state`, `pincode`, `business_type`, `medicine_system`, `product_range`,
-        `dosage_form`) OR their values within one parameter; different parameters AND. `product_range` and
-        `dosage_form` match leads holding ALL the values named. `name`, `phone` and `gstin` are
+        `district`, `state`, `pincode`, `business_type`, `medicine_system`) OR their values within one
+        parameter; different parameters AND. `product_range` and `dosage_form` (also repeatable) are the
+        exception: they match leads holding ALL the values named, never any of them. `name`, `phone` and `gstin` are
         search boxes: at most one of them per request (400 `invalid_filter`). `name` is a case-insensitive
         prefix of the contact name; `phone` takes the digits typed: ten digits are an exact match on the
         number, fewer a prefix of it; `gstin` is the full 15 characters. Date params are `YYYY-MM-DD`
@@ -11950,7 +11950,7 @@ components:
         if it can). Never an error: a committed write is never answered with a non-2xx. The web reads
         the status once: 200/201 carries the body, 204 means refetch if the caller can.
     ListQueryRefused:
-      description: "A list query the shared grammar refused (ADR 0089, list sort and filter): `invalid_filter`, `invalid_sort`, `sort_not_offered`, `invalid_cursor`, `invalid_page_size`. The body is an ErrorResponse."
+      description: "A list query the shared grammar refused (ADR 0089, list sort and filter): `invalid_filter`, `invalid_sort`, `sort_not_offered`, `invalid_cursor`, `invalid_page_size`, `too_many_values` (more than 25 values of one repeated filter), `invalid_<field>_from`, `invalid_<field>_to` and `invalid_<field>_range` (a date range that is unreadable or ends before it starts), `invalid_<field>_min`, `invalid_<field>_max` (an amount range), `phone_query_too_short`, `search_query_too_short` and `search_query_too_long`. The body is an ErrorResponse."
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }

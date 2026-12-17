@@ -27,7 +27,7 @@ func parseFollowUps(q url.Values) (query.ListFollowUpsQuery, error) {
 		return out, refusal(listquery.CodeInvalidFilter, "assignee is not a filter any more: use owner and team")
 	}
 	var err error
-	if out.Due, err = onlyOne(q, "due", func(s string) bool { return slices.Contains(query.DueBuckets(), s) }); err != nil {
+	if out.Due, err = oneValue(followUpsList, q, "due", func(s string) bool { return slices.Contains(query.DueBuckets(), s) }); err != nil {
 		return out, err
 	}
 	if out.DueDays, err = followUpsList.ParseDateRange(q, "due"); err != nil {
@@ -69,18 +69,6 @@ func parseFollowUps(q url.Values) (query.ListFollowUpsQuery, error) {
 	out.Sort = opt.Sort
 	out.Cursor, err = pagination.DecodeFor(q.Get("cursor"), out.Sort.String(), opt.Kind)
 	return out, err
-}
-
-// onlyOne reads a filter that takes one value of a closed set.
-func onlyOne(q url.Values, key string, valid func(string) bool) (string, error) {
-	vs, err := followUpsList.Multi(q, key, valid)
-	if err != nil || len(vs) == 0 {
-		return "", err
-	}
-	if len(vs) > 1 {
-		return "", refusal(listquery.CodeInvalidFilter, key+": one value")
-	}
-	return vs[0], nil
 }
 
 // handleListReminders is GET /api/v1/crm/reminders: the follow-ups worklist, the pending reminders of the

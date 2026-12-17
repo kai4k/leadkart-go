@@ -163,9 +163,6 @@ func (o OwnerFilter) Intersect(other OwnerFilter) OwnerFilter {
 	return out
 }
 
-// PoolOnly reports the filter that asks for the unassigned pool and nobody else.
-func (o OwnerFilter) PoolOnly() bool { return o.Restricted && o.Pool && len(o.Members) == 0 }
-
 // ListFilter narrows the lead-list result set per BRD §6.3 and the W3 lists plan. All fields are optional
 // (zero value disables the filter). A multi-value filter matches any of its values, except the multi-select
 // profile fields (ProductRanges, DosageForms), which use AND semantics: the lead must contain ALL listed

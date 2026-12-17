@@ -39,9 +39,9 @@ func anyOf(q url.Values, key string, valid func(string) bool) ([]string, error) 
 
 func always(string) bool { return true }
 
-// oneValue reads a filter that takes a single value of a closed set.
-func oneValue(q url.Values, key string, valid func(string) bool) (string, error) {
-	vs, err := leadsList.Multi(q, key, valid)
+// oneValue reads a filter of one list that takes a single value of a closed set.
+func oneValue(spec *listquery.ListSpec, q url.Values, key string, valid func(string) bool) (string, error) {
+	vs, err := spec.Multi(q, key, valid)
 	if err != nil || len(vs) == 0 {
 		return "", err
 	}
@@ -132,7 +132,7 @@ func parseLeadDays(q url.Values, r *listLeadsRequest) (err error) {
 			return err
 		}
 	}
-	since, err := oneValue(q, "not_contacted_since", func(s string) bool { _, e := time.Parse(time.DateOnly, s); return e == nil })
+	since, err := oneValue(leadsList, q, "not_contacted_since", func(s string) bool { _, e := time.Parse(time.DateOnly, s); return e == nil })
 	if err != nil {
 		return err
 	}
@@ -140,7 +140,7 @@ func parseLeadDays(q url.Values, r *listLeadsRequest) (err error) {
 		d, _ := time.Parse(time.DateOnly, since)
 		r.days.NotContactedSince = &d
 	}
-	if r.days.FollowUp, err = oneValue(q, "follow_up", func(s string) bool { return slices.Contains(query.FollowUpBuckets(), s) }); err != nil {
+	if r.days.FollowUp, err = oneValue(leadsList, q, "follow_up", func(s string) bool { return slices.Contains(query.FollowUpBuckets(), s) }); err != nil {
 		return err
 	}
 	f := &r.filter
@@ -213,7 +213,7 @@ func parseListLeads(q url.Values) (listLeadsRequest, error) {
 	return r, nil
 }
 
-// leadsView names the statement of its own a request reads (listquery.ListSpec.ViewSorts); "" is the
+// leadsView names the view a request reads (listquery.ListSpec.ViewSorts); "" is the
 // ordinary list, which offers every sort.
 func leadsView(r listLeadsRequest) string {
 	switch {

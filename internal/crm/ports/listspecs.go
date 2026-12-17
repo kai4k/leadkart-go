@@ -33,7 +33,8 @@ var leadsList = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "name", Dir: listquery.Desc}, Kind: pagination.ValueText},
 		{Sort: listquery.Sort{Key: "temperature", Dir: listquery.Desc}, Kind: pagination.ValueTimeNum},
 	},
-	// the pool, the manual slice, the customers' gaps and a handover read statements of their own
+	// the customers' gaps and a handover batch read statements of their own; the pool and the manual slice read the ordinary
+	// statements, but their partial indexes and plan gates cover created:desc only, so no other sort is offered inside them
 	ViewSorts: map[string][]string{
 		"unassigned": createdOnly,
 		"manual":     createdOnly,

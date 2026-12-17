@@ -59,7 +59,7 @@ func TestListLeads_UnassignedPool(t *testing.T) {
 				require.Contains(t, rec.Body.String(), `"error":"`+tc.code+`"`)
 			}
 			if tc.wantCalls == 1 {
-				require.Equal(t, tc.wantPool, repo.last.Owner.PoolOnly())
+				require.Equal(t, tc.wantPool, repo.last.Owner.Restricted && repo.last.Owner.Pool && len(repo.last.Owner.Members) == 0)
 			}
 		})
 	}
