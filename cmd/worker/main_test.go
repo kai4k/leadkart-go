@@ -206,3 +206,31 @@ func TestWiring_TheDueReminderNoticesAreRegistered(t *testing.T) {
 		}
 	}
 }
+
+// Plan W3 lists 3 review I7: the due-reminder scan (its river worker and its periodic job) and the lead projection's
+// handlers are wired once. Without the scan no reminder_due notice is ever raised; without the handlers the lead list's
+// last_contacted and next_follow_up columns stay empty. The composition root is read: each name used once.
+func TestWiring_TheDueScanAndTheLeadProjectionAreRegistered(t *testing.T) {
+	t.Parallel()
+	f, err := parser.ParseFile(token.NewFileSet(), "wire_crm.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uses := map[string]int{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok {
+			if pkg, ok := sel.X.(*ast.Ident); ok && (pkg.Name == "crmjobs" || pkg.Name == "crmsubscribers") {
+				uses[pkg.Name+"."+sel.Sel.Name]++
+			}
+		}
+		return true
+	})
+	for _, want := range []string{
+		"crmjobs.NewReminderDueScanWorker", "crmjobs.ReminderDueScanJob", "crmjobs.ReminderDueScanInterval",
+		"crmsubscribers.NewLeadProjectionSubscriber", "crmsubscribers.LeadProjectionHandlers",
+	} {
+		if uses[want] != 1 {
+			t.Errorf("cmd/worker wire_crm.go uses %s %d times, want once", want, uses[want])
+		}
+	}
+}
