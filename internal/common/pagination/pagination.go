@@ -50,7 +50,7 @@ type Page[T any] struct { // arch-test:bare-any-generic — pure container; T ne
 	NextCursor string `json:"next_cursor,omitempty"`
 }
 
-// CursorVersion is the version every cursor this API issues carries (ADR 00NN, cursor v2). A cursor
+// CursorVersion is the version every cursor this API issues carries (ADR 0089, cursor v2). A cursor
 // of another version (one issued before the deploy that shipped v2 has none) is ErrInvalidCursor:
 // pre-launch there is no compatibility shim, the web restarts the list from its first page.
 const CursorVersion uint8 = 2

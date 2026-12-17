@@ -93,7 +93,7 @@ func viewValue(offered []string, raw string) string {
 // the default (the first), a key alone is that key's first offered direction, "key:dir" must be
 // offered as is. Anything else, and a repeated `sort` (never silently its first value), is
 // `invalid_sort`, whose detail lists the offered values in the spec's order. It is the only entry: a
-// handler never parses a raw string (ADR 00NN §1). s must be the registered instance ([Seal]): any other
+// handler never parses a raw string (ADR 0089 §1). s must be the registered instance ([Seal]): any other
 // spec is [ErrSpecNotRegistered], a 500 (a panic under tests).
 func (s *ListSpec) ParseSortQuery(q url.Values) (SortOption, error) {
 	if err := s.live(); err != nil {

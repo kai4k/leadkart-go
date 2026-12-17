@@ -40,6 +40,8 @@ type Commands struct {
 	// ApplyCredit sets a supplier's credit (money on account, an opening credit, a debit note with no bill) against
 	// its bills and opening bills.
 	ApplyCredit command.ApplyCreditHandler
+	// ApplyImportCredits applies an import's credits oldest first for every supplier, one transaction per supplier.
+	ApplyImportCredits command.ApplyImportCreditsHandler
 	// ReverseCreditApplication undoes one credit application with a reversing entry.
 	ReverseCreditApplication command.ReverseCreditApplicationHandler
 	// CancelPayment cancels a supplier payment entered by mistake, reversing its live applications.
@@ -78,6 +80,8 @@ type Queries struct {
 	ListCreditApplications query.ListCreditApplicationsHandler
 	// GetSupplierCredits reads what stands to the company's credit with a supplier, to apply.
 	GetSupplierCredits query.GetSupplierCreditsHandler
+	// ImportCreditPreview is an import's credits proposed oldest first per supplier (apply credit 3).
+	ImportCreditPreview query.ImportCreditPreviewHandler
 	// GetOpeningPayable reads one opening payable (what the company owed a supplier at the cut-over).
 	GetOpeningPayable  query.GetOpeningPayableHandler
 	ListDebitNotes     query.ListDebitNotesHandler

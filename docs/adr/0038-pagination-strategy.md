@@ -21,7 +21,7 @@ Non-goals for v0.2:
 - Total-count exposure (`X-Total-Count` header, `total: N` in response). Computing total requires a separate `COUNT(*)` query per page — O(n) seq-scan that doesn't pay rent. Stripe drops totals entirely; GitHub provides them via a separate Link header but on-demand only.
 - Bidirectional pagination (previous-page navigation). Forward-only matches Google AIP-158 + simplifies cursor encoding. Add reverse direction later only if a UX demands it (Stripe added it years after launch).
 - Server-driven sort customisation. v0.2 sort tuples are baked into each endpoint's query; `?sort=` knob is a Phase 2+ ask.
-- **Amended 2026-12-17:** `?sort=` shipped by [ADR 00NN](00NN-list-sort-and-filter.md) (`sort=key:dir`, one statement and index per offered sort, cursor v2).
+- **Amended 2026-12-17:** `?sort=` shipped by [ADR 0089](0089-list-sort-and-filter.md) (`sort=key:dir`, one statement and index per offered sort, cursor v2).
 
 ## Decision
 

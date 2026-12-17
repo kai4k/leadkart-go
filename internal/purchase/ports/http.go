@@ -60,6 +60,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	s.billRoutes(mux, verifier, stampValidator)
 	s.paymentRoutes(mux, verifier, stampValidator)
 	s.creditApplicationRoutes(mux, verifier, stampValidator)
+	s.importCreditRoutes(mux, verifier, stampValidator)
 	s.openingPayableRoutes(mux, verifier, stampValidator)
 	s.debitNoteRoutes(mux, verifier, stampValidator)
 	s.jobWorkRoutes(mux, verifier, stampValidator)

@@ -3,10 +3,8 @@
 package settlement
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -33,9 +31,7 @@ type Take struct {
 // slice is not reordered.
 func OldestFirst(creditPaise int64, bills []OpenBill) (takes []Take, leftPaise int64) {
 	sorted := slices.Clone(bills)
-	slices.SortStableFunc(sorted, func(a, b OpenBill) int {
-		return cmp.Or(a.DueOn.Compare(b.DueOn), a.BillDate.Compare(b.BillDate), strings.Compare(a.ID, b.ID))
-	})
+	slices.SortStableFunc(sorted, compareBills)
 	takes = []Take{}
 	left := max(creditPaise, 0)
 	for _, b := range sorted {

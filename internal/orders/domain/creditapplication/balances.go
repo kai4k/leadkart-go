@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -43,4 +44,14 @@ type Balance struct {
 // east of UTC (an invoice is dated by the business day of its issue), which the writer read once with its business day.
 type BalanceReader interface {
 	Balances(ctx context.Context, tid tenant.ID, offsetMinutes int, refs []DocRef) (map[DocRef]Balance, error)
+}
+
+// ImportReader reads what one opening-balances import's openings owe now (apply credit 3): the credits and the open
+// bills of the import, as [settlement.ImportDocument]s in no particular order (the caller groups them by party). It joins the caller's transaction, so a write
+// reads a party under that party's money lock. An import the company has no opening of is [settlement.ErrImportNotFound].
+type ImportReader interface {
+	// ImportDocuments reads every party of the import.
+	ImportDocuments(ctx context.Context, tid tenant.ID, importID string) ([]settlement.ImportDocument, error)
+	// ImportPartyDocuments reads one party's documents of the import (none when the party has no credit or open bill).
+	ImportPartyDocuments(ctx context.Context, tid tenant.ID, importID, partyID string) ([]settlement.ImportDocument, error)
 }

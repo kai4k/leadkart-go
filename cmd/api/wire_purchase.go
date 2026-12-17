@@ -4,6 +4,8 @@
 package main
 
 import (
+	"log/slog"
+
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
@@ -75,6 +77,8 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 	money := purchaseadapters.NewSupplierMoneyLock(pool)
 	parties := purchaseadapters.NewTargetPartyReader(pool, tx) // a credit write's targets: their suppliers before any lock, a payment's balances under it
 	newLedgerID := func() string { return ids.NewV7().String() }
+	applyCredit := purchasecommand.NewApplyCreditHandler(tx, money, parties, creditApplications, payments, bills, openingPayables, notes, now, newApplicationID)
+	importCredits := purchaseadapters.NewImportCredits(pool, tx)
 
 	app := purchaseapp.Application{
 		Now: now,
@@ -89,7 +93,8 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 			PostBill:                 purchasecommand.NewPostBillHandler(tx, bills, receipts, orders, suppliers, company, numbers, limits, now, newBillID),
 			AcceptBillVariance:       purchasecommand.NewAcceptBillVarianceHandler(bills, now),
 			RecordPayment:            purchasecommand.NewRecordPaymentHandler(tx, money, parties, payments, creditApplications, bills, openingPayables, suppliers, paymentReader, numbers, now, newPaymentID, newApplicationID),
-			ApplyCredit:              purchasecommand.NewApplyCreditHandler(tx, money, parties, creditApplications, payments, bills, openingPayables, notes, now, newApplicationID),
+			ApplyCredit:              applyCredit,
+			ApplyImportCredits:       purchasecommand.NewApplyImportCreditsHandler(applyCredit, importCredits, base, slog.Default()),
 			ReverseCreditApplication: purchasecommand.NewReverseCreditApplicationHandler(tx, money, creditApplications, payments, bills, openingPayables, notes, now, newApplicationID),
 			CancelPayment:            purchasecommand.NewCancelPaymentHandler(tx, money, creditApplications, payments, bills, openingPayables, now, newApplicationID),
 			FillOpeningPayableNumber: purchasecommand.NewFillOpeningPayableNumberHandler(openingPayables, now),
@@ -129,6 +134,7 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 			// the credit reads (apply-credit spec 2026-12-14)
 			ListCreditApplications: purchasequery.NewListCreditApplicationsHandler(creditReader),
 			GetSupplierCredits:     purchasequery.NewGetSupplierCreditsHandler(suppliers, creditReader),
+			ImportCreditPreview:    purchasequery.NewImportCreditPreviewHandler(importCredits, base),
 			ReorderSuggestions: purchasequery.NewReorderSuggestionsHandler(bridges.NewPurchaseLowStock(tx),
 				purchaseadapters.ReorderReader{Reader: base}),
 		},

@@ -1,4 +1,4 @@
-// Package listquery is the one grammar of a list's query (ADR 00NN, list sort and filter): the sort a
+// Package listquery is the one grammar of a list's query (ADR 0089, list sort and filter): the sort a
 // list offers (`sort=key:dir`), multi-value filters (repeated params), civil date ranges, paise
 // amount ranges, flags, owner and team filters, and prefix and phone search. A list declares its
 // [ListSpec] once in its ports package; its list handler and its export handler parse through it:

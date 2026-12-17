@@ -238,7 +238,7 @@ tags:
 security:
   - BearerAuth: []
 
-# The keys of the lists with no Go list route (ADR 00NN, list sort and filter): registered by key alone in
+# The keys of the lists with no Go list route (ADR 0089, list sort and filter): registered by key alone in
 # cmd/internal/listregistry, so saved views and the web's generated contract know every list key.
 # TestListSpecs_MatchOpenAPISortEnums holds this array to the registry's web-only lists, in order.
 x-web-only-lists: [targets.targets, notifications.inbox]
@@ -7503,6 +7503,98 @@ paths:
         '404': { description: "`lead_not_found` (not there, or outside the caller's lead scope)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/imports/{importId}/credit-application-proposals:
+    get:
+      tags: [orders]
+      summary: Preview an import's credits applied oldest first, per customer
+      description: |
+        Apply credit 3 (owner 2026-12-14, "Cut-over of imported credits"). For one committed opening-balances import
+        (`importId`, the id its openings carry), proposes per customer the import's credits set oldest first against the
+        same import's opening bills of that customer. A credit is an opening of the import that owes below zero (an
+        `on_account` opening, or a bill or difference below zero), ordered by `(bill_date, id)`; a bill is an opening of
+        the import of kind `bill` or `difference` that owes at least 1, settled by the oldest-first rule (due date, bill
+        date, id). LeadKart invoices and the credits of other imports are never read. Each credit is one application
+        batch; the proposal is never written here. `fingerprint` is the state read: the confirm
+        (`POST .../credit-applications`) carries it back and applies only the customers that have not moved since. The fingerprint covers only the customers with a line. Documents dated after the company business day are left out (they can never be applied) and their credit counts in `totals.credit_left_paise`.
+        `parties` lists only customers with at least one line; `totals.parties` counts them; `totals.credits` is the
+        credits a line draws on, `totals.bills_settled` the bills a line settles (wholly or in part), and
+        `totals.credit_left_paise` the import's credit that stays on account after the proposal (every customer, those
+        with no line included: the web offers "Apply credit" on them). An import with nothing to apply answers 200 with
+        no party. The caller's lead scope narrows the customers (ADR 0075): a customer outside it is neither proposed
+        nor part of the fingerprint. Unknown import (no opening of it in the company) 404 `import_not_found`; an id that
+        is no UUID 400 `invalid_id`. Gate `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - { name: importId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The proposal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportCreditPreviewDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`import_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/imports/{importId}/credit-applications:
+    post:
+      tags: [orders]
+      summary: Apply an import's credits oldest first for every customer
+      description: |
+        Apply credit 3. Confirms the preview of `GET .../credit-application-proposals`: the body carries its
+        `fingerprint`. Each customer of the import is applied in its own transaction under the customer's money lock: its
+        credits and bills of the import are read again under the lock, and only a customer whose state is the one the
+        fingerprint read is written, one application batch per credit (source `opening`, the credit's id), dated the later
+        of the credit's and its latest bill's `bill_date`, by the confirmer (a member, or LeadKart support inside an
+        impersonation session: `created_by_support`). A credit against more than 100 bills is written as several batches of
+        at most 100 in the same transaction. Every customer of the fingerprint that the caller may see is applied, listed in
+        `skipped`, or counted in `remaining_parties`. A customer that moved since the preview (a receipt against one of its
+        bills, a new bill or credit), or proposes nothing now (its bill was paid), is not written and is listed in `skipped`
+        with reason `changed`; one whose write failed or was refused rolled back alone and is listed with reason `failed`;
+        every other customer stands. A customer with a proposal that the fingerprint did not cover is ignored, not listed:
+        the next preview offers it. Documents dated after the company business day are left out of the proposal and so of
+        the fingerprint. A person previews again to have a skipped customer proposed afresh.
+        **Time budget.** No new customer is started after 6 seconds (the BFF gives up at 10): the answer is 200 with
+        `remaining_parties` (the customers not reached) and `next_fingerprint` (the fingerprint reduced to them, with the
+        digests the person saw): confirm again with it until both are absent. At least one customer is tried, so each
+        confirm makes progress. A follow-up with `next_fingerprint` can answer 409 `nothing_to_apply` when the rest was settled
+        by someone else meanwhile: treat it as finished. After a confirm whose answer was lost, a retry lists the customers it
+        already wrote as `changed`. A request cancelled or aborted mid-run is an error, never a 200: nothing is stored under the
+        command id, customers already written stand, and a retry carries on. `applications` counts the entries written (one
+        per credit and bill it settled). The caller's lead scope narrows the customers (ADR 0075). Idempotent on `X-Command-Id`: a replay answers
+        the stored 200; a second command id for the same fingerprint finds nothing left to apply. Refusals: a fingerprint
+        that is not a preview's 422 `validation_failed` with `errors.fingerprint = [required | invalid]`; an import the
+        company has no opening of 404 `import_not_found`; nothing to propose (every credit applied, or none has a bill)
+        409 `nothing_to_apply`. Gate `orders.payments.record`.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: importId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApplyImportCreditsRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: What was written and who was skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApplyImportCreditsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { description: "`import_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`nothing_to_apply`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` with `errors.fingerprint = [required | invalid]`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/credit-applications/{applicationId}/reversals:
     post:
       tags: [orders]
@@ -10675,6 +10767,92 @@ paths:
         '422': { description: "`validation_failed` (`errors.reason: [required]`), `reason_too_long`, `reason_invalid_characters`, `invalid_payment`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/imports/{importId}/credit-application-proposals:
+    get:
+      tags: [purchase]
+      summary: Preview an import's supplier credits applied oldest first, per supplier
+      description: |
+        Apply credit 3 (owner 2026-12-14, "Cut-over of imported credits"). For one committed opening-balances import
+        (`importId`, the id its opening payables carry), proposes per supplier the import's credits set oldest first
+        against the same import's opening bills of that supplier. A credit is an opening payable of the import that owes
+        below zero (an `on_account` opening, or a bill or difference below zero), ordered by `(bill_date, id)`; a bill is
+        an opening payable of the import of kind `bill` or `difference` that owes at least 1, settled by the oldest-first
+        rule (due date, bill date, id). Bills, payments and the credits of other imports are never read. Each credit is
+        one application batch; the proposal is never written here. `fingerprint` is the state read: the confirm
+        (`POST .../credit-applications`) carries it back and applies only the suppliers that have not moved since. The fingerprint covers only the suppliers with a line. Documents dated after the business day are left out and their credit counts in `totals.credit_left_paise`. The
+        answer has the shape of the orders preview (`ImportCreditPreviewDto`, `party_id` a supplier). `parties` lists only
+        suppliers with at least one line; `totals.credit_left_paise` is the import's credit that stays on account after
+        the proposal, every supplier included. An import with nothing to apply answers 200 with no party. Payables are
+        company-wide by permission (Purchase has no record scope): every supplier of the import is covered. Unknown import
+        404 `import_not_found`; an id that is no UUID 400 `invalid_id`. Gate `purchase.payments.read`.
+      x-required-permissions: [purchase.payments.read]
+      parameters:
+        - { name: importId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The proposal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportCreditPreviewDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`import_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/purchase/imports/{importId}/credit-applications:
+    post:
+      tags: [purchase]
+      summary: Apply an import's supplier credits oldest first for every supplier
+      description: |
+        Apply credit 3. Confirms the preview of `GET .../credit-application-proposals`: the body carries its
+        `fingerprint`. Each supplier of the import is applied in its own transaction under the supplier's money lock: its
+        credits and bills of the import are read again under the lock, and only a supplier whose state is the one the
+        fingerprint read is written, one application batch per credit (source `opening`, the credit's id), dated the later
+        of the credit's and its latest bill's `bill_date` and never after the company's business day, by the confirmer (a
+        member, or LeadKart support inside an impersonation session). A supplier that moved since the preview (a payment
+        against one of its bills, a new bill or credit), or proposes nothing now, is listed in `skipped` with reason
+        `changed`; one whose write failed or was refused rolled back alone and is listed with reason `failed`; every other
+        supplier stands. A supplier with a proposal that the fingerprint did not cover is ignored, not listed. Documents
+        dated after the business day are left out of the proposal and the fingerprint. A credit against more than 100 bills
+        is written as several batches of at most 100. Every supplier of the fingerprint is applied, listed in `skipped` or
+        counted in `remaining_parties`. **Time budget:** no new supplier is started after 6 seconds (the BFF gives up at
+        10): the answer is 200 with `remaining_parties` and `next_fingerprint` (the fingerprint reduced to the suppliers not
+        reached): confirm again with it until both are absent; at least one supplier is tried each time. A follow-up can answer
+        409 `nothing_to_apply` when the rest was settled by someone else meanwhile (treat it as finished); after a confirm whose
+        answer was lost, a retry lists the suppliers it already wrote as `changed`. A cancelled or
+        aborted request is an error, never a 200: nothing is stored under the command id and a retry carries on.
+        `applications` counts entries written. Idempotent on `X-Command-Id`. Refusals: a fingerprint that is not a preview's 422
+        `validation_failed` with
+        `errors.fingerprint = [required | invalid]`; an unknown import 404 `import_not_found`; nothing to propose 409
+        `nothing_to_apply`. Gate `purchase.payments.record`.
+      x-required-permissions: [purchase.payments.record]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: importId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApplyImportCreditsRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: What was written and who was skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApplyImportCreditsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { description: "`import_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`nothing_to_apply`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` with `errors.fingerprint = [required | invalid]`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/purchase/credit-applications:
     post:
       tags: [purchase]
@@ -11450,7 +11628,7 @@ components:
       required: false
       schema: { type: string }
       description: |
-        Opaque keyset cursor (version 2, ADR 00NN): it names the sort it was issued for. Omit for the first page.
+        Opaque keyset cursor (version 2, ADR 0089): it names the sort it was issued for. Omit for the first page.
         A cursor of another sort, from before cursor v2 or tampered with is 400 `invalid_cursor`: restart the
         list from its first page.
     PageSize:
@@ -11672,7 +11850,7 @@ components:
         if it can). Never an error: a committed write is never answered with a non-2xx. The web reads
         the status once: 200/201 carries the body, 204 means refetch if the caller can.
     BadRequest:
-      description: "Malformed request (invalid body, bad param shape). On a list: `invalid_cursor`, and `invalid_page_size` when `page_size` is not a positive integer. A list that adopted the shared grammar answers its own 400 with that grammar's codes (ADR 00NN, list sort and filter, §1)."
+      description: "Malformed request (invalid body, bad param shape). On a list: `invalid_cursor`, and `invalid_page_size` when `page_size` is not a positive integer. A list that adopted the shared grammar answers its own 400 with that grammar's codes (ADR 0089, list sort and filter, §1)."
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -16100,6 +16278,75 @@ components:
               number: { type: string, description: 'A receipt''s `RCT-0001`, an invoice''s number, an opening''s own number (maybe empty).' }
               date: { type: string, format: date, description: 'A receipt''s `received_on`, an opening''s bill date, an invoice''s business day of issue.' }
               available_paise: { type: integer, format: int64, minimum: 1, description: 'What it still holds to apply.' }
+
+    ImportCreditPreviewDto:
+      type: object
+      additionalProperties: false
+      required: [fingerprint, totals, parties]
+      properties:
+        fingerprint: { type: string, description: 'The state the proposal read (`v1.` and base64url). Send it back unchanged to the confirm.' }
+        totals:
+          type: object
+          additionalProperties: false
+          required: [parties, credits, bills_settled, amount_paise, credit_left_paise]
+          properties:
+            parties: { type: integer, description: 'Customers with at least one line.' }
+            credits: { type: integer, description: 'Credits a line draws on (one application batch each).' }
+            bills_settled: { type: integer, description: 'Bills a line settles, wholly or in part.' }
+            amount_paise: { type: integer, format: int64 }
+            credit_left_paise: { type: integer, format: int64, description: 'The import''s credit that stays on account after the proposal, every customer.' }
+        parties:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [party_id, party_name, amount_paise, credit_left_paise, lines]
+            properties:
+              party_id: { type: string, format: uuid }
+              party_name: { type: string }
+              amount_paise: { type: integer, format: int64 }
+              credit_left_paise: { type: integer, format: int64 }
+              lines:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [source_id, source_number, target_id, target_number, target_due_on, amount_paise]
+                  properties:
+                    source_id: { type: string, format: uuid }
+                    source_number: { type: string, description: 'The credit''s own number (maybe empty).' }
+                    target_id: { type: string, format: uuid }
+                    target_number: { type: string, description: 'The bill''s own number (maybe empty).' }
+                    target_due_on: { type: string, format: date }
+                    amount_paise: { type: integer, format: int64, minimum: 1 }
+
+    ApplyImportCreditsRequest:
+      type: object
+      additionalProperties: false
+      required: [fingerprint]
+      properties:
+        fingerprint: { type: string, description: 'The `fingerprint` of the preview the person confirmed.' }
+
+    ApplyImportCreditsResponse:
+      type: object
+      additionalProperties: false
+      required: [applied_parties, applications, amount_paise, skipped]
+      properties:
+        applied_parties: { type: integer }
+        applications: { type: integer, description: 'Entries written: one per credit and bill it settled.' }
+        amount_paise: { type: integer, format: int64 }
+        remaining_parties: { type: integer, minimum: 1, description: 'Present when the run used its time budget: the parties not reached. Confirm again with next_fingerprint.' }
+        next_fingerprint: { type: string, description: 'Present with remaining_parties: the fingerprint reduced to the parties not reached, with the digests the person saw.' }
+        skipped:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [party_id, party_name, reason]
+            properties:
+              party_id: { type: string, format: uuid }
+              party_name: { type: string }
+              reason: { type: string, enum: [changed, failed], description: '`changed`: it moved since the preview (or is new); `failed`: its write failed or was refused and rolled back.' }
 
     OrderEffectDto:
       type: object
