@@ -95,7 +95,7 @@ func ValidateWorker(cfg AppConfig) error { return validateShared(cfg) }
 func validateLockoutKey(cfg AppConfig) error {
 	raw := strings.TrimSpace(cfg.Identity.LockoutKey)
 	if raw == "" {
-		if cfg.Env == "production" {
+		if cfg.ProductionLike() {
 			return ErrMissingLockoutKey
 		}
 		return nil
@@ -125,8 +125,8 @@ func validateMfa(cfg AppConfig) error {
 	switch cfg.Identity.StaffMfa {
 	case StaffMfaRequired:
 	case StaffMfaOptional:
-		if cfg.Env == "production" {
-			return errors.New("config: Identity.StaffMfa must be required in production (optional is for the dev stack and the e2e harness)")
+		if cfg.ProductionLike() {
+			return errors.New("config: Identity.StaffMfa must be required in staging and production (optional is for the dev stack and the e2e harness)")
 		}
 	default:
 		return fmt.Errorf("config: Identity.StaffMfa must be %q or %q (got %q)", StaffMfaRequired, StaffMfaOptional, cfg.Identity.StaffMfa)
@@ -135,8 +135,15 @@ func validateMfa(cfg AppConfig) error {
 	if err != nil {
 		return err
 	}
-	if len(keys) == 0 && cfg.Env == "production" {
+	if len(keys) == 0 && cfg.ProductionLike() {
 		return ErrMissingMfaKeys
+	}
+	if !EphemeralMfaKeyAllowed(cfg.Env) {
+		for _, k := range keys {
+			if strings.HasPrefix(k.ID, devMfaKeyIDPrefix) || strings.Contains(cfg.Identity.MfaKeys, devMfaKey) {
+				return fmt.Errorf("config: Identity.MfaKeys holds the dev stack's committed key (id %q): refused outside %s and %s", k.ID, EnvDevelopment, EnvTest)
+			}
+		}
 	}
 	return nil
 }
@@ -161,6 +168,11 @@ func sameSecret(lockoutRaw string, lockout []byte, jwtKey string) bool {
 }
 
 func validateShared(cfg AppConfig) error {
+	switch cfg.Env {
+	case EnvDevelopment, EnvTest, EnvStaging, EnvProduction:
+	default:
+		return fmt.Errorf("config: Env must be exactly one of %q, %q, %q or %q (got %q)", EnvDevelopment, EnvTest, EnvStaging, EnvProduction, cfg.Env)
+	}
 	if strings.TrimSpace(cfg.Postgres.DSN) == "" {
 		return ErrMissingPostgres
 	}
@@ -278,7 +290,7 @@ func validateHTTP(cfg AppConfig) error {
 	if err != nil {
 		return fmt.Errorf("config: HTTP.TrustedProxies: %w", err)
 	}
-	if cfg.Env == "production" {
+	if cfg.ProductionLike() {
 		if len(trusted) == 0 && !strings.EqualFold(strings.TrimSpace(cfg.HTTP.TrustedProxies), httpmw.NoTrustedProxies) {
 			return errors.New("config: HTTP.TrustedProxies is required in production: set LEADKART_HTTP__TRUSTED_PROXIES to the address or CIDR of the BFF / ingress in front of the API, or to \"none\" if the API is directly exposed")
 		}

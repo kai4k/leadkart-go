@@ -347,8 +347,8 @@ func TestValidate_ProductionRequiresATrustedProxyDecision(t *testing.T) {
 			t.Errorf("production TrustedProxies=%q: err = %v, want a TrustedProxies error", in, err)
 		}
 	}
-	// Outside production the wide dev-runbook range and the empty list stay valid.
-	for _, env := range []string{"dev", "staging"} {
+	// Outside production and staging the wide dev-runbook range and the empty list stay valid.
+	for _, env := range []string{config.EnvDevelopment, config.EnvTest} {
 		c := validBaseConfig()
 		c.Env = env
 		for _, in := range []string{"", "172.16.0.0/12,192.168.0.0/16,127.0.0.1/32,::1/128", "8.8.8.8"} {
@@ -662,5 +662,106 @@ func TestConfig_ProductionNeedsMfaKeys(t *testing.T) {
 	dev.Identity.MfaKeys = ""
 	if err := config.Validate(dev); err != nil {
 		t.Fatalf("development without MFA keys: %v", err)
+	}
+}
+
+// Review sec1 M1: the environment is a closed set, matched exactly; anything else refuses to start,
+// so a typo can never relax a production gate.
+func TestConfig_EnvIsAClosedSet(t *testing.T) {
+	t.Parallel()
+	for _, env := range []string{config.EnvDevelopment, config.EnvTest} {
+		c := validBaseConfig()
+		c.Env = env
+		if err := config.Validate(c); err != nil {
+			t.Errorf("Env %q: %v", env, err)
+		}
+	}
+	for _, env := range []string{config.EnvStaging, config.EnvProduction} {
+		c := prodConfig()
+		c.Env = env
+		if err := config.Validate(c); err != nil {
+			t.Errorf("Env %q with production settings: %v", env, err)
+		}
+	}
+	for _, env := range []string{"", "dev", "prod", "Production", "PRODUCTION", "stage", " production", "testing"} {
+		c := prodConfig()
+		c.Env = env
+		if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "Env") {
+			t.Errorf("Env %q: %v, want an Env refusal", env, err)
+		}
+		if err := config.ValidateWorker(c); err == nil || !strings.Contains(err.Error(), "Env") {
+			t.Errorf("worker Env %q: %v, want an Env refusal", env, err)
+		}
+	}
+	if got := config.Defaults().Env; got != config.EnvDevelopment {
+		t.Fatalf("default Env %q, want %q", got, config.EnvDevelopment)
+	}
+}
+
+// Review sec1 M1: staging runs production data under production controls, so it takes every gate
+// production does.
+func TestConfig_StagingTakesEveryProductionGate(t *testing.T) {
+	t.Parallel()
+	staging := func() config.AppConfig {
+		c := prodConfig()
+		c.Env = config.EnvStaging
+		return c
+	}
+	c := staging()
+	c.Identity.StaffMfa = config.StaffMfaOptional
+	if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "StaffMfa") {
+		t.Errorf("staging with optional staff MFA: %v, want a StaffMfa refusal", err)
+	}
+	c = staging()
+	c.Identity.MfaKeys = ""
+	if err := config.Validate(c); !errors.Is(err, config.ErrMissingMfaKeys) {
+		t.Errorf("staging without MFA keys: %v, want ErrMissingMfaKeys", err)
+	}
+	c = staging()
+	c.Identity.LockoutKey = ""
+	if err := config.Validate(c); !errors.Is(err, config.ErrMissingLockoutKey) {
+		t.Errorf("staging without a lockout key: %v, want ErrMissingLockoutKey", err)
+	}
+	c = staging()
+	c.HTTP.TrustedProxies = ""
+	if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "TrustedProxies") {
+		t.Errorf("staging without trusted proxies: %v, want a TrustedProxies refusal", err)
+	}
+	if !staging().ProductionLike() || !prodConfig().ProductionLike() || validBaseConfig().ProductionLike() {
+		t.Fatal("ProductionLike: want staging and production only")
+	}
+}
+
+// Review sec1 M1/M2: the MFA key committed for the dev stack is refused outside development and
+// test, by its id and by its value, so a copied dev key never seals a real factor.
+func TestConfig_DevMfaKeyRefusedOutsideDevelopment(t *testing.T) {
+	t.Parallel()
+	const devKey = "J5x3P84gatK44lroUXdtDSISnPsPW360j3yz/TXO2wE="
+	for name, keys := range map[string]string{
+		"the dev id":             "dev1:3q8wQ4Hn0p5Zb1xVfYcLr9sTt2uKjMa6dEgWiOoPhSk=",
+		"any dev id":             "devstack:3q8wQ4Hn0p5Zb1xVfYcLr9sTt2uKjMa6dEgWiOoPhSk=",
+		"the dev key renamed":    "k9:" + devKey,
+		"the dev key, not front": validMfaKeys + ",k0:" + devKey,
+	} {
+		for _, env := range []string{config.EnvStaging, config.EnvProduction} {
+			c := prodConfig()
+			c.Env = env
+			c.Identity.MfaKeys = keys
+			if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "MfaKeys") {
+				t.Errorf("%s in %s: %v, want an MfaKeys refusal", name, env, err)
+			}
+		}
+		for _, env := range []string{config.EnvDevelopment, config.EnvTest} {
+			c := validBaseConfig()
+			c.Env = env
+			c.Identity.MfaKeys = keys
+			if err := config.Validate(c); err != nil {
+				t.Errorf("%s in %s: %v", name, env, err)
+			}
+		}
+	}
+	if config.EphemeralMfaKeyAllowed(config.EnvStaging) || config.EphemeralMfaKeyAllowed(config.EnvProduction) ||
+		!config.EphemeralMfaKeyAllowed(config.EnvDevelopment) || !config.EphemeralMfaKeyAllowed(config.EnvTest) {
+		t.Fatal("EphemeralMfaKeyAllowed: want development and test only")
 	}
 }

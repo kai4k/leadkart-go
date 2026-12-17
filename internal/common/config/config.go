@@ -50,7 +50,7 @@ const configFileEnvVar = "LEADKART_CONFIG_FILE"
 // to apply byte-length floors + placeholder rejection per [security.md]
 // "Secrets integrity — startup validator".
 type AppConfig struct {
-	Env      string         `koanf:"env"` // "dev" | "staging" | "production"
+	Env      string         `koanf:"env"` // EnvDevelopment | EnvTest | EnvStaging | EnvProduction, exactly
 	Listen   ListenConfig   `koanf:"listen"`
 	Postgres PostgresConfig `koanf:"postgres"`
 	Redis    RedisConfig    `koanf:"redis"`
@@ -358,7 +358,7 @@ type Argon2Config struct {
 // values. Loader merges this first, then file, then env; env wins.
 func Defaults() AppConfig {
 	return AppConfig{
-		Env: "dev",
+		Env: EnvDevelopment,
 		Listen: ListenConfig{
 			API:         ":8080",
 			Admin:       ":9090",
@@ -579,3 +579,27 @@ var ErrMissingMfaKeys = errors.New("config: Identity.MfaKeys required in product
 // known-placeholder value (e.g. `CHANGE_ME`, dev defaults). Refuses
 // boot per [security.md] "Secrets integrity — startup validator".
 var ErrPlaceholderSecret = errors.New("config: placeholder secret detected — refusing to boot")
+
+// The environments a binary runs in: a closed set, matched exactly (review sec1 M1).
+const (
+	EnvDevelopment = "development"
+	EnvTest        = "test"
+	EnvStaging     = "staging"
+	EnvProduction  = "production"
+)
+
+// ProductionLike reports whether the config runs under production's gates: production, and staging,
+// which holds production data under production controls (spec call 14).
+func (c AppConfig) ProductionLike() bool { return c.Env == EnvProduction || c.Env == EnvStaging }
+
+// EphemeralMfaKeyAllowed reports whether env may seal MFA secrets under a per-process key when no
+// keyring is configured: development and test only. Anywhere else such a key would make every
+// factor unreadable after a restart and differ per replica.
+func EphemeralMfaKeyAllowed(env string) bool { return env == EnvDevelopment || env == EnvTest }
+
+// devMfaKeyIDPrefix and devMfaKey are the dev stack's committed MFA key (docker/compose.yml): never
+// accepted outside development and test, by id or by value, since the repository holds it.
+const (
+	devMfaKeyIDPrefix = "dev"
+	devMfaKey         = "J5x3P84gatK44lroUXdtDSISnPsPW360j3yz/TXO2wE="
+)
