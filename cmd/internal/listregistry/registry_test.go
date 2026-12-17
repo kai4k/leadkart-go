@@ -42,20 +42,23 @@ func TestListSpecs_KeysAreUnique(t *testing.T) {
 	}
 
 	// The fixtures prove each refusal.
-	leads := listquery.ListSpec{Key: "crm.leads", Route: "GET /api/v1/crm/leads", Sorts: offered("created:desc", "name:asc"), PageKeys: []string{"owner", "team"}}
+	leads := listquery.ListSpec{Key: "crm.leads", Route: "GET /api/v1/crm/leads", Sorts: offered("created:desc", "name:asc"), Filters: []string{"stage", "owner", "team"}, PageKeys: []string{"owner", "team"}}
 	for _, tc := range []struct {
 		name    string
 		mods    []module
 		webOnly []listquery.ListSpec
 		want    []string // a substring of each problem, in order
 	}{
-		{"a clean registry", []module{mod("crm", leads)}, []listquery.ListSpec{{Key: "targets.targets", PageKeys: []string{"team"}}}, nil},
+		{"a clean registry", []module{mod("crm", leads)}, []listquery.ListSpec{{Key: "targets.targets", Filters: []string{"team"}, PageKeys: []string{"team"}}}, nil},
 		{"a repeated key", []module{mod("crm", leads), mod("crm", leads)}, nil, []string{"crm.leads: registered twice"}},
 		{"a web-only key repeating a module's", []module{mod("crm", leads)}, []listquery.ListSpec{{Key: "crm.leads"}}, []string{"crm.leads: registered twice"}},
 		{"a malformed key", []module{mod("crm", listquery.ListSpec{Key: "crm.Leads", Sorts: offered("created:desc")})}, nil, []string{`"crm.Leads" is not <module>.<list>`}},
 		{"an empty key", []module{mod("crm", listquery.ListSpec{Sorts: offered("created:desc")})}, nil, []string{`"" is not <module>.<list>`}},
 		{"another module's namespace", []module{mod("orders", leads)}, nil, []string{"crm.leads: registered by orders"}},
-		{"a page key outside the closed set", []module{mod("crm", listquery.ListSpec{Key: "crm.leads", Sorts: offered("created:desc"), PageKeys: []string{"owner", "phone"}})}, nil, []string{`crm.leads: page key "phone"`}},
+		{"a page key the list does not filter by", []module{mod("crm", listquery.ListSpec{Key: "crm.leads", Sorts: offered("created:desc"), Filters: []string{"owner"}, PageKeys: []string{"owner", "phone"}})}, nil, []string{`crm.leads: page key "phone" is not one of the list's filters`}},
+		{"a page key not in snake case", []module{mod("crm", listquery.ListSpec{Key: "crm.leads", Sorts: offered("created:desc"), Filters: []string{"reportsTo"}, PageKeys: []string{"reportsTo"}})}, nil, []string{`crm.leads: page key "reportsTo" is not snake_case`}},
+		{"a page key listed twice", []module{mod("crm", listquery.ListSpec{Key: "crm.leads", Sorts: offered("created:desc"), Filters: []string{"owner"}, PageKeys: []string{"owner", "owner"}})}, nil, []string{`crm.leads: page key "owner" listed twice`}},
+		{"a web-only page key it does not filter by", nil, []listquery.ListSpec{{Key: "targets.targets", PageKeys: []string{"team"}}}, []string{`targets.targets: page key "team" is not one of the list's filters`}},
 		{"a repeated sort", []module{mod("crm", listquery.ListSpec{Key: "crm.leads", Sorts: offered("created:desc", "created:desc")})}, nil, []string{"crm.leads: sort created:desc offered twice"}},
 		{"a routed list with no sort", []module{mod("crm", listquery.ListSpec{Key: "crm.leads", Route: "GET /api/v1/crm/leads"})}, nil, []string{"crm.leads: a routed list offers at least one sort"}},
 		{"a view sort the list does not offer", []module{mod("crm", listquery.ListSpec{Key: "crm.leads", Sorts: offered("created:desc"), ViewSorts: map[string][]string{"handover": {"name:asc"}}})}, nil, []string{`crm.leads: view "handover" offers name:asc`}},
@@ -81,7 +84,7 @@ func TestListSpecs_KeysAreUnique(t *testing.T) {
 // and page keys declared the same way, and in PageKeys for saved views. A malformed one is refused.
 func TestListSpecs_AReportKeyRegisters(t *testing.T) {
 	t.Parallel()
-	report := listquery.ListSpec{Key: "reports.sales-by-rep", Route: "GET /api/v1/reports/sales-by-rep", Sorts: offered("amount:desc"), PageKeys: []string{"owner", "team"}}
+	report := listquery.ListSpec{Key: "reports.sales-by-rep", Route: "GET /api/v1/reports/sales-by-rep", Sorts: offered("amount:desc"), Filters: []string{"owner", "team"}, PageKeys: []string{"owner", "team"}}
 	mods := []module{mod("orders", report)}
 	if got := problems(mods, nil); len(got) != 0 {
 		t.Fatalf("a well-formed report: %q", got)
@@ -99,5 +102,29 @@ func TestListSpecs_AReportKeyRegisters(t *testing.T) {
 		if len(got) != 1 || !strings.Contains(got[0], "is not <module>.<list>") {
 			t.Errorf("report key %q: problems %q, want it refused as malformed", bad, got)
 		}
+	}
+}
+
+// A page key is any snake_case member filter the list itself reads: reports' sellers and members,
+// the people lists' members, managers and reports-to; never a key outside the spec's own filters.
+func TestListSpecs_PageKeysAreTheListsOwnFilters(t *testing.T) {
+	t.Parallel()
+	for _, s := range []listquery.ListSpec{
+		{Key: "reports.sales-by-rep", Route: "GET /api/v1/reports/sales-by-rep", Sorts: offered("amount:desc"),
+			Filters: []string{"seller", "member", "period_from", "period_to"}, PageKeys: []string{"seller", "member"}},
+		{Key: "identity.people", Route: "GET /api/v1/users", Sorts: offered("name:asc"),
+			Filters: []string{"member", "manager", "reports_to", "status"}, PageKeys: []string{"member", "manager", "reports_to"}},
+	} {
+		if got := problems([]module{mod("identity", s)}, nil); len(got) != 0 {
+			t.Errorf("%s: problems %q", s.Key, got)
+		}
+		if got := pageKeys([]module{mod("identity", s)}, nil)[s.Key]; !slices.Equal(got, s.PageKeys) {
+			t.Errorf("%s: pageKeys = %v, want %v", s.Key, got, s.PageKeys)
+		}
+	}
+	people := listquery.ListSpec{Key: "identity.people", Sorts: offered("name:asc"), Filters: []string{"member"}, PageKeys: []string{"member", "manager"}}
+	got := problems([]module{mod("identity", people)}, nil)
+	if len(got) != 1 || !strings.Contains(got[0], `page key "manager" is not one of the list's filters`) {
+		t.Fatalf("a page key outside the filters: %q", got)
 	}
 }

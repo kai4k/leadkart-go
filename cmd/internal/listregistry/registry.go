@@ -12,6 +12,7 @@ package listregistry
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -52,13 +53,12 @@ var modules = []module{
 // contract know them: the targets board (a team filter in page state) and the notifications inbox.
 // The OpenAPI document repeats their keys as its top-level x-web-only-lists.
 var webOnly = []listquery.ListSpec{
-	{Key: "targets.targets", PageKeys: []string{"team"}},
+	{Key: "targets.targets", Filters: []string{"team"}, PageKeys: []string{"team"}},
 	{Key: "notifications.inbox"},
 }
 
-// pageKeySet is the closed set of member page-state keys a saved view may store: membership ids only,
-// never a typed text or phone.
-var pageKeySet = []string{"owner", "team", "requester", "assignee"}
+// pageKeyRE is the form of a page-state key: snake_case, as the filter it names.
+var pageKeyRE = regexp.MustCompile(`^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$`)
 
 // All is every registered list: each module's ListSpecs, then the web-only lists.
 func All() []listquery.ListSpec { return all(modules, webOnly) }
@@ -118,16 +118,21 @@ func problems(mods []module, web []listquery.ListSpec) []string {
 }
 
 // specProblems is one well-formed spec's problems: a module's key outside its namespace (its own or
-// reports), a page key outside the closed set, a sort offered twice, a routed module list with no
+// reports), a page key not snake_case, listed twice or not one of the spec's own filters, a sort offered twice, a routed module list with no
 // sort, and a view that offers no sort or a sort the list does not offer. owner is "" for a web-only list.
 func specProblems(owner string, s listquery.ListSpec) []string {
 	var out []string
 	if ns, _, _ := strings.Cut(s.Key, "."); owner != "" && ns != owner && ns != listquery.ReportsModule {
 		out = append(out, fmt.Sprintf("%s: registered by %s, outside its namespace", s.Key, owner))
 	}
-	for _, k := range s.PageKeys {
-		if !slices.Contains(pageKeySet, k) {
-			out = append(out, fmt.Sprintf("%s: page key %q is not one of %v", s.Key, k, pageKeySet))
+	for i, k := range s.PageKeys {
+		switch {
+		case !pageKeyRE.MatchString(k):
+			out = append(out, fmt.Sprintf("%s: page key %q is not snake_case", s.Key, k))
+		case slices.Contains(s.PageKeys[:i], k):
+			out = append(out, fmt.Sprintf("%s: page key %q listed twice", s.Key, k))
+		case !slices.Contains(s.Filters, k):
+			out = append(out, fmt.Sprintf("%s: page key %q is not one of the list's filters %v", s.Key, k, s.Filters))
 		}
 	}
 	values := s.SortValues()

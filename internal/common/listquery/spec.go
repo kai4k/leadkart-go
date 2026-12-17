@@ -28,8 +28,9 @@ type ListSpec struct {
 	// Filters are the query keys the list reads; a range lists both of its keys ("created_from",
 	// "created_to").
 	Filters []string
-	// PageKeys are the member page-state keys ("owner", "team", "requester", "assignee") a saved view
-	// may store for this list; never a typed text or phone.
+	// PageKeys are the member page-state keys a saved view may store for this list ("owner", "team",
+	// "seller", "reports_to", ...): each snake_case and one of the list's own Filters, holding membership
+	// ids only, never a typed text or phone. Saved views validate a stored page payload against them.
 	PageKeys []string
 }
 
