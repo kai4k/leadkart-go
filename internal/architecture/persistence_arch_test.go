@@ -22,11 +22,14 @@ package architecture_test
 
 import (
 	"go/ast"
+	"go/parser"
+	"go/token"
 	"go/types"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -453,9 +456,12 @@ func TestArch_CtxFirstArgInRepoMethods(t *testing.T) {
 // aggregate writes via UoW; adapters that ignore the parent tx
 // silently split atomic operations into separate transactions.
 //
-// Heuristic detection: function body contains the literal
-// `TxFromContext` token (matches `pg.TxFromContext(ctx)` and any
-// equivalent dot-import or rename).
+// Detection: the function body's CODE (its syntax tree, never its comments)
+// calls something named `TxFromContext`, `addOnTx` or `runInTx` (matches
+// `pg.TxFromContext(ctx)` and any equivalent dot-import or rename). A body
+// that makes no call at all (a no-op the interface asks for, such as a counter
+// that keeps no event) runs no statement, so it has no transaction to join and
+// is not a violation.
 // Scope: production — applies to non-test files; test-side discipline lives under Principle TD/TP.
 func TestArch_AdaptersJoinParentUoW(t *testing.T) {
 	t.Parallel()
@@ -506,18 +512,11 @@ func TestArch_AdaptersJoinParentUoW(t *testing.T) {
 				if !strings.HasPrefix(name, "Add") && !strings.HasPrefix(name, "Update") && !strings.HasPrefix(name, "Delete") {
 					continue
 				}
-				body := string(src)
-				bodyStart := fset.Position(fd.Body.Lbrace).Offset
-				bodyEnd := fset.Position(fd.Body.Rbrace).Offset
-				if bodyStart < 0 || bodyEnd > len(body) {
-					continue
+				calls := calledNames(fd.Body)
+				if len(calls) == 0 {
+					continue // runs no statement: nothing to join
 				}
-				fragment := body[bodyStart:bodyEnd]
-				if strings.Contains(fragment, "TxFromContext") {
-					continue
-				}
-				// Also accept addOnTx helper calls (canonical wrapper).
-				if strings.Contains(fragment, "addOnTx") || strings.Contains(fragment, "runInTx") { // join helpers; bare WithinTx is NOT a join (ADR 0067 Phase-4)
+				if slices.ContainsFunc(calls, joinsParentTx) {
 					continue
 				}
 				violations = append(violations, violation{
@@ -971,5 +970,66 @@ func TestArch_QueryHandlersDontMutate(t *testing.T) {
 	if len(bad) > 0 {
 		t.Fatalf("query handler calls a mutator (.Add/.UpdateBy/.Delete) — reads MUST be side-effect-free (ADR 0009):\n  %s",
 			strings.Join(bad, "\n  "))
+	}
+}
+
+// calledNames is the name of everything the code of body calls (a function or a method), comments never
+// counted.
+func calledNames(body *ast.BlockStmt) []string {
+	var names []string
+	ast.Inspect(body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		switch fn := call.Fun.(type) {
+		case *ast.Ident:
+			names = append(names, fn.Name)
+		case *ast.SelectorExpr:
+			names = append(names, fn.Sel.Name)
+		}
+		return true
+	})
+	return names
+}
+
+// joinsParentTx reports whether a called name is one of the helpers that join a parent unit of work:
+// pg.TxFromContext itself or the canonical wrappers addOnTx and runInTx (bare WithinTx is NOT a join, ADR
+// 0067 Phase-4).
+func joinsParentTx(name string) bool {
+	return strings.Contains(name, "TxFromContext") || strings.Contains(name, "addOnTx") || strings.Contains(name, "runInTx")
+}
+
+// The UoW-join check reads code, not comments: a comment that names the join helper satisfies nothing, a
+// call does, and a body with no call has nothing to join.
+func TestArch_AdaptersJoinParentUoW_ReadsCodeNotComments(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, body string
+		wantCalls  bool
+		wantJoins  bool
+	}{
+		{"a comment naming the helper, a statement that runs", `{ // runInTx TxFromContext
+			return r.tx.WithinTx(ctx) }`, true, false},
+		{"a comment naming the helper, nothing runs", `{ // runInTx TxFromContext
+			return nil }`, false, false},
+		{"a call to the helper", `{ return r.runInTx(ctx, nil) }`, true, true},
+		{"a call to TxFromContext", `{ _, ok := pg.TxFromContext(ctx); _ = ok; return nil }`, true, true},
+		{"a string that names the helper", `{ return r.exec("runInTx") }`, true, false},
+	}
+	for _, tc := range cases {
+		src := "package p\nfunc (r *R) AddX(ctx context.Context) error " + tc.body + "\n"
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, "x.go", src, parser.ParseComments)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		calls := calledNames(f.Decls[0].(*ast.FuncDecl).Body)
+		if (len(calls) > 0) != tc.wantCalls {
+			t.Errorf("%s: calls %v, want calls=%v", tc.name, calls, tc.wantCalls)
+		}
+		if slices.ContainsFunc(calls, joinsParentTx) != tc.wantJoins {
+			t.Errorf("%s: joins=%v, want %v", tc.name, !tc.wantJoins, tc.wantJoins)
+		}
 	}
 }
