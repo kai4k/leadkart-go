@@ -19,15 +19,6 @@ type OrderMoneyReader interface {
 	ListChequesInHandForOrder(ctx context.Context, tid tenant.ID, orderID string) ([]order.ChequeRef, error)
 }
 
-// ChequeRef is a cheque allocated to an order that has not cleared yet: its id, number, amount and status (in_hand,
-// deposited).
-type ChequeRef struct {
-	ID          string
-	Number      string
-	AmountPaise int64
-	Status      string
-}
-
 // MoneyOnOrderQuery asks the money the cancel of an order would free.
 type MoneyOnOrderQuery struct {
 	TenantID tenant.ID
@@ -80,14 +71,10 @@ func NewChequesInHandForOrderHandler(money OrderMoneyReader) ChequesInHandForOrd
 }
 
 // Handle lists the cheques allocated to the order that are in hand or deposited, in id order.
-func (h ChequesInHandForOrderHandler) Handle(ctx context.Context, q ChequesInHandForOrderQuery) ([]ChequeRef, error) {
+func (h ChequesInHandForOrderHandler) Handle(ctx context.Context, q ChequesInHandForOrderQuery) ([]order.ChequeRef, error) {
 	cheques, err := h.money.ListChequesInHandForOrder(ctx, q.TenantID, q.OrderID)
 	if err != nil {
 		return nil, fmt.Errorf("cheques in hand for order: %w", err)
 	}
-	out := make([]ChequeRef, 0, len(cheques))
-	for _, c := range cheques {
-		out = append(out, ChequeRef{ID: c.ID, Number: c.Number, AmountPaise: c.AmountPaise, Status: c.Status})
-	}
-	return out, nil
+	return cheques, nil
 }

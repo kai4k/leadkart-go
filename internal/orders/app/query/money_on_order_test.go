@@ -60,12 +60,12 @@ func TestMoneyOnOrder_MeasuresTheMoneyTheCancelFrees(t *testing.T) {
 	}
 }
 
-// The cheques allocated to an order not cleared yet (money coming, F3) are answered as read models.
+// The cheques allocated to an order not cleared yet (money coming, F3) are answered as the domain's order.ChequeRef.
 func TestChequesInHandForOrder(t *testing.T) {
 	t.Parallel()
 	id := uuid.NewString()
 	money := &orderMoneyFake{cheques: []order.ChequeRef{{ID: id, Number: "000123", AmountPaise: 5_000, Status: "deposited"}}}
 	got, err := query.NewChequesInHandForOrderHandler(money).Handle(t.Context(), query.ChequesInHandForOrderQuery{TenantID: tenant.ID(uuid.NewString()), OrderID: uuid.NewString()})
 	require.NoError(t, err)
-	require.Equal(t, []query.ChequeRef{{ID: id, Number: "000123", AmountPaise: 5_000, Status: "deposited"}}, got)
+	require.Equal(t, []order.ChequeRef{{ID: id, Number: "000123", AmountPaise: 5_000, Status: "deposited"}}, got)
 }
