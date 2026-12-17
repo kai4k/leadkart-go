@@ -3699,7 +3699,7 @@ paths:
       description: |
         Lead Agent registers a new prospect for verification. A mobile number a live contact (new, in call or busy) or a lead
         already holds is refused with 409 `contact_duplicate` (`holder_kind`, `holder_id`), and two creates of one number cannot
-        both pass; a rejected contact with the number only adds the `previously_rejected` warning.
+        both pass; a rejected contact with the number only adds the `previously_rejected` warning. A refused field is `422` `validation_failed` with `errors[field] = [code]` (`required`, `invalid_format`, `too_long`, `mismatch`, `not_allowed`).
       requestBody:
         required: true
         content:
@@ -3785,8 +3785,8 @@ paths:
       description: |
         Replaces the whole form of a `new`, `in_call` or `busy` contact (a verified or rejected one answers 409
         `contact_not_editable`). A changed mobile number is checked for a duplicate like a create (409 `contact_duplicate`,
-        naming `holder_kind` and `holder_id`). `200` answers the contact as `GET` does; `422` `invalid_lead_form` names the
-        field in `errors`.
+        naming `holder_kind` and `holder_id`). `200` answers the contact as `GET` does; `422` `validation_failed` carries `errors[field] = [code]`
+        (codes: `required`, `invalid_format`, `too_long`, `mismatch`, `not_allowed`).
       parameters:
         - $ref: '#/components/parameters/XCommandId'
         - $ref: '#/components/parameters/PathID'

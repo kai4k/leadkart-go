@@ -33,25 +33,14 @@ func formOf(req CreateUnverifiedContactRequest) (leadform.Form, error) {
 	})
 }
 
-// leadFormFields are the request fields a lead-form refusal names.
-var leadFormFields = map[string]bool{
-	"contact_name": true, "mobile_e164": true, "email": true, "pincode": true, "city": true, "district": true, "state": true,
-	"street": true, "gst_number": true, "pan_number": true, "business_type": true, "medicine_system": true, "product_ranges": true,
-	"dosage_forms": true, "order_value": true, "buy_timeline": true,
-}
-
-// writeLeadFormFault answers an invalid form 422 invalid_lead_form, with the field it names in `errors` when the refusal opens
-// with one of the form's fields.
+// writeLeadFormFault answers an invalid form: 422 validation_failed with errors[field] = [code] (the domain refuses with a typed
+// field error, httpanswer.WriteInputRefusal writes it, and no value the caller sent is in the answer). A refusal that names no
+// field is 422 invalid_lead_form.
 func writeLeadFormFault(w http.ResponseWriter, err error) {
-	detail := strings.TrimPrefix(err.Error(), leadform.ErrInvalid.Error()+": ")
-	field, _, _ := strings.Cut(detail, " ")
-	field = strings.TrimSuffix(field, "=true")
-	if leadFormFields[field] {
-		httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidLeadForm, httpanswer.MessageFieldsInvalid,
-			map[string][]string{field: {detail}})
+	if httpanswer.WriteInputRefusal(w, err) {
 		return
 	}
-	httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidLeadForm, detail)
+	httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidLeadForm, "the lead form is invalid")
 }
 
 // duplicateProblem is the 409 contact_duplicate body: the RFC 9457 problem plus who holds the number.
