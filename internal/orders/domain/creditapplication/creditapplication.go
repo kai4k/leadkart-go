@@ -38,6 +38,10 @@ var (
 	// ErrTargetNotOpen — the target owes nothing it may be settled for: paid, or an opening
 	// that is a credit itself (409 target_not_open).
 	ErrTargetNotOpen = errors.New("creditapplication: the target is not open")
+	// ErrOrderSettling — an invoice of an order that is cancelled and whose settlement has not run yet: frozen, neither a
+	// source nor a target, and no application in or out of it is reversed (409 order_settling, re-review N2): the
+	// settlement alone decides that money, on the figures the cancel showed.
+	ErrOrderSettling = errors.New("creditapplication: the invoice's order is cancelled and its settlement has not run yet")
 	// ErrSourceNotCredit — the source holds no credit to apply: a receipt cancelled, pending or held for an order, an invoice
 	// or opening that is not below zero (409 source_not_credit).
 	ErrSourceNotCredit = errors.New("creditapplication: the source holds no credit")

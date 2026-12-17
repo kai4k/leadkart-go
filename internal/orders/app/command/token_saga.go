@@ -79,8 +79,9 @@ type earmarkDeps struct {
 // applied, the rest staying on account (F12), and a positive amount is written as one application, receipt → invoice,
 // on appliedOn by author. A receipt not held (still pending, or applied by an earlier delivery) is left as it is, so a
 // redelivery applies nothing twice; nothing moves while the invoice's receivable has not opened (its money step applies
-// it then), nor once its order is cancelled (final money review I1: the cancel's settlement releases the held receipt
-// and refunds or keeps it as the person chose; the order cannot be cancelled meanwhile, its cancel waits for this lock).
+// it then), nor while its order is cancelled and not settled (final money review I1, re-review N2: the settlement
+// releases every held receipt and refunds or keeps it as the person chose; the order cannot be cancelled meanwhile, its
+// cancel waits for this lock).
 func applyHeldEarmarks(ctx context.Context, d earmarkDeps, tid tenant.ID, orderID, invoiceID string, appliedOn time.Time,
 	author creditapplication.Author) error {
 	ref := creditapplication.DocRef{Kind: creditapplication.TargetInvoice, ID: invoiceID}
@@ -90,7 +91,7 @@ func applyHeldEarmarks(ctx context.Context, d earmarkDeps, tid tenant.ID, orderI
 			return 0, false, fmt.Errorf("read the invoice's balance: %w", err)
 		}
 		b, ok := got[ref]
-		return b.OutstandingPaise, ok && !b.ReceivableOpening && !b.OrderCancelled, nil
+		return b.OutstandingPaise, ok && !b.ReceivableOpening && !b.OrderSettling, nil
 	}
 	if _, open, err := owed(ctx); err != nil || !open {
 		return err

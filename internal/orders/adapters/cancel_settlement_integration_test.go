@@ -360,7 +360,7 @@ func TestSettleOrderCancellation_InvoicedOrderRefundsTheInvoiceCredit(t *testing
 
 // Final money review I1: between an invoiced order's cancel and its settlement, the cancelled order's invoice still
 // owes (its cancellation note comes with the settlement), but it is no target: an apply of the customer's advance to it
-// and a receipt set against it at entry are 409 target_not_open on the line, nothing written. The settlement then
+// and a receipt set against it at entry are 409 order_settling on the line (re-review N2), nothing written. The settlement then
 // refunds exactly the money that was on the order when the person chose (the token's 30,000), never the advance; the
 // advance stays the customer's credit to apply.
 func TestSettleOrderCancellation_ACancelledOrdersInvoiceTakesNoCreditBeforeTheSettlement(t *testing.T) {
@@ -377,12 +377,12 @@ func TestSettleOrderCancellation_ACancelledOrdersInvoiceTakesNoCreditBeforeTheSe
 		PartyID: lead, SourceKind: creditapplication.SourceReceipt, SourceID: advance.ID().String(), Lines: []creditapplication.Line{toInvoice(inv, 50_000)}})
 	var le *settlement.LineError
 	require.ErrorAs(t, err, &le)
-	require.ErrorIs(t, err, creditapplication.ErrTargetNotOpen)
+	require.ErrorIs(t, err, creditapplication.ErrOrderSettling)
 	require.Equal(t, "target_id", le.Field)
 	_, err = b.recordReceipt().Handle(b.ctx, command.RecordReceiptCommand{TenantID: b.tid, By: b.actor, Author: creditapplication.Author{MembershipID: b.actor},
 		CustomerLeadID: lead, AmountPaise: 10_000, Method: string(payment.MethodNEFT), ReceivedOn: b.today,
 		Applications: []creditapplication.Line{toInvoice(inv, 10_000)}})
-	require.ErrorIs(t, err, creditapplication.ErrTargetNotOpen, "a receipt set against it at entry too")
+	require.ErrorIs(t, err, creditapplication.ErrOrderSettling, "a receipt set against it at entry too")
 	require.Equal(t, owed, b.receivableOf(inv.ID().String()).outstanding, "nothing applied")
 
 	b.settle(step)
@@ -785,4 +785,74 @@ func TestSettleOrderCancellation_ARedeliveredCancelSettlesOnce(t *testing.T) {
 			b.tid.String(), o.ID().String()).Scan(&rows)
 	}))
 	require.Equal(t, 1, rows)
+}
+
+// Re-review N2: from the cancel until its settlement is recorded, the cancelled order's invoice is frozen. An
+// application into it (a receipt applied before the cancel) is not reversed, nor is it undone by cancelling that
+// receipt; the invoice is no source; each is 409 order_settling and writes nothing. The settlement then keeps exactly
+// what the cancel showed, and afterwards the normal rules apply: the application is reversed, and the invoice's credit
+// is a source.
+func TestSettleOrderCancellation_AnInvoiceIsFrozenUntilItsSettlement(t *testing.T) {
+	b := newMoneyBooks(t)
+	o, inv := b.invoicedWithAppliedToken(30_000)
+	lead := o.CustomerLeadID().String()
+	paid := b.recordOnAccount(lead, 5_000, b.today)
+	_, err := b.applyCredit(b.tx).Handle(b.ctx, command.ApplyCreditCommand{TenantID: b.tid, Author: creditapplication.Author{MembershipID: b.actor},
+		PartyID: lead, SourceKind: creditapplication.SourceReceipt, SourceID: paid.ID().String(), Lines: []creditapplication.Line{toInvoice(inv, 5_000)}})
+	require.NoError(t, err)
+	into := b.onlyLiveApplication(paid.ID())
+	_, other := b.invoicedAndOpen(lead)
+	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyKeepAsAdvance, nil))
+	step := b.cancelledStep(o)
+	owed := b.receivableOf(inv.ID().String()).outstanding
+
+	reverse := func() error {
+		_, err := b.reverseApplication(b.tx).Handle(b.ctx, command.ReverseCreditApplicationCommand{TenantID: b.tid,
+			Author: creditapplication.Author{MembershipID: b.actor}, ApplicationID: into.ID(), Reason: "applied to the wrong invoice"})
+		return err
+	}
+	useAsSource := func() error {
+		_, err := b.applyCredit(b.tx).Handle(b.ctx, command.ApplyCreditCommand{TenantID: b.tid, Author: creditapplication.Author{MembershipID: b.actor},
+			PartyID: lead, SourceKind: creditapplication.SourceInvoice, SourceID: inv.ID().String(), Lines: []creditapplication.Line{toInvoice(other, 1_000)}})
+		return err
+	}
+	require.ErrorIs(t, reverse(), creditapplication.ErrOrderSettling, "an application into it")
+	require.ErrorIs(t, b.cancelReceipt(b.tx).Handle(b.ctx, command.CancelReceiptCommand{TenantID: b.tid, By: b.actor,
+		Author: creditapplication.Author{MembershipID: b.actor}, ReceiptID: paid.ID(), Reason: "entered by mistake"}),
+		creditapplication.ErrOrderSettling, "the receipt applied to it")
+	require.ErrorIs(t, useAsSource(), creditapplication.ErrOrderSettling, "as a source")
+	require.Equal(t, owed, b.receivableOf(inv.ID().String()).outstanding, "nothing moved")
+	require.Zero(t, b.reversalsOf(into))
+	require.False(t, b.receiptOf(paid.ID()).IsCancelled())
+
+	b.settle(step)
+	b.requireSettled(o, cancelsettlement.MoneyKeep, 35_000, 0)
+	require.EqualValues(t, -35_000, b.receivableOf(inv.ID().String()).outstanding, "the kept money is the invoice's credit")
+	require.NoError(t, useAsSource(), "a source once settled")
+	require.NoError(t, reverse(), "reversed once settled")
+	require.Equal(t, 1, b.reversalsOf(into))
+}
+
+// Re-review N3: "no target" ends with the settlement. An invoiced order paid by a cheque is cancelled with a refund and
+// settled; the cheque then bounces (the bank's late return), so the invoice owes again; money the customer pays to cover
+// it is applied to that invoice.
+func TestSettleOrderCancellation_AnInvoiceOwingAgainAfterItsSettlementIsATarget(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o, inv := b.invoicedAndOpen(lead)
+	id := b.clearedCheque(o, inv.GrandTotalPaise())
+	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyRefund, b.refundToday()))
+	b.settle(b.cancelledStep(o))
+	require.Equal(t, cancelsettlement.Settled, b.settlementOf(o).Outcome())
+	require.Positive(t, b.settlementOf(o).RefundedPaise(), "the invoice credit (the cheque) and the token refunded")
+	require.Zero(t, b.receivableOf(inv.ID().String()).outstanding)
+
+	b.bounceCleared(id)
+	owed := b.receivableOf(inv.ID().String()).outstanding
+	require.Positive(t, owed, "the bounce leaves the invoice owing")
+	cover := b.recordOnAccount(lead, owed, b.today)
+	_, err := b.applyCredit(b.tx).Handle(b.ctx, command.ApplyCreditCommand{TenantID: b.tid, Author: creditapplication.Author{MembershipID: b.actor},
+		PartyID: lead, SourceKind: creditapplication.SourceReceipt, SourceID: cover.ID().String(), Lines: []creditapplication.Line{toInvoice(inv, owed)}})
+	require.NoError(t, err)
+	require.Zero(t, b.receivableOf(inv.ID().String()).outstanding)
 }

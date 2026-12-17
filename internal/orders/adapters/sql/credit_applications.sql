@@ -70,10 +70,11 @@ FROM   (SELECT unnest(sqlc.arg('invoice_ids')::uuid[]) AS id) AS u;
 -- order's customer: the invoice and its order are probed by their keys, in scalar sub-selects the planner never turns
 -- into a join (a join became a bitmap read of the company's invoices under a generic plan), and only when the
 -- projection has no row for it. One row per ref named; a ref of no document has no customer (the caller drops it).
--- An invoice's order_cancelled says its order is cancelled (final money review I1: never a target until its settlement
--- issues the note): the order by its key, through the projection's order_id or, still opening, the invoice's (two
--- probes: one COALESCE of both ids became a bitmap read of the company's orders under a generic plan); false for an
--- opening. The arrays are parallel: kinds[i] names the kind of ids[i].
+-- An invoice's order_settling says its order is cancelled and has no settlement yet (final money review I1, re-review
+-- N2 and N3: frozen until the settlement runs, then the normal rules again): the order by its key, through the
+-- projection's order_id or, still opening, the invoice's (two probes: one COALESCE of both ids became a bitmap read of
+-- the company's orders under a generic plan), and the settlement by its key (tenant_id, order_id), only for a cancelled
+-- order; false for an opening. The arrays are parallel: kinds[i] names the kind of ids[i].
 SELECT u.kind::text AS document_kind, u.id::uuid AS document_id,
        COALESCE(v.customer_lead_id,
                 (SELECT r.customer_lead_id FROM orders.orders r
@@ -89,13 +90,19 @@ SELECT u.kind::text AS document_kind, u.id::uuid AS document_id,
                  WHERE  o.tenant_id = v.tenant_id AND o.id = v.opening_receivable_id), '')::text AS opening_kind,
        (SELECT o.bill_date FROM orders.opening_receivables o
         WHERE  o.tenant_id = v.tenant_id AND o.id = v.opening_receivable_id) AS opening_bill_date,
-       COALESCE((SELECT r.state = 'cancelled' FROM orders.orders r
+       COALESCE((SELECT r.state = 'cancelled'
+                        AND NOT EXISTS (SELECT 1 FROM orders.order_cancel_settlements s
+                                        WHERE  s.tenant_id = r.tenant_id AND s.order_id = r.id)
+                 FROM   orders.orders r
                  WHERE  r.tenant_id = sqlc.arg('tenant_id') AND r.id = v.order_id),
-                (SELECT r.state = 'cancelled' FROM orders.orders r
+                (SELECT r.state = 'cancelled'
+                        AND NOT EXISTS (SELECT 1 FROM orders.order_cancel_settlements s
+                                        WHERE  s.tenant_id = r.tenant_id AND s.order_id = r.id)
+                 FROM   orders.orders r
                  WHERE  r.tenant_id = sqlc.arg('tenant_id')
                    AND  r.id = (SELECT i.order_id FROM orders.invoices i
                                 WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = u.id AND u.kind = 'invoice')),
-                false)::boolean AS order_cancelled
+                false)::boolean AS order_settling
 FROM   (SELECT unnest(sqlc.arg('kinds')::text[]) AS kind,
                unnest(sqlc.arg('ids')::uuid[])   AS id) AS u
 LEFT   JOIN orders.receivables v ON v.tenant_id = sqlc.arg('tenant_id') AND v.document_kind = u.kind AND v.document_id = u.id;

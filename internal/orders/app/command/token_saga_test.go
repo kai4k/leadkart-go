@@ -33,7 +33,7 @@ import (
 // tokenLedger is the invoices' receivables as the token saga sees them, over the fakes: an invoice's receivable opens
 // when it is refreshed, and owes the invoice less the money paid on it otherwise (Paid, a cleared cheque) and less the
 // applications set against it. It is the saga's receivable refresher and balance reader.
-// An invoice of an order that is cancelled reads OrderCancelled, as the adapter reads the order's state.
+// An invoice of an order that is cancelled reads OrderSettling (the fake has no settlements), as the adapter reads it.
 type tokenLedger struct {
 	lead      string
 	orders    *ordertest.FakeRepository
@@ -72,7 +72,7 @@ func (l *tokenLedger) Balances(ctx context.Context, tid tenant.ID, offset int, r
 		}
 		b := creditapplication.Balance{Ref: ref, PartyID: l.lead, DocumentDate: expiry.BusinessDay(inv.IssuedAt(), offset)}
 		if o, err := l.orders.GetByID(ctx, tid, inv.OrderID()); err == nil {
-			b.OrderCancelled = o.State() == order.StateCancelled
+			b.OrderSettling = o.State() == order.StateCancelled
 		}
 		if !l.open[ref.ID] {
 			b.ReceivableOpening = true

@@ -28,10 +28,12 @@ type Balance struct {
 	// issue by event): it has no balance, so OutstandingPaise is 0 and means nothing. Never a target or a source until it
 	// opens (receivable.ErrOpening, 409 receivable_opening).
 	ReceivableOpening bool
-	// OrderCancelled is true for an invoice whose order is cancelled (final money review I1): never a target, though it
-	// owes until the cancel's settlement issues its cancellation note; the settlement alone decides that money. It may
-	// still be a source (the credit the note leaves).
-	OrderCancelled bool
+	// OrderSettling is true for an invoice whose order is cancelled and has no settlement yet (final money review I1,
+	// re-review N2 and N3): frozen until the cancel's settlement runs, which alone decides that money on the figures the
+	// cancel showed: neither a target nor a source, and no application in or out of it is reversed ([ErrOrderSettling]).
+	// Once the settlement is recorded the normal rules apply again (a cheque that bounced after a settled refund leaves
+	// the invoice owing, and money paid for it is applied to it).
+	OrderSettling bool
 }
 
 // BalanceReader reads what documents owe. It is a plain read, meant to run under the caller's money lock (P) in the

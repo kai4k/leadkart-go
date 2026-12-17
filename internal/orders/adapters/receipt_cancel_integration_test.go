@@ -39,12 +39,12 @@ import (
 )
 
 func (b moneyBooks) reverseApplication(uow pg.UnitOfWork) command.ReverseCreditApplicationHandler {
-	return command.NewReverseCreditApplicationHandler(uow, b.accounts(), b.applications(), b.receipts(), adapters.NewPolicyReplicaRepository(b.pool, b.tx),
+	return command.NewReverseCreditApplicationHandler(uow, b.accounts(), b.applications(), adapters.NewCreditBalances(b.pool, b.tx), b.receipts(), adapters.NewPolicyReplicaRepository(b.pool, b.tx),
 		time.Now, newApplicationID)
 }
 
 func (b moneyBooks) cancelReceipt(uow pg.UnitOfWork) command.CancelReceiptHandler {
-	return command.NewCancelReceiptHandler(uow, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), b.receipts(), b.applications(),
+	return command.NewCancelReceiptHandler(uow, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), b.receipts(), b.applications(), adapters.NewCreditBalances(b.pool, b.tx),
 		adapters.NewOrderMoney(b.pool, b.tx), adapters.NewPolicyReplicaRepository(b.pool, b.tx), time.Now, newApplicationID)
 }
 

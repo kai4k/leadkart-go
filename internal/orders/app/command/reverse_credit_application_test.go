@@ -13,7 +13,7 @@ import (
 )
 
 func (b *creditBooks) reverseApplication() command.ReverseCreditApplicationHandler {
-	return command.NewReverseCreditApplicationHandler(fakeUoW{}, b.money, b.apps, b.receipts, fakeTerms{days: 30, offset: 330}, now,
+	return command.NewReverseCreditApplicationHandler(fakeUoW{}, b.money, b.apps, b.balances, b.receipts, fakeTerms{days: 30, offset: 330}, now,
 		func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) })
 }
 
@@ -137,7 +137,7 @@ func TestReverseCreditApplication_ReadsTheApplicationAgainUnderTheLock(t *testin
 		require.NoError(t, err)
 	}}
 
-	_, err = command.NewReverseCreditApplicationHandler(fakeUoW{}, lock, apps, b.receipts, fakeTerms{days: 30, offset: 330}, now,
+	_, err = command.NewReverseCreditApplicationHandler(fakeUoW{}, lock, apps, b.balances, b.receipts, fakeTerms{days: 30, offset: 330}, now,
 		func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) }).Handle(t.Context(), cmd)
 	require.ErrorIs(t, err, creditapplication.ErrAlreadyReversed)
 	require.Zero(t, apps.adds, "refused on the re-read, before the unique key could answer")

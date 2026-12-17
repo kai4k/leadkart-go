@@ -104,18 +104,21 @@ type CancelReceiptHandler struct {
 	orders   order.Repository
 	receipts receipt.Repository
 	apps     creditapplication.Repository
+	balances creditapplication.BalanceReader
 	onOrder  OrderMoneyReader
 	clock    businessClock
 	newAppID func() creditapplication.ID
 }
 
-// NewCancelReceiptHandler wires the handler; terms gives the business day, now and newAppID are required.
+// NewCancelReceiptHandler wires the handler; balances answers whether an invoice the receipt was applied to is frozen by
+// its order's pending settlement, terms gives the business day, now and newAppID are required.
 func NewCancelReceiptHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.Repository, receipts receipt.Repository, apps creditapplication.Repository,
-	onOrder OrderMoneyReader, terms InvoiceTermsReader, now func() time.Time, newAppID func() creditapplication.ID) CancelReceiptHandler {
-	if uow == nil || money == nil || orders == nil || receipts == nil || apps == nil || onOrder == nil || newAppID == nil {
-		panic("command: NewCancelReceiptHandler needs the unit of work, the money lock, the orders, the receipts, the applications, the order money and newAppID")
+	balances creditapplication.BalanceReader, onOrder OrderMoneyReader, terms InvoiceTermsReader, now func() time.Time,
+	newAppID func() creditapplication.ID) CancelReceiptHandler {
+	if uow == nil || money == nil || orders == nil || receipts == nil || apps == nil || balances == nil || onOrder == nil || newAppID == nil {
+		panic("command: NewCancelReceiptHandler needs the unit of work, the money lock, the orders, the receipts, the applications, the balances, the order money and newAppID")
 	}
-	return CancelReceiptHandler{uow: uow, money: money, orders: orders, receipts: receipts, apps: apps, onOrder: onOrder,
+	return CancelReceiptHandler{uow: uow, money: money, orders: orders, receipts: receipts, apps: apps, balances: balances, onOrder: onOrder,
 		clock: newBusinessClock(terms, now), newAppID: newAppID}
 }
 
@@ -179,7 +182,7 @@ func (h CancelReceiptHandler) Handle(ctx context.Context, cmd CancelReceiptComma
 			if err := recheckOrderChoice(cmd.Order, r, o); err != nil {
 				return false, err // the earmark moved while this cancel waited for P
 			}
-			return true, h.cancel(ctx, cmd, r, forOrder, today, now)
+			return true, h.cancel(ctx, cmd, r, forOrder, today, now, offset)
 		})
 	})
 }
@@ -441,14 +444,19 @@ func laterOf(a, b time.Time) time.Time {
 // order, and writes the reversals of its applications in one batch (dated the business day, with the cancel's reason
 // and author): one insert and one recompute per document, whatever the number of applications. It
 // runs inside the receipt's row lock under P, so a reversal of one of its applications queues behind it; the
-// applications are read there, and the receipt's cancelled event reaches the outbox after the reversals.
-func (h CancelReceiptHandler) cancel(ctx context.Context, cmd CancelReceiptCommand, r *receipt.Receipt, forOrder receipt.ForOrder, today, now time.Time) error {
+// applications are read there, and the receipt's cancelled event reaches the outbox after the reversals. An application
+// into an invoice whose order is cancelled and not settled yet refuses the cancel (creditapplication.ErrOrderSettling,
+// re-review N2): the settlement decides that invoice's money on the figures the cancel showed.
+func (h CancelReceiptHandler) cancel(ctx context.Context, cmd CancelReceiptCommand, r *receipt.Receipt, forOrder receipt.ForOrder, today, now time.Time, offset int) error {
 	live, err := h.apps.ListLiveBySource(ctx, cmd.TenantID, r.ID().String())
 	if err != nil {
 		return fmt.Errorf("list the receipt's applications: %w", err)
 	}
 	var reversals *creditapplication.Batch
 	if len(live) > 0 {
+		if err := checkNotSettling(ctx, h.balances, cmd.TenantID, offset, live); err != nil {
+			return err
+		}
 		if reversals, err = creditapplication.NewReversals(live, cmd.Reason, cmd.Author, today, now, h.newAppID); err != nil {
 			return err
 		}

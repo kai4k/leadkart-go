@@ -103,7 +103,7 @@ func (r *cancelRig) cancelHandler() command.CancelReceiptHandler {
 
 // cancelHandlerWith is the money side of a cancel taking the customer's money lock through lock.
 func (r *cancelRig) cancelHandlerWith(lock command.MoneyLocker) command.CancelReceiptHandler {
-	return command.NewCancelReceiptHandler(fakeUoW{}, lock, r.orders, r.receipts, r.apps, r.money, fakeTerms{days: 30, offset: 330}, now,
+	return command.NewCancelReceiptHandler(fakeUoW{}, lock, r.orders, r.receipts, r.apps, r.balances, r.money, fakeTerms{days: 30, offset: 330}, now,
 		func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) })
 }
 

@@ -190,6 +190,7 @@ func TestMapCreditWrite_EveryRefusalIsTyped(t *testing.T) {
 		{"exceeds credit", creditapplication.ErrExceedsCredit, 409, settlement.CodeExceedsCredit, ""},
 		{"exceeds outstanding", creditapplication.ErrExceedsOutstanding, 409, settlement.CodeExceedsOutstanding, ""},
 		{"target not open", creditapplication.ErrTargetNotOpen, 409, settlement.CodeTargetNotOpen, ""},
+		{"order settling", creditapplication.ErrOrderSettling, 409, "order_settling", ""},
 		{"source not credit", creditapplication.ErrSourceNotCredit, 409, settlement.CodeSourceNotCredit, ""},
 		{"already reversed", creditapplication.ErrAlreadyReversed, 409, settlement.CodeAlreadyReversed, ""},
 		{"refund already reversed", advancerefund.ErrAlreadyReversed, 409, settlement.CodeAlreadyReversed, ""},

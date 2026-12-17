@@ -23,6 +23,9 @@ const (
 	// errCodeOrderHasChequesInHand: cheques allocated to the order are still in hand or deposited, so it cannot be cancelled
 	// until they are handed back or re-allocated (409, F3b); the body lists them.
 	errCodeOrderHasChequesInHand = "order_has_cheques_in_hand"
+	// errCodeOrderSettling: an invoice of an order that is cancelled and not settled yet is frozen: no credit source or
+	// target, and no application in or out of it is reversed until the settlement runs (409, re-review N2).
+	errCodeOrderSettling = "order_settling"
 	// errCodeExceedsCredit: a refund on an order past its invoice's credit not yet applied, or past its money paid (409).
 	errCodeExceedsCredit = settlement.CodeExceedsCredit
 	// errCodeOrderNotPacked: the order is not packed (sent back to quotation, or cancelled), so it cannot be invoiced (409).

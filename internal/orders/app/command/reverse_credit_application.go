@@ -33,29 +33,33 @@ type ReverseCreditApplicationHandler struct {
 	uow      pg.UnitOfWork
 	money    MoneyLocker
 	apps     creditapplication.Repository
+	balances creditapplication.BalanceReader
 	receipts receipt.Repository
 	clock    businessClock
 	newID    func() creditapplication.ID
 }
 
-// NewReverseCreditApplicationHandler wires the handler; terms gives the business day, now and newID are required.
-func NewReverseCreditApplicationHandler(uow pg.UnitOfWork, money MoneyLocker, apps creditapplication.Repository, receipts receipt.Repository,
-	terms InvoiceTermsReader, now func() time.Time, newID func() creditapplication.ID) ReverseCreditApplicationHandler {
-	if uow == nil || money == nil || apps == nil || receipts == nil || newID == nil {
-		panic("command: NewReverseCreditApplicationHandler needs the unit of work, the money lock, the applications, the receipts and newID")
+// NewReverseCreditApplicationHandler wires the handler; balances answers whether an invoice the application names is
+// frozen by its order's pending settlement, terms gives the business day, now and newID are required.
+func NewReverseCreditApplicationHandler(uow pg.UnitOfWork, money MoneyLocker, apps creditapplication.Repository, balances creditapplication.BalanceReader,
+	receipts receipt.Repository, terms InvoiceTermsReader, now func() time.Time, newID func() creditapplication.ID) ReverseCreditApplicationHandler {
+	if uow == nil || money == nil || apps == nil || balances == nil || receipts == nil || newID == nil {
+		panic("command: NewReverseCreditApplicationHandler needs the unit of work, the money lock, the applications, the balances, the receipts and newID")
 	}
-	return ReverseCreditApplicationHandler{uow: uow, money: money, apps: apps, receipts: receipts, clock: newBusinessClock(terms, now), newID: newID}
+	return ReverseCreditApplicationHandler{uow: uow, money: money, apps: apps, balances: balances, receipts: receipts,
+		clock: newBusinessClock(terms, now), newID: newID}
 }
 
 // Handle undoes the application and names its source. Refusals (a refusal writes nothing): creditapplication.ErrNotFound
 // (no such application, before any lock), ErrNotReversible (it is a reversal), ErrAlreadyReversed (it has its reversal,
 // also one that committed while this write waited for P: the unique key on reverses_id is the backstop), ErrInvalid
-// (the reason, the author).
+// (the reason, the author), then, under P, ErrOrderSettling (an invoice it is in or out of belongs to an order whose
+// cancel is not settled yet, re-review N2).
 func (h ReverseCreditApplicationHandler) Handle(ctx context.Context, cmd ReverseCreditApplicationCommand) (SourceRef, error) {
 	if cmd.TenantID == "" {
 		return SourceRef{}, errors.New("orders reverse_credit_application: tenant id required")
 	}
-	today, err := h.clock.today(ctx, cmd.TenantID)
+	today, offset, err := h.clock.businessDay(ctx, cmd.TenantID)
 	if err != nil {
 		return SourceRef{}, fmt.Errorf("orders reverse_credit_application: %w", err)
 	}
@@ -77,6 +81,9 @@ func (h ReverseCreditApplicationHandler) Handle(ctx context.Context, cmd Reverse
 		if err != nil {
 			return err
 		}
+		if err := checkNotSettling(ctx, h.balances, cmd.TenantID, offset, []*creditapplication.Application{of}); err != nil {
+			return err
+		}
 		source = SourceRef{Kind: of.SourceKind(), ID: of.SourceID()}
 		if of.SourceKind() == creditapplication.SourceReceipt {
 			if err := h.receipts.UpdateByID(ctx, cmd.TenantID, receipt.ID(of.SourceID()), func(r *receipt.Receipt) (bool, error) {
@@ -91,4 +98,27 @@ func (h ReverseCreditApplicationHandler) Handle(ctx context.Context, cmd Reverse
 		return SourceRef{}, err
 	}
 	return source, nil
+}
+
+// checkNotSettling refuses (creditapplication.ErrOrderSettling, re-review N2) the reversal of apps when an invoice one
+// of them is in or out of belongs to an order whose cancel is not settled yet: read under the customer's money lock the
+// caller holds, which the settlement takes too. No invoice named reads nothing.
+func checkNotSettling(ctx context.Context, balances creditapplication.BalanceReader, tid tenant.ID, offset int, apps []*creditapplication.Application) error {
+	var refs []creditapplication.DocRef
+	for _, a := range apps {
+		if a.SourceKind() == creditapplication.SourceInvoice {
+			refs = append(refs, creditapplication.DocRef{Kind: creditapplication.TargetInvoice, ID: a.SourceID()})
+		}
+		if a.TargetKind() == creditapplication.TargetInvoice {
+			refs = append(refs, creditapplication.DocRef{Kind: creditapplication.TargetInvoice, ID: a.TargetID()})
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	got, err := balances.Balances(ctx, tid, offset, refs)
+	if err != nil {
+		return fmt.Errorf("read the invoices' state: %w", err)
+	}
+	return creditapplication.CheckNotSettling(got, refs)
 }

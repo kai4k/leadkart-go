@@ -71,12 +71,27 @@ func CheckLines(src Source, party string, balances map[DocRef]Balance, lines []L
 			return &settlement.LineError{Index: i, Field: "target_id", Err: ErrNotSameParty}
 		case b.ReceivableOpening:
 			return &settlement.LineError{Index: i, Field: "target_id", Err: receivable.ErrOpening}
-		case b.OutstandingPaise < 1 || b.OnAccount || b.OrderCancelled:
+		case b.OrderSettling:
+			return &settlement.LineError{Index: i, Field: "target_id", Err: ErrOrderSettling}
+		case b.OutstandingPaise < 1 || b.OnAccount:
 			return &settlement.LineError{Index: i, Field: "target_id", Err: ErrTargetNotOpen}
 		case on.Before(fieldcheck.CalendarDate(b.DocumentDate)):
 			return &settlement.LineError{Index: i, Field: "target_id", Err: ErrAppliedBeforeDocument}
 		case l.AmountPaise > b.OutstandingPaise:
 			return &settlement.LineError{Index: i, Field: "amount_paise", Err: ErrExceedsOutstanding}
+		}
+	}
+	return nil
+}
+
+// CheckNotSettling refuses ([ErrOrderSettling]) when a document of refs is an invoice of an order being settled
+// ([Balance.OrderSettling]): the reversal of an application in or out of it, or its use as a source, waits for the
+// settlement. balances is read under the customer's money lock; a ref absent from it passes (the caller's own reads
+// answer a document that is not there).
+func CheckNotSettling(balances map[DocRef]Balance, refs []DocRef) error {
+	for _, ref := range refs {
+		if balances[ref].OrderSettling {
+			return fmt.Errorf("%w: %s %s", ErrOrderSettling, ref.Kind, ref.ID)
 		}
 	}
 	return nil

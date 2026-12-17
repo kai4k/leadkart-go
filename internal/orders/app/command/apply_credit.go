@@ -175,6 +175,8 @@ func (h ApplyCreditHandler) useSource(ctx context.Context, cmd ApplyCreditComman
 	src := creditapplication.Source{Kind: cmd.SourceKind, ID: cmd.SourceID, PartyID: b.PartyID, DocumentDate: b.DocumentDate,
 		CreditPaise: -b.OutstandingPaise}
 	switch {
+	case b.OrderSettling: // an invoice of an order whose cancel is not settled yet: frozen (order_settling, re-review N2)
+		src.NoCredit = fmt.Errorf("%w: the invoice %s", creditapplication.ErrOrderSettling, cmd.SourceID)
 	case b.ReceivableOpening: // issued, its receivable not open yet: no balance to apply (receivable_opening)
 		src.NoCredit = fmt.Errorf("%w: the invoice's receivable has not opened yet", receivable.ErrOpening)
 	case b.OutstandingPaise > -1:

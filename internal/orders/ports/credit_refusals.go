@@ -47,6 +47,7 @@ var creditRefusals = []creditRefusal{
 	{creditapplication.ErrExceedsCredit, http.StatusConflict, settlement.CodeExceedsCredit},
 	{creditapplication.ErrExceedsOutstanding, http.StatusConflict, settlement.CodeExceedsOutstanding},
 	{creditapplication.ErrTargetNotOpen, http.StatusConflict, settlement.CodeTargetNotOpen},
+	{creditapplication.ErrOrderSettling, http.StatusConflict, errCodeOrderSettling},
 	{creditapplication.ErrSourceNotCredit, http.StatusConflict, settlement.CodeSourceNotCredit},
 	{creditapplication.ErrAlreadyReversed, http.StatusConflict, settlement.CodeAlreadyReversed},
 	{advancerefund.ErrAlreadyReversed, http.StatusConflict, settlement.CodeAlreadyReversed},

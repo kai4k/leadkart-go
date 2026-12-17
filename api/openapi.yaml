@@ -7156,7 +7156,7 @@ paths:
         `lead_not_found`, and a line's target that is not there or of a customer outside it 404
         `credit_target_not_found` on `errors["applications[i].target_id"]`. Refusals: 404 `order_not_found`,
         `credit_target_not_found`; 409 `order_not_awaiting_token` (the order is past its token),
-        `payment_duplicate_reference`, `exceeds_outstanding`, `target_not_open` (a bill that owes nothing, or an invoice of a cancelled order), `receivable_opening` (an invoice whose
+        `payment_duplicate_reference`, `exceeds_outstanding`, `target_not_open` (a bill that owes nothing), `order_settling` (an invoice of an order that is cancelled and not settled yet), `receivable_opening` (an invoice whose
         receivable opens a moment later: try again); 422 `not_same_party`, `applied_before_document`, `date_in_future`,
         `validation_failed` (`errors.applications = [not_allowed]` with an `order_id`, `errors.method`), a text past its
         limit (`reference_too_long`, `notes_too_long`). A refused line names itself:
@@ -7182,7 +7182,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { description: "`order_not_found`, `lead_not_found` (outside the caller's lead scope, or not there), `credit_target_not_found` (on its line)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '409': { description: "`order_not_awaiting_token`, `payment_duplicate_reference`, `exceeds_outstanding`, `target_not_open`, `receivable_opening`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`order_not_awaiting_token`, `payment_duplicate_reference`, `exceeds_outstanding`, `target_not_open`, `order_settling`, `receivable_opening`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`validation_failed` with `errors` keyed by the field (`errors.method = [not_allowed]` for `order_transfer`, `[invalid]` for a method outside the set; `errors.amount_paise = [too_small]`; `errors[\"applications[i].target_kind\"] = [invalid]`, `errors[\"applications[i].target_id\"] = [duplicate | not_allowed]` (one target twice, the receipt itself); `errors.applications = [not_allowed]` with an `order_id`; `[invalid_id]` on an id; `errors.received_on = [required]`), `cheque_payment_use_register`, `not_same_party`, `applied_before_document`, `date_in_future`, `reference_too_long`, `notes_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -7293,11 +7293,11 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`already_cancelled`, `receipt_token_pending`, `receipt_refunded`, `order_transfer_not_returned`, `order_choice_not_allowed`, `order_has_cheques_in_hand` (the body then also carries `cheques`: `[{id, number, amount_paise, status}]`, as the order cancel's), `payment_duplicate_reference`, `receivable_opening`"
+          description: "`already_cancelled`, `receipt_token_pending`, `receipt_refunded`, `order_transfer_not_returned`, `order_choice_not_allowed`, `order_has_cheques_in_hand` (the body then also carries `cheques`: `[{id, number, amount_paise, status}]`, as the order cancel's), `payment_duplicate_reference`, `receivable_opening`, `order_settling` (an application of the receipt is into an invoice of an order that is cancelled and not settled yet: cancel after the settlement)"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ChequesInHandProblem' }
-        '422': { description: "`validation_failed` (`errors.order`, `errors.money`, `errors.refund`, `errors[\"refund.method\"]`, `errors[\"refund.refunded_on\"]`: `before_money`, `date_in_future`, `required`), `reason_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (`errors.order`, `errors.money`, `errors.refund`, `errors[\"refund.method\"]`, `errors[\"refund.refunded_on\"]`: `before_money`, `date_in_future`, `required`), `validation_failed` (`errors.reason: [required]`), `reason_too_long`, `reason_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/receipts/{receiptId}/refunds:
@@ -7373,7 +7373,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`reversal_not_reversible`, `already_reversed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`validation_failed` (the reason: required, at most its limit)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (`errors.reason: [required]`), `reason_too_long`, `reason_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/credit-applications:
@@ -7385,9 +7385,9 @@ paths:
         (`party_id`), in one transaction under the customer's money lock. Sources (`source_kind`): `receipt` (its
         `on_account_paise`; a receipt cancelled, or pending or held for an order, holds none), `opening` (an opening
         receivable below zero) and `invoice` (an overpaid invoice, below zero); anything that holds no credit is 409
-        `source_not_credit`. Targets (`target_kind`): `invoice`, `opening` (an open bill: outstanding ≥ 1, and an invoice whose order is not cancelled). Refusals
+        `source_not_credit`. Targets (`target_kind`): `invoice`, `opening` (an open bill: outstanding ≥ 1). An invoice of an order that is cancelled and not settled yet is frozen until its settlement runs: neither a source nor a target (409 `order_settling`); once settled the normal rules apply again. Refusals
         (plan 1's vocabulary): more than the source holds 409 `exceeds_credit`; more than a target owes 409
-        `exceeds_outstanding` (the write-off's 422 stays: its own route); a target that owes nothing, or an invoice whose order is cancelled (its cancel's settlement decides that money), 409 `target_not_open`;
+        `exceeds_outstanding` (the write-off's 422 stays: its own route); a target that owes nothing 409 `target_not_open`;
         an invoice whose receivable opens a moment later 409 `receivable_opening`; the source or a target of another
         customer the caller sees 422 `not_same_party`; `applied_on` before the source's or a target's document date 422
         `applied_before_document` (a receipt's `received_on`, an opening's `bill_date`, an invoice's business day of
@@ -7426,7 +7426,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { description: "`lead_not_found`, `credit_source_not_found`, `credit_target_not_found` (on its line)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '409': { description: "`exceeds_credit`, `exceeds_outstanding`, `target_not_open`, `source_not_credit`, `receivable_opening`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`exceeds_credit`, `exceeds_outstanding`, `target_not_open`, `order_settling`, `source_not_credit`, `receivable_opening`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`not_same_party`, `applied_before_document`, `date_in_future`, `validation_failed` with `errors` keyed by the field: `errors.applications = [required | too_many]`, `errors.source_kind = [invalid]`, `errors[\"applications[i].target_kind\"] = [invalid]`, `errors[\"applications[i].target_id\"] = [invalid_id | duplicate | not_allowed]` (one target twice, the source itself), `errors[\"applications[i].amount_paise\"] = [too_small]`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -7505,8 +7505,9 @@ paths:
       description: |
         Apply credit plan 2 T13. A reversing entry with the reason and the author pair: the target owes again and the
         source holds its credit again. A reversal is never reversed (409 `reversal_not_reversible`), an application only
-        once (409 `already_reversed`). Unknown, or its customer outside the caller's lead scope: 404
-        `credit_application_not_found`, before any 409/422. Answers 200 the source as its GET (as the apply does), else
+        once (409 `already_reversed`). An application in or out of an invoice of an order that is cancelled and not
+        settled yet waits for the settlement (409 `order_settling`). Unknown, or its customer outside the caller's lead
+        scope: 404 `credit_application_not_found`, before any 409/422. Answers 200 the source as its GET (as the apply does), else
         204. An `applicationId` that is no UUID is 400 `invalid_id`. Gate `orders.payments.record`.
       x-required-permissions: [orders.payments.record]
       parameters:
@@ -7534,8 +7535,8 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`reversal_not_reversible`, `already_reversed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`validation_failed` (the reason)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`reversal_not_reversible`, `already_reversed`, `order_settling` (the source or the target is an invoice of an order that is cancelled and not settled yet)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (`errors.reason: [required]`), `reason_too_long`, `reason_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/cheques:

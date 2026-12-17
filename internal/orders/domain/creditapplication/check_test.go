@@ -257,19 +257,34 @@ func TestCheckLines_AnInvoiceStillOpeningIsNoTarget(t *testing.T) {
 	require.ErrorIs(t, f.check(), creditapplication.ErrNotSameParty, "another customer's, first")
 }
 
-// Final money review I1: an invoice whose order is cancelled is no target, though it still owes until its cancel's
-// settlement issues the cancellation note: credit applied to it then would be refunded by a settlement nobody chose it
-// for.
-func TestCheckLines_AnInvoiceOfACancelledOrderIsNeverATarget(t *testing.T) {
+// Final money review I1, re-review N2: an invoice whose order is cancelled and not settled yet is frozen: no target (409
+// order_settling on the line), though it still owes until the settlement issues the cancellation note: credit applied
+// to it then would be refunded by a settlement nobody chose it for.
+func TestCheckLines_AnInvoiceOfAnOrderBeingSettledIsNoTarget(t *testing.T) {
 	t.Parallel()
 	f := newCheckFixture()
 	ref := creditapplication.DocRef{Kind: creditapplication.TargetInvoice, ID: newID()}
 	f.balances[ref] = creditapplication.Balance{Ref: ref, PartyID: f.src.PartyID, DocumentDate: appliedOn, OutstandingPaise: 80_000,
-		OrderCancelled: true}
+		OrderSettling: true}
 	f.lines = []creditapplication.Line{{TargetKind: ref.Kind, TargetID: ref.ID, AmountPaise: 100}}
 	err := f.check()
 	var le *settlement.LineError
 	require.ErrorAs(t, err, &le)
-	require.ErrorIs(t, err, creditapplication.ErrTargetNotOpen)
+	require.ErrorIs(t, err, creditapplication.ErrOrderSettling)
 	require.Equal(t, "target_id", le.Field)
+}
+
+// Re-review N2: a reversal or a source that names an invoice of an order being settled is refused, whichever side the
+// invoice is on; any other document passes.
+func TestCheckNotSettling(t *testing.T) {
+	t.Parallel()
+	settling := creditapplication.DocRef{Kind: creditapplication.TargetInvoice, ID: newID()}
+	open := creditapplication.DocRef{Kind: creditapplication.TargetInvoice, ID: newID()}
+	balances := map[creditapplication.DocRef]creditapplication.Balance{
+		settling: {Ref: settling, OrderSettling: true},
+		open:     {Ref: open},
+	}
+	require.NoError(t, creditapplication.CheckNotSettling(balances, []creditapplication.DocRef{open}))
+	require.NoError(t, creditapplication.CheckNotSettling(balances, nil))
+	require.ErrorIs(t, creditapplication.CheckNotSettling(balances, []creditapplication.DocRef{open, settling}), creditapplication.ErrOrderSettling)
 }
