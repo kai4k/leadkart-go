@@ -51,8 +51,19 @@ func wiredModules(t *testing.T) []moduleWiring {
 // out (review ops I-1): its dead letters are not replayable, so they wait for a person too.
 const replaySafeSection = "## Replay-safe handlers that failed without timing out"
 
+// checkLine is a section's "- **Check:**" bullet with its continuation lines ("" when it has none).
+var checkLine = regexp.MustCompile(`(?m)^- \*\*Check:\*\* .*(?:\n  .*)*`)
+
+// runnableCheck is what a check must give on-call to run (round 2 item 8): a SQL SELECT (or WITH)
+// in backticks ending in ";", or a named CLI command (`go run ./cmd/<name> ...`). Prose or a UI
+// pointer is not a check.
+var runnableCheck = regexp.MustCompile("`(?:(?:SELECT|WITH) [^`]+;|go run \\./cmd/[a-z-]+[^`]*)`")
+
+// hasRunnableCheck reports whether body's check bullet names a query or a command to run.
+func hasRunnableCheck(body string) bool { return runnableCheck.MatchString(checkLine.FindString(body)) }
+
 // remedyGaps lists what the runbook doc lacks for the handlers all (safe: the replay-safe ones): a
-// "### <handler>" section with a "- **Check:**" line for each handler that is not replay-safe, no
+// "### <handler>" section with a runnable "- **Check:**" line for each handler that is not replay-safe, no
 // section for a ghost or a replay-safe handler, and the replay-safe section with a check query.
 func remedyGaps(doc string, all []string, safe map[string]bool) []string {
 	var gaps []string
@@ -62,7 +73,7 @@ func remedyGaps(doc string, all []string, safe map[string]bool) []string {
 		title, body, _ := strings.Cut(p, "\n")
 		sections[strings.TrimSpace(title)] = body
 	}
-	hasCheck := func(body string) bool { return regexp.MustCompile(`(?m)^- \*\*Check:\*\* `).MatchString(body) }
+
 	known := map[string]bool{}
 	for _, name := range all {
 		known[name] = true
@@ -73,8 +84,10 @@ func remedyGaps(doc string, all []string, safe map[string]bool) []string {
 		switch {
 		case !ok:
 			gaps = append(gaps, fmt.Sprintf("handler %q is not replay-safe and has no `### %s` remedy", name, name))
-		case !hasCheck(body):
+		case checkLine.FindString(body) == "":
 			gaps = append(gaps, fmt.Sprintf("`### %s` names no check (a `- **Check:**` line)", name))
+		case !hasRunnableCheck(body):
+			gaps = append(gaps, fmt.Sprintf("`### %s` names no runnable check (its `- **Check:**` line gives no `SELECT ...;` and no `go run ./cmd/...` command)", name))
 		}
 	}
 	for _, m := range regexp.MustCompile(`(?m)^### (\S+)\s*$`).FindAllStringSubmatch(doc, -1) {
@@ -85,7 +98,7 @@ func remedyGaps(doc string, all []string, safe map[string]bool) []string {
 			gaps = append(gaps, fmt.Sprintf("`### %s` is replay-safe: it belongs in %q, not its own section", name, replaySafeSection))
 		}
 	}
-	if body, ok := sections[strings.TrimPrefix(replaySafeSection, "## ")]; !ok || !hasCheck(body) || !strings.Contains(body, "SELECT") {
+	if body, ok := sections[strings.TrimPrefix(replaySafeSection, "## ")]; !ok || !hasRunnableCheck(body) {
 		gaps = append(gaps, fmt.Sprintf("no %q section with a check query (a replay-safe dead letter that did not time out is never replayed)", replaySafeSection))
 	}
 	return gaps
@@ -120,11 +133,12 @@ func TestWorker_EveryHandlerThatIsNotReplaySafeHasARemedy(t *testing.T) {
 		t.Errorf("%s: %s", deadLettersRunbook, g)
 	}
 
-	// the negative fixture: a runbook missing a section, a check and the replay-safe section, with a ghost
-	fixture := "## Handlers that wait for a person\n\n### a.NeedsPerson\n\n- **Does:** x\n\n### a.Ghost\n\n- **Check:** `SELECT 1;`\n"
-	gaps := remedyGaps(fixture, []string{"a.NeedsPerson", "a.Missing", "a.Safe"}, map[string]bool{"a.Safe": true})
-	if len(gaps) != 4 {
-		t.Fatalf("the gate over a broken runbook found %d gaps, want 4 (no check, missing, ghost, no replay-safe section): %v", len(gaps), gaps)
+	// the negative fixture: a runbook missing a section, a check, a runnable check and the replay-safe
+	// section, with a ghost
+	fixture := "## Handlers that wait for a person\n\n### a.NeedsPerson\n\n- **Does:** x\n\n### a.Prose\n\n- **Check:** look at the order in the app.\n\n### a.Ghost\n\n- **Check:** `SELECT 1;`\n"
+	gaps := remedyGaps(fixture, []string{"a.NeedsPerson", "a.Prose", "a.Missing", "a.Safe"}, map[string]bool{"a.Safe": true})
+	if len(gaps) != 5 {
+		t.Fatalf("the gate over a broken runbook found %d gaps, want 5 (no check, a prose check, missing, ghost, no replay-safe section): %v", len(gaps), gaps)
 	}
 }
 

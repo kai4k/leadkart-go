@@ -183,7 +183,8 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `identity.member_handover_requested.v1` (an administrator's retry), runs the leads hand-over again.
 - **Missed:** the retry did nothing; the hand-over still shows the leads as not reported.
-- **Check:** as for `crm.subscribers.MemberHandover`.
+- **Check:** `SELECT kind, assigned, remaining FROM identity.member_handover_results WHERE handover_id = '<handover_id>';`
+  (no `leads` row: the retry did not report).
 - **Remedy:** fix the cause, then **Retry hand-over** again.
 - **Tell:** the administrator who retried.
 
@@ -192,7 +193,8 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Does:** on `identity.membership_left.v1`, hands the leaver's reminders to their manager in the custody projection
   at once.
 - **Missed:** the leaver's reminders reach the manager only at the next hourly custody sweep.
-- **Check:** the next sweep's run in the worker log (`reminder custody sweep`).
+- **Check:** `SELECT id, assigned_to_membership_id, responsible_membership_id FROM crm.reminders WHERE tenant_id = '<tenant>' AND responsible_membership_id = '<membership_id>' AND state = 'pending';`
+  (rows: the leaver still holds custody; the next sweep, `reminder custody sweep` in the worker log, moves them).
 - **Remedy:** none needed: the hourly sweep repairs it. If the sweep is also failing, treat it as `worker-down.md`.
 - **Tell:** nobody, unless the sweep failed too.
 
@@ -201,7 +203,8 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Does:** on `identity.membership_reactivated.v1`, gives a returning member their reminders back in the custody
   projection at once.
 - **Missed:** the member sees their reminders only after the next hourly custody sweep.
-- **Check:** as for `crm.subscribers.MembershipLeftCustody`.
+- **Check:** `SELECT id, responsible_membership_id FROM crm.reminders WHERE tenant_id = '<tenant>' AND assigned_to_membership_id = '<membership_id>' AND state = 'pending';`
+  (a `responsible_membership_id` other than the member's: custody not yet returned).
 - **Remedy:** none needed: the hourly sweep repairs it.
 - **Tell:** nobody, unless the sweep failed too.
 
@@ -230,7 +233,8 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Does:** on `crm.leads_handed_over.v1`, stores the leads result of a leaver's hand-over and, when it is the last
   result, emits the hand-over completion (the digests' input).
 - **Missed:** the leaver's page shows the leads as not reported though they moved; no digest is sent.
-- **Check:** as for `crm.subscribers.MemberHandover`; the leads are already with their receivers.
+- **Check:** `SELECT kind, assigned, remaining FROM identity.member_handover_results WHERE handover_id = '<handover_id>';`
+  (no `leads` row); the leads are already with their receivers.
 - **Remedy:** an administrator presses **Retry hand-over**: CRM reports again (nothing moves twice) and the result is
   stored.
 - **Tell:** the administrator who deactivated the member.
@@ -249,7 +253,9 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Does:** on a refresh-token reuse, writes the security log line the SIEM search reads.
 - **Missed:** one reuse is not in the security log; the family was still revoked (that is a separate, replay-safe
   handler).
-- **Check:** the dead letter's payload names the person and the family.
+- **Check:** the dead letter's payload names the person and the family:
+  `SELECT convert_from(payload, 'UTF8') FROM common.dead_letter WHERE message_id = '<message_id>' AND handler_name = 'identity.subscribers.ReuseDetectedSIEM';`
+  then `SELECT revoked_at, revoke_reason FROM identity.refresh_token_families WHERE id = '<family_id>';`.
 - **Remedy:** record the event by hand in the incident notes (person, time, family); if it is one of several, follow
   `breach-cert-in.md`.
 - **Tell:** the owner.
@@ -260,8 +266,8 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Missed:** the confirmed order holds no stock: it can be packed, but its dispatch fails with `order_stock_not_held`,
   and the stock can be sold to someone else meanwhile. A late reserve is never replayed: on an order cancelled since,
   it would hold stock for good (ADR 0071).
-- **Check:** the order's stock hold on the order page (no held batches), or the dispatch refusal
-  `order_stock_not_held`.
+- **Check:** `SELECT count(*) FROM inventory.stock_movements WHERE tenant_id = '<tenant>' AND source_reference = '<order_id>' AND type = 'reservation';`
+  (0: no stock held; dispatch refuses the order with `order_stock_not_held`).
 - **Remedy:** the company cancels the order with the reason "stock was not held" and raises it again; the new
   confirmation holds stock.
 - **Tell:** the company's order manager.
@@ -270,7 +276,7 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `inventory.batch_expired_on_hand.v1`, tells the stock managers a batch has expired with stock on hand.
 - **Missed:** one inbox notice. The claim is about today, so a late one could be false.
-- **Check:** the Inventory expiry list shows the batch.
+- **Check:** `SELECT batch_number, expiry_date, quantity_on_hand FROM inventory.batches WHERE tenant_id = '<tenant>' AND id = '<batch_id>';`
 - **Remedy:** none needed: Inventory's daily expiry scan raises it again while it is still true.
 - **Tell:** nobody.
 
@@ -278,7 +284,7 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `inventory.batch_expiring_soon.v1`, tells the stock managers a batch expires soon.
 - **Missed:** one inbox notice.
-- **Check:** the Inventory expiry list.
+- **Check:** `SELECT batch_number, expiry_date, quantity_on_hand FROM inventory.batches WHERE tenant_id = '<tenant>' AND id = '<batch_id>';`
 - **Remedy:** none needed: the daily scan raises it again while it is true.
 - **Tell:** nobody.
 
@@ -286,7 +292,8 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `identity.email_change_requested.v1`, tells everyone who may decide a sign-in email change that it waits.
 - **Missed:** the request waits unseen.
-- **Check:** the pending request on the requester's page (Users, or Operator → People for staff requests).
+- **Check:** `SELECT id, state, approver, created_at FROM identity.email_change_requests WHERE id = '<request_id>';`
+  (`pending`: it still waits for its deciders).
 - **Remedy:** tell the deciders (the company's administrators above the requester, or LeadKart staff) that it waits;
   they decide it from the person's page.
 - **Tell:** the deciders.
@@ -295,7 +302,8 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `identity.email_change_request_rerouted.v1`, tells LeadKart staff a company request is now theirs.
 - **Missed:** staff do not see the request waiting.
-- **Check:** as for `notifications.subscribers.EmailChangeRequested`.
+- **Check:** `SELECT id, state, approver, created_at FROM identity.email_change_requests WHERE id = '<request_id>';`
+  (`pending` with approver `platform`: it waits for LeadKart staff).
 - **Remedy:** a staff member decides it from the person's page in Operator.
 - **Tell:** LeadKart staff.
 
@@ -303,7 +311,7 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `orders.invoice_due_soon.v1`, tells accounts and the customer's lead owner an invoice is due soon.
 - **Missed:** one notice; a claim about now (a late one for an invoice paid since would be false).
-- **Check:** the invoice's due date and balance in Orders.
+- **Check:** `SELECT number_display, due_on, grand_total_paise FROM orders.invoices WHERE tenant_id = '<tenant>' AND id = '<invoice_id>';`
 - **Remedy:** none needed: the daily receivables scan raises it again while it is true.
 - **Tell:** nobody.
 
@@ -311,7 +319,7 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `orders.invoice_overdue.v1`, tells accounts and the lead owner an invoice is overdue.
 - **Missed:** one notice.
-- **Check:** the invoice in Orders.
+- **Check:** `SELECT number_display, due_on, grand_total_paise FROM orders.invoices WHERE tenant_id = '<tenant>' AND id = '<invoice_id>';`
 - **Remedy:** none needed: the daily scan raises it again while it is true.
 - **Tell:** nobody.
 
@@ -320,7 +328,7 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Does:** on `inventory.product_below_reorder_level.v1`, tells the stock managers a product is below its reorder
   level.
 - **Missed:** one notice.
-- **Check:** the product's stock against its reorder level in Inventory.
+- **Check:** `SELECT p.reorder_level, coalesce(sum(b.quantity_on_hand), 0) AS on_hand FROM inventory.products p LEFT JOIN inventory.batches b ON b.tenant_id = p.tenant_id AND b.product_id = p.id WHERE p.tenant_id = '<tenant>' AND p.id = '<product_id>' GROUP BY p.reorder_level;`
 - **Remedy:** none needed: the next stock movement or scan below the level raises it again.
 - **Tell:** nobody.
 
@@ -328,7 +336,7 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `purchase.bill_due.v1`, tells the supplier-payment readers a bill is coming due.
 - **Missed:** one notice; "due" is a claim about the day.
-- **Check:** the bill in Purchase.
+- **Check:** `SELECT number_seq, invoice_no, due_on, outstanding_paise FROM purchase.bills WHERE tenant_id = '<tenant>' AND id = '<bill_id>';`
 - **Remedy:** none needed: the daily purchase scan raises it again.
 - **Tell:** nobody.
 
@@ -336,7 +344,7 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `purchase.order_overdue.v1`, tells the purchase-order readers an order is past its expected date.
 - **Missed:** one notice.
-- **Check:** the purchase order in Purchase.
+- **Check:** `SELECT number_seq, state, expected_on FROM purchase.purchase_orders WHERE tenant_id = '<tenant>' AND id = '<purchase_order_id>';`
 - **Remedy:** none needed: the daily purchase scan raises it again.
 - **Tell:** nobody.
 
@@ -344,7 +352,7 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `tasks.work_item_overdue.v1`, tells the assignee their task is overdue.
 - **Missed:** one notice; the task itself still shows overdue in Tasks.
-- **Check:** the task in Tasks.
+- **Check:** `SELECT title, state, due_at, assigned_to_membership_id FROM tasks.work_items WHERE tenant_id = '<tenant>' AND id = '<work_item_id>';`
 - **Remedy:** none needed: the overdue scan raises it again while the task stays open.
 - **Tell:** nobody.
 
@@ -374,7 +382,8 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `dispatch.consignment_note_created.v1`, links the order to its consignment note (no state change).
 - **Missed:** the order page does not show its note; delivery still works (the delivered step links a missing note).
-- **Check:** the order page's consignment link.
+- **Check:** `SELECT consignment_note_id FROM orders.orders WHERE tenant_id = '<tenant>' AND id = '<order_id>';` (null: the
+  link is not yet recorded).
 - **Remedy:** none needed for the flow; the link appears when the delivery is recorded.
 - **Tell:** nobody.
 
@@ -383,7 +392,8 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Does:** on `imports.held_rows_released.v1`, lands the held import rows of Orders' kinds (customer accounts, opening
   receivables) that a retry released.
 - **Missed:** those rows stay held in the Import inbox.
-- **Check:** the Import inbox of the import named in the event.
+- **Check:** `SELECT id, kind, status, waiting_for_kind FROM imports.inbox_rows WHERE tenant_id = '<tenant>' AND import_id = '<import_id>' AND status = 'open';`
+  (the import named in the event).
 - **Remedy:** the company retries the held rows from the Import inbox (`POST /v1/orders/customer-accounts/bulk/retry`
   or `/v1/orders/opening-receivables/bulk/retry`).
 - **Tell:** the person who ran the import.
@@ -409,7 +419,8 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `orders.cheque_bounced.v1`, creates the "send the Section 138 demand notice" task with its deadline.
 - **Missed:** nobody is reminded of the legal notice deadline (30 days from the bank's memo).
-- **Check:** the cheque's follow-up tasks in Tasks.
+- **Check:** `SELECT id, source_entity_type, state, due_at FROM tasks.work_items WHERE tenant_id = '<tenant>' AND source_module = 'orders' AND starts_with(source_entity_id, '<cheque_id>:');`
+  (no `cheque_demand_notice` row: missed).
 - **Remedy:** the person who recorded the bounce adds the task with the notice deadline the cheque shows. Do this the
   same day: the deadline is statutory.
 - **Tell:** the company's accounts.
@@ -418,7 +429,7 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `orders.cheque_complaint_filed.v1`, closes the complaint-window task.
 - **Missed:** a task stays open for a step already done.
-- **Check:** the cheque's open tasks.
+- **Check:** `SELECT id, source_entity_type, state, due_at FROM tasks.work_items WHERE tenant_id = '<tenant>' AND source_module = 'orders' AND starts_with(source_entity_id, '<cheque_id>:') AND state IN ('pending', 'in_progress', 'overdue');`
 - **Remedy:** the assignee completes the task in Tasks.
 - **Tell:** nobody.
 
@@ -427,7 +438,7 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Does:** on `orders.cheque_notice_sent.v1`, closes the notice task and creates the payment-due and complaint-window
   task.
 - **Missed:** the complaint window (statutory) is not tracked.
-- **Check:** the cheque's tasks.
+- **Check:** `SELECT id, source_entity_type, state, due_at FROM tasks.work_items WHERE tenant_id = '<tenant>' AND source_module = 'orders' AND starts_with(source_entity_id, '<cheque_id>:');`
 - **Remedy:** the assignee completes the notice task and adds the complaint-window task with the dates the cheque shows.
 - **Tell:** the company's accounts.
 
@@ -435,7 +446,7 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `orders.cheque_represented.v1`, closes the cheque's open follow-up tasks.
 - **Missed:** tasks stay open for a cheque already presented again.
-- **Check:** the cheque's open tasks.
+- **Check:** `SELECT id, source_entity_type, state, due_at FROM tasks.work_items WHERE tenant_id = '<tenant>' AND source_module = 'orders' AND starts_with(source_entity_id, '<cheque_id>:') AND state IN ('pending', 'in_progress', 'overdue');`
 - **Remedy:** the assignee completes them in Tasks.
 - **Tell:** nobody.
 
@@ -443,7 +454,7 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `orders.cheque_settled.v1`, closes the cheque's open follow-up tasks.
 - **Missed:** tasks stay open for a settled cheque.
-- **Check:** the cheque's open tasks.
+- **Check:** `SELECT id, source_entity_type, state, due_at FROM tasks.work_items WHERE tenant_id = '<tenant>' AND source_module = 'orders' AND starts_with(source_entity_id, '<cheque_id>:') AND state IN ('pending', 'in_progress', 'overdue');`
 - **Remedy:** the assignee completes them in Tasks.
 - **Tell:** nobody.
 
@@ -451,7 +462,8 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `crm.lead_assigned.v1`, moves the lead's open tasks to the new assignee.
 - **Missed:** the lead's open tasks stay with the previous assignee.
-- **Check:** the lead's open tasks and their assignees in Tasks.
+- **Check:** `SELECT w.id, w.assigned_to_membership_id, o.assignee_membership_id AS lead_owner FROM tasks.work_items w LEFT JOIN tasks.lead_owner o ON o.tenant_id = w.tenant_id AND o.lead_id = w.lead_id WHERE w.tenant_id = '<tenant>' AND w.lead_id = '<lead_id>' AND w.state IN ('pending', 'in_progress', 'overdue');`
+  (an assignee other than the lead's owner: not moved).
 - **Remedy:** a manager reassigns the lead's open tasks to the lead's current owner in Tasks.
 - **Tell:** both reps.
 
@@ -475,6 +487,7 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 
 - **Does:** on `identity.member_handover_requested.v1`, runs the tasks hand-over again.
 - **Missed:** the retry moved no tasks.
-- **Check:** as for `tasks.subscribers.MemberHandover`.
+- **Check:** `SELECT kind, assigned, remaining FROM identity.member_handover_results WHERE handover_id = '<handover_id>';`
+  (no `tasks` row: the retry did not report).
 - **Remedy:** fix the cause, then **Retry hand-over** again.
 - **Tell:** the administrator who retried.
