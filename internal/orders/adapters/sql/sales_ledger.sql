@@ -5,7 +5,7 @@
 -- name: InsertSalesLedgerForInvoice :exec
 -- One row per invoice line, credited to the order's seller. The measure is quantity times the
 -- sale price (pre-tax), the one the order subtotal and the Home use. The author is the invoice's issuer pair
--- (migration 20261215010005): an operator's invoice stores the person and no membership.
+-- (migration 20261217010005): an operator's invoice stores the person and no membership.
 INSERT INTO orders.sales_ledger (
     tenant_id, source_id, line_no, kind, seller_membership_id, customer_lead_id,
     product_id, occurred_at, paise, quantity, created_by_membership_id, created_by_operator_person_id

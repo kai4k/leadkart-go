@@ -21,7 +21,7 @@ const insertIssuedInvoice = `INSERT INTO orders.invoices (id, tenant_id, order_i
 	        30, current_date + 30, '29', '29', false, 0, 0, 0, 0, $6)`
 
 // Plan 2 T3 (F9): an invoice names who issued it, exactly one of the member and the LeadKart operator's person
-// (migration 20261215010004): both set and neither set are refused (23514 orders_invoices_issuer_check); an operator's
+// (migration 20261217010004): both set and neither set are refused (23514 orders_invoices_issuer_check); an operator's
 // invoice stores the person with no membership, a member's the membership with no person.
 func TestOrdersInvoicesMigration_IssuerPair(t *testing.T) {
 	dsn := startPostgres(t)

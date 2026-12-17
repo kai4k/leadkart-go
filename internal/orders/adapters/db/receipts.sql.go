@@ -236,10 +236,10 @@ type InsertReceiptParams struct {
 	CancelledByOperatorPersonID pgtype.UUID
 }
 
-// Orders module — customer receipts (migration 20261215010001; apply-credit spec 2026-12-14): money received, RCT-0001,
+// Orders module — customer receipts (migration 20261217010001; apply-credit spec 2026-12-14): money received, RCT-0001,
 // with or without bills. A receipt is customer money (M): it is inserted and changed only under its customer's money lock
 // (P), which the adapter checks before any write. Its facts are written once; only its on-account and refunded amounts,
-// its earmark and its cancellation move, under the row's FOR NO KEY UPDATE lock. Never deleted (20261215010002 takes
+// its earmark and its cancellation move, under the row's FOR NO KEY UPDATE lock. Never deleted (20261217010002 takes
 // DELETE from the application role). RLS scopes every read to the company; the reads key on tenant_id too.
 func (q *Queries) InsertReceipt(ctx context.Context, arg InsertReceiptParams) error {
 	_, err := q.db.Exec(ctx, insertReceipt,

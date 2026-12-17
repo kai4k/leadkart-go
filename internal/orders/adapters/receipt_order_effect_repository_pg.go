@@ -1,4 +1,4 @@
-// receipt_order_effect_repository_pg.go — the pgx/sqlc-backed [receipteffect.Repository] (migration 20261215010012):
+// receipt_order_effect_repository_pg.go — the pgx/sqlc-backed [receipteffect.Repository] (migration 20261217010012):
 // how a receipt cancel's order step ended, written once in the order's transaction ([ErrNoTx] outside one) and read back
 // on a redelivery. Append-only: an outcome is never updated or deleted.
 

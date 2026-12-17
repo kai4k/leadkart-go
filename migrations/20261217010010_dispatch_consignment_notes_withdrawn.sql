@@ -92,7 +92,7 @@ BEGIN
     IF EXISTS (SELECT 1 FROM dispatch.consignment_notes WHERE status = 'withdrawn')
        OR EXISTS (SELECT 1 FROM dispatch.order_reopens)
        OR EXISTS (SELECT 1 FROM dispatch.consignment_notes WHERE pending_repack_packed_at IS NOT NULL) THEN
-        RAISE EXCEPTION 'migration 20261215010010 down: a note is withdrawn or a reopen is recorded, or a pack waits on a note (roll forward instead)';
+        RAISE EXCEPTION 'migration 20261217010010 down: a note is withdrawn or a reopen is recorded, or a pack waits on a note (roll forward instead)';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

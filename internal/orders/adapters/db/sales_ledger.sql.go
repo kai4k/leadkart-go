@@ -69,7 +69,7 @@ type InsertSalesLedgerForInvoiceParams struct {
 // the Home sales numbers. See migration 20261130020002.
 // One row per invoice line, credited to the order's seller. The measure is quantity times the
 // sale price (pre-tax), the one the order subtotal and the Home use. The author is the invoice's issuer pair
-// (migration 20261215010005): an operator's invoice stores the person and no membership.
+// (migration 20261217010005): an operator's invoice stores the person and no membership.
 func (q *Queries) InsertSalesLedgerForInvoice(ctx context.Context, arg InsertSalesLedgerForInvoiceParams) error {
 	_, err := q.db.Exec(ctx, insertSalesLedgerForInvoice, arg.TenantID, arg.InvoiceID)
 	return err

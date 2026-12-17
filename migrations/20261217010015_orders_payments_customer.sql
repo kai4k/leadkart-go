@@ -16,7 +16,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM orders.payments) THEN
-        RAISE EXCEPTION 'migration 20261215010015 up: payments exist; a pre-launch database is recreated (or re-imported), never backfilled';
+        RAISE EXCEPTION 'migration 20261217010015 up: payments exist; a pre-launch database is recreated (or re-imported), never backfilled';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

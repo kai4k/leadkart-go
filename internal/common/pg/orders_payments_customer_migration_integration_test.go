@@ -16,11 +16,11 @@ import (
 )
 
 const (
-	ordersPaymentsCustomer       = 20261215010015
-	beforeOrdersPaymentsCustomer = 20261215010014
+	ordersPaymentsCustomer       = 20261217010015
+	beforeOrdersPaymentsCustomer = 20261217010014
 )
 
-// Plan 2 Task 11 fix round (review M6, N1): a payment names its order's customer (migration 20261215010015), so a rep's
+// Plan 2 Task 11 fix round (review M6, N1): a payment names its order's customer (migration 20261217010015), so a rep's
 // Home walks each customer's newest payments through idx_orders_payments_customer_received. Pre-launch nothing is
 // backfilled: the Up refuses while any payment exists and changes nothing; on an empty table it adds the column NOT NULL
 // and the index; the Down drops both and the Up adds them again.

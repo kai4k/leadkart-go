@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	ordersReceiptsKept   = 20261215010002
+	ordersReceiptsKept   = 20261217010002
 	beforeOrdersReceipts = 20261215000003
 )
 
@@ -795,7 +795,7 @@ const insertReceiptOrderEffect = `INSERT INTO orders.receipt_order_effects (tena
 	created_by_membership_id) VALUES ($1, $2, $3, $4, $5, $6, now(), $7)`
 
 // A receipt cancel's order step is recorded once and kept (ADR 0071, ADR 0086): one row per receipt, append-only for the
-// role (UPDATE and DELETE are 42501, migration 20261215010013), a failed step says why and an applied one does not, the
+// role (UPDATE and DELETE are 42501, migration 20261217010013), a failed step says why and an applied one does not, the
 // reason and the order's state are in their sets, and the order and the receipt exist.
 func TestOrdersReceiptOrderEffectsMigration_AppendOnly(t *testing.T) {
 	ctx, db, conn := receiptsDB(t)

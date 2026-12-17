@@ -56,7 +56,7 @@ type InsertTokenAnswerParams struct {
 	CreatedByMembershipID pgtype.UUID
 }
 
-// The order's answer to each token receipt (migration 20261215010007): written once in the order's transaction, read back
+// The order's answer to each token receipt (migration 20261217010007): written once in the order's transaction, read back
 // on a redelivery. Never updated or deleted.
 func (q *Queries) InsertTokenAnswer(ctx context.Context, arg InsertTokenAnswerParams) error {
 	_, err := q.db.Exec(ctx, insertTokenAnswer,

@@ -1,4 +1,4 @@
-// advance_refund_repository_pg.go — the pgx/sqlc-backed [advancerefund.Repository] (migration 20261215010001).
+// advance_refund_repository_pg.go — the pgx/sqlc-backed [advancerefund.Repository] (migration 20261217010001).
 // Append-only: a refund or its reversal is one insert and its event to the outbox, in the caller's money transaction
 // ([ErrNoTx] outside one), under the customer's money lock ([ErrMoneyLockNotHeld] otherwise); the receipt's own amounts
 // move in the same transaction through its repository. A row is never updated or deleted. The domain's PaidOn is the

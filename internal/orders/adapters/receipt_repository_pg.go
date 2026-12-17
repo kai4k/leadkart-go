@@ -1,4 +1,4 @@
-// receipt_repository_pg.go — the pgx/sqlc-backed [receipt.Repository] (migration 20261215010001). A receipt is customer
+// receipt_repository_pg.go — the pgx/sqlc-backed [receipt.Repository] (migration 20261217010001). A receipt is customer
 // money (M): it is written only in the caller's money transaction, under the customer's money lock (P), which every
 // write checks ([requireMoneyLocks]; [ErrMoneyLockNotHeld] otherwise, [ErrNoTx] outside a transaction). A change locks
 // the row FOR NO KEY UPDATE (R3), so a foreign key naming the receipt (KEY SHARE) never waits for it.

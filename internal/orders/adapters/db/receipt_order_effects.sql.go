@@ -58,8 +58,8 @@ type InsertReceiptOrderEffectParams struct {
 	CreatedByMembershipID pgtype.UUID
 }
 
-// The decision ledger of a receipt cancel's order step (migration 20261215010012): how the order's step ended, written
-// once in the order's transaction, read back on a redelivery. Never updated or deleted (20261215010013).
+// The decision ledger of a receipt cancel's order step (migration 20261217010012): how the order's step ended, written
+// once in the order's transaction, read back on a redelivery. Never updated or deleted (20261217010013).
 func (q *Queries) InsertReceiptOrderEffect(ctx context.Context, arg InsertReceiptOrderEffectParams) error {
 	_, err := q.db.Exec(ctx, insertReceiptOrderEffect,
 		arg.TenantID,

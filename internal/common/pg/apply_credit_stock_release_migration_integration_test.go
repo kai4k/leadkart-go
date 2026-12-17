@@ -18,10 +18,10 @@ import (
 )
 
 const (
-	orderStockReleaseMigration      = 20261215010008
-	stockRequestOrderKindsMigration = 20261215010009
-	notesWithdrawnMigration         = 20261215010010
-	orderRecordsKeptMigration       = 20261215010011
+	orderStockReleaseMigration      = 20261217010008
+	stockRequestOrderKindsMigration = 20261217010009
+	notesWithdrawnMigration         = 20261217010010
+	orderRecordsKeptMigration       = 20261217010011
 )
 
 // Apply credit plan 2 T8: an existing note serves the pack it was created for (packed_at filled from its own created_at,
@@ -163,8 +163,8 @@ func replicaExec(ctx context.Context, t *testing.T, db *sql.DB, query string, ar
 }
 
 const (
-	orderCancelMoneyMigration   = 20261215010012
-	receiptEffectsKeptMigration = 20261215010013
+	orderCancelMoneyMigration   = 20261217010012
+	receiptEffectsKeptMigration = 20261217010013
 )
 
 // Apply credit plan 2 T9: only a cancelled order names its cancel's money choice, from the set; the Down refuses while a

@@ -1,7 +1,7 @@
 -- Apply credit, customers (plan 2 Task 8 fix round, review minors 3 and 5): Dispatch's records of an order's reopen and
 -- cancel are kept.
 --
--- 1. dispatch.order_reopens (migration 20261215010010) is recorded and moved forward, never deleted: the application
+-- 1. dispatch.order_reopens (migration 20261217010010) is recorded and moved forward, never deleted: the application
 --    role keeps SELECT, INSERT and UPDATE (the upsert to the later reopen); the REVOKE below takes the schema's default
 --    DELETE away, and pg.TablePrivilegeExceptions pins it.
 -- 2. dispatch.order_cancellations: an order cancelled before its note exists, at a state with no note to wait for. A
@@ -72,7 +72,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM dispatch.order_cancellations) THEN
-        RAISE EXCEPTION 'migration 20261215010011 down: an order cancel is recorded (roll forward instead)';
+        RAISE EXCEPTION 'migration 20261217010011 down: an order cancel is recorded (roll forward instead)';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

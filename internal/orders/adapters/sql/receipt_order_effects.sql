@@ -1,5 +1,5 @@
--- The decision ledger of a receipt cancel's order step (migration 20261215010012): how the order's step ended, written
--- once in the order's transaction, read back on a redelivery. Never updated or deleted (20261215010013).
+-- The decision ledger of a receipt cancel's order step (migration 20261217010012): how the order's step ended, written
+-- once in the order's transaction, read back on a redelivery. Never updated or deleted (20261217010013).
 
 -- name: InsertReceiptOrderEffect :exec
 INSERT INTO orders.receipt_order_effects (tenant_id, receipt_id, order_id, status, reason, order_state, occurred_at, created_by_membership_id)

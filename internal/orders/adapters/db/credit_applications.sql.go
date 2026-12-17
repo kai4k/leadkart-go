@@ -94,9 +94,9 @@ type InsertCreditApplicationsParams struct {
 	OperatorPersonIds []pgtype.UUID
 }
 
-// Orders module — customer credit applications (migration 20261215010001; apply-credit spec 2026-12-14): a customer's
+// Orders module — customer credit applications (migration 20261217010001; apply-credit spec 2026-12-14): a customer's
 // credit set against what the customer owes, one row per application or reversal. Append-only: the application role may
-// only SELECT and INSERT (20261215010002); an application is undone by its reversal, a row naming it (reverses_id,
+// only SELECT and INSERT (20261217010002); an application is undone by its reversal, a row naming it (reverses_id,
 // unique per company). The rows are customer money: written only under the customer's money lock, which the adapter
 // checks, and the receivables of every document they name are recomputed in the same transaction (receivables.sql).
 // RLS scopes every read to the company; the reads key on tenant_id too.

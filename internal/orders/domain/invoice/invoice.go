@@ -155,7 +155,7 @@ type NewInput struct {
 	TaxRule  quotation.TaxRule
 	IssuedAt time.Time
 	// Issuer is who issued the invoice: the member, or the LeadKart operator's person inside the company's operator
-	// scope (exactly one, migration 20261215010004).
+	// scope (exactly one, migration 20261217010004).
 	Issuer Issuer
 	// TermsDays is the credit terms the invoice was issued on; DueOn is the printed due date
 	// (the invoice's business date plus the terms, a date at midnight UTC). Both are written

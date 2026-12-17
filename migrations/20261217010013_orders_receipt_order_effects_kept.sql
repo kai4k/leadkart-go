@@ -1,5 +1,5 @@
 -- A receipt cancel's order step is recorded once and never changed or deleted (orders.receipt_order_effects, migration
--- 20261215010012; ADR 0071, ADR 0086). The orders schema's default privileges hand the application role UPDATE and
+-- 20261217010012; ADR 0071, ADR 0086). The orders schema's default privileges hand the application role UPDATE and
 -- DELETE on every new table, so this takes them away, and the rule is the role's as well as the RLS policies' (the table
 -- has no UPDATE or DELETE policy). pg.TablePrivilegeExceptions pins the table to SELECT and INSERT; the boot check
 -- refuses a role that holds more.

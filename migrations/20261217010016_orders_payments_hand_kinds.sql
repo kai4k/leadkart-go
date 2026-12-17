@@ -17,7 +17,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM orders.payments WHERE kind = 'token' OR (kind IN ('full', 'cheque_return') AND cheque_id IS NULL)) THEN
-        RAISE EXCEPTION 'migration 20261215010016 up: token or hand full payments exist; a pre-launch database is recreated, never converted';
+        RAISE EXCEPTION 'migration 20261217010016 up: token or hand full payments exist; a pre-launch database is recreated, never converted';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

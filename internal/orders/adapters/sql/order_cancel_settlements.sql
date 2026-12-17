@@ -1,5 +1,5 @@
--- The money side of an order's cancel (migration 20261215010001): how the settlement ended, written once under the
--- customer's money lock, read back on a redelivery and by the order read. Never updated or deleted (20261215010002).
+-- The money side of an order's cancel (migration 20261217010001): how the settlement ended, written once under the
+-- customer's money lock, read back on a redelivery and by the order read. Never updated or deleted (20261217010002).
 
 -- name: InsertOrderCancelSettlement :exec
 INSERT INTO orders.order_cancel_settlements (tenant_id, order_id, money, kept_paise, refunded_paise, settled_at, outcome,

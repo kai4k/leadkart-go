@@ -77,7 +77,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM orders.order_token_answers) THEN
-        RAISE EXCEPTION 'migration 20261215010007 down: token answers exist (roll forward instead)';
+        RAISE EXCEPTION 'migration 20261217010007 down: token answers exist (roll forward instead)';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

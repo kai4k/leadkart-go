@@ -229,7 +229,7 @@ no UPDATE or DELETE on the sales-target history; `20261203010005_purchase_bill_r
 DELETE on the bill-to-receipt links; `20261203020005_identity_email_change_requests_kept`: no DELETE on
 the email-change requests; `20261210030002_imports_inbox_grants`: no UPDATE or DELETE on the source-key
 ledger, no DELETE on the Import inbox; `20261210040003_opening_balances_kept`: no UPDATE or DELETE on the
-opening receivables, no DELETE on the opening payables; `20261211000003_identity_membership_logins_kept`: no DELETE on the logins; `20261212060002_imports_claimed_keys_grants`: no UPDATE or DELETE on the claimed keys; `20261212090006_inventory_stock_requests_grants`: no UPDATE or DELETE on the stock requests; `20261214210002_opening_bill_number_fill`: UPDATE back on the opening receivables, held to filling a bill's missing number by its trigger; `20261215000002_purchase_credit_applications_kept`: no UPDATE or DELETE on the credit applications; `20261215010002_orders_receipts_and_credit_applications_kept`: no DELETE on the customer receipts, no UPDATE or DELETE on the customer credit applications, the advance refunds or the order cancel settlements; `20261215010007_orders_token_answers`: the orders' answers to token receipts, re-created if missing, no UPDATE or DELETE on them; `20261215010011_dispatch_order_records_kept`: Dispatch's record of orders cancelled before their note existed, re-created if missing, no UPDATE or DELETE on it, and no DELETE on the orders' reopen record; `20261215010013_orders_receipt_order_effects_kept`: no UPDATE or DELETE on the recorded order steps of receipt cancels), then run `migrate up` once more for River's grants. The base grants hand the
+opening receivables, no DELETE on the opening payables; `20261211000003_identity_membership_logins_kept`: no DELETE on the logins; `20261212060002_imports_claimed_keys_grants`: no UPDATE or DELETE on the claimed keys; `20261212090006_inventory_stock_requests_grants`: no UPDATE or DELETE on the stock requests; `20261214210002_opening_bill_number_fill`: UPDATE back on the opening receivables, held to filling a bill's missing number by its trigger; `20261215000002_purchase_credit_applications_kept`: no UPDATE or DELETE on the credit applications; `20261217010002_orders_receipts_and_credit_applications_kept`: no DELETE on the customer receipts, no UPDATE or DELETE on the customer credit applications, the advance refunds or the order cancel settlements; `20261217010007_orders_token_answers`: the orders' answers to token receipts, re-created if missing, no UPDATE or DELETE on them; `20261217010011_dispatch_order_records_kept`: Dispatch's record of orders cancelled before their note existed, re-created if missing, no UPDATE or DELETE on it, and no DELETE on the orders' reopen record; `20261217010013_orders_receipt_order_effects_kept`: no UPDATE or DELETE on the recorded order steps of receipt cancels), then run `migrate up` once more for River's grants. The base grants hand the
 role DELETE on every table; skipping the later two leaves it on the audit trail, and the
 api and the worker refuse to boot (`holds DELETE on table common.audit_log_entry, which
 is append-only`). Each block is idempotent:
@@ -249,10 +249,10 @@ for f in migrations/20260606000001_application_role_grants.sql migrations/202611
          migrations/20261212090006_inventory_stock_requests_grants.sql \
          migrations/20261214210002_opening_bill_number_fill.sql \
          migrations/20261215000002_purchase_credit_applications_kept.sql \
-         migrations/20261215010002_orders_receipts_and_credit_applications_kept.sql \
-         migrations/20261215010007_orders_token_answers.sql \
-         migrations/20261215010011_dispatch_order_records_kept.sql \
-         migrations/20261215010013_orders_receipt_order_effects_kept.sql; do
+         migrations/20261217010002_orders_receipts_and_credit_applications_kept.sql \
+         migrations/20261217010007_orders_token_answers.sql \
+         migrations/20261217010011_dispatch_order_records_kept.sql \
+         migrations/20261217010013_orders_receipt_order_effects_kept.sql; do
   sed -n '/^-- +goose Up/,/^-- +goose Down/p' "$f" | psql -v ON_ERROR_STOP=1 "$OWNER_DATABASE_URL"
 done
 ```

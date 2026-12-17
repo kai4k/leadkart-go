@@ -11,7 +11,7 @@
 --     here in that transaction: applied, or failed with why (order_moved_on: it moved on in the race window;
 --     money_changed: the money on it changed after the person was asked) and the order's state then. One row per receipt
 --     (the key), so a redelivery finds it and does nothing. Written once, never changed or deleted: no UPDATE or DELETE
---     policy, and the grants-only migration 20261215010013 takes the role's UPDATE and DELETE away.
+--     policy, and the grants-only migration 20261217010013 takes the role's UPDATE and DELETE away.
 --
 -- The foreign keys name the order and the receipt in this schema. The insert runs under the order's row lock (O); its key
 -- on the receipt takes KEY SHARE on the receipt row, which no money writer's FOR NO KEY UPDATE blocks (lock rule R3).
@@ -72,10 +72,10 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM orders.receipt_order_effects) THEN
-        RAISE EXCEPTION 'migration 20261215010012 down: receipt cancels'' order steps are recorded (roll forward instead)';
+        RAISE EXCEPTION 'migration 20261217010012 down: receipt cancels'' order steps are recorded (roll forward instead)';
     END IF;
     IF EXISTS (SELECT 1 FROM orders.orders WHERE cancel_money IS NOT NULL) THEN
-        RAISE EXCEPTION 'migration 20261215010012 down: an order''s cancel names its money choice (roll forward instead)';
+        RAISE EXCEPTION 'migration 20261217010012 down: an order''s cancel names its money choice (roll forward instead)';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

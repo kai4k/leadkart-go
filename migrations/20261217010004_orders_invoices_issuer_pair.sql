@@ -37,7 +37,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM orders.invoices WHERE issued_by_operator_person_id IS NOT NULL) THEN
-        RAISE EXCEPTION 'migration 20261215010004 down: invoices issued by an operator exist; a pre-launch database is recreated, never rewritten';
+        RAISE EXCEPTION 'migration 20261217010004 down: invoices issued by an operator exist; a pre-launch database is recreated, never rewritten';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

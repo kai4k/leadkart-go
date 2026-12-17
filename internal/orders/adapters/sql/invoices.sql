@@ -1,5 +1,5 @@
 -- Orders module — Invoice queries (BRD §A-014). Append-only. Tenant scoping
--- via RLS. The issuer is a pair (migration 20261215010004): the member, or the operator's person with no
+-- via RLS. The issuer is a pair (migration 20261217010004): the member, or the operator's person with no
 -- membership; exactly one is set.
 
 -- name: InsertInvoice :exec

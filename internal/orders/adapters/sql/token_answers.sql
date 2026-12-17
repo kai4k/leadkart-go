@@ -1,4 +1,4 @@
--- The order's answer to each token receipt (migration 20261215010007): written once in the order's transaction, read back
+-- The order's answer to each token receipt (migration 20261217010007): written once in the order's transaction, read back
 -- on a redelivery. Never updated or deleted.
 
 -- name: InsertTokenAnswer :exec

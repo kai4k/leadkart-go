@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	ordersPaymentsHandKinds       = 20261215010016
-	beforeOrdersPaymentsHandKinds = 20261215010015
+	ordersPaymentsHandKinds       = 20261217010016
+	beforeOrdersPaymentsHandKinds = 20261217010015
 )
 
 // insertKindPayment writes one payment of kind and method, with cheque_id ($3, NULL for none), as the owner.

@@ -1,6 +1,6 @@
 -- Apply credit, customers (spec 2026-12-14-apply-credit-design, plan 2 Task 11): every reader of what a customer owes
 -- reads the stored settlement (orders.receivables.outstanding_paise, net of the applications, migration
--- 20261215010001), so the read-side cover of opening bills by opening credits (preflight m16) retires. A customer
+-- 20261217010001), so the read-side cover of opening bills by opening credits (preflight m16) retires. A customer
 -- credit covers a bill only once it is applied; until then it is the customer's credit to apply
 -- (orders.customer_credit_to_apply_paise).
 --

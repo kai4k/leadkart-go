@@ -1,6 +1,6 @@
-// cancel_settlement_repository_pg.go — the pgx/sqlc-backed [cancelsettlement.Repository] (migration 20261215010001):
+// cancel_settlement_repository_pg.go — the pgx/sqlc-backed [cancelsettlement.Repository] (migration 20261217010001):
 // how an order's cancel was settled, written once in the settlement's money transaction ([ErrNoTx] outside one) and read
-// back on a redelivery and by the order read. Append-only: a settlement is never updated or deleted (20261215010002).
+// back on a redelivery and by the order read. Append-only: a settlement is never updated or deleted (20261217010002).
 
 package adapters
 

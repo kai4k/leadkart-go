@@ -65,8 +65,8 @@ type InsertOrderCancelSettlementParams struct {
 	OperatorPersonID      pgtype.UUID
 }
 
-// The money side of an order's cancel (migration 20261215010001): how the settlement ended, written once under the
-// customer's money lock, read back on a redelivery and by the order read. Never updated or deleted (20261215010002).
+// The money side of an order's cancel (migration 20261217010001): how the settlement ended, written once under the
+// customer's money lock, read back on a redelivery and by the order read. Never updated or deleted (20261217010002).
 func (q *Queries) InsertOrderCancelSettlement(ctx context.Context, arg InsertOrderCancelSettlementParams) error {
 	_, err := q.db.Exec(ctx, insertOrderCancelSettlement,
 		arg.TenantID,

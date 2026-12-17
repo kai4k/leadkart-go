@@ -188,7 +188,7 @@ LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeRecentPaymentsOfLeads :many
 -- The same list for a restricted scope: for each of the caller's customer leads, its newest row_limit payments
--- (idx_orders_payments_customer_received: a payment names its order's customer, migration 20261215010015) and its newest
+-- (idx_orders_payments_customer_received: a payment names its order's customer, migration 20261217010015) and its newest
 -- row_limit receipts (idx_orders_receipts_customer_received), each walked in the list's order (newest first) and stopped
 -- at its LIMIT (fix round, review M6: the payments arm once read each lead's orders and all their payments, and sorted
 -- them); then the newest row_limit of those, in the one order HomeRecentPayments uses (F28). Per lead, so the planner

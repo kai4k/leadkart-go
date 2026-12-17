@@ -69,7 +69,7 @@ type RefreshOpeningReceivableParams struct {
 // Recomputes the receivable of each named opening receivable (migration 20261210040001) from its source
 // row, under the customers' money locks: outstanding = open. (A posted opening's row is inserted by
 // InsertOpeningReceivableRows, a filled number written by SetOpeningReceivableNumber: neither recomputes.) An
-// opening takes no payment (money for it is a receipt applied to it: migration 20261215010001), credit
+// opening takes no payment (money for it is a receipt applied to it: migration 20261217010001), credit
 // note, write-off, bounce charge or cheque, so those stay 0 and the row adds up
 // (orders_receivables_adds_up_check); a negative open amount (a credit) stays negative. The bill date is
 // the row's issue instant: midnight UTC of it, whatever the session's time zone. The number is the
@@ -186,7 +186,7 @@ type RefreshReceivableParams struct {
 // (orders_receivables_adds_up_check). Applied in is the net of the applications with the invoice as target, applied out
 // with it as source (an application counts +amount, its reversal -amount), read through idx_orders_credit_apps_target
 // and idx_orders_credit_apps_source. No transfer out is read: a settlement writes one only for an order never
-// invoiced, which has no receivable. The author is the invoice's issuer pair (migration 20261215010004). It answers
+// invoiced, which has no receivable. The author is the invoice's issuer pair (migration 20261217010004). It answers
 // the customer of the row it wrote (none while the order has no invoice), for the money-lock check.
 func (q *Queries) RefreshReceivable(ctx context.Context, arg RefreshReceivableParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, refreshReceivable, arg.TenantID, arg.OrderID)

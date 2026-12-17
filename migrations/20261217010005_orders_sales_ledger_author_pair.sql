@@ -1,6 +1,6 @@
 -- Apply credit, customers (plan 2 Task 3 fix round, review C1): a sales-ledger line stores who issued the invoice or
 -- credit note it came from as the document's author pair, the member or the LeadKart operator's person inside the
--- company's operator scope (ADR 0080), exactly one of them. Migration 20261215010004 gave orders.invoices that pair;
+-- company's operator scope (ADR 0080), exactly one of them. Migration 20261217010004 gave orders.invoices that pair;
 -- the ledger copied only issued_by_membership_id into a NOT NULL column, so an operator's invoice (membership NULL)
 -- failed its issue with 23502.
 --
@@ -36,7 +36,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM orders.sales_ledger WHERE created_by_operator_person_id IS NOT NULL) THEN
-        RAISE EXCEPTION 'migration 20261215010005 down: sales-ledger lines authored by an operator exist; a pre-launch database is recreated, never rewritten';
+        RAISE EXCEPTION 'migration 20261217010005 down: sales-ledger lines authored by an operator exist; a pre-launch database is recreated, never rewritten';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

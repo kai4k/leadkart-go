@@ -10,17 +10,17 @@
 --     receipt by order_transfer is money moved from another order (from_order_id, ruling Q3), never a token. A receipt
 --     is never edited or deleted, only cancelled (whole and unrefunded, with a reason and its author: the member, or the
 --     LeadKart operator's person inside the company's operator scope, ADR 0080). SELECT, INSERT and UPDATE policies;
---     20261215010002 takes DELETE from the application role.
+--     20261217010002 takes DELETE from the application role.
 --   * orders.credit_applications: plan 1's purchase.credit_applications with the orders kinds. Append-only: an
 --     application's net effect is +amount, a reversal's -amount (reverses_id, unique: one per application). The source
 --     (receipt, opening, invoice) and the target (invoice, opening) are polymorphic ids with no foreign key; the party
---     is the customer lead on both sides (no foreign key: ADR 0001). SELECT and INSERT policies; 20261215010002 takes
+--     is the customer lead on both sides (no foreign key: ADR 0001). SELECT and INSERT policies; 20261217010002 takes
 --     UPDATE and DELETE from the application role.
 --   * orders.advance_refunds: money on account paid back to the customer (RFD-0001), from one receipt, maybe at an
 --     order's cancel; a wrong one is reversed by an unnumbered row with a reason (ruling Q6), once. Append-only.
 --   * orders.order_cancel_settlements: the money side of an order's cancel (ADR 0086 §2), one row per order: none,
 --     keep as advance or refund, with what was kept and refunded, or failed with why (moving nothing). Append-only.
---     Both take SELECT and INSERT policies; 20261215010002 takes UPDATE and DELETE from the application role.
+--     Both take SELECT and INSERT policies; 20261217010002 takes UPDATE and DELETE from the application role.
 --   * orders.receivables gains applied_in_paise (credit set against the document) and applied_out_paise (the
 --     document's own credit used); the adds-up CHECK widens to them. idx_orders_receivables_tenant_credits is rebuilt
 --     over every receivable below zero (an opening credit or an overpaid invoice), the receivables arm of the credit
@@ -41,7 +41,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM orders.payments WHERE opening_receivable_id IS NOT NULL) THEN
-        RAISE EXCEPTION 'migration 20261215010001 up: payments against opening receivables exist; a pre-launch database is recreated, never backfilled';
+        RAISE EXCEPTION 'migration 20261217010001 up: payments against opening receivables exist; a pre-launch database is recreated, never backfilled';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END
@@ -357,7 +357,7 @@ BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM orders.receipts) OR EXISTS (SELECT 1 FROM orders.credit_applications)
        OR EXISTS (SELECT 1 FROM orders.advance_refunds) OR EXISTS (SELECT 1 FROM orders.order_cancel_settlements) THEN
-        RAISE EXCEPTION 'migration 20261215010001 down: receipts, credit applications, advance refunds or cancel settlements exist (roll forward instead)';
+        RAISE EXCEPTION 'migration 20261217010001 down: receipts, credit applications, advance refunds or cancel settlements exist (roll forward instead)';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

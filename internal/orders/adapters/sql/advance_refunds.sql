@@ -1,6 +1,6 @@
--- Orders module — advance refunds (migration 20261215010001; apply-credit spec 2026-12-14): money on a receipt's account
+-- Orders module — advance refunds (migration 20261217010001; apply-credit spec 2026-12-14): money on a receipt's account
 -- paid back to the customer (RFD-0001), and the reversal of a wrong one (an unnumbered row naming it, reverses_id,
--- unique per company). Append-only: the application role may only SELECT and INSERT (20261215010002). A row is customer
+-- unique per company). Append-only: the application role may only SELECT and INSERT (20261217010002). A row is customer
 -- money: written only under the customer's money lock, which the adapter checks. RLS scopes every read to the company;
 -- the reads key on tenant_id too.
 

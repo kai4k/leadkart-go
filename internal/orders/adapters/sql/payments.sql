@@ -2,7 +2,7 @@
 -- via RLS.
 
 -- name: InsertPayment :execrows
--- customer_lead_id is the order's customer (migration 20261215010015), read from the order row in the same statement:
+-- customer_lead_id is the order's customer (migration 20261217010015), read from the order row in the same statement:
 -- an order's customer never changes. A plain read of the order: it takes no lock beyond the foreign key's KEY SHARE.
 -- An unknown order selects no row, so nothing is written and the repository answers order.ErrNotFound (0 rows).
 INSERT INTO orders.payments (

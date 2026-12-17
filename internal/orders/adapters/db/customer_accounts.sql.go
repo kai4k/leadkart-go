@@ -80,7 +80,7 @@ type CustomerExposureRow struct {
 // customer's credit to apply).
 // An invoice opens its receivable by event (orders.invoice_issued.v1, plan 2 Task 3, pre-flight F4): an order with an
 // invoice and no receivable row yet is still counted as unbilled (its own arm, through idx_orders_orders_customer_invoicing,
-// whose predicate bounds it to the open window: invoiced, dispatching or dispatched; migration 20261215010006), so it
+// whose predicate bounds it to the open window: invoiced, dispatching or dispatched; migration 20261217010006), so it
 // is counted once, as unbilled and then as owed.
 // The arm never reads a customer's whole order history. Residual gap: a delivered (or completed) order whose
 // orders.invoice_issued.v1 dead-lettered is out of the exposure until the event is replayed (Task 7 makes

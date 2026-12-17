@@ -1,4 +1,4 @@
-// credit_application_repository_pg.go — the pgx/sqlc-backed [creditapplication.Repository] (migration 20261215010001).
+// credit_application_repository_pg.go — the pgx/sqlc-backed [creditapplication.Repository] (migration 20261217010001).
 // Append-only: a write is one multi-row insert of its entries, the recompute of the receivable of every invoice and
 // opening the entries name (as source or target: its applied in and out are the net of its applications), and its
 // events to the outbox, all in the caller's money transaction ([ErrNoTx] outside one), under the customer's money lock

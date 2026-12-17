@@ -1,4 +1,4 @@
-// token_answer_repository_pg.go — the pgx/sqlc-backed [tokenanswer.Repository] (migration 20261215010007): the order's
+// token_answer_repository_pg.go — the pgx/sqlc-backed [tokenanswer.Repository] (migration 20261217010007): the order's
 // answer to each token receipt, written once in the order's transaction ([ErrNoTx] outside one) and read back on a
 // redelivery. Append-only: an answer is never updated or deleted.
 

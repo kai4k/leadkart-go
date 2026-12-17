@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	ordersDropOpeningCover       = 20261215010014
-	beforeOrdersDropOpeningCover = 20261215010013
+	ordersDropOpeningCover       = 20261217010014
+	beforeOrdersDropOpeningCover = 20261217010013
 )
 
 // openingCoverInCatalogue answers whether orders.opening_cover(uuid, uuid) and idx_orders_receivables_openings exist.
@@ -30,7 +30,7 @@ func openingCoverInCatalogue(ctx context.Context, t *testing.T, db *sql.DB) (fun
 }
 
 // Plan 2 Task 11: every receivables reader reads the stored settlement, so the read-side cover of opening bills
-// (orders.opening_cover) and the index only it read are dropped (migration 20261215010014); the Down puts both back.
+// (orders.opening_cover) and the index only it read are dropped (migration 20261217010014); the Down puts both back.
 func TestOpeningCoverIsGone(t *testing.T) {
 	ctx, db, dir := openingMigrationDB(t, ordersDropOpeningCover)
 	if function, index := openingCoverInCatalogue(ctx, t, db); function || index {

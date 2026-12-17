@@ -28,7 +28,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM inventory.stock_requests WHERE kind IN ('order_reservation','order_release')) THEN
-        RAISE EXCEPTION 'migration 20261215010009 down: order reservations or releases are decided (roll forward instead)';
+        RAISE EXCEPTION 'migration 20261217010009 down: order reservations or releases are decided (roll forward instead)';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END
