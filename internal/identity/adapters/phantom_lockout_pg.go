@@ -2,10 +2,13 @@ package adapters
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
@@ -13,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
@@ -102,4 +106,189 @@ func (r *PhantomLockoutRepository) runInTx(ctx context.Context, fn func(ctx cont
 		return fn(ctx, tx)
 	}
 	return r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, fn)
+}
+
+// DeviceCountRepository is the Postgres-backed [login.DeviceCountProvider]: the failed-password counters of
+// known browsers, one row of identity.login_device_failures per (login, browser) (ADR 0079 amendment,
+// OWASP device cookie). Each statement is the login's own counter's (logins.sql) over those rows, in
+// the same shape and under the same rule ([login.Counter]; TestDeviceCounts_MatchTheAggregatePolicy
+// pins them), so a known browser counts, locks and clears exactly as a login does, apart from it.
+//
+// A browser's rows are keyed by the keyed digest of its device id ([login.DeviceDigest]), never the id.
+type DeviceCountRepository struct {
+	tx *pg.Transactor
+	q  *db.Queries
+}
+
+// NewDeviceCountRepository wires the repository against a pool + transactor.
+func NewDeviceCountRepository(pool *pgxpool.Pool, tx *pg.Transactor) *DeviceCountRepository {
+	return &DeviceCountRepository{tx: tx, q: db.New(pool)}
+}
+
+var _ login.DeviceCountProvider = (*DeviceCountRepository)(nil)
+
+// On is the counter of the browser d.
+func (r *DeviceCountRepository) On(d login.DeviceDigest) login.AttemptCounter {
+	return deviceCounter{r: r, key: d[:]}
+}
+
+// PurgeExpired deletes up to batch rows whose window and lock have both passed (and cleared rows) and
+// returns how many; the login purge job calls it until a batch comes back short.
+func (r *DeviceCountRepository) PurgeExpired(ctx context.Context, now time.Time, batch int) (int64, error) {
+	var n int64
+	err := r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		got, err := r.q.WithTx(tx).PurgeLoginDeviceFailures(ctx, db.PurgeLoginDeviceFailuresParams{
+			WindowCutoff: pgconv.PgRequiredTimestamp(now.Add(-person.LockoutWindow)),
+			Now:          pgconv.PgRequiredTimestamp(now),
+			BatchSize:    int32(batch), //nolint:gosec // bounded by the caller's constant
+		})
+		if err != nil {
+			return fmt.Errorf("device counts: purge: %w", err)
+		}
+		n = got
+		return nil
+	})
+	return n, err
+}
+
+func (r *DeviceCountRepository) runInTx(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return fn(ctx, tx)
+	}
+	return r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, fn)
+}
+
+// deviceCounter is [login.AttemptCounter] over one browser's rows.
+type deviceCounter struct {
+	r   *DeviceCountRepository
+	key []byte
+}
+
+// UpdateByIDsOnFailedLogins satisfies [login.AttemptCounter]: the rows of the browser for each login
+// are written if missing, then counted in ONE atomic statement, in one transaction (the ambient one
+// when there is one).
+func (c deviceCounter) UpdateByIDsOnFailedLogins(ctx context.Context, ids []membership.ID, p login.LockoutPolicy, now time.Time) (map[membership.ID]person.LockoutOutcome, error) {
+	uids := parseMembershipIDs(ids)
+	out := make(map[membership.ID]person.LockoutOutcome, len(uids))
+	if len(uids) == 0 {
+		return out, nil
+	}
+	err := c.r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		q := c.r.q.WithTx(tx)
+		if err := q.EnsureLoginDeviceRows(ctx, db.EnsureLoginDeviceRowsParams{DeviceKey: c.key, MembershipIds: uids}); err != nil {
+			return fmt.Errorf("device counts: ensure rows: %w", err)
+		}
+		rows, err := q.RegisterLoginDeviceFailures(ctx, db.RegisterLoginDeviceFailuresParams{
+			MembershipIds: uids,
+			DeviceKey:     c.key,
+			Now:           pgconv.PgRequiredTimestamp(now),
+			WindowSecs:    p.Window.Seconds(),
+			MaxFailed:     int32(p.MaxFailures), //nolint:gosec // a policy knob, small
+			LockSecs:      p.LockFor.Seconds(),
+		})
+		if err != nil {
+			return fmt.Errorf("device counts: register failed logins: %w", err)
+		}
+		for _, row := range rows {
+			out[membership.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = lockoutOutcomeOf(
+				row.FailedCount, row.LockedUntil, row.PrevFailedCount, row.PrevLastFailedAt, row.PrevLockedUntil, now)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// UpdateByIDOnSuccessfulLogin satisfies [login.AttemptCounter]: the browser's counter on the login is
+// cleared unless a lock other than ownLock is in force. No row (nothing was counted) is cleared. A
+// browser's counter records no event.
+func (c deviceCounter) UpdateByIDOnSuccessfulLogin(ctx context.Context, id membership.ID, now, ownLock time.Time) (person.LockoutClear, error) {
+	uid, err := uuid.Parse(id.String())
+	if err != nil {
+		return person.LockoutClear{}, login.ErrNotFound
+	}
+	out := person.LockoutClear{Cleared: true}
+	err = c.r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		row, err := c.r.q.WithTx(tx).RegisterLoginDeviceSuccess(ctx, db.RegisterLoginDeviceSuccessParams{
+			MembershipID: pgconv.PgUUID(uid),
+			DeviceKey:    c.key,
+			Now:          pgconv.PgRequiredTimestamp(now),
+			OwnLock:      pgconv.PgTimestamp(ownLock),
+		})
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return nil
+		case err != nil:
+			return fmt.Errorf("device counts: register successful login: %w", err)
+		case !row.Cleared:
+			out = person.LockoutClear{LockedUntil: pgconv.TimeFromPg(row.PrevLockedUntil)}
+		}
+		return nil
+	})
+	if err != nil {
+		return person.LockoutClear{}, err
+	}
+	return out, nil
+}
+
+// UpdateByIDOnAcceptedElsewhere satisfies [login.AttemptCounter]: the attempt's count on the browser's
+// row is undone ([login.Counter.Revert]). No row: nothing to undo.
+func (c deviceCounter) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id membership.ID, registered person.LockoutOutcome, at time.Time) error {
+	uid, err := uuid.Parse(id.String())
+	if err != nil {
+		return login.ErrNotFound
+	}
+	ownLock := time.Time{}
+	if registered.JustLocked {
+		ownLock = registered.LockedUntil
+	}
+	return c.r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := c.r.q.WithTx(tx).RevertLoginDeviceFailure(ctx, db.RevertLoginDeviceFailureParams{
+			MembershipID:    pgconv.PgUUID(uid),
+			DeviceKey:       c.key,
+			RegisteredCount: int32(registered.FailedCount), //nolint:gosec // bounded by MaxFailedLogins and the window
+			At:              pgconv.PgRequiredTimestamp(at),
+			OwnLock:         pgconv.PgTimestamp(ownLock),
+			PrevCount:       int32(registered.Before.FailedCount), //nolint:gosec // as above
+			PrevLastFailed:  pgconv.PgTimestamp(registered.Before.LastFailedAt),
+			PrevLocked:      pgconv.PgTimestamp(registered.Before.LockedUntil),
+		})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("device counts: revert failed login: %w", err)
+		}
+		return nil
+	})
+}
+
+// AddLockEvents satisfies [login.AttemptCounter]: a known browser's lock is its own, announced to no
+// one (the login's lock notice is about the address).
+func (deviceCounter) AddLockEvents(context.Context, map[membership.ID]person.LockoutOutcome, time.Time) error {
+	// Runs no statement, so there is no parent transaction to join (no runInTx, no TxFromContext).
+	return nil
+}
+
+// parseMembershipIDs is the ids that are UUIDs, as the statements take them.
+func parseMembershipIDs(ids []membership.ID) []pgtype.UUID {
+	out := make([]pgtype.UUID, 0, len(ids))
+	for _, id := range ids {
+		if uid, err := uuid.Parse(id.String()); err == nil {
+			out = append(out, pgconv.PgUUID(uid))
+		}
+	}
+	return out
+}
+
+// lockoutOutcomeOf is the outcome of an attempt registered at now, from the row the statement wrote
+// (count, lock) and the row it found (the Before): the one reading of a registration both counters
+// share.
+func lockoutOutcomeOf(failed int32, locked pgtype.Timestamptz, prevFailed int32, prevLast, prevLocked pgtype.Timestamptz, now time.Time) person.LockoutOutcome {
+	o := person.LockoutOutcome{
+		FailedCount: int(failed), LockedUntil: pgconv.TimeFromPg(locked),
+		Before: person.LockoutState{FailedCount: int(prevFailed), LastFailedAt: pgconv.TimeFromPg(prevLast), LockedUntil: pgconv.TimeFromPg(prevLocked)},
+	}
+	prevActive := prevLocked.Valid && prevLocked.Time.After(now)
+	o.JustLocked = o.LockedAt(now) && !prevActive
+	return o
 }

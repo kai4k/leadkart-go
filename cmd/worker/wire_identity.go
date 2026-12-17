@@ -24,11 +24,13 @@ func wireIdentity(deps hostDeps, workers *river.Workers, signingKey string, resu
 	handlers := subscribers.Handlers(subWiring.Families, subWiring.StampCache, logger, time.Now)
 	handlers = append(handlers, subscribers.HandoverResultHandlers(results)...)
 
-	// Identity: purge dead rows of the phantom failed-login counter (ADR 0068 D12).
+	// Identity: purge dead rows of the phantom failed-login counter (ADR 0068 D12) and of the known
+	// browsers' failed-password counters (ADR 0079 amendment) in the same job.
 	// The repository is built with the same server secret the API uses, but the
 	// purge never touches a key; it deletes by age.
 	phantomLockout := adapters.NewPhantomLockoutRepository(pool, tx, []byte(signingKey))
-	if err := river.AddWorkerSafely(workers, identityjobs.NewLoginPhantomPurgeWorker(phantomLockout, logger, time.Now)); err != nil {
+	if err := river.AddWorkerSafely(workers, identityjobs.NewLoginPhantomPurgeWorker(phantomLockout, logger, time.Now).
+		AlsoPurging(adapters.NewDeviceCountRepository(pool, tx))); err != nil {
 		return moduleWiring{}, fmt.Errorf("register login phantom purge worker: %w", err)
 	}
 	return moduleWiring{

@@ -122,13 +122,17 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 	for i, c := range tried {
 		ids[i] = c.Company.MembershipID
 	}
-	outs, err := h.logins.UpdateByIDsOnFailedLogins(ctx, ids, h.lockout, now)
+	// A known browser counts on its own rows and never touches the login's (the device cookie); any
+	// other counts on the login, as it always did.
+	dev := h.recognise(cmd.Email, cmd.DeviceToken)
+	counter := h.counterFor(dev)
+	outs, err := counter.UpdateByIDsOnFailedLogins(ctx, ids, h.lockout, now)
 	if err != nil {
 		return verifiedLogin{}, fmt.Errorf("login: register attempt: %w", err)
 	}
-	v, err := h.verifyRegistered(ctx, cmd, verifiedLogin{person: p, attempts: outs, at: now, refused: attemptRefusal(outs, now), platform: activePlatformMember(candidates)}, tried)
+	v, err := h.verifyRegistered(ctx, cmd, verifiedLogin{person: p, attempts: outs, at: now, refused: attemptRefusal(outs, now), platform: activePlatformMember(candidates), counter: counter, device: dev}, tried)
 	if err != nil {
-		if aerr := h.announceLocks(ctx, outs, now); aerr != nil {
+		if aerr := h.announceLocks(ctx, counter, outs, now); aerr != nil {
 			return verifiedLogin{}, aerr
 		}
 		return verifiedLogin{}, err

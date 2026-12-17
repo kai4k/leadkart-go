@@ -83,7 +83,7 @@ func handleLoginMfa(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
-		out, err := a.Commands.MfaLogin.Handle(r.Context(), command.MfaLoginCommand{Token: req.MfaToken, Code: req.Code})
+		out, err := a.Commands.MfaLogin.Handle(r.Context(), command.MfaLoginCommand{Token: req.MfaToken, Code: req.Code, DeviceToken: deviceTokenOf(r)})
 		switch {
 		case writeMfaStepRefusal(w, err), writeCompanyChoiceRequired(w, err):
 			return
@@ -129,7 +129,7 @@ func handleLoginMfaEnrolmentConfirmation(log *slog.Logger, a app.Application) ht
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
-		out, err := a.Commands.MfaEnrolmentConfirm.Handle(r.Context(), command.MfaEnrolmentConfirmCommand{Token: req.MfaToken, Code: req.Code})
+		out, err := a.Commands.MfaEnrolmentConfirm.Handle(r.Context(), command.MfaEnrolmentConfirmCommand{Token: req.MfaToken, Code: req.Code, DeviceToken: deviceTokenOf(r)})
 		switch {
 		case writeMfaStepRefusal(w, err):
 			return
@@ -140,11 +140,8 @@ func handleLoginMfaEnrolmentConfirmation(log *slog.Logger, a app.Application) ht
 		}
 		resp := MfaEnrolmentConfirmationResponse{RecoveryCodes: out.RecoveryCodes}
 		if out.Session != nil {
-			resp.Session = &LoginResponse{
-				AccessToken: out.Session.AccessToken, RefreshToken: out.Session.RefreshTokenPlain,
-				AccessTokenExpiresAt: out.Session.AccessTokenExpiresAt, TokenType: "Bearer",
-				MustChangePassword: out.Session.MustChangePassword,
-			}
+			session := loginResponseOf(*out.Session)
+			resp.Session = &session
 		}
 		if out.Choice != nil {
 			companies := make([]CompanyOptionDto, len(out.Choice.Companies))

@@ -358,6 +358,15 @@ type IdentityImpersonationSession struct {
 	EndReason         *string
 }
 
+// Failed-password counter of one known browser on one login (OWASP device cookie, ADR 0079 amendment). device_key = HMAC-SHA-256(derived key, device id): never a device id. Same rule and statement shape as identity.membership_logins' counter. Purged by identity.login_phantom_purge; cleared per login by the company's admin reset.
+type IdentityLoginDeviceFailure struct {
+	MembershipID pgtype.UUID
+	DeviceKey    []byte
+	FailedCount  int32
+	LastFailedAt pgtype.Timestamptz
+	LockedUntil  pgtype.Timestamptz
+}
+
 // Failed-login counter for addresses with no usable account. key = HMAC-SHA-256(server key, canonical email): never an email. Same atomic statement shape as identity.persons lockout. Purged by identity.login_phantom_purge. ADR 0068 D12.
 type IdentityLoginPhantomFailure struct {
 	Key          []byte

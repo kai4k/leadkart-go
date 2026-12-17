@@ -598,6 +598,7 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 			Email:       addr,
 			Password:    req.Password,
 			DeviceLabel: resolveDeviceLabel(req.DeviceLabel, r),
+			DeviceToken: deviceTokenOf(r),
 		})
 		switch {
 		case writePasswordWorkRefusal(w, err):
@@ -656,13 +657,30 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 // choice's.
 func writeSession(w http.ResponseWriter, out command.LoginResult) {
 	noStore(w)
-	httpanswer.WriteJSON(w, http.StatusOK, LoginResponse{
+	httpanswer.WriteJSON(w, http.StatusOK, loginResponseOf(out))
+}
+
+// loginResponseOf is the body of a session that was opened, the device token of a full sign-in included.
+func loginResponseOf(out command.LoginResult) LoginResponse {
+	return LoginResponse{
 		AccessToken:          out.AccessToken,
 		RefreshToken:         out.RefreshTokenPlain,
 		AccessTokenExpiresAt: out.AccessTokenExpiresAt,
 		TokenType:            "Bearer",
 		MustChangePassword:   out.MustChangePassword,
-	})
+		DeviceToken:          out.DeviceToken.Reveal(),
+	}
+}
+
+// DeviceTokenHeader carries the known-browser token on a request (ADR 0079 amendment). The BFF adds it
+// from an httpOnly cookie on every proxied call; a browser never sees it. A secret: no log line, trace
+// or error ever holds it.
+const DeviceTokenHeader = "X-Device-Token" //nolint:gosec // G101: a header name, not a credential
+
+// deviceTokenOf is the device token the request carries, empty for none. Whether it is valid is the
+// command's to decide; every kind of bad one is an unknown browser.
+func deviceTokenOf(r *http.Request) command.DeviceToken {
+	return command.DeviceToken(strings.TrimSpace(r.Header.Get(DeviceTokenHeader)))
 }
 
 // writeInvalidCredentials is the 401 of a refused sign-in with the tries left before

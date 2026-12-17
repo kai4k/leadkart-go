@@ -1,0 +1,128 @@
+package jwt
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
+)
+
+// The device token (ADR 0079 amendment, the known browser; OWASP "device cookie"): a random 128-bit
+// device id plus an HMAC over the version, the normalised email, the device id and the time it was
+// issued. It proves one thing: this browser signed in as this email before. It never replaces the
+// password, the second step or a permission check, and a missing, malformed, expired, foreign-email
+// or badly signed token is simply an unknown browser ([Issuer.VerifyDeviceToken] answers false, with
+// no reason). The token is a secret: it is never logged, traced, audited or put in an error.
+//
+// Its two keys are derived from the signing secret, each for its use alone (as the MFA challenge's
+// binding is): one signs the token, one makes the digest the counters key a device by.
+
+// DeviceTokenTTL is how long a device token is valid; every full sign-in renews it.
+const DeviceTokenTTL = 180 * 24 * time.Hour
+
+const (
+	deviceTokenVersion  = "v1"
+	deviceSignLabel     = "leadkart device token v1"
+	deviceDigestLabel   = "leadkart device digest v1"
+	deviceTokenMaxBytes = 160 // a real token is about 90; refused before any work
+	deviceIDBytes       = 16
+	// deviceSkew is how far in the future an issue time may be (clock drift between replicas).
+	deviceSkew = 5 * time.Minute
+)
+
+// DeviceID is a browser's random id: 128 bits.
+type DeviceID [deviceIDBytes]byte
+
+// derivedKey is the key of one use, derived from secret: HMAC-SHA-256(secret, label).
+func derivedKey(secret []byte, label string) []byte {
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(label))
+	return mac.Sum(nil)
+}
+
+func deviceSignature(secret []byte, addr email.Address, id DeviceID, issuedAt int64) []byte {
+	mac := hmac.New(sha256.New, derivedKey(secret, deviceSignLabel))
+	_, _ = fmt.Fprintf(mac, "%s\x00%s\x00", deviceTokenVersion, addr.String())
+	mac.Write(id[:])
+	_, _ = fmt.Fprintf(mac, "\x00%d", issuedAt)
+	return mac.Sum(nil)
+}
+
+// NewDeviceID is a fresh random device id.
+func NewDeviceID() (DeviceID, error) {
+	var id DeviceID
+	if _, err := rand.Read(id[:]); err != nil {
+		return DeviceID{}, fmt.Errorf("jwt: device id: %w", err)
+	}
+	return id, nil
+}
+
+// IssueDeviceToken signs the device token of id for addr, issued now, valid [DeviceTokenTTL]. A
+// full sign-in answers one for a new browser and renews the one a known browser sent (same id).
+func (i *Issuer) IssueDeviceToken(addr email.Address, id DeviceID) string {
+	at := i.now().Unix()
+	enc := base64.RawURLEncoding
+	return strings.Join([]string{
+		deviceTokenVersion,
+		enc.EncodeToString(id[:]),
+		strconv.FormatInt(at, 10),
+		enc.EncodeToString(deviceSignature(i.current.Secret, addr, id, at)),
+	}, ".")
+}
+
+// VerifyDeviceToken answers the device id token proves for addr, and false for anything else: no
+// token, a malformed or oversized one, one signed by no key of the rotation window, for another
+// address, issued in the future or more than [DeviceTokenTTL] ago. The answer carries no reason, and
+// every refusal costs what a verified token does (the same MACs), so no case is told from another.
+func (i *Issuer) VerifyDeviceToken(addr email.Address, token string) (DeviceID, bool) {
+	var id DeviceID
+	var sig []byte
+	var at int64
+	parts := strings.Split(token, ".")
+	ok := len(token) <= deviceTokenMaxBytes && len(parts) == 4 && parts[0] == deviceTokenVersion
+	if ok {
+		enc := base64.RawURLEncoding
+		raw, err1 := enc.DecodeString(parts[1])
+		var err2 error
+		at, err2 = strconv.ParseInt(parts[2], 10, 64)
+		var err3 error
+		sig, err3 = enc.DecodeString(parts[3])
+		ok = err1 == nil && err2 == nil && err3 == nil && len(raw) == deviceIDBytes
+		copy(id[:], raw)
+	}
+	signed := false
+	for _, k := range i.keys() {
+		match := hmac.Equal(sig, deviceSignature(k.Secret, addr, id, at))
+		signed = signed || (ok && match)
+	}
+	now := i.now()
+	issued := time.Unix(at, 0)
+	live := !issued.After(now.Add(deviceSkew)) && now.Sub(issued) <= DeviceTokenTTL
+	if !signed || !live {
+		return DeviceID{}, false
+	}
+	return id, true
+}
+
+// DeviceDigest is the keyed digest the counters key the browser id by (the id itself is never
+// stored), under the current signing secret: a rotation of the secret restarts the browsers'
+// counters, as it restarts the phantom counter's.
+func (i *Issuer) DeviceDigest(id DeviceID) login.DeviceDigest {
+	mac := hmac.New(sha256.New, derivedKey(i.current.Secret, deviceDigestLabel))
+	mac.Write(id[:])
+	var d login.DeviceDigest
+	copy(d[:], mac.Sum(nil))
+	return d
+}
+
+// keys is the current signing key and the rotation window's, current first.
+func (i *Issuer) keys() []SigningKey {
+	return append([]SigningKey{i.current}, i.previous...)
+}

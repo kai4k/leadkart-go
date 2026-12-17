@@ -91,3 +91,23 @@ func TestLoginPhantomPurge_KindAndTimeoutAreDeclared(t *testing.T) {
 		t.Fatalf("timeout = %v", d)
 	}
 }
+
+// The known browsers' counters are emptied in the same run, each in batches of its own; a failure of
+// either fails the run.
+func TestLoginPhantomPurge_AlsoPurgesTheKnownBrowsersCounters(t *testing.T) {
+	t.Parallel()
+	full := int64(jobs.LoginPhantomPurgeBatchSize)
+	phantom := &fakePurger{batches: []int64{3}}
+	devices := &fakePurger{batches: []int64{full, 5}}
+	if err := newWorker(phantom).AlsoPurging(devices).Work(t.Context(), &river.Job[jobs.LoginPhantomPurgeJob]{}); err != nil {
+		t.Fatal(err)
+	}
+	if phantom.calls != 1 || devices.calls != 2 {
+		t.Fatalf("calls: phantom %d, devices %d, want 1 and 2", phantom.calls, devices.calls)
+	}
+
+	broken := &fakePurger{err: errors.New("db down")}
+	if err := newWorker(&fakePurger{}).AlsoPurging(broken).Work(t.Context(), &river.Job[jobs.LoginPhantomPurgeJob]{}); err == nil {
+		t.Fatal("a failing device purge did not fail the run")
+	}
+}

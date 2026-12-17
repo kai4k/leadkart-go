@@ -9,6 +9,8 @@ import (
 	"time"
 
 	jwtv5 "github.com/golang-jwt/jwt/v5"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 )
 
 // MfaChallengeAudienceClaim is the audience of an MFA challenge token: the answer to a right
@@ -42,6 +44,9 @@ type MfaChallengeClaims struct {
 	Offered     []string `json:"offered"`
 	Enrol       bool     `json:"enrol,omitzero"`
 	DeviceLabel string   `json:"device_label,omitzero"`
+	// Device is the digest of the known browser the password step was counted on (empty: the login's
+	// own count), so the code attempts of the second step count where the password did.
+	Device string `json:"device,omitzero"`
 
 	// kid names the signing key of the verified token, whose secret keys Bound too.
 	kid string
@@ -72,6 +77,8 @@ type MfaChallengeArgs struct {
 	Offered       []string
 	Enrol         bool
 	DeviceLabel   string
+	// Device is the known browser the password was counted on, when it was one.
+	Device *login.DeviceDigest
 }
 
 // IssueMfaChallenge mints a challenge token ([MfaChallengeTTL]) and answers it and its expiry.
@@ -95,7 +102,7 @@ func (i *Issuer) IssueMfaChallenge(a MfaChallengeArgs) (token string, expiresAt 
 			ExpiresAt: jwtv5.NewNumericDate(expiresAt),
 		},
 		Purpose: MfaChallengePurpose, Bound: mfaChallengeBinding(i.current.Secret, jti, a.SecurityStamp, a.Opened),
-		Offered: a.Offered, Enrol: a.Enrol, DeviceLabel: a.DeviceLabel,
+		Offered: a.Offered, Enrol: a.Enrol, DeviceLabel: a.DeviceLabel, Device: encodeDevice(a.Device),
 	}
 	tok := jwtv5.NewWithClaims(jwtv5.SigningMethodHS256, claims)
 	tok.Header["kid"] = i.current.KeyID
@@ -171,4 +178,23 @@ func unixOrZero(t time.Time) int64 {
 		return 0
 	}
 	return t.Unix()
+}
+
+func encodeDevice(d *login.DeviceDigest) string {
+	if d == nil {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString(d[:])
+}
+
+// DeviceDigest is the known browser the challenge's password step was counted on; false when it was
+// counted on the login's own row.
+func (c MfaChallengeClaims) DeviceDigest() (login.DeviceDigest, bool) {
+	var d login.DeviceDigest
+	raw, err := base64.RawURLEncoding.DecodeString(c.Device)
+	if c.Device == "" || err != nil || len(raw) != len(d) {
+		return d, false
+	}
+	copy(d[:], raw)
+	return d, true
 }

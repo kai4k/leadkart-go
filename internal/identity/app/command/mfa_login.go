@@ -225,7 +225,7 @@ func (h LoginHandler) challenge(ctx context.Context, cmd LoginCommand, v verifie
 	}
 	token, expires, err := h.jwt.IssueMfaChallenge(jwt.MfaChallengeArgs{
 		PersonID: who.String(), SecurityStamp: signin.Fingerprint(proofs), Opened: opened, Offered: offered,
-		Enrol: enrol, DeviceLabel: cmd.DeviceLabel,
+		Enrol: enrol, DeviceLabel: cmd.DeviceLabel, Device: v.device.digestOf(),
 	})
 	if err != nil {
 		return fmt.Errorf("login: issue MFA challenge: %w", err)
@@ -239,6 +239,8 @@ func (h LoginHandler) challenge(ctx context.Context, cmd LoginCommand, v verifie
 type MfaLoginCommand struct {
 	Token string
 	Code  string
+	// DeviceToken is the one the browser holds (empty: none); a sign-in that opens a session answers it renewed.
+	DeviceToken DeviceToken
 }
 
 // MfaLoginHandler is POST /auth/login/mfa: the second factor of a person who holds one. A right
@@ -267,7 +269,7 @@ func (m MfaLoginHandler) Handle(ctx context.Context, cmd MfaLoginCommand) (Login
 		}
 		return m.h.authenticate(ctx, live.ID(), cmd.Code, now, membership.ID(c.Offered[0]))
 	}
-	res, choice, err := m.h.afterFactor(ctx, c, m.h.guessOf(cmd.Code), prove)
+	res, choice, err := m.h.afterFactor(ctx, c, m.h.guessOf(cmd.Code), cmd.DeviceToken, prove)
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -370,7 +372,7 @@ func (h LoginHandler) challengeClaims(ctx context.Context, token string, enrol b
 //     second factor's time so the session it opens records it.
 //  5. A wrong code rolls the transaction back and answers the registration's countdown (or the lock
 //     it set); every lock the attempt set that still stands is announced.
-func (h LoginHandler) afterFactor(ctx context.Context, c jwt.MfaChallengeClaims, g guess, prove func(ctx context.Context, now time.Time) error) (LoginResult, *CompanyChoice, error) {
+func (h LoginHandler) afterFactor(ctx context.Context, c jwt.MfaChallengeClaims, g guess, device DeviceToken, prove func(ctx context.Context, now time.Time) error) (LoginResult, *CompanyChoice, error) {
 	// Plain reads: the locks of a check outside step 4 would hold nothing once it is over.
 	if err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 		return h.challengeCurrent(ctx, c, h.logins.GetByID)
@@ -394,9 +396,9 @@ func (h LoginHandler) afterFactor(ctx context.Context, c jwt.MfaChallengeClaims,
 	}
 	var res LoginResult
 	var choice *CompanyChoice
-	err = h.attemptCode(ctx, person.ID(c.Subject), ids, g, func(ctx context.Context, a codeAttempt) error {
+	err = h.attemptCode(ctx, person.ID(c.Subject), ids, h.counterOfDigest(c), g, func(ctx context.Context, a codeAttempt) error {
 		var err error
-		res, choice, err = h.factorSession(ctx, c, a, prove)
+		res, choice, err = h.factorSession(ctx, c, a, device, prove)
 		return err
 	})
 	if err != nil {
@@ -418,8 +420,8 @@ func (h LoginHandler) heldFactor(ctx context.Context, who person.ID) (*mfa.Facto
 }
 
 // factorSession is [LoginHandler.afterFactor] step 4, for the attempt registered as a.
-func (h LoginHandler) factorSession(ctx context.Context, c jwt.MfaChallengeClaims, a codeAttempt, prove func(ctx context.Context, now time.Time) error) (LoginResult, *CompanyChoice, error) {
-	s := &factorStep{h: h, o: h.opener(), c: c, who: a.who, attempt: a, prove: prove}
+func (h LoginHandler) factorSession(ctx context.Context, c jwt.MfaChallengeClaims, a codeAttempt, device DeviceToken, prove func(ctx context.Context, now time.Time) error) (LoginResult, *CompanyChoice, error) {
+	s := &factorStep{h: h, o: h.opener(), c: c, who: a.who, attempt: a, prove: prove, counter: h.counterOfDigest(c)}
 	s.o.op = "login mfa"
 	if len(c.Offered) == 1 {
 		res, err := s.o.open(ctx, sessionStart{
@@ -430,6 +432,7 @@ func (h LoginHandler) factorSession(ctx context.Context, c jwt.MfaChallengeClaim
 				},
 			},
 			membership: membership.ID(c.Offered[0]), deviceLabel: deviceLabelOr(c.DeviceLabel), mfaAt: a.now,
+			device: &deviceGrant{presented: device},
 		})
 		return res, nil, err
 	}
@@ -455,6 +458,8 @@ type factorStep struct {
 	attempt codeAttempt
 	prove   func(ctx context.Context, now time.Time) error
 	opened  int
+	// counter is what the sign-in's password step counted on: the login's own rows or a known browser's.
+	counter login.AttemptCounter
 }
 
 // before locks the person, proves the code, spends the challenge (single use on every path), clears
@@ -491,7 +496,7 @@ func (s *factorStep) clearAttempts(ctx context.Context) error {
 		if o := s.attempt.logins[id]; o.JustLocked {
 			own = o.LockedUntil
 		}
-		cleared, err := s.h.logins.UpdateByIDOnSuccessfulLogin(ctx, id, s.h.now(), own)
+		cleared, err := s.counter.UpdateByIDOnSuccessfulLogin(ctx, id, s.h.now(), own)
 		switch {
 		case errors.Is(err, login.ErrNotFound):
 			return ErrMfaChallengeExpired

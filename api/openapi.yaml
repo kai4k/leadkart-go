@@ -249,6 +249,8 @@ paths:
     post:
       tags: [auth]
       summary: Exchange credentials for ⟨access, refresh⟩ tokens
+      parameters:
+        - $ref: '#/components/parameters/XDeviceToken'
       security: []
       requestBody:
         required: true
@@ -291,6 +293,13 @@ paths:
             sends the RIGHT password gets exactly the answer of a wrong one: the attempt
             counts, the countdown goes on, and on the tenth try it is the `423`. Only a
             login's own successful sign-in, or that company's admin reset of it, clears its count.
+            A KNOWN browser (a valid `X-Device-Token`, see the header) keeps its own count of wrong
+            passwords, with the same ten and the same 15 minutes: it neither reads nor writes the
+            login's count or lock, so a stranger's wrong guesses lock only browsers that never
+            signed in (`423 account_locked` means "new browsers are paused", not "you are locked
+            out"). A right password clears only the count it was counted on; the unknown browsers'
+            count clears only through an unknown browser's sign-in or the admin reset, which clears
+            the login's own count and every known browser's of that login, never another login's.
             Every answer of this route costs the same work: at least three password verifies.
           content:
             application/json:
@@ -447,6 +456,8 @@ paths:
     post:
       tags: [auth]
       summary: Exchange a company-choice token for a session in the chosen company
+      parameters:
+        - $ref: '#/components/parameters/XDeviceToken'
       security: []
       description: |
         ADR 0079. Opens the session a `403 company_choice_required` login deferred, in the
@@ -504,6 +515,8 @@ paths:
     post:
       tags: [auth]
       summary: Answer a sign-in's MFA challenge with a code
+      parameters:
+        - $ref: '#/components/parameters/XDeviceToken'
       security: []
       description: |
         Staff two-step sign-in (ADR staff-two-step). Takes the `mfa_token` of a `403 mfa_required`
@@ -610,6 +623,8 @@ paths:
     post:
       tags: [auth]
       summary: Confirm a sign-in enrolment with the first code
+      parameters:
+        - $ref: '#/components/parameters/XDeviceToken'
       security: []
       description: |
         The first TOTP code of the challenge's factor confirms it. One `200`: always the ten
@@ -659,6 +674,8 @@ paths:
     post:
       tags: [auth]
       summary: Step up with a second-factor code (staff two-step sign-in)
+      parameters:
+        - $ref: '#/components/parameters/XDeviceToken'
       description: |
         Production lane Task 15, ADR staff-two-step. The code of the caller's confirmed factor (TOTP or
         a recovery code) records a step-up on the session: the answer is the session's access token
@@ -11981,6 +11998,19 @@ components:
         for scoped impersonation tokens.
 
   parameters:
+    XDeviceToken:
+      name: X-Device-Token
+      in: header
+      required: false
+      description: |
+        The known-browser token of the `device_token` an earlier full sign-in of this browser answered (ADR 0079
+        amendment, the OWASP device cookie). The BFF keeps it in an httpOnly cookie and sends it on every
+        sign-in step and step-up of that browser. A SECRET: never log it, never put it in a URL. A token that is
+        absent, malformed, expired (180 days), signed by another key or minted for another email is an unknown
+        browser: the same answers, the same work, no error of its own. A known browser counts its wrong
+        passwords and codes on its own row, so a stranger's wrong guesses never lock it.
+      schema: { type: string }
+
     XCommandId:
       name: X-Command-Id
       in: header
@@ -12966,6 +12996,13 @@ components:
             password_change_required` until the password is changed. Always present
             on login AND refresh (refresh mints it from the stored person, so a
             front-end that lost its own gate restores it from here).
+        device_token:
+          type: string
+          description: |
+            The known-browser token (ADR 0079 amendment): present only when a full sign-in opened the
+            session (password, second step, company choice), new or the same browser's renewed one
+            (valid 180 days). Absent on a refresh, a company switch, impersonation and step-up. A SECRET:
+            the BFF keeps it in an httpOnly cookie and sends it back as `X-Device-Token`; never log it.
 
     CompanyOptionDto:
       type: object

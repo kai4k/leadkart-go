@@ -39,6 +39,9 @@ type SignedInSession struct {
 	StepUpAt time.Time
 	// Platform is a session of the platform company: a staff member's (self enrolment is theirs only).
 	Platform bool
+	// Device is the device token the request carried (empty: none): a valid one for the person makes the
+	// code attempts a known browser's, counted on its own rows (the device cookie).
+	Device DeviceToken
 }
 
 // stepUpFresh reports whether s stepped up in the last [mfa.StepUpFreshFor].
@@ -107,12 +110,16 @@ func (h LoginHandler) signedInCode(ctx context.Context, s SignedInSession, g gue
 	if err := h.spendMfaAttempt(ctx, s.PersonID.String()); err != nil {
 		return err
 	}
-	return h.attemptCode(ctx, s.PersonID, []membership.ID{s.LoginID}, g, func(ctx context.Context, a codeAttempt) error {
-		return h.codeInTx(ctx, s, a, prove, then)
+	counter, err := h.signedInCounter(ctx, s)
+	if err != nil {
+		return err
+	}
+	return h.attemptCode(ctx, s.PersonID, []membership.ID{s.LoginID}, counter, g, func(ctx context.Context, a codeAttempt) error {
+		return h.codeInTx(ctx, s, counter, a, prove, then)
 	})
 }
 
-func (h LoginHandler) codeInTx(ctx context.Context, s SignedInSession, a codeAttempt, prove, then func(ctx context.Context, now time.Time) error) error {
+func (h LoginHandler) codeInTx(ctx context.Context, s SignedInSession, counter login.AttemptCounter, a codeAttempt, prove, then func(ctx context.Context, now time.Time) error) error {
 	own := time.Time{}
 	if o := a.logins[s.LoginID]; o.JustLocked {
 		own = o.LockedUntil
@@ -129,7 +136,7 @@ func (h LoginHandler) codeInTx(ctx context.Context, s SignedInSession, a codeAtt
 		if err := h.clearCodes(ctx, a); err != nil {
 			return err
 		}
-		cleared, err := h.logins.UpdateByIDOnSuccessfulLogin(ctx, s.LoginID, a.now, own)
+		cleared, err := counter.UpdateByIDOnSuccessfulLogin(ctx, s.LoginID, a.now, own)
 		switch {
 		case errors.Is(err, login.ErrNotFound):
 			return ErrSessionNotCurrent

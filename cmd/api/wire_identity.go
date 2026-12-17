@@ -225,7 +225,8 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	}
 	phantomLockout := adapters.NewPhantomLockoutRepository(pool, tx, lockoutKey)
 	tokenAttempts := newTokenAttemptLimiters(cfg.RateLimit)
-	login := command.NewLoginHandler(authRouter, logins, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate)
+	login := command.NewLoginHandler(authRouter, logins, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate).
+		WithDeviceCounts(adapters.NewDeviceCountRepository(pool, tx))
 	mfaBox, err := mfaSecretBox(cfg)
 	if err != nil {
 		return identityWiring{}, err

@@ -97,6 +97,7 @@ func handleLoginCompany(log *slog.Logger, a app.Application) http.Handler {
 			Token:        req.CompanyChoiceToken,
 			MembershipID: membership.ID(req.MembershipID),
 			DeviceLabel:  resolveDeviceLabel(req.DeviceLabel, r),
+			DeviceToken:  deviceTokenOf(r),
 		})
 		switch {
 		case errors.Is(err, signin.ErrCompanyChoiceExpired):

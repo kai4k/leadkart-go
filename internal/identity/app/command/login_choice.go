@@ -158,13 +158,13 @@ func (h LoginHandler) clearLogins(ctx context.Context, v verifiedLogin, cs []sig
 				continue
 			}
 			// A login gone since the registration has nothing to undo.
-			if err := h.logins.UpdateByIDOnAcceptedElsewhere(ctx, id, v.attempts[id], v.at); err != nil && !errors.Is(err, login.ErrNotFound) {
+			if err := v.counter.UpdateByIDOnAcceptedElsewhere(ctx, id, v.attempts[id], v.at); err != nil && !errors.Is(err, login.ErrNotFound) {
 				return fmt.Errorf("login: revert attempt: %w", err)
 			}
 			continue
 		}
 		at := h.now()
-		cleared, err := h.logins.UpdateByIDOnSuccessfulLogin(ctx, id, at, v.ownLock(id))
+		cleared, err := v.counter.UpdateByIDOnSuccessfulLogin(ctx, id, at, v.ownLock(id))
 		switch {
 		case errors.Is(err, login.ErrNotFound):
 			return v.refused
@@ -197,6 +197,10 @@ type verifiedLogin struct {
 	// platform: the person holds an Active membership of the platform company (a staff member), so
 	// in the required mode they sign in with a second factor (production lane Task 14).
 	platform bool
+	// counter is what the attempt counted on: the login's own rows, or a known browser's (device).
+	counter login.AttemptCounter
+	// device is the known browser the attempt came from, nil for an unknown one.
+	device *knownDevice
 }
 
 // ownLock is the lock this attempt's own registration set on the login of id when it crossed

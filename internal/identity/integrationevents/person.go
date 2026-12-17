@@ -197,7 +197,8 @@ func (e PersonInitialPasswordIssuedV1) OccurredAt() time.Time { return e.Occurre
 // PersonAccountLockedV1 — the person's login in one company (TenantID, MembershipID) hit the
 // [person.MaxFailedLogins] threshold and is locked until LockedUntilUTC (per login since the ADR
 // 0079 amendment fix round 1, C1; the person's other logins are not locked). Platform-scoped like
-// the person's other events.
+// the person's other events. It announces the login's own lock, the one that holds for browsers that have
+// not signed in (ADR 0079 amendment, the known browser); a known browser's own lock is never announced.
 //
 // Per NIST 800-63B §5.2.2 + OWASP Authentication Cheat Sheet 2025
 // §7.4 brute-force defense — SIEM subscribers correlate with the
