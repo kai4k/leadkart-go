@@ -44,7 +44,7 @@ func (s *ListSpec) parseSort(raw string) (SortOption, error) {
 			return o, nil
 		}
 	}
-	return SortOption{}, refuse(CodeInvalidSort, strings.Join(s.SortValues(), ", "))
+	return SortOption{}, refuse(CodeInvalidSort, strings.Join(s.sortValues(), ", "))
 }
 
 // parseSortFor is parseSort for a view: a view in ViewSorts offers only its own sorts, its
@@ -124,7 +124,7 @@ func (s *ListSpec) ParseSortQueryFor(view string, q url.Values) (SortOption, err
 func (s *ListSpec) sortParam(q url.Values) (string, error) {
 	raw, ok := single(q, "sort")
 	if !ok {
-		return "", refuse(CodeInvalidSort, strings.Join(s.SortValues(), ", "))
+		return "", refuse(CodeInvalidSort, strings.Join(s.sortValues(), ", "))
 	}
 	return raw, nil
 }

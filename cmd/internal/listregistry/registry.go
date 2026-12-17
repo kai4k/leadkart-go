@@ -203,7 +203,7 @@ func specProblems(owner string, s *listquery.ListSpec) []string {
 			out = append(out, fmt.Sprintf("%s: page key %q is not one of the list's filters %v", s.Key, k, s.Filters))
 		}
 	}
-	values := s.SortValues()
+	values := sortValues(s)
 	for i, v := range values {
 		if slices.Contains(values[:i], v) {
 			out = append(out, fmt.Sprintf("%s: sort %s offered twice", s.Key, v))
@@ -221,6 +221,17 @@ func specProblems(owner string, s *listquery.ListSpec) []string {
 				out = append(out, fmt.Sprintf("%s: view %q offers %s, which the list does not", s.Key, view, v))
 			}
 		}
+	}
+	return out
+}
+
+// sortValues are s's offered sorts as their wire values ("key:dir"), in the spec's order: what its
+// views may offer and its OpenAPI `sort` enum. The registry reads them from the declaration, sealed or
+// not: it checks the declarations themselves.
+func sortValues(s *listquery.ListSpec) []string {
+	out := make([]string, len(s.Sorts))
+	for i, o := range s.Sorts {
+		out[i] = o.Sort.String()
 	}
 	return out
 }

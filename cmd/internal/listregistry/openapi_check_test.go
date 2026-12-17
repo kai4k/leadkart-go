@@ -89,8 +89,8 @@ func checkAgainstOpenAPI(t *testing.T, doc []byte, specs, webOnly []*listquery.L
 		schema, _ := sortParam["schema"].(map[string]any)
 		if enum, shaped := listSortEnum(schema); !shaped {
 			out = append(out, fmt.Sprintf("%s: sort schema is not allOf [$ref '%s', {enum}], its default beside the allOf (ADR 00NN §1)", s.Key, listSortRef))
-		} else if !slices.Equal(enum, s.SortValues()) {
-			out = append(out, fmt.Sprintf("%s: sort enum %v, want %v", s.Key, enum, s.SortValues()))
+		} else if !slices.Equal(enum, sortValues(s)) {
+			out = append(out, fmt.Sprintf("%s: sort enum %v, want %v", s.Key, enum, sortValues(s)))
 		}
 		if def, _ := schema["default"].(string); len(s.Sorts) > 0 && def != s.Sorts[0].Sort.String() {
 			out = append(out, fmt.Sprintf("%s: sort default %q, want %s", s.Key, def, s.Sorts[0].Sort))

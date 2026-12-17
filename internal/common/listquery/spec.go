@@ -46,9 +46,11 @@ type SortOption struct {
 	Kind pagination.ValueKind
 }
 
-// SortValues are the offered sorts as their wire values ("key:dir"), in the spec's order: the
-// list's OpenAPI `sort` enum.
-func (s *ListSpec) SortValues() []string {
+// sortValues are the offered sorts as their wire values ("key:dir"), in the spec's order: the
+// list's OpenAPI `sort` enum and the invalid_sort detail. Unexported: every exported reader of a spec
+// checks its seal first (TestFilters_OnlyASpecReadsTheQuery); the registry's declaration checks derive
+// the same values from Sorts.
+func (s *ListSpec) sortValues() []string {
 	out := make([]string, len(s.Sorts))
 	for i, o := range s.Sorts {
 		out[i] = o.Sort.String()

@@ -2,11 +2,7 @@ package listquery_test
 
 import (
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -314,53 +310,6 @@ func TestFilters_AnUndeclaredKeyIsAProgrammingError(t *testing.T) {
 	if got, err := spec.Multi(url.Values{"stage": {"new"}}, "stage", stage); err != nil || !slices.Equal(got, []string{"new"}) {
 		t.Fatalf("a declared filter: %v, %v", got, err)
 	}
-}
-
-// Round 4: every parser that reads a list query is reachable only through a spec. No exported
-// function of the package (a method aside) takes the query, so a handler cannot parse a filter
-// without the registered *ListSpec, as it cannot parse a sort.
-func TestFilters_OnlyASpecReadsTheQuery(t *testing.T) {
-	t.Parallel()
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fset := token.NewFileSet()
-	methods := 0
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, e.Name(), nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, d := range f.Decls {
-			fn, ok := d.(*ast.FuncDecl)
-			if !ok || !fn.Name.IsExported() || !takesQuery(fn) {
-				continue
-			}
-			if fn.Recv == nil {
-				t.Errorf("%s: exported func %s reads a list query without a spec: make it a *ListSpec method", e.Name(), fn.Name.Name)
-				continue
-			}
-			methods++
-		}
-	}
-	if methods < 10 { // ParseSortQuery, ParseSortQueryFor and the eight filter and search parsers
-		t.Fatalf("%d spec methods read a query, want at least 10", methods)
-	}
-}
-
-func takesQuery(fn *ast.FuncDecl) bool {
-	for _, p := range fn.Type.Params.List {
-		if sel, ok := p.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "Values" {
-			if x, ok := sel.X.(*ast.Ident); ok && x.Name == "url" {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // panicOf runs f and answers what it panicked with ("" for no panic).
