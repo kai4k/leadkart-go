@@ -30,6 +30,13 @@ func TestMfaBodies_RedactInEveryPrinterButNotOnTheWire(t *testing.T) {
 		{"ports.MfaCodeOnlyRequest", ports.MfaCodeOnlyRequest{Code: code}, code},
 		{"ports.MfaEnrolmentConfirmationResponse", ports.MfaEnrolmentConfirmationResponse{RecoveryCodes: []string{code}}, code},
 		{"ports.RecoveryCodesResponse", ports.RecoveryCodesResponse{RecoveryCodes: []string{code}}, code},
+		// round 3, M-B: the challenge and company-choice tokens
+		{"ports.MfaChallengeProblem", ports.MfaChallengeProblem{MfaToken: token}, token},
+		{"ports.MfaTokenRequest", ports.MfaTokenRequest{MfaToken: token}, token},
+		{"ports.CompanyChoiceDto", ports.CompanyChoiceDto{CompanyChoiceToken: token}, token},
+		{"ports.CompanyChoiceRequiredProblem", ports.CompanyChoiceRequiredProblem{CompanyChoiceToken: token}, token},
+		{"ports.CompanyChoiceListRequest", ports.CompanyChoiceListRequest{CompanyChoiceToken: token}, token},
+		{"ports.CompanyChoiceRequest", ports.CompanyChoiceRequest{CompanyChoiceToken: token}, token},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

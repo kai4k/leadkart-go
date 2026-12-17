@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -787,5 +788,18 @@ func TestConfig_DevMfaKeyRefusedInEveryBase64Encoding(t *testing.T) {
 				t.Errorf("the dev key as %s base64 in %s: %v, want an MfaKeys refusal", name, env, err)
 			}
 		}
+	}
+}
+
+// Round 3, M-B: the raw keyring string is a secret like the signing and lockout keys: it carries the
+// `secret` tag of the repo's convention.
+func TestIdentityConfig_MfaKeysCarriesTheSecretTag(t *testing.T) {
+	t.Parallel()
+	f, ok := reflect.TypeFor[config.IdentityConfig]().FieldByName("MfaKeys")
+	if !ok {
+		t.Fatal("IdentityConfig has no MfaKeys")
+	}
+	if got := f.Tag.Get("secret"); got != "strong" {
+		t.Fatalf(`MfaKeys secret tag = %q, want "strong" (as LockoutKey and the signing keys)`, got)
 	}
 }

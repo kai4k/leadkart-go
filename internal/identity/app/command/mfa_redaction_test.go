@@ -29,6 +29,13 @@ func TestMfaCommandValues_RedactInEveryPrinter(t *testing.T) {
 		{"command.MfaLoginCommand", command.MfaLoginCommand{Token: token, Code: code}},
 		{"command.MeMfaEnrolmentConfirmCommand", command.MeMfaEnrolmentConfirmCommand{Code: code}},
 		{"command.StepUpCommand", command.StepUpCommand{Code: code}},
+		// round 3, M-B: the challenge and company-choice tokens (a challenge token is a 5-minute credential
+		// that a valid code turns into a session)
+		{"command.MfaChallenge", command.MfaChallenge{Token: token}},
+		{"command.MfaRequiredError", &command.MfaRequiredError{Challenge: command.MfaChallenge{Token: token}}},
+		{"command.CompanyChoice", command.CompanyChoice{Token: token}},
+		{"command.CompanyChoiceRequiredError", &command.CompanyChoiceRequiredError{Choice: command.CompanyChoice{Token: token}}},
+		{"command.ChooseCompanyCommand", command.ChooseCompanyCommand{Token: token}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

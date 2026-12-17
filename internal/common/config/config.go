@@ -87,7 +87,7 @@ type IdentityConfig struct {
 	// recovery codes; every key opens and verifies what it made, so a rotation puts a new key in front and
 	// keeps the old one until nothing it made is live. REQUIRED in production. Generate a key with
 	// `openssl rand -base64 32`.
-	MfaKeys string `koanf:"mfa_keys"`
+	MfaKeys string `koanf:"mfa_keys" secret:"strong"`
 
 	// StaffMfa is "required" (every staff member signs in with a second factor, enrolling at sign-in if
 	// they have none) or "optional" (only the enrolled are asked; the dev stack and the Go e2e harness).

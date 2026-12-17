@@ -62,3 +62,63 @@ func (r RecoveryCodesResponse) GoString() string { return r.String() }
 
 // Format prints [RecoveryCodesResponse.String] for every verb.
 func (r RecoveryCodesResponse) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, r.String()) }
+
+// Round 3, M-B: the bodies carrying a challenge or company-choice token.
+
+// String names the body, never its token.
+func (MfaChallengeProblem) String() string { return "ports.MfaChallengeProblem{token:[REDACTED]}" }
+
+// GoString is [MfaChallengeProblem.String].
+func (r MfaChallengeProblem) GoString() string { return r.String() }
+
+// Format prints [MfaChallengeProblem.String] for every verb.
+func (r MfaChallengeProblem) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, r.String()) }
+
+// String names the body, never its token.
+func (MfaTokenRequest) String() string { return "ports.MfaTokenRequest{token:[REDACTED]}" }
+
+// GoString is [MfaTokenRequest.String].
+func (r MfaTokenRequest) GoString() string { return r.String() }
+
+// Format prints [MfaTokenRequest.String] for every verb.
+func (r MfaTokenRequest) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, r.String()) }
+
+// String names the body, never its token.
+func (CompanyChoiceDto) String() string { return "ports.CompanyChoiceDto{token:[REDACTED]}" }
+
+// GoString is [CompanyChoiceDto.String].
+func (r CompanyChoiceDto) GoString() string { return r.String() }
+
+// Format prints [CompanyChoiceDto.String] for every verb.
+func (r CompanyChoiceDto) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, r.String()) }
+
+// String names the body, never its token.
+func (CompanyChoiceRequiredProblem) String() string {
+	return "ports.CompanyChoiceRequiredProblem{token:[REDACTED]}"
+}
+
+// GoString is [CompanyChoiceRequiredProblem.String].
+func (r CompanyChoiceRequiredProblem) GoString() string { return r.String() }
+
+// Format prints [CompanyChoiceRequiredProblem.String] for every verb.
+func (r CompanyChoiceRequiredProblem) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, r.String()) }
+
+// String names the body, never its token.
+func (CompanyChoiceListRequest) String() string {
+	return "ports.CompanyChoiceListRequest{token:[REDACTED]}"
+}
+
+// GoString is [CompanyChoiceListRequest.String].
+func (r CompanyChoiceListRequest) GoString() string { return r.String() }
+
+// Format prints [CompanyChoiceListRequest.String] for every verb.
+func (r CompanyChoiceListRequest) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, r.String()) }
+
+// String names the body, never its token.
+func (CompanyChoiceRequest) String() string { return "ports.CompanyChoiceRequest{token:[REDACTED]}" }
+
+// GoString is [CompanyChoiceRequest.String].
+func (r CompanyChoiceRequest) GoString() string { return r.String() }
+
+// Format prints [CompanyChoiceRequest.String] for every verb.
+func (r CompanyChoiceRequest) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, r.String()) }
