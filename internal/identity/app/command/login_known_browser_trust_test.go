@@ -62,7 +62,9 @@ func TestKnownBrowser_TokensMintedBeforeAResetGiveNothingAfterIt(t *testing.T) {
 	rig.handler = rig.handler.WithDeviceCounts(devices)
 	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
-	_ = rig.tenants.Add(t.Context(), tn)
+	if err := rig.tenants.Add(t.Context(), tn); err != nil {
+		t.Fatal(err)
+	}
 	m := activeMembership(t, p, tn)
 	seedLoginCandidate(t, rig, p, m, "old-password-1")
 	settleLogin(t, rig, m)
@@ -78,9 +80,11 @@ func TestKnownBrowser_TokensMintedBeforeAResetGiveNothingAfterIt(t *testing.T) {
 		t.Fatalf("%d trust rows after three sign-ins, want 3 (the settled own password is trusted)", devices.TrustRows())
 	}
 	admin := newUUIDPerson(t)
-	_ = rig.logins.UpdateByID(t.Context(), login.OwnerOf(m), func(l *login.Login) (bool, error) {
+	if err := rig.logins.UpdateByID(t.Context(), login.OwnerOf(m), func(l *login.Login) (bool, error) {
 		return true, l.ResetPasswordByAdmin(hashOf(t, "new-temp-password-9"), admin.ID(), testNow.Add(24*time.Hour), testNow)
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	devices.ClearLogin(m.ID())
 	for i, tok := range toks {
 		for j := range person.MaxFailedLogins - 1 {
@@ -102,7 +106,9 @@ func TestKnownBrowser_ATemporaryPasswordSessionTrustsNothing(t *testing.T) {
 	rig.handler = rig.handler.WithDeviceCounts(devices)
 	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
-	_ = rig.tenants.Add(t.Context(), tn)
+	if err := rig.tenants.Add(t.Context(), tn); err != nil {
+		t.Fatal(err)
+	}
 	m := activeMembership(t, p, tn)
 	seedLoginCandidate(t, rig, p, m, "x")
 	seedTemporaryPasswordSettled(t, rig, m, "temp-password-1")
@@ -131,7 +137,9 @@ func TestKnownBrowser_APasswordChangeEndsTheTrust(t *testing.T) {
 	rig.handler = rig.handler.WithDeviceCounts(devices)
 	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
-	_ = rig.tenants.Add(t.Context(), tn)
+	if err := rig.tenants.Add(t.Context(), tn); err != nil {
+		t.Fatal(err)
+	}
 	m := activeMembership(t, p, tn)
 	seedLoginCandidate(t, rig, p, m, "first-password-1")
 	settleLogin(t, rig, m)
@@ -192,7 +200,9 @@ func TestKnownBrowser_APlainKnownBrowsersSuccessLeavesTheStrangersCount(t *testi
 	rig.handler = rig.handler.WithDeviceCounts(logintest.NewFakeDeviceCounts())
 	p := newTestPerson(t)
 	tn := newTenantWithSlug(t, "acme")
-	_ = rig.tenants.Add(t.Context(), tn)
+	if err := rig.tenants.Add(t.Context(), tn); err != nil {
+		t.Fatal(err)
+	}
 	m := activeMembership(t, p, tn)
 	seedLoginCandidate(t, rig, p, m, "owner-password-1")
 	settleLogin(t, rig, m)

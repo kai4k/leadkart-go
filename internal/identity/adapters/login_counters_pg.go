@@ -24,6 +24,10 @@ import (
 // too, and a key reused as-is across purposes is a different protocol per use.
 const phantomKeyLabel = "leadkart/identity/login-phantom-failures/v1"
 
+// This file holds the two anonymous login-path counters, neither with a tenant column and both reached only
+// through the sign-in under the platform scope: the phantom counter of an address with no usable account
+// ([PhantomLockoutRepository]) and the known browsers' trust and counters ([DeviceCountRepository]).
+
 // PhantomLockoutRepository is the Postgres-backed command.PhantomFailureCounter: the
 // failed-login counter for addresses with no usable account (unknown,
 // deactivated), with the same thresholds and the same atomic
@@ -263,9 +267,8 @@ func (c deviceCounter) UpdateByIDOnAcceptedElsewhere(ctx context.Context, id mem
 }
 
 // AddLockEvents satisfies [login.AttemptCounter]: a known browser's lock is its own, announced to no
-// one (the login's lock notice is about the address).
+// one (the login's lock notice is about the address), so it writes nothing.
 func (deviceCounter) AddLockEvents(context.Context, map[membership.ID]person.LockoutOutcome, time.Time) error {
-	// Runs no statement, so there is no parent transaction to join (no runInTx, no TxFromContext).
 	return nil
 }
 

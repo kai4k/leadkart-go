@@ -112,15 +112,18 @@ func epochsOf(cs []signin.Candidate) map[membership.ID]time.Time {
 	return out
 }
 
-// loginEpochs reads the password epoch of each login of ids, in the caller's reads (no lock).
-func (h LoginHandler) loginEpochs(ctx context.Context, ids []membership.ID) (map[membership.ID]time.Time, error) {
+// loginEpochs reads, in one query, the password epoch of each login of ids that p holds (no lock): the
+// second step and the step-up know the person, not the candidates the sign-in resolved.
+func (h LoginHandler) loginEpochs(ctx context.Context, p *person.Person, ids []membership.ID) (map[membership.ID]time.Time, error) {
+	_, candidates, err := h.authRouter.ResolveByEmail(ctx, p.Email())
+	if err != nil {
+		return nil, fmt.Errorf("login: read the logins: %w", err)
+	}
 	out := make(map[membership.ID]time.Time, len(ids))
-	for _, id := range ids {
-		l, err := h.logins.GetByID(ctx, id)
-		if err != nil {
-			return nil, fmt.Errorf("login: read the login: %w", err)
+	for _, c := range candidates {
+		if slices.Contains(ids, c.Company.MembershipID) {
+			out[c.Company.MembershipID] = c.PasswordSetAt
 		}
-		out[id] = l.PasswordSetAt()
 	}
 	return out, nil
 }
@@ -215,7 +218,7 @@ func (h LoginHandler) counterOfChallenge(ctx context.Context, c jwt.MfaChallenge
 	if d == nil || !h.jwt.MfaChallengeDevice(c, d.digest) {
 		return nil, ErrMfaChallengeExpired
 	}
-	epochs, err := h.loginEpochs(ctx, ids)
+	epochs, err := h.loginEpochs(ctx, p, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +289,7 @@ func (h LoginHandler) signedInCounter(ctx context.Context, s SignedInSession) (l
 	if d == nil {
 		return h.logins, nil
 	}
-	epochs, err := h.loginEpochs(ctx, []membership.ID{s.LoginID})
+	epochs, err := h.loginEpochs(ctx, p, []membership.ID{s.LoginID})
 	if err != nil {
 		return nil, err
 	}

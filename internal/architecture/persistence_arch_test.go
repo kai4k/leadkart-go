@@ -1002,6 +1002,8 @@ func joinsParentTx(name string) bool {
 
 // The UoW-join check reads code, not comments: a comment that names the join helper satisfies nothing, a
 // call does, and a body with no call has nothing to join.
+//
+// arch-test:no-negative-fixture (the planted shapes are the table's own cases, parsed in-file)
 func TestArch_AdaptersJoinParentUoW_ReadsCodeNotComments(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
