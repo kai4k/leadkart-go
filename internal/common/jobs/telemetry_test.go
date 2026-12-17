@@ -2,10 +2,12 @@ package jobs
 
 import (
 	"errors"
+	"io"
 	"log/slog"
 	"strings"
 	"testing"
 
+	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -63,5 +65,18 @@ func TestJobsErrorHandler_CountsDiscardOnLastAttempt(t *testing.T) {
 	if !strings.Contains(logs, "job_id=41") || !strings.Contains(logs, "kind=purchase.saga_retry") ||
 		!strings.Contains(logs, "job_id=42") || !strings.Contains(logs, "kind=inventory.rescan") {
 		t.Fatalf("the discard lines must name the job id and kind:\n%s", logs)
+	}
+}
+
+// Round 3, N-2: the River configuration NewClient builds the client from installs the counting error handler (without it a failing job is
+// never counted and the discard alert is blind).
+func TestNewClient_InstallsTheCountingErrorHandler(t *testing.T) {
+	t.Parallel()
+	rcfg, err := riverConfig(Config{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Workers: river.NewWorkers()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rcfg.ErrorHandler.(*errorHandler); !ok {
+		t.Fatalf("the client's ErrorHandler is %T, want the counting *errorHandler", rcfg.ErrorHandler)
 	}
 }

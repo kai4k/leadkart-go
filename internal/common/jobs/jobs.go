@@ -137,6 +137,21 @@ func NewClient(cfg Config) (*Client, error) {
 	if cfg.Workers == nil {
 		return nil, errors.New("jobs: Workers required (call river.NewWorkers + AddWorker before NewClient)")
 	}
+	rcfg, err := riverConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	c, err := river.NewClient(riverpgxv5.New(cfg.Pool), rcfg)
+	if err != nil {
+		return nil, fmt.Errorf("jobs: river.NewClient: %w", err)
+	}
+	return c, nil
+}
+
+// riverConfig is the River configuration NewClient builds the client from: the queues (one default queue of ten
+// workers unless given), the workers and periodic jobs, the logger, and the error handler that counts failed
+// attempts and discards ([FailedCounterName], [DiscardedCounterName]); a test reads the installed handler here.
+func riverConfig(cfg Config) (*river.Config, error) {
 	queues := cfg.Queues
 	if queues == nil {
 		queues = map[string]river.QueueConfig{
@@ -147,17 +162,11 @@ func NewClient(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	rcfg := &river.Config{
+	return &river.Config{
 		Queues:       queues,
 		Workers:      cfg.Workers,
 		PeriodicJobs: cfg.PeriodicJobs,
 		Logger:       cfg.Logger,
-		// Counts failed attempts and discards ([FailedCounterName], [DiscardedCounterName]).
 		ErrorHandler: errHandler,
-	}
-	c, err := river.NewClient(riverpgxv5.New(cfg.Pool), rcfg)
-	if err != nil {
-		return nil, fmt.Errorf("jobs: river.NewClient: %w", err)
-	}
-	return c, nil
+	}, nil
 }
