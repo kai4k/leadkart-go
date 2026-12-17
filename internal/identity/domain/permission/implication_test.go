@@ -48,7 +48,7 @@ func TestImpliedByTenantAdmin(t *testing.T) {
 		{p.Meta.TenantAdmin, false},
 		{p.Platform.TenantsView, false}, {p.Platform.UsersManage, false}, {p.Platform.RolesManage, false},
 		{p.Platform.ImpersonationManage, false}, {p.Platform.TenantsOwnership, false},
-		{p.PlatformUnverifiedContacts.Manage, false}, {p.PlatformLeadCredits.Topup, false},
+		{p.PlatformUnverifiedContacts.Manage, false}, {p.PlatformLeadEntitlements.Manage, false},
 		{p.Tenants.Suspend, false}, {p.Tenants.Activate, false},
 		{"not.a.permission", false}, {"", false},
 	}
@@ -123,7 +123,7 @@ func TestIsPlatformReserved(t *testing.T) {
 	p := permission.IdentityPermissions
 	for name, want := range map[string]bool{
 		p.Meta.TenantAdmin: true, p.Platform.TenantsManage: true, p.Tenants.Suspend: true,
-		p.PlatformLeadCredits.Topup: true, p.Platform.ImpersonationManage: true, p.Platform.TenantsOwnership: true,
+		p.PlatformLeadEntitlements.Manage: true, p.Platform.ImpersonationManage: true, p.Platform.TenantsOwnership: true,
 		p.Users.View: false, p.Crm.Leads.Read: false, "not.a.permission": false, "": false,
 	} {
 		if got := permission.IsPlatformReserved(name); got != want {

@@ -26,12 +26,11 @@ type Commands struct {
 	VerifyUnverifiedContact command.VerifyUnverifiedContactHandler
 	RejectUnverifiedContact command.RejectUnverifiedContactHandler
 	PurchaseLead            command.PurchaseLeadHandler
-	TopupLeadCredits        command.TopupLeadCreditsHandler
 }
 
 // Queries aggregates the Platform read-side query handlers.
 type Queries struct {
 	ListUnverifiedContacts query.ListUnverifiedContactsHandler
 	BrowseMarketplace      query.BrowseMarketplaceHandler
-	GetLeadCreditBalance   query.GetLeadCreditBalanceHandler
+	GetLeadAccount         query.GetLeadAccountHandler
 }

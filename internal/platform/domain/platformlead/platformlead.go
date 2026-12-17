@@ -310,7 +310,7 @@ func (l *PlatformLead) CreatedAt() time.Time { return l.createdAt }
 // pricing service) and the tier's default sale limit (for the coalesce).
 //
 // The new LeadPurchase is appended to pendingPurchases for the repository to
-// INSERT; the LeadCredit debit happens on a sibling aggregate in the same UoW
+// INSERT; the LeadAccount charge happens on a sibling aggregate in the same UoW
 // tx. The buyer set must have been hydrated under a row lock (the repo's
 // UpdateByID locks the lead) so the count check is race-free.
 func (l *PlatformLead) RecordPurchase(
@@ -330,8 +330,8 @@ func (l *PlatformLead) RecordPurchase(
 	if err := validateUUID("purchasingMembershipID", purchasingMembershipID.String()); err != nil {
 		return err
 	}
-	if amountPaisa <= 0 {
-		return fmt.Errorf("%w: amountPaisa must be positive (got %d)", ErrInvalid, amountPaisa)
+	if amountPaisa < 0 {
+		return fmt.Errorf("%w: amountPaisa must not be negative (got %d)", ErrInvalid, amountPaisa)
 	}
 	if tierDefaultLimit <= 0 {
 		return fmt.Errorf("%w: tierDefaultLimit must be positive (got %d)", ErrInvalid, tierDefaultLimit)

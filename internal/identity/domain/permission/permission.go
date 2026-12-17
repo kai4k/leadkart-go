@@ -134,7 +134,7 @@ type crmPermissions struct {
 type crmCustomersPermissions struct{ Import string }
 
 // platformUnverifiedContactsPermissions, platformMarketplacePermissions,
-// and platformLeadCreditsPermissions cover the Platform bounded context
+// cover the Platform bounded context
 // surface added in ADR 0059. The Platform module ports gate on these
 // strings via authn.RequirePermission / RequireAnyPermission.
 type platformUnverifiedContactsPermissions struct{ Manage string }
@@ -157,7 +157,6 @@ type platformMarketplaceCataloguePermissions struct{ Manage string }
 
 // crmDistributionRulesPermissions gates a company's lead distribution rules.
 type crmDistributionRulesPermissions struct{ Manage string }
-type platformLeadCreditsPermissions struct{ Topup string }
 
 // inventoryCatalogPermissions cover Product master reads + writes
 // (name, SKU, dosage form, pack size, HSN, gst_rate_bps, is_active,
@@ -372,7 +371,6 @@ var IdentityPermissions = struct {
 	Marketplace                  marketplacePermissions
 	PlatformLeadEntitlements     platformLeadEntitlementsPermissions
 	PlatformMarketplaceCatalogue platformMarketplaceCataloguePermissions
-	PlatformLeadCredits          platformLeadCreditsPermissions
 
 	// Inventory bounded context (ADR 0061) — Product / Batch /
 	// StockMovement aggregates per BRD §6.5.
@@ -471,9 +469,6 @@ var IdentityPermissions = struct {
 	},
 	PlatformLeadEntitlements:     platformLeadEntitlementsPermissions{Manage: "platform.lead_entitlements.manage"},
 	PlatformMarketplaceCatalogue: platformMarketplaceCataloguePermissions{Manage: "platform.marketplace_catalogue.manage"},
-	PlatformLeadCredits: platformLeadCreditsPermissions{
-		Topup: "platform.lead_credits.topup",
-	},
 	Inventory: inventoryPermissions{
 		Catalog: inventoryCatalogPermissions{
 			Read:   "inventory.catalog.read",
@@ -615,7 +610,6 @@ func allNames() []string {
 		p.PlatformUnverifiedContacts.Manage,
 		p.Marketplace.Leads.Browse, p.Marketplace.Leads.Purchase, p.Marketplace.Purchases.Read, p.Marketplace.Wallet.Read,
 		p.PlatformLeadEntitlements.Manage, p.PlatformMarketplaceCatalogue.Manage,
-		p.PlatformLeadCredits.Topup,
 
 		// Inventory bounded context (ADR 0061).
 		p.Inventory.Catalog.Read, p.Inventory.Catalog.Manage, p.Inventory.Catalog.Import,

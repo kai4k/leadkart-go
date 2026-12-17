@@ -198,7 +198,7 @@ func TestCatalogue_MarketplaceNames(t *testing.T) {
 			t.Errorf("%s must be a known permission", n)
 		}
 	}
-	for _, n := range []string{"platform.marketplace.browse", "platform.marketplace.purchase", "platform.lead_credits.read"} {
+	for _, n := range []string{"platform.marketplace.browse", "platform.marketplace.purchase", "platform.lead_credits.read", "platform.lead_credits.topup"} {
 		if permission.IsKnown(n) {
 			t.Errorf("%s must be retired", n)
 		}

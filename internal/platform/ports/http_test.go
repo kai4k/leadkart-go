@@ -20,7 +20,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/app"
 	"github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
-	"github.com/leadkart/leadkart-go/internal/platform/domain/leadcredit"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount/leadaccounttest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadform"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
@@ -103,14 +104,14 @@ func tenantClaims(perms []string) *jwt.Claims {
 
 // buildApp wires a platform Application over in-memory fakes — enough to
 // exercise the HTTP layer's wire shapes and middleware composition.
-func buildApp(t *testing.T) (app.Application, *platformtest.FakeUnverifiedContactRepository, *platformtest.FakeLeadCreditRepository) {
+func buildApp(t *testing.T) (app.Application, *platformtest.FakeUnverifiedContactRepository, *platformtest.FakeLeadAccountRepository) {
 	t.Helper()
 	contacts := platformtest.NewFakeUnverifiedContactRepository()
 	leads := platformtest.NewFakePlatformLeadRepository()
-	credits := platformtest.NewFakeLeadCreditRepository()
+	accounts := platformtest.NewFakeLeadAccountRepository()
 	outbox := platformtest.NewFakeOutbox()
 	calls := platformtest.NewFakeVerificationCallRepository()
-	uow := platformtest.NewFakeUnitOfWork(credits, leads)
+	uow := platformtest.NewFakeUnitOfWork(accounts, leads)
 	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
 
 	return app.Application{
@@ -119,14 +120,13 @@ func buildApp(t *testing.T) (app.Application, *platformtest.FakeUnverifiedContac
 			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
 			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
-			PurchaseLead:            command.NewPurchaseLeadHandler(uow, leads, credits, platformtest.NewFakeTierReader(), outbox, now, func() string { return ids.NewV7().String() }),
-			TopupLeadCredits:        command.NewTopupLeadCreditsHandler(uow, credits, now),
+			PurchaseLead:            command.NewPurchaseLeadHandler(uow, leads, accounts, platformtest.NewFakeTierReader(), outbox, now, func() string { return ids.NewV7().String() }),
 		},
 		Queries: app.Queries{
-			BrowseMarketplace:    query.NewBrowseMarketplaceHandler(leads),
-			GetLeadCreditBalance: query.NewGetLeadCreditBalanceHandler(credits),
+			BrowseMarketplace: query.NewBrowseMarketplaceHandler(leads),
+			GetLeadAccount:    query.NewGetLeadAccountHandler(accounts, now),
 		},
-	}, contacts, credits
+	}, contacts, accounts
 }
 
 func wireMux(t *testing.T, claims *jwt.Claims, a app.Application) *http.ServeMux {
@@ -222,60 +222,6 @@ func TestHandleListUnverifiedContacts_Tenant_Refused(t *testing.T) {
 	}
 }
 
-// TestHandleTopupLeadCredits_Tenant_Refused — C5: a tenant can't top up even
-// with the topup permission; RequirePlatform is the load-bearing gate.
-func TestHandleTopupLeadCredits_Tenant_Refused(t *testing.T) {
-	t.Parallel()
-
-	claims := tenantClaims([]string{permission.IdentityPermissions.PlatformLeadCredits.Topup})
-	a, _, _ := buildApp(t)
-	mux := wireMux(t, claims, a)
-
-	body := ports.TopupLeadCreditsRequest{
-		TenantID: ids.NewV7().String(),
-		Delta:    100,
-		Reason:   "test",
-	}
-	rec := doRequest(t, mux, "POST", "/api/v1/platform/lead-credits/topup", body)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403, got %d body=%s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestHandleTopupLeadCredits_Platform_OK — happy path for a Platform operator.
-func TestHandleTopupLeadCredits_Platform_OK(t *testing.T) {
-	t.Parallel()
-
-	claims := platformClaims([]string{permission.IdentityPermissions.PlatformLeadCredits.Topup})
-	a, _, credits := buildApp(t)
-	mux := wireMux(t, claims, a)
-
-	tenantID := ids.NewV7().String()
-	body := ports.TopupLeadCreditsRequest{
-		TenantID: tenantID,
-		Delta:    250,
-		Reason:   "Q3 marketing budget",
-	}
-	rec := doRequest(t, mux, "POST", "/api/v1/platform/lead-credits/topup", body)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status=%d body=%s want 200", rec.Code, rec.Body.String())
-	}
-	var out ports.TopupLeadCreditsResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if out.NewBalance != 250 {
-		t.Errorf("NewBalance=%d want 250", out.NewBalance)
-	}
-	c, err := credits.GetByTenant(t.Context(), leadcredit.TenantID(tenantID))
-	if err != nil {
-		t.Fatalf("GetByTenant: %v", err)
-	}
-	if c.Balance() != 250 {
-		t.Errorf("stored Balance=%d want 250", c.Balance())
-	}
-}
-
 // TestHandlePurchaseLead_Tenant_HappyPath — purchase is a tenant action;
 // confirms RequirePlatform is NOT on the purchase route.
 func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
@@ -285,10 +231,10 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 
 	contacts := platformtest.NewFakeUnverifiedContactRepository()
 	leads := platformtest.NewFakePlatformLeadRepository()
-	credits := platformtest.NewFakeLeadCreditRepository()
+	accounts := platformtest.NewFakeLeadAccountRepository()
 	outbox := platformtest.NewFakeOutbox()
 	calls := platformtest.NewFakeVerificationCallRepository()
-	uow := platformtest.NewFakeUnitOfWork(credits, leads)
+	uow := platformtest.NewFakeUnitOfWork(accounts, leads)
 	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
 
 	// Seed a lead and credit balance for the caller's tenant.
@@ -307,17 +253,8 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 		t.Fatalf("seed persist: %v", err)
 	}
 
-	tenantID := leadcredit.TenantID(claims.TenantID)
-	cr, err := leadcredit.NewForTenant(tenantID, now())
-	if err != nil {
-		t.Fatalf("ctor credit: %v", err)
-	}
-	if err := cr.Topup(10, "seed", leadcredit.MembershipID(claims.MembershipID), now()); err != nil {
-		t.Fatalf("topup: %v", err)
-	}
-	if err := credits.Add(t.Context(), cr); err != nil {
-		t.Fatalf("persist credit: %v", err)
-	}
+	n := 10
+	leadaccounttest.SeedComplimentary(t, accounts, leadaccount.TenantID(claims.TenantID), &n, now())
 
 	a := app.Application{
 		Commands: app.Commands{
@@ -325,12 +262,11 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
 			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
-			PurchaseLead:            command.NewPurchaseLeadHandler(uow, leads, credits, platformtest.NewFakeTierReader(), outbox, now, func() string { return ids.NewV7().String() }),
-			TopupLeadCredits:        command.NewTopupLeadCreditsHandler(uow, credits, now),
+			PurchaseLead:            command.NewPurchaseLeadHandler(uow, leads, accounts, platformtest.NewFakeTierReader(), outbox, now, func() string { return ids.NewV7().String() }),
 		},
 		Queries: app.Queries{
-			BrowseMarketplace:    query.NewBrowseMarketplaceHandler(leads),
-			GetLeadCreditBalance: query.NewGetLeadCreditBalanceHandler(credits),
+			BrowseMarketplace: query.NewBrowseMarketplaceHandler(leads),
+			GetLeadAccount:    query.NewGetLeadAccountHandler(accounts, now),
 		},
 	}
 	mux := wireMux(t, claims, a)
@@ -350,9 +286,9 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 	if out.PlatformLeadID != leadID.String() {
 		t.Errorf("PlatformLeadID=%q want %q", out.PlatformLeadID, leadID)
 	}
-	// Server computes the price (first buyer pays the standard tier base).
-	if out.AmountPaisa != 50000 {
-		t.Errorf("AmountPaisa=%d want 50000 (server-computed)", out.AmountPaisa)
+	// Buying is free under the allowance.
+	if out.AmountPaisa != 0 {
+		t.Errorf("AmountPaisa=%d want 0 (free under the allowance)", out.AmountPaisa)
 	}
 }
 
@@ -366,10 +302,10 @@ func TestHandleVerify_AlreadyTerminal_409(t *testing.T) {
 	// Seed a contact already in a terminal state.
 	contacts := platformtest.NewFakeUnverifiedContactRepository()
 	leads := platformtest.NewFakePlatformLeadRepository()
-	credits := platformtest.NewFakeLeadCreditRepository()
+	accounts := platformtest.NewFakeLeadAccountRepository()
 	outbox := platformtest.NewFakeOutbox()
 	calls := platformtest.NewFakeVerificationCallRepository()
-	uow := platformtest.NewFakeUnitOfWork(credits, leads)
+	uow := platformtest.NewFakeUnitOfWork(accounts, leads)
 	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
 
 	form, err := buildSampleForm(t)
@@ -398,12 +334,11 @@ func TestHandleVerify_AlreadyTerminal_409(t *testing.T) {
 			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
 			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
-			PurchaseLead:            command.NewPurchaseLeadHandler(uow, leads, credits, platformtest.NewFakeTierReader(), outbox, now, func() string { return ids.NewV7().String() }),
-			TopupLeadCredits:        command.NewTopupLeadCreditsHandler(uow, credits, now),
+			PurchaseLead:            command.NewPurchaseLeadHandler(uow, leads, accounts, platformtest.NewFakeTierReader(), outbox, now, func() string { return ids.NewV7().String() }),
 		},
 		Queries: app.Queries{
-			BrowseMarketplace:    query.NewBrowseMarketplaceHandler(leads),
-			GetLeadCreditBalance: query.NewGetLeadCreditBalanceHandler(credits),
+			BrowseMarketplace: query.NewBrowseMarketplaceHandler(leads),
+			GetLeadAccount:    query.NewGetLeadAccountHandler(accounts, now),
 		},
 	}
 	mux := wireMux(t, claims, a)

@@ -302,7 +302,6 @@ func TestArch_TenantEntitiesCarryTenantID(t *testing.T) {
 		"passwordpolicy":    true, // value-object policy
 		"impersonation":     true, // platform-issued session
 		"rolehierarchy":     true, // join-table aggregate carries tenant_id via composite FK; struct name differs
-		"leadcredit":        true, // platform-owned credit pool (per ADR 0059)
 		"unverifiedcontact": true, // platform-only acquisition surface
 		"verificationcall":  true, // platform-only call log
 		"platformlead":      true, // platform-owned lead listing (cross-tenant marketplace)

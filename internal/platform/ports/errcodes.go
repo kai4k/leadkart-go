@@ -16,8 +16,6 @@ const (
 	ErrCodeLeadNotFound              = "lead_not_found"
 	ErrCodeLeadSoldOut               = "lead_sold_out"
 	ErrCodeLeadAlreadyPurchased      = "lead_already_purchased"
-	ErrCodeInsufficientCredits       = "insufficient_credits"
-	ErrCodeCreditConflict            = "credit_conflict"
 	ErrCodeInternalError             = "internal_error"
 	ErrCodeMembershipContextRequired = "membership_context_required"
 )

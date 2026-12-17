@@ -30,7 +30,7 @@ var privilegeRevokingMigrations = []string{
 	"20261212090006_inventory_stock_requests_grants.sql", "20261214210002_opening_bill_number_fill.sql",
 	"20261215000002_purchase_credit_applications_kept.sql", "20261217010002_orders_receipts_and_credit_applications_kept.sql",
 	"20261217010007_orders_token_answers.sql", "20261217010011_dispatch_order_records_kept.sql",
-	"20261217010013_orders_receipt_order_effects_kept.sql",
+	"20261217010013_orders_receipt_order_effects_kept.sql", "20261222010001_platform_lead_accounts.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -116,6 +116,9 @@ func TablePrivilegeExceptions() map[string][]string {
 		// existed is recorded once, never changed or deleted (apply credit plan 2 T8).
 		"dispatch.order_reopens":       {"SELECT", "INSERT", "UPDATE"},
 		"dispatch.order_cancellations": {"SELECT", "INSERT"},
+		// A company's lead account is never deleted; its ledger of charges is append-only (marketplace saga plan, Task 3).
+		"platform.lead_accounts":        {"SELECT", "INSERT", "UPDATE"},
+		"platform.lead_account_entries": {"SELECT", "INSERT"},
 	}
 }
 

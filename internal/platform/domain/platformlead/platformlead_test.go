@@ -225,7 +225,6 @@ func TestRecordPurchase_RejectsBadInputs(t *testing.T) {
 		{"non-uuid purchase id", "nope", tenantA, memberA, 50000, tierLimit},
 		{"empty tenant", purchaseP1, "", memberA, 50000, tierLimit},
 		{"empty membership", purchaseP1, tenantA, "", 50000, tierLimit},
-		{"zero amount", purchaseP1, tenantA, memberA, 0, tierLimit},
 		{"negative amount", purchaseP1, tenantA, memberA, -1, tierLimit},
 		{"zero default limit", purchaseP1, tenantA, memberA, 50000, 0},
 	}
@@ -238,6 +237,18 @@ func TestRecordPurchase_RejectsBadInputs(t *testing.T) {
 				t.Errorf("expected ErrInvalid, got %v", err)
 			}
 		})
+	}
+}
+
+// A purchase under a free allowance costs 0 paisa; the buyer row records it.
+func TestRecordPurchase_FreePurchaseRecordsZeroPaisa(t *testing.T) {
+	t.Parallel()
+	l, _ := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, now)
+	if err := l.RecordPurchase(purchaseP1, tenantA, memberA, 0, tierLimit, now.Add(time.Hour)); err != nil {
+		t.Fatalf("a free purchase must record: %v", err)
+	}
+	if !l.HasBuyer(tenantA) {
+		t.Error("buyer not recorded")
 	}
 }
 

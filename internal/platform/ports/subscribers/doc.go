@@ -12,10 +12,12 @@
 // Subscribers in this package:
 //
 //   - [TenantRegisteredIngestor] — handles
-//     [identity.TenantRegisteredV1] by creating a zero-balance
-//     LeadCredit row via [command.InitialiseLeadCreditsHandler].
-//     Closes BRD §6.2 "Consumed: TenantRegistered → initialise lead
-//     credits".
+//     [identity.TenantRegisteredV1] by creating the company's paid, empty
+//     lead account (its display name and slug) via
+//     [command.InitialiseLeadAccountHandler].
+//   - [TenantProfileUpdatedIngestor] — handles
+//     [identity.TenantProfileUpdatedV1] by renaming the account via
+//     [command.RenameLeadAccountHandler].
 //
 // Failure modes follow the Watermill canon documented on the CRM-side
 // [crm/ports/subscribers] package: JSON decode failure + command
@@ -26,6 +28,5 @@
 // IDEMPOTENCY: every subscriber here is idempotent. Either the
 // router-level [messaging.IdempotentReceiver] (envelope-ID dedup) or a
 // natural-key precheck inside the command (e.g.
-// [leadcredit.Repository.GetByTenant] returning a non-ErrNotFound
-// result) short-circuits replays to a no-op ACK.
+// [leadaccount.Repository.Add] answering ErrExists) short-circuits replays to a no-op ACK.
 package subscribers

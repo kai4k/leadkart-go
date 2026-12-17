@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/platform/domain/leadcredit"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 )
 
@@ -17,7 +17,7 @@ type MarketplaceLister interface {
 	ListForMarketplace(ctx context.Context, filter platformlead.MarketplaceFilter, cursor pagination.Cursor, pageSize int) ([]*platformlead.PlatformLead, error)
 }
 
-// LeadCreditLoader loads a company's lead-credit row.
-type LeadCreditLoader interface {
-	GetByTenant(ctx context.Context, tenantID leadcredit.TenantID) (*leadcredit.LeadCredit, error)
+// LeadAccountLoader loads a company's lead account.
+type LeadAccountLoader interface {
+	GetByTenant(ctx context.Context, tenantID leadaccount.TenantID) (*leadaccount.LeadAccount, error)
 }

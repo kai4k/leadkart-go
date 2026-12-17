@@ -7,7 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/platform/domain/leadcredit"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/integrationevents"
 )
 
@@ -17,7 +17,7 @@ func TestTenantScopedEvents_TenantIDIsUUIDOnTheWire(t *testing.T) {
 	tid := uuid.New()
 	for name, ev := range map[string]integrationevents.TenantScoped{
 		"lead_purchased":       integrationevents.LeadPurchasedV1{TenantIDClaim: tid},
-		"lead_credit_adjusted": integrationevents.LeadCreditAdjustedV1{TenantIDClaim: tid},
+		"lead_entitlement_set": integrationevents.LeadEntitlementSetV1{TenantIDClaim: tid},
 	} {
 		require.Equal(t, tid, ev.TenantID(), name)
 		raw, err := json.Marshal(ev)
@@ -28,13 +28,13 @@ func TestTenantScopedEvents_TenantIDIsUUIDOnTheWire(t *testing.T) {
 	}
 }
 
-func TestFromDomainEvent_LeadCreditCarriesTheTenantAsUUID(t *testing.T) {
+func TestFromDomainEvent_EntitlementSetCarriesTheTenantAsUUID(t *testing.T) {
 	t.Parallel()
 	tid := uuid.New()
-	got, err := integrationevents.FromDomainEvent(leadcredit.AdjustedEvent{TenantID: leadcredit.TenantID(tid.String())})
+	got, err := integrationevents.FromDomainEvent(leadaccount.EntitlementSetEvent{TenantID: leadaccount.TenantID(tid.String())})
 	require.NoError(t, err)
-	require.Equal(t, tid, got.(integrationevents.LeadCreditAdjustedV1).TenantID())
+	require.Equal(t, tid, got.(integrationevents.LeadEntitlementSetV1).TenantID())
 
-	_, err = integrationevents.FromDomainEvent(leadcredit.AdjustedEvent{TenantID: "not-a-uuid"})
+	_, err = integrationevents.FromDomainEvent(leadaccount.EntitlementSetEvent{TenantID: "not-a-uuid"})
 	require.ErrorIs(t, err, integrationevents.ErrInvalidTenant)
 }

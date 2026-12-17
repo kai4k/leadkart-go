@@ -16,7 +16,7 @@ var platformReserved = func() map[string]struct{} {
 		p.Platform.RolesView, p.Platform.RolesManage, p.Platform.ImpersonationManage, p.Platform.TenantsOwnership,
 		p.Platform.AuditView,
 		p.PlatformUnverifiedContacts.Manage,
-		p.PlatformLeadCredits.Topup, p.PlatformLeadEntitlements.Manage, p.PlatformMarketplaceCatalogue.Manage,
+		p.PlatformLeadEntitlements.Manage, p.PlatformMarketplaceCatalogue.Manage,
 		p.Tenants.Suspend, p.Tenants.Activate,
 	}
 	m := make(map[string]struct{}, len(names))

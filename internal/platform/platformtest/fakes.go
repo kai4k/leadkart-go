@@ -12,7 +12,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
-	"github.com/leadkart/leadkart-go/internal/platform/domain/leadcredit/leadcredittest"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount/leadaccounttest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead/platformleadtest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact/unverifiedcontacttest"
@@ -49,13 +49,13 @@ func NewFakePlatformLeadRepository() *FakePlatformLeadRepository {
 	return platformleadtest.NewFakeRepository()
 }
 
-// FakeLeadCreditRepository aliases the canonical
-// [leadcredittest.FakeRepository].
-type FakeLeadCreditRepository = leadcredittest.FakeRepository
+// FakeLeadAccountRepository aliases the canonical
+// [leadaccounttest.FakeRepository].
+type FakeLeadAccountRepository = leadaccounttest.FakeRepository
 
-// NewFakeLeadCreditRepository forwards to the canonical constructor.
-func NewFakeLeadCreditRepository() *FakeLeadCreditRepository {
-	return leadcredittest.NewFakeRepository()
+// NewFakeLeadAccountRepository forwards to the canonical constructor.
+func NewFakeLeadAccountRepository() *FakeLeadAccountRepository {
+	return leadaccounttest.NewFakeRepository()
 }
 
 // ----- FakeUnitOfWork -------------------------------------------------------
@@ -68,7 +68,7 @@ func NewFakeLeadCreditRepository() *FakeLeadCreditRepository {
 //
 // Usage:
 //
-//	credits := platformtest.NewFakeLeadCreditRepository()
+//	accounts := platformtest.NewFakeLeadAccountRepository()
 //	leads   := platformtest.NewFakePlatformLeadRepository()
 //	uow := platformtest.NewFakeUnitOfWork(credits, leads)
 //
@@ -162,7 +162,7 @@ func (f *FakeOutbox) Reset() {
 
 var (
 	_ pg.UnitOfWork     = (*FakeUnitOfWork)(nil)
-	_ TransactionalFake = (*FakeLeadCreditRepository)(nil)
+	_ TransactionalFake = (*FakeLeadAccountRepository)(nil)
 	_ TransactionalFake = (*FakePlatformLeadRepository)(nil)
 	_ TransactionalFake = (*FakeUnverifiedContactRepository)(nil)
 )

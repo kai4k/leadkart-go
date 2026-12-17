@@ -14,7 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/app"
 	"github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
-	"github.com/leadkart/leadkart-go/internal/platform/domain/leadcredit"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
@@ -144,13 +144,8 @@ func handlePurchaseLead(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, command.ErrLeadAlreadyPurchased):
 			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeLeadAlreadyPurchased, "tenant already purchased this lead")
 			return
-		case errors.Is(err, command.ErrInsufficientCredits):
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInsufficientCredits,
-				"tenant has insufficient lead credits")
-			return
-		case errors.Is(err, leadcredit.ErrConflict):
-			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeCreditConflict,
-				"credit row update conflict; retry")
+		case leadaccount.CodeOf(err) != "":
+			httpanswer.WriteProblem(w, http.StatusConflict, leadaccount.CodeOf(err), "this company cannot buy leads now")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "purchase lead failed", "err", err)

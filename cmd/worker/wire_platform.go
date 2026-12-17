@@ -9,13 +9,14 @@ import (
 	platformsubscribers "github.com/leadkart/leadkart-go/internal/platform/ports/subscribers"
 )
 
-// wirePlatform wires Platform's subscriber: identity.tenant_registered.v1 → init a zero-balance
-// LeadCredit row for the new tenant (BRD §6.2). Cross-module consumer of the Identity
-// `identity.events` topic; idempotent via natural-key precheck.
+// wirePlatform wires Platform's subscribers: identity.tenant_registered.v1 → a paid, empty lead account for the new
+// company; identity.tenant_profile_updated.v1 → the account's company name follows the profile. Cross-module
+// consumers of the Identity `identity.events` topic; idempotent via natural-key precheck.
 func wirePlatform(deps hostDeps) moduleWiring {
 	pool, tx := deps.Pool, deps.Tx
-	platformCredits := platformadapters.NewLeadCreditRepository(pool, tx)
-	platformTenantRegistered := platformsubscribers.NewTenantRegisteredIngestor(
-		platformcommand.NewInitialiseLeadCreditsHandler(tx, platformCredits, time.Now))
-	return moduleWiring{handlers: platformsubscribers.Handlers(platformTenantRegistered)}
+	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
+	registered := platformsubscribers.NewTenantRegisteredIngestor(
+		platformcommand.NewInitialiseLeadAccountHandler(accounts, time.Now))
+	renamed := platformsubscribers.NewTenantProfileUpdatedIngestor(platformcommand.NewRenameLeadAccountHandler(accounts))
+	return moduleWiring{handlers: platformsubscribers.Handlers(registered, renamed)}
 }

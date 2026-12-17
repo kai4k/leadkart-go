@@ -3815,29 +3815,6 @@ paths:
         '422': { $ref: '#/components/responses/ValidationError' }
         '400': { $ref: '#/components/responses/BadRequest' }
 
-  /api/v1/platform/lead-credits/topup:
-    post:
-      parameters:
-        - $ref: '#/components/parameters/XCommandId'
-      tags: [Platform]
-      summary: Top up a tenant's lead-credit balance (Platform-only)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/TopupLeadCreditsRequest' }
-      responses:
-        '429': { $ref: '#/components/responses/TooManyRequests' }
-        '200':
-          description: Topped up
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/TopupLeadCreditsResponse' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '422': { $ref: '#/components/responses/ValidationError' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-
   /api/v1/marketplace/leads:
     get:
       tags: [Marketplace]
@@ -3902,7 +3879,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeNotSupported' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Lead already sold OR credit-row concurrency conflict
+          description: "Lead sold out or already bought, or the company may not buy now (error: allowance_exhausted, daily_cap_reached, entitlement_ended, paid_mode_unavailable)"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -3912,7 +3889,7 @@ paths:
   /api/v1/lead-wallet:
     get:
       tags: [Marketplace]
-      summary: Get the company's lead wallet
+      summary: Get the company's lead wallet and free allowance
       description: Requires `marketplace.wallet.read`. An operator's `X-Tenant-Id` reads the scoped company's wallet.
       parameters:
         - $ref: '#/components/parameters/XTenantId'
@@ -3922,7 +3899,7 @@ paths:
           description: OK
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/LeadCreditBalanceResponse' }
+              schema: { $ref: '#/components/schemas/LeadWalletResponse' }
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
@@ -14441,27 +14418,22 @@ components:
         purchase_id:      { type: string, format: uuid, description: 'Correlation ID also carried on LeadPurchasedV1' }
         platform_lead_id: { type: string, format: uuid }
 
-    TopupLeadCreditsRequest:
+    LeadWalletResponse:
       type: object
-      required: [tenant_id, delta, reason]
+      required: [tenant_id, company_name, mode, allowance_total, allowance_used, allowance_left, ends_on, daily_cap, used_today, balance_paisa, block]
       properties:
-        tenant_id: { type: string, format: uuid }
-        delta:     { type: integer, format: int64, minimum: 1 }
-        reason:    { type: string, minLength: 1 }
+        tenant_id:       { type: string, format: uuid }
+        company_name:    { type: string }
+        mode:            { type: string, enum: [paid, complimentary], description: "A paid company buys from its wallet, which is gated off until a payment gateway exists (paid_mode_unavailable); a complimentary one buys free under the allowance staff set." }
+        allowance_total: { type: integer, nullable: true, description: "Free purchases staff granted; null is unlimited." }
+        allowance_used:  { type: integer }
+        allowance_left:  { type: integer, nullable: true }
+        ends_on:         { type: string, format: date, nullable: true, description: "Last day (inclusive, IST) the entitlement buys." }
+        daily_cap:       { type: integer, nullable: true, description: "Most purchases per IST business day." }
+        used_today:      { type: integer }
+        balance_paisa:   { type: integer, format: int64 }
+        block:           { type: string, nullable: true, enum: [allowance_exhausted, daily_cap_reached, entitlement_ended, paid_mode_unavailable], description: "Why buying is refused today; null when nothing blocks." }
 
-    TopupLeadCreditsResponse:
-      type: object
-      required: [tenant_id, new_balance]
-      properties:
-        tenant_id:   { type: string, format: uuid }
-        new_balance: { type: integer, format: int64 }
-
-    LeadCreditBalanceResponse:
-      type: object
-      required: [tenant_id, balance]
-      properties:
-        tenant_id: { type: string, format: uuid }
-        balance:   { type: integer, format: int64 }
     BulkImportSuppliersRequest:
       type: object
       additionalProperties: false

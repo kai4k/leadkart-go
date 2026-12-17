@@ -625,6 +625,9 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		// Dispatch's reopen record is moved forward, never deleted; its cancel record is written once (apply credit plan 2 T8).
 		"dispatch.order_reopens":       {"SELECT", "INSERT", "UPDATE"},
 		"dispatch.order_cancellations": {"SELECT", "INSERT"},
+		// A company's lead account is never deleted; its ledger of charges is append-only (marketplace saga plan, Task 3).
+		"platform.lead_accounts":        {"SELECT", "INSERT", "UPDATE"},
+		"platform.lead_account_entries": {"SELECT", "INSERT"},
 	}
 	if diff := cmp.Diff(wantSchemaPrivs, pg.SchemaTablePrivileges()); diff != "" {
 		t.Errorf("pg.SchemaTablePrivileges differs from the pinned set (-want +got):\n%s", diff)

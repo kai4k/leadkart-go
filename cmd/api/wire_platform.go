@@ -27,7 +27,7 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 	contacts := platformadapters.NewUnverifiedContactRepository(pool, tx)
 	calls := platformadapters.NewVerificationCallRepository(pool, tx)
 	leads := platformadapters.NewPlatformLeadRepository(pool, tx)
-	credits := platformadapters.NewLeadCreditRepository(pool, tx)
+	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
 	tiers := platformadapters.NewLeadTierReader(pool)
 	contactReader := platformadapters.NewUnverifiedContactReader(pool, tx)
 	outboxEnq := platformadapters.NewOutboxEnqueuer()
@@ -45,13 +45,12 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 			LogVerificationCall:     platformcommand.NewLogVerificationCallHandler(tx, calls, contacts, now, newCallID),
 			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, leads, outboxEnq, now, newLeadID),
 			RejectUnverifiedContact: platformcommand.NewRejectUnverifiedContactHandler(contacts, now),
-			PurchaseLead:            platformcommand.NewPurchaseLeadHandler(tx, leads, credits, tiers, outboxEnq, now, newPurchaseID),
-			TopupLeadCredits:        platformcommand.NewTopupLeadCreditsHandler(tx, credits, now),
+			PurchaseLead:            platformcommand.NewPurchaseLeadHandler(tx, leads, accounts, tiers, outboxEnq, now, newPurchaseID),
 		},
 		Queries: platformapp.Queries{
 			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(contactReader),
 			BrowseMarketplace:      platformquery.NewBrowseMarketplaceHandler(leads),
-			GetLeadCreditBalance:   platformquery.NewGetLeadCreditBalanceHandler(credits),
+			GetLeadAccount:         platformquery.NewGetLeadAccountHandler(accounts, now),
 		},
 	}
 }

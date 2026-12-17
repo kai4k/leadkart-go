@@ -128,23 +128,21 @@ type PurchaseLeadResponse struct {
 	AmountPaisa    int64  `json:"amount_paisa"`
 }
 
-// ----- LeadCredits ----------------------------------------------------------
+// ----- Lead wallet ----------------------------------------------------------
 
-// TopupLeadCreditsRequest — operator-driven credit grant.
-type TopupLeadCreditsRequest struct {
-	TenantID string `json:"tenant_id"`
-	Delta    int64  `json:"delta"`
-	Reason   string `json:"reason"`
-}
-
-// TopupLeadCreditsResponse — 200 body, post-topup balance.
-type TopupLeadCreditsResponse struct {
-	TenantID   string `json:"tenant_id"`
-	NewBalance int64  `json:"new_balance"`
-}
-
-// LeadCreditBalanceResponse — 200 body, current balance.
-type LeadCreditBalanceResponse struct {
-	TenantID string `json:"tenant_id"`
-	Balance  int64  `json:"balance"`
+// LeadWalletResponse — 200 body of GET /api/v1/lead-wallet: the company's entitlement, what it has used and its
+// wallet (paisa). A null allowance_total / allowance_left is unlimited; block is why buying is refused today, null
+// when nothing blocks.
+type LeadWalletResponse struct {
+	TenantID       string  `json:"tenant_id"`
+	CompanyName    string  `json:"company_name"`
+	Mode           string  `json:"mode"`
+	AllowanceTotal *int    `json:"allowance_total"`
+	AllowanceUsed  int     `json:"allowance_used"`
+	AllowanceLeft  *int    `json:"allowance_left"`
+	EndsOn         *string `json:"ends_on"`
+	DailyCap       *int    `json:"daily_cap"`
+	UsedToday      int     `json:"used_today"`
+	BalancePaisa   int64   `json:"balance_paisa"`
+	Block          *string `json:"block"`
 }

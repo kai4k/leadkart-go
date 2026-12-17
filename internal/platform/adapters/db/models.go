@@ -1381,13 +1381,37 @@ type OrdersWriteOff struct {
 	IssuedAt              pgtype.Timestamptz
 }
 
-// Per-tenant credit balance. Optimistic concurrency: every UPDATE checks WHERE version = $old_version + sets version = $old_version + 1; 0 rows affected → conflict → command handler retries with backoff. Per ADR 0059.
-type PlatformLeadCredit struct {
-	TenantID  pgtype.UUID
-	Balance   int64
-	Version   int64
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+// A company's marketplace account: wallet in paisa + the entitlement staff set (design w2-marketplace, call 2). One aggregate under one row lock. Tenant reads own row, writes are platform-scoped. Never deleted.
+type PlatformLeadAccount struct {
+	TenantID                 pgtype.UUID
+	CompanyName              string
+	CompanySlug              string
+	BalancePaisa             int64
+	PricingMode              string
+	AllowanceTotal           *int32
+	AllowanceUsed            int32
+	EndsOn                   pgtype.Date
+	DailyCap                 *int32
+	UsedOn                   pgtype.Date
+	UsedToday                int32
+	Version                  int64
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+	EntitlementSetAt         pgtype.Timestamptz
+	EntitlementSetByPersonID pgtype.UUID
+}
+
+// The lead account's append-only ledger, one row per (purchase_id, kind): a redelivered charge finds its row and is a no-op. SELECT and INSERT only.
+type PlatformLeadAccountEntry struct {
+	ID                 pgtype.UUID
+	TenantID           pgtype.UUID
+	Kind               string
+	PurchaseID         pgtype.UUID
+	AmountPaisa        int64
+	ListPricePaisa     int64
+	BalanceAfterPaisa  int64
+	AllowanceUsedAfter int32
+	At                 pgtype.Timestamptz
 }
 
 // One row per (lead, buyer tenant). amount_paisa = price this buyer paid (snapshot). UNIQUE(lead_id, tenant_id) blocks a double-buy. Per ADR 0065.

@@ -3,10 +3,11 @@ package integrationevents
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/leadkart/leadkart-go/internal/platform/domain/leadcredit"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall"
@@ -93,44 +94,22 @@ func FromDomainEvent(d any) (Event, error) {
 		// LeadPurchasedV1 needs the LeadSnapshot the handler loads and supplies.
 		return nil, nil //nolint:nilnil // intentional suppression — handler emits directly
 
-	// ----- LeadCredit --------------------------------------------------
+	// ----- LeadAccount -------------------------------------------------
 
-	case leadcredit.AdjustedEvent:
+	case leadaccount.EntitlementSetEvent:
 		tid, err := uuid.Parse(e.TenantID.String())
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInvalidTenant, err)
 		}
-		// AdjustmentID is a fresh UUIDv7 minted here (the aggregate doesn't know
-		// wire IDs); this mapper is its canonical source.
-		//
-		// Non-deterministic: retrying the same domain event yields a new
-		// AdjustmentID. Consumers needing idempotency MUST dedup on the outbox
-		// envelope ID (inbox MessageId = outbox row UUIDv7), NOT AdjustmentID.
-		// AdjustmentID is the forensic "which adjustment" anchor; envelope ID is
-		// the "already processed this delivery" anchor.
-		return LeadCreditAdjustedV1{
-			TenantIDClaim:          tid,
-			AdjustmentID:           newAdjustmentID(),
-			DeltaCredits:           e.Delta,
-			NewBalanceCredits:      e.NewBalance,
-			Reason:                 e.Reason,
-			AdjustedAt:             e.AdjustedAt.UTC(),
-			AdjustedByMembershipID: e.AdjustedByMembershipID.String(),
-		}, nil
+		out := LeadEntitlementSetV1{
+			TenantIDClaim: tid, Mode: string(e.Entitlement.Mode), AllowanceTotal: e.Entitlement.AllowanceTotal,
+			DailyCap: e.Entitlement.DailyCap, SetByPersonID: e.SetBy, Reason: e.Reason, OccurredAtUTC: e.At.UTC(),
+		}
+		if e.Entitlement.EndsOn != nil {
+			out.EndsOn = e.Entitlement.EndsOn.Format(time.DateOnly)
+		}
+		return out, nil
 	}
 
 	return nil, fmt.Errorf("%w: %T", ErrUnknown, d)
-}
-
-// newAdjustmentID returns a fresh UUIDv7 string for LeadCreditAdjustedV1.
-// A var so tests can swap a deterministic source.
-//
-//nolint:gochecknoglobals // test seam — swappable in tests via package-level assignment.
-var newAdjustmentID = func() string {
-	u, err := uuid.NewV7()
-	if err != nil {
-		// NewV7 only errors when crypto/rand is broken — fail loudly.
-		panic(fmt.Sprintf("platform.integrationevents: NewV7: %v", err))
-	}
-	return u.String()
 }

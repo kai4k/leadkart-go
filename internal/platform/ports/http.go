@@ -14,7 +14,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/app"
 	"github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
-	"github.com/leadkart/leadkart-go/internal/platform/domain/leadcredit"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadform"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall"
@@ -62,13 +61,6 @@ func AddRoutes(
 
 	AddMarketplaceRoutes(mux, log, a, verifier, stampValidator)
 	AddWalletRoutes(mux, log, a, verifier, stampValidator)
-
-	// LeadCredits topup — Platform-tier only: the anchor atop the permission so
-	// a mis-granted tenant role still can't credit balances.
-	topup := authn.RequirePlatformGate(verifier, stampValidator)(
-		permission.IdentityPermissions.PlatformLeadCredits.Topup)
-	mux.Handle("POST /api/v1/platform/lead-credits/topup",
-		topup(handleTopupLeadCredits(log, a)))
 }
 
 // ----- Handlers ------------------------------------------------------------
@@ -297,51 +289,6 @@ func handleListUnverifiedContacts(log *slog.Logger, a app.Application) http.Hand
 			})
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
-	})
-}
-
-func handleTopupLeadCredits(log *slog.Logger, a app.Application) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req TopupLeadCreditsRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
-			return
-		}
-		tenantID, ok := authn.CanonicalID(req.TenantID)
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidTenantID, "tenant_id must be a UUID")
-			return
-		}
-		if req.Delta <= 0 {
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidPurchaseAmount,
-				"delta must be positive")
-			return
-		}
-		if strings.TrimSpace(req.Reason) == "" {
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidBody, "reason required")
-			return
-		}
-		membershipID, ok := membershipIDFromCtx(r)
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
-			return
-		}
-
-		out, err := a.Commands.TopupLeadCredits.Handle(r.Context(), command.TopupLeadCreditsCommand{
-			TenantID:   leadcredit.TenantID(tenantID),
-			Delta:      req.Delta,
-			Reason:     req.Reason,
-			AdjustedBy: leadcredit.MembershipID(membershipID),
-		})
-		if err != nil {
-			log.ErrorContext(r.Context(), "topup lead credits failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-		httpanswer.WriteJSON(w, http.StatusOK, TopupLeadCreditsResponse{
-			TenantID:   tenantID,
-			NewBalance: out.NewBalance,
-		})
 	})
 }
 

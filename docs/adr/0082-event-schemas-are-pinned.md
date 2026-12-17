@@ -37,6 +37,8 @@ Re-issuing every changed payload as `v2` was considered and rejected. Nothing is
 
 2026-12-15: `purchase.advance_applied.v1` deleted with its golden lines; its fact is now `purchase.credit_applied.v1` (apply-credit spec 2026-12-14). `purchase.bill_debit_reversed.v1` keeps its shape; its doc now reads "a debit put back on a bill (failed note or undone application)", since reversing a bill-less debit note's application puts the note's debit back on the bill the same way, and the undoing itself is `purchase.credit_application_reversed.v1` (ADR 0083: one event per fact, no second topic for the same bill fact).
 
+2026-12-22: `platform.lead_credit_adjusted.v1` deleted with its golden lines; its fact (a top-up) retired with credits, because a company's lead account holds paisa and a staff-set free allowance (marketplace saga plan, Task 3). The new fact is `platform.lead_entitlement_set.v1`.
+
 ## Fitness function
 
 `TestArch_ReleasedEventSchemasAreStable` and `TestArch_EveryEventTopicIsPinned` pin the schemas. The reflection and the diff are held by `TestEventSchema_NestedSlicesPointersAndOmitzero`, `TestEventSchema_RecordRefusesABreakingChange` and `TestEventSchema_AddingAnOptionalFieldIsNotBreaking`. The registry underneath is held by `TestArch_AllRegisteredEventsHaveCanonicalAlias`, `TestArch_EveryRecordEndingInVNRegistered` and `TestArch_TopicNamingConvention` (every topic is `<module>.<fact>.vN`, every record ending in `VN` is registered).

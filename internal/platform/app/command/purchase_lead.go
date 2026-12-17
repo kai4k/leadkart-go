@@ -4,13 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/platform/domain/leadcredit"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/integrationevents"
@@ -28,10 +27,10 @@ type PurchaseLeadCommand struct {
 // PurchaseLeadResult holds the purchase ID — the UUID that also rides
 // LeadPurchasedV1.PurchaseID for downstream correlation (CRM's
 // LeadPurchasedV1 → CrmLead projection) — plus the amount the buyer was
-// charged (computed price, snapshotted on the lead_purchases row).
+// charged (0 under a free allowance).
 type PurchaseLeadResult struct {
 	PurchaseID  string // UUIDv7
-	AmountPaisa int64  // computed price the buyer paid
+	AmountPaisa int64  // what the buyer paid
 }
 
 // ErrLeadNotFound signals an unknown cmd.PlatformLeadID.
@@ -44,18 +43,15 @@ var ErrLeadSoldOut = errors.New("purchase lead: lead sold out")
 // HTTP maps to 409.
 var ErrLeadAlreadyPurchased = errors.New("purchase lead: already purchased by tenant")
 
-// ErrInsufficientCredits signals a balance below the charge; HTTP maps to 422.
-var ErrInsufficientCredits = errors.New("purchase lead: insufficient credits")
-
-// PurchaseLeadHandler runs the marketplace-purchase flow in one
-// TxScopePlatform tx: charge the buyer's LeadCredit row, record a
-// PlatformLead purchase (under a row lock so the sale limit is race-free),
-// then enqueue LeadPurchasedV1. ErrConflict on the credit row retries up to
-// 3 times with jitter (ADR 0059 + 0065).
+// PurchaseLeadHandler runs the marketplace purchase in one TxScopePlatform tx: take the
+// buyer's allowance from its LeadAccount (a refusal, [leadaccount.CodeOf], leaves the lead
+// available), record the purchase on the PlatformLead under a row lock (the sale limit is
+// race-free), then enqueue LeadPurchasedV1. This one-transaction form is the interim the
+// purchase saga (request → charge → confirm, design call 1) replaces.
 type PurchaseLeadHandler struct {
 	uow           pg.UnitOfWork
 	leads         platformlead.Repository
-	credits       leadcredit.Repository
+	accounts      leadaccount.Repository
 	tiers         TierReader
 	outboxEnq     OutboxEnqueuer
 	now           func() time.Time
@@ -69,7 +65,7 @@ type PurchaseLeadHandler struct {
 func NewPurchaseLeadHandler(
 	uow pg.UnitOfWork,
 	leads platformlead.Repository,
-	credits leadcredit.Repository,
+	accounts leadaccount.Repository,
 	tiers TierReader,
 	outboxEnq OutboxEnqueuer,
 	now func() time.Time,
@@ -85,124 +81,25 @@ func NewPurchaseLeadHandler(
 		panic("command: NewPurchaseLeadHandler now required")
 	}
 	return PurchaseLeadHandler{
-		uow: uow, leads: leads, credits: credits, tiers: tiers, outboxEnq: outboxEnq,
+		uow: uow, leads: leads, accounts: accounts, tiers: tiers, outboxEnq: outboxEnq,
 		now: now, newPurchaseID: newPurchaseID,
 	}
 }
-
-// purchaseChargeCredits is the per-lead cost (BRD §4.2: one credit per
-// purchase). The credit debit is flat; the money price (amount_paisa) is the
-// dynamic, tier-based value recorded on the purchase row.
-const purchaseChargeCredits int64 = 1
 
 // purchasePackageDiscountBps is the buyer's subscription-package discount in
 // basis points. Zero until the tenant subscription/package concept lands
 // (ADR 0065 — the pricing hook is wired, the input defaults to 0).
 const purchasePackageDiscountBps = 0
 
-// purchaseMaxRetries caps the optimistic-concurrency retries on the
-// LeadCredit row (ADR 0059).
-const purchaseMaxRetries = 3
-
-// purchaseRetryJitterMax bounds the per-attempt jitter on ErrConflict
-// (ADR 0059) to spread contending writers so retries don't re-collide.
-const purchaseRetryJitterMax = 10 * time.Millisecond
-
-// Handle runs the purchase with optimistic-version retry on the credit row.
-func (h PurchaseLeadHandler) Handle(
-	ctx context.Context,
-	cmd PurchaseLeadCommand,
-) (PurchaseLeadResult, error) {
+// Handle runs the purchase. A refusal of the account answers with its leadaccount sentinel
+// (ErrAllowanceExhausted, ErrDailyCapReached, ErrEntitlementEnded, ErrPaidModeUnavailable).
+func (h PurchaseLeadHandler) Handle(ctx context.Context, cmd PurchaseLeadCommand) (PurchaseLeadResult, error) {
 	purchaseID := h.newPurchaseID()
-
-	var lastErr error
-	for attempt := range purchaseMaxRetries {
-		amountPaisa, err := h.runOnce(ctx, cmd, purchaseID)
-		if err == nil {
-			return PurchaseLeadResult{PurchaseID: purchaseID, AmountPaisa: amountPaisa}, nil
-		}
-		// ErrConflict is the only retryable shape.
-		if !errors.Is(err, leadcredit.ErrConflict) {
-			return PurchaseLeadResult{}, err
-		}
-		lastErr = err
-		// Skip the final wait; the loop is about to exit (ADR 0059).
-		if attempt+1 < purchaseMaxRetries {
-			if waitErr := sleepJitter(ctx, purchaseRetryJitterMax); waitErr != nil {
-				return PurchaseLeadResult{}, waitErr
-			}
-		}
-	}
-	return PurchaseLeadResult{}, fmt.Errorf("purchase lead: exhausted retries: %w", lastErr)
-}
-
-// jitterDuration returns a uniform random duration in (0, max].
-// Swappable test seam; production uses [math/rand/v2.N].
-//
-//nolint:gochecknoglobals // test seam — swappable in tests.
-var jitterDuration = func(max time.Duration) time.Duration {
-	if max <= 0 {
-		return 0
-	}
-	// Weak randomness is fine: this is backoff jitter, not security.
-	// crypto/rand would be a 100x perf hit for zero security gain.
-	//
-	//nolint:gosec // G404: backoff jitter is not security-sensitive.
-	return rand.N(max)
-}
-
-func sleepJitter(ctx context.Context, max time.Duration) error {
-	d := jitterDuration(max)
-	if d <= 0 {
-		return nil
-	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
-}
-
-// runOnce is one purchase attempt, split out to keep Handle's retry loop
-// readable. Returns the computed price charged on success.
-func (h PurchaseLeadHandler) runOnce(
-	ctx context.Context,
-	cmd PurchaseLeadCommand,
-	purchaseID string,
-) (int64, error) {
 	now := h.now()
 	var chargedPaisa int64
 	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		// Charge first: never record the purchase before the debit succeeds,
-		// so a failed payment leaves the lead available. The credit cost is a
-		// flat 1 (BRD §4.2); the money price is computed below.
-		err := h.credits.UpdateByID(ctx, leadcredit.TenantID(cmd.PurchasingTenantID.String()), func(credit *leadcredit.LeadCredit) (bool, error) {
-			err := credit.Charge(
-				purchaseChargeCredits,
-				"Marketplace purchase: "+cmd.PlatformLeadID.String(),
-				leadcredit.MembershipID(cmd.PurchasingMembershipID.String()),
-				now,
-			)
-			if errors.Is(err, leadcredit.ErrInsufficientBalance) {
-				return false, ErrInsufficientCredits
-			}
-			if err != nil {
-				return false, fmt.Errorf("charge credits: %w", err)
-			}
-			return true, nil
-		})
-		switch {
-		case errors.Is(err, leadcredit.ErrNotFound):
-			return ErrInsufficientCredits // no row = no balance; same shape as balance < 1
-		case err != nil:
-			return err // ErrConflict bubbles so the outer loop retries
-		}
-
-		// Resolve the lead's tier config (base price + default sale limit)
-		// for pricing + the limit invariant.
+		// Resolve the lead's tier config (base price + default sale limit) for
+		// pricing + the limit invariant.
 		lead0, err := h.leads.GetByID(ctx, cmd.PlatformLeadID)
 		if err != nil {
 			if errors.Is(err, platformlead.ErrNotFound) {
@@ -214,20 +111,34 @@ func (h PurchaseLeadHandler) runOnce(
 		if err != nil {
 			return fmt.Errorf("resolve tier %q: %w", lead0.Tier(), err)
 		}
+		listPrice := platformlead.ComputePurchasePricePaisa(tierCfg.BasePricePaisa, lead0.PurchaseCount(), purchasePackageDiscountBps)
 
-		// Record the purchase under a row lock (the repo's UpdateByID locks the
-		// lead + hydrates the buyer set) so the count-based limit is race-free.
-		// Price is computed from the locked purchase count. The mapper
-		// suppresses PurchasedEvent — we emit LeadPurchasedV1 directly below.
+		// Charge first: never record the purchase before the account took it, so a refusal leaves the
+		// lead available.
+		err = h.accounts.UpdateByID(ctx, leadaccount.TenantID(cmd.PurchasingTenantID.String()), func(a *leadaccount.LeadAccount) (bool, error) {
+			c, err := a.Charge(purchaseID, listPrice, now)
+			if err != nil {
+				return false, err
+			}
+			chargedPaisa = c.AmountPaisa
+			return true, nil
+		})
+		switch {
+		case errors.Is(err, leadaccount.ErrNotFound):
+			return leadaccount.ErrPaidModeUnavailable // no account = a paid one, and paid is off
+		case err != nil:
+			return err
+		}
+
+		// Record the purchase under a row lock (the repo's UpdateByID locks the lead + hydrates the buyer set)
+		// so the count-based limit is race-free. The mapper suppresses PurchasedEvent: LeadPurchasedV1 is
+		// emitted directly below.
 		err = h.leads.UpdateByID(ctx, cmd.PlatformLeadID, func(l *platformlead.PlatformLead) (bool, error) {
-			price := platformlead.ComputePurchasePricePaisa(
-				tierCfg.BasePricePaisa, l.PurchaseCount(), purchasePackageDiscountBps)
-			chargedPaisa = price
 			return true, l.RecordPurchase(
 				purchaseID,
 				cmd.PurchasingTenantID,
 				cmd.PurchasingMembershipID,
-				price,
+				chargedPaisa,
 				tierCfg.DefaultSaleLimit,
 				now,
 			)
@@ -272,5 +183,8 @@ func (h PurchaseLeadHandler) runOnce(
 		}
 		return nil
 	})
-	return chargedPaisa, err
+	if err != nil {
+		return PurchaseLeadResult{}, err
+	}
+	return PurchaseLeadResult{PurchaseID: purchaseID, AmountPaisa: chargedPaisa}, nil
 }
