@@ -55,6 +55,7 @@ func ImpersonationStoreContract(t *testing.T, start time.Time, newStore func(now
 		{"of two concurrent removes one wins", concurrentRemovesOneWins},
 		{"list by operator gives the operator's live sessions only", listByOperatorLiveOnly},
 		{"a session added again stays as it is", addAgainIsANoOp},
+		{"an ended session never reopens", endedNeverReopens},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.run(t, newStore(at.Now), at) }) // arch-test:serial — the cases move one shared clock
 	}
@@ -202,4 +203,23 @@ func listsExpired(t *testing.T, store impersonation.Store, id string) bool {
 		}
 	}
 	return false
+}
+
+// endedNeverReopens: adding an ended session again leaves it ended (review sec1 I3): Postgres keeps the
+// ended row and its insert does nothing on the key, so the memory store must refuse it too.
+func endedNeverReopens(t *testing.T, store impersonation.Store, at *Clock) {
+	t.Helper()
+	sess := openSession(t, store, at, uuid.NewString(), time.Hour)
+	if _, err := store.Remove(t.Context(), sess.ID(), impersonation.EndedByOperator); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if err := store.Add(t.Context(), sess); err != nil {
+		t.Fatalf("Add of the ended session: %v", err)
+	}
+	if _, err := store.GetByID(t.Context(), sess.ID()); !errors.Is(err, impersonation.ErrSessionNotFound) {
+		t.Fatalf("an ended session reopened: %v, want ErrSessionNotFound", err)
+	}
+	if _, err := store.Remove(t.Context(), sess.ID(), impersonation.EndedByOperator); !errors.Is(err, impersonation.ErrSessionNotFound) {
+		t.Fatalf("an ended session ended again: %v, want ErrSessionNotFound", err)
+	}
 }

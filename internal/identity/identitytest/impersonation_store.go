@@ -15,6 +15,7 @@ import (
 type ImpersonationMemoryStore struct {
 	mu       sync.Mutex
 	sessions map[string]impersonation.Session
+	ended    map[string]bool // the ids ended: kept, as Postgres keeps the row, so an ended session never reopens
 	now      func() time.Time
 }
 
@@ -23,16 +24,17 @@ func NewImpersonationMemoryStore(now func() time.Time) *ImpersonationMemoryStore
 	if now == nil {
 		panic("identitytest: NewImpersonationMemoryStore now required")
 	}
-	return &ImpersonationMemoryStore{sessions: make(map[string]impersonation.Session), now: now}
+	return &ImpersonationMemoryStore{sessions: make(map[string]impersonation.Session), ended: map[string]bool{}, now: now}
 }
 
 var _ impersonation.Store = (*ImpersonationMemoryStore)(nil)
 
-// Add satisfies [impersonation.Store]. Adding a session already held is a no-op, as in Postgres.
+// Add satisfies [impersonation.Store]. Adding a session already held, or already ended, is a no-op, as
+// in Postgres.
 func (s *ImpersonationMemoryStore) Add(_ context.Context, sess impersonation.Session) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.sessions[sess.ID()]; !ok {
+	if _, ok := s.sessions[sess.ID()]; !ok && !s.ended[sess.ID()] {
 		s.sessions[sess.ID()] = sess
 	}
 	return nil
@@ -60,6 +62,7 @@ func (s *ImpersonationMemoryStore) Remove(_ context.Context, id string, _ impers
 		return impersonation.Session{}, impersonation.ErrSessionNotFound
 	}
 	delete(s.sessions, id)
+	s.ended[id] = true
 	return sess, nil
 }
 

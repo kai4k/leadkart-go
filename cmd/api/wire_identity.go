@@ -136,12 +136,12 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	// deploy and is the same on every replica.
 	impersonationStore := adapters.NewImpersonationStorePG(pool, tx, now)
 	// A session the process ends itself (it expired; the operator's stamp rotated; the operator signed
-	// in elsewhere) leaves identity.impersonation_ended.v1 with that reason, written by the janitor
-	// alone (review AUD N-2, N2-4): the gate takes the session out at once and queues its end; no
-	// request path writes the event. main runs the janitor with the server.
-	janitor := newImpersonationJanitor(impersonationStore, command.NewImpersonationEndRecorder(tx, adapters.NewOutboxEnqueuer(), now),
-		slog.Default(), otel.Meter("leadkart/identity"))
-	stampValidator := adapters.NewSecurityStampValidator(stampCache).WithImpersonationSessions(impersonationStore).WithImplicitEnds(janitor.enqueue)
+	// in elsewhere) is taken out and leaves identity.impersonation_ended.v1 with that reason in one
+	// transaction (review AUD N-2, sec1 I3): the gate ends a dead operator's session at once, the janitor
+	// the expired ones every interval; main runs the janitor with the server.
+	impersonationEnder := command.NewImpersonationEnder(tx, impersonationStore, adapters.NewOutboxEnqueuer(), now)
+	janitor := newImpersonationJanitor(impersonationStore, impersonationEnder, slog.Default())
+	stampValidator := adapters.NewSecurityStampValidator(stampCache).WithImpersonationSessions(impersonationStore).WithSessionEnder(impersonationEnder.End)
 
 	previous := make([]jwt.SigningKey, len(cfg.JWT.PreviousKeys))
 	for i, p := range cfg.JWT.PreviousKeys {

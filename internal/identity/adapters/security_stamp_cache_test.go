@@ -422,7 +422,7 @@ func TestSecurityStampValidator_IsSessionLive_AStoreFailureIsNeverLive(t *testin
 
 // Review AUD N-2: when the request gate finds an impersonation token dead because its operator's
 // stamp rotated or the operator signed in elsewhere, the validator ends the session: it is taken out
-// of the store and reported ended, with the reason, exactly once.
+// of the store and ended through the ender, with the reason, exactly once (sec1 I3).
 func TestSecurityStampValidator_EndSessionTakesItOnceAndSaysWhy(t *testing.T) {
 	t.Parallel()
 	pid := person.ID("01999999-4444-7000-8000-000000000004")
@@ -440,8 +440,13 @@ func TestSecurityStampValidator_EndSessionTakesItOnceAndSaysWhy(t *testing.T) {
 	}
 	var ended []end
 	v := adapters.NewSecurityStampValidator(fx.stamps).WithImpersonationSessions(store).
-		WithImplicitEnds(func(_ context.Context, s impersonation.Session, why impersonation.EndReason) {
+		WithSessionEnder(func(ctx context.Context, id string, why impersonation.EndReason) (bool, error) {
+			s, err := store.Remove(ctx, id, why)
+			if err != nil {
+				return false, nil
+			}
 			ended = append(ended, end{s.ID(), why})
+			return true, nil
 		})
 	v.EndSession(t.Context(), sess.ID(), impersonation.EndStampRotated)
 	v.EndSession(t.Context(), sess.ID(), impersonation.EndSignedInElsewhere)

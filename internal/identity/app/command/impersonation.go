@@ -329,10 +329,10 @@ func NewEndImpersonationSessionHandler(store impersonation.Store, uow pg.UnitOfW
 //
 // The removal (an atomic take) is inside the unit of work, the end event right after it (ADR 0087): of two
 // concurrent ends of one session (this one and an implicit end) only one takes it and only one event is
-// written. A failed event puts the session back (no trail, still open; the Postgres store's end rolls
-// back with the unit of work, and putting back a session it still holds is a no-op); once the event is in the
-// transaction the session is never put back, whatever the commit answers: an error from COMMIT may hide
-// a committed event, and a trail that says "ended" must not meet a live session (review AUD N-2).
+// written. The store joins the unit of work (Postgres), so a failed event rolls the end back with it: the
+// session stays open and leaves no trail. Nothing puts a session back by hand: an ended session never
+// reopens (review sec1 I3), and an error from COMMIT may hide a committed event: a trail that says
+// "ended" must not meet a live session (review AUD N-2).
 func (h EndImpersonationSessionHandler) Handle(ctx context.Context, cmd EndImpersonationSessionCommand) (EndImpersonationSessionResult, error) {
 	if cmd.OperatorID == "" {
 		return EndImpersonationSessionResult{}, errors.New("end_impersonation_session: operator id required")
@@ -356,7 +356,7 @@ func (h EndImpersonationSessionHandler) Handle(ctx context.Context, cmd EndImper
 	}
 	event.EndReason = string(impersonation.EndedByOperator)
 	event.OccurredAtUTC = h.now().UTC()
-	var taken, enqueued bool
+	var taken bool
 	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 		if _, err := h.store.Remove(ctx, cmd.SessionID, impersonation.EndedByOperator); errors.Is(err, impersonation.ErrSessionNotFound) {
 			return nil // another end took it first (the janitor, expired; the gate; another END): that end writes its own event
@@ -364,18 +364,9 @@ func (h EndImpersonationSessionHandler) Handle(ctx context.Context, cmd EndImper
 			return fmt.Errorf("delete: %w", err)
 		}
 		taken = true
-		if err := h.events.EnqueueInTx(ctx, event); err != nil {
-			return err
-		}
-		enqueued = true
-		return nil
+		return h.events.EnqueueInTx(ctx, event)
 	})
 	if err != nil {
-		if taken && !enqueued {
-			if addErr := h.store.Add(context.WithoutCancel(ctx), sess); addErr != nil {
-				err = errors.Join(err, fmt.Errorf("put the session back: %w", addErr))
-			}
-		}
 		return EndImpersonationSessionResult{}, fmt.Errorf("end_impersonation_session: end event: %w", err)
 	}
 	if !taken {
@@ -384,47 +375,59 @@ func (h EndImpersonationSessionHandler) Handle(ctx context.Context, cmd EndImper
 	return EndImpersonationSessionResult{Ended: true, TargetTenantID: sess.TargetTenantID()}, nil
 }
 
-// ----- ImpersonationEndRecorder --------------------------------------------
+// ----- ImpersonationEnder ---------------------------------------------------
 
-// ImpersonationEndRecorder writes identity.impersonation_ended.v1 for a session the process ended
-// itself: it expired, the operator's stamp rotated, or the operator signed in elsewhere (review AUD
-// N-2). The janitor alone calls it (review AUD N2-4). The session is already gone from the store when
-// it runs, so a failure cannot keep it open: the caller logs it. An end queued when the process stops has no end
-// event; its start event's expires_at bounds it (ADR 0087).
-type ImpersonationEndRecorder struct {
+// ImpersonationEnder ends a session the process ends itself: it expired, the operator's stamp rotated,
+// or the operator signed in elsewhere (review AUD N-2). It takes the session out of the store and
+// writes identity.impersonation_ended.v1 with the reason in one unit of work (review sec1 I3): the
+// Postgres store joins the transaction, so either both happen or neither, and an end that fails leaves
+// the session to the next try (the request gate refuses its token meanwhile; the janitor retries an
+// expired one every tick). The janitor and the request gate call it; no queue sits between.
+type ImpersonationEnder struct {
 	uow    pg.UnitOfWork
+	store  impersonation.Store
 	events ImpersonationEventEnqueuer
 	now    func() time.Time
 }
 
-// implicitEndTimeout bounds the end event's write: it runs on the janitor (review AUD N2-4), detached from
-// its context's cancellation so a write under way finishes at shutdown.
+// implicitEndTimeout bounds one end: detached from its caller's cancellation, so an end under way
+// finishes at shutdown or when the request that noticed it goes away.
 const implicitEndTimeout = 2 * time.Second
 
-// NewImpersonationEndRecorder wires the recorder.
-func NewImpersonationEndRecorder(uow pg.UnitOfWork, events ImpersonationEventEnqueuer, now func() time.Time) ImpersonationEndRecorder {
-	if uow == nil || events == nil || now == nil {
-		panic("command: NewImpersonationEndRecorder uow, events and now required")
+// NewImpersonationEnder wires the ender.
+func NewImpersonationEnder(uow pg.UnitOfWork, store impersonation.Store, events ImpersonationEventEnqueuer, now func() time.Time) ImpersonationEnder {
+	if uow == nil || store == nil || events == nil || now == nil {
+		panic("command: NewImpersonationEnder uow, store, events and now required")
 	}
-	return ImpersonationEndRecorder{uow: uow, events: events, now: now}
+	return ImpersonationEnder{uow: uow, store: store, events: events, now: now}
 }
 
-// Record writes the end event of sess, ended for why.
-func (r ImpersonationEndRecorder) Record(ctx context.Context, sess impersonation.Session, why impersonation.EndReason) error {
-	event, err := sessionEvent(sess, sess.OperatorIsSuperUser())
-	if err != nil {
-		return fmt.Errorf("impersonation_ended: %w", err)
-	}
-	event.EndReason = string(why)
-	event.OccurredAtUTC = r.now().UTC()
+// End ends the session id for why; ended=false when it was not live (already ended, by an END or
+// another replica, or never there).
+func (e ImpersonationEnder) End(ctx context.Context, id string, why impersonation.EndReason) (ended bool, err error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), implicitEndTimeout)
 	defer cancel()
-	if err := r.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		return r.events.EnqueueInTx(ctx, event)
-	}); err != nil {
-		return fmt.Errorf("impersonation_ended (%s): %w", why, err)
+	err = e.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		sess, err := e.store.Remove(ctx, id, why)
+		if errors.Is(err, impersonation.ErrSessionNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		event, err := sessionEvent(sess, sess.OperatorIsSuperUser())
+		if err != nil {
+			return err
+		}
+		event.EndReason = string(why)
+		event.OccurredAtUTC = e.now().UTC()
+		ended = true
+		return e.events.EnqueueInTx(ctx, event)
+	})
+	if err != nil {
+		return false, fmt.Errorf("impersonation_ended (%s): %w", why, err)
 	}
-	return nil
+	return ended, nil
 }
 
 // persist stores the session and writes its start event in one unit of work, failing closed (ADR

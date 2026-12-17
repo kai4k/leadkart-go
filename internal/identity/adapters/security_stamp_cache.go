@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
@@ -87,7 +88,7 @@ func (c *SecurityStampCache) Invalidate(ctx context.Context, id person.ID) error
 type SecurityStampValidator struct {
 	cache    *SecurityStampCache
 	sessions impersonation.Store
-	ended    func(context.Context, impersonation.Session, impersonation.EndReason)
+	end      func(context.Context, string, impersonation.EndReason) (bool, error)
 }
 
 // NewSecurityStampValidator wires the validator.
@@ -131,9 +132,9 @@ func (v *SecurityStampValidator) WithImpersonationSessions(s impersonation.Store
 }
 
 // IsSessionLive reports whether the impersonation session is alive: present in
-// the store (an expired session reads as absent), the operator's own, and aimed
-// at tenantID. The store is process-local, so this is one mutex-guarded map read
-// and no network or database I/O; there is no second cache to invalidate.
+// the store (an expired or ended session reads as absent), the operator's own, and aimed
+// at tenantID. The store is Postgres (identity.impersonation_sessions): one read by
+// primary key per impersonation request, shared by every replica, with no cache to invalidate.
 // Implements [authn.SessionValidator].
 func (v *SecurityStampValidator) IsSessionLive(ctx context.Context, sessionID, operatorID string, tenantID tenant.ID) (bool, error) {
 	if v.sessions == nil || sessionID == "" {
@@ -149,24 +150,23 @@ func (v *SecurityStampValidator) IsSessionLive(ctx context.Context, sessionID, o
 	return sess.OperatorID() == operatorID && sess.TargetTenantID() == tenantID.String(), nil
 }
 
-// WithImplicitEnds gives the validator the hook told of every impersonation session it ends itself
-// ([SecurityStampValidator.EndSession]). It must not wait: the session is already out of the store, and
-// the hook only queues its end event for the janitor (review AUD N-2, N2-4).
-func (v *SecurityStampValidator) WithImplicitEnds(ended func(context.Context, impersonation.Session, impersonation.EndReason)) *SecurityStampValidator {
-	v.ended = ended
+// WithSessionEnder gives the validator what ends an impersonation session it found dead
+// ([SecurityStampValidator.EndSession]): command.ImpersonationEnder.End, which takes the session out and
+// writes its end event in one transaction (review AUD N-2, sec1 I3).
+func (v *SecurityStampValidator) WithSessionEnder(end func(context.Context, string, impersonation.EndReason) (bool, error)) *SecurityStampValidator {
+	v.end = end
 	return v
 }
 
 // EndSession ends an impersonation session the request gate found dead because its operator's stamp
-// rotated or the operator signed in elsewhere: the session is taken out of the store and, if it was
-// still there, reported ended with why, once. Implements [authn.SessionValidator].
+// rotated or the operator signed in elsewhere: the session is taken out of the store and its end
+// written with why, once. An end that fails is logged and leaves the session to the next request (the
+// gate refuses its token meanwhile) or the janitor. Implements [authn.SessionValidator].
 func (v *SecurityStampValidator) EndSession(ctx context.Context, sessionID string, why impersonation.EndReason) {
-	if v.sessions == nil || sessionID == "" {
+	if v.end == nil || sessionID == "" {
 		return
 	}
-	sess, err := v.sessions.Remove(ctx, sessionID, why)
-	if err != nil || v.ended == nil {
-		return
+	if _, err := v.end(ctx, sessionID, why); err != nil {
+		slog.ErrorContext(ctx, "impersonation session not ended", "session_id", sessionID, "end_reason", string(why), "err", err)
 	}
-	v.ended(ctx, sess, why)
 }

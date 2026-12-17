@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa/mfatest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
@@ -94,21 +95,19 @@ func TestCreateImpersonationSession_NoStartEventNoSession(t *testing.T) {
 	}
 }
 
-// Ending a session writes identity.impersonation_ended.v1 and names the company; when the event
-// cannot be written the session stays open.
-func TestEndImpersonationSession_WritesTheEndEventOrStaysOpen(t *testing.T) {
+// Ending a session writes identity.impersonation_ended.v1 and names the company; an end whose event
+// cannot be written fails (the Postgres store rolls the end back with the unit of work, so the session
+// stays open: cmd/api TestImpersonationEnd_NoEndEventStaysOpen; the memory store keeps no transaction).
+func TestEndImpersonationSession_WritesTheEndEventOrFails(t *testing.T) {
 	t.Parallel()
-	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
-	sessionID := seedSession(t, store, eventsOperator)
-
-	failing := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, failingEvents{}, func() time.Time { return testNow })
-	if _, err := failing.Handle(t.Context(), command.EndImpersonationSessionCommand{OperatorID: eventsOperator, SessionID: sessionID}); err == nil {
+	failingStore := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
+	failing := command.NewEndImpersonationSessionHandler(failingStore, fakeUoW{}, failingEvents{}, func() time.Time { return testNow })
+	if _, err := failing.Handle(t.Context(), command.EndImpersonationSessionCommand{OperatorID: eventsOperator, SessionID: seedSession(t, failingStore, eventsOperator)}); err == nil {
 		t.Fatal("ended with no event")
 	}
-	if _, err := store.GetByID(t.Context(), sessionID); err != nil {
-		t.Fatalf("the session is gone after a failed end event: %v", err)
-	}
 
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
+	sessionID := seedSession(t, store, eventsOperator)
 	events := &sentEvents{}
 	h := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, events, func() time.Time { return testNow.Add(time.Minute) })
 	res, err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{OperatorID: eventsOperator, SessionID: sessionID, OperatorIsSuperUser: true})
@@ -165,31 +164,77 @@ func TestEndImpersonationSession_AnAmbiguousCommitLeavesTheSessionEnded(t *testi
 	}
 }
 
-// Review AUD N-2: a session the process ends itself (expired, the operator's stamp rotated, the
-// operator signed in elsewhere) leaves identity.impersonation_ended.v1 with that reason and the
-// operator's super flag the session kept.
-func TestImpersonationEndRecorder_WritesTheEndEventWithItsReason(t *testing.T) {
+// Review AUD N-2, sec1 I3: a session the process ends itself (expired, the operator's stamp rotated,
+// the operator signed in elsewhere) is taken out of the store and leaves identity.impersonation_ended.v1
+// with that reason and the operator's super flag in one unit of work; a session already ended ends no
+// second time.
+func TestImpersonationEnder_EndsTheSessionAndWritesItsEndEvent(t *testing.T) {
 	t.Parallel()
-	sess, err := impersonation.NewSession(eventsOperator, "22222222-2222-2222-2222-222222222222", "investigate-customer-issue-ticket-1234",
-		30*time.Minute, testNow)
-	if err != nil {
-		t.Fatalf("NewSession: %v", err)
-	}
-	sess = sess.WithOperatorSuperUser(true)
-	events := &sentEvents{}
-	rec := command.NewImpersonationEndRecorder(fakeUoW{}, events, func() time.Time { return testNow.Add(time.Hour) })
 	for _, why := range []impersonation.EndReason{impersonation.EndExpired, impersonation.EndStampRotated, impersonation.EndSignedInElsewhere} {
-		events.got = nil
-		if err := rec.Record(t.Context(), sess, why); err != nil {
-			t.Fatalf("Record(%s): %v", why, err)
+		store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
+		sess, err := impersonation.NewSession(eventsOperator, "22222222-2222-2222-2222-222222222222", "investigate-customer-issue-ticket-1234",
+			30*time.Minute, testNow)
+		if err != nil {
+			t.Fatalf("NewSession: %v", err)
+		}
+		sess = sess.WithOperatorSuperUser(true)
+		if err := store.Add(t.Context(), sess); err != nil {
+			t.Fatal(err)
+		}
+		events := &sentEvents{}
+		ender := command.NewImpersonationEnder(fakeUoW{}, store, events, func() time.Time { return testNow.Add(time.Hour) })
+		ended, err := ender.End(t.Context(), sess.ID(), why)
+		if err != nil || !ended {
+			t.Fatalf("End(%s) = %v, %v", why, ended, err)
 		}
 		got, ok := events.got[0].(integrationevents.ImpersonationEndedV1)
 		if len(events.got) != 1 || !ok || got.SessionID.String() != sess.ID() || got.EndReason != string(why) || !got.OperatorIsSuperUser ||
 			got.Reason != sess.Reason() || !got.OccurredAtUTC.Equal(testNow.Add(time.Hour)) {
 			t.Fatalf("%s: events = %+v", why, events.got)
 		}
+		if _, err := store.GetByID(t.Context(), sess.ID()); !errors.Is(err, impersonation.ErrSessionNotFound) {
+			t.Fatalf("%s: the session is still live: %v", why, err)
+		}
+		if again, err := ender.End(t.Context(), sess.ID(), why); err != nil || again || len(events.got) != 1 {
+			t.Fatalf("%s: a second end = %v, %v, events %d; want nothing", why, again, err, len(events.got))
+		}
 	}
-	if err := command.NewImpersonationEndRecorder(fakeUoW{}, failingEvents{}, func() time.Time { return testNow }).Record(t.Context(), sess, impersonation.EndExpired); err == nil {
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
+	sess, err := impersonation.NewSession(eventsOperator, "22222222-2222-2222-2222-222222222222", "investigate-customer-issue-ticket-1234",
+		30*time.Minute, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(t.Context(), sess); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := command.NewImpersonationEnder(fakeUoW{}, store, failingEvents{}, func() time.Time { return testNow }).End(t.Context(), sess.ID(), impersonation.EndExpired); err == nil {
 		t.Fatal("an end event that could not be written answered success")
+	}
+}
+
+// Review sec2 test gap: starting an impersonation in required mode needs a step-up in the last five
+// minutes: 4:59 ago passes, 5:01 ago is refused.
+func TestCreateImpersonationSession_StepUpFreshForFiveMinutes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		ago  time.Duration
+		want error
+	}{
+		{4*time.Minute + 59*time.Second, nil},
+		{5*time.Minute + time.Second, command.ErrStepUpRequired},
+	} {
+		tenants, targetID := openTarget(t)
+		store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
+		h := command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, tenants, newImpersonationIssuer(t), func() time.Time { return testNow }).
+			WithStepUp(command.StepUpGate{Factors: mfatest.NewFakeRepository(), Required: true})
+		_, err := h.Handle(t.Context(), command.CreateImpersonationSessionCommand{
+			OperatorID: eventsOperator, OperatorSecurityStamp: "stamp", OperatorSessionID: operatorSession,
+			TargetTenantID: targetID, Reason: "investigate ticket 4412", Duration: 30 * time.Minute,
+			OperatorStepUpAt: testNow.Add(-tc.ago),
+		})
+		if !errors.Is(err, tc.want) || (tc.want == nil && err != nil) {
+			t.Fatalf("a step-up %v ago: %v, want %v", tc.ago, err, tc.want)
+		}
 	}
 }
