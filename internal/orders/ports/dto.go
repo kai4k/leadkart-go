@@ -504,7 +504,6 @@ type OpeningReceivableDto struct {
 	TermsDays         int       `json:"terms_days"`
 	BillAmountPaise   *int64    `json:"bill_amount_paise"`
 	OpenPaise         int64     `json:"open_paise"`
-	ReceivedPaise     int64     `json:"received_paise"`
 	AppliedInPaise    int64     `json:"applied_in_paise"`
 	AppliedOutPaise   int64     `json:"applied_out_paise"`
 	OutstandingPaise  int64     `json:"outstanding_paise"`

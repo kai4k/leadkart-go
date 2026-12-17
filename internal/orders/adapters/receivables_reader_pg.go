@@ -310,8 +310,7 @@ func (s *ReceivableStore) OpeningFigures(ctx context.Context, tenantID tenant.ID
 		if qerr != nil {
 			return fmt.Errorf("orders receivables: opening figures: %w", qerr)
 		}
-		out = query.OpeningFigures{ReceivedPaise: r.ReceivedPaise, OutstandingPaise: r.OutstandingPaise, AppliedInPaise: r.AppliedInPaise,
-			AppliedOutPaise: r.AppliedOutPaise}
+		out = query.OpeningFigures{OutstandingPaise: r.OutstandingPaise, AppliedInPaise: r.AppliedInPaise, AppliedOutPaise: r.AppliedOutPaise}
 		return nil
 	})
 	return out, err

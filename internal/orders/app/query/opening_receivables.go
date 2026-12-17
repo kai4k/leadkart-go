@@ -15,11 +15,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
-// OpeningFigures is an opening receivable's receivable as the projection keeps it: what was received
-// against it, what is still owed (the stored outstanding, net of the applications: plan 2 Task 11) and the
+// OpeningFigures is an opening receivable's receivable as the projection keeps it (an opening takes no payments, so
+// nothing is received against it): what is still owed (the stored outstanding, net of the applications: plan 2 Task 11) and the
 // customer credit applied to it (its applied_in) and its own credit applied to other bills (its applied_out).
 type OpeningFigures struct {
-	ReceivedPaise    int64
 	OutstandingPaise int64
 	AppliedInPaise   int64
 	AppliedOutPaise  int64
@@ -45,7 +44,6 @@ type OpeningReceivableView struct {
 	TermsDays         int
 	BillAmountPaise   *int64
 	OpenPaise         int64
-	ReceivedPaise     int64
 	// AppliedInPaise is the customer credit applied to it, AppliedOutPaise its own credit applied to other bills (an
 	// opening credit as a source); OutstandingPaise what is still owed, net of both.
 	AppliedInPaise   int64
@@ -115,7 +113,7 @@ func (h GetOpeningReceivableHandler) Handle(ctx context.Context, q GetOpeningRec
 	v := OpeningReceivableView{
 		ID: o.ID().String(), CustomerLeadID: o.CustomerLeadID(), Kind: string(o.Kind()), Number: o.Number(),
 		BillDate: o.BillDate(), DueOn: o.DueOn(), TermsDays: o.TermsDays(), BillAmountPaise: o.BillAmountPaise(),
-		OpenPaise: o.OpenPaise(), ReceivedPaise: f.ReceivedPaise, AppliedInPaise: f.AppliedInPaise, AppliedOutPaise: f.AppliedOutPaise,
+		OpenPaise: o.OpenPaise(), AppliedInPaise: f.AppliedInPaise, AppliedOutPaise: f.AppliedOutPaise,
 		OutstandingPaise: owed, ImportID: o.ImportID(), CreatedAt: o.CreatedAt(), MissingFields: completeness.Fields(o.MissingFields()),
 		Status: receivable.StatusOf(o.DueOn(), owed, today, soon),
 	}

@@ -16270,7 +16270,7 @@ components:
 
     OpeningReceivableDto:
       type: object
-      required: [id, customer_lead_id, customer_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, received_paise, applied_in_paise, applied_out_paise, outstanding_paise, status, days_past_due, import_id, created_at, missing_fields]
+      required: [id, customer_lead_id, customer_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, applied_in_paise, applied_out_paise, outstanding_paise, status, days_past_due, import_id, created_at, missing_fields]
       properties:
         id:                   { type: string, format: uuid }
         customer_lead_id:     { type: string, format: uuid }
@@ -16283,10 +16283,9 @@ components:
         terms_days:           { type: integer, minimum: 0, maximum: 365 }
         bill_amount_paise:    { type: [integer, 'null'], format: int64, description: The bill's full amount when the old books had it (information only). }
         open_paise:           { type: integer, format: int64, description: 'Open at the cut-over; negative is an opening credit (an advance received).' }
-        received_paise:       { type: integer, format: int64, description: Received against it. }
         applied_in_paise:     { type: integer, format: int64, minimum: 0, description: 'The customer credit applied to it, net of reversals (was `credit_applied_paise`).' }
         applied_out_paise:    { type: integer, format: int64, minimum: 0, description: 'Its own credit applied to other bills, net of reversals: an opening credit as a source.' }
-        outstanding_paise:    { type: integer, format: int64, description: 'open − received − applied_in + applied_out; negative for a credit not yet applied.' }
+        outstanding_paise:    { type: integer, format: int64, description: 'open − applied_in + applied_out (an opening takes no payments); negative for a credit not yet applied.' }
         status:               { type: string, enum: [paid, not_due, due_soon, due_today, overdue, on_account], description: '`on_account` for an on-account receipt (label it On account): a credit, never due.' }
         days_past_due:        { type: integer, minimum: 0 }
         bucket:               { type: string, enum: [not_due, 1-30, 31-60, 61-90, 90+], description: 'Absent for a credit: it is never aged.' }

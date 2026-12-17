@@ -49,3 +49,21 @@ func TestSupportAuthor_IsABooleanNeverThePerson(t *testing.T) {
 		require.Contains(t, string(body), key, "%s carries %s", schema, key)
 	}
 }
+
+// Final review contract Minor 5: an opening takes no payments (its money comes by credit applications), so its
+// received_paise was 0 for good; OpeningReceivableDto no longer carries it, in the answer or in api/openapi.yaml.
+func TestOpeningReceivableDto_CarriesNoReceived(t *testing.T) {
+	t.Parallel()
+	raw, err := json.Marshal(openingReceivableToDto(query.OpeningReceivableView{OpenPaise: 5_000, AppliedInPaise: 2_000, OutstandingPaise: 3_000}))
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "received_paise")
+
+	spec, err := os.ReadFile("../../../api/openapi.yaml")
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal(spec, &doc))
+	body, err := yaml.Marshal(doc["components"].(map[string]any)["schemas"].(map[string]any)["OpeningReceivableDto"])
+	require.NoError(t, err)
+	require.NotContains(t, string(body), "received_paise")
+	require.NotContains(t, string(body), "− received", "the outstanding adds up without it")
+}

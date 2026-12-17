@@ -323,7 +323,7 @@ func (q *Queries) ListOpeningReceivablesBySourceKeys(ctx context.Context, arg Li
 }
 
 const openingReceivableBalance = `-- name: OpeningReceivableBalance :one
-SELECT r.received_paise, r.outstanding_paise, r.applied_in_paise, r.applied_out_paise
+SELECT r.outstanding_paise, r.applied_in_paise, r.applied_out_paise
 FROM   orders.receivables r
 WHERE  r.tenant_id     = $1
 AND    r.document_kind = 'opening'
@@ -336,25 +336,19 @@ type OpeningReceivableBalanceParams struct {
 }
 
 type OpeningReceivableBalanceRow struct {
-	ReceivedPaise    int64
 	OutstandingPaise int64
 	AppliedInPaise   int64
 	AppliedOutPaise  int64
 }
 
-// The opening's receivable as the projection keeps it (a probe of its primary key, (tenant, kind, document)): what was
-// received, the stored outstanding (net of the applications, plan 2 Task 11) and the customer credit applied to it
-// (applied_in_paise: the applications naming it as their target, net of reversals) and its own credit applied to other
-// bills (applied_out_paise: an opening credit as a source).
+// The opening's receivable as the projection keeps it (a probe of its primary key, (tenant, kind, document)): the stored
+// outstanding (net of the applications, plan 2 Task 11), the customer credit applied to it (applied_in_paise: the
+// applications naming it as their target, net of reversals) and its own credit applied to other bills
+// (applied_out_paise: an opening credit as a source). An opening takes no payments: its received_paise is 0, not read.
 func (q *Queries) OpeningReceivableBalance(ctx context.Context, arg OpeningReceivableBalanceParams) (OpeningReceivableBalanceRow, error) {
 	row := q.db.QueryRow(ctx, openingReceivableBalance, arg.TenantID, arg.OpeningReceivableID)
 	var i OpeningReceivableBalanceRow
-	err := row.Scan(
-		&i.ReceivedPaise,
-		&i.OutstandingPaise,
-		&i.AppliedInPaise,
-		&i.AppliedOutPaise,
-	)
+	err := row.Scan(&i.OutstandingPaise, &i.AppliedInPaise, &i.AppliedOutPaise)
 	return i, err
 }
 
