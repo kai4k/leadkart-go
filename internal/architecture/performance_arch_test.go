@@ -394,7 +394,7 @@ var listHandlerDirRE = regexp.MustCompile(`^internal/([a-z]+)/(app/query|ports)/
 //
 // A free function with no parameters is not a handler and is skipped: with no input it reads no
 // request and no store (package singletons are banned by TestArch_NoPackageSingletons), so it can
-// only build a fixed value: a module's list declarations, `ListSpecs()` (ADR 00NN). A method is
+// only build a fixed value: a module's list declarations, `ListSpecs()` (ADR 0089). A method is
 // always checked: its receiver is an input (`func (s *server) handleListAll() http.HandlerFunc`
 // reaches the store through `s`). Every real handler takes its dependencies or its request:
 // `(log, app.Application)` factories, `(ctx, tenant, ...)` readers, a receiver.

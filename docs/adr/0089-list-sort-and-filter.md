@@ -1,4 +1,4 @@
-# ADR 00NN — List sort and filter (ADR 0038 phase 2)
+# ADR 0089 — List sort and filter (ADR 0038 phase 2)
 
 **Status:** Accepted (owner, 2026-12-17)
 **Date:** 2026-12-17
@@ -46,7 +46,7 @@ components:
   responses:
     ListQueryRefused:
       description: |
-        A list query the shared grammar refused (ADR 00NN, list sort and filter); `error` is the code, `detail` the
+        A list query the shared grammar refused (ADR 0089, list sort and filter); `error` is the code, `detail` the
         sentence. `invalid_sort`: a `sort` value the list does not offer, or `sort` sent more than once (`detail`
         lists the offered values, comma-separated, in the list's order). `sort_not_offered`: an offered sort the
         view or filter excludes (its `x-view-sorts`; `detail` names the view). `too_many_values`: more than 25
@@ -64,7 +64,7 @@ components:
       type: string
       pattern: '^[a-z][a-z0-9_]*(:(asc|desc))?$'
       description: |
-        A list's sort (ADR 00NN, list sort and filter): `<key>:<dir>`, `dir` `asc` or `desc`; `<key>` alone is the key's
+        A list's sort (ADR 0089, list sort and filter): `<key>:<dir>`, `dir` `asc` or `desc`; `<key>` alone is the key's
         first offered direction; omitted is the list's default (the first value of its `sort` enum). Each list
         offers a closed set, its `sort` parameter's `enum`; a view served by its own statement offers only its
         `x-view-sorts` entry. The tiebreak is always the id, in the sort's direction. The list answers the sort it

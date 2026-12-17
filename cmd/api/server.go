@@ -79,7 +79,7 @@ func newServer(
 		o(&cfg)
 	}
 	// Every registered list spec is sealed before a route is registered: a list handler parses only
-	// through its sealed instance (ADR 00NN §4). A registry that cannot seal (a key registered twice, a
+	// through its sealed instance (ADR 0089 §4). A registry that cannot seal (a key registered twice, a
 	// ListSpecs answering a new spec on each call, a spec sealed outside the registry) is a programming
 	// error, refused like a conflicting mux pattern: every test that builds the server meets it first
 	// (TestPublicServer_RefusesARegistryThatCannotSeal).

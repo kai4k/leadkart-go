@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// ADR 00NN (list sort and filter) §4: list specs are sealed only where they are used. cmd/api serves
+// ADR 0089 (list sort and filter) §4: list specs are sealed only where they are used. cmd/api serves
 // the lists and seals them; cmd/worker reads no list, so it links no module's HTTP ports package (a
 // module's `internal/<m>/ports`, which carries its list specs and handlers), directly or through
 // another package (cmd/internal/listregistry imports every one). Its event subscribers live in

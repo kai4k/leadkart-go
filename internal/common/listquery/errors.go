@@ -1,6 +1,6 @@
 package listquery
 
-// The codes a list query is refused with (exact, ADR 00NN). A range field's codes are built by
+// The codes a list query is refused with (exact, ADR 0089). A range field's codes are built by
 // [FromCode], [ToCode], [RangeCode], [MinCode] and [MaxCode].
 const (
 	CodeInvalidSort         = "invalid_sort"

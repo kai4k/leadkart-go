@@ -1,4 +1,4 @@
-// Package listregistry is the one registry of list keys (ADR 00NN, list sort and filter): every
+// Package listregistry is the one registry of list keys (ADR 0089, list sort and filter): every
 // module's ports `ListSpecs()` plus the web-only lists, registered by key alone. A key names one list
 // for Go, the web's ListConfig.key, saved views and exports. A report registers here the same way, as
 // "reports.<kebab-key>" in the ListSpecs of the module that serves it.
@@ -7,7 +7,7 @@
 // TestListSpecs_KeysAreUnique holds the keys to their form and namespace, and
 // TestListSpecs_MatchOpenAPISortEnums each routed spec to its OpenAPI operation;
 // TestArch_EveryListSpecsIsRegistered holds every module's ListSpecs to this file. cmd/api, the
-// binary that serves lists, [Seal]s every registered spec while it wires, before it serves (ADR 00NN §4);
+// binary that serves lists, [Seal]s every registered spec while it wires, before it serves (ADR 0089 §4);
 // cmd/worker reads no list and links none of this (TestArch_WorkerLinksNoPortsPackage).
 package listregistry
 
