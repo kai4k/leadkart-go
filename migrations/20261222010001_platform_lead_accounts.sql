@@ -82,7 +82,8 @@ CREATE TABLE IF NOT EXISTS platform.lead_account_entries (
     at                   timestamptz NOT NULL,
     code                 varchar(64) NOT NULL DEFAULT '',
     CONSTRAINT lead_account_entries_one_answer_per_purchase UNIQUE (purchase_id),
-    CONSTRAINT lead_account_entries_declined_has_code CHECK ((kind = 'declined') = (code <> ''))
+    CONSTRAINT lead_account_entries_declined_has_code CHECK ((kind = 'declined') = (code <> '')),
+    CONSTRAINT lead_account_entries_amount_only_on_a_charge CHECK (kind = 'charge' OR amount_paisa = 0)
 );
 
 CREATE INDEX IF NOT EXISTS idx_lae_tenant_at ON platform.lead_account_entries (tenant_id, at DESC, id DESC);

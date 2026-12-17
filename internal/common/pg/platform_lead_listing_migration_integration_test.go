@@ -6,6 +6,10 @@ package pg_test
 
 import (
 	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,12 +74,12 @@ func TestMigration_LeadListingCarriesLeadsAndPurchasesOver(t *testing.T) {
 	}
 
 	// One live purchase per company and lead; a failed one is kept and does not block the next.
-	insert := func(st, extra string) error {
-		_, err := db.ExecContext(ctx, `INSERT INTO platform.lead_purchases (id, lead_id, tenant_id, created_by_membership_id, purchased_at, state, list_price_paisa`+extra+`)
-			VALUES ($1, $2, $3, gen_random_uuid(), $4, $5, 100`+valuesFor(extra)+`)`, uuid.NewString(), lead, tenant, at, st)
+	insert := func(st string) error {
+		_, err := db.ExecContext(ctx, `INSERT INTO platform.lead_purchases (id, lead_id, tenant_id, created_by_membership_id, purchased_at, state, list_price_paisa)
+			VALUES ($1, $2, $3, gen_random_uuid(), $4, $5, 100)`, uuid.NewString(), lead, tenant, at, st)
 		return err
 	}
-	if err := insert("pending", ""); err == nil {
+	if err := insert("pending"); err == nil {
 		t.Error("a second live purchase by the same company was accepted")
 	}
 	other := uuid.NewString()
@@ -84,13 +88,51 @@ func TestMigration_LeadListingCarriesLeadsAndPurchasesOver(t *testing.T) {
 	exec(`INSERT INTO platform.lead_purchases (id, lead_id, tenant_id, created_by_membership_id, purchased_at, state, list_price_paisa)
 		VALUES ($1, $2, $3, gen_random_uuid(), $4, 'pending', 100)`, uuid.NewString(), lead, other, at)
 
+	// the constraints hold the rules: a confirmed purchase carries its time, a pending one no failure code
+	for name, q := range map[string]string{
+		"a confirmed purchase without its time":  `INSERT INTO platform.lead_purchases (id, lead_id, tenant_id, created_by_membership_id, purchased_at, state, list_price_paisa, amount_paisa, pricing_mode) VALUES (gen_random_uuid(), '` + lead + `', gen_random_uuid(), gen_random_uuid(), now(), 'confirmed', 100, 0, 'complimentary')`,
+		"a pending purchase with a failure code": `INSERT INTO platform.lead_purchases (id, lead_id, tenant_id, created_by_membership_id, purchased_at, state, list_price_paisa, failure_code) VALUES (gen_random_uuid(), '` + lead + `', gen_random_uuid(), gen_random_uuid(), now(), 'pending', 100, 'x')`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+
+	// Up over a database that is already up, with a failed and a pending purchase: the count is what the purchases that
+	// hold a slot say (the pending one of `other` and the confirmed one of `tenant`), not the failed one.
+	exec(`UPDATE platform.platform_leads SET purchase_count = 0 WHERE id = $1`, lead)
+	upAgain(t, ctx, db, dir)
+	if err := db.QueryRowContext(ctx, `SELECT purchase_count FROM platform.platform_leads WHERE id = $1`, lead).Scan(&count); err != nil || count != 2 {
+		t.Errorf("purchase count after Up again = %d (%v), want 2: the confirmed and the pending, not the failed", count, err)
+	}
+
+	// the Down never deletes a purchase: it refuses while a pending or a failed one exists
+	err = goose.DownToContext(ctx, db, dir, leadListingMigrationPrev)
+	if err == nil || !strings.Contains(err.Error(), "pending or failed lead purchases exist") {
+		t.Fatalf("down over pending and failed purchases = %v, want the refusal", err)
+	}
+	var kept int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM platform.lead_purchases WHERE lead_id = $1`, lead).Scan(&kept); err != nil || kept != 3 {
+		t.Errorf("purchases after the refused down = %d (%v), want all 3 kept", kept, err)
+	}
+	// only when none is left that the old shape cannot hold does the Down run (the test removes them as its owner)
+	exec(`DELETE FROM platform.lead_purchases WHERE state <> 'confirmed'`)
 	if err := goose.DownToContext(ctx, db, dir, leadListingMigrationPrev); err != nil {
-		t.Fatalf("down: %v", err)
 	}
 	if err := goose.UpToContext(ctx, db, dir, leadListingMigration); err != nil {
 		t.Fatalf("up again: %v", err)
 	}
 }
 
-// valuesFor lists the placeholders of the extra columns of the insert helper (none today).
-func valuesFor(extra string) string { return extra }
+// upAgain runs the migration's Up statements once more on a database that is already up (the grants repair re-runs them).
+func upAgain(t *testing.T, ctx context.Context, db *sql.DB, dir string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, "20261222010003_platform_lead_listing.sql"))
+	if err != nil {
+		t.Fatalf("read migration: %v", err)
+	}
+	up, _, _ := strings.Cut(string(raw), "-- +goose Down")
+	if _, err := db.ExecContext(ctx, up); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+}

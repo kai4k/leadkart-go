@@ -2,7 +2,7 @@ package command_test
 
 import (
 	"errors"
-	"reflect"
+	"github.com/google/go-cmp/cmp"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -85,7 +85,7 @@ func TestRetryPurchase_ARepeatedConfirmPublishesTheLeadAgain(t *testing.T) {
 		t.Fatalf("retry of a confirmed purchase: %v", err)
 	}
 	all := eventsOf[integrationevents.LeadPurchasedV1](f)
-	if len(all) != 2 || all[1].PurchaseID != first[0].PurchaseID || all[1].PricingMode != "complimentary" || !all[1].PurchasedAt.Equal(first[0].PurchasedAt) || !reflect.DeepEqual(all[1].LeadSnapshot, first[0].LeadSnapshot) {
+	if len(all) != 2 || all[1].PurchaseID != first[0].PurchaseID || all[1].PricingMode != "complimentary" || !all[1].PurchasedAt.Equal(first[0].PurchasedAt) || cmp.Diff(first[0].LeadSnapshot, all[1].LeadSnapshot) != "" {
 		t.Fatalf("lead-purchased events = %+v, want the same purchase published again", all)
 	}
 	if got := len(eventsOf[integrationevents.LeadPurchaseRequestedV1](f)); got != 0 {

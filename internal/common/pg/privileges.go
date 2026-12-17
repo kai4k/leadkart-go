@@ -119,6 +119,9 @@ func TablePrivilegeExceptions() map[string][]string {
 		// A company's lead account is never deleted; its ledger of charges is append-only (marketplace saga plan, Task 3).
 		"platform.lead_accounts":        {"SELECT", "INSERT", "UPDATE"},
 		"platform.lead_account_entries": {"SELECT", "INSERT"},
+		// A lead and a purchase of it are business records, never deleted: a purchase is failed, a lead unlisted (ADR 0071).
+		"platform.platform_leads": {"SELECT", "INSERT", "UPDATE"},
+		"platform.lead_purchases": {"SELECT", "INSERT", "UPDATE"},
 	}
 }
 
