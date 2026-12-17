@@ -773,6 +773,31 @@ func (r *Receipt) PendingSince() time.Time {
 // TokenRequestedAt returns when the token request was last sent again, nil when it never was.
 func (r *Receipt) TokenRequestedAt() *time.Time { return copyTime(r.tokenRequestedAt) }
 
+// HeldSince is when a held token began to wait for its order's invoice step: the later of the invoice's issue and the last
+// request ([Receipt.PendingSince], which a [Receipt.RestartApplication] moves). The stall clock of a held token.
+func HeldSince(invoicedAt, pendingSince time.Time) time.Time {
+	if pendingSince.After(invoicedAt) {
+		return pendingSince
+	}
+	return invoicedAt
+}
+
+// RestartApplication restarts the stall clock of a held token whose order's invoice has not applied it ("Try again" of the
+// invoice's money step, ADR 0086 section 5). It sends no event: the command runs the step itself, which applies what is held
+// once, however often it is asked. A receipt that is not held, or has no order, is [ErrNotPending].
+func (r *Receipt) RestartApplication(now time.Time) error {
+	if r.earmark != EarmarkHeld || r.orderID == "" {
+		return ErrNotPending
+	}
+	if now.IsZero() {
+		return fmt.Errorf("%w: now is required", ErrInvalid)
+	}
+	at := now.UTC()
+	r.tokenRequestedAt = &at
+	r.version++
+	return nil
+}
+
 // ResendToken sends the receipt's request to its order again ("Try again" of a token the order has not answered, ADR 0086
 // section 5): the same [Recorded], with actor, the person trying again, as the member the order's steps move with, and the
 // stall clock restarted at now. The order answers a receipt it already decided from its ledger, so the token is accepted or

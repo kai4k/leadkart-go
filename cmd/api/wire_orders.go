@@ -104,6 +104,9 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 	importCredits := ordersadapters.NewImportCredits(pool, tx)
 	newReceiptID := func() receipt.ID { return receipt.ID(ids.NewV7().String()) }
 	newCreditApplicationID := func() creditapplication.ID { return creditapplication.ID(ids.NewV7().String()) }
+	// the token saga's money side, for "Try again" of a token held at its order's invoice (the invoice's own step, run again)
+	tokenMoney := orderscommand.TokenMoney{Receipts: receipts, Applications: creditApplications, Balances: creditBalances, Invoices: invoices, Terms: policyReplica,
+		Now: now, NewApplicationID: newCreditApplicationID}
 	// the company's business day, as the ordinary apply reads it: the preview leaves out what the confirm cannot apply
 	importBusinessDay := func(ctx context.Context, tid tenant.ID) (time.Time, error) {
 		_, offset, err := policyReplica.InvoiceTerms(ctx, tid)
@@ -179,7 +182,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			CompleteOrder:               orderscommand.NewCompleteOrderHandler(orders, now),
 			CancelOrder:                 orderscommand.NewCancelOrderHandler(tx, orders, customerAccounts, orderMoney, policyReplica, now),
 			ResendOrderCancellation:     orderscommand.NewResendOrderCancellationHandler(orders, ordersadapters.NewCancelSettlementRepository(pool, tx), now),
-			ResendTokenReceipt:          orderscommand.NewResendTokenReceiptHandler(tx, customerAccounts, receipts, now),
+			ResendTokenReceipt:          orderscommand.NewResendTokenReceiptHandler(tx, customerAccounts, receipts, orderscommand.NewOpenInvoiceReceivableHandler(tx, customerAccounts, receivables, tokenMoney), now),
 			ResendReceiptCancel:         orderscommand.NewResendReceiptCancelHandler(tx, customerAccounts, receipts, orders, receiptEffects, now),
 			DismissReceiptEffect:        orderscommand.NewDismissReceiptEffectHandler(tx, receiptEffects, ordersadapters.NewReceiptEffectDismissalRepository(pool), now),
 			RecordPayment:               orderscommand.NewRecordPaymentHandler(tx, customerAccounts, orders, payments, orderMoney, now, policyReplica, newPaymentID),
@@ -234,7 +237,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			OrderToken:               ordersquery.NewOrderTokenHandler(receipts, payments, cheques, creditApplications, now),
 			OrderCancellation:        ordersquery.NewOrderCancellationHandler(ordersadapters.NewCancelSettlementRepository(pool, tx), orderMoney, now),
 			OrderHeldMoney:           ordersquery.NewOrderHeldMoneyHandler(orderMoney),
-			ListReceipts:             ordersquery.NewListReceiptsPageHandler(ordersadapters.NewReceiptReader(pool, tx), leadAssignments, customers, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			ListReceipts:             ordersquery.NewListReceiptsPageHandler(ordersadapters.NewReceiptReader(pool, tx), leadAssignments, customers, ordersquery.WithClock(now), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			GetReceipt:               ordersquery.NewGetReceiptHandler(receipts, advanceRefunds, receiptEffects, orders, leadAssignments, ordersquery.NewReceiptCancelOfferHandler(creditApplications, creditBalances, orderMoney), customers),
 			OrderReceiptEffects:      ordersquery.NewOrderReceiptEffectsHandler(receiptEffects),
 			CreditRecordScope:        ordersquery.NewCreditRecordScopeHandler(creditApplications, advanceRefunds, leadAssignments),

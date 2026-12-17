@@ -618,7 +618,7 @@ func TestTokenSaga_HeldAfterTheCancelAppliesNothingToTheInvoice(t *testing.T) {
 func TestResendTokenReceipt(t *testing.T) {
 	t.Parallel()
 	r := newTokenRig(t)
-	resend := command.NewResendTokenReceiptHandler(fakeUoW{}, r.money, r.receipts, now)
+	resend := r.resendHandler()
 	id := r.record(t, 30_000)
 	r.receipts.Events = nil
 
@@ -673,4 +673,35 @@ func TestDismissReceiptEffect(t *testing.T) {
 	require.NoError(t, r.effects.Add(t.Context(), other))
 	cmd.ReceiptID, cmd.Reason = receipt.ID(other.ReceiptID()), "short"
 	require.ErrorIs(t, dismiss.Handle(t.Context(), cmd), receipteffect.ErrInvalid)
+}
+
+func (r *tokenRig) resendHandler() command.ResendTokenReceiptHandler {
+	return command.NewResendTokenReceiptHandler(fakeUoW{}, r.money, r.receipts, command.NewOpenInvoiceReceivableHandler(fakeUoW{}, r.money, r.ledger, r.tokens()), now)
+}
+
+// AC3b fix wave I2: a token held by an order that is invoiced waits for the invoice's money step (the receivable, then the
+// application). "Try again" of it runs that step again, under the customer's money lock, so the receivable opens and the
+// held amount is applied once; a held token whose order is not invoiced has nothing waiting, and once applied nothing is
+// pending either.
+func TestResendTokenReceipt_HeldAtTheInvoiceRunsTheInvoiceStep(t *testing.T) {
+	t.Parallel()
+	r := newTokenRig(t)
+	resend := r.resendHandler()
+	cmd := func(id receipt.ID) command.ResendTokenReceiptCommand {
+		return command.ResendTokenReceiptCommand{TenantID: r.tid, ReceiptID: id, By: membership.ID(uuid.NewString())}
+	}
+	id := r.record(t, 30_000)
+	r.accept(t, id)
+	r.hold(t, id)
+	require.ErrorIs(t, resend.Handle(t.Context(), cmd(id)), command.ErrNothingPending, "held, the order not invoiced: the invoice has not asked for it")
+
+	inv := r.issue(t, invoice.Issuer{MembershipID: r.by}) // its money step (the event) never ran
+	require.Equal(t, receipt.EarmarkHeld, r.receipt(t, id).Earmark())
+	require.NoError(t, resend.Handle(t.Context(), cmd(id)))
+	require.Equal(t, receipt.EarmarkApplied, r.receipt(t, id).Earmark(), "the invoice's step ran again")
+	require.EqualValues(t, 70_000, r.outstanding(t, inv), "the receivable opened and the token was applied to it")
+	require.Equal(t, int64(30_000), r.onlyApplication(t).AmountPaise())
+
+	require.ErrorIs(t, resend.Handle(t.Context(), cmd(id)), command.ErrNothingPending, "applied: nothing waits")
+	require.Len(t, r.apps.Rows, 1, "applied once")
 }

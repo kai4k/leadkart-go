@@ -7716,15 +7716,17 @@ paths:
   /api/v1/orders/receipts/{receiptId}/retry:
     post:
       tags: [orders]
-      summary: Try again a token receipt the order has not answered
+      summary: Try again a token receipt that did not finish its way
       description: |
-        ADR 0086 section 5. A token receipt (a receipt for an order) waits for its order's answer; a receipt that waited past
-        the stall time reads `stalled: true`. This sends the receipt's request to the order again, as it was, and restarts
-        the stall clock: the order answers a receipt it already decided from its ledger, so the token is accepted or refused
-        once. The caller's membership is the actor the order's steps then move with. 404 `receipt_not_found` (not there, or
-        outside the caller's lead scope); 409 `not_pending` when the receipt is not waiting for its order (held, applied,
-        released, cancelled, or no token). Answers 200 the receipt as its GET to a holder of `orders.payments.read` who sees
-        it, else 204. Gate `orders.payments.record`, that of recording the receipt.
+        ADR 0086 section 5. A token receipt (a receipt for an order) waits for its order's answer, then, held, for its order's
+        invoice to apply it; a receipt that waited past the stall time reads `stalled: true`. This asks again for the step it
+        waits for and restarts the stall clock. A receipt the order has not answered (`earmark: pending`) sends its request to
+        the order again, as it was: the order answers a receipt it already decided from its ledger, so the token is accepted
+        or refused once. A held receipt whose order is invoiced runs the invoice's money step again (the receivable is
+        recomputed, the held amount applied once). The caller's membership is the actor the order's steps then move with.
+        404 `receipt_not_found` (not there, or outside the caller's lead scope); 409 `not_pending` when nothing waits (held
+        before the order is invoiced, applied, released, cancelled, or no token). Answers 200 the receipt as its GET to a
+        holder of `orders.payments.read` who sees it, else 204. Gate `orders.payments.record`, that of recording the receipt.
       x-required-permissions: [orders.payments.record]
       parameters:
         - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }

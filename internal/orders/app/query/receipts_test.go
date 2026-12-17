@@ -71,10 +71,11 @@ func TestListReceiptsPage_ScopeStallAndPage(t *testing.T) {
 		row("pending", fresh, nil),
 		row("held", old, func(r *query.ReceiptRow) { r.OrderInvoicedAt = &old }),
 		row("held", old, nil), // held before the invoice: no wait
+		row("held", old, func(r *query.ReceiptRow) { r.OrderInvoicedAt, r.PendingSince = &old, fresh }), // asked again since: the clock restarted
 		row("none", old, func(r *query.ReceiptRow) { r.CancelledAt, r.OrderEffectPending = &old, true }),
 		row("none", old, func(r *query.ReceiptRow) { r.CancelledAt = &old }),
 	}
-	want := []bool{true, false, true, false, true, false}
+	want := []bool{true, false, true, false, false, true, false}
 
 	reader := &rowsReader{rows: rows}
 	leads := &leadsFake{assignee: map[string]string{"lead-mine": scopeMe, "lead-other": scopePeer}}

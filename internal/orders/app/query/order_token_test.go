@@ -112,6 +112,10 @@ func TestOrderToken_AReceiptFromPendingToApplied(t *testing.T) {
 	stalled.Stalled = true
 	require.Equal(t, query.OrderTokenResult{Token: &stalled, StalledReceipts: []query.StalledReceiptView{
 		{ReceiptID: rc.ID().String(), Number: "RCT-0007", Earmark: "held", Since: r.at}}}, r.read(t), "an application that waits stalls")
+	require.NoError(t, rc.RestartApplication(r.clock)) // Try again: the clock restarts
+	require.Equal(t, query.OrderTokenResult{Token: &want}, r.read(t), "an application asked for again waits afresh")
+	r.clock = r.clock.Add(messaging.SagaStallAfter)
+	require.True(t, r.read(t).Token.Stalled, "and stalls again after the stall time")
 
 	_, moved := rc.ApplyEarmark(20_000, r.at)
 	require.True(t, moved)

@@ -656,6 +656,26 @@ func TestReceipt_ResendToken(t *testing.T) {
 	require.ErrorIs(t, mustNew(t, nil).ResendToken(actor, later), receipt.ErrNotPending, "no order: no token")
 }
 
+// AC3b fix wave I2: a held token whose order is invoiced waits for the invoice's money step; "Try again" of it restarts the stall
+// clock (the later of the invoice and the last request), sends no event (the step is run by the command), and only a held
+// receipt of an order has such a step.
+func TestReceipt_RestartApplication(t *testing.T) {
+	t.Parallel()
+	r := token(t)
+	invoicedAt := now.Add(time.Hour)
+	require.ErrorIs(t, r.RestartApplication(invoicedAt), receipt.ErrNotPending, "pending: the order has not answered")
+	require.True(t, r.HoldEarmark(now.Add(time.Minute)))
+	r.PullEvents()
+
+	later := invoicedAt.Add(10 * time.Minute)
+	require.Equal(t, invoicedAt, receipt.HeldSince(invoicedAt, r.PendingSince()), "never retried: the invoice")
+	require.NoError(t, r.RestartApplication(later))
+	require.Equal(t, later, receipt.HeldSince(invoicedAt, r.PendingSince()), "the retry restarts the clock")
+	require.Empty(t, r.PullEvents(), "no event: the command runs the step")
+	require.ErrorIs(t, r.RestartApplication(time.Time{}), receipt.ErrInvalid)
+	require.ErrorIs(t, mustNew(t, nil).RestartApplication(later), receipt.ErrNotPending, "no order: no token")
+}
+
 // AC3b part 3: "Try again" of a receipt cancel the order has not answered sends the cancel's own word to the order again: the
 // same [receipt.Cancelled] (the choice, its money, the refund instruction, the actor), the stall clock restarted at the
 // retry. Only a cancelled receipt of an order has such a step.

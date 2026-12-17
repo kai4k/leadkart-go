@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cancelsettlement"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect"
@@ -71,7 +72,7 @@ func (h ResendOrderCancellationHandler) Handle(ctx context.Context, cmd ResendOr
 	return nil
 }
 
-// ResendTokenReceiptCommand names the pending token receipt whose request to its order is sent again, and the member trying
+// ResendTokenReceiptCommand names the token receipt whose next step is sent again, and the member trying
 // again (an operator's session membership included): the actor the order's steps then move with.
 type ResendTokenReceiptCommand struct {
 	TenantID  tenant.ID
@@ -79,45 +80,67 @@ type ResendTokenReceiptCommand struct {
 	By        membership.ID
 }
 
-// ResendTokenReceiptHandler is "Try again" of a token the order has not answered (ADR 0086 section 5): the receipt sends its
-// request again, under the customer's money lock like every write of the receipt, and restarts its stall clock. The order
-// answers a receipt it already decided from its ledger, so the token is accepted or refused once. The permission is that of
-// recording a receipt, checked at the HTTP edge.
+// ResendTokenReceiptHandler is "Try again" of a token that did not finish its way (ADR 0086 section 5), under the customer's
+// money lock like every write of the receipt, restarting the stall clock. A token the order has not answered (pending) sends
+// its request again; the order answers a receipt it already decided from its ledger, so the token is accepted or refused
+// once. A token the order holds, whose order is invoiced, waits for the invoice's money step: the step runs again (the
+// receivable recomputed, the held amount applied once). The permission is that of recording a receipt, checked at the HTTP
+// edge.
 type ResendTokenReceiptHandler struct {
-	uow      pg.UnitOfWork
-	money    MoneyLocker
-	receipts receipt.Repository
-	now      func() time.Time
+	uow         pg.UnitOfWork
+	money       MoneyLocker
+	receipts    receipt.Repository
+	invoiceStep OpenInvoiceReceivableHandler
+	now         func() time.Time
 }
 
 // NewResendTokenReceiptHandler wires the handler; every dependency is required.
-func NewResendTokenReceiptHandler(uow pg.UnitOfWork, money MoneyLocker, receipts receipt.Repository, now func() time.Time) ResendTokenReceiptHandler {
-	if uow == nil || money == nil || receipts == nil || now == nil {
+func NewResendTokenReceiptHandler(uow pg.UnitOfWork, money MoneyLocker, receipts receipt.Repository, invoiceStep OpenInvoiceReceivableHandler,
+	now func() time.Time) ResendTokenReceiptHandler {
+	if uow == nil || money == nil || receipts == nil || invoiceStep.uow == nil || now == nil {
 		panic("command: NewResendTokenReceiptHandler requires every dependency")
 	}
-	return ResendTokenReceiptHandler{uow: uow, money: money, receipts: receipts, now: now}
+	return ResendTokenReceiptHandler{uow: uow, money: money, receipts: receipts, invoiceStep: invoiceStep, now: now}
 }
 
-// Handle sends the receipt's request again. A receipt that is not there is [receipt.ErrNotFound]; one that is not waiting
-// for its order's answer (held, applied, released, cancelled, or no token at all) is [ErrNothingPending].
+// Handle sends the receipt's next step again. A receipt that is not there is [receipt.ErrNotFound]; one that waits for
+// nothing (released, applied, cancelled, held by an order not yet invoiced, or no token at all) is [ErrNothingPending].
 func (h ResendTokenReceiptHandler) Handle(ctx context.Context, cmd ResendTokenReceiptCommand) error {
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		r, err := h.receipts.GetByID(ctx, cmd.TenantID, cmd.ReceiptID)
 		if err != nil {
 			return err
 		}
+		var inv *invoice.Invoice
+		if r.Earmark() == receipt.EarmarkHeld && r.OrderID() != "" {
+			switch inv, err = h.invoiceStep.tokens.Invoices.GetByOrderID(ctx, cmd.TenantID, order.ID(r.OrderID())); {
+			case errors.Is(err, invoice.ErrNotFound):
+				return ErrNothingPending // held before the invoice: the invoice's step will apply it
+			case err != nil:
+				return fmt.Errorf("read the order's invoice: %w", err)
+			}
+		}
 		if err := h.money.LockMoney(ctx, cmd.TenantID, r.CustomerLeadID()); err != nil {
 			return fmt.Errorf("lock the customer's money: %w", err)
 		}
-		return h.receipts.UpdateByID(ctx, cmd.TenantID, cmd.ReceiptID, func(r *receipt.Receipt) (bool, error) {
-			if err := r.ResendToken(cmd.By, h.now()); err != nil {
-				if errors.Is(err, receipt.ErrNotPending) {
-					return false, ErrNothingPending
-				}
-				return false, err
+		if err := h.receipts.UpdateByID(ctx, cmd.TenantID, cmd.ReceiptID, func(r *receipt.Receipt) (bool, error) {
+			var err error
+			if inv != nil {
+				err = r.RestartApplication(h.now())
+			} else {
+				err = r.ResendToken(cmd.By, h.now())
 			}
-			return true, nil
-		})
+			if errors.Is(err, receipt.ErrNotPending) {
+				return false, ErrNothingPending
+			}
+			return err == nil, err
+		}); err != nil {
+			return err
+		}
+		if inv == nil {
+			return nil
+		}
+		return h.invoiceStep.refreshAndApply(ctx, cmd.TenantID, inv)
 	})
 	if err != nil {
 		return fmt.Errorf("orders resend_token_receipt: %w", err)

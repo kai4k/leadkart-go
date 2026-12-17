@@ -134,13 +134,15 @@ func (h OrderTokenHandler) Handle(ctx context.Context, q OrderTokenQuery) (Order
 }
 
 // receiptStall is whether the earmarked receipt r has waited past the stall time, and since when: pending since it was
-// recorded, or held since the order was invoiced (its application waits). Held before the invoice is no wait.
+// recorded (or last asked again), or held since the order was invoiced or the application was last asked for again (its
+// application waits). Held before the invoice is no wait.
 func receiptStall(o OrderView, r *receipt.Receipt, now time.Time) (time.Time, bool) {
 	switch {
 	case r.Earmark() == receipt.EarmarkPending:
 		return r.PendingSince(), messaging.SagaStalled(true, r.PendingSince(), now)
 	case r.Earmark() == receipt.EarmarkHeld && o.InvoiceID != "" && o.InvoicedAt != nil:
-		return *o.InvoicedAt, messaging.SagaStalled(true, *o.InvoicedAt, now)
+		since := receipt.HeldSince(*o.InvoicedAt, r.PendingSince())
+		return since, messaging.SagaStalled(true, since, now)
 	}
 	return time.Time{}, false
 }

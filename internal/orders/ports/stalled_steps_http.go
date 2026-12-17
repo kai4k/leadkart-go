@@ -16,7 +16,7 @@ import (
 // The four routes of a step that did not finish (ADR 0086 section 5; AC3b):
 //
 //	POST orders/{orderId}/cancellations/retry                 the cancelled order asks for its settlement again (orders.manage)
-//	POST receipts/{receiptId}/retry                          a token receipt asks its order again (payments.record)
+//	POST receipts/{receiptId}/retry                          a token receipt asks again for its next step: its order's answer, or its invoice's application (payments.record)
 //	POST receipts/{receiptId}/cancellations/retry           a cancelled receipt sends its word to its order again (payments.record, the cancel's)
 //	POST receipts/{receiptId}/effect-dismissals {reason}  a failed order step of a receipt cancel is dismissed (payments.record)
 //

@@ -70,13 +70,19 @@ func (h OpenInvoiceReceivableHandler) Handle(ctx context.Context, cmd OpenInvoic
 		if err := h.money.LockMoney(ctx, cmd.TenantID, cmd.CustomerLeadID); err != nil {
 			return fmt.Errorf("lock the customer's money: %w", err)
 		}
-		if err := h.receivables.RefreshReceivable(ctx, cmd.TenantID, cmd.OrderID); err != nil {
-			return err
-		}
-		return h.tokens.applyToInvoice(ctx, cmd.TenantID, inv)
+		return h.refreshAndApply(ctx, cmd.TenantID, inv)
 	})
 	if err != nil {
 		return fmt.Errorf("orders open_invoice_receivable: %w", err)
 	}
 	return nil
+}
+
+// refreshAndApply is the step itself, under the customer's money lock the caller holds: the invoice's receivable recomputed
+// from its source rows (an upsert), then the order's held token applied to it. A "Try again" of a held token runs it too.
+func (h OpenInvoiceReceivableHandler) refreshAndApply(ctx context.Context, tid tenant.ID, inv *invoice.Invoice) error {
+	if err := h.receivables.RefreshReceivable(ctx, tid, inv.OrderID()); err != nil {
+		return err
+	}
+	return h.tokens.applyToInvoice(ctx, tid, inv)
 }

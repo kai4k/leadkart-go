@@ -87,7 +87,7 @@ func (r *ReceiptRow) stall(now time.Time) {
 	case r.Earmark == string(receipt.EarmarkPending):
 		r.Stalled = messaging.SagaStalled(true, r.PendingSince, now)
 	case r.Earmark == string(receipt.EarmarkHeld) && r.OrderInvoicedAt != nil:
-		r.Stalled = messaging.SagaStalled(true, *r.OrderInvoicedAt, now)
+		r.Stalled = messaging.SagaStalled(true, receipt.HeldSince(*r.OrderInvoicedAt, r.PendingSince), now)
 	}
 }
 

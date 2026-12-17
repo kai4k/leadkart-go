@@ -1089,3 +1089,87 @@ func TestE2E_OrdersTryAgainOfACancellationRestartsItsStallClock(t *testing.T) {
 	}
 	events.resume()
 }
+
+// AC3b fix wave I2: every state the reads call stalled has a way out. Four orders are left waiting (a token the order has not
+// answered, a held token whose order is invoiced but whose invoice step has not run, a receipt cancel the order has not
+// answered, a cancel whose settlement has not run) and the clock moves past the stall time; each reads stalled, its
+// Try again is a route that answers 200 (never not_pending), and the read then says it is waiting afresh.
+func TestE2E_OrdersEveryStalledStateHasATryAgain(t *testing.T) {
+	var skew atomic.Int64
+	f := newE2EFixtureClocks(t, time.Now, func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }, false, 0, 0, nil)
+	tok := f.registerAndLogin(t, "everystall").AccessToken
+	events := startOrderEventStack(t, f.Pool)
+	idOf := func(orderPath string) string { return strings.TrimPrefix(orderPath, "/api/v1/orders/orders/") }
+
+	receiptCancelled := payToken(t, f, tok, idOf(ordersApprovedOrder(t, f, tok)), 25_000)
+	heldOrder := ordersConfirmedOrder(t, f, tok)
+	events.pause()
+	pendingOrder := ordersApprovedOrder(t, f, tok)
+	o := readOrder(t, f, tok, idOf(pendingOrder))
+	pending := recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: o.CustomerLeadID, AmountPaise: 25_000, Method: "upi",
+		Reference: "UTR-" + uuid.NewString(), ReceivedOn: o.CreatedAt.UTC().Format(time.DateOnly), OrderID: idOf(pendingOrder)})
+	if r := f.authedJSON(t, http.MethodPost, heldOrder+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100}); r.status != http.StatusOK {
+		t.Fatalf("pack: %d %s", r.status, r.body)
+	}
+	if r := f.authedJSON(t, http.MethodPost, heldOrder+"/invoice", tok, nil); r.status != http.StatusOK {
+		t.Fatalf("invoice: %d %s", r.status, r.body)
+	}
+	held := readOrder(t, f, tok, idOf(heldOrder)).Token.ReceiptID
+	if r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+receiptCancelled+"/cancellations", tok,
+		ordersports.CancelReceiptRequest{Reason: "entered twice", Order: "back_to_quotation"}); r.status != http.StatusOK {
+		t.Fatalf("cancel the receipt: %d %s", r.status, r.body)
+	}
+	cancelledOrder := ordersApprovedOrder(t, f, tok)
+	if r := f.authedJSON(t, http.MethodPost, cancelledOrder+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer withdrew"}); r.status != http.StatusOK {
+		t.Fatalf("cancel the order: %d %s", r.status, r.body)
+	}
+
+	stalledReceipt := func(id string) bool {
+		t.Helper()
+		r := f.authedJSON(t, http.MethodGet, receiptsPath+"?page_size=100", tok, nil)
+		var out ordersports.ListReceiptsResponse
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &out) != nil {
+			t.Fatalf("list receipts: %d %s", r.status, r.body)
+		}
+		for _, it := range out.Items {
+			if it.ID == id {
+				return it.Stalled
+			}
+		}
+		t.Fatalf("receipt %s is not in the list", id)
+		return false
+	}
+	stalledCancel := func() bool {
+		c := readOrder(t, f, tok, idOf(cancelledOrder)).Cancellation
+		return c != nil && c.Stalled
+	}
+	states := []struct {
+		name    string
+		route   string
+		stalled func() bool
+	}{
+		{"a token the order has not answered", receiptsPath + "/" + pending + "/retry", func() bool { return stalledReceipt(pending) }},
+		{"a held token at its order's invoice", receiptsPath + "/" + held + "/retry", func() bool { return stalledReceipt(held) }},
+		{"a receipt cancel the order has not answered", receiptsPath + "/" + receiptCancelled + "/cancellations/retry", func() bool { return stalledReceipt(receiptCancelled) }},
+		{"a cancel whose settlement has not run", cancelledOrder + "/cancellations/retry", stalledCancel},
+	}
+	for _, s := range states {
+		if s.stalled() {
+			t.Fatalf("%s: stalled before its time", s.name)
+		}
+	}
+	skew.Store(int64(messaging.SagaStallAfter + time.Minute))
+	for _, s := range states {
+		if !s.stalled() {
+			t.Errorf("%s: not stalled past the stall time", s.name)
+			continue
+		}
+		if r := f.authedJSON(t, http.MethodPost, s.route, tok, nil); r.status != http.StatusOK {
+			t.Errorf("%s: Try again %s answered %d %s, want 200", s.name, s.route, r.status, r.body)
+		}
+		if s.stalled() {
+			t.Errorf("%s: still stalled after Try again", s.name)
+		}
+	}
+	events.resume()
+}
