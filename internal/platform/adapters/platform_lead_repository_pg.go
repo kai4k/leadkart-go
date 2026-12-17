@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters/db"
@@ -21,8 +20,7 @@ import (
 )
 
 // PlatformLeadRepository is the pgx/sqlc implementation of
-// [platformlead.Repository]. ListForMarketplace uses null-guarded params +
-// GIN && overlap predicates expressed natively in the generated query.
+// [platformlead.Repository].
 type PlatformLeadRepository struct {
 	pool  *pgxpool.Pool
 	tx    *pg.Transactor
@@ -107,56 +105,6 @@ func (r *PlatformLeadRepository) GetByID(ctx context.Context, id platformlead.ID
 		q = r.q.WithTx(tx)
 	}
 	return loadPlatformLead(ctx, q, id)
-}
-
-// ListForMarketplace satisfies [platformlead.Repository]. Null-guarded
-// optional filters (nil = don't filter) + GIN && overlap + (verified_at, id)
-// keyset, all in SQL.
-//
-// H12: the SELECT OMITS PII columns (email, gst_number, pan_number,
-// mobile_e164, street). They land at insertion but must never reach
-// cross-tenant browsers (BRD §4.3, ADR 0059 SELECT policy). The strict
-// subset makes sqlc emit db.MarketplaceBrowseRow with no PII fields to leak;
-// [marketplaceRowToPlatformLead] hydrates from it. Post-purchase, the buyer
-// reads the full row (incl PII) via GetByID under their own tenant.
-func (r *PlatformLeadRepository) ListForMarketplace(
-	ctx context.Context,
-	filter platformlead.MarketplaceFilter,
-	cursor pagination.Cursor,
-	pageSize int,
-) ([]*platformlead.PlatformLead, error) {
-	limit := pageSize
-	if limit <= 0 {
-		limit = 1
-	}
-	params := db.MarketplaceBrowseParams{
-		State:          pgconv.ZeroToNil(filter.State),
-		City:           pgconv.ZeroToNil(filter.City),
-		District:       pgconv.ZeroToNil(filter.District),
-		Pincode:        pgconv.ZeroToNil(filter.Pincode),
-		BusinessType:   pgconv.ZeroToNil(filter.BusinessType),
-		MedicineSystem: pgconv.ZeroToNil(filter.MedicineSystem),
-		OrderValue:     pgconv.ZeroToNil(filter.OrderValue),
-		BuyTimeline:    pgconv.ZeroToNil(filter.BuyTimeline),
-		HasDrugLicence: filter.HasDrugLicence,
-		HasGst:         filter.HasGst,
-		GstVerified:    filter.GstVerified,
-		ProductRanges:  nilIfEmptySlice(filter.ProductRanges),
-		DosageForms:    nilIfEmptySlice(filter.DosageForms),
-		//nolint:gosec // G115: app-layer ClampPageSize bounds to [1, 200]
-		Lim: int32(limit),
-	}
-	applyMarketplaceCursorParams(&params, cursor)
-
-	rows, err := r.q.MarketplaceBrowse(ctx, params)
-	if err != nil {
-		return nil, fmt.Errorf("platform lead repo: browse query: %w", err)
-	}
-	out := make([]*platformlead.PlatformLead, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, marketplaceRowToPlatformLead(row))
-	}
-	return out, nil
 }
 
 // ----- Mappers --------------------------------------------------------------
@@ -284,6 +232,8 @@ func (r *PlatformLeadRepository) insertPlatformLeadRow(ctx context.Context, q *d
 		ConsentAskedBy:         consentBy,
 		PublicNote:             li.PublicNote,
 		PhoneKey:               r.phone.Key(f.MobileE164()),
+		MaskedName:             platformlead.MaskName(f.ContactName()),
+		MaskedPincode:          platformlead.MaskPincode(f.Pincode()),
 		SearchTokens:           l.SearchTokens(),
 		Version:                li.Version,
 	})
@@ -471,59 +421,6 @@ func drainPlatformLeadEventsToOutbox(ctx context.Context, tx pgx.Tx, l *platform
 	// A purchase's request, its failure and a listing change are mapped to their integration events here; the
 	// verified and confirmed events are suppressed by the mapper (the handler emits those with the snapshot).
 	return drainEventsToOutbox(ctx, tx, uuid.Nil, asAny)
-}
-
-// marketplaceRowToPlatformLead hydrates an aggregate from the PII-omitting
-// projection. The omitted columns are absent from db.MarketplaceBrowseRow, so
-// they hydrate to zero values: nothing to leak (H12).
-func marketplaceRowToPlatformLead(row db.MarketplaceBrowseRow) *platformlead.PlatformLead {
-	form := leadform.UnmarshalFromDB(leadform.Input{
-		ContactName:    row.ContactName,
-		Pincode:        row.Pincode,
-		City:           row.City,
-		District:       row.District,
-		State:          row.StateGeo,
-		HasDrugLicence: row.HasDrugLicence,
-		HasGst:         row.HasGst,
-		HasPan:         row.HasPan,
-		BusinessType:   leadform.BusinessType(row.BusinessType),
-		MedicineSystem: leadform.MedicineSystem(row.MedicineSystem),
-		ProductRanges:  row.ProductRanges,
-		DosageForms:    row.DosageForms,
-		OrderValue:     leadform.OrderValue(row.OrderValue),
-		BuyTimeline:    leadform.BuyTimeline(row.BuyTimeline),
-	})
-	return platformlead.UnmarshalFromDB(platformlead.Snapshot{
-		ID:              platformlead.ID(pgconv.UUIDFromPg(row.ID).String()),
-		SourceContactID: unverifiedcontact.ID(pgconv.UUIDFromPg(row.SourceContactID).String()),
-		Form:            form,
-		GstVerified:     row.GstVerified,
-		Tier:            platformlead.Tier(row.Tier),
-		Listing: platformlead.ListingSnapshot{
-			State: platformlead.ListingState(row.ListingState), SaleLimit: int(row.SaleLimit), BasePricePaisa: row.BasePricePaisa,
-			PriceOverridePaisa: row.PriceOverridePaisa, PurchaseCount: int(row.PurchaseCount), CurrentPricePaisa: row.CurrentPricePaisa,
-			VerifiedVia: platformlead.VerifiedVia(row.VerifiedVia), LastVerifiedAt: pgconv.TimeFromPg(row.LastVerifiedAt),
-			PublicNote: row.PublicNote, Version: row.Version,
-		},
-		VerifiedAt:             pgconv.TimeFromPg(row.VerifiedAt),
-		VerifiedByMembershipID: unverifiedcontact.MembershipID(pgconv.UUIDFromPg(row.VerifiedByMembershipID).String()),
-		CreatedAt:              pgconv.TimeFromPg(row.CreatedAt),
-	})
-}
-
-// applyMarketplaceCursorParams sets the (verified_at, id) DESC keyset
-// predicate. A zero/malformed cursor is dropped (params left nil, SQL skips
-// the predicate) so the endpoint tolerates stale client cursor blobs.
-func applyMarketplaceCursorParams(params *db.MarketplaceBrowseParams, cursor pagination.Cursor) {
-	if cursor.SortValue.IsZero() || cursor.ID == "" {
-		return
-	}
-	cursorID, err := uuid.Parse(cursor.ID)
-	if err != nil {
-		return
-	}
-	params.CursorVerifiedAt = pgconv.PgTimestamp(cursor.SortValue)
-	params.CursorID = pgconv.PgUUID(cursorID)
 }
 
 // nilIfEmptySlice returns nil for an empty slice so the GIN-overlap param

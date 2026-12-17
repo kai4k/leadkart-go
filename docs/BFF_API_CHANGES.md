@@ -1464,6 +1464,19 @@ A refused body is 422 `validation_failed` with `errors[field] = [rule]` (the sha
 
 A pending purchase holds a slot and counts in the lead's purchase count and price; the buyer's own pending purchase keeps the lead visible to them. Statements and wallet summaries leave `declined` ledger entries out (Task 8).
 
+### Browse and the lead detail (Task 7; the leak fix)
+
+`GET /marketplace/leads` now shows a lead as a company that has **not** bought it sees it: **`masked_name`** (first letter and `***` per word, trade words kept: `Ramesh Medical Stores` is `R*** Medical Stores`) and **`pincode_masked`** (`411***`). The real name, mobile, email, GSTIN, PAN, street and full pincode are not selected by any browse statement (a reflect test over every row type and a scan of the SQL hold that). The old `contact_name`, `pincode` and `has_pan` fields are **gone**; so is the old `pincode` filter and every comma-separated filter.
+
+| Route | Gate | Answer |
+| --- | --- | --- |
+| `GET /marketplace/leads` | `marketplace.leads.browse`; an operator's `X-Tenant-Id` reads that company's view | `{items, has_more, next_cursor, sort, account_block}`. Each item: `id, masked_name, city, district, state, pincode_masked, business_type, medicine_system, product_ranges, dosage_forms, order_value, buy_timeline, has_drug_licence, has_gst, gst_verified, tier, quote {pricing_mode, amount_paisa, list_price_paisa}, buyers, sale_limit, slots_left, exclusive, last_verified_at, verified_via`. `quote` is the caller's account: a complimentary company is quoted `amount_paisa: 0` with the list price beside it (also when its account is blocked). `account_block` is `null` or `allowance_exhausted`, `daily_cap_reached`, `entitlement_ended`, `paid_mode_unavailable`, once per page. Leads the company already holds, unlisted ones and sold-out ones are not listed. |
+| `sort` | list framework | `last_verified_at:desc` (default), `price:asc`, `price:desc`, `slots:desc`, `order_value:desc`. A cursor of another sort is 400. |
+| filters | repeated params, at most 25 values | `state, district, city, pincode_prefix (exactly 3 digits, as many as the card shows), business_type, medicine_system, order_value, buy_timeline, tier, product_ranges, dosage_forms` (any of); `has_drug_licence, has_gst, gst_verified, exclusive` (filter when `true`); `price_min, price_max` (paisa of the list price; **not** `price_max_paisa`); `verified_within_days` (7, 30, 90); `slots_min`; `q` (2 to 100 characters, words matched by prefix against city, district, state and product ranges only: it never matches a name, a mobile or a tax number). 400 `invalid_filter` otherwise. |
+| `GET /marketplace/leads/{leadId}` (new) | `marketplace.leads.browse` | The card plus `public_note`, `consent_recorded`, `verification_calls [{at, outcome}]` (no notes, no staff), `quote_breakdown {base_paisa, volume_discount_bps, list_price_paisa, pricing_mode, amount_paisa}`, `owned`, and `purchase` (the company's own, as the purchase GET answers it; `null` when not owned or the caller may not read it). 404 `lead_not_found` for an unlisted lead, or a sold-out one the company does not hold. |
+
+**Not there yet (do not build around them):** `in_crm` and the `hide_in_crm` filter arrive with Task 12 (an always-false answer would be wrong). The masked columns are written when a lead is published; there is no backfill (pre-launch).
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

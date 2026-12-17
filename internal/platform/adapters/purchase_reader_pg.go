@@ -62,9 +62,9 @@ func (r *PurchaseReader) GetPurchase(ctx context.Context, tenant platformlead.Te
 		if row.CrmLeadID.Valid {
 			out.CrmLeadID = pgconv.UUIDFromPg(row.CrmLeadID).String()
 		}
-		if row.LeadContactName != nil {
+		if row.LeadMaskedName != nil {
 			out.Lead = &query.LeadFacts{
-				ContactName: *row.LeadContactName, City: deref(row.LeadCity), District: deref(row.LeadDistrict),
+				MaskedName: *row.LeadMaskedName, City: deref(row.LeadCity), District: deref(row.LeadDistrict),
 				State: deref(row.LeadState), Tier: deref(row.LeadTier),
 			}
 		}

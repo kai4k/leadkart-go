@@ -37,6 +37,7 @@ type Commands struct {
 type Queries struct {
 	ListUnverifiedContacts query.ListUnverifiedContactsHandler
 	BrowseMarketplace      query.BrowseMarketplaceHandler
+	GetMarketplaceLead     query.GetMarketplaceLeadHandler
 	GetLeadAccount         query.GetLeadAccountHandler
 	ListEntitlements       query.ListEntitlementsHandler
 	GetEntitlement         query.GetEntitlementHandler

@@ -51,13 +51,13 @@ type PurchaseRecord struct {
 	Lead              *LeadFacts
 }
 
-// LeadFacts are the lead's columns a purchase shows (the name is masked by the handler).
+// LeadFacts are the lead's public columns a purchase shows: the name already masked (it is stored masked, the real name is never read).
 type LeadFacts struct {
-	ContactName string
-	City        string
-	District    string
-	State       string
-	Tier        string
+	MaskedName string
+	City       string
+	District   string
+	State      string
+	Tier       string
 }
 
 // PurchaseReader reads a company's purchase under its own scope (row level security shows no other company's).
@@ -109,7 +109,7 @@ func (h GetPurchaseHandler) Handle(ctx context.Context, q GetPurchaseQuery) (Pur
 		Stalled: messaging.SagaStalled(s.State == platformlead.PurchasePending, s.RequestedAt, h.now()),
 	}
 	if f := rec.Lead; f != nil {
-		v.Lead = &PurchaseLead{MaskedName: platformlead.MaskName(f.ContactName), City: f.City, District: f.District, State: f.State, Tier: f.Tier}
+		v.Lead = &PurchaseLead{MaskedName: f.MaskedName, City: f.City, District: f.District, State: f.State, Tier: f.Tier}
 	}
 	return v, nil
 }

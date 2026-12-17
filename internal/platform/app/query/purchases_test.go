@@ -89,7 +89,7 @@ func TestGetPurchase_ShowsTheLeadMaskedAndTheCrmLink(t *testing.T) {
 	s.State = platformlead.PurchaseConfirmed
 	rec := query.PurchaseRecord{
 		Purchase: s, CrmLeadID: "crm-1", CrmLinkedExisting: true,
-		Lead: &query.LeadFacts{ContactName: "Ramesh Medical Stores", City: "Pune", District: "Pune", State: "MH", Tier: "gold"},
+		Lead: &query.LeadFacts{MaskedName: "R*** Medical Stores", City: "Pune", District: "Pune", State: "MH", Tier: "gold"},
 	}
 	h := query.NewGetPurchaseHandler(recordReader{rec}, func() time.Time { return s.PurchasedAt })
 	v, err := h.Handle(t.Context(), query.GetPurchaseQuery{TenantID: s.TenantID, PurchaseID: s.ID})

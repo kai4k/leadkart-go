@@ -7,10 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/platform/app"
@@ -24,6 +22,7 @@ import (
 // AddMarketplaceRoutes registers the company-side marketplace routes (tenant plane, design call 3):
 //
 //	GET  /api/v1/marketplace/leads       browse        (marketplace.leads.browse)
+//	GET  /api/v1/marketplace/leads/{leadId}  one lead in full (marketplace.leads.browse)
 //	POST /api/v1/marketplace/purchases   buy a lead    (marketplace.leads.purchase; refuses operator scope)
 //	GET  /api/v1/marketplace/purchases/{purchaseId}  read a purchase (marketplace.purchases.read, or marketplace.leads.purchase for one's own)
 //	POST /api/v1/marketplace/purchases/{purchaseId}/retry  try again on a pending purchase (marketplace.leads.purchase; refuses operator scope)
@@ -39,77 +38,10 @@ func AddMarketplaceRoutes(mux *http.ServeMux, log *slog.Logger, a app.Applicatio
 	purchase := authn.RequirePermission(verifier, stampValidator, p.Leads.Purchase)
 	readPurchase := authn.RequireAnyPermission(verifier, stampValidator, p.Purchases.Read, p.Leads.Purchase)
 	mux.Handle("GET /api/v1/marketplace/leads", browse(handleBrowseMarketplace(log, a)))
+	mux.Handle("GET /api/v1/marketplace/leads/{leadId}", browse(handleGetMarketplaceLead(log, a)))
 	mux.Handle("POST /api/v1/marketplace/purchases", authn.RejectTenantScope(purchase(handleRequestPurchase(log, a))))
 	mux.Handle("GET /api/v1/marketplace/purchases/{purchaseId}", readPurchase(handleGetPurchase(log, a)))
 	mux.Handle("POST /api/v1/marketplace/purchases/{purchaseId}/retry", authn.RejectTenantScope(purchase(handleRetryPurchase(log, a))))
-}
-
-func handleBrowseMarketplace(log *slog.Logger, a app.Application) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		filter := platformlead.MarketplaceFilter{
-			State:          strings.TrimSpace(q.Get("state")),
-			City:           strings.TrimSpace(q.Get("city")),
-			District:       strings.TrimSpace(q.Get("district")),
-			Pincode:        strings.TrimSpace(q.Get("pincode")),
-			BusinessType:   strings.TrimSpace(q.Get("business_type")),
-			MedicineSystem: strings.TrimSpace(q.Get("medicine_system")),
-			OrderValue:     strings.TrimSpace(q.Get("order_value")),
-			BuyTimeline:    strings.TrimSpace(q.Get("buy_timeline")),
-			ProductRanges:  parseCSV(q.Get("product_ranges")),
-			DosageForms:    parseCSV(q.Get("dosage_forms")),
-			HasDrugLicence: parseBoolPtr(q.Get("has_drug_licence")),
-			HasGst:         parseBoolPtr(q.Get("has_gst")),
-			GstVerified:    parseBoolPtr(q.Get("gst_verified")),
-		}
-		cursor, err := pagination.Decode(q.Get("cursor"))
-		if err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor, "")
-			return
-		}
-		pageSize, ok := parsePageSize(w, r)
-		if !ok {
-			return
-		}
-
-		page, err := a.Queries.BrowseMarketplace.Handle(r.Context(), query.BrowseMarketplaceQuery{
-			Filter:   filter,
-			Cursor:   cursor,
-			PageSize: pageSize,
-		})
-		if err != nil {
-			log.ErrorContext(r.Context(), "browse marketplace failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-		out := BrowseMarketplaceResponse{
-			Items:      make([]MarketplaceLeadDto, 0, len(page.Items)),
-			HasMore:    page.HasMore,
-			NextCursor: page.NextCursor,
-		}
-		for _, v := range page.Items {
-			out.Items = append(out.Items, MarketplaceLeadDto{
-				ID:             v.ID,
-				ContactName:    v.ContactName,
-				City:           v.City,
-				District:       v.District,
-				State:          v.State,
-				Pincode:        v.PinCode,
-				HasDrugLicence: v.HasDrugLicence,
-				HasGst:         v.HasGst,
-				GstVerified:    v.GstVerified,
-				HasPan:         v.HasPan,
-				BusinessType:   v.BusinessType,
-				MedicineSystem: v.MedicineSystem,
-				ProductRanges:  v.ProductRanges,
-				DosageForms:    v.DosageForms,
-				OrderValue:     v.OrderValue,
-				BuyTimeline:    v.BuyTimeline,
-				VerifiedAt:     v.VerifiedAt,
-			})
-		}
-		httpanswer.WriteJSON(w, http.StatusOK, out)
-	})
 }
 
 // handleRequestPurchase starts the purchase saga: the early refusals are courtesy reads (no lock), the request itself
@@ -184,18 +116,29 @@ func mapRequestPurchaseError(w http.ResponseWriter, log *slog.Logger, r *http.Re
 	}
 }
 
-// purchaseReader resolves who is reading a purchase and what they may read: the company's purchases with
-// marketplace.purchases.read, else the caller's own. It writes the refusal itself and reports false.
+// purchaseReader resolves who is reading a purchase and what they may read (see [readScope]). It writes the refusal itself
+// and reports false.
 func purchaseReader(w http.ResponseWriter, r *http.Request) (platformlead.TenantID, platformlead.PurchaseID, *unverifiedcontact.MembershipID, bool) {
 	id, ok := authn.CanonicalID(r.PathValue("purchaseId"))
 	if !ok {
 		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "purchaseId must be a UUID")
 		return "", "", nil, false
 	}
+	tenant, only, ok := readScope(w, r)
+	if !ok {
+		return "", "", nil, false
+	}
+	return tenant, platformlead.PurchaseID(id), only, true
+}
+
+// readScope is the company a request reads for and which of its purchases the caller may read: all of them with
+// marketplace.purchases.read, else (the member) their own. An operator scoped by X-Tenant-Id reads that company's, like its
+// wallet. It writes the refusal itself and reports false.
+func readScope(w http.ResponseWriter, r *http.Request) (platformlead.TenantID, *unverifiedcontact.MembershipID, bool) {
 	c, ok := authn.ClaimsFromContext(r.Context())
 	if !ok {
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
-		return "", "", nil, false
+		return "", nil, false
 	}
 	var only *unverifiedcontact.MembershipID
 	if !slices.Contains(authn.EffectivePermissions(c), permission.IdentityPermissions.Marketplace.Purchases.Read) {
@@ -203,18 +146,17 @@ func purchaseReader(w http.ResponseWriter, r *http.Request) (platformlead.Tenant
 		m, mok := membershipIDFromCtx(r)
 		if !mok {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
-			return "", "", nil, false
+			return "", nil, false
 		}
 		mm := unverifiedcontact.MembershipID(m)
 		only = &mm
 	}
-	// the company the request acts in: an operator scoped by X-Tenant-Id reads that company's purchases, like its wallet
 	tenantID, tok := authn.EffectiveTenantID(r.Context())
 	if !tok {
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
-		return "", "", nil, false
+		return "", nil, false
 	}
-	return platformlead.TenantID(tenantID), platformlead.PurchaseID(id), only, true
+	return platformlead.TenantID(tenantID), only, true
 }
 
 func handleGetPurchase(log *slog.Logger, a app.Application) http.Handler {

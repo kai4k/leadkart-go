@@ -12,7 +12,6 @@ package main
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -127,8 +126,12 @@ func TestE2E_Impersonation_RefusalList_RefusedWithStateUnchangedAndOrdinaryRoute
 	}
 	if r := f.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads", tok, nil); r.status != http.StatusOK {
 		t.Errorf("GET marketplace/leads under a session = %d %s; want 200", r.status, r.body)
-	} else if want := `{"items":[],"has_more":false}`; strings.TrimSpace(string(r.body)) != want {
-		t.Errorf("GET marketplace/leads under a session = %s; want %s", r.body, want)
+	} else {
+		// The supported company's own view: nothing to list, and the paid account says why it may not buy.
+		var p platformports.BrowseMarketplaceResponse
+		if err := json.Unmarshal(r.body, &p); err != nil || len(p.Items) != 0 || p.HasMore || p.AccountBlock == nil || *p.AccountBlock != "paid_mode_unavailable" {
+			t.Errorf("GET marketplace/leads under a session = %s; want no leads and paid_mode_unavailable (%v)", r.body, err)
+		}
 	}
 
 	// Tenant-path routes that are platform-anchored.

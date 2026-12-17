@@ -104,10 +104,16 @@ func startLeadPurchaseSteps(t *testing.T, pool *pgxpool.Pool, steps ...string) {
 // verifiedLead has staff create and verify a contact, and returns the new lead's id.
 func (f platformE2E) verifiedLead(t *testing.T, opToken, name string) string {
 	t.Helper()
-	r := f.id.authedJSON(t, http.MethodPost, "/api/v1/platform/unverified-contacts", opToken, platformports.CreateUnverifiedContactRequest{
+	return f.verifiedLeadOf(t, opToken, platformports.CreateUnverifiedContactRequest{
 		ContactName: name, MobileE164: fmt.Sprintf("+9198765%05d", leadMobileSeq.Add(1)), Email: "saga@pharmacy.test", Pincode: "411001", City: "Pune", District: "Pune", State: "Maharashtra",
 		HasDrugLicence: true, BusinessType: "PCD", MedicineSystem: "Allopathic", ProductRanges: []string{"Antibiotics"}, DosageForms: []string{"Tablet"}, OrderValue: "Upto25000", BuyTimeline: "Within15Days",
 	})
+}
+
+// verifiedLeadOf has staff create the contact the request describes, log a call and verify it, and returns the new lead's id.
+func (f platformE2E) verifiedLeadOf(t *testing.T, opToken string, req platformports.CreateUnverifiedContactRequest) string {
+	t.Helper()
+	r := f.id.authedJSON(t, http.MethodPost, "/api/v1/platform/unverified-contacts", opToken, req)
 	var created platformports.CreateUnverifiedContactResponse
 	if r.status != http.StatusCreated || json.Unmarshal(r.body, &created) != nil {
 		t.Fatalf("create contact: %d %s", r.status, r.body)

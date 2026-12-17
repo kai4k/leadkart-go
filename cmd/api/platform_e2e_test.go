@@ -93,6 +93,7 @@ func newPlatformE2E(t *testing.T) platformE2E {
 	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
 	tiers := platformadapters.NewLeadTierReader(pool)
 	reader := platformadapters.NewUnverifiedContactReader(pool, tx)
+	browse := platformadapters.NewBrowseReader(pool, tx)
 	outboxEnq := platformadapters.NewOutboxEnqueuer()
 
 	platformApp := platformapp.Application{
@@ -110,7 +111,8 @@ func newPlatformE2E(t *testing.T) platformE2E {
 		},
 		Queries: platformapp.Queries{
 			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(reader),
-			BrowseMarketplace:      platformquery.NewBrowseMarketplaceHandler(leads),
+			BrowseMarketplace:      platformquery.NewBrowseMarketplaceHandler(browse, now),
+			GetMarketplaceLead:     platformquery.NewGetMarketplaceLeadHandler(browse),
 			GetLeadAccount:         platformquery.NewGetLeadAccountHandler(accounts, now),
 			ListEntitlements:       platformquery.NewListEntitlementsHandler(platformadapters.NewLeadAccountReader(pool, tx), now),
 			GetEntitlement:         platformquery.NewGetEntitlementHandler(accounts, now),

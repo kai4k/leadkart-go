@@ -313,42 +313,6 @@ func parsePageSize(w http.ResponseWriter, r *http.Request) (int, bool) {
 	return pagination.ClampPageSize(n), ok
 }
 
-// parseCSV splits a comma-separated query param, dropping empties.
-func parseCSV(s string) []string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return nil
-	}
-	parts := strings.Split(s, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		t := strings.TrimSpace(p)
-		if t != "" {
-			out = append(out, t)
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-// parseBoolPtr parses a tri-state query bool: true/1/yes → &true,
-// false/0/no → &false, anything else (incl. empty) → nil = no filter.
-func parseBoolPtr(s string) *bool {
-	s = strings.ToLower(strings.TrimSpace(s))
-	if s == "" {
-		return nil
-	}
-	switch s {
-	case "true", "1", "yes":
-		return new(true)
-	case "false", "0", "no":
-		return new(false)
-	}
-	return nil
-}
-
 // membershipIDFromCtx returns the JWT's membership_id (for "who did this"
 // stamps) and ok=false when absent or non-UUID; callers surface 401.
 func membershipIDFromCtx(r *http.Request) (string, bool) {

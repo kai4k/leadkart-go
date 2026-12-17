@@ -37,7 +37,7 @@ WHERE  code = $1;
 -- no other's, and the lead row only while it may see it (a failed purchase releases the lead, so its facts are then NULL).
 SELECT lp.id, lp.lead_id, lp.tenant_id, lp.created_by_membership_id, lp.state, lp.pricing_mode, lp.list_price_paisa,
        lp.amount_paisa, lp.failure_code, lp.purchased_at, lp.requested_at, lp.confirmed_at, lp.failed_at, lp.crm_lead_id, lp.crm_linked_existing,
-       pl.contact_name AS lead_contact_name, pl.city AS lead_city, pl.district AS lead_district, pl.state_geo AS lead_state,
+       pl.masked_name AS lead_masked_name, pl.city AS lead_city, pl.district AS lead_district, pl.state_geo AS lead_state,
        pl.tier AS lead_tier
 FROM   platform.lead_purchases lp
 LEFT   JOIN platform.platform_leads pl ON pl.id = lp.lead_id

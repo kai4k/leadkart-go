@@ -3818,27 +3818,52 @@ paths:
   /api/v1/marketplace/leads:
     get:
       tags: [Marketplace]
-      summary: Browse marketplace leads (company)
+      x-list-key: platform.marketplace_leads
+      summary: Browse the leads a company may still buy
       description: |
-        Requires `marketplace.leads.browse`. Cursor-paginated list of UNSOLD platform leads.
-        All filters optional. `product_ranges` + `dosage_forms` are CSV
-        (`?product_ranges=Cardiac,Diabetic`) and match ANY-overlap via GIN. An operator's
-        `X-Tenant-Id` reads the scoped company's view.
+        Requires `marketplace.leads.browse`. The listed leads with a slot left that the company has not bought, as a company that
+        has not bought them sees them: the name and the pincode masked, never an email, mobile, GSTIN, PAN, street or the full
+        pincode. Each lead carries its `quote` by the company's account (a complimentary account is quoted 0 to pay and the list
+        price beside it, a paid one the list price); the page carries `account_block` once (`null`, or why the company may not buy
+        now: `allowance_exhausted`, `daily_cap_reached`, `entitlement_ended`, `paid_mode_unavailable`).
+        Filters are repeated params (`state=MH&state=GJ`, at most 25 values): `state`, `district`, `city`, `pincode_prefix`
+        (exactly 3 digits, as many as the masked pincode shows), `business_type`, `medicine_system`, `order_value`,
+        `buy_timeline`, `tier`, `product_ranges` and `dosage_forms` (a lead matches when it has any). `has_drug_licence`,
+        `has_gst`, `gst_verified` and `exclusive` filter when `true`. `price_min` / `price_max` bound the quote's list price in paisa,
+        `verified_within_days` is 7, 30 or 90, `slots_min` a whole number. `q` (2 to 100 characters) is a search of words, each
+        matched by prefix against the lead's city, district, state and product ranges, all of which the card shows: it never
+        matches a name, a mobile or a tax number. The `in_crm` flag is not here yet. An operator's `X-Tenant-Id` reads the scoped
+        company's view.
       parameters:
         - $ref: '#/components/parameters/XTenantId'
-        - { name: state,            in: query, required: false, schema: { type: string } }
-        - { name: city,             in: query, required: false, schema: { type: string } }
-        - { name: district,         in: query, required: false, schema: { type: string } }
-        - { name: pincode,          in: query, required: false, schema: { type: string } }
-        - { name: business_type,    in: query, required: false, schema: { type: string, enum: [PCD, ThirdParty] } }
-        - { name: medicine_system,  in: query, required: false, schema: { type: string, enum: [Allopathic, Ayurvedic] } }
-        - { name: order_value,      in: query, required: false, schema: { type: string, enum: [Below5000, Upto25000, Upto50000, Above50000] } }
-        - { name: buy_timeline,     in: query, required: false, schema: { type: string, enum: [WithinWeek, Within15Days, WithinMonth] } }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['last_verified_at:desc', 'price:asc', 'price:desc', 'slots:desc', 'order_value:desc']
+            default: 'last_verified_at:desc'
+        - { name: state,            in: query, required: false, schema: { type: array, items: { type: string, maxLength: 100 } }, style: form, explode: true }
+        - { name: district,         in: query, required: false, schema: { type: array, items: { type: string, maxLength: 100 } }, style: form, explode: true }
+        - { name: city,             in: query, required: false, schema: { type: array, items: { type: string, maxLength: 100 } }, style: form, explode: true }
+        - { name: pincode_prefix,   in: query, required: false, schema: { type: array, items: { type: string, pattern: '^[0-9]{3}$' } }, style: form, explode: true }
+        - { name: business_type,    in: query, required: false, schema: { type: array, items: { type: string, enum: [PCD, ThirdParty] } }, style: form, explode: true }
+        - { name: medicine_system,  in: query, required: false, schema: { type: array, items: { type: string, enum: [Allopathic, Ayurvedic] } }, style: form, explode: true }
+        - { name: order_value,      in: query, required: false, schema: { type: array, items: { type: string, enum: [Below5000, Upto25000, Upto50000, Above50000] } }, style: form, explode: true }
+        - { name: buy_timeline,     in: query, required: false, schema: { type: array, items: { type: string, enum: [WithinWeek, Within15Days, WithinMonth] } }, style: form, explode: true }
+        - { name: tier,             in: query, required: false, schema: { type: array, items: { type: string } }, style: form, explode: true }
+        - { name: product_ranges,   in: query, required: false, schema: { type: array, items: { type: string, maxLength: 100 } }, style: form, explode: true }
+        - { name: dosage_forms,     in: query, required: false, schema: { type: array, items: { type: string, maxLength: 100 } }, style: form, explode: true }
         - { name: has_drug_licence, in: query, required: false, schema: { type: boolean } }
         - { name: has_gst,          in: query, required: false, schema: { type: boolean } }
         - { name: gst_verified,     in: query, required: false, schema: { type: boolean } }
-        - { name: product_ranges,   in: query, required: false, schema: { type: string }, description: 'Comma-separated' }
-        - { name: dosage_forms,     in: query, required: false, schema: { type: string }, description: 'Comma-separated' }
+        - { name: exclusive,        in: query, required: false, schema: { type: boolean } }
+        - { name: price_min,        in: query, required: false, schema: { type: integer, format: int64, minimum: 0 }, description: 'Paisa' }
+        - { name: price_max,        in: query, required: false, schema: { type: integer, format: int64, minimum: 0 }, description: 'Paisa' }
+        - { name: verified_within_days, in: query, required: false, schema: { type: integer, enum: [7, 30, 90] } }
+        - { name: slots_min,        in: query, required: false, schema: { type: integer, minimum: 1 } }
+        - { name: q,                in: query, required: false, schema: { type: string, minLength: 2, maxLength: 100 } }
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/PageSize'
       responses:
@@ -3850,7 +3875,32 @@ paths:
               schema: { $ref: '#/components/schemas/BrowseMarketplaceResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+
+  /api/v1/marketplace/leads/{leadId}:
+    get:
+      tags: [Marketplace]
+      summary: One lead in full (company)
+      description: |
+        Requires `marketplace.leads.browse`. The card, the note staff wrote for buyers (`public_note`), whether the contact's
+        consent is recorded, the verification history as `[{at, outcome}]` (no notes, no staff member), the price build-up and
+        `owned`: true with the company's `purchase` (as the purchase GET answers it, null when the caller may not read it) for
+        a lead the company holds. A lead that is unlisted, or sold out and not the company's, is 404 `lead_not_found`. An
+        operator's `X-Tenant-Id` reads the scoped company's view.
+      parameters:
+        - { name: leadId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplaceLeadDetailDto' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /api/v1/marketplace/purchases:
     post:
@@ -14536,52 +14586,110 @@ components:
         has_more:    { type: boolean }
         next_cursor: { type: string }
 
+    QuoteDto:
+      type: object
+      required: [pricing_mode, amount_paisa, list_price_paisa]
+      properties:
+        pricing_mode:     { type: string, enum: [complimentary, paid] }
+        amount_paisa:     { type: integer, format: int64, description: What the company pays; 0 on a complimentary account }
+        list_price_paisa: { type: integer, format: int64 }
+
     MarketplaceLeadDto:
       type: object
+      description: A lead as a company that has not bought it sees it. No email, mobile, GSTIN, PAN, street or full pincode. `in_crm` follows with the CRM numbers.
       required:
         - id
-        - contact_name
+        - masked_name
         - city
         - district
         - state
-        - pincode
-        - has_drug_licence
-        - has_gst
-        - gst_verified
-        - has_pan
+        - pincode_masked
         - business_type
         - medicine_system
         - order_value
         - buy_timeline
-        - verified_at
+        - has_drug_licence
+        - has_gst
+        - gst_verified
+        - tier
+        - quote
+        - buyers
+        - sale_limit
+        - slots_left
+        - exclusive
+        - last_verified_at
+        - verified_via
       properties:
-        id:                { type: string, format: uuid }
-        contact_name:      { type: string }
-        city:              { type: string }
-        district:          { type: string }
-        state:             { type: string }
-        pincode:           { type: string }
-        has_drug_licence:  { type: boolean }
-        has_gst:           { type: boolean }
-        gst_verified:      { type: boolean }
-        has_pan:           { type: boolean }
-        business_type:     { type: string }
-        medicine_system:   { type: string }
-        product_ranges:    { type: array, items: { type: string } }
-        dosage_forms:      { type: array, items: { type: string } }
-        order_value:       { type: string }
-        buy_timeline:      { type: string }
-        verified_at:       { type: string, format: date-time }
+        id:               { type: string, format: uuid }
+        masked_name:      { type: string }
+        city:             { type: string }
+        district:         { type: string }
+        state:            { type: string }
+        pincode_masked:   { type: string, description: 'First three digits and ***' }
+        business_type:    { type: string }
+        medicine_system:  { type: string }
+        product_ranges:   { type: array, items: { type: string } }
+        dosage_forms:     { type: array, items: { type: string } }
+        order_value:      { type: string }
+        buy_timeline:     { type: string }
+        has_drug_licence: { type: boolean }
+        has_gst:          { type: boolean }
+        gst_verified:     { type: boolean }
+        tier:             { type: string }
+        quote:            { $ref: '#/components/schemas/QuoteDto' }
+        buyers:           { type: integer }
+        sale_limit:       { type: integer }
+        slots_left:       { type: integer }
+        exclusive:        { type: boolean }
+        last_verified_at: { type: string, format: date-time }
+        verified_via:     { type: string }
 
     BrowseMarketplaceResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort, account_block]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/MarketplaceLeadDto' }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string }
+        account_block:
+          type: string
+          nullable: true
+          description: Why the company may not buy now (allowance_exhausted, daily_cap_reached, entitlement_ended, paid_mode_unavailable); null when nothing blocks.
+
+    MarketplaceLeadDetailDto:
+      description: The card plus what only the detail shows.
+      allOf:
+        - $ref: '#/components/schemas/MarketplaceLeadDto'
+        - type: object
+          required: [public_note, consent_recorded, verification_calls, quote_breakdown, owned, purchase]
+          properties:
+            public_note:      { type: string }
+            consent_recorded: { type: boolean }
+            verification_calls:
+              type: array
+              items:
+                type: object
+                required: [at, outcome]
+                properties:
+                  at:      { type: string, format: date-time }
+                  outcome: { type: string }
+            quote_breakdown:
+              type: object
+              required: [base_paisa, volume_discount_bps, list_price_paisa, pricing_mode, amount_paisa]
+              properties:
+                base_paisa:          { type: integer, format: int64 }
+                volume_discount_bps: { type: integer }
+                list_price_paisa:    { type: integer, format: int64 }
+                pricing_mode:        { type: string }
+                amount_paisa:        { type: integer, format: int64 }
+            owned:    { type: boolean }
+            purchase:
+              nullable: true
+              allOf:
+                - $ref: '#/components/schemas/PurchaseDto'
 
     RequestPurchaseBody:
       type: object

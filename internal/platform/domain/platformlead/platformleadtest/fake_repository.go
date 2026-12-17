@@ -5,8 +5,7 @@
 // TDL canon (Wild Workouts + "Go with the Domain"):
 //   - Co-located in a sibling <aggregate>test/ package.
 //   - Faithful contract implementation, not a canned-response mock: ErrNotFound
-//     on missing IDs, availability-filtered ListForMarketplace (purchase count
-//     below the effective sale limit, per ADR 0065), event drain on each
+//     on missing IDs, event drain on each
 //     commit, and pending-purchase drain into Purchases (mirrors the adapter
 //     inserting lead_purchases rows).
 //   - Implements the TransactionalFake contract via [FakeRepository.Snapshot]:
@@ -25,7 +24,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
@@ -116,28 +114,6 @@ func (r *FakeRepository) GetByID(
 		return nil, platformlead.ErrNotFound
 	}
 	return clone(l), nil
-}
-
-// ListForMarketplace returns still-available leads (purchase count below the
-// effective sale limit) up to pageSize. Filters are exercised by the
-// integration suite, not here.
-func (r *FakeRepository) ListForMarketplace(
-	_ context.Context,
-	_ platformlead.MarketplaceFilter,
-	_ pagination.Cursor,
-	pageSize int,
-) ([]*platformlead.PlatformLead, error) {
-
-	var out []*platformlead.PlatformLead
-	for _, l := range r.Store {
-		if l.IsAvailable() {
-			out = append(out, l)
-		}
-		if len(out) >= pageSize {
-			break
-		}
-	}
-	return out, nil
 }
 
 // Snapshot satisfies the platformtest.TransactionalFake contract. It captures

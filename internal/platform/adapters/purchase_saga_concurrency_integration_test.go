@@ -6,7 +6,7 @@
 // arch-test:no-parallel — the tests share the database with the lock tests of this package.
 //
 // Races of the purchase saga and of the lead account's creation, on real Postgres with the real handlers (ADR 0086):
-// a Try again that meets the original delivery of the request, several Try agains at once, and staff creating an account
+// a Try again that meets the original delivery of the request, several Try again requests at once, and staff creating an account
 // while the registration event does. The first writer's transaction is held open, Postgres is shown to queue the second on
 // the lock under test (pgtest.RequireQueued), and the outcome is read from the ledger and the outbox.
 
@@ -153,7 +153,7 @@ func TestChargeAccount_ARetryRacingTheOriginalDeliveryChargesOnce(t *testing.T) 
 	}
 }
 
-// Several Try agains at once charge once: whoever comes second to the lock repeats the recorded answer.
+// Several Try again requests at once charge once: whoever comes second to the lock repeats the recorded answer.
 func TestChargeAccount_SeveralRetriesAtOnceChargeOnce(t *testing.T) {
 	const n = 6
 	r := newSagaRace(t, 5)

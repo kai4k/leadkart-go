@@ -12,7 +12,9 @@ import (
 // one unexported package var here, answered as the same pointer on every call: the registry seals it
 // at startup and the list's handlers parse through it (listquery.Seal). Its lists join as they adopt
 // the shared grammar.
-func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{entitlementsSpec} }
+func ListSpecs() []*listquery.ListSpec {
+	return []*listquery.ListSpec{entitlementsSpec, marketplaceLeadsSpec}
+}
 
 // entitlementsSpec is the staff's list of company entitlements (platform.lead_entitlements): the allowance
 // used, most first, is the default; the end date (companies with none last); the company's name.
@@ -25,4 +27,24 @@ var entitlementsSpec = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "company_name", Dir: listquery.Asc}, Kind: pagination.ValueText},
 	},
 	Filters: []string{"mode", "ended", "q"},
+}
+
+// marketplaceLeadsSpec is a company's browse of the leads it may still buy (platform.marketplace_leads): newest verified
+// first is the default, then price, slots left and the order value the lead plans. The order-value sort keys on a rank and
+// then a time, so its cursor carries both. Every filter is one of the keys the browse reads.
+var marketplaceLeadsSpec = &listquery.ListSpec{
+	Key:   "platform.marketplace_leads",
+	Route: "GET /api/v1/marketplace/leads",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "last_verified_at", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "price", Dir: listquery.Asc}, Kind: pagination.ValueNum},
+		{Sort: listquery.Sort{Key: "price", Dir: listquery.Desc}, Kind: pagination.ValueNum},
+		{Sort: listquery.Sort{Key: "slots", Dir: listquery.Desc}, Kind: pagination.ValueNum},
+		{Sort: listquery.Sort{Key: "order_value", Dir: listquery.Desc}, Kind: pagination.ValueTimeNum},
+	},
+	Filters: []string{
+		"state", "district", "city", "pincode_prefix", "business_type", "medicine_system", "order_value", "buy_timeline", "tier",
+		"product_ranges", "dosage_forms", "has_drug_licence", "has_gst", "gst_verified", "exclusive", "price_min", "price_max",
+		"verified_within_days", "slots_min", "q",
+	},
 }

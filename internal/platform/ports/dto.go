@@ -84,35 +84,6 @@ type ListUnverifiedContactsResponse struct {
 
 // ----- Marketplace ----------------------------------------------------------
 
-// MarketplaceLeadDto is the GET /marketplace/leads wire shape. Excludes
-// email/GST/PAN — those are revealed only post-purchase (prospect privacy).
-type MarketplaceLeadDto struct {
-	ID             string    `json:"id"`
-	ContactName    string    `json:"contact_name"`
-	City           string    `json:"city"`
-	District       string    `json:"district"`
-	State          string    `json:"state"`
-	Pincode        string    `json:"pincode"`
-	HasDrugLicence bool      `json:"has_drug_licence"`
-	HasGst         bool      `json:"has_gst"`
-	GstVerified    bool      `json:"gst_verified"`
-	HasPan         bool      `json:"has_pan"`
-	BusinessType   string    `json:"business_type"`
-	MedicineSystem string    `json:"medicine_system"`
-	ProductRanges  []string  `json:"product_ranges"`
-	DosageForms    []string  `json:"dosage_forms"`
-	OrderValue     string    `json:"order_value"`
-	BuyTimeline    string    `json:"buy_timeline"`
-	VerifiedAt     time.Time `json:"verified_at"`
-}
-
-// BrowseMarketplaceResponse — paginated wire envelope.
-type BrowseMarketplaceResponse struct {
-	Items      []MarketplaceLeadDto `json:"items"`
-	HasMore    bool                 `json:"has_more"`
-	NextCursor string               `json:"next_cursor,omitzero"`
-}
-
 // RequestPurchaseBody is the purchase request: the lead to buy and what the buyer wants done with it once it is theirs.
 // The price is the lead's (ADR 0065 dynamic pricing); the client proposes no amount.
 type RequestPurchaseBody struct {
@@ -204,4 +175,81 @@ type SetEntitlementRequest struct {
 	EndsOn         *string `json:"ends_on"`
 	DailyCap       *int    `json:"daily_cap"`
 	Reason         string  `json:"reason"`
+}
+
+// QuoteDto is what buying the lead costs the company asking, by its account's mode: complimentary is 0 to pay with the
+// list price beside it, paid is the list price.
+type QuoteDto struct {
+	PricingMode    string `json:"pricing_mode"`
+	AmountPaisa    int64  `json:"amount_paisa"`
+	ListPricePaisa int64  `json:"list_price_paisa"`
+}
+
+// MarketplaceLeadDto is a lead as a company that has not bought it sees it (GET /marketplace/leads): the name and the
+// pincode masked, the place, the facts staff verified, what it would cost and how many companies hold it. No email,
+// mobile, GSTIN, PAN, street or full pincode is in it, and none is read to build it. `in_crm` is not here yet: it follows
+// when the CRM reports the numbers a company holds (Task 12).
+type MarketplaceLeadDto struct {
+	ID             string    `json:"id"`
+	MaskedName     string    `json:"masked_name"`
+	City           string    `json:"city"`
+	District       string    `json:"district"`
+	State          string    `json:"state"`
+	PincodeMasked  string    `json:"pincode_masked"`
+	BusinessType   string    `json:"business_type"`
+	MedicineSystem string    `json:"medicine_system"`
+	ProductRanges  []string  `json:"product_ranges"`
+	DosageForms    []string  `json:"dosage_forms"`
+	OrderValue     string    `json:"order_value"`
+	BuyTimeline    string    `json:"buy_timeline"`
+	HasDrugLicence bool      `json:"has_drug_licence"`
+	HasGst         bool      `json:"has_gst"`
+	GstVerified    bool      `json:"gst_verified"`
+	Tier           string    `json:"tier"`
+	Quote          QuoteDto  `json:"quote"`
+	Buyers         int       `json:"buyers"`
+	SaleLimit      int       `json:"sale_limit"`
+	SlotsLeft      int       `json:"slots_left"`
+	Exclusive      bool      `json:"exclusive"`
+	LastVerifiedAt time.Time `json:"last_verified_at"`
+	VerifiedVia    string    `json:"verified_via"`
+}
+
+// BrowseMarketplaceResponse is a page of the leads a company may still buy. account_block is why the company's account
+// may not buy now (null when nothing blocks): the quote stays what it would cost either way.
+type BrowseMarketplaceResponse struct {
+	Items        []MarketplaceLeadDto `json:"items"`
+	HasMore      bool                 `json:"has_more"`
+	NextCursor   string               `json:"next_cursor,omitzero"`
+	Sort         string               `json:"sort"`
+	AccountBlock *string              `json:"account_block"`
+}
+
+// VerificationCallItemDto is one entry of a lead's verification history: when, and how it ended. No note, no staff member.
+type VerificationCallItemDto struct {
+	At      time.Time `json:"at"`
+	Outcome string    `json:"outcome"`
+}
+
+// QuoteBreakdownDto is how the list price comes about: the base, the discount the buyers already on the lead earned, the
+// list price and what the company pays by its account's mode.
+type QuoteBreakdownDto struct {
+	BasePaisa         int64  `json:"base_paisa"`
+	VolumeDiscountBps int    `json:"volume_discount_bps"`
+	ListPricePaisa    int64  `json:"list_price_paisa"`
+	PricingMode       string `json:"pricing_mode"`
+	AmountPaisa       int64  `json:"amount_paisa"`
+}
+
+// MarketplaceLeadDetailDto is a lead in full as a company sees it: the card, the note staff wrote for buyers, whether the
+// contact's consent is recorded, the verification history, the price build-up and, when the company holds the lead, its
+// purchase (null when the caller may not read it).
+type MarketplaceLeadDetailDto struct {
+	MarketplaceLeadDto
+	PublicNote        string                    `json:"public_note"`
+	ConsentRecorded   bool                      `json:"consent_recorded"`
+	VerificationCalls []VerificationCallItemDto `json:"verification_calls"`
+	QuoteBreakdown    QuoteBreakdownDto         `json:"quote_breakdown"`
+	Owned             bool                      `json:"owned"`
+	Purchase          *PurchaseDto              `json:"purchase"`
 }

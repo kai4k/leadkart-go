@@ -41,6 +41,7 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 	newLeadID := func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }
 	newPurchaseID := func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }
 	purchases := platformadapters.NewPurchaseReader(pool, tx)
+	browse := platformadapters.NewBrowseReader(pool, tx)
 
 	return platformapp.Application{
 		Commands: platformapp.Commands{
@@ -57,7 +58,8 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 		},
 		Queries: platformapp.Queries{
 			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(contactReader),
-			BrowseMarketplace:      platformquery.NewBrowseMarketplaceHandler(leads),
+			BrowseMarketplace:      platformquery.NewBrowseMarketplaceHandler(browse, now),
+			GetMarketplaceLead:     platformquery.NewGetMarketplaceLeadHandler(browse),
 			GetLeadAccount:         platformquery.NewGetLeadAccountHandler(accounts, now),
 			ListEntitlements:       platformquery.NewListEntitlementsHandler(accountReader, now),
 			GetEntitlement:         platformquery.NewGetEntitlementHandler(accounts, now),

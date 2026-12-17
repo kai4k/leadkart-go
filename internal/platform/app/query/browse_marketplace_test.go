@@ -4,161 +4,124 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
-	"github.com/leadkart/leadkart-go/internal/platform/domain/leadform"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
-	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead/platformleadtest"
-	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/platformtest"
 )
 
 func qNow() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
 
-func qSampleForm(t *testing.T) leadform.Form {
-	t.Helper()
-	f, err := leadform.New(leadform.Input{
-		ContactName:    "Marketplace Lead Co",
-		MobileE164:     "+919876543210",
-		Email:          "secret@hidden.test", // MUST NOT appear on the marketplace view
-		Pincode:        "411001",
-		City:           "Pune",
-		District:       "Pune",
-		State:          "Maharashtra",
-		HasGst:         true,
-		GstNumber:      "27AAAAA0000A1Z5",
-		BusinessType:   leadform.BusinessTypePCD,
-		MedicineSystem: leadform.MedicineSystemAllopathic,
-		OrderValue:     leadform.OrderValueUpto25000,
-		BuyTimeline:    leadform.BuyTimelineWithin15Days,
-	})
-	if err != nil {
-		t.Fatalf("sample form: %v", err)
+func browseLeads(n int) []query.MarketplaceLead {
+	out := make([]query.MarketplaceLead, n)
+	for i := range out {
+		out[i] = query.MarketplaceLead{
+			ID:             "00000000-0000-7000-8000-00000000000" + string(rune('a'+i)),
+			SaleLimit:      3,
+			PurchaseCount:  1,
+			PriceNowPaisa:  int64(100 + i),
+			OrderValueRank: 2,
+			LastVerifiedAt: qNow().Add(-time.Duration(i) * time.Hour),
+		}
 	}
-	return f
+	return out
 }
 
-func seedLead(t *testing.T, leads *platformtest.FakePlatformLeadRepository) platformlead.ID {
-	t.Helper()
-	agentID := unverifiedcontact.MembershipID(ids.NewV7().String())
-	contactID := unverifiedcontact.ID(ids.NewV7().String())
-	leadID := platformlead.ID(ids.NewV7().String())
-	l, err := platformlead.NewFromUnverifiedContact(leadID, contactID, qSampleForm(t), agentID, platformleadtest.Publish(), qNow())
-	if err != nil {
-		t.Fatalf("seed lead: %v", err)
-	}
-	if err := leads.Add(t.Context(), l); err != nil {
-		t.Fatalf("seed persist: %v", err)
-	}
-	return leadID
-}
-
-// TestBrowseMarketplace_ReturnsUnsoldLeads_NoPII — happy path. The marketplace
-// view MUST exclude PII (email, GST/PAN numbers) since any tenant can browse
-// it. C2 + H12.
-func TestBrowseMarketplace_ReturnsUnsoldLeads_NoPII(t *testing.T) {
+func TestBrowseHandler_CursorStandsOnTheValueOfTheSort(t *testing.T) {
 	t.Parallel()
-
-	leads := platformtest.NewFakePlatformLeadRepository()
-	leadID := seedLead(t, leads)
-
-	h := query.NewBrowseMarketplaceHandler(leads)
-	page, err := h.Handle(t.Context(), query.BrowseMarketplaceQuery{
-		Filter:   platformlead.MarketplaceFilter{},
-		Cursor:   pagination.Cursor{},
-		PageSize: 50,
-	})
-	if err != nil {
-		t.Fatalf("handle: %v", err)
+	cases := []struct {
+		sort   listquery.Sort
+		check  func(t *testing.T, c pagination.Cursor, l query.MarketplaceLead)
+		wantID bool
+	}{
+		{listquery.Sort{Key: query.SortLastVerifiedAt, Dir: listquery.Desc}, func(t *testing.T, c pagination.Cursor, l query.MarketplaceLead) {
+			if !c.SortValue.Equal(l.LastVerifiedAt) {
+				t.Fatalf("time cursor %v", c.SortValue)
+			}
+		}, true},
+		{listquery.Sort{Key: query.SortPrice, Dir: listquery.Asc}, func(t *testing.T, c pagination.Cursor, l query.MarketplaceLead) {
+			if c.Num == nil || *c.Num != l.PriceNowPaisa {
+				t.Fatalf("price cursor %v", c.Num)
+			}
+		}, true},
+		{listquery.Sort{Key: query.SortSlots, Dir: listquery.Desc}, func(t *testing.T, c pagination.Cursor, l query.MarketplaceLead) {
+			if c.Num == nil || *c.Num != int64(l.SlotsLeft()) {
+				t.Fatalf("slots cursor %v", c.Num)
+			}
+		}, true},
+		{listquery.Sort{Key: query.SortOrderValue, Dir: listquery.Desc}, func(t *testing.T, c pagination.Cursor, l query.MarketplaceLead) {
+			if c.Num == nil || *c.Num != int64(l.OrderValueRank) || !c.SortValue.Equal(l.LastVerifiedAt) {
+				t.Fatalf("order value cursor %v %v", c.Num, c.SortValue)
+			}
+		}, true},
 	}
-	if len(page.Items) != 1 {
-		t.Fatalf("expected 1 marketplace lead, got %d", len(page.Items))
-	}
-	got := page.Items[0]
-	if got.ID != leadID.String() {
-		t.Errorf("ID=%q want %q", got.ID, leadID)
-	}
-	if got.City != "Pune" {
-		t.Errorf("City=%q want Pune", got.City)
-	}
-	// H12 — PII-exclusion check. The view struct has no Email/GstNumber/
-	// PanNumber fields; only schema drift could break this.
-	if got.ContactName == "" {
-		t.Error("ContactName missing — needed for the marketplace card")
-	}
-	if got.HasGst != true {
-		t.Errorf("HasGst=%v want true (the BOOL is exposed; the NUMBER is hidden)", got.HasGst)
-	}
-}
-
-// TestBrowseMarketplace_ExcludesSoldOutLeads — a lead at its sale limit leaves
-// the browse stream (ADR 0065 availability = purchase count < limit). Here a
-// per-lead sale_limit override of 1 makes a single purchase sell it out. C2.
-func TestBrowseMarketplace_ExcludesSoldOutLeads(t *testing.T) {
-	t.Parallel()
-
-	leads := platformtest.NewFakePlatformLeadRepository()
-	one := 1
-	leadID := platformlead.ID(ids.NewV7().String())
-	l := platformlead.UnmarshalFromDB(platformlead.Snapshot{
-		ID:                     leadID,
-		SourceContactID:        unverifiedcontact.ID(ids.NewV7().String()),
-		Form:                   qSampleForm(t),
-		Tier:                   platformlead.TierStandard,
-		Listing:                platformleadtest.Listing(one),
-		VerifiedAt:             qNow(),
-		VerifiedByMembershipID: unverifiedcontact.MembershipID(ids.NewV7().String()),
-		CreatedAt:              qNow(),
-	})
-	if err := leads.Add(t.Context(), l); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-
-	// Record the single allowed purchase, bypassing the handler.
-	tenantID := platformlead.TenantID(ids.NewV7().String())
-	memberID := unverifiedcontact.MembershipID(ids.NewV7().String())
-	err := leads.UpdateByID(t.Context(), leadID, func(l *platformlead.PlatformLead) (bool, error) {
-		return true, platformleadtest.Buy(l, ids.NewV7().String(), tenantID, memberID, 50000, qNow())
-	})
-	if err != nil {
-		t.Fatalf("seed purchase: %v", err)
-	}
-
-	h := query.NewBrowseMarketplaceHandler(leads)
-	page, err := h.Handle(t.Context(), query.BrowseMarketplaceQuery{
-		PageSize: 50,
-	})
-	if err != nil {
-		t.Fatalf("handle: %v", err)
-	}
-	if len(page.Items) != 0 {
-		t.Errorf("expected sold-out lead excluded from browse, got %d items", len(page.Items))
+	for _, tc := range cases {
+		t.Run(tc.sort.String(), func(t *testing.T) {
+			t.Parallel()
+			fm := platformtest.NewFakeMarketplace()
+			fm.Leads = browseLeads(4)
+			h := query.NewBrowseMarketplaceHandler(fm, qNow)
+			page, err := h.Handle(t.Context(), query.BrowseMarketplaceQuery{TenantID: platformlead.TenantID("t"), Sort: tc.sort, PageSize: 3})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(page.Items) != 3 || !page.HasMore || page.NextCursor == "" {
+				t.Fatalf("page %d more=%v", len(page.Items), page.HasMore)
+			}
+			if fm.LastCall.Limit != 4 {
+				t.Fatalf("asked for %d, want size+1", fm.LastCall.Limit)
+			}
+			c, err := pagination.DecodeFor(page.NextCursor, tc.sort.String(), pagination.ValueTime)
+			if tc.sort.Key != query.SortLastVerifiedAt {
+				kind := pagination.ValueNum
+				if tc.sort.Key == query.SortOrderValue {
+					kind = pagination.ValueTimeNum
+				}
+				c, err = pagination.DecodeFor(page.NextCursor, tc.sort.String(), kind)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.check(t, c, page.Items[2])
+		})
 	}
 }
 
-// TestBrowseMarketplace_PageSizeClampedAndPaginated — the handler clamps page
-// size and asks the repo for size+1 to compute has_more.
-func TestBrowseMarketplace_PageSizeClampedAndPaginated(t *testing.T) {
+func TestBrowseHandler_VerifiedWithinDaysBecomesASince(t *testing.T) {
 	t.Parallel()
-
-	leads := platformtest.NewFakePlatformLeadRepository()
-	for range 3 {
-		seedLead(t, leads)
-	}
-
-	h := query.NewBrowseMarketplaceHandler(leads)
-	page, err := h.Handle(t.Context(), query.BrowseMarketplaceQuery{
-		PageSize: 2,
+	fm := platformtest.NewFakeMarketplace()
+	h := query.NewBrowseMarketplaceHandler(fm, qNow)
+	d := 30
+	_, err := h.Handle(t.Context(), query.BrowseMarketplaceQuery{
+		Sort: listquery.Sort{Key: query.SortLastVerifiedAt, Dir: listquery.Desc}, Filter: query.MarketplaceFilter{VerifiedWithinDays: &d}, PageSize: 10,
 	})
 	if err != nil {
-		t.Fatalf("handle: %v", err)
+		t.Fatal(err)
 	}
-	if len(page.Items) != 2 {
-		t.Fatalf("expected page size 2, got %d items", len(page.Items))
+	got := fm.LastCall.Filter.VerifiedSince
+	if got == nil || !got.Equal(qNow().AddDate(0, 0, -30)) {
+		t.Fatalf("since %v", got)
 	}
-	// has_more true: 3 seeded vs 2 requested.
-	if !page.HasMore {
-		t.Error("expected has_more = true with 3 seeded vs 2 requested")
+}
+
+func TestQuoteFor(t *testing.T) {
+	t.Parallel()
+	if q := query.QuoteFor("complimentary", 500); q.AmountPaisa != 0 || q.ListPricePaisa != 500 {
+		t.Fatalf("complimentary %+v", q)
+	}
+	if q := query.QuoteFor("paid", 500); q.AmountPaisa != 500 || q.ListPricePaisa != 500 {
+		t.Fatalf("paid %+v", q)
+	}
+}
+
+func TestMarketplaceLead_SlotsAndExclusive(t *testing.T) {
+	t.Parallel()
+	l := query.MarketplaceLead{SaleLimit: 1, PurchaseCount: 1}
+	if l.SlotsLeft() != 0 || !l.Exclusive() {
+		t.Fatalf("%+v", l)
+	}
+	if (query.MarketplaceLead{SaleLimit: 3, PurchaseCount: 5}).SlotsLeft() != 0 {
+		t.Fatal("negative slots")
 	}
 }

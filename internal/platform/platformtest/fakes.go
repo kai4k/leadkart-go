@@ -10,6 +10,8 @@ import (
 	"context"
 	"sync"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount/leadaccounttest"
@@ -182,4 +184,53 @@ func (f *FakeOutbox) Snapshot() func() {
 		defer f.mu.Unlock()
 		f.Events = kept
 	}
+}
+
+// ----- marketplace read model fake -----------------------------------------
+
+// FakeMarketplace is the marketplace browse and lead read models over fixed rows: it answers the rows it holds (at most
+// limit) whatever the sort, filter and cursor, and keeps the last call so a test can see what the port asked for.
+type FakeMarketplace struct {
+	mu       sync.Mutex
+	Leads    []query.MarketplaceLead
+	Details  map[platformlead.ID]query.MarketplaceLeadDetail
+	LastCall FakeBrowseCall
+}
+
+// FakeBrowseCall is what the last browse was asked.
+type FakeBrowseCall struct {
+	Tenant platformlead.TenantID
+	Sort   string
+	Filter query.MarketplaceFilter
+	Cursor string
+	Limit  int
+}
+
+// NewFakeMarketplace returns an empty fake.
+func NewFakeMarketplace() *FakeMarketplace {
+	return &FakeMarketplace{Details: map[platformlead.ID]query.MarketplaceLeadDetail{}}
+}
+
+var (
+	_ query.MarketplaceBrowser    = (*FakeMarketplace)(nil)
+	_ query.MarketplaceLeadGetter = (*FakeMarketplace)(nil)
+)
+
+// BrowseMarketplace answers the rows it holds.
+func (f *FakeMarketplace) BrowseMarketplace(_ context.Context, tenant platformlead.TenantID, sort listquery.Sort, flt query.MarketplaceFilter, cursor pagination.Cursor, limit int) ([]query.MarketplaceLead, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.LastCall = FakeBrowseCall{Tenant: tenant, Sort: sort.String(), Filter: flt, Cursor: cursor.ID, Limit: limit}
+	return f.Leads[:min(limit, len(f.Leads))], nil
+}
+
+// GetMarketplaceLead answers the detail it holds, or [platformlead.ErrNotFound].
+func (f *FakeMarketplace) GetMarketplaceLead(_ context.Context, _ platformlead.TenantID, id platformlead.ID) (query.MarketplaceLeadDetail, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d, ok := f.Details[id]
+	if !ok {
+		return query.MarketplaceLeadDetail{}, platformlead.ErrNotFound
+	}
+	return d, nil
 }

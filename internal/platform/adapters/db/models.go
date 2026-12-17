@@ -1489,6 +1489,8 @@ type PlatformPlatformLead struct {
 	PhoneKey               []byte
 	SearchTokens           []string
 	Version                int64
+	MaskedName             string
+	MaskedPincode          string
 }
 
 // Lead Agent work queue. Platform-only (no tenant). State machine: new → in_call → verified | rejected | busy. On verified, a platform_leads row is created in the same tx.

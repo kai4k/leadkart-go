@@ -125,7 +125,7 @@ func buildApp(t *testing.T) (app.Application, *platformtest.FakeUnverifiedContac
 			RequestPurchase:         command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 		},
 		Queries: app.Queries{
-			BrowseMarketplace: query.NewBrowseMarketplaceHandler(leads),
+			BrowseMarketplace: query.NewBrowseMarketplaceHandler(platformtest.NewFakeMarketplace(), now),
 			GetLeadAccount:    query.NewGetLeadAccountHandler(accounts, now),
 		},
 	}, contacts, accounts
@@ -267,7 +267,7 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 			RequestPurchase:         command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 		},
 		Queries: app.Queries{
-			BrowseMarketplace: query.NewBrowseMarketplaceHandler(leads),
+			BrowseMarketplace: query.NewBrowseMarketplaceHandler(platformtest.NewFakeMarketplace(), now),
 			GetLeadAccount:    query.NewGetLeadAccountHandler(accounts, now),
 			GetPurchase:       query.NewGetPurchaseHandler(leadPurchaseReader{leads: leads, lead: leadID}, now),
 		},
@@ -340,7 +340,7 @@ func TestHandleVerify_AlreadyTerminal_409(t *testing.T) {
 			RequestPurchase:         command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 		},
 		Queries: app.Queries{
-			BrowseMarketplace: query.NewBrowseMarketplaceHandler(leads),
+			BrowseMarketplace: query.NewBrowseMarketplaceHandler(platformtest.NewFakeMarketplace(), now),
 			GetLeadAccount:    query.NewGetLeadAccountHandler(accounts, now),
 		},
 	}
