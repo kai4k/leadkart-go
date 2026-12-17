@@ -114,7 +114,7 @@ func TestPathID(t *testing.T) {
 		{id, id, true}, {"0193B4B2-7C1D-7A3E-9F00-1234567890AB", id, true}, {"not-a-uuid", "", false}, {"", "", false},
 	} {
 		rec := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		r.SetPathValue("applicationId", tt.raw)
 		got, ok := httpanswer.PathID(rec, r, "applicationId")
 		require.Equal(t, tt.want, got, tt.raw)

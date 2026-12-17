@@ -43,7 +43,7 @@ func TestMapInvoiceOrder_SeriesFullIs409(t *testing.T) {
 	rec := httptest.NewRecorder()
 	full := fmt.Errorf("orders invoice_order: allocate number: %w", fmt.Errorf("%w: TAX1/26-27/100000", invoicenumber.ErrSeriesFull))
 
-	mapInvoiceOrder(rec, slog.New(slog.DiscardHandler), httptest.NewRequest(http.MethodPost, "/", nil), full)
+	mapInvoiceOrder(rec, slog.New(slog.DiscardHandler), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil), full)
 
 	require.Equal(t, http.StatusConflict, rec.Code)
 	var body struct {
