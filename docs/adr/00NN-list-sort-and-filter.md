@@ -20,8 +20,57 @@ Two constraints shape the answer:
 
 - `sort=<key>:<dir>` (`dir` is `asc` or `desc`); `sort=<key>` alone means the key's first offered direction. One sort per request (a repeated `sort` is `invalid_sort`: a handler reads it with `ParseSortQuery` / `ParseSortQueryFor`, never `q.Get`); the tiebreak is always `id` in the sort's direction.
 - Each list declares a **closed set of offered sorts** (key and direction) and a default, the first. Anything else is `400 invalid_sort`, whose `detail` lists the offered values comma-separated in the spec's order. A view or filter served by a dedicated statement offers only that statement's sorts (`ListSpec.ViewSorts`); another offered sort there is `400 sort_not_offered`, naming the view that excludes it, and a key alone there is the view's own direction of that key. An unknown value is always `invalid_sort` (one code).
-- The OpenAPI document carries each list's contract in fixed places. On the list operation's `sort` query parameter: the offered values as its schema's `enum`, the default as its schema's `default` (the first value), and the per-view sets as the parameter's own `x-view-sorts` extension (a map of view to its offered values, the first its default; absent when no view narrows). On the operation itself: `x-list-key`, the list's registry key. At the document's top level: `x-web-only-lists`, the web-only keys. An operation with a `sort` parameter always carries `x-list-key`. A test checks that the specs and the document agree.
+- The OpenAPI document carries each list's contract in fixed places. On the list operation's `sort` query parameter: the offered values as the `enum` of its schema (an `allOf` with the shared `ListSort` schema), the default as its schema's `default` (the first value), and the per-view sets as the parameter's own `x-view-sorts` extension (a map of view to its offered values, the first its default; absent when no view narrows). On the operation itself: `x-list-key`, the list's registry key. At the document's top level: `x-web-only-lists`, the web-only keys. An operation with a `sort` parameter always carries `x-list-key`. A list operation answers `400` with the shared `ListQueryRefused` response. A test checks that the specs and the document agree.
 - Every list answers `sort` (the applied value) at the top level beside `items`, `has_more` and `next_cursor`, so the web shows the sort the server used. The page shape is otherwise unchanged.
+
+**The OpenAPI shape, exact.** Every list operation takes this one shape (the values below are an example), and `TestListSpecs_ListOperationsUseTheSharedComponents` refuses any other: the `sort` schema is an `allOf` of the `ListSort` reference and the list's own `enum` (the offered values in the spec's order), its `default` beside the `allOf`; the `400` is the `ListQueryRefused` reference. The two components exist exactly when an operation carries `x-list-key`: none does when the framework lands, so the first adopter (W3-3, CRM) adds both, verbatim from here, with its first list, and the test refuses either while no list uses it.
+
+```yaml
+paths:
+  /api/v1/crm/leads:
+    get:
+      x-list-key: crm.leads
+      parameters:
+        - name: sort
+          in: query
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['last_contacted:desc', 'last_contacted:asc', 'name:asc']
+            default: 'last_contacted:desc'
+          x-view-sorts:          # only when a view narrows: view to its offered values, the first its default
+            closed: ['name:asc']
+      responses:
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+components:
+  responses:
+    ListQueryRefused:
+      description: |
+        A list query the shared grammar refused (ADR 00NN, list sort and filter); `error` is the code, `detail` the
+        sentence. `invalid_sort`: a `sort` value the list does not offer, or `sort` sent more than once (`detail`
+        lists the offered values, comma-separated, in the list's order). `sort_not_offered`: an offered sort the
+        view or filter excludes (its `x-view-sorts`; `detail` names the view). `too_many_values`: more than 25
+        distinct values of one repeated filter. `invalid_filter`: a filter value the list does not take
+        (`owner=none` beside another owner or a team included). `invalid_<f>_from`, `invalid_<f>_to`,
+        `invalid_<f>_range`: a date range that is not `YYYY-MM-DD` or ends before it starts. `invalid_<f>_min`,
+        `invalid_<f>_max`, `invalid_<f>_range`: an amount range that is not whole non-negative paise or whose max
+        is below its min. `phone_query_too_short` (fewer than 4 digits), `search_query_too_short`,
+        `search_query_too_long`; `invalid_cursor`, `invalid_page_size`.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+  schemas:
+    ListSort:
+      type: string
+      pattern: '^[a-z][a-z0-9_]*(:(asc|desc))?$'
+      description: |
+        A list's sort (ADR 00NN, list sort and filter): `<key>:<dir>`, `dir` `asc` or `desc`; `<key>` alone is the key's
+        first offered direction; omitted is the list's default (the first value of its `sort` enum). Each list
+        offers a closed set, its `sort` parameter's `enum`; a view served by its own statement offers only its
+        `x-view-sorts` entry. The tiebreak is always the id, in the sort's direction. The list answers the sort it
+        applied as `sort`. Filters are repeated parameters (`stage=new&stage=won`, at most 25 values); date ranges
+        `<f>_from` and `<f>_to` (`YYYY-MM-DD`, inclusive); amount ranges `<f>_min` and `<f>_max` (paise).
+```
 
 ### 2. Keyset per sort
 
@@ -67,7 +116,7 @@ The parser is one kernel leaf, `internal/common/listquery` (stdlib and `paginati
 
 **One list-key namespace.** Every module's `ports.ListSpecs()` and the web-only keys (lists with no Go list route: `targets.targets`, `notifications.inbox`) form one registry, `cmd/internal/listregistry`: the key `<module>.<list>` (the list in snake case) names a list for Go, the web's `ListConfig.key`, saved views and exports. `PageKeys` names the member page-state keys a saved view may store for that list (for example `owner`, `team`, `seller`, `reports_to`): each snake_case and one of the list's own `Filters`, holding membership ids only, never text or a phone (a web-only list declares the filters its page state reads); saved views validate a stored page payload against them; the registry hands `PageKeys()` to Identity's saved views from the composition root, so Identity imports no module. A report registers in the same namespace as `reports.<kebab-key>` (`reports.sales-by-rep`), through the `ListSpecs()` of the module that serves it, its sorts and page keys declared the same way. Each module registers only keys of its own namespace or `reports`; a key is registered once. A module builds `ListSpec` values only in its `ports/listspecs.go`, or through a kernel builder under `internal/common` that it calls there, so every spec reaches the registry.
 
-The codes, exact: `invalid_sort`, `sort_not_offered`, `too_many_values`, `invalid_filter`, `invalid_<f>_from`, `invalid_<f>_to`, `invalid_<f>_range`, `invalid_<f>_min`, `invalid_<f>_max`, `phone_query_too_short`, `search_query_too_short`, `search_query_too_long`, `invalid_cursor`, and the existing `customer_query_too_broad` (Orders) for a customer name search that resolves too many customers.
+The codes, exact: `invalid_sort`, `sort_not_offered`, `too_many_values`, `invalid_filter`, `invalid_<f>_from`, `invalid_<f>_to`, `invalid_<f>_range`, `invalid_<f>_min`, `invalid_<f>_max`, `phone_query_too_short`, `search_query_too_short`, `search_query_too_long`, `invalid_cursor`, `invalid_page_size`, and the existing `customer_query_too_broad` (Orders) for a customer name search that resolves too many customers.
 
 ### 5. Search
 
@@ -112,6 +161,6 @@ A list's export route and the reports framework parse through the list's `ListSp
 - `TestParseSort`, `TestParseSortFor`, `TestParseSortFor_ABareKeyTakesTheViewsDirection`, `TestParseSortQuery`, `TestMulti`, `TestParseDateRange`, `TestParseAmountRange`, `TestFlag`, `TestOwners`, `TestMembers`, `TestPhoneQuery`, `TestPrefixQuery` (`internal/common/listquery`): the grammar and its exact codes; `TestArch_KernelLeavesArePure` holds `listquery` a kernel leaf.
 - `TestNarrow_OutsideScopeIsDroppedAndEmptyStaysRestricted`, `TestNarrow_PoolOnlyForTheUnassignedReader`, `TestNarrow_OwnerAndTeamAreAUnion`, `TestNarrow_LeaverInTheTreeIsKept` (`internal/common/leadscope`): an owner filter never widens a read; an empty intersection is an empty page.
 - `TestListQueryProblem_AnswersCodeAndDetail`, `TestListQueryProblem_CursorIsInvalidCursor` (`internal/common/httpanswer`): every refusal is answered with its own code; `TestSortGate_FailsOnASeqScanAndOnAnotherIndex` (`internal/common/pgtest`, integration): the per-sort plan gate refuses another index, a Seq Scan, an uncounted Sort and a counted one with no stated bound.
-- `TestListSpecs_MatchOpenAPISortEnums` (`cmd/internal/listregistry`): every routed spec is its OpenAPI operation's `sort` enum (in order, the default first), `x-view-sorts`, `x-list-key` and filter parameters; every `x-list-key` has a spec; `x-web-only-lists` is the web-only keys. Its fixture proves each drift fails.
+- `TestListSpecs_MatchOpenAPISortEnums` (`cmd/internal/listregistry`): every routed spec is its OpenAPI operation's `sort` enum (in order, the default first), `x-view-sorts`, `x-list-key` and filter parameters; every `x-list-key` has a spec; `x-web-only-lists` is the web-only keys. Its fixture proves each drift fails. `TestListSpecs_ListOperationsUseTheSharedComponents` holds every list operation to the shape of §1 (`allOf` with `ListSort`, `400` `ListQueryRefused`) and the two components to existing exactly when a list uses them.
 - `TestListSpecs_KeysAreUnique`, `TestListSpecs_AReportKeyRegisters`, `TestListSpecs_PageKeysAreTheListsOwnFilters` (`cmd/internal/listregistry`), `TestValidKey` (`internal/common/listquery`): one namespace, each key well formed (a report's `reports.<kebab-key>`), in its module's namespace, registered once; page keys snake_case and the list's own filters.
 - `TestArch_EveryListSpecsIsRegistered`: every module's `ports.ListSpecs()` reaches the registry, and no module builds a `ListSpec` outside its `ports/listspecs.go` (kernel builders under `internal/common` excepted by rule); `TestListSpecs_ASortParameterNeedsAListKey`: no operation offers a sort without a list key. So no list escapes the checks above.

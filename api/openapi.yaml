@@ -11282,20 +11282,6 @@ components:
       required: true
       schema: { type: string, format: uuid }
   responses:
-    ListQueryRefused:
-      description: |
-        A list query the shared grammar refused (ADR 00NN, list sort and filter); `error` is the code, `detail` the
-        sentence. `invalid_sort`: a `sort` value the list does not offer (`detail` lists the offered values,
-        comma-separated, in the list's order). `sort_not_offered`: an offered sort the view or filter excludes
-        (its `x-view-sorts`). `too_many_values`: more than 25 distinct values of one repeated filter.
-        `invalid_filter`: a filter value the list does not take (`owner=none` beside other owners included).
-        `invalid_<f>_from`, `invalid_<f>_to`, `invalid_<f>_range`: a date range that is not `YYYY-MM-DD` or ends
-        before it starts. `invalid_<f>_min`, `invalid_<f>_max`, `invalid_<f>_range`: an amount range that is not
-        whole non-negative paise or whose max is below its min. `phone_query_too_short` (fewer than 4 digits),
-        `search_query_too_short`, `search_query_too_long`; `invalid_cursor`, `invalid_page_size`.
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
     MutationCommittedNoBody:
       description: >-
         The write committed and the caller gets no body (ADR 0074): the caller may write the resource
@@ -11304,7 +11290,7 @@ components:
         if it can). Never an error: a committed write is never answered with a non-2xx. The web reads
         the status once: 200/201 carries the body, 204 means refetch if the caller can.
     BadRequest:
-      description: "Malformed request (invalid body, bad param shape). On a list: `invalid_cursor`, and `invalid_page_size` when `page_size` is not a positive integer. A list that adopted the shared grammar (ADR 00NN) also answers its codes: see `ListQueryRefused`."
+      description: "Malformed request (invalid body, bad param shape). On a list: `invalid_cursor`, and `invalid_page_size` when `page_size` is not a positive integer. A list that adopted the shared grammar answers its own 400 with that grammar's codes (ADR 00NN, list sort and filter, §1)."
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -11512,16 +11498,6 @@ components:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   schemas:
-    ListSort:
-      type: string
-      pattern: '^[a-z][a-z0-9_]*(:(asc|desc))?$'
-      description: |
-        A list's sort (ADR 00NN, list sort and filter): `<key>:<dir>`, `dir` `asc` or `desc`; `<key>` alone is the key's
-        first offered direction; omitted is the list's default (the first value of its `sort` enum). Each list
-        offers a closed set, its `sort` parameter's `enum`; a view served by its own statement offers only its
-        `x-view-sorts` entry. The tiebreak is always the id, in the sort's direction. The list answers the sort it
-        applied as `sort`. Filters are repeated parameters (`stage=new&stage=won`, at most 25 values); date ranges
-        `<f>_from` and `<f>_to` (`YYYY-MM-DD`, inclusive); amount ranges `<f>_min` and `<f>_max` (paise).
     # ===== Errors ======================================================
     StatusCounts:
       type: object
