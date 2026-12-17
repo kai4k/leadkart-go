@@ -61,7 +61,7 @@ func TestTokenSagaSubscriber_CarriesTheTokenBetweenTheMoneyAndTheOrder(t *testin
 	s := subscribers.NewTokenSagaSubscriber(
 		command.NewAcceptTokenReceiptHandler(fakeUoW{}, orders, receipts, tokenanswertest.NewFakeRepository(), events, now),
 		command.NewHoldEarmarkHandler(fakeUoW{}, &fakeMoneyLock{}, tokens),
-		command.NewReleaseEarmarkHandler(fakeUoW{}, &fakeMoneyLock{}, receipts, now))
+		command.NewReleaseEarmarkHandler(fakeUoW{}, &fakeMoneyLock{}, orders, receipts, now))
 	recorded := func(r *receipt.Receipt) *integrationevents.ReceiptRecordedV1 {
 		return &integrationevents.ReceiptRecordedV1{TenantIDClaim: tid, ReceiptID: r.ID().String(), CustomerLeadID: lead, AmountPaise: 50,
 			OnAccountPaise: 50, OrderID: r.OrderID(), RecordedByMembershipID: actor.String(), OccurredAtUTC: now()}

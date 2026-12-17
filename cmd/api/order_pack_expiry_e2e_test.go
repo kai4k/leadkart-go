@@ -193,7 +193,7 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	handlers = append(handlers, orderssubscribers.TokenSagaHandlers(orderssubscribers.NewTokenSagaSubscriber(
 		orderscommand.NewAcceptTokenReceiptHandler(tx, orderRepo, receipts, ordersadapters.NewTokenAnswerRepository(pool, tx), ordersadapters.NewOutboxEnqueuer(), time.Now),
 		orderscommand.NewHoldEarmarkHandler(tx, accounts, tokens),
-		orderscommand.NewReleaseEarmarkHandler(tx, accounts, receipts, time.Now)))...)
+		orderscommand.NewReleaseEarmarkHandler(tx, accounts, orderRepo, receipts, time.Now)))...)
 	// A token receipt cancelled: the order applies the person's choice and records how it ended (T9).
 	handlers = append(handlers, orderssubscribers.ReceiptCancelledHandlers(orderssubscribers.NewReceiptCancelledSubscriber(
 		orderscommand.NewApplyReceiptCancelHandler(tx, orderRepo, ordersadapters.NewReceiptOrderEffectRepository(pool, tx), accounts,

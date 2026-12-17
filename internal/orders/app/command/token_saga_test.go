@@ -172,7 +172,7 @@ func (r *tokenRig) hold(t *testing.T, id receipt.ID) {
 // release is the money side of a refused token, as the order_token_refused subscriber runs it.
 func (r *tokenRig) release(t *testing.T, id receipt.ID, reason receipt.ReleaseReason) {
 	t.Helper()
-	require.NoError(t, command.NewReleaseEarmarkHandler(fakeUoW{}, r.money, r.receipts, now).Handle(t.Context(),
+	require.NoError(t, command.NewReleaseEarmarkHandler(fakeUoW{}, r.money, r.orders, r.receipts, now).Handle(t.Context(),
 		command.ReleaseEarmarkCommand{TenantID: r.tid, OrderID: r.orderID, ReceiptID: id, Reason: reason}))
 }
 

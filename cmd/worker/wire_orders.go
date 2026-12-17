@@ -128,7 +128,7 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 		orderscommand.NewAcceptTokenReceiptHandler(tx, ordersOrderRepo, ordersReceipts, ordersadapters.NewTokenAnswerRepository(pool, tx),
 			ordersadapters.NewOutboxEnqueuer(), time.Now),
 		orderscommand.NewHoldEarmarkHandler(tx, ordersAccounts, ordersTokens),
-		orderscommand.NewReleaseEarmarkHandler(tx, ordersAccounts, ordersReceipts, time.Now))
+		orderscommand.NewReleaseEarmarkHandler(tx, ordersAccounts, ordersOrderRepo, ordersReceipts, time.Now))
 
 	// Orders: the receivable scan raises the due-soon and overdue alerts (design invoice-due-dates).
 	if err := river.AddWorkerSafely(workers, ordersjobs.NewReceivableScanWorker(ordersadapters.NewReceivableScanRepository(pool, tx), ordersPolicyReplica, logger, time.Now)); err != nil {

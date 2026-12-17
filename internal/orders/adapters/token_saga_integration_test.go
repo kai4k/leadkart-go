@@ -91,7 +91,7 @@ func TestTokenSaga_OrderCancelledWhileTokenPending(t *testing.T) {
 	require.Len(t, refused, 1)
 	require.Equal(t, string(receipt.ReleaseOrderCancelled), refused[0].Reason)
 	require.Equal(t, id.String(), refused[0].ReceiptID)
-	require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), b.receipts(), time.Now).Handle(b.ctx, command.ReleaseEarmarkCommand{
+	require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), b.receipts(), time.Now).Handle(b.ctx, command.ReleaseEarmarkCommand{
 		TenantID: b.tid, OrderID: o.ID(), ReceiptID: id, Reason: receipt.ReleaseReason(refused[0].Reason)}))
 
 	require.Equal(t, receipt.EarmarkPending, b.receiptOf(id).Earmark(), "the refusal leaves the money to the settlement")

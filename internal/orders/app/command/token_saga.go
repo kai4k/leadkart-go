@@ -342,28 +342,32 @@ type ReleaseEarmarkCommand struct {
 // (P): its money is the customer's credit again. A receipt already held, released or applied is left as it is (a
 // refusal never undoes an acceptance, and a redelivery releases nothing twice).
 //
-// A refusal because the order is cancelled (order_cancelled) releases nothing (final money review I2): the cancel's
-// settlement is the single owner of a cancelled order's money, so it alone releases the receipt and refunds it or keeps
-// it as the person chose, whichever of the refusal and the settlement comes first. Every such receipt was recorded
-// before the cancel (a receipt is never recorded for a cancelled order: [RecordReceiptHandler] reads the order under P,
-// which the cancel holds to its commit), and every cancel is settled, so none waits for nothing.
+// A refusal because the order is cancelled (order_cancelled) releases nothing (final money review I2), and neither does a
+// refusal for any other reason (token_already_recorded, order_not_awaiting_token) whose release runs once the order is
+// cancelled (re-review N1): the cancel counted the pending receipt as money on the order, so the cancel's settlement is
+// the single owner of it and alone releases it and refunds it or keeps it as the person chose, whatever order the
+// refusal and the settlement run in. The order is read under P without its lock: cancelled is terminal, and the cancel
+// holds P to its commit, so a cancel that counted the receipt is seen. Every such receipt was recorded before the cancel
+// (a receipt is never recorded for a cancelled order: [RecordReceiptHandler] reads the order under P), and every cancel
+// is settled (a dead-lettered settlement is replayed: it is ReplaySafe), so none waits for nothing.
 type ReleaseEarmarkHandler struct {
 	uow      pg.UnitOfWork
 	money    MoneyLocker
+	orders   order.Repository
 	receipts receipt.Repository
 	now      func() time.Time
 }
 
 // NewReleaseEarmarkHandler wires the handler. Every dependency is required.
-func NewReleaseEarmarkHandler(uow pg.UnitOfWork, money MoneyLocker, receipts receipt.Repository, now func() time.Time) ReleaseEarmarkHandler {
-	if uow == nil || money == nil || receipts == nil || now == nil {
-		panic("command: NewReleaseEarmarkHandler needs the unit of work, the money lock, the receipts and a clock")
+func NewReleaseEarmarkHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.Repository, receipts receipt.Repository, now func() time.Time) ReleaseEarmarkHandler {
+	if uow == nil || money == nil || orders == nil || receipts == nil || now == nil {
+		panic("command: NewReleaseEarmarkHandler needs the unit of work, the money lock, the orders, the receipts and a clock")
 	}
-	return ReleaseEarmarkHandler{uow: uow, money: money, receipts: receipts, now: now}
+	return ReleaseEarmarkHandler{uow: uow, money: money, orders: orders, receipts: receipts, now: now}
 }
 
 // Handle releases the receipt. A reason outside the set is [receipt.ErrInvalid] (a malformed event), refused before any
-// lock; order_cancelled does nothing.
+// lock; order_cancelled does nothing, nor does any refusal once the order is cancelled.
 func (h ReleaseEarmarkHandler) Handle(ctx context.Context, cmd ReleaseEarmarkCommand) error {
 	if !cmd.Reason.IsValid() {
 		return fmt.Errorf("orders release_earmark: %w: release reason %q", receipt.ErrInvalid, cmd.Reason)
@@ -378,6 +382,13 @@ func (h ReleaseEarmarkHandler) Handle(ctx context.Context, cmd ReleaseEarmarkCom
 		}
 		if err := h.money.LockMoney(ctx, cmd.TenantID, customer); err != nil {
 			return fmt.Errorf("lock the customer's money: %w", err)
+		}
+		o, err := h.orders.GetByID(ctx, cmd.TenantID, cmd.OrderID)
+		if err != nil {
+			return fmt.Errorf("read the order: %w", err)
+		}
+		if o.State() == order.StateCancelled {
+			return nil // the cancel counted it: its settlement releases it (N1)
 		}
 		now := h.now().UTC()
 		return h.receipts.UpdateByID(ctx, cmd.TenantID, cmd.ReceiptID, func(r *receipt.Receipt) (bool, error) {

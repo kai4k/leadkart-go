@@ -91,7 +91,7 @@ func TestCustomerCredits_EveryKindOfCredit(t *testing.T) {
 	b.acceptToken(cancelled, token)
 	refused := ordersOutboxOf[integrationevents.OrderTokenRefusedV1](t, b.tid)
 	require.Len(t, refused, 1)
-	require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), b.receipts(), time.Now).Handle(b.ctx, command.ReleaseEarmarkCommand{
+	require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), b.receipts(), time.Now).Handle(b.ctx, command.ReleaseEarmarkCommand{
 		TenantID: b.tid, OrderID: cancelled.ID(), ReceiptID: token, Reason: receipt.ReleaseReason(refused[0].Reason)}))
 	require.Equal(t, receipt.EarmarkPending, b.receiptOf(token).Earmark(), "the order's refusal leaves it to the cancel's settlement")
 	b.settle(b.cancelledStep(cancelled)) // kept as an advance: the settlement releases it

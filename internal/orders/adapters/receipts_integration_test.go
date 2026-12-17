@@ -223,7 +223,7 @@ func TestReceiptRepo_EarmarkedReadsUseTheirIndex(t *testing.T) {
 	refused := ordersOutboxOf[integrationevents.OrderTokenRefusedV1](t, b.tid)
 	require.Len(t, refused, 1, "the order refuses the second token")
 	require.Equal(t, late.String(), refused[0].ReceiptID)
-	require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), b.receipts(), time.Now).Handle(b.ctx, // as order_token_refused runs it
+	require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), b.receipts(), time.Now).Handle(b.ctx, // as order_token_refused runs it
 		command.ReleaseEarmarkCommand{TenantID: b.tid, OrderID: o.ID(), ReceiptID: late, Reason: receipt.ReleaseReason(refused[0].Reason)}))
 	require.Equal(t, receipt.EarmarkReleased, b.receiptOf(first).Earmark())
 	require.Equal(t, receipt.EarmarkReleased, b.receiptOf(late).Earmark())

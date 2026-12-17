@@ -273,10 +273,10 @@ func TestSettleOrderCancellation_RefundsAPendingToken(t *testing.T) {
 	require.Empty(t, ordersOutboxOf[integrationevents.OrderTokenRefusedV1](t, b.tid))
 	require.Empty(t, ordersOutboxOf[integrationevents.OrderTokenAcceptedV1](t, b.tid))
 	// a refusal answered before the cancel, delivered late: its release finds the receipt released and changes nothing
-	require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), b.receipts(), time.Now).Handle(b.ctx, command.ReleaseEarmarkCommand{
+	require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), b.receipts(), time.Now).Handle(b.ctx, command.ReleaseEarmarkCommand{
 		TenantID: b.tid, OrderID: o.ID(), ReceiptID: token, Reason: receipt.ReleaseOrderNotAwaitingToken}))
 	// and a refusal for the cancel, delivered after the settlement: the settlement released it already
-	require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), b.receipts(), time.Now).Handle(b.ctx, command.ReleaseEarmarkCommand{
+	require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), b.receipts(), time.Now).Handle(b.ctx, command.ReleaseEarmarkCommand{
 		TenantID: b.tid, OrderID: o.ID(), ReceiptID: token, Reason: receipt.ReleaseOrderCancelled}))
 	r := b.receiptOf(token)
 	require.Equal(t, receipt.ReleaseOrderCancelled, r.EarmarkReason(), "the settlement's release stands")
@@ -315,7 +315,7 @@ func TestSettleOrderCancellation_ATokenTheOrderRefusedFirstIsTheSettlements(t *t
 			require.Len(t, refused, 1)
 			release := func() {
 				t.Helper()
-				require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), b.receipts(), time.Now).Handle(b.ctx, command.ReleaseEarmarkCommand{
+				require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), b.receipts(), time.Now).Handle(b.ctx, command.ReleaseEarmarkCommand{
 					TenantID: b.tid, OrderID: o.ID(), ReceiptID: token, Reason: receipt.ReleaseReason(refused[0].Reason)}))
 			}
 			release()
@@ -707,4 +707,51 @@ func TestSettleOrderCancellation_AChequeReturnedBeforeTheSettlementIsNotShown(t 
 	got := b.cancellationOf(o)
 	require.Zero(t, got.ReturnedAfterSettlementPaise)
 	require.Empty(t, got.TransferReceiptID)
+}
+
+// Re-review N1: a token the order refused for another reason (token_already_recorded) before the cancel, its release
+// delivered after the cancel, is still money the cancel counted: the release leaves it to the settlement, which refunds
+// or keeps exactly what the person was shown (both tokens), whatever order the release and the settlement run in.
+func TestSettleOrderCancellation_ATokenRefusedBeforeTheCancelIsTheSettlements(t *testing.T) {
+	for _, tc := range []struct {
+		money          order.MoneyChoice
+		kept, refunded int64
+	}{
+		{order.MoneyRefund, 0, 50_000},
+		{order.MoneyKeepAsAdvance, 50_000, 0},
+	} {
+		// arch-test:serial — integration: each case writes its own company's books on the shared database
+		t.Run(string(tc.money), func(t *testing.T) {
+			b := newMoneyBooks(t)
+			o := b.newOrder(uuid.NewString())
+			lead := o.CustomerLeadID().String()
+			first := b.tokenReceipt(o, 30_000)
+			second := b.tokenReceipt(o, 20_000) // recorded while the order still waited for its token
+			b.acceptToken(o, first)
+			b.holdToken(o, first)
+			_ = ordersOutboxOf[integrationevents.OrderTokenRefusedV1](t, b.tid)
+			b.acceptToken(o, second)
+			refused := ordersOutboxOf[integrationevents.OrderTokenRefusedV1](t, b.tid)
+			require.Len(t, refused, 1)
+			require.NotEqual(t, string(receipt.ReleaseOrderCancelled), refused[0].Reason, "refused for another reason, before the cancel")
+
+			var refund *order.RefundInstruction
+			if tc.money == order.MoneyRefund {
+				refund = b.refundToday()
+			}
+			require.NoError(t, b.cancelOrder(b.tx, o, tc.money, refund))
+			before := b.creditToApply(lead)
+			// the refusal's release is delivered after the cancel: the order is cancelled, so it moves nothing
+			require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), b.receipts(), time.Now).Handle(b.ctx,
+				command.ReleaseEarmarkCommand{TenantID: b.tid, OrderID: o.ID(), ReceiptID: second, Reason: receipt.ReleaseReason(refused[0].Reason)}))
+			require.Equal(t, receipt.EarmarkPending, b.receiptOf(second).Earmark(), "left to the settlement")
+
+			b.settle(b.cancelledStep(o))
+			b.requireSettled(o, cancelsettlement.MoneyOf(tc.money), tc.kept, tc.refunded)
+			r := b.receiptOf(second)
+			require.Equal(t, receipt.EarmarkReleased, r.Earmark())
+			require.Equal(t, receipt.ReleaseOrderCancelled, r.EarmarkReason())
+			require.Equal(t, before+tc.kept, b.creditToApply(lead))
+		})
+	}
 }
