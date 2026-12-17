@@ -16075,7 +16075,7 @@ components:
         id: { type: string, format: uuid }
         number: { type: string, example: 'RFD-0001', description: 'Absent for a reversal.' }
         amount_paise: { type: integer, format: int64, minimum: 1 }
-        method: { type: string }
+        method: { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline], description: 'How it was paid back (a cheque included; never order_transfer). A reversal carries its refund''s.' }
         reference: { type: string }
         refunded_on: { type: string, format: date, description: 'The day it was paid back (a reversal: the business day it was undone).' }
         reverses_id: { type: string, format: uuid, description: 'A reversal: the refund it undoes.' }
@@ -16201,8 +16201,8 @@ components:
       properties:
         id:                 { type: string, format: uuid }
         order_id:           { type: string, format: uuid }
-        kind:               { type: string, enum: [token, full, refund, cheque_return], description: 'A cleared cheque line is always `full`; an order waiting for its token takes it as its token a moment after the clearance (by event). `cheque_return` is a cleared cheque that came back late; it counts negative and is written by the cheque bounce, never recorded by hand.' }
-        method:             { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline] }
+        kind:               { type: string, enum: [full, refund, cheque_return, transfer_out], description: 'A cleared cheque line is always `full`; an order waiting for its token takes it as its token a moment after the clearance (by event). `cheque_return` is a cleared cheque that came back late; it counts negative and is written by the cheque bounce, never recorded by hand. `transfer_out` (method `order_transfer`) is the cancel settlement''s, on a cancelled order that was never invoiced whose money the person kept as an advance: it counts negative and moves the order''s money to the customer''s account (a receipt of method `order_transfer` names the order); never a collection.' }
+        method:             { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline, order_transfer], description: '`order_transfer` only on a `transfer_out`.' }
         amount_paise:       { type: integer, format: int64 }
         external_reference: { type: string }
         received_at:        { type: string, format: date-time }
