@@ -457,6 +457,12 @@ func (r *Reminder) ReassignAs(to, by, actOperatorID, reason, batchID string, now
 	if r.assignedToMembershipID == to {
 		return nil // already there: nothing moved, nothing to record
 	}
+	// A handover moves the reminder as it stands, on purpose (owner ruling, plan W3 lists 3 fix wave 1, M1):
+	//   - one already overdue is in the new owner's follow-ups and Home count at once, because both read the pending
+	//     reminders of the owner, not a notice;
+	//   - dueNotifiedAt is left alone, so a due notice already raised is not raised again for the new owner: a handover of
+	//     hundreds raises no hundreds of notices (the handover has its own single notice, to the new owner).
+	// A reminder not yet due still raises its one notice, to whoever holds it then.
 	previous := r.assignedToMembershipID
 	r.assignedToMembershipID, r.responsibleMembershipID = to, "" // the new assignee is accountable: the stand-in is over
 	r.recordEvent(ReassignedEvent{
