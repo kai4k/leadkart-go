@@ -7296,7 +7296,7 @@ paths:
           description: "`already_cancelled`, `receipt_token_pending`, `receipt_refunded`, `order_transfer_not_returned`, `order_choice_not_allowed`, `order_has_cheques_in_hand` (the body then also carries `cheques`: `[{id, number, amount_paise, status}]`, as the order cancel's), `payment_duplicate_reference`, `receivable_opening`"
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema: { $ref: '#/components/schemas/ChequesInHandProblem' }
         '422': { description: "`validation_failed` (`errors.order`, `errors.money`, `errors.refund`, `errors[\"refund.method\"]`, `errors[\"refund.refunded_on\"]`: `before_money`, `date_in_future`, `required`), `reason_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
@@ -8245,7 +8245,7 @@ paths:
           description: "`order_has_cheques_in_hand` — cheques allocated to the order are still in hand or deposited: hand them back or allocate them elsewhere, then cancel; the body then also carries `cheques`: `[{id, number, amount_paise, status}]` (`status` `in_hand` or `deposited`). `order_dispatch_in_progress` — a dispatch attempt holds the order (state `dispatching`): the goods are being shipped, so it is cancelled once the attempt has settled (dispatched, or back to `invoiced` when Inventory refused). Otherwise the order is already terminal (`invalid_state_transition`). `payment_duplicate_reference` — `refund.reference` is another payment's reference already (a company's payment references are unique; read before any lock): give another. `receivable_opening` — the order is invoiced and its invoice's receivable has not opened yet (a moment after the invoice), so the money on it is not known: try again in a few seconds."
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema: { $ref: '#/components/schemas/ChequesInHandProblem' }
         '500': { $ref: '#/components/responses/InternalServerError' }
         '422': { description: "`reason_too_long` — over 1000 characters; `reason_invalid_characters` — the reason holds the NUL character (U+0000); otherwise `validation_failed`, with the field: `errors.money` = `required` (money is on the order and no choice was made) or `invalid`; `errors.refund` = `required` (refund without its instruction) or `not_allowed` (an instruction without `money: refund`); `errors[\"refund.method\"]` = `invalid` (not a payment method, or `order_transfer`); `errors[\"refund.refunded_on\"]` = `required`, `date_in_future` (after the company's business day) or `before_money` (before the newest money it pays back came in); `errors[\"refund.reference\"]` = `too_long` (over 100 characters once trimmed) or `invalid_characters` (holds the NUL character)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
@@ -11882,6 +11882,24 @@ components:
             exposure_paise: { type: integer, format: int64, description: 'What the customer owes and has ordered, net of the credit to apply; negative when the credit is more.' }
             limit_paise: { type: integer, format: int64, minimum: 0, description: 'The credit limit judged (the account''s or the company default); 0 is no limit.' }
             credit_to_apply_paise: { type: integer, format: int64, minimum: 0, description: 'The customer''s credit not applied to any bill yet; it also covers the overdue part.' }
+
+    ChequesInHandProblem:
+      description: "The 409 of an order cancel, and of a token receipt's cancel with `order: cancel_order`. On `order_has_cheques_in_hand` the ErrorResponse problem also carries `cheques` (absent on the other 409 codes): the cheques allocated to the order not cleared yet, to hand back or allocate elsewhere first."
+      allOf:
+        - { $ref: '#/components/schemas/ErrorResponse' }
+        - type: object
+          properties:
+            cheques: { type: array, minItems: 1, items: { $ref: '#/components/schemas/ChequeInHandDto' }, description: "Only on `order_has_cheques_in_hand`." }
+
+    ChequeInHandDto:
+      type: object
+      description: A cheque allocated to the order that has not cleared yet.
+      required: [id, number, amount_paise, status]
+      properties:
+        id:           { type: string, format: uuid }
+        number:       { type: string, description: The cheque's number as written on it. }
+        amount_paise: { type: integer, format: int64, minimum: 1 }
+        status:       { type: string, enum: [in_hand, deposited], description: "In hand, or deposited and not cleared yet." }
 
     ErrorResponse:
       type: object

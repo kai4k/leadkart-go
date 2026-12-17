@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -101,4 +102,32 @@ func TestPaymentEnums_AreExactlyWhatTheDomainEmits(t *testing.T) {
 		got := specEnum(t, spec, c.schema, c.property)
 		require.ElementsMatch(t, c.want, got, "%s.%s in api/openapi.yaml against the domain", c.schema, c.property)
 	}
+}
+
+// Final contract review M2: the 409 order_has_cheques_in_hand of both cancels (the order's and a token receipt's
+// cancel_order) is typed in api/openapi.yaml as ChequesInHandProblem: the ErrorResponse problem plus cheques, each
+// cheque the fields ChequeInHandDto sends, its status in_hand or deposited.
+func TestChequesInHandProblem_IsTypedOnBothCancels(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(specPath)
+	require.NoError(t, err)
+	var spec map[string]any
+	require.NoError(t, yaml.Unmarshal(raw, &spec))
+	paths := spec["paths"].(map[string]any)
+	for _, path := range []string{"/api/v1/orders/orders/{orderId}/cancel", "/api/v1/orders/receipts/{receiptId}/cancellations"} {
+		conflict := paths[path].(map[string]any)["post"].(map[string]any)["responses"].(map[string]any)["409"].(map[string]any)
+		schema := conflict["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+		require.Equal(t, "#/components/schemas/ChequesInHandProblem", schema["$ref"], "POST %s 409", path)
+	}
+
+	schemas := spec["components"].(map[string]any)["schemas"].(map[string]any)
+	problem, ok := schemas["ChequesInHandProblem"].(map[string]any)
+	require.True(t, ok, "ChequesInHandProblem is in components.schemas")
+	all := problem["allOf"].([]any)
+	require.Equal(t, "#/components/schemas/ErrorResponse", all[0].(map[string]any)["$ref"])
+	cheques := all[1].(map[string]any)["properties"].(map[string]any)["cheques"].(map[string]any)
+	require.Equal(t, "#/components/schemas/ChequeInHandDto", cheques["items"].(map[string]any)["$ref"])
+	props := schemas["ChequeInHandDto"].(map[string]any)["properties"].(map[string]any)
+	require.ElementsMatch(t, []string{"id", "number", "amount_paise", "status"}, slices.Collect(maps.Keys(props)))
+	require.ElementsMatch(t, []string{"in_hand", "deposited"}, specEnum(t, spec, "ChequeInHandDto", "status"))
 }
