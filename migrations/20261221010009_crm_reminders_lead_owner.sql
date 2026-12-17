@@ -12,13 +12,24 @@
 --   idx_crm_reminders_pool_pending_due    the pool's pending reminders by due time, id: one seek
 --   idx_crm_reminders_owner_pending_due   one owner's pending reminders by due time, id: one seek per owner
 --
--- Pre-launch: no backfill. A reminder written before this migration carries NULL (the pool) until its lead's owner
--- next changes; the worklist's scope check drops it from a page it should not be on. Reset a development database.
+-- The Up fills the projection for the pending reminders, from their lead's current owner, for every tenant: the
+-- column has no meaning until it is filled, and a pending reminder left at NULL would read as a pool reminder and
+-- never reach its owner's follow-ups. This is the creation of the projection, not a legacy backfill; it is the
+-- statement of the crm.lead_assigned.v1 subscriber, run once over all tenants. Reminders that are no longer pending
+-- stay NULL, as the subscriber leaves them.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE crm.reminders ADD COLUMN lead_owner_membership_id uuid NULL;
+
+UPDATE crm.reminders r
+SET    lead_owner_membership_id = l.assignee_membership_id
+FROM   crm.crm_leads l
+WHERE  r.state = 'pending'
+  AND  l.tenant_id = r.tenant_id
+  AND  l.id = r.lead_id
+  AND  l.assignee_membership_id IS NOT NULL;
 
 CREATE INDEX idx_crm_reminders_pool_pending_due
     ON crm.reminders (tenant_id, due_at, id) WHERE state = 'pending' AND lead_owner_membership_id IS NULL;
