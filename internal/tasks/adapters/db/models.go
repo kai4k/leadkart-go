@@ -475,6 +475,7 @@ type IdentityPersonPreference struct {
 	Density      string
 	Transparency string
 	UpdatedAt    pgtype.Timestamptz
+	Shortcuts    bool
 }
 
 // Per-handler inbox dedup. (message_id, handler_name) PK guarantees at-most-once-per-handler delivery.

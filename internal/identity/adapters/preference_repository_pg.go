@@ -55,6 +55,7 @@ func (r *PreferenceRepository) Add(ctx context.Context, p *preference.Preference
 			AutoHideDock: v.AutoHideDock,
 			Density:      string(v.Density),
 			Transparency: string(v.Transparency),
+			Shortcuts:    v.Shortcuts,
 			UpdatedAt:    pgconv.PgRequiredTimestamp(p.UpdatedAt()),
 		})
 	})
@@ -124,6 +125,7 @@ func (r *PreferenceRepository) UpdateByID(ctx context.Context, id preference.Per
 			AutoHideDock: v.AutoHideDock,
 			Density:      string(v.Density),
 			Transparency: string(v.Transparency),
+			Shortcuts:    v.Shortcuts,
 			UpdatedAt:    pgconv.PgRequiredTimestamp(p.UpdatedAt()),
 		}); uerr != nil {
 			return fmt.Errorf("preference repo: update: %w", uerr)
@@ -142,6 +144,7 @@ func preferenceFromRow(row db.IdentityPersonPreference) *preference.Preferences 
 			AutoHideDock: row.AutoHideDock,
 			Density:      preference.Density(row.Density),
 			Transparency: preference.Transparency(row.Transparency),
+			Shortcuts:    row.Shortcuts,
 		},
 		pgconv.TimeFromPg(row.UpdatedAt),
 	)

@@ -14,7 +14,7 @@ import (
 
 func prefRaw() preference.Raw {
 	auto := true
-	return preference.Raw{Palette: "coral", Mode: "auto", Dock: "side", AutoHideDock: &auto, Density: "compact", Transparency: "off"}
+	return preference.Raw{Palette: "coral", Mode: "auto", Dock: "side", AutoHideDock: &auto, Density: "compact", Transparency: "off", Shortcuts: &auto}
 }
 
 func prefNow() time.Time { return time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC) }
@@ -86,4 +86,15 @@ func TestSavePreferences_RequiresPerson(t *testing.T) {
 	err := command.NewSavePreferencesHandler(preferencetest.NewFakeRepository(), prefNow).
 		Handle(t.Context(), command.SavePreferencesCommand{Raw: prefRaw()})
 	require.Error(t, err)
+}
+
+func TestSavePreferences_ShortcutsOffIsStoredNotDefaulted(t *testing.T) {
+	t.Parallel()
+	repo := preferencetest.NewFakeRepository()
+	h := command.NewSavePreferencesHandler(repo, prefNow)
+	r := prefRaw()
+	off := false
+	r.Shortcuts = &off
+	require.NoError(t, h.Handle(t.Context(), command.SavePreferencesCommand{PersonID: "p1", Raw: r}))
+	require.False(t, repo.Store["p1"].Values().Shortcuts)
 }

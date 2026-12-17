@@ -12571,7 +12571,7 @@ components:
     PreferencesRequest:
       type: object
       description: The PUT body, a full replace (every key required).
-      required: [palette, mode, dock, auto_hide_dock, density, transparency]
+      required: [palette, mode, dock, auto_hide_dock, density, transparency, shortcuts]
       properties:
         palette:        { type: string, enum: [iris, ocean, coral, emerald] }
         mode:           { type: string, enum: [light, dark, auto] }
@@ -12579,6 +12579,7 @@ components:
         auto_hide_dock: { type: boolean }
         density:        { type: string, enum: [comfortable, compact] }
         transparency:   { type: string, enum: [glass, reduced, 'off'], description: 'glass is see-through, reduced is "Tinted", off is "Solid".' }
+        shortcuts:      { type: boolean, description: 'Single-key shortcuts on or off; on by default.' }
 
     PreferencesDto:
       description: |

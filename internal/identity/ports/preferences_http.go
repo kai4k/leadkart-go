@@ -18,7 +18,7 @@ func preferencesToDto(v query.PreferencesView) PreferencesDto {
 	return PreferencesDto{
 		PreferencesRequest: PreferencesRequest{
 			Palette: v.Palette, Mode: v.Mode, Dock: v.Dock, AutoHideDock: v.AutoHideDock,
-			Density: v.Density, Transparency: v.Transparency,
+			Density: v.Density, Transparency: v.Transparency, Shortcuts: v.Shortcuts,
 		},
 		UpdatedAt: v.UpdatedAt,
 	}
@@ -78,7 +78,7 @@ func handlePutPreferences(log *slog.Logger, a app.Application) http.Handler {
 			PersonID: personID,
 			Raw: preference.Raw{
 				Palette: req.Palette, Mode: req.Mode, Dock: req.Dock, AutoHideDock: &req.AutoHideDock,
-				Density: req.Density, Transparency: req.Transparency,
+				Density: req.Density, Transparency: req.Transparency, Shortcuts: &req.Shortcuts,
 			},
 		})
 		httpanswer.Answer(w, r, httpanswer.Mutation[PreferencesDto]{
