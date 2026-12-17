@@ -508,3 +508,22 @@ type failingOutbox struct{}
 func (failingOutbox) EnqueueInTx(context.Context, ...integrationevents.Event) error {
 	return errors.New("outbox down")
 }
+
+// An operator scoped into a company by X-Tenant-Id reads that company's purchase, as it reads its wallet: the read uses
+// the effective tenant, not the operator's own.
+func TestE2E_Marketplace_AnOperatorScopedByHeaderReadsThePurchase(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	lead := f.verifiedLead(t, op, "Scoped Pharmacy")
+	b := f.buyerWithAllowance(t, "scopedbuyer", 3)
+	id := createdID(t, f.requestPurchase(t, b, lead))
+	f.waitPurchase(t, b, id, "confirmed")
+
+	reader := mintOperatorJWTExact(t, f.id, "", []string{permission.IdentityPermissions.Marketplace.Purchases.Read, permission.IdentityPermissions.Platform.TenantsView}, true)
+	r := f.id.doWithHeaders(t, http.MethodGet, "/api/v1/marketplace/purchases/"+id, reader, nil, map[string]string{"X-Tenant-Id": b.TenantID})
+	var dto platformports.PurchaseDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &dto) != nil || dto.ID != id {
+		t.Fatalf("scoped read: %d %s, want the company's purchase", r.status, r.body)
+	}
+}

@@ -6,7 +6,6 @@ const (
 	ErrCodeInvalidBody               = "invalid_body"
 	ErrCodeInvalidLeadForm           = "invalid_lead_form"
 	ErrCodeInvalidCallOutcome        = "invalid_call_outcome"
-	ErrCodeInvalidPurchaseAmount     = "invalid_purchase_amount"
 	ErrCodeInvalidTenantID           = "invalid_tenant_id"
 	ErrCodeInvalidContactID          = "invalid_contact_id"
 	ErrCodeInvalidLeadID             = "invalid_lead_id"

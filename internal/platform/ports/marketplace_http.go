@@ -208,7 +208,13 @@ func purchaseReader(w http.ResponseWriter, r *http.Request) (platformlead.Tenant
 		mm := unverifiedcontact.MembershipID(m)
 		only = &mm
 	}
-	return platformlead.TenantID(c.TenantID), platformlead.PurchaseID(id), only, true
+	// the company the request acts in: an operator scoped by X-Tenant-Id reads that company's purchases, like its wallet
+	tenantID, tok := authn.EffectiveTenantID(r.Context())
+	if !tok {
+		httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
+		return "", "", nil, false
+	}
+	return platformlead.TenantID(tenantID), platformlead.PurchaseID(id), only, true
 }
 
 func handleGetPurchase(log *slog.Logger, a app.Application) http.Handler {

@@ -3898,7 +3898,9 @@ paths:
       description: |
         Requires `marketplace.purchases.read` (the company's purchases) or `marketplace.leads.purchase` (the caller's
         own purchases only). A purchase that is not the caller's company's, or not the caller's own without the read
-        permission, is 404. `stalled` is true when the purchase has been pending past the saga's stall window.
+        permission, is 404. `stalled` is true when the purchase has been pending past the saga's stall window. An operator
+        with platform tenant authority reads a company's purchase through `X-Tenant-Id` (reads only, ADR 0039), as it reads
+        the wallet; the purchase request refuses a foreign `X-Tenant-Id` (`tenant_scope_not_supported`).
       parameters:
         - name: purchaseId
           in: path
