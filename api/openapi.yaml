@@ -7580,7 +7580,8 @@ paths:
         Number is 6 digits; `cheque_date` may be after `received_on` (a post-dated cheque). Allocations
         name the customer's orders it pays; their sum may not exceed the amount. Answers 201 with the
         cheque. 409 `cheque_duplicate` (the same number on the same bank is already in play), 422
-        `cheque_stale`, `allocation_exceeds_amount`, `allocation_order_invalid`, `validation_failed`.
+        `cheque_stale`, `allocation_exceeds_amount`, `allocation_order_invalid`, `validation_failed`. A customer
+        that is not there, or outside the caller's lead scope, is 404 `lead_not_found` (for a whole-company caller too).
         Gate `orders.payments.record`.
       x-required-permissions: [orders.payments.record]
       parameters:
@@ -7618,7 +7619,8 @@ paths:
         refuses the whole series: 409 `cheque_duplicate` (a number already in play on that bank, or
         repeated in the series), 422 `cheque_stale`, `allocation_exceeds_amount`, `allocation_order_invalid`,
         `invalid_date`, `validation_failed` (the detail names the cheque: "cheque 3 of the series").
-        A customer outside the caller's lead scope is 404 `lead_not_found`. Answers 201 `{ids}`, in the
+        A customer that is not there, or outside the caller's lead scope, is 404 `lead_not_found` (for a whole-company
+        caller too). Answers 201 `{ids}`, in the
         order given (the route's own envelope for a create of many, ADR 0074). Gate `orders.payments.record`.
       x-required-permissions: [orders.payments.record]
       parameters:

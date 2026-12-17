@@ -452,6 +452,10 @@ func TestE2E_OrdersCreditWrites_UnknownCustomerForTheWholeCompany(t *testing.T) 
 		{"record", receiptsPath, ordersports.RecordReceiptRequest{CustomerLeadID: ghost, AmountPaise: 1_000, Method: "upi", ReceivedOn: businessToday()}},
 		{"apply", "/api/v1/orders/credit-applications", ordersports.ApplyCreditRequest{PartyID: ghost, SourceKind: "receipt", SourceID: src,
 			AppliedOn: businessToday(), Applications: []ordersports.ApplicationLineDto{{TargetKind: "opening", TargetID: opening, AmountPaise: 100}}}},
+		{"cheque", "/api/v1/orders/cheques", ordersports.RecordChequeRequest{CustomerLeadID: ghost, Number: "000321", DraweeBank: "HDFC Bank",
+			DrawerName: "Ghost", AmountPaise: 1_000, ChequeDate: businessToday(), ReceivedOn: businessToday()}},
+		{"cheque series", "/api/v1/orders/cheque-series", ordersports.RecordChequeSeriesRequest{CustomerLeadID: ghost, DraweeBank: "HDFC Bank",
+			DrawerName: "Ghost", ReceivedOn: businessToday(), Cheques: []ordersports.ChequeSeriesItem{{Number: "000322", ChequeDate: businessToday(), AmountPaise: 1_000}}}},
 	} {
 		if r := f.authedJSON(t, http.MethodPost, c.path, owner.AccessToken, c.body); r.status != http.StatusNotFound || errorCode(t, r.body) != "lead_not_found" {
 			t.Errorf("%s for a customer not there: %d %s, want 404 lead_not_found", c.name, r.status, r.body)

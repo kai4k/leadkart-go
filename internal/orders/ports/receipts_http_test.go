@@ -302,6 +302,10 @@ func TestOrdersHTTP_CreditWritesRefuseAnUnknownCustomerForTheWholeCompany(t *tes
 		"/api/v1/orders/receipts": fmt.Sprintf(`{"customer_lead_id":%q,"amount_paise":1000,"method":"upi","received_on":"2026-12-01"}`, unknown),
 		"/api/v1/orders/credit-applications": fmt.Sprintf(`{"party_id":%q,"source_kind":"receipt","source_id":%q,"applied_on":"2026-12-01",
 			"applications":[{"target_kind":"opening","target_id":%q,"amount_paise":100}]}`, unknown, uuid.NewString(), uuid.NewString()),
+		"/api/v1/orders/cheques": fmt.Sprintf(`{"customer_lead_id":%q,"number":"000123","drawee_bank":"HDFC Bank","drawer_name":"A","amount_paise":1000,
+			"cheque_date":"2026-12-01","received_on":"2026-12-01"}`, unknown),
+		"/api/v1/orders/cheque-series": fmt.Sprintf(`{"customer_lead_id":%q,"drawee_bank":"HDFC Bank","drawer_name":"A","received_on":"2026-12-01",
+			"cheques":[{"number":"000124","cheque_date":"2026-12-01","amount_paise":1000}]}`, unknown),
 	} {
 		rec := routedAs(t, a, tid, wholeCompany(), http.MethodPost, path, body)
 		require.Equal(t, http.StatusNotFound, rec.Code, "POST %s: %s", path, rec.Body)

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -33,7 +32,6 @@ const (
 	errCodeChequeOrderCancelled = "cheque_order_cancelled"
 	errCodeInvalidChequeState   = "invalid_cheque_transition"
 	errCodeInvalidChequeDate    = "invalid_date"
-	errCodeChequeLeadNotInScope = "lead_not_found"
 	errCodeChargeNeedsOrder     = "bounce_charge_needs_order"
 	errCodeClearedLineFixed     = "cheque_allocation_fixed"
 	errCodeChequeUseRegister    = "cheque_payment_use_register"
@@ -304,18 +302,7 @@ func handleRecordCheque(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		scope, err := orderScope(r.Context(), a)
-		if err != nil {
-			internal(w, log, r, "record cheque: scope", err)
-			return
-		}
-		visible, err := query.LeadVisible(r.Context(), scope, a.Leads, tenancy.ID(tid), leadID)
-		if err != nil {
-			internal(w, log, r, "record cheque: lead scope", err)
-			return
-		}
-		if !visible {
-			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeChequeLeadNotInScope, "")
+		if !requireLeadInScope(w, log, r, a, tid, leadID, "record cheque") {
 			return
 		}
 		id, err := a.Commands.RecordCheque.Handle(r.Context(), command.RecordChequeCommand{
@@ -361,18 +348,7 @@ func handleRecordChequeSeries(log *slog.Logger, a app.Application) http.Handler 
 			}
 			items = append(items, command.SeriesCheque{Number: c.Number, ChequeDate: date, AmountPaise: c.AmountPaise, Allocations: allocationInputs(c.Allocations)})
 		}
-		scope, err := orderScope(r.Context(), a)
-		if err != nil {
-			internal(w, log, r, "record cheque series: scope", err)
-			return
-		}
-		visible, err := query.LeadVisible(r.Context(), scope, a.Leads, tenancy.ID(tid), leadID)
-		if err != nil {
-			internal(w, log, r, "record cheque series: lead scope", err)
-			return
-		}
-		if !visible {
-			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeChequeLeadNotInScope, "")
+		if !requireLeadInScope(w, log, r, a, tid, leadID, "record cheque series") {
 			return
 		}
 		res, err := a.Commands.RecordChequeSeries.Handle(r.Context(), command.RecordChequeSeriesCommand{
