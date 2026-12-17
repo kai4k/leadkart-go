@@ -1,0 +1,134 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — t.Context() against the package's own container, whose startup is bounded in RunMain.
+// arch-test:raw-sql-justified — builds the throwaway table and indexes the gate plans against; the gate is under test.
+
+package pgtest_test
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+)
+
+// gateRecorder is a testing.TB that records the findings a gate reports instead of failing the
+// test, so a test can prove the gate refuses what it must. Setup failures (Fatalf) stay the real test's.
+type gateRecorder struct {
+	testing.TB
+	findings []string
+}
+
+func (r *gateRecorder) Helper() {}
+
+func (r *gateRecorder) Errorf(format string, args ...any) {
+	r.findings = append(r.findings, fmt.Sprintf(format, args...))
+}
+
+const sortgateCompanies, sortgateRowsEach = 40, 500
+
+// sortgateTable builds pgtest_sortgate.items (40 companies of 500 rows) with two indexes, analysed,
+// and answers one company's id.
+func sortgateTable(t *testing.T) string {
+	t.Helper()
+	owner := ownerConn(t)
+	ctx := t.Context()
+	for _, stmt := range []string{
+		`CREATE SCHEMA IF NOT EXISTS pgtest_sortgate`,
+		`CREATE TABLE pgtest_sortgate.items (
+			id        uuid PRIMARY KEY,
+			tenant_id uuid NOT NULL,
+			name      text NOT NULL,
+			note      text NOT NULL,
+			label     text NOT NULL)`,
+		`CREATE INDEX idx_sortgate_tenant_name ON pgtest_sortgate.items (tenant_id, name, id)`,
+		`CREATE INDEX idx_sortgate_note ON pgtest_sortgate.items (note)`,
+		fmt.Sprintf(`INSERT INTO pgtest_sortgate.items (id, tenant_id, name, note, label)
+			SELECT md5('item-' || g)::uuid, md5('company-' || (g %% %d))::uuid, md5('name-' || g), md5('note-' || g), md5('label-' || g)
+			FROM generate_series(1, %d) g`, sortgateCompanies, sortgateCompanies*sortgateRowsEach),
+		`ANALYZE pgtest_sortgate.items`,
+	} {
+		if _, err := owner.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	t.Cleanup(func() { _, _ = owner.Exec(context.WithoutCancel(ctx), `DROP SCHEMA pgtest_sortgate CASCADE`) })
+	var company string
+	if err := owner.QueryRow(ctx, `SELECT md5('company-1')::uuid::text`).Scan(&company); err != nil {
+		t.Fatalf("company: %v", err)
+	}
+	return company
+}
+
+// The gate refuses a plan that reads through another index than the row names, a sequential scan, a
+// Sort the row did not count, a counted Sort with no stated bound and a row with no plan mode; the
+// row that states its plan exactly passes, in both modes.
+func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
+	company := sortgateTable(t)
+	db := ownerConn(t)
+	byName := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByName")
+	byLabel := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLabel")
+	byLower := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLowerName")
+	nameArgs := map[string]any{"tenant_id": company, "after_name": "", "after_id": "00000000-0000-0000-0000-000000000000", "page_limit": 51}
+	both := []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}
+	right := pgtest.SortGateRow{
+		Name: "name:asc", Statement: byName, Named: nameArgs, Tenant: company,
+		Modes: both, WantIndexes: []string{"idx_sortgate_tenant_name"},
+	}
+
+	for _, tc := range []struct {
+		name string
+		row  pgtest.SortGateRow
+		want []string // a substring of each finding, in order
+	}{
+		{"the right index", right, nil},
+		{"another index", func() pgtest.SortGateRow {
+			r := right
+			r.WantIndexes = []string{"idx_sortgate_note"}
+			return r
+		}(), []string{"custom plan reads [idx_sortgate_tenant_name], want [idx_sortgate_note]", "generic plan reads [idx_sortgate_tenant_name], want [idx_sortgate_note]"}},
+		{"a sequential scan", pgtest.SortGateRow{
+			Name: "by label", Statement: byLabel, Named: map[string]any{"label": "x"}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{},
+		}, []string{"custom plan has a Seq Scan"}},
+		{"an uncounted sort", pgtest.SortGateRow{
+			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"},
+		}, []string{"custom plan has 1 Sort node(s), want 0"}},
+		{"a counted sort with no bound", pgtest.SortGateRow{
+			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+		}, []string{"WantSorts 1 names no SortBound"}},
+		{"no plan mode", pgtest.SortGateRow{
+			Name: "name:asc", Statement: byName, Named: nameArgs, Tenant: company, WantIndexes: []string{"idx_sortgate_tenant_name"},
+		}, []string{"states no plan mode"}},
+		{"an unknown plan mode", pgtest.SortGateRow{
+			Name: "name:asc", Statement: byName, Named: nameArgs, Tenant: company, Modes: []pgtest.PlanMode{"auto"},
+			WantIndexes: []string{"idx_sortgate_tenant_name"},
+		}, []string{`unknown plan mode "auto"`}},
+	} {
+		// arch-test:serial — every case plans on the one owner connection, which serves one query at a time.
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &gateRecorder{TB: t}
+			pgtest.CheckSortGateRow(rec, db, tc.row)
+			if len(rec.findings) != len(tc.want) {
+				t.Fatalf("findings %q, want %d matching %q", rec.findings, len(tc.want), tc.want)
+			}
+			for i, w := range tc.want {
+				if !strings.Contains(rec.findings[i], w) || !strings.Contains(rec.findings[i], tc.row.Name) {
+					t.Errorf("finding %d = %q, want it to name the row %q and say %q", i, rec.findings[i], tc.row.Name, w)
+				}
+			}
+		})
+	}
+
+	// A counted sort with its bound passes, and so does the whole table through the public gate.
+	bounded := pgtest.SortGateRow{
+		Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
+		Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+		SortBound: "one company's rows (500): a throwaway fixture",
+	}
+	pgtest.SortGate(t, db, []pgtest.SortGateRow{right, bounded})
+}

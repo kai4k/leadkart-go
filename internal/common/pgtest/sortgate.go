@@ -1,0 +1,119 @@
+//go:build integration
+
+package pgtest
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+)
+
+// PlanMode is the plan a statement is gated under: the custom plan a parameterised pgx query gets on
+// its first executions, or the generic plan a cached prepared statement settles on.
+type PlanMode string
+
+// The two plan modes. A reader that runs pg.Transactor.JoinTxPgxTenantCustomPlans is gated Custom;
+// every other reader, the all-tenant scans included, Custom and Generic (ADR 00NN, list sort and filter).
+const (
+	Custom  PlanMode = "custom"
+	Generic PlanMode = "generic"
+)
+
+// SortGateRow is one offered sort (or one null segment) of a list: the shipped statement and its
+// arguments, the company it is planned under, the plan modes its reader runs, the exact indexes the
+// plan reads and the exact number of Sort nodes it holds. A row with WantSorts above 0 states
+// SortBound, the rows the sort can see ("one page per member"); there is no boolean bypass.
+type SortGateRow struct {
+	Name        string
+	Statement   Statement
+	Positional  []any
+	Named       map[string]any
+	Tenant      string
+	Modes       []PlanMode
+	WantIndexes []string
+	WantSorts   int
+	SortBound   string
+}
+
+// SortGate runs a list's plan gates from one table: per row and mode it plans the statement under
+// the row's company (each in its own rolled-back transaction, as [Statement.PlanBoth] does) and
+// requires exactly the row's indexes, no Seq Scan, and exactly WantSorts Sort nodes (Sort and
+// Incremental Sort alike).
+func SortGate(t *testing.T, db Beginner, rows []SortGateRow) {
+	t.Helper()
+	for _, row := range rows {
+		t.Run(row.Name, func(t *testing.T) {
+			checkSortGateRow(t, db, row)
+		})
+	}
+}
+
+// checkSortGateRow reports each way one row's plans miss it through t.Errorf, naming the row.
+func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
+	t.Helper()
+	if len(row.Modes) == 0 {
+		t.Errorf("SortGate %s: states no plan mode (Custom for a JoinTxPgxTenantCustomPlans reader, else Custom and Generic)", row.Name)
+		return
+	}
+	if row.WantSorts > 0 && row.SortBound == "" {
+		t.Errorf("SortGate %s: WantSorts %d names no SortBound (the rows the sort can see)", row.Name, row.WantSorts)
+		return
+	}
+	want := slices.Sorted(slices.Values(row.WantIndexes))
+	if want == nil {
+		want = []string{}
+	}
+	args := row.Statement.Args(t, row.Positional, row.Named)
+	for _, mode := range row.Modes {
+		if mode != Custom && mode != Generic {
+			t.Errorf("SortGate %s: unknown plan mode %q", row.Name, mode)
+			continue
+		}
+		plan := planUnder(t, db, row.Tenant, mode, row.Statement, args)
+		if got := IndexNames(plan); !slices.Equal(got, want) {
+			t.Errorf("SortGate %s: %s plan reads %v, want %v:\n%s", row.Name, mode, got, want, plan)
+		}
+		seq, sorts := 0, 0
+		ParsePlan(t, plan).Walk(func(n PlanNode) {
+			switch n.NodeType {
+			case "Seq Scan":
+				seq++
+			case "Sort", "Incremental Sort":
+				sorts++
+			}
+		})
+		if seq > 0 {
+			t.Errorf("SortGate %s: %s plan has a Seq Scan:\n%s", row.Name, mode, plan)
+		}
+		if sorts != row.WantSorts {
+			t.Errorf("SortGate %s: %s plan has %d Sort node(s), want %d:\n%s", row.Name, mode, sorts, row.WantSorts, plan)
+		}
+	}
+}
+
+// planUnder plans s in mode in its own transaction of db scoped to tenantID, rolled back.
+func planUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Statement, args []any) string {
+	t.Helper()
+	ctx := t.Context()
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatalf("pgtest: plan: begin: %v", err)
+		return ""
+	}
+	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
+	plan := func(tx pgx.Tx) (string, error) { return s.Plan(ctx, tx, args...) }
+	if mode == Generic {
+		plan = func(tx pgx.Tx) (string, error) { return s.GenericPlan(ctx, tx, args...) }
+	}
+	got, err := plan(tx)
+	if rerr := tx.Rollback(ctx); rerr != nil {
+		t.Fatalf("pgtest: plan: rollback: %v", rerr)
+	}
+	if err != nil {
+		t.Fatalf("pgtest: plan: %s plan: %v", mode, err)
+	}
+	return got
+}
