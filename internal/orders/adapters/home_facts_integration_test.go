@@ -454,7 +454,7 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		"idx_orders_orders_tenant_created": "(created_at >= ", "idx_orders_orders_tenant_lead_created": "(created_at >= ",
 		"idx_orders_orders_tenant_pipeline": "(state = ",
 		// the collections window: the payments' instants, the receipts' dates; a payment's order by its key
-		"idx_orders_payments_tenant_received": "(received_at >= ", "idx_orders_receipts_tenant_received": "(received_on >= ", "idx_orders_receipts_tenant_date": "(received_on >= ", "orders_pkey": "(id = ",
+		"idx_orders_payments_tenant_received": "(received_at >= ", "idx_orders_receipts_tenant_date": "(received_on >= ", "orders_pkey": "(id = ",
 		"idx_orders_receipts_customer_received": "(received_on >= ",
 	}
 	bounded := map[string]bool{
@@ -469,8 +469,8 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		"HomeRecentOrdersOfLeads": {{indexes: byLead, restricted: true}},
 		// plan 2 Task 11 (F28): the newest receipts and the newest payments, each arm walking its index in the list's order
 		// under its LIMIT, then one sort of at most 2 x row_limit rows; a payment's order is a key probe
-		"HomeRecentPayments": {{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received", "orders_pkey"},
-			orderedArms: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received"}, boundedSort: true}},
+		"HomeRecentPayments": {{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_date", "orders_pkey"},
+			orderedArms: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_date"}, boundedSort: true}},
 		// a scope: per lead, its newest payments and its newest receipts, each walked in the list's order under its LIMIT
 		// (fix round, review M6: the payments arm read and sorted each lead's whole payment history through its orders),
 		// then one sort of what those LIMITs bounded; exactly these indexes, in both plan modes
@@ -491,16 +491,16 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		},
 		// the payments by their instant and the receipts by their date (plan 2 Task 11), each a short range of its index (a
 		// scope also probes each payment's order by its key). The receipts arm sums each day inside the arm (fix round,
-		// review M1), so the company's walk of idx_orders_receipts_tenant_received feeds its sorted grouping in index
+		// review M1), so the company's walk of idx_orders_receipts_tenant_date feeds its sorted grouping in index
 		// order, with no Sort: under a generic plan, which prices the company at 1 / n_distinct(tenant_id), that order is
 		// what keeps it off idx_orders_receipts_customer_received (both partial on cancelled_at IS NULL, both tenant-led).
 		// Planned both ways, as the reader ships it plain. A generic plan cannot fold the catch-all scope arm, so it
 		// keeps the payment's order probe (orders_pkey) as a filter that never runs for the company. A rep's scope under a
 		// custom plan reads its 40 customers' receipts through the customer index, the window in the Index Cond.
 		"HomeCollectedByDay": {
-			{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received"}, generic: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received", "orders_pkey"},
-				genericGroupedArms: []string{"idx_orders_receipts_tenant_received"}},
-			{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_customer_received", "orders_pkey"}, generic: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received", "orders_pkey"}, restricted: true},
+			{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_date"}, generic: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_date", "orders_pkey"},
+				genericGroupedArms: []string{"idx_orders_receipts_tenant_date"}},
+			{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_customer_received", "orders_pkey"}, generic: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_date", "orders_pkey"}, restricted: true},
 		},
 		"HomeOrderCustomers": {{indexes: []string{"orders_pkey"}}, {indexes: []string{"orders_pkey"}, restricted: true}},
 	}
@@ -545,7 +545,7 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 				if mode == "generic" && g.generic != nil {
 					want = g.generic
 				}
-				require.Equal(t, slices.Sorted(slices.Values(want)), sameReceiptDateIndex(pgtest.IndexNames(got)), "%s reads other indexes than its own:\n%s", what, got)
+				require.Equal(t, slices.Sorted(slices.Values(want)), pgtest.IndexNames(got), "%s reads other indexes than its own:\n%s", what, got)
 				if bounded[name] {
 					pgtest.ParsePlan(t, got).Walk(func(n pgtest.PlanNode) {
 						if n.IndexName == "" {
@@ -745,7 +745,7 @@ func requireScansFeed(t *testing.T, plan, what, parentType string, indexes ...st
 		found := false
 		var visit func(n, parent pgtest.PlanNode)
 		visit = func(n, parent pgtest.PlanNode) {
-			if sameReceiptDateIndex([]string{n.IndexName})[0] == index {
+			if n.IndexName == index {
 				found = true
 				require.Equal(t, parentType, parent.NodeType, "%s reads %s under a %s, not as an ordered walk under its %s:\n%s", what, index, parent.NodeType, parentType, plan)
 			}
@@ -788,17 +788,4 @@ func requireSortsOnlyBoundedRows(t *testing.T, plan, what string) {
 			}
 		}
 	})
-}
-
-// sameReceiptDateIndex names the receipts' two indexes on the received date as one: the home facts' live-receipt index
-// (idx_orders_receipts_tenant_received, partial, ending in created_at) and the receipts list's date sort index
-// (idx_orders_receipts_tenant_date, whole, ending in id) both walk a tenant's receipts by received_on under the same Index
-// Cond, so a range over the dates may read either, by the table's statistics; the gate holds that it reads one of them,
-// bounded, and nothing else.
-func sameReceiptDateIndex(names []string) []string {
-	out := make([]string, len(names))
-	for i, n := range names {
-		out[i] = strings.Replace(n, "idx_orders_receipts_tenant_date", "idx_orders_receipts_tenant_received", 1)
-	}
-	return slices.Sorted(slices.Values(out))
 }
