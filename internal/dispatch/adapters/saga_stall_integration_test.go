@@ -20,12 +20,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// stallNow is the clock of the stall test: years before any other test's notes, so a count across every
-// company (the gauge runs as the platform) sees no other test's notes; an earlier run's stay, so the test counts its own.
-var stallNow = time.Date(2001, 3, 1, 12, 0, 0, 0, time.UTC)
-
 // A note dispatching for 6 minutes is stalled; 4 minutes is not yet; a dispatched one never is, however old.
 func TestSagaStallPG_CountsOnlyPendingPastTheCutoff(t *testing.T) {
+	// this run's own clock: no other test or run counts these rows, nor this one theirs (round 3, N-4); an earlier
+	// run's rows stay, so the count is still read as a delta
+	stallNow := stallEra()
 	pool := dispatchPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewConsignmentNoteRepository(pool, tx)

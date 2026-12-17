@@ -19,13 +19,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 )
 
-// stallNow is the clock of the stall tests: years before any other test's rows, so a count across every
-// company (the gauge runs as the platform) sees no other test's rows; an earlier run's stay, so the test counts its own.
-var stallNow = time.Date(2001, 3, 1, 12, 0, 0, 0, time.UTC)
-
 // A receipt or a return note pending for 6 minutes is stalled; 4 minutes is not yet; a settled one never is,
 // however old. Counted across every company.
 func TestSagaStallPG_CountsOnlyPendingPastTheCutoff(t *testing.T) {
+	// this run's own clock: no other test or run counts these rows, nor this one theirs (round 3, N-4); an earlier
+	// run's rows stay, so the count is still read as a delta
+	stallNow := stallEra()
 	b := newOpeningBooks(t)
 	pool := purchasePool(t)
 	receipts, notes := adapters.NewGoodsReceiptRepository(pool, b.tx), adapters.NewDebitNoteRepository(pool, b.tx)
