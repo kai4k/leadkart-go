@@ -51,7 +51,7 @@ func seedOrderRow(t *testing.T, orders *ordertest.FakeRepository, tid tenant.ID)
 // seedInvoice stores an invoice (and its order) with the given grand total.
 func seedInvoice(t *testing.T, invoices *invoicetest.FakeRepository, orders *ordertest.FakeRepository, alloc *invoicenumbertest.FakeAllocator, tid tenant.ID, grandTotal int64) *invoice.Invoice {
 	t.Helper()
-	num, err := alloc.Allocate(t.Context(), tid, "2026-27", invoicenumber.KindInvoice)
+	num, err := alloc.Allocate(t.Context(), tid, now(), invoicenumber.KindInvoice)
 	require.NoError(t, err)
 	inv, err := invoice.New(invoice.NewInput{
 		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),

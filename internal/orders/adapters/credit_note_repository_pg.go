@@ -186,10 +186,8 @@ func insertCreditNoteParams(c *creditnote.CreditNote) (db.InsertCreditNoteParams
 }
 
 func creditNoteRowToAggregate(row db.OrdersCreditNote) (*creditnote.CreditNote, error) {
-	num, err := invoicenumber.New(invoicenumber.Kind(row.NumberKind), invoicenumber.FinancialYear(row.NumberFinancialYear), row.NumberSeq)
-	if err != nil {
-		return nil, fmt.Errorf("orders repo: rebuild credit note number: %w", err)
-	}
+	// the number as it was printed: the legal record, never re-derived from today's prefix
+	num := invoicenumber.Restore(invoicenumber.Kind(row.NumberKind), invoicenumber.FinancialYear(row.NumberFinancialYear), row.NumberSeq, row.NumberDisplay)
 	lines, err := unmarshalCreditLines(row.Lines)
 	if err != nil {
 		return nil, err

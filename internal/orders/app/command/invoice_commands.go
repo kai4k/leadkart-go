@@ -95,7 +95,7 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 			if err := h.check(ctx, cmd, seller, o); err != nil {
 				return false, err
 			}
-			num, err := h.allocator.Allocate(ctx, cmd.TenantID, invoicenumber.FromDate(now), invoicenumber.KindInvoice)
+			num, err := h.allocator.Allocate(ctx, cmd.TenantID, now, invoicenumber.KindInvoice)
 			if err != nil {
 				return false, fmt.Errorf("allocate number: %w", err)
 			}

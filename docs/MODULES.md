@@ -1,250 +1,87 @@
-# Module status — Phase 2 in flight
+# Modules
 
-> **Last updated:** 2026-05-26
-> **Tracking:** the rebuild plan + BRD §6 module breakdown vs. branches pushed for review.
+> **Last updated:** 2026-12-17, from the code on `main` (`internal/*`, `migrations/`, sqlc models).
+> A map, not the authority: code, then `docs/adr/`, then this page. Update it when a module gains or loses an aggregate, a schema table or an event family.
 
-This page lists each of the 8 bounded contexts + cross-cutting building blocks, what's shipped, what's on a review-pending branch, and what's still TODO. Update on every merge.
+Each module is `internal/<module>/{domain,app,ports,adapters}` with its own Postgres schema and its own `integrationevents` package. Modules never import each other's layers; they change each other only by integration events (outbox-first, at-least-once, idempotent handlers) and read each other only through query handlers bound in `cmd/internal/bridges` (ADR 0085). Work another module can refuse is a saga, never a shared transaction (ADR 0086). Every write is audited at the HTTP edge (ADR 0087). Business records are never deleted (ADR 0071).
 
----
+## At a glance
 
-## Top-level scorecard (post-Identity)
+| Module | Schema | Aggregates (`domain/`) | Events | Jobs |
+|---|---|---|---|---|
+| Identity | `identity` | tenant, person, membership, role, rolehierarchy, refreshtoken, permissionrequest, impersonation, emailchange, preference, passwordpolicy, login | 58 | login phantom purge |
+| Company settings | `companysettings` | commercesettings (versioned commerce policy, GST rates, schedule classes), bankaccount | 2 | policy republish |
+| Platform | `platform` | unverifiedcontact, verificationcall, platformlead, leadcredit, leadform | 5 | — |
+| CRM | `crm` | crmlead, calllog, reminder, assignmenthistory | 13 | mature-lead scan, custody refresh |
+| Orders | `orders` | quotation, order, invoice, creditnote, payment, cheque, depositslip, receivable, openingreceivable, customeraccount, approval, writeoff, targetplan, dispatchrequest | 24 | receivable scan |
+| Inventory | `inventory` | product, batch, stockmovement, stockrequest, receiving | 19 | expiry and reorder scans |
+| Purchase | `purchase` | supplier, purchaseorder, goodsreceipt, bill, payment, debitnote, creditapplication, openingpayable, material, jobwork | 42 | bill due scan |
+| Dispatch | `dispatch` | consignmentnote | 7 | — |
+| Tasks | `tasks` | workitem | 7 | overdue scan |
+| Notifications | `notifications` | notification | — (consumer only) | — |
+| Imports | `imports` | importlog, inbox | 1 | — |
+| Home | — (reads only) | — | — | — |
 
-| Module | Phase % | Latest delivery |
-|---|---|---|
-| **Identity** | 98% | shipped on `main` (v0.2 tag) |
-| **Platform** | 85% | Phase A.1 PR open: `feature/platform-tenant-registered-subscriber` (TenantRegistered → init lead credits) |
-| **CRM** | 75% | Phase A.2 PR open: `feature/crm-reminder` (Reminder aggregate + callback subscriber + mature-lead cron) |
-| **Inventory** | 55% → 75% | Phase A.3 PR pending: `feature/inventory-alerts-fefo-refdata` (FEFO + expiry alerts + GST defaults) |
-| **Orders** | 0% → 35% | Phase B.1+B.2 PR open: `feature/orders-domain-skeleton` (ADR 0063 + 5 aggregates domain layer) |
-| **Dispatch** | 0% → 30% | Phase C.1 PR open: `feature/dispatch-domain-skeleton` (ConsignmentNote aggregate + OrderPacked subscriber) |
-| **Tasks** | 0% → 30% | Phase C.2 PR pending: `feature/tasks-workitem-bootstrap` (WorkItem aggregate + auto-create subscribers) |
-| **Notifications** | 0% → 25% | Phase D.1 PR open: `feature/notifications-domain-skeleton` (Notification aggregate + dedup primitive) |
+Shared building blocks live in `internal/common/` (commerce policy registry, `expiry` business day, GST tax, money, pagination, outbox and messaging, Transactor and RLS, VOs such as GSTIN, PAN, drug licence, postal address). `shared.product_category_gst_defaults` is the one shared reference table.
 
-Cross-cutting:
+## Identity (`internal/identity`)
 
-| Building block | Status | Latest |
-|---|---|---|
-| Pincode reference data | Domain + Reader + 8-metro fake | `feature/pincode-refdata` |
-| ProductCategoryGstDefault | Pending (in A.3) | `feature/inventory-alerts-fefo-refdata` |
-| OpenAPI spec | Drifting against new modules | per-module slice will catch up |
+Companies (tenants: Pending, Active, Suspended), people, memberships (Active, Inactive, Left), roles with a rank hierarchy and grant authority (ADR 0068, 0069), permission requests, member handover, email-change requests, refresh-token families, impersonation, look preferences, the password policy. Tables include `tenants`, `persons`, `tenant_memberships`, `roles`, `role_assignments`, `role_hierarchy_edges`, `refresh_token_families`, `permission_requests`, `email_change_requests`, `member_handovers`, `processed_messages`. Events: tenant, person, membership, role, permission-request, email-change, impersonation and session lifecycles; `members_registered` / `members_imported` from the workbook importer.
 
----
+## Company settings (`internal/companysettings`, ADR 0070)
 
-## Identity (`internal/identity/...`)
+The company's versioned commerce policy (`commercepolicy` registry: expiry, fulfilment, pricing, invoice, tax, doc prefixes, e-invoice, e-way, payment, credit, drug schedule, purchase tolerances, targets, approvals), its history with who changed what and why, the GST rate list, and bank accounts. Every accepted change publishes `policy_changed.v1`; Orders, Inventory and Purchase each keep their own `policy_replica` fed by it. Tables: `commerce_policy`, `policy_history`, `gst_rates`, `bank_accounts`.
 
-**Status:** v0.2 ships. 98% complete per the master plan.
+## Platform (`internal/platform`)
 
-Shipped on `main`:
-- Tenant, Person, Membership, Role, RefreshToken, PermissionRequest, Impersonation, RoleHierarchy aggregates.
-- 60+ HTTP routes; 5 subscribers; closed-set permission catalog.
-- Outbox + forwarder + AuditMiddleware.
+The lead marketplace side run by platform staff: unverified contacts, verification calls, verified platform leads, lead tiers, lead credits and purchases, lead forms. `lead_purchased.v1` hands a bought lead to the company's CRM. Tables: `unverified_contacts`, `verification_calls`, `platform_leads`, `lead_tiers`, `lead_credits`, `lead_purchases`.
 
-Outstanding (post-Phase-2 polish):
-- MFA / step-up auth (BRD §11 — deferred until 100s of paying clients).
-- Google OAuth login (BRD §11 — architecture-ready).
+## CRM (`internal/crm`)
 
----
+The company's leads and customers (stage and temperature state machines, custody), call logs, reminders (callback, mature lead, manual) and assignment history, lead handover between members, the customer workbook import. Tables: `crm_leads`, `call_logs`, `reminders`, `reminder_assignment_history`, `assignment_history`.
 
-## Platform (`internal/platform/...`)
+## Orders (`internal/orders`, ADR 0063)
 
-**Owns:** UnverifiedContact, VerificationCall, PlatformLead, LeadCredit.
+Quotation → order → pack → invoice → dispatch → delivery, with cancellation and its compensation. Quotations and orders number per company (`QT-0001`, `SO-0001`, also `WO-` write-offs, `DS-` deposit slips) in `document_number_sequences`. Tax documents (invoice, credit note, cancellation note) number gapless per company, kind and financial year in `invoice_number_sequences`: `PREFIX/YY-YY/NNNNN`, at most 16 characters (Rule 46(b)), the company's `doc.*_prefix`, the year of the IST business day. Money: payments, cheques (recorded, deposited, cleared, bounced, represented, notice, complaint), deposit slips, receivables with due dates and ageing, opening receivables from the old books, customer accounts (credit limits and terms), write-offs, the sales ledger. Discount and write-off approvals by rank tier; sales targets. In the dispatch saga Orders records its decision on each attempt Dispatch sends in `dispatch_requests`, so a redelivered request is answered again and a stale one never accepted late. Tables: `quotations`, `orders`, `invoices`, `credit_notes`, `document_number_sequences`, `invoice_number_sequences`, `payments`, `payment_reminder_log`, `cheques`, `cheque_allocations`, `cheque_returns`, `deposit_slips`, `deposit_slip_cheques`, `receivables`, `invoice_due_date_changes`, `opening_receivables`, `customer_accounts`, `customer_account_history`, `approval_requests`, `write_offs`, `sales_ledger`, `target_plans`, `target_plan_lines`, `target_plan_history`, `dispatch_requests`, `policy_replica`.
 
-Shipped on `main`:
-- All 4 aggregates with strict state machines.
-- 9 HTTP routes (Lead Agent flow + tenant marketplace browse + purchase + lead-credits balance/topup).
-- Outbox forwarder; per-aggregate FakeRepository.
+## Inventory (`internal/inventory`)
 
-Phase A.1 PR open — **`feature/platform-tenant-registered-subscriber`**:
-- TenantRegisteredV1 subscriber → InitialiseLeadCredits handler.
-- Zero-balance row created at tenant registration time.
-- 7 unit tests + 2 integration tests (full Watermill router path).
+Products and batches (MRP, expiry as month-end, sellability through `common/expiry` at the company's business day), stock movements, stock requests (holds for orders, FEFO), receiving purchased stock and returning it to the maker. It answers the saga steps of Orders (ship the hold or refuse), Purchase (goods received, debit-note returns) and the expiry and reorder alerts. Tables: `products`, `batches`, `stock_movements`, `stock_requests`, `alert_emissions`, `policy_replica`.
 
-Outstanding:
-- Bulk lead upload (BRD §11 high-priority — CSV/Excel + validation + error report).
-- Verification-call audit-log exposure on a Lead Agent's queue HTTP route.
+## Purchase (`internal/purchase`)
 
----
+Suppliers, purchase orders (draft, placed, received, short-closed, cancelled), goods receipts (a saga with Inventory), supplier bills with variance review against the receipt, supplier payments, debit notes (returns, a saga with Inventory) and supplier credit notes, credit applications and their reversals (payment, opening credit or debit note against bills and opening payables), opening payables, materials and job work challans. Documents number per company (`PO-`, `GRN-`, `PB-`, `PAY-`, `DN-`, `JW-`) in `document_counters`; a supplier's invoice is unique per supplier and financial year of its bill date. Tables: `suppliers`, `purchase_orders`, `goods_receipts`, `goods_receipt_keys`, `bills`, `bill_receipts`, `supplier_payments`, `debit_notes`, `credit_applications`, `opening_payables`, `materials`, `material_movements`, `jobwork_challans`, `item_last_purchases`, `document_counters`, `alert_emissions`, `policy_replica`.
 
-## CRM (`internal/crm/...`)
+## Dispatch (`internal/dispatch`, ADR 0086)
 
-**Owns:** CrmLead, CallLog, Reminder, AssignmentHistory.
+Consignment notes: `pending → dispatching → dispatched | dispatch_failed`, then `in_transit → delivered | failed`. Dispatch is a saga: the note goes `dispatching`, Orders locks the order, Inventory ships the hold, and the note ends `dispatched` or `dispatch_failed` with the reason. `consignment_delivered.v1` drives the order to delivered. Table: `consignment_notes`.
 
-Shipped on `main`:
-- CrmLead with stage + temperature state machines.
-- CallLog + AssignmentHistory append-only aggregates.
-- 8 HTTP routes + LeadPurchased subscriber + OpenAPI.
+## Tasks (`internal/tasks`)
 
-Phase A.2 PR open — **`feature/crm-reminder`** (Agent A.2 work):
-- Reminder aggregate with 3 factories (callback / mature_lead / manual).
-- CallLogged subscriber auto-creates callback reminders.
-- Daily river job for 3-month mature-lead scan (BRD §4.7).
-- 4 new HTTP routes + 3 new V1 integration events.
-- CallLoggedV1 extended with optional callback window fields.
+Work items (types, priorities, states), auto-created and auto-completed from other modules' events (call-back calls, lead assignment and conversion follow-ups, cheque follow-ups), assignment within the reporting tree with history, overdue and hierarchy-overdue alerts, handover. Tables: `work_items`, `work_item_assignment_history`, `lead_owner`.
 
-Outstanding:
-- AssignmentHistory query endpoints (BRD §6.3 — "who owned this lead in Q3").
-- Bulk reassignment / round-robin auto-assign.
-- `search_leads_view` projection (ADR 0041 CQRS read model).
+## Notifications (`internal/notifications`)
 
----
+The in-app inbox. Subscribers decide who hears about what (approvals, receivables due and overdue, stock alerts, purchase bills due and orders overdue, email-change and handover steps, new members, a sign-in elsewhere); deduplicated per source. Table: `notifications`.
 
-## Orders (`internal/orders/...`)
+## Imports (`internal/imports`, ADR 0080, 0081, 0084)
 
-**Owns:** Quotation, Order, Invoice, CreditNote, Payment.
+The import log and the Import inbox for workbook imports (people, customers, suppliers, products and batches, customer accounts, opening receivables and payables). Each module owns its kind's rows and source keys and its retry command; Imports is fed only by each kind's chunk events. Tables: `import_log`, `import_chunks`, `inbox_rows`, `claimed_keys`.
 
-Status: 0% on `main`; foundation slice on `feature/orders-domain-skeleton`.
+## Home (`internal/home`)
 
-Phase B.1 + B.2 PR open — **`feature/orders-domain-skeleton`**:
-- **ADR 0063** — state-based aggregates (NOT Marten ES per ADR 0035), Postgres-sequence-style invoice numbering (UPDATE RETURNING, never `nextval`), outbox-correlation saga (no `Saga<T>`).
-- **Quotation** aggregate — draft/revised/approved/rejected; revision chain as append-only Items snapshot.
-- **Order** aggregate — 10-state strict state machine; cancellation reachable from any non-terminal; CancelledEvent carries PriorState for compensation routing.
-- **Invoice** aggregate — append-only; per-order partial-unique invariant; HSN tax breakdown for GSTR-1.
-- **CreditNote** aggregate — covers both `credit_note` (post-delivery return) + `cancellation_note` (pre-delivery cancellation) via Kind discriminator.
-- **Payment** aggregate — append-only; token/full/refund; external-reference dedup.
-- **InvoiceNumber** primitive — gapless allocation per (tenant, FY, kind); FromDate() resolves Indian FY (Apr–Mar).
-- Per-aggregate `FakeRepository` in `<aggregate>test/` packages per ADR 0062.
+The role-based dashboard: composes Today, money, approvals and company-completeness facts from the other modules through bridge queries. No schema, no events.
 
-Outstanding (follow-up slices on the same branch or separate):
-- B.3: app-layer command handlers for the 10 state transitions.
-- B.4: pgx adapters + migrations.
-- B.5: OrderFulfillmentSaga subscribers (cancellation compensation fan-out per ADR 0063 §4).
-- B.6: HTTP routes + OpenAPI.
+## Cross-cutting
 
----
-
-## Inventory (`internal/inventory/...`)
-
-**Owns:** Product, Batch, StockMovement.
-
-Shipped on `main`:
-- All 3 aggregates with optimistic-version on Batch.
-- 10 HTTP routes (product CRUD + batch CRUD + stock movements).
-- ADR 0061 docs the slice-1 decisions (5-question ADR).
-
-Phase A.3 PR pending — **`feature/inventory-alerts-fefo-refdata`** (Agent A.3):
-- FEFO query (`ListFefoForProduct`).
-- Expiry-scan river job (90-day BRD default).
-- Reorder-scan river job.
-- ProductCategoryGstDefault reference data (`shared.product_category_gst_defaults`).
-- New ProductCategory + reorder_level + expiry_alert_threshold_days columns on products.
-
-Outstanding:
-- Quarantine + write-off operator endpoints.
-- Bulk product/batch upload (BRD §11 medium-priority).
-- Stock reservation subscriber on OrderConfirmedV1 (lands with B.5 saga slice).
-
----
-
-## Dispatch (`internal/dispatch/...`)
-
-**Owns:** ConsignmentNote.
-
-Status: 0% on `main`; foundation slice on `feature/dispatch-domain-skeleton`.
-
-Phase C.1 PR open — **`feature/dispatch-domain-skeleton`**:
-- ConsignmentNote aggregate with a strict state machine (`pending → dispatching → dispatched | dispatch_failed`, then `dispatched → in_transit → delivered | failed`; `dispatch_failed → dispatching` on a new attempt; ADR 0086).
-- Carrier-skip-in-transit path supported (dispatched → delivered directly).
-- 5 integration events (`dispatch.consignment_note_created/dispatched/in_transit/delivered/failed.v1`).
-- ConsignmentDeliveredV1 is the ADR 0063 §4 saga input — Orders subscriber will route off it.
-- Dispatch is a saga, not one transaction: the note goes `dispatching`, Orders locks the order, Inventory ships the hold, and the note ends `dispatched` or `dispatch_failed` with the reason (ADR 0086, which supersedes ADR 0072); the pack no longer deducts stock.
-- OrderPacked subscriber (LOCAL MIRROR pattern until Orders integrationevents lands on the same branch).
-- End-to-end test proves: envelope → subscriber → command → aggregate → fake-repo-drain (DRAINED event verification).
-
-Outstanding:
-- C.1.2: pgx adapter + migration + outbox forwarder.
-- C.1.3: Carrier-status webhook receiver (HTTP route consuming external carrier callbacks).
-- C.1.4: 4 HTTP routes (list / get / mark-dispatched / mark-failed).
-
----
-
-## Tasks (`internal/tasks/...`)
-
-**Owns:** WorkItem.
-
-Status: 0% on `main`; foundation slice pending on `feature/tasks-workitem-bootstrap`.
-
-Phase C.2 PR pending — **`feature/tasks-workitem-bootstrap`** (Agent C.2):
-- WorkItem aggregate with Type / Priority / State enums per BRD §6.8.
-- Auto-creation subscribers (CallLogged → CallbackReminder; CrmLeadConverted → FollowUp).
-- Auto-completion via source-entity tracking.
-- Hierarchy-gated assignment using existing `identity.role_hierarchy_edges`.
-- Overdue scan job (every 15 min per BRD).
-- Purge job (3-month retention per BRD).
-- HTTP routes + dashboard counts query.
-
----
-
-## Notifications (`internal/notifications/...`)
-
-**Owns:** Notification.
-
-Status: 0% on `main`; foundation slice on `feature/notifications-domain-skeleton`.
-
-Phase D.1 PR open — **`feature/notifications-domain-skeleton`**:
-- Notification aggregate with unread/read/dismissed lifecycle.
-- 9-category closed catalogue (lead_assigned, order_confirmed, work_item_overdue, etc).
-- All-or-none source-fields invariant (sourced notification has full triple; manual has all empty).
-- FakeRepository with in-memory 5-min dedup window + UnreadCount + bulk MarkAllRead.
-
-Outstanding:
-- D.2: pgx adapter + `notifications.notifications` migration.
-- D.3: subscriber-decides handlers — one per (source-module, event-type, recipient-rule) row in BRD §6.9.
-- D.4: HTTP routes (inbox / unread-count / mark-read / dismiss).
-- D.5: coder/websocket real-time push (ADR 0016).
-
----
-
-## Cross-cutting building blocks
-
-### Reference data (`internal/common/refdata/...`)
-
-- **`pincode/`** — domain + Reader + 8-metro FakeReader. PR open: `feature/pincode-refdata`. PG adapter + India Post seed migration in a follow-up slice.
-- **`gst_defaults/`** — pending (in Agent A.3's branch).
-
-Existing VOs (already on `main`):
-- `internal/common/pan/` — PAN VO + checksum.
-- `internal/common/gst/` — GSTIN VO + checksum + GSTIN↔PAN cross-validation.
-- `internal/common/druglicence/` — drug licence number VO.
-- `internal/common/postaladdress/` — Address VO with India-Post pincode validation.
-
-### Messaging infrastructure (already on `main`)
-
-- `internal/common/messaging/` — Watermill router + middleware stack (Recoverer + TraceContext + CorrelationID + TenantContext + Idempotency + Audit + Retry per ADR 0008).
-- `internal/common/messaging.IdempotentReceiver` — envelope-ID dedup via `identity.processed_messages`.
-
-### Background jobs (already on `main`)
-
-- `internal/common/jobs/` — river client + migration helper.
-- No job deletes business data or the audit trail (ADR 0071: we never delete any data).
-- Phase A.2/A.3/C.2 each add 1–2 daily jobs.
-
----
-
-## Open PRs (review queue)
-
-In dependency-order for merging:
-
-1. `feature/pincode-refdata` — tiny, no-deps. **Merge first.**
-2. `feature/platform-tenant-registered-subscriber` — Phase A.1; no-deps.
-3. `feature/crm-reminder` — Phase A.2; no-deps.
-4. `feature/inventory-alerts-fefo-refdata` — Phase A.3; pending agent.
-5. `feature/orders-domain-skeleton` — Phase B.1+B.2; pure-domain, no-deps. **Merge before Tasks + Dispatch follow-ups.**
-6. `feature/dispatch-domain-skeleton` — Phase C.1; references orders.* by string-typed OrderID alias; no compile-time dep.
-7. `feature/tasks-workitem-bootstrap` — Phase C.2; pending agent.
-8. `feature/notifications-domain-skeleton` — Phase D.1; pure-domain, no-deps.
-
-After all 8 land:
-- B.3+ (Orders app/adapters/HTTP/saga).
-- C.1.2+ (Dispatch adapter/webhook/HTTP).
-- D.2+ (Notifications adapter/subscribers/push).
-- ProductCategoryGstDefault SuperAdmin write endpoint.
-
----
+- **Messaging:** Watermill CQRS event bus per transaction over the watermill-sql outbox and a Forwarder (ADR 0008, 0064, 0067); event schemas are pinned (ADR 0082); dead letters with replay.
+- **Background jobs:** river (ADR 0010); no job deletes business data or the audit trail.
+- **Audit:** `common.audit_log_entry`, written at the edge for every write, including platform staff and impersonation (ADR 0087).
+- **Idempotency:** `X-Command-Id` replays per caller and route (`common.command_idempotency`).
 
 ## Doctrine references
 
-- [`docs/doctrine/tdl_canon.md`](doctrine/tdl_canon.md) — thought-process canon.
-- [`docs/adr/0062-tdl-test-pyramid-fakes-canon.md`](adr/0062-tdl-test-pyramid-fakes-canon.md) — per-aggregate FakeRepository rule.
-- [`docs/adr/0063-orders-module-state-based-aggregates-and-saga.md`](adr/0063-orders-module-state-based-aggregates-and-saga.md) — Orders module decision doc.
-- `CLAUDE.md` — project quick-start map.
-- `BRD.md` (links to `../LeadKart/BRD.md`) — authoritative business spec.
+- [`docs/doctrine/tdl_canon.md`](doctrine/tdl_canon.md): the thought-process canon.
+- [`docs/adr/`](adr/): sealed decisions; superseded ones in `docs/adr/archive/`.
+- [`docs/BFF_API_CHANGES.md`](BFF_API_CHANGES.md): every API change the web must handle.
+- `api/openapi.yaml`: the HTTP contract.

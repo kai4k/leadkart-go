@@ -193,7 +193,11 @@ type ChangeInput struct {
 	// read from Inventory by the caller; it only matters when the patch turns
 	// drug_schedule.mode off.
 	ScheduledProducts int64
-	Now               time.Time
+	// Series is what the invoice and credit-note series printed this financial
+	// year, read from Orders by the caller; it only matters when the patch
+	// changes a document prefix.
+	Series commercepolicy.IssuedSeries
+	Now    time.Time
 }
 
 // ChangeResult says whether the patch moved the version.
@@ -218,6 +222,15 @@ func (s *Settings) Change(in ChangeInput) (ChangeResult, error) {
 	if res.Policy.DrugSchedule.Mode == commercepolicy.DrugScheduleOff &&
 		s.policy.DrugSchedule.Mode != commercepolicy.DrugScheduleOff && in.ScheduledProducts > 0 {
 		return ChangeResult{}, commercepolicy.FieldErrors{"drug_schedule.mode": {CodeScheduleInUse}}.Err()
+	}
+	// A changed document prefix is judged against what the series printed this financial year (read
+	// from Orders by the caller). Known window: Orders prints from its replica of this policy, which
+	// trails a commit by the event's delivery (usually seconds). A prefix the other series has just
+	// left (credit notes CDN -> CRN) can be taken by this one (invoices -> CDN) before Orders has
+	// learned the first change, and in that window both series may print CDN; nothing prevents it
+	// short of a printed-number store shared by the two tables.
+	if errs := commercepolicy.CheckIssuedSeries(s.policy, res.Policy, in.Series); errs != nil {
+		return ChangeResult{}, errs.Err()
 	}
 	taxKeys, otherKeys := splitTaxKeys(res.Changed)
 	if len(taxKeys) > 0 && !in.MayManageTax {
