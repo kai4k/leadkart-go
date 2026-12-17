@@ -21,8 +21,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -461,10 +463,9 @@ func TestE2E_OrdersImportCredits_AFailedSecondBatchLeavesNothingOfTheFirst(t *te
 	fp := previewFingerprint(t, w, tok, importID)
 	last := openingIDs(t, w.f, w.owner.TenantID)["B-100"]
 
-	const outboxRows = `SELECT count(*) FROM common.outbox WHERE payload::text LIKE '%"destination_topic":"orders.events"%'`
 	const outstanding = `SELECT coalesce(sum(outstanding_paise), 0) FROM orders.receivables WHERE tenant_id = $1 AND opening_receivable_id IS NOT NULL`
 	balanceBefore := ownerCount(t, w.f.Pool, outstanding, w.owner.TenantID)
-	eventsBefore := ownerCount(t, w.f.Pool, outboxRows)
+	eventsBefore := topicEvents(t, w.f.Pool, "orders.events")
 
 	ownerDo(t, w.f.Pool, func(conn *pgx.Conn) error {
 		_, err := conn.Exec(t.Context(), `CREATE FUNCTION public.zz_fail_second_batch() RETURNS trigger LANGUAGE plpgsql AS $f$
@@ -484,7 +485,7 @@ func TestE2E_OrdersImportCredits_AFailedSecondBatchLeavesNothingOfTheFirst(t *te
 	if got := ownerCount(t, w.f.Pool, outstanding, w.owner.TenantID); got != balanceBefore {
 		t.Fatalf("outstanding moved from %d to %d, want unchanged", balanceBefore, got)
 	}
-	if got := ownerCount(t, w.f.Pool, outboxRows); got != eventsBefore {
+	if got := topicEvents(t, w.f.Pool, "orders.events"); got != eventsBefore {
 		t.Fatalf("orders events %d -> %d, want none from the failed party", eventsBefore, got)
 	}
 
@@ -499,7 +500,19 @@ func TestE2E_OrdersImportCredits_AFailedSecondBatchLeavesNothingOfTheFirst(t *te
 	if res.AppliedParties != 1 || res.Applications != 101 || len(res.Skipped) != 0 {
 		t.Fatalf("confirm after the fault = %s, want the customer applied", r.body)
 	}
-	if got := ownerCount(t, w.f.Pool, outboxRows); got != eventsBefore+2 {
+	if got := topicEvents(t, w.f.Pool, "orders.events"); got != eventsBefore+2 {
 		t.Fatalf("orders events %d -> %d after the good run, want 2 more (one per batch)", eventsBefore, got)
 	}
+}
+
+// topicEvents counts the outbox envelopes bound for one module topic, through the sanctioned outbox helper.
+func topicEvents(t *testing.T, pool *pgxpool.Pool, topic string) int {
+	t.Helper()
+	n := 0
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, pool) {
+		if row.DestinationTopic == topic {
+			n++
+		}
+	}
+	return n
 }
