@@ -91,7 +91,7 @@ func (f *fakeOrders) CollectedByDay(_ context.Context, _ tenancy.ID, r homefacts
 	f.gotFrom, f.gotTo = from, to
 	return f.collected, f.err
 }
-func (f *fakeOrders) RecentPayments(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _ int) ([]homefacts.PaymentRow, error) {
+func (f *fakeOrders) RecentPayments(_ context.Context, _ tenancy.ID, r homefacts.LeadRestriction, _, _ int) ([]homefacts.PaymentRow, error) {
 	defer f.touch(r)()
 	return f.payments, f.err
 }

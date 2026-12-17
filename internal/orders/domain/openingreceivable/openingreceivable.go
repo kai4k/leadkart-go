@@ -4,16 +4,17 @@
 // from the sum of its open bills. An on-account receipt (money the customer paid that the old books
 // never set against a bill) is a third kind: a credit on its account, never a bill, never paid.
 //
-// It counts like an invoice in receivables, ageing, the customer's balance and the credit exposure,
-// and it takes receipts (payments, never cheque allocations: ruling 17). A negative open amount is an
-// opening credit, an advance the customer paid: it nets the balance and the exposure and is never aged.
-// No receipt is ever allocated from it to a bill (ruling 16), but on the read side it covers the
-// customer's open opening bills, oldest due first, in the ageing, overdue and due-alert reads (preflight
-// m16), and an on-account receipt covers them the same way. The supplier side differs on purpose: an
-// opening payable's credit stays on account (package openingpayable).
+// It counts like an invoice in receivables, ageing, the customer's balance and the credit exposure. It is
+// settled only by credit applications (apply-credit spec, plan 2): a receipt, an opening credit or an overpaid
+// invoice of the same customer applied to it; it never takes a payment of its own. A negative open amount is an
+// opening credit, an advance the customer paid, and an on-account receipt is one too: each is credit to apply
+// (it nets the customer's balance, is never aged and is never listed as owed) and a source of applications. A
+// credit covers a bill only once it is applied to it; until then every bill ages and is alerted whole. The
+// supplier side keeps the same rule for opening payables (package openingpayable).
 //
-// Immutable after [New]: a released bill keeps its imported values. What is still owed is the
-// receivables projection's (open less net payments), never a field of this aggregate.
+// Immutable after [New]: a released bill keeps its imported values. What is still owed is the receivables
+// projection's stored settlement (open less the credit applied to it, plus its own credit applied to other
+// bills), never a field of this aggregate.
 package openingreceivable
 
 import (
@@ -26,6 +27,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -68,10 +70,6 @@ const (
 
 // IsValid reports whether k is in the closed set.
 func (k Kind) IsValid() bool { return k == KindBill || k == KindDifference || k == KindOnAccount }
-
-// ErrOnAccount is a payment allocated to an on-account entry (409): it is a credit on the customer's
-// account, and applying it to a bill after the cut-over is a later feature.
-var ErrOnAccount = errors.New("openingreceivable: an on-account entry takes no payment")
 
 // NewInput is the constructor input.
 type NewInput struct {
@@ -181,10 +179,10 @@ func build(in NewInput) (*OpeningReceivable, error) {
 	if in.TermsDays < 0 || in.TermsDays > MaxTermsDays {
 		return nil, fmt.Errorf("%w: terms are 0 to %d days", ErrInvalid, MaxTermsDays)
 	}
-	billDate := calendarDate(in.BillDate)
+	billDate := fieldcheck.CalendarDate(in.BillDate)
 	dueOn := billDate.AddDate(0, 0, in.TermsDays)
 	if !in.DueOn.IsZero() {
-		dueOn = calendarDate(in.DueOn)
+		dueOn = fieldcheck.CalendarDate(in.DueOn)
 	}
 	if dueOn.Before(billDate) {
 		return nil, fmt.Errorf("%w: due_on %s is before bill_date %s", ErrInvalid, dueOn.Format(time.DateOnly), billDate.Format(time.DateOnly))
@@ -215,15 +213,6 @@ func checkOnAccount(in NewInput) error {
 	return nil
 }
 
-// CanTakePayment reports whether a payment may be allocated to the entry: never to an on-account
-// receipt ([ErrOnAccount]); a bill, a difference and an opening credit take one (ruling 17).
-func (o *OpeningReceivable) CanTakePayment() error {
-	if o.kind == KindOnAccount {
-		return fmt.Errorf("%w: %s", ErrOnAccount, o.id)
-	}
-	return nil
-}
-
 // checkAuthor holds the ADR 0080 creator rule: exactly one of the member and the operator's person, a uuid.
 func checkAuthor(actor membership.ID, operatorPersonID string) error {
 	author := actor.String()
@@ -237,12 +226,6 @@ func checkAuthor(actor membership.ID, operatorPersonID string) error {
 		return fmt.Errorf("%w: the author must be a uuid", ErrInvalid)
 	}
 	return nil
-}
-
-// calendarDate is t's wall-clock date at midnight UTC (the storage of a `date`).
-func calendarDate(t time.Time) time.Time {
-	y, m, d := t.Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
 
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].

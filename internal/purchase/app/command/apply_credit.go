@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
@@ -120,11 +121,11 @@ func applicationDate(appliedOn, today time.Time) (time.Time, error) {
 	if appliedOn.IsZero() {
 		return day, nil
 	}
-	if dateOf(appliedOn).After(day) {
+	if fieldcheck.CalendarDate(appliedOn).After(day) {
 		return time.Time{}, fmt.Errorf("%w: applied_on %s is after the business day %s", creditapplication.ErrInvalid,
 			appliedOn.Format(time.DateOnly), today.Format(time.DateOnly))
 	}
-	return dateOf(appliedOn), nil
+	return fieldcheck.CalendarDate(appliedOn), nil
 }
 
 // businessDate is the calendar date of the business day today; a zero day is refused with the writer's invalid
@@ -133,7 +134,7 @@ func businessDate(today time.Time, invalid error) (time.Time, error) {
 	if today.IsZero() {
 		return time.Time{}, fmt.Errorf("%w: the business day is required", invalid)
 	}
-	return dateOf(today), nil
+	return fieldcheck.CalendarDate(today), nil
 }
 
 // sourceOfParty refuses, from an unlocked read before the supplier's money lock, a source that is not there or is of

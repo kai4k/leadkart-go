@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -21,17 +20,18 @@ import (
 )
 
 const (
-	errCodeInvalidChequeID      = "invalid_cheque_id"
-	errCodeChequeNotFound       = "cheque_not_found"
-	errCodeInvalidChequeView    = "invalid_cheque_view"
-	errCodeChequeDuplicate      = "cheque_duplicate"
-	errCodeChequeStale          = "cheque_stale"
-	errCodeChequeNotDue         = "cheque_not_due"
-	errCodeAllocationExceeds    = "allocation_exceeds_amount"
-	errCodeAllocationOrder      = "allocation_order_invalid"
+	errCodeInvalidChequeID   = "invalid_cheque_id"
+	errCodeChequeNotFound    = "cheque_not_found"
+	errCodeInvalidChequeView = "invalid_cheque_view"
+	errCodeChequeDuplicate   = "cheque_duplicate"
+	errCodeChequeStale       = "cheque_stale"
+	errCodeChequeNotDue      = "cheque_not_due"
+	errCodeAllocationExceeds = "allocation_exceeds_amount"
+	errCodeAllocationOrder   = "allocation_order_invalid"
+	// errCodeChequeOrderCancelled: a bounced cheque re-presented while an order it pays is cancelled (re-allocate it first)
+	errCodeChequeOrderCancelled = "cheque_order_cancelled"
 	errCodeInvalidChequeState   = "invalid_cheque_transition"
 	errCodeInvalidChequeDate    = "invalid_date"
-	errCodeChequeLeadNotInScope = "lead_not_found"
 	errCodeChargeNeedsOrder     = "bounce_charge_needs_order"
 	errCodeClearedLineFixed     = "cheque_allocation_fixed"
 	errCodeChequeUseRegister    = "cheque_payment_use_register"
@@ -146,6 +146,8 @@ func mapChequeError(w http.ResponseWriter, log *slog.Logger, r *http.Request, op
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAllocationExceeds, "")
 	case errors.Is(err, command.ErrAllocationOrder):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAllocationOrder, "")
+	case errors.Is(err, command.ErrChequeOrderCancelled):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeChequeOrderCancelled, "an order the cheque pays is cancelled: re-allocate the cheque before presenting it again")
 	case errors.Is(err, cheque.ErrClearedLineFixed):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeClearedLineFixed, "the cheque has cleared: its allocated lines are fixed; only the unallocated rest can go to other orders")
 	case errors.Is(err, cheque.ErrChargeNeedsOrder):
@@ -300,18 +302,7 @@ func handleRecordCheque(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		scope, err := orderScope(r.Context(), a)
-		if err != nil {
-			internal(w, log, r, "record cheque: scope", err)
-			return
-		}
-		visible, err := query.LeadVisible(r.Context(), scope, a.Leads, tenancy.ID(tid), leadID)
-		if err != nil {
-			internal(w, log, r, "record cheque: lead scope", err)
-			return
-		}
-		if !visible {
-			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeChequeLeadNotInScope, "")
+		if !requireLeadInScope(w, log, r, a, tid, leadID, "record cheque") {
 			return
 		}
 		id, err := a.Commands.RecordCheque.Handle(r.Context(), command.RecordChequeCommand{
@@ -357,18 +348,7 @@ func handleRecordChequeSeries(log *slog.Logger, a app.Application) http.Handler 
 			}
 			items = append(items, command.SeriesCheque{Number: c.Number, ChequeDate: date, AmountPaise: c.AmountPaise, Allocations: allocationInputs(c.Allocations)})
 		}
-		scope, err := orderScope(r.Context(), a)
-		if err != nil {
-			internal(w, log, r, "record cheque series: scope", err)
-			return
-		}
-		visible, err := query.LeadVisible(r.Context(), scope, a.Leads, tenancy.ID(tid), leadID)
-		if err != nil {
-			internal(w, log, r, "record cheque series: lead scope", err)
-			return
-		}
-		if !visible {
-			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeChequeLeadNotInScope, "")
+		if !requireLeadInScope(w, log, r, a, tid, leadID, "record cheque series") {
 			return
 		}
 		res, err := a.Commands.RecordChequeSeries.Handle(r.Context(), command.RecordChequeSeriesCommand{

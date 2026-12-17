@@ -1,7 +1,7 @@
 // opening_receivable_repository_pg.go — the pgx/sqlc-backed [openingreceivable.Repository] (migration
-// 20261210040001). A chunk of openings is one multi-row insert (ADR 0080: unnest, never COPY) and one
-// recompute of their receivables, in the same transaction: an opening counts in receivables from the
-// moment it is posted.
+// 20261210040001). A chunk of openings is one multi-row insert (ADR 0080: unnest, never COPY) and one insert of
+// their new receivable rows, in the same transaction: an opening counts in receivables from the moment it is
+// posted. Neither recomputes a stored row, so neither takes a customer's money lock (plan 2 Task 3).
 
 package adapters
 
@@ -69,8 +69,8 @@ func (r *OpeningReceivableRepository) AddMany(ctx context.Context, tenantID tena
 			}
 			return fmt.Errorf("orders repo: insert opening receivables: %w", err)
 		}
-		if err := refreshOpeningReceivables(ctx, q, params.TenantID, params.Ids); err != nil {
-			return err
+		if err := q.InsertOpeningReceivableRows(ctx, db.InsertOpeningReceivableRowsParams{TenantID: params.TenantID, Ids: params.Ids}); err != nil {
+			return fmt.Errorf("orders repo: insert opening receivable rows: %w", err)
 		}
 		return postOpeningReceivables(ctx, tx, rs)
 	}
@@ -169,8 +169,8 @@ func (r *OpeningReceivableRepository) GetByID(ctx context.Context, tenantID tena
 }
 
 // UpdateByID satisfies [openingreceivable.Repository]: the entry locked FOR NO KEY UPDATE, the mutator
-// run, and when it asks to persist the number written (a bill's fill, the one change an entry takes) and
-// its receivable refreshed, in one tenant transaction (or the caller's). A number another bill of the
+// run, and when it asks to persist the number written (a bill's fill, the one change an entry takes) on the entry and on
+// its receivable row (the number only: no recompute, no money lock), in one tenant transaction (or the caller's). A number another bill of the
 // customer holds on that date (uq_orders_opening_receivables_bill) is [openingreceivable.ErrDuplicate].
 func (r *OpeningReceivableRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id openingreceivable.ID, mutator func(*openingreceivable.OpeningReceivable) (bool, error)) error {
 	tp, err := pgconv.ParseUUID("tenant id", tenantID.String())
@@ -206,7 +206,14 @@ func (r *OpeningReceivableRepository) UpdateByID(ctx context.Context, tenantID t
 		if n != 1 {
 			return fmt.Errorf("orders repo: fill opening receivable number: %d rows, want the one bill without a number", n)
 		}
-		return refreshOpeningReceivables(ctx, q, tp, []pgtype.UUID{pgconv.PgUUID(oid)})
+		set, serr := q.SetOpeningReceivableNumber(ctx, db.SetOpeningReceivableNumberParams{Number: o.Number(), TenantID: tp, ID: pgconv.PgUUID(oid)})
+		if serr != nil {
+			return fmt.Errorf("orders repo: number the opening receivable row: %w", serr)
+		}
+		if set != 1 {
+			return fmt.Errorf("orders repo: number the opening receivable row: %d rows, want the bill's one", set)
+		}
+		return nil
 	}
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return run(ctx, tx)

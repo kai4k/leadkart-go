@@ -16,8 +16,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -29,6 +31,46 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 )
+
+// openingReceivableWorld is a company with one customer and the opening receivable an import posted for
+// it (posted through Orders' repository, as the import's write does).
+type openingReceivableWorld struct {
+	f            e2eFixture
+	owner        registeredTenant
+	headers      map[string]string
+	receivableID string
+	leadID       string
+}
+
+func newOpeningReceivableWorld(t *testing.T, prefix string) *openingReceivableWorld {
+	t.Helper()
+	f := newE2EFixtureAt(t, time.Now)
+	owner := f.registerAndLogin(t, prefix)
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", owner.AccessToken,
+		crmports.CreateLeadRequest{ContactName: "Sharma Medicals", PhoneE164: uniquePhone(), Pincode: "452001", StateCode: "23"})
+	var lead crmports.CreateLeadResponse
+	if r.status != http.StatusCreated || json.Unmarshal(r.body, &lead) != nil {
+		t.Fatalf("create lead: %d %s", r.status, r.body)
+	}
+	tid := tenant.ID(owner.TenantID)
+	origin, err := bulkimport.NewOrigin(uuid.New(), "C1|INV-88")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := openingreceivable.NewImported(openingreceivable.NewInput{
+		ID: openingreceivable.ID(uuid.NewString()), TenantID: tid, CustomerLeadID: lead.ID, Kind: openingreceivable.KindBill, Number: "INV-88",
+		BillDate: time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC), TermsDays: 30, OpenPaise: 250000,
+		Actor: membership.ID(owner.MembershipID), Now: time.Now().UTC(),
+	}, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := ordersadapters.NewOpeningReceivableRepository(f.Pool, pg.NewTransactor(f.Pool))
+	if err := repo.AddMany(t.Context(), tid, []*openingreceivable.OpeningReceivable{entry}); err != nil {
+		t.Fatalf("post the opening receivable: %v", err)
+	}
+	return &openingReceivableWorld{f: f, owner: owner, headers: map[string]string{"X-Forwarded-For": "198.51.100.18"}, receivableID: entry.ID().String(), leadID: lead.ID}
+}
 
 // fieldRefusal is a refusal's code and its per-field errors.
 type fieldRefusal struct {

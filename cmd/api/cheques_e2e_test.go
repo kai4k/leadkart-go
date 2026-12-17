@@ -109,3 +109,54 @@ func TestE2E_Cheques_LogDepositClear_AndWhoMayDoWhat(t *testing.T) {
 		t.Errorf("another company reads it: %d %s", d.status, d.body)
 	}
 }
+
+// Apply credit plan 2 T2: a money write moves no order. Clearing a cheque writes a full payment and its paid event;
+// the order, waiting for its token, takes the line as its token in its own transaction. A return memo after clearance
+// takes the money back, and the order gives the token back the same way.
+func TestE2E_ChequeTokenAdvancesTheOrderByEvent(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	startOrderEventStack(t, f.Pool)
+	owner := f.registerAndLogin(t, "cheque-token")
+	lead := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
+	_, orderID := f.quoteAndOrder(t, owner.AccessToken, lead)
+	orderState := func() string {
+		var o ordersports.OrderDto
+		r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/orders/"+orderID, owner.AccessToken, nil)
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &o) != nil {
+			t.Fatalf("read the order: %d %s", r.status, r.body)
+		}
+		return o.State
+	}
+	if s := orderState(); s != "quotation_approved" {
+		t.Fatalf("a new order waits for its token: %s", s)
+	}
+
+	day := time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/cheques", owner.AccessToken, ordersports.RecordChequeRequest{
+		CustomerLeadID: lead, Number: "004701", DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos", AmountPaise: 25000,
+		ChequeDate: day, ReceivedOn: day, Allocations: []ordersports.ChequeAllocationDto{{OrderID: orderID, AmountPaise: 25000}},
+	})
+	var chq ordersports.ChequeDto
+	if r.status != http.StatusCreated || json.Unmarshal(r.body, &chq) != nil {
+		t.Fatalf("record: %d %s", r.status, r.body)
+	}
+	base := "/api/v1/orders/cheques/" + chq.ID
+	if d := f.authedJSON(t, http.MethodPost, base+"/deposits", owner.AccessToken, nil); d.status != http.StatusOK {
+		t.Fatalf("deposit: %d %s", d.status, d.body)
+	}
+	if d := f.authedJSON(t, http.MethodPost, base+"/clearances", owner.AccessToken, nil); d.status != http.StatusOK {
+		t.Fatalf("clear: %d %s", d.status, d.body)
+	}
+	pr := f.authedJSON(t, http.MethodGet, "/api/v1/orders/orders/"+orderID+"/payments", owner.AccessToken, nil)
+	var pays ordersports.ListPaymentsResponse
+	if pr.status != http.StatusOK || json.Unmarshal(pr.body, &pays) != nil || len(pays.Payments) != 1 || pays.Payments[0].Kind != "full" {
+		t.Fatalf("payments after clearance: %d %s (a cleared cheque line is a full payment)", pr.status, pr.body)
+	}
+	waitFor(t, "the order takes the cleared cheque as its token", func() bool { return orderState() == "token_paid" })
+
+	// the bank returns the cheque after it cleared: the money is taken back, then the token
+	if d := f.authedJSON(t, http.MethodPost, base+"/bounces", owner.AccessToken, ordersports.BounceChequeRequest{Reason: "insufficient_funds"}); d.status != http.StatusOK {
+		t.Fatalf("bounce after clearance: %d %s", d.status, d.body)
+	}
+	waitFor(t, "the order gives the token back", func() bool { return orderState() == "quotation_approved" })
+}

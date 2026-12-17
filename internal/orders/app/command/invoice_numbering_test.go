@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice/invoicetest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 )
@@ -24,7 +25,7 @@ func TestInvoiceOrder_NumbersInTheFinancialYearOfTheISTBusinessDay(t *testing.T)
 	h := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoicetest.NewFakeRepository(), invoicenumbertest.NewFakeAllocator(),
 		invoiceDeps(stockFresh()), firstMinutesOfApril, invID)
 
-	res, err := h.Handle(t.Context(), command.InvoiceOrderCommand{TenantID: tid, OrderID: orderID, IssuedByMembership: actor})
+	res, err := h.Handle(t.Context(), command.InvoiceOrderCommand{TenantID: tid, OrderID: orderID, IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor}})
 
 	require.NoError(t, err)
 	require.Equal(t, "INV/27-28/00001", res.NumberDisplay)

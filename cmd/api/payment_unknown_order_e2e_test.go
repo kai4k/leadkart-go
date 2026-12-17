@@ -7,7 +7,9 @@ package main
 
 import (
 	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -19,10 +21,10 @@ import (
 // order) with 404, and orders.payments has a tenant-scoped foreign key to
 // orders.orders behind it, so no payment row can belong to no order.
 func TestE2E_Orders_PaymentForUnknownOrderIs404(t *testing.T) {
-	f := newE2EFixture(t)
+	f := newE2EFixtureAt(t, time.Now)
 	tok := f.registerAndLogin(t, "payunknown").AccessToken
 	otherTok := f.registerAndLogin(t, "payother").AccessToken
-	body := ordersports.RecordPaymentRequest{Kind: "full", Method: "upi", AmountPaise: 100}
+	body := ordersports.RecordPaymentRequest{Kind: "refund", Method: "upi", AmountPaise: 100}
 
 	unknown := "/api/v1/orders/orders/" + uuid.NewString()
 	resp := f.authedJSON(t, http.MethodPost, unknown+"/payments", tok, body)
@@ -46,13 +48,15 @@ func TestE2E_Orders_PaymentForUnknownOrderIs404(t *testing.T) {
 		t.Fatalf("payments the caller wrote against the other company's order = %d, want 0", n)
 	}
 
-	// A real order of the caller still records, as before.
+	// A real order of the caller, paid by a cleared cheque, still records its refund, as before.
 	own := ordersApprovedOrder(t, f, tok)
+	clearedChequeOn(t, f, tok, readOrder(t, f, tok, strings.TrimPrefix(own, "/api/v1/orders/orders/")).CustomerLeadID,
+		strings.TrimPrefix(own, "/api/v1/orders/orders/"), 100)
 	resp = f.authedJSON(t, http.MethodPost, own+"/payments", tok, body)
 	if resp.status != http.StatusCreated {
 		t.Fatalf("own order: status %d body %s; want 201", resp.status, resp.body)
 	}
-	if n := ordersPaymentCount(t, f, tok, own); n != 1 {
-		t.Fatalf("payments on the caller's order = %d, want 1", n)
+	if n := ordersPaymentCount(t, f, tok, own); n != 2 {
+		t.Fatalf("payments on the caller's order = %d, want 2 (the cheque's line and the refund)", n)
 	}
 }

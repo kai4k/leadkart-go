@@ -117,7 +117,7 @@ func TestNumberlessStock_CountsButNeverSells(t *testing.T) {
 	_, missing := countsByKind(t, adapters.NewCompletenessCounts(pool, pg.NewTransactor(pool)), tenancy.ID(rig.tid))
 	require.Equal(t, int64(1), missing[completeness.KindBatch]["batch_number"])
 
-	got, err := res.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{
+	got, err := res.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{RequestID: uuid.New(),
 		TenantID: rig.tid, OrderID: uuid.NewString(), ActorMembershipID: rig.actor,
 		Lines: []command.ReserveLine{{ProductID: pid, Quantity: 5}},
 	})

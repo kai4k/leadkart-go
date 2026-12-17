@@ -15,6 +15,8 @@ type Repository interface {
 	Add(ctx context.Context, c *Cheque) error
 	// GetByID returns the cheque or [ErrNotFound].
 	GetByID(ctx context.Context, tenantID tenant.ID, id ID) (*Cheque, error)
+	// ListByIDs returns the named cheques, unlocked, in id order, in one read; an id that names no cheque is absent.
+	ListByIDs(ctx context.Context, tenantID tenant.ID, ids []ID) ([]*Cheque, error)
 	// UpdateByID loads the cheque under a row lock, runs fn, and persists when fn answers
 	// (true, nil); (false, nil) writes nothing; an error rolls back.
 	UpdateByID(ctx context.Context, tenantID tenant.ID, id ID, fn func(*Cheque) (bool, error)) error

@@ -23,6 +23,10 @@ type OrderPackedV1 struct {
 	ExpectedDeliveryAtUTC *time.Time `json:"expected_delivery_at_utc,omitzero"`
 	PackedAtUTC           time.Time  `json:"packed_at_utc"`
 	PackedByMembershipID  string     `json:"packed_by_membership_id"`
+	// PackedByOperatorPersonID is LeadKart's operator person when staff packed inside the company's operator scope
+	// (PackedByMembershipID is then the session's synthetic membership), else absent. The auto-invoice issues the
+	// invoice by them, so the invoice and the token's application name the real author (optional, ADR 0082).
+	PackedByOperatorPersonID string `json:"packed_by_operator_person_id,omitzero"`
 }
 
 // TopicOrderPackedV1 is the canonical wire alias for the order-packed event.

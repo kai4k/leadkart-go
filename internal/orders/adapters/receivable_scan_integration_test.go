@@ -33,6 +33,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -122,6 +123,33 @@ func TestReceivableScan_AlertsAnOpeningBillOncePerTier(t *testing.T) {
 	require.Equal(t, 1, n, "overdue is a higher tier: alerted at once")
 }
 
+// The due-alert scan reads the stored settlement (plan 2 Task 11): an opening credit covers no bill until it is applied.
+// Opening bills of 600 and 800, both overdue, and an opening credit of 1,000: unapplied, the scan answers both bills
+// whole; applied 600 + 400, the 600 is cleared and skipped (no row), the 800 answered at 400.
+func TestReceivablesToAlert_SkipsWhatApplicationsCleared(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	ids := postOpenings(t, adapters.NewOpeningReceivableRepository(b.pool, b.tx), b.tid, lead,
+		openingAt{"2026-04-01", 60_000}, openingAt{"2026-05-10", 80_000}, openingAt{"2026-02-01", -100_000})
+	repo := adapters.NewReceivableScanRepository(b.pool, b.tx)
+	owed := func() map[string]int64 {
+		t.Helper()
+		got, err := repo.ListCandidates(t.Context(), uuid.MustParse(b.tid.String()), date(t, "2026-06-20"), nil, 50)
+		require.NoError(t, err)
+		out := map[string]int64{}
+		for _, c := range got {
+			out[c.OpeningReceivableID] = c.OutstandingPaise
+		}
+		return out
+	}
+	require.Equal(t, map[string]int64{ids[0].String(): 60_000, ids[1].String(): 80_000}, owed(), "unapplied, the credit clears nothing")
+
+	require.NoError(t, b.addApplications(lead, b.batch(lead, creditapplication.SourceOpening, ids[2].String(),
+		creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: ids[0].String(), AmountPaise: 60_000},
+		creditapplication.Line{TargetKind: creditapplication.TargetOpening, TargetID: ids[1].String(), AmountPaise: 40_000})))
+	require.Equal(t, map[string]int64{ids[1].String(): 40_000}, owed(), "the cleared bill is not a candidate; the other at what is left")
+}
+
 // An invoice a cheque in hand already covers raises no reminder alert and is not on the Home's
 // reminders: nobody is chased for money already handed over (RCV-M10).
 func TestReceivableScan_AnInvoiceCoveredByAChequeInHandIsNotChased(t *testing.T) {
@@ -137,7 +165,7 @@ func TestReceivableScan_AnInvoiceCoveredByAChequeInHandIsNotChased(t *testing.T)
 	o, err := orders.GetByID(ctx, tid, inv.OrderID())
 	require.NoError(t, err)
 	policy := adapters.NewPolicyReplicaRepository(pool, tx)
-	_, err = command.NewRecordChequeHandler(adapters.NewChequeRepository(pool, tx), orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) }).Handle(ctx, command.RecordChequeCommand{
+	_, err = command.NewRecordChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), adapters.NewChequeRepository(pool, tx), orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) }).Handle(ctx, command.RecordChequeCommand{
 		TenantID: tid, CustomerLeadID: o.CustomerLeadID().String(), Number: "600001", DraweeBank: "HDFC Bank", DrawerName: "Sharma Medicos",
 		AmountPaise: inv.GrandTotalPaise(), ChequeDate: expiry.BusinessDay(time.Now(), 330).AddDate(0, 1, 0),
 		Allocations: []command.AllocationInput{{OrderID: inv.OrderID().String(), AmountPaise: inv.GrandTotalPaise()}}, By: actor,
@@ -166,8 +194,14 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 	// the seeded rows and pages go back: the Home's plan gates share the table
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one receivable
 	tail := pgtest.Tail{Seed: "rs", From: 5, To: 5004, Each: 1, Like: pgtest.Company("rs", 0)}
+	// and the opening entries (orders.opening_receivables), read by key for an opening row without a number: the
+	// gate owns their statistics too. It once seeded none and passed only while that table had never been
+	// analysed (the 10-page default made the key probe cheapest); after an earlier gate gave the table back
+	// analysed and empty, a Seq Scan of no pages priced at 0 replaced the probe.
 	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receivables", Where: `tenant_id IN (SELECT md5('rs' || g)::uuid FROM generate_series(0, 4) g)`},
-		tail.Rows("orders.receivables"))
+		tail.Rows("orders.receivables"),
+		pgtest.Rows{Table: "orders.opening_receivables", Where: `tenant_id IN (SELECT md5('rs' || g)::uuid FROM generate_series(0, 4) g)`},
+		tail.Rows("orders.opening_receivables"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
@@ -177,8 +211,8 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
 	// Task 9 (review I1, preflight M4): the opening receivables of the old books are scanned too, 5,000 a
-	// company over the same customers (one in ten an opening credit, one in ten paid); the cover of each
-	// opening row the walk reaches reads its customer's openings in their index's order
+	// company over the same customers (one in ten an opening credit, one in ten paid); each row's outstanding is
+	// the stored one (plan 2 Task 11: no read-side cover)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at,
 			billed_paise, received_paise, credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)
 		SELECT md5('rs' || (g % 5))::uuid, gen_random_uuid(), md5('cl' || (g % 4000))::uuid, 'OLD-' || g, now(),
@@ -186,7 +220,8 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 		       CASE WHEN g % 10 = 0 THEN -300 WHEN g % 10 = 5 THEN 0 ELSE 1000 END, now(), gen_random_uuid(), current_date + ((g % 400) - 300)
 		FROM generate_series(1, 25000) g`)
 	require.NoError(t, err)
-	pgtest.SeedTail(t, owner, tail, "orders.receivables") // and analysed
+	seedOpeningEntries(t, owner, "rs", 5)
+	pgtest.SeedTail(t, owner, tail, "orders.receivables", "orders.opening_receivables") // and analysed
 	var tid uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('rs1')::uuid`).Scan(&tid))
 
@@ -209,9 +244,8 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 			got, err := plan(dbtx)
 			require.NoError(t, dbtx.Rollback(ctx))
 			require.NoError(t, err)
-			// the walk, the cover of the opening rows it reaches, and (lane OA round 1) the kind of an opening without
-			// a number, probed by the entry's key
-			require.Equal(t, []string{"idx_orders_receivables_openings", "idx_orders_receivables_tenant_open_due", "opening_receivables_pkey"}, pgtest.IndexNames(got), "%s %s plan reads another index:\n%s", tc.name, mode, got)
+			// the walk and (lane OA round 1) the kind of an opening without a number, probed by the entry's key
+			require.Equal(t, []string{"idx_orders_receivables_tenant_open_due", "opening_receivables_pkey"}, pgtest.IndexNames(got), "%s %s plan reads another index:\n%s", tc.name, mode, got)
 			require.NotContains(t, got, `"Node Type": "Sort"`, "%s %s plan sorts instead of walking the index in order:\n%s", tc.name, mode, got)
 			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s %s plan scans the table:\n%s", tc.name, mode, got)
 		}

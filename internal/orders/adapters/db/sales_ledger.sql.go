@@ -45,12 +45,12 @@ const insertSalesLedgerForInvoice = `-- name: InsertSalesLedgerForInvoice :exec
 
 INSERT INTO orders.sales_ledger (
     tenant_id, source_id, line_no, kind, seller_membership_id, customer_lead_id,
-    product_id, occurred_at, paise, quantity, created_by_membership_id
+    product_id, occurred_at, paise, quantity, created_by_membership_id, created_by_operator_person_id
 )
 SELECT i.tenant_id, i.id, (l.n - 1)::int, 'invoice', o.seller_membership_id, o.customer_lead_id,
        (l.item->>'product_id')::uuid, i.issued_at,
        ((l.item->>'quantity')::bigint * (l.item->>'unit_sale_paise')::bigint),
-       (l.item->>'quantity')::bigint, i.issued_by_membership_id
+       (l.item->>'quantity')::bigint, i.issued_by_membership_id, i.issued_by_operator_person_id
 FROM   orders.invoices i
 JOIN   orders.orders   o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
 CROSS  JOIN LATERAL jsonb_array_elements(i.line_items) WITH ORDINALITY AS l(item, n)
@@ -68,7 +68,8 @@ type InsertSalesLedgerForInvoiceParams struct {
 // transaction that issues an invoice or a credit note; read by the sales-target roll-up and
 // the Home sales numbers. See migration 20261130020002.
 // One row per invoice line, credited to the order's seller. The measure is quantity times the
-// sale price (pre-tax), the one the order subtotal and the Home use.
+// sale price (pre-tax), the one the order subtotal and the Home use. The author is the invoice's issuer pair
+// (migration 20261217010005): an operator's invoice stores the person and no membership.
 func (q *Queries) InsertSalesLedgerForInvoice(ctx context.Context, arg InsertSalesLedgerForInvoiceParams) error {
 	_, err := q.db.Exec(ctx, insertSalesLedgerForInvoice, arg.TenantID, arg.InvoiceID)
 	return err

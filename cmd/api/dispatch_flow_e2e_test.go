@@ -123,22 +123,32 @@ func TestE2E_Dispatch_ConsignmentLifecycle(t *testing.T) {
 	}
 }
 
-// stockStacks remembers the pools that already run the stock stack, so a test that builds
+// orderEventStacks remembers the pools that already run the order event stack, so a test that builds
 // several orders starts it once.
-var stockStacks sync.Map
+var orderEventStacks sync.Map
 
-// stockRecorders holds, per pool, the observer of the bus the stock stack was started with.
-var stockRecorders sync.Map
+// orderEventRecorders holds, per pool, the observer of the bus the order event stack was started with.
+var orderEventRecorders sync.Map
 
-// stockStackHandler is the set of handlers the stock stack runs: the stock pair, the dispatch saga's five
-// steps, and the note's compensation for a cancelled order.
-func stockStackHandler(name string) bool {
+// orderEventStackHandler is the set of handlers the order event stack runs: the stock pair, the dispatch saga's five
+// steps, the note's compensation for a cancelled order, the cheque token (an order takes a cleared cheque line as
+// its token by event), the invoice's money step (an issued invoice opens its receivable by event), the token saga and the
+// order's step of a token receipt's cancel.
+func orderEventStackHandler(name string) bool {
 	return slices.Contains([]string{
 		inventorysubscribers.HandlerReserveStock, inventorysubscribers.HandlerReleaseStock,
 		inventorysubscribers.HandlerOrderDispatchStarted,
 		orderssubscribers.HandlerDispatchRequested, orderssubscribers.HandlerOrderStockShipped, orderssubscribers.HandlerOrderStockShipRefused,
 		dispatchsubscribers.HandlerOrderDispatched, dispatchsubscribers.HandlerOrderDispatchRefused,
 		dispatchsubscribers.HandlerOrderCancelled,
+		orderssubscribers.HandlerTakeChequeToken, orderssubscribers.HandlerReturnChequeToken,
+		orderssubscribers.HandlerOpenInvoiceReceivable,
+		orderssubscribers.HandlerAcceptTokenReceipt, orderssubscribers.HandlerHoldEarmark, orderssubscribers.HandlerReleaseEarmark,
+		orderssubscribers.HandlerApplyReceiptCancel,
+		// a cancelled order's money: the cancel's settlement (T10)
+		orderssubscribers.HandlerCancelCompensation,
+		// an order sent back to quotation: Inventory releases, the order waits for the answer, Dispatch withdraws the note
+		inventorysubscribers.HandlerReleaseOnOrderReopened, orderssubscribers.HandlerStockReleased, dispatchsubscribers.HandlerWithdrawOnOrderReopened,
 	}, name)
 }
 
@@ -275,22 +285,26 @@ func (b *busRecorder) packedOf(orderID string) int {
 	return n
 }
 
-// startStockStack runs the production outbox forwarder and router with the two stock handlers and the
-// dispatch saga's (a confirmed order reserves its stock, a cancelled order releases it, and a dispatch
-// request is decided by Orders and Inventory and settled on the note); nothing else happens on its own (no auto-invoice, no consignment note), so a test drives the
-// invoice and the note through the API. It is started once per pool.
-func startStockStack(t *testing.T, pool *pgxpool.Pool) *fulfilmentStack {
+// startOrderEventStack runs the production outbox forwarder and router with the handlers that move an order by
+// event ([orderEventStackHandler]): the two stock handlers, the dispatch saga's (a confirmed order reserves its
+// stock, a cancelled order releases it, and a dispatch request is decided by Orders and Inventory and settled on
+// the note), the cheque token (a cleared cheque line pays the order's token, a return memo gives it back) and the invoice's
+// money step (an issued invoice opens its receivable and the held token is applied to it), and the token saga (a
+// receipt recorded for an order reaches the order, and the money side holds or releases it).
+// Nothing else happens on its own (no auto-invoice, no consignment note), so a test drives the invoice and the
+// note through the API. It is started once per pool.
+func startOrderEventStack(t *testing.T, pool *pgxpool.Pool) *fulfilmentStack {
 	t.Helper()
-	if v, loaded := stockStacks.Load(pool); loaded {
+	if v, loaded := orderEventStacks.Load(pool); loaded {
 		return v.(*fulfilmentStack)
 	}
 	rec := &busRecorder{}
 	stack := startFulfilmentStackWith(t, pool, fulfilmentOptions{
-		keep:  stockStackHandler,
+		keep:  orderEventStackHandler,
 		extra: rec.handlers(),
 	})
-	stockStacks.Store(pool, stack)
-	stockRecorders.Store(pool, rec)
+	orderEventStacks.Store(pool, stack)
+	orderEventRecorders.Store(pool, rec)
 	return stack
 }
 
@@ -304,6 +318,7 @@ func invoicedOrderID(t *testing.T, f e2eFixture, tok, sku string) string {
 	if r := f.authedJSON(t, http.MethodPost, orderPath+"/invoice", tok, nil); r.status != http.StatusOK {
 		t.Fatalf("invoice: %d %s", r.status, r.body)
 	}
+	waitForInvoiceReceivable(t, f, tok, orderPath)
 	return orderID
 }
 
@@ -311,7 +326,7 @@ func invoicedOrderID(t *testing.T, f e2eFixture, tok, sku string) string {
 // packed and not yet invoiced; it returns its id and path.
 func packedOrderID(t *testing.T, f e2eFixture, tok, sku string) (orderID, orderPath string) {
 	t.Helper()
-	startStockStack(t, f.Pool)
+	startOrderEventStack(t, f.Pool)
 	productID := invCreateProduct(t, f, tok, sku, nil)
 	now := time.Now().UTC()
 	add := invAddBatch(t, f, tok, productID, "LOT-"+sku, expiry.MonthEnd(now.Year(), now.Month()+6), map[string]any{"initial_quantity": 20})

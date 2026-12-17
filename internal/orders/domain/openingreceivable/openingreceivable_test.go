@@ -254,20 +254,6 @@ func TestNew_OnAccountRefusals(t *testing.T) {
 	}
 }
 
-// A payment is never allocated to an on-account entry: it is a credit on the customer's account (applying
-// it to a bill after the cut-over is a later feature). A bill, a difference and an opening credit take one.
-func TestCanTakePayment_RefusesAnOnAccountEntry(t *testing.T) {
-	t.Parallel()
-	r, err := openingreceivable.New(onAccount())
-	require.NoError(t, err)
-	require.ErrorIs(t, r.CanTakePayment(), openingreceivable.ErrOnAccount)
-	for _, in := range []openingreceivable.NewInput{input(), input(open(-500)), input(kind("difference"), number(""))} {
-		o, err := openingreceivable.New(in)
-		require.NoError(t, err)
-		require.NoError(t, o.CanTakePayment())
-	}
-}
-
 // A bill imported without its number is filled once (owner 2026-12-14): the number is trimmed and held to
 // the import's rules; the same number again changes nothing; another is refused as already set (a number
 // is the old books' history, never changed); only a bill's number is filled.

@@ -18,11 +18,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/druglicence"
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
 	"github.com/leadkart/leadkart-go/internal/common/pan"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
 // ErrInvalid is the sentinel for constructor and mutator invariant violations (HTTP 422).
@@ -163,7 +163,7 @@ func New(in NewInput) (*Supplier, error) {
 	if err := validateIDs(in); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
 		return nil, err
 	}
 	if in.Operator != uuid.Nil {
@@ -184,10 +184,10 @@ func New(in NewInput) (*Supplier, error) {
 
 // validateIDs checks the supplier and company ids every constructor takes.
 func validateIDs(in NewInput) error {
-	if err := validate.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
 		return err
 	}
-	return validate.UUID(ErrInvalid, "tenant_id", in.TenantID.String())
+	return fieldcheck.UUID(ErrInvalid, "tenant_id", in.TenantID.String())
 }
 
 // NewImported constructs a supplier a workbook import created from the row keyed origin.SourceKey, active
@@ -235,7 +235,7 @@ func everyGap() gapsMayMiss {
 // gaps (the state, the licences the kind needs) that may be missing.
 func normalise(d Details, mayMiss gapsMayMiss) (Details, error) {
 	var err error
-	if d.Name, err = validate.Text(ErrInvalid, "name", d.Name, MaxNameChars, false); err != nil {
+	if d.Name, err = fieldcheck.Text(ErrInvalid, "name", d.Name, MaxNameChars, false); err != nil {
 		return d, err
 	}
 	if !d.Kind.IsValid() {
@@ -252,7 +252,7 @@ func normalise(d Details, mayMiss gapsMayMiss) (Details, error) {
 		p    *string
 		max  int
 	}{{"address", &d.Address, MaxAddressChars}, {"phone", &d.Phone, MaxPhoneChars}, {"email", &d.Email, MaxEmailChars}, {"msme_udyam", &d.MSMEUdyam, MaxUdyamChars}} {
-		if *f.p, err = validate.Text(ErrInvalid, f.name, *f.p, f.max, true); err != nil {
+		if *f.p, err = fieldcheck.Text(ErrInvalid, f.name, *f.p, f.max, true); err != nil {
 			return d, err
 		}
 	}
@@ -321,7 +321,7 @@ func normaliseLicences(d Details, mayMiss gapsMayMiss) (Details, error) {
 		}
 	}
 	var err error
-	if d.MfgLicence, err = validate.Text(ErrInvalid, FieldMfgLicence, d.MfgLicence, MaxMfgLicenceChars, true); err != nil {
+	if d.MfgLicence, err = fieldcheck.Text(ErrInvalid, FieldMfgLicence, d.MfgLicence, MaxMfgLicenceChars, true); err != nil {
 		return d, err
 	}
 	var refused []string

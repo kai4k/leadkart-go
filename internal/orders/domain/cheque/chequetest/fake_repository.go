@@ -3,6 +3,7 @@ package chequetest
 
 import (
 	"context"
+	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
@@ -53,6 +54,19 @@ func (r *FakeRepository) GetByID(_ context.Context, tid tenant.ID, id cheque.ID)
 		return nil, cheque.ErrNotFound
 	}
 	return cheque.UnmarshalFromDB(s), nil
+}
+
+// ListByIDs returns the named cheques of the tenant in id order; an unknown id is absent.
+func (r *FakeRepository) ListByIDs(_ context.Context, tid tenant.ID, ids []cheque.ID) ([]*cheque.Cheque, error) {
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	var out []*cheque.Cheque
+	for _, id := range slices.Compact(sorted) {
+		if s, ok := r.rows[id]; ok && s.TenantID == tid {
+			out = append(out, cheque.UnmarshalFromDB(s))
+		}
+	}
+	return out, nil
 }
 
 // UpdateByID runs fn on a copy and stores it when fn says so.

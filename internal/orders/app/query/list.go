@@ -228,6 +228,7 @@ func (h ListOrdersPageHandler) Handle(ctx context.Context, q ListOrdersPageQuery
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}
 	h.measure.record(ctx, "orders", q.TenantID, q.Scope, restricted, len(leadIDs), started)
+	markStalledReleases(rows, h.measure.now())
 	if err := h.customers.nameOrders(ctx, q.TenantID, rows); err != nil {
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}

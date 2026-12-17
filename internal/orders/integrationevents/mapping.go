@@ -6,10 +6,13 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/targetplan"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 )
@@ -33,26 +36,7 @@ func FromDomainEvent(d any) (Event, error) {
 
 	// ----- Order ------------------------------------------------------------
 	case order.CancelledEvent:
-		oID, err := parseUUID("order_id", e.OrderID.String())
-		if err != nil {
-			return nil, err
-		}
-		tID, err := parseUUID("tenant_id", e.TenantID.String())
-		if err != nil {
-			return nil, err
-		}
-		actor, err := parseUUID("cancelled_by_membership_id", e.CancelledByMembership.String())
-		if err != nil {
-			return nil, err
-		}
-		return OrderCancelledV1{
-			OrderID:               oID.String(),
-			TenantIDClaim:         tID,
-			PriorState:            e.PriorState.String(),
-			Reason:                e.Reason,
-			CancelledAtUTC:        e.CancelledAt.UTC(),
-			CancelledByMembership: actor.String(),
-		}, nil
+		return orderCancelled(e)
 
 	// CreatedEvent + AdvancedEvent carry no cross-module payload on their own —
 	// the enriched OrderConfirmedV1 / OrderPackedV1 are published by the
@@ -120,6 +104,12 @@ func FromDomainEvent(d any) (Event, error) {
 	default:
 		if ev, known, err := fromChequeEvent(d); known {
 			return ev, err // nil for the intra-module cheque events
+		}
+		if ev, known, err := fromCreditEvent(d); known {
+			return ev, err // nil for the receipt's token steps
+		}
+		if ev, known, err := fromTokenDrivenEvent(d); known {
+			return ev, err
 		}
 		panic(fmt.Sprintf("orders integrationevents: unmapped domain event %T", d))
 	}
@@ -213,6 +203,177 @@ func fromChequeEvent(d any) (ev Event, known bool, err error) {
 	}
 }
 
+// fromCreditEvent maps the customer money facts of apply credit (receipts, credit applications, advance refunds);
+// known is false for any other type. The receipt's token steps (held, released, applied) are intra-module: the order's
+// own events carry the saga across, and the receipt's state is the record.
+func fromCreditEvent(d any) (ev Event, known bool, err error) {
+	switch e := d.(type) {
+	case receipt.Recorded:
+		ev, err = receiptRecorded(e)
+	case receipt.Cancelled:
+		ev, err = receiptCancelled(e)
+	case receipt.TokenHeld, receipt.TokenReleased, receipt.TokenApplied:
+		return nil, true, nil // intentional suppression — intra-module token-saga steps
+	case creditapplication.Applied:
+		ev, err = creditApplied(e)
+	case creditapplication.Reversed:
+		ev, err = creditApplicationReversed(e)
+	case advancerefund.Refunded:
+		ev, err = advanceRefunded(e)
+	case advancerefund.Reversed:
+		ev, err = advanceRefundReversed(e)
+	default:
+		return nil, false, nil
+	}
+	return ev, true, err
+}
+
+// uuidField names one wire id a mapping checks: its name and value, and whether "" is allowed.
+type uuidField struct {
+	name, v  string
+	optional bool
+}
+
+// checkUUIDs refuses the first field that is not a uuid ([ErrInvalidUUID]); an optional field may be "".
+func checkUUIDs(fields ...uuidField) error {
+	for _, f := range fields {
+		if f.optional && f.v == "" {
+			continue
+		}
+		if _, err := parseUUID(f.name, f.v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func receiptRecorded(e receipt.Recorded) (Event, error) {
+	tid, err := parseUUID("tenant_id", e.TenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	if err := checkUUIDs(uuidField{"receipt_id", e.ReceiptID.String(), false}, uuidField{"customer_lead_id", e.CustomerLeadID, false},
+		uuidField{"recorded_by_membership_id", e.By.String(), false}, uuidField{"order_id", e.OrderID, true},
+		uuidField{"from_order_id", e.FromOrderID, true}); err != nil {
+		return nil, err
+	}
+	return ReceiptRecordedV1{TenantIDClaim: tid, ReceiptID: e.ReceiptID.String(), Number: e.Number, CustomerLeadID: e.CustomerLeadID,
+		AmountPaise: e.AmountPaise, OnAccountPaise: e.OnAccountPaise, OrderID: e.OrderID, FromOrderID: e.FromOrderID,
+		RecordedByMembershipID: e.By.String(), OccurredAtUTC: e.At.UTC()}, nil
+}
+
+// receiptCancelled maps a cancel. by_membership_id is the actor the order's step moves the order with (required: a
+// member's own membership, or an operator's session membership, F8); the author pair says who cancelled it. The person's
+// word to the order travels with it: the choice, and for cancel_order the money choice, the refund instruction and the
+// money they were shown.
+func receiptCancelled(e receipt.Cancelled) (Event, error) {
+	tid, err := parseUUID("tenant_id", e.TenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	if err := checkUUIDs(uuidField{"receipt_id", e.ReceiptID.String(), false}, uuidField{"customer_lead_id", e.CustomerLeadID, false},
+		uuidField{"by_membership_id", e.Actor.String(), false}, uuidField{"order_id", e.OrderID, true},
+		uuidField{"cancelled_by_membership_id", e.By.MembershipID.String(), true},
+		uuidField{"cancelled_by_operator_person_id", e.By.OperatorPersonID, true}); err != nil {
+		return nil, err
+	}
+	f := e.ForOrder
+	return ReceiptCancelledV1{TenantIDClaim: tid, ReceiptID: e.ReceiptID.String(), CustomerLeadID: e.CustomerLeadID, OrderID: e.OrderID,
+		OrderChoice: string(f.Choice), OrderStateSeen: string(f.OrderStateSeen), Money: string(f.Money), Refund: refundInstruction(f.Refund), MoneySeenPaise: f.MoneySeenPaise,
+		Reason: e.Reason, ByMembershipID: e.Actor.String(), CancelledByMembershipID: e.By.MembershipID.String(),
+		CancelledByOperatorPersonID: e.By.OperatorPersonID, OccurredAtUTC: e.At.UTC()}, nil
+}
+
+// orderCancelled maps an order's cancel with the person's money choice, its refund instruction and the operator person
+// who cancelled inside the company's scope (each omitted when there is none).
+func orderCancelled(e order.CancelledEvent) (Event, error) {
+	tid, err := parseUUID("tenant_id", e.TenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	if err := checkUUIDs(uuidField{"order_id", e.OrderID.String(), false}, uuidField{"cancelled_by_membership_id", e.CancelledByMembership.String(), false},
+		uuidField{"cancelled_by_operator_person_id", e.CancelledByOperatorPersonID, true}); err != nil {
+		return nil, err
+	}
+	return OrderCancelledV1{OrderID: e.OrderID.String(), TenantIDClaim: tid, PriorState: e.PriorState.String(), Reason: e.Reason,
+		Money: string(e.Money), Refund: refundInstruction(e.Refund), CancelledAtUTC: e.CancelledAt.UTC(),
+		CancelledByMembership: e.CancelledByMembership.String(), CancelledByOperatorPersonID: e.CancelledByOperatorPersonID}, nil
+}
+
+// refundInstruction is the wire form of a refund instruction, nil for none. The day is a calendar date (UTC midnight).
+func refundInstruction(r *order.RefundInstruction) *RefundInstruction {
+	if r == nil {
+		return nil
+	}
+	return &RefundInstruction{Method: r.Method, Reference: r.Reference, RefundedOn: r.RefundedOn.UTC()}
+}
+
+// creditApplied is one write's applications of one source, its items in the order the write named them.
+func creditApplied(e creditapplication.Applied) (Event, error) {
+	tid, err := parseUUID("tenant_id", e.TenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	if err := checkUUIDs(uuidField{"customer_lead_id", e.PartyID, false}, uuidField{"source_id", e.SourceID, false}); err != nil {
+		return nil, err
+	}
+	items := make([]CreditAppliedItem, 0, len(e.Items))
+	for _, it := range e.Items {
+		if err := checkUUIDs(uuidField{"application_id", it.ApplicationID.String(), false}, uuidField{"target_id", it.TargetID, false}); err != nil {
+			return nil, err
+		}
+		items = append(items, CreditAppliedItem{ApplicationID: it.ApplicationID.String(), TargetKind: string(it.TargetKind), TargetID: it.TargetID,
+			AmountPaise: it.AmountPaise})
+	}
+	return CreditAppliedV1{TenantIDClaim: tid, CustomerLeadID: e.PartyID, SourceKind: string(e.SourceKind), SourceID: e.SourceID, Items: items,
+		OccurredAtUTC: e.At.UTC()}, nil
+}
+
+// creditApplicationReversed is the undoing of one application.
+func creditApplicationReversed(e creditapplication.Reversed) (Event, error) {
+	tid, err := parseUUID("tenant_id", e.TenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	if err := checkUUIDs(uuidField{"customer_lead_id", e.PartyID, false}, uuidField{"application_id", e.ApplicationID.String(), false},
+		uuidField{"reversal_id", e.ReversalID.String(), false}, uuidField{"source_id", e.SourceID, false},
+		uuidField{"target_id", e.TargetID, false}); err != nil {
+		return nil, err
+	}
+	return CreditApplicationReversedV1{TenantIDClaim: tid, CustomerLeadID: e.PartyID, ApplicationID: e.ApplicationID.String(),
+		ReversalID: e.ReversalID.String(), SourceKind: string(e.SourceKind), SourceID: e.SourceID, TargetKind: string(e.TargetKind),
+		TargetID: e.TargetID, AmountPaise: e.AmountPaise, Reason: e.Reason, OccurredAtUTC: e.At.UTC()}, nil
+}
+
+func advanceRefunded(e advancerefund.Refunded) (Event, error) {
+	tid, err := parseUUID("tenant_id", e.TenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	if err := checkUUIDs(uuidField{"refund_id", e.RefundID.String(), false}, uuidField{"receipt_id", e.ReceiptID.String(), false},
+		uuidField{"customer_lead_id", e.CustomerLeadID, false}, uuidField{"order_id", e.OrderID, true}); err != nil {
+		return nil, err
+	}
+	return AdvanceRefundedV1{TenantIDClaim: tid, RefundID: e.RefundID.String(), Number: e.Number, ReceiptID: e.ReceiptID.String(),
+		CustomerLeadID: e.CustomerLeadID, OrderID: e.OrderID, AmountPaise: e.AmountPaise, RefundedOn: e.PaidOn.UTC(), OccurredAtUTC: e.At.UTC()}, nil
+}
+
+func advanceRefundReversed(e advancerefund.Reversed) (Event, error) {
+	tid, err := parseUUID("tenant_id", e.TenantID.String())
+	if err != nil {
+		return nil, err
+	}
+	if err := checkUUIDs(uuidField{"reversal_id", e.ReversalID.String(), false}, uuidField{"refund_id", e.RefundID.String(), false},
+		uuidField{"receipt_id", e.ReceiptID.String(), false}, uuidField{"customer_lead_id", e.CustomerLeadID, false},
+		uuidField{"reversed_by_membership_id", e.By.MembershipID.String(), true},
+		uuidField{"reversed_by_operator_person_id", e.By.OperatorPersonID, true}); err != nil {
+		return nil, err
+	}
+	return AdvanceRefundReversedV1{TenantIDClaim: tid, ReversalID: e.ReversalID.String(), RefundID: e.RefundID.String(), ReceiptID: e.ReceiptID.String(),
+		CustomerLeadID: e.CustomerLeadID, AmountPaise: e.AmountPaise, Reason: e.Reason, ReversedByMembershipID: e.By.MembershipID.String(),
+		ReversedByOperatorPersonID: e.By.OperatorPersonID, OccurredAtUTC: e.At.UTC()}, nil
+}
+
 // parseUUID parses s, returning ErrInvalidUUID on failure.
 func parseUUID(name, s string) (uuid.UUID, error) {
 	u, err := uuid.Parse(s)
@@ -220,4 +381,35 @@ func parseUUID(name, s string) (uuid.UUID, error) {
 		return uuid.Nil, fmt.Errorf("%w: %s=%q: %w", ErrInvalidUUID, name, s, err)
 	}
 	return u, nil
+}
+
+// fromTokenDrivenEvent maps the order events its token's money drives: the token moved to other money, and the order sent
+// back to quotation (apply credit plan 2 T2, T8); known is false for any other type.
+func fromTokenDrivenEvent(d any) (ev Event, known bool, err error) {
+	switch e := d.(type) {
+	case order.TokenMovedEvent:
+		tID, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, true, err
+		}
+		return OrderTokenMovedV1{
+			TenantIDClaim: tID, OrderID: e.OrderID.String(),
+			PriorTokenKind: string(e.Prior.Kind), PriorTokenID: e.Prior.ID, TokenKind: string(e.Token.Kind), TokenID: e.Token.ID,
+			ByMembershipID: e.MovedByMembership.String(), MovedAtUTC: e.MovedAt.UTC(),
+		}, true, nil
+	case order.ReopenedEvent:
+		oID, err := parseUUID("order_id", e.OrderID.String())
+		if err != nil {
+			return nil, true, err
+		}
+		tID, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, true, err
+		}
+		return OrderReopenedV1{
+			TenantIDClaim: tID, OrderID: oID.String(), ReservationRequestID: e.ReservationRequestID, ReleaseRequestID: e.ReleaseRequestID,
+			PriorState: e.PriorState.String(), Reason: e.Reason, ByMembershipID: e.ReopenedByMembership.String(), ReopenedAtUTC: e.ReopenedAt.UTC(),
+		}, true, nil
+	}
+	return nil, false, nil
 }

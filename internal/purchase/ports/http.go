@@ -87,28 +87,16 @@ func actorTenant(w http.ResponseWriter, r *http.Request) (membership.ID, tenant.
 	return membership.ID(c.MembershipID), tenant.ID(eff), true
 }
 
-// pathID reads a canonical UUID path value, answering 400 for anything else.
+// pathID reads a canonical UUID path value, answering 400 invalid_id for anything else (the one path-id rule,
+// [httpanswer.PathID]).
 func pathID(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
-	id, ok := authn.CanonicalID(r.PathValue(name))
-	if !ok {
-		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidID, name+" must be a UUID")
-		return "", false
-	}
-	return id, true
+	return httpanswer.PathID(w, r, name)
 }
 
-// optionalID reads an optional canonical UUID query value ("" = none), answering 400 for a bad one.
+// optionalID reads an optional canonical UUID query value ("" = none), answering 400 invalid_id for a bad one (the one
+// query-id rule, [httpanswer.QueryID]).
 func optionalID(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
-	raw := r.URL.Query().Get(name)
-	if raw == "" {
-		return "", true
-	}
-	id, ok := authn.CanonicalID(raw)
-	if !ok {
-		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidID, name+" must be a UUID")
-		return "", false
-	}
-	return id, true
+	return httpanswer.QueryID(w, name, r.URL.Query().Get(name))
 }
 
 // bodyID reads a UUID a body names, canonical (an upper-case id is the same record), answering 422 validation_failed

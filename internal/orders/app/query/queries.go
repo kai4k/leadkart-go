@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
@@ -90,7 +91,10 @@ type OrderView struct {
 	CompletedAt        *time.Time
 	CancelledAt        *time.Time
 	CancellationReason string
-	CreatedAt          time.Time
+	// CancelMoney is what a cancelled order's money does, as the person chose on the cancel (keep_as_advance, refund), "" when
+	// none was on it or the order is not cancelled.
+	CancelMoney string
+	CreatedAt   time.Time
 	// CreditTermsDays is the credit terms the order was confirmed under (nil before confirm);
 	// CreditOverrideReason / CreditOverrideAt are set when it was confirmed past a credit hold.
 	CreditTermsDays      *int
@@ -100,6 +104,20 @@ type OrderView struct {
 	// CreditOverrideByName is the overrider's display name (filled by the handlers; empty without a
 	// member directory or for a member gone from it).
 	CreditOverrideByName string
+	// TokenKind and TokenID name the money that paid the order's token (receipt or cheque_payment, the receipt or the
+	// payment), "" for none; the order read's token is read from them ([OrderTokenHandler]), never shown as they are.
+	TokenKind string
+	TokenID   string
+	// StockRelease is the stock release the order waits for after it went back to quotation (nil when none): it cannot
+	// be confirmed until Inventory answers (ADR 0086 §5: pending is visible, never timed out).
+	StockRelease *StockReleaseView
+}
+
+// StockReleaseView is an order's wait for Inventory to release its stock: asked at RequestedAt; Stalled once it has
+// waited [messaging.SagaStallAfter] (filled by the single read and the list, each by its clock).
+type StockReleaseView struct {
+	RequestedAt time.Time
+	Stalled     bool
 }
 
 // QuotationView is the read projection of a Quotation aggregate (current
@@ -139,6 +157,8 @@ type InvoiceView struct {
 	// TaxLines is the invoice's per-HSN summary (one row per HSN and rate), as issued.
 	TaxLines []TaxLineView
 	IssuedAt time.Time
+	// IssuedByOperatorPersonID is the operator's person who issued the invoice inside the company's operator scope, or "".
+	IssuedByOperatorPersonID string
 }
 
 // TaxLineView is one row of an invoice's per-HSN summary: the taxable value and each head of the
@@ -165,15 +185,13 @@ func taxLinesView(lines []invoice.TaxLine) []TaxLineView {
 
 // PaymentView is the read projection of a Payment aggregate.
 type PaymentView struct {
-	ID string
-	// OrderID or OpeningReceivableID is what the receipt pays (exactly one is set).
-	OrderID             string
-	OpeningReceivableID string
-	Kind                string
-	Method              string
-	AmountPaise         int64
-	ExternalReference   string
-	ReceivedAt          time.Time
+	ID                string
+	OrderID           string
+	Kind              string
+	Method            string
+	AmountPaise       int64
+	ExternalReference string
+	ReceivedAt        time.Time
 }
 
 func lineItemsView(items []quotation.LineItem) []LineItemView {
@@ -207,6 +225,7 @@ type GetOrderHandler struct {
 	leads     LeadSource
 	customers customerNames
 	members   MemberNameReader
+	now       func() time.Time
 }
 
 // NewGetOrderHandler wires the handler. leads answers who a lead is assigned to.
@@ -218,7 +237,7 @@ func NewGetOrderHandler(orders OrderLoader, leads LeadSource, opts ...Option) Ge
 		panic("query: NewGetOrderHandler leads required")
 	}
 	st := newSettings(opts)
-	return GetOrderHandler{orders: orders, leads: leads, customers: customerNames{st.customers}, members: st.members}
+	return GetOrderHandler{orders: orders, leads: leads, customers: customerNames{st.customers}, members: st.members, now: st.now}
 }
 
 // Handle returns the order read model or [ErrOrderNotFound].
@@ -230,7 +249,7 @@ func (h GetOrderHandler) Handle(ctx context.Context, q GetOrderQuery) (*OrderVie
 		}
 		return nil, fmt.Errorf("orders get_order: %w", err)
 	}
-	visible, err := LeadVisible(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), o.CustomerLeadID().String())
+	visible, err := leadVisible(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), o.CustomerLeadID().String())
 	if err != nil {
 		return nil, fmt.Errorf("orders get_order: %w", err)
 	}
@@ -238,6 +257,7 @@ func (h GetOrderHandler) Handle(ctx context.Context, q GetOrderQuery) (*OrderVie
 		return nil, ErrOrderNotFound
 	}
 	one := []OrderView{OrderViewOf(o)}
+	markStalledReleases(one, h.now())
 	if err := h.customers.nameOrders(ctx, q.TenantID, one); err != nil {
 		return nil, fmt.Errorf("orders get_order: %w", err)
 	}
@@ -284,7 +304,7 @@ func (h GetQuotationHandler) Handle(ctx context.Context, q GetQuotationQuery) (*
 		}
 		return nil, fmt.Errorf("orders get_quotation: %w", err)
 	}
-	visible, err := LeadVisible(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), quo.CustomerLeadID().String())
+	visible, err := leadVisible(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), quo.CustomerLeadID().String())
 	if err != nil {
 		return nil, fmt.Errorf("orders get_quotation: %w", err)
 	}
@@ -323,7 +343,7 @@ func orderVisible(ctx context.Context, orders OrderLoader, leads LeadSource, tid
 		}
 		return fmt.Errorf("orders order_visible: %w", err)
 	}
-	visible, err := LeadVisible(ctx, scope, leads, tenancy.ID(tid), o.CustomerLeadID().String())
+	visible, err := leadVisible(ctx, scope, leads, tenancy.ID(tid), o.CustomerLeadID().String())
 	if err != nil {
 		return fmt.Errorf("orders order_visible: %w", err)
 	}
@@ -362,16 +382,17 @@ func (h GetInvoiceByOrderHandler) Handle(ctx context.Context, q GetInvoiceByOrde
 		return nil, fmt.Errorf("orders get_invoice_by_order: %w", err)
 	}
 	v := InvoiceView{
-		ID:              inv.ID().String(),
-		OrderID:         inv.OrderID().String(),
-		NumberDisplay:   inv.Number().String(),
-		Items:           lineItemsView(inv.LineItems()),
-		SubtotalPaise:   inv.SubtotalPaise(),
-		TaxPaise:        inv.TaxPaise(),
-		GrandTotalPaise: inv.GrandTotalPaise(),
-		Tax:             taxViewOf(inv.TaxBasis(), inv.Totals()),
-		TaxLines:        taxLinesView(inv.TaxLines()),
-		IssuedAt:        inv.IssuedAt(),
+		ID:                       inv.ID().String(),
+		OrderID:                  inv.OrderID().String(),
+		NumberDisplay:            inv.Number().String(),
+		Items:                    lineItemsView(inv.LineItems()),
+		SubtotalPaise:            inv.SubtotalPaise(),
+		TaxPaise:                 inv.TaxPaise(),
+		GrandTotalPaise:          inv.GrandTotalPaise(),
+		Tax:                      taxViewOf(inv.TaxBasis(), inv.Totals()),
+		TaxLines:                 taxLinesView(inv.TaxLines()),
+		IssuedAt:                 inv.IssuedAt(),
+		IssuedByOperatorPersonID: inv.Issuer().OperatorPersonID,
 	}
 	return &v, nil
 }
@@ -389,12 +410,12 @@ type ListPaymentsByOrderQuery struct {
 // ListPaymentsByOrderHandler runs the payments read.
 type ListPaymentsByOrderHandler struct {
 	orders   OrderLoader
-	payments PaymentReadModel
+	payments PaymentLoader
 	leads    LeadSource
 }
 
 // NewListPaymentsByOrderHandler wires the handler.
-func NewListPaymentsByOrderHandler(orders OrderLoader, payments PaymentReadModel, leads LeadSource) ListPaymentsByOrderHandler {
+func NewListPaymentsByOrderHandler(orders OrderLoader, payments PaymentLoader, leads LeadSource) ListPaymentsByOrderHandler {
 	if orders == nil || payments == nil || leads == nil {
 		panic("query: NewListPaymentsByOrderHandler orders, payments and leads required")
 	}
@@ -421,7 +442,7 @@ func (h ListPaymentsByOrderHandler) Handle(ctx context.Context, q ListPaymentsBy
 // paymentViewOf maps a Payment aggregate to its read model.
 func paymentViewOf(p *payment.Payment) PaymentView {
 	return PaymentView{
-		ID: p.ID().String(), OrderID: p.OrderID().String(), OpeningReceivableID: p.OpeningReceivableID().String(),
+		ID: p.ID().String(), OrderID: p.OrderID().String(),
 		Kind: p.Kind().String(), Method: p.Method().String(), AmountPaise: p.AmountPaise(),
 		ExternalReference: p.ExternalReference(), ReceivedAt: p.ReceivedAt(),
 	}
@@ -431,7 +452,13 @@ func paymentViewOf(p *payment.Payment) PaymentView {
 // it too, so the list and the single read can never disagree on a field.
 func OrderViewOf(o *order.Order) OrderView {
 	overrideBy, overrideReason, overrideAt := o.CreditOverride()
+	ref, _ := o.TokenRef()
+	var release *StockReleaseView
+	if _, since := o.StockReleasePending(); since != nil {
+		release = &StockReleaseView{RequestedAt: *since}
+	}
 	return OrderView{
+		StockRelease:         release,
 		CreditTermsDays:      o.CreditTermsDays(),
 		CreditOverrideBy:     overrideBy.String(),
 		CreditOverrideReason: overrideReason,
@@ -457,7 +484,10 @@ func OrderViewOf(o *order.Order) OrderView {
 		CompletedAt:          o.CompletedAt(),
 		CancelledAt:          o.CancelledAt(),
 		CancellationReason:   o.CancellationReason(),
+		CancelMoney:          string(o.CancelMoney()),
 		CreatedAt:            o.CreatedAt(),
+		TokenKind:            string(ref.Kind),
+		TokenID:              ref.ID,
 	}
 }
 
@@ -486,4 +516,14 @@ func QuotationViewOf(quo *quotation.Quotation) (QuotationView, error) {
 		CreatedAt:       quo.CreatedAt(),
 		CreditTermsDays: quo.CreditTermsDays(),
 	}, nil
+}
+
+// markStalledReleases reads, at now, whether each view's stock release has waited past the saga's stall time
+// (messaging.SagaStalled): the single read and the list row show the same wait (apply credit plan 2 T8).
+func markStalledReleases(views []OrderView, now time.Time) {
+	for i := range views {
+		if r := views[i].StockRelease; r != nil {
+			r.Stalled = messaging.SagaStalled(true, r.RequestedAt, now)
+		}
+	}
 }

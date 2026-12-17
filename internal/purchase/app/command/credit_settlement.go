@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
@@ -287,7 +288,7 @@ func notBefore(i int, appliedOn, documentDate time.Time) error {
 // appliedNotBefore is [creditapplication.ErrAppliedBeforeDocument] when the calendar date appliedOn falls before
 // the document's date, else nil.
 func appliedNotBefore(appliedOn, documentDate time.Time) error {
-	if dateOf(appliedOn).Before(dateOf(documentDate)) {
+	if fieldcheck.CalendarDate(appliedOn).Before(fieldcheck.CalendarDate(documentDate)) {
 		return fmt.Errorf("%w: applied on %s, the document is of %s", creditapplication.ErrAppliedBeforeDocument,
 			appliedOn.Format(time.DateOnly), documentDate.Format(time.DateOnly))
 	}
@@ -295,10 +296,6 @@ func appliedNotBefore(appliedOn, documentDate time.Time) error {
 }
 
 // dateOf is t's wall-clock date at midnight UTC.
-func dateOf(t time.Time) time.Time {
-	y, m, d := t.Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-}
 
 // lineRefusal is the target's own refusal of line i in the apply-credit vocabulary: owing nothing on target_id,
 // more than it owes on amount_paise (wrapping the target's sentinel too); anything else as it came.

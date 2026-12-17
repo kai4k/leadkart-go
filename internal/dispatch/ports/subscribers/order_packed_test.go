@@ -38,6 +38,9 @@ func buildHandler(t *testing.T) (*subscribers.OrderPackedIngestor, *consignmentn
 	cmd := command.NewCreateConsignmentNoteHandler(
 		fakeUoW{},
 		repo,
+		&consignmentnotetest.FakeOrderNotesLocker{},
+		consignmentnotetest.NewFakeReopenRepository(),
+		consignmentnotetest.NewFakeCancellationRepository(),
 		fixedNow,
 		func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) },
 	)

@@ -216,7 +216,7 @@ func TestReserveStock_ShortBecauseOfABatchWithoutExpiryNamesIt(t *testing.T) {
 	pid := stock.product(t, product.Spec{DosageForm: "Tablet"})
 	waiting := stock.importedBatch(t, pid, batch.ImportSpec{}, 10)
 
-	res, err := rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{
+	res, err := rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{RequestID: uuid.New(),
 		TenantID: rig.tid, OrderID: uuid.NewString(), ActorMembershipID: rig.actor,
 		Lines: []command.ReserveLine{{ProductID: pid, Quantity: 5}},
 	})
@@ -236,7 +236,7 @@ func TestReserveStock_ShortBecauseOfABatchWithoutExpiryNamesIt(t *testing.T) {
 	// A batch with an expiry but no MRP is named for invoicing.
 	other := stock.product(t, product.Spec{DosageForm: "Tablet"})
 	noMRP := stock.importedBatch(t, other, batch.ImportSpec{ExpiryDate: monthEnd(2028, time.January)}, 10)
-	res, err = rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{
+	res, err = rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{RequestID: uuid.New(),
 		TenantID: rig.tid, OrderID: uuid.NewString(), ActorMembershipID: rig.actor,
 		Lines: []command.ReserveLine{{ProductID: other, Quantity: 5}},
 	})

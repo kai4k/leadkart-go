@@ -35,8 +35,10 @@ func NewInvoiceRepository(pool *pgxpool.Pool, tx *pg.Transactor) *InvoiceReposit
 
 var _ invoice.Repository = (*InvoiceRepository)(nil)
 
-// Add inserts a new Invoice. A 23505 on the order partial-unique index maps to
-// [invoice.ErrAlreadyExistsForOrder]. Joins a surrounding UoW tx when present.
+// Add inserts a new Invoice and its sales-ledger row. A 23505 on the order partial-unique index maps to
+// [invoice.ErrAlreadyExistsForOrder]. Joins a surrounding UoW tx when present. It writes no receivable: the
+// invoice's receivable is opened by orders.invoice_issued.v1 in a money transaction (plan 2 Task 3), so the issue
+// holds only its order's lock and never the customer's money lock.
 func (r *InvoiceRepository) Add(ctx context.Context, inv *invoice.Invoice) error {
 	if tx, ok := pg.TxFromContext(ctx); ok {
 		return r.addOnTx(ctx, tx, inv)
@@ -52,9 +54,6 @@ func (r *InvoiceRepository) addOnTx(ctx context.Context, tx pgx.Tx, inv *invoice
 		return err
 	}
 	q := r.q.WithTx(tx)
-	if err := lockOrderForReceivable(ctx, q, params.TenantID, params.OrderID); err != nil {
-		return err
-	}
 	if err := q.InsertInvoice(ctx, params); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "uq_orders_invoices_order" {
@@ -65,7 +64,7 @@ func (r *InvoiceRepository) addOnTx(ctx context.Context, tx pgx.Tx, inv *invoice
 	if err := q.InsertSalesLedgerForInvoice(ctx, db.InsertSalesLedgerForInvoiceParams{TenantID: params.TenantID, InvoiceID: params.ID}); err != nil {
 		return fmt.Errorf("orders repo: sales ledger of invoice: %w", err)
 	}
-	return refreshReceivable(ctx, q, params.TenantID, params.OrderID)
+	return nil
 }
 
 // GetByID returns the invoice or [invoice.ErrNotFound], tenant-scoped.
@@ -149,35 +148,41 @@ func insertInvoiceParams(inv *invoice.Invoice) (db.InsertInvoiceParams, error) {
 	if err != nil {
 		return db.InsertInvoiceParams{}, err
 	}
-	issuedBy, err := uuid.Parse(inv.IssuedByMembershipID().String())
+	issuer := inv.Issuer()
+	issuedBy, err := optionalUUID("issued_by", issuer.MembershipID.String())
 	if err != nil {
-		return db.InsertInvoiceParams{}, fmt.Errorf("orders repo: parse issued_by: %w", err)
+		return db.InsertInvoiceParams{}, err
+	}
+	issuedByOperator, err := optionalUUID("issued_by_operator_person", issuer.OperatorPersonID)
+	if err != nil {
+		return db.InsertInvoiceParams{}, err
 	}
 	n := inv.Number()
 	return db.InsertInvoiceParams{
-		ID:                   pgconv.PgUUID(iid),
-		TenantID:             pgconv.PgUUID(tid),
-		OrderID:              pgconv.PgUUID(oid),
-		NumberKind:           n.Kind().String(),
-		NumberFinancialYear:  n.FinancialYear().String(),
-		NumberSeq:            n.Seq(),
-		NumberDisplay:        n.String(),
-		LineItems:            items,
-		TaxLines:             taxLines,
-		SubtotalPaise:        inv.SubtotalPaise(),
-		TaxPaise:             inv.TaxPaise(),
-		GrandTotalPaise:      inv.GrandTotalPaise(),
-		IssuedAt:             pgconv.PgRequiredTimestamp(inv.IssuedAt()),
-		IssuedByMembershipID: pgconv.PgUUID(issuedBy),
-		TermsDays:            int32(inv.TermsDays()), //nolint:gosec // 0..365, validated by the aggregate
-		DueOn:                pgconv.PgDate(inv.DueOn()),
-		CompanyStateCode:     inv.TaxBasis().CompanyState,
-		PlaceOfSupply:        inv.TaxBasis().PlaceOfSupply,
-		RoundOffRule:         inv.TaxBasis().RoundOff,
-		CgstPaise:            inv.Totals().Tax.CGST,
-		SgstPaise:            inv.Totals().Tax.SGST,
-		IgstPaise:            inv.Totals().Tax.IGST,
-		RoundOffPaise:        inv.Totals().RoundOffPaise,
+		ID:                       pgconv.PgUUID(iid),
+		TenantID:                 pgconv.PgUUID(tid),
+		OrderID:                  pgconv.PgUUID(oid),
+		NumberKind:               n.Kind().String(),
+		NumberFinancialYear:      n.FinancialYear().String(),
+		NumberSeq:                n.Seq(),
+		NumberDisplay:            n.String(),
+		LineItems:                items,
+		TaxLines:                 taxLines,
+		SubtotalPaise:            inv.SubtotalPaise(),
+		TaxPaise:                 inv.TaxPaise(),
+		GrandTotalPaise:          inv.GrandTotalPaise(),
+		IssuedAt:                 pgconv.PgRequiredTimestamp(inv.IssuedAt()),
+		IssuedByMembershipID:     issuedBy,
+		IssuedByOperatorPersonID: issuedByOperator,
+		TermsDays:                int32(inv.TermsDays()), //nolint:gosec // 0..365, validated by the aggregate
+		DueOn:                    pgconv.PgDate(inv.DueOn()),
+		CompanyStateCode:         inv.TaxBasis().CompanyState,
+		PlaceOfSupply:            inv.TaxBasis().PlaceOfSupply,
+		RoundOffRule:             inv.TaxBasis().RoundOff,
+		CgstPaise:                inv.Totals().Tax.CGST,
+		SgstPaise:                inv.Totals().Tax.SGST,
+		IgstPaise:                inv.Totals().Tax.IGST,
+		RoundOffPaise:            inv.Totals().RoundOffPaise,
 	}, nil
 }
 
@@ -195,17 +200,17 @@ func invoiceRowToAggregate(row db.OrdersInvoice) (*invoice.Invoice, error) {
 	basis, totals := salesTax(quotation.TaxBasis{CompanyState: row.CompanyStateCode, PlaceOfSupply: row.PlaceOfSupply, RoundOff: row.RoundOffRule}, row.SubtotalPaise,
 		row.CgstPaise, row.SgstPaise, row.IgstPaise, row.RoundOffPaise, row.GrandTotalPaise)
 	return invoice.UnmarshalFromDB(invoice.Snapshot{
-		TaxBasis:             basis,
-		Totals:               totals,
-		ID:                   invoice.ID(pgconv.UUIDFromPg(row.ID).String()),
-		TenantID:             tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
-		OrderID:              order.ID(pgconv.UUIDFromPg(row.OrderID).String()),
-		Number:               num,
-		LineItems:            items,
-		TaxLines:             taxLines,
-		IssuedAt:             pgconv.TimeFromPg(row.IssuedAt),
-		IssuedByMembershipID: membership.ID(pgconv.UUIDFromPg(row.IssuedByMembershipID).String()),
-		TermsDays:            int(row.TermsDays),
-		DueOn:                pgconv.TimeFromPgDate(row.DueOn),
+		TaxBasis:  basis,
+		Totals:    totals,
+		ID:        invoice.ID(pgconv.UUIDFromPg(row.ID).String()),
+		TenantID:  tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
+		OrderID:   order.ID(pgconv.UUIDFromPg(row.OrderID).String()),
+		Number:    num,
+		LineItems: items,
+		TaxLines:  taxLines,
+		IssuedAt:  pgconv.TimeFromPg(row.IssuedAt),
+		Issuer:    invoice.Issuer{MembershipID: membership.ID(optionalID(row.IssuedByMembershipID)), OperatorPersonID: optionalID(row.IssuedByOperatorPersonID)},
+		TermsDays: int(row.TermsDays),
+		DueOn:     pgconv.TimeFromPgDate(row.DueOn),
 	}), nil
 }

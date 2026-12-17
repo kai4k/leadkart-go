@@ -14,20 +14,16 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest/stockrequesttest"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 )
 
 // ----- fakes for the reservation-specific ports ------------------------------
 
 type fakeReservationLedger struct {
-	count       int64
 	outstanding []stockmovement.OutstandingReservation
-	countErr    error
 	listErr     error
-}
-
-func (f *fakeReservationLedger) CountReservationsForOrder(context.Context, tenant.ID, string) (int64, error) {
-	return f.count, f.countErr
 }
 
 func (f *fakeReservationLedger) ListOutstandingReservationsForOrder(context.Context, tenant.ID, string) ([]stockmovement.OutstandingReservation, error) {
@@ -56,15 +52,15 @@ func TestReserveOrderStock_ReservesAcrossFefoBatches(t *testing.T) {
 	uow := &fakeUoW{}
 	batches := newFakeBatchRepo()
 	movements := newFakeMovementRepo()
-	ledger := &fakeReservationLedger{count: 0}
+	ledger := &fakeReservationLedger{}
 	enq := &fakeEnqueuer{}
 	actor := newMembershipID(t)
 	p := seedProduct(t, newFakeProductRepo(), newTenantID(t), actor, "SKU-RES-1")
 	b1 := seedBatchWithStock(t, batches, p, actor, "B1", 30)
 	b2 := seedBatchLaterExpiryWithStock(t, batches, p, actor, "B2", 50)
 
-	h := command.NewReserveOrderStockHandler(uow, batches, movements, ledger, enq, policytest.Default(), fixedClock, testNewMovementID)
-	res, err := h.Handle(ctx, command.ReserveOrderStockCommand{
+	h := command.NewReserveOrderStockHandler(uow, batches, movements, ledger, stockrequesttest.NewFakeRepository(), enq, policytest.Default(), fixedClock, testNewMovementID)
+	res, err := h.Handle(ctx, command.ReserveOrderStockCommand{RequestID: uuid.New(),
 		TenantID:          p.TenantID(),
 		OrderID:           uuid.NewString(),
 		ActorMembershipID: actor,
@@ -94,14 +90,14 @@ func TestReserveOrderStock_NeverAllocatesABatchPrintedBelowTheSaleRate(t *testin
 		b1 := seedBatchExpiryMrpStock(t, batches, p, actor, "B1", time.Date(2028, 1, 31, 0, 0, 0, 0, time.UTC), 9000, 30)
 		b2 := seedBatchExpiryMrpStock(t, batches, p, actor, "B2", time.Date(2029, 1, 31, 0, 0, 0, 0, time.UTC), 10000, 50)
 		enq := &fakeEnqueuer{}
-		h := command.NewReserveOrderStockHandler(&fakeUoW{}, batches, newFakeMovementRepo(), &fakeReservationLedger{}, enq, policytest.Default(), fixedClock, testNewMovementID)
+		h := command.NewReserveOrderStockHandler(&fakeUoW{}, batches, newFakeMovementRepo(), &fakeReservationLedger{}, stockrequesttest.NewFakeRepository(), enq, policytest.Default(), fixedClock, testNewMovementID)
 		return h, b1, b2, enq, command.ReserveLine{ProductID: p.ID(), UnitSalePaise: 9500}, p.TenantID()
 	}
 	t.Run("the earlier batch printed below the rate is skipped", func(t *testing.T) {
 		t.Parallel()
 		h, b1, b2, _, line, tid := setup(t)
 		line.Quantity = 40
-		res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{TenantID: tid, OrderID: uuid.NewString(), ActorMembershipID: newMembershipID(t), Lines: []command.ReserveLine{line}})
+		res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{RequestID: uuid.New(), TenantID: tid, OrderID: uuid.NewString(), ActorMembershipID: newMembershipID(t), Lines: []command.ReserveLine{line}})
 		require.NoError(t, err)
 		require.True(t, res.Reserved)
 		require.Zero(t, b1.QuantityReserved(), "a ₹90 pack is never sold at ₹95")
@@ -111,7 +107,7 @@ func TestReserveOrderStock_NeverAllocatesABatchPrintedBelowTheSaleRate(t *testin
 		t.Parallel()
 		h, b1, b2, enq, line, tid := setup(t)
 		line.Quantity = 60
-		res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{TenantID: tid, OrderID: uuid.NewString(), ActorMembershipID: newMembershipID(t), Lines: []command.ReserveLine{line}})
+		res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{RequestID: uuid.New(), TenantID: tid, OrderID: uuid.NewString(), ActorMembershipID: newMembershipID(t), Lines: []command.ReserveLine{line}})
 		require.NoError(t, err)
 		require.False(t, res.Reserved)
 		require.Len(t, res.Shortfalls, 1)
@@ -124,7 +120,7 @@ func TestReserveOrderStock_NeverAllocatesABatchPrintedBelowTheSaleRate(t *testin
 		t.Parallel()
 		h, b1, b2, _, line, tid := setup(t)
 		line.Quantity, line.UnitSalePaise = 40, 9000
-		res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{TenantID: tid, OrderID: uuid.NewString(), ActorMembershipID: newMembershipID(t), Lines: []command.ReserveLine{line}})
+		res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{RequestID: uuid.New(), TenantID: tid, OrderID: uuid.NewString(), ActorMembershipID: newMembershipID(t), Lines: []command.ReserveLine{line}})
 		require.NoError(t, err)
 		require.True(t, res.Reserved)
 		require.Equal(t, int64(30), b1.QuantityReserved())
@@ -137,15 +133,20 @@ func TestReserveOrderStock_AlreadyReservedIsNoOp(t *testing.T) {
 	uow := &fakeUoW{}
 	batches := newFakeBatchRepo()
 	movements := newFakeMovementRepo()
-	ledger := &fakeReservationLedger{count: 2} // prior delivery already reserved
 	enq := &fakeEnqueuer{}
 	actor := newMembershipID(t)
 	p := seedProduct(t, newFakeProductRepo(), newTenantID(t), actor, "SKU-RES-2")
 	b := seedBatchWithStock(t, batches, p, actor, "B1", 100)
+	// a prior delivery decided the request
+	requests, requestID := stockrequesttest.NewFakeRepository(), uuid.New()
+	orderID := uuid.NewString()
+	done, err := stockrequest.NewDone(stockrequest.ID(requestID.String()), p.TenantID(), stockrequest.KindOrderReservation, orderID, []byte(`{}`), actor, fixedNow)
+	require.NoError(t, err)
+	require.NoError(t, requests.Add(t.Context(), done))
 
-	h := command.NewReserveOrderStockHandler(uow, batches, movements, ledger, enq, policytest.Default(), fixedClock, testNewMovementID)
-	res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{
-		TenantID: p.TenantID(), OrderID: uuid.NewString(), ActorMembershipID: actor,
+	h := command.NewReserveOrderStockHandler(uow, batches, movements, &fakeReservationLedger{}, requests, enq, policytest.Default(), fixedClock, testNewMovementID)
+	res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{RequestID: requestID,
+		TenantID: p.TenantID(), OrderID: orderID, ActorMembershipID: actor,
 		Lines: []command.ReserveLine{{ProductID: p.ID(), Quantity: 10}},
 	})
 	require.NoError(t, err)
@@ -160,15 +161,15 @@ func TestReserveOrderStock_ShortfallEmitsEventAndReservesNothing(t *testing.T) {
 	uow := &fakeUoW{}
 	batches := newFakeBatchRepo()
 	movements := newFakeMovementRepo()
-	ledger := &fakeReservationLedger{count: 0}
+	ledger := &fakeReservationLedger{}
 	enq := &fakeEnqueuer{}
 	actor := newMembershipID(t)
 	p := seedProduct(t, newFakeProductRepo(), newTenantID(t), actor, "SKU-RES-3")
 	b := seedBatchWithStock(t, batches, p, actor, "B1", 10) // only 10 available
 
 	orderID := uuid.NewString()
-	h := command.NewReserveOrderStockHandler(uow, batches, movements, ledger, enq, policytest.Default(), fixedClock, testNewMovementID)
-	res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{
+	h := command.NewReserveOrderStockHandler(uow, batches, movements, ledger, stockrequesttest.NewFakeRepository(), enq, policytest.Default(), fixedClock, testNewMovementID)
+	res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{RequestID: uuid.New(),
 		TenantID: p.TenantID(), OrderID: orderID, ActorMembershipID: actor,
 		Lines: []command.ReserveLine{{ProductID: p.ID(), Quantity: 40}},
 	})
@@ -354,8 +355,8 @@ func TestReserveOrderStock_AtFiveAMIST_OnTheFirstOfTheNextMonth_PrintedExpiryIsP
 	pol := commercepolicy.Default()
 	pol.Expiry.StopMonthsBefore = 0
 	now := time.Date(2026, 11, 30, 23, 30, 0, 0, time.UTC) // 05:00 IST on 1 Dec
-	h := command.NewReserveOrderStockHandler(&fakeUoW{}, batches, movements, &fakeReservationLedger{}, &fakeEnqueuer{}, policytest.With(pol), func() time.Time { return now }, testNewMovementID)
-	res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{
+	h := command.NewReserveOrderStockHandler(&fakeUoW{}, batches, movements, &fakeReservationLedger{}, stockrequesttest.NewFakeRepository(), &fakeEnqueuer{}, policytest.With(pol), func() time.Time { return now }, testNewMovementID)
+	res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{RequestID: uuid.New(),
 		TenantID: p.TenantID(), OrderID: uuid.NewString(), ActorMembershipID: actor,
 		Lines: []command.ReserveLine{{ProductID: p.ID(), Quantity: 10}},
 	})
@@ -375,8 +376,8 @@ func TestShipOrderStock_RefusesToShipUnitsOfABatchThatHasSinceExpired(t *testing
 	p := seedProduct(t, newFakeProductRepo(), newTenantID(t), actor, "SKU-B2")
 	b := seedBatchExpiryStock(t, batches, p, actor, "JAN27", time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC), 10)
 	orderID := uuid.NewString()
-	reserve := command.NewReserveOrderStockHandler(&fakeUoW{}, batches, movements, &fakeReservationLedger{}, &fakeEnqueuer{}, policytest.Default(), fixedClock, testNewMovementID)
-	res, err := reserve.Handle(t.Context(), command.ReserveOrderStockCommand{
+	reserve := command.NewReserveOrderStockHandler(&fakeUoW{}, batches, movements, &fakeReservationLedger{}, stockrequesttest.NewFakeRepository(), &fakeEnqueuer{}, policytest.Default(), fixedClock, testNewMovementID)
+	res, err := reserve.Handle(t.Context(), command.ReserveOrderStockCommand{RequestID: uuid.New(),
 		TenantID: p.TenantID(), OrderID: orderID, ActorMembershipID: actor, Lines: []command.ReserveLine{{ProductID: p.ID(), Quantity: 10}},
 	})
 	require.NoError(t, err)
@@ -430,8 +431,8 @@ func TestReserveOrderStock_RechecksSellabilityInsideTheTransaction(t *testing.T)
 		calls++
 		return c
 	}
-	h := command.NewReserveOrderStockHandler(&fakeUoW{}, batches, movements, &fakeReservationLedger{}, &fakeEnqueuer{}, policytest.With(pol), clock, testNewMovementID)
-	_, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{
+	h := command.NewReserveOrderStockHandler(&fakeUoW{}, batches, movements, &fakeReservationLedger{}, stockrequesttest.NewFakeRepository(), &fakeEnqueuer{}, policytest.With(pol), clock, testNewMovementID)
+	_, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{RequestID: uuid.New(),
 		TenantID: p.TenantID(), OrderID: uuid.NewString(), ActorMembershipID: actor,
 		Lines: []command.ReserveLine{{ProductID: p.ID(), Quantity: 10}},
 	})

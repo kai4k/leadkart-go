@@ -617,8 +617,8 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 		t.Errorf("open inbox rows after the edit = %d, want %d", len(got), len(wantOpen))
 	}
 
-	// The receivables list the customers' opening bills, each aged by its due date on the business day,
-	// net of the opening difference (an advance) that covers part of them.
+	// The receivables list the customers' opening bills, each aged by its due date on the business day, whole: the
+	// opening difference (an advance) is credit to apply and covers no bill until it is applied (plan 2 Task 11).
 	offset := commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes
 	dayBefore := expiry.BusinessDay(time.Now(), offset)
 	listed := openingReceivables(t, f, admin)
@@ -640,7 +640,7 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 			t.Errorf("opening bill %s is not in the receivables", r.Members["source_key"])
 			continue
 		}
-		applied += got.CreditAppliedPaise
+		applied += got.AppliedInPaise
 		due := r.Members["due_date"]
 		dueOn, err := time.Parse(time.DateOnly, due)
 		if err != nil {
@@ -651,12 +651,12 @@ func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
 		if got.DueOn != due || got.Status != string(receivable.StatusOverdue) ||
 			(days != receivable.DaysPastDue(dueOn, dayBefore) && days != receivable.DaysPastDue(dueOn, dayAfter)) ||
 			got.Bucket != string(receivable.BucketOf(days)) || got.InvoiceNumber != r.Members["bill_number"] ||
-			got.OutstandingPaise != open-got.CreditAppliedPaise {
+			got.OutstandingPaise != open {
 			t.Errorf("opening bill %s = %+v, want due %s, overdue and aged on the business day", r.Members["source_key"], got, due)
 		}
 	}
-	if int64(len(listed)) != owed || credit <= 0 || applied != credit {
-		t.Errorf("the receivables list %d opening bills with %d paise of credit applied, want the %d the customers owe and %d",
+	if int64(len(listed)) != owed || credit <= 0 || applied != 0 {
+		t.Errorf("the receivables list %d opening bills with %d paise of credit applied, want the %d the customers owe and none applied (%d paise stand to apply)",
 			len(listed), applied, owed, credit)
 	}
 	fixTheGaps(t, f, admin, landed)

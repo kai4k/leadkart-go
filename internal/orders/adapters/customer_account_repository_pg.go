@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
@@ -45,6 +48,7 @@ var (
 	_ customeraccount.Repository     = (*CustomerAccountRepository)(nil)
 	_ customeraccount.ExposureReader = (*CustomerAccountRepository)(nil)
 	_ query.CustomerAccountLister    = (*CustomerAccountRepository)(nil)
+	_ command.MoneyLocker            = (*CustomerAccountRepository)(nil)
 )
 
 // runInTx joins the transaction on ctx (a second pooled connection taken while the caller holds one
@@ -113,7 +117,7 @@ func (r *CustomerAccountRepository) GetByID(ctx context.Context, tenantID tenant
 	return out, err
 }
 
-// UpdateByID takes the customer's credit lock, loads the account, runs fn and stores it with its history.
+// UpdateByID takes the customer's money lock, loads the account, runs fn and stores it with its history.
 func (r *CustomerAccountRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, leadID string, expectedVersion int64, fn func(*customeraccount.Account) (bool, error)) error {
 	tid, lid, err := parseAccountKey(tenantID, leadID)
 	if err != nil {
@@ -121,7 +125,7 @@ func (r *CustomerAccountRepository) UpdateByID(ctx context.Context, tenantID ten
 	}
 	run := func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		if err := lockCustomerCredit(ctx, q, tid, lid); err != nil {
+		if err := lockCustomerMoney(ctx, tx, tid, lid); err != nil {
 			return err
 		}
 		a, err := r.loadOrDefault(ctx, q, tenantID, tid, lid)
@@ -337,17 +341,20 @@ func (r *CustomerAccountRepository) ListIDsBySourceKeys(ctx context.Context, ten
 	return out, nil
 }
 
-func lockCustomerCredit(ctx context.Context, q *db.Queries, tid, lid uuid.UUID) error {
-	if err := q.LockCustomerAccount(ctx, db.LockCustomerAccountParams{TenantID: tid.String(), CustomerLeadID: lid.String()}); err != nil {
+// lockCustomerMoney takes the customer's money lock in tx and records it for the transaction ([moneyLocksOf]), so the
+// receivable refreshes of the same transaction know it is held without asking Postgres.
+func lockCustomerMoney(ctx context.Context, tx pgx.Tx, tid, lid uuid.UUID) error {
+	if err := db.New(tx).LockCustomerAccount(ctx, db.LockCustomerAccountParams{TenantID: tid.String(), CustomerLeadID: lid.String()}); err != nil {
 		return fmt.Errorf("customer account: lock: %w", err)
 	}
+	moneyLocksOf(tx).record(tenant.ID(tid.String()), lid.String())
 	return nil
 }
 
-// LockCredit takes the customer's credit lock for the rest of the transaction on ctx, so a confirm
-// reads the exposure and records its order without another confirm of the same customer slipping in
-// between. It must run inside a unit of work.
-func (r *CustomerAccountRepository) LockCredit(ctx context.Context, tenantID tenant.ID, leadID string) error {
+// LockMoney satisfies [command.MoneyLocker] and [customeraccount.ExposureReader]: the customer's money lock (P) for the
+// rest of the transaction on ctx ([ErrNoTx] outside one); a confirm takes it to read the exposure and record its order
+// without another writer of the customer's money slipping in between.
+func (r *CustomerAccountRepository) LockMoney(ctx context.Context, tenantID tenant.ID, leadID string) error {
 	tid, lid, err := parseAccountKey(tenantID, leadID)
 	if err != nil {
 		return err
@@ -356,7 +363,33 @@ func (r *CustomerAccountRepository) LockCredit(ctx context.Context, tenantID ten
 	if !ok {
 		return ErrNoTx
 	}
-	return lockCustomerCredit(ctx, r.q.WithTx(tx), tid, lid)
+	return lockCustomerMoney(ctx, tx, tid, lid)
+}
+
+// LockMoneyOfMany satisfies [command.MoneyLocker]: the money lock of each customer named, distinct, in ascending lead id
+// (the canonical text of the id), so two writers over the same customers queue instead of deadlocking.
+func (r *CustomerAccountRepository) LockMoneyOfMany(ctx context.Context, tenantID tenant.ID, leadIDs []string) error {
+	tx, ok := pg.TxFromContext(ctx)
+	if !ok {
+		return ErrNoTx
+	}
+	keys := make([]uuid.UUID, 0, len(leadIDs))
+	var tid uuid.UUID
+	for _, lead := range leadIDs {
+		t, lid, err := parseAccountKey(tenantID, lead)
+		if err != nil {
+			return err
+		}
+		tid = t
+		keys = append(keys, lid)
+	}
+	slices.SortFunc(keys, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	for _, lid := range slices.Compact(keys) {
+		if err := lockCustomerMoney(ctx, tx, tid, lid); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // customersFirstDue is the sort key before every real one: the first page of the customers list.
@@ -392,8 +425,9 @@ func (r *CustomerAccountRepository) ListAccounts(ctx context.Context, tenantID t
 		}
 		for _, x := range rows {
 			row := query.CustomerAccountRow{
-				CustomerLeadID: pgconv.UUIDFromPg(x.CustomerLeadID).String(), OutstandingPaise: x.OutstandingPaise, OverduePaise: x.OverduePaise,
-				TermsDays: termsFromPg(x.TermsDays), LimitPaise: x.LimitPaise, Hold: x.Hold, HoldReason: x.HoldReason, Version: x.Version,
+				CustomerLeadID: pgconv.UUIDFromPg(x.CustomerLeadID).String(), OutstandingPaise: x.OutstandingPaise, CreditToApplyPaise: x.CreditToApplyPaise,
+				OverduePaise: x.OverduePaise,
+				TermsDays:    termsFromPg(x.TermsDays), LimitPaise: x.LimitPaise, Hold: x.Hold, HoldReason: x.HoldReason, Version: x.Version,
 				SortDueOn: pgconv.TimeFromPgDate(x.SortDueOn),
 			}
 			if x.OldestDueOn.Valid {
@@ -407,7 +441,7 @@ func (r *CustomerAccountRepository) ListAccounts(ctx context.Context, tenantID t
 	return out, err
 }
 
-// Exposure reads what the customer owes or will owe.
+// Exposure reads what the customer owes or will owe and the credit to apply, in one statement (CustomerExposure).
 func (r *CustomerAccountRepository) Exposure(ctx context.Context, tenantID tenant.ID, leadID string, overdueBefore time.Time) (customeraccount.Exposure, error) {
 	tid, lid, err := parseAccountKey(tenantID, leadID)
 	if err != nil {
@@ -419,7 +453,8 @@ func (r *CustomerAccountRepository) Exposure(ctx context.Context, tenantID tenan
 		if qerr != nil {
 			return fmt.Errorf("customer account: exposure: %w", qerr)
 		}
-		out = customeraccount.Exposure{ReceivablePaise: row.ReceivablePaise, UnbilledPaise: row.UnbilledPaise, OverduePaise: row.OverduePaise}
+		out = customeraccount.Exposure{ReceivablePaise: row.ReceivablePaise, UnbilledPaise: row.UnbilledPaise, CreditToApplyPaise: row.CreditToApplyPaise,
+			OverduePaise: row.OverduePaise}
 		if row.OldestDueOn.Valid {
 			d := pgconv.TimeFromPgDate(row.OldestDueOn)
 			out.OldestDueOn = &d

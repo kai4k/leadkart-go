@@ -40,8 +40,8 @@ func invoicedOrder(t *testing.T, repo *ordertest.FakeRepository, tid tenant.ID, 
 		CreatedByMembershipID: actor, Now: now(), TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within,
 	})
 	require.NoError(t, err)
-	require.NoError(t, o.RecordTokenPayment(actor, now()))
-	require.NoError(t, o.Confirm(actor, now()))
+	require.NoError(t, o.RecordToken(order.TokenRef{Kind: order.TokenReceipt, ID: uuid.NewString()}, actor, now()))
+	require.NoError(t, o.Confirm(actor, now(), uuid.NewString()))
 	require.NoError(t, o.MarkPacked(actor, now()))
 	require.NoError(t, o.AttachInvoice("inv-1", actor, now()))
 	o.PullEvents()

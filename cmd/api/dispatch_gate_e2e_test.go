@@ -151,7 +151,7 @@ func TestE2E_Dispatch_ACancelledOrderKeepsItsInvoiceButIsNeverShipped(t *testing
 	tok := f.registerAndLogin(t, "dispcancel").AccessToken
 	orderID := invoicedOrderID(t, f, tok, "GATE-CANCEL")
 	orderPath := "/api/v1/orders/orders/" + orderID
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer withdrew"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "keep_as_advance"}); r.status != http.StatusOK {
 		t.Fatalf("cancel: %d %s", r.status, r.body)
 	}
 	mk := f.authedJSON(t, http.MethodPost, "/api/v1/dispatch/consignment-notes", tok, dispatchports.CreateConsignmentNoteRequest{

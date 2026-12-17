@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -40,10 +41,16 @@ var ErrInvalid = errors.New("order: invalid")
 // MaxCancellationReasonChars mirrors the CHECK on orders.orders.cancellation_reason.
 const MaxCancellationReasonChars = 1000
 
-// ErrTokenAlreadyRecorded is returned by [Order.RecordTokenPayment]'s callers
-// that must not record a second token receipt: the order is already past
-// quotation_approved because its token was taken. Map to HTTP 409.
+// ErrTokenAlreadyRecorded is returned by [Order.RecordToken] for a token_paid order whose token is other money: the
+// order is already past quotation_approved because its token was taken.
 var ErrTokenAlreadyRecorded = errors.New("order: token payment already recorded")
+
+// ErrCancelled is returned by [Order.RecordToken] for a cancelled order: it takes no token.
+var ErrCancelled = errors.New("order: the order is cancelled")
+
+// ErrNotAwaitingToken is returned by [Order.RecordToken] for an order past its token (confirmed or later) that never
+// took this one: its token was settled another way.
+var ErrNotAwaitingToken = errors.New("order: the order is not waiting for its token")
 
 // ErrInvalidTransition is returned for a mutator against a terminal state or an
 // illegal (cur, target) edge. Map to HTTP 409.
@@ -52,6 +59,21 @@ var ErrInvalidTransition = errors.New("order: invalid state transition")
 // ErrDispatchInProgress is returned by [Order.Cancel] while a dispatch attempt holds the order
 // (dispatching): the goods are being shipped. Map to HTTP 409 order_dispatch_in_progress.
 var ErrDispatchInProgress = errors.New("order: a dispatch is in progress")
+
+// ErrStockReleasePending is returned by [Order.Confirm] while the stock of the order's last return to quotation is not
+// released yet: Inventory has not answered the release ([Order.StockReleased]). Map to HTTP 409
+// order_stock_release_pending.
+var ErrStockReleasePending = errors.New("order: the stock of the order is still being released")
+
+// ErrTokenWithdrawn is a confirm of a token_paid order whose token money is gone: the money side took it away (a token
+// receipt cancelled, a cheque line returned after clearance) and the order's own step that follows has not run yet. Map
+// to HTTP 409 order_token_withdrawn.
+var ErrTokenWithdrawn = errors.New("order: the money that paid the token is gone")
+
+// ErrNotPacked is returned when an order that is not packed (and has no invoice) is invoiced: it was sent back to
+// quotation, or cancelled, after the pack that asked for the invoice. Map to HTTP 409 order_not_packed; the auto-invoice
+// acknowledges it.
+var ErrNotPacked = errors.New("order: the order is not packed")
 
 // ID is a UUIDv7.
 type ID string
@@ -91,6 +113,8 @@ type Order struct {
 	completedAt        *time.Time
 	cancelledAt        *time.Time
 	cancellationReason string
+	// cancelMoney is what the cancel did with the money on the order: the person's choice, "" when none was on it.
+	cancelMoney MoneyChoice
 
 	createdAt             time.Time
 	createdByMembershipID membership.ID
@@ -107,6 +131,16 @@ type Order struct {
 	creditOverrideBy     membership.ID
 	creditOverrideReason string
 	creditOverrideAt     *time.Time
+
+	// tokenRef is the money that paid the token (zero: no token yet, or one taken by hand).
+	tokenRef TokenRef
+
+	// reservationRequestID is the request the confirm asked Inventory to reserve the order's stock under ("" before a
+	// confirm, and after a return to quotation). stockReleaseRequestID is the release a return to quotation asked for,
+	// with when it asked; set until Inventory answers it ([Order.StockReleased]), and a confirm waits for it.
+	reservationRequestID    string
+	stockReleaseRequestID   string
+	stockReleaseRequestedAt *time.Time
 
 	events []Event
 }
@@ -241,24 +275,26 @@ func New(in NewInput) (*Order, error) {
 
 // Snapshot is the persistence DTO for [UnmarshalFromDB].
 type Snapshot struct {
-	ID                    ID
-	TenantID              tenant.ID
-	ApprovedQuotationID   quotation.ID
-	CustomerLeadID        quotation.CustomerLeadID
-	State                 State
-	ConfirmedItems        []quotation.LineItem
-	TaxBasis              quotation.TaxBasis
-	Totals                quotation.Totals
-	InvoiceID             string
-	ConsignmentNoteID     string
-	ConfirmedAt           *time.Time
-	PackedAt              *time.Time
-	InvoicedAt            *time.Time
-	DispatchedAt          *time.Time
-	DeliveredAt           *time.Time
-	CompletedAt           *time.Time
-	CancelledAt           *time.Time
-	CancellationReason    string
+	ID                  ID
+	TenantID            tenant.ID
+	ApprovedQuotationID quotation.ID
+	CustomerLeadID      quotation.CustomerLeadID
+	State               State
+	ConfirmedItems      []quotation.LineItem
+	TaxBasis            quotation.TaxBasis
+	Totals              quotation.Totals
+	InvoiceID           string
+	ConsignmentNoteID   string
+	ConfirmedAt         *time.Time
+	PackedAt            *time.Time
+	InvoicedAt          *time.Time
+	DispatchedAt        *time.Time
+	DeliveredAt         *time.Time
+	CompletedAt         *time.Time
+	CancelledAt         *time.Time
+	CancellationReason  string
+	// CancelMoney is the cancel's money choice, "" when none (not cancelled, or no money on the order).
+	CancelMoney           MoneyChoice
 	CreatedAt             time.Time
 	CreatedByMembershipID membership.ID
 	SellerMembershipID    membership.ID
@@ -267,6 +303,13 @@ type Snapshot struct {
 	CreditOverrideBy      membership.ID
 	CreditOverrideReason  string
 	CreditOverrideAt      *time.Time
+	// TokenRef is the money that paid the token, zero when there is none.
+	TokenRef TokenRef
+	// ReservationRequestID, StockReleaseRequestID and StockReleaseRequestedAt are the stock requests of the order ("" / nil
+	// for none).
+	ReservationRequestID    string
+	StockReleaseRequestID   string
+	StockReleaseRequestedAt *time.Time
 }
 
 // UnmarshalFromDB rehydrates the aggregate without re-validating. Adapter only.
@@ -292,6 +335,7 @@ func UnmarshalFromDB(s Snapshot) *Order {
 		completedAt:           s.CompletedAt,
 		cancelledAt:           s.CancelledAt,
 		cancellationReason:    s.CancellationReason,
+		cancelMoney:           s.CancelMoney,
 		createdAt:             s.CreatedAt,
 		createdByMembershipID: s.CreatedByMembershipID,
 		sellerMembershipID:    s.SellerMembershipID,
@@ -300,6 +344,11 @@ func UnmarshalFromDB(s Snapshot) *Order {
 		creditOverrideBy:      s.CreditOverrideBy,
 		creditOverrideReason:  s.CreditOverrideReason,
 		creditOverrideAt:      s.CreditOverrideAt,
+		tokenRef:              s.TokenRef,
+
+		reservationRequestID:    s.ReservationRequestID,
+		stockReleaseRequestID:   s.StockReleaseRequestID,
+		stockReleaseRequestedAt: s.StockReleaseRequestedAt,
 	}
 }
 
@@ -411,42 +460,53 @@ func (o *Order) CancellationReason() string { return o.cancellationReason }
 
 // ----- State transitions ----------------------------------------------------
 
-// RecordTokenPayment transitions quotation_approved → token_paid. Idempotent on self.
-func (o *Order) RecordTokenPayment(actor membership.ID, now time.Time) error {
-	return o.advance(StateTokenPaid, actor, now)
-}
-
-// ReopenToken takes a token payment back: token_paid → quotation_approved, when the cheque that paid
-// the token bounced after it cleared. Any other state is left alone (the order has moved on, or never
-// had the token) and false is returned.
-func (o *Order) ReopenToken(actor membership.ID, now time.Time) (bool, error) {
-	if o.state != StateTokenPaid {
-		return false, nil
+// Confirm transitions token_paid → confirmed, stamping confirmedAt and keeping reservationRequestID: the request
+// Inventory reserves the order's stock under (the confirming command mints it). Idempotent on self: a confirmed order
+// keeps its first request. While the stock of a return to quotation is still being released it is
+// [ErrStockReleasePending]: the reserve of this confirm must never meet the hold that release drains.
+func (o *Order) Confirm(actor membership.ID, now time.Time, reservationRequestID string) error {
+	if confirmed, err := o.confirmed(reservationRequestID); confirmed || err != nil {
+		return err
 	}
-	if actor == "" {
-		return false, fmt.Errorf("%w: actor required", ErrInvalid)
-	}
-	if now.IsZero() {
-		return false, fmt.Errorf("%w: now required", ErrInvalid)
-	}
-	o.state = StateQuotationApproved
-	o.recordEvent(AdvancedEvent{
-		OrderID: o.id, TenantID: o.tenantID, PriorState: StateTokenPaid, NewState: StateQuotationApproved,
-		TransitionedAt: now, TransitionedByMembership: actor,
-	})
-	return true, nil
-}
-
-// Confirm transitions token_paid → confirmed, stamping confirmedAt. Idempotent
-// on self. Downstream: subscribers to the emitted event reserve Inventory stock.
-func (o *Order) Confirm(actor membership.ID, now time.Time) error {
 	if err := o.advance(StateConfirmed, actor, now); err != nil {
 		return err
 	}
-	if o.confirmedAt == nil {
-		o.confirmedAt = &now
-	}
+	o.reservationRequestID, o.confirmedAt = reservationRequestID, &now // entered once per confirm: a return to quotation clears both
 	return nil
+}
+
+// confirmed decides a confirm before it moves the order: true when the order is confirmed already (a confirm again is a
+// no-op), [ErrStockReleasePending] while a return to quotation's release is not answered, [ErrInvalid] without a
+// reservation request.
+func (o *Order) confirmed(reservationRequestID string) (bool, error) {
+	if o.stockReleaseRequestID != "" {
+		return false, ErrStockReleasePending
+	}
+	if o.state != StateConfirmed && strings.TrimSpace(reservationRequestID) == "" {
+		return false, fmt.Errorf("%w: a confirm names its reservation request", ErrInvalid)
+	}
+	return o.state == StateConfirmed, nil
+}
+
+// ReservationRequestID is the request the order's stock was reserved under by its confirm ("" before a confirm, or
+// after a return to quotation released it).
+func (o *Order) ReservationRequestID() string { return o.reservationRequestID }
+
+// StockReleasePending is the release a return to quotation asked Inventory for, and when, while Inventory has not
+// answered it ("" and nil when none is waiting). A confirm waits for it (ADR 0086 §5: pending is visible).
+func (o *Order) StockReleasePending() (requestID string, since *time.Time) {
+	return o.stockReleaseRequestID, o.stockReleaseRequestedAt
+}
+
+// StockReleased takes Inventory's answer to the release requestID: when it is the release the order waits for, the
+// wait ends and a confirm may run again; any other answer (a stale one of an earlier return, or a redelivery) changes
+// nothing and false is returned.
+func (o *Order) StockReleased(requestID string) bool {
+	if requestID == "" || o.stockReleaseRequestID != requestID {
+		return false
+	}
+	o.stockReleaseRequestID, o.stockReleaseRequestedAt = "", nil
+	return true
 }
 
 // MarkPacked transitions confirmed → packed.
@@ -595,42 +655,69 @@ func (o *Order) MarkComplete(actor membership.ID, now time.Time) error {
 // Cancel transitions any non-terminal state → cancelled with reason. The
 // cancel-time state decides which compensation subscribers fire (ADR 0063 §4).
 // Idempotent on self.
-func (o *Order) Cancel(reason string, actor membership.ID, now time.Time) error {
+//
+// money is the person's choice for the money on the order ("" when none is on it; [CheckMoneyChoice] is the caller's
+// check against the money it measured) and is stored; refund is how a refunded order's money is paid back, never
+// order state: it travels in the [CancelledEvent] to the settlement. actor is the membership the order moves with (an
+// operator's session membership included); operatorPersonID is LeadKart's operator person when staff cancel inside the
+// company's operator scope, else "" (the settlement's author pair).
+func (o *Order) Cancel(reason string, money MoneyChoice, refund *RefundInstruction, actor membership.ID, operatorPersonID string, now time.Time) error {
 	if o.state == StateCancelled {
 		return nil
 	}
-	if o.state == StateDispatching {
-		return ErrDispatchInProgress
+	if err := o.CheckCancel(); err != nil {
+		return err
 	}
-	if o.state == StateComplete {
-		return fmt.Errorf("%w: cannot cancel completed order", ErrInvalidTransition)
-	}
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		return fmt.Errorf("%w: cancellation reason required", ErrInvalid)
-	}
-	if err := textlimit.Chars("reason", reason, MaxCancellationReasonChars); err != nil { // DB CHECK length() <= 1000
-		return fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-	if actor == "" {
-		return fmt.Errorf("%w: actor required", ErrInvalid)
-	}
-	if now.IsZero() {
-		return fmt.Errorf("%w: now required", ErrInvalid)
+	reason, err := cancelInput(reason, money, refund, actor, operatorPersonID, now)
+	if err != nil {
+		return err
 	}
 	priorState := o.state
 	o.state = StateCancelled
 	o.cancellationReason = reason
 	o.cancelledAt = &now
+	o.cancelMoney = money
 	o.recordEvent(CancelledEvent{
-		OrderID:               o.id,
-		TenantID:              o.tenantID,
-		PriorState:            priorState,
-		Reason:                reason,
-		CancelledAt:           now,
-		CancelledByMembership: actor,
+		OrderID:                     o.id,
+		TenantID:                    o.tenantID,
+		PriorState:                  priorState,
+		Reason:                      reason,
+		Money:                       money,
+		Refund:                      refund,
+		CancelledAt:                 now,
+		CancelledByMembership:       actor,
+		CancelledByOperatorPersonID: operatorPersonID,
 	})
 	return nil
+}
+
+// cancelInput checks a cancel's input and returns its reason trimmed: 1 to [MaxCancellationReasonChars] characters, a
+// money choice in the set or none, a refund instruction exactly with the choice to refund (its method and day named),
+// an actor, an operator person that is a uuid when given, and the moment.
+func cancelInput(reason string, money MoneyChoice, refund *RefundInstruction, actor membership.ID, operatorPersonID string, now time.Time) (string, error) {
+	reason, err := CheckCancellationReason(reason)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case money != "" && !money.IsValid():
+		return "", fmt.Errorf("%w: money choice %q", ErrInvalid, money)
+	case (refund != nil) != (money == MoneyRefund):
+		return "", fmt.Errorf("%w: a refund instruction goes with, and only with, the choice to refund", ErrInvalid)
+	case refund != nil:
+		if err := refund.check(); err != nil {
+			return "", err
+		}
+	}
+	if operatorPersonID != "" {
+		if err := fieldcheck.UUID(ErrInvalid, "operator_person_id", operatorPersonID); err != nil {
+			return "", err
+		}
+	}
+	if err := requireActorAndTime(actor, now); err != nil {
+		return "", err
+	}
+	return reason, nil
 }
 
 // advance is the shared transition primitive: validate (self-idempotent,
@@ -677,3 +764,29 @@ func (o *Order) PullEvents() []Event {
 }
 
 func (o *Order) recordEvent(e Event) { o.events = append(o.events, e) }
+
+// CheckCancel is the order's own refusal of a cancel, known before anything else is read: a dispatching order is
+// [ErrDispatchInProgress] (the dispatch must settle first), a complete one [ErrInvalidTransition]; any other state may
+// be cancelled (a cancelled one again is [Order.Cancel]'s no-op). It changes nothing.
+func (o *Order) CheckCancel() error {
+	switch o.state {
+	case StateDispatching:
+		return ErrDispatchInProgress
+	case StateComplete:
+		return fmt.Errorf("%w: cannot cancel completed order", ErrInvalidTransition)
+	}
+	return nil
+}
+
+// CheckCancellationReason is a cancel's reason, trimmed, or its refusal ([ErrInvalid]: empty, or past
+// [MaxCancellationReasonChars] characters, the DB CHECK). Pure: a writer runs it before it reads or locks anything.
+func CheckCancellationReason(reason string) (string, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return "", fmt.Errorf("%w: cancellation reason required", ErrInvalid)
+	}
+	if err := textlimit.Chars("reason", reason, MaxCancellationReasonChars); err != nil { // DB CHECK length() <= 1000
+		return "", fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	return reason, nil
+}

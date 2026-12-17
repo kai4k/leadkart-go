@@ -29,21 +29,25 @@ const (
 // CustomerAccountDto is a customer's credit account and the position the gate judges it by. A null
 // terms_days or limit_paise means the company default (the effective_* fields say what applies).
 type CustomerAccountDto struct {
-	CustomerLeadID      string  `json:"customer_lead_id"`
-	CustomerName        string  `json:"customer_name"`
-	TermsDays           *int    `json:"terms_days"`
-	EffectiveTermsDays  int     `json:"effective_terms_days"`
-	LimitPaise          *int64  `json:"limit_paise"`
-	EffectiveLimitPaise int64   `json:"effective_limit_paise"`
-	DefaultTermsDays    int     `json:"default_terms_days"`
-	DefaultLimitPaise   int64   `json:"default_limit_paise"`
-	Hold                string  `json:"hold"`
-	HoldReason          string  `json:"hold_reason"`
-	Version             int64   `json:"version"`
-	ExposurePaise       int64   `json:"exposure_paise"`
-	OverduePaise        int64   `json:"overdue_paise"`
-	OldestDueOn         *string `json:"oldest_due_on"`
-	State               string  `json:"state"`
+	CustomerLeadID      string `json:"customer_lead_id"`
+	CustomerName        string `json:"customer_name"`
+	TermsDays           *int   `json:"terms_days"`
+	EffectiveTermsDays  int    `json:"effective_terms_days"`
+	LimitPaise          *int64 `json:"limit_paise"`
+	EffectiveLimitPaise int64  `json:"effective_limit_paise"`
+	DefaultTermsDays    int    `json:"default_terms_days"`
+	DefaultLimitPaise   int64  `json:"default_limit_paise"`
+	Hold                string `json:"hold"`
+	HoldReason          string `json:"hold_reason"`
+	Version             int64  `json:"version"`
+	// ExposurePaise is what the limit is judged by: the open bills plus the orders confirmed but not yet owed on a bill,
+	// less CreditToApplyPaise (negative when the credit is more). The credit to apply also covers OverduePaise (the
+	// open bills past due, bill-wise) before the account reads overdue.
+	ExposurePaise      int64   `json:"exposure_paise"`
+	CreditToApplyPaise int64   `json:"credit_to_apply_paise"`
+	OverduePaise       int64   `json:"overdue_paise"`
+	OldestDueOn        *string `json:"oldest_due_on"`
+	State              string  `json:"state"`
 }
 
 // CustomerAccountRowDto is one row of GET /orders/customer-accounts: what the customer owes on open
@@ -51,9 +55,11 @@ type CustomerAccountDto struct {
 // open due date) and their account (a null terms_days / limit_paise = the company default; version 0 =
 // never set; hold auto|on|off). The credit state and the unbilled exposure are on the single read.
 type CustomerAccountRowDto struct {
-	CustomerLeadID      string  `json:"customer_lead_id"`
-	CustomerName        string  `json:"customer_name"`
+	CustomerLeadID string `json:"customer_lead_id"`
+	CustomerName   string `json:"customer_name"`
+	// OutstandingPaise is the net balance: open bills less the credit to apply (negative: in credit).
 	OutstandingPaise    int64   `json:"outstanding_paise"`
+	CreditToApplyPaise  int64   `json:"credit_to_apply_paise"`
 	OverduePaise        int64   `json:"overdue_paise"`
 	OldestDueOn         *string `json:"oldest_due_on"`
 	TermsDays           *int    `json:"terms_days"`
@@ -89,8 +95,9 @@ func customerAccountToDto(v query.CustomerAccountView) CustomerAccountDto {
 		CustomerLeadID: a.LeadID(), CustomerName: v.CustomerName, TermsDays: a.TermsDays(), EffectiveTermsDays: v.EffectiveTermsDays,
 		LimitPaise: a.LimitPaise(), EffectiveLimitPaise: v.EffectiveLimitPaise,
 		DefaultTermsDays: v.DefaultTermsDays, DefaultLimitPaise: v.DefaultLimitPaise, Hold: string(a.Hold()), HoldReason: a.HoldReason(),
-		Version: a.Version(), ExposurePaise: v.ExposurePaise, OverduePaise: v.OverduePaise, OldestDueOn: dateStr(v.OldestDueOn),
-		State: string(v.State),
+		Version: a.Version(), ExposurePaise: v.ExposurePaise, CreditToApplyPaise: v.CreditToApplyPaise, OverduePaise: v.OverduePaise,
+		OldestDueOn: dateStr(v.OldestDueOn),
+		State:       string(v.State),
 	}
 }
 
@@ -125,8 +132,9 @@ func handleListCustomerAccounts(log *slog.Logger, a app.Application) http.Handle
 		out := ListCustomerAccountsResponse{Items: make([]CustomerAccountRowDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, CustomerAccountRowDto{
-				CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, OutstandingPaise: v.OutstandingPaise, OverduePaise: v.OverduePaise,
-				OldestDueOn: dateStr(v.OldestDueOn), TermsDays: v.TermsDays, EffectiveTermsDays: v.EffectiveTermsDays,
+				CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, OutstandingPaise: v.OutstandingPaise, CreditToApplyPaise: v.CreditToApplyPaise,
+				OverduePaise: v.OverduePaise,
+				OldestDueOn:  dateStr(v.OldestDueOn), TermsDays: v.TermsDays, EffectiveTermsDays: v.EffectiveTermsDays,
 				LimitPaise: v.LimitPaise, EffectiveLimitPaise: v.EffectiveLimitPaise, Hold: v.Hold, HoldReason: v.HoldReason, Version: v.Version,
 			})
 		}
@@ -226,5 +234,42 @@ func handleSetCustomerAccount(log *slog.Logger, a app.Application) http.Handler 
 			Hidden:    func(err error) bool { return errors.Is(err, query.ErrCustomerAccountNotFound) },
 			WriteJSON: httpanswer.WriteJSON,
 		})
+	})
+}
+
+// handleGetCustomerCredits is GET /orders/customers/{customerLeadId}/credits (apply credit plan 2 T14): what stands to
+// the customer's credit, each credit oldest date first, and their sum: its receipts' money on account (not cancelled,
+// not pending or held for an order), its opening credits and its overpaid invoices. 400 invalid_id (the path-id rule) for
+// an id that is no UUID; 404 lead_not_found for a customer not there or outside the caller's lead scope (ADR 0075).
+func handleGetCustomerCredits(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, tid, ok := actorTenant(w, r)
+		if !ok {
+			return
+		}
+		lead, ok := httpanswer.PathID(w, r, "customerLeadId")
+		if !ok {
+			return
+		}
+		scope, err := orderScope(r.Context(), a)
+		if err != nil {
+			internal(w, log, r, "get customer credits: scope", err)
+			return
+		}
+		v, err := a.Queries.GetCustomerCredits.Handle(r.Context(), query.GetCustomerCreditsQuery{TenantID: tid, CustomerLeadID: lead, Scope: scope})
+		switch {
+		case errors.Is(err, query.ErrCustomerNotFound):
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
+			return
+		case err != nil:
+			internal(w, log, r, "get customer credits", err)
+			return
+		}
+		out := CustomerCreditsDto{CreditToApplyPaise: v.CreditToApplyPaise, Credits: make([]CustomerCreditDto, 0, len(v.Credits))}
+		for _, c := range v.Credits {
+			out.Credits = append(out.Credits, CustomerCreditDto{SourceKind: string(c.SourceKind), SourceID: c.SourceID, Number: c.Number,
+				Date: c.Date.Format(dateLayout), AvailablePaise: c.AvailablePaise})
+		}
+		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest"
 	"github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 )
 
@@ -48,15 +49,19 @@ var ErrSaleAboveMrp = errors.New("inventory: sale rate above the batch's printed
 // the true-hold model (ADR 0063 §4). OrderID is the opaque cross-module order
 // id used as the ledger source_reference.
 type ReserveOrderStockCommand struct {
-	TenantID          tenant.ID
-	OrderID           string
+	TenantID tenant.ID
+	OrderID  string
+	// RequestID is the confirm's reservation request (orders.order_confirmed.v1 reservation_request_id): the reserve is
+	// decided once per request in the request ledger. Required.
+	RequestID         uuid.UUID
 	ActorMembershipID membership.ID
 	Lines             []ReserveLine
 }
 
 // ReserveOrderStockResult reports the outcome. Reserved is true only when ALL
 // lines were fully reserved; AlreadyReserved signals an idempotent no-op (the
-// order was reserved by a prior delivery); Shortfalls is non-empty when stock
+// request was decided by a prior delivery); Voided is a request the order's return
+// to quotation decided first (refused order_reopened): nothing is reserved for it; Shortfalls is non-empty when stock
 // was insufficient (nothing reserved — a StockReservationFailedV1 was emitted).
 // When a short line has units in a batch without its number, an expiry or an MRP (an imported
 // batch, which FEFO never offers), Gap names that batch: the gap to fill for the
@@ -65,6 +70,7 @@ type ReserveOrderStockCommand struct {
 type ReserveOrderStockResult struct {
 	Reserved        bool
 	AlreadyReserved bool
+	Voided          bool
 	Shortfalls      []integrationevents.ReservationShortfall
 	Gap             *completeness.MissingError
 	GapUnknown      error
@@ -74,14 +80,15 @@ type ReserveOrderStockResult struct {
 // multi-line, single-tx: all reservations commit together or not at all, so a
 // partially-stocked order never half-reserves.
 //
-// arch-test:idempotency-via-reservation-ledger-precheck — CountReservationsForOrder
-// short-circuits a redelivery; the messaging Idempotency middleware is the
-// primary dedup, this is defence-in-depth.
+// arch-test:idempotency-via-dedup-ledger — the reserve is decided once per request id in inventory.stock_requests: a done
+// order_reservation row is written in the reserve's own transaction, before any batch moves, so a redelivery (or a
+// reserve the order's return to quotation voided first) finds the request decided and moves nothing.
 type ReserveOrderStockHandler struct {
 	uow           pg.UnitOfWork
 	batches       batch.Repository
 	movements     stockmovement.Repository
 	ledger        ReservationLedger
+	requests      stockrequest.Repository
 	enqueuer      OutboxEnqueuer
 	policy        PolicyReader
 	now           func() time.Time
@@ -89,19 +96,27 @@ type ReserveOrderStockHandler struct {
 }
 
 // NewReserveOrderStockHandler wires the handler. newMovementID is required
-// (TestArch_HandlersInjectIDFactory);.
-func NewReserveOrderStockHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, ledger ReservationLedger, enqueuer OutboxEnqueuer, policy PolicyReader, now func() time.Time, newMovementID func() stockmovement.ID) ReserveOrderStockHandler {
+// (TestArch_HandlersInjectIDFactory); requests is the request ledger the reserve is decided in.
+func NewReserveOrderStockHandler(uow pg.UnitOfWork, batches batch.Repository, movements stockmovement.Repository, ledger ReservationLedger, requests stockrequest.Repository, enqueuer OutboxEnqueuer, policy PolicyReader, now func() time.Time, newMovementID func() stockmovement.ID) ReserveOrderStockHandler {
 	if newMovementID == nil {
 		panic("command: NewReserveOrderStockHandler newMovementID required")
 	}
-	if now == nil {
-		panic("command: NewReserveOrderStockHandler now required")
+	if now == nil || requests == nil {
+		panic("command: NewReserveOrderStockHandler now and the request ledger required")
 	}
 	return ReserveOrderStockHandler{
-		uow: uow, batches: batches, movements: movements, ledger: ledger,
+		uow: uow, batches: batches, movements: movements, ledger: ledger, requests: requests,
 		enqueuer: enqueuer, policy: policy, now: now, newMovementID: newMovementID,
 	}
 }
+
+// emptyAnswer is the answer of an order reservation in the request ledger: a reservation sends no reply (a shortfall
+// is its only event, and writes no row), so its decision carries none.
+var emptyAnswer = []byte(`{}`)
+
+// errAlreadyDecided rolls back a reserve whose request another transaction decided first (a concurrent redelivery, or
+// the order's return to quotation voiding it).
+var errAlreadyDecided = errors.New("inventory: the reservation request was decided meanwhile")
 
 // allocation is one planned reservation: take Quantity from BatchID (of Product), for a line sold
 // at unitSalePaise.
@@ -123,14 +138,16 @@ func (h ReserveOrderStockHandler) Handle(ctx context.Context, cmd ReserveOrderSt
 	if len(cmd.Lines) == 0 {
 		return ReserveOrderStockResult{}, fmt.Errorf("%w: at least one line required", batch.ErrInvalid)
 	}
-
-	// Idempotency: a prior delivery already reserved this order → no-op.
-	count, err := h.ledger.CountReservationsForOrder(ctx, cmd.TenantID, cmd.OrderID)
-	if err != nil {
-		return ReserveOrderStockResult{}, fmt.Errorf("reserve order stock: idempotency probe: %w", err)
+	if cmd.RequestID == uuid.Nil {
+		// Every nil id would share one ledger row: a second order's reserve would find the first's decision.
+		return ReserveOrderStockResult{}, fmt.Errorf("%w: reservation request id required", batch.ErrInvalid)
 	}
-	if count > 0 {
-		return ReserveOrderStockResult{AlreadyReserved: true}, nil
+
+	// Idempotency: a request already decided (reserved by a prior delivery, or voided by the order's return to
+	// quotation) moves nothing. The ledger row is written again in the reserve's transaction, so a decision made
+	// between this probe and that transaction rolls the reserve back.
+	if decided, res, err := h.decided(ctx, cmd); decided || err != nil {
+		return res, err
 	}
 
 	now := h.now()
@@ -153,9 +170,28 @@ func (h ReserveOrderStockHandler) Handle(ctx context.Context, cmd ReserveOrderSt
 	}
 
 	if err := h.apply(ctx, cmd, plan, now, w.Today); err != nil {
+		if errors.Is(err, errAlreadyDecided) {
+			_, res, derr := h.decided(ctx, cmd)
+			return res, derr
+		}
 		return ReserveOrderStockResult{}, err
 	}
 	return ReserveOrderStockResult{Reserved: true}, nil
+}
+
+// decided reports whether the request is in the ledger already, with the result that answers it: reserved by a prior
+// delivery, or voided by the order's return to quotation.
+func (h ReserveOrderStockHandler) decided(ctx context.Context, cmd ReserveOrderStockCommand) (bool, ReserveOrderStockResult, error) {
+	prior, err := h.requests.GetByID(ctx, cmd.TenantID, stockrequest.ID(cmd.RequestID.String()))
+	switch {
+	case errors.Is(err, stockrequest.ErrNotFound):
+		return false, ReserveOrderStockResult{}, nil
+	case err != nil:
+		return false, ReserveOrderStockResult{}, fmt.Errorf("reserve order stock: read the request ledger: %w", err)
+	case prior.Outcome() == stockrequest.OutcomeRefused:
+		return true, ReserveOrderStockResult{Voided: true}, nil
+	}
+	return true, ReserveOrderStockResult{AlreadyReserved: true}, nil
 }
 
 // plan computes the FEFO allocation for every line. Reads (no lock) outside the
@@ -213,6 +249,20 @@ func (h ReserveOrderStockHandler) apply(ctx context.Context, cmd ReserveOrderSto
 	ref := cmd.OrderID
 	reason := truncateReason("order reservation: " + cmd.OrderID)
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		// The request is decided first, before any batch moves: its key is the request id, so a reserve decided
+		// meanwhile (a concurrent redelivery, or the reopen's void, which inserts the same key) conflicts here and the
+		// whole reserve rolls back.
+		row, err := stockrequest.NewDone(stockrequest.ID(cmd.RequestID.String()), cmd.TenantID, stockrequest.KindOrderReservation, cmd.OrderID,
+			emptyAnswer, cmd.ActorMembershipID, now)
+		if err != nil {
+			return fmt.Errorf("reserve order stock: %w", err)
+		}
+		if err := h.requests.Add(ctx, row); err != nil {
+			if errors.Is(err, stockrequest.ErrAlreadyDecided) {
+				return errAlreadyDecided
+			}
+			return fmt.Errorf("reserve order stock: record the decision: %w", err)
+		}
 		// The window is resolved AGAIN inside the transaction: the plan was made before it,
 		// and the business day or the company rule may have moved since (review S6). A batch
 		// that is no longer sellable is refused (the retry plans again and sees the shortfall).

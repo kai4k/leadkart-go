@@ -106,8 +106,19 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		   FROM orders.invoices i JOIN orders.orders x ON x.tenant_id = i.tenant_id AND x.id = i.order_id
 		   JOIN perf_products pr ON pr.rn = 1 + (x.number_seq % 300)
 		   WHERE i.tenant_id = $1::uuid`,
-		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id)
-		   SELECT gen_random_uuid(), $1::uuid, x.id, 'full', 'upi', x.grand_total_paise, x.completed_at, x.completed_at, $2::uuid
+		// a completed order's money came by a cheque that cleared the day it completed (a full payment is a cheque
+		// clearance's line since the hand full payment retired, plan 2 Task 13): the cheque, then its line
+		`INSERT INTO orders.cheques (id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawer_name, amount_paise, cheque_date,
+		        received_on, state, deposited_on, cleared_on, created_by_membership_id, recorded_at, updated_at)
+		   SELECT md5('perfchq' || x.id::text)::uuid, $1::uuid, x.customer_lead_id, lpad((x.number_seq % 1000000)::text, 6, '0'), 'HDFC Bank',
+		          'hdfc bank', 'Perf Drawer', x.grand_total_paise, x.completed_at::date, x.completed_at::date, 'cleared', x.completed_at::date,
+		          x.completed_at::date, $2::uuid, x.completed_at, x.completed_at
+		   FROM orders.orders x WHERE x.tenant_id = $1::uuid AND x.state = 'complete' AND x.completed_at IS NOT NULL
+		   AND (extract(epoch FROM x.created_at)::bigint / 1500) % 7 <> 0`,
+		`INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id,
+		        cheque_id, cheque_presentation, customer_lead_id)
+		   SELECT gen_random_uuid(), $1::uuid, x.id, 'full', 'cheque', x.grand_total_paise, x.completed_at, x.completed_at, $2::uuid,
+		          md5('perfchq' || x.id::text)::uuid, 1, x.customer_lead_id
 		   FROM orders.orders x WHERE x.tenant_id = $1::uuid AND x.state = 'complete' AND x.completed_at IS NOT NULL
 		   AND (extract(epoch FROM x.created_at)::bigint / 1500) % 7 <> 0`,
 		`INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise, credited_paise, outstanding_paise, created_by_membership_id, due_on)
@@ -116,11 +127,11 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		   FROM orders.invoices i JOIN orders.orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
 		   LEFT JOIN orders.payments p ON p.tenant_id = i.tenant_id AND p.order_id = i.order_id
 		   WHERE i.tenant_id = $1::uuid`,
-		`INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, docket_number, box_count, weight_grams, expected_delivery_at, dispatched_at, created_at, created_by_membership_id)
+		`INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, docket_number, box_count, weight_grams, expected_delivery_at, dispatched_at, created_at, created_by_membership_id, packed_at)
 		   SELECT gen_random_uuid(), $1::uuid, x.id, x.customer_lead_id,
 		          CASE x.state WHEN 'complete' THEN 'delivered' WHEN 'dispatched' THEN 'in_transit' WHEN 'packed' THEN 'pending' ELSE 'delivered' END,
 		          'Speedline Cargo', 'CN-' || row_number() OVER (ORDER BY x.created_at), 3, 1000,
-		          x.created_at + interval '5 days', CASE WHEN x.state <> 'packed' THEN x.created_at + interval '1 day' END, x.created_at + interval '2 hours', $2::uuid
+		          x.created_at + interval '5 days', CASE WHEN x.state <> 'packed' THEN x.created_at + interval '1 day' END, x.created_at + interval '2 hours', $2::uuid, x.created_at + interval '2 hours'
 		   FROM orders.orders x
 		   WHERE x.tenant_id = $1::uuid AND x.state IN ('dispatched', 'packed') OR (x.tenant_id = $1::uuid AND x.state = 'complete' AND (extract(epoch FROM x.created_at)::bigint / 1500) % 4 = 0)`,
 		`INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, created_by_membership_id, type, state, due_at, notes, sent_at, marked_sent_by_membership_id, created_at)
@@ -143,7 +154,7 @@ func seedPerfCompany(t *testing.T, f e2eFixture, tenantID, membershipID string) 
 		return nil
 	})
 	require.NoError(t, err)
-	analyzeAsOwner(t, f, "orders.orders", "orders.invoices", "orders.payments", "orders.receivables", "orders.sales_ledger", "dispatch.consignment_notes",
+	analyzeAsOwner(t, f, "orders.orders", "orders.invoices", "orders.cheques", "orders.payments", "orders.receivables", "orders.sales_ledger", "dispatch.consignment_notes",
 		"inventory.batches", "inventory.products", "crm.reminders", "crm.crm_leads")
 }
 
@@ -198,7 +209,10 @@ func logFactTimings(t *testing.T, f e2eFixture, tenantID, membershipID string) {
 			_, err := orders.SalesBySeller(t.Context(), tid, all, commercepolicy.TargetsBilled, month, nextMonth, 5)
 			return err
 		},
-		"orders.RecentPayments": func() error { _, err := orders.RecentPayments(t.Context(), tid, all, 6); return err },
+		"orders.RecentPayments": func() error {
+			_, err := orders.RecentPayments(t.Context(), tid, all, 6, commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes)
+			return err
+		},
 		"dispatch.State": func() error {
 			_, err := dispatch.State(t.Context(), tid, all, now, now.AddDate(0, 0, -1), 8, 3)
 			return err

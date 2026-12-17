@@ -3,6 +3,7 @@ package command_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -19,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment/paymenttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt/receipttest"
 )
 
 // fakeRules is the company's credit rules, fixed.
@@ -44,7 +46,7 @@ func std30() command.StandardTermsReader {
 
 // confirmWithoutCredit is the confirm handler of a company with no credit rules (the gate off).
 func confirmWithoutCredit(uow fakeUoW, orders order.Repository, enq command.OutboxEnqueuer) command.ConfirmOrderHandler {
-	return command.NewConfirmOrderHandler(uow, orders, quotationtest.NewFakeRepository(), paymenttest.NewFakeRepository(), enq, customeraccounttest.NewFakeRepository(), customeraccounttest.NewFakeExposure(), creditOff(), now)
+	return command.NewConfirmOrderHandler(uow, orders, quotationtest.NewFakeRepository(), paymenttest.NewFakeRepository(), receipttest.NewFakeRepository(), liveTokens{}, enq, customeraccounttest.NewFakeRepository(), customeraccounttest.NewFakeExposure(), creditOff(), now, uuid.NewString)
 }
 
 // tokenPaid drives quote → approve → token and returns the order of a fresh customer; its grand
@@ -60,22 +62,22 @@ type paidOrder struct {
 	orders   *ordertest.FakeRepository
 	quotes   *quotationtest.FakeRepository
 	payments *paymenttest.FakeRepository
+	receipts *receipttest.FakeRepository
 	tid      tenant.ID
 	orderID  order.ID
 	actor    membership.ID
 	lead     string
 }
 
-// tokenPaidQuoted is [tokenPaid] for a quotation that asked for the given credit terms (a 25,000 paise
-// token is paid).
+// tokenPaidQuoted is [tokenPaid] for a quotation that asked for the given credit terms (the order took a receipt's
+// token).
 func tokenPaidQuoted(t *testing.T, terms *int) paidOrder {
 	t.Helper()
 	p := paidOrder{
-		orders: ordertest.NewFakeRepository(), quotes: quotationtest.NewFakeRepository(), payments: paymenttest.NewFakeRepository(),
+		orders: ordertest.NewFakeRepository(), quotes: quotationtest.NewFakeRepository(), payments: paymenttest.NewFakeRepository(), receipts: receipttest.NewFakeRepository(),
 		tid: tenant.ID(uuid.NewString()), actor: membership.ID(uuid.NewString()), lead: uuid.NewString(),
 	}
 	ctx := t.Context()
-	uow := fakeUoW{}
 	numbers := documentnumbertest.NewFakeAllocator()
 	quoteID, err := newCreateQuote(p.quotes, numbers).Handle(ctx, command.CreateQuotationCommand{
 		TenantID: p.tid, CustomerLeadID: p.lead, Items: []command.QuotationLine{sampleItem()}, CreatedByMembershipID: p.actor, CreditTermsDays: terms,
@@ -86,9 +88,7 @@ func tokenPaidQuoted(t *testing.T, terms *int) paidOrder {
 		TenantID: p.tid, QuotationID: quoteID, ApprovedByMembership: p.actor,
 	})
 	require.NoError(t, err)
-	require.NoError(t, command.NewRecordTokenPaymentHandler(uow, p.orders, p.payments, now, payID).Handle(ctx, command.RecordTokenPaymentCommand{
-		TenantID: p.tid, OrderID: appr.OrderID, Method: "upi", AmountPaise: 25000, RecordedByMembership: p.actor,
-	}))
+	heldToken(t, p.orders, p.receipts, p.tid, appr.OrderID, p.actor, 25_000)
 	p.orderID = appr.OrderID
 	return p
 }
@@ -97,7 +97,6 @@ func ptr[T any](v T) *T { return &v }
 
 func TestConfirmOrder_CreditGate(t *testing.T) {
 	t.Parallel()
-	overdue := now().AddDate(0, 0, -10)
 	tests := []struct {
 		name       string
 		rules      fakeRules
@@ -110,6 +109,7 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 		wantErr    error
 		wantTerms  int
 		wantByOver bool
+		wantCredit int64 // the credit to apply the hold answers
 	}{
 		{name: "credit off confirms", rules: creditOff(), exposure: customeraccount.Exposure{ReceivablePaise: 1 << 40}, wantTerms: 30},
 		{name: "within the limit", rules: creditOn(1_000_000, "block"), exposure: customeraccount.Exposure{ReceivablePaise: 100}, wantTerms: 30},
@@ -131,8 +131,23 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 			wantHold: []customeraccount.Reason{customeraccount.ReasonOverLimit},
 		},
 		{
-			name: "overdue holds", rules: creditOn(0, "block"), exposure: customeraccount.Exposure{ReceivablePaise: 10, OldestDueOn: &overdue},
+			name: "overdue holds", rules: creditOn(0, "block"), exposure: customeraccount.Exposure{ReceivablePaise: 10, OverduePaise: 10},
 			wantHold: []customeraccount.Reason{customeraccount.ReasonOverdue},
+		},
+		{
+			// plan 2 Task 12: the credit to apply covers the overdue part; the hold is only for what is overdue beyond it
+			name: "overdue covered by the credit to apply confirms", rules: creditOn(0, "block"),
+			exposure: customeraccount.Exposure{ReceivablePaise: 10, OverduePaise: 10, CreditToApplyPaise: 10}, wantTerms: 30,
+		},
+		{
+			name: "overdue beyond the credit to apply holds and answers the credit", rules: creditOn(0, "block"),
+			exposure: customeraccount.Exposure{ReceivablePaise: 10, OverduePaise: 10, CreditToApplyPaise: 9},
+			wantHold: []customeraccount.Reason{customeraccount.ReasonOverdue}, wantCredit: 9,
+		},
+		{
+			// the limit is judged net: 90,000 owed less 30,000 of credit plus the 69,500 still unpaid of the order is 129,500
+			name: "the limit is judged net of the credit to apply", rules: creditOn(129_500, "block"),
+			exposure: customeraccount.Exposure{ReceivablePaise: 90_000, CreditToApplyPaise: 30_000}, wantTerms: 30,
 		},
 		{
 			name: "warn mode confirms with warnings", rules: creditOn(100_000, "warn"), exposure: customeraccount.Exposure{ReceivablePaise: 50_000},
@@ -199,7 +214,7 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 			exposure := customeraccounttest.NewFakeExposure()
 			exposure.ByLead[lead] = tc.exposure
 			enq := &fakeEnqueuer{}
-			h := command.NewConfirmOrderHandler(fakeUoW{}, orders, quotes, p.payments, enq, accounts, exposure, tc.rules, now)
+			h := command.NewConfirmOrderHandler(fakeUoW{}, orders, quotes, p.payments, p.receipts, liveTokens{}, enq, accounts, exposure, tc.rules, now, uuid.NewString)
 			cmd := command.ConfirmOrderCommand{TenantID: tid, OrderID: orderID, ConfirmedByMembership: actor}
 			if tc.cmd != nil {
 				tc.cmd(&cmd)
@@ -215,6 +230,7 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 				var hold *command.CreditHoldError
 				require.ErrorAs(t, err, &hold)
 				require.Equal(t, tc.wantHold, hold.Reasons)
+				require.Equal(t, tc.wantCredit, hold.CreditToApplyPaise)
 				require.Equal(t, order.StateTokenPaid, o.State(), "a held confirm changes nothing")
 				require.Empty(t, enq.events, "and publishes nothing")
 			default:
@@ -226,16 +242,31 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 				_, reason, at := o.CreditOverride()
 				require.Equal(t, tc.wantByOver, reason != "" && at != nil)
 			}
-			require.Contains(t, exposure.Locked, lead, "the customer's credit lock is taken before the position is read")
+			require.Contains(t, exposure.Locked, lead, "the customer's money lock is taken before the position is read")
 		})
 	}
+}
+
+// The overdue part is asked for at the company's business day less its overdue grace days (plan 2 Task 12): the clock
+// reads 2026-06-01 12:00 UTC, which is 2026-06-02 at a company 14 hours east, and 3 grace days put the cutoff on 2026-05-30.
+func TestConfirmOrder_CreditGateAsksTheOverdueAtTheBusinessDayLessGrace(t *testing.T) {
+	t.Parallel()
+	p := tokenPaidQuoted(t, nil)
+	rules := creditOn(0, "block")
+	rules.rules.OverdueGraceDays, rules.rules.OffsetMinutes = 3, 14*60
+	exposure := customeraccounttest.NewFakeExposure()
+	h := command.NewConfirmOrderHandler(fakeUoW{}, p.orders, p.quotes, p.payments, p.receipts, liveTokens{}, &fakeEnqueuer{},
+		customeraccounttest.NewFakeRepository(), exposure, rules, now, uuid.NewString)
+	_, err := h.Handle(t.Context(), command.ConfirmOrderCommand{TenantID: p.tid, OrderID: p.orderID, ConfirmedByMembership: p.actor})
+	require.NoError(t, err)
+	require.Equal(t, []time.Time{time.Date(2026, 5, 30, 0, 0, 0, 0, time.UTC)}, exposure.OverdueBefore)
 }
 
 func TestConfirmOrder_AnAlreadyConfirmedOrderIsNotJudgedAgain(t *testing.T) {
 	t.Parallel()
 	orders, tid, orderID, actor, lead := tokenPaid(t)
 	exposure := customeraccounttest.NewFakeExposure()
-	h := command.NewConfirmOrderHandler(fakeUoW{}, orders, quotationtest.NewFakeRepository(), paymenttest.NewFakeRepository(), &fakeEnqueuer{}, customeraccounttest.NewFakeRepository(), exposure, creditOn(10_000_000, "block"), now)
+	h := command.NewConfirmOrderHandler(fakeUoW{}, orders, quotationtest.NewFakeRepository(), paymenttest.NewFakeRepository(), receipttest.NewFakeRepository(), liveTokens{}, &fakeEnqueuer{}, customeraccounttest.NewFakeRepository(), exposure, creditOn(10_000_000, "block"), now, uuid.NewString)
 	_, err := h.Handle(t.Context(), command.ConfirmOrderCommand{TenantID: tid, OrderID: orderID, ConfirmedByMembership: actor})
 	require.NoError(t, err)
 	exposure.ByLead[lead] = customeraccount.Exposure{ReceivablePaise: 1 << 40}

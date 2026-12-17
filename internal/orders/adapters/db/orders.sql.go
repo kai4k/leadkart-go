@@ -19,7 +19,9 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
-       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+       token_receipt_id, token_payment_id,
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money
 FROM   orders.orders
 WHERE  id = $1
 `
@@ -62,6 +64,12 @@ func (q *Queries) GetOrderByID(ctx context.Context, id pgtype.UUID) (OrdersOrder
 		&i.SgstPaise,
 		&i.IgstPaise,
 		&i.RoundOffPaise,
+		&i.TokenReceiptID,
+		&i.TokenPaymentID,
+		&i.ReservationRequestID,
+		&i.StockReleaseRequestID,
+		&i.StockReleaseRequestedAt,
+		&i.CancelMoney,
 	)
 	return i, err
 }
@@ -74,14 +82,18 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
-       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+       token_receipt_id, token_payment_id,
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money
 FROM   orders.orders
 WHERE  id = $1
-FOR UPDATE
+FOR NO KEY UPDATE
 `
 
-// Row-locks the order for the UpdateFn transaction so concurrent lifecycle
-// transitions serialise.
+// Row-locks the order (O) for the UpdateFn transaction so concurrent lifecycle transitions serialise. FOR NO KEY
+// UPDATE (plan 2 Task 3, rule R3): it conflicts with itself, never with the KEY SHARE lock a money row's foreign key
+// takes on its order, so a money write holding the customer's money lock never waits for an order. UpdateOrder writes
+// no column of a unique index, so the update keeps the weaker lock.
 func (q *Queries) GetOrderByIDForUpdate(ctx context.Context, id pgtype.UUID) (OrdersOrder, error) {
 	row := q.db.QueryRow(ctx, getOrderByIDForUpdate, id)
 	var i OrdersOrder
@@ -120,6 +132,12 @@ func (q *Queries) GetOrderByIDForUpdate(ctx context.Context, id pgtype.UUID) (Or
 		&i.SgstPaise,
 		&i.IgstPaise,
 		&i.RoundOffPaise,
+		&i.TokenReceiptID,
+		&i.TokenPaymentID,
+		&i.ReservationRequestID,
+		&i.StockReleaseRequestID,
+		&i.StockReleaseRequestedAt,
+		&i.CancelMoney,
 	)
 	return i, err
 }
@@ -132,7 +150,9 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
-       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+       token_receipt_id, token_payment_id,
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    id = ANY($2::uuid[])
@@ -189,6 +209,12 @@ func (q *Queries) GetOrdersByIDs(ctx context.Context, arg GetOrdersByIDsParams) 
 			&i.SgstPaise,
 			&i.IgstPaise,
 			&i.RoundOffPaise,
+			&i.TokenReceiptID,
+			&i.TokenPaymentID,
+			&i.ReservationRequestID,
+			&i.StockReleaseRequestID,
+			&i.StockReleaseRequestedAt,
+			&i.CancelMoney,
 		); err != nil {
 			return nil, err
 		}
@@ -345,7 +371,9 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        completed_at, cancelled_at, cancellation_reason,
        created_at, created_by_membership_id, number_seq, seller_membership_id,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
-       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+       token_receipt_id, token_payment_id,
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
@@ -434,6 +462,12 @@ func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) 
 			&i.SgstPaise,
 			&i.IgstPaise,
 			&i.RoundOffPaise,
+			&i.TokenReceiptID,
+			&i.TokenPaymentID,
+			&i.ReservationRequestID,
+			&i.StockReleaseRequestID,
+			&i.StockReleaseRequestedAt,
+			&i.CancelMoney,
 		); err != nil {
 			return nil, err
 		}
@@ -495,7 +529,13 @@ UPDATE orders.orders SET
     credit_terms_days   = $13,
     credit_override_by_membership_id = $14,
     credit_override_reason = $15,
-    credit_override_at  = $16
+    credit_override_at  = $16,
+    token_receipt_id    = $17,
+    token_payment_id    = $18,
+    reservation_request_id     = $19,
+    stock_release_request_id   = $20,
+    stock_release_requested_at = $21,
+    cancel_money               = $22
 WHERE id = $1
 `
 
@@ -516,6 +556,12 @@ type UpdateOrderParams struct {
 	CreditOverrideByMembershipID pgtype.UUID
 	CreditOverrideReason         *string
 	CreditOverrideAt             pgtype.Timestamptz
+	TokenReceiptID               pgtype.UUID
+	TokenPaymentID               pgtype.UUID
+	ReservationRequestID         pgtype.UUID
+	StockReleaseRequestID        pgtype.UUID
+	StockReleaseRequestedAt      pgtype.Timestamptz
+	CancelMoney                  *string
 }
 
 // Persists the mutable lifecycle columns. Confirmed items + money totals +
@@ -538,6 +584,12 @@ func (q *Queries) UpdateOrder(ctx context.Context, arg UpdateOrderParams) error 
 		arg.CreditOverrideByMembershipID,
 		arg.CreditOverrideReason,
 		arg.CreditOverrideAt,
+		arg.TokenReceiptID,
+		arg.TokenPaymentID,
+		arg.ReservationRequestID,
+		arg.StockReleaseRequestID,
+		arg.StockReleaseRequestedAt,
+		arg.CancelMoney,
 	)
 	return err
 }
