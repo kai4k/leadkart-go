@@ -84,17 +84,17 @@ func (f *FakeRepository) ListPending(_ context.Context, tenantID tenant.ID, appr
 	return f.page(func(r *emailchange.Request) bool {
 		anyApprover := approver == "" && tenantID.IsZero()
 		return visible(tenantID, r) && r.State() == emailchange.StatePending && (anyApprover || r.Approver() == approver)
-	}, false, pageSize, cursor), nil
+	}, false, pageSize, cursor)
 }
 
 // ListByRequester satisfies [emailchange.Repository]: newest first.
 func (f *FakeRepository) ListByRequester(_ context.Context, tenantID tenant.ID, requester membership.ID, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error) {
 	return f.page(func(r *emailchange.Request) bool {
 		return visible(tenantID, r) && r.RequesterMembershipID() == requester
-	}, true, pageSize, cursor), nil
+	}, true, pageSize, cursor)
 }
 
-func (f *FakeRepository) page(keep func(*emailchange.Request) bool, newestFirst bool, pageSize int, cursor pagination.Cursor) pagination.Page[*emailchange.Request] {
+func (f *FakeRepository) page(keep func(*emailchange.Request) bool, newestFirst bool, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error) {
 	var all []*emailchange.Request
 	for _, r := range f.requests {
 		if keep(r) {

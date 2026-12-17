@@ -55,12 +55,16 @@ type Page[T any] struct { // arch-test:bare-any-generic — pure container; T ne
 // pre-launch there is no compatibility shim, the web restarts the list from its first page.
 const CursorVersion uint8 = 2
 
-// maxTextValue is the longest text sort value a cursor may carry, in bytes. The longest stored text key
-// is a lead's contact_name_key, lower(contact_name) of at most 200 characters (its CHECK): at most 800
-// bytes of UTF-8 (4 a character at worst; 600 in Devanagari). 1024 leaves headroom, so a page that
-// ends on the longest name still hands on a cursor the next request takes. A text key sorted by a
-// later list over a longer column raises this with it.
-const maxTextValue = 1024
+// MaxCursorText is the longest text sort value a cursor carries, in bytes: [Encode] refuses a longer
+// one ([ErrCursorTooLong], a server fault) and [DecodeFor] refuses one too ([ErrInvalidCursor]), so
+// the API never mints a cursor it would refuse.
+//
+// What bounds it: 4 bytes (UTF-8 at worst) × the longest text sort-key value, plus headroom. The
+// longest stored text key is a lead's contact_name_key, lower(contact_name) of at most 200 characters
+// (its CHECK): at most 800 bytes (600 in Devanagari). The JSON envelope (version, key, id) and
+// base64 come on top of the value and are not counted here. A list that sorts by a longer text
+// column raises this with it; its reader's tests fail at Encode first.
+const MaxCursorText = 1024
 
 // Cursor is the typed payload encoded into the opaque base64 token.
 //
@@ -116,6 +120,11 @@ func (k ValueKind) IsNullable() bool { return k&nullableBit != 0 }
 
 func (k ValueKind) base() ValueKind { return k &^ nullableBit }
 
+// ErrCursorTooLong is [Encode] refusing a cursor whose text value is over [MaxCursorText]: a server
+// fault (the list sorts by a text longer than the cap allows), answered as a 500, never as the
+// client's 400 invalid_cursor.
+var ErrCursorTooLong = errors.New("pagination: cursor text over the cap")
+
 // ErrInvalidCursor surfaces when a client supplies a cursor this API did not issue for the list and
 // sort it is replayed against. HTTP handlers map it to 400 invalid_cursor.
 var ErrInvalidCursor = errors.New("pagination: invalid cursor")
@@ -123,20 +132,21 @@ var ErrInvalidCursor = errors.New("pagination: invalid cursor")
 // Encode serialises a Cursor as a URL-safe base64 string, stamped with [CursorVersion].
 //
 // Empty / zero cursor returns "" — used to signal "first page" or
-// "this is the last page" depending on direction.
-func Encode(c Cursor) string {
+// "this is the last page" depending on direction. A text value over [MaxCursorText] is
+// [ErrCursorTooLong]: the API never mints a cursor [DecodeFor] would refuse.
+func Encode(c Cursor) (string, error) {
 	if c.isZero() {
-		return ""
+		return "", nil
+	}
+	if c.Text != nil && len(*c.Text) > MaxCursorText {
+		return "", fmt.Errorf("%w: %d bytes, the cap is %d", ErrCursorTooLong, len(*c.Text), MaxCursorText)
 	}
 	c.V = CursorVersion
 	raw, err := json.Marshal(c)
 	if err != nil {
-		// Defensive: a marshal error here would mean the struct
-		// definition itself is invalid, not user input. Crash-fast
-		// over silent corruption.
-		panic(fmt.Sprintf("pagination: encode cursor: %v", err))
+		return "", fmt.Errorf("pagination: encode cursor: %w", err)
 	}
-	return base64.RawURLEncoding.EncodeToString(raw)
+	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
 // DecodeFor parses a cursor issued for the sort key ("<key>:<dir>", "" for a fixed order) whose
@@ -203,8 +213,8 @@ func decode(s, key string, kind ValueKind, validID func(string) bool) (Cursor, e
 		return Cursor{}, fmt.Errorf("%w: a sort value without an id", ErrInvalidCursor)
 	case !validID(c.ID):
 		return Cursor{}, fmt.Errorf("%w: id", ErrInvalidCursor)
-	case c.Text != nil && len(*c.Text) > maxTextValue:
-		return Cursor{}, fmt.Errorf("%w: text value over %d bytes", ErrInvalidCursor, maxTextValue)
+	case c.Text != nil && len(*c.Text) > MaxCursorText:
+		return Cursor{}, fmt.Errorf("%w: text value over %d bytes", ErrInvalidCursor, MaxCursorText)
 	}
 	if err := checkValues(&c, kind, key == ""); err != nil {
 		return Cursor{}, fmt.Errorf("%w: %w", ErrInvalidCursor, err)
@@ -354,22 +364,19 @@ func ParsePageSize(raw string) (int, error) {
 // specific; usually `func(u UserDto) Cursor { return Cursor{u.JoinedAt, u.ID} }`.
 //
 // The slice argument may be mutated (peek row dropped); callers
-// should treat it as consumed.
-func BuildPage[T any](items []T, pageSize int, cursorFn func(T) Cursor) Page[T] { // arch-test:bare-any-generic — pure container builder.
+// should treat it as consumed. An [Encode] error (ErrCursorTooLong) is
+// handed on for the handler to log and answer 500: never a page whose
+// cursor the next request would refuse.
+func BuildPage[T any](items []T, pageSize int, cursorFn func(T) Cursor) (Page[T], error) { // arch-test:bare-any-generic — pure container builder.
 	if pageSize <= 0 {
 		pageSize = DefaultPageSize // defensive: never index items[-1] for a caller that forgot ClampPageSize
 	}
-	if len(items) > pageSize {
-		last := items[pageSize-1]
-		return Page[T]{
-			Items:      items[:pageSize],
-			HasMore:    true,
-			NextCursor: Encode(cursorFn(last)),
-		}
+	if len(items) <= pageSize {
+		return Page[T]{Items: items}, nil
 	}
-	return Page[T]{
-		Items:      items,
-		HasMore:    false,
-		NextCursor: "",
+	next, err := Encode(cursorFn(items[pageSize-1]))
+	if err != nil {
+		return Page[T]{}, err
 	}
+	return Page[T]{Items: items[:pageSize], HasMore: true, NextCursor: next}, nil
 }

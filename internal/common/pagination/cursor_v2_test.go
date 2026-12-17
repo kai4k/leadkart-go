@@ -21,7 +21,7 @@ func rawToken(raw string) string { return base64.RawURLEncoding.EncodeToString([
 // Every cursor Go issues names its version, so a cursor from before the deploy is told apart.
 func TestEncode_WritesVersionTwo(t *testing.T) {
 	t.Parallel()
-	token := pagination.Encode(pagination.Cursor{Key: "name:asc", Text: ptr("asha"), ID: cursorID})
+	token := encode(t, pagination.Cursor{Key: "name:asc", Text: ptr("asha"), ID: cursorID})
 	raw, err := base64.RawURLEncoding.DecodeString(token)
 	if err != nil {
 		t.Fatalf("base64: %v", err)
@@ -33,7 +33,7 @@ func TestEncode_WritesVersionTwo(t *testing.T) {
 	if m["v"] != float64(2) || pagination.CursorVersion != 2 {
 		t.Fatalf("token %s: v = %v, want 2", raw, m["v"])
 	}
-	if pagination.Encode(pagination.Cursor{}) != "" {
+	if encode(t, pagination.Cursor{}) != "" {
 		t.Fatal("the zero cursor must still encode as the empty string")
 	}
 }
@@ -53,7 +53,7 @@ func TestDecodeFor_RoundTripsEachKind(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, err := pagination.DecodeFor(pagination.Encode(tc.c), tc.c.Key, tc.kind)
+			got, err := pagination.DecodeFor(encode(t, tc.c), tc.c.Key, tc.kind)
 			if err != nil {
 				t.Fatalf("DecodeFor: %v", err)
 			}
@@ -71,7 +71,7 @@ func TestDecodeFor_RoundTripsEachKind(t *testing.T) {
 func TestDecodeFor_RoundTripsANullRow(t *testing.T) {
 	t.Parallel()
 	c := pagination.Cursor{Key: "last_contacted:asc", Null: true, ID: cursorID}
-	token := pagination.Encode(c)
+	token := encode(t, c)
 	got, err := pagination.DecodeFor(token, c.Key, pagination.ValueTime.Nullable())
 	if err != nil {
 		t.Fatalf("DecodeFor nullable: %v", err)
@@ -88,7 +88,7 @@ func TestDecodeFor_RoundTripsANullRow(t *testing.T) {
 	// A nullable kind still takes a cursor on a row that has a value.
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	valued := pagination.Cursor{Key: c.Key, SortValue: at, ID: cursorID}
-	if got, err := pagination.DecodeFor(pagination.Encode(valued), c.Key, pagination.ValueTime.Nullable()); err != nil || got.Null || !got.SortValue.Equal(at) {
+	if got, err := pagination.DecodeFor(encode(t, valued), c.Key, pagination.ValueTime.Nullable()); err != nil || got.Null || !got.SortValue.Equal(at) {
 		t.Fatalf("a valued row under a nullable kind: %+v, %v", got, err)
 	}
 }
@@ -105,7 +105,7 @@ func TestDecodeFor_EmptyIsTheFirstPage(t *testing.T) {
 
 func TestDecodeFor_RefusesAnotherSortsCursor(t *testing.T) {
 	t.Parallel()
-	token := pagination.Encode(pagination.Cursor{Key: "name:asc", Text: ptr("asha"), ID: cursorID})
+	token := encode(t, pagination.Cursor{Key: "name:asc", Text: ptr("asha"), ID: cursorID})
 	for _, key := range []string{"name:desc", "created:desc", ""} {
 		if _, err := pagination.DecodeFor(token, key, pagination.ValueText); !errors.Is(err, pagination.ErrInvalidCursor) {
 			t.Errorf("a name:asc cursor decoded for %q: %v, want ErrInvalidCursor", key, err)
@@ -148,7 +148,6 @@ func TestDecodeFor_RefusesMissingOrForeignValue(t *testing.T) {
 		"num sort holding a time":       {pagination.ValueNum, pagination.Cursor{Key: "k:asc", Num: ptr(int64(1)), SortValue: at, ID: cursorID}},
 		"text sort holding n":           {pagination.ValueText, pagination.Cursor{Key: "k:asc", Num: ptr(int64(1)), ID: cursorID}},
 		"text sort holding n and t":     {pagination.ValueText, pagination.Cursor{Key: "k:asc", Num: ptr(int64(1)), Text: ptr("a"), ID: cursorID}},
-		"text over 1024 bytes":          {pagination.ValueText, pagination.Cursor{Key: "k:asc", Text: ptr(strings.Repeat("a", 1025)), ID: cursorID}},
 		"time sort, no s":               {pagination.ValueTime, pagination.Cursor{Key: "k:asc", ID: cursorID}},
 		"time sort holding t":           {pagination.ValueTime, pagination.Cursor{Key: "k:asc", SortValue: at, Text: ptr("a"), ID: cursorID}},
 		"time+num missing the num":      {pagination.ValueTimeNum, pagination.Cursor{Key: "k:asc", SortValue: at, ID: cursorID}},
@@ -164,7 +163,7 @@ func TestDecodeFor_RefusesMissingOrForeignValue(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := pagination.DecodeFor(pagination.Encode(tc.c), tc.c.Key, tc.kind); !errors.Is(err, pagination.ErrInvalidCursor) {
+			if _, err := pagination.DecodeFor(encode(t, tc.c), tc.c.Key, tc.kind); !errors.Is(err, pagination.ErrInvalidCursor) {
 				t.Fatalf("DecodeFor: %v, want ErrInvalidCursor", err)
 			}
 		})
@@ -178,10 +177,15 @@ func TestDecodeFor_RefusesMissingOrForeignValue(t *testing.T) {
 			t.Fatalf("DecodeFor(%s): %v, want ErrInvalidCursor", raw, err)
 		}
 	}
-	// Exactly 1024 bytes is the cap, and is taken.
-	ok := pagination.Cursor{Key: "k:asc", Text: ptr(strings.Repeat("a", 1024)), ID: cursorID}
-	if _, err := pagination.DecodeFor(pagination.Encode(ok), ok.Key, pagination.ValueText); err != nil {
-		t.Fatalf("a 1024-byte text: %v", err)
+	// Exactly MaxCursorText bytes is the cap, and is taken; one byte more (a token Encode would never
+	// mint, so a client built it) is refused.
+	ok := pagination.Cursor{Key: "k:asc", Text: ptr(strings.Repeat("a", pagination.MaxCursorText)), ID: cursorID}
+	if _, err := pagination.DecodeFor(encode(t, ok), ok.Key, pagination.ValueText); err != nil {
+		t.Fatalf("a text at the cap: %v", err)
+	}
+	over := `{"v":2,"k":"k:asc","t":"` + strings.Repeat("a", pagination.MaxCursorText+1) + `","i":"` + cursorID + `"}`
+	if _, err := pagination.DecodeFor(rawToken(over), "k:asc", pagination.ValueText); !errors.Is(err, pagination.ErrInvalidCursor) {
+		t.Fatalf("a text over the cap: %v, want ErrInvalidCursor", err)
 	}
 }
 
@@ -189,12 +193,12 @@ func TestDecodeFor_RefusesMissingOrForeignValue(t *testing.T) {
 // a cursor of an id alone is the null segment.
 func TestDecode_KeepsTheNullableTimeRule(t *testing.T) {
 	t.Parallel()
-	got, err := pagination.Decode(pagination.Encode(pagination.Cursor{ID: cursorID}))
+	got, err := pagination.Decode(encode(t, pagination.Cursor{ID: cursorID}))
 	if err != nil || got.ID != cursorID || !got.SortValue.IsZero() || !got.Null {
 		t.Fatalf("an id alone: %+v, %v; want the null segment", got, err)
 	}
 	at := time.Date(2026, 5, 18, 12, 34, 56, 0, time.UTC)
-	got, err = pagination.Decode(pagination.Encode(pagination.Cursor{SortValue: at, ID: cursorID}))
+	got, err = pagination.Decode(encode(t, pagination.Cursor{SortValue: at, ID: cursorID}))
 	if err != nil || got.Null || !got.SortValue.Equal(at) {
 		t.Fatalf("a dated row: %+v, %v", got, err)
 	}
@@ -236,13 +240,60 @@ func TestDecodeFor_RoundTripsTheLongestMultiByteKey(t *testing.T) {
 		t.Fatalf("fixture: %d bytes", len(name))
 	}
 	c := pagination.Cursor{Key: "name:asc", Text: &name, ID: cursorID}
-	got, err := pagination.DecodeFor(pagination.Encode(c), c.Key, pagination.ValueText)
+	got, err := pagination.DecodeFor(encode(t, c), c.Key, pagination.ValueText)
 	if err != nil || got.Text == nil || *got.Text != name {
 		t.Fatalf("a 200-character Devanagari key: %v", err)
 	}
 	// Four bytes a character, the widest UTF-8, still fits: 200 × 4 = 800 bytes.
 	wide := strings.Repeat("𑀅", 200)
-	if _, err := pagination.DecodeFor(pagination.Encode(pagination.Cursor{Key: "name:asc", Text: &wide, ID: cursorID}), "name:asc", pagination.ValueText); err != nil {
+	if _, err := pagination.DecodeFor(encode(t, pagination.Cursor{Key: "name:asc", Text: &wide, ID: cursorID}), "name:asc", pagination.ValueText); err != nil {
 		t.Fatalf("a 200-character key of 4-byte characters (%d bytes): %v", len(wide), err)
 	}
+}
+
+// Re-review N-4: Encode never mints a cursor DecodeFor would refuse. One constant caps both: a text
+// of exactly MaxCursorText bytes encodes and decodes; one byte more is ErrCursorTooLong at Encode
+// (a server fault, never the client's 400 invalid_cursor), and BuildPage hands it on.
+func TestEncode_RefusesATextOverTheCap(t *testing.T) {
+	t.Parallel()
+	at := pagination.Cursor{Key: "k:asc", Text: ptr(strings.Repeat("a", pagination.MaxCursorText)), ID: cursorID}
+	token, err := pagination.Encode(at)
+	if err != nil {
+		t.Fatalf("Encode at the cap: %v", err)
+	}
+	if _, err := pagination.DecodeFor(token, at.Key, pagination.ValueText); err != nil {
+		t.Fatalf("DecodeFor at the cap: %v", err)
+	}
+	over := pagination.Cursor{Key: "k:asc", Text: ptr(strings.Repeat("a", pagination.MaxCursorText+1)), ID: cursorID}
+	token, err = pagination.Encode(over)
+	if !errors.Is(err, pagination.ErrCursorTooLong) || errors.Is(err, pagination.ErrInvalidCursor) || token != "" {
+		t.Fatalf("Encode over the cap = %q, %v; want ErrCursorTooLong (not ErrInvalidCursor), no token", token, err)
+	}
+	rows := []string{"a", "b"}
+	if _, err := pagination.BuildPage(rows, 1, func(string) pagination.Cursor { return over }); !errors.Is(err, pagination.ErrCursorTooLong) {
+		t.Fatalf("BuildPage: %v, want ErrCursorTooLong", err)
+	}
+	if page, err := pagination.BuildPage(rows, 2, func(string) pagination.Cursor { return over }); err != nil || page.HasMore {
+		t.Fatalf("a last page mints no cursor: %+v, %v", page, err)
+	}
+}
+
+// encode is Encode for a cursor the test builds within the cap.
+func encode(t testing.TB, c pagination.Cursor) string {
+	t.Helper()
+	token, err := pagination.Encode(c)
+	if err != nil {
+		t.Fatalf("Encode(%+v): %v", c, err)
+	}
+	return token
+}
+
+// buildPage is BuildPage for items whose cursors are within the cap.
+func buildPage[T any](t testing.TB, items []T, size int, cursorFn func(T) pagination.Cursor) pagination.Page[T] { // arch-test:bare-any-generic — a test helper over any item.
+	t.Helper()
+	page, err := pagination.BuildPage(items, size, cursorFn)
+	if err != nil {
+		t.Fatalf("BuildPage: %v", err)
+	}
+	return page
 }

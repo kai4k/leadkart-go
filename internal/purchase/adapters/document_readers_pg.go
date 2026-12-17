@@ -275,7 +275,7 @@ func (r BillReader) Payables(ctx context.Context, tenantID tenant.ID, f query.Pa
 	if err != nil {
 		return pagination.Page[query.PayableRow]{}, err
 	}
-	return pageOf(rows, p, func(x query.PayableRow) pagination.Cursor { return pagination.Cursor{SortValue: x.DueOn, ID: x.ID} }), nil
+	return pageOf(rows, p, func(x query.PayableRow) pagination.Cursor { return pagination.Cursor{SortValue: x.DueOn, ID: x.ID} })
 }
 
 // payableRows reads one page of payables: the company's, or one supplier's walked a seek at a time

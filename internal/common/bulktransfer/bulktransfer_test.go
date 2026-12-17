@@ -72,7 +72,11 @@ func TestPick_SourceMemberPagesAndCountsTheRest(t *testing.T) {
 		end := min(start+5, len(items))
 		page := pagination.Page[int]{Items: items[start:end], HasMore: end < len(items)}
 		if page.HasMore {
-			page.NextCursor = pagination.Encode(pagination.Cursor{SortValue: time.Unix(int64(end), 0).UTC(), ID: fmt.Sprintf("00000000-0000-7000-8000-%012d", end)})
+			next, err := pagination.Encode(pagination.Cursor{SortValue: time.Unix(int64(end), 0).UTC(), ID: fmt.Sprintf("00000000-0000-7000-8000-%012d", end)})
+			if err != nil {
+				return pagination.Page[int]{}, err
+			}
+			page.NextCursor = next
 		}
 		return page, nil
 	}

@@ -241,7 +241,7 @@ func (h ListUsersPagedHandler) Handle(ctx context.Context, q ListUsersPagedQuery
 
 	return pagination.BuildPage(views, pageSize, func(v UserView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.JoinedAt, ID: v.MembershipID}
-	}), nil
+	})
 }
 
 // ----- helpers -------------------------------------------------------------

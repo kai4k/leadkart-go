@@ -208,7 +208,7 @@ func (f *FakeRepository) ListPendingInTenant(_ context.Context, tenantID tenant.
 	})
 	return pagination.BuildPage(items, pageSize, func(req *permissionrequest.Request) pagination.Cursor {
 		return pagination.Cursor{SortValue: req.CreatedAt(), ID: req.ID().String()}
-	}), nil
+	})
 }
 
 // ListOldestPending keeps the tenant's Pending requests that filter keeps (the reportsTo half as
@@ -264,7 +264,7 @@ func (f *FakeRepository) ListByRequester(_ context.Context, tenantID tenant.ID, 
 	}
 	return pagination.BuildPage(items, pageSize, func(req *permissionrequest.Request) pagination.Cursor {
 		return pagination.Cursor{SortValue: req.CreatedAt(), ID: req.ID().String()}
-	}), nil
+	})
 }
 
 // pendingKey is the (membership, permission name) composite used for

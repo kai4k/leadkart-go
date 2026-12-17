@@ -53,9 +53,10 @@ func TestListQueryProblem_CursorIsInvalidCursor(t *testing.T) {
 }
 
 // Anything else is not a list-query refusal: nothing is written and the caller answers it (500).
+// ErrCursorTooLong (Encode refusing a text over the cap) is the server's fault, never the client's 400.
 func TestListQueryProblem_OtherErrorsAreNotMine(t *testing.T) {
 	t.Parallel()
-	for _, err := range []error{nil, errors.New("connection reset"), pagination.ErrInvalidPageSize} {
+	for _, err := range []error{nil, errors.New("connection reset"), pagination.ErrInvalidPageSize, pagination.ErrCursorTooLong} {
 		rec := httptest.NewRecorder()
 		require.False(t, httpanswer.ListQueryProblem(rec, err))
 		require.Equal(t, http.StatusOK, rec.Code) // untouched recorder
