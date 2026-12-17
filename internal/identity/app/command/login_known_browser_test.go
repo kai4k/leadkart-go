@@ -53,6 +53,7 @@ func knownRigOver(t *testing.T, rig mfaRig) knownRig {
 	tn := newTenantWithSlug(t, "acme")
 	m := activeMembership(t, p, tn)
 	seedLoginCandidate(t, rig.wiredLoginRig, p, m, knownPassword)
+	settleLogin(t, rig.wiredLoginRig, m)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatalf("tenants.Add: %v", err)
 	}

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
@@ -23,6 +24,8 @@ import (
 func TestE2E_KnownBrowser_AStrangersLockLeavesTheOwnersBrowserSigningIn(t *testing.T) {
 	f, _ := newE2EChainFixture(t, nil)
 	owner := f.registerAndLogin(t, "knowndev")
+	// The password the fixture typed was set a moment ago; a sign-in trusts a browser only for a settled one.
+	identitytest.SettlePassword(t, f.Pool, owner.Email)
 	signIn := func(password, token, forwarded string) httpResp {
 		h := map[string]string{"X-Forwarded-For": forwarded}
 		if token != "" {

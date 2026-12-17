@@ -44,8 +44,10 @@ type MfaChallengeClaims struct {
 	Offered     []string `json:"offered"`
 	Enrol       bool     `json:"enrol,omitzero"`
 	DeviceLabel string   `json:"device_label,omitzero"`
-	// Device is the digest of the known browser the password step was counted on (empty: the login's
-	// own count), so the code attempts of the second step count where the password did.
+	// Device marks that the password step counted on a known browser's rows (empty: on the logins' own):
+	// a MAC of the browser's digest under this challenge's own id, never the digest (a readable claim of a
+	// stable browser identifier). The second step presents the browser's token again and the server maps
+	// the mark back ([Issuer.MfaChallengeDevice]).
 	Device string `json:"device,omitzero"`
 
 	// kid names the signing key of the verified token, whose secret keys Bound too.
@@ -102,7 +104,7 @@ func (i *Issuer) IssueMfaChallenge(a MfaChallengeArgs) (token string, expiresAt 
 			ExpiresAt: jwtv5.NewNumericDate(expiresAt),
 		},
 		Purpose: MfaChallengePurpose, Bound: mfaChallengeBinding(i.current.Secret, jti, a.SecurityStamp, a.Opened),
-		Offered: a.Offered, Enrol: a.Enrol, DeviceLabel: a.DeviceLabel, Device: encodeDevice(a.Device),
+		Offered: a.Offered, Enrol: a.Enrol, DeviceLabel: a.DeviceLabel, Device: mfaChallengeDeviceMark(i.current.Secret, jti, a.Device),
 	}
 	tok := jwtv5.NewWithClaims(jwtv5.SigningMethodHS256, claims)
 	tok.Header["kid"] = i.current.KeyID
@@ -180,21 +182,25 @@ func unixOrZero(t time.Time) int64 {
 	return t.Unix()
 }
 
-func encodeDevice(d *login.DeviceDigest) string {
+// mfaChallengeDeviceMark is the challenge's mark of the known browser d in challenge jti, "" for none: a
+// MAC under a key derived from the signing secret for this use alone, over the challenge's id and the
+// digest, so no two challenges carry the same mark for one browser and the digest is not recoverable.
+func mfaChallengeDeviceMark(secret []byte, jti string, d *login.DeviceDigest) string {
 	if d == nil {
 		return ""
 	}
-	return base64.RawURLEncoding.EncodeToString(d[:])
+	mac := hmac.New(sha256.New, derivedKey(secret, "leadkart mfa challenge device v1"))
+	_, _ = fmt.Fprintf(mac, "%s\x00", jti)
+	mac.Write(d[:])
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// DeviceDigest is the known browser the challenge's password step was counted on; false when it was
-// counted on the login's own row.
-func (c MfaChallengeClaims) DeviceDigest() (login.DeviceDigest, bool) {
-	var d login.DeviceDigest
-	raw, err := base64.RawURLEncoding.DecodeString(c.Device)
-	if c.Device == "" || err != nil || len(raw) != len(d) {
-		return d, false
-	}
-	copy(d[:], raw)
-	return d, true
+// HasDevice reports whether the password step was counted on a known browser's rows.
+func (c MfaChallengeClaims) HasDevice() bool { return c.Device != "" }
+
+// MfaChallengeDevice reports whether challenge c, as [Issuer.VerifyMfaChallenge] answered it, was issued for
+// the known browser d. Constant time.
+func (i *Issuer) MfaChallengeDevice(c MfaChallengeClaims, d login.DeviceDigest) bool {
+	secret, ok := i.secretOf(c.kid)
+	return ok && c.HasDevice() && hmac.Equal([]byte(c.Device), []byte(mfaChallengeDeviceMark(secret, c.ID, &d)))
 }

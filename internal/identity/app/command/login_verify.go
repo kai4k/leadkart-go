@@ -125,7 +125,10 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 	// A known browser counts on its own rows and never touches the login's (the device cookie); any
 	// other counts on the login, as it always did.
 	dev := h.recognise(cmd.Email, cmd.DeviceToken)
-	counter := h.counterFor(dev)
+	counter, err := h.counterFor(ctx, dev, epochsOf(tried))
+	if err != nil {
+		return verifiedLogin{}, err
+	}
 	outs, err := counter.UpdateByIDsOnFailedLogins(ctx, ids, h.lockout, now)
 	if err != nil {
 		return verifiedLogin{}, fmt.Errorf("login: register attempt: %w", err)

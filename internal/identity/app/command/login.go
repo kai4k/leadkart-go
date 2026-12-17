@@ -282,7 +282,7 @@ func (h LoginHandler) opener() sessionOpener {
 	return sessionOpener{
 		op: "login", authRouter: h.authRouter, logins: h.logins, families: h.families, tenants: h.tenants,
 		persons: h.persons, uow: h.uow, resolver: h.resolver, jwt: h.jwt, now: h.now,
-		refreshTTL: h.refreshTTL, idleTTL: h.idleTTL, newFamilyID: h.newFamilyID,
+		refreshTTL: h.refreshTTL, idleTTL: h.idleTTL, newFamilyID: h.newFamilyID, devices: h.devices,
 	}
 }
 
@@ -357,7 +357,7 @@ func (h LoginHandler) session(ctx context.Context, cmd LoginCommand, v verifiedL
 		check:       h.verifiedCheck(v, target),
 		membership:  target.Company.MembershipID,
 		deviceLabel: cmd.DeviceLabel,
-		device:      &deviceGrant{presented: cmd.DeviceToken},
+		device:      &deviceGrant{presented: cmd.DeviceToken, proven: provenIDs(v.proven)},
 	})
 }
 

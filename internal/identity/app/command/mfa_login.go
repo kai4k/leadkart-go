@@ -396,9 +396,13 @@ func (h LoginHandler) afterFactor(ctx context.Context, c jwt.MfaChallengeClaims,
 	}
 	var res LoginResult
 	var choice *CompanyChoice
-	err = h.attemptCode(ctx, person.ID(c.Subject), ids, h.counterOfDigest(c), g, func(ctx context.Context, a codeAttempt) error {
+	counter, err := h.counterOfChallenge(ctx, c, device, ids)
+	if err != nil {
+		return LoginResult{}, nil, err
+	}
+	err = h.attemptCode(ctx, person.ID(c.Subject), ids, counter, g, func(ctx context.Context, a codeAttempt) error {
 		var err error
-		res, choice, err = h.factorSession(ctx, c, a, device, prove)
+		res, choice, err = h.factorSession(ctx, c, a, device, counter, prove)
 		return err
 	})
 	if err != nil {
@@ -420,8 +424,8 @@ func (h LoginHandler) heldFactor(ctx context.Context, who person.ID) (*mfa.Facto
 }
 
 // factorSession is [LoginHandler.afterFactor] step 4, for the attempt registered as a.
-func (h LoginHandler) factorSession(ctx context.Context, c jwt.MfaChallengeClaims, a codeAttempt, device DeviceToken, prove func(ctx context.Context, now time.Time) error) (LoginResult, *CompanyChoice, error) {
-	s := &factorStep{h: h, o: h.opener(), c: c, who: a.who, attempt: a, prove: prove, counter: h.counterOfDigest(c)}
+func (h LoginHandler) factorSession(ctx context.Context, c jwt.MfaChallengeClaims, a codeAttempt, device DeviceToken, counter login.AttemptCounter, prove func(ctx context.Context, now time.Time) error) (LoginResult, *CompanyChoice, error) {
+	s := &factorStep{h: h, o: h.opener(), c: c, who: a.who, attempt: a, prove: prove, counter: counter}
 	s.o.op = "login mfa"
 	if len(c.Offered) == 1 {
 		res, err := s.o.open(ctx, sessionStart{
@@ -432,7 +436,7 @@ func (h LoginHandler) factorSession(ctx context.Context, c jwt.MfaChallengeClaim
 				},
 			},
 			membership: membership.ID(c.Offered[0]), deviceLabel: deviceLabelOr(c.DeviceLabel), mfaAt: a.now,
-			device: &deviceGrant{presented: device},
+			device: &deviceGrant{presented: device, proven: membershipIDsOf(c.Offered)},
 		})
 		return res, nil, err
 	}

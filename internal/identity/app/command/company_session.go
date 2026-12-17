@@ -134,7 +134,7 @@ func (h ChooseCompanyHandler) Handle(ctx context.Context, cmd ChooseCompanyComma
 		membership:  cmd.MembershipID,
 		deviceLabel: cmd.DeviceLabel,
 		mfaAt:       unixTime(claims.MfaAt),
-		device:      &deviceGrant{presented: cmd.DeviceToken},
+		device:      &deviceGrant{presented: cmd.DeviceToken, proven: membershipIDsOf(claims.Offered)},
 	})
 }
 
@@ -328,6 +328,8 @@ type sessionRead struct {
 	mustChange bool
 	// email is the person's address as the session step read it, the one a device token is bound to.
 	email email.Address
+	// deviceID is the browser a full sign-in answers a token for (set when the start carries a device grant).
+	deviceID jwt.DeviceID
 }
 
 // sessionOpener opens a session in a membership: the login's, a company choice's and (ADR 0079)
@@ -350,6 +352,8 @@ type sessionOpener struct {
 	refreshTTL  time.Duration
 	idleTTL     time.Duration
 	newFamilyID func() refreshtoken.FamilyID
+	// devices are the known browsers' trust and counters (nil: none, tests only).
+	devices login.DeviceCountProvider
 }
 
 // open opens the session s asks for. See [sessionOpener] and [LoginHandler.Handle] steps 5-8.
@@ -414,10 +418,7 @@ func (o sessionOpener) open(ctx context.Context, s sessionStart) (LoginResult, e
 	// step-up, a company switch or a failed attempt).
 	var deviceToken DeviceToken
 	if s.device != nil {
-		var derr error
-		if deviceToken, derr = o.issueDeviceToken(read.email, *s.device); derr != nil {
-			return LoginResult{}, derr
-		}
+		deviceToken = o.issueDeviceToken(read.email, read.deviceID)
 	}
 
 	return LoginResult{
@@ -485,6 +486,13 @@ func (o sessionOpener) insertSession(ctx context.Context, s sessionStart, member
 			return err
 		}
 		read = sessionRead{family: family, stamp: l.SecurityStamp().String(), mustChange: l.MustChangePassword(), email: cur.Email()}
+		if s.device != nil {
+			id, err := o.trustBrowser(ctx, cur.Email(), s.check.person, *s.device, s.check.refused)
+			if err != nil {
+				return err
+			}
+			read.deviceID = id
+		}
 		return nil
 	})
 	if err != nil {

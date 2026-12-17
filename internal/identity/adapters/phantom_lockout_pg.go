@@ -132,8 +132,8 @@ func (r *DeviceCountRepository) On(d login.DeviceDigest) login.AttemptCounter {
 	return deviceCounter{r: r, key: d[:]}
 }
 
-// PurgeExpired deletes up to batch rows whose window and lock have both passed (and cleared rows) and
-// returns how many; the login purge job calls it until a batch comes back short.
+// PurgeExpired deletes up to batch rows whose window and lock have both passed and returns how many; the
+// login purge job calls it until a batch comes back short.
 func (r *DeviceCountRepository) PurgeExpired(ctx context.Context, now time.Time, batch int) (int64, error) {
 	var n int64
 	err := r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -291,4 +291,82 @@ func lockoutOutcomeOf(failed int32, locked pgtype.Timestamptz, prevFailed int32,
 	prevActive := prevLocked.Valid && prevLocked.Time.After(now)
 	o.JustLocked = o.LockedAt(now) && !prevActive
 	return o
+}
+
+// Trusted satisfies [login.DeviceCountProvider]: the password epoch the browser d is trusted at on each of
+// ids it is trusted on. A plain read, in the ambient transaction when there is one.
+func (r *DeviceCountRepository) Trusted(ctx context.Context, d login.DeviceDigest, ids []membership.ID) (map[membership.ID]time.Time, error) {
+	uids := parseMembershipIDs(ids)
+	out := make(map[membership.ID]time.Time, len(uids))
+	if len(uids) == 0 {
+		return out, nil
+	}
+	err := r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).ListLoginDeviceTrust(ctx, db.ListLoginDeviceTrustParams{DeviceKey: d[:], MembershipIds: uids})
+		if err != nil {
+			return fmt.Errorf("device counts: read trust: %w", err)
+		}
+		for _, row := range rows {
+			out[membership.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = pgconv.TimeFromPg(row.PasswordSetAt)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Trust satisfies [login.DeviceCountProvider]: the browser d is trusted on each login of grants at now,
+// renewing a trust it had, in the caller's transaction.
+func (r *DeviceCountRepository) Trust(ctx context.Context, d login.DeviceDigest, grants []login.TrustGrant, now time.Time) error {
+	ids := make([]pgtype.UUID, 0, len(grants))
+	sets := make([]pgtype.Timestamptz, 0, len(grants))
+	for _, g := range grants {
+		uid, err := uuid.Parse(g.Login.String())
+		if err != nil || g.PasswordSetAt.IsZero() {
+			continue
+		}
+		ids = append(ids, pgconv.PgUUID(uid))
+		sets = append(sets, pgconv.PgRequiredTimestamp(g.PasswordSetAt))
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := r.q.WithTx(tx).TrustLoginDevice(ctx, db.TrustLoginDeviceParams{
+			DeviceKey: d[:], Now: pgconv.PgRequiredTimestamp(now), MembershipIds: ids, PasswordSetAts: sets,
+		}); err != nil {
+			return fmt.Errorf("device counts: trust: %w", err)
+		}
+		return nil
+	})
+}
+
+// DeviceTrustTTL is how long a trust row is kept after its last renewal: the device token's own lifetime.
+const DeviceTrustTTL = 180 * 24 * time.Hour
+
+// TrustPurger is the purge of trust rows last renewed more than [DeviceTrustTTL] before now, for the login
+// purge job ([jobs.PhantomPurger]).
+func (r *DeviceCountRepository) TrustPurger() DeviceTrustPurger { return DeviceTrustPurger{r: r} }
+
+// DeviceTrustPurger deletes old trust rows in bounded batches.
+type DeviceTrustPurger struct{ r *DeviceCountRepository }
+
+// PurgeExpired deletes up to batch trust rows last renewed before now minus [DeviceTrustTTL] and returns
+// how many.
+func (p DeviceTrustPurger) PurgeExpired(ctx context.Context, now time.Time, batch int) (int64, error) {
+	var n int64
+	err := p.r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		got, err := p.r.q.WithTx(tx).PurgeLoginDeviceTrust(ctx, db.PurgeLoginDeviceTrustParams{
+			Cutoff:    pgconv.PgRequiredTimestamp(now.Add(-DeviceTrustTTL)),
+			BatchSize: int32(batch), //nolint:gosec // bounded by the caller's constant
+		})
+		if err != nil {
+			return fmt.Errorf("device counts: purge trust: %w", err)
+		}
+		n = got
+		return nil
+	})
+	return n, err
 }

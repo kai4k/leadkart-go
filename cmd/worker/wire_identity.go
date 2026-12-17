@@ -29,8 +29,9 @@ func wireIdentity(deps hostDeps, workers *river.Workers, signingKey string, resu
 	// The repository is built with the same server secret the API uses, but the
 	// purge never touches a key; it deletes by age.
 	phantomLockout := adapters.NewPhantomLockoutRepository(pool, tx, []byte(signingKey))
+	deviceCounts := adapters.NewDeviceCountRepository(pool, tx)
 	if err := river.AddWorkerSafely(workers, identityjobs.NewLoginPhantomPurgeWorker(phantomLockout, logger, time.Now).
-		AlsoPurging(adapters.NewDeviceCountRepository(pool, tx))); err != nil {
+		AlsoPurging(deviceCounts).AlsoPurging(deviceCounts.TrustPurger())); err != nil {
 		return moduleWiring{}, fmt.Errorf("register login phantom purge worker: %w", err)
 	}
 	return moduleWiring{

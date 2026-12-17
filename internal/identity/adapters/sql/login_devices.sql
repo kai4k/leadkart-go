@@ -53,44 +53,56 @@ RETURNING d.membership_id, d.failed_count, d.locked_until,
 
 -- name: RevertLoginDeviceFailure :one
 -- Undoes the count one attempt of the browser registered at sqlc.arg(at) on a login, as
--- RevertLoginFailedLogin does on the login's own row (login.Counter.Revert). No row: nothing to undo.
+-- RevertLoginFailedLogin does on the login's own row (login.Counter.Revert). A row the revert leaves
+-- empty (no count, no lock) is deleted: a counter with nothing in it is no row. No row: nothing to undo.
 WITH cur AS (
     SELECT t.membership_id, t.failed_count, t.last_failed_at, t.locked_until
     FROM   identity.login_device_failures AS t
     WHERE  t.membership_id = sqlc.arg(membership_id) AND t.device_key = sqlc.arg(device_key)::bytea
     FOR NO KEY UPDATE OF t
 ), unchanged AS (
-    SELECT cur.membership_id,
+    SELECT cur.membership_id, cur.failed_count, cur.last_failed_at, cur.locked_until,
            (cur.failed_count = sqlc.arg(registered_count)::int
             AND cur.last_failed_at = sqlc.arg(at)::timestamptz) AS same,
            COALESCE(cur.locked_until = sqlc.narg(own_lock)::timestamptz, false) AS own
     FROM   cur
+), calc AS (
+    SELECT u.membership_id,
+           CASE WHEN u.same THEN sqlc.arg(prev_count)::int ELSE GREATEST(u.failed_count - 1, 0) END AS new_count,
+           CASE WHEN u.same THEN sqlc.narg(prev_last_failed)::timestamptz ELSE u.last_failed_at END AS new_last,
+           CASE WHEN u.own THEN sqlc.narg(prev_locked)::timestamptz ELSE u.locked_until END AS new_locked
+    FROM   unchanged u
 ), reverted AS (
     UPDATE identity.login_device_failures l
-    SET    failed_count   = CASE WHEN u.same THEN sqlc.arg(prev_count)::int ELSE GREATEST(cur.failed_count - 1, 0) END,
-           last_failed_at = CASE WHEN u.same THEN sqlc.narg(prev_last_failed)::timestamptz ELSE cur.last_failed_at END,
-           locked_until   = CASE WHEN u.own THEN sqlc.narg(prev_locked)::timestamptz ELSE cur.locked_until END
-    FROM   cur JOIN unchanged u ON u.membership_id = cur.membership_id
-    WHERE  l.membership_id = cur.membership_id AND l.device_key = sqlc.arg(device_key)::bytea
+    SET    failed_count   = c.new_count,
+           last_failed_at = c.new_last,
+           locked_until   = c.new_locked
+    FROM   calc c
+    WHERE  l.membership_id = c.membership_id AND l.device_key = sqlc.arg(device_key)::bytea
+      AND  (c.new_count > 0 OR c.new_locked IS NOT NULL)
+    RETURNING l.membership_id
+), dropped AS (
+    DELETE FROM identity.login_device_failures l
+    USING  calc c
+    WHERE  l.membership_id = c.membership_id AND l.device_key = sqlc.arg(device_key)::bytea
+      AND  c.new_count = 0 AND c.new_locked IS NULL
     RETURNING l.membership_id
 )
-SELECT EXISTS (SELECT 1 FROM reverted) AS reverted
-FROM   unchanged u;
+SELECT (EXISTS (SELECT 1 FROM reverted) OR EXISTS (SELECT 1 FROM dropped)) AS reverted
+FROM   calc;
 
 -- name: RegisterLoginDeviceSuccess :one
--- The browser's success clear on a login, as RegisterLoginSuccessfulLogin does on the login's own row:
--- cleared only when no lock is in force at now or the lock in force is own_lock. No row: nothing to clear.
+-- The browser's success clear on a login: the row is DELETED (a counter, not a record), only when no
+-- lock is in force at now or the lock in force is own_lock (as RegisterLoginSuccessfulLogin clears the
+-- login's own row). No row: nothing to clear.
 WITH cur AS (
     SELECT t.membership_id, t.failed_count, t.locked_until
     FROM   identity.login_device_failures AS t
     WHERE  t.membership_id = sqlc.arg(membership_id) AND t.device_key = sqlc.arg(device_key)::bytea
     FOR NO KEY UPDATE OF t
 ), cleared AS (
-    UPDATE identity.login_device_failures l
-    SET    failed_count   = 0,
-           locked_until   = NULL,
-           last_failed_at = NULL
-    FROM   cur
+    DELETE FROM identity.login_device_failures l
+    USING  cur
     WHERE  l.membership_id = cur.membership_id AND l.device_key = sqlc.arg(device_key)::bytea
       AND  (cur.locked_until IS NULL
             OR cur.locked_until <= sqlc.arg(now)::timestamptz
@@ -108,15 +120,52 @@ FROM   cur;
 DELETE FROM identity.login_device_failures WHERE membership_id = sqlc.arg(membership_id);
 
 -- name: PurgeLoginDeviceFailures :execrows
--- Deletes a bounded batch of rows whose window AND lock have both passed (a cleared row has no
--- failure at all). sqlc.arg(window_cutoff) is now minus the lockout window; sqlc.arg(now) ends any lock.
+-- Deletes a bounded batch of rows whose window AND lock have both passed, oldest first, by the
+-- last_failed_at index (every row has a failure time: a clear or an emptying revert deletes the row).
+-- sqlc.arg(window_cutoff) is now minus the lockout window; sqlc.arg(now) ends any lock.
 DELETE FROM identity.login_device_failures
-WHERE (membership_id, device_key) IN (
-    SELECT t.membership_id, t.device_key
+WHERE ctid = ANY (ARRAY(
+    SELECT t.ctid
     FROM   identity.login_device_failures t
-    WHERE  (t.last_failed_at IS NULL OR t.last_failed_at < sqlc.arg(window_cutoff)::timestamptz)
+    WHERE  t.last_failed_at < sqlc.arg(window_cutoff)::timestamptz
       AND  (t.locked_until IS NULL OR t.locked_until <= sqlc.arg(now)::timestamptz)
-    ORDER  BY t.last_failed_at NULLS FIRST
+    ORDER  BY t.last_failed_at
     LIMIT  sqlc.arg(batch_size)::int
     FOR UPDATE SKIP LOCKED
-);
+));
+
+-- name: ListLoginDeviceTrust :many
+-- The password epoch the browser is trusted at on each of the logins named (a login it is not trusted
+-- on has no row). The primary key serves it.
+SELECT t.membership_id, t.password_set_at
+FROM   identity.login_device_trust t
+WHERE  t.device_key = sqlc.arg(device_key)::bytea
+  AND  t.membership_id = ANY(sqlc.arg(membership_ids)::uuid[]);
+
+-- name: TrustLoginDevice :exec
+-- Trusts the browser on each login named at the password epoch given, renewing a trust it already has
+-- (the epoch and the time move to the new sign-in's). A login with no row is skipped. In membership
+-- order, so two sign-ins of one browser never wait on each other in a cycle.
+INSERT INTO identity.login_device_trust (membership_id, device_key, password_set_at, trusted_at)
+SELECT g.id, sqlc.arg(device_key)::bytea, g.set_at, sqlc.arg(now)::timestamptz
+FROM   (SELECT i.id, s.set_at
+        FROM   unnest(sqlc.arg(membership_ids)::uuid[]) WITH ORDINALITY AS i(id, n)
+        JOIN   unnest(sqlc.arg(password_set_ats)::timestamptz[]) WITH ORDINALITY AS s(set_at, n) ON s.n = i.n) AS g
+JOIN   identity.membership_logins l ON l.membership_id = g.id
+ORDER  BY g.id
+ON CONFLICT (membership_id, device_key) DO UPDATE
+SET    password_set_at = EXCLUDED.password_set_at,
+       trusted_at      = EXCLUDED.trusted_at;
+
+-- name: PurgeLoginDeviceTrust :execrows
+-- Deletes a bounded batch of trust rows last renewed before sqlc.arg(cutoff) (now minus the device
+-- token's 180 days), oldest first, by the trusted_at index.
+DELETE FROM identity.login_device_trust
+WHERE ctid = ANY (ARRAY(
+    SELECT t.ctid
+    FROM   identity.login_device_trust t
+    WHERE  t.trusted_at < sqlc.arg(cutoff)::timestamptz
+    ORDER  BY t.trusted_at
+    LIMIT  sqlc.arg(batch_size)::int
+    FOR UPDATE SKIP LOCKED
+));

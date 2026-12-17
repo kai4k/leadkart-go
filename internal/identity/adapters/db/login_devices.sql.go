@@ -50,17 +50,56 @@ func (q *Queries) EnsureLoginDeviceRows(ctx context.Context, arg EnsureLoginDevi
 	return err
 }
 
+const listLoginDeviceTrust = `-- name: ListLoginDeviceTrust :many
+SELECT t.membership_id, t.password_set_at
+FROM   identity.login_device_trust t
+WHERE  t.device_key = $1::bytea
+  AND  t.membership_id = ANY($2::uuid[])
+`
+
+type ListLoginDeviceTrustParams struct {
+	DeviceKey     []byte
+	MembershipIds []pgtype.UUID
+}
+
+type ListLoginDeviceTrustRow struct {
+	MembershipID  pgtype.UUID
+	PasswordSetAt pgtype.Timestamptz
+}
+
+// The password epoch the browser is trusted at on each of the logins named (a login it is not trusted
+// on has no row). The primary key serves it.
+func (q *Queries) ListLoginDeviceTrust(ctx context.Context, arg ListLoginDeviceTrustParams) ([]ListLoginDeviceTrustRow, error) {
+	rows, err := q.db.Query(ctx, listLoginDeviceTrust, arg.DeviceKey, arg.MembershipIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLoginDeviceTrustRow
+	for rows.Next() {
+		var i ListLoginDeviceTrustRow
+		if err := rows.Scan(&i.MembershipID, &i.PasswordSetAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const purgeLoginDeviceFailures = `-- name: PurgeLoginDeviceFailures :execrows
 DELETE FROM identity.login_device_failures
-WHERE (membership_id, device_key) IN (
-    SELECT t.membership_id, t.device_key
+WHERE ctid = ANY (ARRAY(
+    SELECT t.ctid
     FROM   identity.login_device_failures t
-    WHERE  (t.last_failed_at IS NULL OR t.last_failed_at < $1::timestamptz)
+    WHERE  t.last_failed_at < $1::timestamptz
       AND  (t.locked_until IS NULL OR t.locked_until <= $2::timestamptz)
-    ORDER  BY t.last_failed_at NULLS FIRST
+    ORDER  BY t.last_failed_at
     LIMIT  $3::int
     FOR UPDATE SKIP LOCKED
-)
+))
 `
 
 type PurgeLoginDeviceFailuresParams struct {
@@ -69,10 +108,38 @@ type PurgeLoginDeviceFailuresParams struct {
 	BatchSize    int32
 }
 
-// Deletes a bounded batch of rows whose window AND lock have both passed (a cleared row has no
-// failure at all). sqlc.arg(window_cutoff) is now minus the lockout window; sqlc.arg(now) ends any lock.
+// Deletes a bounded batch of rows whose window AND lock have both passed, oldest first, by the
+// last_failed_at index (every row has a failure time: a clear or an emptying revert deletes the row).
+// sqlc.arg(window_cutoff) is now minus the lockout window; sqlc.arg(now) ends any lock.
 func (q *Queries) PurgeLoginDeviceFailures(ctx context.Context, arg PurgeLoginDeviceFailuresParams) (int64, error) {
 	result, err := q.db.Exec(ctx, purgeLoginDeviceFailures, arg.WindowCutoff, arg.Now, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const purgeLoginDeviceTrust = `-- name: PurgeLoginDeviceTrust :execrows
+DELETE FROM identity.login_device_trust
+WHERE ctid = ANY (ARRAY(
+    SELECT t.ctid
+    FROM   identity.login_device_trust t
+    WHERE  t.trusted_at < $1::timestamptz
+    ORDER  BY t.trusted_at
+    LIMIT  $2::int
+    FOR UPDATE SKIP LOCKED
+))
+`
+
+type PurgeLoginDeviceTrustParams struct {
+	Cutoff    pgtype.Timestamptz
+	BatchSize int32
+}
+
+// Deletes a bounded batch of trust rows last renewed before sqlc.arg(cutoff) (now minus the device
+// token's 180 days), oldest first, by the trusted_at index.
+func (q *Queries) PurgeLoginDeviceTrust(ctx context.Context, arg PurgeLoginDeviceTrustParams) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeLoginDeviceTrust, arg.Cutoff, arg.BatchSize)
 	if err != nil {
 		return 0, err
 	}
@@ -175,11 +242,8 @@ WITH cur AS (
     WHERE  t.membership_id = $1 AND t.device_key = $2::bytea
     FOR NO KEY UPDATE OF t
 ), cleared AS (
-    UPDATE identity.login_device_failures l
-    SET    failed_count   = 0,
-           locked_until   = NULL,
-           last_failed_at = NULL
-    FROM   cur
+    DELETE FROM identity.login_device_failures l
+    USING  cur
     WHERE  l.membership_id = cur.membership_id AND l.device_key = $2::bytea
       AND  (cur.locked_until IS NULL
             OR cur.locked_until <= $3::timestamptz
@@ -205,8 +269,9 @@ type RegisterLoginDeviceSuccessRow struct {
 	Cleared         bool
 }
 
-// The browser's success clear on a login, as RegisterLoginSuccessfulLogin does on the login's own row:
-// cleared only when no lock is in force at now or the lock in force is own_lock. No row: nothing to clear.
+// The browser's success clear on a login: the row is DELETED (a counter, not a record), only when no
+// lock is in force at now or the lock in force is own_lock (as RegisterLoginSuccessfulLogin clears the
+// login's own row). No row: nothing to clear.
 func (q *Queries) RegisterLoginDeviceSuccess(ctx context.Context, arg RegisterLoginDeviceSuccessParams) (RegisterLoginDeviceSuccessRow, error) {
 	row := q.db.QueryRow(ctx, registerLoginDeviceSuccess,
 		arg.MembershipID,
@@ -226,22 +291,35 @@ WITH cur AS (
     WHERE  t.membership_id = $1 AND t.device_key = $2::bytea
     FOR NO KEY UPDATE OF t
 ), unchanged AS (
-    SELECT cur.membership_id,
+    SELECT cur.membership_id, cur.failed_count, cur.last_failed_at, cur.locked_until,
            (cur.failed_count = $3::int
             AND cur.last_failed_at = $4::timestamptz) AS same,
            COALESCE(cur.locked_until = $5::timestamptz, false) AS own
     FROM   cur
+), calc AS (
+    SELECT u.membership_id,
+           CASE WHEN u.same THEN $6::int ELSE GREATEST(u.failed_count - 1, 0) END AS new_count,
+           CASE WHEN u.same THEN $7::timestamptz ELSE u.last_failed_at END AS new_last,
+           CASE WHEN u.own THEN $8::timestamptz ELSE u.locked_until END AS new_locked
+    FROM   unchanged u
 ), reverted AS (
     UPDATE identity.login_device_failures l
-    SET    failed_count   = CASE WHEN u.same THEN $6::int ELSE GREATEST(cur.failed_count - 1, 0) END,
-           last_failed_at = CASE WHEN u.same THEN $7::timestamptz ELSE cur.last_failed_at END,
-           locked_until   = CASE WHEN u.own THEN $8::timestamptz ELSE cur.locked_until END
-    FROM   cur JOIN unchanged u ON u.membership_id = cur.membership_id
-    WHERE  l.membership_id = cur.membership_id AND l.device_key = $2::bytea
+    SET    failed_count   = c.new_count,
+           last_failed_at = c.new_last,
+           locked_until   = c.new_locked
+    FROM   calc c
+    WHERE  l.membership_id = c.membership_id AND l.device_key = $2::bytea
+      AND  (c.new_count > 0 OR c.new_locked IS NOT NULL)
+    RETURNING l.membership_id
+), dropped AS (
+    DELETE FROM identity.login_device_failures l
+    USING  calc c
+    WHERE  l.membership_id = c.membership_id AND l.device_key = $2::bytea
+      AND  c.new_count = 0 AND c.new_locked IS NULL
     RETURNING l.membership_id
 )
-SELECT EXISTS (SELECT 1 FROM reverted) AS reverted
-FROM   unchanged u
+SELECT (EXISTS (SELECT 1 FROM reverted) OR EXISTS (SELECT 1 FROM dropped)) AS reverted
+FROM   calc
 `
 
 type RevertLoginDeviceFailureParams struct {
@@ -256,8 +334,9 @@ type RevertLoginDeviceFailureParams struct {
 }
 
 // Undoes the count one attempt of the browser registered at sqlc.arg(at) on a login, as
-// RevertLoginFailedLogin does on the login's own row (login.Counter.Revert). No row: nothing to undo.
-func (q *Queries) RevertLoginDeviceFailure(ctx context.Context, arg RevertLoginDeviceFailureParams) (bool, error) {
+// RevertLoginFailedLogin does on the login's own row (login.Counter.Revert). A row the revert leaves
+// empty (no count, no lock) is deleted: a counter with nothing in it is no row. No row: nothing to undo.
+func (q *Queries) RevertLoginDeviceFailure(ctx context.Context, arg RevertLoginDeviceFailureParams) (*bool, error) {
 	row := q.db.QueryRow(ctx, revertLoginDeviceFailure,
 		arg.MembershipID,
 		arg.DeviceKey,
@@ -268,7 +347,40 @@ func (q *Queries) RevertLoginDeviceFailure(ctx context.Context, arg RevertLoginD
 		arg.PrevLastFailed,
 		arg.PrevLocked,
 	)
-	var reverted bool
+	var reverted *bool
 	err := row.Scan(&reverted)
 	return reverted, err
+}
+
+const trustLoginDevice = `-- name: TrustLoginDevice :exec
+INSERT INTO identity.login_device_trust (membership_id, device_key, password_set_at, trusted_at)
+SELECT g.id, $1::bytea, g.set_at, $2::timestamptz
+FROM   (SELECT i.id, s.set_at
+        FROM   unnest($3::uuid[]) WITH ORDINALITY AS i(id, n)
+        JOIN   unnest($4::timestamptz[]) WITH ORDINALITY AS s(set_at, n) ON s.n = i.n) AS g
+JOIN   identity.membership_logins l ON l.membership_id = g.id
+ORDER  BY g.id
+ON CONFLICT (membership_id, device_key) DO UPDATE
+SET    password_set_at = EXCLUDED.password_set_at,
+       trusted_at      = EXCLUDED.trusted_at
+`
+
+type TrustLoginDeviceParams struct {
+	DeviceKey      []byte
+	Now            pgtype.Timestamptz
+	MembershipIds  []pgtype.UUID
+	PasswordSetAts []pgtype.Timestamptz
+}
+
+// Trusts the browser on each login named at the password epoch given, renewing a trust it already has
+// (the epoch and the time move to the new sign-in's). A login with no row is skipped. In membership
+// order, so two sign-ins of one browser never wait on each other in a cycle.
+func (q *Queries) TrustLoginDevice(ctx context.Context, arg TrustLoginDeviceParams) error {
+	_, err := q.db.Exec(ctx, trustLoginDevice,
+		arg.DeviceKey,
+		arg.Now,
+		arg.MembershipIds,
+		arg.PasswordSetAts,
+	)
+	return err
 }

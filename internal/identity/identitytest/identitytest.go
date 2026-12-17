@@ -195,3 +195,31 @@ func CountUsedRecoveryCodes(t testing.TB, pool *pgxpool.Pool, personID string) i
 	}
 	return n
 }
+
+// SettlePassword makes every login of the person with this email hold a password older than the lockout
+// window (the person's own and settled: a sign-in with it trusts the browser, ADR 0079 amendment, the known
+// browser). A password a fixture just typed was set a moment ago and trusts no browser. At least one login
+// must change.
+func SettlePassword(t testing.TB, pool *pgxpool.Pool, email string) {
+	t.Helper()
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("identitytest.SettlePassword: begin: %v", err)
+	}
+	defer tx.Rollback(t.Context()) //nolint:errcheck // rollback after commit is a no-op
+	rlstest.SetSessionPlatformLocal(t, t.Context(), tx)
+	const q = `UPDATE identity.membership_logins l
+		SET    password_set_at = now() - interval '1 hour'
+		FROM   identity.tenant_memberships m JOIN identity.persons p ON p.id = m.person_id
+		WHERE  m.id = l.membership_id AND p.email = lower($1)`
+	tag, err := tx.Exec(t.Context(), q, email)
+	if err != nil {
+		t.Fatalf("identitytest.SettlePassword(%s): %v", email, err)
+	}
+	if tag.RowsAffected() == 0 {
+		t.Fatalf("identitytest.SettlePassword(%s): the person has no login", email)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatalf("identitytest.SettlePassword: commit: %v", err)
+	}
+}
