@@ -1,0 +1,110 @@
+# ADR 00NN — List sort and filter (ADR 0038 phase 2)
+
+**Status:** Accepted (owner, 2026-12-17)
+**Date:** 2026-12-17
+
+**Amends** [ADR 0038](0038-pagination-strategy.md) (its "`?sort=` is a Phase 2+ ask" non-goal ships here) and [ADR 0040](0040-search-strategy-pg-trgm-now-fts-later.md) (new list searches are prefix ranges over stored `COLLATE "C"` keys). Builds on ADR 0004 amendment 1 (sqlc is the single data access), ADR 0006 (row-level security), ADR 0051 (the classified kernel) and ADR 0075 / 0076 (lead scope, the reporting tree). The number is assigned when the branch merges (monotonic on `main`, never reserved); so is every migration version of the lists slice.
+
+## Context
+
+Every Go list today pages forward on one fixed order baked into its statement (ADR 0038): newest first, or a due date. The lists wave (W3) gives the people who use LeadKart every day the sorts and filters a register needs: leads by last contact or next follow-up, orders by amount, stock by expiry, money lists by outstanding, multi-value status filters, date and amount ranges, owner and team filters and phone search. Done per list, that is some forty hand-rolled parsers, cursor shapes and error vocabularies, and the web would have to learn each one.
+
+Two constraints shape the answer:
+
+- **sqlc is the single data access** (ADR 0004 amendment 1). A dynamic `ORDER BY`, or a `CASE` choosing the order inside one statement, cannot be generated, gives the planner no index order, and turns every page into a sort of the whole company.
+- **Row-level security** (ADR 0006). Measured in `crm/adapters/lead_directory_integration_test.go`: a trigram or `ILIKE` search behind the RLS predicate falls back to a bitmap scan of the whole company; only a range over a stored key is served by an index.
+
+## Decision
+
+### 1. Sort on the wire
+
+- `sort=<key>:<dir>` (`dir` is `asc` or `desc`); `sort=<key>` alone means the key's first offered direction. One sort per request; the tiebreak is always `id` in the sort's direction.
+- Each list declares a **closed set of offered sorts** (key and direction) and a default, the first. Anything else is `400 invalid_sort`, whose `detail` lists the offered values comma-separated in the spec's order. A view or filter served by a dedicated statement offers only that statement's sorts (`ListSpec.ViewSorts`); another offered sort there is `400 sort_not_offered`, naming the view that excludes it. An unknown value is always `invalid_sort` (one code).
+- The OpenAPI document lists each list's sort values as an `enum` on its own `sort` parameter (its `default` the first), the per-view sets as `x-view-sorts`, and the list's registry key as `x-list-key`; the web-only list keys are the document's top-level `x-web-only-lists`. A test checks that the specs and the document agree.
+- Every list answers `sort` (the applied value) at the top level beside `items`, `has_more` and `next_cursor`, so the web shows the sort the server used. The page shape is otherwise unchanged.
+
+### 2. Keyset per sort
+
+- **One sqlc statement per offered sort** (the two directions of one key are two statements; one index serves both by a backward walk where the plan gate shows it). Never a dynamic `ORDER BY` or a `CASE` in one.
+- **Nulls are a first-class cursor state**, never a placeholder value (no `±infinity`, no year 0001 or 9999 standing for "none" in SQL or in a cursor). A nullable key walks two segments, each its own statement and index: the non-null rows in the sort's order (index `(tenant_id, col, id) WHERE col IS NOT NULL`), then the null rows by `id` (index `(tenant_id, id) WHERE col IS NULL`). Each list documents where its nulls sit for each direction (never contacted: first ascending and last descending, as the oldest; no follow-up, no expiry: last); the null segment is walked first when that end is the start. The reader fills a short page from the next segment and issues the cursor of the last row it returned; a test of each such list pages across the null boundary.
+- Text keys are stored lower-cased `COLLATE "C"` generated columns (the `contact_name_key` canon, migration `20261126100033`). Money and quantities are `bigint` paise and units. A derived value (days overdue, achievement %) is never a key: the list sorts by the stored value it derives from (`due_on`).
+- **A key holds at most two typed values plus `id`** (temperature rank, then newest: `(rank, created_at, id)`).
+- **One index per sort**: `(tenant_id, <sort expr>[, <second>], id)` named `idx_<schema>_<table>_tenant_<key>`; a list with an owner scope also gets `(tenant_id, <owner col>, <sort expr>, id)` for its scoped statement (decision 6).
+- Every sorted statement binds a keyset bound, the first page included (the receivables canon): the first page is a row comparison against `pagination.FirstPageTime/Num/Text(desc)` and `FirstPageID` (descending) or `FirstPageIDAsc` (ascending), never a `NULL` catch-all on the cursor. The ascending time bound `time.Time{}` is compared with `>=` on the non-null segment's first page only; it never stands for a null.
+- **Values a sort needs that a module does not store are stored first**, by in-module projections: CRM keeps `last_contacted_at` and `next_follow_up_at` on the lead (columns written by in-module subscribers, never by the aggregate's update); Inventory keeps `inventory.product_stock_facts` (on hand, earliest expiry of sellable stock, stock value at purchase price) fed by its own stock events. They are eventually consistent (ADR 0041), seconds behind.
+
+### 3. Cursor v2
+
+`pagination.Cursor` carries its version, the sort it was issued for and typed value slots:
+
+```go
+type Cursor struct {
+	V         uint8     `json:"v"`           // CursorVersion (2), written by Encode
+	Key       string    `json:"k,omitempty"` // "<key>:<dir>", "" for a list's single fixed order
+	SortValue time.Time `json:"s,omitzero"`  // a time or date value
+	Num       *int64    `json:"n,omitempty"` // a money, quantity or rank value
+	Text      *string   `json:"t,omitempty"` // a text key value (at most 512 bytes)
+	Null      bool      `json:"z,omitempty"` // the row has no sort value: the walk is in the null segment
+	ID        string    `json:"i"`
+}
+```
+
+`Encode` always writes `v: 2`. `DecodeFor(raw, key, kind)` refuses (`ErrInvalidCursor`, `400 invalid_cursor`) a cursor of another version, of another sort, missing the value its kind needs or holding a value its kind does not; a null-segment cursor holds only `ID`, and only a `Nullable` kind accepts one. An empty `raw` (and the empty object a client may echo) is the first page. `Decode(raw)` is `DecodeFor(raw, "", ValueTime.Nullable())`: the lists on one fixed time order keep their rule that an id alone is the null segment. Pre-launch there is no compatibility shim: a cursor issued before the deploy is refused once and the web restarts the list from its first page.
+
+### 4. Filters on the wire
+
+| Kind | Wire | SQL | Codes |
+| --- | --- | --- | --- |
+| choice (multi) | repeated `k=a&k=b`, at most `listquery.MaxValues` (25) distinct values; blanks dropped, duplicates folded | `col = ANY($n::text[])`, NULL is off | `too_many_values`, `invalid_filter` |
+| date range | `<f>_from`, `<f>_to`, civil dates `YYYY-MM-DD`, inclusive | half-open instants `[from 00:00, to+1 00:00)` on the company's business-day offset (the orders RW2-3 canon), computed by the caller | `invalid_<f>_from`, `invalid_<f>_to`, `invalid_<f>_range` |
+| amount range | `<f>_min`, `<f>_max`, non-negative paise integers | `col >= $min AND col <= $max` | `invalid_<f>_min`, `invalid_<f>_max`, `invalid_<f>_range` |
+| flag | `k=true` | a literal arm | `false` and blank mean off; anything else `invalid_filter` |
+| owner / team | `owner=<membership>` (repeated), `team=<membership>` (one), `owner=none` (unassigned, where the list has a pool; alone) | `owner_col = ANY($members)`, plus the pool arm | `invalid_filter`; replaces CRM's `assignee` and `unassigned` |
+| text search | `q` | a prefix range on a stored key (decision 5) | `search_query_too_short`, `search_query_too_long` |
+| record id | `<record>_id=<uuid>` | equality | business records only |
+
+The parser is one kernel leaf, `internal/common/listquery` (stdlib and `pagination` only, no I/O, no module): `ListSpec.ParseSort`, `ParseSortFor`, `Multi`, `ParseDateRange`, `ParseAmountRange`, `Flag`, `Owners`, `PrefixQuery`, `PhoneQuery`; a failure is a `*listquery.Error` carrying its RFC 9457 code and detail, answered by `httpanswer.ListQueryProblem` (with `invalid_cursor` for a cursor). A list's `ports` package declares its `ListSpec` once (`Key`, `Route`, offered `Sorts`, `ViewSorts`, `Filters`, `PageKeys`), and both its list handler and its export handler parse through it. A range lists both of its keys in `Filters`.
+
+**One list-key namespace.** Every module's `ports.ListSpecs()` and the web-only keys (lists with no Go list route: `targets.targets`, `notifications.inbox`) form one registry, `cmd/internal/listregistry`: the key `<module>.<list>` names a list for Go, the web's `ListConfig.key`, saved views and exports. `PageKeys` names the member page-state keys (`owner`, `team`, `requester`, `assignee`) a saved view may store for that list, never text or a phone; the registry hands `PageKeys()` to Identity's saved views from the composition root, so Identity imports no module. Report keys register into the same namespace later (the reports slice's `ReportKeys()`), beside `WebOnly`.
+
+The codes, exact: `invalid_sort`, `sort_not_offered`, `too_many_values`, `invalid_filter`, `invalid_<f>_from`, `invalid_<f>_to`, `invalid_<f>_range`, `invalid_<f>_min`, `invalid_<f>_max`, `phone_query_too_short`, `search_query_too_short`, `search_query_too_long`, `invalid_cursor`, and the existing `customer_query_too_broad` (Orders) for a customer name search that resolves too many customers.
+
+### 5. Search
+
+New searches are **prefix ranges over a stored `COLLATE "C"` key**: `key >= lower(q) AND key < lower(q) || chr(1114111)`, the only form an index serves behind row-level security. Kinds: name (the lower-cased trimmed name), number (a document number as printed, upper-cased), phone (the 10 national digits, `right(phone_e164, 10)`: 10 typed digits are an exact match, 4 to 9 a prefix, fewer `phone_query_too_short`), GSTIN (exact, upper-cased). A list whose party lives in another module (orders by customer) resolves the text through the owner module's directory port into at most 500 ids, then `= ANY` (the existing `customer` filter canon, refused with `customer_query_too_broad` past that).
+
+### 6. Owner, team and scope
+
+`leadscope.Scope.Narrow(requested []string, unassigned bool) (members []string, pool bool, restricted bool)`: the requested owners (the `owner` values and the `team` member's subtree, read through the module's `TeamReader`, leavers included; the two are a union) intersected with what the caller may see. `pool` only for a caller who sees unassigned leads and asked for them. A filter is always a restriction, even for a caller who sees everything. An empty intersection with no pool answers an empty page (member ids are not records: no 403, no 404), never the whole company. A restricted read runs the **scoped statement**: a `LATERAL` per member over `(tenant_id, owner, sort expr, id)`, each limited to the page, merged and limited (the `ListConsignmentNotesPageOfLeads` canon), so a rep's page never walks the company. Lists whose records are linked to leads and not owned (receivables, orders by customer) take owners as lead ids from CRM through the existing lead-scope bridge (`cmd/internal/bridges/lead_scope.go`).
+
+### 7. Plan gates
+
+Per offered sort (and per null segment), one `pgtest.SortGate` row: the shipped statement, the reader's plan modes, the data shapes (an empty filter set and each filter the list marks selective), the exact index set, no `Seq Scan`, and an exact count of `Sort` nodes (`WantSorts`, default 0; a scoped `LATERAL` merge states its count and the bound of rows its sort can see, `SortBound`; there is no boolean bypass). A reader that runs `pg.Transactor.JoinTxPgxTenantCustomPlans` is gated under the custom plan; every other reader, the all-tenant scans included, under custom and generic. Seeded big companies (at least 10 000 rows) sit beside a 5 000-company `pgtest.Tail`. No hints, no `enable_*` switches and no statistics-only fixes; fixtures build only reachable states.
+
+### 8. Later
+
+Counts add `count` capped at 1 001 through the same index (one statement per list). Bidirectional paging stays out (ADR 0038).
+
+### 9. Export and reports
+
+A list's export route and the reports framework parse through the list's `ListSpec` and run the same sort statements with the exporter's page size. Whichever lands second moves the other's parse into the shared `ListSpec`.
+
+## Consequences
+
+- A list's sort menu, filter bar and error handling are one contract for every module; a module rollout is a `ListSpec`, its statements, its indexes and one gate table.
+- One statement and one index per sort costs write amplification and generated code; the plan gate keeps each one honest, and a sort nobody asked for is not offered.
+- In-flight cursors die at the deploy that ships cursor v2; the web restarts the list once (pre-launch).
+- A nullable key costs a second statement and a partial index per direction; in exchange the cursor stays typed and no sentinel ever reaches a row.
+- Owner filters never widen a read: a filter naming someone outside the caller's scope silently drops them.
+
+## Alternatives considered
+
+- **A dynamic `ORDER BY`, or a `CASE` over the sort inside one statement.** Refused: sqlc cannot generate it, the planner gets no index order, and every page sorts the whole company.
+- **Offset paging.** Refused by ADR 0038 (drift on insert, O(offset) scans).
+- **Trigram or `ILIKE` search behind RLS.** Measured: a bitmap scan of the company. Kept only as a measured fallback for a search no stored key can serve.
+- **One index per filter combination.** Refused: the combinations explode. Residual filters under custom plans are gated instead.
+- **Sentinel values for nulls** (`±infinity`, year 0001 or 9999). Refused: `time.Time` cannot hold an infinity, a sentinel is a value a row could hold, and an ascending first page bounded outside the sentinel skips the null rows.
+
+## Fitness function
+
+- `TestDecodeRejectsATamperedCursor` (`internal/common/pagination`): a cursor this API did not issue is `ErrInvalidCursor`, never a 500.
