@@ -33,7 +33,7 @@ type ReverseAdvanceRefundHandler struct {
 	money    MoneyLocker
 	receipts receipt.Repository
 	refunds  advancerefund.Repository
-	clock    chequeClock
+	clock    businessClock
 	newID    func() advancerefund.ID
 }
 
@@ -43,7 +43,7 @@ func NewReverseAdvanceRefundHandler(uow pg.UnitOfWork, money MoneyLocker, receip
 	if uow == nil || money == nil || receipts == nil || refunds == nil || newID == nil {
 		panic("command: NewReverseAdvanceRefundHandler needs the unit of work, the money lock, the receipts, the refunds and newID")
 	}
-	return ReverseAdvanceRefundHandler{uow: uow, money: money, receipts: receipts, refunds: refunds, clock: newChequeClock(terms, now), newID: newID}
+	return ReverseAdvanceRefundHandler{uow: uow, money: money, receipts: receipts, refunds: refunds, clock: newBusinessClock(terms, now), newID: newID}
 }
 
 // Handle undoes the refund and names its receipt. Refusals (a refusal writes nothing): advancerefund.ErrNotFound (404

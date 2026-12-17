@@ -154,8 +154,8 @@ func (f *FakeExposure) Exposure(_ context.Context, _ tenant.ID, lead string, ove
 	return f.ByLead[lead], nil
 }
 
-// LockCredit records the lock.
-func (f *FakeExposure) LockCredit(_ context.Context, _ tenant.ID, lead string) error {
+// LockMoney records the lock.
+func (f *FakeExposure) LockMoney(_ context.Context, _ tenant.ID, lead string) error {
 	f.Locked = append(f.Locked, lead)
 	return nil
 }

@@ -249,7 +249,7 @@ type DepositSlipHandler struct {
 	money   MoneyLocker
 	slips   depositslip.Repository
 	cheques cheque.Repository
-	clock   chequeClock
+	clock   businessClock
 }
 
 // NewDepositSlipHandler wires the handler.
@@ -257,7 +257,7 @@ func NewDepositSlipHandler(uow pg.UnitOfWork, money MoneyLocker, slips depositsl
 	if money == nil {
 		panic("command: NewDepositSlipHandler needs the money lock")
 	}
-	return DepositSlipHandler{uow: uow, money: money, slips: slips, cheques: cheques, clock: newChequeClock(terms, now)}
+	return DepositSlipHandler{uow: uow, money: money, slips: slips, cheques: cheques, clock: newBusinessClock(terms, now)}
 }
 
 // Handle deposits the slip. [depositslip.ErrNotDraft], [cheque.ErrNotDue] and [cheque.ErrStale] are the caller's answers.

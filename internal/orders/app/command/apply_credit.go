@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
 // SourceRef names the document whose credit a write applied (or gave back): the port answers that source's GET.
@@ -48,7 +49,7 @@ type ApplyCreditHandler struct {
 	receipts receipt.Repository
 	apps     creditapplication.Repository
 	balances creditapplication.BalanceReader
-	clock    chequeClock
+	clock    businessClock
 	newID    func() creditapplication.ID
 }
 
@@ -58,7 +59,7 @@ func NewApplyCreditHandler(uow pg.UnitOfWork, money MoneyLocker, receipts receip
 	if uow == nil || money == nil || receipts == nil || apps == nil || balances == nil || newID == nil {
 		panic("command: NewApplyCreditHandler needs the unit of work, the money lock, the receipts, the applications, the balances and newID")
 	}
-	return ApplyCreditHandler{uow: uow, money: money, receipts: receipts, apps: apps, balances: balances, clock: newChequeClock(terms, now), newID: newID}
+	return ApplyCreditHandler{uow: uow, money: money, receipts: receipts, apps: apps, balances: balances, clock: newBusinessClock(terms, now), newID: newID}
 }
 
 // Handle applies the credit and names its source. Refusals, the first met answering (a refusal writes nothing):
@@ -156,7 +157,7 @@ func (h ApplyCreditHandler) refuseOtherParties(ctx context.Context, cmd ApplyCre
 // refusals first, then each line): a receipt's money on account under its row lock ([receipt.Receipt.Credit], so a
 // cancelled, pending or held receipt answers source_not_credit before any line; it then gives up the sum), an
 // opening's or invoice's -outstanding (at least 1, else source_not_credit; an invoice whose receivable has not
-// opened yet is [ErrReceivableOpening]; its receivable moves when the applications are inserted).
+// opened yet is [receivable.ErrOpening]; its receivable moves when the applications are inserted).
 func (h ApplyCreditHandler) useSource(ctx context.Context, cmd ApplyCreditCommand, balances map[creditapplication.DocRef]creditapplication.Balance,
 	appliedOn time.Time, sum int64, now time.Time) error {
 	if cmd.SourceKind == creditapplication.SourceReceipt {
@@ -175,7 +176,7 @@ func (h ApplyCreditHandler) useSource(ctx context.Context, cmd ApplyCreditComman
 		CreditPaise: -b.OutstandingPaise}
 	switch {
 	case b.ReceivableOpening: // issued, its receivable not open yet: no balance to apply (receivable_opening)
-		src.NoCredit = fmt.Errorf("%w: the invoice's receivable has not opened yet", ErrReceivableOpening)
+		src.NoCredit = fmt.Errorf("%w: the invoice's receivable has not opened yet", receivable.ErrOpening)
 	case b.OutstandingPaise > -1:
 		src.NoCredit = fmt.Errorf("%w: the %s owes %d", creditapplication.ErrSourceNotCredit, cmd.SourceKind, b.OutstandingPaise)
 	}

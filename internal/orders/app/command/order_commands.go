@@ -136,7 +136,7 @@ func (h ConfirmOrderHandler) Handle(ctx context.Context, cmd ConfirmOrderCommand
 // and any override on the order. It returns the warnings of a company that warns.
 func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCommand, o *order.Order, now time.Time) ([]string, error) {
 	lead := o.CustomerLeadID().String()
-	if err := h.exposure.LockCredit(ctx, cmd.TenantID, lead); err != nil {
+	if err := h.exposure.LockMoney(ctx, cmd.TenantID, lead); err != nil {
 		return nil, fmt.Errorf("lock customer credit: %w", err)
 	}
 	if err := h.requireLiveToken(ctx, cmd.TenantID, o); err != nil {
@@ -524,7 +524,7 @@ type CancelOrderHandler struct {
 	orders  order.Repository
 	money   MoneyLocker
 	onOrder OrderMoneyReader
-	clock   chequeClock
+	clock   businessClock
 }
 
 // NewCancelOrderHandler wires the handler; terms gives the business day (and its offset, the day money came in). Every
@@ -534,7 +534,7 @@ func NewCancelOrderHandler(uow pg.UnitOfWork, orders order.Repository, money Mon
 	if uow == nil || orders == nil || money == nil || onOrder == nil || terms == nil || now == nil {
 		panic("command: NewCancelOrderHandler needs the unit of work, the orders, the money lock, the order money, the terms and a clock")
 	}
-	return CancelOrderHandler{uow: uow, orders: orders, money: money, onOrder: onOrder, clock: newChequeClock(terms, now)}
+	return CancelOrderHandler{uow: uow, orders: orders, money: money, onOrder: onOrder, clock: newBusinessClock(terms, now)}
 }
 
 // Handle cancels the order. Refusals, the first met answering (a refusal writes nothing):

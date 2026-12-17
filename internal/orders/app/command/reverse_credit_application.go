@@ -34,7 +34,7 @@ type ReverseCreditApplicationHandler struct {
 	money    MoneyLocker
 	apps     creditapplication.Repository
 	receipts receipt.Repository
-	clock    chequeClock
+	clock    businessClock
 	newID    func() creditapplication.ID
 }
 
@@ -44,7 +44,7 @@ func NewReverseCreditApplicationHandler(uow pg.UnitOfWork, money MoneyLocker, ap
 	if uow == nil || money == nil || apps == nil || receipts == nil || newID == nil {
 		panic("command: NewReverseCreditApplicationHandler needs the unit of work, the money lock, the applications, the receipts and newID")
 	}
-	return ReverseCreditApplicationHandler{uow: uow, money: money, apps: apps, receipts: receipts, clock: newChequeClock(terms, now), newID: newID}
+	return ReverseCreditApplicationHandler{uow: uow, money: money, apps: apps, receipts: receipts, clock: newBusinessClock(terms, now), newID: newID}
 }
 
 // Handle undoes the application and names its source. Refusals (a refusal writes nothing): creditapplication.ErrNotFound

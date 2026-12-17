@@ -247,8 +247,8 @@ type ExposureReader interface {
 	// Exposure reads the customer's position through the transaction on ctx; overdueBefore is the
 	// cutoff for [Exposure.OverduePaise] (receivables due before it).
 	Exposure(ctx context.Context, tenantID tenant.ID, leadID string, overdueBefore time.Time) (Exposure, error)
-	// LockCredit takes the customer's credit lock for the rest of the transaction on ctx.
-	LockCredit(ctx context.Context, tenantID tenant.ID, leadID string) error
+	// LockMoney takes the customer's money lock for the rest of the transaction on ctx.
+	LockMoney(ctx context.Context, tenantID tenant.ID, leadID string) error
 }
 
 // ResolveTerms is the credit terms an order is confirmed under: its own override, else [TermsOr]

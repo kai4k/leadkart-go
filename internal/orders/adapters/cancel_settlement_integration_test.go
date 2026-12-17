@@ -34,6 +34,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
@@ -524,8 +525,8 @@ func TestRefund_CappedOnRealBooks(t *testing.T) {
 			Kind: string(payment.KindRefund), Method: string(payment.MethodNEFT), AmountPaise: amount, RecordedByMembership: b.actor})
 		return err
 	}
-	require.ErrorIs(t, refund(1), command.ErrReceivableOpening, "F4: the receivable is still opening")
-	require.ErrorIs(t, b.cancelOrder(b.tx, o, order.MoneyKeepAsAdvance, nil), command.ErrReceivableOpening, "M4: the cancel waits for it too")
+	require.ErrorIs(t, refund(1), receivable.ErrOpening, "F4: the receivable is still opening")
+	require.ErrorIs(t, b.cancelOrder(b.tx, o, order.MoneyKeepAsAdvance, nil), receivable.ErrOpening, "M4: the cancel waits for it too")
 	require.Equal(t, order.StateInvoiced, b.reload(o).State())
 	require.NoError(t, b.openReceivable(b.tx, o, inv))
 	b.clearedCheque(o, inv.GrandTotalPaise()-tokenPaise+2_000) // what it owes after its held token, and 2,000 more

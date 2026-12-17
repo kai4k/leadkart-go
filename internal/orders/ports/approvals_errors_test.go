@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
 // Plan 2 T3 review I1: a write-off (posted or approved) on an order whose invoice is issued but whose receivable has
@@ -20,8 +21,8 @@ func TestMapApproval_ReceivableOpeningIsItsOwnCode(t *testing.T) {
 	t.Parallel()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for err, want := range map[error]string{
-		command.ErrReceivableOpening: "receivable_opening",
-		command.ErrInvoiceNotFound:   "no_invoice",
+		receivable.ErrOpening:      "receivable_opening",
+		command.ErrInvoiceNotFound: "no_invoice",
 	} {
 		t.Run(want, func(t *testing.T) {
 			t.Parallel()

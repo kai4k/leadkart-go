@@ -105,7 +105,7 @@ type SettleOrderCancellationHandler struct {
 	uow   pg.UnitOfWork
 	money MoneyLocker
 	deps  SettleOrderCancellationDeps
-	clock chequeClock
+	clock businessClock
 }
 
 // NewSettleOrderCancellationHandler wires the handler. Every dependency is required.
@@ -113,7 +113,7 @@ func NewSettleOrderCancellationHandler(uow pg.UnitOfWork, money MoneyLocker, dep
 	if !deps.complete() || uow == nil || money == nil || now == nil {
 		panic("command: NewSettleOrderCancellationHandler: every dependency is required")
 	}
-	return SettleOrderCancellationHandler{uow: uow, money: money, deps: deps, clock: newChequeClock(deps.Terms, now)}
+	return SettleOrderCancellationHandler{uow: uow, money: money, deps: deps, clock: newBusinessClock(deps.Terms, now)}
 }
 
 // Handle settles the cancel. A command without its company, order or member, or with a money choice outside the set or

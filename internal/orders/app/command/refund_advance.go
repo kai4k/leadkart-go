@@ -49,7 +49,7 @@ type RefundAdvanceHandler struct {
 	receipts receipt.Repository
 	refunds  advancerefund.Repository
 	numbers  documentnumber.Allocator
-	clock    chequeClock
+	clock    businessClock
 	newID    func() advancerefund.ID
 }
 
@@ -59,7 +59,7 @@ func NewRefundAdvanceHandler(uow pg.UnitOfWork, money MoneyLocker, receipts rece
 	if uow == nil || money == nil || receipts == nil || refunds == nil || numbers == nil || newID == nil {
 		panic("command: NewRefundAdvanceHandler needs the unit of work, the money lock, the receipts, the refunds, the numbers and newID")
 	}
-	return RefundAdvanceHandler{uow: uow, money: money, receipts: receipts, refunds: refunds, numbers: numbers, clock: newChequeClock(terms, now),
+	return RefundAdvanceHandler{uow: uow, money: money, receipts: receipts, refunds: refunds, numbers: numbers, clock: newBusinessClock(terms, now),
 		newID: newID}
 }
 

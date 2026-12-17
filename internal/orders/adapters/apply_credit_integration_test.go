@@ -22,6 +22,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
 func newApplicationID() creditapplication.ID { return creditapplication.ID(uuid.NewString()) }
@@ -181,7 +182,7 @@ func TestApplyCredit_AnInvoiceStillOpeningOnRealBooks(t *testing.T) {
 	toIssued := command.ApplyCreditCommand{TenantID: b.tid, Author: author, PartyID: lead, SourceKind: creditapplication.SourceOpening,
 		SourceID: credit, Lines: []creditapplication.Line{toInvoice(issued, 1_000)}}
 	_, err := b.applyCredit(b.tx).Handle(b.ctx, toIssued)
-	require.ErrorIs(t, err, command.ErrReceivableOpening)
+	require.ErrorIs(t, err, receivable.ErrOpening)
 	var le *settlement.LineError
 	require.ErrorAs(t, err, &le)
 	require.Equal(t, "target_id", le.Field)
@@ -189,7 +190,7 @@ func TestApplyCredit_AnInvoiceStillOpeningOnRealBooks(t *testing.T) {
 	_, other := b.invoicedAndOpen(lead)
 	_, err = b.applyCredit(b.tx).Handle(b.ctx, command.ApplyCreditCommand{TenantID: b.tid, Author: author, PartyID: lead,
 		SourceKind: creditapplication.SourceInvoice, SourceID: issued.ID().String(), Lines: []creditapplication.Line{toInvoice(other, 1_000)}})
-	require.ErrorIs(t, err, command.ErrReceivableOpening)
+	require.ErrorIs(t, err, receivable.ErrOpening)
 	require.NotErrorAs(t, err, &le, "the source's refusal")
 
 	require.NoError(t, b.openReceivable(b.tx, o, issued))

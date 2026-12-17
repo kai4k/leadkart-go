@@ -242,7 +242,7 @@ func TestConfirmOrder_CreditGate(t *testing.T) {
 				_, reason, at := o.CreditOverride()
 				require.Equal(t, tc.wantByOver, reason != "" && at != nil)
 			}
-			require.Contains(t, exposure.Locked, lead, "the customer's credit lock is taken before the position is read")
+			require.Contains(t, exposure.Locked, lead, "the customer's money lock is taken before the position is read")
 		})
 	}
 }

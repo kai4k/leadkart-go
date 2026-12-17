@@ -117,7 +117,7 @@ func (r *CustomerAccountRepository) GetByID(ctx context.Context, tenantID tenant
 	return out, err
 }
 
-// UpdateByID takes the customer's credit lock, loads the account, runs fn and stores it with its history.
+// UpdateByID takes the customer's money lock, loads the account, runs fn and stores it with its history.
 func (r *CustomerAccountRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, leadID string, expectedVersion int64, fn func(*customeraccount.Account) (bool, error)) error {
 	tid, lid, err := parseAccountKey(tenantID, leadID)
 	if err != nil {
@@ -125,7 +125,7 @@ func (r *CustomerAccountRepository) UpdateByID(ctx context.Context, tenantID ten
 	}
 	run := func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		if err := lockCustomerCredit(ctx, tx, tid, lid); err != nil {
+		if err := lockCustomerMoney(ctx, tx, tid, lid); err != nil {
 			return err
 		}
 		a, err := r.loadOrDefault(ctx, q, tenantID, tid, lid)
@@ -341,9 +341,9 @@ func (r *CustomerAccountRepository) ListIDsBySourceKeys(ctx context.Context, ten
 	return out, nil
 }
 
-// lockCustomerCredit takes the customer's money lock in tx and records it for the transaction ([moneyLocksOf]), so the
+// lockCustomerMoney takes the customer's money lock in tx and records it for the transaction ([moneyLocksOf]), so the
 // receivable refreshes of the same transaction know it is held without asking Postgres.
-func lockCustomerCredit(ctx context.Context, tx pgx.Tx, tid, lid uuid.UUID) error {
+func lockCustomerMoney(ctx context.Context, tx pgx.Tx, tid, lid uuid.UUID) error {
 	if err := db.New(tx).LockCustomerAccount(ctx, db.LockCustomerAccountParams{TenantID: tid.String(), CustomerLeadID: lid.String()}); err != nil {
 		return fmt.Errorf("customer account: lock: %w", err)
 	}
@@ -351,15 +351,9 @@ func lockCustomerCredit(ctx context.Context, tx pgx.Tx, tid, lid uuid.UUID) erro
 	return nil
 }
 
-// LockCredit takes the customer's credit lock for the rest of the transaction on ctx, so a confirm
-// reads the exposure and records its order without another confirm of the same customer slipping in
-// between. It is the customer's money lock ([CustomerAccountRepository.LockMoney]). It must run inside a unit of work.
-func (r *CustomerAccountRepository) LockCredit(ctx context.Context, tenantID tenant.ID, leadID string) error {
-	return r.LockMoney(ctx, tenantID, leadID)
-}
-
-// LockMoney satisfies [command.MoneyLocker]: the customer's money lock (P) for the rest of the transaction on ctx
-// ([ErrNoTx] outside one).
+// LockMoney satisfies [command.MoneyLocker] and [customeraccount.ExposureReader]: the customer's money lock (P) for the
+// rest of the transaction on ctx ([ErrNoTx] outside one); a confirm takes it to read the exposure and record its order
+// without another writer of the customer's money slipping in between.
 func (r *CustomerAccountRepository) LockMoney(ctx context.Context, tenantID tenant.ID, leadID string) error {
 	tid, lid, err := parseAccountKey(tenantID, leadID)
 	if err != nil {
@@ -369,7 +363,7 @@ func (r *CustomerAccountRepository) LockMoney(ctx context.Context, tenantID tena
 	if !ok {
 		return ErrNoTx
 	}
-	return lockCustomerCredit(ctx, tx, tid, lid)
+	return lockCustomerMoney(ctx, tx, tid, lid)
 }
 
 // LockMoneyOfMany satisfies [command.MoneyLocker]: the money lock of each customer named, distinct, in ascending lead id
@@ -391,7 +385,7 @@ func (r *CustomerAccountRepository) LockMoneyOfMany(ctx context.Context, tenantI
 	}
 	slices.SortFunc(keys, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
 	for _, lid := range slices.Compact(keys) {
-		if err := lockCustomerCredit(ctx, tx, tid, lid); err != nil {
+		if err := lockCustomerMoney(ctx, tx, tid, lid); err != nil {
 			return err
 		}
 	}

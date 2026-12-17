@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
 func (b *creditBooks) applyCmd(kind creditapplication.SourceKind, source string, lines ...creditapplication.Line) command.ApplyCreditCommand {
@@ -375,7 +376,7 @@ func TestApplyCredit_AnInvoiceStillOpening(t *testing.T) {
 		b := newCreditBooks()
 		_, err := b.applyCredit().Handle(t.Context(), b.applyCmd(creditapplication.SourceInvoice, opening(b, b.lead),
 			invoiceLine(b.doc(creditapplication.TargetInvoice, b.lead, 9_000), 1_000)))
-		require.ErrorIs(t, err, command.ErrReceivableOpening)
+		require.ErrorIs(t, err, receivable.ErrOpening)
 		var le *settlement.LineError
 		require.NotErrorAs(t, err, &le)
 		require.Zero(t, b.apps.Batches)
@@ -385,7 +386,7 @@ func TestApplyCredit_AnInvoiceStillOpening(t *testing.T) {
 		b := newCreditBooks()
 		_, err := b.applyCredit().Handle(t.Context(), b.applyCmd(creditapplication.SourceOpening, b.onAccountOpening(5_000),
 			invoiceLine(b.doc(creditapplication.TargetInvoice, b.lead, 9_000), 1_000), invoiceLine(opening(b, b.lead), 1_000)))
-		require.ErrorIs(t, err, command.ErrReceivableOpening)
+		require.ErrorIs(t, err, receivable.ErrOpening)
 		var le *settlement.LineError
 		require.ErrorAs(t, err, &le)
 		require.Equal(t, 1, le.Index)
@@ -411,7 +412,7 @@ func TestRecordReceipt_AnInvoiceStillOpening(t *testing.T) {
 	b.balances.Put(creditapplication.Balance{Ref: creditapplication.DocRef{Kind: creditapplication.TargetInvoice, ID: id}, PartyID: b.lead,
 		DocumentDate: day("2026-05-01"), ReceivableOpening: true})
 	_, err := b.recordReceipt().Handle(t.Context(), b.receiptCmd(invoiceLine(id, 1_000)))
-	require.ErrorIs(t, err, command.ErrReceivableOpening)
+	require.ErrorIs(t, err, receivable.ErrOpening)
 	var le *settlement.LineError
 	require.ErrorAs(t, err, &le)
 	require.Equal(t, "target_id", le.Field)

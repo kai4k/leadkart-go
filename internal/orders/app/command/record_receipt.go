@@ -59,7 +59,7 @@ type RecordReceiptHandler struct {
 	apps     creditapplication.Repository
 	balances creditapplication.BalanceReader
 	numbers  documentnumber.Allocator
-	clock    chequeClock
+	clock    businessClock
 	newID    func() receipt.ID
 	newAppID func() creditapplication.ID
 }
@@ -73,7 +73,7 @@ func NewRecordReceiptHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.
 		panic("command: NewRecordReceiptHandler needs the unit of work, the money lock, the orders, the receipts, the applications, the balances, the numbers, newID and newAppID")
 	}
 	return RecordReceiptHandler{uow: uow, money: money, orders: orders, receipts: receipts, apps: apps, balances: balances, numbers: numbers,
-		clock: newChequeClock(terms, now), newID: newID, newAppID: newAppID}
+		clock: newBusinessClock(terms, now), newID: newID, newAppID: newAppID}
 }
 
 // Handle records the receipt. Refusals, the first met answering (a refusal writes nothing and takes no number, F22):

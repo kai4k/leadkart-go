@@ -35,21 +35,21 @@ var ErrChequeOrderCancelled = errors.New("orders cheque: an order the cheque pay
 // date_in_future on the date's field (F19).
 var ErrFutureDate = errors.New("orders cheque: the date is after the business day")
 
-// chequeClock gives the cheque handlers the company's business date (the cheque's date rules
-// are judged on it, never on the UTC date).
-type chequeClock struct {
+// businessClock gives every money command (cheques, receipts, refunds, cancels and their settlement) the company's
+// business date: dates are judged on it, never on the UTC date.
+type businessClock struct {
 	terms InvoiceTermsReader
 	now   func() time.Time
 }
 
-func (c chequeClock) today(ctx context.Context, tid tenant.ID) (time.Time, error) {
+func (c businessClock) today(ctx context.Context, tid tenant.ID) (time.Time, error) {
 	day, _, err := c.businessDay(ctx, tid)
 	return day, err
 }
 
 // businessDay is the company's business day and its UTC offset in minutes, from one read of the terms: a writer that
 // also dates documents by the offset (an invoice's business day of issue) reads the policy once.
-func (c chequeClock) businessDay(ctx context.Context, tid tenant.ID) (day time.Time, offsetMinutes int, err error) {
+func (c businessClock) businessDay(ctx context.Context, tid tenant.ID) (day time.Time, offsetMinutes int, err error) {
 	_, offset, err := c.terms.InvoiceTerms(ctx, tid)
 	if err != nil {
 		return time.Time{}, 0, fmt.Errorf("read the business day: %w", err)
@@ -60,7 +60,7 @@ func (c chequeClock) businessDay(ctx context.Context, tid tenant.ID) (day time.T
 // dayOr is d, or the business date when d is unset. A d after the business date is
 // [ErrFutureDate]: a deposit, a return memo or a notice cannot happen tomorrow, and the cheque's
 // date rules (not due, stale) and the Section 138 clocks are judged on these dates.
-func (c chequeClock) dayOr(ctx context.Context, tid tenant.ID, d time.Time) (time.Time, error) {
+func (c businessClock) dayOr(ctx context.Context, tid tenant.ID, d time.Time) (time.Time, error) {
 	today, err := c.today(ctx, tid)
 	if err != nil {
 		return time.Time{}, err
@@ -68,7 +68,7 @@ func (c chequeClock) dayOr(ctx context.Context, tid tenant.ID, d time.Time) (tim
 	return notAfter(today, d)
 }
 
-// notAfter is [chequeClock.dayOr] on a business day already read: d, or today when d is unset; a d after today is
+// notAfter is [businessClock.dayOr] on a business day already read: d, or today when d is unset; a d after today is
 // [ErrFutureDate].
 func notAfter(today, d time.Time) (time.Time, error) {
 	if d.IsZero() {
@@ -81,7 +81,7 @@ func notAfter(today, d time.Time) (time.Time, error) {
 }
 
 // notFuture refuses an optional date after the business date (nil passes).
-func (c chequeClock) notFuture(ctx context.Context, tid tenant.ID, d *time.Time) error {
+func (c businessClock) notFuture(ctx context.Context, tid tenant.ID, d *time.Time) error {
 	if d == nil {
 		return nil
 	}
@@ -89,14 +89,14 @@ func (c chequeClock) notFuture(ctx context.Context, tid tenant.ID, d *time.Time)
 	return err
 }
 
-func newChequeClock(terms InvoiceTermsReader, now func() time.Time) chequeClock {
+func newBusinessClock(terms InvoiceTermsReader, now func() time.Time) businessClock {
 	if terms == nil {
 		panic("command: cheque handlers need the invoice terms (business day)")
 	}
 	if now == nil {
-		panic("newChequeClock requires a clock")
+		panic("newBusinessClock requires a clock")
 	}
-	return chequeClock{terms: terms, now: now}
+	return businessClock{terms: terms, now: now}
 }
 
 // chequeMoney runs a write of one cheque under its customer's money lock (P, plan 2 Task 3): the cheque is read unlocked for
@@ -201,13 +201,13 @@ type RecordChequeCommand struct {
 type RecordChequeHandler struct {
 	money  chequeMoney
 	orders order.Repository
-	clock  chequeClock
+	clock  businessClock
 	newID  func() cheque.ID
 }
 
 // NewRecordChequeHandler wires the handler.
 func NewRecordChequeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, orders order.Repository, terms InvoiceTermsReader, now func() time.Time, newID func() cheque.ID) RecordChequeHandler {
-	return RecordChequeHandler{money: newChequeMoney(uow, money, cheques), orders: orders, clock: newChequeClock(terms, now), newID: newID}
+	return RecordChequeHandler{money: newChequeMoney(uow, money, cheques), orders: orders, clock: newBusinessClock(terms, now), newID: newID}
 }
 
 // Handle returns the new cheque's id. [cheque.ErrDuplicate], [cheque.ErrInvalid] (and its
@@ -284,7 +284,7 @@ type RecordChequeSeriesHandler struct {
 	money   MoneyLocker
 	cheques cheque.Repository
 	orders  order.Repository
-	clock   chequeClock
+	clock   businessClock
 	newID   func() cheque.ID
 }
 
@@ -293,7 +293,7 @@ func NewRecordChequeSeriesHandler(uow pg.UnitOfWork, money MoneyLocker, cheques 
 	if money == nil {
 		panic("command: NewRecordChequeSeriesHandler needs the money lock")
 	}
-	return RecordChequeSeriesHandler{uow: uow, money: money, cheques: cheques, orders: orders, clock: newChequeClock(terms, now), newID: newID}
+	return RecordChequeSeriesHandler{uow: uow, money: money, cheques: cheques, orders: orders, clock: newBusinessClock(terms, now), newID: newID}
 }
 
 // RecordChequeSeriesResult names the cheques a series logged, in the order given.
@@ -370,14 +370,14 @@ type SetChequeAllocationsHandler struct {
 	money  chequeMoney
 	orders order.Repository
 	pay    clearanceWriter
-	clock  chequeClock
+	clock  businessClock
 }
 
 // NewSetChequeAllocationsHandler wires the handler.
 func NewSetChequeAllocationsHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, payments payment.Repository, orders order.Repository, events OutboxEnqueuer, terms InvoiceTermsReader, now func() time.Time, newPaymentID func() payment.ID) SetChequeAllocationsHandler {
 	return SetChequeAllocationsHandler{
 		money: newChequeMoney(uow, money, cheques), orders: orders,
-		pay: newClearanceWriter(payments, events, newPaymentID), clock: newChequeClock(terms, now),
+		pay: newClearanceWriter(payments, events, newPaymentID), clock: newBusinessClock(terms, now),
 	}
 }
 
@@ -466,7 +466,7 @@ func notOnOpenSlip(ctx context.Context, slips OpenSlipReader, tid tenant.ID, id 
 type DepositChequeHandler struct {
 	money chequeMoney
 	slips OpenSlipReader
-	clock chequeClock
+	clock businessClock
 }
 
 // NewDepositChequeHandler wires the handler.
@@ -474,7 +474,7 @@ func NewDepositChequeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques chequ
 	if slips == nil {
 		panic("command: NewDepositChequeHandler needs the open-slip reader")
 	}
-	return DepositChequeHandler{money: newChequeMoney(uow, money, cheques), slips: slips, clock: newChequeClock(terms, now)}
+	return DepositChequeHandler{money: newChequeMoney(uow, money, cheques), slips: slips, clock: newBusinessClock(terms, now)}
 }
 
 // Handle deposits the cheque: [cheque.ErrNotDue] before its date, [cheque.ErrStale] after three months,
@@ -504,12 +504,12 @@ func (h DepositChequeHandler) Handle(ctx context.Context, cmd ChequeDayCommand) 
 type ClearChequeHandler struct {
 	money chequeMoney
 	pay   clearanceWriter
-	clock chequeClock
+	clock businessClock
 }
 
 // NewClearChequeHandler wires the handler.
 func NewClearChequeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, payments payment.Repository, events OutboxEnqueuer, terms InvoiceTermsReader, now func() time.Time, newPaymentID func() payment.ID) ClearChequeHandler {
-	return ClearChequeHandler{money: newChequeMoney(uow, money, cheques), pay: newClearanceWriter(payments, events, newPaymentID), clock: newChequeClock(terms, now)}
+	return ClearChequeHandler{money: newChequeMoney(uow, money, cheques), pay: newClearanceWriter(payments, events, newPaymentID), clock: newBusinessClock(terms, now)}
 }
 
 // clearanceWriter writes the payments a cleared cheque makes: one full payment per allocated line, each with its
@@ -641,7 +641,7 @@ type BounceChequeHandler struct {
 	orders   order.Repository
 	events   OutboxEnqueuer
 	policy   ChequePolicyReader
-	clock    chequeClock
+	clock    businessClock
 	newPayID func() payment.ID
 }
 
@@ -650,7 +650,7 @@ func NewBounceChequeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque
 	if events == nil {
 		panic("command: the cheque bounce needs the outbox (the returned events)")
 	}
-	return BounceChequeHandler{money: newChequeMoney(uow, money, cheques), payments: payments, orders: orders, events: events, policy: policy, clock: newChequeClock(policy, now), newPayID: newPaymentID}
+	return BounceChequeHandler{money: newChequeMoney(uow, money, cheques), payments: payments, orders: orders, events: events, policy: policy, clock: newBusinessClock(policy, now), newPayID: newPaymentID}
 }
 
 // Handle records the return facts; the legal clock is derived from them on read.
@@ -805,7 +805,7 @@ func (h BounceChequeHandler) clearedPayment(ctx context.Context, tid tenant.ID, 
 type RepresentChequeHandler struct {
 	money  chequeMoney
 	orders order.Repository
-	clock  chequeClock
+	clock  businessClock
 }
 
 // NewRepresentChequeHandler wires the handler.
@@ -814,7 +814,7 @@ func NewRepresentChequeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques che
 	if orders == nil {
 		panic("command: NewRepresentChequeHandler needs the orders")
 	}
-	return RepresentChequeHandler{money: newChequeMoney(uow, money, cheques), orders: orders, clock: newChequeClock(terms, now)}
+	return RepresentChequeHandler{money: newChequeMoney(uow, money, cheques), orders: orders, clock: newBusinessClock(terms, now)}
 }
 
 // Handle re-presents the cheque unless it has gone stale, or an order it pays was cancelled since it bounced
@@ -871,7 +871,7 @@ type ReturnChequeCommand struct {
 type ReturnChequeHandler struct {
 	money chequeMoney
 	slips OpenSlipReader
-	clock chequeClock
+	clock businessClock
 }
 
 // NewReturnChequeHandler wires the handler.
@@ -879,7 +879,7 @@ func NewReturnChequeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque
 	if slips == nil {
 		panic("command: NewReturnChequeHandler needs the open-slip reader")
 	}
-	return ReturnChequeHandler{money: newChequeMoney(uow, money, cheques), slips: slips, clock: newChequeClock(terms, now)}
+	return ReturnChequeHandler{money: newChequeMoney(uow, money, cheques), slips: slips, clock: newBusinessClock(terms, now)}
 }
 
 // Handle returns the cheque to its drawer, with a reason; a [*ChequeOnOpenSlipError] while a draft
@@ -912,12 +912,12 @@ type ChequeNoticeCommand struct {
 // ChequeNoticeHandler records a notice.
 type ChequeNoticeHandler struct {
 	money chequeMoney
-	clock chequeClock
+	clock businessClock
 }
 
 // NewChequeNoticeHandler wires the handler.
 func NewChequeNoticeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) ChequeNoticeHandler {
-	return ChequeNoticeHandler{money: newChequeMoney(uow, money, cheques), clock: newChequeClock(terms, now)}
+	return ChequeNoticeHandler{money: newChequeMoney(uow, money, cheques), clock: newBusinessClock(terms, now)}
 }
 
 // Handle stores the notice dates on the open return.
@@ -941,12 +941,12 @@ func (h ChequeNoticeHandler) Handle(ctx context.Context, cmd ChequeNoticeCommand
 // (orders.cheques.reconcile); the command's On is the filing day (zero = the business date).
 type FileChequeComplaintHandler struct {
 	money chequeMoney
-	clock chequeClock
+	clock businessClock
 }
 
 // NewFileChequeComplaintHandler wires the handler.
 func NewFileChequeComplaintHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) FileChequeComplaintHandler {
-	return FileChequeComplaintHandler{money: newChequeMoney(uow, money, cheques), clock: newChequeClock(terms, now)}
+	return FileChequeComplaintHandler{money: newChequeMoney(uow, money, cheques), clock: newBusinessClock(terms, now)}
 }
 
 // Handle stores the filing day on the open return: the legal clock reads "complaint filed".
@@ -966,12 +966,12 @@ func (h FileChequeComplaintHandler) Handle(ctx context.Context, cmd ChequeDayCom
 // SettleChequeHandler records that the drawer paid after the bounce (orders.cheques.reconcile).
 type SettleChequeHandler struct {
 	money chequeMoney
-	clock chequeClock
+	clock businessClock
 }
 
 // NewSettleChequeHandler wires the handler.
 func NewSettleChequeHandler(uow pg.UnitOfWork, money MoneyLocker, cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) SettleChequeHandler {
-	return SettleChequeHandler{money: newChequeMoney(uow, money, cheques), clock: newChequeClock(terms, now)}
+	return SettleChequeHandler{money: newChequeMoney(uow, money, cheques), clock: newBusinessClock(terms, now)}
 }
 
 // Handle stops the legal clock.

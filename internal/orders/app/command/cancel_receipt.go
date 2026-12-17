@@ -102,7 +102,7 @@ type CancelReceiptHandler struct {
 	receipts receipt.Repository
 	apps     creditapplication.Repository
 	onOrder  OrderMoneyReader
-	clock    chequeClock
+	clock    businessClock
 	newAppID func() creditapplication.ID
 }
 
@@ -113,7 +113,7 @@ func NewCancelReceiptHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.
 		panic("command: NewCancelReceiptHandler needs the unit of work, the money lock, the orders, the receipts, the applications, the order money and newAppID")
 	}
 	return CancelReceiptHandler{uow: uow, money: money, orders: orders, receipts: receipts, apps: apps, onOrder: onOrder,
-		clock: newChequeClock(terms, now), newAppID: newAppID}
+		clock: newBusinessClock(terms, now), newAppID: newAppID}
 }
 
 // Handle cancels the receipt. Refusals, the first met answering (a refusal writes nothing):

@@ -1,7 +1,7 @@
 // money_locks_held.go — which customers' money locks (P) the transaction on a connection has taken. A receivable
 // refresh must run under its customer's money lock; asking Postgres (MoneyLockHeld reads pg_locks, which takes every
 // lock-manager partition lock and copies the cluster's lock table) once per refreshed order would put that cost on
-// every money write. Instead [lockCustomerCredit] records the customer here once the advisory lock is granted, and the
+// every money write. Instead [lockCustomerMoney] records the customer here once the advisory lock is granted, and the
 // refresh's check reads the record; only a customer not recorded (a lock taken outside the MoneyLocker) is asked of
 // Postgres, once per transaction, and a yes is remembered.
 

@@ -17,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 )
 
@@ -59,7 +60,7 @@ func mapApproval(w http.ResponseWriter, log *slog.Logger, r *http.Request, err e
 		{writeoff.ErrExceedsOutstanding, answer{http.StatusUnprocessableEntity, errCodeExceedsOutstanding}},
 		{writeoff.ErrTooMany, answer{http.StatusUnprocessableEntity, errCodeWriteOffLimitReached}},
 		{command.ErrInvoiceNotFound, answer{http.StatusConflict, errCodeNoInvoice}},
-		{command.ErrReceivableOpening, answer{http.StatusConflict, errCodeReceivableOpening}},
+		{receivable.ErrOpening, answer{http.StatusConflict, errCodeReceivableOpening}},
 		{command.ErrWriteOffOutlived, answer{http.StatusConflict, errCodeWriteOffOutlived}},
 		{quotation.ErrNotFound, answer{http.StatusNotFound, errCodeQuotationNotFound}},
 		{quotation.ErrInvalidTransition, answer{http.StatusConflict, errCodeInvalidTransition}},

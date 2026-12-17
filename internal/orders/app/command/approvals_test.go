@@ -20,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff/writeofftest"
 )
@@ -509,7 +510,7 @@ func TestWriteOffs(t *testing.T) {
 		w.orders, w.tid = orders, tid
 		w.balances.NoInvoice = true
 		_, err := w.writeOff(oid, 100, caller(accManager, 20))
-		require.ErrorIs(t, err, command.ErrReceivableOpening)
+		require.ErrorIs(t, err, receivable.ErrOpening)
 		require.NotErrorIs(t, err, command.ErrInvoiceNotFound)
 	})
 }

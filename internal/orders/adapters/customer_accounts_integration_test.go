@@ -367,7 +367,7 @@ func tokenPaidOrder(t *testing.T, tx *pg.Transactor, tid tenant.ID, lead string,
 }
 
 // Two confirms of two orders of ONE customer, each alone within the limit and both together over it,
-// run at the same time: the customer's credit lock serialises them, so exactly one is confirmed and the
+// run at the same time: the customer's money lock serialises them, so exactly one is confirmed and the
 // other is held. Without the lock both read an exposure of nothing and both pass.
 func TestConfirmOrder_ConcurrentConfirmsOfOneCustomerRespectTheLimit(t *testing.T) {
 	pool := ordersPool(t)
