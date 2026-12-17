@@ -1,6 +1,7 @@
 package listregistry
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -38,9 +39,6 @@ func TestListSpecs_KeysAreUnique(t *testing.T) {
 		if !keys[k] {
 			t.Errorf("All() lacks the web-only list %s", k)
 		}
-	}
-	if got := PageKeys()["targets.targets"]; !slices.Equal(got, []string{"team"}) {
-		t.Errorf("PageKeys()[targets.targets] = %v, want [team]", got)
 	}
 
 	// The fixtures prove each refusal.
@@ -148,6 +146,25 @@ func TestSeal_EveryRegisteredSpecIsSealed(t *testing.T) {
 		if err := listquery.Sealed(s); err != nil {
 			t.Errorf("after Seal: %v", err)
 		}
+	}
+	pages, err := PageKeys()
+	if err != nil {
+		t.Fatalf("PageKeys after Seal: %v", err)
+	}
+	if got := pages["targets.targets"]; !slices.Equal(got, []string{"team"}) {
+		t.Errorf("PageKeys()[targets.targets] = %v, want [team]", got)
+	}
+}
+
+// Round 5 (re-review 4, M-2): page keys reach saved views only from live specs. A spec never sealed,
+// or changed since its seal, is refused like a parser refuses it (ErrSpecNotRegistered, naming the key
+// and the reason), and nothing is answered: a mutated spec's page keys never reach saved views.
+func TestPageKeys_RefusesASpecNotLive(t *testing.T) {
+	t.Parallel()
+	unsealed := &listquery.ListSpec{Key: "regtest.unsealed", Filters: []string{"owner"}, PageKeys: []string{"owner"}}
+	got, err := sealedPageKeys([]module{mod("regtest", unsealed)}, nil)
+	if !errors.Is(err, listquery.ErrSpecNotRegistered) || !strings.Contains(err.Error(), `"regtest.unsealed" unsealed`) || got != nil {
+		t.Fatalf("page keys of an unsealed spec: %v, %v; want ErrSpecNotRegistered naming it, and nothing", got, err)
 	}
 }
 

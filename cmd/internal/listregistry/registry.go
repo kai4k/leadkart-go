@@ -70,8 +70,21 @@ func All() []*listquery.ListSpec { return all(modules, webOnly) }
 func WebOnly() []*listquery.ListSpec { return slices.Clone(webOnly) }
 
 // PageKeys maps every registered list key to the page keys a saved view may store for it (none is
-// an empty list): the closed set of keys Identity's saved views accept.
-func PageKeys() map[string][]string { return pageKeys(modules, webOnly) }
+// an empty list): the closed set of keys Identity's saved views accept. It reads only live specs, as
+// every parser does: called before [Seal], or with a spec changed since, it answers nothing and
+// listquery.ErrSpecNotRegistered naming each such list and the reason.
+func PageKeys() (map[string][]string, error) { return sealedPageKeys(modules, webOnly) }
+
+func sealedPageKeys(mods []module, web []*listquery.ListSpec) (map[string][]string, error) {
+	var errs []error
+	for _, s := range all(mods, web) {
+		errs = append(errs, listquery.Sealed(s))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, fmt.Errorf("listregistry: page keys: %w", err)
+	}
+	return pageKeys(mods, web), nil
+}
 
 // Seal seals every registered list (listquery.Seal): each module's ListSpecs and the web-only lists. A
 // binary that reads lists calls it while it wires, before it serves; a list parses only through its
