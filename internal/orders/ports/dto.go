@@ -938,6 +938,8 @@ type ListReceiptsResponse struct {
 	Items      []ReceiptRowDto `json:"items"`
 	HasMore    bool            `json:"has_more"`
 	NextCursor string          `json:"next_cursor,omitempty"`
+	// Sort is the sort the list applied ("date:desc"), the default when none was asked (ADR 0089).
+	Sort string `json:"sort"`
 }
 
 // OrderEffectDto is the outcome of a cancelled receipt's order step: pending, applied, or failed with why and the

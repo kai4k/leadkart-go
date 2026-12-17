@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -40,12 +41,13 @@ func receiptsNow() time.Time { return receiptsClock }
 
 // rowsReader answers fixed rows and records the filter it was asked for.
 type rowsReader struct {
-	rows  []query.ReceiptRow
-	asked *query.ReceiptFilter
+	rows      []query.ReceiptRow
+	asked     *query.ReceiptFilter
+	askedSort listquery.Sort
 }
 
-func (r *rowsReader) ListReceiptsPage(_ context.Context, _ tenant.ID, f query.ReceiptFilter, _ pagination.Cursor, limit int) ([]query.ReceiptRow, error) {
-	r.asked = &f
+func (r *rowsReader) ListReceiptsPage(_ context.Context, _ tenant.ID, f query.ReceiptFilter, sort listquery.Sort, _ pagination.Cursor, limit int) ([]query.ReceiptRow, error) {
+	r.asked, r.askedSort = &f, sort
 	return r.rows[:min(limit, len(r.rows))], nil
 }
 
@@ -401,4 +403,54 @@ func TestGetReceipt_AnswersTheStallFromTheLastRequest(t *testing.T) {
 		return true, x.ResendCancel(receiptsClock)
 	}))
 	require.False(t, read(r).Stalled, "the retry of the cancel restarted the wait")
+}
+
+// AC3b part 3 (ADR 0089): the list reads in the sort asked, and its cursor stands on the last row's value of that sort (its
+// date, or its amount), keyed by the sort. The filters reach the read as asked; a typed search is the prefix of the number and
+// of the reference and the customers whose name starts with it, inside the caller's scope.
+func TestListReceiptsPage_SortFiltersAndSearch(t *testing.T) {
+	t.Parallel()
+	tid := tenant.ID(scopeTenant)
+	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
+	rows := []query.ReceiptRow{
+		{ReceiptRowView: query.ReceiptRowView{ID: uuid.NewString(), CustomerLeadID: "lead-mine", AmountPaise: 700, ReceivedOn: day(9)}},
+		{ReceiptRowView: query.ReceiptRowView{ID: uuid.NewString(), CustomerLeadID: "lead-mine", AmountPaise: 500, ReceivedOn: day(8)}},
+		{ReceiptRowView: query.ReceiptRowView{ID: uuid.NewString(), CustomerLeadID: "lead-mine", AmountPaise: 300, ReceivedOn: day(7)}},
+	}
+	dir := &directoryFake{searchHits: []string{"lead-mine"}}
+	reader := &rowsReader{rows: rows}
+	h := query.NewListReceiptsPageHandler(reader, &leadsFake{}, query.WithClock(receiptsNow), query.WithCustomers(dir))
+	date, amount := listquery.Sort{Key: "date", Dir: listquery.Desc}, listquery.Sort{Key: "amount", Dir: listquery.Asc}
+
+	page, err := h.Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tid, Scope: leadscope.All(), Sort: date, PageSize: 2})
+	require.NoError(t, err)
+	byDate, err := pagination.DecodeFor(page.NextCursor, "date:desc", pagination.ValueTime)
+	require.NoError(t, err)
+	require.Equal(t, rows[1].ID, byDate.ID)
+	require.Equal(t, day(8), byDate.SortValue, "the last row's date")
+	require.Equal(t, date, reader.askedSort)
+
+	page, err = h.Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tid, Scope: leadscope.All(), Sort: amount, PageSize: 2})
+	require.NoError(t, err)
+	byAmount, err := pagination.DecodeFor(page.NextCursor, "amount:asc", pagination.ValueNum)
+	require.NoError(t, err)
+	require.EqualValues(t, 500, *byAmount.Num, "the last row's amount")
+	_, err = pagination.DecodeFor(page.NextCursor, "date:desc", pagination.ValueTime)
+	require.ErrorIs(t, err, pagination.ErrInvalidCursor, "a cursor is for the sort it was issued for")
+
+	from, to := day(1), day(31)
+	_, err = h.Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tid, Scope: leadscope.All(), Sort: date, Statuses: []string{"cancelled"},
+		Methods: []string{"upi"}, ReceivedFrom: &from, ReceivedTo: &to, Search: "Rct-00"})
+	require.NoError(t, err)
+	f := reader.asked
+	require.Equal(t, []string{"cancelled"}, f.Statuses)
+	require.Equal(t, []string{"upi"}, f.Methods)
+	require.Equal(t, &from, f.ReceivedFrom)
+	require.Equal(t, &to, f.ReceivedTo)
+	require.Equal(t, &query.ReceiptSearch{NumberPrefix: "RCT-00", ReferencePrefix: "rct-00", LeadIDs: []string{"lead-mine"}}, f.Search)
+	require.Equal(t, 1, dir.searchCalls, "one directory search for the customers whose name starts with the text")
+
+	_, err = h.Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tid, Scope: leadscope.All(), Sort: date})
+	require.NoError(t, err)
+	require.Nil(t, reader.asked.Search, "no text, no search")
 }

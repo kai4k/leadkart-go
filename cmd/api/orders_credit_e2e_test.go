@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -919,5 +920,79 @@ func TestE2E_OrdersDismissesAFailedOrderStep(t *testing.T) {
 	}
 	if r := send(uuid.NewString()); r.status != http.StatusConflict || errorCode(t, r.body) != "not_pending" {
 		t.Fatalf("dismiss again under another command id: %d %s, want 409 not_pending", r.status, r.body)
+	}
+}
+
+// AC3b part 3: the receipts list on the list framework (ADR 0089), over HTTP: the sort the caller asked for and answered,
+// the status / method / date filters, a text search over the number and the reference, a cursor that keeps its sort, and
+// the refusals (a sort the list does not have, a cursor of another sort, a status it has not, a text too short).
+func TestE2E_OrdersReceiptsListSortFilterSearchAndCursor(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	tok := f.registerAndLogin(t, "rctlist").AccessToken
+	lead := f.leadFor(t, tok)
+	day := func(back int) string { return time.Now().AddDate(0, 0, -back).Format(time.DateOnly) }
+	rec := func(amount int64, method, ref string, back int) string {
+		return recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: lead, AmountPaise: amount, Method: method, Reference: ref, ReceivedOn: day(back)})
+	}
+	a := rec(30_000, "upi", "UTR-ALPHA", 3)
+	b := rec(10_000, "cash", "", 2)
+	c := rec(20_000, "upi", "UTR-BRAVO", 1)
+	if r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+b+"/cancellations", tok, ordersports.CancelReceiptRequest{Reason: "keyed twice"}); r.status != http.StatusOK {
+		t.Fatalf("cancel the cash receipt: %d %s", r.status, r.body)
+	}
+	list := func(query string) ordersports.ListReceiptsResponse {
+		t.Helper()
+		r := f.authedJSON(t, http.MethodGet, receiptsPath+query, tok, nil)
+		var out ordersports.ListReceiptsResponse
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &out) != nil {
+			t.Fatalf("list receipts %q: %d %s", query, r.status, r.body)
+		}
+		return out
+	}
+	ids := func(l ordersports.ListReceiptsResponse) []string {
+		out := make([]string, 0, len(l.Items))
+		for _, it := range l.Items {
+			out = append(out, it.ID)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		query string
+		sort  string
+		want  []string
+	}{
+		{"", "date:desc", []string{c, b, a}},
+		{"?sort=date:asc", "date:asc", []string{a, b, c}},
+		{"?sort=amount:desc", "amount:desc", []string{a, c, b}},
+		{"?sort=amount:asc", "amount:asc", []string{b, c, a}},
+		{"?status=cancelled", "date:desc", []string{b}},
+		{"?method=upi&sort=date:asc", "date:asc", []string{a, c}},
+		{"?received_from=" + day(2) + "&received_to=" + day(1), "date:desc", []string{c, b}},
+		{"?q=utr-bra", "date:desc", []string{c}},
+	} {
+		got := list(tc.query)
+		if got.Sort != tc.sort || !slices.Equal(ids(got), tc.want) {
+			t.Errorf("list receipts %q: sort %q ids %v, want sort %q ids %v", tc.query, got.Sort, ids(got), tc.sort, tc.want)
+		}
+	}
+
+	first := list("?sort=amount:desc&page_size=2")
+	if !first.HasMore || first.NextCursor == "" || !slices.Equal(ids(first), []string{a, c}) {
+		t.Fatalf("first page by amount: %+v, want a and c with a next page", first)
+	}
+	second := list("?sort=amount:desc&page_size=2&cursor=" + first.NextCursor)
+	if second.HasMore || !slices.Equal(ids(second), []string{b}) {
+		t.Fatalf("second page by amount: %+v, want b and no more", second)
+	}
+	for _, tc := range []struct{ query, code string }{
+		{"?sort=number:asc", "invalid_sort"},
+		{"?sort=date:desc&cursor=" + first.NextCursor, "invalid_cursor"},
+		{"?status=paid", "invalid_filter"},
+		{"?q=a", "search_query_too_short"},
+	} {
+		r := f.authedJSON(t, http.MethodGet, receiptsPath+tc.query, tok, nil)
+		if r.status != http.StatusBadRequest || errorCode(t, r.body) != tc.code {
+			t.Errorf("list receipts %q: %d %s, want 400 %s", tc.query, r.status, r.body, tc.code)
+		}
 	}
 }

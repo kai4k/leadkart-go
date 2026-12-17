@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
@@ -447,7 +448,7 @@ func TestReceiptList_NamesTheOrderOfEachRow(t *testing.T) {
 	plain := b.newReceipt(lead, nil)
 	b.addReceipt(token)
 	b.addReceipt(plain)
-	rows, err := adapters.NewReceiptReader(b.pool, b.tx).ListReceiptsPage(b.ctx, b.tid, query.ReceiptFilter{}, pagination.Cursor{}, 51)
+	rows, err := adapters.NewReceiptReader(b.pool, b.tx).ListReceiptsPage(b.ctx, b.tid, query.ReceiptFilter{}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 51)
 	require.NoError(t, err)
 	got := map[string]string{}
 	for _, r := range rows {

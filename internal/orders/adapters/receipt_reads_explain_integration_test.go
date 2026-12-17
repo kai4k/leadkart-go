@@ -10,6 +10,8 @@ package adapters_test
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,8 +23,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/orders/adapters"
-	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
 // Task 13: the receipts list (ListReceiptsPage) reads each filter shape through its own index. Five companies of 6,000
@@ -76,14 +76,16 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		// applied (nothing left on account), released with the order's cancel or released with its own cancel by turns; one
 		// in fifty of the others cancelled
 		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id,
-		        earmark, earmark_reason, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id)
-		   SELECT md5($1::text || 'r' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'c' || (g % 800))::uuid, 100, 'upi',
-		          current_date - (g % 300), CASE WHEN x.earmark = 'applied' THEN 0 ELSE 100 END,
+		        earmark, earmark_reason, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id, reference)
+		   SELECT md5($1::text || 'r' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'c' || (g % 800))::uuid, 100 + (g * 37) % 5000,
+		          (ARRAY['upi', 'neft', 'cash', 'imps'])[1 + g % 4],
+		          current_date - (g % 300), CASE WHEN x.earmark = 'applied' THEN 0 ELSE 100 + (g * 37) % 5000 END,
 		          CASE WHEN g % 3 = 0 THEN md5($1::text || 'o' || g)::uuid END,
 		          x.earmark, x.reason,
 		          now() - (g || ' minutes')::interval, gen_random_uuid(),
 		          CASE WHEN x.cancelled THEN now() END, CASE WHEN x.cancelled THEN 'entered twice' ELSE '' END,
-		          CASE WHEN x.cancelled THEN gen_random_uuid() END
+		          CASE WHEN x.cancelled THEN gen_random_uuid() END,
+		          CASE WHEN g % 7 = 0 THEN 'UTR-' || g ELSE '' END
 		   FROM generate_series(0, 29999) g
 		   CROSS JOIN LATERAL (SELECT
 		          CASE WHEN g % 3 <> 0 THEN 'none' ELSE (ARRAY['pending', 'held', 'applied', 'released', 'released'])[1 + (g / 15) % 5] END AS earmark,
@@ -126,39 +128,67 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	require.NoError(t, err)
 	scope, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
-	later := pagination.Cursor{SortValue: time.Now().Add(-1000 * time.Minute), ID: uuid.NewString()}
+	byNumber, byReference := "rct-3901", "UTR-3920" // one receipt of the seeded company each: its number, its reference
+	names := []string{customer, scope[0]}           // the customers whose name matched the typed text
+	day := time.Now().UTC().Truncate(24 * time.Hour)
 
-	const keyset = "ROW(created_at, id) < ROW("
+	// The receipts list (ADR 0089): one statement per offered sort, each read through its own index, the keyset in its Index
+	// Cond. A filter an index serves reads that index in the sort's order; a customer, an order or a rep's scope read the index
+	// of that filter and sort what it returns (no index orders a customer's rows by the receipt's date or amount), bounded by
+	// the customer's, the order's or the scope's receipts; a status, a method and a search are residual or read their own
+	// index and sort the matches. The two facts a row carries are a probe each of a primary key (the order's, the effect's),
+	// never a scan. The reader plans custom (TestListReaders_PlanCustom): the arms fold.
 	probes := []string{"orders_pkey", "receipt_order_effects_pkey"}
-	for _, c := range []struct {
-		name   string
-		filter query.ReceiptFilter
-		cursor pagination.Cursor
-		index  string
-		sorts  bool
+	type shape struct {
+		name    string
+		args    map[string]any
+		indexes []string // besides the probes
+		sorts   int
+		bound   string
+	}
+	base := func(desc bool, name string, set map[string]any) map[string]any {
+		out := map[string]any{"tenant_id": tid.String(), "restrict_leads": false, "lead_ids": []string{}, "methods": []string{}, "statuses": []string{},
+			"searching": false, "number_prefix": "", "reference_prefix": "", "search_lead_ids": nil, "row_limit": 51,
+			"cursor_date": pagination.FirstPageTime(desc), "cursor_num": pagination.FirstPageNum(desc), "cursor_id": uuid.Max.String()}
+		if !desc {
+			out["cursor_id"] = uuid.Nil.String()
+		}
+		maps.Copy(out, set)
+		return out
+	}
+	// A text search is an OR of three arms (number, reference, customers): a bitmap over their indexes, then one sort of the few matches.
+	searchIndexes := []string{"idx_orders_receipts_customer_created", "idx_orders_receipts_tenant_number", "idx_orders_receipts_tenant_reference"}
+	for _, s := range []struct {
+		name, statement, index string
+		desc                   bool
+		later                  map[string]any
 	}{
-		{"the company's list as it opens", query.ReceiptFilter{}, pagination.Cursor{}, "tenant_created", false},
-		{"a later page", query.ReceiptFilter{}, later, "tenant_created", false},
-		{"one customer", query.ReceiptFilter{CustomerLeadID: bigCustomer}, pagination.Cursor{}, "customer_created", false},
-		{"one order", query.ReceiptFilter{OrderID: orderID}, pagination.Cursor{}, "order", false},
-		{"a rep's scope", query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope}, pagination.Cursor{}, "customer_created", true},
-		// a rep on one customer's page and on one order's: the scope narrows what the customer's or the order's index returns
-		{"a rep on one customer", query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope, CustomerLeadID: customer}, pagination.Cursor{}, "customer_created", false},
-		{"a rep on one order", query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope, OrderID: orderID}, pagination.Cursor{}, "order", false},
+		{"date:desc", "ListReceiptsByDateDesc", "idx_orders_receipts_tenant_date", true, map[string]any{"cursor_date": day.AddDate(0, 0, -100), "cursor_id": uuid.NewString()}},
+		{"date:asc", "ListReceiptsByDateAsc", "idx_orders_receipts_tenant_date", false, map[string]any{"cursor_date": day.AddDate(0, 0, -100), "cursor_id": uuid.NewString()}},
+		{"amount:desc", "ListReceiptsByAmountDesc", "idx_orders_receipts_tenant_amount", true, map[string]any{"cursor_num": 2_500, "cursor_id": uuid.NewString()}},
+		{"amount:asc", "ListReceiptsByAmountAsc", "idx_orders_receipts_tenant_amount", false, map[string]any{"cursor_num": 2_500, "cursor_id": uuid.NewString()}},
 	} {
-		t.Run(c.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
-			params, err := adapters.ReceiptsPageParams(tid, c.filter, c.cursor, 51)
-			require.NoError(t, err)
-			plan := listPlan(t, tid, "sql/receipts.sql", "ListReceiptsPage", params)
-			requireIndexWalk(t, plan, "idx_orders_receipts_"+c.index, keyset, c.sorts, probes...)
-			requireFactProbes(t, plan, "custom "+c.name)
-
-			st := pgtest.ShippedStatement(t, "sql/receipts.sql", "ListReceiptsPage")
-			generic := st.PlanBoth(t, ordersPool(t), tid.String(), st.Args(t, nil, receiptsGenericArgs(tid, c.filter, params.CursorCreatedAt.Time))...)["generic"]
-			pgtest.ParsePlan(t, generic).Walk(func(n pgtest.PlanNode) {
-				require.NotEqual(t, "Seq Scan", n.NodeType, "generic %s scans %s:\n%s", c.name, n.Relation, generic)
-			})
-			requireFactProbes(t, generic, "generic "+c.name)
+		st := pgtest.ShippedStatement(t, "sql/receipts.sql", s.statement)
+		var rows []pgtest.SortGateRow
+		for _, c := range []shape{
+			{"the company's list as it opens", base(s.desc, "", nil), []string{s.index}, 0, ""},
+			{"a later page", base(s.desc, "", s.later), []string{s.index}, 0, ""},
+			{"one customer", base(s.desc, "", map[string]any{"customer_lead_id": customer}), []string{"idx_orders_receipts_customer_created"}, 1, "one customer's receipts"},
+			{"one order", base(s.desc, "", map[string]any{"order_id": orderID}), []string{"idx_orders_receipts_order"}, 1, "one order's receipts"},
+			{"a rep's scope", base(s.desc, "", map[string]any{"restrict_leads": true, "lead_ids": scope}), []string{"idx_orders_receipts_customer_created"}, 1, "the scope's receipts"},
+			{"cancelled ones", base(s.desc, "", map[string]any{"statuses": []string{"cancelled"}}), []string{s.index}, 0, ""},
+			{"unapplied and partly applied", base(s.desc, "", map[string]any{"statuses": []string{"unapplied", "partly_applied"}}), []string{s.index}, 0, ""},
+			{"one method", base(s.desc, "", map[string]any{"methods": []string{"cash"}}), []string{s.index}, 0, ""},
+			{"half the year's receipts", base(s.desc, "", map[string]any{"received_from": day.AddDate(0, 0, -150), "received_to": day}), []string{s.index}, 0, ""},
+			{"a number", base(s.desc, "", map[string]any{"searching": true, "number_prefix": strings.ToUpper(byNumber), "reference_prefix": strings.ToLower(byNumber)}), searchIndexes, 1, "the receipts the text matches"},
+			{"a reference", base(s.desc, "", map[string]any{"searching": true, "number_prefix": strings.ToUpper(byReference), "reference_prefix": strings.ToLower(byReference)}), searchIndexes, 1, "the receipts the text matches"},
+			{"customers by name", base(s.desc, "", map[string]any{"searching": true, "number_prefix": "SHARMA", "reference_prefix": "sharma", "search_lead_ids": names}), searchIndexes, 1, "the receipts the text matches"},
+		} {
+			rows = append(rows, pgtest.SortGateRow{Name: s.name + "/" + c.name, Statement: st, Named: c.args, Tenant: tid.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
+				WantIndexes: append(slices.Clone(c.indexes), probes...), WantSorts: c.sorts, SortBound: c.bound})
+		}
+		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
+			pgtest.SortGate(t, ordersPool(t), rows)
 		})
 	}
 
@@ -183,25 +213,4 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 			receipts.RequireProbes(t, plan, mode+": the receipt's number")
 		}
 	})
-}
-
-// receiptsGenericArgs are the statement's values as literals for a generic plan: a filter left out binds NULL.
-func receiptsGenericArgs(tid tenant.ID, f query.ReceiptFilter, cursorAt time.Time) map[string]any {
-	args := map[string]any{"tenant_id": tid.String(), "restrict_leads": f.RestrictToLeads, "lead_ids": append([]string{}, f.LeadIDs...),
-		"cursor_created_at": cursorAt, "cursor_id": uuid.Max.String(), "row_limit": 51}
-	if f.CustomerLeadID != "" {
-		args["customer_lead_id"] = f.CustomerLeadID
-	}
-	if f.OrderID != "" {
-		args["order_id"] = f.OrderID
-	}
-	return args
-}
-
-// requireFactProbes requires every read of a row's two facts to be a probe of a unique key: the order (its primary
-// key) and the receipt's order effect (its primary key).
-func requireFactProbes(t *testing.T, plan, what string) {
-	t.Helper()
-	pgtest.UniqueKeysWith(t, ordersPool(t), "orders.orders", "id").RequireProbes(t, plan, what+": the order")
-	pgtest.UniqueKeysWith(t, ordersPool(t), "orders.receipt_order_effects", "receipt_id").RequireProbes(t, plan, what+": the order effect")
 }

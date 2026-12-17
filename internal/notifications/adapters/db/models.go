@@ -1280,6 +1280,12 @@ type OrdersReceipt struct {
 	CancelOrderRequest []byte
 	// When the cancel's word to the order was last sent: the cancel's moment, or a retry's (the stall clock).
 	CancelRequestedAt pgtype.Timestamptz
+	// The number as printed (documentnumber.Format: RCT- and at least four digits): the receipts list's number search is a prefix range over it.
+	NumberKey *string
+	// The reference lower-cased and trimmed, in byte order: the receipts list's reference search is a prefix range over it.
+	ReferenceKey *string
+	// The status the receipts list filters by: cancelled, pending and held (a token its order has not taken, or has), applied (nothing left on account), unapplied (all of it on account), partly_applied.
+	Status *string
 }
 
 // A failed order step of a receipt cancel, dismissed by a person who saw it: written once (who, when, why), never changed or deleted. Tenant-scoped, FORCE RLS.

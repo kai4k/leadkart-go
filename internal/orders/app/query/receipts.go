@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -93,26 +95,49 @@ func (r *ReceiptRow) stall(now time.Time) {
 type ReceiptFilter struct {
 	CustomerLeadID string
 	OrderID        string
+	// Statuses are the derived statuses to list (cancelled, pending, held, applied, unapplied, partly_applied), Methods the
+	// payment methods; none is every one.
+	Statuses []string
+	Methods  []string
+	// ReceivedFrom and ReceivedTo are the inclusive ends of the received-on range, civil dates at UTC midnight; nil is open.
+	ReceivedFrom, ReceivedTo *time.Time
+	// Search is a typed search, nil for none.
+	Search *ReceiptSearch
 	// RestrictToLeads limits the list to the customers in LeadIDs (possibly none); the handler sets it from the
 	// caller's lead scope.
 	RestrictToLeads bool
 	LeadIDs         []string
 }
 
+// ReceiptSearch is the search a typed `q` becomes: a prefix of the receipt's number as printed (upper-cased) and of its
+// reference (lower-cased), or one of the customers whose name matched it (already inside the caller's lead scope).
+type ReceiptSearch struct {
+	NumberPrefix, ReferencePrefix string
+	LeadIDs                       []string
+}
+
 // ReceiptListReader is the receipts list's read, declared with its consumer.
 type ReceiptListReader interface {
-	// ListReceiptsPage returns receipts newest first, by (created_at, id) before cursor, at most limit.
-	ListReceiptsPage(ctx context.Context, tenantID tenant.ID, f ReceiptFilter, cursor pagination.Cursor, limit int) ([]ReceiptRow, error)
+	// ListReceiptsPage returns receipts in the sort's order, after the cursor (a cursor issued for that sort), at most limit.
+	ListReceiptsPage(ctx context.Context, tenantID tenant.ID, f ReceiptFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) ([]ReceiptRow, error)
 }
 
 // ListReceiptsPageQuery is the cursor-paginated receipts list.
 type ListReceiptsPageQuery struct {
-	TenantID       tenant.ID
+	TenantID tenant.ID
+	// Sort is the applied sort and Cursor the one issued for it.
+	Sort           listquery.Sort
 	Cursor         pagination.Cursor
 	PageSize       int
 	CustomerLeadID string
 	OrderID        string
-	Scope          leadscope.Scope
+	Statuses       []string
+	Methods        []string
+	// ReceivedFrom and ReceivedTo are the inclusive ends of the received-on range; nil is open.
+	ReceivedFrom, ReceivedTo *time.Time
+	// Search is the typed q ("" for none): a prefix of the number or reference, or of a customer's name.
+	Search string
+	Scope  leadscope.Scope
 }
 
 // ListReceiptsPageHandler returns a keyset page of receipts, newest first, in the caller's lead scope.
@@ -147,16 +172,23 @@ func (h ListReceiptsPageHandler) Handle(ctx context.Context, q ListReceiptsPageQ
 		h.measure.record(ctx, "receipts", q.TenantID, q.Scope, restricted, 0, started)
 		return pagination.Page[ReceiptRowView]{Items: []ReceiptRowView{}}, nil
 	}
+	filter := ReceiptFilter{CustomerLeadID: q.CustomerLeadID, OrderID: q.OrderID, Statuses: q.Statuses, Methods: q.Methods,
+		ReceivedFrom: q.ReceivedFrom, ReceivedTo: q.ReceivedTo, RestrictToLeads: restricted, LeadIDs: leadIDs}
+	if q.Search != "" {
+		// the customers whose name starts with the text, inside the caller's scope, beside the number and reference prefixes
+		matches, _, err := h.customers.leadFilter(ctx, q.TenantID, q.Search, q.Scope, h.leads)
+		if err != nil {
+			return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
+		}
+		filter.Search = &ReceiptSearch{NumberPrefix: strings.ToUpper(q.Search), ReferencePrefix: strings.ToLower(q.Search), LeadIDs: matches}
+	}
 	size := pagination.ClampPageSize(q.PageSize)
-	rows, err := h.rows.ListReceiptsPage(ctx, q.TenantID, ReceiptFilter{CustomerLeadID: q.CustomerLeadID, OrderID: q.OrderID,
-		RestrictToLeads: restricted, LeadIDs: leadIDs}, q.Cursor, size+1)
+	rows, err := h.rows.ListReceiptsPage(ctx, q.TenantID, filter, q.Sort, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
 	}
 	h.measure.record(ctx, "receipts", q.TenantID, q.Scope, restricted, len(leadIDs), started)
-	page, err := pagination.BuildPage(rows, size, func(r ReceiptRow) pagination.Cursor {
-		return pagination.Cursor{SortValue: r.CreatedAt, ID: r.ID}
-	})
+	page, err := pagination.BuildPage(rows, size, func(r ReceiptRow) pagination.Cursor { return receiptCursor(q.Sort, r) })
 	if err != nil {
 		return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
 	}
@@ -170,6 +202,18 @@ func (h ListReceiptsPageHandler) Handle(ctx context.Context, q ListReceiptsPageQ
 		return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
 	}
 	return pagination.Page[ReceiptRowView]{Items: views, HasMore: page.HasMore, NextCursor: page.NextCursor}, nil
+}
+
+// receiptCursor is the cursor of the page's last row: the sort it was issued for and that row's value of it (its date, or its
+// amount) beside its id.
+func receiptCursor(sort listquery.Sort, r ReceiptRow) pagination.Cursor {
+	c := pagination.Cursor{Key: sort.String(), ID: r.ID}
+	if sort.Key == "amount" {
+		c.Num = &r.AmountPaise
+	} else {
+		c.SortValue = r.ReceivedOn
+	}
+	return c
 }
 
 func fillReceiptCustomers(ctx context.Context, c customerNames, tid tenant.ID, rows []ReceiptRowView) error {

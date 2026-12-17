@@ -7192,20 +7192,51 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
       tags: [orders]
-      summary: The receipts, newest first (cursor-paginated)
+      summary: The receipts, in the sort asked (cursor-paginated)
       description: |
-        Apply credit plan 2 T13. Newest first by `(created_at, id)`; keyset. Filters (optional): `customer_lead_id`,
-        `order_id` (the receipts earmarked to an order, its token's included); a filter that is no UUID is 400
-        `invalid_id` (the credit-applications list's rule). Follows the caller's orders lead scope (ADR 0075): a receipt
-        of a customer outside it is never listed. `stalled` is true while a receipt waits past the saga's stall time
-        (pending for its order's answer, held while its order is invoiced, cancelled while its order's step is on its
-        way); pending is never timed out.
+        Apply credit plan 2 T13; sort, filters and search by ADR 0089 (list sort and filter, list key `orders.receipts`).
+        `sort`: `date:desc` (the default: the receipt's `received_on`, newest first), `date:asc`, `amount:desc`, `amount:asc`;
+        the tiebreak is the id in the sort's direction; the list answers the sort it applied as `sort`. A cursor is for the sort
+        it was issued for (400 `invalid_cursor` otherwise). Filters (all optional): `status` (repeated, at most 25: `cancelled`
+        kept with its number, its money no longer counts; `pending` and `held` a token receipt its order has not taken or
+        has taken; `applied` nothing left on account, set against bills, applied to the order's invoice or paid back; `unapplied`
+        all of it still on account; `partly_applied` some used and some left), `method` (repeated: `upi`, `neft`, `rtgs`,
+        `imps`, `cash`, `card_offline`, `order_transfer`), `received_from` and `received_to` (`YYYY-MM-DD`, inclusive, on
+        `received_on`), `customer_lead_id`, `order_id` (the receipts earmarked to an order, its token's included; no UUID is 400
+        `invalid_id`), and `q`, a search of 2 to 100 characters read as the start of the receipt's number as printed
+        (`RCT-0042`, any case), the start of its reference (any case) and the start of a customer's name; a name that matches
+        more than 500 customers is 400 `customer_query_too_broad`. A refused query is 400 with the code of the shared grammar
+        (`invalid_sort`, `too_many_values`, `invalid_filter`, `invalid_received_from`, `invalid_received_to`,
+        `invalid_received_range`, `search_query_too_short`, `search_query_too_long`, `invalid_cursor`, `invalid_page_size`).
+        Follows the caller's orders lead scope (ADR 0075): a receipt of a customer outside it is never listed, whatever the
+        filters. `stalled` is true while a receipt waits past the saga's stall time (pending for its order's answer, held
+        while its order is invoiced, cancelled while its order's step is on its way); pending is never timed out.
         Gate `orders.payments.read`.
+      x-list-key: orders.receipts
       x-required-permissions: [orders.payments.read]
       parameters:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/XTenantId'
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['date:desc', 'date:asc', 'amount:desc', 'amount:asc']
+            default: 'date:desc'
+        - name: status
+          in: query
+          required: false
+          schema: { type: array, maxItems: 25, items: { type: string, enum: [cancelled, pending, held, applied, unapplied, partly_applied] } }
+        - name: method
+          in: query
+          required: false
+          schema: { type: array, maxItems: 25, items: { type: string, enum: [upi, neft, rtgs, imps, cash, card_offline, order_transfer] } }
+        - { name: received_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: received_to, in: query, required: false, schema: { type: string, format: date } }
+        - { name: q, in: query, required: false, schema: { type: string, minLength: 2, maxLength: 100 } }
         - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: order_id, in: query, required: false, schema: { type: string, format: uuid } }
       responses:
@@ -7215,7 +7246,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListReceiptsResponse' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -12124,6 +12155,21 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
+    ListQueryRefused:
+      description: |
+        A list query the shared grammar refused (ADR 0089, list sort and filter); `error` is the code, `detail` the
+        sentence. `invalid_sort`: a `sort` value the list does not offer, or `sort` sent more than once (`detail`
+        lists the offered values, comma-separated, in the list's order). `sort_not_offered`: an offered sort the
+        view or filter excludes (its `x-view-sorts`; `detail` names the view). `too_many_values`: more than 25
+        distinct values of one repeated filter. `invalid_filter`: a filter value the list does not take
+        (`owner=none` beside another owner or a team included). `invalid_<f>_from`, `invalid_<f>_to`,
+        `invalid_<f>_range`: a date range that is not `YYYY-MM-DD` or ends before it starts. `invalid_<f>_min`,
+        `invalid_<f>_max`, `invalid_<f>_range`: an amount range that is not whole non-negative paise or whose max
+        is below its min. `phone_query_too_short` (fewer than 4 digits), `search_query_too_short`,
+        `search_query_too_long`; `invalid_cursor`, `invalid_page_size`.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
     TooManyRequests:
       description: |
         Rate limit exceeded; `Retry-After` carries the whole seconds to wait (rounded up).
@@ -12231,6 +12277,16 @@ components:
         amount_paise: { type: integer, format: int64, minimum: 1 }
         status:       { type: string, enum: [in_hand, deposited], description: "In hand, or deposited and not cleared yet." }
 
+    ListSort:
+      type: string
+      pattern: '^[a-z][a-z0-9_]*(:(asc|desc))?$'
+      description: |
+        A list's sort (ADR 0089, list sort and filter): `<key>:<dir>`, `dir` `asc` or `desc`; `<key>` alone is the key's
+        first offered direction; omitted is the list's default (the first value of its `sort` enum). Each list
+        offers a closed set, its `sort` parameter's `enum`; a view served by its own statement offers only its
+        `x-view-sorts` entry. The tiebreak is always the id, in the sort's direction. The list answers the sort it
+        applied as `sort`. Filters are repeated parameters (`stage=new&stage=won`, at most 25 values); date ranges
+        `<f>_from` and `<f>_to` (`YYYY-MM-DD`, inclusive); amount ranges `<f>_min` and `<f>_max` (paise).
     ErrorResponse:
       type: object
       description: |
@@ -16361,11 +16417,12 @@ components:
 
     ListReceiptsResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:       { type: array, items: { $ref: '#/components/schemas/ReceiptRowDto' } }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string, description: 'The sort the list applied (ADR 0089), `date:desc` when none was asked.' }
 
     CreditApplicationDto:
       type: object
