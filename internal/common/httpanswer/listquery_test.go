@@ -18,10 +18,11 @@ import (
 // A list query the grammar refused answers 400 with the refusal's own code and detail.
 func TestListQueryProblem_AnswersCodeAndDetail(t *testing.T) {
 	t.Parallel()
-	spec := listquery.ListSpec{Sorts: []listquery.SortOption{
+	spec := &listquery.ListSpec{Key: "httpanswer.problem", Sorts: []listquery.SortOption{
 		{Sort: listquery.Sort{Key: "created", Dir: listquery.Desc}},
 		{Sort: listquery.Sort{Key: "name", Dir: listquery.Asc}},
 	}}
+	require.NoError(t, listquery.Seal(spec))
 	_, sortErr := spec.ParseSortQuery(url.Values{"sort": {"nope:asc"}})
 	q, _ := url.ParseQuery("due_from=2026-03-01&due_to=2026-02-01")
 	_, rangeErr := listquery.ParseDateRange(q, "due")
@@ -53,10 +54,13 @@ func TestListQueryProblem_CursorIsInvalidCursor(t *testing.T) {
 }
 
 // Anything else is not a list-query refusal: nothing is written and the caller answers it (500).
-// ErrCursorTooLong (Encode refusing a text over the cap) is the server's fault, never the client's 400.
+// ErrCursorTooLong (Encode refusing a text over the cap) and ErrSpecNotRegistered (a list parsed through a
+// spec that is not the registered one) are the server's fault, never the client's 400.
 func TestListQueryProblem_OtherErrorsAreNotMine(t *testing.T) {
 	t.Parallel()
-	for _, err := range []error{nil, errors.New("connection reset"), pagination.ErrInvalidPageSize, pagination.ErrCursorTooLong} {
+	for _, err := range []error{nil, errors.New("connection reset"), pagination.ErrInvalidPageSize, pagination.ErrCursorTooLong,
+		listquery.ErrSpecNotRegistered, fmt.Errorf("leads: %w", listquery.Sealed(&listquery.ListSpec{Key: "httpanswer.unsealed"})),
+	} {
 		rec := httptest.NewRecorder()
 		require.False(t, httpanswer.ListQueryProblem(rec, err))
 		require.Equal(t, http.StatusOK, rec.Code) // untouched recorder

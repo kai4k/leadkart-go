@@ -32,6 +32,11 @@ type ListSpec struct {
 	// "seller", "reports_to", ...): each snake_case and one of the list's own Filters, holding membership
 	// ids only, never a typed text or phone. Saved views validate a stored page payload against them.
 	PageKeys []string
+
+	// self and sum are the seal ([Seal]): the spec's own address and its content's fingerprint, taken
+	// when it was sealed. A copy carries another's address; a change, another fingerprint.
+	self *ListSpec
+	sum  uint64
 }
 
 // SortOption is one offered sort and the kind of value its cursor carries.
@@ -42,7 +47,7 @@ type SortOption struct {
 
 // SortValues are the offered sorts as their wire values ("key:dir"), in the spec's order: the
 // list's OpenAPI `sort` enum.
-func (s ListSpec) SortValues() []string {
+func (s *ListSpec) SortValues() []string {
 	out := make([]string, len(s.Sorts))
 	for i, o := range s.Sorts {
 		out[i] = o.Sort.String()

@@ -2,8 +2,10 @@ package listquery_test
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"reflect"
+	"sync/atomic"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
@@ -126,8 +128,9 @@ func TestParseSortFor_ABareKeyTakesTheViewsDirection(t *testing.T) {
 // range or flag, never silently the first value.
 func TestParseSortQuery(t *testing.T) {
 	t.Parallel()
-	spec := leads
-	spec.ViewSorts = map[string][]string{"handover": {"created:desc"}}
+	viewed := leads
+	viewed.ViewSorts = map[string][]string{"handover": {"created:desc"}}
+	spec := registered(viewed)
 	for raw, want := range map[string]string{"": "created:desc", "sort=name": "name:asc", "sort=created:desc": "created:desc"} {
 		q, _ := url.ParseQuery(raw)
 		if got, err := spec.ParseSortQuery(q); err != nil || got.Sort.String() != want {
@@ -153,7 +156,7 @@ func TestParseSortQuery(t *testing.T) {
 // raw-string parse is not an entry point.
 func TestListSpec_TheQueryFormsAreTheOnlySortEntry(t *testing.T) {
 	t.Parallel()
-	typ := reflect.TypeFor[listquery.ListSpec]()
+	typ := reflect.TypeFor[*listquery.ListSpec]()
 	for _, raw := range []string{"ParseSort", "ParseSortFor"} {
 		if _, ok := typ.MethodByName(raw); ok {
 			t.Errorf("ListSpec exports %s: read the sort with ParseSortQuery / ParseSortQueryFor", raw)
@@ -166,11 +169,25 @@ func TestListSpec_TheQueryFormsAreTheOnlySortEntry(t *testing.T) {
 	}
 }
 
-// sortOf and sortFor read a raw sort value as a handler does: through the list's query, `sort` once.
+// sortOf and sortFor read a raw sort value as a handler does: through the list's registered spec and its
+// query, `sort` once.
 func sortOf(s listquery.ListSpec, raw string) (listquery.SortOption, error) {
-	return s.ParseSortQuery(url.Values{"sort": {raw}})
+	return registered(s).ParseSortQuery(url.Values{"sort": {raw}})
 }
 
 func sortFor(s listquery.ListSpec, view, raw string) (listquery.SortOption, error) {
-	return s.ParseSortQueryFor(view, url.Values{"sort": {raw}})
+	return registered(s).ParseSortQueryFor(view, url.Values{"sort": {raw}})
+}
+
+// specSeq keeps the keys registered seals unique: the seal is process-wide, one instance per key.
+var specSeq atomic.Int64
+
+// registered seals a copy of s under a key no other test seals, as the registry seals a module's spec
+// at startup: only a sealed spec parses.
+func registered(s listquery.ListSpec) *listquery.ListSpec {
+	s.Key = fmt.Sprintf("listquery.test_%d", specSeq.Add(1))
+	if err := listquery.Seal(&s); err != nil {
+		panic(err)
+	}
+	return &s
 }
