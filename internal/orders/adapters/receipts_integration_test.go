@@ -91,7 +91,7 @@ func receiptSnapshot(r *receipt.Receipt) receipt.Snapshot {
 	return receipt.Snapshot{ID: r.ID(), TenantID: r.TenantID(), NumberSeq: r.NumberSeq(), CustomerLeadID: r.CustomerLeadID(),
 		AmountPaise: r.AmountPaise(), Method: r.Method(), FromOrderID: r.FromOrderID(), Reference: r.Reference(), ReceivedOn: r.ReceivedOn(),
 		Notes: r.Notes(), OnAccountPaise: r.OnAccountPaise(), RefundedPaise: r.RefundedPaise(), OrderID: r.OrderID(), Earmark: r.Earmark(),
-		EarmarkReason: r.EarmarkReason(), Version: r.Version(), CreatedAt: r.CreatedAt(), CreatedBy: r.CreatedBy(), CreatedByOperatorPersonID: r.CreatedByOperatorPersonID(), CancelledAt: r.CancelledAt(),
+		EarmarkReason: r.EarmarkReason(), Version: r.Version(), CreatedAt: r.CreatedAt(), CreatedBy: r.CreatedBy(), CancelledAt: r.CancelledAt(),
 		CancelReason: r.CancelReason(), CancelledBy: r.CancelledBy()}
 }
 
@@ -173,7 +173,7 @@ func TestReceiptRepo_RoundTripAndDuplicateReference(t *testing.T) {
 		b.requireStoredReceipt(tr)
 	}
 
-	recorded := ordersOutboxOf[integrationevents.ReceiptRecordedV1](t, b.tid)
+	recorded := ordersOutboxOf[integrationevents.ReceiptRecordedV2](t, b.tid)
 	require.Len(t, recorded, 4, "one receipt_recorded per receipt stored")
 	require.Equal(t, plain.Number(), recorded[0].Number)
 	require.Equal(t, b.actor.String(), recorded[0].RecordedByMembershipID)
@@ -419,14 +419,15 @@ func TestReceiptRepo_UpdateRefusedWithoutMoneyLockBeforeTheRowLock(t *testing.T)
 func TestReceiptRepo_TheOperatorWhoRecordedItRoundTrips(t *testing.T) {
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
-	byStaff := b.newReceipt(lead, func(in *receipt.NewInput) { in.OperatorPersonID = uuid.NewString() })
+	byStaff := b.newReceipt(lead, func(in *receipt.NewInput) { in.By, in.OperatorPersonID = "", uuid.NewString() })
 	byMember := b.newReceipt(lead, nil)
 	b.addReceipt(byStaff)
 	b.addReceipt(byMember)
 	b.requireStoredReceipt(byStaff)
 	b.requireStoredReceipt(byMember)
-	require.NotEmpty(t, byStaff.CreatedByOperatorPersonID())
-	require.Empty(t, byMember.CreatedByOperatorPersonID())
+	require.NotEmpty(t, byStaff.CreatedBy().OperatorPersonID)
+	require.Empty(t, byStaff.CreatedBy().MembershipID, "support recorded it: no membership author")
+	require.Empty(t, byMember.CreatedBy().OperatorPersonID)
 }
 
 // AC3b item 4: the receipts list names the order each receipt is earmarked to, in the one statement that reads the page

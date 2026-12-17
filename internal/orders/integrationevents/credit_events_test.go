@@ -32,18 +32,18 @@ func wireKeys(t *testing.T, e integrationevents.Event) map[string]any {
 	return out
 }
 
-// A receipt's record is orders.receipt_recorded.v1 with its number and recorder; a plain receipt names no order and no
+// A receipt's record is orders.receipt_recorded.v2 with its number and recorder; a plain receipt names no order and no
 // source order on the wire, a token names its order and a transfer its source order.
 func TestFromDomainEvent_ReceiptRecorded(t *testing.T) {
 	t.Parallel()
 	tid, id, lead, by, order := newUUID(), newUUID(), newUUID(), newUUID(), newUUID()
 	plain := receipt.Recorded{ReceiptID: receipt.ID(id), TenantID: tenant.ID(tid), Number: "RCT-0007", CustomerLeadID: lead,
-		AmountPaise: 10000, OnAccountPaise: 4000, By: membership.ID(by), At: creditAt}
+		AmountPaise: 10000, OnAccountPaise: 4000, By: creditapplication.Author{MembershipID: membership.ID(by)}, At: creditAt}
 	got, err := integrationevents.FromDomainEvent(plain)
 	require.NoError(t, err)
-	require.Equal(t, integrationevents.ReceiptRecordedV1{TenantIDClaim: uuid.MustParse(tid), ReceiptID: id, Number: "RCT-0007", CustomerLeadID: lead,
+	require.Equal(t, integrationevents.ReceiptRecordedV2{TenantIDClaim: uuid.MustParse(tid), ReceiptID: id, Number: "RCT-0007", CustomerLeadID: lead,
 		AmountPaise: 10000, OnAccountPaise: 4000, RecordedByMembershipID: by, OccurredAtUTC: creditAt}, got)
-	require.Equal(t, "orders.receipt_recorded.v1", got.Topic())
+	require.Equal(t, "orders.receipt_recorded.v2", got.Topic())
 	keys := wireKeys(t, got)
 	require.NotContains(t, keys, "order_id")
 	require.NotContains(t, keys, "from_order_id")
@@ -52,18 +52,28 @@ func TestFromDomainEvent_ReceiptRecorded(t *testing.T) {
 	token.OrderID = order
 	got, err = integrationevents.FromDomainEvent(token)
 	require.NoError(t, err)
-	require.Equal(t, order, got.(integrationevents.ReceiptRecordedV1).OrderID)
+	require.Equal(t, order, got.(integrationevents.ReceiptRecordedV2).OrderID)
 
 	transfer := plain
 	transfer.FromOrderID = order
 	got, err = integrationevents.FromDomainEvent(transfer)
 	require.NoError(t, err)
-	require.Equal(t, order, got.(integrationevents.ReceiptRecordedV1).FromOrderID)
+	require.Equal(t, order, got.(integrationevents.ReceiptRecordedV2).FromOrderID)
 
 	bad := plain
-	bad.By = ""
+	bad.By = creditapplication.Author{}
 	_, err = integrationevents.FromDomainEvent(bad)
 	require.ErrorIs(t, err, integrationevents.ErrInvalidUUID, "the recorder is required")
+
+	// Support recorded it: the operator person is the author, and the event names no membership.
+	person := newUUID()
+	staff := plain
+	staff.By = creditapplication.Author{OperatorPersonID: person}
+	got, err = integrationevents.FromDomainEvent(staff)
+	require.NoError(t, err)
+	ev := got.(integrationevents.ReceiptRecordedV2)
+	require.Equal(t, person, ev.RecordedByOperatorPersonID)
+	require.Empty(t, ev.RecordedByMembershipID)
 }
 
 // A receipt's cancel is orders.receipt_cancelled.v1: by_membership_id is the actor the order's step moves the order with

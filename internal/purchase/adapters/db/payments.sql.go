@@ -115,7 +115,7 @@ func (q *Queries) GetDebitNoteByIDForUpdate(ctx context.Context, id pgtype.UUID)
 const getSupplierPaymentByID = `-- name: GetSupplierPaymentByID :one
 SELECT id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on,
        on_account_paise, version, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id,
-       cancelled_by_operator_person_id, created_by_operator_person_id
+       cancelled_by_operator_person_id, operator_person_id
 FROM   purchase.supplier_payments
 WHERE  id = $1
 `
@@ -140,7 +140,7 @@ func (q *Queries) GetSupplierPaymentByID(ctx context.Context, id pgtype.UUID) (P
 		&i.CancelReason,
 		&i.CancelledByMembershipID,
 		&i.CancelledByOperatorPersonID,
-		&i.CreatedByOperatorPersonID,
+		&i.OperatorPersonID,
 	)
 	return i, err
 }
@@ -148,7 +148,7 @@ func (q *Queries) GetSupplierPaymentByID(ctx context.Context, id pgtype.UUID) (P
 const getSupplierPaymentByIDForUpdate = `-- name: GetSupplierPaymentByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on,
        on_account_paise, version, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id,
-       cancelled_by_operator_person_id, created_by_operator_person_id
+       cancelled_by_operator_person_id, operator_person_id
 FROM   purchase.supplier_payments
 WHERE  id = $1
 FOR UPDATE
@@ -174,7 +174,7 @@ func (q *Queries) GetSupplierPaymentByIDForUpdate(ctx context.Context, id pgtype
 		&i.CancelReason,
 		&i.CancelledByMembershipID,
 		&i.CancelledByOperatorPersonID,
-		&i.CreatedByOperatorPersonID,
+		&i.OperatorPersonID,
 	)
 	return i, err
 }
@@ -244,23 +244,23 @@ const insertSupplierPayment = `-- name: InsertSupplierPayment :exec
 
 INSERT INTO purchase.supplier_payments (
     id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on,
-    on_account_paise, created_at, created_by_membership_id, created_by_operator_person_id
+    on_account_paise, created_at, created_by_membership_id, operator_person_id
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 `
 
 type InsertSupplierPaymentParams struct {
-	ID                        pgtype.UUID
-	TenantID                  pgtype.UUID
-	NumberSeq                 int64
-	SupplierID                pgtype.UUID
-	AmountPaise               int64
-	Method                    string
-	Reference                 string
-	PaidOn                    pgtype.Date
-	OnAccountPaise            int64
-	CreatedAt                 pgtype.Timestamptz
-	CreatedByMembershipID     pgtype.UUID
-	CreatedByOperatorPersonID pgtype.UUID
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	NumberSeq             int64
+	SupplierID            pgtype.UUID
+	AmountPaise           int64
+	Method                string
+	Reference             string
+	PaidOn                pgtype.Date
+	OnAccountPaise        int64
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
 }
 
 // Purchase module — supplier payments (append-only) and debit notes.
@@ -277,7 +277,7 @@ func (q *Queries) InsertSupplierPayment(ctx context.Context, arg InsertSupplierP
 		arg.OnAccountPaise,
 		arg.CreatedAt,
 		arg.CreatedByMembershipID,
-		arg.CreatedByOperatorPersonID,
+		arg.OperatorPersonID,
 	)
 	return err
 }

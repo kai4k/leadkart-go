@@ -3,20 +3,20 @@
 -- name: InsertSupplierPayment :exec
 INSERT INTO purchase.supplier_payments (
     id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on,
-    on_account_paise, created_at, created_by_membership_id, created_by_operator_person_id
+    on_account_paise, created_at, created_by_membership_id, operator_person_id
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
 
 -- name: GetSupplierPaymentByID :one
 SELECT id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on,
        on_account_paise, version, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id,
-       cancelled_by_operator_person_id, created_by_operator_person_id
+       cancelled_by_operator_person_id, operator_person_id
 FROM   purchase.supplier_payments
 WHERE  id = $1;
 
 -- name: GetSupplierPaymentByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on,
        on_account_paise, version, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id,
-       cancelled_by_operator_person_id, created_by_operator_person_id
+       cancelled_by_operator_person_id, operator_person_id
 FROM   purchase.supplier_payments
 WHERE  id = $1
 FOR UPDATE;

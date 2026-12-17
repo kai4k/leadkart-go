@@ -36,6 +36,8 @@ Re-issuing every changed payload as `v2` was considered and rejected. Nothing is
 **The tenant id is settled, and the baseline is recorded (X6).** Orders, Platform and Identity person events now carry the tenant as `uuid.UUID`, like Purchase, CRM and the rest (X6a, 2026-12-12). The wire JSON is unchanged: a uuid marshals as the same string. `testdata/released_events.txt` holds the pre-launch baseline, so event payloads are released contracts from X6 on.
 
 2026-12-15: `purchase.advance_applied.v1` deleted with its golden lines; its fact is now `purchase.credit_applied.v1` (apply-credit spec 2026-12-14). `purchase.bill_debit_reversed.v1` keeps its shape; its doc now reads "a debit put back on a bill (failed note or undone application)", since reversing a bill-less debit note's application puts the note's debit back on the bill the same way, and the undoing itself is `purchase.credit_application_reversed.v1` (ADR 0083: one event per fact, no second topic for the same bill fact).
+2026-12-18: `orders.receipt_recorded.v1` deleted with its golden lines; its fact is now `orders.receipt_recorded.v2`. A receipt recorded by LeadKart support has one author, the operator person, and no membership (house author-pair rule), so `recorded_by_membership_id` became optional and `recorded_by_operator_person_id` was added: a required field made optional is breaking, hence the new topic. Nothing is live, no v1 message survives.
+
 
 ## Fitness function
 

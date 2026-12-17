@@ -220,7 +220,7 @@ func paymentDto(v query.PaymentView) PaymentDto {
 	return PaymentDto{ID: p.ID().String(), Number: number(docnumber.KindPayment, p.NumberSeq()), SupplierID: p.SupplierID(), SupplierName: v.SupplierName,
 		AmountPaise: p.AmountPaise(), Method: string(p.Method()), Reference: p.Reference(), PaidOn: day(p.PaidOn()),
 		OnAccountPaise: p.OnAccountPaise(), AppliedPaise: p.AmountPaise() - p.OnAccountPaise(), CancelledAt: p.CancelledAt(), CancelReason: p.CancelReason(),
-		CreatedAt: p.CreatedAt(), CreatedBySupport: p.CreatedByOperatorPersonID() != ""}
+		CreatedAt: p.CreatedAt(), CreatedBySupport: p.CreatedBy().OperatorPersonID != ""}
 }
 
 func paymentRowDto(r query.PaymentRow) PaymentRowDto {

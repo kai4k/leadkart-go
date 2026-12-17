@@ -10,11 +10,11 @@ import (
 // against bills and its reversal, an advance refund and its reversal. One event per fact (ADR 0083); each is written to
 // the outbox in the transaction that wrote the fact, under the customer's money lock. TenantScoped.
 
-// ReceiptRecordedV1 — a customer receipt (RCT-0001) was recorded. OnAccountPaise is what no application took at entry.
+// ReceiptRecordedV2 — a customer receipt (RCT-0001) was recorded. OnAccountPaise is what no application took at entry.
 // OrderID is set for a token receipt pending for its order (the token saga: the order answers with
 // orders.order_token_accepted.v1 or its refusal); FromOrderID for the money of a cancelled order kept as an advance (a
-// transfer). RecordedByMembershipID is the member who recorded it.
-type ReceiptRecordedV1 struct {
+// transfer). RecordedByMembershipID is the member who recorded it, or RecordedByOperatorPersonID the operator person.
+type ReceiptRecordedV2 struct {
 	TenantIDClaim          uuid.UUID `json:"tenant_id"`
 	ReceiptID              string    `json:"receipt_id"`
 	Number                 string    `json:"number"`
@@ -23,21 +23,24 @@ type ReceiptRecordedV1 struct {
 	OnAccountPaise         int64     `json:"on_account_paise"`
 	OrderID                string    `json:"order_id,omitempty"`
 	FromOrderID            string    `json:"from_order_id,omitempty"`
-	RecordedByMembershipID string    `json:"recorded_by_membership_id"`
-	OccurredAtUTC          time.Time `json:"occurred_at_utc"`
+	RecordedByMembershipID string    `json:"recorded_by_membership_id,omitzero"`
+	// RecordedByOperatorPersonID is the LeadKart operator person when staff recorded it inside the company's operator scope: then
+	// there is no RecordedByMembershipID (exactly one of the two).
+	RecordedByOperatorPersonID string    `json:"recorded_by_operator_person_id,omitzero"`
+	OccurredAtUTC              time.Time `json:"occurred_at_utc"`
 }
 
-// TopicReceiptRecordedV1 is the canonical wire alias.
-const TopicReceiptRecordedV1 = "orders.receipt_recorded.v1"
+// TopicReceiptRecordedV2 is the canonical wire alias.
+const TopicReceiptRecordedV2 = "orders.receipt_recorded.v2"
 
 // Topic returns the canonical wire alias.
-func (ReceiptRecordedV1) Topic() string { return TopicReceiptRecordedV1 }
+func (ReceiptRecordedV2) Topic() string { return TopicReceiptRecordedV2 }
 
 // OccurredAt returns the domain timestamp.
-func (e ReceiptRecordedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+func (e ReceiptRecordedV2) OccurredAt() time.Time { return e.OccurredAtUTC }
 
 // TenantID satisfies [TenantScoped].
-func (e ReceiptRecordedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+func (e ReceiptRecordedV2) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 // ReceiptCancelledV1 — a receipt entered by mistake was cancelled: it keeps its number and its money no longer counts.
 // OrderID is the order it was earmarked to, and OrderChoice what the person chose for that order (back_to_quotation,
@@ -193,14 +196,14 @@ func (e AdvanceRefundReversedV1) OccurredAt() time.Time { return e.OccurredAtUTC
 func (e AdvanceRefundReversedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
 var (
-	_ TenantScoped = ReceiptRecordedV1{}
+	_ TenantScoped = ReceiptRecordedV2{}
 	_ TenantScoped = ReceiptCancelledV1{}
 	_ TenantScoped = CreditAppliedV1{}
 	_ TenantScoped = CreditApplicationReversedV1{}
 	_ TenantScoped = AdvanceRefundedV1{}
 	_ TenantScoped = AdvanceRefundReversedV1{}
 
-	_ = register(ReceiptRecordedV1{})
+	_ = register(ReceiptRecordedV2{})
 	_ = register(ReceiptCancelledV1{})
 	_ = register(CreditAppliedV1{})
 	_ = register(CreditApplicationReversedV1{})

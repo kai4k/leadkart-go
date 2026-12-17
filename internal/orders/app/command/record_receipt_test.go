@@ -117,7 +117,7 @@ func (b *creditBooks) requireNoNumberTaken(t *testing.T) {
 	require.EqualValues(t, 1, seq, "no receipt number was taken")
 }
 
-// 10,000 received with 6,000 set against an invoice: RCT-0001, 4,000 on account, created by the member, and one batch
+// 10,000 received with 6,000 set against an invoice: RCT-0001, 4,000 on account, authored by the command's author, and one batch
 // of applications from the receipt, applied on the day received, by the command's author. One money lock, the
 // customer's.
 func TestRecordReceipt_WithBillsAndOnAccount(t *testing.T) {
@@ -132,7 +132,7 @@ func TestRecordReceipt_WithBillsAndOnAccount(t *testing.T) {
 	require.NotNil(t, r)
 	require.EqualValues(t, 10_000, r.AmountPaise())
 	require.EqualValues(t, 4_000, r.OnAccountPaise())
-	require.Equal(t, b.by, r.CreatedBy())
+	require.Equal(t, b.author, r.CreatedBy(), "the command's author: staff recorded it, so there is no membership author (b.by only numbers it)")
 	require.Equal(t, day("2026-05-31"), r.ReceivedOn())
 	require.Equal(t, receipt.EarmarkNone, r.Earmark())
 

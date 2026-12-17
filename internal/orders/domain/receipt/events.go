@@ -17,7 +17,7 @@ type Event interface{ isReceiptEvent() }
 
 // Recorded — a customer receipt was recorded (Number is its RCT number; OnAccountPaise is what no application took at
 // entry; OrderID is set for a token receipt pending for an order, FromOrderID for a transfer from a cancelled order; By
-// is the member who recorded it).
+// is who recorded it, the author pair: the member, or the operator person with no membership).
 type Recorded struct {
 	ReceiptID      ID
 	TenantID       tenant.ID
@@ -27,7 +27,7 @@ type Recorded struct {
 	OnAccountPaise int64
 	OrderID        string
 	FromOrderID    string
-	By             membership.ID
+	By             creditapplication.Author
 	At             time.Time
 }
 

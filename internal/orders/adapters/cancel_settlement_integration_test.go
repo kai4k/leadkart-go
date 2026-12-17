@@ -190,8 +190,8 @@ func TestSettleOrderCancellation_KeepsChequeMoneyAsAnAdvance(t *testing.T) {
 	facts, err := adapters.NewOrderMoney(b.pool, b.tx).GetOrderMoneyFacts(b.ctx, b.tid, o.ID().String(), "")
 	require.NoError(t, err)
 	require.Zero(t, facts.NetPaymentsPaise, "order_money.sql nets the transfer out against the cheque's payment")
-	var recorded []integrationevents.ReceiptRecordedV1
-	for _, e := range ordersOutboxOf[integrationevents.ReceiptRecordedV1](t, b.tid) {
+	var recorded []integrationevents.ReceiptRecordedV2
+	for _, e := range ordersOutboxOf[integrationevents.ReceiptRecordedV2](t, b.tid) {
 		if e.FromOrderID != "" {
 			recorded = append(recorded, e)
 		}
@@ -659,7 +659,7 @@ func TestSettleOrderCancellation_AChequeReturnedAfterAKeepIsShownWithItsTransfer
 	b.requireSettled(o, cancelsettlement.MoneyKeep, 5_000, 0)
 	require.Empty(t, b.cancellationOf(o).ReturnedAfterSettlementPaise, "nothing came back yet")
 	var transfer string
-	for _, e := range ordersOutboxOf[integrationevents.ReceiptRecordedV1](t, b.tid) {
+	for _, e := range ordersOutboxOf[integrationevents.ReceiptRecordedV2](t, b.tid) {
 		if e.FromOrderID == o.ID().String() {
 			transfer = e.ReceiptID
 		}

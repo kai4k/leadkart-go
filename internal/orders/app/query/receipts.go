@@ -271,7 +271,7 @@ func (h GetReceiptHandler) Handle(ctx context.Context, q GetReceiptQuery) (Recei
 	}
 	v := ReceiptView{ReceiptRowView: receiptRowOf(r), Notes: r.Notes(), CancelReason: r.CancelReason(),
 		CancelledByMembershipID: r.CancelledBy().MembershipID.String(), CancelledByOperatorPersonID: r.CancelledBy().OperatorPersonID,
-		CreatedByMembershipID: r.CreatedBy().String(), CreatedByOperatorPersonID: r.CreatedByOperatorPersonID(), CreatedAt: r.CreatedAt(),
+		CreatedByMembershipID: r.CreatedBy().MembershipID.String(), CreatedByOperatorPersonID: r.CreatedBy().OperatorPersonID, CreatedAt: r.CreatedAt(),
 		FromOrderID: r.FromOrderID()}
 	row := ReceiptRow{ReceiptRowView: v.ReceiptRowView, CreatedAt: r.CreatedAt()}
 	var o *order.Order

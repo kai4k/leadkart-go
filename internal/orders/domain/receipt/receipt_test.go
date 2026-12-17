@@ -75,7 +75,7 @@ func TestReceipt_NewKeepsTheRestOnAccount(t *testing.T) {
 	require.False(t, r.IsCancelled())
 	evs := r.PullEvents()
 	require.Equal(t, []receipt.Event{receipt.Recorded{ReceiptID: in.ID, TenantID: in.TenantID, Number: "RCT-0007", CustomerLeadID: in.CustomerLeadID,
-		AmountPaise: 10000, OnAccountPaise: 4000, By: in.By, At: now}}, evs)
+		AmountPaise: 10000, OnAccountPaise: 4000, By: creditapplication.Author{MembershipID: in.By}, At: now}}, evs)
 	require.Empty(t, r.PullEvents(), "drained")
 
 	for name, mutate := range map[string]func(*receipt.NewInput){
@@ -398,7 +398,7 @@ func TestReceipt_NewTransfer(t *testing.T) {
 	require.EqualValues(t, 5000, r.OnAccountPaise())
 	require.Equal(t, "RCT-0012", r.Number())
 	require.Equal(t, []receipt.Event{receipt.Recorded{ReceiptID: in.ID, TenantID: in.TenantID, Number: "RCT-0012", CustomerLeadID: in.CustomerLeadID,
-		AmountPaise: 5000, OnAccountPaise: 5000, FromOrderID: in.FromOrderID, By: in.By, At: now}}, r.PullEvents())
+		AmountPaise: 5000, OnAccountPaise: 5000, FromOrderID: in.FromOrderID, By: creditapplication.Author{MembershipID: in.By}, At: now}}, r.PullEvents())
 
 	for name, mutate := range map[string]func(*receipt.TransferInput){
 		"no source order": func(in *receipt.TransferInput) { in.FromOrderID = "" },
@@ -603,4 +603,29 @@ func TestReceipt_OfferCancel(t *testing.T) {
 
 	// a held token whose order is gone from the read (nil) offers no choice; the offer and the cancel's check agree
 	require.Empty(t, held(t).OfferCancel(nil, 0).OrderChoices)
+}
+
+// AC3b A: a receipt has exactly one author, the member or the operator person; support's has no membership anywhere it is
+// read, its event included (the session membership an operator's write moves with is never the author).
+func TestReceipt_HasExactlyOneAuthor(t *testing.T) {
+	t.Parallel()
+	person := newID()
+	r := mustNew(t, func(in *receipt.NewInput) { in.By, in.OperatorPersonID = "", person })
+	require.Equal(t, creditapplication.Author{OperatorPersonID: person}, r.CreatedBy())
+	ev := r.PullEvents()[0].(receipt.Recorded)
+	require.Equal(t, creditapplication.Author{OperatorPersonID: person}, ev.By)
+
+	m := mustNew(t, nil)
+	require.Empty(t, m.CreatedBy().OperatorPersonID)
+	require.NotEmpty(t, m.CreatedBy().MembershipID)
+
+	for name, mutate := range map[string]func(*receipt.NewInput){
+		"both":    func(in *receipt.NewInput) { in.OperatorPersonID = person },
+		"neither": func(in *receipt.NewInput) { in.By = "" },
+	} {
+		in := input()
+		mutate(&in)
+		_, err := receipt.New(in)
+		require.ErrorIs(t, err, receipt.ErrInvalid, name)
+	}
 }

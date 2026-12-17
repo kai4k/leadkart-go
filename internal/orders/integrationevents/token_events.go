@@ -8,7 +8,7 @@ import (
 
 // The order's answer in the token saga (a token is a receipt earmarked to its order, ADR 0086; one aggregate per
 // transaction, owner 2026-12-15). A receipt recorded for an order is saved pending under the customer's money lock
-// (orders.receipt_recorded.v1 names the order); the order takes it as its token in its own transaction, or refuses it,
+// (orders.receipt_recorded.v2 names the order); the order takes it as its token in its own transaction, or refuses it,
 // and answers with one of these, enqueued in that order transaction. The money side then holds the receipt for the
 // order, or releases it with the reason. TenantScoped. In-module: Orders consumes them (the hold and release earmark
 // subscribers).

@@ -109,8 +109,8 @@ type NewInput struct {
 	// applications), 0 to AmountPaise; the rest is on account. Always 0 for a receipt for an order.
 	AppliedPaise int64
 	By           membership.ID
-	// OperatorPersonID is LeadKart's operator person when staff record the receipt inside the company's operator scope, else ""
-	// (By is then the session membership); the receipt reads created_by_support from it.
+	// OperatorPersonID is LeadKart's operator person when staff record the receipt inside the company's operator scope: then By is empty
+	// (the receipt has exactly one author, the member By or this person; the session membership is never the author).
 	OperatorPersonID string
 	Now              time.Time
 }
@@ -134,29 +134,28 @@ type TransferInput struct {
 
 // Receipt is the aggregate root.
 type Receipt struct {
-	id                ID
-	tenantID          tenant.ID
-	numberSeq         int64
-	customerLeadID    string
-	amount            int64
-	method            payment.Method
-	fromOrderID       string
-	reference         string
-	receivedOn        time.Time
-	notes             string
-	onAccount         int64
-	refunded          int64
-	orderID           string
-	earmark           Earmark
-	earmarkReason     ReleaseReason
-	version           int64
-	createdAt         time.Time
-	createdBy         membership.ID
-	createdByOperator string
-	cancelledAt       *time.Time
-	cancelReason      string
-	cancelledBy       creditapplication.Author
-	events            []Event
+	id             ID
+	tenantID       tenant.ID
+	numberSeq      int64
+	customerLeadID string
+	amount         int64
+	method         payment.Method
+	fromOrderID    string
+	reference      string
+	receivedOn     time.Time
+	notes          string
+	onAccount      int64
+	refunded       int64
+	orderID        string
+	earmark        Earmark
+	earmarkReason  ReleaseReason
+	version        int64
+	createdAt      time.Time
+	createdBy      creditapplication.Author
+	cancelledAt    *time.Time
+	cancelReason   string
+	cancelledBy    creditapplication.Author
+	events         []Event
 }
 
 // New constructs a receipt recorded by hand. A cheque is [ErrChequeUseRegister], the method order_transfer
@@ -173,10 +172,8 @@ func New(in NewInput) (*Receipt, error) {
 	if !in.Method.IsValid() {
 		return nil, fieldcheck.Invalid(ErrInvalid, "method", "invalid", "method %q not in catalogue", in.Method)
 	}
-	r, err := base(in.ID, in.TenantID, in.NumberSeq, in.CustomerLeadID, in.AmountPaise, in.ReceivedOn, in.By, in.Now)
-	if err == nil {
-		err = r.byOperator(in.OperatorPersonID)
-	}
+	r, err := base(in.ID, in.TenantID, in.NumberSeq, in.CustomerLeadID, in.AmountPaise, in.ReceivedOn,
+		creditapplication.Author{MembershipID: in.By, OperatorPersonID: in.OperatorPersonID}, in.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -216,10 +213,8 @@ func CheckNew(in NewInput) error {
 // Q3): method order_transfer, reference the order's number, no earmark, all of it on account. Only the cancel
 // settlement calls it. It records [Recorded] with FromOrderID.
 func NewTransfer(in TransferInput) (*Receipt, error) {
-	r, err := base(in.ID, in.TenantID, in.NumberSeq, in.CustomerLeadID, in.AmountPaise, in.ReceivedOn, in.By, in.Now)
-	if err == nil {
-		err = r.byOperator(in.OperatorPersonID)
-	}
+	r, err := base(in.ID, in.TenantID, in.NumberSeq, in.CustomerLeadID, in.AmountPaise, in.ReceivedOn,
+		creditapplication.Author{MembershipID: in.By, OperatorPersonID: in.OperatorPersonID}, in.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -235,9 +230,9 @@ func NewTransfer(in TransferInput) (*Receipt, error) {
 }
 
 // base checks and holds what every new receipt has.
-func base(id ID, tid tenant.ID, seq int64, customer string, amount int64, receivedOn time.Time, by membership.ID, now time.Time) (*Receipt, error) {
+func base(id ID, tid tenant.ID, seq int64, customer string, amount int64, receivedOn time.Time, by creditapplication.Author, now time.Time) (*Receipt, error) {
 	for _, f := range [...]struct{ name, v string }{
-		{"id", id.String()}, {"tenant_id", tid.String()}, {"customer_lead_id", customer}, {"created_by", by.String()},
+		{"id", id.String()}, {"tenant_id", tid.String()}, {"customer_lead_id", customer},
 	} {
 		if err := fieldcheck.UUID(ErrInvalid, f.name, f.v); err != nil {
 			return nil, err
@@ -247,6 +242,9 @@ func base(id ID, tid tenant.ID, seq int64, customer string, amount int64, receiv
 		return nil, fmt.Errorf("%w: number_seq, received_on and now are required", ErrInvalid)
 	}
 	if err := fieldcheck.Positive(ErrInvalid, "amount_paise", amount); err != nil {
+		return nil, err
+	}
+	if err := by.Check(ErrInvalid); err != nil {
 		return nil, err
 	}
 	return &Receipt{id: id, tenantID: tid, numberSeq: seq, customerLeadID: customer, amount: amount,
@@ -516,9 +514,7 @@ type Snapshot struct {
 	EarmarkReason  ReleaseReason
 	Version        int64
 	CreatedAt      time.Time
-	CreatedBy      membership.ID
-	// CreatedByOperatorPersonID is the operator person who recorded it, or "".
-	CreatedByOperatorPersonID string
+	CreatedBy      creditapplication.Author
 	// CancelledAt is nil while the receipt stands; CancelReason and CancelledBy are set with it.
 	CancelledAt  *time.Time
 	CancelReason string
@@ -530,7 +526,7 @@ func UnmarshalFromDB(s Snapshot) *Receipt {
 	return &Receipt{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, customerLeadID: s.CustomerLeadID, amount: s.AmountPaise,
 		method: s.Method, fromOrderID: s.FromOrderID, reference: s.Reference, receivedOn: s.ReceivedOn, notes: s.Notes,
 		onAccount: s.OnAccountPaise, refunded: s.RefundedPaise, orderID: s.OrderID, earmark: s.Earmark, earmarkReason: s.EarmarkReason,
-		version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy, createdByOperator: s.CreatedByOperatorPersonID, cancelledAt: copyTime(s.CancelledAt),
+		version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy, cancelledAt: copyTime(s.CancelledAt),
 		cancelReason: s.CancelReason, cancelledBy: s.CancelledBy}
 }
 
@@ -598,12 +594,9 @@ func (r *Receipt) EarmarkReason() ReleaseReason { return r.earmarkReason }
 // CreatedAt returns when the receipt was recorded.
 func (r *Receipt) CreatedAt() time.Time { return r.createdAt }
 
-// CreatedBy returns the member who recorded it.
-func (r *Receipt) CreatedBy() membership.ID { return r.createdBy }
-
-// CreatedByOperatorPersonID is the LeadKart operator person who recorded it inside the company's operator scope, or "":
-// the receipt read says created_by_support, never the person.
-func (r *Receipt) CreatedByOperatorPersonID() string { return r.createdByOperator }
+// CreatedBy is who recorded it: the member, or LeadKart's operator person inside the company's operator scope. Exactly one;
+// the session membership an operator's write moves with is never the author.
+func (r *Receipt) CreatedBy() creditapplication.Author { return r.createdBy }
 
 // IsCancelled reports whether the receipt was cancelled.
 func (r *Receipt) IsCancelled() bool { return r.cancelledAt != nil }
@@ -688,16 +681,4 @@ func OrderChoicesFor(r *Receipt, o *order.Order) (choices []OrderChoice, earmark
 		return []OrderChoice{OrderKeep, OrderBackToQuotation, OrderCancel}, true
 	}
 	return nil, true
-}
-
-// byOperator holds the operator person who recorded the receipt ("" for a member's): a uuid when given.
-func (r *Receipt) byOperator(person string) error {
-	if person == "" {
-		return nil
-	}
-	if err := fieldcheck.UUID(ErrInvalid, "operator_person_id", person); err != nil {
-		return err
-	}
-	r.createdByOperator = person
-	return nil
 }

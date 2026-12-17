@@ -88,7 +88,11 @@ func TestPayment_TheOperatorWhoRecordedItRoundTrips(t *testing.T) {
 	paidOn := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 	operator := ids.NewV7().String()
 	record := func(seq int64, person string) *payment.Payment {
-		p, err := payment.New(payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: seq, Actor: b.actor,
+		actor := b.actor
+		if person != "" {
+			actor = "" // one author: the operator person, never the session membership
+		}
+		p, err := payment.New(payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: seq, Actor: actor,
 			OperatorPersonID: person, SupplierID: b.supplier.String(), AmountPaise: 700000, Method: payment.MethodCash, PaidOn: paidOn, Now: creditNow()})
 		require.NoError(t, err)
 		require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return payments.Add(ctx, p) }))
@@ -98,9 +102,12 @@ func TestPayment_TheOperatorWhoRecordedItRoundTrips(t *testing.T) {
 	for want, p := range map[string]*payment.Payment{operator: staff, "": member} {
 		got, err := payments.GetByID(t.Context(), b.tid, p.ID())
 		require.NoError(t, err)
-		require.Equal(t, want, got.CreatedByOperatorPersonID())
+		require.Equal(t, want, got.CreatedBy().OperatorPersonID)
+		if want != "" {
+			require.Empty(t, got.CreatedBy().MembershipID, "support recorded it: no membership author")
+		}
 	}
-	_, err := payment.New(payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 3, Actor: b.actor,
+	_, err := payment.New(payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 3, Actor: "",
 		OperatorPersonID: "not-a-uuid", SupplierID: b.supplier.String(), AmountPaise: 1, Method: payment.MethodCash, PaidOn: paidOn, Now: creditNow()})
 	require.ErrorIs(t, err, payment.ErrInvalid)
 }

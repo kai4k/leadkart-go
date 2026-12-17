@@ -38,7 +38,7 @@ import (
 //	orders.order_paid_by_cheque.v1    → a waiting order takes the cleared cheque line as its token
 //	orders.cheque_payment_returned.v1 → the order gives back the token that line paid
 //	orders.invoice_issued.v1          → the invoice's receivable opens under the customer's money lock; the held token applies
-//	orders.receipt_recorded.v1        → a receipt for an order reaches the order (accepted or refused)
+//	orders.receipt_recorded.v2        → a receipt for an order reaches the order (accepted or refused)
 //	orders.order_token_accepted.v1    → the receipt is held for the order (applied when its invoice owes)
 //	orders.order_token_refused.v1     → the receipt is released with the reason
 //	inventory.order_stock_released.v1 → an order sent back to quotation may be confirmed again

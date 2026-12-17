@@ -85,7 +85,7 @@ func TestRecordReceipt_AppliesAtEntryOnRealBooks(t *testing.T) {
 	got, err := b.receipts().GetByID(b.ctx, b.tid, res.ReceiptID)
 	require.NoError(t, err)
 	require.EqualValues(t, 4_000, got.OnAccountPaise())
-	require.Equal(t, b.actor, got.CreatedBy())
+	require.Equal(t, creditapplication.Author{MembershipID: b.actor}, got.CreatedBy())
 	require.Equal(t, receivableColumns{appliedIn: tokenPaise + 6_000, outstanding: billed - 6_000}, b.receivableOf(inv.ID().String()))
 	requireSingleReadAddsUp(t, b, inv.ID().String(), singleReadSettlement{appliedIn: tokenPaise + 6_000, outstanding: billed - 6_000, creditToApply: 4_000})
 	live, err := b.applications().ListLiveBySource(b.ctx, b.tid, res.ReceiptID.String())

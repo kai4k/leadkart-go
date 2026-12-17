@@ -137,7 +137,7 @@ func applyHeldEarmarks(ctx context.Context, d earmarkDeps, tid tenant.ID, orderI
 
 // ----- the order's side (O) ---------------------------------------------------------------------------------------
 
-// AcceptTokenReceiptCommand is a receipt recorded for an order (orders.receipt_recorded.v1 with an order_id); By
+// AcceptTokenReceiptCommand is a receipt recorded for an order (orders.receipt_recorded.v2 with an order_id); By
 // recorded it.
 type AcceptTokenReceiptCommand struct {
 	TenantID  tenant.ID
