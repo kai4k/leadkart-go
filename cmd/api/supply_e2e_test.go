@@ -10,7 +10,11 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -374,8 +378,33 @@ func countEvents(t *testing.T, f platformE2E, topic string) int {
 	return n
 }
 
+// consoleRoutesInRouter reads the router's own list of console routes ("METHOD /path/{id}") from its source, so a route added
+// to AddRoutes without a row in the access table fails the test.
+func consoleRoutesInRouter(t *testing.T) []string {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), "../../internal/platform/ports/http.go", nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatalf("parse the router: %v", err)
+	}
+	var out []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) != 2 {
+			return true
+		}
+		if sel, isSel := call.Fun.(*ast.SelectorExpr); !isSel || sel.Sel.Name != "Handle" {
+			return true
+		}
+		if lit, isLit := call.Args[0].(*ast.BasicLit); isLit && strings.Contains(lit.Value, " /api/v1/platform/unverified-contacts") {
+			out = append(out, strings.Trim(lit.Value, `"`))
+		}
+		return true
+	})
+	return out
+}
+
 // Only platform staff holding the supply permission reach the console: a company, even with the permission in its token, and an
-// operator working inside a company's scope are refused, on every route.
+// operator working inside a company's scope are refused, on every route. The table is checked against the router's route list.
 func TestE2E_Supply_OnlyPlatformStaffReachTheConsole(t *testing.T) {
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
@@ -384,30 +413,53 @@ func TestE2E_Supply_OnlyPlatformStaffReachTheConsole(t *testing.T) {
 	company.AccessToken = f.mintBuyerTokenWith(t, company, permission.IdentityPermissions.PlatformUnverifiedContacts.Manage)
 	noPerm := f.mintPlatformTokenNoSupply(t)
 
-	routes := []struct {
-		method, path string
-		body         any
-	}{
-		{http.MethodGet, contactsPath, nil},
-		{http.MethodGet, contactsPath + "/" + c.ContactID, nil},
-		{http.MethodGet, contactsPath + "/" + c.ContactID + "/calls", nil},
-		{http.MethodPatch, contactsPath + "/" + c.ContactID, supplyForm("Guarded Pharma Renamed")},
-		{http.MethodPost, contactsPath + "/" + c.ContactID + "/do-not-contact", platformports.DoNotContactRequest{Reason: "x"}},
-		{http.MethodPost, contactsPath + "/" + c.ContactID + "/do-not-contact/lift", platformports.DoNotContactRequest{Reason: "x"}},
+	const base = "POST /api/v1/platform/unverified-contacts"
+	routes := map[string]any{
+		"GET /api/v1/platform/unverified-contacts": nil,
+		base: supplyForm("Guarded Pharma Created"),
+		"GET /api/v1/platform/unverified-contacts/{id}":       nil,
+		"PATCH /api/v1/platform/unverified-contacts/{id}":     supplyForm("Guarded Pharma Renamed"),
+		"GET /api/v1/platform/unverified-contacts/{id}/calls": nil,
+		base + "/{id}/calls":                                  platformports.LogVerificationCallRequest{Outcome: "no_answer"},
+		base + "/{id}/verify":                                 nil,
+		base + "/{id}/reject":                                 platformports.RejectUnverifiedContactRequest{Reason: "x"},
+		base + "/{id}/do-not-contact":                         platformports.DoNotContactRequest{Reason: "x"},
+		base + "/{id}/do-not-contact/lift":                    platformports.DoNotContactRequest{Reason: "x"},
 	}
-	for _, rt := range routes {
-		if r := f.id.doWithHeaders(t, rt.method, rt.path, company.AccessToken, rt.body, nil); r.status != http.StatusForbidden {
-			t.Errorf("company token, %s %s = %d %s, want 403", rt.method, rt.path, r.status, r.body)
-		}
-		if r := f.id.doWithHeaders(t, rt.method, rt.path, noPerm, rt.body, nil); r.status != http.StatusForbidden {
-			t.Errorf("platform token without the permission, %s %s = %d %s, want 403", rt.method, rt.path, r.status, r.body)
-		}
-		if r := f.id.doWithHeaders(t, rt.method, rt.path, op, rt.body, scopeHdr(company.TenantID)); r.status != http.StatusForbidden || !jsonHasCode(r.body, "tenant_scope_not_supported") {
-			t.Errorf("operator inside a company's scope, %s %s = %d %s, want 403 tenant_scope_not_supported", rt.method, rt.path, r.status, r.body)
+	inRouter := consoleRoutesInRouter(t)
+	for _, r := range inRouter {
+		if _, ok := routes[r]; !ok {
+			t.Errorf("the router has %q and the access table has no row for it: add one", r)
 		}
 	}
-	if d := f.contactDetail(t, op, c.ContactID); d.ContactName != "Guarded Pharma Traders" || d.DoNotContact {
+	for r := range routes {
+		if !slices.Contains(inRouter, r) {
+			t.Errorf("the access table has a row for %q and the router has no such route", r)
+		}
+	}
+	if len(inRouter) != 10 {
+		t.Errorf("the router lists %d console routes, want 10", len(inRouter))
+	}
+
+	contactsBefore := f.id.authedJSON(t, http.MethodGet, contactsPath+"?page_size=100", op, nil).body
+	for route, body := range routes {
+		method, pattern, _ := strings.Cut(route, " ")
+		path := strings.ReplaceAll(pattern, "{id}", c.ContactID)
+		if r := f.id.doWithHeaders(t, method, path, company.AccessToken, body, nil); r.status != http.StatusForbidden {
+			t.Errorf("company token, %s = %d %s, want 403", route, r.status, r.body)
+		}
+		if r := f.id.doWithHeaders(t, method, path, noPerm, body, nil); r.status != http.StatusForbidden {
+			t.Errorf("platform token without the permission, %s = %d %s, want 403", route, r.status, r.body)
+		}
+		if r := f.id.doWithHeaders(t, method, path, op, body, scopeHdr(company.TenantID)); r.status != http.StatusForbidden || !jsonHasCode(r.body, "tenant_scope_not_supported") {
+			t.Errorf("operator inside a company's scope, %s = %d %s, want 403 tenant_scope_not_supported", route, r.status, r.body)
+		}
+	}
+	if d := f.contactDetail(t, op, c.ContactID); d.ContactName != "Guarded Pharma Traders" || d.DoNotContact || d.State != "new" || d.CallsCount != 0 {
 		t.Errorf("the contact changed through a refused route: %+v", d)
+	}
+	if after := f.id.authedJSON(t, http.MethodGet, contactsPath+"?page_size=100", op, nil).body; string(after) != string(contactsBefore) {
+		t.Errorf("the queue changed through a refused route:\nbefore %s\nafter  %s", contactsBefore, after)
 	}
 }
 
@@ -425,8 +477,10 @@ func TestE2E_Supply_ALeadWithNoRangesVerifiesBrowsesAndSells(t *testing.T) {
 	buyer := f.buyerWithAllowance(t, "norangebuyer", 3)
 
 	for name, mut := range map[string]func(*platformports.CreateUnverifiedContactRequest){
-		"null":  func(r *platformports.CreateUnverifiedContactRequest) { r.ProductRanges, r.DosageForms = nil, nil },
-		"empty": func(r *platformports.CreateUnverifiedContactRequest) { r.ProductRanges, r.DosageForms = []string{}, []string{} },
+		"null": func(r *platformports.CreateUnverifiedContactRequest) { r.ProductRanges, r.DosageForms = nil, nil },
+		"empty": func(r *platformports.CreateUnverifiedContactRequest) {
+			r.ProductRanges, r.DosageForms = []string{}, []string{}
+		},
 	} {
 		req := supplyForm("No Range " + name + " Traders")
 		mut(&req)
