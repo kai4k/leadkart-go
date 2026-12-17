@@ -459,3 +459,53 @@ SET    next_follow_up_at = (SELECT min(r.due_at)
                               AND  r.state = 'pending')
 WHERE  l.tenant_id = sqlc.arg('tenant_id')::uuid
   AND  l.id = sqlc.arg('lead_id')::uuid;
+
+-- name: SearchLeadIDsByPhone :many
+-- Leads whose 10-digit national number STARTS with the digits typed (the whole number is a range of one
+-- key), returning ids only. A range over the stored key phone_key = right(phone_e164, 10), COLLATE "C",
+-- so [d, d || U+10FFFF) is exactly "starts with d" (the name search's shape). The caller sends 4 to 10
+-- digits (listquery.ParsePhone). Served by idx_crm_leads_tenant_phone_key.
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  phone_key >= sqlc.arg('digits')::text
+  AND  phone_key <  (sqlc.arg('digits')::text || chr(1114111))
+ORDER  BY phone_key, id
+LIMIT  sqlc.arg('row_limit')::int;
+
+-- name: SearchLeadIDsByPhoneAssignedTo :many
+-- SearchLeadIDsByPhone inside a restricted lead scope: one walk per member through
+-- idx_crm_leads_tenant_assignee_phone_key (the shape of SearchLeadIDsByNameAssignedTo, for the same
+-- reason: one `= ANY` read is priced on the company's row estimate).
+SELECT l.id
+FROM   (SELECT DISTINCT unnest(sqlc.arg('assignees')::uuid[]) AS id) m
+CROSS  JOIN LATERAL (SELECT ld.id
+                     FROM   crm.crm_leads ld
+                     WHERE  ld.tenant_id = sqlc.arg('tenant_id')::uuid
+                       AND  ld.assignee_membership_id = m.id
+                       AND  ld.phone_key >= sqlc.arg('digits')::text
+                       AND  ld.phone_key <  (sqlc.arg('digits')::text || chr(1114111))
+                     ORDER  BY ld.phone_key
+                     LIMIT  sqlc.arg('row_limit')::int) l
+LIMIT  sqlc.arg('row_limit')::int;
+
+-- name: SearchLeadIDsByGSTIN :many
+-- Leads with exactly this GSTIN (upper-cased and trimmed by the caller as the key is), ids only. Served by
+-- idx_crm_leads_tenant_gstin_key.
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  gstin_key = sqlc.arg('gstin')::text
+ORDER  BY id
+LIMIT  sqlc.arg('row_limit')::int;
+
+-- name: SearchLeadIDsByGSTINAssignedTo :many
+-- SearchLeadIDsByGSTIN inside a restricted lead scope: the same exact key, then the member filter (a GSTIN
+-- names a few leads at most, so the key's own rows are the whole read).
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  gstin_key = sqlc.arg('gstin')::text
+  AND  assignee_membership_id = ANY(sqlc.arg('assignees')::uuid[])
+ORDER  BY id
+LIMIT  sqlc.arg('row_limit')::int;

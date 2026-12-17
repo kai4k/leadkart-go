@@ -183,12 +183,16 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 	pending := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListPendingOwnersOfCrmLeads")
 	forUpdate := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListCrmLeadsForUpdate")
 	scoped := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByNameAssignedTo")
+	phone := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByPhone")
+	phoneScoped := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByPhoneAssignedTo")
+	gstin := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByGSTIN")
+	gstinScoped := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByGSTINAssignedTo")
 	// who holds leads (the sales targets' people): one probe per member of an index that starts
 	// with (tenant, assignee); every such index answers it alike
 	owners := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListMembersHoldingLeads")
 	byAssignee := []string{"idx_crm_leads_tenant_assignee", "idx_crm_leads_tenant_assignee_name_key_id", "idx_crm_leads_tenant_assignee_created",
 		"idx_crm_leads_assignee_last_contacted", "idx_crm_leads_assignee_never_contacted", "idx_crm_leads_assignee_next_follow_up",
-		"idx_crm_leads_assignee_no_follow_up", "idx_crm_leads_assignee_temperature_rank"}
+		"idx_crm_leads_assignee_no_follow_up", "idx_crm_leads_assignee_temperature_rank", "idx_crm_leads_tenant_assignee_phone_key"}
 	byName := map[string]any{"name_prefix": "Store A", "row_limit": 2001}
 	withMembers := func(members []string) map[string]any {
 		named := maps.Clone(byName)
@@ -207,21 +211,28 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 	}
 	// the scoped search walks each member's own leads in name order from the prefix and stops at the
 	// limit: company and member fixed in the index condition, never a sort of what it found
-	perMember := func(t *testing.T, plan, what string) {
-		t.Helper()
-		walks := 0
-		pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
-			require.NotContains(t, n.NodeType, "Sort", "%s sorts what it found, the walk no longer stops at the limit:\n%s", what, plan)
-			if n.Relation != "crm_leads" {
-				return
-			}
-			walks++
-			require.Equal(t, "idx_crm_leads_tenant_assignee_name_key_id", n.IndexName, "%s reads leads by %s %q, not each member's name walk:\n%s", what, n.NodeType, n.IndexName, plan)
-			require.Contains(t, n.IndexCond, "tenant_id = ", "%s walks the index without the company fixed:\n%s", what, plan)
-			require.Contains(t, n.IndexCond, "assignee_membership_id = ", "%s walks the index without the member fixed:\n%s", what, plan)
-		})
-		require.Positive(t, walks, "%s reads no lead:\n%s", what, plan)
+	// a phone search names 4 digits at least, so a member's matches are few: the planner may read them and sort them
+	// (sortsItsMatches) rather than walk the index in order; the read stays inside the member's own range either way
+	perMemberOn := func(index string, sortsItsMatches bool) func(t *testing.T, plan, what string) {
+		return func(t *testing.T, plan, what string) {
+			t.Helper()
+			walks := 0
+			pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+				if !sortsItsMatches {
+					require.NotContains(t, n.NodeType, "Sort", "%s sorts what it found, the walk no longer stops at the limit:\n%s", what, plan)
+				}
+				if n.IndexName == "" { // a Bitmap Heap Scan: its Bitmap Index Scan names the index
+					return
+				}
+				walks++
+				require.Equal(t, index, n.IndexName, "%s reads leads by %s %q, not each member's name walk:\n%s", what, n.NodeType, n.IndexName, plan)
+				require.Contains(t, n.IndexCond, "tenant_id = ", "%s walks the index without the company fixed:\n%s", what, plan)
+				require.Contains(t, n.IndexCond, "assignee_membership_id = ", "%s walks the index without the member fixed:\n%s", what, plan)
+			})
+			require.Positive(t, walks, "%s reads no lead:\n%s", what, plan)
+		}
 	}
+	perMember := perMemberOn("idx_crm_leads_tenant_assignee_name_key_id", false)
 	cases := []struct {
 		name  string
 		st    pgtest.Statement
@@ -235,6 +246,11 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 		{"search, all scope", search, search.Args(t, []any{tenantID}, byName), []string{"idx_crm_leads_tenant_name_key_id"}, nil},
 		{"search, own scope", scoped, scoped.Args(t, nil, withMembers(team[:1])), []string{"idx_crm_leads_tenant_assignee_name_key_id"}, perMember},
 		{"search, team scope", scoped, scoped.Args(t, nil, withMembers(team)), []string{"idx_crm_leads_tenant_assignee_name_key_id"}, perMember},
+		{"phone search, exact", phone, phone.Args(t, []any{tenantID}, map[string]any{"digits": "9700001234", "row_limit": 2001}), []string{"idx_crm_leads_tenant_phone_key"}, nil},
+		{"phone search, prefix", phone, phone.Args(t, []any{tenantID}, map[string]any{"digits": "97000", "row_limit": 2001}), []string{"idx_crm_leads_tenant_phone_key"}, nil},
+		{"phone search, team scope", phoneScoped, phoneScoped.Args(t, nil, map[string]any{"tenant_id": tenantID, "assignees": team, "digits": "97000", "row_limit": 2001}), []string{"idx_crm_leads_tenant_assignee_phone_key"}, perMemberOn("idx_crm_leads_tenant_assignee_phone_key", true)},
+		{"gstin search", gstin, gstin.Args(t, []any{tenantID}, map[string]any{"gstin": "23ABCDE1234F1Z5", "row_limit": 2001}), []string{"idx_crm_leads_tenant_gstin_key"}, nil},
+		{"gstin search, team scope", gstinScoped, gstinScoped.Args(t, nil, map[string]any{"tenant_id": tenantID, "assignees": team, "gstin": "23ABCDE1234F1Z5", "row_limit": 2001}), []string{"idx_crm_leads_tenant_gstin_key"}, nil},
 		{"lead owners of a team", owners, owners.Args(t, nil, map[string]any{"tenant_id": tenantID, "member_ids": team}), byAssignee, nil},
 	}
 	for _, tc := range cases {
@@ -257,4 +273,59 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 			require.NotContains(t, got, "Seq Scan", "%s %s plan scans the whole table:\n%s", tc.name, mode, got)
 		}
 	}
+}
+
+// A phone is found by its whole number or its first digits, however it is typed; a GSTIN only by all of it
+// (case and spaces aside); a lead of another company or outside the scope never.
+func TestLeadDirectory_PhoneAndGSTINSearch(t *testing.T) {
+	pool := crmRepoFixture(t)
+	ctx := t.Context()
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewCrmLeadRepository(pool, tx)
+	dir := adapters.NewLeadDirectory(pool, tx)
+	tid, other := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	actor, rep := uuid.NewString(), uuid.NewString()
+	add := func(tid tenant.ID, name, phone, gstin, assignee string) crmlead.ID {
+		l, err := crmlead.New(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: name, PhoneE164: phone, GSTIN: gstin, City: "Indore", Pincode: "452001"}, actor, now)
+		require.NoError(t, err)
+		if assignee != "" {
+			require.NoError(t, l.Assign(assignee, actor, "", now))
+		}
+		require.NoError(t, repo.Add(withTenantCtxFromString(ctx, tid.String()), l))
+		return l.ID()
+	}
+	mine := add(tid, "Mine", "+919876543210", "23ABCDE1234F1Z5", rep)
+	add(tid, "Pool", "+919876500000", "", "")
+	add(tid, "Elsewhere", "+919876543211", "23ABCDE1234F1Z5", "")
+	foreign := add(other, "Foreign", "+919876543210", "23ABCDE1234F1Z5", "")
+	tctx := tenancy.WithID(ctx, tenancy.ID(tid.String()))
+
+	phone := func(q string) []string {
+		out, err := dir.SearchByPhone(tctx, tenancy.ID(tid), q, 10)
+		require.NoError(t, err)
+		return out
+	}
+	require.Contains(t, phone("+91 98765 43210"), mine.String(), "the whole number as typed")
+	require.Contains(t, phone("98765"), mine.String(), "its first digits")
+	require.NotContains(t, phone("98765"), foreign.String(), "never another company's lead")
+	require.Len(t, phone("98765"), 3, "mine, the pool lead and the same number in the same company")
+	require.Empty(t, phone("12345"), "a prefix nobody has")
+	require.Empty(t, phone(""), "blank finds nothing")
+	_, err := dir.SearchByPhone(tctx, tenancy.ID(tid), "98", 10)
+	require.Error(t, err, "under four digits is not a search")
+	scoped, err := dir.SearchByPhoneAssignedTo(tctx, tenancy.ID(tid), "98765", []string{rep}, 10)
+	require.NoError(t, err)
+	require.Equal(t, []string{mine.String()}, scoped, "inside the rep's scope only")
+
+	byGSTIN, err := dir.SearchByGSTIN(tctx, tenancy.ID(tid), " 23abcde1234f1z5 ", 10)
+	require.NoError(t, err)
+	require.Len(t, byGSTIN, 2, "exact, case and spaces aside, own company only")
+	require.Contains(t, byGSTIN, mine.String())
+	none, err := dir.SearchByGSTIN(tctx, tenancy.ID(tid), "23ABCDE1234F1Z", 10)
+	require.NoError(t, err)
+	require.Empty(t, none, "a GSTIN is found by all of it, never by its start")
+	scopedG, err := dir.SearchByGSTINAssignedTo(tctx, tenancy.ID(tid), "23ABCDE1234F1Z5", []string{rep}, 10)
+	require.NoError(t, err)
+	require.Equal(t, []string{mine.String()}, scopedG)
 }
