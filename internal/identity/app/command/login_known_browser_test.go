@@ -279,46 +279,68 @@ func TestKnownBrowser_NeverWritesTheLoginsOwnCountOrAnnouncesItsLock(t *testing.
 }
 
 // A token of another email, a tampered one, an expired one and a malformed one are each an unknown browser:
-// they count on the login's own row, touch no browser row, and answer as no token at all.
+// they count on the login's own row, touch no browser row, and answer as no token at all. Each case runs on
+// a rig of its own against the token of THAT rig's person (review M-T: the tampered case is the person's
+// own token with one byte changed, so the MAC check alone refuses it).
 func TestKnownBrowser_AnythingButAValidTokenIsAnUnknownBrowser(t *testing.T) {
 	t.Parallel()
-	r := newKnownRig(t)
-	valid := r.firstDeviceToken(t)
-	parts := strings.Split(valid.Reveal(), ".")
-	flipped := "A"
-	if strings.HasPrefix(parts[3], "A") {
-		flipped = "B"
+	oneByteOff := func(valid command.DeviceToken, part int) command.DeviceToken {
+		parts := strings.Split(valid.Reveal(), ".")
+		flipped := "A"
+		if strings.HasPrefix(parts[part], "A") {
+			flipped = "B"
+		}
+		parts[part] = flipped + parts[part][1:]
+		return command.DeviceToken(strings.Join(parts, "."))
 	}
-	tampered := command.DeviceToken(strings.Join([]string{parts[0], parts[1], parts[2], flipped + parts[3][1:]}, "."))
-	foreign := command.DeviceToken(r.issuer.IssueDeviceToken(otherAddress(t), mustDeviceID(t)))
-	cases := map[string]command.DeviceToken{
-		"none": "", "another email's": foreign, "tampered": tampered, "malformed": "v1.not.a.token", "oversized": command.DeviceToken(strings.Repeat("x", 4096)),
+	cases := map[string]func(r knownRig, valid command.DeviceToken) command.DeviceToken{
+		"none": func(knownRig, command.DeviceToken) command.DeviceToken { return "" },
+		"another email's": func(r knownRig, _ command.DeviceToken) command.DeviceToken {
+			return command.DeviceToken(r.issuer.IssueDeviceToken(otherAddress(t), mustDeviceID(t)))
+		},
+		"the same email, one byte of the MAC changed": func(_ knownRig, valid command.DeviceToken) command.DeviceToken { return oneByteOff(valid, 3) },
+		"the same email, one byte of the id changed":  func(_ knownRig, valid command.DeviceToken) command.DeviceToken { return oneByteOff(valid, 1) },
+		"malformed": func(knownRig, command.DeviceToken) command.DeviceToken { return "v1.not.a.token" },
+		"oversized": func(knownRig, command.DeviceToken) command.DeviceToken {
+			return command.DeviceToken(strings.Repeat("x", 4096))
+		},
 	}
 	want := []outcome{outcomeInvalid, outcomeInvalid, outcomeInvalid}
-	for name, token := range cases {
-		fresh := newKnownRig(t)
-		var got []outcome
-		for range 3 {
-			got = append(got, classify(t, fresh.wrong(t, token)))
-		}
-		if !equalOutcomes(got, want) {
-			t.Errorf("%s: %v, want %v", name, got, want)
-		}
-		if n := fresh.loginRow(t).FailedLoginCount(); n != 3 {
-			t.Errorf("%s: the login's count is %d, want 3 (an unknown browser counts on the login)", name, n)
-		}
-		if fresh.devices.Calls() != 0 {
-			t.Errorf("%s: a browser's row was touched by an unknown browser", name)
-		}
+	for name, forge := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newKnownRig(t)
+			token := forge(r, r.firstDeviceToken(t))
+			callsBefore := r.devices.Calls()
+			var got []outcome
+			for range 3 {
+				got = append(got, classify(t, r.wrong(t, token)))
+			}
+			if !equalOutcomes(got, want) {
+				t.Errorf("%v, want %v", got, want)
+			}
+			if n := r.loginRow(t).FailedLoginCount(); n != 3 {
+				t.Errorf("the login's count is %d, want 3 (an unknown browser counts on the login)", n)
+			}
+			if r.devices.Calls() != callsBefore {
+				t.Error("a browser's row was touched by an unknown browser")
+			}
+		})
 	}
 	// Expired: valid when issued, 180 days and a second later it is not.
-	r.advance(jwt.DeviceTokenTTL + time.Second)
-	if err := r.wrong(t, valid); err == nil || r.devices.Calls() != 0 {
-		t.Errorf("an expired token reached a browser row (calls %d)", r.devices.Calls())
-	}
-	if n := r.loginRow(t).FailedLoginCount(); n != 1 {
-		t.Errorf("expired: the login's count is %d, want 1", n)
-	}
+	t.Run("expired", func(t *testing.T) {
+		t.Parallel()
+		r := newKnownRig(t)
+		valid := r.firstDeviceToken(t)
+		before := r.devices.Calls()
+		r.advance(jwt.DeviceTokenTTL + time.Second)
+		if err := r.wrong(t, valid); err == nil || r.devices.Calls() != before {
+			t.Errorf("an expired token reached a browser row (calls %d, was %d)", r.devices.Calls(), before)
+		}
+		if n := r.loginRow(t).FailedLoginCount(); n != 1 {
+			t.Errorf("the login's count is %d, want 1", n)
+		}
+	})
 }
 
 // Only a full sign-in answers a token, and the same browser is renewed (same id); a browser that sent none is
