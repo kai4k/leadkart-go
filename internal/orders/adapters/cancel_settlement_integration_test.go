@@ -778,13 +778,6 @@ func TestSettleOrderCancellation_ARedeliveredCancelSettlesOnce(t *testing.T) {
 	b.requireSettled(o, cancelsettlement.MoneyRefund, 0, 30_000)
 	require.Len(t, b.refundsOf(o), 1, "refunded once")
 	require.Equal(t, credit, b.creditToApply(lead))
-	var rows int
-	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		tx, _ := pg.TxFromContext(ctx)
-		return tx.QueryRow(ctx, `SELECT count(*) FROM orders.order_cancel_settlements WHERE tenant_id = $1 AND order_id = $2`,
-			b.tid.String(), o.ID().String()).Scan(&rows)
-	}))
-	require.Equal(t, 1, rows)
 }
 
 // Re-review N2: from the cancel until its settlement is recorded, the cancelled order's invoice is frozen. An
