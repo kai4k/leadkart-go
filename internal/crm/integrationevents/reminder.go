@@ -126,6 +126,30 @@ func (e CrmReminderRescheduledV1) OccurredAt() time.Time { return e.OccurredAtUT
 // TenantID satisfies [TenantScoped].
 func (e CrmReminderRescheduledV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
+// CrmReminderDueV1 — a pending reminder is due (within its notice lead): raised once per reminder per due time (a
+// reschedule re-arms it), for Notifications to tell the person to call. Responsible is the stand-in while the assignee
+// has left (ADR 0076 L4); zero otherwise.
+//
+// Wire alias: `crm.reminder_due.v1`.
+type CrmReminderDueV1 struct {
+	ReminderID    uuid.UUID `json:"reminder_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	LeadID        uuid.UUID `json:"lead_id"`
+	AssignedTo    uuid.UUID `json:"assigned_to"`
+	Responsible   uuid.UUID `json:"responsible,omitzero"`
+	DueAt         time.Time `json:"due_at"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (CrmReminderDueV1) Topic() string { return "crm.reminder_due.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e CrmReminderDueV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e CrmReminderDueV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
 // Compile-time assertions + registry binding.
 var (
 	_ TenantScoped = CrmReminderCreatedV1{}
@@ -133,9 +157,11 @@ var (
 	_ TenantScoped = CrmReminderCancelledV1{}
 	_ TenantScoped = CrmReminderReassignedV1{}
 	_ TenantScoped = CrmReminderRescheduledV1{}
+	_ TenantScoped = CrmReminderDueV1{}
 
 	_ = register(CrmReminderReassignedV1{})
 	_ = register(CrmReminderRescheduledV1{})
+	_ = register(CrmReminderDueV1{})
 
 	_ = register(CrmReminderCreatedV1{})
 	_ = register(CrmReminderMarkedSentV1{})

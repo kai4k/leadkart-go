@@ -508,13 +508,21 @@ func (r *Reminder) Reschedule(to time.Time, notes *string, by string, now time.T
 	return nil
 }
 
-// MarkDueNotified records that the due notice for the current due time was raised and reports whether this call
-// raised it: false for a reminder that is not pending or was already marked, so a second runner raises nothing.
+// DueNoticeLead is how long before its due time a reminder's notice is raised.
+const DueNoticeLead = 10 * time.Minute
+
+// MarkDueNotified records that the due notice for the current due time was raised, raises it ([DueEvent]) and
+// reports whether this call did: false for a reminder that is not pending, is not due within [DueNoticeLead] of
+// now (a reschedule moved it since a scan listed it) or was already marked, so a second runner raises nothing.
 func (r *Reminder) MarkDueNotified(now time.Time) bool {
-	if r.state != StatePending || !r.dueNotifiedAt.IsZero() {
+	if r.state != StatePending || !r.dueNotifiedAt.IsZero() || r.dueAt.After(now.Add(DueNoticeLead)) {
 		return false
 	}
 	r.dueNotifiedAt = now.UTC()
+	r.recordEvent(DueEvent{
+		ReminderID: r.id, TenantID: r.tenantID, LeadID: r.leadID,
+		AssignedTo: r.assignedToMembershipID, Responsible: r.responsibleMembershipID, DueAt: r.dueAt, At: now.UTC(),
+	})
 	return true
 }
 

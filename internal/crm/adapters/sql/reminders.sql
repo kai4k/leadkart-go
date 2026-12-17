@@ -198,3 +198,16 @@ WHERE  stage       = 'converted'
   AND  assignee_membership_id IS NOT NULL
 ORDER  BY tenant_id, converted_at ASC, id ASC
 LIMIT  $2;
+
+-- name: ListRemindersDueToNotifyAllTenants :many
+-- The due scan's candidates, across companies under platform scope: pending reminders whose due notice is not yet
+-- raised and whose due time is at or before the cutoff (now plus the notice lead), earliest first. Candidates only,
+-- no lock: the once-only guarantee is Reminder.MarkDueNotified under UpdateByID's row lock. Served by
+-- idx_crm_reminders_due_unnotified (due_at, id), in its order.
+SELECT tenant_id, id
+FROM   crm.reminders
+WHERE  state = 'pending'
+  AND  due_notified_at IS NULL
+  AND  due_at <= sqlc.arg('cutoff')::timestamptz
+ORDER  BY due_at, id
+LIMIT  sqlc.arg('row_limit');

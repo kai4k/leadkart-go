@@ -496,6 +496,50 @@ func (q *Queries) ListPendingRemindersPage(ctx context.Context, arg ListPendingR
 	return items, nil
 }
 
+const listRemindersDueToNotifyAllTenants = `-- name: ListRemindersDueToNotifyAllTenants :many
+SELECT tenant_id, id
+FROM   crm.reminders
+WHERE  state = 'pending'
+  AND  due_notified_at IS NULL
+  AND  due_at <= $1::timestamptz
+ORDER  BY due_at, id
+LIMIT  $2
+`
+
+type ListRemindersDueToNotifyAllTenantsParams struct {
+	Cutoff   pgtype.Timestamptz
+	RowLimit int32
+}
+
+type ListRemindersDueToNotifyAllTenantsRow struct {
+	TenantID pgtype.UUID
+	ID       pgtype.UUID
+}
+
+// The due scan's candidates, across companies under platform scope: pending reminders whose due notice is not yet
+// raised and whose due time is at or before the cutoff (now plus the notice lead), earliest first. Candidates only,
+// no lock: the once-only guarantee is Reminder.MarkDueNotified under UpdateByID's row lock. Served by
+// idx_crm_reminders_due_unnotified (due_at, id), in its order.
+func (q *Queries) ListRemindersDueToNotifyAllTenants(ctx context.Context, arg ListRemindersDueToNotifyAllTenantsParams) ([]ListRemindersDueToNotifyAllTenantsRow, error) {
+	rows, err := q.db.Query(ctx, listRemindersDueToNotifyAllTenants, arg.Cutoff, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRemindersDueToNotifyAllTenantsRow
+	for rows.Next() {
+		var i ListRemindersDueToNotifyAllTenantsRow
+		if err := rows.Scan(&i.TenantID, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setPendingRemindersResponsible = `-- name: SetPendingRemindersResponsible :execrows
 UPDATE crm.reminders
 SET    responsible_membership_id = $1::uuid

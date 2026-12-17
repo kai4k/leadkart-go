@@ -619,3 +619,34 @@ func TestReminder_RescheduleRearmsTheDueNotice(t *testing.T) {
 		t.Fatal("the rescheduled reminder's due notice must be armed")
 	}
 }
+
+func TestReminder_DueNoticeIsRaisedOnceWithinTheLeadWindow(t *testing.T) {
+	t.Parallel()
+	r := newPendingReminder(t)
+	if r.MarkDueNotified(pinnedDueAt().Add(-reminder.DueNoticeLead - time.Minute)) {
+		t.Fatal("a notice before its lead window")
+	}
+	if len(r.PullEvents()) != 0 || !r.DueNotifiedAt().IsZero() {
+		t.Fatal("a refused notice changed the reminder")
+	}
+	at := pinnedDueAt().Add(-reminder.DueNoticeLead)
+	if !r.MarkDueNotified(at) {
+		t.Fatal("no notice at the start of the lead window")
+	}
+	evs := r.PullEvents()
+	ev, ok := evs[0].(reminder.DueEvent)
+	if len(evs) != 1 || !ok || ev.AssignedTo != testAssignee || !ev.DueAt.Equal(pinnedDueAt()) || ev.LeadID != testLeadID || ev.Responsible != "" {
+		t.Fatalf("events %+v, want one DueEvent for the assignee at %v", evs, pinnedDueAt())
+	}
+	if r.MarkDueNotified(at.Add(time.Minute)) || len(r.PullEvents()) != 0 {
+		t.Fatal("a second notice for the same due time")
+	}
+	cancelled := newPendingReminder(t)
+	if err := cancelled.Cancel(testCreator, "done", pinnedNow()); err != nil {
+		t.Fatal(err)
+	}
+	_ = cancelled.PullEvents()
+	if cancelled.MarkDueNotified(pinnedDueAt()) || len(cancelled.PullEvents()) != 0 {
+		t.Fatal("a cancelled reminder must not be noticed")
+	}
+}

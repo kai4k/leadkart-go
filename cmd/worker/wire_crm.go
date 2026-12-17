@@ -56,6 +56,11 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 	).WithCustody(reminderTree)); err != nil {
 		return moduleWiring{}, fmt.Errorf("register crm mature-lead scan worker: %w", err)
 	}
+	if err := river.AddWorkerSafely(workers, crmjobs.NewReminderDueScanWorker(
+		crmadapters.NewReminderDueScannerPG(pool, tx), crmReminders, logger, time.Now,
+	)); err != nil {
+		return moduleWiring{}, fmt.Errorf("register crm reminder due scan worker: %w", err)
+	}
 	if err := river.AddWorkerSafely(workers, crmjobs.NewReminderCustodyWorker(
 		reminderCustody, reminderTree, logger,
 	)); err != nil {
@@ -69,6 +74,13 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 				river.PeriodicInterval(crmjobs.MatureLeadScanInterval),
 				func() (river.JobArgs, *river.InsertOpts) {
 					return crmjobs.MatureLeadScanJob{}, nil
+				},
+				&river.PeriodicJobOpts{RunOnStart: false},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(crmjobs.ReminderDueScanInterval),
+				func() (river.JobArgs, *river.InsertOpts) {
+					return crmjobs.ReminderDueScanJob{}, nil
 				},
 				&river.PeriodicJobOpts{RunOnStart: false},
 			),
