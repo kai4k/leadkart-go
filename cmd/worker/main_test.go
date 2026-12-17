@@ -207,10 +207,10 @@ func TestWiring_TheDueReminderNoticesAreRegistered(t *testing.T) {
 	}
 }
 
-// Plan W3 lists 3 review I7: the due-reminder scan (its river worker and its periodic job) and the lead projection's
-// handlers are wired once. Without the scan no reminder_due notice is ever raised; without the handlers the lead list's
-// last_contacted and next_follow_up columns stay empty. The composition root is read: each name used once.
-func TestWiring_TheDueScanAndTheLeadProjectionAreRegistered(t *testing.T) {
+// Plan W3 lists 3 review I7: the due-reminder scan is scheduled once (a periodic job has no runtime list, so the
+// composition root is read: each name used once). Without it no reminder_due notice is ever raised. Its worker and the
+// lead projection handlers are checked at runtime in wire_router_test.go.
+func TestWiring_TheDueScanIsScheduled(t *testing.T) {
 	t.Parallel()
 	f, err := parser.ParseFile(token.NewFileSet(), "wire_crm.go", nil, 0)
 	if err != nil {
@@ -226,9 +226,7 @@ func TestWiring_TheDueScanAndTheLeadProjectionAreRegistered(t *testing.T) {
 		return true
 	})
 	for _, want := range []string{
-		"crmjobs.NewReminderDueScanWorker", "crmjobs.ReminderDueScanJob", "crmjobs.ReminderDueScanInterval",
-		"crmsubscribers.NewLeadProjectionSubscriber", "crmsubscribers.LeadProjectionHandlers",
-		"crmsubscribers.NewLeadLostSubscriber", "crmsubscribers.LeadLostHandlers",
+		"crmjobs.ReminderDueScanJob", "crmjobs.ReminderDueScanInterval", // the periodic job (no runtime list of them): the handlers and the worker are read at runtime in wire_router_test.go
 	} {
 		if uses[want] != 1 {
 			t.Errorf("cmd/worker wire_crm.go uses %s %d times, want once", want, uses[want])
