@@ -68,6 +68,7 @@ func tracedPool(t *testing.T, base *pgxpool.Pool, tr pgx.QueryTracer) *pgxpool.P
 func TestLeadList_OnePageReadsOneSnapshot(t *testing.T) {
 	for name, tc := range map[string]struct{ from, to int }{"A to B": {0, 1}, "B to A": {1, 0}} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			base := crmRepoFixture(t)
 			admin := pg.NewTransactor(base)
 			tid := tenant.ID(ids.NewV7().String())
@@ -111,6 +112,7 @@ func TestLeadList_OnePageReadsOneSnapshot(t *testing.T) {
 func TestFollowUps_OnePageReadsOneSnapshot(t *testing.T) {
 	for name, tc := range map[string]struct{ from, to int }{"A to B": {0, 1}, "B to A": {1, 0}} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			base := crmRepoFixture(t)
 			admin := pg.NewTransactor(base)
 			tid := tenant.ID(ids.NewV7().String())
