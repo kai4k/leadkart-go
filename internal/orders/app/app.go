@@ -141,6 +141,8 @@ type Queries struct {
 	// GetCustomerCredits is what stands to a customer's credit, oldest first (apply credit plan 2 T14).
 	ListCreditApplications query.ListCreditApplicationsHandler
 	GetCustomerCredits     query.GetCustomerCreditsHandler
+	// ImportCreditPreview is an import's credits proposed oldest first per customer (apply credit 3).
+	ImportCreditPreview query.ImportCreditPreviewHandler
 	// ListWriteOffsByOrder is an order's write-offs, oldest first.
 	ListWriteOffsByOrder query.ListWriteOffsByOrderHandler
 	// ListReceivables is what customers owe, oldest due date first; GetReceivable is one invoice's

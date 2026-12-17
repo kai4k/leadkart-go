@@ -7498,6 +7498,43 @@ paths:
         '404': { description: "`lead_not_found` (not there, or outside the caller's lead scope)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/imports/{importId}/credit-application-proposals:
+    get:
+      tags: [orders]
+      summary: Preview an import's credits applied oldest first, per customer
+      description: |
+        Apply credit 3 (owner 2026-12-14, "Cut-over of imported credits"). For one committed opening-balances import
+        (`importId`, the id its openings carry), proposes per customer the import's credits set oldest first against the
+        same import's opening bills of that customer. A credit is an opening of the import that owes below zero (an
+        `on_account` opening, or a bill or difference below zero), ordered by `(bill_date, id)`; a bill is an opening of
+        the import of kind `bill` or `difference` that owes at least 1, settled by the oldest-first rule (due date, bill
+        date, id). LeadKart invoices and the credits of other imports are never read. Each credit is one application
+        batch; the proposal is never written here. `fingerprint` is the state read: the confirm
+        (`POST .../credit-applications`) carries it back and applies only the customers that have not moved since.
+        `parties` lists only customers with at least one line; `totals.parties` counts them; `totals.credits` is the
+        credits a line draws on, `totals.bills_settled` the bills a line settles (wholly or in part), and
+        `totals.credit_left_paise` the import's credit that stays on account after the proposal (every customer, those
+        with no line included: the web offers "Apply credit" on them). An import with nothing to apply answers 200 with
+        no party. The caller's lead scope narrows the customers (ADR 0075): a customer outside it is neither proposed
+        nor part of the fingerprint. Unknown import (no opening of it in the company) 404 `import_not_found`; an id that
+        is no UUID 400 `invalid_id`. Gate `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - { name: importId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The proposal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportCreditPreviewDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`import_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/credit-applications/{applicationId}/reversals:
     post:
       tags: [orders]
@@ -16092,6 +16129,47 @@ components:
               number: { type: string, description: 'A receipt''s `RCT-0001`, an invoice''s number, an opening''s own number (maybe empty).' }
               date: { type: string, format: date, description: 'A receipt''s `received_on`, an opening''s bill date, an invoice''s business day of issue.' }
               available_paise: { type: integer, format: int64, minimum: 1, description: 'What it still holds to apply.' }
+
+    ImportCreditPreviewDto:
+      type: object
+      additionalProperties: false
+      required: [fingerprint, totals, parties]
+      properties:
+        fingerprint: { type: string, description: 'The state the proposal read (`v1.` and base64url). Send it back unchanged to the confirm.' }
+        totals:
+          type: object
+          additionalProperties: false
+          required: [parties, credits, bills_settled, amount_paise, credit_left_paise]
+          properties:
+            parties: { type: integer, description: 'Customers with at least one line.' }
+            credits: { type: integer, description: 'Credits a line draws on (one application batch each).' }
+            bills_settled: { type: integer, description: 'Bills a line settles, wholly or in part.' }
+            amount_paise: { type: integer, format: int64 }
+            credit_left_paise: { type: integer, format: int64, description: 'The import''s credit that stays on account after the proposal, every customer.' }
+        parties:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [party_id, party_name, amount_paise, credit_left_paise, lines]
+            properties:
+              party_id: { type: string, format: uuid }
+              party_name: { type: string }
+              amount_paise: { type: integer, format: int64 }
+              credit_left_paise: { type: integer, format: int64 }
+              lines:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [source_id, source_number, target_id, target_number, target_due_on, amount_paise]
+                  properties:
+                    source_id: { type: string, format: uuid }
+                    source_number: { type: string, description: 'The credit''s own number (maybe empty).' }
+                    target_id: { type: string, format: uuid }
+                    target_number: { type: string, description: 'The bill''s own number (maybe empty).' }
+                    target_due_on: { type: string, format: date }
+                    amount_paise: { type: integer, format: int64, minimum: 1 }
 
     OrderEffectDto:
       type: object
