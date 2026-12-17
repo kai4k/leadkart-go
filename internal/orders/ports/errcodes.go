@@ -98,7 +98,6 @@ const (
 
 // Apply credit plan 2 Task 13: receipts, credit applications and advance refunds.
 const (
-	errCodeInvalidReceiptID      = "invalid_receipt_id"
 	errCodeReceiptNotFound       = "receipt_not_found"
 	errCodeAdvanceRefundNotFound = "advance_refund_not_found"
 	// errCodeCreditApplicationNotFound: no such application or reversal in the caller's scope (404).

@@ -675,8 +675,8 @@ func TestE2E_OrdersCreditReads(t *testing.T) {
 		t.Errorf("the customer account: %d %s, want credit_to_apply_paise %d", r.status, r.body, credits.CreditToApplyPaise)
 	}
 	if r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/customers/not-a-lead/credits", tok, nil); r.status != http.StatusBadRequest ||
-		errorCode(t, r.body) != "invalid_customer_lead_id" {
-		t.Errorf("credits of no UUID: %d %s, want 400 invalid_customer_lead_id", r.status, r.body)
+		errorCode(t, r.body) != "invalid_id" {
+		t.Errorf("credits of no UUID: %d %s, want 400 invalid_id", r.status, r.body)
 	}
 }
 

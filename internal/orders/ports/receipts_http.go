@@ -27,13 +27,11 @@ import (
 // as soon as the ids the probe reads parse, before any other check of the body (F14, review M4): only a body that is no
 // JSON (400) or whose probed ids are no UUIDs (422 invalid_id) answers first.
 
+// parseReceiptID reads the receiptId path value, answering 400 invalid_id for one that is no UUID (the one path-id rule,
+// purchase's twin's).
 func parseReceiptID(w http.ResponseWriter, r *http.Request) (receipt.ID, bool) {
-	id, ok := authn.CanonicalID(r.PathValue("receiptId"))
-	if !ok {
-		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidReceiptID, "receiptId must be a UUID")
-		return "", false
-	}
-	return receipt.ID(id), true
+	id, ok := httpanswer.PathID(w, r, "receiptId")
+	return receipt.ID(id), ok
 }
 
 // handleRecordReceipt is POST /orders/receipts: 201 {id, number}. The method is a hand method (order_transfer is the

@@ -151,7 +151,7 @@ func TestOrdersHTTP_GetCustomerCredits(t *testing.T) {
 	}
 	code, body := get("not-a-uuid")
 	require.Equal(t, http.StatusBadRequest, code, "%v", body)
-	require.Equal(t, "invalid_customer_lead_id", body["error"])
+	require.Equal(t, "invalid_id", body["error"])
 	code, body = get(uuid.NewString())
 	require.Equal(t, http.StatusNotFound, code, "%v", body)
 	require.Equal(t, "lead_not_found", body["error"])

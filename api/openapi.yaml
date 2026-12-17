@@ -7241,7 +7241,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ReceiptDto' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { description: "`invalid_id` — a `receiptId` that is no UUID", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -7288,7 +7288,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ReceiptDto' }
         '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { description: "`invalid_id` — a `receiptId` that is no UUID; a body that is not JSON", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -7331,7 +7331,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CreatedNumberResponse' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { description: "`invalid_id` — a `receiptId` that is no UUID; a body that is not JSON", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -7478,7 +7478,7 @@ paths:
         oldest `date` first (a receipt's `received_on`, an opening's bill date, an invoice's business day of issue: the
         date an application of it is checked against); `credit_to_apply_paise` is their sum, the customer account's
         `credit_to_apply_paise`. `number`: a receipt's `RCT-0001`, an invoice's number, an opening's own (maybe empty).
-        Read through the live credits only, never the customer's history. 400 `invalid_customer_lead_id` for an id that
+        Read through the live credits only, never the customer's history. 400 `invalid_id` for an id that
         is no UUID; 404 `lead_not_found` for a customer not there or outside the caller's lead scope (ADR 0075). Gate
         `orders.payments.read`.
       x-required-permissions: [orders.payments.read]

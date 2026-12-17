@@ -239,7 +239,7 @@ func handleSetCustomerAccount(log *slog.Logger, a app.Application) http.Handler 
 
 // handleGetCustomerCredits is GET /orders/customers/{customerLeadId}/credits (apply credit plan 2 T14): what stands to
 // the customer's credit, each credit oldest date first, and their sum: its receipts' money on account (not cancelled,
-// not pending or held for an order), its opening credits and its overpaid invoices. 400 invalid_customer_lead_id for
+// not pending or held for an order), its opening credits and its overpaid invoices. 400 invalid_id (the path-id rule) for
 // an id that is no UUID; 404 lead_not_found for a customer not there or outside the caller's lead scope (ADR 0075).
 func handleGetCustomerCredits(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -247,9 +247,8 @@ func handleGetCustomerCredits(log *slog.Logger, a app.Application) http.Handler 
 		if !ok {
 			return
 		}
-		lead, ok := authn.CanonicalID(r.PathValue("customerLeadId"))
+		lead, ok := httpanswer.PathID(w, r, "customerLeadId")
 		if !ok {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCustomerLead, "customerLeadId must be a UUID")
 			return
 		}
 		scope, err := orderScope(r.Context(), a)

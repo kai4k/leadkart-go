@@ -327,6 +327,10 @@ func TestOrdersHTTP_MalformedIDsAnswerInvalidID(t *testing.T) {
 		{http.MethodGet, "/api/v1/orders/receipts?order_id=nope"},
 		{http.MethodPost, "/api/v1/orders/credit-applications/nope/reversals"},
 		{http.MethodPost, "/api/v1/orders/advance-refunds/nope/reversals"},
+		{http.MethodGet, "/api/v1/orders/receipts/nope"},
+		{http.MethodPost, "/api/v1/orders/receipts/nope/cancellations"},
+		{http.MethodPost, "/api/v1/orders/receipts/nope/refunds"},
+		{http.MethodGet, "/api/v1/orders/customers/nope/credits"},
 	} {
 		rec := routedAs(t, app.Application{}, tenant.ID(uuid.NewString()), wholeCompany(), c.method, c.path, `{"reason":"wrong bill"}`)
 		require.Equal(t, http.StatusBadRequest, rec.Code, "%s %s: %s", c.method, c.path, rec.Body)
