@@ -24,15 +24,20 @@ const crmRemindersLeadOwnerMigration = 20261221010009
 // maintains pending rows only). Down then Up works.
 // arch-test:parallel-safe — own testcontainer (startPostgres), no process-global state beyond the goose dialect every migration test sets the same way.
 func TestMigration_RemindersLeadOwnerFillsPendingRows(t *testing.T) {
-	t.Run("as the container superuser", func(t *testing.T) { remindersLeadOwnerFills(t, false) })
-	t.Run("as a table owner without BYPASSRLS", func(t *testing.T) { remindersLeadOwnerFills(t, true) })
+	t.Run("as the container superuser", func(t *testing.T) {
+		t.Parallel()
+		remindersLeadOwnerFills(t, false)
+	})
+	t.Run("as a table owner without BYPASSRLS", func(t *testing.T) {
+		t.Parallel()
+		remindersLeadOwnerFills(t, true)
+	})
 }
 
 // remindersLeadOwnerFills runs the migration either as the superuser or, when ownerRole is set, as a NOSUPERUSER
 // NOBYPASSRLS role that owns the tables: both tables are FORCE ROW LEVEL SECURITY, so the fill only reaches rows when
 // the migration declares itself platform-wide (review F1: it filled 0 rows without that).
 func remindersLeadOwnerFills(t *testing.T, ownerRole bool) {
-	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := goose.OpenDBWithDriver("pgx", dsn)
 	if err != nil {
