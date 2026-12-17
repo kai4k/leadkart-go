@@ -221,9 +221,12 @@ func (h ListProductsPageHandler) Handle(ctx context.Context, q ListProductsPageQ
 	for i := range rows {
 		rows[i] = labelled(rows[i], w)
 	}
-	page := pagination.BuildPage(rows, size, func(v ProductView) pagination.Cursor {
+	page, err := pagination.BuildPage(rows, size, func(v ProductView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
 	})
+	if err != nil {
+		return pagination.Page[ProductView]{}, err
+	}
 	if page.Items == nil {
 		page.Items = []ProductView{}
 	}

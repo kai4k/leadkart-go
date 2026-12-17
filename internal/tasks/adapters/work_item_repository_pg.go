@@ -237,7 +237,11 @@ func (r *WorkItemRepository) ListPage(
 	next := ""
 	if hasMore && len(items) > 0 {
 		last := items[len(items)-1]
-		next = pagination.Encode(pagination.Cursor{SortValue: last.DueAt(), ID: last.ID().String()})
+		token, err := pagination.Encode(pagination.Cursor{SortValue: last.DueAt(), ID: last.ID().String()})
+		if err != nil {
+			return pagination.Page[*workitem.WorkItem]{}, err
+		}
+		next = token
 	}
 	return pagination.Page[*workitem.WorkItem]{
 		Items:      items,

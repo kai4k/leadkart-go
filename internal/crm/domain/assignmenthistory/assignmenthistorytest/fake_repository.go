@@ -111,7 +111,7 @@ func (r *FakeRepository) ListPageByLead(_ context.Context, tenantID tenant.ID, l
 	}
 	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), func(e *assignmenthistory.Entry) pagination.Cursor {
 		return pagination.Cursor{SortValue: e.AssignedAt(), ID: e.ID().String()}
-	}), nil
+	})
 }
 
 // ForLead is a test helper, not part of [assignmenthistory.Repository]: every entry of the

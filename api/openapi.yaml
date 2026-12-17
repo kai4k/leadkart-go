@@ -238,6 +238,11 @@ tags:
 security:
   - BearerAuth: []
 
+# The keys of the lists with no Go list route (ADR 00NN, list sort and filter): registered by key alone in
+# cmd/internal/listregistry, so saved views and the web's generated contract know every list key.
+# TestListSpecs_MatchOpenAPISortEnums holds this array to the registry's web-only lists, in order.
+x-web-only-lists: [targets.targets, notifications.inbox]
+
 paths:
   # ===== AUTH ============================================================
   /api/v1/auth/login:
@@ -11622,7 +11627,10 @@ components:
       in: query
       required: false
       schema: { type: string }
-      description: Opaque base64-encoded keyset cursor. Omit for first page.
+      description: |
+        Opaque keyset cursor (version 2, ADR 00NN): it names the sort it was issued for. Omit for the first page.
+        A cursor of another sort, from before cursor v2 or tampered with is 400 `invalid_cursor`: restart the
+        list from its first page.
     PageSize:
       name: page_size
       in: query
@@ -11842,7 +11850,7 @@ components:
         if it can). Never an error: a committed write is never answered with a non-2xx. The web reads
         the status once: 200/201 carries the body, 204 means refetch if the caller can.
     BadRequest:
-      description: "Malformed request (invalid body, bad param shape). On a list: `invalid_cursor`, and `invalid_page_size` when `page_size` is not a positive integer."
+      description: "Malformed request (invalid body, bad param shape). On a list: `invalid_cursor`, and `invalid_page_size` when `page_size` is not a positive integer. A list that adopted the shared grammar answers its own 400 with that grammar's codes (ADR 00NN, list sort and filter, §1)."
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }

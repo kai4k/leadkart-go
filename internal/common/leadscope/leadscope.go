@@ -26,6 +26,7 @@
 //	SeesUnassigned()         may the caller see leads with no assignee (CRM, V5)
 //	MayAssignTo(member)      is member an eligible assignment target for this caller (W5)
 //	LeadFilter()             the assignees a list is limited to (restricted false: no filter)
+//	Narrow(requested, unassigned) a list's owner filter intersected with the scope (ADR 00NN)
 //	LeadVerdict / SeesLead   a single-lead check, decided by the scope alone or from the lead's assignee
 //
 // The zero Scope sees nothing, so a scope that was never resolved cannot leak. A
@@ -169,6 +170,33 @@ func (s Scope) LeadFilter() (members []string, restricted bool) {
 		return nil, false
 	}
 	return slices.Clone(s.members), true
+}
+
+// Narrow intersects a list's owner filter with the scope (ADR 00NN, list sort and filter). requested is
+// the union the caller built: the `owner` values and the `team` member's subtree it read through its
+// TeamReader (leavers included, H4); unassigned is `owner=none`.
+//
+// Nothing requested (no owner and not the pool) is the scope's own [Scope.LeadFilter], with no pool:
+// the list reads as it does unfiltered. Otherwise members are the requested ids the scope allows,
+// canonical, each once, in the order given (a blank or malformed id is nobody); pool is true only
+// when the pool was asked for and the scope [Scope.SeesUnassigned]; and restricted is true even for
+// the whole company, because a filter is a restriction. No members and no pool is an empty page,
+// never the whole company: `owner=none` from a caller who cannot see the pool, or an owner outside
+// the scope, reads nothing (member ids are not records: no 403, no 404).
+func (s Scope) Narrow(requested []string, unassigned bool) (members []string, pool, restricted bool) {
+	if len(requested) == 0 && !unassigned {
+		members, restricted = s.LeadFilter()
+		return members, false, restricted
+	}
+	members = []string{}
+	for _, id := range requested {
+		c, ok := canonicalUUID(id)
+		if !ok || slices.Contains(members, c) || !s.Allows(c) {
+			continue
+		}
+		members = append(members, c)
+	}
+	return members, unassigned && s.SeesUnassigned(), true
 }
 
 // LeadVerdict answers a single-lead check where the scope alone decides it: the whole company sees

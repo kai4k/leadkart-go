@@ -224,7 +224,7 @@ func (r *PermissionRequestRepository) ListPendingInTenant(
 	}
 	return pagination.BuildPage(items, pageSize, func(req *permissionrequest.Request) pagination.Cursor {
 		return pagination.Cursor{SortValue: req.CreatedAt(), ID: req.ID().String()}
-	}), nil
+	})
 }
 
 // ListOldestPending satisfies [permissionrequest.Repository]: ONE statement reads the set filter
@@ -343,7 +343,7 @@ func (r *PermissionRequestRepository) ListByRequester(
 	}
 	return pagination.BuildPage(items, pageSize, func(req *permissionrequest.Request) pagination.Cursor {
 		return pagination.Cursor{SortValue: req.CreatedAt(), ID: req.ID().String()}
-	}), nil
+	})
 }
 
 // ----- Helpers --------------------------------------------------------------

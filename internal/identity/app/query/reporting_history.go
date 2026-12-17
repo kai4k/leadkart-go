@@ -80,5 +80,5 @@ func (h GetReportingHistoryHandler) Handle(ctx context.Context, q GetReportingHi
 	}
 	return pagination.BuildPage(views, pageSize, func(v ReportingChangeView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.ChangedAt, ID: v.ID}
-	}), nil
+	})
 }

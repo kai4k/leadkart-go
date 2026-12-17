@@ -1,0 +1,5 @@
+package ports
+
+// A var typed by the alias listspecs.go declares for its package (Spec): flagged here, outside
+// listspecs.go.
+var borrowed Spec

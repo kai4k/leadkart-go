@@ -220,7 +220,7 @@ func emailChangePage(rows []db.IdentityEmailChangeRequest, pageSize int) (pagina
 	}
 	return pagination.BuildPage(items, pageSize, func(r *emailchange.Request) pagination.Cursor {
 		return pagination.Cursor{SortValue: r.CreatedAt(), ID: r.ID().String()}
-	}), nil
+	})
 }
 
 func oneEmailChangeRequest(row db.IdentityEmailChangeRequest, err error) (*emailchange.Request, error) {

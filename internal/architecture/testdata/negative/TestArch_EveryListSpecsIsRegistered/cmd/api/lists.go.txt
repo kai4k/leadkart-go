@@ -1,0 +1,9 @@
+package main
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// The composition root does not declare lists: flagged (only the registry file holds the web-only ones).
+var extra = map[string]*listquery.ListSpec{"x": {Key: "orders.extra"}}
+
+// Seal taken as a value, to call later: flagged as a call would be.
+var sealer = listquery.Seal

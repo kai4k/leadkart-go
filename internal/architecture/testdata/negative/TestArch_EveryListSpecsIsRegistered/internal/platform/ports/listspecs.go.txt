@@ -1,0 +1,8 @@
+package ports
+
+import lq "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+var tenants = &lq.ListSpec{Key: "platform.tenants", Route: "GET /api/v1/platform/tenants"}
+
+// Built in the module's own listspecs file, under a renamed import: allowed (and registered).
+func ListSpecs() []*lq.ListSpec { return []*lq.ListSpec{tenants} }

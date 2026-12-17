@@ -1,0 +1,5 @@
+package lists
+
+import crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
+
+var All = crmports.ListSpecs

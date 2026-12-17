@@ -37,7 +37,7 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 		ID:        "019234ab-cd56-7890-abcd-ef0123456789",
 	}
 
-	token := pagination.Encode(original)
+	token := encode(t, original)
 	if token == "" {
 		t.Fatal("encode returned empty token for non-zero cursor")
 	}
@@ -69,7 +69,7 @@ func TestFirstPageSentinels(t *testing.T) {
 func TestEncodeEmptyCursor(t *testing.T) {
 	t.Parallel()
 
-	got := pagination.Encode(pagination.Cursor{})
+	got := encode(t, pagination.Cursor{})
 	if got != "" {
 		t.Errorf("empty cursor encoded as %q, want empty string", got)
 	}
@@ -95,7 +95,7 @@ func TestDecodeRejectsGarbage(t *testing.T) {
 		input string
 	}{
 		{"not_base64", "not!!base64@@@"},
-		{"valid_base64_but_not_json", pagination.Encode(pagination.Cursor{SortValue: time.Date(2026, 5, 18, 12, 34, 56, 0, time.UTC), ID: "x"}) + "garbage"},
+		{"valid_base64_but_not_json", encode(t, pagination.Cursor{SortValue: time.Date(2026, 5, 18, 12, 34, 56, 0, time.UTC), ID: "x"}) + "garbage"},
 		{"truncated", "eyJzIjoi"},
 	}
 	for _, tc := range cases {
@@ -119,11 +119,11 @@ func TestDecodeRejectsATamperedCursor(t *testing.T) {
 	at := time.Date(2026, 5, 18, 12, 34, 56, 0, time.UTC)
 	tamper := func(raw string) string { return base64.RawURLEncoding.EncodeToString([]byte(raw)) }
 	for name, input := range map[string]string{
-		"id not a uuid":        pagination.Encode(pagination.Cursor{SortValue: at, ID: "1 OR 1=1"}),
-		"id a number":          pagination.Encode(pagination.Cursor{SortValue: at, ID: "42"}),
-		"id not canonical":     pagination.Encode(pagination.Cursor{SortValue: at, ID: "{019234ab-cd56-7890-abcd-ef0123456789}"}),
-		"only a sort value":    tamper(`{"s":"2026-05-18T12:34:56Z"}`),
-		"id of the wrong type": tamper(`{"s":"2026-05-18T12:34:56Z","i":7}`),
+		"id not a uuid":        encode(t, pagination.Cursor{SortValue: at, ID: "1 OR 1=1"}),
+		"id a number":          encode(t, pagination.Cursor{SortValue: at, ID: "42"}),
+		"id not canonical":     encode(t, pagination.Cursor{SortValue: at, ID: "{019234ab-cd56-7890-abcd-ef0123456789}"}),
+		"only a sort value":    tamper(`{"v":2,"s":"2026-05-18T12:34:56Z"}`),
+		"id of the wrong type": tamper(`{"v":2,"s":"2026-05-18T12:34:56Z","i":7}`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -133,7 +133,7 @@ func TestDecodeRejectsATamperedCursor(t *testing.T) {
 		})
 	}
 	ok := pagination.Cursor{SortValue: at, ID: "019234ab-cd56-7890-abcd-ef0123456789"}
-	if got, err := pagination.Decode(pagination.Encode(ok)); err != nil || got.ID != ok.ID {
+	if got, err := pagination.Decode(encode(t, ok)); err != nil || got.ID != ok.ID {
 		t.Fatalf("a cursor this API issued: %+v, %v", got, err)
 	}
 }
@@ -143,7 +143,7 @@ func TestDecodeRejectsATamperedCursor(t *testing.T) {
 func TestDecodeSequence(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 5, 18, 12, 34, 56, 0, time.UTC)
-	got, err := pagination.DecodeSequence(pagination.Encode(pagination.Cursor{SortValue: at, ID: "12"}))
+	got, err := pagination.DecodeSequence(encode(t, pagination.Cursor{SortValue: at, ID: "12"}))
 	if err != nil || got.ID != "12" {
 		t.Fatalf("version cursor: %+v, %v", got, err)
 	}
@@ -151,7 +151,7 @@ func TestDecodeSequence(t *testing.T) {
 		t.Fatalf("empty: %+v, %v", c, err)
 	}
 	for _, id := range []string{"0", "-3", "x", "019234ab-cd56-7890-abcd-ef0123456789"} {
-		if _, err := pagination.DecodeSequence(pagination.Encode(pagination.Cursor{SortValue: at, ID: id})); !errors.Is(err, pagination.ErrInvalidCursor) {
+		if _, err := pagination.DecodeSequence(encode(t, pagination.Cursor{SortValue: at, ID: id})); !errors.Is(err, pagination.ErrInvalidCursor) {
 			t.Errorf("DecodeSequence(id %q) error = %v, want ErrInvalidCursor", id, err)
 		}
 	}
@@ -189,7 +189,7 @@ func TestBuildPage_PartialPage(t *testing.T) {
 
 	// Caller fetched 3 rows with LIMIT (page_size=5)+1=6; got fewer back.
 	items := []int{1, 2, 3}
-	page := pagination.BuildPage(items, 5, func(i int) pagination.Cursor {
+	page := buildPage(t, items, 5, func(i int) pagination.Cursor {
 		return pagination.Cursor{SortValue: time.Unix(int64(i), 0).UTC(), ID: ""}
 	})
 	if page.HasMore {
@@ -208,7 +208,7 @@ func TestBuildPage_FullPageDetectsMore(t *testing.T) {
 
 	// Caller fetched LIMIT page_size+1 = 6 rows; the 6th signals "more exists".
 	items := []int{1, 2, 3, 4, 5, 6}
-	page := pagination.BuildPage(items, 5, func(i int) pagination.Cursor {
+	page := buildPage(t, items, 5, func(i int) pagination.Cursor {
 		return pagination.Cursor{SortValue: time.Unix(int64(i), 0).UTC(), ID: fmt.Sprintf("019234ab-cd56-7890-abcd-%012d", i)}
 	})
 	if !page.HasMore {
@@ -238,7 +238,7 @@ func TestBuildPage_ExactlyPageSize(t *testing.T) {
 	// Caller fetched LIMIT page_size+1 = 6 rows; got exactly 5 back.
 	// This means EXACTLY one page worth of data exists; no more.
 	items := []int{1, 2, 3, 4, 5}
-	page := pagination.BuildPage(items, 5, func(i int) pagination.Cursor {
+	page := buildPage(t, items, 5, func(i int) pagination.Cursor {
 		return pagination.Cursor{SortValue: time.Unix(int64(i), 0).UTC(), ID: ""}
 	})
 	if page.HasMore {
@@ -258,7 +258,7 @@ func TestBuildPage_NonPositivePageSizeUsesDefault(t *testing.T) {
 	}
 	for _, size := range []int{0, -1, -100} {
 		items := []int{1, 2, 3}
-		page := pagination.BuildPage(items, size, cursorFn)
+		page := buildPage(t, items, size, cursorFn)
 		if len(page.Items) != 3 || page.HasMore || page.NextCursor != "" {
 			t.Errorf("pageSize %d with 3 items: items=%d hasMore=%v cursor=%q, want all 3 items on one page", size, len(page.Items), page.HasMore, page.NextCursor)
 		}
@@ -268,7 +268,7 @@ func TestBuildPage_NonPositivePageSizeUsesDefault(t *testing.T) {
 	for i := range many {
 		many[i] = i + 1
 	}
-	page := pagination.BuildPage(many, 0, cursorFn)
+	page := buildPage(t, many, 0, cursorFn)
 	if len(page.Items) != pagination.DefaultPageSize || !page.HasMore || page.NextCursor == "" {
 		t.Errorf("pageSize 0 with %d items: items=%d hasMore=%v, want a full default page with a next cursor", len(many), len(page.Items), page.HasMore)
 	}
@@ -279,9 +279,9 @@ func TestBuildPage_NonPositivePageSizeUsesDefault(t *testing.T) {
 func TestCursorWithoutASortValue_CarriesNoDate(t *testing.T) {
 	t.Parallel()
 	id := uuid.NewString()
-	token := pagination.Encode(pagination.Cursor{ID: id})
+	token := encode(t, pagination.Cursor{ID: id})
 	raw, err := base64.RawURLEncoding.DecodeString(token)
-	if err != nil || string(raw) != `{"i":"`+id+`"}` {
+	if err != nil || string(raw) != `{"v":2,"i":"`+id+`"}` {
 		t.Fatalf("token = %s, %v; want an id alone", raw, err)
 	}
 	got, err := pagination.Decode(token)

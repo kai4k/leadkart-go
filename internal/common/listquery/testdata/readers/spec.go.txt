@@ -1,0 +1,49 @@
+package listquery
+
+import (
+	u "net/url"
+)
+
+// A fixture of TestFilters_OnlyASpecReadsTheQuery: each way a reader skips the seal check.
+type ListSpec struct{ Filters []string }
+
+func (s *ListSpec) live() error                { return nil }
+func (s *ListSpec) reads(keys ...string) error { return s.live() }
+
+// Checks, then reads: allowed.
+func (s *ListSpec) Good(q u.Values) (string, error) {
+	if err := s.reads("a"); err != nil {
+		return "", err
+	}
+	return q.Get("a"), nil
+}
+
+// Hands the query first to a checked helper: allowed.
+func (s *ListSpec) Delegates(q u.Values) (string, error) { return s.helper(q) }
+
+func (s *ListSpec) helper(q u.Values) (string, error) {
+	if err := s.live(); err != nil {
+		return "", err
+	}
+	return q.Get("b"), nil
+}
+
+// Reads the query, then checks: flagged.
+func (s *ListSpec) ReadsFirst(q u.Values) (string, error) {
+	v := q.Get("a")
+	if err := s.live(); err != nil {
+		return "", err
+	}
+	return v, nil
+}
+
+// Never checks, the query under a local alias: flagged.
+func (s *ListSpec) Skips(q query) string { return q.Get("a") }
+
+// Hands the query to a helper that never checks: flagged.
+func (s *ListSpec) DelegatesBadly(q u.Values) string { return s.unchecked(q) }
+
+func (s *ListSpec) unchecked(q u.Values) string { return q.Get("c") }
+
+// Reads the spec's content without the check: flagged.
+func (s *ListSpec) Spec() []string { return s.Filters }

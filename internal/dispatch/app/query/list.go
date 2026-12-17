@@ -98,9 +98,12 @@ func (h ListConsignmentNotesPageHandler) Handle(ctx context.Context, q ListConsi
 	if err != nil {
 		return pagination.Page[ConsignmentNoteView]{}, fmt.Errorf("dispatch list_consignment_notes: %w", err)
 	}
-	page := pagination.BuildPage(rows, size, func(v ConsignmentNoteView) pagination.Cursor {
+	page, err := pagination.BuildPage(rows, size, func(v ConsignmentNoteView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
 	})
+	if err != nil {
+		return pagination.Page[ConsignmentNoteView]{}, err
+	}
 	if page.Items == nil {
 		page.Items = []ConsignmentNoteView{}
 	}

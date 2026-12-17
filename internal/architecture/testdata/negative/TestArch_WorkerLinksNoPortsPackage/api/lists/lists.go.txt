@@ -1,0 +1,6 @@
+package lists
+
+import purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
+
+// A library package under api is in the graph: the worker reaches purchase's ports through it.
+var All = purchaseports.ListSpecs
