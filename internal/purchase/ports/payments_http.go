@@ -19,7 +19,7 @@ import (
 // paymentRoutes registers supplier payments and the payables:
 //
 //	POST /api/v1/purchase/payments                  record a payment, applied bill by bill (the rest is on account)
-//	GET  /api/v1/purchase/payments                  list (keyset; ?supplier_id=)
+//	GET  /api/v1/purchase/payments                  list (ADR 0089: ?sort=&status=&method=&paid_from=&paid_to=&q=&supplier_id=)
 //	GET  /api/v1/purchase/payments/{paymentId}      read
 //	POST /api/v1/purchase/payments/{paymentId}/cancellations   cancel a payment entered by mistake (its live applications reversed)
 //	GET  /api/v1/purchase/payables                  what is owed, by due date (?bucket=not_due|1_15|16_30|31_60|over_60&supplier_id=&as_of=)
@@ -120,27 +120,6 @@ func (s server) readPayment(ctx context.Context, tid tenant.ID, id string) (Paym
 		return PaymentDto{}, err
 	}
 	return paymentDto(v), nil
-}
-
-func (s server) listPayments(w http.ResponseWriter, r *http.Request) {
-	_, tid, ok := actorTenant(w, r)
-	if !ok {
-		return
-	}
-	p, ok := pageQuery(w, r)
-	if !ok {
-		return
-	}
-	supplierID, ok := optionalID(w, r, "supplier_id")
-	if !ok {
-		return
-	}
-	page, err := s.a.Queries.ListPayments.Handle(r.Context(), query.ListPaymentsQuery{TenantID: tid, Supplier: supplierID, Page: p})
-	if err != nil {
-		s.fail(w, r, err, "list payments")
-		return
-	}
-	writeOK(w, listOf(page, paymentRowDto))
 }
 
 func (s server) listPayables(w http.ResponseWriter, r *http.Request) {

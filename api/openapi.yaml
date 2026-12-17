@@ -10867,8 +10867,36 @@ paths:
     get:
       tags: [purchase]
       summary: List supplier payments
-      description: Newest first (keyset). A cancelled payment stays listed, with its `cancelled_at`. Gate `purchase.payments.read`.
+      description: |
+        On the shared list grammar (ADR 0089): `sort` (default `date:desc`, the payment's `paid_on`, newest first, then id;
+        `date:asc`, `amount:desc`, `amount:asc`), the answer's `sort` the one applied, a `cursor` of one sort refused for
+        another (`invalid_cursor`). Filters, all combining: `status` (repeatable: `cancelled`, `applied` = nothing left on
+        account, `unapplied` = all of it on account, `partly_applied`), `method` (repeatable), `paid_from` / `paid_to`
+        (inclusive), `supplier_id`, and `q` (2 to 100 characters, starts-with, any case) over the payment's number
+        (`PAY-0042`), its reference and the names of the suppliers: a name matching more than 50 suppliers is 400
+        `search_too_broad`. A cancelled payment stays listed, with its `cancelled_at`. Gate `purchase.payments.read`.
+      x-list-key: purchase.supplier_payments
+      x-required-permissions: [purchase.payments.read]
       parameters:
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['date:desc', 'date:asc', 'amount:desc', 'amount:asc']
+            default: 'date:desc'
+        - name: status
+          in: query
+          required: false
+          schema: { type: array, maxItems: 25, items: { type: string, enum: [cancelled, applied, unapplied, partly_applied] } }
+        - name: method
+          in: query
+          required: false
+          schema: { type: array, maxItems: 25, items: { type: string, enum: [neft, rtgs, upi, cheque, cash] } }
+        - { name: paid_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: paid_to, in: query, required: false, schema: { type: string, format: date } }
+        - { name: q, in: query, required: false, schema: { type: string, minLength: 2, maxLength: 100 } }
         - name: supplier_id
           in: query
           required: false
@@ -10878,7 +10906,7 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: A page of payments, content: { application/json: { schema: { $ref: '#/components/schemas/PurchasePaymentPage' } } } }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -18034,7 +18062,7 @@ components:
 
     PurchasePaymentPage:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:
           type: array
@@ -18055,6 +18083,7 @@ components:
               cancelled_at: { type: [string, 'null'], format: date-time, description: 'Set when the payment was cancelled: it stays listed with its number, its money no longer counted; null while it stands.' }
         has_more: { type: boolean }
         next_cursor: { type: string }
+        sort: { $ref: '#/components/schemas/ListSort' }
 
     PurchaseDebitNoteLine:
       type: object

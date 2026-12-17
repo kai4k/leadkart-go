@@ -107,7 +107,7 @@ func (r *PaymentRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, 
 			if lerr != nil {
 				return nil, paymentLookupErr(lerr)
 			}
-			return rowToPayment(row)
+			return rowToPayment(db.GetSupplierPaymentByIDRow(row))
 		},
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, p *payment.Payment) error {
@@ -141,7 +141,7 @@ func paymentLookupErr(err error) error {
 	return fmt.Errorf("payment repo: get: %w", err)
 }
 
-func rowToPayment(row db.PurchaseSupplierPayment) (*payment.Payment, error) {
+func rowToPayment(row db.GetSupplierPaymentByIDRow) (*payment.Payment, error) {
 	return payment.UnmarshalFromDB(payment.Snapshot{
 		ID: payment.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), AmountPaise: row.AmountPaise,

@@ -29,63 +29,113 @@ UPDATE purchase.supplier_payments SET on_account_paise = $2, version = $3, cance
        cancelled_by_membership_id = $6, cancelled_by_operator_person_id = $7
 WHERE id = $1;
 
--- name: ListSupplierPaymentsPage :many
--- The payment list of the company, newest first, keyset on (created_at, id) DESC. One supplier's payments
--- read ListSupplierPaymentsPageOfSuppliers. A cancelled payment stays listed with its cancelled_at (kept with its
--- number, its money no longer counted).
-SELECT p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.amount_paise, p.method, p.reference, p.paid_on,
-       p.on_account_paise, p.created_at, p.cancelled_at
+-- name: ListSupplierPaymentsByDateDesc :many
+-- The supplier payments list (GET /purchase/payments) sorted by the payment's date (ADR 0089, list sort and filter), newest first: keyset on (paid_on, id) DESC,
+-- the first page included (a bound above or below every row, never a NULL arm). One statement per sort and direction, each
+-- served by its own index (idx_purchase_payments_tenant_paid_on). Filters are off at their neutral value and every arm folds under a custom plan (the reader
+-- plans custom): a NULL supplier_id = every supplier; no statuses or methods = every one; a NULL paid_from or paid_to = open end;
+-- searching false = no search, else a prefix range over the stored number or reference key, or one of the suppliers whose
+-- name matched (at most query.MaxSearchSuppliers). status is the stored derived status, one of cancelled | applied |
+-- unapplied | partly_applied. A cancelled payment stays listed with its cancelled_at (kept with its number, its money no
+-- longer counted). The supplier's name is a scalar subquery, one probe of the suppliers' key per page row (a join would let the planner start from the suppliers). EXPLAIN-gated per sort and filter shape (payments_list_explain_integration_test.go).
+SELECT p.id, p.number_seq, p.supplier_id,
+       (SELECT s.name FROM purchase.suppliers s WHERE s.id = p.supplier_id)::text AS supplier_name,
+       p.amount_paise, p.method, p.reference, p.paid_on, p.on_account_paise, p.created_at, p.cancelled_at
 FROM   purchase.supplier_payments p
-JOIN   purchase.suppliers s ON s.id = p.supplier_id
 WHERE  p.tenant_id = sqlc.arg('tenant_id')
-AND    (p.created_at, p.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
-ORDER  BY p.created_at DESC, p.id DESC
+AND    (sqlc.narg('supplier_id')::uuid IS NULL OR p.supplier_id = sqlc.narg('supplier_id'))
+AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR p.method = ANY(sqlc.arg('methods')::text[]))
+AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR p.status = ANY(sqlc.arg('statuses')::text[]))
+AND    (sqlc.narg('paid_from')::date IS NULL OR p.paid_on >= sqlc.narg('paid_from')::date)
+AND    (sqlc.narg('paid_to')::date IS NULL OR p.paid_on <= sqlc.narg('paid_to')::date)
+AND    (NOT sqlc.arg('searching')::boolean
+        OR (p.number_key >= sqlc.arg('number_prefix')::text AND p.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+        OR (p.reference <> '' AND p.reference_key >= sqlc.arg('reference_prefix')::text AND p.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
+        OR p.supplier_id = ANY(sqlc.arg('search_supplier_ids')::uuid[]))
+AND    (p.paid_on, p.id) < (sqlc.arg('cursor_date')::date, sqlc.arg('cursor_id')::uuid)
+ORDER  BY p.paid_on DESC, p.id DESC
 LIMIT  sqlc.arg('row_limit');
 
--- name: ListSupplierPaymentsPageOfSuppliers :many
--- ListSupplierPaymentsPage of one supplier (the supplier filter) or of the suppliers a search named (at most
--- query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_payments_tenant_supplier_created,
--- every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
--- supplier; the page is the newest of the walked keys (one sort of at most suppliers x page keys), then read
--- by its keys. Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's rows at its table
--- frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
--- and sorts them.
--- A LIMIT 1 seek walks: every seek binds the supplier and its bound as parameters of a LATERAL (the
--- cursor behind OFFSET 0), so every supplier shares one parameterised plan, priced at the average
--- supplier's per-seek estimate. That plan is gated at the seed's estimate (1 row a seek) and at a denser
--- seed's (3 to 6 rows, fix round 1d); a higher estimate favours the walk (the LIMIT discounts it).
--- A page never reads the supplier's history.
-WITH RECURSIVE walk AS (
-    SELECT x.supplier_id AS supplier_id, x.id, x.created_at, 1 AS n
-    FROM   (SELECT DISTINCT unnest(sqlc.arg('supplier_ids')::uuid[]) AS supplier_id) f
-    CROSS  JOIN (SELECT sqlc.arg('cursor_created_at')::timestamptz AS created_at, sqlc.arg('cursor_id')::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.supplier_id, y.id, y.created_at
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = sqlc.arg('tenant_id')
-             AND    y.supplier_id = f.supplier_id
-             AND    (y.created_at, y.id) < (c.created_at, c.id)
-             ORDER  BY y.created_at DESC, y.id DESC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.supplier_id, x.id, x.created_at, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.supplier_id, y.id, y.created_at
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = sqlc.arg('tenant_id')
-             AND    y.supplier_id = w.supplier_id
-             AND    (y.created_at, y.id) < (w.created_at, w.id)
-             ORDER  BY y.created_at DESC, y.id DESC
-             LIMIT  1) x
-    WHERE  w.n < sqlc.arg('row_limit')::integer
-)
-SELECT t.id, t.number_seq, t.supplier_id, s.name AS supplier_name, t.amount_paise, t.method, t.reference, t.paid_on,
-       t.on_account_paise, t.created_at, t.cancelled_at
-FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id DESC LIMIT sqlc.arg('row_limit')::integer) p
-JOIN   purchase.supplier_payments t ON t.id = p.id
-JOIN   purchase.suppliers s ON s.id = t.supplier_id
-ORDER  BY p.created_at DESC, p.id DESC;
+-- name: ListSupplierPaymentsByDateAsc :many
+-- The supplier payments list (GET /purchase/payments) sorted by the payment's date (ADR 0089, list sort and filter), oldest first: keyset on (paid_on, id) ASC,
+-- the first page included (a bound above or below every row, never a NULL arm). One statement per sort and direction, each
+-- served by its own index (idx_purchase_payments_tenant_paid_on). Filters are off at their neutral value and every arm folds under a custom plan (the reader
+-- plans custom): a NULL supplier_id = every supplier; no statuses or methods = every one; a NULL paid_from or paid_to = open end;
+-- searching false = no search, else a prefix range over the stored number or reference key, or one of the suppliers whose
+-- name matched (at most query.MaxSearchSuppliers). status is the stored derived status, one of cancelled | applied |
+-- unapplied | partly_applied. A cancelled payment stays listed with its cancelled_at (kept with its number, its money no
+-- longer counted). The supplier's name is a scalar subquery, one probe of the suppliers' key per page row (a join would let the planner start from the suppliers). EXPLAIN-gated per sort and filter shape (payments_list_explain_integration_test.go).
+SELECT p.id, p.number_seq, p.supplier_id,
+       (SELECT s.name FROM purchase.suppliers s WHERE s.id = p.supplier_id)::text AS supplier_name,
+       p.amount_paise, p.method, p.reference, p.paid_on, p.on_account_paise, p.created_at, p.cancelled_at
+FROM   purchase.supplier_payments p
+WHERE  p.tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.narg('supplier_id')::uuid IS NULL OR p.supplier_id = sqlc.narg('supplier_id'))
+AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR p.method = ANY(sqlc.arg('methods')::text[]))
+AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR p.status = ANY(sqlc.arg('statuses')::text[]))
+AND    (sqlc.narg('paid_from')::date IS NULL OR p.paid_on >= sqlc.narg('paid_from')::date)
+AND    (sqlc.narg('paid_to')::date IS NULL OR p.paid_on <= sqlc.narg('paid_to')::date)
+AND    (NOT sqlc.arg('searching')::boolean
+        OR (p.number_key >= sqlc.arg('number_prefix')::text AND p.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+        OR (p.reference <> '' AND p.reference_key >= sqlc.arg('reference_prefix')::text AND p.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
+        OR p.supplier_id = ANY(sqlc.arg('search_supplier_ids')::uuid[]))
+AND    (p.paid_on, p.id) > (sqlc.arg('cursor_date')::date, sqlc.arg('cursor_id')::uuid)
+ORDER  BY p.paid_on, p.id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListSupplierPaymentsByAmountDesc :many
+-- The supplier payments list (GET /purchase/payments) sorted by the payment's amount (ADR 0089, list sort and filter), largest first: keyset on (amount_paise, id) DESC,
+-- the first page included (a bound above or below every row, never a NULL arm). One statement per sort and direction, each
+-- served by its own index (idx_purchase_payments_tenant_amount). Filters are off at their neutral value and every arm folds under a custom plan (the reader
+-- plans custom): a NULL supplier_id = every supplier; no statuses or methods = every one; a NULL paid_from or paid_to = open end;
+-- searching false = no search, else a prefix range over the stored number or reference key, or one of the suppliers whose
+-- name matched (at most query.MaxSearchSuppliers). status is the stored derived status, one of cancelled | applied |
+-- unapplied | partly_applied. A cancelled payment stays listed with its cancelled_at (kept with its number, its money no
+-- longer counted). The supplier's name is a scalar subquery, one probe of the suppliers' key per page row (a join would let the planner start from the suppliers). EXPLAIN-gated per sort and filter shape (payments_list_explain_integration_test.go).
+SELECT p.id, p.number_seq, p.supplier_id,
+       (SELECT s.name FROM purchase.suppliers s WHERE s.id = p.supplier_id)::text AS supplier_name,
+       p.amount_paise, p.method, p.reference, p.paid_on, p.on_account_paise, p.created_at, p.cancelled_at
+FROM   purchase.supplier_payments p
+WHERE  p.tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.narg('supplier_id')::uuid IS NULL OR p.supplier_id = sqlc.narg('supplier_id'))
+AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR p.method = ANY(sqlc.arg('methods')::text[]))
+AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR p.status = ANY(sqlc.arg('statuses')::text[]))
+AND    (sqlc.narg('paid_from')::date IS NULL OR p.paid_on >= sqlc.narg('paid_from')::date)
+AND    (sqlc.narg('paid_to')::date IS NULL OR p.paid_on <= sqlc.narg('paid_to')::date)
+AND    (NOT sqlc.arg('searching')::boolean
+        OR (p.number_key >= sqlc.arg('number_prefix')::text AND p.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+        OR (p.reference <> '' AND p.reference_key >= sqlc.arg('reference_prefix')::text AND p.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
+        OR p.supplier_id = ANY(sqlc.arg('search_supplier_ids')::uuid[]))
+AND    (p.amount_paise, p.id) < (sqlc.arg('cursor_num')::bigint, sqlc.arg('cursor_id')::uuid)
+ORDER  BY p.amount_paise DESC, p.id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListSupplierPaymentsByAmountAsc :many
+-- The supplier payments list (GET /purchase/payments) sorted by the payment's amount (ADR 0089, list sort and filter), smallest first: keyset on (amount_paise, id) ASC,
+-- the first page included (a bound above or below every row, never a NULL arm). One statement per sort and direction, each
+-- served by its own index (idx_purchase_payments_tenant_amount). Filters are off at their neutral value and every arm folds under a custom plan (the reader
+-- plans custom): a NULL supplier_id = every supplier; no statuses or methods = every one; a NULL paid_from or paid_to = open end;
+-- searching false = no search, else a prefix range over the stored number or reference key, or one of the suppliers whose
+-- name matched (at most query.MaxSearchSuppliers). status is the stored derived status, one of cancelled | applied |
+-- unapplied | partly_applied. A cancelled payment stays listed with its cancelled_at (kept with its number, its money no
+-- longer counted). The supplier's name is a scalar subquery, one probe of the suppliers' key per page row (a join would let the planner start from the suppliers). EXPLAIN-gated per sort and filter shape (payments_list_explain_integration_test.go).
+SELECT p.id, p.number_seq, p.supplier_id,
+       (SELECT s.name FROM purchase.suppliers s WHERE s.id = p.supplier_id)::text AS supplier_name,
+       p.amount_paise, p.method, p.reference, p.paid_on, p.on_account_paise, p.created_at, p.cancelled_at
+FROM   purchase.supplier_payments p
+WHERE  p.tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.narg('supplier_id')::uuid IS NULL OR p.supplier_id = sqlc.narg('supplier_id'))
+AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR p.method = ANY(sqlc.arg('methods')::text[]))
+AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR p.status = ANY(sqlc.arg('statuses')::text[]))
+AND    (sqlc.narg('paid_from')::date IS NULL OR p.paid_on >= sqlc.narg('paid_from')::date)
+AND    (sqlc.narg('paid_to')::date IS NULL OR p.paid_on <= sqlc.narg('paid_to')::date)
+AND    (NOT sqlc.arg('searching')::boolean
+        OR (p.number_key >= sqlc.arg('number_prefix')::text AND p.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+        OR (p.reference <> '' AND p.reference_key >= sqlc.arg('reference_prefix')::text AND p.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
+        OR p.supplier_id = ANY(sqlc.arg('search_supplier_ids')::uuid[]))
+AND    (p.amount_paise, p.id) > (sqlc.arg('cursor_num')::bigint, sqlc.arg('cursor_id')::uuid)
+ORDER  BY p.amount_paise, p.id
+LIMIT  sqlc.arg('row_limit');
 
 -- name: CashPaidToSupplierOn :one
 -- Cash already paid to one supplier on a date (Income Tax Act s.40A(3): above 10,000 rupees a day draws a warning); a cancelled payment's cash does not count.

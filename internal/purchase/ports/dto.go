@@ -894,3 +894,12 @@ type SupplierCreditsDto struct {
 	CreditToApplyPaise int64               `json:"credit_to_apply_paise"`
 	Credits            []SupplierCreditDto `json:"credits"`
 }
+
+// SortedListResponse is a list that answers the sort it applied (ADR 0089): the keyset envelope beside `sort`.
+type SortedListResponse[T any] struct { // arch-test:bare-any-generic — a JSON envelope; T is only marshalled.
+	Items      []T    `json:"items"`
+	HasMore    bool   `json:"has_more"`
+	NextCursor string `json:"next_cursor,omitempty"`
+	// Sort is the sort the list applied ("date:desc"), the default when none was asked.
+	Sort string `json:"sort"`
+}

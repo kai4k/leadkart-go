@@ -120,9 +120,29 @@ FROM   purchase.supplier_payments
 WHERE  id = $1
 `
 
-func (q *Queries) GetSupplierPaymentByID(ctx context.Context, id pgtype.UUID) (PurchaseSupplierPayment, error) {
+type GetSupplierPaymentByIDRow struct {
+	ID                          pgtype.UUID
+	TenantID                    pgtype.UUID
+	NumberSeq                   int64
+	SupplierID                  pgtype.UUID
+	AmountPaise                 int64
+	Method                      string
+	Reference                   string
+	PaidOn                      pgtype.Date
+	OnAccountPaise              int64
+	Version                     int64
+	CreatedAt                   pgtype.Timestamptz
+	CreatedByMembershipID       pgtype.UUID
+	CancelledAt                 pgtype.Timestamptz
+	CancelReason                string
+	CancelledByMembershipID     pgtype.UUID
+	CancelledByOperatorPersonID pgtype.UUID
+	OperatorPersonID            pgtype.UUID
+}
+
+func (q *Queries) GetSupplierPaymentByID(ctx context.Context, id pgtype.UUID) (GetSupplierPaymentByIDRow, error) {
 	row := q.db.QueryRow(ctx, getSupplierPaymentByID, id)
-	var i PurchaseSupplierPayment
+	var i GetSupplierPaymentByIDRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -154,9 +174,29 @@ WHERE  id = $1
 FOR UPDATE
 `
 
-func (q *Queries) GetSupplierPaymentByIDForUpdate(ctx context.Context, id pgtype.UUID) (PurchaseSupplierPayment, error) {
+type GetSupplierPaymentByIDForUpdateRow struct {
+	ID                          pgtype.UUID
+	TenantID                    pgtype.UUID
+	NumberSeq                   int64
+	SupplierID                  pgtype.UUID
+	AmountPaise                 int64
+	Method                      string
+	Reference                   string
+	PaidOn                      pgtype.Date
+	OnAccountPaise              int64
+	Version                     int64
+	CreatedAt                   pgtype.Timestamptz
+	CreatedByMembershipID       pgtype.UUID
+	CancelledAt                 pgtype.Timestamptz
+	CancelReason                string
+	CancelledByMembershipID     pgtype.UUID
+	CancelledByOperatorPersonID pgtype.UUID
+	OperatorPersonID            pgtype.UUID
+}
+
+func (q *Queries) GetSupplierPaymentByIDForUpdate(ctx context.Context, id pgtype.UUID) (GetSupplierPaymentByIDForUpdateRow, error) {
 	row := q.db.QueryRow(ctx, getSupplierPaymentByIDForUpdate, id)
-	var i PurchaseSupplierPayment
+	var i GetSupplierPaymentByIDForUpdateRow
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -578,25 +618,43 @@ func (q *Queries) ListSupplierCredits(ctx context.Context, arg ListSupplierCredi
 	return items, nil
 }
 
-const listSupplierPaymentsPage = `-- name: ListSupplierPaymentsPage :many
-SELECT p.id, p.number_seq, p.supplier_id, s.name AS supplier_name, p.amount_paise, p.method, p.reference, p.paid_on,
-       p.on_account_paise, p.created_at, p.cancelled_at
+const listSupplierPaymentsByAmountAsc = `-- name: ListSupplierPaymentsByAmountAsc :many
+SELECT p.id, p.number_seq, p.supplier_id,
+       (SELECT s.name FROM purchase.suppliers s WHERE s.id = p.supplier_id)::text AS supplier_name,
+       p.amount_paise, p.method, p.reference, p.paid_on, p.on_account_paise, p.created_at, p.cancelled_at
 FROM   purchase.supplier_payments p
-JOIN   purchase.suppliers s ON s.id = p.supplier_id
 WHERE  p.tenant_id = $1
-AND    (p.created_at, p.id) < ($2::timestamptz, $3::uuid)
-ORDER  BY p.created_at DESC, p.id DESC
-LIMIT  $4
+AND    ($2::uuid IS NULL OR p.supplier_id = $2)
+AND    (cardinality($3::text[]) = 0 OR p.method = ANY($3::text[]))
+AND    (cardinality($4::text[]) = 0 OR p.status = ANY($4::text[]))
+AND    ($5::date IS NULL OR p.paid_on >= $5::date)
+AND    ($6::date IS NULL OR p.paid_on <= $6::date)
+AND    (NOT $7::boolean
+        OR (p.number_key >= $8::text AND p.number_key < $8::text || chr(1114111))
+        OR (p.reference <> '' AND p.reference_key >= $9::text AND p.reference_key < $9::text || chr(1114111))
+        OR p.supplier_id = ANY($10::uuid[]))
+AND    (p.amount_paise, p.id) > ($11::bigint, $12::uuid)
+ORDER  BY p.amount_paise, p.id
+LIMIT  $13
 `
 
-type ListSupplierPaymentsPageParams struct {
-	TenantID        pgtype.UUID
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	RowLimit        int32
+type ListSupplierPaymentsByAmountAscParams struct {
+	TenantID          pgtype.UUID
+	SupplierID        pgtype.UUID
+	Methods           []string
+	Statuses          []string
+	PaidFrom          pgtype.Date
+	PaidTo            pgtype.Date
+	Searching         bool
+	NumberPrefix      string
+	ReferencePrefix   string
+	SearchSupplierIds []pgtype.UUID
+	CursorNum         int64
+	CursorID          pgtype.UUID
+	RowLimit          int32
 }
 
-type ListSupplierPaymentsPageRow struct {
+type ListSupplierPaymentsByAmountAscRow struct {
 	ID             pgtype.UUID
 	NumberSeq      int64
 	SupplierID     pgtype.UUID
@@ -610,13 +668,27 @@ type ListSupplierPaymentsPageRow struct {
 	CancelledAt    pgtype.Timestamptz
 }
 
-// The payment list of the company, newest first, keyset on (created_at, id) DESC. One supplier's payments
-// read ListSupplierPaymentsPageOfSuppliers. A cancelled payment stays listed with its cancelled_at (kept with its
-// number, its money no longer counted).
-func (q *Queries) ListSupplierPaymentsPage(ctx context.Context, arg ListSupplierPaymentsPageParams) ([]ListSupplierPaymentsPageRow, error) {
-	rows, err := q.db.Query(ctx, listSupplierPaymentsPage,
+// The supplier payments list (GET /purchase/payments) sorted by the payment's amount (ADR 0089, list sort and filter), smallest first: keyset on (amount_paise, id) ASC,
+// the first page included (a bound above or below every row, never a NULL arm). One statement per sort and direction, each
+// served by its own index (idx_purchase_payments_tenant_amount). Filters are off at their neutral value and every arm folds under a custom plan (the reader
+// plans custom): a NULL supplier_id = every supplier; no statuses or methods = every one; a NULL paid_from or paid_to = open end;
+// searching false = no search, else a prefix range over the stored number or reference key, or one of the suppliers whose
+// name matched (at most query.MaxSearchSuppliers). status is the stored derived status, one of cancelled | applied |
+// unapplied | partly_applied. A cancelled payment stays listed with its cancelled_at (kept with its number, its money no
+// longer counted). The supplier's name is a scalar subquery, one probe of the suppliers' key per page row (a join would let the planner start from the suppliers). EXPLAIN-gated per sort and filter shape (payments_list_explain_integration_test.go).
+func (q *Queries) ListSupplierPaymentsByAmountAsc(ctx context.Context, arg ListSupplierPaymentsByAmountAscParams) ([]ListSupplierPaymentsByAmountAscRow, error) {
+	rows, err := q.db.Query(ctx, listSupplierPaymentsByAmountAsc,
 		arg.TenantID,
-		arg.CursorCreatedAt,
+		arg.SupplierID,
+		arg.Methods,
+		arg.Statuses,
+		arg.PaidFrom,
+		arg.PaidTo,
+		arg.Searching,
+		arg.NumberPrefix,
+		arg.ReferencePrefix,
+		arg.SearchSupplierIds,
+		arg.CursorNum,
 		arg.CursorID,
 		arg.RowLimit,
 	)
@@ -624,9 +696,9 @@ func (q *Queries) ListSupplierPaymentsPage(ctx context.Context, arg ListSupplier
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListSupplierPaymentsPageRow
+	var items []ListSupplierPaymentsByAmountAscRow
 	for rows.Next() {
-		var i ListSupplierPaymentsPageRow
+		var i ListSupplierPaymentsByAmountAscRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.NumberSeq,
@@ -650,49 +722,43 @@ func (q *Queries) ListSupplierPaymentsPage(ctx context.Context, arg ListSupplier
 	return items, nil
 }
 
-const listSupplierPaymentsPageOfSuppliers = `-- name: ListSupplierPaymentsPageOfSuppliers :many
-WITH RECURSIVE walk AS (
-    SELECT x.supplier_id AS supplier_id, x.id, x.created_at, 1 AS n
-    FROM   (SELECT DISTINCT unnest($2::uuid[]) AS supplier_id) f
-    CROSS  JOIN (SELECT $3::timestamptz AS created_at, $4::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.supplier_id, y.id, y.created_at
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $5
-             AND    y.supplier_id = f.supplier_id
-             AND    (y.created_at, y.id) < (c.created_at, c.id)
-             ORDER  BY y.created_at DESC, y.id DESC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.supplier_id, x.id, x.created_at, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.supplier_id, y.id, y.created_at
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $5
-             AND    y.supplier_id = w.supplier_id
-             AND    (y.created_at, y.id) < (w.created_at, w.id)
-             ORDER  BY y.created_at DESC, y.id DESC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-)
-SELECT t.id, t.number_seq, t.supplier_id, s.name AS supplier_name, t.amount_paise, t.method, t.reference, t.paid_on,
-       t.on_account_paise, t.created_at, t.cancelled_at
-FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id DESC LIMIT $1::integer) p
-JOIN   purchase.supplier_payments t ON t.id = p.id
-JOIN   purchase.suppliers s ON s.id = t.supplier_id
-ORDER  BY p.created_at DESC, p.id DESC
+const listSupplierPaymentsByAmountDesc = `-- name: ListSupplierPaymentsByAmountDesc :many
+SELECT p.id, p.number_seq, p.supplier_id,
+       (SELECT s.name FROM purchase.suppliers s WHERE s.id = p.supplier_id)::text AS supplier_name,
+       p.amount_paise, p.method, p.reference, p.paid_on, p.on_account_paise, p.created_at, p.cancelled_at
+FROM   purchase.supplier_payments p
+WHERE  p.tenant_id = $1
+AND    ($2::uuid IS NULL OR p.supplier_id = $2)
+AND    (cardinality($3::text[]) = 0 OR p.method = ANY($3::text[]))
+AND    (cardinality($4::text[]) = 0 OR p.status = ANY($4::text[]))
+AND    ($5::date IS NULL OR p.paid_on >= $5::date)
+AND    ($6::date IS NULL OR p.paid_on <= $6::date)
+AND    (NOT $7::boolean
+        OR (p.number_key >= $8::text AND p.number_key < $8::text || chr(1114111))
+        OR (p.reference <> '' AND p.reference_key >= $9::text AND p.reference_key < $9::text || chr(1114111))
+        OR p.supplier_id = ANY($10::uuid[]))
+AND    (p.amount_paise, p.id) < ($11::bigint, $12::uuid)
+ORDER  BY p.amount_paise DESC, p.id DESC
+LIMIT  $13
 `
 
-type ListSupplierPaymentsPageOfSuppliersParams struct {
-	RowLimit        int32
-	SupplierIds     []pgtype.UUID
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	TenantID        pgtype.UUID
+type ListSupplierPaymentsByAmountDescParams struct {
+	TenantID          pgtype.UUID
+	SupplierID        pgtype.UUID
+	Methods           []string
+	Statuses          []string
+	PaidFrom          pgtype.Date
+	PaidTo            pgtype.Date
+	Searching         bool
+	NumberPrefix      string
+	ReferencePrefix   string
+	SearchSupplierIds []pgtype.UUID
+	CursorNum         int64
+	CursorID          pgtype.UUID
+	RowLimit          int32
 }
 
-type ListSupplierPaymentsPageOfSuppliersRow struct {
+type ListSupplierPaymentsByAmountDescRow struct {
 	ID             pgtype.UUID
 	NumberSeq      int64
 	SupplierID     pgtype.UUID
@@ -706,33 +772,245 @@ type ListSupplierPaymentsPageOfSuppliersRow struct {
 	CancelledAt    pgtype.Timestamptz
 }
 
-// ListSupplierPaymentsPage of one supplier (the supplier filter) or of the suppliers a search named (at most
-// query.MaxSearchSuppliers): a recursive walk down each supplier's idx_purchase_payments_tenant_supplier_created,
-// every step a LIMIT 1 seek after the previous row (the first after the cursor), at most a page of steps a
-// supplier; the page is the newest of the walked keys (one sort of at most suppliers x page keys), then read
-// by its keys. Why this shape (lane PL fix round 1, C-1): the planner prices one supplier's rows at its table
-// frequency times the company's share, a few tens for a supplier with pages of them, and then reads them all
-// and sorts them.
-// A LIMIT 1 seek walks: every seek binds the supplier and its bound as parameters of a LATERAL (the
-// cursor behind OFFSET 0), so every supplier shares one parameterised plan, priced at the average
-// supplier's per-seek estimate. That plan is gated at the seed's estimate (1 row a seek) and at a denser
-// seed's (3 to 6 rows, fix round 1d); a higher estimate favours the walk (the LIMIT discounts it).
-// A page never reads the supplier's history.
-func (q *Queries) ListSupplierPaymentsPageOfSuppliers(ctx context.Context, arg ListSupplierPaymentsPageOfSuppliersParams) ([]ListSupplierPaymentsPageOfSuppliersRow, error) {
-	rows, err := q.db.Query(ctx, listSupplierPaymentsPageOfSuppliers,
-		arg.RowLimit,
-		arg.SupplierIds,
-		arg.CursorCreatedAt,
-		arg.CursorID,
+// The supplier payments list (GET /purchase/payments) sorted by the payment's amount (ADR 0089, list sort and filter), largest first: keyset on (amount_paise, id) DESC,
+// the first page included (a bound above or below every row, never a NULL arm). One statement per sort and direction, each
+// served by its own index (idx_purchase_payments_tenant_amount). Filters are off at their neutral value and every arm folds under a custom plan (the reader
+// plans custom): a NULL supplier_id = every supplier; no statuses or methods = every one; a NULL paid_from or paid_to = open end;
+// searching false = no search, else a prefix range over the stored number or reference key, or one of the suppliers whose
+// name matched (at most query.MaxSearchSuppliers). status is the stored derived status, one of cancelled | applied |
+// unapplied | partly_applied. A cancelled payment stays listed with its cancelled_at (kept with its number, its money no
+// longer counted). The supplier's name is a scalar subquery, one probe of the suppliers' key per page row (a join would let the planner start from the suppliers). EXPLAIN-gated per sort and filter shape (payments_list_explain_integration_test.go).
+func (q *Queries) ListSupplierPaymentsByAmountDesc(ctx context.Context, arg ListSupplierPaymentsByAmountDescParams) ([]ListSupplierPaymentsByAmountDescRow, error) {
+	rows, err := q.db.Query(ctx, listSupplierPaymentsByAmountDesc,
 		arg.TenantID,
+		arg.SupplierID,
+		arg.Methods,
+		arg.Statuses,
+		arg.PaidFrom,
+		arg.PaidTo,
+		arg.Searching,
+		arg.NumberPrefix,
+		arg.ReferencePrefix,
+		arg.SearchSupplierIds,
+		arg.CursorNum,
+		arg.CursorID,
+		arg.RowLimit,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListSupplierPaymentsPageOfSuppliersRow
+	var items []ListSupplierPaymentsByAmountDescRow
 	for rows.Next() {
-		var i ListSupplierPaymentsPageOfSuppliersRow
+		var i ListSupplierPaymentsByAmountDescRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.AmountPaise,
+			&i.Method,
+			&i.Reference,
+			&i.PaidOn,
+			&i.OnAccountPaise,
+			&i.CreatedAt,
+			&i.CancelledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSupplierPaymentsByDateAsc = `-- name: ListSupplierPaymentsByDateAsc :many
+SELECT p.id, p.number_seq, p.supplier_id,
+       (SELECT s.name FROM purchase.suppliers s WHERE s.id = p.supplier_id)::text AS supplier_name,
+       p.amount_paise, p.method, p.reference, p.paid_on, p.on_account_paise, p.created_at, p.cancelled_at
+FROM   purchase.supplier_payments p
+WHERE  p.tenant_id = $1
+AND    ($2::uuid IS NULL OR p.supplier_id = $2)
+AND    (cardinality($3::text[]) = 0 OR p.method = ANY($3::text[]))
+AND    (cardinality($4::text[]) = 0 OR p.status = ANY($4::text[]))
+AND    ($5::date IS NULL OR p.paid_on >= $5::date)
+AND    ($6::date IS NULL OR p.paid_on <= $6::date)
+AND    (NOT $7::boolean
+        OR (p.number_key >= $8::text AND p.number_key < $8::text || chr(1114111))
+        OR (p.reference <> '' AND p.reference_key >= $9::text AND p.reference_key < $9::text || chr(1114111))
+        OR p.supplier_id = ANY($10::uuid[]))
+AND    (p.paid_on, p.id) > ($11::date, $12::uuid)
+ORDER  BY p.paid_on, p.id
+LIMIT  $13
+`
+
+type ListSupplierPaymentsByDateAscParams struct {
+	TenantID          pgtype.UUID
+	SupplierID        pgtype.UUID
+	Methods           []string
+	Statuses          []string
+	PaidFrom          pgtype.Date
+	PaidTo            pgtype.Date
+	Searching         bool
+	NumberPrefix      string
+	ReferencePrefix   string
+	SearchSupplierIds []pgtype.UUID
+	CursorDate        pgtype.Date
+	CursorID          pgtype.UUID
+	RowLimit          int32
+}
+
+type ListSupplierPaymentsByDateAscRow struct {
+	ID             pgtype.UUID
+	NumberSeq      int64
+	SupplierID     pgtype.UUID
+	SupplierName   string
+	AmountPaise    int64
+	Method         string
+	Reference      string
+	PaidOn         pgtype.Date
+	OnAccountPaise int64
+	CreatedAt      pgtype.Timestamptz
+	CancelledAt    pgtype.Timestamptz
+}
+
+// The supplier payments list (GET /purchase/payments) sorted by the payment's date (ADR 0089, list sort and filter), oldest first: keyset on (paid_on, id) ASC,
+// the first page included (a bound above or below every row, never a NULL arm). One statement per sort and direction, each
+// served by its own index (idx_purchase_payments_tenant_paid_on). Filters are off at their neutral value and every arm folds under a custom plan (the reader
+// plans custom): a NULL supplier_id = every supplier; no statuses or methods = every one; a NULL paid_from or paid_to = open end;
+// searching false = no search, else a prefix range over the stored number or reference key, or one of the suppliers whose
+// name matched (at most query.MaxSearchSuppliers). status is the stored derived status, one of cancelled | applied |
+// unapplied | partly_applied. A cancelled payment stays listed with its cancelled_at (kept with its number, its money no
+// longer counted). The supplier's name is a scalar subquery, one probe of the suppliers' key per page row (a join would let the planner start from the suppliers). EXPLAIN-gated per sort and filter shape (payments_list_explain_integration_test.go).
+func (q *Queries) ListSupplierPaymentsByDateAsc(ctx context.Context, arg ListSupplierPaymentsByDateAscParams) ([]ListSupplierPaymentsByDateAscRow, error) {
+	rows, err := q.db.Query(ctx, listSupplierPaymentsByDateAsc,
+		arg.TenantID,
+		arg.SupplierID,
+		arg.Methods,
+		arg.Statuses,
+		arg.PaidFrom,
+		arg.PaidTo,
+		arg.Searching,
+		arg.NumberPrefix,
+		arg.ReferencePrefix,
+		arg.SearchSupplierIds,
+		arg.CursorDate,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSupplierPaymentsByDateAscRow
+	for rows.Next() {
+		var i ListSupplierPaymentsByDateAscRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.SupplierName,
+			&i.AmountPaise,
+			&i.Method,
+			&i.Reference,
+			&i.PaidOn,
+			&i.OnAccountPaise,
+			&i.CreatedAt,
+			&i.CancelledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSupplierPaymentsByDateDesc = `-- name: ListSupplierPaymentsByDateDesc :many
+SELECT p.id, p.number_seq, p.supplier_id,
+       (SELECT s.name FROM purchase.suppliers s WHERE s.id = p.supplier_id)::text AS supplier_name,
+       p.amount_paise, p.method, p.reference, p.paid_on, p.on_account_paise, p.created_at, p.cancelled_at
+FROM   purchase.supplier_payments p
+WHERE  p.tenant_id = $1
+AND    ($2::uuid IS NULL OR p.supplier_id = $2)
+AND    (cardinality($3::text[]) = 0 OR p.method = ANY($3::text[]))
+AND    (cardinality($4::text[]) = 0 OR p.status = ANY($4::text[]))
+AND    ($5::date IS NULL OR p.paid_on >= $5::date)
+AND    ($6::date IS NULL OR p.paid_on <= $6::date)
+AND    (NOT $7::boolean
+        OR (p.number_key >= $8::text AND p.number_key < $8::text || chr(1114111))
+        OR (p.reference <> '' AND p.reference_key >= $9::text AND p.reference_key < $9::text || chr(1114111))
+        OR p.supplier_id = ANY($10::uuid[]))
+AND    (p.paid_on, p.id) < ($11::date, $12::uuid)
+ORDER  BY p.paid_on DESC, p.id DESC
+LIMIT  $13
+`
+
+type ListSupplierPaymentsByDateDescParams struct {
+	TenantID          pgtype.UUID
+	SupplierID        pgtype.UUID
+	Methods           []string
+	Statuses          []string
+	PaidFrom          pgtype.Date
+	PaidTo            pgtype.Date
+	Searching         bool
+	NumberPrefix      string
+	ReferencePrefix   string
+	SearchSupplierIds []pgtype.UUID
+	CursorDate        pgtype.Date
+	CursorID          pgtype.UUID
+	RowLimit          int32
+}
+
+type ListSupplierPaymentsByDateDescRow struct {
+	ID             pgtype.UUID
+	NumberSeq      int64
+	SupplierID     pgtype.UUID
+	SupplierName   string
+	AmountPaise    int64
+	Method         string
+	Reference      string
+	PaidOn         pgtype.Date
+	OnAccountPaise int64
+	CreatedAt      pgtype.Timestamptz
+	CancelledAt    pgtype.Timestamptz
+}
+
+// The supplier payments list (GET /purchase/payments) sorted by the payment's date (ADR 0089, list sort and filter), newest first: keyset on (paid_on, id) DESC,
+// the first page included (a bound above or below every row, never a NULL arm). One statement per sort and direction, each
+// served by its own index (idx_purchase_payments_tenant_paid_on). Filters are off at their neutral value and every arm folds under a custom plan (the reader
+// plans custom): a NULL supplier_id = every supplier; no statuses or methods = every one; a NULL paid_from or paid_to = open end;
+// searching false = no search, else a prefix range over the stored number or reference key, or one of the suppliers whose
+// name matched (at most query.MaxSearchSuppliers). status is the stored derived status, one of cancelled | applied |
+// unapplied | partly_applied. A cancelled payment stays listed with its cancelled_at (kept with its number, its money no
+// longer counted). The supplier's name is a scalar subquery, one probe of the suppliers' key per page row (a join would let the planner start from the suppliers). EXPLAIN-gated per sort and filter shape (payments_list_explain_integration_test.go).
+func (q *Queries) ListSupplierPaymentsByDateDesc(ctx context.Context, arg ListSupplierPaymentsByDateDescParams) ([]ListSupplierPaymentsByDateDescRow, error) {
+	rows, err := q.db.Query(ctx, listSupplierPaymentsByDateDesc,
+		arg.TenantID,
+		arg.SupplierID,
+		arg.Methods,
+		arg.Statuses,
+		arg.PaidFrom,
+		arg.PaidTo,
+		arg.Searching,
+		arg.NumberPrefix,
+		arg.ReferencePrefix,
+		arg.SearchSupplierIds,
+		arg.CursorDate,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSupplierPaymentsByDateDescRow
+	for rows.Next() {
+		var i ListSupplierPaymentsByDateDescRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.NumberSeq,

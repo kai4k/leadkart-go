@@ -17,7 +17,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -376,5 +378,88 @@ func TestE2E_PurchaseDebitNoteLineTextNamesItsField(t *testing.T) {
 	if st, out = r.post(t, "/debit-notes/"+note+"/credit-notes", purchaseports.CreditNoteRequest{SupplierCreditRef: strings.Repeat("x", 101)}); st != http.StatusUnprocessableEntity ||
 		codeOf(out) != "supplier_credit_ref_too_long" {
 		t.Fatalf("a credit-note ref past its limit: %d %v, want 422 supplier_credit_ref_too_long", st, out)
+	}
+}
+
+// AC3b part 3: the supplier payments list on the list framework (ADR 0089), over HTTP: the sort asked for and answered, the
+// status / method / date filters, a text search over the number, the reference and the supplier's name, a cursor that keeps
+// its sort, and the refusals.
+func TestE2E_PurchasePaymentsListSortFilterSearchAndCursor(t *testing.T) {
+	r := newPurchaseRig(t)
+	day := func(back int) string { return purchaseDay().AddDate(0, 0, -back).Format(time.DateOnly) }
+	pay := func(amount int64, method, ref string, back int) string {
+		st, out := r.post(t, "/payments", purchaseports.PaymentRequest{SupplierID: r.supplierID, AmountPaise: amount, Method: method, Reference: ref, PaidOn: day(back)})
+		id, _ := out["id"].(string)
+		if st != http.StatusCreated || id == "" {
+			t.Fatalf("pay %d: %d %v", amount, st, out)
+		}
+		return id
+	}
+	a := pay(30_000, "neft", "UTR-ALPHA", 3)
+	b := pay(10_000, "cash", "", 2)
+	c := pay(20_000, "upi", "UTR-BRAVO", 1)
+	if st, out := r.post(t, "/payments/"+b+"/cancellations", purchaseports.ReasonRequest{Reason: "keyed twice"}); st != http.StatusOK {
+		t.Fatalf("cancel the cash payment: %d %v", st, out)
+	}
+	list := func(q string) purchaseports.SortedListResponse[purchaseports.PaymentRowDto] {
+		t.Helper()
+		x := r.f.authedJSON(t, http.MethodGet, purchaseBase+"/payments"+q, r.tok, nil)
+		var out purchaseports.SortedListResponse[purchaseports.PaymentRowDto]
+		if x.status != http.StatusOK || json.Unmarshal(x.body, &out) != nil {
+			t.Fatalf("list payments %q: %d %s", q, x.status, x.body)
+		}
+		return out
+	}
+	ids := func(l purchaseports.SortedListResponse[purchaseports.PaymentRowDto]) []string {
+		out := make([]string, 0, len(l.Items))
+		for _, it := range l.Items {
+			out = append(out, it.ID)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		query string
+		sort  string
+		want  []string
+	}{
+		{"", "date:desc", []string{c, b, a}},
+		{"?sort=date:asc", "date:asc", []string{a, b, c}},
+		{"?sort=amount:desc", "amount:desc", []string{a, c, b}},
+		{"?sort=amount:asc", "amount:asc", []string{b, c, a}},
+		{"?status=cancelled", "date:desc", []string{b}},
+		{"?status=unapplied&sort=date:asc", "date:asc", []string{a, c}},
+		{"?method=neft&method=upi&sort=date:asc", "date:asc", []string{a, c}},
+		{"?paid_from=" + day(2) + "&paid_to=" + day(1), "date:desc", []string{c, b}},
+		{"?q=utr-bra", "date:desc", []string{c}},
+		{"?q=sun", "date:desc", []string{c, b, a}}, // the supplier's name
+		{"?q=zzz", "date:desc", []string{}},
+	} {
+		got := list(tc.query)
+		if got.Sort != tc.sort || !slices.Equal(ids(got), tc.want) {
+			t.Errorf("list payments %q: sort %q ids %v, want sort %q ids %v", tc.query, got.Sort, ids(got), tc.sort, tc.want)
+		}
+	}
+	if number := r.get(t, "/payments/"+a)["number"].(string); len(list("?q="+number).Items) != 1 {
+		t.Errorf("list payments by its own number %s: want exactly one", number)
+	}
+
+	first := list("?sort=amount:desc&page_size=2")
+	if !first.HasMore || first.NextCursor == "" || !slices.Equal(ids(first), []string{a, c}) {
+		t.Fatalf("first page by amount: %+v, want a and c with a next page", first)
+	}
+	second := list("?sort=amount:desc&page_size=2&cursor=" + first.NextCursor)
+	if second.HasMore || !slices.Equal(ids(second), []string{b}) {
+		t.Fatalf("second page by amount: %+v, want b and no more", second)
+	}
+	for _, tc := range []struct{ query, code string }{
+		{"?sort=supplier:asc", "invalid_sort"},
+		{"?sort=date:desc&cursor=" + first.NextCursor, "invalid_cursor"},
+		{"?status=paid", "invalid_filter"},
+		{"?q=a", "search_query_too_short"},
+	} {
+		x := r.f.authedJSON(t, http.MethodGet, purchaseBase+"/payments"+tc.query, r.tok, nil)
+		if x.status != http.StatusBadRequest || errorCode(t, x.body) != tc.code {
+			t.Errorf("list payments %q: %d %s, want 400 %s", tc.query, x.status, x.body, tc.code)
+		}
 	}
 }

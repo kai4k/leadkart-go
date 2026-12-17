@@ -1814,6 +1814,12 @@ type PurchaseSupplierPayment struct {
 	CancelledByOperatorPersonID pgtype.UUID
 	// The LeadKart operator's person who recorded the payment inside the company's operator scope (ADR 0080); exactly one of this and created_by_membership_id is set.
 	OperatorPersonID pgtype.UUID
+	// The number as printed (docnumber.Format: PAY- and at least four digits): the payments list's number search is a prefix range over it.
+	NumberKey *string
+	// The reference lower-cased and trimmed, in byte order: the payments list's reference search is a prefix range over it.
+	ReferenceKey *string
+	// The status the payments list filters by: cancelled, applied (nothing left on account), unapplied (all of it on account), partly_applied.
+	Status *string
 }
 
 // Reference data from BRD Appendix C.5: a suggested GST rate (basis points) per ProductCategory. NOT applied to a product: the rate is the company GST rate entry the product names. Read-only for tenants; SuperAdmin write endpoint TODO.

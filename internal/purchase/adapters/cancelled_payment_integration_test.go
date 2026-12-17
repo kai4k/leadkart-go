@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
@@ -70,14 +72,18 @@ func TestCancelledPayment_StaysInTheListMarkedCancelled(t *testing.T) {
 		})
 	}))
 
-	page, err := adapters.PaymentReader{Reader: b.reader}.ListPage(ctx, b.tid, "", query.Page{PageSize: 50})
+	rows, err := adapters.PaymentReader{Reader: b.reader}.ListPage(ctx, b.tid, query.PaymentFilter{}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 50)
 	require.NoError(t, err)
-	require.Len(t, page.Items, 2)
-	require.Equal(t, cancelled.String(), page.Items[0].ID)
-	require.NotNil(t, page.Items[0].CancelledAt)
-	require.True(t, at.Equal(*page.Items[0].CancelledAt), "cancelled at %s, read %s", at, page.Items[0].CancelledAt)
-	require.Equal(t, standing.String(), page.Items[1].ID)
-	require.Nil(t, page.Items[1].CancelledAt)
+	require.Len(t, rows, 2)
+	byID := map[string]query.PaymentRow{}
+	for _, r := range rows {
+		byID[r.ID] = r
+	}
+	gone, kept := byID[cancelled.String()], byID[standing.String()]
+	require.NotNil(t, gone.CancelledAt, "a cancelled payment stays listed")
+	require.True(t, at.Equal(*gone.CancelledAt), "cancelled at %s, read %s", at, gone.CancelledAt)
+	require.Equal(t, standing.String(), kept.ID)
+	require.Nil(t, kept.CancelledAt)
 }
 
 // AC3b item 3: the operator person who recorded a payment inside the company's operator scope round trips, and a member's

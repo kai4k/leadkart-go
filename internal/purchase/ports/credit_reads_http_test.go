@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -46,8 +48,12 @@ func (c creditReads) SupplierCredits(context.Context, tenant.ID, string) ([]quer
 // paymentRows answers the payment list.
 type paymentRows []query.PaymentRow
 
-func (p paymentRows) ListPage(context.Context, tenant.ID, string, query.Page) (pagination.Page[query.PaymentRow], error) {
-	return pagination.Page[query.PaymentRow]{Items: p}, nil
+func (p paymentRows) ListPage(context.Context, tenant.ID, query.PaymentFilter, listquery.Sort, pagination.Cursor, int) ([]query.PaymentRow, error) {
+	return p, nil
+}
+
+func (paymentRows) SupplierIDsByName(context.Context, tenant.ID, string, int) ([]string, error) {
+	return nil, nil
 }
 
 // creditReadRig is Purchase's credit reads over fixed rows, served to a member holding perms.
@@ -216,4 +222,79 @@ func TestPurchaseHTTP_PaymentListRowsCarryCancelledAt(t *testing.T) {
 	cancelled, present := got.Items[1]["cancelled_at"]
 	require.True(t, present, "a standing payment answers cancelled_at")
 	require.Nil(t, cancelled)
+}
+
+// capturingPayments answers no rows and keeps what the list asked for.
+type capturingPayments struct {
+	filter *query.PaymentFilter
+	sort   *listquery.Sort
+	suppl  []string
+	got    *int
+}
+
+func (c capturingPayments) ListPage(_ context.Context, _ tenant.ID, f query.PaymentFilter, s listquery.Sort, _ pagination.Cursor, _ int) ([]query.PaymentRow, error) {
+	*c.filter, *c.sort = f, s
+	*c.got++
+	return nil, nil
+}
+
+func (c capturingPayments) SupplierIDsByName(context.Context, tenant.ID, string, int) ([]string, error) {
+	return c.suppl, nil
+}
+
+// ADR 0089: the payments list reads its query through its spec: the sort and the filters reach the reader, the answer names the
+// sort applied, and a refusal is a 400 with the framework's code before any read.
+func TestPurchaseHTTP_PaymentListParsesItsQuery(t *testing.T) {
+	t.Parallel()
+	var f query.PaymentFilter
+	var s listquery.Sort
+	var reads int
+	c := capturingPayments{filter: &f, sort: &s, got: &reads, suppl: []string{uuid.NewString()}}
+	a := app.Application{Now: func() time.Time { return creditNow }, Queries: app.Queries{ListPayments: query.NewListPaymentsHandler(c)}}
+	mux := http.NewServeMux()
+	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, permVerifier{perms: []string{permission.IdentityPermissions.Purchase.Payments.Read}}, stubStampValidator{})
+	get := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, strings.NewReader(""))
+		req.Header.Set("Authorization", "Bearer t")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := get("/api/v1/purchase/payments?sort=amount:asc&status=cancelled&status=applied&method=upi&paid_from=2026-12-01&paid_to=2026-12-10&q=Pay-12")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body struct {
+		Sort string `json:"sort"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Equal(t, "amount:asc", body.Sort)
+	require.Equal(t, "amount:asc", s.String())
+	require.ElementsMatch(t, []string{"cancelled", "applied"}, f.Statuses)
+	require.Equal(t, []string{"upi"}, f.Methods)
+	require.Equal(t, "2026-12-01", f.PaidFrom.Format(time.DateOnly))
+	require.Equal(t, "2026-12-10", f.PaidTo.Format(time.DateOnly))
+	require.NotNil(t, f.Search)
+	require.Equal(t, "PAY-12", f.Search.NumberPrefix)
+	require.Equal(t, "pay-12", f.Search.ReferencePrefix)
+	require.Len(t, f.Search.SupplierIDs, 1)
+
+	require.NoError(t, json.Unmarshal(get("/api/v1/purchase/payments").Body.Bytes(), &body))
+	require.Equal(t, "date:desc", body.Sort, "the default sort is answered")
+
+	reads = 0
+	for _, tc := range []struct{ path, code string }{
+		{"?sort=supplier:asc", "invalid_sort"},
+		{"?status=paid", "invalid_filter"},
+		{"?method=card", "invalid_filter"},
+		{"?paid_from=yesterday", "invalid_paid_from"},
+		{"?paid_from=2026-12-10&paid_to=2026-12-01", "invalid_paid_range"},
+		{"?q=a", "search_query_too_short"},
+		{"?cursor=" + url.QueryEscape("not-a-cursor"), "invalid_cursor"},
+		{"?supplier_id=nope", "invalid_id"},
+	} {
+		rec := get("/api/v1/purchase/payments" + tc.path)
+		require.Equal(t, http.StatusBadRequest, rec.Code, tc.path+" "+rec.Body.String())
+		require.Equal(t, tc.code, refusalOf(t, rec).Error, tc.path)
+	}
+	require.Zero(t, reads, "a refused query reads nothing")
 }
