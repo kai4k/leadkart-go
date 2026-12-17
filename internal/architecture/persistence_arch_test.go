@@ -461,13 +461,12 @@ func TestArch_AdaptersJoinParentUoW(t *testing.T) {
 	t.Parallel()
 
 	// Allow-list: adapters that never need to join a parent tx (read-
-	// only adapters; outbox forwarder; impersonation in-memory store).
-	// arch-relaxation: TestArch_AdaptersJoinParentUoW | Adapters that never join a parent transaction: read-only adapters, the outbox forwarder and writer, the impersonation in-memory store.
+	// only adapters; outbox forwarder).
+	// arch-relaxation: TestArch_AdaptersJoinParentUoW | Adapters that never join a parent transaction: read-only adapters, the outbox forwarder and writer.
 	allowList := []string{
 		"internal/identity/adapters/audit_reader_pg.go",
 		"internal/identity/adapters/auth_router_pg.go",
 		"internal/identity/adapters/conversion.go",
-		"internal/identity/adapters/impersonation_inmemory_store.go",
 		"internal/identity/adapters/keyset_explain_integration_test.go",
 		"internal/identity/adapters/outbox_forwarder.go",
 		"internal/identity/adapters/outbox_writer.go",

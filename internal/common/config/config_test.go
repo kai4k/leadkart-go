@@ -1,13 +1,17 @@
 package config_test
 
 import (
+	"bytes"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/config"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 )
 
 // setEnv applies a map of LEADKART_* env vars for the duration of one
@@ -107,6 +111,7 @@ otel:
 	setEnv(t, minRequired())
 	t.Setenv("LEADKART_CONFIG_FILE", yamlFile)
 	t.Setenv("LEADKART_IDENTITY__LOCKOUT_KEY", "GuFuceASeYJI/9HY9E67i3iDbGag7KAH9bmR2CKvObQ=")
+	t.Setenv("LEADKART_IDENTITY__MFA_KEYS", "k1:3q8wQ4Hn0p5Zb1xVfYcLr9sTt2uKjMa6dEgWiOoPhSk=")
 	t.Setenv("LEADKART_LISTEN__API", ":7777") // env should win over file
 
 	cfg, err := config.Load()
@@ -186,6 +191,7 @@ func TestLoad_HTTPAndRateLimitDefaults(t *testing.T) {
 		CreateUser:         config.RouteLimit{PerMinute: 2, Burst: 20},
 		UserActivation:     config.RouteLimit{PerMinute: 5, Burst: 40},
 		CompanyChoice:      config.RouteLimit{PerMinute: 10, Burst: 10},
+		Mfa:                config.RouteLimit{PerMinute: 6, Burst: 10},
 		BulkImport:         config.RouteLimit{PerMinute: 30, Burst: 60},
 	}
 	if cfg.RateLimit != want {
@@ -249,5 +255,17 @@ func TestLoad_RejectsBadTrustedProxies(t *testing.T) {
 	t.Setenv("LEADKART_HTTP__TRUSTED_PROXIES", "10.0.0.0/33")
 	if _, err := config.Load(); err == nil {
 		t.Fatal("Load accepted an invalid CIDR")
+	}
+}
+
+// Round 2 item 11: a parsed keyring entry never prints its key, in any printer.
+func TestMfaKey_RedactsInEveryPrinter(t *testing.T) {
+	t.Parallel()
+	key := config.MfaKey{ID: "k1", Key: bytes.Repeat([]byte{7}, 32)}
+	for _, p := range identitytest.RedactionProblems(key, "k1", string(key.Key), fmt.Sprintf("%d", key.Key), hex.EncodeToString(key.Key), "7 7 7") {
+		t.Error(p)
+	}
+	for _, p := range identitytest.RedactionProblems(&key, "k1", string(key.Key), fmt.Sprintf("%d", key.Key), hex.EncodeToString(key.Key), "7 7 7") {
+		t.Error(p)
 	}
 }

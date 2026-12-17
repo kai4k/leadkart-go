@@ -165,10 +165,19 @@ services:
       # COMPANY_CHOICE counts per person: listing and choosing a company at sign-in (ADR 0079).
       LEADKART_RATE_LIMIT__COMPANY_CHOICE__BURST: "${LEADKART_RATE_LIMIT__COMPANY_CHOICE__BURST:-10}"
       LEADKART_RATE_LIMIT__COMPANY_CHOICE__PER_MINUTE: "${LEADKART_RATE_LIMIT__COMPANY_CHOICE__PER_MINUTE:-10}"
+      # MFA counts per person: the sign-in code, the enrolment confirmation, the step-up, the factor writes.
+      LEADKART_RATE_LIMIT__MFA__BURST: "${LEADKART_RATE_LIMIT__MFA__BURST:-10}"
+      LEADKART_RATE_LIMIT__MFA__PER_MINUTE: "${LEADKART_RATE_LIMIT__MFA__PER_MINUTE:-6}"
       # BULK_IMPORT counts per COMPANY: every bulk import chunk (dry run or commit, any kind) spends one.
       LEADKART_RATE_LIMIT__BULK_IMPORT__BURST: "${LEADKART_RATE_LIMIT__BULK_IMPORT__BURST:-60}"
       LEADKART_RATE_LIMIT__BULK_IMPORT__PER_MINUTE: "${LEADKART_RATE_LIMIT__BULK_IMPORT__PER_MINUTE:-30}"
       LEADKART_IDENTITY__TEMPORARY_PASSWORD_TTL: "${LEADKART_IDENTITY__TEMPORARY_PASSWORD_TTL:-24h}"
+      # Staff two-step sign-in: optional here (only the enrolled are asked); production runs required.
+      # The dev keyring is a fixed throwaway key, never a production one: outside LEADKART_ENV
+      # development or test the api refuses it (and any key id starting "dev") at start-up.
+      LEADKART_ENV: "${LEADKART_ENV:-development}"
+      LEADKART_IDENTITY__STAFF_MFA: "${LEADKART_IDENTITY__STAFF_MFA:-optional}"
+      LEADKART_IDENTITY__MFA_KEYS: "${LEADKART_IDENTITY__MFA_KEYS:-dev1:J5x3P84gatK44lroUXdtDSISnPsPW360j3yz/TXO2wE=}"
       LEADKART_RATE_LIMIT__CHANGE_PASSWORD__BURST: "${LEADKART_RATE_LIMIT__CHANGE_PASSWORD__BURST:-5}"
       LEADKART_RATE_LIMIT__CHANGE_PASSWORD__PER_MINUTE: "${LEADKART_RATE_LIMIT__CHANGE_PASSWORD__PER_MINUTE:-5}"
       # LOGIN (per person) and REFRESH (per session) meet no per-address limit.

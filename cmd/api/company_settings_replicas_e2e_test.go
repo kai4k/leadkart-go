@@ -77,7 +77,7 @@ func (s policyStack) runRouter(t *testing.T, handlers []cqrs.EventHandler) {
 		Logger:           log,
 		IdempotencyInbox: messaging.NewIdempotentReceiver(s.pool),
 		AuditWriter:      audit.NewWriter(s.pool, log, time.Now),
-		DeadLetters:      messaging.NewDeadLetterWriter(s.pool, log, time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(s.pool, log, time.Now, nil),
 		CloseTimeout:     2 * time.Second,
 		Retry:            messaging.RetryConfig{MaxRetries: 1, InitialInterval: 10 * time.Millisecond, MaxInterval: 50 * time.Millisecond, Multiplier: 2.0},
 		HandlerTimeout:   s.handlerTimeout,

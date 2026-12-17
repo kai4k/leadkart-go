@@ -34,6 +34,11 @@ var publicRoutesAllowList = map[string]bool{
 	// ADR 0079: the company choice; the signed company-choice token is the credential.
 	"POST /api/v1/auth/login/companies": true,
 	"POST /api/v1/auth/login/company":   true,
+	// Staff two-step sign-in (production lane Task 14): the signed MFA challenge token a right
+	// password earned is the credential.
+	"POST /api/v1/auth/login/mfa":                        true,
+	"POST /api/v1/auth/login/mfa/enrolment":              true,
+	"POST /api/v1/auth/login/mfa/enrolment/confirmation": true,
 }
 
 // ----------------------------------------------------------------------------

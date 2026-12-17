@@ -7,6 +7,7 @@ package jobs_test
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"testing"
@@ -92,7 +93,7 @@ func TestRiverWorkerRunsAsApplicationRoleWithoutCreateOnPublic(t *testing.T) {
 		ran := make(chan struct{}, 1)
 		workers := river.NewWorkers()
 		river.AddWorker(workers, &pingWorker{ran: ran})
-		c, err := jobs.NewClient(jobs.Config{Pool: appPool, Workers: workers})
+		c, err := jobs.NewClient(jobs.Config{Pool: appPool, Workers: workers, Logger: slog.New(slog.DiscardHandler)})
 		if err != nil {
 			t.Fatalf("new client: %v", err)
 		}

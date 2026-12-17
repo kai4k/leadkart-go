@@ -2,11 +2,13 @@ package subscribers_test
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
@@ -159,5 +161,17 @@ func TestLeadPurchasedV1_FrozenWireContract(t *testing.T) {
 	}
 	if string(out) != canonical {
 		t.Fatalf("round-trip drift:\n got: %s\nwant: %s", string(out), canonical)
+	}
+}
+
+// Review ops I-3: the purchased-lead ingest is replay-safe (a timed-out delivery is replayed): a
+// redelivery creates nothing twice (TestPurchasedLeadIngestor_IdempotentOnReplay; in Postgres the
+// unique uq_crm_leads_source_purchase holds it, crm/adapters TestH9_DoubleDeliveryIdempotent).
+func TestPurchasedLeadIngestor_IsReplaySafe(t *testing.T) {
+	t.Parallel()
+	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(crmleadtest.NewFakeRepository(), time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }))
+	names := messaging.ReplaySafeHandlerNames(subscribers.Handlers(h, nil, nil))
+	if !slices.Contains(names, subscribers.HandlerIngestLeadPurchased) {
+		t.Fatalf("replay-safe handlers %v, want %s", names, subscribers.HandlerIngestLeadPurchased)
 	}
 }

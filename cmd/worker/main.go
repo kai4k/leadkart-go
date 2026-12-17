@@ -33,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
@@ -84,6 +85,14 @@ func main() {
 	// cmd/api/main.go. The binary itself becomes the probe per
 	// chainguard's "single-binary healthcheck" canon. Hits the worker
 	// admin listener's /alive endpoint.
+	if len(os.Args) >= 2 && os.Args[1] == replayCommand {
+		if err := runReplay(context.Background(), os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "leadkart-worker %s: %v\n", replayCommand, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	if len(os.Args) >= 2 && (os.Args[1] == "-healthcheck" || os.Args[1] == "--healthcheck") {
 		if err := healthcheck(); err != nil {
 			fmt.Fprintf(os.Stderr, "leadkart-worker healthcheck: %v\n", err)
@@ -188,7 +197,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	// needs (the grants migration is a no-op when the role did not exist
 	// at migration time). One query, run once; names the first missing
 	// privilege, never the DSN.
-	if err := pg.VerifyApplicationPrivileges(ctx, pool, pg.PrivilegeCheck{Production: cfg.Env == "production", Logger: logger}); err != nil {
+	if err := pg.VerifyApplicationPrivileges(ctx, pool, pg.PrivilegeCheck{Production: cfg.ProductionLike(), Logger: logger}); err != nil {
 		return err
 	}
 	logger.InfoContext(ctx, "postgres connected")
@@ -234,30 +243,6 @@ func run(ctx context.Context, stdout *os.File) error {
 		return fmt.Errorf("outbox forwarder: %w", err)
 	}
 
-	router, err := messaging.NewRouter(messaging.Deps{
-		Subscriber:       pubsub,
-		Publisher:        pubsub,
-		Logger:           logger,
-		IdempotencyInbox: messaging.NewIdempotentReceiver(pool),
-		AuditWriter:      audit.NewWriter(pool, logger, time.Now),
-		DeadLetters:      messaging.NewDeadLetterWriter(pool, logger, time.Now),
-		CloseTimeout:     routerCloseTimeout,
-		Retry:            messaging.DefaultRetry,
-	})
-	if err != nil {
-		return fmt.Errorf("messaging router: %w", err)
-	}
-	// cqrs EventProcessor (ADR 0067): typed dispatch over the shared
-	// router. The processor derives each handler's subscribe topic from
-	// the event alias (identity.* → identity.events, platform.* →
-	// platform.events) and decodes the payload via the WireAliasMarshaler;
-	// router.AddCqrsHandler attaches the canonical resilience stack
-	// (PoisonQueue + Idempotency + Audit + Retry + Recoverer) per handler.
-	eventProcessor, err := messaging.NewEventProcessor(router.RawRouter(), pubsub, watermill.NewSlogLogger(logger))
-	if err != nil {
-		return fmt.Errorf("messaging event processor: %w", err)
-	}
-
 	// River background-job pool. No job deletes business data or the audit trail
 	// (ADR 0071: we never delete any data). River's own
 	// migrations run from cmd/migrate as the owner role (this process runs as
@@ -275,10 +260,45 @@ func run(ctx context.Context, stdout *os.File) error {
 		return err
 	}
 	var cqrsHandlers []cqrs.EventHandler
+	stalls := map[string]messaging.StallCounter{}
 	periodics := []*river.PeriodicJob{jobs.DeadLetterReplayPeriodicJob()}
 	for _, m := range modules {
 		cqrsHandlers = append(cqrsHandlers, m.handlers...)
 		periodics = append(periodics, m.periodics...)
+		maps.Copy(stalls, m.stalls)
+	}
+	// The handlers marked replay-safe: the dead-letter counter and gauge tell their dead letters from the
+	// ones that wait for a person, and the replay job delivers only theirs.
+	replaySafe := messaging.ReplaySafeHandlerNames(cqrsHandlers)
+	if err := messaging.RegisterDeadLetterGauges(ctx, pool, replaySafe, time.Now, logger); err != nil {
+		return err
+	}
+	// One gauge for every saga, each counted by the module that owns it (a second registration would report twice).
+	if err := messaging.RegisterSagaStallGauge(stalls, time.Now, logger); err != nil {
+		return err
+	}
+	router, err := messaging.NewRouter(messaging.Deps{
+		Subscriber:       pubsub,
+		Publisher:        pubsub,
+		Logger:           logger,
+		IdempotencyInbox: messaging.NewIdempotentReceiver(pool),
+		AuditWriter:      audit.NewWriter(pool, logger, time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(pool, logger, time.Now, replaySafe),
+		CloseTimeout:     routerCloseTimeout,
+		Retry:            messaging.DefaultRetry,
+	})
+	if err != nil {
+		return fmt.Errorf("messaging router: %w", err)
+	}
+	// cqrs EventProcessor (ADR 0067): typed dispatch over the shared
+	// router. The processor derives each handler's subscribe topic from
+	// the event alias (identity.* → identity.events, platform.* →
+	// platform.events) and decodes the payload via the WireAliasMarshaler;
+	// router.AddCqrsHandler attaches the canonical resilience stack
+	// (PoisonQueue + Idempotency + Audit + Retry + Recoverer) per handler.
+	eventProcessor, err := messaging.NewEventProcessor(router.RawRouter(), pubsub, watermill.NewSlogLogger(logger))
+	if err != nil {
+		return fmt.Errorf("messaging event processor: %w", err)
 	}
 	for _, h := range cqrsHandlers {
 		if err := router.AddCqrsHandler(eventProcessor, h); err != nil {
@@ -287,7 +307,7 @@ func run(ctx context.Context, stdout *os.File) error {
 	}
 	// A handler attempt that timed out is dead-lettered after one retry; this delivers it
 	// again, off the lane (bounded, with backoff; review G2b H1).
-	if err := river.AddWorkerSafely(workers, jobs.NewDeadLetterReplayWorker(messaging.NewDeadLetterReplayer(pool, logger, messaging.ReplaySafeHandlerNames(cqrsHandlers)), logger, time.Now)); err != nil {
+	if err := river.AddWorkerSafely(workers, jobs.NewDeadLetterReplayWorker(messaging.NewDeadLetterReplayer(pool, logger, replaySafe), logger, time.Now)); err != nil {
 		return fmt.Errorf("register dead letter replay worker: %w", err)
 	}
 	riverClient, err := jobs.NewClient(jobs.Config{

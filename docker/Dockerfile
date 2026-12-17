@@ -70,6 +70,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=bind,target=. \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
         go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /out/api     ./cmd/api && \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+        go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /out/mfa-reset ./cmd/mfa-reset && \
     if [ -d ./cmd/worker ]; then \
         CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
             go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /out/worker  ./cmd/worker; \
@@ -114,6 +116,10 @@ ENV LEADKART_LISTEN__ADMIN=":9090"
 ENV TZ="UTC"
 
 COPY --from=build /out/api /api
+# The way back for a sole super user who lost the second factor (docs/runbooks/locked-out-super-user.md). It ships
+# here so a locked-out night needs no toolchain: signed and scanned with the api, always its version. It can do
+# nothing the DSN this container holds does not already allow, and no route runs it.
+COPY --from=build /out/mfa-reset /mfa-reset
 USER nonroot:nonroot
 EXPOSE 8080 9090
 

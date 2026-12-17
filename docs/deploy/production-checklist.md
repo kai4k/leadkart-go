@@ -109,6 +109,13 @@ their inbox, and the deciders of a request in theirs.
   or role through the API; no API reactivates an inactive person, so for that case set
   `LEADKART_SUPERADMIN__EMAIL` to a new address), and the address is compared
   as the API stores it, trimmed and in lower case (re-review 3 N2).
+- [ ] **Two super users.** Staff two-step is required in production, and a super user's lost factor is
+  reset by another super user only. Before launch give a second person the SuperAdmin role, each
+  with their own phone and their recovery codes stored away from it (ADR 0088).
+- [ ] **The way back for a sole super user is known and tried.** `cmd/mfa-reset --email … --reason …`,
+  run on the server, resets one person's second factor and nothing else (never a password; audit row
+  `mfa_reset.factor_reset`, no actor): `docs/runbooks/locked-out-super-user.md`. Run it once
+  against staging before launch, with the runbook's own commands.
 
 ## Before the deploy
 
@@ -229,7 +236,7 @@ no UPDATE or DELETE on the sales-target history; `20261203010005_purchase_bill_r
 DELETE on the bill-to-receipt links; `20261203020005_identity_email_change_requests_kept`: no DELETE on
 the email-change requests; `20261210030002_imports_inbox_grants`: no UPDATE or DELETE on the source-key
 ledger, no DELETE on the Import inbox; `20261210040003_opening_balances_kept`: no UPDATE or DELETE on the
-opening receivables, no DELETE on the opening payables; `20261211000003_identity_membership_logins_kept`: no DELETE on the logins; `20261212060002_imports_claimed_keys_grants`: no UPDATE or DELETE on the claimed keys; `20261212090006_inventory_stock_requests_grants`: no UPDATE or DELETE on the stock requests; `20261214210002_opening_bill_number_fill`: UPDATE back on the opening receivables, held to filling a bill's missing number by its trigger; `20261215000002_purchase_credit_applications_kept`: no UPDATE or DELETE on the credit applications; `20261217010002_orders_receipts_and_credit_applications_kept`: no DELETE on the customer receipts, no UPDATE or DELETE on the customer credit applications, the advance refunds or the order cancel settlements; `20261217010007_orders_token_answers`: the orders' answers to token receipts, re-created if missing, no UPDATE or DELETE on them; `20261217010011_dispatch_order_records_kept`: Dispatch's record of orders cancelled before their note existed, re-created if missing, no UPDATE or DELETE on it, and no DELETE on the orders' reopen record; `20261217010013_orders_receipt_order_effects_kept`: no UPDATE or DELETE on the recorded order steps of receipt cancels; `20261223010006_orders_receipt_effect_dismissals_kept`: no UPDATE or DELETE on the dismissals of failed order steps), then run `migrate up` once more for River's grants. The base grants hand the
+opening receivables, no DELETE on the opening payables; `20261211000003_identity_membership_logins_kept`: no DELETE on the logins; `20261212060002_imports_claimed_keys_grants`: no UPDATE or DELETE on the claimed keys; `20261212090006_inventory_stock_requests_grants`: no UPDATE or DELETE on the stock requests; `20261214210002_opening_bill_number_fill`: UPDATE back on the opening receivables, held to filling a bill's missing number by its trigger; `20261215000002_purchase_credit_applications_kept`: no UPDATE or DELETE on the credit applications; `20261217010002_orders_receipts_and_credit_applications_kept`: no DELETE on the customer receipts, no UPDATE or DELETE on the customer credit applications, the advance refunds or the order cancel settlements; `20261217010007_orders_token_answers`: the orders' answers to token receipts, re-created if missing, no UPDATE or DELETE on them; `20261217010011_dispatch_order_records_kept`: Dispatch's record of orders cancelled before their note existed, re-created if missing, no UPDATE or DELETE on it, and no DELETE on the orders' reopen record; `20261217010013_orders_receipt_order_effects_kept`: no UPDATE or DELETE on the recorded order steps of receipt cancels; `20261220020004_identity_impersonation_sessions_kept`: no DELETE on the impersonation sessions; `20261220020006_identity_mfa_kept`: no DELETE on the MFA factors or recovery codes; `20261223010006_orders_receipt_effect_dismissals_kept`: no UPDATE or DELETE on the dismissals of failed order steps), then run `migrate up` once more for River's grants. The base grants hand the
 role DELETE on every table; skipping the later two leaves it on the audit trail, and the
 api and the worker refuse to boot (`holds DELETE on table common.audit_log_entry, which
 is append-only`). Each block is idempotent:
@@ -253,6 +260,8 @@ for f in migrations/20260606000001_application_role_grants.sql migrations/202611
          migrations/20261217010007_orders_token_answers.sql \
          migrations/20261217010011_dispatch_order_records_kept.sql \
          migrations/20261217010013_orders_receipt_order_effects_kept.sql \
+         migrations/20261220020004_identity_impersonation_sessions_kept.sql \
+         migrations/20261220020006_identity_mfa_kept.sql \
          migrations/20261223010006_orders_receipt_effect_dismissals_kept.sql; do
   sed -n '/^-- +goose Up/,/^-- +goose Down/p' "$f" | psql -v ON_ERROR_STOP=1 "$OWNER_DATABASE_URL"
 done
@@ -304,7 +313,6 @@ These are known, plain-language limits of this release. None is a bug to fix bef
 - **Sign-in has no per-address bound in the app (owner decision 2026-11-29).** One host sending sign-ins for made-up emails can fill the password pool (about 300 checks a second per api instance; every sign-in answers 503 once about 600 are queued) until the edge rules of L1 stop it; password spraying (one password against many accounts) is bounded only by that pool, the per-person lockout (10 tries, 15 minutes) and the breached-password block (ADR 0068 D11 addendum 2).
 - **Anyone can lock one person's sign-in.** Ten wrong passwords lock any known account for 15 minutes. Known and unknown emails answer the same.
 - **No self-service recovery (ADR 0078).** No email is sent, so a member who forgot their password waits for their admin, and an owner waits for LeadKart support. The temporary password is shown once to the admin, who hands it over out of band: whoever reads it can sign in once, and must change it at once.
-- **Impersonation sessions live in one process's memory.** A restart of the api ends every session; with more than one api instance a session is only known to the instance that created it (ADR 0045).
 
 ## Alerts to configure
 

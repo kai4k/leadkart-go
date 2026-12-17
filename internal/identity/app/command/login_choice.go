@@ -194,6 +194,9 @@ type verifiedLogin struct {
 	// refused is the attempt's answer as a wrong password ([attemptRefusal]): a refusal after
 	// the verify answers with it, so it never says the password was right.
 	refused error
+	// platform: the person holds an Active membership of the platform company (a staff member), so
+	// in the required mode they sign in with a second factor (production lane Task 14).
+	platform bool
 }
 
 // ownLock is the lock this attempt's own registration set on the login of id when it crossed

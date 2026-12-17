@@ -81,7 +81,7 @@ func TestRouter_FullStack_TenantContextAndAuditAndIdempotency(t *testing.T) {
 		Logger:           silentLog(),
 		IdempotencyInbox: receiver,
 		AuditWriter:      auditW,
-		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now, nil),
 		CloseTimeout:     2 * time.Second,
 		Retry: messaging.RetryConfig{
 			MaxRetries:      1,
@@ -209,7 +209,7 @@ func TestRouter_AuditMiddleware_PopulatesActFields_WhenMessageMetadataCarriesAct
 		Logger:           silentLog(),
 		IdempotencyInbox: receiver,
 		AuditWriter:      auditW,
-		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now, nil),
 		CloseTimeout:     2 * time.Second,
 		Retry: messaging.RetryConfig{
 			MaxRetries:      1,
@@ -299,7 +299,7 @@ func TestRouter_AuditMiddleware_LeavesActFieldsEmpty_WhenNoMetadata(t *testing.T
 		Logger:           silentLog(),
 		IdempotencyInbox: receiver,
 		AuditWriter:      auditW,
-		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now, nil),
 		CloseTimeout:     2 * time.Second,
 		Retry: messaging.RetryConfig{
 			MaxRetries:      1,
@@ -378,7 +378,7 @@ func TestRouter_HandlerError_DoesNotRecordInbox_AuditMarksFailure(t *testing.T) 
 		Logger:           silentLog(),
 		IdempotencyInbox: receiver,
 		AuditWriter:      auditW,
-		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now, nil),
 		CloseTimeout:     2 * time.Second,
 		// Tight retry so the test bounds at <1s. Production
 		// uses DefaultRetry (~6s exhaustion).
@@ -463,7 +463,7 @@ func newDLQRouter(t *testing.T, pool *pgxpool.Pool, pubsub *gochannel.GoChannel)
 		Logger:           silentLog(),
 		IdempotencyInbox: messaging.NewIdempotentReceiver(pool),
 		AuditWriter:      audit.NewWriter(pool, silentLog(), time.Now),
-		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now, nil),
 		CloseTimeout:     2 * time.Second,
 		Retry: messaging.RetryConfig{
 			MaxRetries:      1,

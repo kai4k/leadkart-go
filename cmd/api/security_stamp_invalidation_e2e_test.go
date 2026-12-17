@@ -78,6 +78,9 @@ func TestSecurityStampInvalidation_PasswordChange_Returns401WithinFastPath(t *te
 	hybrid := newTestHybridCache(t)
 
 	cfg := config.AppConfig{
+		// A test process: the ephemeral MFA key is allowed; the staff mode is optional, so no fixture
+		// operator is asked a second factor it was never given.
+		Env: config.EnvTest, Identity: config.IdentityConfig{StaffMfa: config.StaffMfaOptional},
 		JWT: config.JWTConfig{
 			KeyID:      "test-k1",
 			SigningKey: "0123456789abcdef0123456789abcdef",
@@ -255,7 +258,7 @@ func startStampCascade(t *testing.T, pool *pgxpool.Pool, wiring identityWiring) 
 		Logger:           silentLogger(),
 		IdempotencyInbox: messaging.NewIdempotentReceiver(pool),
 		AuditWriter:      audit.NewWriter(pool, silentLogger(), time.Now),
-		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLogger(), time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLogger(), time.Now, nil),
 		CloseTimeout:     2 * time.Second,
 		Retry: messaging.RetryConfig{
 			MaxRetries:      1,

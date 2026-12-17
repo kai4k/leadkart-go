@@ -216,6 +216,8 @@ jobs:
           - { name: tasks,          pkg: ./internal/tasks/... }
           - { name: companysettings, pkg: ./internal/companysettings/... }
           - { name: cmd-bootstrap,  pkg: ./cmd/bootstrap/... }
+          - { name: cmd-mfa-keys,   pkg: ./cmd/mfa-keys/... }
+          - { name: cmd-mfa-reset,  pkg: ./cmd/mfa-reset/... }
     uses: ./.github/workflows/_go-test.yml
     with:
       job-name: integration-${{ matrix.name }}

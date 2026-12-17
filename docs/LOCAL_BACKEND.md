@@ -46,8 +46,9 @@ sleep 8; curl -fsS http://localhost:9090/ready ; echo
 {"postgres":"ok","redis":"ok"}
 ```
 
-`LEADKART_ENV` is not set by the dev compose file (the api logs `"env":"dev"`). **Do not
-set `LEADKART_ENV=production` locally**: production mode refuses a wide or empty
+`LEADKART_ENV` is `development` in the dev compose file (one of development, test, staging, production;
+anything else refuses to start). **Do not
+set `LEADKART_ENV=staging` or `production` locally**: both refuse a wide or empty
 trusted-proxy list, requires `LEADKART_IDENTITY__LOCKOUT_KEY`, and refuses a database role
 that owns its tables. The dev api logs one WARN about the missing lockout key; that is expected.
 

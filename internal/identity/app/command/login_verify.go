@@ -126,7 +126,7 @@ func (h LoginHandler) attemptRealAccount(ctx context.Context, cmd LoginCommand, 
 	if err != nil {
 		return verifiedLogin{}, fmt.Errorf("login: register attempt: %w", err)
 	}
-	v, err := h.verifyRegistered(ctx, cmd, verifiedLogin{person: p, attempts: outs, at: now, refused: attemptRefusal(outs, now)}, tried)
+	v, err := h.verifyRegistered(ctx, cmd, verifiedLogin{person: p, attempts: outs, at: now, refused: attemptRefusal(outs, now), platform: activePlatformMember(candidates)}, tried)
 	if err != nil {
 		if aerr := h.announceLocks(ctx, outs, now); aerr != nil {
 			return verifiedLogin{}, aerr
