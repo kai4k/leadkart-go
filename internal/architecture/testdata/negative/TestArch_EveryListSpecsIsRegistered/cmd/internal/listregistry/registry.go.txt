@@ -1,0 +1,8 @@
+package listregistry
+
+import (
+	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+)
+
+func all() []listquery.ListSpec { return crmports.ListSpecs() }

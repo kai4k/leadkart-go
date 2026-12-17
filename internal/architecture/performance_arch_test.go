@@ -379,6 +379,9 @@ func TestArch_ListHandlersBoundedByPaginationShape(t *testing.T) {
 		// (nine seeded, BRD Appendix C.5), written only by migrations: there
 		// is no write endpoint, and no tenant can add a row.
 		"handleListProductCategories": "platform reference table shared.product_category_gst_defaults: one row per product category, written only by migrations",
+		// Not a handler: a module's list declarations (ADR 00NN, list sort and filter), a fixed slice of
+		// ListSpec values built in code; it reads no data and is called once by cmd/internal/listregistry.
+		"ListSpecs": "a module's list declarations (ADR 00NN): a fixed set of ListSpec values in code, no data read",
 	}
 
 	type violation struct {

@@ -1,6 +1,11 @@
 package listquery
 
-import "github.com/leadkart/leadkart-go/internal/common/pagination"
+import (
+	"regexp"
+	"strings"
+
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+)
 
 // ListSpec is a list's declaration: its key in the one list-key namespace, the route it is served at,
 // the sorts it offers, the sorts a view served by its own statement narrows them to, the query keys
@@ -42,4 +47,22 @@ func (s ListSpec) SortValues() []string {
 		out[i] = o.Sort.String()
 	}
 	return out
+}
+
+// ReportsModule is the namespace a report registers its key in, from whichever module serves it:
+// "reports.<kebab-key>" ("reports.sales-by-rep").
+const ReportsModule = "reports"
+
+var (
+	listKeyRE   = regexp.MustCompile(`^[a-z][a-z0-9]*\.[a-z][a-z0-9]*(?:_[a-z0-9]+)*$`)
+	reportKeyRE = regexp.MustCompile(`^reports\.[a-z0-9]+(?:-[a-z0-9]+)*$`)
+)
+
+// ValidKey reports whether key has the form of the one list-key namespace: "<module>.<list>", the
+// list in snake case ("crm.follow_ups"), or a report's "reports.<kebab-key>" ("reports.sales-by-rep").
+func ValidKey(key string) bool {
+	if module, _, _ := strings.Cut(key, "."); module == ReportsModule {
+		return reportKeyRE.MatchString(key)
+	}
+	return listKeyRE.MatchString(key)
 }

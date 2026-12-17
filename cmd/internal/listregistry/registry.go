@@ -1,0 +1,153 @@
+// Package listregistry is the one registry of list keys (ADR 00NN, list sort and filter): every
+// module's ports `ListSpecs()` plus the web-only lists, registered by key alone. A key names one list
+// for Go, the web's ListConfig.key, saved views and exports. A report registers here the same way, as
+// "reports.<kebab-key>" in the ListSpecs of the module that serves it.
+//
+// The composition root hands [PageKeys] to Identity's saved views, so Identity imports no module.
+// TestListSpecs_KeysAreUnique holds the keys to their form and namespace, and
+// TestListSpecs_MatchOpenAPISortEnums each routed spec to its OpenAPI operation;
+// TestArch_EveryListSpecsIsRegistered holds every module's ListSpecs to this file.
+package listregistry
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
+	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
+	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
+	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
+	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
+	notificationsports "github.com/leadkart/leadkart-go/internal/notifications/ports"
+	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
+	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
+	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
+	tasksports "github.com/leadkart/leadkart-go/internal/tasks/ports"
+)
+
+// module is one module's lists: its name is the namespace its keys live in (or reports).
+type module struct {
+	name  string
+	specs func() []listquery.ListSpec
+}
+
+// modules are every module that declares lists, in the order All answers them.
+var modules = []module{
+	{"crm", crmports.ListSpecs},
+	{"orders", ordersports.ListSpecs},
+	{"inventory", inventoryports.ListSpecs},
+	{"dispatch", dispatchports.ListSpecs},
+	{"purchase", purchaseports.ListSpecs},
+	{"identity", identityports.ListSpecs},
+	{"tasks", tasksports.ListSpecs},
+	{"notifications", notificationsports.ListSpecs},
+	{"imports", importsports.ListSpecs},
+	{"platform", platformports.ListSpecs},
+}
+
+// webOnly are the lists with no Go list route, registered by key so saved views and the web's
+// contract know them: the targets board (a team filter in page state) and the notifications inbox.
+// The OpenAPI document repeats their keys as its top-level x-web-only-lists.
+var webOnly = []listquery.ListSpec{
+	{Key: "targets.targets", PageKeys: []string{"team"}},
+	{Key: "notifications.inbox"},
+}
+
+// pageKeySet is the closed set of member page-state keys a saved view may store: membership ids only,
+// never a typed text or phone.
+var pageKeySet = []string{"owner", "team", "requester", "assignee"}
+
+// All is every registered list: each module's ListSpecs, then the web-only lists.
+func All() []listquery.ListSpec { return all(modules, webOnly) }
+
+// WebOnly is the lists registered by key alone.
+func WebOnly() []listquery.ListSpec { return slices.Clone(webOnly) }
+
+// PageKeys maps every registered list key to the page keys a saved view may store for it (none is
+// an empty list): the closed set of keys Identity's saved views accept.
+func PageKeys() map[string][]string { return pageKeys(modules, webOnly) }
+
+func all(mods []module, web []listquery.ListSpec) []listquery.ListSpec {
+	var out []listquery.ListSpec
+	for _, m := range mods {
+		out = append(out, m.specs()...)
+	}
+	return append(out, web...)
+}
+
+func pageKeys(mods []module, web []listquery.ListSpec) map[string][]string {
+	out := map[string][]string{}
+	for _, s := range all(mods, web) {
+		out[s.Key] = append([]string{}, s.PageKeys...)
+	}
+	return out
+}
+
+// problems is every way the registry breaks the one namespace: a key not of the form
+// <module>.<list> (a report's reports.<kebab-key>), a key registered twice, a web-only list with a
+// route, and each spec's own problems (specProblems).
+func problems(mods []module, web []listquery.ListSpec) []string {
+	var out []string
+	seen := map[string]bool{}
+	check := func(owner string, s listquery.ListSpec) {
+		switch {
+		case !listquery.ValidKey(s.Key):
+			out = append(out, fmt.Sprintf("%q is not <module>.<list> (a report: reports.<kebab-key>)", s.Key))
+		case seen[s.Key]:
+			out = append(out, s.Key+": registered twice")
+		default:
+			seen[s.Key] = true
+			out = append(out, specProblems(owner, s)...)
+		}
+	}
+	for _, m := range mods {
+		for _, s := range m.specs() {
+			check(m.name, s)
+		}
+	}
+	for _, s := range web {
+		if s.Route != "" {
+			out = append(out, s.Key+": a web-only list has no route")
+		}
+		check("", s)
+	}
+	return out
+}
+
+// specProblems is one well-formed spec's problems: a module's key outside its namespace (its own or
+// reports), a page key outside the closed set, a sort offered twice, a routed module list with no
+// sort, and a view that offers no sort or a sort the list does not offer. owner is "" for a web-only list.
+func specProblems(owner string, s listquery.ListSpec) []string {
+	var out []string
+	if ns, _, _ := strings.Cut(s.Key, "."); owner != "" && ns != owner && ns != listquery.ReportsModule {
+		out = append(out, fmt.Sprintf("%s: registered by %s, outside its namespace", s.Key, owner))
+	}
+	for _, k := range s.PageKeys {
+		if !slices.Contains(pageKeySet, k) {
+			out = append(out, fmt.Sprintf("%s: page key %q is not one of %v", s.Key, k, pageKeySet))
+		}
+	}
+	values := s.SortValues()
+	for i, v := range values {
+		if slices.Contains(values[:i], v) {
+			out = append(out, fmt.Sprintf("%s: sort %s offered twice", s.Key, v))
+		}
+	}
+	if owner != "" && s.Route != "" && len(s.Sorts) == 0 {
+		out = append(out, s.Key+": a routed list offers at least one sort")
+	}
+	for _, view := range slices.Sorted(maps.Keys(s.ViewSorts)) {
+		if len(s.ViewSorts[view]) == 0 {
+			out = append(out, fmt.Sprintf("%s: view %q offers no sort", s.Key, view))
+		}
+		for _, v := range s.ViewSorts[view] {
+			if !slices.Contains(values, v) {
+				out = append(out, fmt.Sprintf("%s: view %q offers %s, which the list does not", s.Key, view, v))
+			}
+		}
+	}
+	return out
+}

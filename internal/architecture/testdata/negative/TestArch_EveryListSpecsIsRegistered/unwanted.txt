@@ -1,0 +1,2 @@
+# crm's ListSpecs is called by the registry
+internal/crm/ports/listspecs.go:unregistered
