@@ -104,6 +104,7 @@ type DueEvent struct {
 	LeadID      crmlead.ID
 	AssignedTo  string
 	Responsible string
+	Type        Type
 	DueAt       time.Time
 	At          time.Time
 }

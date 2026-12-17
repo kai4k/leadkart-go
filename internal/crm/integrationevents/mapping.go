@@ -385,7 +385,7 @@ func FromDomainEvent(d any) (Event, error) {
 		}
 		return CrmReminderDueV1{
 			ReminderID: reminderID, TenantIDClaim: tenantID, LeadID: leadID, AssignedTo: assignedTo, Responsible: responsible,
-			DueAt: e.DueAt.UTC(), OccurredAtUTC: e.At.UTC(),
+			Type: e.Type.String(), DueAt: e.DueAt.UTC(), OccurredAtUTC: e.At.UTC(),
 		}, nil
 
 	default:

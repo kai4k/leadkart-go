@@ -128,7 +128,7 @@ func (e CrmReminderRescheduledV1) TenantID() uuid.UUID { return e.TenantIDClaim 
 
 // CrmReminderDueV1 — a pending reminder is due (within its notice lead): raised once per reminder per due time (a
 // reschedule re-arms it), for Notifications to tell the person to call. Responsible is the stand-in while the assignee
-// has left (ADR 0076 L4); zero otherwise.
+// has left (ADR 0076 L4); zero otherwise. Type is the reminder's kind (callback, mature_lead, manual): the notice names it.
 //
 // Wire alias: `crm.reminder_due.v1`.
 type CrmReminderDueV1 struct {
@@ -137,6 +137,7 @@ type CrmReminderDueV1 struct {
 	LeadID        uuid.UUID `json:"lead_id"`
 	AssignedTo    uuid.UUID `json:"assigned_to"`
 	Responsible   uuid.UUID `json:"responsible,omitzero"`
+	Type          string    `json:"type,omitempty"`
 	DueAt         time.Time `json:"due_at"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }

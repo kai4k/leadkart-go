@@ -20,3 +20,10 @@ type ActiveMemberChecker interface {
 type LeadConvertedRecipientResolver interface {
 	LeadConvertedRecipients(ctx context.Context, tenantID tenant.ID, leadID string, convertedBy membership.ID) ([]membership.ID, error)
 }
+
+// CompanyOffsetReader answers the company's civil-time offset from UTC in minutes (its business day), so a notice
+// names a time as the company's people read it. Notifications keeps no policy of its own; the composition root binds
+// it to the replica Orders keeps.
+type CompanyOffsetReader interface {
+	OffsetMinutes(ctx context.Context, tenantID tenant.ID) (int, error)
+}

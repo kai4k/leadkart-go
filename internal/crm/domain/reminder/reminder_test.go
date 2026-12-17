@@ -635,7 +635,7 @@ func TestReminder_DueNoticeIsRaisedOnceWithinTheLeadWindow(t *testing.T) {
 	}
 	evs := r.PullEvents()
 	ev, ok := evs[0].(reminder.DueEvent)
-	if len(evs) != 1 || !ok || ev.AssignedTo != testAssignee || !ev.DueAt.Equal(pinnedDueAt()) || ev.LeadID != testLeadID || ev.Responsible != "" {
+	if len(evs) != 1 || !ok || ev.AssignedTo != testAssignee || !ev.DueAt.Equal(pinnedDueAt()) || ev.LeadID != testLeadID || ev.Responsible != "" || ev.Type != reminder.TypeManual {
 		t.Fatalf("events %+v, want one DueEvent for the assignee at %v", evs, pinnedDueAt())
 	}
 	if r.MarkDueNotified(at.Add(time.Minute)) || len(r.PullEvents()) != 0 {

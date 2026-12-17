@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 	"github.com/google/uuid"
@@ -26,23 +27,46 @@ const (
 	HandlerLeadConverted = "notifications.subscribers.LeadConverted"
 )
 
-// dueTimeLayout writes a due time in the notice body ("18 Dec, 09:30").
+// dueTimeLayout writes a due time in the notice body ("18 Dec, 15:00"), in the company's own time.
 const dueTimeLayout = "2 Jan, 15:04"
+
+// followUpLabel names the kind of follow-up in the notice; an event without a kind reads as a plain follow-up.
+func followUpLabel(kind string) string {
+	switch kind {
+	case "callback":
+		return "Callback"
+	case "mature_lead":
+		return "Reorder follow-up"
+	default:
+		return "Follow-up"
+	}
+}
+
+// localDue writes the due time at the company's offset, with the offset named ("18 Dec, 15:00 (UTC+05:30)").
+func localDue(t time.Time, offsetMinutes int) string {
+	sign, abs := "+", offsetMinutes
+	if abs < 0 {
+		sign, abs = "-", -abs
+	}
+	zone := time.FixedZone("", offsetMinutes*60)
+	return fmt.Sprintf("%s (UTC%s%02d:%02d)", t.In(zone).Format(dueTimeLayout), sign, abs/60, abs%60)
+}
 
 // ReminderDueSubscriber tells the person a follow-up is due: the member the reminder reminds, or the stand-in while
 // they have left (crm.reminder_due.v1). A person who left, or an inactive member, is told nothing.
 type ReminderDueSubscriber struct {
 	create  command.CreateNotificationHandler
 	members command.ActiveMemberChecker
+	clock   command.CompanyOffsetReader
 	log     *slog.Logger
 }
 
-// NewReminderDueSubscriber wires the subscriber. members and log are required.
-func NewReminderDueSubscriber(create command.CreateNotificationHandler, members command.ActiveMemberChecker, log *slog.Logger) *ReminderDueSubscriber {
-	if members == nil || log == nil {
-		panic("subscribers: NewReminderDueSubscriber members and log required")
+// NewReminderDueSubscriber wires the subscriber. members, clock and log are required.
+func NewReminderDueSubscriber(create command.CreateNotificationHandler, members command.ActiveMemberChecker, clock command.CompanyOffsetReader, log *slog.Logger) *ReminderDueSubscriber {
+	if members == nil || clock == nil || log == nil {
+		panic("subscribers: NewReminderDueSubscriber members, clock and log required")
 	}
-	return &ReminderDueSubscriber{create: create, members: members, log: log}
+	return &ReminderDueSubscriber{create: create, members: members, clock: clock, log: log}
 }
 
 // Handle is the typed cqrs handler for crm.reminder_due.v1. The source id opens with the lead (the notice opens
@@ -62,12 +86,16 @@ func (h *ReminderDueSubscriber) Handle(ctx context.Context, evt *crmevents.CrmRe
 		return nil
 	}
 	lead := evt.LeadID.String()
+	offset, err := h.clock.OffsetMinutes(ctx, tid)
+	if err != nil {
+		return fmt.Errorf("notifications reminder-due: company time: %w", err)
+	}
 	_, err = h.create.Handle(ctx, command.CreateNotificationCommand{
 		TenantID:              tid,
 		RecipientMembershipID: membership.ID(recipient),
 		Category:              notification.CategoryReminder,
 		Title:                 "A follow-up is due",
-		Body:                  "Call back " + evt.DueAt.UTC().Format(dueTimeLayout) + " UTC.",
+		Body:                  followUpLabel(evt.Type) + " due " + localDue(evt.DueAt, offset) + ".",
 		SourceModule:          "crm",
 		SourceEntityType:      SourceReminder,
 		SourceEntityID:        fmt.Sprintf("%s:%s:%d", lead, evt.ReminderID, evt.DueAt.Unix()),

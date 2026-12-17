@@ -35,7 +35,7 @@ func newDueSub(repo *notificationtest.FakeRepository, active ...membership.ID) *
 	for _, a := range active {
 		m.active[a] = true
 	}
-	return subscribers.NewReminderDueSubscriber(newCreate(repo, func() time.Time { return alertNow }), m, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return subscribers.NewReminderDueSubscriber(newCreate(repo, func() time.Time { return alertNow }), m, fakeOffset{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 func due(tid, lead uuid.UUID, assigned, responsible membership.ID, at time.Time) *crmevents.CrmReminderDueV1 {
@@ -88,7 +88,7 @@ func TestReminderDue_OneNoticePerDueTimeWhateverIsDeliveredTwice(t *testing.T) {
 	m := membership.ID(ids.NewV7().String())
 	repo := notificationtest.NewFakeRepository()
 	clock := alertNow
-	sub := subscribers.NewReminderDueSubscriber(newCreate(repo, func() time.Time { return clock }), fakeMembers{active: map[membership.ID]bool{m: true}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sub := subscribers.NewReminderDueSubscriber(newCreate(repo, func() time.Time { return clock }), fakeMembers{active: map[membership.ID]bool{m: true}}, fakeOffset{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	first := due(tid, lead, m, "", alertNow)
 	require.NoError(t, sub.Handle(t.Context(), first))
 	require.NoError(t, sub.Handle(t.Context(), first))
@@ -123,4 +123,43 @@ func TestLeadConverted_TellsTheOwnerAndTheirManagerNotTheConverter(t *testing.T)
 		require.Equal(t, notification.CategoryLeadConverted, got[0].Category())
 	}
 	require.Empty(t, inbox(t, repo, tid, converter), "the converter knows already")
+}
+
+// fakeOffset is a company on India time (UTC+05:30) unless it is set.
+type fakeOffset struct{ minutes *int }
+
+func (f fakeOffset) OffsetMinutes(context.Context, tenant.ID) (int, error) {
+	if f.minutes != nil {
+		return *f.minutes, nil
+	}
+	return 330, nil
+}
+
+func TestReminderDue_TheNoticeNamesTheKindAndTheCompanysTime(t *testing.T) {
+	t.Parallel()
+	tid, lead := uuid.New(), uuid.New()
+	m := membership.ID(ids.NewV7().String())
+	at := time.Date(2026, 12, 18, 9, 30, 0, 0, time.UTC) // 15:00 in the company
+
+	for kind, want := range map[string]string{
+		"callback":    "Callback due 18 Dec, 15:00 (UTC+05:30).",
+		"mature_lead": "Reorder follow-up due 18 Dec, 15:00 (UTC+05:30).",
+		"manual":      "Follow-up due 18 Dec, 15:00 (UTC+05:30).",
+	} {
+		repo := notificationtest.NewFakeRepository()
+		require.NoError(t, newDueSub(repo, m).Handle(t.Context(), func() *crmevents.CrmReminderDueV1 {
+			evt := due(tid, lead, m, "", at)
+			evt.Type = kind
+			return evt
+		}()))
+		got := inbox(t, repo, tid, m)
+		require.Len(t, got, 1, kind)
+		require.Equal(t, want, got[0].Body(), kind)
+	}
+
+	west := -300 // a company west of UTC: the day before
+	repo := notificationtest.NewFakeRepository()
+	sub := subscribers.NewReminderDueSubscriber(newCreate(repo, func() time.Time { return alertNow }), fakeMembers{active: map[membership.ID]bool{m: true}}, fakeOffset{minutes: &west}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	require.NoError(t, sub.Handle(t.Context(), due(tid, lead, m, "", time.Date(2026, 12, 18, 2, 0, 0, 0, time.UTC))))
+	require.Equal(t, "Follow-up due 17 Dec, 21:00 (UTC-05:00).", inbox(t, repo, tid, m)[0].Body())
 }

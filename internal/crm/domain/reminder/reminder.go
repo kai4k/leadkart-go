@@ -521,7 +521,7 @@ func (r *Reminder) MarkDueNotified(now time.Time) bool {
 	r.dueNotifiedAt = now.UTC()
 	r.recordEvent(DueEvent{
 		ReminderID: r.id, TenantID: r.tenantID, LeadID: r.leadID,
-		AssignedTo: r.assignedToMembershipID, Responsible: r.responsibleMembershipID, DueAt: r.dueAt, At: now.UTC(),
+		AssignedTo: r.assignedToMembershipID, Responsible: r.responsibleMembershipID, Type: r.rtype, DueAt: r.dueAt, At: now.UTC(),
 	})
 	return true
 }
