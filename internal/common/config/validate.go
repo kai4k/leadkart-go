@@ -168,10 +168,8 @@ func sameSecret(lockoutRaw string, lockout []byte, jwtKey string) bool {
 }
 
 func validateShared(cfg AppConfig) error {
-	switch cfg.Env {
-	case EnvDevelopment, EnvTest, EnvStaging, EnvProduction:
-	default:
-		return fmt.Errorf("config: Env must be exactly one of %q, %q, %q or %q (got %q)", EnvDevelopment, EnvTest, EnvStaging, EnvProduction, cfg.Env)
+	if err := validateEnv(cfg.Env); err != nil {
+		return err
 	}
 	if strings.TrimSpace(cfg.Postgres.DSN) == "" {
 		return ErrMissingPostgres
@@ -431,4 +429,13 @@ func validateConnectionString(s, name string) error {
 		return fmt.Errorf("%w: %s contains a placeholder marker", ErrPlaceholderSecret, name)
 	}
 	return nil
+}
+
+// validateEnv refuses an Env outside the closed set (review sec1 M1), case-sensitive.
+func validateEnv(env string) error {
+	switch env {
+	case EnvDevelopment, EnvTest, EnvStaging, EnvProduction:
+		return nil
+	}
+	return fmt.Errorf("config: Env must be exactly one of %q, %q, %q or %q (got %q)", EnvDevelopment, EnvTest, EnvStaging, EnvProduction, env)
 }

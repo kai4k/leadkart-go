@@ -103,7 +103,7 @@ func TestFactor_NeverPrintsItsSecret(t *testing.T) {
 	}
 	for name, out := range outs {
 		for _, leak := range []string{string(testSecret), mfa.EncodeSecret(testSecret), hex.EncodeToString(testSecret),
-			string(sealed), hex.EncodeToString(sealed), hex.EncodeToString(hashed[0]), fmt.Sprint(hashed[0])} {
+			string(sealed), hex.EncodeToString(sealed), hex.EncodeToString(hashed[0]), fmt.Sprintf("%d", hashed[0])} {
 			if strings.Contains(out, leak) {
 				t.Errorf("%s prints the secret or a code: %s", name, out)
 			}

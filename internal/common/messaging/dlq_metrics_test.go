@@ -120,7 +120,7 @@ func sumOf(t *testing.T, reader *sdkmetric.ManualReader, name string, keys ...at
 				var parts []string
 				for _, k := range keys {
 					v, _ := dp.Attributes.Value(k)
-					parts = append(parts, v.Emit())
+					parts = append(parts, v.String())
 				}
 				got[strings.Join(parts, "|")] += dp.Value
 			}

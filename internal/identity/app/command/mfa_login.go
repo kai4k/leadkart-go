@@ -389,7 +389,7 @@ func (h LoginHandler) heldFactor(ctx context.Context, who person.ID) (*mfa.Facto
 	f, err := h.mfa.Factors.GetLive(ctx, who.String())
 	switch {
 	case errors.Is(err, mfa.ErrFactorNotFound):
-		return nil, nil
+		return nil, nil //nolint:nilnil // no factor held is not an error: callers read nil as none
 	case err != nil:
 		return nil, fmt.Errorf("mfa: read the factor: %w", err)
 	}

@@ -62,7 +62,7 @@ func remedyGaps(doc string, all []string, safe map[string]bool) []string {
 		title, body, _ := strings.Cut(p, "\n")
 		sections[strings.TrimSpace(title)] = body
 	}
-	hasCheck := func(body string) bool { return regexp.MustCompile("(?m)^- \\*\\*Check:\\*\\* ").MatchString(body) }
+	hasCheck := func(body string) bool { return regexp.MustCompile(`(?m)^- \*\*Check:\*\* `).MatchString(body) }
 	known := map[string]bool{}
 	for _, name := range all {
 		known[name] = true
