@@ -1,6 +1,7 @@
 package crmleadtest_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -8,6 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -93,4 +96,49 @@ func TestFakeListByPhones_TheOldestHolderOfEachPhone(t *testing.T) {
 	held, err := repo.ListByPhones(t.Context(), tid, []string{phone, "+919829054321", "", "+919000000000"})
 	require.NoError(t, err)
 	require.Equal(t, map[string]crmlead.ID{phone: older.ID()}, held, "another company's lead and unknown phones are not named")
+}
+
+func TestFakeUpdateByID_AFailedOrDeclinedUpdateChangesNothing(t *testing.T) {
+	t.Parallel()
+	repo := crmleadtest.NewFakeRepository()
+	tid := tenant.ID(uuid.NewString())
+	l, err := crmlead.New(newID(), tid, crmlead.Profile{ContactName: "Kept", PhoneE164: phone}, uuid.NewString(), at)
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(t.Context(), l))
+	boom := errors.New("boom")
+
+	require.ErrorIs(t, repo.UpdateByID(t.Context(), tid, l.ID(), func(c *crmlead.CrmLead) (bool, error) {
+		require.NoError(t, c.Lose(uuid.NewString(), "gone", at))
+		return true, boom
+	}), boom)
+	require.NoError(t, repo.UpdateByID(t.Context(), tid, l.ID(), func(c *crmlead.CrmLead) (bool, error) {
+		require.NoError(t, c.Lose(uuid.NewString(), "gone", at))
+		return false, nil
+	}))
+	got, err := repo.GetByID(t.Context(), tid, l.ID())
+	require.NoError(t, err)
+	require.NotEqual(t, crmlead.StageLost, got.Stage(), "neither attempt was stored")
+}
+
+func TestFakeListSorted_ServesTheSortAskedOrSaysItCannot(t *testing.T) {
+	t.Parallel()
+	repo := crmleadtest.NewFakeRepository()
+	tid := tenant.ID(uuid.NewString())
+	var created []string
+	for i := range 3 {
+		l, err := crmlead.New(newID(), tid, crmlead.Profile{ContactName: "L", PhoneE164: "+9198000000" + string(rune('1'+i)) + "0"}, uuid.NewString(), at.Add(time.Duration(i)*time.Hour))
+		require.NoError(t, err)
+		require.NoError(t, repo.Add(t.Context(), l))
+		created = append(created, l.ID().String())
+	}
+	asc, err := repo.ListSorted(t.Context(), tid, crmlead.ListFilter{}, listquery.Sort{Key: "created", Dir: listquery.Asc}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	var got []string
+	for _, it := range asc.Items {
+		got = append(got, it.Lead.ID().String())
+	}
+	require.Equal(t, created, got, "created:asc is oldest first")
+
+	_, err = repo.ListSorted(t.Context(), tid, crmlead.ListFilter{}, listquery.Sort{Key: "name", Dir: listquery.Asc}, pagination.Cursor{}, 10)
+	require.ErrorIs(t, err, crmleadtest.ErrSortNotFaked)
 }
