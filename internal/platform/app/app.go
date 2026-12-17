@@ -25,7 +25,11 @@ type Commands struct {
 	LogVerificationCall     command.LogVerificationCallHandler
 	VerifyUnverifiedContact command.VerifyUnverifiedContactHandler
 	RejectUnverifiedContact command.RejectUnverifiedContactHandler
-	PurchaseLead            command.PurchaseLeadHandler
+	RequestPurchase         command.RequestPurchaseHandler
+	RetryPurchase           command.RetryPurchaseHandler
+	ChargeAccount           command.ChargeAccountHandler
+	ConfirmPurchase         command.ConfirmPurchaseHandler
+	FailPurchase            command.FailPurchaseHandler
 	SetEntitlement          command.SetEntitlementHandler
 }
 
@@ -36,4 +40,5 @@ type Queries struct {
 	GetLeadAccount         query.GetLeadAccountHandler
 	ListEntitlements       query.ListEntitlementsHandler
 	GetEntitlement         query.GetEntitlementHandler
+	GetPurchase            query.GetPurchaseHandler
 }

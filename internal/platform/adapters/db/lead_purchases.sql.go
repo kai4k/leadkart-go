@@ -11,6 +11,53 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getLeadPurchase = `-- name: GetLeadPurchase :one
+SELECT id, lead_id, tenant_id, created_by_membership_id, state, pricing_mode, list_price_paisa, amount_paisa,
+       failure_code, assign_to_membership_id, confirm_in_crm, purchased_at, confirmed_at, failed_at
+FROM   platform.lead_purchases
+WHERE  id = $1
+`
+
+type GetLeadPurchaseRow struct {
+	ID                    pgtype.UUID
+	LeadID                pgtype.UUID
+	TenantID              pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+	State                 string
+	PricingMode           *string
+	ListPricePaisa        int64
+	AmountPaisa           *int64
+	FailureCode           string
+	AssignToMembershipID  pgtype.UUID
+	ConfirmInCrm          bool
+	PurchasedAt           pgtype.Timestamptz
+	ConfirmedAt           pgtype.Timestamptz
+	FailedAt              pgtype.Timestamptz
+}
+
+// One purchase by id, read in a company's scope: RLS shows a company its own purchase rows and no other's.
+func (q *Queries) GetLeadPurchase(ctx context.Context, id pgtype.UUID) (GetLeadPurchaseRow, error) {
+	row := q.db.QueryRow(ctx, getLeadPurchase, id)
+	var i GetLeadPurchaseRow
+	err := row.Scan(
+		&i.ID,
+		&i.LeadID,
+		&i.TenantID,
+		&i.CreatedByMembershipID,
+		&i.State,
+		&i.PricingMode,
+		&i.ListPricePaisa,
+		&i.AmountPaisa,
+		&i.FailureCode,
+		&i.AssignToMembershipID,
+		&i.ConfirmInCrm,
+		&i.PurchasedAt,
+		&i.ConfirmedAt,
+		&i.FailedAt,
+	)
+	return i, err
+}
+
 const getLeadTier = `-- name: GetLeadTier :one
 SELECT code, default_sale_limit, base_price_paisa
 FROM   platform.lead_tiers

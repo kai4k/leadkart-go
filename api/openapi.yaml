@@ -3855,36 +3855,99 @@ paths:
   /api/v1/marketplace/purchases:
     post:
       tags: [Marketplace]
-      summary: Buy a marketplace lead
+      summary: Request to buy a marketplace lead
       description: |
         Requires `marketplace.leads.purchase`. Refuses an operator scope (`tenant_scope_not_supported`)
-        and an impersonation session (`impersonation_not_allowed`). Debits 1 credit from the caller's
-        tenant lead-credit balance and transfers the lead to the tenant's CRM (via the LeadPurchasedV1
-        event consumed by CRM). The body names the lead; the price is computed server-side.
+        and an impersonation session (`impersonation_not_allowed`). The purchase is a saga (ADR 0086): the
+        request takes a slot on the lead and answers `201` with the purchase `pending`; the company's lead
+        account then charges it (free under the allowance) or declines it, and the lead confirms or fails the
+        purchase. Poll `GET /api/v1/marketplace/purchases/{purchaseId}` for the answer; a confirmed purchase
+        transfers the lead to the company's CRM (LeadPurchasedV1). A decline is final: the account's refusal
+        stands even if staff raise the allowance later. `201` answers the purchase as the GET does when the
+        caller may read it, else `{id}` only. An early refusal (allowance, daily cap, ended entitlement, paid
+        mode, already bought, sold out) answers 409 and writes nothing. The price is computed server-side.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/PurchaseLeadRequest' }
+            schema: { $ref: '#/components/schemas/RequestPurchaseBody' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '201':
-          description: Purchased
+          description: Requested; the purchase is pending
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PurchaseLeadResponse' }
+              schema: { $ref: '#/components/schemas/PurchaseDto' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeNotSupported' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "Lead sold out or already bought, or the company may not buy now (error: allowance_exhausted, daily_cap_reached, entitlement_ended, paid_mode_unavailable)"
+          description: "Lead sold out, already bought or a purchase of it is pending, or the company may not buy now (error: lead_sold_out, lead_already_purchased, purchase_pending, allowance_exhausted, daily_cap_reached, entitlement_ended, paid_mode_unavailable)"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { $ref: '#/components/responses/ValidationError' }
         '400': { $ref: '#/components/responses/BadRequest' }
+
+  /api/v1/marketplace/purchases/{purchaseId}:
+    get:
+      tags: [Marketplace]
+      summary: Get a lead purchase
+      description: |
+        Requires `marketplace.purchases.read` (the company's purchases) or `marketplace.leads.purchase` (the caller's
+        own purchases only). A purchase that is not the caller's company's, or not the caller's own without the read
+        permission, is 404. `stalled` is true when the purchase has been pending past the saga's stall window.
+      parameters:
+        - name: purchaseId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/marketplace/purchases/{purchaseId}/retry:
+    post:
+      tags: [Marketplace]
+      summary: Try a pending lead purchase again
+      description: |
+        Requires `marketplace.leads.purchase`; reads follow `GET /api/v1/marketplace/purchases/{purchaseId}`. Refuses an
+        operator scope (`tenant_scope_not_supported`) and an impersonation session (`impersonation_not_allowed`).
+        Re-sends the purchase's request by its id, for a purchase that is `stalled` (ADR 0086 section 5). It takes no new
+        slot and is safe to repeat: the company's account answers a purchase once, so nothing is charged twice. Answers
+        the purchase as the GET does. A purchase already confirmed or failed is 409 `not_pending`.
+      parameters:
+        - name: purchaseId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/XCommandId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The purchase, as the GET answers it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeNotSupported' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "The purchase is already answered (error: not_pending)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   /api/v1/lead-wallet:
     get:
@@ -14517,18 +14580,31 @@ components:
         has_more:    { type: boolean }
         next_cursor: { type: string }
 
-    PurchaseLeadRequest:
+    RequestPurchaseBody:
       type: object
       required: [lead_id]
       properties:
-        lead_id: { type: string, format: uuid, description: The lead to buy. The price is computed server-side. }
+        lead_id:                  { type: string, format: uuid, description: The lead to buy. The price is computed server-side. }
+        assign_to_membership_id:  { type: string, format: uuid, description: Who in the company the lead is assigned to once confirmed. }
+        confirm_in_crm:           { type: boolean, description: Whether the lead lands confirmed in the company's CRM. }
 
-    PurchaseLeadResponse:
+    PurchaseDto:
       type: object
-      required: [purchase_id, platform_lead_id]
+      required: [id, platform_lead_id, state, list_price_paisa, amount_paisa, confirm_in_crm, requested_at, confirmed_at, failed_at, stalled]
       properties:
-        purchase_id:      { type: string, format: uuid, description: 'Correlation ID also carried on LeadPurchasedV1' }
-        platform_lead_id: { type: string, format: uuid }
+        id:                       { type: string, format: uuid, description: 'Also the correlation id carried on the purchase events.' }
+        platform_lead_id:         { type: string, format: uuid }
+        state:                    { type: string, enum: [pending, confirmed, failed] }
+        pricing_mode:             { type: string, enum: [paid, complimentary, allowance], description: Present once the account charged the purchase. }
+        list_price_paisa:         { type: integer, format: int64, description: The price at the moment of the request. }
+        amount_paisa:             { type: integer, format: int64, nullable: true, description: "Null until charged; 0 under a free allowance." }
+        failure_code:             { type: string, description: "Why a failed purchase was refused: the account's code, for example allowance_exhausted." }
+        assign_to_membership_id:  { type: string, format: uuid }
+        confirm_in_crm:           { type: boolean }
+        requested_at:             { type: string, format: date-time }
+        confirmed_at:             { type: string, format: date-time, nullable: true }
+        failed_at:                { type: string, format: date-time, nullable: true }
+        stalled:                  { type: boolean, description: Derived on read; true when the purchase has been pending past the stall window (see the lead purchase runbook). }
 
     LeadWalletResponse:
       type: object

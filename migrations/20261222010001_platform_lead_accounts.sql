@@ -7,9 +7,10 @@
 -- enter the company's scope. allowance_used counts every purchase the allowance took; used_on / used_today count the
 -- purchases of one IST business day for the daily cap.
 --
--- platform.lead_account_entries: the account's append-only ledger, one row per (purchase_id, kind); the unique key is
--- how a redelivered charge is a no-op. The application role holds SELECT and INSERT only (pg.TablePrivilegeExceptions).
--- The kinds are exactly the two the pilot writes; the gateway adds its own when it exists.
+-- platform.lead_account_entries: the account's append-only ledger, one row per purchase_id (the account's final answer: a
+-- charge, or a declined entry with the refusal's code, amount 0 and the balance and allowance as they were); the unique key is
+-- how a redelivered request is a no-op however the entitlement has changed since. The application role holds SELECT and INSERT only (pg.TablePrivilegeExceptions).
+-- The kinds are the three the pilot writes; the gateway adds its own when it exists.
 --
 -- platform.lead_credits is dropped: no top-up route is left and credits are retired. Pre-launch: no backfill, dev
 -- databases are recreated.
@@ -72,14 +73,16 @@ COMMENT ON TABLE platform.lead_accounts IS
 CREATE TABLE IF NOT EXISTS platform.lead_account_entries (
     id                   uuid        PRIMARY KEY,
     tenant_id            uuid        NOT NULL,
-    kind                 text        NOT NULL CHECK (kind IN ('complimentary_use', 'charge')),
+    kind                 text        NOT NULL CHECK (kind IN ('complimentary_use', 'charge', 'declined')),
     purchase_id          uuid        NOT NULL,
     amount_paisa         bigint      NOT NULL CHECK (amount_paisa >= 0),
     list_price_paisa     bigint      NOT NULL CHECK (list_price_paisa >= 0),
     balance_after_paisa  bigint      NOT NULL CHECK (balance_after_paisa >= 0),
     allowance_used_after integer     NOT NULL CHECK (allowance_used_after >= 0),
     at                   timestamptz NOT NULL,
-    CONSTRAINT lead_account_entries_one_per_purchase_kind UNIQUE (purchase_id, kind)
+    code                 varchar(64) NOT NULL DEFAULT '',
+    CONSTRAINT lead_account_entries_one_answer_per_purchase UNIQUE (purchase_id),
+    CONSTRAINT lead_account_entries_declined_has_code CHECK ((kind = 'declined') = (code <> ''))
 );
 
 CREATE INDEX IF NOT EXISTS idx_lae_tenant_at ON platform.lead_account_entries (tenant_id, at DESC, id DESC);
@@ -104,7 +107,7 @@ END
 $$;
 
 COMMENT ON TABLE platform.lead_account_entries IS
-    'The lead account''s append-only ledger, one row per (purchase_id, kind): a redelivered charge finds its row and is a no-op. SELECT and INSERT only.';
+    'The lead account''s append-only ledger, one row per purchase_id: the account''s final answer, so a redelivered request finds its row and is a no-op. SELECT and INSERT only.';
 
 DROP TABLE IF EXISTS platform.lead_credits CASCADE;
 

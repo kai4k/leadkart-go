@@ -197,3 +197,50 @@ func TestRename_KeepsSlug(t *testing.T) {
 		t.Fatalf("name %q slug %q", a.CompanyName(), a.CompanySlug())
 	}
 }
+
+func TestAnswer_ChargesWithinTheAllowance(t *testing.T) {
+	t.Parallel()
+	a := newAccount(t)
+	complimentary(t, a, intp(1), nil, nil)
+	ans, err := a.Answer(uuid.NewString(), 50000, noon)
+	if err != nil || ans.Declined() || ans.Charge.Mode != leadaccount.ModeComplimentary {
+		t.Fatalf("answer = %+v, %v; want a complimentary charge", ans, err)
+	}
+	if es := a.PullEntries(); len(es) != 1 || es[0].Kind != leadaccount.EntryComplimentaryUse {
+		t.Fatalf("entries = %+v, want one complimentary use", es)
+	}
+}
+
+func TestAnswer_DeclineIsRecordedInTheLedgerAndChangesNothingElse(t *testing.T) {
+	t.Parallel()
+	a := newAccount(t)
+	complimentary(t, a, intp(1), nil, nil)
+	if _, err := charge(t, a, noon); err != nil {
+		t.Fatal(err)
+	}
+	a.PullEntries()
+	purchase := uuid.NewString()
+	ans, err := a.Answer(purchase, 50000, noon)
+	if err != nil || !ans.Declined() || ans.DeclinedCode != "allowance_exhausted" {
+		t.Fatalf("answer = %+v, %v; want a decline allowance_exhausted", ans, err)
+	}
+	es := a.PullEntries()
+	if len(es) != 1 || es[0].Kind != leadaccount.EntryDeclined || es[0].Code != "allowance_exhausted" || es[0].PurchaseID != purchase ||
+		es[0].AmountPaisa != 0 || es[0].ListPricePaisa != 50000 {
+		t.Fatalf("entries = %+v, want one declined entry of 0 paisa with the code", es)
+	}
+	if a.AllowanceUsed() != 1 || a.BalancePaisa() != 0 || es[0].AllowanceUsedAfter != 1 || es[0].BalanceAfterPaisa != 0 {
+		t.Error("a decline leaves the balance and the allowance as they were")
+	}
+}
+
+func TestAnswer_AMalformedPurchaseIsAnErrorNotADecline(t *testing.T) {
+	t.Parallel()
+	a := newAccount(t)
+	if _, err := a.Answer("not-a-uuid", 1, noon); !errors.Is(err, leadaccount.ErrInvalid) {
+		t.Fatalf("got %v, want ErrInvalid", err)
+	}
+	if len(a.PullEntries()) != 0 {
+		t.Error("nothing is recorded for a malformed request")
+	}
+}

@@ -1402,7 +1402,7 @@ type PlatformLeadAccount struct {
 	CompanyNameKey           *string
 }
 
-// The lead account's append-only ledger, one row per (purchase_id, kind): a redelivered charge finds its row and is a no-op. SELECT and INSERT only.
+// The lead account's append-only ledger, one row per purchase_id: the account's final answer, so a redelivered request finds its row and is a no-op. SELECT and INSERT only.
 type PlatformLeadAccountEntry struct {
 	ID                 pgtype.UUID
 	TenantID           pgtype.UUID
@@ -1413,6 +1413,7 @@ type PlatformLeadAccountEntry struct {
 	BalanceAfterPaisa  int64
 	AllowanceUsedAfter int32
 	At                 pgtype.Timestamptz
+	Code               string
 }
 
 // One row per (lead, buyer tenant). amount_paisa = price this buyer paid (snapshot). UNIQUE(lead_id, tenant_id) blocks a double-buy. Per ADR 0065.

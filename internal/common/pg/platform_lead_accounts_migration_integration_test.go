@@ -13,7 +13,7 @@ import (
 )
 
 // A company's lead account is never deleted and its ledger is append-only: the application role may insert an entry
-// once per (purchase, kind), and may neither update nor delete one (ADR 0071; marketplace saga plan, Task 3).
+// once per purchase, and may neither update nor delete one (ADR 0071; marketplace saga plan, Task 3).
 func TestMigration_LeadAccountEntriesAreAppendOnly(t *testing.T) {
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
@@ -41,7 +41,7 @@ func TestMigration_LeadAccountEntriesAreAppendOnly(t *testing.T) {
 	}
 
 	_, err = conn.Exec(ctx, insertEntry, uuid.NewString(), tenant, purchase)
-	requireRefused(t, "a second entry for the same purchase and kind", err, "23505", "lead_account_entries_one_per_purchase_kind")
+	requireRefused(t, "a second entry for the same purchase", err, "23505", "lead_account_entries_one_answer_per_purchase")
 
 	for name, stmt := range map[string]string{
 		"updating an entry":   `UPDATE platform.lead_account_entries SET amount_paisa = 1`,

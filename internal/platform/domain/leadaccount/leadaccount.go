@@ -4,7 +4,7 @@
 // them together (ADR 0059, ADR 0065 amendment).
 //
 // A purchase is a saga between the platform lead (it holds the sale limit) and this account: the account takes the
-// allowance or declines, in its own transaction. Every charge appends one ledger entry per (purchase, kind), which is
+// allowance or declines, in its own transaction. Every answer (a charge or a decline) appends one ledger entry per purchase, which is
 // how a redelivered charge is a no-op. Money is integer paisa, never float.
 package leadaccount
 
@@ -228,4 +228,35 @@ func (a *LeadAccount) PullEvents() []Event {
 	out := a.events
 	a.events = nil
 	return out
+}
+
+// Answer is the account's final answer to a purchase request: the charge it took, or the code of the refusal it
+// recorded.
+type Answer struct {
+	Charge       Charge
+	DeclinedCode string
+}
+
+// Declined reports whether the account refused the purchase.
+func (a Answer) Declined() bool { return a.DeclinedCode != "" }
+
+// Answer answers a purchase request once and for all: it charges the purchase, or, when the entitlement refuses, appends
+// a declined ledger entry (amount 0, the refusal's code, balance and allowance as they were) and answers the decline. The
+// answer is the entry: the ledger holds at most one per purchase, so the repository turns a second answer into
+// [ErrEntryExists] and writes nothing, however the entitlement has changed since. A malformed request is an error, not
+// an answer.
+func (a *LeadAccount) Answer(purchaseID string, listPricePaisa int64, now time.Time) (Answer, error) {
+	c, err := a.Charge(purchaseID, listPricePaisa, now)
+	if err == nil {
+		return Answer{Charge: c}, nil
+	}
+	code := CodeOf(err)
+	if code == "" {
+		return Answer{}, err
+	}
+	a.entries = append(a.entries, Entry{
+		TenantID: a.tenantID, Kind: EntryDeclined, PurchaseID: purchaseID, AmountPaisa: 0, ListPricePaisa: listPricePaisa,
+		BalanceAfterPaisa: a.balancePaisa, AllowanceUsedAfter: a.allowanceUsed, At: now, Code: code,
+	})
+	return Answer{DeclinedCode: code}, nil
 }

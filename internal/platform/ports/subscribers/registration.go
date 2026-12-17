@@ -16,13 +16,16 @@ import (
 // EventProcessor (identity.* → identity.events), so this no longer takes a
 // topic string. The composition root registers each handler via
 // messaging.Router.AddCqrsHandler.
-func Handlers(ingest *TenantRegisteredIngestor, rename *TenantProfileUpdatedIngestor) []cqrs.EventHandler {
+func Handlers(ingest *TenantRegisteredIngestor, rename *TenantProfileUpdatedIngestor, purchases *PurchaseSagaSubscriber) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
 	if ingest != nil {
 		handlers = append(handlers, cqrs.NewEventHandler(HandlerInitialiseLeadAccount, ingest.Handle))
 	}
 	if rename != nil {
 		handlers = append(handlers, cqrs.NewEventHandler(HandlerRenameLeadAccount, rename.Handle))
+	}
+	if purchases != nil {
+		handlers = append(handlers, purchases.Handlers()...)
 	}
 	return handlers
 }

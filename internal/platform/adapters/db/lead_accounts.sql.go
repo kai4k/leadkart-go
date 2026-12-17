@@ -175,11 +175,11 @@ func (q *Queries) InsertLeadAccount(ctx context.Context, arg InsertLeadAccountPa
 
 const insertLeadAccountEntry = `-- name: InsertLeadAccountEntry :execrows
 INSERT INTO platform.lead_account_entries (
-    id, tenant_id, kind, purchase_id, amount_paisa, list_price_paisa, balance_after_paisa, allowance_used_after, at
+    id, tenant_id, kind, purchase_id, amount_paisa, list_price_paisa, balance_after_paisa, allowance_used_after, at, code
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
-ON CONFLICT (purchase_id, kind) DO NOTHING
+ON CONFLICT (purchase_id) DO NOTHING
 `
 
 type InsertLeadAccountEntryParams struct {
@@ -192,9 +192,11 @@ type InsertLeadAccountEntryParams struct {
 	BalanceAfterPaisa  int64
 	AllowanceUsedAfter int32
 	At                 pgtype.Timestamptz
+	Code               string
 }
 
-// One ledger row per (purchase_id, kind). 0 rows means the charge ran before: the repository answers
+// One ledger row per purchase_id: the account's final answer. 0 rows means the purchase was answered before (charged or
+// declined, whatever the entitlement says now): the repository answers
 // ErrEntryExists and writes nothing else (the conflict does not abort the transaction).
 func (q *Queries) InsertLeadAccountEntry(ctx context.Context, arg InsertLeadAccountEntryParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertLeadAccountEntry,
@@ -207,6 +209,7 @@ func (q *Queries) InsertLeadAccountEntry(ctx context.Context, arg InsertLeadAcco
 		arg.BalanceAfterPaisa,
 		arg.AllowanceUsedAfter,
 		arg.At,
+		arg.Code,
 	)
 	if err != nil {
 		return 0, err

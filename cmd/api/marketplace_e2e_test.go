@@ -50,7 +50,7 @@ func TestE2E_Marketplace_PurchaseRefusesOperatorScope(t *testing.T) {
 	b := f.id.registerAndLogin(t, "mkscope")
 	op := f.id.mintPlatformTokenWith(t, []string{permission.IdentityPermissions.Marketplace.Leads.Browse, permission.IdentityPermissions.Marketplace.Leads.Purchase}, true)
 	r := f.id.doWithHeaders(t, http.MethodPost, "/api/v1/marketplace/purchases", op,
-		platformports.PurchaseLeadRequest{LeadID: unknownTenantID}, scopeHdr(b.TenantID))
+		platformports.RequestPurchaseBody{LeadID: unknownTenantID}, scopeHdr(b.TenantID))
 	if r.status != http.StatusForbidden || decodeErrorCode(t, r.body) != "tenant_scope_not_supported" {
 		t.Fatalf("purchase under scope: %d %s", r.status, r.body)
 	}
@@ -62,7 +62,7 @@ func TestE2E_Marketplace_PurchaseRefusedWhileImpersonating(t *testing.T) {
 	target := f.registerAndLogin(t, "mkimp")
 	_, sess := f.openImpersonation(t, target.TenantID)
 	f.requireImpersonationRefused(t, "marketplace purchase", http.MethodPost, "/api/v1/marketplace/purchases", sess.AccessToken,
-		platformports.PurchaseLeadRequest{LeadID: unknownTenantID})
+		platformports.RequestPurchaseBody{LeadID: unknownTenantID})
 }
 
 // TestE2E_Marketplace_BrowseUnderOperatorScopeIsARead: an operator's X-Tenant-Id reads the scoped

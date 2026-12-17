@@ -1,7 +1,7 @@
 // Package leadaccounttest provides the in-memory FakeRepository implementing [leadaccount.Repository], for
 // app-layer tests that need a working lead-account store without Postgres. It is a faithful implementation, not a
 // mock: UpdateByID hands the closure a fresh copy, writes it only on (true, nil), appends its entries with the
-// ledger's (purchase, kind) uniqueness ([leadaccount.ErrEntryExists] writes nothing) and drains events.
+// ledger's one-answer-per-purchase uniqueness ([leadaccount.ErrEntryExists] writes nothing) and drains events.
 //
 // Single-test-owner: construct one per test; no internal sync (a domain-co-located package must stay
 // goroutine-free, TestArch_NoGoroutinesInDomain).
@@ -13,10 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 )
 
-type entryKey struct {
-	purchase string
-	kind     leadaccount.EntryKind
-}
+type entryKey = string // the purchase: the ledger holds one answer per purchase
 
 // FakeRepository is the in-memory [leadaccount.Repository].
 type FakeRepository struct {
@@ -81,12 +78,12 @@ func (r *FakeRepository) UpdateByID(_ context.Context, id leadaccount.TenantID, 
 	}
 	entries := a.PullEntries()
 	for _, e := range entries {
-		if _, dup := r.seen[entryKey{e.PurchaseID, e.Kind}]; dup {
+		if _, dup := r.seen[e.PurchaseID]; dup {
 			return leadaccount.ErrEntryExists
 		}
 	}
 	for _, e := range entries {
-		r.seen[entryKey{e.PurchaseID, e.Kind}] = struct{}{}
+		r.seen[e.PurchaseID] = struct{}{}
 		r.Entries = append(r.Entries, e)
 	}
 	r.Store[id] = snapshotOf(a)

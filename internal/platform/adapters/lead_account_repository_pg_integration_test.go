@@ -6,7 +6,7 @@
 // arch-test:raw-sql-justified — the RLS test reads the account table as a company would, bypassing the repository,
 //   to count the rows its scope shows.
 //
-// SQL-contract coverage (ADR 0062): the ledger's one entry per (purchase, kind), the account row's RLS (a company
+// SQL-contract coverage (ADR 0062): the ledger's one answer per purchase, the account row's RLS (a company
 // reads its own row only) and the write path through the unit of work. Domain rules live in the leadaccount tests.
 
 package adapters_test
@@ -127,3 +127,50 @@ func TestLeadAccountRepository_TenantReadsOwnRowOnly(t *testing.T) {
 		t.Errorf("company %s sees %v, want only its own row", a, seen)
 	}
 }
+
+// TestLeadAccountRepository_DeclineIsTheFinalAnswer: a refusal is written to the ledger like a charge (kind declined,
+// amount 0, the code), and a redelivered request after staff raised the allowance finds it: ErrEntryExists, nothing
+// charged, the allowance as it was.
+func TestLeadAccountRepository_DeclineIsTheFinalAnswer(t *testing.T) {
+	repo := adapters.NewLeadAccountRepository(platformPool(t), pg.NewTransactor(platformPool(t)))
+	tenant := leadaccount.TenantID(ids.NewV7().String())
+	now := time.Now().UTC() // arch-test:wall-clock — integration fixture; no assertion pins it
+	seedComplimentaryAccount(t, repo, tenant, 1, now)
+	// the first purchase takes the one unit, the second is declined
+	if err := repo.UpdateByID(t.Context(), tenant, func(a *leadaccount.LeadAccount) (bool, error) {
+		_, err := a.Answer(ids.NewV7().String(), 50000, now)
+		return err == nil, err
+	}); err != nil {
+		t.Fatalf("first answer: %v", err)
+	}
+	declined := ids.NewV7().String()
+	answer := func(a *leadaccount.LeadAccount) (bool, error) {
+		_, err := a.Answer(declined, 50000, now)
+		return err == nil, err
+	}
+	if err := repo.UpdateByID(t.Context(), tenant, answer); err != nil {
+		t.Fatalf("decline: %v", err)
+	}
+	// staff raise the allowance, the same request is redelivered
+	e, err := leadaccount.NewEntitlement(leadaccount.ModeComplimentary, intPtr(10), nil, nil, leadaccount.BusinessDay(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpdateByID(t.Context(), tenant, func(a *leadaccount.LeadAccount) (bool, error) {
+		return true, a.ChangeEntitlement(e, ids.NewV7().String(), "raised", now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpdateByID(t.Context(), tenant, answer); !errors.Is(err, leadaccount.ErrEntryExists) {
+		t.Fatalf("redelivered request: got %v, want ErrEntryExists", err)
+	}
+	a, err := repo.GetByTenant(t.Context(), tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.AllowanceUsed() != 1 {
+		t.Errorf("allowance used = %d, want 1 (the redelivery must not charge)", a.AllowanceUsed())
+	}
+}
+
+func intPtr(n int) *int { return &n }

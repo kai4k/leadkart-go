@@ -47,14 +47,15 @@ SET    company_name                 = sqlc.arg(company_name),
 WHERE  tenant_id = sqlc.arg(tenant_id);
 
 -- name: InsertLeadAccountEntry :execrows
--- One ledger row per (purchase_id, kind). 0 rows means the charge ran before: the repository answers
+-- One ledger row per purchase_id: the account's final answer. 0 rows means the purchase was answered before (charged or
+-- declined, whatever the entitlement says now): the repository answers
 -- ErrEntryExists and writes nothing else (the conflict does not abort the transaction).
 INSERT INTO platform.lead_account_entries (
-    id, tenant_id, kind, purchase_id, amount_paisa, list_price_paisa, balance_after_paisa, allowance_used_after, at
+    id, tenant_id, kind, purchase_id, amount_paisa, list_price_paisa, balance_after_paisa, allowance_used_after, at, code
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
-ON CONFLICT (purchase_id, kind) DO NOTHING;
+ON CONFLICT (purchase_id) DO NOTHING;
 
 -- Staff's list of company entitlements (ADR 00NN, list sort and filter): one statement per offered sort, each walking
 -- its own index, every one bound by a keyset (the first page included). modes (NULL = off) and the company-name range

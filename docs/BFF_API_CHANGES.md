@@ -1450,6 +1450,20 @@ Lead account (Task 3, D1): a company holds a wallet in paisa and a free allowanc
 
 A refused body is 422 `validation_failed` with `errors[field] = [rule]` (the shared field refusal, not a code of its own): `mode` `invalid`; `allowance_total` and `daily_cap` `out_of_range` (1 to 1,000,000); `ends_on` `in_the_past` (or `invalid` when not `YYYY-MM-DD`); `reason` `required` or `too_long` (1 to 500 characters); a paid company with an allowance, end date or daily cap is `not_allowed` on that field. This replaces the plan's `invalid_entitlement` and `reason_required` codes (Go ruling 4: a body field at fault uses the one input refusal). What the allowance already took stays counted when staff lower the total.
 
+## 5aj. Buying a lead is a saga (Task 6; branch `feat/w2-marketplace`, 2026-12-18)
+
+`POST /marketplace/purchases` no longer answers a finished purchase. It takes a slot on the lead and answers `201` with the purchase **pending**; the company's account then charges it (or declines it) and the lead confirms (or fails) it, in the worker. Poll the purchase until `state` is `confirmed` or `failed`. Body: `{lead_id, assign_to_membership_id?, confirm_in_crm?}`. The old `{purchase_id, platform_lead_id}` answer is gone.
+
+| Route | Gate | Answer |
+| --- | --- | --- |
+| `POST /marketplace/purchases` | `marketplace.leads.purchase`; refuses an operator scope and an impersonation session | `201` with `PurchaseDto` when the caller may read purchases (`marketplace.purchases.read`, or their own), else `201 {id}`. 409 `allowance_exhausted`, `daily_cap_reached`, `entitlement_ended`, `paid_mode_unavailable`, `lead_sold_out`, `lead_already_purchased`, `purchase_pending` (nothing is written); 404 `lead_not_found` (an unlisted lead too) |
+| `GET /marketplace/purchases/{purchaseId}` | `marketplace.purchases.read` (the company's purchases) or `marketplace.leads.purchase` (own only) | `PurchaseDto`; 404 `purchase_not_found` for another company's, or another member's without the read permission |
+| `POST /marketplace/purchases/{purchaseId}/retry` | `marketplace.leads.purchase`; refuses an operator scope and an impersonation session | `200` `PurchaseDto`; 409 `not_pending` once answered. "Try again" for a `stalled` purchase; safe to repeat |
+
+`PurchaseDto` is `{id, platform_lead_id, state: pending|confirmed|failed, pricing_mode?, list_price_paisa, amount_paisa|null, failure_code?, assign_to_membership_id?, confirm_in_crm, requested_at, confirmed_at|null, failed_at|null, stalled}`. `amount_paisa` is null until charged and 0 under a free allowance. `stalled` is derived on read (pending 5 minutes or more). A purchase the account **declined** ends `failed` with `failure_code` (for example `allowance_exhausted`): the refusal is final, and the slot returns to the lead. The company buys again with a new request.
+
+A pending purchase holds a slot and counts in the lead's purchase count and price; the buyer's own pending purchase keeps the lead visible to them. Statements and wallet summaries leave `declined` ledger entries out (Task 8).
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

@@ -113,19 +113,32 @@ type BrowseMarketplaceResponse struct {
 	NextCursor string               `json:"next_cursor,omitzero"`
 }
 
-// PurchaseLeadRequest is the purchase body: the lead to buy. The price is computed
-// server-side at purchase time (ADR 0065 dynamic pricing) — the client does
-// not propose an amount.
-type PurchaseLeadRequest struct {
-	LeadID string `json:"lead_id"`
+// RequestPurchaseBody is the purchase request: the lead to buy and what the buyer wants done with it once it is theirs.
+// The price is the lead's (ADR 0065 dynamic pricing); the client proposes no amount.
+type RequestPurchaseBody struct {
+	LeadID               string `json:"lead_id"`
+	AssignToMembershipID string `json:"assign_to_membership_id,omitzero"`
+	ConfirmInCrm         bool   `json:"confirm_in_crm,omitzero"`
 }
 
-// PurchaseLeadResponse — 201 body. AmountPaisa is the computed price the buyer
-// was charged (snapshotted on the lead_purchases row).
-type PurchaseLeadResponse struct {
-	PurchaseID     string `json:"purchase_id"`
-	PlatformLeadID string `json:"platform_lead_id"`
-	AmountPaisa    int64  `json:"amount_paisa"`
+// PurchaseDto is a purchase as its buyer reads it (the purchase saga, ADR 0086). state is pending, confirmed or
+// failed; amount_paisa is null until the account charged it (0 under a free allowance); failure_code says why a failed
+// purchase was refused (the account's code, for example allowance_exhausted); stalled is derived on read: pending for
+// at least the stall bound.
+type PurchaseDto struct {
+	ID                   string     `json:"id"`
+	PlatformLeadID       string     `json:"platform_lead_id"`
+	State                string     `json:"state"`
+	PricingMode          string     `json:"pricing_mode,omitzero"`
+	ListPricePaisa       int64      `json:"list_price_paisa"`
+	AmountPaisa          *int64     `json:"amount_paisa"`
+	FailureCode          string     `json:"failure_code,omitzero"`
+	AssignToMembershipID string     `json:"assign_to_membership_id,omitzero"`
+	ConfirmInCrm         bool       `json:"confirm_in_crm"`
+	RequestedAt          time.Time  `json:"requested_at"`
+	ConfirmedAt          *time.Time `json:"confirmed_at"`
+	FailedAt             *time.Time `json:"failed_at"`
+	Stalled              bool       `json:"stalled"`
 }
 
 // ----- Lead wallet ----------------------------------------------------------

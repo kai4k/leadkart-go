@@ -90,7 +90,7 @@ func (r *LeadAccountRepository) Add(ctx context.Context, a *leadaccount.LeadAcco
 }
 
 // UpdateByID locks the company's account (FOR UPDATE), runs updateFn and stores the result. The ledger
-// entries go in first: an entry already recorded for its (purchase, kind) is [leadaccount.ErrEntryExists] and
+// entries go in first: a purchase the ledger already answered is [leadaccount.ErrEntryExists] and
 // nothing is written, the account row included (ON CONFLICT DO NOTHING does not abort the transaction).
 func (r *LeadAccountRepository) UpdateByID(
 	ctx context.Context, id leadaccount.TenantID, updateFn func(*leadaccount.LeadAccount) (bool, error),
@@ -122,7 +122,7 @@ func (r *LeadAccountRepository) UpdateByID(
 			added, ierr := q.InsertLeadAccountEntry(ctx, db.InsertLeadAccountEntryParams{
 				ID: pgconv.PgUUID(entryID), TenantID: pgconv.PgUUID(tid), Kind: string(e.Kind), PurchaseID: pgconv.PgUUID(pid),
 				AmountPaisa: e.AmountPaisa, ListPricePaisa: e.ListPricePaisa, BalanceAfterPaisa: e.BalanceAfterPaisa,
-				AllowanceUsedAfter: toInt32(e.AllowanceUsedAfter), At: pgconv.PgRequiredTimestamp(e.At),
+				AllowanceUsedAfter: toInt32(e.AllowanceUsedAfter), At: pgconv.PgRequiredTimestamp(e.At), Code: e.Code,
 			})
 			if ierr != nil {
 				return fmt.Errorf("lead account repo: insert entry: %w", ierr)

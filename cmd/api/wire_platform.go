@@ -38,7 +38,8 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 	newContactID := func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }
 	newCallID := func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }
 	newLeadID := func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }
-	newPurchaseID := func() string { return ids.NewV7().String() }
+	newPurchaseID := func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }
+	purchases := platformadapters.NewPurchaseReader(pool, tx)
 
 	return platformapp.Application{
 		Commands: platformapp.Commands{
@@ -46,7 +47,11 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 			LogVerificationCall:     platformcommand.NewLogVerificationCallHandler(tx, calls, contacts, now, newCallID),
 			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, leads, tiers, outboxEnq, now, newLeadID),
 			RejectUnverifiedContact: platformcommand.NewRejectUnverifiedContactHandler(contacts, now),
-			PurchaseLead:            platformcommand.NewPurchaseLeadHandler(tx, leads, accounts, tiers, outboxEnq, now, newPurchaseID),
+			RequestPurchase:         platformcommand.NewRequestPurchaseHandler(leads, now, newPurchaseID),
+			RetryPurchase:           platformcommand.NewRetryPurchaseHandler(tx, leads, outboxEnq, now),
+			ChargeAccount:           platformcommand.NewChargeAccountHandler(tx, accounts, outboxEnq, now),
+			ConfirmPurchase:         platformcommand.NewConfirmPurchaseHandler(tx, leads, outboxEnq, now),
+			FailPurchase:            platformcommand.NewFailPurchaseHandler(leads, now),
 			SetEntitlement:          platformcommand.NewSetEntitlementHandler(accounts, now),
 		},
 		Queries: platformapp.Queries{
@@ -55,6 +60,7 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 			GetLeadAccount:         platformquery.NewGetLeadAccountHandler(accounts, now),
 			ListEntitlements:       platformquery.NewListEntitlementsHandler(accountReader, now),
 			GetEntitlement:         platformquery.NewGetEntitlementHandler(accounts, now),
+			GetPurchase:            platformquery.NewGetPurchaseHandler(purchases, now),
 		},
 	}
 }

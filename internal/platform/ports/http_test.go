@@ -121,7 +121,7 @@ func buildApp(t *testing.T) (app.Application, *platformtest.FakeUnverifiedContac
 			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
 			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
-			PurchaseLead:            command.NewPurchaseLeadHandler(uow, leads, accounts, platformtest.NewFakeTierReader(), outbox, now, func() string { return ids.NewV7().String() }),
+			RequestPurchase:         command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 		},
 		Queries: app.Queries{
 			BrowseMarketplace: query.NewBrowseMarketplaceHandler(leads),
@@ -263,33 +263,34 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
 			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
-			PurchaseLead:            command.NewPurchaseLeadHandler(uow, leads, accounts, platformtest.NewFakeTierReader(), outbox, now, func() string { return ids.NewV7().String() }),
+			RequestPurchase:         command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 		},
 		Queries: app.Queries{
 			BrowseMarketplace: query.NewBrowseMarketplaceHandler(leads),
 			GetLeadAccount:    query.NewGetLeadAccountHandler(accounts, now),
+			GetPurchase:       query.NewGetPurchaseHandler(leadPurchaseReader{leads: leads, lead: leadID}, now),
 		},
 	}
 	mux := wireMux(t, claims, a)
 
-	body := ports.PurchaseLeadRequest{LeadID: leadID.String()}
+	body := ports.RequestPurchaseBody{LeadID: leadID.String()}
 	rec := doRequest(t, mux, "POST", "/api/v1/marketplace/purchases", body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status=%d body=%s want 201", rec.Code, rec.Body.String())
 	}
-	var out ports.PurchaseLeadResponse
+	var out ports.PurchaseDto
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("unmarshal: %v body=%s", err, rec.Body.String())
 	}
-	if out.PurchaseID == "" {
-		t.Error("PurchaseID missing")
+	if out.ID == "" {
+		t.Error("purchase id missing")
 	}
 	if out.PlatformLeadID != leadID.String() {
 		t.Errorf("PlatformLeadID=%q want %q", out.PlatformLeadID, leadID)
 	}
-	// Buying is free under the allowance.
-	if out.AmountPaisa != 0 {
-		t.Errorf("AmountPaisa=%d want 0 (free under the allowance)", out.AmountPaisa)
+	// The request answers the purchase as the GET does: pending until the saga settles it.
+	if out.State != "pending" {
+		t.Errorf("State=%q want pending", out.State)
 	}
 }
 
@@ -335,7 +336,7 @@ func TestHandleVerify_AlreadyTerminal_409(t *testing.T) {
 			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
 			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
-			PurchaseLead:            command.NewPurchaseLeadHandler(uow, leads, accounts, platformtest.NewFakeTierReader(), outbox, now, func() string { return ids.NewV7().String() }),
+			RequestPurchase:         command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 		},
 		Queries: app.Queries{
 			BrowseMarketplace: query.NewBrowseMarketplaceHandler(leads),
@@ -359,3 +360,21 @@ func TestHandleVerify_AlreadyTerminal_409(t *testing.T) {
 
 // keeps errors imported when tests are sliced
 var _ = errors.New
+
+// leadPurchaseReader reads a purchase off one lead in the fake repository, as the Postgres reader reads the row.
+type leadPurchaseReader struct {
+	leads *platformtest.FakePlatformLeadRepository
+	lead  platformlead.ID
+}
+
+func (r leadPurchaseReader) GetPurchase(ctx context.Context, tenant platformlead.TenantID, id platformlead.PurchaseID) (platformlead.PurchaseSnapshot, error) {
+	l, err := r.leads.GetByID(ctx, r.lead)
+	if err != nil {
+		return platformlead.PurchaseSnapshot{}, err
+	}
+	p, ok := l.Purchase(id)
+	if !ok || p.TenantID() != tenant {
+		return platformlead.PurchaseSnapshot{}, platformlead.ErrPurchaseNotFound
+	}
+	return p.Snapshot(), nil
+}

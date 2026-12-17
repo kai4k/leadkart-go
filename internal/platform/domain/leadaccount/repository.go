@@ -11,7 +11,7 @@ var ErrNotFound = errors.New("leadaccount: not found")
 // ErrExists reports that the company already has its account (a concurrent or replayed Add won); nothing is written.
 var ErrExists = errors.New("leadaccount: already exists")
 
-// ErrEntryExists reports that the account already holds a ledger entry for this (purchase, kind): the charge ran before. It is
+// ErrEntryExists reports that the account already holds a ledger entry for this purchase: it was answered before (charged or declined). It is
 // a replay, and nothing is written, the account row included.
 var ErrEntryExists = errors.New("leadaccount: ledger entry already recorded for this purchase")
 

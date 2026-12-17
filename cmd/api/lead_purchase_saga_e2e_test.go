@@ -1,0 +1,325 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — startWiredPostgresForHTTP bounds the container start; each request uses t.Context().
+// arch-test:no-synctest — the proofs run the real outbox forwarder, router and adapters against a real
+// Postgres; the saga's hops are asynchronous by design and the tests wait on the resource they read.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ThreeDotsLabs/watermill"
+	"github.com/ThreeDotsLabs/watermill/components/cqrs"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	platformadapters "github.com/leadkart/leadkart-go/internal/platform/adapters"
+	platformcommand "github.com/leadkart/leadkart-go/internal/platform/app/command"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
+	platformsubscribers "github.com/leadkart/leadkart-go/internal/platform/ports/subscribers"
+)
+
+var leadPurchaseStacks sync.Map // *pgxpool.Pool -> struct{}
+
+// leadMobileSeq gives every seeded lead its own mobile number.
+var leadMobileSeq atomic.Int64
+
+// startLeadPurchaseStack runs the production outbox forwarder and a router with the three steps of the lead purchase
+// saga, as cmd/worker wires them. It is started once per pool.
+func startLeadPurchaseStack(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	if _, loaded := leadPurchaseStacks.LoadOrStore(pool, struct{}{}); loaded {
+		return
+	}
+	log := silentLogger()
+	tx := pg.NewTransactor(pool)
+	s := policyStack{pool: pool, pubsub: messaging.NewPubSub(watermill.NewSlogLogger(log)), tx: tx}
+	t.Cleanup(func() { _ = s.pubsub.Close() })
+
+	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
+	leads := platformadapters.NewPlatformLeadRepository(pool, tx)
+	outbox := platformadapters.NewOutboxEnqueuer()
+	saga := platformsubscribers.NewPurchaseSagaSubscriber(
+		platformcommand.NewChargeAccountHandler(tx, accounts, outbox, time.Now),
+		platformcommand.NewConfirmPurchaseHandler(tx, leads, outbox, time.Now),
+		platformcommand.NewFailPurchaseHandler(leads, time.Now))
+	var handlers []cqrs.EventHandler
+	handlers = append(handlers, platformsubscribers.Handlers(nil, nil, saga)...)
+	s.runRouter(t, handlers)
+
+	forwarder, err := messaging.NewOutboxForwarder(pool, s.pubsub, watermill.NewSlogLogger(log))
+	if err != nil {
+		t.Fatalf("messaging.NewOutboxForwarder: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := forwarder.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			t.Logf("forwarder: %v", err)
+		}
+	}()
+	t.Cleanup(func() { cancel(); <-done; _ = forwarder.Close() })
+}
+
+// verifiedLead has staff create and verify a contact, and returns the new lead's id.
+func (f platformE2E) verifiedLead(t *testing.T, opToken, name string) string {
+	t.Helper()
+	r := f.id.authedJSON(t, http.MethodPost, "/api/v1/platform/unverified-contacts", opToken, platformports.CreateUnverifiedContactRequest{
+		ContactName: name, MobileE164: fmt.Sprintf("+9198765%05d", leadMobileSeq.Add(1)), Email: "saga@pharmacy.test", Pincode: "411001", City: "Pune", District: "Pune", State: "Maharashtra",
+		HasDrugLicence: true, BusinessType: "PCD", MedicineSystem: "Allopathic", ProductRanges: []string{"Antibiotics"}, DosageForms: []string{"Tablet"}, OrderValue: "Upto25000", BuyTimeline: "Within15Days",
+	})
+	var created platformports.CreateUnverifiedContactResponse
+	if r.status != http.StatusCreated || json.Unmarshal(r.body, &created) != nil {
+		t.Fatalf("create contact: %d %s", r.status, r.body)
+	}
+	if c := f.id.authedJSON(t, http.MethodPost, "/api/v1/platform/unverified-contacts/"+created.ContactID+"/calls", opToken, platformports.LogVerificationCallRequest{Outcome: "no_answer", Notes: "rang out"}); c.status != http.StatusCreated {
+		t.Fatalf("log call: %d %s", c.status, c.body)
+	}
+	r = f.id.authedJSON(t, http.MethodPost, "/api/v1/platform/unverified-contacts/"+created.ContactID+"/verify", opToken, nil)
+	var verified platformports.VerifyUnverifiedContactResponse
+	if r.status != http.StatusCreated || json.Unmarshal(r.body, &verified) != nil || verified.PlatformLeadID == "" {
+		t.Fatalf("verify: %d %s", r.status, r.body)
+	}
+	return verified.PlatformLeadID
+}
+
+// buyerWithAllowance registers a company with a buyer token and a free allowance of n purchases.
+func (f platformE2E) buyerWithAllowance(t *testing.T, slug string, n int) registeredTenant {
+	t.Helper()
+	b := f.id.registerAndLogin(t, slug)
+	b.AccessToken = f.mintBuyerToken(t, b)
+	f.seedAllowance(t, b.TenantID, n)
+	return b
+}
+
+func (f platformE2E) requestPurchase(t *testing.T, b registeredTenant, leadID string) httpResp {
+	t.Helper()
+	return f.id.authedJSON(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, platformports.RequestPurchaseBody{LeadID: leadID})
+}
+
+func (f platformE2E) purchase(t *testing.T, b registeredTenant, id string) (int, platformports.PurchaseDto) {
+	t.Helper()
+	r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/purchases/"+id, b.AccessToken, nil)
+	var dto platformports.PurchaseDto
+	_ = json.Unmarshal(r.body, &dto) // arch-test:ignore-err — a refusal body is not a dto; the status is asserted
+	return r.status, dto
+}
+
+func (f platformE2E) waitPurchase(t *testing.T, b registeredTenant, id, want string) platformports.PurchaseDto {
+	t.Helper()
+	var dto platformports.PurchaseDto
+	waitFor(t, "purchase "+id+" to be "+want, func() bool {
+		var st int
+		st, dto = f.purchase(t, b, id)
+		return st == http.StatusOK && dto.State == want
+	})
+	return dto
+}
+
+func createdID(t *testing.T, r httpResp) string {
+	t.Helper()
+	var out struct {
+		ID string `json:"id"`
+	}
+	if r.status != http.StatusCreated || json.Unmarshal(r.body, &out) != nil || out.ID == "" {
+		t.Fatalf("purchase request: %d %s", r.status, r.body)
+	}
+	return out.ID
+}
+
+func TestE2E_Marketplace_BuyFreeEndToEnd(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	lead := f.verifiedLead(t, op, "Saga Pharmacy")
+	b := f.buyerWithAllowance(t, "sagabuyer", 3)
+
+	id := createdID(t, f.requestPurchase(t, b, lead))
+	dto := f.waitPurchase(t, b, id, "confirmed")
+	if dto.AmountPaisa == nil || *dto.AmountPaisa != 0 || dto.PricingMode != "complimentary" || dto.Stalled {
+		t.Errorf("purchase = %+v, want confirmed at 0 paisa in complimentary mode", dto)
+	}
+	w := f.id.authedJSON(t, http.MethodGet, "/api/v1/lead-wallet", b.AccessToken, nil)
+	var wallet platformports.LeadWalletResponse
+	if err := json.Unmarshal(w.body, &wallet); err != nil || wallet.AllowanceUsed != 1 {
+		t.Errorf("wallet %s: allowance used %d, want 1 (%v)", w.body, wallet.AllowanceUsed, err)
+	}
+	if r := f.requestPurchase(t, b, lead); r.status != http.StatusConflict || decodeErrorCode(t, r.body) != platformports.ErrCodeLeadAlreadyPurchased {
+		t.Errorf("buying it again: %d %s, want 409 lead_already_purchased", r.status, r.body)
+	}
+}
+
+func TestE2E_Marketplace_ExhaustedAllowanceRefusesTheNextPurchase(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	lead := f.verifiedLead(t, op, "Decline Pharmacy")
+	b := f.buyerWithAllowance(t, "declinebuyer", 1)
+	other := f.buyerWithAllowance(t, "declineother", 5)
+
+	first := createdID(t, f.requestPurchase(t, b, lead))
+	f.waitPurchase(t, b, first, "confirmed")
+	// the allowance is used up: the precheck refuses before a slot is taken
+	if r := f.requestPurchase(t, b, lead); r.status != http.StatusConflict {
+		t.Fatalf("second purchase by the same company: %d %s", r.status, r.body)
+	}
+	// another company's purchase is unaffected
+	id := createdID(t, f.requestPurchase(t, other, lead))
+	f.waitPurchase(t, other, id, "confirmed")
+}
+
+func TestE2E_Marketplace_EarlyRefusalWritesNothing(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	lead := f.verifiedLead(t, op, "Refusal Pharmacy")
+	exhausted := f.buyerWithAllowance(t, "refbuyer", 1)
+	first := createdID(t, f.requestPurchase(t, exhausted, lead))
+	f.waitPurchase(t, exhausted, first, "confirmed")
+	lead2 := f.verifiedLead(t, op, "Second Pharmacy")
+
+	r := f.requestPurchase(t, exhausted, lead2)
+	if r.status != http.StatusConflict || decodeErrorCode(t, r.body) != "allowance_exhausted" {
+		t.Fatalf("exhausted allowance: %d %s, want 409 allowance_exhausted", r.status, r.body)
+	}
+	// nothing was written: the second lead still has its whole sale limit, another company buys it
+	other := f.buyerWithAllowance(t, "refother", 1)
+	id := createdID(t, f.requestPurchase(t, other, lead2))
+	f.waitPurchase(t, other, id, "confirmed")
+}
+
+func TestE2E_Marketplace_PaidModeUnavailable(t *testing.T) {
+	f := newPlatformE2E(t)
+	op := f.mintPlatformOperatorToken(t)
+	lead := f.verifiedLead(t, op, "Paid Pharmacy")
+	b := f.id.registerAndLogin(t, "paidbuyer")
+	b.AccessToken = f.mintBuyerToken(t, b)
+	f.openAccount(t, b) // a paid, empty account: paid mode is off until the gateway exists
+	r := f.requestPurchase(t, b, lead)
+	if r.status != http.StatusConflict || decodeErrorCode(t, r.body) != "paid_mode_unavailable" {
+		t.Fatalf("paid account: %d %s, want 409 paid_mode_unavailable", r.status, r.body)
+	}
+}
+
+func TestE2E_Marketplace_UnlistedIs404SoldOutIs409(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	tx := pg.NewTransactor(f.Pool)
+	leads := platformadapters.NewPlatformLeadRepository(f.Pool, tx)
+	now := time.Now().UTC() // arch-test:wall-clock — integration fixture; no assertion pins it
+
+	unlisted := f.verifiedLead(t, op, "Unlisted Pharmacy")
+	if err := leads.UpdateByID(t.Context(), platformlead.ID(unlisted), func(l *platformlead.PlatformLead) (bool, error) {
+		return true, l.Unlist("duplicate", now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b := f.buyerWithAllowance(t, "unlbuyer", 5)
+	if r := f.requestPurchase(t, b, unlisted); r.status != http.StatusNotFound || decodeErrorCode(t, r.body) != platformports.ErrCodeLeadNotFound {
+		t.Errorf("unlisted lead: %d %s, want 404 lead_not_found", r.status, r.body)
+	}
+
+	soldOut := f.verifiedLead(t, op, "Sold Out Pharmacy")
+	if err := leads.UpdateByID(t.Context(), platformlead.ID(soldOut), func(l *platformlead.PlatformLead) (bool, error) {
+		return true, l.ChangeTier(platformlead.TierPremium, 1, 200000, now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	first := f.buyerWithAllowance(t, "sobuyer1", 5)
+	id := createdID(t, f.requestPurchase(t, first, soldOut))
+	f.waitPurchase(t, first, id, "confirmed")
+	second := f.buyerWithAllowance(t, "sobuyer2", 5)
+	if r := f.requestPurchase(t, second, soldOut); r.status != http.StatusNotFound && (r.status != http.StatusConflict || decodeErrorCode(t, r.body) != platformports.ErrCodeLeadSoldOut) {
+		t.Errorf("sold out lead: %d %s, want 409 lead_sold_out (or 404 where the lead is hidden)", r.status, r.body)
+	}
+}
+
+func TestE2E_Marketplace_GetPurchaseOnlyTheBuyerWithoutRead(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	lead := f.verifiedLead(t, op, "Read Pharmacy")
+	b := f.buyerWithAllowance(t, "readbuyer", 2)
+	id := createdID(t, f.requestPurchase(t, b, lead))
+	f.waitPurchase(t, b, id, "confirmed")
+
+	stranger := f.buyerWithAllowance(t, "readstranger", 1)
+	if st, _ := f.purchase(t, stranger, id); st != http.StatusNotFound {
+		t.Errorf("another company reading the purchase: %d, want 404", st)
+	}
+	// a colleague holding only the purchase permission reads their own purchases only
+	colleague := b
+	colleague.MembershipID = ids.NewV7().String()
+	colleague.AccessToken = f.mintBuyerTokenWith(t, colleague, permission.IdentityPermissions.Marketplace.Leads.Purchase)
+	if st, _ := f.purchase(t, colleague, id); st != http.StatusNotFound {
+		t.Errorf("a purchaser reading a colleague's purchase: %d, want 404", st)
+	}
+}
+
+func TestE2E_Marketplace_PurchaseReplayWritesOnce(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	lead := f.verifiedLead(t, op, "Replay Pharmacy")
+	b := f.buyerWithAllowance(t, "replaybuyer", 5)
+	hdr := map[string]string{"X-Command-Id": "0192f7a0-0000-7000-8000-00000000c0de"}
+	body := platformports.RequestPurchaseBody{LeadID: lead}
+	first := f.id.doWithHeaders(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, body, hdr)
+	second := f.id.doWithHeaders(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, body, hdr)
+	if first.status != http.StatusCreated || second.status != http.StatusCreated {
+		t.Fatalf("first %d %s, replay %d %s", first.status, first.body, second.status, second.body)
+	}
+	id := createdID(t, first)
+	f.waitPurchase(t, b, id, "confirmed")
+	w := f.id.authedJSON(t, http.MethodGet, "/api/v1/lead-wallet", b.AccessToken, nil)
+	var wallet platformports.LeadWalletResponse
+	if err := json.Unmarshal(w.body, &wallet); err != nil || wallet.AllowanceUsed != 1 {
+		t.Errorf("wallet %s: allowance used %d, want 1 (a replayed command writes once)", w.body, wallet.AllowanceUsed)
+	}
+}
+
+// "Try again" re-sends a pending purchase's request by its id (ADR 0086 section 5). Both requests reach the account,
+// which answers the purchase once: one use of the allowance, one confirmed purchase.
+func TestE2E_Marketplace_TryAgainChargesOnce(t *testing.T) {
+	f := newPlatformE2E(t)
+	op := f.mintPlatformOperatorToken(t)
+	lead := f.verifiedLead(t, op, "Retry Pharmacy")
+	b := f.buyerWithAllowance(t, "retrybuyer", 3)
+	id := createdID(t, f.requestPurchase(t, b, lead)) // no worker yet: the purchase stays pending
+	path := "/api/v1/marketplace/purchases/" + id + "/retry"
+
+	stranger := f.buyerWithAllowance(t, "retrystranger", 3)
+	if r := f.id.authedJSON(t, http.MethodPost, path, stranger.AccessToken, nil); r.status != http.StatusNotFound {
+		t.Fatalf("another company's try again: %d %s, want 404", r.status, r.body)
+	}
+	r := f.id.authedJSON(t, http.MethodPost, path, b.AccessToken, nil)
+	var dto platformports.PurchaseDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &dto) != nil || dto.State != "pending" || dto.ID != id {
+		t.Fatalf("try again: %d %s, want 200 with the pending purchase", r.status, r.body)
+	}
+
+	startLeadPurchaseStack(t, f.Pool)
+	f.waitPurchase(t, b, id, "confirmed")
+	w := f.id.authedJSON(t, http.MethodGet, "/api/v1/lead-wallet", b.AccessToken, nil)
+	var wallet platformports.LeadWalletResponse
+	if err := json.Unmarshal(w.body, &wallet); err != nil || wallet.AllowanceUsed != 1 {
+		t.Errorf("wallet %s: allowance used %d, want 1 (the account answers a purchase once)", w.body, wallet.AllowanceUsed)
+	}
+	if r := f.id.authedJSON(t, http.MethodPost, path, b.AccessToken, nil); r.status != http.StatusConflict || decodeErrorCode(t, r.body) != platformports.ErrCodeNotPending {
+		t.Errorf("try again on a confirmed purchase: %d %s, want 409 not_pending", r.status, r.body)
+	}
+}

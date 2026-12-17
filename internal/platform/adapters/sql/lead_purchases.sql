@@ -30,3 +30,10 @@ ORDER  BY purchased_at ASC, id ASC;
 SELECT code, default_sale_limit, base_price_paisa
 FROM   platform.lead_tiers
 WHERE  code = $1;
+
+-- name: GetLeadPurchase :one
+-- One purchase by id, read in a company's scope: RLS shows a company its own purchase rows and no other's.
+SELECT id, lead_id, tenant_id, created_by_membership_id, state, pricing_mode, list_price_paisa, amount_paisa,
+       failure_code, assign_to_membership_id, confirm_in_crm, purchased_at, confirmed_at, failed_at
+FROM   platform.lead_purchases
+WHERE  id = $1;
