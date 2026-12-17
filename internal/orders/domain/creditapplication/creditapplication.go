@@ -284,11 +284,14 @@ func NewReversals(of []*Application, reason string, author Author, appliedOn, no
 	}
 	out := &Batch{apps: make([]*Application, 0, len(of))}
 	seen := make(map[ID]bool, len(of))
-	for _, a := range of {
-		if a != nil && a.tenantID != of[0].tenantID {
+	for i, a := range of {
+		if a == nil { // checked before of[0] is read: a nil entry is refused, never dereferenced
+			return nil, fmt.Errorf("%w: entry %d: nothing to reverse", ErrInvalid, i)
+		}
+		if a.tenantID != of[0].tenantID {
 			return nil, fmt.Errorf("%w: applications of two companies", ErrInvalid)
 		}
-		if a != nil && seen[a.id] {
+		if seen[a.id] {
 			return nil, fmt.Errorf("%w: %s twice", ErrInvalid, a.id)
 		}
 		one, err := NewReversal(a, reason, author, appliedOn, now, newID())

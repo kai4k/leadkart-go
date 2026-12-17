@@ -302,3 +302,19 @@ func TestNewBatch_RefusalsNameTheirField(t *testing.T) {
 		require.Equal(t, field, fe.Field)
 	}
 }
+
+// A nil entry, first or later, is refused as nothing to reverse, never a panic (re-review N5).
+func TestNewReversals_ANilEntryIsRefused(t *testing.T) {
+	t.Parallel()
+	first := applied("", "")
+	for name, of := range map[string][]*creditapplication.Application{
+		"first": {nil, first},
+		"later": {first, nil},
+		"only":  {nil},
+	} {
+		require.NotPanics(t, func() {
+			_, err := creditapplication.NewReversals(of, "undo", member(), now, now, newAppID)
+			require.ErrorIs(t, err, creditapplication.ErrInvalid, name)
+		}, name)
+	}
+}
