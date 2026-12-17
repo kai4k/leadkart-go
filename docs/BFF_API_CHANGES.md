@@ -1462,6 +1462,21 @@ The framework every list adopts in the W3 module rollouts; no list changes its w
 - **`POST /crm/leads/{leadId}/calls`** gains `callback_window_start_at` and `callback_window_end_at` (RFC 3339, both or neither, the end after the start). A window makes the lead's one callback reminder (type `callback`, due at the start) in the worklist `GET /crm/reminders`; a bad window is `422 invalid_callback_window`.
 - **Tasks stops making lead follow-ups (D3).** A logged call or a conversion no longer creates a work item; the lead's follow-ups are CRM reminders. The work-item `type` enum is `manual | follow_up | custom` (`callback_reminder` and `reorder_reminder` are gone from `WorkItemDto.type`, the `type` filter and the create request). No existing work item changes.
 
+## 5ao. Fix wave: lost leads end their follow-ups, searches count what the caller sees, one notice per source (branch `feat/w3-lists-3-crm`, 2026-12-18; W3 lists plan 3, fix wave 1)
+
+| Where | What changes | What the web does |
+|---|---|---|
+| a lead marked lost | Its pending follow-ups are cancelled (reason "The lead was lost: its follow-ups ended.", kept, audited, once). The follow-ups list, the lead's `next_follow_up_at` and the Home count no longer hold them; reopening the lead does not bring them back. A converted lead keeps its follow-ups. | Nothing to send; a lost lead's follow-ups disappear on the next read. |
+| `GET /crm/reminders?name=` / `?phone=` | The "names more than 500 leads" check (`422 search_too_broad`) counts only the leads the caller may see, never the company's. A rep with three Sharmas among 600 company-wide gets their three. | Copy unchanged. |
+| `GET /crm/reminders?team=` and `GET /crm/leads?team=` | A `team` that resolves to nobody (a member nobody reports to, a manager with an empty team) is an empty page, never everyone. | None. |
+| `GET /crm/reminders?phone=00123` | Digits that start with a zero are searched as typed; it was a 500. | None. |
+| `?cursor=` of a name sort | A cursor holding the NUL character is `400 invalid_cursor` (it was a 500). | None. |
+| `GET /crm/leads?name=` | A real prefix of the contact name (case, spaces at the ends ignored); `%` and `_` are characters, not wildcards. "ina" no longer finds "Bina". | The box still says "starts with". |
+| One page of a list | The reads of one page see one snapshot: a lead reassigned while the page loads is neither listed twice nor missed. | None. |
+| A due notice (the bell) | Names the kind (`Callback`, `Reorder follow-up`, `Follow-up`) and the time in the company's own hours, offset named: "Callback due 18 Dec, 15:00 (UTC+05:30)." Event `crm.reminder_due.v1` gains the optional `type`. | Show the body as it comes. |
+| Notices | One notice per recipient and source, kept by a unique index, not by a 5-minute window: an event delivered again a day later raises nothing. A source that legitimately repeats an id (a lead assigned to the same member again, a work item assigned or overdue again, a cheque that bounces again) keeps the window. A person who is globally suspended or switched off is told nothing, whatever their membership says. | None. |
+| Contract text | `product_range` and `dosage_form` match ALL the values named (the earlier "OR" sentence was wrong); `ListQueryRefused` lists every refusal code the grammar can give. | None. |
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
