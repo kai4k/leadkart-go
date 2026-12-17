@@ -115,3 +115,49 @@ func TestMfaChallenge_TheBindingIsNotKeyedByTheSigningSecretItself(t *testing.T)
 		t.Fatalf("bound %q, want the digest under the derived key", c.Bound)
 	}
 }
+
+// A challenge carries the browser's digest (never its id) so the second step's wrong codes count where the
+// password did; a challenge of an unknown browser carries none.
+func TestMfaChallenge_CarriesTheKnownBrowsersDigestOnly(t *testing.T) {
+	t.Parallel()
+	iss := issuerWithSecret(t, "k1", hex32a, challengeNow)
+	id := newDevice(t)
+	digest := iss.DeviceDigest(id)
+	args := jwt.MfaChallengeArgs{PersonID: challengedPerson, SecurityStamp: "s", Offered: []string{"m-1"}, DeviceLabel: "unit", Device: &digest}
+	tok, _, err := iss.IssueMfaChallenge(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := iss.VerifyMfaChallenge(tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := claims.DeviceDigest(); !ok || got != digest {
+		t.Fatalf("the challenge carries digest %x (found %v), want %x", got, ok, digest)
+	}
+	if strings.Contains(string(payloadBytes(t, tok)), base64.RawURLEncoding.EncodeToString(id[:])) {
+		t.Fatal("the challenge carries the device id itself")
+	}
+
+	args.Device = nil
+	bare, _, err := iss.IssueMfaChallenge(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, err := iss.VerifyMfaChallenge(bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c2.DeviceDigest(); ok {
+		t.Fatal("an unknown browser's challenge carries a digest")
+	}
+}
+
+func payloadBytes(t *testing.T, token string) []byte {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(strings.Split(token, ".")[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}

@@ -494,3 +494,52 @@ func (r knownRig) fail(t *testing.T, token command.DeviceToken) {
 		t.Fatal("a wrong password was not refused")
 	}
 }
+
+// The second step counts where the password did: a known browser's wrong codes land on its own row and
+// never on the login's, and an unknown browser's land on the login's and never on a browser row.
+func TestKnownBrowser_TheSecondStepCountsWhereThePasswordDid(t *testing.T) {
+	t.Parallel()
+	for _, known := range []bool{true, false} {
+		r := newKnownRig(t)
+		var token command.DeviceToken
+		if known {
+			token = r.firstDeviceToken(t)
+		}
+		_, err := r.handler.Handle(t.Context(), command.LoginCommand{Email: r.p.Email(), Password: knownPassword, DeviceLabel: "unit", DeviceToken: token})
+		var required *command.MfaRequiredError
+		if !errors.As(err, &required) {
+			t.Fatalf("known=%v: the password step answered %v, want the second step", known, err)
+		}
+		loginBefore := r.loginRow(t).FailedLoginCount()
+		rowsBefore := r.devices.State(r.m.ID(), digestForTest(t, r, token)).FailedCount
+		for range 3 {
+			r.advance(time.Second)
+			if _, err := r.handler.NewMfaLogin().Handle(t.Context(), command.MfaLoginCommand{Token: required.Challenge.Token, Code: "000000", DeviceToken: token}); err == nil {
+				t.Fatalf("known=%v: a wrong code signed in", known)
+			}
+		}
+		loginAfter := r.loginRow(t).FailedLoginCount()
+		if known && loginAfter != loginBefore {
+			t.Fatalf("a known browser's wrong codes moved the login's count %d -> %d", loginBefore, loginAfter)
+		}
+		if !known && (loginAfter <= loginBefore || r.devices.Rows() != 0) {
+			t.Fatalf("an unknown browser's wrong codes: login count %d -> %d, %d browser rows", loginBefore, loginAfter, r.devices.Rows())
+		}
+		if known && r.devices.State(r.m.ID(), digestForTest(t, r, token)).FailedCount <= rowsBefore {
+			t.Fatal("a known browser's wrong codes did not count on its own row")
+		}
+	}
+}
+
+// digestForTest is the digest of the browser token holds (the zero digest for none).
+func digestForTest(t *testing.T, r knownRig, token command.DeviceToken) login.DeviceDigest {
+	t.Helper()
+	if token == "" {
+		return login.DeviceDigest{}
+	}
+	id, ok := r.issuer.VerifyDeviceToken(r.p.Email(), token.Reveal())
+	if !ok {
+		t.Fatal("the token does not verify")
+	}
+	return r.issuer.DeviceDigest(id)
+}
