@@ -360,3 +360,33 @@ func TestMfaRepositoryPG_HonoursTheRepositoryContract(t *testing.T) {
 		identitytest.MfaRepositoryContract(t, box, func() mfa.Repository { return adapters.NewMfaRepositoryPG(pool, pg.NewTransactor(pool)) }, mfaPerson)
 	})
 }
+
+// SQL-contract: (round 3, I-A) the note of a right password lives on the person's budget row, shared by
+// every replica: noting on one instance is taken once on another, a second take finds nothing, noting
+// spends none of the budget, and the note of one person is not another's. Not run without Docker.
+func TestMfaAttemptBudgetPG_ThePasswordNoteIsTakenOnceAcrossInstances(t *testing.T) {
+	pool := repoFixture(t)
+	limit := adapters.MfaAttemptLimit{PerMinute: 6, Burst: 3}
+	a, b := adapters.NewMfaAttemptBudgetPG(pool, pg.NewTransactor(pool), limit), adapters.NewMfaAttemptBudgetPG(pool, pg.NewTransactor(pool), limit)
+	person, other := mfaPerson(t), mfaPerson(t)
+	if got, err := b.TakePasswordProven(t.Context(), person); err != nil || got {
+		t.Fatalf("take with nothing noted = %v, %v; want false", got, err)
+	}
+	if err := a.NotePasswordProven(t.Context(), person, mfaNow); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := b.TakePasswordProven(t.Context(), other); err != nil || got {
+		t.Fatalf("another person's take = %v, %v; want false", got, err)
+	}
+	if got, err := b.TakePasswordProven(t.Context(), person); err != nil || !got {
+		t.Fatalf("take on the other instance = %v, %v; want true", got, err)
+	}
+	if got, err := a.TakePasswordProven(t.Context(), person); err != nil || got {
+		t.Fatalf("second take = %v, %v; want false (taken once)", got, err)
+	}
+	for i := range 3 {
+		if ok, _, err := a.Spend(t.Context(), person, mfaNow); err != nil || !ok {
+			t.Fatalf("spend %d after a note = %v, %v; want allowed (the note spends nothing)", i+1, ok, err)
+		}
+	}
+}

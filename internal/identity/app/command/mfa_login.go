@@ -57,6 +57,12 @@ type MfaAttemptSpender interface {
 	// Spend takes one attempt of the person's budget at now; spent, ok is false and retryAfter the
 	// wait until the next.
 	Spend(ctx context.Context, personID string, now time.Time) (ok bool, retryAfter time.Duration, err error)
+	// NotePasswordProven records, on the person's budget row in one atomic statement, that a correct
+	// password was given in the window that ends at the person's next lock or full sign-in (round 3, I-A).
+	NotePasswordProven(ctx context.Context, personID string, now time.Time) error
+	// TakePasswordProven answers whether a correct password was noted and clears the note, in one atomic
+	// statement. It joins the transaction open in ctx, when there is one.
+	TakePasswordProven(ctx context.Context, personID string) (bool, error)
 }
 
 // spendMfaAttempt takes one attempt of the person's MFA budget, or refuses with
@@ -307,7 +313,14 @@ func (h LoginHandler) authenticate(ctx context.Context, factorID, code string, n
 		return ErrMfaChallengeExpired
 	case err != nil:
 		return fmt.Errorf("mfa: verify the code: %w", err)
-	case !recovery:
+	}
+	if signIn {
+		// the full sign-in ends the window: the note of a right password goes with the streak
+		if _, err := h.mfa.Attempts.TakePasswordProven(ctx, owner); err != nil {
+			return fmt.Errorf("mfa: clear the password note: %w", err)
+		}
+	}
+	if !recovery {
 		return nil
 	}
 	pid, fid, err := mfaEventIDs(owner, factorID)
@@ -400,7 +413,8 @@ func (h LoginHandler) afterFactor(ctx context.Context, c jwt.MfaChallengeClaims,
 	}
 	res, choice, err := h.factorSession(ctx, c, who, outs, now, prove)
 	if err != nil {
-		if lerr := h.tellCodeLock(ctx, held, outs, now); lerr != nil {
+		// a challenge exists only after a right password: the notice's condition holds
+		if lerr := h.tellLock(ctx, held, outs, now, true); lerr != nil {
 			return LoginResult{}, nil, lerr
 		}
 	}
@@ -433,11 +447,13 @@ func (h LoginHandler) codeLockout(held *mfa.Factor) login.LockoutPolicy {
 	return p
 }
 
-// tellCodeLock records a lock a refused code attempt tripped against the held factor: the streak goes
-// up and the person is told, once per lock ([integrationevents.MfaCodeLockoutV1], a security notice:
-// the password was right, the second factor was not). Nothing when no factor is held or the attempt
-// locked nothing.
-func (h LoginHandler) tellCodeLock(ctx context.Context, held *mfa.Factor, outs map[membership.ID]person.LockoutOutcome, now time.Time) error {
+// tellLock records a lock an attempt tripped for a person who holds a live factor, whichever step
+// tripped it (the password or a code; round 3, I-A): the streak goes up, so the next lock doubles, and
+// the person is told once per lock ([integrationevents.MfaCodeLockoutV1], a security notice: the
+// password was right, the second factor was not) when the lock's window held a correct password:
+// passwordKnown (a code attempt, a step-up) or the note on the person's budget row, taken here in the
+// same transaction. Nothing when no factor is held or the attempt locked nothing.
+func (h LoginHandler) tellLock(ctx context.Context, held *mfa.Factor, outs map[membership.ID]person.LockoutOutcome, now time.Time, passwordKnown bool) error {
 	if held == nil {
 		return nil
 	}
@@ -464,6 +480,13 @@ func (h LoginHandler) tellCodeLock(ctx context.Context, held *mfa.Factor, outs m
 			return true, nil
 		}); err != nil {
 			return fmt.Errorf("mfa: record the lock: %w", err)
+		}
+		proven, err := h.mfa.Attempts.TakePasswordProven(ctx, held.PersonID())
+		if err != nil {
+			return fmt.Errorf("mfa: take the password note: %w", err)
+		}
+		if !passwordKnown && !proven {
+			return nil
 		}
 		l, err := h.logins.GetByID(ctx, notify)
 		if err != nil {
@@ -681,4 +704,13 @@ func (s *factorStep) spend(ctx context.Context) error {
 		return ErrMfaChallengeExpired
 	}
 	return nil
+}
+
+// heldFactorIfWired is [LoginHandler.heldFactor] for the password step, which also runs where no second
+// factor is wired (the password-only handler): nil then.
+func (h LoginHandler) heldFactorIfWired(ctx context.Context, who person.ID) (*mfa.Factor, error) {
+	if h.mfa.Factors == nil {
+		return nil, nil //nolint:nilnil // no second factor wired: nobody holds one
+	}
+	return h.heldFactor(ctx, who)
 }

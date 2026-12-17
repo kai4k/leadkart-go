@@ -413,6 +413,24 @@ func (q *Queries) ListMfaFactorIDsSealedOutside(ctx context.Context, frontKeyID 
 	return items, nil
 }
 
+const noteMfaPasswordProven = `-- name: NoteMfaPasswordProven :exec
+INSERT INTO identity.mfa_attempt_budgets AS b (person_id, tat, password_proven)
+VALUES ($1, $2::timestamptz, true)
+ON CONFLICT (person_id) DO UPDATE SET password_proven = true
+`
+
+type NoteMfaPasswordProvenParams struct {
+	PersonID pgtype.UUID
+	Now      pgtype.Timestamptz
+}
+
+// A correct password was given in the person's current window (round 3, I-A): one atomic upsert on the budget row
+// (a new row spends nothing: its arrival time is now).
+func (q *Queries) NoteMfaPasswordProven(ctx context.Context, arg NoteMfaPasswordProvenParams) error {
+	_, err := q.db.Exec(ctx, noteMfaPasswordProven, arg.PersonID, arg.Now)
+	return err
+}
+
 const spendMfaAttempt = `-- name: SpendMfaAttempt :execrows
 INSERT INTO identity.mfa_attempt_budgets AS b (person_id, tat)
 VALUES ($1, $2::timestamptz + make_interval(secs => $3::float8))
@@ -492,6 +510,22 @@ func (q *Queries) StrikeMfaChallenge(ctx context.Context, arg StrikeMfaChallenge
 	var i StrikeMfaChallengeRow
 	err := row.Scan(&i.Strikes, &i.Spent)
 	return i, err
+}
+
+const takeMfaPasswordProven = `-- name: TakeMfaPasswordProven :execrows
+UPDATE identity.mfa_attempt_budgets
+SET    password_proven = false
+WHERE  person_id = $1
+  AND  password_proven
+`
+
+// Reads and clears the note of a right password in one statement: one row when it was set.
+func (q *Queries) TakeMfaPasswordProven(ctx context.Context, personID pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, takeMfaPasswordProven, personID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateMfaFactor = `-- name: UpdateMfaFactor :execrows

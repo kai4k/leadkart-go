@@ -105,7 +105,10 @@ COMMENT ON TABLE identity.mfa_challenges IS 'A sign-in challenge''s code attempt
 -- replica shares (round 2 item 2), so N replicas allow the budget once, not N times.
 CREATE TABLE identity.mfa_attempt_budgets (
     person_id uuid        PRIMARY KEY REFERENCES identity.persons (id),
-    tat       timestamptz NOT NULL
+    tat       timestamptz NOT NULL,
+    -- A correct password was given since the person's last lock or full sign-in (round 3, I-A): the lock that
+    -- follows is told as "password right, second factor wrong". Set and taken in one atomic statement.
+    password_proven boolean NOT NULL DEFAULT false
 );
 
 COMMENT ON TABLE identity.mfa_attempt_budgets IS 'A person''s budget of the MFA routes (GCRA theoretical arrival time), shared by every replica. Kept, never deleted. Platform scope only.';

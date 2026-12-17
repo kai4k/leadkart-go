@@ -91,6 +91,8 @@ type mfaBudget struct {
 	err    error
 	people []string
 	at     []time.Time
+	// proven is the note of a right password, by person (the budget row's flag)
+	proven map[string]bool
 }
 
 func (b *mfaBudget) Spend(_ context.Context, personID string, now time.Time) (bool, time.Duration, error) {
@@ -300,4 +302,22 @@ func (f *fakeStrikes) Spend(_ context.Context, jti string, _ time.Time) (bool, e
 	}
 	f.spent[jti] = true
 	return true, nil
+}
+
+func (b *mfaBudget) NotePasswordProven(_ context.Context, personID string, _ time.Time) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.proven == nil {
+		b.proven = map[string]bool{}
+	}
+	b.proven[personID] = true
+	return nil
+}
+
+func (b *mfaBudget) TakePasswordProven(_ context.Context, personID string) (bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	was := b.proven[personID]
+	delete(b.proven, personID)
+	return was, nil
 }

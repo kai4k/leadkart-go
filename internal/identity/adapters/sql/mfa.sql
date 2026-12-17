@@ -123,3 +123,17 @@ SELECT tat FROM identity.mfa_attempt_budgets WHERE person_id = sqlc.arg(person_i
 -- factor's transaction: no actor (an operator command), no company; never the secret.
 INSERT INTO common.audit_log_entry (id, action, occurred_at_utc, duration_ms, succeeded, payload)
 VALUES (sqlc.arg(id), sqlc.arg(action), sqlc.arg(occurred_at_utc), 0, true, sqlc.arg(payload));
+
+-- name: NoteMfaPasswordProven :exec
+-- A correct password was given in the person's current window (round 3, I-A): one atomic upsert on the budget row
+-- (a new row spends nothing: its arrival time is now).
+INSERT INTO identity.mfa_attempt_budgets AS b (person_id, tat, password_proven)
+VALUES (sqlc.arg(person_id), sqlc.arg(now)::timestamptz, true)
+ON CONFLICT (person_id) DO UPDATE SET password_proven = true;
+
+-- name: TakeMfaPasswordProven :execrows
+-- Reads and clears the note of a right password in one statement: one row when it was set.
+UPDATE identity.mfa_attempt_budgets
+SET    password_proven = false
+WHERE  person_id = sqlc.arg(person_id)
+  AND  password_proven;

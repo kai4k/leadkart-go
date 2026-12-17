@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
@@ -197,6 +198,9 @@ type verifiedLogin struct {
 	// platform: the person holds an Active membership of the platform company (a staff member), so
 	// in the required mode they sign in with a second factor (production lane Task 14).
 	platform bool
+	// held is the person's live second factor, nil when they hold none (round 3, I-A): read before the attempt
+	// is registered, so every lock of a factor holder escalates, whichever step trips it.
+	held *mfa.Factor
 }
 
 // ownLock is the lock this attempt's own registration set on the login of id when it crossed

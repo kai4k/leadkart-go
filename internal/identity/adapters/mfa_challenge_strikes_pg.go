@@ -138,3 +138,45 @@ func (b *MfaAttemptBudgetPG) Spend(ctx context.Context, personID string, now tim
 	}
 	return false, max(pgconv.TimeFromPg(tat).Add(b.emission-b.tolerance).Sub(now), time.Second), nil
 }
+
+// NotePasswordProven records on the person's budget row that a correct password was given in the window
+// that ends at their next lock or full sign-in (round 3, I-A): one atomic upsert, in a transaction of its
+// own (it outlives a refused request).
+func (b *MfaAttemptBudgetPG) NotePasswordProven(ctx context.Context, personID string, now time.Time) error {
+	person, err := pgconv.ParseUUID("person id", personID)
+	if err != nil {
+		return fmt.Errorf("mfa password note: %w", err)
+	}
+	err = b.tx.WithinTxPgx(context.WithoutCancel(ctx), pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
+		return b.q.WithTx(tx).NoteMfaPasswordProven(ctx, db.NoteMfaPasswordProvenParams{PersonID: person, Now: pgconv.PgRequiredTimestamp(now)})
+	})
+	if err != nil {
+		return fmt.Errorf("mfa password note: %w", err)
+	}
+	return nil
+}
+
+// TakePasswordProven answers whether a correct password was noted and clears the note, in one atomic
+// statement; it joins the caller's transaction when one is open (a lock or a sign-in commits it with the
+// rest), else runs in its own.
+func (b *MfaAttemptBudgetPG) TakePasswordProven(ctx context.Context, personID string) (bool, error) {
+	person, err := pgconv.ParseUUID("person id", personID)
+	if err != nil {
+		return false, fmt.Errorf("mfa password take: %w", err)
+	}
+	var n int64
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		n, err = b.q.WithTx(tx).TakeMfaPasswordProven(ctx, person)
+		return err
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		err = run(ctx, tx)
+	} else {
+		err = b.tx.WithinTxPgx(ctx, pg.TxScopePlatform, run)
+	}
+	if err != nil {
+		return false, fmt.Errorf("mfa password take: %w", err)
+	}
+	return n == 1, nil
+}
