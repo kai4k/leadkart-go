@@ -392,10 +392,12 @@ var listHandlerDirRE = regexp.MustCompile(`^internal/([a-z]+)/(app/query|ports)/
 // checkListHandlersBounded reports "<file>:<func>" for each List*, Search*, handleList* or
 // handleSearch* function of a module's app/query or ports that shows no bound and is not in allow.
 //
-// A function with no parameters is not a handler and is skipped: with no input it reads no request
-// and no store (package singletons are banned by TestArch_NoPackageSingletons), so it can only build
-// a fixed value: a module's list declarations, `ListSpecs()` (ADR 00NN). Every real handler takes
-// its dependencies or its request: `(log, app.Application)` factories, `(ctx, tenant, ...)` readers.
+// A free function with no parameters is not a handler and is skipped: with no input it reads no
+// request and no store (package singletons are banned by TestArch_NoPackageSingletons), so it can
+// only build a fixed value: a module's list declarations, `ListSpecs()` (ADR 00NN). A method is
+// always checked: its receiver is an input (`func (s *server) handleListAll() http.HandlerFunc`
+// reaches the store through `s`). Every real handler takes its dependencies or its request:
+// `(log, app.Application)` factories, `(ctx, tenant, ...)` readers, a receiver.
 func checkListHandlersBounded(t *testing.T, root, ext string, allow map[string]string) []finding {
 	t.Helper()
 	var out []finding
@@ -411,7 +413,7 @@ func checkListHandlersBounded(t *testing.T, root, ext string, allow map[string]s
 		fileBoundsViaPage := strings.Contains(body, "Page[") || strings.Contains(body, "pagination.Cursor")
 		for _, decl := range f.Decls {
 			fd, ok := decl.(*ast.FuncDecl)
-			if !ok || fd.Body == nil || fd.Type.Params.NumFields() == 0 {
+			if !ok || fd.Body == nil || (fd.Recv == nil && fd.Type.Params.NumFields() == 0) {
 				continue
 			}
 			name := fd.Name.Name

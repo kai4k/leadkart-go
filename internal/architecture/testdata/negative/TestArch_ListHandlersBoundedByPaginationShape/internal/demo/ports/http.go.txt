@@ -26,3 +26,13 @@ func handleListPagedThings(log *slog.Logger, a app.Application) http.Handler {
 
 // The module's list declarations: no parameters, no data read; not a handler.
 func ListSpecs() []listquery.ListSpec { return []listquery.ListSpec{} }
+
+type server struct{ app app.Application }
+
+// A zero-parameter method reaches the store through its receiver: caught.
+func (s *server) handleListAll() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		rows, _ := s.app.Queries.AllThings.Handle(r.Context())
+		writeJSON(w, rows)
+	}
+}

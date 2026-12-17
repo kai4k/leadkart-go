@@ -6,3 +6,8 @@ import "context"
 func ListEveryThing(ctx context.Context, tenant string) ([]string, error) {
 	return readAll(ctx, tenant)
 }
+
+type Catalog struct{ store thingStore }
+
+// A zero-parameter method reading its receiver's store: caught.
+func (h *Catalog) ListAll() []string { return h.store.all() }
