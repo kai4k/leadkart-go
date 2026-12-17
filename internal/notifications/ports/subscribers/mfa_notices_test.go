@@ -89,3 +89,28 @@ func TestMfaNotices_LockoutReplacementAndNewCodes(t *testing.T) {
 	require.Contains(t, byType[subscribers.SourceMfaReplaced].Body(), "authenticator")
 	require.Contains(t, byType[subscribers.SourceMfaRecoveryCodesRegenerated].Body(), "recovery codes")
 }
+
+// Round 5, F1b: wrong codes that set no lock, ended by a right one, tell the person how many and what to do; a
+// redelivery is one notice; those after a lock say they came on top of the ones it told.
+func TestMfaNotices_WrongCodesBelowTheLock(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		afterLock bool
+		says      string
+	}{{false, "7 wrong two-step codes were entered for your account since your last sign-in"}, {true, "7 more wrong two-step codes were entered for your account after the pause we told you of"}} {
+		repo := notificationtest.NewFakeRepository()
+		create := command.NewCreateNotificationHandler(repo, func() time.Time { return alertNow }, func() notification.ID { return notification.ID(ids.NewV7().String()) })
+		sub := subscribers.NewMfaNoticesSubscriber(create, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		tenantID, member := uuid.New(), uuid.New()
+		for range 2 {
+			require.NoError(t, sub.HandleWrongCodes(t.Context(), &identityevents.MfaWrongCodesV1{PersonID: uuid.Max, FactorID: uuid.New(), WrongCodes: 7, AfterLock: tc.afterLock,
+				NotifyTenantID: tenantID.String(), NotifyMembershipID: member.String(), OccurredAtUTC: alertNow}))
+		}
+		got := noticesFor(t, repo, tenantID, member)
+		require.Len(t, got, 1)
+		require.Equal(t, notification.CategoryAccountSecurity, got[0].Category())
+		require.Equal(t, subscribers.SourceMfaWrongCodes, got[0].SourceEntityType())
+		require.Contains(t, got[0].Body(), tc.says)
+		require.Contains(t, got[0].Body(), "If that was not you, change your password")
+	}
+}

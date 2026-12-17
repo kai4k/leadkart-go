@@ -198,22 +198,133 @@ func TestMfaCodes_AnOutdatedChallengeCountsAndTriesNothing(t *testing.T) {
 // hung up meanwhile (F4).
 func TestMfaCodes_ARightCodeThatOpensNothingLeavesItsLockAndIsTold(t *testing.T) {
 	t.Parallel()
-	h, onTry := newTriedHolder(t)
-	h.wrongStepUps(t, 9)
-	h.wait(16 * time.Minute)
-	token := h.passwordStep(t, h.s.PersonID).Challenge.Token
-	ctx, hangUp := context.WithCancel(t.Context())
-	*onTry = func(context.Context) {
-		h.changeLogin(t)
-		hangUp()
+	for name, hangsUp := range map[string]bool{"the caller waits": false, "the caller hangs up": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, onTry := newTriedHolder(t)
+			h.wrongStepUps(t, 9)
+			h.wait(16 * time.Minute)
+			token := h.passwordStep(t, h.s.PersonID).Challenge.Token
+			ctx, hangUp := context.WithCancel(t.Context())
+			defer hangUp()
+			*onTry = func(context.Context) {
+				h.changeLogin(t)
+				if hangsUp {
+					hangUp()
+				}
+			}
+			_, err := h.handler.NewMfaLogin().Handle(ctx, command.MfaLoginCommand{Token: token, Code: h.rightCode(t)})
+			if err == nil || !hangsUp && !errors.Is(err, command.ErrMfaChallengeExpired) {
+				t.Fatalf("a challenge outdated meanwhile: %v, want it expired", err)
+			}
+			if got := lockoutNotices(h.mfaRig); len(got) != 1 {
+				t.Fatalf("notices %+v, want the standing lock's", got)
+			}
+			*onTry = nil
+			wantLockedFor(t, h, h.stepUp(t, wrongCode), 15*time.Minute, "the next code")
+		})
 	}
-	_, err := h.handler.NewMfaLogin().Handle(ctx, command.MfaLoginCommand{Token: token, Code: h.rightCode(t)})
-	if !errors.Is(err, command.ErrMfaChallengeExpired) {
-		t.Fatalf("a challenge outdated meanwhile: %v, want it expired", err)
+}
+
+// wrongCodeNotices is every notice of wrong codes below the lock, in order.
+func wrongCodeNotices(rig mfaRig) []integrationevents.MfaWrongCodesV1 {
+	var out []integrationevents.MfaWrongCodesV1
+	for _, e := range rig.events.got {
+		if w, ok := e.(integrationevents.MfaWrongCodesV1); ok {
+			out = append(out, w)
+		}
 	}
-	if got := lockoutNotices(h.mfaRig); len(got) != 1 {
-		t.Fatalf("notices %+v, want the standing lock's", got)
+	return out
+}
+
+// wrongCodesStored counts n wrong codes as the routes count them, waiting each lock out.
+func (h holder) wrongCodesStored(t *testing.T, n int) {
+	t.Helper()
+	for range n {
+		a, err := h.codes.Register(t.Context(), h.s.PersonID.String(), mfa.StandardCodeLockPolicy(), *h.clock)
+		if err != nil || !a.Counted {
+			t.Fatalf("register: %+v, %v", a, err)
+		}
+		if a.LocksCodes() {
+			*h.clock = a.LockedUntil
+		}
 	}
-	*onTry = nil
-	wantLockedFor(t, h, h.stepUp(t, wrongCode), 15*time.Minute, "the next code")
+}
+
+// F1b: a right code that ends five or more wrong ones tells the person, with how many; fewer are a person
+// mistyping and tell nobody. The codes a lock told are not told again: only those after it count.
+func TestMfaCodes_ARightCodeTellsOfTheWrongOnesBeforeIt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		wrong, told int
+		afterLock   bool
+	}{{0, 0, false}, {4, 0, false}, {5, 5, false}, {9, 9, false}, {10, 0, false}, {14, 0, false}, {15, 5, true}, {19, 9, true}, {20, 0, false}, {25, 5, true}} {
+		h := newHolder(t)
+		h.wait(time.Minute)
+		h.wrongCodesStored(t, tc.wrong)
+		if err := h.signIn(t, h.rightCode(t)); err != nil {
+			t.Fatalf("%d wrong codes, then the right one: %v", tc.wrong, err)
+		}
+		got := wrongCodeNotices(h.mfaRig)
+		if tc.told == 0 {
+			if len(got) != 0 {
+				t.Errorf("%d wrong codes: told %+v, want nothing", tc.wrong, got)
+			}
+			continue
+		}
+		if len(got) != 1 || got[0].WrongCodes != tc.told || got[0].AfterLock != tc.afterLock || got[0].PersonID.String() != h.s.PersonID.String() ||
+			got[0].NotifyMembershipID != h.s.LoginID.String() || got[0].NotifyTenantID == "" || !got[0].OccurredAtUTC.Equal(*h.clock) {
+			t.Errorf("%d wrong codes: told %+v, want one notice of %d (after a lock: %v)", tc.wrong, got, tc.told, tc.afterLock)
+		}
+		h.wait(mfa.Period)
+		if err := h.signIn(t, h.rightCode(t)); err != nil {
+			t.Fatal(err)
+		}
+		if again := wrongCodeNotices(h.mfaRig); len(again) != 1 {
+			t.Errorf("%d wrong codes: told again by the next sign-in: %+v", tc.wrong, again)
+		}
+	}
+}
+
+// F1b: a step-up tells as a sign-in does; a right code that opens nothing does not (the count stands); and a
+// notice that cannot be written opens nothing: the count never ends in silence.
+func TestMfaCodes_TheWrongCodesNoticeIsWrittenWithWhatTheCodeOpens(t *testing.T) {
+	t.Parallel()
+	t.Run("a step-up", func(t *testing.T) {
+		t.Parallel()
+		h := newHolder(t)
+		h.wait(time.Minute)
+		h.wrongCodesStored(t, 5)
+		if err := h.stepUp(t, h.rightCode(t)); err != nil {
+			t.Fatal(err)
+		}
+		if got := wrongCodeNotices(h.mfaRig); len(got) != 1 || got[0].WrongCodes != 5 {
+			t.Fatalf("told %+v, want the five", got)
+		}
+	})
+	t.Run("an outbox that is down", func(t *testing.T) {
+		t.Parallel()
+		events := &sentEvents{}
+		h := holderOf(t, newMfaRigWith(t, false, &mfaBudget{allow: 100}, failingWrongCodes{events}, events, command.MfaSettings{}, nil))
+		h.wait(time.Minute)
+		h.wrongCodesStored(t, 5)
+		if err := h.signIn(t, h.rightCode(t)); err == nil || errors.Is(err, command.ErrMfaChallengeExpired) {
+			t.Fatalf("a sign-in whose notice was not written: %v, want the failure", err)
+		}
+		if got := h.codeCount(t); got.Failed != 6 {
+			t.Fatalf("the count after it: %+v, want still six", got)
+		}
+	})
+}
+
+// failingWrongCodes is the outbox that refuses the wrong-codes notice (and only it).
+type failingWrongCodes struct{ *sentEvents }
+
+func (f failingWrongCodes) EnqueueInTx(ctx context.Context, ev ...integrationevents.Event) error {
+	for _, e := range ev {
+		if _, ok := e.(integrationevents.MfaWrongCodesV1); ok {
+			return errors.New("outbox down")
+		}
+	}
+	return f.sentEvents.EnqueueInTx(ctx, ev...)
 }

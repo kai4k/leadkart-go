@@ -158,9 +158,9 @@ WHERE  person_id = sqlc.arg(person_id);
 -- name: ClearMfaCodes :one
 -- A right code's clear: the count and the lock go, unless a lock stands at now that another attempt set
 -- (own_lock: the one this attempt's own registration set, NULL for every other). Mirrors
--- mfa.CodeCount.ClearableBy. locked_until is the lock that stood.
+-- mfa.CodeCount.ClearableBy. failed_codes and locked_until are the count and the lock that stood.
 WITH cur AS (
-    SELECT y.person_id, y.code_locked_until
+    SELECT y.person_id, y.failed_codes, y.code_locked_until
     FROM   identity.mfa_attempt_budgets AS y
     WHERE  y.person_id = sqlc.arg(person_id)
     FOR NO KEY UPDATE OF y
@@ -174,7 +174,7 @@ WITH cur AS (
             OR cur.code_locked_until = sqlc.narg(own_lock)::timestamptz)
     RETURNING b.person_id
 )
-SELECT EXISTS (SELECT 1 FROM cleared) AS cleared, cur.code_locked_until AS locked_until
+SELECT EXISTS (SELECT 1 FROM cleared) AS cleared, cur.failed_codes, cur.code_locked_until AS locked_until
 FROM   cur;
 
 -- name: ResetMfaCodes :exec

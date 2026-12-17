@@ -15,6 +15,9 @@ const (
 	FirstCodeLock = 15 * time.Minute
 	// MaxCodeLock caps a code lock.
 	MaxCodeLock = 24 * time.Hour
+	// WrongCodesTold is how many wrong codes that set no lock are told when a right one ends the count; fewer are
+	// a person mistyping.
+	WrongCodesTold = 5
 )
 
 // CodeLockFor is how long a code lock lasts after streak consecutive locks: base, doubled per lock in the
@@ -77,6 +80,13 @@ func (c CodeCount) Register(p CodeLockPolicy, now time.Time) CodeAttempt {
 // own, the lock its own attempt set. Another attempt's lock is never lifted.
 func (c CodeCount) ClearableBy(own, now time.Time) bool {
 	return !c.LockedAt(now) || c.LockedUntil.Equal(own)
+}
+
+// Untold is how many wrong codes the count holds that no lock told, when a right code, counted itself, ends it,
+// and whether a lock came before them (each lock tells the p.PerLock codes up to it).
+func (c CodeCount) Untold(p CodeLockPolicy) (wrong int, afterLock bool) {
+	all := max(c.Failed-1, 0)
+	return all % p.PerLock, all >= p.PerLock
 }
 
 // CodeAttempt is what registering one code answered. Counted false: an earlier lock stands until LockedUntil

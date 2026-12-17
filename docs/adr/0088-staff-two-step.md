@@ -23,7 +23,10 @@ key rotation keeps them working. Nothing is deleted: a factor is revoked with a 
 then must-change-password. A person with a confirmed factor is always asked; with `staff_mfa = required`
 (production refuses `optional`) a platform member with none enrols at first sign-in. The challenge is a
 5-minute JWT (audience `leadkart-mfa`) bound to the proved logins' stamps and the session count, five code
-attempts each. The password's attempt stays counted until the factor is given; each code attempt counts
+attempts each. Anyone with the password can read its payload, so it holds neither value, only a keyed digest
+(`bound`) over them and the token's own id: no two tokens can be compared to see whether the person signed in
+since. A challenge out of date is refused (`mfa_challenge_expired`) before its code is counted or tried, and
+checked again in the transaction of the session. The password's attempt stays counted until the factor is given; each code attempt counts
 toward the same 10-try sign-in lockout (15 minutes, the same for everyone); a right code clears it with the
 session.
 
@@ -36,9 +39,31 @@ sets, in that statement, a lock of 15 minutes doubling per lock up to 24 hours. 
 checked, a right one included, and none is counted. Only a right code (in the transaction of the session or
 step-up it opens) or the staff reset of the factor takes the count back to zero (NIST 800-63B 5.2.2 counts
 consecutive failures); waiting, a password change, a password reset, new recovery codes and a replacement
-authenticator do not. The best attack left checks at most 80 codes on the first day and 10 a day after it,
-against a million codes. The lock and its one security notice (`identity.mfa_code_lockout.v1`) commit
+authenticator do not. The lock and its one security notice (`identity.mfa_code_lockout.v1`) commit
 together. The password step never reports this lock.
+
+A right code that ends five or more wrong ones no lock told writes one notice too
+(`identity.mfa_wrong_codes.v1`, how many), in its own transaction: guesses that stop short of the lock do not
+end in silence. Four or fewer are a person mistyping and tell nobody; the codes a lock told are not told again.
+
+*The bound*, for a thief with the password (each code has about 3 chances in a million: a code of the step
+before or after is taken):
+
+| The person | Codes tried, at most | Told |
+|---|---|---|
+| gives no right code meanwhile | 70 in the first 24 hours, then 10 a day | at every lock |
+| gives right codes | between two of them: 4 | nothing |
+| | or 9 | once, with the right code |
+| | or 59 when they are 8 hours apart, 69 when 24 | at every lock before it, and with the right code |
+
+So a person who gives three right codes a day (sign-ins and step-ups) bounds a thief to 12 codes a day nobody
+is told of, 27 with three notices, 177 with eighteen. The thief must also know when the person signed in. The token no longer says, but
+the countdowns still do: `attempts_left` of a wrong code, and `attempts_left` of a wrong password, which a
+sign-in takes back to nine (the password lockout of ADR 0053, open to anyone with the email).
+
+Both notices reach the in-app inbox only, because LeadKart sends no email and has no push channel (ADR 0078): a
+person whose codes are locked and who has no open session reads them once they are back in. They are to go out
+by the first outside channel there is.
 
 **3. Step-up.** `POST /auth/step-up` records a step-up on the session (`refresh_token_families.step_up_at`,
 carried by every refresh, company choice and switch; the access token's `step_up_at` claim). Starting
@@ -88,8 +113,11 @@ answers hold secrets or tokens and a stored copy would be permanent); only `mfa-
   domain's.
 - `TestTenantScope_StepUpWindow` (`internal/identity/ports/authn/step_up_window_test.go`): the 8-hour scope gate,
   both doors, both modes.
-- The `TestMfaCodes_*` tests (`internal/identity/app/command/mfa_lock_escalation_test.go`): the code lock's rules, the
-  waited-out window and a simulated five days of the best attack; `MfaCodeCountsContract`
+- The `TestMfaCodes_*` tests (`internal/identity/app/command/mfa_lock_escalation_test.go` and
+  `mfa_code_attempt_test.go`): the code lock's rules, the waited-out window, a simulated five days of the best
+  attack, the order of one attempt and the notice of wrong codes; `TestCodeCount_WhatMayBeTriedBetweenTwoRightCodes`
+  (`internal/identity/domain/mfa/code_lock_test.go`): the bound for a person who signs in; `MfaCodeCountsContract`
   (`internal/identity/identitytest`) holds the SQL statements to the domain's rule.
+- `TestMfaChallenge_TheTokenTellsNothingThatChangesWithASignIn` (`internal/identity/app/jwt/mfa_challenge_test.go`).
 - The end-to-end suites `cmd/api/mfa_login_e2e_test.go` and `cmd/api/mfa_step_up_e2e_test.go` (sign-in order,
   lockout counts, parallel wrong codes, step-up, impersonation gate, self-service, reset).

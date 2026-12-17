@@ -309,11 +309,10 @@ func (h LoginHandler) authenticate(ctx context.Context, factorID, code string, n
 	if err != nil {
 		return err
 	}
-	l, err := h.logins.GetByID(ctx, notify)
+	tid, err := h.inboxTold(ctx, notify)
 	if err != nil {
-		return fmt.Errorf("mfa: read the login told: %w", err)
+		return err
 	}
-	tid := l.Owner().TenantID.String()
 	if err := h.mfa.Events.EnqueueInTx(ctx, integrationevents.MfaRecoveryCodeUsedV1{
 		PersonID: pid, FactorID: fid, CodesLeft: left, OccurredAtUTC: now.UTC(),
 		NotifyTenantID: tid, NotifyMembershipID: notify.String(),

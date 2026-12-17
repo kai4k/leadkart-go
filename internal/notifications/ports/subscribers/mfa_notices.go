@@ -25,9 +25,13 @@ const (
 	HandlerMfaCodeLockout              = "notifications.subscribers.MfaCodeLockout"
 	HandlerMfaEnrolled                 = "notifications.subscribers.MfaEnrolled"
 	HandlerMfaRecoveryCodesRegenerated = "notifications.subscribers.MfaRecoveryCodesRegenerated"
+	HandlerMfaWrongCodes               = "notifications.subscribers.MfaWrongCodes"
 )
 
 const mfaNoticeDeepLink = "/account"
+
+// wrongCodesTitle heads both notices of wrong codes, with a lock and without.
+const wrongCodesTitle = "Wrong two-step codes were entered for your account"
 
 // arch-test:idempotency-via-dedup-window — each notice routes through CreateNotification →
 // repository.Add, whose time-windowed dedup probe (recipient, category, source module/type/id)
@@ -77,10 +81,25 @@ func (h *MfaNoticesSubscriber) HandleRecoveryCodeUsed(ctx context.Context, evt *
 func (h *MfaNoticesSubscriber) HandleCodeLockout(ctx context.Context, evt *identityevents.MfaCodeLockoutV1) error {
 	return h.tell(ctx, mfaNotice{
 		tenantID: evt.NotifyTenantID, membershipID: evt.NotifyMembershipID, source: SourceMfaCodeLockout,
-		title: "Wrong two-step codes were entered for your account",
+		title: wrongCodesTitle,
 		body: "Someone with your password, or using a session of yours, entered wrong two-step codes again and again. Your codes are paused until " +
 			evt.LockedUntil.UTC().Format(lockedUntilLayout) + ". If this was not you, change your password now and contact support.",
 		id: noticeID(evt.PersonID, evt.OccurredAtUTC),
+	})
+}
+
+// HandleWrongCodes is the typed cqrs handler for identity.mfa_wrong_codes.v1: the person signed in or stepped up
+// after wrong codes that set no lock (round 5, F1b).
+func (h *MfaNoticesSubscriber) HandleWrongCodes(ctx context.Context, evt *identityevents.MfaWrongCodesV1) error {
+	body := strconv.Itoa(evt.WrongCodes) + " wrong two-step codes were entered for your account since your last sign-in."
+	if evt.AfterLock {
+		body = strconv.Itoa(evt.WrongCodes) + " more wrong two-step codes were entered for your account after the pause we told you of."
+	}
+	return h.tell(ctx, mfaNotice{
+		tenantID: evt.NotifyTenantID, membershipID: evt.NotifyMembershipID, source: SourceMfaWrongCodes,
+		title: wrongCodesTitle,
+		body:  body + " If that was not you, change your password now and contact support.",
+		id:    noticeID(evt.PersonID, evt.OccurredAtUTC),
 	})
 }
 
@@ -150,6 +169,7 @@ func MfaNoticesHandlers(s *MfaNoticesSubscriber) []cqrs.EventHandler {
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMfaCodeLockout, s.HandleCodeLockout)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMfaEnrolled, s.HandleEnrolled)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMfaRecoveryCodesRegenerated, s.HandleRecoveryCodesRegenerated)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMfaWrongCodes, s.HandleWrongCodes)),
 	}
 }
 

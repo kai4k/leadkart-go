@@ -123,16 +123,42 @@ func (MfaCodeLockoutV1) Topic() string { return "identity.mfa_code_lockout.v1" }
 // OccurredAt implements [Event].
 func (e MfaCodeLockoutV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
+// MfaWrongCodesV1 is a right code ending a count of five or more wrong ones that no lock told (round 5,
+// F1b): guesses that stop short of the lock would otherwise leave no trace once the person signs in or
+// steps up. Written in the transaction of what the right code opened. WrongCodes is how many; AfterLock
+// says they came after a lock, which told the ones before it ([MfaCodeLockoutV1]). The notifications
+// module tells the person (a security notice).
+type MfaWrongCodesV1 struct {
+	platformMarker
+
+	PersonID   uuid.UUID `json:"person_id"`
+	FactorID   uuid.UUID `json:"factor_id"`
+	WrongCodes int       `json:"wrong_codes"`
+	AfterLock  bool      `json:"after_lock"`
+	// NotifyTenantID and NotifyMembershipID name the inbox told: the login the right code was given on.
+	NotifyTenantID     string    `json:"notify_tenant_id,omitempty"`
+	NotifyMembershipID string    `json:"notify_membership_id,omitempty"`
+	OccurredAtUTC      time.Time `json:"occurred_at_utc"`
+}
+
+// Topic implements [Event].
+func (MfaWrongCodesV1) Topic() string { return "identity.mfa_wrong_codes.v1" }
+
+// OccurredAt implements [Event].
+func (e MfaWrongCodesV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
 var (
 	_ Platform = MfaEnrolledV1{}
 	_ Platform = MfaRecoveryCodeUsedV1{}
 	_ Platform = MfaResetV1{}
 	_ Platform = MfaRecoveryCodesRegeneratedV1{}
 	_ Platform = MfaCodeLockoutV1{}
+	_ Platform = MfaWrongCodesV1{}
 
 	_ = register(MfaEnrolledV1{})
 	_ = register(MfaRecoveryCodeUsedV1{})
 	_ = register(MfaResetV1{})
 	_ = register(MfaRecoveryCodesRegeneratedV1{})
 	_ = register(MfaCodeLockoutV1{})
+	_ = register(MfaWrongCodesV1{})
 )

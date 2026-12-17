@@ -518,7 +518,10 @@ paths:
         code, or LeadKart staff resetting the factor, takes that count back to zero: neither waiting
         nor a password change or reset does. `attempts_left` is the fewer tries of the two counts.
         `POST /api/v1/auth/login` never reports the code lock: a right password answers `mfa_required`.
-        One challenge allows five code attempts, then `401 mfa_challenge_expired`.
+        A right code that ends five or more wrong ones no lock told also tells the person, with how many.
+        One challenge allows five code attempts, then `401 mfa_challenge_expired`. A challenge out of date
+        (the person signed in since, their password changed or their factor was reset) is
+        `401 mfa_challenge_expired` too: its code is neither checked nor counted. `mfa_token` is opaque.
         Limited per PERSON (`rate_limit.mfa`, default 6/min burst 10).
       requestBody:
         required: true
@@ -662,6 +665,7 @@ paths:
         person's own count of wrong codes, the one `POST /api/v1/auth/login/mfa` counts on: every tenth
         wrong code in a row locks the codes (`423`) for 15 minutes, doubling up to 24 hours, and neither
         waiting nor a password change or reset takes the count back, only a right code or a factor reset.
+        A right code that ends five or more wrong ones no lock told tells the person, with how many.
         Refused to an impersonation token. Never captured for `X-Command-Id` replay (its answer is a
         token).
       requestBody:

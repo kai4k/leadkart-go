@@ -221,14 +221,7 @@ func TestE2E_MfaCodes_ParallelWrongCodesSetOneLockAndOneNotice(t *testing.T) {
 		t.Fatalf("a right code during the lock: %d %s, want 423", r.status, r.body)
 	}
 	var told []identityevents.MfaCodeLockoutV1
-	for _, row := range messagingtest.DrainOutbox(t.Context(), t, f.Pool) {
-		if row.Message.Metadata.Get(messaging.HeaderEventType) != (identityevents.MfaCodeLockoutV1{}).Topic() {
-			continue
-		}
-		var e identityevents.MfaCodeLockoutV1
-		if err := json.Unmarshal(row.Message.Payload, &e); err != nil {
-			t.Fatal(err)
-		}
+	for _, e := range outboxOf[identityevents.MfaCodeLockoutV1](t, f) {
 		if e.PersonID.String() == staff.personID {
 			told = append(told, e)
 		}
@@ -242,6 +235,49 @@ func TestE2E_MfaCodes_ParallelWrongCodesSetOneLockAndOneNotice(t *testing.T) {
 		ports.MfaResetRequest{Reason: "lost phone, ticket 4412"}), http.StatusOK)
 	if c, err := counts.Get(t.Context(), staff.personID); err != nil || c != (mfa.CodeCount{}) {
 		t.Fatalf("after the reset: %+v (%v), want no count and no lock", c, err)
+	}
+}
+
+// outboxOf drains the outbox and answers its events of type E, in order.
+func outboxOf[E identityevents.Event](t *testing.T, f e2eFixture) []E {
+	t.Helper()
+	var out []E
+	for _, row := range messagingtest.DrainOutbox(t.Context(), t, f.Pool) {
+		var e E
+		if row.Message.Metadata.Get(messaging.HeaderEventType) != e.Topic() {
+			continue
+		}
+		if err := json.Unmarshal(row.Message.Payload, &e); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// Round 5, F1b and F5: five wrong codes, then a right one: the person is told of the five, once, and the count
+// is over. A challenge issued before that right code counts nothing afterwards.
+func TestE2E_MfaCodes_ARightCodeTellsOfFiveWrongOnes(t *testing.T) {
+	f, _ := mfaFixture(t, config.StaffMfaRequired)
+	staff, _, secret := f.enrolledStaff(t)
+	earlier := f.mfaChallenge(t, staff.email, staff.password, ports.ErrCodeMfaRequired)
+	latest := f.mfaChallenge(t, staff.email, staff.password, ports.ErrCodeMfaRequired)
+	counts := adapters.NewMfaCodeCountsPG(f.Pool, pg.NewTransactor(f.Pool))
+	for range mfa.WrongCodesTold {
+		if _, err := counts.Register(t.Context(), staff.personID, mfa.StandardCodeLockPolicy(), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.wantStatus(t, "the right code", f.postJSON(t, "/api/v1/auth/login/mfa",
+		ports.MfaCodeRequest{MfaToken: latest, Code: totpAt(t, secret, time.Now().Add(30*time.Second))}), http.StatusOK)
+	if r := f.postJSON(t, "/api/v1/auth/login/mfa", ports.MfaCodeRequest{MfaToken: earlier, Code: "000000"}); r.status != http.StatusUnauthorized || errCodeOf(r) != ports.ErrCodeMfaChallengeExpired {
+		t.Fatalf("a wrong code on a challenge issued before the sign-in: %d %s, want 401 mfa_challenge_expired", r.status, r.body)
+	}
+	if c, err := counts.Get(t.Context(), staff.personID); err != nil || c != (mfa.CodeCount{}) {
+		t.Fatalf("the count after both: %+v (%v), want none", c, err)
+	}
+	if told := outboxOf[identityevents.MfaWrongCodesV1](t, f); len(told) != 1 || told[0].WrongCodes != mfa.WrongCodesTold || told[0].AfterLock || told[0].PersonID.String() != staff.personID {
+		t.Fatalf("told %+v, want the five, once", told)
 	}
 }
 

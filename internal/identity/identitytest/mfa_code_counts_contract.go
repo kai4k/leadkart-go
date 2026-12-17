@@ -86,9 +86,9 @@ func replayCodes(t *testing.T, counts mfa.CodeCounts, person string, p mfa.CodeL
 				own = last.OwnLock()
 			}
 			ok := want.ClearableBy(own, now)
-			cleared, until, err := counts.Clear(t.Context(), person, own, now)
-			if err != nil || cleared != ok || (!ok && !until.Equal(want.LockedUntil)) {
-				t.Fatalf("step %d: cleared %v, the lock until %v (%v); the domain says %v", i+1, cleared, until, err, ok)
+			was, cleared, err := counts.Clear(t.Context(), person, own, now)
+			if err != nil || cleared != ok || was.Failed != want.Failed || !was.LockedUntil.Equal(want.LockedUntil) {
+				t.Fatalf("step %d: cleared %v, the count was %+v (%v); the domain says %v of %+v", i+1, cleared, was, err, ok, want)
 			}
 			if ok {
 				want = mfa.CodeCount{}

@@ -56,6 +56,8 @@ const (
 	SourceMfaCodeLockout              = "mfa_code_lockout"
 	SourceMfaReplaced                 = "mfa_replaced"
 	SourceMfaRecoveryCodesRegenerated = "mfa_recovery_codes_regenerated"
+	// SourceMfaWrongCodes is the notice of wrong codes that set no lock (round 5, F1b).
+	SourceMfaWrongCodes = "mfa_wrong_codes"
 )
 
 // SourceTypes is every source type the subscribers write.

@@ -717,6 +717,14 @@ identity.mfa_reset.v1 notify_membership_id string optional
 identity.mfa_reset.v1 notify_tenant_id string optional
 identity.mfa_reset.v1 occurred_at_utc string required
 identity.mfa_reset.v1 person_id string required
+identity.mfa_wrong_codes.v1 $ object required
+identity.mfa_wrong_codes.v1 after_lock boolean required
+identity.mfa_wrong_codes.v1 factor_id string required
+identity.mfa_wrong_codes.v1 notify_membership_id string optional
+identity.mfa_wrong_codes.v1 notify_tenant_id string optional
+identity.mfa_wrong_codes.v1 occurred_at_utc string required
+identity.mfa_wrong_codes.v1 person_id string required
+identity.mfa_wrong_codes.v1 wrong_codes integer required
 identity.permission_request_approved.v1 $ object required
 identity.permission_request_approved.v1 approver_membership_id string required
 identity.permission_request_approved.v1 expires_at_utc string required

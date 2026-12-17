@@ -81,3 +81,58 @@ func TestCodeCount_ClearableBy(t *testing.T) {
 		}
 	}
 }
+
+// Round 5, F1b: what a right code, itself the last one counted, ends: the wrong ones no lock told.
+func TestCodeCount_Untold(t *testing.T) {
+	t.Parallel()
+	p := mfa.StandardCodeLockPolicy()
+	for failed, want := range map[int]struct {
+		wrong     int
+		afterLock bool
+	}{0: {}, 1: {}, 5: {wrong: 4}, 6: {wrong: 5}, 10: {wrong: 9}, 11: {afterLock: true}, 16: {wrong: 5, afterLock: true}, 20: {wrong: 9, afterLock: true}} {
+		if wrong, after := (mfa.CodeCount{Failed: failed}).Untold(p); wrong != want.wrong || after != want.afterLock {
+			t.Errorf("%d counted: %d untold, after a lock %v; want %+v", failed, wrong, after, want)
+		}
+	}
+}
+
+// The bound ADR 0088 states for a person who does sign in: each right code starts the count again, so what a
+// thief with the password may try between two of them is 4 codes nobody is told of, 9 with a notice and no
+// lock, or one short of a lock at the last opening, with a notice at every lock before it.
+func TestCodeCount_WhatMayBeTriedBetweenTwoRightCodes(t *testing.T) {
+	t.Parallel()
+	p := mfa.StandardCodeLockPolicy()
+	start := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name          string
+		every         time.Duration // between two right codes
+		stopAt        int           // the thief stops after this many; 0: goes on as long as the right code is not kept out
+		tried, untold int
+		locks         int
+	}{
+		{"quiet", 8 * time.Hour, mfa.WrongCodesTold - 1, 4, 4, 0},
+		{"no lock", 8 * time.Hour, p.PerLock - 1, 9, 9, 0},
+		{"three sign-ins a day", 8 * time.Hour, 0, 59, 9, 5},
+		{"one sign-in a day", 24 * time.Hour, 0, 69, 9, 6},
+	} {
+		var c mfa.CodeCount
+		now, end, tried, locks := start, start.Add(tc.every), 0, 0
+		for tc.stopAt == 0 || tried < tc.stopAt {
+			a := c.Register(p, now)
+			if a.LocksCodes() && !a.LockedUntil.Before(end) {
+				break // would lock the person out of the sign-in that starts the count again
+			}
+			c = mfa.CodeCount{Failed: a.Failed, LockedUntil: a.LockedUntil}
+			tried++
+			if a.LocksCodes() {
+				locks++
+				now = a.LockedUntil
+			}
+		}
+		right := c.Register(p, end)
+		untold, _ := mfa.CodeCount{Failed: right.Failed}.Untold(p)
+		if !right.Counted || tried != tc.tried || untold != tc.untold || locks != tc.locks {
+			t.Errorf("%s: %d tried, %d after the last lock, %d locks; want %+v", tc.name, tried, untold, locks, tc)
+		}
+	}
+}

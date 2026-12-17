@@ -14,6 +14,8 @@ import (
 
 const challengedPerson = "12345678-1234-1234-1234-123456789012"
 
+var challengeNow = time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+
 func challengeToken(t *testing.T, iss *jwt.Issuer, stamp string, opened int) string {
 	t.Helper()
 	tok, _, err := iss.IssueMfaChallenge(jwt.MfaChallengeArgs{
@@ -45,7 +47,7 @@ func payloadOf(t *testing.T, token string) map[string]any {
 // the count of wrong codes back to zero) does not show.
 func TestMfaChallenge_TheTokenTellsNothingThatChangesWithASignIn(t *testing.T) {
 	t.Parallel()
-	iss := issuerWithSecret(t, "k1", hex32a, time.Now().UTC())
+	iss := issuerWithSecret(t, "k1", hex32a, challengeNow)
 	first, unchanged, signedIn := payloadOf(t, challengeToken(t, iss, "stamp-1", 3)),
 		payloadOf(t, challengeToken(t, iss, "stamp-1", 3)), payloadOf(t, challengeToken(t, iss, "stamp-1", 4))
 	want := []string{"aud", "bound", "device_label", "exp", "iat", "iss", "jti", "offered", "purpose", "sub"}
@@ -68,9 +70,8 @@ func TestMfaChallenge_TheTokenTellsNothingThatChangesWithASignIn(t *testing.T) {
 // signed by a key of the rotation window; claims no token was verified for are never current.
 func TestMfaChallengeCurrent_OnlyForTheStampAndSessionsItWasIssuedAgainst(t *testing.T) {
 	t.Parallel()
-	now := time.Now().UTC()
-	old := issuerWithSecret(t, "k0", hex32b, now)
-	rotated, err := jwt.NewIssuer(jwt.SigningKey{KeyID: "k1", Secret: []byte(hex32a)}, []jwt.SigningKey{{KeyID: "k0", Secret: []byte(hex32b)}}, fixedClock(now))
+	old := issuerWithSecret(t, "k0", hex32b, challengeNow)
+	rotated, err := jwt.NewIssuer(jwt.SigningKey{KeyID: "k1", Secret: []byte(hex32a)}, []jwt.SigningKey{{KeyID: "k0", Secret: []byte(hex32b)}}, fixedClock(challengeNow))
 	if err != nil {
 		t.Fatal(err)
 	}

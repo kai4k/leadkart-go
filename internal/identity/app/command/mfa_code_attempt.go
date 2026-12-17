@@ -167,18 +167,58 @@ func (h LoginHandler) registerCode(ctx context.Context, a *codeAttempt, g guess)
 
 // clearCodes takes the person's code count back to zero in the ambient transaction, the one that opens what
 // a's right code opens. A lock another attempt set meanwhile stands: the answer is that lock and nothing opens.
+// Wrong codes the count held that no lock told are told in the same transaction, from [mfa.WrongCodesTold] of
+// them on: guesses that stop short of a lock never end in silence (round 5, F1b). A notice that cannot be
+// written therefore opens nothing.
 func (h LoginHandler) clearCodes(ctx context.Context, a codeAttempt) error {
 	if !a.held {
 		return nil
 	}
-	cleared, until, err := h.mfa.Codes.Clear(ctx, a.who.String(), a.codes.OwnLock(), h.now())
+	was, cleared, err := h.mfa.Codes.Clear(ctx, a.who.String(), a.codes.OwnLock(), h.now())
 	switch {
 	case err != nil:
 		return fmt.Errorf("mfa: clear the code count: %w", err)
 	case !cleared:
-		return newLockedError(until, a.now)
+		return newLockedError(was.LockedUntil, a.now)
+	}
+	wrong, afterLock := was.Untold(mfa.StandardCodeLockPolicy())
+	if wrong < mfa.WrongCodesTold {
+		return nil
+	}
+	return h.tellWrongCodes(ctx, a, wrong, afterLock)
+}
+
+// tellWrongCodes writes the notice of the wrong codes a's right code ended ([integrationevents.MfaWrongCodesV1]),
+// in the ambient transaction.
+func (h LoginHandler) tellWrongCodes(ctx context.Context, a codeAttempt, wrong int, afterLock bool) error {
+	f, err := h.mfa.Factors.GetLive(ctx, a.who.String())
+	if err != nil {
+		return fmt.Errorf("mfa: read the factor: %w", err)
+	}
+	pid, fid, err := mfaEventIDs(f.PersonID(), f.ID())
+	if err != nil {
+		return err
+	}
+	inbox, err := h.inboxTold(ctx, a.notify)
+	if err != nil {
+		return err
+	}
+	if err := h.mfa.Events.EnqueueInTx(ctx, integrationevents.MfaWrongCodesV1{
+		PersonID: pid, FactorID: fid, WrongCodes: wrong, AfterLock: afterLock,
+		NotifyTenantID: inbox, NotifyMembershipID: a.notify.String(), OccurredAtUTC: a.now.UTC(),
+	}); err != nil {
+		return fmt.Errorf("mfa: wrong codes event: %w", err)
 	}
 	return nil
+}
+
+// inboxTold is the company whose inbox a notice for login id goes to.
+func (h LoginHandler) inboxTold(ctx context.Context, id membership.ID) (tenantID string, err error) {
+	l, err := h.logins.GetByID(ctx, id)
+	if err != nil {
+		return "", fmt.Errorf("mfa: read the login told: %w", err)
+	}
+	return l.Owner().TenantID.String(), nil
 }
 
 // tellWrongCodeLock writes the notice of the lock a's code set, in the ambient transaction, unless the code is
@@ -204,13 +244,13 @@ func (h LoginHandler) tellLock(ctx context.Context, f *mfa.Factor, a codeAttempt
 	if err != nil {
 		return err
 	}
-	l, err := h.logins.GetByID(ctx, a.notify)
+	inbox, err := h.inboxTold(ctx, a.notify)
 	if err != nil {
-		return fmt.Errorf("mfa: read the login told: %w", err)
+		return err
 	}
 	if err := h.mfa.Events.EnqueueInTx(ctx, integrationevents.MfaCodeLockoutV1{
 		PersonID: pid, FactorID: fid, LockedUntil: a.codes.LockedUntil.UTC(), Streak: a.codes.Streak(mfa.StandardCodeLockPolicy()),
-		NotifyTenantID: l.Owner().TenantID.String(), NotifyMembershipID: a.notify.String(), OccurredAtUTC: a.now.UTC(),
+		NotifyTenantID: inbox, NotifyMembershipID: a.notify.String(), OccurredAtUTC: a.now.UTC(),
 	}); err != nil {
 		return fmt.Errorf("mfa: code lock event: %w", err)
 	}

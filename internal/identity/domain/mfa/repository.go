@@ -38,8 +38,8 @@ type CodeCounts interface {
 	// are counted, and so checked, than the next lock leaves.
 	Register(ctx context.Context, personID string, p CodeLockPolicy, now time.Time) (CodeAttempt, error)
 	// Clear takes the count and the lock back to zero after a right code, if [CodeCount.ClearableBy] (own,
-	// now); else it changes nothing and answers the lock that stands.
-	Clear(ctx context.Context, personID string, own, now time.Time) (cleared bool, lockedUntil time.Time, err error)
+	// now); else it changes nothing. It answers the count as it stood, under its row lock.
+	Clear(ctx context.Context, personID string, own, now time.Time) (was CodeCount, cleared bool, err error)
 	// Reset takes them back to zero whatever stands: the factor was reset.
 	Reset(ctx context.Context, personID string) error
 }
