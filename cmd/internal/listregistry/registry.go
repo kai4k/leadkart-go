@@ -6,8 +6,9 @@
 // The composition root hands [PageKeys] to Identity's saved views, so Identity imports no module.
 // TestListSpecs_KeysAreUnique holds the keys to their form and namespace, and
 // TestListSpecs_MatchOpenAPISortEnums each routed spec to its OpenAPI operation;
-// TestArch_EveryListSpecsIsRegistered holds every module's ListSpecs to this file. cmd/api and cmd/worker
-// [Seal] every registered spec while they wire, before they serve (ADR 00NN §4).
+// TestArch_EveryListSpecsIsRegistered holds every module's ListSpecs to this file. cmd/api, the
+// binary that serves lists, [Seal]s every registered spec while it wires, before it serves (ADR 00NN §4);
+// cmd/worker reads no list and links none of this (TestArch_WorkerLinksNoPortsPackage).
 package listregistry
 
 import (
@@ -73,7 +74,7 @@ func WebOnly() []*listquery.ListSpec { return slices.Clone(webOnly) }
 func PageKeys() map[string][]string { return pageKeys(modules, webOnly) }
 
 // Seal seals every registered list (listquery.Seal): each module's ListSpecs and the web-only lists. A
-// binary calls it while it wires, before it serves; a list parses only through its sealed instance.
+// binary that reads lists calls it while it wires, before it serves; a list parses only through its sealed instance.
 // Sealing again is a no-op. It refuses a ListSpecs that answers a new spec on each call (the one a
 // handler holds would never be the sealed one) and two specs with one key.
 func Seal() error { return seal(modules, webOnly) }

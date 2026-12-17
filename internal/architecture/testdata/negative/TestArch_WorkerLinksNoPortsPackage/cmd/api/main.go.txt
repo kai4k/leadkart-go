@@ -1,0 +1,6 @@
+package main
+
+import inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
+
+// The API serves the lists: it may link every ports package.
+func main() { _ = inventoryports.ListSpecs }

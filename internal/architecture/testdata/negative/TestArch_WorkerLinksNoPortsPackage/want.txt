@@ -1,0 +1,2 @@
+cmd/worker:internal/crm/ports
+cmd/worker:internal/tasks/ports
