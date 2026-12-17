@@ -126,10 +126,6 @@ type Queries struct {
 	OrderReceivable query.OrderReceivableHandler
 	// OrderToken is the money that pays an order's token (a token receipt and its earmark, or a cheque line).
 	OrderToken query.OrderTokenHandler
-	// MoneyOnOrder is the money a cancel of an order frees; ChequesInHandForOrder the cheques still coming to it (apply
-	// credit plan 2 T9).
-	MoneyOnOrder          query.MoneyOnOrderHandler
-	ChequesInHandForOrder query.ChequesInHandForOrderHandler
 	// OrderCancellation is a cancelled order's money and its settlement (apply credit plan 2 T10).
 	OrderCancellation query.OrderCancellationHandler
 	// ListReceipts is the receipts newest first and GetReceipt one receipt with its refunds and its cancel's order step;

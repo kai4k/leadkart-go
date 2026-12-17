@@ -257,7 +257,10 @@ func TestMoneyOnOrder_MeasuresTheMoneyTheCancelFreesOnRealBooks(t *testing.T) {
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	money := adapters.NewOrderMoney(b.pool, b.tx)
-	freed := query.NewMoneyOnOrderHandler(money)
+	freed := func(orderID string) (int64, error) {
+		f, err := money.GetOrderMoneyFacts(b.ctx, b.tid, orderID, "")
+		return order.FreedMoney(f), err
+	}
 
 	// invoiced, a token of 3,000 applied by the invoice's money step: the bill took 3,000 in
 	o := b.newOrder(lead)
@@ -271,7 +274,7 @@ func TestMoneyOnOrder_MeasuresTheMoneyTheCancelFreesOnRealBooks(t *testing.T) {
 	require.True(t, facts.Invoiced)
 	require.False(t, facts.ReceivableOpen, "its receivable has not opened yet (F4)")
 	require.EqualValues(t, 3_000, facts.EarmarkedPaise, "the held token")
-	got, err := freed.Handle(b.ctx, query.MoneyOnOrderQuery{TenantID: b.tid, OrderID: o.ID().String()})
+	got, err := freed(o.ID().String())
 	require.NoError(t, err)
 	require.EqualValues(t, 3_000, got)
 
@@ -282,7 +285,7 @@ func TestMoneyOnOrder_MeasuresTheMoneyTheCancelFreesOnRealBooks(t *testing.T) {
 	require.Equal(t, order.MoneyFacts{State: order.StateInvoiced, Invoiced: true, ReceivableOpen: true, BilledPaise: billed,
 		OutstandingPaise: billed - 3_000, NewestAppliedOn: facts.NewestAppliedOn}, facts)
 	require.False(t, facts.NewestAppliedOn.IsZero(), "the token's application is dated")
-	got, err = freed.Handle(b.ctx, query.MoneyOnOrderQuery{TenantID: b.tid, OrderID: o.ID().String()})
+	got, err = freed(o.ID().String())
 	require.NoError(t, err)
 	require.EqualValues(t, 3_000, got, "invoiced, token applied: the bill took it in")
 
@@ -294,7 +297,7 @@ func TestMoneyOnOrder_MeasuresTheMoneyTheCancelFreesOnRealBooks(t *testing.T) {
 	cleared := b.chequeOf(lead, true, 5_000, p)
 	require.NoError(t, b.clearCheque(b.tx).Handle(b.ctx, command.ClearChequeCommand{TenantID: b.tid, ChequeID: cleared, By: b.actor}))
 	inHand := b.chequeOf(lead, true, 2_000, p)
-	got, err = freed.Handle(b.ctx, query.MoneyOnOrderQuery{TenantID: b.tid, OrderID: p.ID().String()})
+	got, err = freed(p.ID().String())
 	require.NoError(t, err)
 	require.EqualValues(t, 8_000, got)
 	besides, err := money.GetOrderMoneyFacts(b.ctx, b.tid, p.ID().String(), held.String())
@@ -302,7 +305,7 @@ func TestMoneyOnOrder_MeasuresTheMoneyTheCancelFreesOnRealBooks(t *testing.T) {
 	require.Zero(t, besides.EarmarkedPaise, "the receipt being cancelled is left out")
 	require.EqualValues(t, 5_000, besides.NetPaymentsPaise)
 	require.False(t, besides.NewestPaymentAt.IsZero())
-	cheques, err := query.NewChequesInHandForOrderHandler(money).Handle(b.ctx, query.ChequesInHandForOrderQuery{TenantID: b.tid, OrderID: p.ID().String()})
+	cheques, err := money.ListChequesInHandForOrder(b.ctx, b.tid, p.ID().String())
 	require.NoError(t, err)
 	require.Len(t, cheques, 1)
 	require.Equal(t, inHand.String(), cheques[0].ID)

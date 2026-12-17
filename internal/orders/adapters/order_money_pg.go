@@ -26,7 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
-// OrderMoney is the pgx/sqlc-backed reader of an order's money (command.OrderMoneyReader, query.OrderMoneyReader,
+// OrderMoney is the pgx/sqlc-backed reader of an order's money (command.OrderMoneyReader,
 // query.SettlementAftermathReader, command.TokenLiveReader).
 type OrderMoney struct {
 	tx *pg.Transactor

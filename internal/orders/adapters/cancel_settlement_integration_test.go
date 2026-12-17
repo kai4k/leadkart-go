@@ -404,8 +404,9 @@ func TestSettleOrderCancellation_WrittenOffPartIsNotFreed(t *testing.T) {
 	require.NoError(t, underOrderMoneyLock(t, b.tx, b.tid, o.ID().String(), func(ctx context.Context) error {
 		return adapters.NewWriteOffRepository(b.pool, b.tx).Add(ctx, w)
 	}))
-	freed, err := query.NewMoneyOnOrderHandler(adapters.NewOrderMoney(b.pool, b.tx)).Handle(b.ctx, query.MoneyOnOrderQuery{TenantID: b.tid, OrderID: o.ID().String()})
+	facts, err := adapters.NewOrderMoney(b.pool, b.tx).GetOrderMoneyFacts(b.ctx, b.tid, o.ID().String(), "")
 	require.NoError(t, err)
+	freed := order.FreedMoney(facts)
 	require.EqualValues(t, 30_000, freed, "the person is asked about the token, not the written-off part")
 	before := b.creditToApply(lead)
 
