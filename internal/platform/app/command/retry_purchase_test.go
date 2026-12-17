@@ -2,6 +2,7 @@ package command_test
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -36,7 +37,7 @@ func TestRetryPurchase_ResendsThePendingRequestByItsID(t *testing.T) {
 	}
 }
 
-func TestRetryPurchase_RefusesWhatIsNotPendingOrNotTheirs(t *testing.T) {
+func TestRetryPurchase_RefusesWhatIsNotTheirsOrFailed(t *testing.T) {
 	t.Parallel()
 	f := newSaga(t)
 	leadID := seedAvailableLead(t, f.leads)
@@ -50,13 +51,44 @@ func TestRetryPurchase_RefusesWhatIsNotPendingOrNotTheirs(t *testing.T) {
 	if err := f.retry.Handle(t.Context(), command.RetryPurchaseCommand{PlatformLeadID: leadID, PurchaseID: out.PurchaseID, TenantID: other}); !errors.Is(err, platformlead.ErrPurchaseNotFound) {
 		t.Errorf("another company's retry = %v, want ErrPurchaseNotFound", err)
 	}
-	if err := f.confirm.Handle(t.Context(), command.ConfirmPurchaseCommand{PlatformLeadID: leadID, PurchaseID: out.PurchaseID, PricingMode: "complimentary"}); err != nil {
-		t.Fatalf("confirm: %v", err)
+	if err := f.fail.Handle(t.Context(), command.FailPurchaseCommand{PlatformLeadID: leadID, PurchaseID: out.PurchaseID, Code: "allowance_exhausted"}); err != nil {
+		t.Fatalf("fail: %v", err)
 	}
 	if err := f.retry.Handle(t.Context(), command.RetryPurchaseCommand{PlatformLeadID: leadID, PurchaseID: out.PurchaseID, TenantID: tenant}); !errors.Is(err, platformlead.ErrPurchaseSettled) {
-		t.Errorf("retry of a confirmed purchase = %v, want ErrPurchaseSettled", err)
+		t.Errorf("retry of a failed purchase = %v, want ErrPurchaseSettled", err)
 	}
 	if got := len(eventsOf[integrationevents.LeadPurchaseRequestedV1](f)); got != 0 {
 		t.Errorf("%d requests re-sent, want none", got)
+	}
+}
+
+// A confirmed purchase whose lead never reached the buyer's CRM is healed by Try again: the recorded purchase is published
+// again, with the confirmed time, the mode and the amount it was confirmed with.
+func TestRetryPurchase_ARepeatedConfirmPublishesTheLeadAgain(t *testing.T) {
+	t.Parallel()
+	f := newSaga(t)
+	leadID := seedAvailableLead(t, f.leads)
+	tenant := platformlead.TenantID(ids.NewV7().String())
+	out, err := f.request.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: leadID, TenantID: tenant, MembershipID: buyer()})
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	if err := f.confirm.Handle(t.Context(), command.ConfirmPurchaseCommand{PlatformLeadID: leadID, PurchaseID: out.PurchaseID, PricingMode: "complimentary"}); err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
+	first := eventsOf[integrationevents.LeadPurchasedV1](f)
+	if len(first) != 1 {
+		t.Fatalf("%d lead-purchased events after the confirm, want 1", len(first))
+	}
+
+	if err := f.retry.Handle(t.Context(), command.RetryPurchaseCommand{PlatformLeadID: leadID, PurchaseID: out.PurchaseID, TenantID: tenant}); err != nil {
+		t.Fatalf("retry of a confirmed purchase: %v", err)
+	}
+	all := eventsOf[integrationevents.LeadPurchasedV1](f)
+	if len(all) != 2 || all[1].PurchaseID != first[0].PurchaseID || all[1].PricingMode != "complimentary" || !all[1].PurchasedAt.Equal(first[0].PurchasedAt) || !reflect.DeepEqual(all[1].LeadSnapshot, first[0].LeadSnapshot) {
+		t.Fatalf("lead-purchased events = %+v, want the same purchase published again", all)
+	}
+	if got := len(eventsOf[integrationevents.LeadPurchaseRequestedV1](f)); got != 0 {
+		t.Errorf("%d requests re-sent for a confirmed purchase, want none", got)
 	}
 }

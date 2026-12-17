@@ -335,8 +335,8 @@ func TestE2E_Marketplace_TryAgainChargesOnce(t *testing.T) {
 	if err := json.Unmarshal(w.body, &wallet); err != nil || wallet.AllowanceUsed != 1 {
 		t.Errorf("wallet %s: allowance used %d, want 1 (the account answers a purchase once)", w.body, wallet.AllowanceUsed)
 	}
-	if r := f.id.authedJSON(t, http.MethodPost, path, b.AccessToken, nil); r.status != http.StatusConflict || decodeErrorCode(t, r.body) != platformports.ErrCodeNotPending {
-		t.Errorf("try again on a confirmed purchase: %d %s, want 409 not_pending", r.status, r.body)
+	if r := f.id.authedJSON(t, http.MethodPost, path, b.AccessToken, nil); r.status != http.StatusOK {
+		t.Errorf("try again on a confirmed purchase: %d %s, want 200 (the lead is published again)", r.status, r.body)
 	}
 }
 
@@ -453,5 +453,9 @@ func TestE2E_Marketplace_LostDeclineAnswerHealsByTryAgain(t *testing.T) {
 	}
 	if used := f.walletUsed(t, b); used != 1 {
 		t.Errorf("allowance used %d, want 1", used)
+	}
+	// a failed purchase is final: Try again refuses it
+	if r := f.id.authedJSON(t, http.MethodPost, "/api/v1/marketplace/purchases/"+lost+"/retry", b.AccessToken, nil); r.status != http.StatusConflict || decodeErrorCode(t, r.body) != platformports.ErrCodeNotPending {
+		t.Errorf("try again on a failed purchase: %d %s, want 409 not_pending", r.status, r.body)
 	}
 }

@@ -53,7 +53,11 @@ func (h ConfirmPurchaseHandler) Handle(ctx context.Context, cmd ConfirmPurchaseC
 				return changed, err
 			}
 			var buildErr error
-			ev, buildErr = purchasedEvent(l, cmd, now)
+			p, ok := l.Purchase(cmd.PurchaseID)
+			if !ok {
+				return false, platformlead.ErrPurchaseNotFound
+			}
+			ev, buildErr = purchasedEvent(l, p, cmd.PricingMode, cmd.AmountPaisa, now)
 			return changed, buildErr
 		})
 		if err != nil {
@@ -109,19 +113,19 @@ func (h FailPurchaseHandler) Handle(ctx context.Context, cmd FailPurchaseCommand
 
 // purchasedEvent is LeadPurchasedV1 for a purchase the lead has just confirmed, built from the aggregate the
 // transaction holds (a plain read of the lead does not carry its purchases).
-func purchasedEvent(l *platformlead.PlatformLead, cmd ConfirmPurchaseCommand, now time.Time) (integrationevents.LeadPurchasedV1, error) {
-	p, ok := l.Purchase(cmd.PurchaseID)
-	if !ok {
-		return integrationevents.LeadPurchasedV1{}, platformlead.ErrPurchaseNotFound
-	}
+func purchasedEvent(l *platformlead.PlatformLead, p *platformlead.LeadPurchase, mode string, amountPaisa int64, now time.Time) (integrationevents.LeadPurchasedV1, error) {
 	tenant, err := uuid.Parse(p.TenantID().String())
 	if err != nil {
 		return integrationevents.LeadPurchasedV1{}, fmt.Errorf("tenant id: %w", err)
 	}
+	at := now
+	if c := p.ConfirmedAt(); c != nil {
+		at = *c // a repeat carries the time the purchase was confirmed, not the time it was repeated
+	}
 	ev := integrationevents.LeadPurchasedV1{
-		PurchaseID: p.ID().String(), TenantIDClaim: tenant, PlatformLeadID: l.ID().String(), PurchasedAt: now.UTC(),
-		PurchasedByMembershipID: p.MembershipID().String(), AmountPaisa: cmd.AmountPaisa, Tier: l.Tier().String(),
-		PricingMode: cmd.PricingMode, ListPricePaisa: p.ListPricePaisa(), LeadSnapshot: integrationevents.SnapshotFromForm(l.Form()),
+		PurchaseID: p.ID().String(), TenantIDClaim: tenant, PlatformLeadID: l.ID().String(), PurchasedAt: at.UTC(),
+		PurchasedByMembershipID: p.MembershipID().String(), AmountPaisa: amountPaisa, Tier: l.Tier().String(),
+		PricingMode: mode, ListPricePaisa: p.ListPricePaisa(), LeadSnapshot: integrationevents.SnapshotFromForm(l.Form()),
 	}
 	if a := p.AssignTo(); a != nil {
 		ev.AssignToMembershipID = a.String()

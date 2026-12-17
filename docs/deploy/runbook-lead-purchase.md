@@ -39,7 +39,7 @@ FROM   platform.lead_account_entries WHERE purchase_id = '<purchase id>';
 | pending | none | the request never reached the account (step 2 not run or dead-lettered) |
 | pending | a charge | the account charged; the confirm (3a) has not run or dead-lettered |
 | pending | `declined` | the account refused; the fail (3b) has not run or dead-lettered |
-| confirmed | a charge | done |
+| confirmed | a charge | done; if the buyer's CRM never got the lead (the ingest dead-lettered), replay `crm.subscribers.IngestLeadPurchased` (replay-safe) or press Try again, which publishes the purchase again |
 | failed | `declined` | done; the slot is released, the company was not charged |
 | confirmed with `declined`, or failed with a charge | | an invariant break: stop and escalate (see "Never") |
 
@@ -64,7 +64,7 @@ FROM   platform.lead_account_entries WHERE purchase_id = '<purchase id>';
 purchase's request event by its id. It takes no new slot and charges nothing by itself. The account answers a purchase once:
 if it had already answered, it changes nothing and repeats the recorded answer (so a lost request, a lost charge answer and a
 lost decline answer all heal the same way); if it had not, this is the answer. It is safe to press twice. A purchase already
-confirmed or failed is `409 not_pending`. Retry does not restart the stall clock: the purchase reads `stalled` until it settles.
+failed is `409 not_pending`; on a confirmed purchase it publishes the purchase to the buyer's CRM again (the CRM ingests by purchase id, so the lead lands once). Retry does not restart the stall clock: the purchase reads `stalled` until it settles.
 
 ## Dead letters of the confirm and the fail
 

@@ -3924,8 +3924,9 @@ paths:
         Requires `marketplace.leads.purchase`; reads follow `GET /api/v1/marketplace/purchases/{purchaseId}`. Refuses an
         operator scope (`tenant_scope_not_supported`) and an impersonation session (`impersonation_not_allowed`).
         Re-sends the purchase's request by its id, for a purchase that is `stalled` (ADR 0086 section 5). It takes no new
-        slot and is safe to repeat: the company's account answers a purchase once, so nothing is charged twice. Answers
-        the purchase as the GET does. A purchase already confirmed or failed is 409 `not_pending`.
+        slot and is safe to repeat: the company's account answers a purchase once, so nothing is charged twice. On a confirmed purchase it
+        publishes the purchase to the company's CRM again (the CRM ingests by purchase id, so the lead lands once). Answers
+        the purchase as the GET does. A failed purchase is 409 `not_pending`.
       parameters:
         - name: purchaseId
           in: path
@@ -3944,7 +3945,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeNotSupported' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "The purchase is already answered (error: not_pending)"
+          description: "The purchase failed (error: not_pending)"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }

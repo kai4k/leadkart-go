@@ -24,7 +24,9 @@ func Handlers(ingest *PurchasedLeadIngestor, callback *CallbackReminderCreator, 
 		}
 	}
 	if ingest != nil {
-		handlers = append(handlers, cqrs.NewEventHandler(HandlerIngestLeadPurchased, ingest.Handle))
+		// idempotent by the purchase id (a precheck and a unique index), and a lead that lands late is still the right lead: a
+		// dead letter of the buyer's lead may be replayed at any time
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerIngestLeadPurchased, ingest.Handle)))
 	}
 	if callback != nil {
 		handlers = append(handlers, cqrs.NewEventHandler(HandlerCreateCallbackReminder, callback.Handle))

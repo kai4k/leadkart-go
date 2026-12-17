@@ -44,27 +44,40 @@ func NewRetryPurchaseHandler(uow pg.UnitOfWork, leads platformlead.Repository, o
 func (h RetryPurchaseHandler) Handle(ctx context.Context, cmd RetryPurchaseCommand) error {
 	now := h.now()
 	return h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		var ev integrationevents.LeadPurchaseRequestedV1
+		var ev integrationevents.Event
 		err := h.leads.UpdateByID(ctx, cmd.PlatformLeadID, func(l *platformlead.PlatformLead) (bool, error) {
 			p, ok := l.Purchase(cmd.PurchaseID)
 			if !ok || p.TenantID() != cmd.TenantID {
 				return false, platformlead.ErrPurchaseNotFound
 			}
-			if p.State() != platformlead.PurchasePending {
-				return false, fmt.Errorf("%w: purchase %s is %s", platformlead.ErrPurchaseSettled, cmd.PurchaseID, p.State())
+			switch p.State() {
+			case platformlead.PurchaseConfirmed:
+				// the lead is the buyer's and the answer was final, but its hop to the buyer's CRM may have been lost: send it
+				// again from the recorded purchase (the CRM ingests by purchase id, so it lands once)
+				var amount int64
+				if a := p.AmountPaisa(); a != nil {
+					amount = *a
+				}
+				purchased, err := purchasedEvent(l, p, p.PricingMode(), amount, now)
+				ev = purchased
+				return false, err
+			case platformlead.PurchaseFailed:
+				return false, fmt.Errorf("%w: purchase %s failed", platformlead.ErrPurchaseSettled, cmd.PurchaseID)
+			case platformlead.PurchasePending:
 			}
 			tenant, err := uuid.Parse(p.TenantID().String())
 			if err != nil {
 				return false, fmt.Errorf("tenant id: %w", err)
 			}
-			ev = integrationevents.LeadPurchaseRequestedV1{
+			requested := integrationevents.LeadPurchaseRequestedV1{
 				PurchaseID: p.ID().String(), TenantIDClaim: tenant, PlatformLeadID: l.ID().String(),
 				RequestedByMembershipID: p.MembershipID().String(), ListPricePaisa: p.ListPricePaisa(), ConfirmInCrm: p.ConfirmInCrm(),
 				OccurredAtUTC: now.UTC(),
 			}
 			if a := p.AssignTo(); a != nil {
-				ev.AssignToMembershipID = a.String()
+				requested.AssignToMembershipID = a.String()
 			}
+			ev = requested
 			return false, nil // nothing to persist: the lead is only read under its lock
 		})
 		if err != nil {
