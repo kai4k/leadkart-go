@@ -3,6 +3,7 @@ package messaging
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -54,4 +55,47 @@ func TestRegisterSagaStallGauge_ObservesEachSaga(t *testing.T) {
 	require.Equal(t, []time.Time{now.Add(-SagaStallAfter), now.Add(-SagaStallAfter)}, cutoffs)
 	require.Contains(t, logs.String(), "purchase.debit_note")
 	require.Contains(t, logs.String(), "statement timeout")
+}
+
+// Review ops minor: a saga count that fails keeps the saga's series at its last value and counts the
+// failure, so the SagaStalled alert does not clear while the database is unreachable.
+func TestRegisterSagaStallGauge_AFailedCountKeepsTheLastValueAndCountsTheError(t *testing.T) {
+	t.Parallel()
+	reads := 0
+	sagas := map[string]StallCounter{"purchase.goods_receipt": func(context.Context, time.Time) (int64, error) {
+		reads++
+		if reads > 1 {
+			return 0, errors.New("connection refused")
+		}
+		return 2, nil
+	}}
+	reader := sdkmetric.NewManualReader()
+	meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
+	if err := registerSagaStallGauge(meter, sagas, time.Now, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatal(err)
+	}
+	for read := 1; read <= 2; read++ {
+		var rm metricdata.ResourceMetrics
+		if err := reader.Collect(t.Context(), &rm); err != nil {
+			t.Fatal(err)
+		}
+		var stalled, errs int64
+		for _, sm := range rm.ScopeMetrics {
+			for _, m := range sm.Metrics {
+				switch m.Name {
+				case SagaStalledGaugeName:
+					for _, dp := range m.Data.(metricdata.Gauge[int64]).DataPoints {
+						stalled += dp.Value
+					}
+				case SagaStallReadErrorsCounterName:
+					for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+						errs += dp.Value
+					}
+				}
+			}
+		}
+		if stalled != 2 || errs != int64(read-1) {
+			t.Fatalf("read %d: stalled %d, read errors %d; want 2 and %d", read, stalled, errs, read-1)
+		}
+	}
 }

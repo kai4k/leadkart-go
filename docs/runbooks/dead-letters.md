@@ -11,10 +11,15 @@ A saga record (a goods receipt, a goods-return debit note, a consignment note be
 
 ## Symptoms
 
-- `DeadLetterNeedsPerson`: `leadkart_messaging_dead_lettered_total{replay_safe="false"}` rose in the last 10 minutes.
-  One handler below has a message it will never apply on its own.
-- `DeadLetterReplaysExhausted`: a replay-safe handler's dead letter stayed unreplayed for an hour (its 3 replays ran
-  out, or the replay job is not running: see `worker-down.md`).
+- `DeadLetterNeedsPerson`: `leadkart_messaging_dead_lettered_total{replayable="false"}` rose in the last 10 minutes.
+  `replayable` is `replay_safe` AND the handler timed out: only those does the replay job deliver again. A
+  replay-safe handler that failed for another reason (a bug, a refused write) is not replayable and pages too.
+  One handler below (or, for a replay-safe handler, "Replay-safe handlers that failed without timing out") has a
+  message it will never apply on its own.
+- `DeadLetterReplaysExhausted`: `increase(leadkart_messaging_dead_letter_replays_exhausted_total[1h]) > 0`: a
+  replayable dead letter whose 3 replays already ran out, so no replay will come (if instead nothing is replayed at
+  all, the replay job is not running: see `worker-down.md`). The 30-day gauge
+  `leadkart_messaging_dead_letters_unreplayed` is for the dashboard only and pages nobody.
 - `SagaStalled`: `leadkart_saga_stalled{saga="…"} > 0` for 15 minutes.
 - A customer reports that something "never happened" (a task, a reminder, a notification, an invoice, a stock hold).
 
@@ -111,6 +116,28 @@ module answers from its ledger and nothing moves twice.
   'dispatching' AND dispatch_requested_at < now() - interval '5 minutes';`
 - **If it stays stuck:** Orders or Inventory is not answering: check the worker and their dead letters.
 
+## Replay-safe handlers that failed without timing out
+
+A handler its module marked `messaging.ReplaySafe` is idempotent on its own key, so the replay job delivers its
+dead letters again, but only the ones that timed out (`replayable="true"`). One that failed for another reason (the
+reason does not start with `handler attempt timed out`) is never replayed and waits for a person like any other.
+
+- **Check:** the replay-safe dead letters of the last day that will not be replayed:
+  `SELECT d.dead_lettered_at, d.handler_name, d.message_id, left(d.reason, 200) AS reason FROM common.dead_letter d WHERE d.dead_lettered_at > now() - interval '1 day' AND NOT starts_with(d.reason, 'handler attempt timed out') AND NOT EXISTS (SELECT 1 FROM common.dead_letter_replay r WHERE r.dead_letter_id = d.id) ORDER BY d.dead_lettered_at DESC;`
+  (keep the rows whose `handler_name` has no `### ` section below: those are the replay-safe ones).
+- **Remedy:** fix the cause the `reason` names first. Then, by handler:
+  - `crm.subscribers.IngestLeadPurchased` (a paid lead is not in the company's CRM; check
+    `SELECT id FROM crm.crm_leads WHERE tenant_id = '<tenant>' AND source_purchase_id = '<purchase_id>';`): an engineer
+    delivers the purchase again once the cause is fixed (the purchase id is unique, `uq_crm_leads_source_purchase`, so
+    a second delivery creates nothing twice); until then LeadKart staff send the lead's details to the company
+    administrator by hand.
+  - a `notifications.subscribers.*` notice (`Mfa*` included): the notice was not sent. For a security notice (a
+    second-factor lock, a factor replaced, new recovery codes, a reset, a recovery code used) LeadKart staff tell the
+    person by email; for any other notice nothing else is needed.
+  - any other replay-safe handler: its module's ADR names the command that repairs the record; an engineer runs it
+    once the cause is fixed.
+- **Tell:** the owner for a paid lead or a security notice; the company administrator for a missing lead.
+
 ## Handlers that wait for a person
 
 Each section: what the handler does, what a missed event leaves, the check, the remedy, who to tell. `<tenant>` and the
@@ -135,16 +162,6 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Check:** `SELECT id FROM crm.reminders WHERE source_call_log_id = '<call_log_id>';` (no row: missed).
 - **Remedy:** the rep (or their manager) adds the reminder on the lead in the app at the window the call recorded.
 - **Tell:** the rep who logged the call.
-
-### crm.subscribers.IngestLeadPurchased
-
-- **Does:** on `platform.lead_purchased.v1`, creates the purchased lead in the buying company's CRM.
-- **Missed:** the company paid for a lead that is not in its CRM.
-- **Check:** `SELECT id FROM crm.crm_leads WHERE tenant_id = '<tenant>' AND source_purchase_id = '<purchase_id>';`
-- **Remedy:** engineer: fix the cause, then deliver the purchase to CRM again (the command is idempotent on the
-  purchase id, so a second run creates nothing twice); until then, LeadKart staff send the lead's details to the company
-  administrator by hand.
-- **Tell:** the company administrator and the owner (a paid lead is missing).
 
 ### crm.subscribers.MemberHandover
 
@@ -339,8 +356,12 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Does:** on `orders.order_cancelled.v1`, mints the cancellation credit note reversing an invoiced order's invoice.
 - **Missed:** a cancelled order's invoice is still owed in the books.
 - **Check:** `SELECT id FROM orders.credit_notes WHERE tenant_id = '<tenant>' AND invoice_id = '<invoice_id>';`
-- **Remedy:** engineer: fix the cause, then run the cancellation compensation for the order once (it is unique per
-  invoice, so a second note is refused); until then accounts must not chase the invoice.
+- **Remedy:** fix the cause, then the company's accounts (or LeadKart staff inside an impersonation session of the
+  company) reverse the invoice with an operator credit note: read the invoice's items on the order page (Invoice),
+  then `POST /api/v1/orders/orders/{orderId}/credit-notes` (`orders.orders.manage`) with an
+  `X-Command-Id` and one line per invoice line at its full taxable value. The notes on one invoice never pass its
+  grand total (`422 credit_note_exceeds_invoice`), so a second note is refused, not doubled;
+  until then accounts must not chase the invoice.
 - **Tell:** the company's accounts and the owner.
 
 ### orders.subscribers.ConsignmentCreated

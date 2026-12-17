@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -46,62 +47,84 @@ func wiredModules(t *testing.T) []moduleWiring {
 	return modules
 }
 
+// replaySafeSection is the runbook's one section for every replay-safe handler that failed without timing
+// out (review ops I-1): its dead letters are not replayable, so they wait for a person too.
+const replaySafeSection = "## Replay-safe handlers that failed without timing out"
+
+// remedyGaps lists what the runbook doc lacks for the handlers all (safe: the replay-safe ones): a
+// "### <handler>" section with a "- **Check:**" line for each handler that is not replay-safe, no
+// section for a ghost or a replay-safe handler, and the replay-safe section with a check query.
+func remedyGaps(doc string, all []string, safe map[string]bool) []string {
+	var gaps []string
+	sections := map[string]string{}
+	parts := regexp.MustCompile(`(?m)^#{2,3} `).Split(doc, -1)
+	for _, p := range parts[1:] {
+		title, body, _ := strings.Cut(p, "\n")
+		sections[strings.TrimSpace(title)] = body
+	}
+	hasCheck := func(body string) bool { return regexp.MustCompile("(?m)^- \\*\\*Check:\\*\\* ").MatchString(body) }
+	known := map[string]bool{}
+	for _, name := range all {
+		known[name] = true
+		if safe[name] {
+			continue
+		}
+		body, ok := sections[name]
+		switch {
+		case !ok:
+			gaps = append(gaps, fmt.Sprintf("handler %q is not replay-safe and has no `### %s` remedy", name, name))
+		case !hasCheck(body):
+			gaps = append(gaps, fmt.Sprintf("`### %s` names no check (a `- **Check:**` line)", name))
+		}
+	}
+	for _, m := range regexp.MustCompile(`(?m)^### (\S+)\s*$`).FindAllStringSubmatch(doc, -1) {
+		switch name := m[1]; {
+		case !known[name]:
+			gaps = append(gaps, fmt.Sprintf("`### %s` names no handler the worker runs (remove or rename the section)", name))
+		case safe[name]:
+			gaps = append(gaps, fmt.Sprintf("`### %s` is replay-safe: it belongs in %q, not its own section", name, replaySafeSection))
+		}
+	}
+	if body, ok := sections[strings.TrimPrefix(replaySafeSection, "## ")]; !ok || !hasCheck(body) || !strings.Contains(body, "SELECT") {
+		gaps = append(gaps, fmt.Sprintf("no %q section with a check query (a replay-safe dead letter that did not time out is never replayed)", replaySafeSection))
+	}
+	return gaps
+}
+
 // Every handler the worker runs that is not marked replay-safe leaves its dead letters for a person
-// (ADR 0071), so docs/runbooks/dead-letters.md carries a "### <handler name>" section for each: what it does,
-// what a missed event leaves, the check, the remedy, who to tell. A section for a handler that no longer
-// exists fails too, so the runbook never sends on-call after a ghost.
+// (ADR 0071), so docs/runbooks/dead-letters.md carries a "### <handler name>" section for each with its
+// check; a replay-safe handler that failed without timing out is covered by one shared section (review
+// ops I-1). A section for a handler that no longer exists fails too, so the runbook never sends on-call
+// after a ghost.
 func TestWorker_EveryHandlerThatIsNotReplaySafeHasARemedy(t *testing.T) {
 	t.Parallel()
 	var all []string
 	modules := wiredModules(t)
+	safe := map[string]bool{}
 	for _, m := range modules {
 		for _, h := range m.handlers {
 			all = append(all, h.HandlerName())
 		}
-	}
-	safe := map[string]bool{}
-	for _, m := range modules {
 		for _, name := range messaging.ReplaySafeHandlerNames(m.handlers) {
 			safe[name] = true
 		}
 	}
-	var needPerson []string
-	for _, name := range all {
-		if !safe[name] {
-			needPerson = append(needPerson, name)
-		}
-	}
-	slices.Sort(needPerson)
-	if len(needPerson) == 0 {
+	if len(all) == len(safe) {
 		t.Fatal("no handler waits for a person: the wiring was not read")
 	}
-
 	doc, err := os.ReadFile(deadLettersRunbook)
 	if err != nil {
-		t.Fatalf("%v (needed: a ### section for each of %v)", err, needPerson)
+		t.Fatal(err)
 	}
-	documented := map[string]bool{}
-	for _, m := range regexp.MustCompile(`(?m)^### (\S+)\s*$`).FindAllStringSubmatch(string(doc), -1) {
-		documented[m[1]] = true
+	for _, g := range remedyGaps(string(doc), all, safe) {
+		t.Errorf("%s: %s", deadLettersRunbook, g)
 	}
-	for _, name := range needPerson {
-		if !documented[name] {
-			t.Errorf("%s: handler %q is not replay-safe and has no `### %s` remedy", deadLettersRunbook, name, name)
-		}
-	}
-	known := map[string]bool{}
-	for _, name := range all {
-		known[name] = true
-	}
-	for name := range documented {
-		if !known[name] {
-			t.Errorf("%s: `### %s` names no handler the worker runs (remove or rename the section)", deadLettersRunbook, name)
-		} else if safe[name] {
-			t.Errorf("%s: `### %s` is replay-safe: its dead letters are replayed, so it needs no remedy section", deadLettersRunbook, name)
-		}
-	}
-	if t.Failed() {
-		t.Logf("handlers that wait for a person:\n  %s", strings.Join(needPerson, "\n  "))
+
+	// the negative fixture: a runbook missing a section, a check and the replay-safe section, with a ghost
+	fixture := "## Handlers that wait for a person\n\n### a.NeedsPerson\n\n- **Does:** x\n\n### a.Ghost\n\n- **Check:** `SELECT 1;`\n"
+	gaps := remedyGaps(fixture, []string{"a.NeedsPerson", "a.Missing", "a.Safe"}, map[string]bool{"a.Safe": true})
+	if len(gaps) != 4 {
+		t.Fatalf("the gate over a broken runbook found %d gaps, want 4 (no check, missing, ghost, no replay-safe section): %v", len(gaps), gaps)
 	}
 }
 

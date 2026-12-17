@@ -46,3 +46,13 @@ on it. The gauge `leadkart.messaging.dead_letters.unreplayed` (attributes `handl
 letters of the last 30 days with no `common.dead_letter_replay` row (index `idx_dead_letter_time`). River jobs count
 `leadkart.jobs.failed` per failed attempt and `leadkart.jobs.discarded` when the last attempt failed. Each handler that
 is not replay-safe has its written remedy in `docs/runbooks/dead-letters.md`.
+
+Amended again 2026-12-17 (review ops I-1, I-2): the counter also carries `replayable` (`replay_safe` AND the reason is
+a handler timeout): only those does the replay job deliver again, so `DeadLetterNeedsPerson` pages on
+`replayable="false"`, which includes a replay-safe handler that failed without timing out; the runbook's section
+"Replay-safe handlers that failed without timing out" covers those, and the remedy gate requires it, and a check in
+every handler's section. `leadkart.messaging.dead_letter_replays_exhausted` (attribute `handler`) counts the replay job
+giving up: a replayable dead letter whose (message, handler) pair already had its 3 replays. Its alert is
+`increase(leadkart_messaging_dead_letter_replays_exhausted_total[1h]) > 0`; the 30-day gauge is for the dashboard only.
+A gauge read that fails reports its last value and counts on `leadkart.messaging.dead_letters.unreplayed_read_errors`
+(`leadkart.saga.stalled_read_errors` for the saga gauge).

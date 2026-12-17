@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -19,6 +20,10 @@ import (
 // replay took, by handler and replay_safe: the dashboard of what is still waiting (the counter
 // [DeadLetteredCounterName] is what pages).
 const DeadLettersUnreplayedGaugeName = "leadkart.messaging.dead_letters.unreplayed"
+
+// DeadLetterGaugeReadErrorsCounterName counts the gauge's failed reads: the gauge then reports its last
+// value, so a dashboard never sees the dead letters vanish while the database is unreachable.
+const DeadLetterGaugeReadErrorsCounterName = "leadkart.messaging.dead_letters.unreplayed_read_errors"
 
 // DeadLetterGaugeWindow is how far back the gauge looks. Older dead letters stay in the table (ADR 0071)
 // and in the runbook's query; the gauge reports the ones a person may still act on.
@@ -40,21 +45,41 @@ func RegisterDeadLetterGauges(ctx context.Context, db obs.RowQuerier, replaySafe
 }
 
 func registerDeadLetterGauges(_ context.Context, meter metric.Meter, db obs.RowQuerier, replaySafe []string, now func() time.Time, log *slog.Logger) error {
+	return registerDeadLetterGaugesWith(meter, func(ctx context.Context, since time.Time) ([]string, []int64, error) {
+		return unreplayedDeadLetters(ctx, db, since)
+	}, replaySafe, now, log)
+}
+
+// registerDeadLetterGaugesWith registers the gauge over read, the count of the dead letters since a time.
+func registerDeadLetterGaugesWith(meter metric.Meter, read func(context.Context, time.Time) ([]string, []int64, error), replaySafe []string, now func() time.Time, log *slog.Logger) error {
 	gauge, err := meter.Int64ObservableGauge(DeadLettersUnreplayedGaugeName,
 		metric.WithDescription("Dead letters of the last 30 days that no replay took, by handler and replay_safe."))
 	if err != nil {
 		return fmt.Errorf("messaging: dead-letter gauge: %w", err)
 	}
+	readErrors, err := meter.Int64Counter(DeadLetterGaugeReadErrorsCounterName,
+		metric.WithDescription("Failed reads of the dead-letter gauge; the gauge reported its last value."))
+	if err != nil {
+		return fmt.Errorf("messaging: dead-letter gauge read errors: %w", err)
+	}
+	var mu sync.Mutex // a collection by two readers at once
+	var lastHandlers []string
+	var lastCounts []int64
 	safe := make(map[string]bool, len(replaySafe))
 	for _, h := range replaySafe {
 		safe[h] = true
 	}
 	_, err = meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
-		handlers, counts, err := unreplayedDeadLetters(ctx, db, now().Add(-DeadLetterGaugeWindow))
+		handlers, counts, err := read(ctx, now().Add(-DeadLetterGaugeWindow))
+		mu.Lock()
 		if err != nil {
-			log.WarnContext(ctx, "dead-letter gauge: count unavailable", "err", err)
-			return nil
+			log.WarnContext(ctx, "dead-letter gauge: count unavailable, reporting the last", "err", err)
+			readErrors.Add(ctx, 1)
+			handlers, counts = lastHandlers, lastCounts
+		} else {
+			lastHandlers, lastCounts = handlers, counts
 		}
+		mu.Unlock()
 		for i, h := range handlers {
 			o.ObserveInt64(gauge, counts[i], metric.WithAttributes(
 				attribute.String("handler", h), attribute.Bool("replay_safe", safe[h])))

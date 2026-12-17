@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -25,6 +26,10 @@ func SagaStalled(pending bool, requestedAt, now time.Time) bool {
 // [SagaStallAfter]. The SagaStalled alert fires when it stays above zero (docs/runbooks/dead-letters.md,
 // "Stuck sagas").
 const SagaStalledGaugeName = "leadkart.saga.stalled"
+
+// SagaStallReadErrorsCounterName counts a saga's failed stall counts (attribute saga): the gauge then
+// reports that saga's last value, so the alert does not clear while the database is unreachable.
+const SagaStallReadErrorsCounterName = "leadkart.saga.stalled_read_errors"
 
 // sagaStallProbeTimeout bounds one saga's count; a collection must never hang on the database.
 const sagaStallProbeTimeout = 3 * time.Second
@@ -46,14 +51,32 @@ func registerSagaStallGauge(meter metric.Meter, sagas map[string]StallCounter, n
 	if err != nil {
 		return fmt.Errorf("messaging: saga stall gauge: %w", err)
 	}
+	readErrors, err := meter.Int64Counter(SagaStallReadErrorsCounterName,
+		metric.WithDescription("Failed saga stall counts, by saga; the gauge reported the saga's last value."))
+	if err != nil {
+		return fmt.Errorf("messaging: saga stall read errors: %w", err)
+	}
+	var mu sync.Mutex // a collection by two readers at once
+	last := map[string]int64{}
 	names := slices.Sorted(maps.Keys(sagas))
 	_, err = meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
 		cutoff := now().Add(-SagaStallAfter)
 		for _, name := range names {
 			n, err := countStalled(ctx, sagas[name], cutoff)
 			if err != nil {
-				log.WarnContext(ctx, "saga stall gauge: count unavailable", "saga", name, "err", err)
-				continue
+				log.WarnContext(ctx, "saga stall gauge: count unavailable, reporting the last", "saga", name, "err", err)
+				readErrors.Add(ctx, 1, metric.WithAttributes(attribute.String("saga", name)))
+				mu.Lock()
+				v, seen := last[name]
+				mu.Unlock()
+				if !seen { // never read: no series to keep
+					continue
+				}
+				n = v
+			} else {
+				mu.Lock()
+				last[name] = n
+				mu.Unlock()
 			}
 			o.ObserveInt64(gauge, n, metric.WithAttributes(attribute.String("saga", name)))
 		}

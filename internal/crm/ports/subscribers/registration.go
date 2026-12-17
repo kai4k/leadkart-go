@@ -24,7 +24,9 @@ func Handlers(ingest *PurchasedLeadIngestor, callback *CallbackReminderCreator, 
 		}
 	}
 	if ingest != nil {
-		handlers = append(handlers, cqrs.NewEventHandler(HandlerIngestLeadPurchased, ingest.Handle))
+		// Replay-safe (review ops I-3): a redelivered purchase finds its lead by the purchase id (unique,
+		// uq_crm_leads_source_purchase) and creates nothing twice.
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerIngestLeadPurchased, ingest.Handle)))
 	}
 	if callback != nil {
 		handlers = append(handlers, cqrs.NewEventHandler(HandlerCreateCallbackReminder, callback.Handle))
