@@ -180,11 +180,11 @@ func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 	}
 	out := make([]Line, 0, len(in))
 	for i, l := range in {
-		pre := fmt.Sprintf("line %d", i+1)
-		if err := validate.Qty(ErrInvalid, pre+" qty", l.Qty, 1); err != nil {
+		pre := fmt.Sprintf("lines[%d]", i)
+		if err := validate.Qty(ErrInvalid, pre+".qty", l.Qty, 1); err != nil {
 			return nil, err
 		}
-		if err := validate.Rate(ErrInvalid, pre+" rate_paise", l.RatePaise); err != nil {
+		if err := validate.Rate(ErrInvalid, pre+".rate_paise", l.RatePaise); err != nil {
 			return nil, err
 		}
 		if l.RatePaise == 0 {
@@ -196,15 +196,15 @@ func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 		if l.CGSTPaise < 0 || l.SGSTPaise < 0 || l.IGSTPaise < 0 || l.Tax()*10000 > l.Taxable()*commercepolicy.MaxGSTRateBps+10000 {
 			return nil, fmt.Errorf("%w: %s: tax heads out of range", ErrInvalid, pre)
 		}
-		desc, err := fieldcheck.Text(ErrInvalid, pre+" description", l.Description, 200, reason != ReasonRateDifference && reason != ReasonShort)
+		desc, err := fieldcheck.Text(ErrInvalid, pre+".description", l.Description, 200, reason != ReasonRateDifference && reason != ReasonShort)
 		if err != nil {
 			return nil, err
 		}
 		if reason.ReturnsGoods() {
-			if err := fieldcheck.UUID(ErrInvalid, pre+" product_id", l.ProductID); err != nil {
+			if err := fieldcheck.UUID(ErrInvalid, pre+".product_id", l.ProductID); err != nil {
 				return nil, err
 			}
-			if err := fieldcheck.UUID(ErrInvalid, pre+" batch_id", l.BatchID); err != nil {
+			if err := fieldcheck.UUID(ErrInvalid, pre+".batch_id", l.BatchID); err != nil {
 				return nil, err
 			}
 		} else if l.BatchID != "" {
