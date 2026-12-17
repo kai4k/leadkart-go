@@ -22,6 +22,43 @@ func (q *Queries) CountContactCalls(ctx context.Context, contactID pgtype.UUID) 
 	return count, err
 }
 
+const findDoNotContactByMobile = `-- name: FindDoNotContactByMobile :many
+SELECT id
+FROM   platform.unverified_contacts
+WHERE  mobile_e164 = $1::text
+  AND  do_not_contact
+  AND  id <> $2::uuid
+LIMIT  1
+`
+
+type FindDoNotContactByMobileParams struct {
+	Mobile   string
+	ExceptID pgtype.UUID
+}
+
+// A contact of any state that carries the do-not-contact mark and holds this mobile number, other than the one given (the nil
+// uuid for none). The mark is the person's request about their phone, so it follows the number past a rejection; lifting it on
+// the contact that holds it frees the number. Served by idx_uvc_mobile.
+func (q *Queries) FindDoNotContactByMobile(ctx context.Context, arg FindDoNotContactByMobileParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, findDoNotContactByMobile, arg.Mobile, arg.ExceptID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const findLeadByMobile = `-- name: FindLeadByMobile :many
 SELECT id, listing_state, created_at
 FROM   platform.platform_leads

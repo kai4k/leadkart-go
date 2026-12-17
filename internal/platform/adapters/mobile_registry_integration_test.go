@@ -234,3 +234,46 @@ func TestSupplyContact_DoNotContactAndEditPersist(t *testing.T) {
 }
 
 var emptyCursor pagination.Cursor
+
+// Do-not-contact follows the number: a contact of any state that carries the mark refuses the claim, a rejection keeps the mark,
+// the contact itself may still claim its own number, and lifting the mark frees the number.
+func TestMobileClaim_RefusesANumberThatCarriesTheMark(t *testing.T) {
+	rig := newSupplyRig(t)
+	const mobile = "+919811100030"
+	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
+	id := rig.created(t, "Asked", mobile)
+	setMark := func(on bool) {
+		t.Helper()
+		if err := command.NewSetDoNotContactHandler(rig.contacts, nowUTC).Handle(t.Context(), command.SetDoNotContactCommand{ContactID: id, On: on, Reason: "asked us", By: agent}); err != nil {
+			t.Fatalf("mark %v: %v", on, err)
+		}
+	}
+	claim := func(except unverifiedcontact.ID) (*unverifiedcontact.Holder, bool, error) {
+		t.Helper()
+		var h *unverifiedcontact.Holder
+		var warned bool
+		err := rig.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) (err error) {
+			h, warned, err = rig.mobiles.Claim(ctx, mobile, except)
+			return err
+		})
+		return h, warned, err
+	}
+
+	setMark(true)
+	if _, _, err := claim(""); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
+		t.Errorf("claim while a live contact carries the mark = %v, want ErrDoNotContact", err)
+	}
+	if err := command.NewRejectUnverifiedContactHandler(rig.contacts, nowUTC).Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: id, Reason: "wrong number", RejectedBy: agent}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := claim(""); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
+		t.Errorf("claim after the marked contact was rejected = %v, want ErrDoNotContact: the mark stays on the number", err)
+	}
+	if _, _, err := claim(id); err != nil {
+		t.Errorf("the marked contact's own claim = %v, want it left out", err)
+	}
+	setMark(false)
+	if h, warned, err := claim(""); err != nil || h != nil || !warned {
+		t.Errorf("claim after the lift = %+v, warned %v, %v; want free with the rejected warning", h, warned, err)
+	}
+}

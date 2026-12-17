@@ -199,3 +199,14 @@ WHERE  mobile_e164 = sqlc.arg(mobile)::text
   AND  source_contact_id <> sqlc.arg(except_id)::uuid
 ORDER  BY created_at, id
 LIMIT  1;
+
+-- name: FindDoNotContactByMobile :many
+-- A contact of any state that carries the do-not-contact mark and holds this mobile number, other than the one given (the nil
+-- uuid for none). The mark is the person's request about their phone, so it follows the number past a rejection; lifting it on
+-- the contact that holds it frees the number. Served by idx_uvc_mobile.
+SELECT id
+FROM   platform.unverified_contacts
+WHERE  mobile_e164 = sqlc.arg(mobile)::text
+  AND  do_not_contact
+  AND  id <> sqlc.arg(except_id)::uuid
+LIMIT  1;

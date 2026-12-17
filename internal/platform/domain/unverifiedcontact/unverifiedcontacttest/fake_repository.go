@@ -11,6 +11,7 @@ package unverifiedcontacttest
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
@@ -112,6 +113,7 @@ func (r *FakeRepository) Snapshot() func() {
 			VerifiedByMembershipID: v.VerifiedByMembershipID(),
 			RejectedAt:             v.RejectedAt(),
 			RejectedByMembershipID: v.RejectedByMembershipID(),
+			DoNotContact:           v.DoNotContact(),
 		})
 	}
 	drained := make([]unverifiedcontact.Event, len(r.DrainedEvents))
@@ -142,6 +144,11 @@ var _ unverifiedcontact.MobileClaimer = (*FakeMobileRegistry)(nil)
 func (r *FakeMobileRegistry) Claim(_ context.Context, mobile string, except unverifiedcontact.ID) (*unverifiedcontact.Holder, bool, error) {
 	r.Claimed = append(r.Claimed, mobile)
 	rejected := false
+	for id, c := range r.Contacts.Store {
+		if id != except && c.Form().MobileE164() == mobile && c.DoNotContact().On {
+			return nil, false, fmt.Errorf("%w: the number carries the mark", unverifiedcontact.ErrDoNotContact)
+		}
+	}
 	for id, c := range r.Contacts.Store {
 		if id == except || c.Form().MobileE164() != mobile {
 			continue

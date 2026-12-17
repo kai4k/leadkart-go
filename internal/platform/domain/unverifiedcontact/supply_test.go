@@ -239,3 +239,22 @@ func TestMarkRejected_FromNewNeedsNoCall(t *testing.T) {
 		})
 	}
 }
+
+func TestEdit_AMarkedContactKeepsItsNumber(t *testing.T) {
+	t.Parallel()
+	c := newContact(t)
+	if err := c.ChangeDoNotContact(true, "asked us to stop", agentID, now); err != nil {
+		t.Fatal(err)
+	}
+	c.PullEvents()
+	if _, err := c.Edit(formWithName(t, "Renamed Pharma", "+919876543211"), agentID, now); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
+		t.Errorf("Edit to another number = %v, want ErrDoNotContact", err)
+	}
+	if c.Form().MobileE164() == "+919876543211" || len(c.PullEvents()) != 0 {
+		t.Error("a refused edit changed the contact or recorded an event")
+	}
+	same := formWithName(t, "Renamed Pharma", c.Form().MobileE164())
+	if mobile, err := c.Edit(same, agentID, now); err != nil || mobile {
+		t.Errorf("Edit that keeps the number = %v, %v; want it allowed", mobile, err)
+	}
+}

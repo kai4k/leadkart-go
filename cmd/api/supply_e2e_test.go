@@ -543,3 +543,41 @@ func TestE2E_Supply_ADoNotContactContactInTheQueueCanBeRejected(t *testing.T) {
 		t.Errorf("verify answered 500")
 	}
 }
+
+// Do-not-contact follows the number: rejecting a marked contact keeps the mark on its phone, so staff cannot register the number
+// again (or edit another contact onto it) until the mark is lifted on the contact that holds it.
+func TestE2E_Supply_DoNotContactFollowsTheNumber(t *testing.T) {
+	f := newPlatformE2E(t)
+	op := f.mintPlatformOperatorToken(t)
+	req := supplyForm("Asked To Stop Traders")
+	c := f.createContact(t, op, req).ContactID
+	post := func(path string, body any) httpResp { return f.id.authedJSON(t, http.MethodPost, contactsPath+path, op, body) }
+
+	if r := post("/"+c+"/do-not-contact", platformports.DoNotContactRequest{Reason: "asked us to stop"}); r.status != http.StatusOK {
+		t.Fatalf("mark: %d %s", r.status, r.body)
+	}
+	if r := post("/"+c+"/reject", platformports.RejectUnverifiedContactRequest{Reason: "wrong number"}); r.status != http.StatusNoContent {
+		t.Fatalf("reject: %d %s", r.status, r.body)
+	}
+	if r := f.id.authedJSON(t, http.MethodPost, contactsPath, op, req); r.status != http.StatusConflict || !jsonHasCode(r.body, "do_not_contact") {
+		t.Fatalf("re-create of a marked number after the rejection: %d %s, want 409 do_not_contact", r.status, r.body)
+	}
+	other := f.createContact(t, op, supplyForm("Other Traders")).ContactID
+	onto := supplyForm("Other Traders")
+	onto.MobileE164 = req.MobileE164
+	if r := f.id.authedJSON(t, http.MethodPatch, contactsPath+"/"+other, op, onto); r.status != http.StatusConflict || !jsonHasCode(r.body, "do_not_contact") {
+		t.Errorf("edit onto a marked number: %d %s, want 409 do_not_contact", r.status, r.body)
+	}
+	if r := f.id.authedJSON(t, http.MethodPatch, contactsPath+"/"+c, op, supplyForm("Anything")); r.status != http.StatusConflict {
+		t.Errorf("edit of the rejected marked contact: %d %s, want 409", r.status, r.body)
+	}
+
+	if r := post("/"+c+"/do-not-contact/lift", platformports.DoNotContactRequest{Reason: "they called us back"}); r.status != http.StatusOK {
+		t.Fatalf("lift: %d %s", r.status, r.body)
+	}
+	r := f.id.authedJSON(t, http.MethodPost, contactsPath, op, req)
+	var created platformports.CreateUnverifiedContactResponse
+	if r.status != http.StatusCreated || json.Unmarshal(r.body, &created) != nil || len(created.Warnings) != 1 || created.Warnings[0] != "previously_rejected" {
+		t.Fatalf("re-create after the lift: %d %s, want 201 with the previously_rejected warning", r.status, r.body)
+	}
+}

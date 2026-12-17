@@ -38,6 +38,11 @@ func (c *UnverifiedContact) Edit(form leadform.Form, by MembershipID, now time.T
 		return false, nil
 	}
 	mobileChanged = c.form.MobileE164() != form.MobileE164()
+	if mobileChanged && c.dnc.On {
+		// The mark is the person's request about their phone: it belongs to the number, so a marked contact does not move to another
+		// number (lift the mark first) and the number does not slip off the mark.
+		return false, fmt.Errorf("%w: cannot change the mobile of a contact marked do not contact", ErrDoNotContact)
+	}
 	c.form = form
 	c.recordEvent(EditedEvent{ContactID: c.id, By: by, MobileChanged: mobileChanged, At: now})
 	return mobileChanged, nil

@@ -171,3 +171,74 @@ func TestSetDoNotContact_SetsLiftsAndRefusesBlank(t *testing.T) {
 		t.Errorf("unknown contact = %v, want ErrContactNotFound", err)
 	}
 }
+
+// Do-not-contact follows the number: it is the person's request about their phone. Rejecting a marked contact keeps the mark on
+// the number, so a create of that number is refused until the mark is lifted on the contact that holds it.
+func TestCreate_RefusedWhileAContactOnTheNumberCarriesTheMark(t *testing.T) {
+	t.Parallel()
+	contacts := platformtest.NewFakeUnverifiedContactRepository()
+	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
+	create, _ := createHandler(contacts)
+	const mobile = "+919800000021"
+	first, err := create.Handle(t.Context(), command.CreateUnverifiedContactCommand{Form: formWith(t, "Asked", mobile), CreatedBy: agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := command.NewSetDoNotContactHandler(contacts, nowFunc)
+	if err := set.Handle(t.Context(), command.SetDoNotContactCommand{ContactID: first.ContactID, On: true, Reason: "asked us to stop", By: agent}); err != nil {
+		t.Fatal(err)
+	}
+	reject := command.NewRejectUnverifiedContactHandler(contacts, nowFunc)
+	if err := reject.Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: first.ContactID, Reason: "wrong number", RejectedBy: agent}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = create.Handle(t.Context(), command.CreateUnverifiedContactCommand{Form: formWith(t, "Again", mobile), CreatedBy: agent})
+	if !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
+		t.Fatalf("create of a marked number = %v, want ErrDoNotContact", err)
+	}
+	if len(contacts.Store) != 1 {
+		t.Errorf("contacts = %d, want only the first: the refused create stored nothing", len(contacts.Store))
+	}
+
+	if err := set.Handle(t.Context(), command.SetDoNotContactCommand{ContactID: first.ContactID, On: false, Reason: "they called us", By: agent}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := create.Handle(t.Context(), command.CreateUnverifiedContactCommand{Form: formWith(t, "Again", mobile), CreatedBy: agent})
+	if err != nil || !out.PreviouslyRejected {
+		t.Fatalf("create after the mark was lifted = %+v, %v; want it allowed with the rejected warning", out, err)
+	}
+}
+
+func TestEdit_RefusedOntoAMarkedNumberAndOffAMarkedContactsNumber(t *testing.T) {
+	t.Parallel()
+	contacts := platformtest.NewFakeUnverifiedContactRepository()
+	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
+	create, reg := createHandler(contacts)
+	marked, err := create.Handle(t.Context(), command.CreateUnverifiedContactCommand{Form: formWith(t, "Marked", "+919800000031"), CreatedBy: agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := create.Handle(t.Context(), command.CreateUnverifiedContactCommand{Form: formWith(t, "Other", "+919800000032"), CreatedBy: agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := command.NewSetDoNotContactHandler(contacts, nowFunc)
+	if err := set.Handle(t.Context(), command.SetDoNotContactCommand{ContactID: marked.ContactID, On: true, Reason: "asked us to stop", By: agent}); err != nil {
+		t.Fatal(err)
+	}
+	edit := command.NewEditUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(contacts), contacts, reg, nowFunc)
+
+	if err := edit.Handle(t.Context(), command.EditUnverifiedContactCommand{ContactID: other.ContactID, Form: formWith(t, "Other", "+919800000031"), EditedBy: agent}); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
+		t.Errorf("edit onto a marked number = %v, want ErrDoNotContact", err)
+	}
+	if err := edit.Handle(t.Context(), command.EditUnverifiedContactCommand{ContactID: marked.ContactID, Form: formWith(t, "Marked", "+919800000039"), EditedBy: agent}); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
+		t.Errorf("changing the mobile of a marked contact = %v, want ErrDoNotContact (the mark belongs to the number)", err)
+	}
+	if err := edit.Handle(t.Context(), command.EditUnverifiedContactCommand{ContactID: marked.ContactID, Form: formWith(t, "Marked renamed", "+919800000031"), EditedBy: agent}); err != nil {
+		t.Errorf("renaming a marked contact = %v, want it allowed", err)
+	}
+	if got, _ := contacts.GetByID(t.Context(), other.ContactID); got.Form().MobileE164() != "+919800000032" {
+		t.Errorf("mobile = %s, want it unchanged after the refusal", got.Form().MobileE164())
+	}
+}

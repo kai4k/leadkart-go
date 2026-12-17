@@ -43,6 +43,13 @@ func claimMobile(ctx context.Context, q *db.Queries, mobile string, except unver
 	if err := q.LockMobile(ctx, mobile); err != nil {
 		return nil, false, fmt.Errorf("mobile registry: lock: %w", err)
 	}
+	marked, err := q.FindDoNotContactByMobile(ctx, db.FindDoNotContactByMobileParams{Mobile: mobile, ExceptID: pgconv.PgUUID(exceptID)})
+	if err != nil {
+		return nil, false, fmt.Errorf("mobile registry: do not contact: %w", err)
+	}
+	if len(marked) > 0 {
+		return nil, false, fmt.Errorf("%w: the number carries the mark", unverifiedcontact.ErrDoNotContact)
+	}
 	live, err := q.FindLiveContactByMobile(ctx, db.FindLiveContactByMobileParams{Mobile: mobile, ExceptID: pgconv.PgUUID(exceptID)})
 	if err != nil {
 		return nil, false, fmt.Errorf("mobile registry: live contact: %w", err)
