@@ -126,3 +126,43 @@ func TestE2E_KnownBrowser_TheDigestFollowsTheLockoutKeyNotTheSigningKey(t *testi
 		t.Fatal("the wired digest ignores the lockout key")
 	}
 }
+
+// Step-up under a stranger's lock (review I1; the finding's other half: "the lock refuses step-up by a signed-in
+// person"), over HTTP: the owner's session steps up with the browser's token and is refused without it. A
+// stranger's ten wrong passwords locked the login for every browser that is not trusted on it; the owner's
+// browser is, because the enrolment sign-in (a full sign-in with the person's own, settled password) trusted it.
+func TestE2E_KnownBrowser_StepUpUnderAStrangersLockNeedsTheBrowsersToken(t *testing.T) {
+	f, _ := mfaFixture(t, config.StaffMfaRequired)
+	staff := f.registerStaff(t, false)
+	identitytest.SettlePassword(t, f.Pool, staff.email)
+	challenge := f.mfaChallenge(t, staff.email, staff.password, ports.ErrCodeMfaEnrolmentRequired)
+	secret := f.enrol(t, challenge).Secret
+	out := f.confirmEnrolment(t, challenge, secret)
+	if out.Session == nil || out.Session.DeviceToken == "" {
+		t.Fatalf("the enrolment sign-in answered no session with a device_token: %+v", out)
+	}
+	token := out.Session.DeviceToken
+
+	var last httpResp
+	for range person.MaxFailedLogins {
+		last = f.loginRaw(t, staff.email, "Wrong-Password-1!")
+	}
+	if last.status != http.StatusLocked {
+		t.Fatalf("the stranger's tenth wrong password = %d, want 423", last.status)
+	}
+
+	stepUp := func(headers map[string]string) httpResp {
+		return f.doWithHeaders(t, http.MethodPost, "/api/v1/auth/step-up", out.Session.AccessToken,
+			ports.MfaCodeOnlyRequest{Code: totpAt(t, secret, time.Now().Add(30*time.Second))}, headers)
+	}
+	if r := stepUp(nil); r.status != http.StatusLocked {
+		t.Fatalf("step-up without the browser's token under the stranger's lock = %d %s, want 423", r.status, r.body)
+	}
+	r := stepUp(map[string]string{ports.DeviceTokenHeader: token})
+	if r.status != http.StatusOK {
+		t.Fatalf("step-up with the browser's token under the stranger's lock = %d %s, want 200", r.status, r.body)
+	}
+	if got := decodeInto[ports.StepUpResponse](t, r.body); got.AccessToken == "" {
+		t.Fatalf("step-up answered no access token: %+v", got)
+	}
+}
