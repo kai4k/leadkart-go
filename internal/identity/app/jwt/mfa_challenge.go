@@ -1,6 +1,9 @@
 package jwt
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"time"
@@ -20,26 +23,45 @@ const MfaChallengePurpose = "mfa"
 // MfaChallengeTTL is how long a challenge token lives.
 const MfaChallengeTTL = 5 * time.Minute
 
-// MfaChallengeClaims is what a challenge binds: the person (sub), the fingerprint of the offered
-// logins' stamps read under the lock that verified the password (Stamp), the number of sessions the
-// person ever opened then (Opened: a session opened since, this challenge's own included, kills it),
-// the memberships the password proved whose companies' members may sign in (Offered), whether the
-// person enrols a factor (Enrol) and the sign-in's device label. It never carries a company choice:
-// the factor is asked first (spec "Two-step sign-in: order and modes").
+// MfaChallengeClaims is what a challenge carries: the person (sub), the memberships the password proved
+// whose companies' members may sign in (Offered), whether the person enrols a factor (Enrol), the
+// sign-in's device label, and Bound: what [Issuer.MfaChallengeCurrent] checks, the fingerprint of the
+// offered logins' stamps read under the lock that verified the password and the number of sessions the
+// person ever opened then (a session opened since, this challenge's own included, kills it).
+//
+// Anyone who holds the token reads its payload, and someone with the password alone holds one. So the
+// stamps and the number of sessions are only in Bound, a keyed digest of them and this token's own id: a
+// plain value, or a digest two tokens share, would show when the person signed in, which is when their
+// count of wrong codes went back to zero (round 5, F1a). It never carries a company choice: the factor is
+// asked first (spec "Two-step sign-in: order and modes").
 type MfaChallengeClaims struct {
 	jwtv5.RegisteredClaims
 
 	Purpose     string   `json:"purpose"`
-	Stamp       string   `json:"stamp"`
-	Opened      int      `json:"opened"`
+	Bound       string   `json:"bound"`
 	Offered     []string `json:"offered"`
 	Enrol       bool     `json:"enrol,omitzero"`
 	DeviceLabel string   `json:"device_label,omitzero"`
+
+	// kid names the signing key of the verified token, whose secret keys Bound too.
+	kid string
 }
 
-// Current reports whether the challenge is still bound to stamp and opened.
-func (c MfaChallengeClaims) Current(stamp string, opened int) bool {
-	return c.Stamp == stamp && c.Opened == opened
+// MfaChallengeCurrent reports whether challenge c, as [Issuer.VerifyMfaChallenge] answered it, was issued
+// against stamp and opened: neither moved since. Constant time.
+func (i *Issuer) MfaChallengeCurrent(c MfaChallengeClaims, stamp string, opened int) bool {
+	secret, ok := i.secretOf(c.kid)
+	return ok && hmac.Equal([]byte(c.Bound), []byte(mfaChallengeBinding(secret, c.ID, stamp, opened)))
+}
+
+// mfaChallengeBinding is the digest of stamp and opened in challenge jti, under a key derived from the
+// signing secret for this use alone.
+func mfaChallengeBinding(secret []byte, jti, stamp string, opened int) string {
+	derive := hmac.New(sha256.New, secret)
+	derive.Write([]byte("leadkart mfa challenge binding v1"))
+	mac := hmac.New(sha256.New, derive.Sum(nil))
+	_, _ = fmt.Fprintf(mac, "%s\x00%s\x00%d", jti, stamp, opened)
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
 // MfaChallengeArgs is what [Issuer.IssueMfaChallenge] binds; see [MfaChallengeClaims].
@@ -72,8 +94,8 @@ func (i *Issuer) IssueMfaChallenge(a MfaChallengeArgs) (token string, expiresAt 
 			IssuedAt:  jwtv5.NewNumericDate(now),
 			ExpiresAt: jwtv5.NewNumericDate(expiresAt),
 		},
-		Purpose: MfaChallengePurpose, Stamp: a.SecurityStamp, Opened: a.Opened, Offered: a.Offered,
-		Enrol: a.Enrol, DeviceLabel: a.DeviceLabel,
+		Purpose: MfaChallengePurpose, Bound: mfaChallengeBinding(i.current.Secret, jti, a.SecurityStamp, a.Opened),
+		Offered: a.Offered, Enrol: a.Enrol, DeviceLabel: a.DeviceLabel,
 	}
 	tok := jwtv5.NewWithClaims(jwtv5.SigningMethodHS256, claims)
 	tok.Header["kid"] = i.current.KeyID
@@ -94,15 +116,17 @@ func (i *Issuer) VerifyMfaChallenge(token string) (MfaChallengeClaims, error) {
 		jwtv5.WithExpirationRequired(),
 	)
 	var claims MfaChallengeClaims
-	if _, err := parser.ParseWithClaims(token, &claims, i.keyFor); err != nil {
+	tok, err := parser.ParseWithClaims(token, &claims, i.keyFor)
+	if err != nil {
 		return MfaChallengeClaims{}, fmt.Errorf("%w: %w", ErrInvalidToken, err)
 	}
 	if len(claims.Audience) != 1 || claims.Audience[0] != MfaChallengeAudienceClaim || claims.Purpose != MfaChallengePurpose {
 		return MfaChallengeClaims{}, fmt.Errorf("%w: not an MFA challenge", ErrInvalidToken)
 	}
-	if claims.Subject == "" || claims.ID == "" || claims.Stamp == "" || len(claims.Offered) == 0 {
-		return MfaChallengeClaims{}, fmt.Errorf("%w: MFA challenge without its person, id, stamp or companies", ErrInvalidToken)
+	if claims.Subject == "" || claims.ID == "" || claims.Bound == "" || len(claims.Offered) == 0 {
+		return MfaChallengeClaims{}, fmt.Errorf("%w: MFA challenge without its person, id, binding or companies", ErrInvalidToken)
 	}
+	claims.kid, _ = tok.Header["kid"].(string)
 	return claims, nil
 }
 

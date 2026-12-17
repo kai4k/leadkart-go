@@ -1,0 +1,92 @@
+package jwt_test
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+)
+
+const challengedPerson = "12345678-1234-1234-1234-123456789012"
+
+func challengeToken(t *testing.T, iss *jwt.Issuer, stamp string, opened int) string {
+	t.Helper()
+	tok, _, err := iss.IssueMfaChallenge(jwt.MfaChallengeArgs{
+		PersonID: challengedPerson, SecurityStamp: stamp, Opened: opened, Offered: []string{"m-1"}, DeviceLabel: "unit",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok
+}
+
+// payloadOf is what anyone who holds a token reads of it, with no key.
+func payloadOf(t *testing.T, token string) map[string]any {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(strings.Split(token, ".")[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// Round 5, F1a: the holder of a password reads the token they are given. It names neither the sessions the
+// person opened nor the stamps of their logins, and two tokens of the same person cannot be compared: their
+// binding differs whether or not anything changed between them, so a right code the person gave (which takes
+// the count of wrong codes back to zero) does not show.
+func TestMfaChallenge_TheTokenTellsNothingThatChangesWithASignIn(t *testing.T) {
+	t.Parallel()
+	iss := issuerWithSecret(t, "k1", hex32a, time.Now().UTC())
+	first, unchanged, signedIn := payloadOf(t, challengeToken(t, iss, "stamp-1", 3)),
+		payloadOf(t, challengeToken(t, iss, "stamp-1", 3)), payloadOf(t, challengeToken(t, iss, "stamp-1", 4))
+	want := []string{"aud", "bound", "device_label", "exp", "iat", "iss", "jti", "offered", "purpose", "sub"}
+	if got := slices.Sorted(maps.Keys(first)); !slices.Equal(got, want) {
+		t.Fatalf("the token shows %v, want only %v", got, want)
+	}
+	if first["bound"] == unchanged["bound"] || first["bound"] == signedIn["bound"] {
+		t.Fatalf("bindings %v, %v, %v: want each token's its own", first["bound"], unchanged["bound"], signedIn["bound"])
+	}
+	for _, k := range []string{"aud", "device_label", "exp", "iat", "iss", "offered", "purpose", "sub"} {
+		a, _ := json.Marshal(first[k])
+		b, _ := json.Marshal(signedIn[k])
+		if string(a) != string(b) {
+			t.Errorf("%s changed from %s to %s when the person signed in", k, a, b)
+		}
+	}
+}
+
+// The binding still kills a challenge once the person signed in or a login's stamp moved, also for a token
+// signed by a key of the rotation window; claims no token was verified for are never current.
+func TestMfaChallengeCurrent_OnlyForTheStampAndSessionsItWasIssuedAgainst(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	old := issuerWithSecret(t, "k0", hex32b, now)
+	rotated, err := jwt.NewIssuer(jwt.SigningKey{KeyID: "k1", Secret: []byte(hex32a)}, []jwt.SigningKey{{KeyID: "k0", Secret: []byte(hex32b)}}, fixedClock(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, signer := range map[string]*jwt.Issuer{"the current key": rotated, "a key of the rotation window": old} {
+		c, err := rotated.VerifyMfaChallenge(challengeToken(t, signer, "stamp-1", 3))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !rotated.MfaChallengeCurrent(c, "stamp-1", 3) {
+			t.Errorf("%s: an unchanged challenge is not current", name)
+		}
+		if rotated.MfaChallengeCurrent(c, "stamp-1", 4) || rotated.MfaChallengeCurrent(c, "stamp-2", 3) {
+			t.Errorf("%s: a challenge is current after a sign-in or a changed login", name)
+		}
+	}
+	if rotated.MfaChallengeCurrent(jwt.MfaChallengeClaims{}, "stamp-1", 3) {
+		t.Error("claims of no verified token are current")
+	}
+}

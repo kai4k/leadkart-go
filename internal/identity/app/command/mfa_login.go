@@ -510,7 +510,7 @@ func (s *factorStep) reproof(ctx context.Context) ([]refreshtoken.Proof, error) 
 		}
 		proven = append(proven, refreshtoken.Proof{MembershipID: id, Stamp: l.SecurityStamp().String()})
 	}
-	if !s.c.Current(signin.Fingerprint(proven), s.opened) {
+	if !s.h.jwt.MfaChallengeCurrent(s.c, signin.Fingerprint(proven), s.opened) {
 		return nil, ErrMfaChallengeExpired
 	}
 	return proven, nil

@@ -345,15 +345,23 @@ func (i *Issuer) keyFor(t *jwtv5.Token) (any, error) {
 	if !ok || kid == "" {
 		return nil, errors.New("jwt: malformed kid header")
 	}
+	if secret, ok := i.secretOf(kid); ok {
+		return secret, nil
+	}
+	return nil, fmt.Errorf("jwt: unknown kid %q", kid)
+}
+
+// secretOf is the secret of key kid: the current one, or one of the rotation window.
+func (i *Issuer) secretOf(kid string) ([]byte, bool) {
 	if kid == i.current.KeyID {
-		return i.current.Secret, nil
+		return i.current.Secret, true
 	}
 	for _, p := range i.previous {
 		if p.KeyID == kid {
-			return p.Secret, nil
+			return p.Secret, true
 		}
 	}
-	return nil, fmt.Errorf("jwt: unknown kid %q", kid)
+	return nil, false
 }
 
 // audienceAccepted reports whether a token's aud claim is in the
