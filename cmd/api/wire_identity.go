@@ -27,6 +27,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -229,7 +230,9 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	if err != nil {
 		return identityWiring{}, err
 	}
-	mfaFactors := adapters.NewMfaRepositoryPG(pool, tx)
+	// every writer of the second factor goes through the repository wrapped with the guard eviction (round 3, M-F)
+	mfaStore := adapters.NewMfaRepositoryPG(pool, tx)
+	mfaFactors := mfa.WithLivenessHook(mfaStore, adapters.GuardEvictionHook(stampCache))
 	mfaRequired := staffMfaRequired(cfg)
 	login = login.WithMfa(command.MfaSettings{
 		Factors: mfaFactors, Box: mfaBox, Required: mfaRequired,
@@ -247,7 +250,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 		Janitor:        janitor,
 		Families:       families,
 		Persons:        persons,
-		MfaFactors:     mfaFactors,
+		MfaFactors:     mfaStore,
 		MfaBox:         mfaBox,
 		App: app.Application{
 			Commands: app.Commands{

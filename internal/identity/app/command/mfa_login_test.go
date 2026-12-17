@@ -44,18 +44,22 @@ func newMfaRig(t *testing.T, required bool) mfaRig {
 func newMfaRigWithBudget(t *testing.T, required bool, attempts command.MfaAttemptSpender) mfaRig {
 	t.Helper()
 	events := &sentEvents{}
-	return newMfaRigWith(t, required, attempts, events, events, command.MfaSettings{})
+	return newMfaRigWith(t, required, attempts, events, events, command.MfaSettings{}, nil)
 }
 
 // newMfaRigWith is the rig over the enqueuer given (which writes to events), with the optional settings of base
 // (the logger and the request id source) carried over.
-func newMfaRigWith(t *testing.T, required bool, attempts command.MfaAttemptSpender, enqueuer command.MfaEventEnqueuer, events *sentEvents, base command.MfaSettings) mfaRig {
+func newMfaRigWith(t *testing.T, required bool, attempts command.MfaAttemptSpender, enqueuer command.MfaEventEnqueuer, events *sentEvents, base command.MfaSettings, wrap func(mfa.Repository) mfa.Repository) mfaRig {
 	t.Helper()
 	rig := newLoginRig(t)
 	factors := mfatest.NewFakeRepository()
+	var held mfa.Repository = factors
+	if wrap != nil {
+		held = wrap(factors)
+	}
 	rig.handler = rig.handler.WithMfa(command.MfaSettings{
 		Log: base.Log, RequestID: base.RequestID,
-		Factors: factors, Box: testBox, Required: required, Events: enqueuer,
+		Factors: held, Box: testBox, Required: required, Events: enqueuer,
 		Attempts: attempts, Strikes: newFakeStrikes(),
 		NewFactorID: func() string { return ids.NewV7().String() }, Rand: rand.Reader,
 	})

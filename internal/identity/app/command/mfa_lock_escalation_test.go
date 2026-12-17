@@ -167,7 +167,7 @@ func TestMfaLogin_AFailedLockNoticeNeitherReplacesTheAnswerNorSkipsTheAnnounceme
 	rig := newMfaRigWith(t, false, &mfaBudget{allow: 100}, failingLockNotices{events}, events, command.MfaSettings{
 		Log:       slog.New(slog.NewTextHandler(&logs, nil)),
 		RequestID: func(context.Context) string { return "req-1234" },
-	})
+	}, nil)
 	s, _, _ := signedInWithFactor(t, rig)
 	var last error
 	for range 2 {
