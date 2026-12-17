@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -15,10 +16,14 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 )
 
+// problemSeq keeps each sealed key of this file unique.
+var problemSeq atomic.Int64
+
 // A list query the grammar refused answers 400 with the refusal's own code and detail.
 func TestListQueryProblem_AnswersCodeAndDetail(t *testing.T) {
 	t.Parallel()
-	spec := &listquery.ListSpec{Key: "httpanswer.problem", Filters: []string{"due_from", "due_to"}, Sorts: []listquery.SortOption{
+	// A key of its own per run: the seal is process-wide, one instance per key, and -count re-runs this.
+	spec := &listquery.ListSpec{Key: fmt.Sprintf("httpanswer.problem_%d", problemSeq.Add(1)), Filters: []string{"due_from", "due_to"}, Sorts: []listquery.SortOption{
 		{Sort: listquery.Sort{Key: "created", Dir: listquery.Desc}},
 		{Sort: listquery.Sort{Key: "name", Dir: listquery.Asc}},
 	}}
