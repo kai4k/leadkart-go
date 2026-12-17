@@ -354,3 +354,27 @@ func TestE2E_PurchaseMoneyFieldRefusalsNameTheirField(t *testing.T) {
 		t.Fatalf("a cancel reason past its limit: %d %v, want 422 reason_too_long", st, out)
 	}
 }
+
+// A text past its limit inside an indexed line names the line's field, the code the stable too_long (an error code
+// never carries an index); a top-level text keeps its own <field>_too_long.
+func TestE2E_PurchaseDebitNoteLineTextNamesItsField(t *testing.T) {
+	r := newPurchaseRig(t)
+	_, billID := r.billedBatch(t)
+	st, out := r.post(t, "/debit-notes", purchaseports.DebitNoteRequest{SupplierID: r.supplierID, BillID: billID, Reason: "short",
+		Lines: []purchaseports.DebitNoteLineRequest{{Description: strings.Repeat("x", 201), BillLineNo: 1, Qty: 2}}})
+	errs, _ := out["errors"].(map[string]any)
+	if got, _ := errs["lines[0].description"].([]any); st != http.StatusUnprocessableEntity || codeOf(out) != "validation_failed" ||
+		len(errs) != 1 || len(got) != 1 || got[0] != "too_long" {
+		t.Fatalf("a line description past its limit: %d %v, want 422 validation_failed errors[lines[0].description] [too_long]", st, out)
+	}
+	st, out = r.post(t, "/debit-notes", purchaseports.DebitNoteRequest{SupplierID: r.supplierID, BillID: billID, Reason: "short",
+		Lines: []purchaseports.DebitNoteLineRequest{{Description: "short supply", BillLineNo: 1, Qty: 2}}})
+	if st != http.StatusCreated {
+		t.Fatalf("short note: %d %v", st, out)
+	}
+	note, _ := out["id"].(string)
+	if st, out = r.post(t, "/debit-notes/"+note+"/credit-notes", purchaseports.CreditNoteRequest{SupplierCreditRef: strings.Repeat("x", 101)}); st != http.StatusUnprocessableEntity ||
+		codeOf(out) != "supplier_credit_ref_too_long" {
+		t.Fatalf("a credit-note ref past its limit: %d %v, want 422 supplier_credit_ref_too_long", st, out)
+	}
+}

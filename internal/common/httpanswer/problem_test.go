@@ -145,6 +145,11 @@ func TestWriteInputRefusal(t *testing.T) {
 			`{"type":"https://leadkart.api/errors/validation_failed","title":"Unprocessable Entity","status":422,"detail":"op: thing: invalid: amount_paise must be \u003e 0 (got 0)","error":"validation_failed","message":"op: thing: invalid: amount_paise must be \u003e 0 (got 0)","errors":{"amount_paise":["too_small"]}}`},
 		{"a text past its limit", mustText(t, base, "notes", strings.Repeat("x", 6), 5),
 			`{"type":"https://leadkart.api/errors/notes_too_long","title":"Unprocessable Entity","status":422,"detail":"notes too long (max 5 characters)","error":"notes_too_long","message":"notes too long (max 5 characters)"}`},
+		// a text inside an indexed line: the path is the key, the code stays the stable too_long (never an index in a code)
+		{"a line's text past its limit", mustText(t, base, "lines[0].description", strings.Repeat("x", 6), 5),
+			`{"type":"https://leadkart.api/errors/validation_failed","title":"Unprocessable Entity","status":422,"detail":"thing: invalid: lines[0].description too long (max 5 characters)","error":"validation_failed","message":"thing: invalid: lines[0].description too long (max 5 characters)","errors":{"lines[0].description":["too_long"]}}`},
+		{"a line's text with a NUL", mustText(t, base, "lines[2].description", "a\x00b", 5),
+			`{"type":"https://leadkart.api/errors/validation_failed","title":"Unprocessable Entity","status":422,"detail":"thing: invalid: lines[2].description must not contain the NUL character (U+0000)","error":"validation_failed","message":"thing: invalid: lines[2].description must not contain the NUL character (U+0000)","errors":{"lines[2].description":["invalid_characters"]}}`},
 	} {
 		rec := httptest.NewRecorder()
 		require.True(t, httpanswer.WriteInputRefusal(rec, tc.err), tc.name)

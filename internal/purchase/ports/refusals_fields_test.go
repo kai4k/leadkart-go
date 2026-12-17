@@ -27,6 +27,10 @@ func TestRefusals_MoneyFieldRefusalsNameTheirField(t *testing.T) {
 		_, err := fieldcheck.Text(base, "notes", strings.Repeat("x", 6), 5, true)
 		return err
 	}
+	lineText := func(base error) error {
+		_, err := fieldcheck.Text(base, "lines[0].description", strings.Repeat("x", 6), 5, false)
+		return err
+	}
 	for _, tc := range []struct {
 		name         string
 		err          error
@@ -40,6 +44,7 @@ func TestRefusals_MoneyFieldRefusalsNameTheirField(t *testing.T) {
 		{"opening amount", fieldcheck.Positive(openingpayable.ErrInvalid, "amount_paise", 0), errCodeValidationFailed, "amount_paise", "too_small"},
 		{"debit note reason", fieldcheck.Invalid(debitnote.ErrInvalid, "reason", "required", "reason required"), errCodeValidationFailed, "reason", "required"},
 		{"payment notes too long", notes(payment.ErrInvalid), "notes_too_long", "", ""},
+		{"debit-note line description too long", lineText(debitnote.ErrInvalid), errCodeValidationFailed, "lines[0].description", "too_long"},
 		{"bare payment class", fmt.Errorf("%w: something", payment.ErrInvalid), "invalid_payment", "", ""},
 		{"bill field keeps its class", fieldcheck.Positive(bill.ErrInvalid, "amount_paise", 0), "invalid_bill", "", ""},
 	} {
