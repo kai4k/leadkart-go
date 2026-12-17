@@ -458,6 +458,9 @@ type PayableRowDto struct {
 	TotalPaise       int64  `json:"total_paise"`
 	OutstandingPaise int64  `json:"outstanding_paise"`
 	DaysPastDue      int    `json:"days_past_due"`
+	// SupplierCreditPaise is the supplier's credit still to apply (payments on account, opening credits, debit notes with no
+	// bill): when above 0 a bill of theirs could be settled from it. The job-work summary's due bills do not read it (0).
+	SupplierCreditPaise int64 `json:"supplier_credit_paise"`
 }
 
 // BucketDto is a count of open bills and what they owe.

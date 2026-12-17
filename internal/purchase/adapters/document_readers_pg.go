@@ -270,7 +270,10 @@ func (r BillReader) Payables(ctx context.Context, tenantID tenant.ID, f query.Pa
 				InvoiceNo: x.InvoiceNo, BillDate: pgconv.TimeFromPgDate(x.BillDate), DueOn: pgconv.TimeFromPgDate(x.DueOn), Review: x.Review,
 				TotalPaise: x.TotalPaise, OutstandingPaise: x.OutstandingPaise, DaysPastDue: int(x.DaysPastDue)})
 		}
-		return qerr
+		if qerr != nil {
+			return qerr
+		}
+		return fillSupplierCredit(ctx, q, tid, rows)
 	})
 	if err != nil {
 		return pagination.Page[query.PayableRow]{}, err
@@ -454,4 +457,37 @@ func (r StatementReader) Statement(ctx context.Context, tenantID tenant.ID, supp
 	}, func(x query.LedgerRow) pagination.Cursor {
 		return pagination.Cursor{SortValue: x.CreatedAt, ID: x.DocID}
 	})
+}
+
+// fillSupplierCredit sets each payables row's SupplierCreditPaise: one aggregate read for the page's distinct suppliers
+// (purchase.supplier_on_account_paise each), never one per row. No rows read nothing.
+func fillSupplierCredit(ctx context.Context, q *db.Queries, tenant pgtype.UUID, rows []query.PayableRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(rows))
+	suppliers := make([]pgtype.UUID, 0, len(rows))
+	for _, r := range rows {
+		if seen[r.SupplierID] {
+			continue
+		}
+		seen[r.SupplierID] = true
+		u, err := optUUID(r.SupplierID)
+		if err != nil {
+			return err
+		}
+		suppliers = append(suppliers, u)
+	}
+	got, err := q.ListSupplierCreditToApplyOfSuppliers(ctx, db.ListSupplierCreditToApplyOfSuppliersParams{TenantID: tenant, SupplierIds: suppliers})
+	if err != nil {
+		return fmt.Errorf("purchase payables: suppliers' credit: %w", err)
+	}
+	credit := make(map[string]int64, len(got))
+	for _, c := range got {
+		credit[idStr(c.SupplierID)] = c.CreditToApplyPaise
+	}
+	for i := range rows {
+		rows[i].SupplierCreditPaise = credit[rows[i].SupplierID]
+	}
+	return nil
 }

@@ -475,6 +475,44 @@ func (q *Queries) ListDebitNotesPageOfSuppliers(ctx context.Context, arg ListDeb
 	return items, nil
 }
 
+const listSupplierCreditToApplyOfSuppliers = `-- name: ListSupplierCreditToApplyOfSuppliers :many
+SELECT u.id::uuid AS supplier_id, purchase.supplier_on_account_paise($1, u.id)::bigint AS credit_to_apply_paise
+FROM   unnest($2::uuid[]) AS u(id)
+`
+
+type ListSupplierCreditToApplyOfSuppliersParams struct {
+	TenantID    pgtype.UUID
+	SupplierIds []pgtype.UUID
+}
+
+type ListSupplierCreditToApplyOfSuppliersRow struct {
+	SupplierID         pgtype.UUID
+	CreditToApplyPaise int64
+}
+
+// What stands to the company's credit with each of the named suppliers (the payables list's page: its distinct
+// suppliers, at most one page of rows): purchase.supplier_on_account_paise, the sum the credits read lists, called once
+// per supplier named (a probe of each supplier's rows through its partial indexes), never once per row of the list.
+func (q *Queries) ListSupplierCreditToApplyOfSuppliers(ctx context.Context, arg ListSupplierCreditToApplyOfSuppliersParams) ([]ListSupplierCreditToApplyOfSuppliersRow, error) {
+	rows, err := q.db.Query(ctx, listSupplierCreditToApplyOfSuppliers, arg.TenantID, arg.SupplierIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSupplierCreditToApplyOfSuppliersRow
+	for rows.Next() {
+		var i ListSupplierCreditToApplyOfSuppliersRow
+		if err := rows.Scan(&i.SupplierID, &i.CreditToApplyPaise); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSupplierCredits = `-- name: ListSupplierCredits :many
 SELECT 'payment'::text AS source_kind, p.id AS source_id, p.number_seq, ''::text AS number, p.paid_on AS doc_on, p.created_at,
        p.on_account_paise AS available_paise

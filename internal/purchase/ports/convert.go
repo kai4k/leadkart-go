@@ -203,7 +203,7 @@ func payableRowDto(r query.PayableRow) PayableRowDto {
 		num = ""
 	}
 	return PayableRowDto{Kind: r.Kind, ID: r.ID, Number: num, SupplierID: r.SupplierID, SupplierName: r.SupplierName, InvoiceNo: r.InvoiceNo,
-		BillDate: day(r.BillDate), DueOn: day(r.DueOn), Review: r.Review, TotalPaise: r.TotalPaise, OutstandingPaise: r.OutstandingPaise, DaysPastDue: r.DaysPastDue}
+		BillDate: day(r.BillDate), DueOn: day(r.DueOn), Review: r.Review, TotalPaise: r.TotalPaise, OutstandingPaise: r.OutstandingPaise, DaysPastDue: r.DaysPastDue, SupplierCreditPaise: r.SupplierCreditPaise}
 }
 
 func bucketDto(b query.Bucket) BucketDto {

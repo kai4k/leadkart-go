@@ -583,3 +583,21 @@ func TestOpeningPayables_ABillWithoutANumberIsFilledOnce(t *testing.T) {
 	require.Equal(t, map[openingpayable.Key]openingpayable.ID{got.Key(): numberless.ID()}, keyed, "the number keys it now")
 	require.ErrorIs(t, fill("SB-11"), completeness.ErrAlreadySet)
 }
+
+// AC3b item 5: every payables row carries its supplier's unapplied credit (the credits read's sum), from one aggregate
+// read for the page's suppliers: an advance paid shows on the supplier's bills, another supplier's bills show none.
+func TestPayables_RowsCarryTheirSuppliersCredit(t *testing.T) {
+	b := newOpeningBooks(t)
+	other := b.newSupplier()
+	b.post(b.supplier, "SB-1", "2026-07-01", 30_000)
+	b.post(b.supplier, "", "2026-07-02", -10_000) // an advance paid: credit to apply
+	b.post(other, "SB-2", "2026-07-03", 20_000)
+	got, err := adapters.BillReader{Reader: b.reader}.Payables(t.Context(), b.tid, query.PayablesFilter{Today: time.Date(2026, 6, 20, 0, 0, 0, 0, time.UTC)},
+		query.Page{PageSize: 50})
+	require.NoError(t, err)
+	credit := map[string]int64{}
+	for _, r := range got.Items {
+		credit[r.SupplierID] = r.SupplierCreditPaise
+	}
+	require.Equal(t, map[string]int64{b.supplier.String(): 10_000, other.String(): 0}, credit)
+}

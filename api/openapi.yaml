@@ -17671,7 +17671,7 @@ components:
     PurchasePayableRow:
       type: object
       description: 'An open bill (`kind: bill`) or an open opening payable (`kind: opening_bill`, what was owed at the cut-over: `number` empty, the old books'' number in `invoice_no`, empty for a bill imported without one, `review` ok). An advance paid is never listed.'
-      required: [kind, id, number, supplier_id, supplier_name, invoice_no, bill_date, due_on, review, total_paise, outstanding_paise, days_past_due]
+      required: [kind, id, number, supplier_id, supplier_name, invoice_no, bill_date, due_on, review, total_paise, outstanding_paise, days_past_due, supplier_credit_paise]
       properties:
         kind: { type: string, enum: [bill, opening_bill] }
         id: { type: string, format: uuid }
@@ -17685,6 +17685,7 @@ components:
         total_paise: { type: integer, format: int64 }
         outstanding_paise: { type: integer, format: int64 }
         days_past_due: { type: integer, description: Negative until the due date; red means overdue only }
+        supplier_credit_paise: { type: integer, format: int64, minimum: 0, description: 'The supplier''s credit still to apply (the sum of `GET /purchase/suppliers/{id}/credits`: payments on account, opening credits, debit notes with no bill), read for the page''s suppliers in one query; above 0, a bill of theirs could be settled from it. 0 in the job-work summary''s due bills, which do not read it.' }
 
     PurchasePayablePage:
       type: object

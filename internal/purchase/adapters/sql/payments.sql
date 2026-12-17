@@ -205,3 +205,10 @@ FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id D
 JOIN   purchase.debit_notes t ON t.id = p.id
 JOIN   purchase.suppliers s ON s.id = t.supplier_id
 ORDER  BY p.created_at DESC, p.id DESC;
+
+-- name: ListSupplierCreditToApplyOfSuppliers :many
+-- What stands to the company's credit with each of the named suppliers (the payables list's page: its distinct
+-- suppliers, at most one page of rows): purchase.supplier_on_account_paise, the sum the credits read lists, called once
+-- per supplier named (a probe of each supplier's rows through its partial indexes), never once per row of the list.
+SELECT u.id::uuid AS supplier_id, purchase.supplier_on_account_paise(sqlc.arg('tenant_id'), u.id)::bigint AS credit_to_apply_paise
+FROM   unnest(sqlc.arg('supplier_ids')::uuid[]) AS u(id);
