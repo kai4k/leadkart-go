@@ -231,7 +231,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			OrderCancellation:        ordersquery.NewOrderCancellationHandler(ordersadapters.NewCancelSettlementRepository(pool, tx), orderMoney, now),
 			OrderHeldMoney:           ordersquery.NewOrderHeldMoneyHandler(orderMoney),
 			ListReceipts:             ordersquery.NewListReceiptsPageHandler(ordersadapters.NewReceiptReader(pool, tx), leadAssignments, customers, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
-			GetReceipt:               ordersquery.NewGetReceiptHandler(receipts, advanceRefunds, receiptEffects, orders, leadAssignments, customers),
+			GetReceipt:               ordersquery.NewGetReceiptHandler(receipts, advanceRefunds, receiptEffects, orders, leadAssignments, ordersquery.NewReceiptCancelOfferHandler(creditApplications, creditBalances, orderMoney), customers),
 			OrderReceiptEffects:      ordersquery.NewOrderReceiptEffectsHandler(receiptEffects),
 			CreditRecordScope:        ordersquery.NewCreditRecordScopeHandler(creditApplications, advanceRefunds, leadAssignments),
 			CreditDocumentsScope:     ordersquery.NewCreditDocumentsScopeHandler(receipts, creditBalances, leadAssignments),

@@ -96,3 +96,18 @@ func CheckNotSettling(balances map[DocRef]Balance, refs []DocRef) error {
 	}
 	return nil
 }
+
+// InvoiceRefs are the invoices the applications are in or out of (a source or a target), one entry per mention: the
+// documents an order's pending settlement freezes ([CheckNotSettling]).
+func InvoiceRefs(apps []*Application) []DocRef {
+	var refs []DocRef
+	for _, a := range apps {
+		if a.SourceKind() == SourceInvoice {
+			refs = append(refs, DocRef{Kind: TargetInvoice, ID: a.SourceID()})
+		}
+		if a.TargetKind() == TargetInvoice {
+			refs = append(refs, DocRef{Kind: TargetInvoice, ID: a.TargetID()})
+		}
+	}
+	return refs
+}

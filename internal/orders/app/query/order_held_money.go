@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -29,6 +30,8 @@ type HeldMoneyView struct {
 type CancelMoneyReader interface {
 	GetOrderMoneyFacts(ctx context.Context, tid tenant.ID, orderID, exceptReceiptID string) (order.MoneyFacts, error)
 	ListChequesInHandForOrder(ctx context.Context, tid tenant.ID, orderID string) ([]order.ChequeRef, error)
+	// ChequeReturnedSincePaise is the cheque money the bank returned on the order after since (a transfer receipt's cancel rule).
+	ChequeReturnedSincePaise(ctx context.Context, tid tenant.ID, orderID string, since time.Time) (int64, error)
 }
 
 // OrderHeldMoneyQuery is the order as the order read loaded it, and its earmarked receipts the token read already found.

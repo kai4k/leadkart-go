@@ -209,7 +209,9 @@ type ReceiptView struct {
 	OrderEffect                 *OrderEffectView
 	FromOrderID                 string
 	FromOrderNumber             string
-	Refunds                     []AdvanceRefundView
+	// Cancel is what cancelling the receipt offers now: its refusal, the choices for its order and their money.
+	Cancel  ReceiptCancelView
+	Refunds []AdvanceRefundView
 }
 
 // ReceiptLoader loads one receipt.
@@ -237,6 +239,7 @@ type GetReceiptQuery struct {
 // GetReceiptHandler reads one receipt.
 type GetReceiptHandler struct {
 	receipts  ReceiptLoader
+	cancel    ReceiptCancelOfferHandler
 	refunds   AdvanceRefundLister
 	effects   ReceiptEffectLoader
 	orders    OrderLoader
@@ -247,12 +250,13 @@ type GetReceiptHandler struct {
 
 // NewGetReceiptHandler wires the handler. Every reader is required.
 func NewGetReceiptHandler(receipts ReceiptLoader, refunds AdvanceRefundLister, effects ReceiptEffectLoader, orders OrderLoader, leads LeadSource,
+	cancel ReceiptCancelOfferHandler,
 	opts ...Option) GetReceiptHandler {
 	if receipts == nil || refunds == nil || effects == nil || orders == nil || leads == nil {
 		panic("query: NewGetReceiptHandler needs the receipts, the refunds, the effects, the orders and the leads")
 	}
 	st := newSettings(opts)
-	return GetReceiptHandler{receipts: receipts, refunds: refunds, effects: effects, orders: orders, leads: leads, customers: customerNames{st.customers},
+	return GetReceiptHandler{receipts: receipts, cancel: cancel, refunds: refunds, effects: effects, orders: orders, leads: leads, customers: customerNames{st.customers},
 		now: st.now}
 }
 
@@ -266,9 +270,10 @@ func (h GetReceiptHandler) Handle(ctx context.Context, q GetReceiptQuery) (Recei
 		CancelledByMembershipID: r.CancelledBy().MembershipID.String(), CancelledByOperatorPersonID: r.CancelledBy().OperatorPersonID,
 		CreatedByMembershipID: r.CreatedBy().String(), CreatedAt: r.CreatedAt(), FromOrderID: r.FromOrderID()}
 	row := ReceiptRow{ReceiptRowView: v.ReceiptRowView, CreatedAt: r.CreatedAt()}
+	var o *order.Order
 	if r.OrderID() != "" {
-		o, err := h.orders.GetByID(ctx, q.TenantID, order.ID(r.OrderID()))
-		if err != nil {
+		var err error
+		if o, err = h.orders.GetByID(ctx, q.TenantID, order.ID(r.OrderID())); err != nil {
 			return ReceiptView{}, fmt.Errorf("orders get_receipt: the receipt's order: %w", err)
 		}
 		if r.Earmark() == receipt.EarmarkHeld {
@@ -291,6 +296,9 @@ func (h GetReceiptHandler) Handle(ctx context.Context, q GetReceiptQuery) (Recei
 			return ReceiptView{}, fmt.Errorf("orders get_receipt: the transfer's order: %w", err)
 		}
 		v.FromOrderNumber = documentnumber.Format(documentnumber.KindSalesOrder, from.NumberSeq())
+	}
+	if v.Cancel, err = h.cancel.Handle(ctx, ReceiptCancelOfferQuery{TenantID: q.TenantID, Receipt: r, Order: o}); err != nil {
+		return ReceiptView{}, err
 	}
 	if v.Refunds, err = h.refundsOf(ctx, q.TenantID, r.ID()); err != nil {
 		return ReceiptView{}, err

@@ -16377,7 +16377,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/ReceiptRowDto'
         - type: object
-          required: [notes, cancelled_by_support, created_by_membership_id, created_at, order_effect, refunds]
+          required: [notes, cancelled_by_support, created_by_membership_id, created_at, order_effect, refunds, cancel]
           properties:
             notes: { type: string }
             cancel_reason: { type: string }
@@ -16393,6 +16393,16 @@ components:
             from_order_id: { type: string, format: uuid, description: 'An `order_transfer`: the cancelled order the money came from.' }
             from_order_number: { type: string, example: 'SO-0042' }
             refunds: { type: array, items: { $ref: '#/components/schemas/AdvanceRefundDto' }, description: 'Its advance refunds and their reversals, oldest first.' }
+            cancel: { $ref: '#/components/schemas/ReceiptCancelDto' }
+
+    ReceiptCancelDto:
+      type: object
+      required: [order_choices]
+      description: "What cancelling the receipt offers now (AC3b), from the rules `POST /orders/receipts/{id}/cancellations` runs; the web shows it and computes none. `refusal` is the code the cancel would answer when it cannot be cancelled: `already_cancelled`, `receipt_token_pending`, `receipt_refunded`, `order_transfer_not_returned`, `order_settling` (an invoice its credit was applied to belongs to a cancelled order not yet settled); absent when it may be. `order_choices` are the `order` values it accepts (none for a receipt that keeps no order waiting; `cancel_order` is left out while a cheque allocated to the order is in hand). `money`, when `cancel_order` is offered or blocked, is the money cancelling the order frees besides this receipt, with the `money` values for it (`receipts` always empty)."
+      properties:
+        refusal: { type: string, enum: [already_cancelled, receipt_token_pending, receipt_refunded, order_transfer_not_returned, order_settling] }
+        order_choices: { type: array, items: { type: string, enum: [back_to_quotation, keep, cancel_order] } }
+        money: { $ref: '#/components/schemas/HeldMoneyDto' }
 
     CancelReceiptRequest:
       type: object
@@ -16434,7 +16444,7 @@ components:
       required: [amount_paise, receipts, choices]
       description: "The money an order holds that a cancel decides. `amount_paise` is what the cancel frees (token receipts still earmarked, the order's net payments, or an invoice's overpaid credit, by the order's state); `receipts` the receipts earmarked to the order; `choices` the `money` values `POST /orders/{id}/cancellations` accepts now (`keep_as_advance`, `refund`), from the rule the cancel runs; empty with `blocked_by` while the cancel's money cannot be decided: `cheques_in_hand` (a cheque allocated to the order is in hand or deposited: 409 `order_has_cheques_in_hand`) or `receivable_opening` (the invoice's receivable has not opened: 409 `receivable_opening`)."
       properties:
-        amount_paise: { type: integer, format: int64, minimum: 1 }
+        amount_paise: { type: integer, format: int64, minimum: 0 }
         receipts:
           type: array
           items:
@@ -16443,7 +16453,7 @@ components:
             properties:
               id: { type: string, format: uuid }
               number: { type: string }
-              amount_paise: { type: integer, format: int64, minimum: 1 }
+              amount_paise: { type: integer, format: int64, minimum: 0 }
         choices: { type: array, items: { type: string, enum: [keep_as_advance, refund] } }
         blocked_by: { type: string, enum: [cheques_in_hand, receivable_opening] }
 

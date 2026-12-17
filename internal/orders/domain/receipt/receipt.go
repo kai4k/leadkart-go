@@ -444,14 +444,10 @@ func (f ForOrder) check(orderID string) error {
 // step moves the order with: an operator's session membership, F8) and the word to the order ([ForOrder]). A held
 // receipt is released first (reason receipt_cancelled, F23). It records [TokenReleased] for that and [Cancelled].
 func (r *Receipt) Cancel(reason string, by creditapplication.Author, actor membership.ID, forOrder ForOrder, now time.Time) error {
-	switch {
-	case r.cancelledAt != nil:
-		return fmt.Errorf("%w: %s", ErrAlreadyCancelled, r.id)
-	case r.earmark == EarmarkPending:
-		return fmt.Errorf("%w: %s", ErrEarmarkPending, r.id)
-	case r.refunded > 0:
-		return fmt.Errorf("%w: %d of %d paid back", ErrRefunded, r.refunded, r.amount)
-	case r.onAccount != r.amount:
+	if err := checkCancellable(r); err != nil {
+		return err
+	}
+	if r.onAccount != r.amount {
 		return fmt.Errorf("%w: %d of %d is applied: reverse its applications first", ErrInvalid, r.amount-r.onAccount, r.amount)
 	}
 	reason, err := fieldcheck.Text(ErrInvalid, "reason", reason, MaxCancelReasonChars, false)
@@ -611,3 +607,67 @@ func (r *Receipt) PullEvents() []Event {
 }
 
 func (r *Receipt) recordEvent(e Event) { r.events = append(r.events, e) }
+
+// CancelOffer is what cancelling the receipt offers now: Refusal is the receipt's own refusal of a cancel, the first
+// met (nil when it may be cancelled), and OrderChoices what the person may choose for its order ([OrderChoicesFor]).
+type CancelOffer struct {
+	Refusal      error
+	OrderChoices []OrderChoice
+}
+
+// OfferCancel is the one rule of what a receipt's cancel accepts, run by the cancel command and the receipt read: the
+// receipt's refusals in [Receipt.Cancel]'s order (cancelled, pending, refunded), an order_transfer no cheque return
+// undoes ([Receipt.CheckTransferCancel]; returnedPaise is what came back on its order since it was written), then the
+// choices for the order o (nil for none). A refused receipt offers no choice.
+func (r *Receipt) OfferCancel(o *order.Order, returnedPaise int64) CancelOffer {
+	if err := checkCancellable(r); err != nil {
+		return CancelOffer{Refusal: err}
+	}
+	if err := r.CheckTransferCancel(returnedPaise); err != nil {
+		return CancelOffer{Refusal: err}
+	}
+	choices, _ := OrderChoicesFor(r, o)
+	return CancelOffer{OrderChoices: choices}
+}
+
+// checkCancellable is the first refusals of [Receipt.Cancel]: already cancelled, still pending, refunded.
+func checkCancellable(r *Receipt) error {
+	switch {
+	case r.cancelledAt != nil:
+		return fmt.Errorf("%w: %s", ErrAlreadyCancelled, r.id)
+	case r.earmark == EarmarkPending:
+		return fmt.Errorf("%w: %s", ErrEarmarkPending, r.id)
+	case r.refunded > 0:
+		return fmt.Errorf("%w: %d of %d paid back", ErrRefunded, r.refunded, r.amount)
+	}
+	return nil
+}
+
+// OrderChoicesFor is what the person may choose for the order of receipt r (o: its order, nil for none), the spec's table
+// (F10): a held token whose order still takes it as its token offers back_to_quotation and cancel_order on a token_paid
+// order, and keep too on a confirmed or packed one; any other receipt offers none (a receipt of no order, released, or
+// applied, or a held token whose order is past packed: its cancel releases it). earmarked says whether the receipt still
+// names its order as its token (held or applied): a choice there is refused as the order's state (409), elsewhere as
+// the field (422).
+func OrderChoicesFor(r *Receipt, o *order.Order) (choices []OrderChoice, earmarked bool) {
+	switch r.Earmark() {
+	case EarmarkApplied:
+		return nil, true
+	case EarmarkHeld:
+	default:
+		return nil, false
+	}
+	if o == nil {
+		return nil, true
+	}
+	if ref, ok := o.TokenRef(); !ok || ref != (order.TokenRef{Kind: order.TokenReceipt, ID: r.ID().String()}) {
+		return nil, true
+	}
+	switch o.State() {
+	case order.StateTokenPaid:
+		return []OrderChoice{OrderBackToQuotation, OrderCancel}, true
+	case order.StateConfirmed, order.StatePacked:
+		return []OrderChoice{OrderKeep, OrderBackToQuotation, OrderCancel}, true
+	}
+	return nil, true
+}

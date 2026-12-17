@@ -709,7 +709,8 @@ func TestMoneyLock_ReceiptCancelStepAndChequeClearanceOfItsCustomerQueue(t *test
 func (b moneyBooks) receiptRead(id receipt.ID) query.ReceiptView {
 	b.t.Helper()
 	v, err := query.NewGetReceiptHandler(b.receipts(), b.refunds(), adapters.NewReceiptOrderEffectRepository(b.pool, b.tx),
-		adapters.NewOrderRepository(b.pool, b.tx), noLeadSource{}).Handle(b.ctx, query.GetReceiptQuery{TenantID: b.tid, ReceiptID: id, Scope: leadscope.All()})
+		adapters.NewOrderRepository(b.pool, b.tx), noLeadSource{},
+		query.NewReceiptCancelOfferHandler(b.applications(), adapters.NewCreditBalances(b.pool, b.tx), adapters.NewOrderMoney(b.pool, b.tx))).Handle(b.ctx, query.GetReceiptQuery{TenantID: b.tid, ReceiptID: id, Scope: leadscope.All()})
 	require.NoError(b.t, err)
 	return v
 }

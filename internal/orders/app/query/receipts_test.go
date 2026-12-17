@@ -113,17 +113,22 @@ type receiptBooks struct {
 	refunds  *advancerefundtest.FakeRepository
 	effects  *receipteffecttest.FakeRepository
 	leads    *leadsFake
+	apps     *creditapplicationtest.FakeRepository
+	money    *fakeCancelMoney
+	settling map[creditapplication.DocRef]bool
 }
 
 func newReceiptBooks() *receiptBooks {
 	lead := uuid.NewString()
 	return &receiptBooks{tid: tenant.ID(scopeTenant), lead: lead, by: membership.ID(uuid.NewString()), orders: ordertest.NewFakeRepository(),
 		receipts: receipttest.NewFakeRepository(), refunds: advancerefundtest.NewFakeRepository(), effects: receipteffecttest.NewFakeRepository(),
-		leads: &leadsFake{assignee: map[string]string{lead: scopeMe}}}
+		leads: &leadsFake{assignee: map[string]string{lead: scopeMe}}, apps: creditapplicationtest.NewFakeRepository(), money: &fakeCancelMoney{},
+		settling: map[creditapplication.DocRef]bool{}}
 }
 
 func (b *receiptBooks) handler() query.GetReceiptHandler {
-	return query.NewGetReceiptHandler(b.receipts, b.refunds, b.effects, b.orders, b.leads, query.WithClock(receiptsNow))
+	return query.NewGetReceiptHandler(b.receipts, b.refunds, b.effects, b.orders, b.leads,
+		query.NewReceiptCancelOfferHandler(b.apps, settlingBalances(b.settling), b.money), query.WithClock(receiptsNow))
 }
 
 // order stores an order of the books' customer, quotation_approved.
@@ -276,4 +281,74 @@ func TestListReceiptsPage_NamesThePageOnly(t *testing.T) {
 	require.Equal(t, []string{"Sharma Medicos", "Gupta Pharma"}, []string{page.Items[0].CustomerName, page.Items[1].CustomerName})
 	require.Equal(t, 1, dir.contactsCalls)
 	require.ElementsMatch(t, []string{"lead-0", "lead-1"}, dir.askedIDs, "the extra row is never named")
+}
+
+// settlingBalances answers, for each invoice asked, whether its order is being settled.
+type settlingBalances map[creditapplication.DocRef]bool
+
+func (s settlingBalances) Balances(_ context.Context, _ tenant.ID, _ int, refs []creditapplication.DocRef) (map[creditapplication.DocRef]creditapplication.Balance, error) {
+	out := map[creditapplication.DocRef]creditapplication.Balance{}
+	for _, ref := range refs {
+		out[ref] = creditapplication.Balance{Ref: ref, OrderSettling: s[ref]}
+	}
+	return out, nil
+}
+
+// The receipt read says what cancelling the receipt offers now, from the rules the cancel runs: no choice for a receipt
+// that keeps no order waiting, its own refusal once cancelled, the choices of a held token's order with the money
+// cancel_order frees (cancel_order dropped while a cheque for the order is in hand), a transfer's refusal until a cheque
+// of its order came back, and order_settling while an invoice its credit was applied to waits for its settlement.
+func TestGetReceipt_CancelOffer(t *testing.T) {
+	t.Parallel()
+	b := newReceiptBooks()
+	read := func(r *receipt.Receipt) query.ReceiptCancelView {
+		t.Helper()
+		v, err := b.handler().Handle(t.Context(), query.GetReceiptQuery{TenantID: b.tid, ReceiptID: r.ID(), Scope: leadscope.All()})
+		require.NoError(t, err)
+		return v.Cancel
+	}
+
+	o := b.order(t)
+	token := b.tokenFor(t, o)
+	b.money.facts = order.MoneyFacts{State: order.StateTokenPaid, EarmarkedPaise: 0}
+	require.Equal(t, query.ReceiptCancelView{OrderChoices: []string{"back_to_quotation", "cancel_order"},
+		Money: &query.HeldMoneyView{Receipts: []query.HeldReceiptView{}, Choices: []string{}}}, read(token), "nothing else on the order")
+
+	b.money.facts = order.MoneyFacts{State: order.StateTokenPaid, NetPaymentsPaise: 2_000}
+	require.Equal(t, &query.HeldMoneyView{AmountPaise: 2_000, Receipts: []query.HeldReceiptView{}, Choices: []string{"keep_as_advance", "refund"}},
+		read(token).Money)
+
+	b.money.cheques = []order.ChequeRef{{ID: uuid.NewString()}}
+	got := read(token)
+	require.Equal(t, []string{"back_to_quotation"}, got.OrderChoices, "the cancel would refuse cancel_order")
+	require.Equal(t, "cheques_in_hand", got.Money.BlockedBy)
+
+	b.cancel(t, token, receiptsClock)
+	require.ErrorIs(t, read(token).Refusal, receipt.ErrAlreadyCancelled)
+	require.Empty(t, read(token).OrderChoices)
+
+	plain, err := receipt.New(receipt.NewInput{ID: receipt.ID(uuid.NewString()), TenantID: b.tid, NumberSeq: 3, CustomerLeadID: b.lead, AmountPaise: 9_000,
+		Method: payment.MethodNEFT, ReceivedOn: receiptsClock.Truncate(24 * time.Hour), By: b.by, Now: receiptsClock})
+	require.NoError(t, err)
+	require.NoError(t, b.receipts.Add(t.Context(), plain))
+	require.Equal(t, query.ReceiptCancelView{OrderChoices: []string{}}, read(plain))
+
+	transfer, err := receipt.NewTransfer(receipt.TransferInput{ID: receipt.ID(uuid.NewString()), TenantID: b.tid, NumberSeq: 4, CustomerLeadID: b.lead,
+		FromOrderID: o.ID().String(), OrderNumber: "SO-0042", AmountPaise: 5_000, ReceivedOn: receiptsClock, By: b.by, Now: receiptsClock})
+	require.NoError(t, err)
+	require.NoError(t, b.receipts.Add(t.Context(), transfer))
+	require.ErrorIs(t, read(transfer).Refusal, receipt.ErrTransferNotReturned)
+	b.money.returned = 1_000
+	require.NoError(t, read(transfer).Refusal)
+
+	invoice := creditapplication.DocRef{Kind: creditapplication.TargetInvoice, ID: uuid.NewString()}
+	batch, err := creditapplication.NewBatch(creditapplication.NewInput{TenantID: b.tid, PartyID: b.lead, SourceKind: creditapplication.SourceReceipt,
+		SourceID: plain.ID().String(), AppliedOn: receiptsClock.Truncate(24 * time.Hour), Author: creditapplication.Author{MembershipID: b.by}, Now: receiptsClock,
+		Lines: []creditapplication.Line{{TargetKind: invoice.Kind, TargetID: invoice.ID, AmountPaise: 1_000}},
+		NewID: func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) }})
+	require.NoError(t, err)
+	require.NoError(t, b.apps.Add(t.Context(), batch))
+	require.NoError(t, read(plain).Refusal)
+	b.settling[invoice] = true
+	require.ErrorIs(t, read(plain).Refusal, creditapplication.ErrOrderSettling)
 }

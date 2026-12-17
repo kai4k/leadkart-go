@@ -310,7 +310,7 @@ func receiptToDto(v query.ReceiptView) ReceiptDto {
 	out := ReceiptDto{ReceiptRowDto: receiptRowToDto(v.ReceiptRowView), Notes: v.Notes, CancelReason: v.CancelReason,
 		CancelledByMembershipID: v.CancelledByMembershipID, CancelledBySupport: v.CancelledByOperatorPersonID != "",
 		CreatedByMembershipID: v.CreatedByMembershipID, CreatedAt: v.CreatedAt, FromOrderID: v.FromOrderID, FromOrderNumber: v.FromOrderNumber,
-		Refunds: make([]AdvanceRefundDto, 0, len(v.Refunds))}
+		Refunds: make([]AdvanceRefundDto, 0, len(v.Refunds)), Cancel: receiptCancelDto(v.Cancel)}
 	if e := v.OrderEffect; e != nil {
 		out.OrderEffect = &OrderEffectDto{Status: e.Status, Reason: e.Reason, OrderState: e.OrderState}
 	}
@@ -320,4 +320,21 @@ func receiptToDto(v query.ReceiptView) ReceiptDto {
 			Reason: f.Reason})
 	}
 	return out
+}
+
+// receiptCancelDto is the receipt read's cancel offer; the refusal answers with the code the cancel itself answers.
+func receiptCancelDto(v query.ReceiptCancelView) ReceiptCancelDto {
+	out := ReceiptCancelDto{OrderChoices: append(make([]string, 0, len(v.OrderChoices)), v.OrderChoices...), Money: heldMoneyDto(v.Money)}
+	if v.Refusal != nil {
+		out.Refusal = refusalCode(v.Refusal)
+	}
+	return out
+}
+
+// refusalCode is the code a refusal answers with ([creditRefusals]).
+func refusalCode(err error) string {
+	if f, ok := creditRefusalFor(err); ok {
+		return f.code
+	}
+	return errCodeValidation
 }

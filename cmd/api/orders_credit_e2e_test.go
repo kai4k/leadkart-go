@@ -279,6 +279,10 @@ func TestE2E_OrdersReceiptCancellationWithOrderChoice(t *testing.T) {
 	orderID := orderPath[len("/api/v1/orders/orders/"):]
 	token := payToken(t, f, tok, orderID, 25_000)
 	cancel := receiptsPath + "/" + token + "/cancellations"
+	if got := readReceipt(t, f, tok, token).Cancel; len(got.OrderChoices) != 2 || got.OrderChoices[0] != "back_to_quotation" ||
+		got.OrderChoices[1] != "cancel_order" || got.Refusal != "" || got.Money == nil || len(got.Money.Choices) != 0 {
+		t.Fatalf("the cancel offered on a token_paid order's token: %+v, want back_to_quotation and cancel_order, nothing else held", got)
+	}
 
 	r := f.authedJSON(t, http.MethodPost, cancel, tok, ordersports.CancelReceiptRequest{Reason: "entered twice", Order: "keep"})
 	if r.status != http.StatusConflict || errorCode(t, r.body) != "order_choice_not_allowed" {
@@ -306,6 +310,9 @@ func TestE2E_OrdersReceiptCancellationWithOrderChoice(t *testing.T) {
 		e := readReceipt(t, f, tok, token).OrderEffect
 		return e != nil && e.Status == "applied" && e.OrderState == "quotation_approved"
 	})
+	if got := readReceipt(t, f, tok, token).Cancel; got.Refusal != "already_cancelled" || len(got.OrderChoices) != 0 {
+		t.Fatalf("the cancel offered after the cancel: %+v, want refusal already_cancelled", got)
+	}
 }
 
 // An advance refund pays back money on a receipt's account (RFD-0001); undone, the money is on account again and the

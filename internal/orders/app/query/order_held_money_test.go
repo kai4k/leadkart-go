@@ -3,6 +3,7 @@ package query_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -13,14 +14,19 @@ import (
 )
 
 type fakeCancelMoney struct {
-	facts   order.MoneyFacts
-	cheques []order.ChequeRef
-	asked   int
+	facts    order.MoneyFacts
+	cheques  []order.ChequeRef
+	asked    int
+	returned int64
 }
 
 func (f *fakeCancelMoney) GetOrderMoneyFacts(context.Context, tenant.ID, string, string) (order.MoneyFacts, error) {
 	f.asked++
 	return f.facts, nil
+}
+
+func (f *fakeCancelMoney) ChequeReturnedSincePaise(context.Context, tenant.ID, string, time.Time) (int64, error) {
+	return f.returned, nil
 }
 
 func (f *fakeCancelMoney) ListChequesInHandForOrder(context.Context, tenant.ID, string) ([]order.ChequeRef, error) {

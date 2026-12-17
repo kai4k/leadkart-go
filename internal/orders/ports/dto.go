@@ -975,6 +975,8 @@ type ReceiptDto struct {
 	FromOrderID             string             `json:"from_order_id,omitzero"`
 	FromOrderNumber         string             `json:"from_order_number,omitzero"`
 	Refunds                 []AdvanceRefundDto `json:"refunds"`
+	// Cancel is what cancelling the receipt offers now (AC3b): the choices the cancel accepts, from the rule it runs.
+	Cancel ReceiptCancelDto `json:"cancel"`
 }
 
 // CancelReceiptRequest is the body of POST /orders/receipts/{receiptId}/cancellations: why, the person's choice for a
@@ -1059,4 +1061,16 @@ type CustomerCreditDto struct {
 type CustomerCreditsDto struct {
 	CreditToApplyPaise int64               `json:"credit_to_apply_paise"`
 	Credits            []CustomerCreditDto `json:"credits"`
+}
+
+// ReceiptCancelDto is what cancelling a receipt offers now, from the rules `POST /receipts/{id}/cancellations` runs:
+// Refusal is the code the cancel would answer (receipt_already_cancelled, receipt_token_pending, receipt_refunded,
+// order_transfer_not_returned, order_settling) when it cannot be cancelled, else absent; OrderChoices the `order` values
+// it accepts (back_to_quotation, keep, cancel_order; none for a receipt that keeps no order waiting); Money, when
+// cancel_order is offered, the money cancelling the order frees besides this receipt and the `money` values for it
+// (its receipts are always empty).
+type ReceiptCancelDto struct {
+	Refusal      string        `json:"refusal,omitzero"`
+	OrderChoices []string      `json:"order_choices"`
+	Money        *HeldMoneyDto `json:"money,omitzero"`
 }

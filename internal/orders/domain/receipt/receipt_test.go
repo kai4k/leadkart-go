@@ -574,3 +574,33 @@ func TestNew_RefusalsNameTheirField(t *testing.T) {
 		require.Equal(t, field, fe.Field)
 	}
 }
+
+// What cancelling a receipt offers now is one rule the cancel command and the receipt read share: the receipt's own
+// refusal, first met, and the choices for its order (the spec's table, F10).
+func TestReceipt_OfferCancel(t *testing.T) {
+	t.Parallel()
+	by, at := member(), now
+
+	plain := mustNew(t, nil)
+	require.Equal(t, receipt.CancelOffer{}, plain.OfferCancel(nil, 0), "a receipt of no order cancels with no choice")
+
+	pending := token(t)
+	require.ErrorIs(t, pending.OfferCancel(nil, 0).Refusal, receipt.ErrEarmarkPending)
+
+	refunded := mustNew(t, nil)
+	require.NoError(t, refunded.Refund(1, now))
+	require.ErrorIs(t, refunded.OfferCancel(nil, 0).Refusal, receipt.ErrRefunded)
+
+	gone := mustNew(t, nil)
+	require.NoError(t, gone.Cancel("x", by, actor, receipt.ForOrder{}, at))
+	require.ErrorIs(t, gone.OfferCancel(nil, 0).Refusal, receipt.ErrAlreadyCancelled)
+
+	transfer, err := receipt.NewTransfer(receipt.TransferInput{ID: receipt.ID(newID()), TenantID: tenant.ID(newID()), NumberSeq: 12,
+		CustomerLeadID: newID(), FromOrderID: newID(), OrderNumber: "SO-0042", AmountPaise: 5000, ReceivedOn: now, By: membership.ID(newID()), Now: now})
+	require.NoError(t, err)
+	require.ErrorIs(t, transfer.OfferCancel(nil, 0).Refusal, receipt.ErrTransferNotReturned)
+	require.NoError(t, transfer.OfferCancel(nil, 2000).Refusal)
+
+	// a held token whose order is gone from the read (nil) offers no choice; the offer and the cancel's check agree
+	require.Empty(t, held(t).OfferCancel(nil, 0).OrderChoices)
+}
