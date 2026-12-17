@@ -322,17 +322,38 @@ func TestComputePurchasePricePaisa_ZeroBaseIsZero(t *testing.T) {
 
 func TestMaskName(t *testing.T) {
 	t.Parallel()
-	cases := map[string]string{
-		"Ramesh Medical Stores": "R*** Medical Stores",
-		"Shree Ganesh Pharma":   "S*** G*** Pharma",
-		"Acme":                  "A***",
-		"Ramesh & Sons":         "R*** & Sons",
-		"":                      "",
+	cases := []struct{ name, in, want string }{
+		{"empty", "", ""},
+		{"blanks only", "   ", ""},
+		{"one word", "Acme", "A***"},
+		{"one trade word", "Pharma", "Pharma"},
+		{"a person", "Ramesh Sharma", "R*** S***"},
+		{"three person words", "Anil Kumar Gupta", "A*** K*** G***"},
+		{"lower case person", "ramesh kumar sharma", "r*** k*** s***"},
+		{"trade words kept", "Ramesh Medical Stores", "R*** Medical Stores"},
+		{"trade words in any case", "RAMESH MEDICAL STORES", "R*** MEDICAL STORES"},
+		{"a trade word first", "Medical Hall Sharma", "Medical Hall S***"},
+		{"a name word between trade words", "Shree Ganesh Pharma", "S*** G*** Pharma"},
+		{"a surname that is a trade word stays readable", "Anil House", "A*** House"},
+		{"not on the list: Sons is a name", "Ramesh & Sons", "R*** & S***"},
+		{"not on the list: Hospital", "City Hospital", "C*** H***"},
+		{"initials", "R K Sharma", "R*** K*** S***"},
+		{"title Dr", "Dr Ramesh Sharma", "D*** R*** S***"},
+		{"title M/s", "M/s Ramesh Medical", "M*** R*** Medical"},
+		{"double and odd spaces", "Ramesh   Sharma\tMedical ", "R*** S*** Medical"},
+		{"trailing punctuation on a trade word", "Ramesh Medical, Pune", "R*** Medical, P***"},
+		{"devanagari", "रमेश शर्मा मेडिकल", "र*** श*** म***"},
+		{"devanagari with a latin trade word", "रमेश Medical Stores", "र*** Medical Stores"},
+		{"a digit word", "24x7 Pharmacy", "2*** Pharmacy"},
+		{"symbols alone", "A - B", "A*** - B***"},
 	}
-	for in, want := range cases {
-		if got := platformlead.MaskName(in); got != want {
-			t.Errorf("MaskName(%q) = %q, want %q", in, got, want)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := platformlead.MaskName(tc.in); got != tc.want {
+				t.Errorf("MaskName(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
 	}
 }
 

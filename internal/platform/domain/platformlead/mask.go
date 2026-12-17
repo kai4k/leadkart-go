@@ -6,45 +6,26 @@ import (
 	"unicode/utf8"
 )
 
-// MaskName is the name a company sees before it buys. The first word is masked to its first letter and "***" (a name of
-// one word likewise); the words after it that are names too are masked the same way, up to the first business word or
-// the last word, which stay whole: "Ramesh Medical Stores" is "R*** Medical Stores", "Shree Ganesh Pharma" is
-// "S*** G*** Pharma". Symbols stand alone ("&"). An empty name stays empty.
+// MaskName is the name a company sees before it buys: every word keeps its first letter and "***", except the words of a
+// closed list of trade words (design call 9), which stay whole so the trade is readable: "Ramesh Sharma" is "R*** S***",
+// "Ramesh Medical Stores" is "R*** Medical Stores". A word is a trade word whatever its case or position. A word of
+// symbols only ("&") stays as it is. Words are split on any run of spaces, so spacing never shows. An empty name stays
+// empty.
 func MaskName(name string) string {
 	words := strings.Fields(name)
-	if len(words) == 0 {
-		return ""
-	}
-	if len(words) == 1 {
-		return maskWord(words[0])
-	}
-	out := make([]string, len(words))
 	for i, w := range words {
-		out[i] = w
-		switch {
-		case i == 0:
-			out[i] = maskWord(w)
-		case i < len(words)-1 && isNameWord(w) && !isBusinessWord(w) && isMasked(out[i-1]):
-			out[i] = maskWord(w)
-		}
+		words[i] = maskWord(w)
 	}
-	return strings.Join(out, " ")
+	return strings.Join(words, " ")
 }
 
-// isNameWord reports a word that begins with a letter and is capitalised: a name, not a symbol or a connective.
-func isNameWord(w string) bool {
-	r, _ := utf8.DecodeRuneInString(w)
-	return unicode.IsLetter(r) && unicode.IsUpper(r)
-}
-
-func isMasked(w string) bool { return strings.HasSuffix(w, "***") }
-
-// maskWord keeps the first letter and hides the rest; a word that is not a name (a symbol) stays as it is.
+// maskWord keeps the first character of a word and hides the rest; a trade word, or a word with no letter or digit in
+// it, stays as it is.
 func maskWord(w string) string {
-	r, _ := utf8.DecodeRuneInString(w)
-	if !unicode.IsLetter(r) {
+	if isTradeWord(w) || !strings.ContainsFunc(w, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
 		return w
 	}
+	r, _ := utf8.DecodeRuneInString(w)
 	return string(r) + "***"
 }
 
@@ -58,16 +39,15 @@ func MaskPincode(pin string) string {
 	return pin[:3] + "***"
 }
 
-// businessWords are the words of a trading name that describe the business, not the owner: they stay readable, and the
-// run of masked name words ends at the first of them.
-var businessWords = map[string]struct{}{
-	"medical": {}, "medicals": {}, "stores": {}, "store": {}, "pharma": {}, "pharmacy": {}, "pharmaceuticals": {},
-	"traders": {}, "trading": {}, "enterprises": {}, "distributors": {}, "distributor": {}, "agency": {}, "agencies": {},
-	"healthcare": {}, "health": {}, "chemist": {}, "chemists": {}, "drug": {}, "drugs": {}, "company": {}, "co": {},
-	"sons": {}, "brothers": {}, "associates": {}, "marketing": {}, "sales": {}, "corporation": {}, "hospital": {}, "clinic": {},
+// tradeWords is the spec's closed list of words that describe the business and not its owner (design call 9, exactly):
+// they stay readable. Nothing else is kept, whatever its case or place in the name.
+var tradeWords = map[string]struct{}{
+	"medical": {}, "medicals": {}, "pharma": {}, "pharmacy": {}, "chemist": {}, "chemists": {}, "stores": {}, "store": {},
+	"agency": {}, "agencies": {}, "distributors": {}, "traders": {}, "enterprises": {}, "healthcare": {}, "drug": {},
+	"drugs": {}, "house": {}, "hall": {}, "and": {}, "&": {},
 }
 
-func isBusinessWord(w string) bool {
-	_, ok := businessWords[strings.ToLower(strings.Trim(w, ".,"))]
+func isTradeWord(w string) bool {
+	_, ok := tradeWords[strings.ToLower(strings.Trim(w, ".,"))]
 	return ok
 }
