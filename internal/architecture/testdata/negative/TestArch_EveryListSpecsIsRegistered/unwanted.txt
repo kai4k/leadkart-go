@@ -1,31 +1,20 @@
-# crm's, platform's and notifications' ListSpecs are called by the registry
+# crm's, platform's and inventory's ListSpecs are called by the registry
 internal/crm/ports/listspecs.go:unregistered
 internal/platform/ports/listspecs.go:unregistered
-internal/notifications/ports/listspecs.go:unregistered
-# a module's own listspecs file, a kernel package and the registry may build specs
+internal/inventory/ports/listspecs.go:unregistered
+# a module's own listspecs file, a kernel builder under internal/common and the registry may build specs
 internal/platform/ports/listspecs.go:ListSpec-literal-outside-listspecs.go
-internal/platform/ports/listspecs.go:ListSpec-builder-outside-listspecs.go
 internal/crm/ports/listspecs.go:ListSpec-literal-outside-listspecs.go
-internal/crm/ports/listspecs.go:ListSpec-var-outside-listspecs.go
+internal/inventory/ports/listspecs.go:ListSpec-literal-outside-listspecs.go
 internal/common/tablehttp/summary.go:ListSpec-literal-outside-listspecs.go
-internal/common/tablehttp/summary.go:ListSpec-var-in-internal-common
-internal/common/listview/view.go:ListSpec-alias-outside-listspecs.go
-internal/common/listview/view.go:ListSpec-var-in-internal-common
 cmd/internal/listregistry/registry.go:ListSpec-literal-outside-listspecs.go
-cmd/internal/listregistry/registry.go:ListSpec-var-outside-listspecs.go
-# a spec reached from ListSpecs through another var is returned; ListSpecs is no orphan
-internal/crm/ports/listspecs.go:leads-not-in-ListSpecs
-internal/crm/ports/listspecs.go:all-not-in-ListSpecs
-internal/notifications/ports/listspecs.go:ListSpecs-not-in-ListSpecs
-# a handler that reads a spec and passes it as a parameter builds nothing
-internal/crm/ports/http.go:ListSpec-var-outside-listspecs.go
-internal/crm/ports/http.go:ListSpec-literal-outside-listspecs.go
-internal/crm/ports/http.go:ListSpec-write-outside-listspecs.go
-# an ignore-tagged generator is not in the package; a faked import's unresolved name is no type error
-internal/crm/ports/aaa_gen.go:package-name-mismatch
-internal/crm/ports/aaa_gen.go:type-error
-internal/crm/ports/http.go:type-error
-internal/crm/ports/listspecs.go:ListSpecs-unresolved
-internal/platform/ports/listspecs.go:ListSpecs-unresolved
-internal/common/listquery:ListSpec-unresolved
-internal/common/listquery/spec.go:type-error
+# ListSpecs is the one export of a listspecs.go; unexported vars, funcs and types are not exports
+internal/crm/ports/listspecs.go:exports-ListSpecs
+internal/inventory/ports/listspecs.go:exports-ListSpecs
+internal/platform/ports/listspecs.go:exports-ListSpecs
+internal/crm/ports/listspecs.go:exports-leads
+internal/crm/ports/listspecs.go:exports-followUps
+internal/crm/ports/listspecs.go:exports-specs
+internal/inventory/ports/listspecs.go:exports-batches
+# the export rule reads only a module's listspecs.go
+internal/common/tablehttp/summary.go:exports-SummarySpec

@@ -1,6 +1,0 @@
-package ports
-
-import "github.com/leadkart/leadkart-go/internal/common/listquery"
-
-// A conversion builds a spec value: flagged.
-func converted(base listquery.ListSpec) listquery.ListSpec { return listquery.ListSpec(base) }

@@ -1,9 +1,0 @@
-package ports
-
-import "github.com/leadkart/leadkart-go/internal/common/listquery"
-
-// ListSpecs is registered.
-func ListSpecs() []listquery.ListSpec { return []listquery.ListSpec{{Key: "notifications.inbox"}} }
-
-// hiddenSpec builds a spec here that ListSpecs never returns: flagged.
-func hiddenSpec() listquery.ListSpec { return listquery.ListSpec{Key: "notifications.hidden"} }

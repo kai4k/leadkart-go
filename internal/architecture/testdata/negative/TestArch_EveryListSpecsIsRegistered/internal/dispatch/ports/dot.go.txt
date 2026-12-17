@@ -2,5 +2,5 @@ package ports
 
 import . "github.com/leadkart/leadkart-go/internal/common/listquery"
 
-// A dot import hides the package name: flagged.
-func hidden() []ListSpec { return []ListSpec{{Key: "dispatch.hidden"}} }
+// A literal through a dot import: flagged.
+func dispatchSpec() *ListSpec { return &ListSpec{Key: "dispatch.hidden"} }

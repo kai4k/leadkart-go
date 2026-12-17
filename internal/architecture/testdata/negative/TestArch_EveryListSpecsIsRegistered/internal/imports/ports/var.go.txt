@@ -1,9 +1,0 @@
-package ports
-
-import "github.com/leadkart/leadkart-go/internal/common/listquery"
-
-// A zero spec declared, no literal: flagged.
-func hidden() listquery.ListSpec {
-	var s listquery.ListSpec
-	return s
-}

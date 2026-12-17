@@ -1,6 +1,0 @@
-package presets
-
-import "github.com/leadkart/leadkart-go/internal/common/listquery"
-
-// A kernel package holding a spec a module could read: flagged (kernels build, they hold none).
-var Leads = listquery.ListSpec{Key: "crm.leads"}

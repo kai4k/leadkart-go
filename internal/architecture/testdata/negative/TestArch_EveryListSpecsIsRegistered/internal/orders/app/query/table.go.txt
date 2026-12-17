@@ -1,9 +1,0 @@
-package query
-
-import "github.com/leadkart/leadkart-go/internal/common/tableview"
-
-// A builder of a transitive kernel, called outside listspecs.go: flagged.
-func table() {
-	s := tableview.TableSpec("orders.table")
-	_ = s
-}

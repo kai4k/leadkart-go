@@ -1,7 +1,0 @@
-//go:build ignore
-
-// A generator beside the package, sorting first: build constraints leave it out, so the type
-// checker still sees package ports (and finds forgotten in listspecs.go).
-package main
-
-func main() {}

@@ -2,13 +2,11 @@ package ports
 
 import "github.com/leadkart/leadkart-go/internal/common/listquery"
 
-// leads reaches ListSpecs through all: allowed.
-var leads = listquery.ListSpec{Key: "crm.leads", Route: "GET /api/v1/crm/leads"}
+// One unexported instance per list, answered by ListSpecs: registered, nothing exported but ListSpecs.
+var leads = &listquery.ListSpec{Key: "crm.leads", Route: "GET /api/v1/crm/leads"}
 
-var all = []listquery.ListSpec{leads}
+func followUps() *listquery.ListSpec { return leads }
 
-// forgotten is built here but ListSpecs never returns it: flagged.
-var forgotten = listquery.ListSpec{Key: "crm.forgotten"}
+type specs []*listquery.ListSpec
 
-// ListSpecs is registered.
-func ListSpecs() []listquery.ListSpec { return all }
+func ListSpecs() []*listquery.ListSpec { return specs{leads, followUps()} }

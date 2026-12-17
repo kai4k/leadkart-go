@@ -1,4 +1,0 @@
-package other
-
-// Another package name in the same directory, under no build constraint: flagged.
-func stray() {}

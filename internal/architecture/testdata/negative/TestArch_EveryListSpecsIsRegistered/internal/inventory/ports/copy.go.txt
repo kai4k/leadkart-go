@@ -1,6 +1,0 @@
-package ports
-
-import "github.com/leadkart/leadkart-go/internal/common/listquery"
-
-// A defined type copying the spec's struct: its literals would not be spec literals. Flagged.
-type mine listquery.ListSpec

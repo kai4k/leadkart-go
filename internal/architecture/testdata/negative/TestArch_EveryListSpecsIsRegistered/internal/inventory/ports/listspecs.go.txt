@@ -1,0 +1,18 @@
+package ports
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// Everything here but ListSpecs is an export another package could reach a spec through: each flagged.
+var Stock = &listquery.ListSpec{Key: "inventory.stock"}
+
+func StockSpec() *listquery.ListSpec { return Stock }
+
+type Spec = listquery.ListSpec
+
+type Table struct{ Spec *listquery.ListSpec }
+
+const MaxRows = 100
+
+var batches, Batches = &listquery.ListSpec{Key: "inventory.batches"}, 1
+
+func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{Stock, batches} }
