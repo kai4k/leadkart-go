@@ -45,6 +45,10 @@ type Statement struct {
 	Where []string // fixed predicates (no parameter order matters: the mapping is generated)
 	Order []string // the order columns, the last one the unique tiebreak
 	Desc  bool
+	// Fenced orders the filtered rows outside a MATERIALIZED expression (a filter that keeps few rows is read from its own side).
+	Fenced bool
+	// Filter replaces the spec's filter block for this statement when set.
+	Filter string
 }
 
 // Sort is one offered sort of a list: its order columns and, when its first column can be NULL, that
@@ -129,14 +133,25 @@ func (s Spec) statement(st Statement) (string, error) {
 	var out bytes.Buffer
 	err := stmtTmpl.Execute(&out, map[string]any{
 		"Name": st.Name, "Doc": strings.Split(strings.TrimSpace(st.Doc), "\n"), "Columns": s.Columns, "Table": s.Table,
-		"Tenant": s.Tenant, "Where": st.Where, "Filter": strings.Trim(s.Filter, "\n"), "Keyset": keyset, "Order": strings.Join(order, ", "),
+		"Fenced": st.Fenced, "Tenant": s.Tenant, "Where": st.Where, "Filter": strings.Trim(cmpOr(st.Filter, s.Filter), "\n"), "Keyset": keyset, "Order": strings.Join(order, ", "),
 	})
 	return out.String(), err
 }
 
 var stmtTmpl = template.Must(template.New("stmt").Parse(`-- name: {{.Name}} :many
 {{range .Doc}}{{if .}}-- {{.}}
-{{end}}{{end}}SELECT {{.Columns}}
+{{end}}{{end}}{{if .Fenced}}WITH filtered AS MATERIALIZED (
+  SELECT {{.Columns}}
+  FROM   {{.Table}}
+  WHERE  {{.Tenant}} = sqlc.arg('tenant_id')::uuid
+{{range .Where}}    AND  {{.}}
+{{end}}{{.Filter}}
+    AND  {{.Keyset}})
+SELECT {{.Columns}}
+FROM   filtered
+ORDER  BY {{.Order}}
+LIMIT  sqlc.arg('page_size')::int;
+{{else}}SELECT {{.Columns}}
 FROM   {{.Table}}
 WHERE  {{.Tenant}} = sqlc.arg('tenant_id')::uuid
 {{range .Where}}  AND  {{.}}
@@ -144,7 +159,7 @@ WHERE  {{.Tenant}} = sqlc.arg('tenant_id')::uuid
   AND  {{.Keyset}}
 ORDER  BY {{.Order}}
 LIMIT  sqlc.arg('page_size')::int;
-`))
+{{end}}`))
 
 // Params returns the sqlc parameter names of one statement in sqlc's field order (first appearance).
 func Params(sql string) []string {
@@ -215,3 +230,10 @@ func (a {{$.Spec.Go.Args}}) for{{.Name}}() db.{{.Name}}Params {
 {{end}}	}
 }
 {{end}}`))
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}

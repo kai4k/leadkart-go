@@ -123,7 +123,9 @@ func TestFollowUps_PlansReadTheirIndex(t *testing.T) {
 		       CASE WHEN g % 20 = 0 THEN md5($1::text ||'s' || (g % 40))::uuid END
 		FROM generate_series(1, 60000) g`)
 	var tenantID, mine, owner, lead uuid.UUID
+	var rep uuid.UUID // a rep who holds 3 leads of company 0 (402, 1602, 2802), 60 pending reminders of its 10,000
 	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('rt0')::uuid, md5('rs0')::uuid, md5('ra0')::uuid, md5('rl0')::uuid`).Scan(&tenantID, &mine, &owner, &lead))
+	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('ra2')::uuid`).Scan(&rep))
 
 	named := func(desc bool, over map[string]any) map[string]any {
 		out := map[string]any{
@@ -158,6 +160,31 @@ func TestFollowUps_PlansReadTheirIndex(t *testing.T) {
 				Named:     named(st.desc, c.over), Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
 				WantIndexes: c.indexes, WantSorts: c.sorts,
 				SortBound: "one lead's pending reminders, or the member's own and the ones held for them: never the company",
+			})
+		}
+	}
+	// a caller with a lead scope reads the scope's leads first and their pending reminders, sorted (a scope's pending
+	// set is few), never the company's pending set in due order with the scope as a filter (9,940 of 10,000 removed)
+	for _, st := range []struct {
+		name string
+		desc bool
+	}{{"ListScopedFollowUpsByDueAsc", false}, {"ListScopedFollowUpsByDueDesc", true}} {
+		// a rep reads its leads (assignee index), then their reminders by lead (lead index); with the pool (a tenth of the
+		// company here) the planner reads the company's pending set once and joins the pool's leads to it; a scope with no
+		// leads reads no reminder
+		for _, c := range []struct {
+			name    string
+			over    map[string]any
+			indexes []string
+		}{
+			{"a rep", map[string]any{"lead_assignees": []uuid.UUID{rep}}, []string{"idx_crm_leads_tenant_assignee", "idx_crm_reminders_tenant_lead_due"}},
+			{"a rep and the pool", map[string]any{"lead_assignees": []uuid.UUID{rep}, "lead_unassigned": true}, []string{"idx_crm_leads_tenant_assignee", "idx_crm_reminders_pending_assignee_due"}},
+			{"a rep with nobody", map[string]any{"lead_assignees": []uuid.UUID{}}, []string{"idx_crm_leads_tenant_gstin_key", "idx_crm_reminders_tenant_lead_due"}},
+		} {
+			rows = append(rows, pgtest.SortGateRow{
+				Name: st.name + " " + c.name, Statement: pgtest.ShippedStatement(t, "sql/crm_follow_ups.sql", st.name),
+				Named: named(st.desc, c.over), Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
+				WantIndexes: c.indexes, WantSorts: 1, SortBound: "the pending reminders of the scope's leads",
 			})
 		}
 	}

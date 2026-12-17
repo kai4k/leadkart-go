@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/listsqlgen"
 )
@@ -32,6 +33,10 @@ const filter = `
   AND  (sqlc.narg('due_to')::timestamptz IS NULL OR due_at < sqlc.narg('due_to')::timestamptz)
 `
 
+// scopedFilter is [filter] for a caller with a lead scope: the scope's leads are a plain `lead_id IN (sub-select)`, which the
+// planner pulls up into a join that starts from the (few) leads of the scope; inside the catch-all arm it is never pulled up.
+var scopedFilter = strings.Replace(filter, `  AND  (sqlc.narg('lead_assignees')::uuid[] IS NULL OR lead_id IN (`, `  AND  (lead_id IN (`, 1)
+
 const columns = `id, tenant_id, lead_id, assigned_to_membership_id,
        created_by_membership_id, source_call_log_id,
        type, state,
@@ -52,14 +57,27 @@ var spec = listsqlgen.Spec{
 The reader runs custom plans (JoinTxPgxTenantCustomPlans), so the optional filters fold away per call. A list
 that names several owners runs the statement once per owner (the owner arm naming that one member, through
 idx_crm_reminders_pending_assignee_due) and the adapter merges the pages; the company read walks
-idx_crm_reminders_tenant_pending_due.`,
+idx_crm_reminders_tenant_pending_due. A caller with a lead scope reads the ListScoped twins: the scope's leads
+first, then their pending reminders (idx_crm_reminders_tenant_lead_due), sorted outside a MATERIALIZED expression.`,
 	Table: "crm.reminders", Columns: columns, Tenant: "tenant_id", Filter: filter,
 	Cursor: map[string]string{
 		"due_at": "sqlc.arg('cursor_time')::timestamptz",
 		"id":     "sqlc.arg('cursor_id')::uuid",
 	},
-	Statements: listsqlgen.Statements("ListFollowUpsBy", sorts),
+	Statements: append(listsqlgen.Statements("ListFollowUpsBy", sorts), scoped()...),
 	Go:         listsqlgen.GoMapping{Package: "adapters", DBPath: "github.com/leadkart/leadkart-go/internal/crm/adapters/db", Args: "followUpArgs"},
+}
+
+// scoped is the twin of each statement for a caller with a lead scope: fenced, so it starts from the scope's leads
+// and their pending reminders (idx_crm_reminders_tenant_lead_due), never from the company's pending set.
+func scoped() []listsqlgen.Statement {
+	out := listsqlgen.Statements("ListScopedFollowUpsBy", sorts)
+	for i := range out {
+		out[i].Fenced = true
+		out[i].Filter = scopedFilter
+		out[i].Doc += " For a caller with a lead scope: the scope's leads first, then their pending reminders, sorted here (a scope's pending set is few)."
+	}
+	return out
 }
 
 func main() {

@@ -31,6 +31,7 @@ type followUpArgs struct {
 	Owner, Mine    pgtype.UUID // invalid = off
 	LeadAssignees  []pgtype.UUID
 	LeadUnassigned bool
+	scoped         bool // the caller has a lead scope: the statement that starts from the scope's leads
 	Types          []string
 	LeadIds        []pgtype.UUID //nolint:revive // the name of the sqlc Params field (follow_up_args_gen.go copies by name)
 	DueFrom, DueTo pgtype.Timestamptz
@@ -42,6 +43,7 @@ type followUpArgs struct {
 func newFollowUpArgs(tid pgtype.UUID, f reminder.FollowUpFilter, limit int32) followUpArgs {
 	a := followUpArgs{
 		TenantID: tid, Mine: uuidParamOpt(f.Mine), LeadAssignees: uuidArrayOpt(f.LeadScope),
+		scoped:         f.LeadScope != nil,
 		LeadUnassigned: slices.Contains(f.LeadScope, crmlead.UnassignedPool), LeadIds: uuidArrayOpt(f.LeadIDs),
 		DueFrom: pgconv.PgTimestampPtr(f.DueFrom), DueTo: pgconv.PgTimestampPtr(f.DueTo), PageSize: limit,
 	}
@@ -134,6 +136,24 @@ func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.
 
 // listFollowUpsBy runs the statement of the sort: a map of the offered sorts to their statements is the config.
 func listFollowUpsBy(ctx context.Context, q *db.Queries, sort listquery.Sort, a followUpArgs) ([]db.CrmReminder, error) {
+	if a.scoped {
+		switch sort.String() {
+		case "due:asc":
+			rows, err := q.ListScopedFollowUpsByDueAsc(ctx, a.forListScopedFollowUpsByDueAsc())
+			out := make([]db.CrmReminder, len(rows)) // a fenced statement's row type is the table's columns under its own name
+			for i, r := range rows {
+				out[i] = db.CrmReminder(r)
+			}
+			return out, err
+		case "due:desc":
+			rows, err := q.ListScopedFollowUpsByDueDesc(ctx, a.forListScopedFollowUpsByDueDesc())
+			out := make([]db.CrmReminder, len(rows))
+			for i, r := range rows {
+				out[i] = db.CrmReminder(r)
+			}
+			return out, err
+		}
+	}
 	switch sort.String() {
 	case "due:asc":
 		return q.ListFollowUpsByDueAsc(ctx, a.forListFollowUpsByDueAsc())
