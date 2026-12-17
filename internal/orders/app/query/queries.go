@@ -249,7 +249,7 @@ func (h GetOrderHandler) Handle(ctx context.Context, q GetOrderQuery) (*OrderVie
 		}
 		return nil, fmt.Errorf("orders get_order: %w", err)
 	}
-	visible, err := LeadVisible(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), o.CustomerLeadID().String())
+	visible, err := leadVisible(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), o.CustomerLeadID().String())
 	if err != nil {
 		return nil, fmt.Errorf("orders get_order: %w", err)
 	}
@@ -304,7 +304,7 @@ func (h GetQuotationHandler) Handle(ctx context.Context, q GetQuotationQuery) (*
 		}
 		return nil, fmt.Errorf("orders get_quotation: %w", err)
 	}
-	visible, err := LeadVisible(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), quo.CustomerLeadID().String())
+	visible, err := leadVisible(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), quo.CustomerLeadID().String())
 	if err != nil {
 		return nil, fmt.Errorf("orders get_quotation: %w", err)
 	}
@@ -343,7 +343,7 @@ func orderVisible(ctx context.Context, orders OrderLoader, leads LeadSource, tid
 		}
 		return fmt.Errorf("orders order_visible: %w", err)
 	}
-	visible, err := LeadVisible(ctx, scope, leads, tenancy.ID(tid), o.CustomerLeadID().String())
+	visible, err := leadVisible(ctx, scope, leads, tenancy.ID(tid), o.CustomerLeadID().String())
 	if err != nil {
 		return fmt.Errorf("orders order_visible: %w", err)
 	}

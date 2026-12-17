@@ -315,7 +315,7 @@ func (h GetReceiptHandler) visible(ctx context.Context, q GetReceiptQuery) (*rec
 	if err != nil {
 		return nil, err
 	}
-	ok, err := LeadVisible(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), r.CustomerLeadID())
+	ok, err := leadVisible(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), r.CustomerLeadID())
 	if err != nil {
 		return nil, fmt.Errorf("orders get_receipt: scope: %w", err)
 	}

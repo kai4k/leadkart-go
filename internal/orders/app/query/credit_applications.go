@@ -173,7 +173,7 @@ func (h ListCreditApplicationsHandler) inScope(ctx context.Context, q ListCredit
 	if !found {
 		return notFound
 	}
-	visible, err := LeadVisible(ctx, q.Scope, h.leads, tid, customer)
+	visible, err := leadVisible(ctx, q.Scope, h.leads, tid, customer)
 	if err != nil {
 		return fmt.Errorf("orders list_credit_applications: scope: %w", err)
 	}

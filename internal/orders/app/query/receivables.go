@@ -303,7 +303,7 @@ func (h GetReceivableHandler) visible(ctx context.Context, q GetReceivableQuery)
 	if err != nil {
 		return ReceivableView{}, err
 	}
-	ok, err := LeadVisible(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), v.CustomerLeadID)
+	ok, err := leadVisible(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), v.CustomerLeadID)
 	if err != nil {
 		return ReceivableView{}, fmt.Errorf("orders get_receivable: scope: %w", err)
 	}

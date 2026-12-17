@@ -75,7 +75,7 @@ func (h CreditRecordScopeHandler) Handle(ctx context.Context, q CreditRecordScop
 }
 
 func (h CreditRecordScopeHandler) inScope(ctx context.Context, tid tenant.ID, scope leadscope.Scope, lead string, notFound error) error {
-	ok, err := LeadVisible(ctx, scope, h.leads, tenancy.ID(tid), lead)
+	ok, err := leadVisible(ctx, scope, h.leads, tenancy.ID(tid), lead)
 	if err != nil {
 		return fmt.Errorf("orders credit scope: %w", err)
 	}
@@ -181,7 +181,7 @@ func (h CreditDocumentsScopeHandler) seer(ctx context.Context, q CreditDocuments
 		if v, ok := known[lead]; ok {
 			return v, nil
 		}
-		v, err := LeadVisible(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), lead)
+		v, err := leadVisible(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID), lead)
 		if err != nil {
 			return false, fmt.Errorf("orders credit scope: %w", err)
 		}
