@@ -31,14 +31,17 @@ carried by every refresh, company choice and switch; the access token's `step_up
 impersonation needs one in the last 5 minutes (Go); entering another company's scope needs one in the last
 5 minutes (the BFF, from capabilities); every request into another company needs one in the last 8 hours
 (Go, `authn.TenantScope`, header and path doors). The operator's own company never asks. A gate asks only a
-person with a live factor (the token's `amr` for the scope gate, the factor row for impersonation) or every
-operator when the mode is required. A lapsed window is `403 step_up_required`.
+person with a live factor (for the scope gate the token's `amr` or, outside `required`, the factor bit of the
+session guard, the security stamp's cached entry; the factor row for impersonation) or every operator when
+the mode is required. A lapsed window is `403 step_up_required`.
 
 **4. Wrong codes on signed-in routes are 403** `mfa_code_invalid {attempts_left}` with no
 `WWW-Authenticate`, so the BFF never refreshes and replays one (each counts once).
 
-**5. Self-service** (`/auth/me/mfa*`): enrol (a step-up to replace a factor held; the held one ends when the
-new one is created), confirm (answers the codes, never a token), replace the recovery codes (after a
+**5. Self-service** (`/auth/me/mfa*`): enrol (staff who hold a factor only: a replacement, with a step-up in the
+last 5 minutes on the start and on the confirmation; the held factor stays live until the replacement is
+confirmed, then ends in that transaction; anyone else `403 mfa_not_offered`), confirm (answers the codes,
+never a token), replace the recovery codes (after a
 step-up). LeadKart staff reset a lost factor (`POST /platform/persons/{id}/mfa-resets`, reason 10 to 500,
 never oneself, staff's by a super user only): the factor and codes are revoked, every login's stamp
 rotates and every session ends. A reset and a recovery code used are security notices in the person's
@@ -53,10 +56,11 @@ answers hold secrets or tokens and a stored copy would be permanent); only `mfa-
 - Every MFA limit is shared by every replica, none in process: a challenge's code attempts and its single use
   on its row (`identity.mfa_challenges`), the per-person budget (`RateLimit.Mfa`, a GCRA on
   `identity.mfa_attempt_budgets`) and the lockout on the logins.
-- In `optional` mode the scope gate reads the token's `amr`: a person who enrols during a session is asked
-  from their next sign-in. Production runs `required`.
-- A self enrolment that is never confirmed leaves the person without a factor (one live factor per person);
-  in `required` the next sign-in enrols again.
+- In `optional` mode both gates ask every holder of a live factor: the scope gate reads the session guard's
+  factor bit (`identity:session_guards:v2`, at most 30 s behind a reset, which also rotates the stamps), so a
+  token whose `amr` lacks the factor is not stepped up. Production runs `required`.
+- A self enrolment is a replacement: the held factor stays live until the replacement is confirmed, so one
+  never confirmed leaves the person exactly as protected as before.
 
 ## Fitness function
 

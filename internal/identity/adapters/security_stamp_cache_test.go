@@ -260,6 +260,32 @@ func TestSecurityStampValidator_IsFresh_EachCompanysSessionAgainstItsOwnStamp(t 
 	}
 }
 
+// TestSecurityStampValidator_HoldsSecondFactor_ReadsTheGuardsBit (round 2 item 3): the cached guard also
+// says whether the person holds a live second factor, and it survives the cache (L2 is JSON), so the
+// scope gate asks a holder for a step-up from the entry the stamp check just read.
+func TestSecurityStampValidator_HoldsSecondFactor_ReadsTheGuardsBit(t *testing.T) {
+	t.Parallel()
+	for _, holds := range []bool{true, false} {
+		pid := person.ID("01999999-5555-7000-8000-000000000017")
+		store := miniredis.RunT(t)
+		cli := redis.NewClient(&redis.Options{Addr: store.Addr()})
+		t.Cleanup(func() { _ = cli.Close() })
+		hc, err := cache.New(cache.Config{L1MaxItems: 10, L2: cli, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(hc.Close)
+		reader := guardsReader{id: pid, guard: adapters.SessionGuard{Sessions: map[string]string{testSession1: testStamp1}, SecondFactor: holds}}
+		v := adapters.NewSecurityStampValidator(adapters.NewSecurityStampCache(hc, reader))
+		for _, pass := range []string{"miss", "hit"} {
+			held, err := v.HoldsSecondFactor(t.Context(), pid.String())
+			if err != nil || held != holds {
+				t.Fatalf("holds=%v, %s: held=%v err=%v", holds, pass, held, err)
+			}
+		}
+	}
+}
+
 // guardsReader answers one fixed guard.
 type guardsReader struct {
 	id    person.ID

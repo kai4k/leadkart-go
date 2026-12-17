@@ -28,6 +28,10 @@ type PersonStampReader interface {
 type SessionGuard struct {
 	// Sessions maps each current session (family id) to its login's stamp.
 	Sessions map[string]string `json:"sessions"`
+	// SecondFactor: the person holds a live (confirmed, unrevoked) second factor, read in the same
+	// statement (round 2 item 3), so the scope gate asks a holder for a step-up whatever their token's
+	// amr says, at no second read.
+	SecondFactor bool `json:"second_factor"`
 }
 
 // SecurityStampCache is the typed cache facade for the
@@ -64,9 +68,9 @@ func NewSecurityStampCache(hybrid *cache.HybridCache, guards PersonStampReader) 
 
 // securityStampKey produces the Redis key, namespaced under `identity:`. The key
 // names the value's shape (a [SessionGuard]), so an entry written by an earlier build
-// (a bare stamp string) is never decoded as one.
+// (a bare stamp string, or a guard without its second-factor bit) is never decoded as one.
 func securityStampKey(id person.ID) string {
-	return fmt.Sprintf("identity:session_guards:person=%s", id)
+	return fmt.Sprintf("identity:session_guards:v2:person=%s", id)
 }
 
 // Get returns the current [SessionGuard] for the PersonID, populating from
@@ -121,6 +125,21 @@ func (v *SecurityStampValidator) IsFresh(
 	stamp, current := stored.Sessions[claimSession]
 	current = current && claimSession != ""
 	return current && stamp != "" && stamp == claimStamp, current, nil
+}
+
+// HoldsSecondFactor reports whether the person holds a live second factor, from the same cached guard
+// IsFresh read for this request ([SessionGuard.SecondFactor], round 2 item 3): a cache hit, no database
+// read. The scope gate asks it in optional mode of a token whose amr lacks the factor
+// ([authn.SecondFactorHeld]).
+func (v *SecurityStampValidator) HoldsSecondFactor(ctx context.Context, personID string) (bool, error) {
+	if personID == "" {
+		return false, nil
+	}
+	stored, err := v.cache.Get(ctx, person.ID(personID))
+	if err != nil {
+		return false, fmt.Errorf("security stamp second factor: %w", err)
+	}
+	return stored.SecondFactor, nil
 }
 
 // WithImpersonationSessions gives the validator the impersonation session store

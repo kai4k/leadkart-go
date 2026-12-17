@@ -189,17 +189,30 @@ type tenantScopeConfig struct {
 }
 
 // stepUpWindow is the scope gate of the staff two-step sign-in (spec call 9): an operator who holds
-// a second factor (the token's amr), or any operator when the mode is required, needs a step-up in
-// the last [mfa.StepUpLastsFor] for every request into another company.
+// a second factor (the token's amr, or a live factor the session guard records: round 2 item 3), or
+// any operator when the mode is required, needs a step-up in the last [mfa.StepUpLastsFor] for every
+// request into another company.
 type stepUpWindow struct {
 	required bool
 	now      func() time.Time
+	holds    SecondFactorHeld
 }
 
-// refuses reports whether c's last step-up is too old for a request into another company.
-func (s *stepUpWindow) refuses(c *jwt.Claims) bool {
-	if s == nil || (!s.required && !c.HasSecondFactor()) {
+// SecondFactorHeld answers whether the person holds a live second factor, from the session guard the
+// auth gate read for this request (adapters.SecurityStampValidator.HoldsSecondFactor: a cache hit).
+type SecondFactorHeld func(ctx context.Context, personID string) (bool, error)
+
+// refuses reports whether c's last step-up is too old for a request into another company. Outside
+// required, a token whose amr lacks the factor is asked too when the operator holds one (a session
+// signed in before the factor); a guard that cannot answer asks (fail closed).
+func (s *stepUpWindow) refuses(ctx context.Context, c *jwt.Claims) bool {
+	if s == nil {
 		return false
+	}
+	if !s.required && !c.HasSecondFactor() {
+		if held, err := s.holds(ctx, c.Subject); err == nil && !held {
+			return false
+		}
 	}
 	return !mfa.SteppedUpWithin(c.StepUpTime(), s.now(), mfa.StepUpLastsFor)
 }
@@ -208,13 +221,13 @@ const stepUpMsg = "a step-up with your second factor is required to act in anoth
 
 // WithStepUpWindow makes [TenantScope] refuse a request into another company (header or path door)
 // with 403 step_up_required when the operator's last step-up is [mfa.StepUpLastsFor] old or more.
-// It asks only an operator who holds a second factor, or every operator when required (the staff
-// mode is required). The operator's own company never asks.
-func WithStepUpWindow(required bool, now func() time.Time) TenantScopeOption {
-	if now == nil {
-		panic("authn: WithStepUpWindow clock required")
+// It asks every operator when required (the staff mode is required), else an operator who holds a
+// second factor: the token's amr says so, or holds does. The operator's own company never asks.
+func WithStepUpWindow(required bool, now func() time.Time, holds SecondFactorHeld) TenantScopeOption {
+	if now == nil || holds == nil {
+		panic("authn: WithStepUpWindow clock and second-factor reader required")
 	}
-	return func(c *tenantScopeConfig) { c.stepUp = &stepUpWindow{required: required, now: now} }
+	return func(c *tenantScopeConfig) { c.stepUp = &stepUpWindow{required: required, now: now, holds: holds} }
 }
 
 // WithScopeAccessRecorder makes [TenantScope] hand every accepted foreign-company READ to rec, its
@@ -437,7 +450,7 @@ func applyScope(w http.ResponseWriter, r *http.Request, c *jwt.Claims) (*http.Re
 	if !reasonOK {
 		return reject(http.StatusBadRequest, errCodeTenantScopeReason, scopeReasonMsg, id)
 	}
-	if sr.stepUp.refuses(c) {
+	if sr.stepUp.refuses(r.Context(), c) {
 		return reject(http.StatusForbidden, errCodeStepUpRequired, stepUpMsg, id)
 	}
 
@@ -495,7 +508,7 @@ func pathTenantAccess(
 	if !reasonOK {
 		return reject(http.StatusBadRequest, errCodeTenantScopeReason, scopeReasonMsg, pathID)
 	}
-	if sr.stepUp.refuses(c) {
+	if sr.stepUp.refuses(r.Context(), c) {
 		return reject(http.StatusForbidden, errCodeStepUpRequired, stepUpMsg, pathID)
 	}
 	sr.done = true

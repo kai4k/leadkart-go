@@ -133,7 +133,7 @@ func newServer(
 		scopeOpts = append(scopeOpts, authn.WithScopeAccessRecorder(cfg.scopeAccess, cfg.now))
 	}
 	if cfg.stepUp != nil {
-		scopeOpts = append(scopeOpts, authn.WithStepUpWindow(*cfg.stepUp, time.Now))
+		scopeOpts = append(scopeOpts, authn.WithStepUpWindow(*cfg.stepUp, time.Now, cfg.holdsFactor))
 	}
 	return authn.PlatformTenant(ports.NewPlatformTenantResolver(log, identityApp))(
 		authn.TenantScope(ports.NewTenantScopeResolver(identityApp).Lookup, log, scopeOpts...)(audited))
@@ -150,6 +150,8 @@ type serverConfig struct {
 	routes      *routeIndex
 	// stepUp is the scope gate of the staff two-step sign-in (nil: off, the test trees).
 	stepUp *bool
+	// holdsFactor reads whether an operator holds a live factor (the session guard), with stepUp.
+	holdsFactor authn.SecondFactorHeld
 }
 
 // serverOption configures newServer; tests that build the tree without a database pass none.
@@ -204,9 +206,10 @@ func (x *routeIndex) route(r *http.Request) string {
 }
 
 // withStepUpWindow turns on the scope gate of the staff two-step sign-in ([authn.WithStepUpWindow]):
-// required is the staff mode (config Identity.StaffMfa).
-func withStepUpWindow(required bool) serverOption {
-	return func(c *serverConfig) { c.stepUp = &required }
+// required is the staff mode (config Identity.StaffMfa); holds reads, from the session guard, whether an
+// operator whose token lacks the factor holds one (round 2 item 3).
+func withStepUpWindow(required bool, holds authn.SecondFactorHeld) serverOption {
+	return func(c *serverConfig) { c.stepUp, c.holdsFactor = &required, holds }
 }
 
 // withRouteIndex fills x with the mux newServer builds.

@@ -26,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
+	domainperson "github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
 
 var mfaNow = time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
@@ -258,6 +259,41 @@ func TestMfaAttemptBudgetPG_TwoInstancesShareOneBudget(t *testing.T) {
 	if n := allowed.Load(); n != 3 {
 		t.Fatalf("8 concurrent spends on two instances allowed %d, want 3 (the burst, once)", n)
 	}
+}
+
+// SQL-contract: the session guard every request reads says, in the same statement (round 2 item 3),
+// whether the person holds a live factor: a pending one is not, a confirmed one is, a revoked one is no
+// longer.
+func TestLoginRepository_SessionGuardSaysWhetherALiveFactorIsHeld(t *testing.T) {
+	r := newMfaRig(t)
+	pool := repoFixture(t)
+	logins := adapters.NewLoginRepository(pool, pg.NewTransactor(pool))
+	person := mfaPerson(t)
+	held := func(when string, want bool) {
+		t.Helper()
+		g, err := logins.GetSessionGuard(t.Context(), domainperson.ID(person))
+		if err != nil || g.SecondFactor != want {
+			t.Fatalf("%s: second factor %v (%v), want %v", when, g.SecondFactor, err, want)
+		}
+	}
+	held("no factor", false)
+	pending := r.enrol(t, person)
+	if err := r.repo.Add(t.Context(), pending); err != nil {
+		t.Fatal(err)
+	}
+	held("a pending factor", false)
+	if err := r.repo.UpdateByID(t.Context(), pending.ID(), func(f *mfa.Factor) (bool, error) {
+		return true, f.Confirm(mfaCodeAt(t, mfaNow), r.box, mfaNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	held("a confirmed factor", true)
+	if err := r.repo.UpdateByID(t.Context(), pending.ID(), func(f *mfa.Factor) (bool, error) {
+		return true, f.Revoke("reset by support", person, mfaNow)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	held("a revoked factor", false)
 }
 
 // SQL-contract: a recovery code is spent once under the factor's row lock: of two concurrent uses one

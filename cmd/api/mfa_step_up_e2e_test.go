@@ -97,6 +97,26 @@ func TestE2E_Impersonation_OptionalUnenrolledPasses(t *testing.T) {
 	f.wantStatus(t, "impersonation", f.startImpersonation(t, access, alpha.TenantID), http.StatusCreated)
 }
 
+// Round 2 item 3: in optional mode an operator who holds a live factor but whose token lacks it (a
+// session signed in before the factor; amr without otp) is not stepped up: the scope gate reads the
+// factor from the session guard, not only the token's amr, and asks for the step-up.
+func TestE2E_ScopeGate_OptionalHolderWhoseTokenLacksTheFactorMustStepUp(t *testing.T) {
+	f, w := mfaFixture(t, config.StaffMfaOptional)
+	opID, access := scopeOperator(t, f)
+	if _, ok := tokenClaims(t, access)["amr"]; ok {
+		t.Fatal("the operator's token carries amr: it must not say otp for this case")
+	}
+	secret := seedFactor(t, w, opID)
+	alpha := f.registerAndLogin(t, "alpha")
+
+	r := f.scopedUsers(t, access, alpha.TenantID)
+	if r.status != http.StatusForbidden || errCodeOf(r) != ports.ErrCodeStepUpRequired {
+		t.Fatalf("a holder's scoped read with a token without otp: %d %s, want 403 step_up_required", r.status, r.body)
+	}
+	stepped := f.stepUp(t, access, secret)
+	f.wantStatus(t, "a scoped read after the step-up", f.scopedUsers(t, stepped, alpha.TenantID), http.StatusOK)
+}
+
 func TestE2E_Impersonation_RequiredUnenrolledRefused(t *testing.T) {
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	p := permission.IdentityPermissions
