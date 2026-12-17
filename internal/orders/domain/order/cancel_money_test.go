@@ -179,3 +179,22 @@ func TestOrder_CheckCancel(t *testing.T) {
 	require.NoError(t, dispatching.StartDispatch(membership.ID(ids.NewV7().String()), fixedNow()))
 	require.ErrorIs(t, dispatching.CheckCancel(), order.ErrDispatchInProgress)
 }
+
+// Final money review Minor 2: one rule for the money on an order that may be paid back or kept once its receipts are
+// released (the refund cap and the cancel's settlement both read it): invoiced, the invoice's credit not yet applied;
+// never invoiced, the net payments; each at least 0, the other 0.
+func TestRefundableOf(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		f           order.MoneyFacts
+		credit, net int64
+	}{
+		"an overpaid invoice":        {order.MoneyFacts{Invoiced: true, ReceivableOpen: true, OutstandingPaise: -2_000, NetPaymentsPaise: 9_000}, 2_000, 0},
+		"an invoice that still owes": {order.MoneyFacts{Invoiced: true, ReceivableOpen: true, OutstandingPaise: 500}, 0, 0},
+		"never invoiced, paid":       {order.MoneyFacts{NetPaymentsPaise: 5_000, OutstandingPaise: -7}, 0, 5_000},
+		"never invoiced, paid back":  {order.MoneyFacts{NetPaymentsPaise: -1}, 0, 0},
+	} {
+		credit, net := order.RefundableOf(tc.f)
+		require.Equal(t, [2]int64{tc.credit, tc.net}, [2]int64{credit, net}, name)
+	}
+}

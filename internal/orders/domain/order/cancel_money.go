@@ -107,6 +107,17 @@ func FreedMoney(f MoneyFacts) int64 {
 	return f.EarmarkedPaise + max(0, -f.OutstandingPaise)
 }
 
+// RefundableOf is the money on the order that may be paid back, or kept as an advance, once its receipts are released
+// (spec "Refunds"; the refund cap and the cancel's settlement): with an invoice, its credit not yet applied,
+// max(0, −outstanding); never invoiced, its money paid, max(0, net payments) (F16). The other is 0. An invoice whose
+// receivable has not opened has no balance to judge it by: the caller decides that first.
+func RefundableOf(f MoneyFacts) (invoiceCredit, net int64) {
+	if f.Invoiced {
+		return max(0, -f.OutstandingPaise), 0
+	}
+	return 0, max(0, f.NetPaymentsPaise)
+}
+
 // ChequeRef is a cheque allocated to an order that has not cleared yet, in hand or deposited: money coming. A cancel
 // with one refuses (409 order_has_cheques_in_hand, F3b): the person hands it back or re-allocates it first.
 type ChequeRef struct {

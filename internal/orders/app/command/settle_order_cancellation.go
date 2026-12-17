@@ -352,15 +352,6 @@ func (s settling) moneyAfter(ctx context.Context) (order.MoneyFacts, error) {
 	return s.deps.OnOrder.GetOrderMoneyFacts(ctx, tid, orderID, "")
 }
 
-// freedOf is what stays on the order once its receipts are released: an invoice's credit (max(0, −outstanding)), or,
-// never invoiced, its net payments (cheque money); the other is 0.
-func freedOf(f order.MoneyFacts) (invoiceCredit, net int64) {
-	if f.Invoiced {
-		return max(0, -f.OutstandingPaise), 0
-	}
-	return 0, max(0, f.NetPaymentsPaise)
-}
-
 // refundAll pays all the money on the order back, by the instruction, and answers how much: each released receipt's
 // money on account as an advance refund, and the invoice's credit (or the net payments) as a refund payment.
 func (s settling) refundAll(ctx context.Context, released []*receipt.Receipt, after order.MoneyFacts) (int64, error) {
@@ -372,7 +363,7 @@ func (s settling) refundAll(ctx context.Context, released []*receipt.Receipt, af
 		}
 		total += amount
 	}
-	credit, net := freedOf(after)
+	credit, net := order.RefundableOf(after)
 	if amount := credit + net; amount > 0 {
 		if err := s.refundPayment(ctx, amount); err != nil {
 			return 0, err
@@ -441,7 +432,7 @@ func (s settling) keepAll(ctx context.Context, released []*receipt.Receipt, afte
 	for _, r := range released {
 		total += r.OnAccountPaise()
 	}
-	credit, net := freedOf(after)
+	credit, net := order.RefundableOf(after)
 	if net > 0 {
 		if err := s.transfer(ctx, net); err != nil {
 			return 0, err

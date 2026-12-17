@@ -131,15 +131,12 @@ func (h RecordPaymentHandler) withinRefundCap(ctx context.Context, tid tenant.ID
 	return nil
 }
 
-// refundCap is what may be refunded on an order (spec "Refunds"): with an invoice, its credit not yet applied,
-// max(0, −outstanding); never invoiced, its money paid, max(0, net payments) (F16). An invoice whose receivable has not
-// opened yet has no balance to judge it by: receivable.ErrOpening (F4, try again in a moment).
+// refundCap is what may be refunded on an order ([order.RefundableOf]). An invoice whose receivable has not opened yet
+// has no balance to judge it by: receivable.ErrOpening (F4, try again in a moment).
 func refundCap(f order.MoneyFacts) (int64, error) {
-	switch {
-	case f.Invoiced && !f.ReceivableOpen:
+	if f.Invoiced && !f.ReceivableOpen {
 		return 0, fmt.Errorf("%w: the order's invoice", receivable.ErrOpening)
-	case f.Invoiced:
-		return max(0, -f.OutstandingPaise), nil
 	}
-	return max(0, f.NetPaymentsPaise), nil
+	credit, net := order.RefundableOf(f)
+	return credit + net, nil
 }
