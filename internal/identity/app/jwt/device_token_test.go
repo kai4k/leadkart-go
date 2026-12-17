@@ -226,3 +226,50 @@ func TestDeviceDigest_FollowsTheLockoutKeyNotTheSigningSecret(t *testing.T) {
 		t.Error("the digest is not under the key derived from the lockout key for this use")
 	}
 }
+
+// Exactly one spelling of a token is accepted (review M4): a time with a sign or leading zeros, and a base64
+// part whose unused trailing bits are not zero, decode to the same values as the canonical token but are no
+// token; a header longer than a token can be is refused before it is split.
+func TestDeviceToken_ExactlyOneSpellingIsAccepted(t *testing.T) {
+	t.Parallel()
+	iss := issuerWithSecret(t, "k1", hex32a, challengeNow)
+	a := addr(t, "owner@example.test")
+	id := newDevice(t)
+	valid := iss.IssueDeviceToken(a, id)
+	if _, ok := iss.VerifyDeviceToken(a, valid); !ok {
+		t.Fatal("the canonical token does not verify")
+	}
+	parts := strings.Split(valid, ".")
+	// bumped is part p with its last base64 character's lowest bit set: the same bytes, other trailing bits.
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	bumped := func(p string) string {
+		i := strings.IndexByte(alphabet, p[len(p)-1])
+		return p[:len(p)-1] + string(alphabet[i|1])
+	}
+	join := func(p1, p2, p3 string) string { return strings.Join([]string{parts[0], p1, p2, p3}, ".") }
+	cases := map[string]string{
+		"a plus sign on the time":         join(parts[1], "+"+parts[2], parts[3]),
+		"a leading zero on the time":      join(parts[1], "0"+parts[2], parts[3]),
+		"a negative time":                 join(parts[1], "-"+parts[2], parts[3]),
+		"a time in exponent form":         join(parts[1], parts[2]+"e0", parts[3]),
+		"trailing bits set on the id":     join(bumped(parts[1]), parts[2], parts[3]),
+		"trailing bits set on the MAC":    join(parts[1], parts[2], bumped(parts[3])),
+		"padding on the id":               join(parts[1]+"==", parts[2], parts[3]),
+		"a standard-alphabet MAC":         join(parts[1], parts[2], strings.NewReplacer("-", "+", "_", "/").Replace(parts[3])+"x"),
+		"a longer token than any is real": valid + strings.Repeat("0", 200),
+	}
+	for name, token := range cases {
+		if token == valid {
+			continue // the MAC had no URL-alphabet characters to change: nothing to refuse
+		}
+		if _, ok := iss.VerifyDeviceToken(a, token); ok {
+			t.Errorf("%s: the token verified", name)
+		}
+	}
+	// The time must be a plain decimal of at most twelve digits, never zero.
+	for _, at := range []string{"", "0", "00", "1" + strings.Repeat("0", 12)} {
+		if _, ok := iss.VerifyDeviceToken(a, join(parts[1], at, parts[3])); ok {
+			t.Errorf("time %q: the token verified", at)
+		}
+	}
+}

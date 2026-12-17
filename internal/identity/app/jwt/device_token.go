@@ -78,6 +78,21 @@ func (i *Issuer) IssueDeviceToken(addr email.Address, id DeviceID) string {
 	}, ".")
 }
 
+// plainDecimal reports whether s is one plain decimal of 1 to 12 digits with no sign and no leading zero
+// (a unix time in seconds; 12 digits reach past the year 33000): the one spelling [Issuer.IssueDeviceToken]
+// writes.
+func plainDecimal(s string) bool {
+	if len(s) == 0 || len(s) > 12 || s[0] == '0' {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // VerifyDeviceToken answers the device id token proves for addr, and false for anything else: no
 // token, a malformed or oversized one, one signed by no key of the rotation window, for another
 // address, issued in the future or more than [DeviceTokenTTL] ago. The answer carries no reason, and
@@ -86,10 +101,15 @@ func (i *Issuer) VerifyDeviceToken(addr email.Address, token string) (DeviceID, 
 	var id DeviceID
 	var sig []byte
 	var at int64
-	parts := strings.Split(token, ".")
-	ok := len(token) <= deviceTokenMaxBytes && len(parts) == 4 && parts[0] == deviceTokenVersion
+	// The size is checked before the token is split, and every part is parsed strictly, so exactly one
+	// spelling of a token is accepted (review M4).
+	var parts []string
+	if len(token) <= deviceTokenMaxBytes {
+		parts = strings.Split(token, ".")
+	}
+	ok := len(parts) == 4 && parts[0] == deviceTokenVersion && plainDecimal(parts[2])
 	if ok {
-		enc := base64.RawURLEncoding
+		enc := base64.RawURLEncoding.Strict()
 		raw, err1 := enc.DecodeString(parts[1])
 		var err2 error
 		at, err2 = strconv.ParseInt(parts[2], 10, 64)
