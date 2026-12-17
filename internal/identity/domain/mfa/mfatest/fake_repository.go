@@ -14,8 +14,8 @@ import (
 )
 
 // FakeRepository honours the contract: one live (confirmed, unrevoked) and one pending (unconfirmed,
-// unrevoked) factor per person; UpdateByID stores what fn changed only when it answers true, one
-// update at a time per repository (the row lock).
+// unrevoked) factor per person; UpdateByID stores what fn changed only when it answers true. Single owner
+// (TDL canon): no lock, so concurrency is pinned on Postgres alone (identitytest.MfaRepositoryContract).
 type FakeRepository struct {
 	factors map[string]*mfa.Factor
 }

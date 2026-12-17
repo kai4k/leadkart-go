@@ -27,6 +27,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	domainperson "github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 )
 
 var mfaNow = time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
@@ -346,4 +347,16 @@ func TestMfaRepositoryPG_RecoveryCodeUsedOnce(t *testing.T) {
 	if err != nil || live.RecoveryCodesLeft() != mfa.RecoveryCodeCount || live.UseRecoveryCode(mfa.RecoveryCandidates(plain[3], r.box), mfaNow) {
 		t.Fatalf("after the replacement the old set still works or the new one is missing (%v)", err)
 	}
+}
+
+// SQL-contract: the statements honour the repository contract the test fake does (review sec1 M10,
+// round 2 item 4): the partial unique indexes keep one live and one pending factor per person, the row
+// lock serialises two updates of one factor (pinned here alone: TestMfaRepositoryPG_RecoveryCodeUsedOnce),
+// only live codes load, a spent step stays spent.
+func TestMfaRepositoryPG_HonoursTheRepositoryContract(t *testing.T) {
+	pool := repoFixture(t)
+	box := mfaBox(t, mfaKey(t, "k1", 7))
+	t.Run("repository contract", func(t *testing.T) { // arch-test:serial — one repository contract; its cases share one database
+		identitytest.MfaRepositoryContract(t, box, func() mfa.Repository { return adapters.NewMfaRepositoryPG(pool, pg.NewTransactor(pool)) }, mfaPerson)
+	})
 }
