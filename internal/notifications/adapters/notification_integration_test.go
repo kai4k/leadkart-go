@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/notifications/adapters"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
+	"github.com/leadkart/leadkart-go/internal/notifications/ports/subscribers"
 )
 
 func newNotificationRepo(t *testing.T) *adapters.NotificationRepository {
@@ -308,4 +309,45 @@ func TestNotificationRepository_OneNoticePerSourceHoldsPastTheWindow(t *testing.
 	require.NoError(t, repo.Add(ctx, mk(notification.CategoryLeadAssigned, "lead", "lead-9", fixedNow)))
 	require.NoError(t, repo.Add(ctx, mk(notification.CategoryLeadAssigned, "lead", "lead-9", fixedNow.Add(24*time.Hour))),
 		"the same lead assigned to the same member a day later is a new notice")
+}
+
+// Fix wave 2 F4: the unique index uq_notifications_once_per_source and notification.RepeatsAfterTheWindow agree on
+// every source type and category: a second notice with the same key a day later is refused exactly where the Go
+// function says the source does not repeat, and stored exactly where it does.
+func TestNotificationRepository_TheIndexPredicateAgreesWithRepeatsAfterTheWindow(t *testing.T) {
+	repo := newNotificationRepo(t)
+	pool := repoFixture(t)
+	tid := seedTenant(t, pool)
+	ctx := tenantCtx(t, tid)
+	categories := []notification.Category{
+		notification.CategoryLeadAssigned, notification.CategoryLeadConverted, notification.CategoryOrderConfirmed,
+		notification.CategoryOrderDelivered, notification.CategoryWorkItemAssigned, notification.CategoryWorkItemOverdue,
+		notification.CategoryStockExpiring, notification.CategoryStockBelowReorder, notification.CategoryReminder,
+		notification.CategoryMemberHandover, notification.CategoryTargetSet,
+		notification.CategoryApprovalRequested, notification.CategoryApprovalDecided,
+		notification.CategoryInvoiceDueSoon, notification.CategoryInvoiceOverdue, notification.CategoryChequeBounced,
+		notification.CategoryPurchaseOrderOverdue, notification.CategoryPurchaseBillDue,
+		notification.CategoryEmailChange, notification.CategoryMembersAdded, notification.CategoryMemberSignedInElsewhere,
+	}
+	recipient := membership.ID(uuid.NewString())
+	mk := func(c notification.Category, typ, id string, at time.Time) *notification.Notification {
+		n, err := notification.New(notification.NewInput{
+			ID: notification.ID(uuid.NewString()), TenantID: tid, RecipientMembershipID: recipient, Category: c,
+			Title: "t", SourceModule: "m", SourceEntityType: typ, SourceEntityID: id, Now: at,
+		})
+		require.NoError(t, err)
+		return n
+	}
+	for _, typ := range subscribers.SourceTypes() {
+		for _, c := range categories {
+			id := typ + ":" + c.String()
+			require.NoError(t, repo.Add(ctx, mk(c, typ, id, fixedNow)), "%s/%s first", typ, c)
+			err := repo.Add(ctx, mk(c, typ, id, fixedNow.Add(24*time.Hour)))
+			if notification.RepeatsAfterTheWindow(typ, c) {
+				require.NoError(t, err, "%s/%s repeats: the index must not refuse it", typ, c)
+			} else {
+				require.ErrorIs(t, err, notification.ErrDuplicateInDedupWindow, "%s/%s is once-only: the index must hold it", typ, c)
+			}
+		}
+	}
 }

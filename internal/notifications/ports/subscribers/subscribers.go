@@ -282,7 +282,7 @@ func (h *OrderConfirmedSubscriber) Handle(ctx context.Context, evt *ordersevents
 		Title:                 "Order confirmed",
 		SourceModule:          "orders",
 		SourceEntityType:      SourceOrder,
-		SourceEntityID:        evt.OrderID,
+		SourceEntityID:        fmt.Sprintf("%s:%d", evt.OrderID, evt.ConfirmedAtUTC.Unix()), // one notice per confirm: a reconfirm after a send-back is a second one
 		DeepLink:              "/orders/" + evt.OrderID,
 		CreatedByMembershipID: membership.ID(recipient),
 	})

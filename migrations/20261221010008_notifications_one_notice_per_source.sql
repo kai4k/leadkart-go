@@ -8,6 +8,14 @@
 --   cheque_bounced         a cheque that bounces again (notification.RepeatsAfterTheWindow lists them in code)
 -- A new source type is once-only until it is listed there on purpose.
 --
+-- Fix wave 2 (F4): the discriminator lives in the source id, so a second notice of one source is a different key and
+-- the index never refuses it: an order's id is `orderId:confirmedAtUnix` (a reconfirm after a send-back is a second
+-- notice), an expiry tier's is `batchId:tierDays:lastSellableDay` (a policy change moves the day). Only the three
+-- sources above repeat the same id, and notification.RepeatsAfterTheWindow and this predicate must change together:
+-- TestNotificationRepository_TheIndexPredicateAgreesWithRepeatsAfterTheWindow checks every source type and category.
+-- The precheck below refuses a development database that holds two notices of one old key, a reconfirmed order's
+-- or a re-emitted tier's among them (they were made by the old ids): reset it.
+--
 -- Pre-launch: no backfill. A development database that already holds two notices of one key is refused with the count
 -- and reset with the documented `task` reset command; no row is deleted or rewritten here.
 
