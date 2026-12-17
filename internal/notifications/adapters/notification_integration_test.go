@@ -281,3 +281,31 @@ func TestNotificationRepository_ReadAllIsMarkReadOnEveryRow(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, notification.StateUnread, got.State(), "another recipient's notification is not read")
 }
+
+// A due-reminder notice is one per recipient and source id, however late it is delivered again (a worker that died
+// before the router recorded the message, redelivered a day later): the unique index holds it, not the window. A lead
+// assigned to the same member again a day later is a new notice: that source keeps the window.
+func TestNotificationRepository_OneNoticePerSourceHoldsPastTheWindow(t *testing.T) {
+	repo := newNotificationRepo(t)
+	pool := repoFixture(t)
+	tid := seedTenant(t, pool)
+	ctx := tenantCtx(t, tid)
+	recipient := membership.ID(uuid.NewString())
+	mk := func(category notification.Category, typ, id string, at time.Time) *notification.Notification {
+		n, err := notification.New(notification.NewInput{
+			ID: notification.ID(uuid.NewString()), TenantID: tid, RecipientMembershipID: recipient, Category: category,
+			Title: "t", SourceModule: "crm", SourceEntityType: typ, SourceEntityID: id, Now: at,
+		})
+		require.NoError(t, err)
+		return n
+	}
+	require.NoError(t, repo.Add(ctx, mk(notification.CategoryReminder, "reminder", "lead:rem:1000", fixedNow)))
+	require.ErrorIs(t, repo.Add(ctx, mk(notification.CategoryReminder, "reminder", "lead:rem:1000", fixedNow.Add(24*time.Hour))),
+		notification.ErrDuplicateInDedupWindow, "a day later, the same due time: the same notice")
+	require.NoError(t, repo.Add(ctx, mk(notification.CategoryReminder, "reminder", "lead:rem:2000", fixedNow.Add(24*time.Hour))),
+		"a rescheduled reminder has a new due time and may notify again")
+
+	require.NoError(t, repo.Add(ctx, mk(notification.CategoryLeadAssigned, "lead", "lead-9", fixedNow)))
+	require.NoError(t, repo.Add(ctx, mk(notification.CategoryLeadAssigned, "lead", "lead-9", fixedNow.Add(24*time.Hour))),
+		"the same lead assigned to the same member a day later is a new notice")
+}

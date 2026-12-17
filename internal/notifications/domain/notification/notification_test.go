@@ -192,6 +192,7 @@ func TestFakeRepository_DedupWithinWindow(t *testing.T) {
 	repo := notificationtest.NewFakeRepository()
 
 	in := sampleNewInput(t)
+	in.SourceEntityType = "lead" // a lead assigned to the same member again is a repeat the window lets through
 	first, _ := notification.New(in)
 	if err := repo.Add(t.Context(), first); err != nil {
 		t.Fatalf("first Add: %v", err)
@@ -304,4 +305,31 @@ func TestParseState_AndCategory(t *testing.T) {
 	if _, err := notification.ParseCategory("garbage"); !errors.Is(err, notification.ErrInvalid) {
 		t.Errorf("ParseCategory bad: got %v want ErrInvalid", err)
 	}
+}
+
+// A notice that is one per recipient and source id stays one however late it is delivered again; a second recipient, or a
+// second category, is another notice; a source that may repeat keeps the window.
+func TestFakeRepository_OneNoticePerRecipientAndSourceWhateverTheDelay(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	in := sampleNewInput(t)
+	in.Category, in.SourceEntityType = notification.CategoryReminder, "reminder"
+	first, _ := notification.New(in)
+	require.NoError(t, repo.Add(t.Context(), first))
+
+	late := in
+	late.ID, late.Now = notification.ID(ids.NewV7().String()), fixedNow().Add(30*24*time.Hour)
+	again, _ := notification.New(late)
+	require.ErrorIs(t, repo.Add(t.Context(), again), notification.ErrDuplicateInDedupWindow, "a redelivery a month later is the same notice")
+
+	other := late
+	other.ID, other.RecipientMembershipID = notification.ID(ids.NewV7().String()), membership.ID(ids.NewV7().String())
+	otherRecipient, _ := notification.New(other)
+	require.NoError(t, repo.Add(t.Context(), otherRecipient), "another recipient is another notice")
+
+	require.False(t, notification.RepeatsAfterTheWindow("reminder", notification.CategoryReminder))
+	require.True(t, notification.RepeatsAfterTheWindow("lead", notification.CategoryLeadAssigned))
+	require.False(t, notification.RepeatsAfterTheWindow("lead", notification.CategoryLeadConverted), "a lead converts once")
+	require.True(t, notification.RepeatsAfterTheWindow("work_item", notification.CategoryWorkItemOverdue))
+	require.True(t, notification.RepeatsAfterTheWindow("cheque_bounced", notification.CategoryReminder))
 }
