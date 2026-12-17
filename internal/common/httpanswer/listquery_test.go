@@ -18,14 +18,14 @@ import (
 // A list query the grammar refused answers 400 with the refusal's own code and detail.
 func TestListQueryProblem_AnswersCodeAndDetail(t *testing.T) {
 	t.Parallel()
-	spec := &listquery.ListSpec{Key: "httpanswer.problem", Sorts: []listquery.SortOption{
+	spec := &listquery.ListSpec{Key: "httpanswer.problem", Filters: []string{"due_from", "due_to"}, Sorts: []listquery.SortOption{
 		{Sort: listquery.Sort{Key: "created", Dir: listquery.Desc}},
 		{Sort: listquery.Sort{Key: "name", Dir: listquery.Asc}},
 	}}
 	require.NoError(t, listquery.Seal(spec))
 	_, sortErr := spec.ParseSortQuery(url.Values{"sort": {"nope:asc"}})
 	q, _ := url.ParseQuery("due_from=2026-03-01&due_to=2026-02-01")
-	_, rangeErr := listquery.ParseDateRange(q, "due")
+	_, rangeErr := spec.ParseDateRange(q, "due")
 	for _, tc := range []struct {
 		err          error
 		code, detail string

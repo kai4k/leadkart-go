@@ -36,11 +36,11 @@ var sealed = struct {
 var fingerprintSeed = maphash.MakeSeed()
 
 // Seal marks s live (ADR 00NN §4): it records s's own address and a fingerprint of its content, and
-// every entry that parses through a spec ([ListSpec.ParseSortQuery], [ListSpec.ParseSortQueryFor])
-// refuses any spec but the sealed instance, unchanged. The registry, cmd/internal/listregistry, seals
-// every registered spec at startup, before the binary serves. Sealing the same instance again is a
-// no-op; a copy of a sealed spec, a sealed spec changed since, and a second instance with a sealed
-// key are refused.
+// every parser of a list's query (the *ListSpec methods: the sort, filter, range, owner, member and
+// search parsers) refuses any spec but the sealed instance, unchanged. cmd/api seals every registered
+// spec through cmd/internal/listregistry while it wires, before it serves. Sealing the same instance
+// again is a no-op; a copy of a sealed spec, a sealed spec changed since, and a second instance with a
+// sealed key are refused.
 func Seal(s *ListSpec) error {
 	if s == nil {
 		return fmt.Errorf("%w: Seal(nil)", ErrSpecNotRegistered)

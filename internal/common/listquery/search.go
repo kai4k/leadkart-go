@@ -2,14 +2,36 @@ package listquery
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 )
 
-// PrefixQuery reads a prefix search (`q`): trimmed, its length counted in characters. Blank is off
-// (""). Fewer than minLen characters is `search_query_too_short`, more than maxLen
-// `search_query_too_long`. Lower- or upper-casing it for the stored key it ranges over is the caller's.
-func PrefixQuery(raw string, minLen, maxLen int) (string, error) {
+// PrefixQuery reads a prefix search from the list's query key (`q`), once (a repeated key is
+// `invalid_filter`): trimmed, its length counted in characters. Blank is off (""). Fewer than minLen
+// characters is `search_query_too_short`, more than maxLen `search_query_too_long`. Lower- or
+// upper-casing it for the stored key it ranges over is the caller's. s declares key.
+func (s *ListSpec) PrefixQuery(query url.Values, key string, minLen, maxLen int) (string, error) {
+	raw, err := s.search(query, key)
+	if err != nil {
+		return "", err
+	}
+	return prefixQuery(raw, minLen, maxLen)
+}
+
+// search is the one trimmed value of a search key s declares.
+func (s *ListSpec) search(query url.Values, key string) (string, error) {
+	if err := s.reads(key); err != nil {
+		return "", err
+	}
+	raw, ok := single(query, key)
+	if !ok {
+		return "", refuse(CodeInvalidFilter, key+": one search")
+	}
+	return raw, nil
+}
+
+func prefixQuery(raw string, minLen, maxLen int) (string, error) {
 	q := strings.TrimSpace(raw)
 	if q == "" {
 		return "", nil
@@ -43,8 +65,17 @@ const (
 // `+91` (or `91` before ten digits) and one leading trunk `0` are dropped. Ten digits are an exact
 // match, 4 to 9 a prefix, fewer `phone_query_too_short` (so is a `+`, `+9`, `+91` or `0` typed so far:
 // a search-as-you-type box passes through them); letters, another country code or more than ten
-// digits are `invalid_filter`. Blank is off.
-func PhoneQuery(raw string) (Phone, error) {
+// digits are `invalid_filter`. Blank is off. It reads the list's query key (`phone`), once (a repeated key
+// is `invalid_filter`); s declares key.
+func (s *ListSpec) PhoneQuery(query url.Values, key string) (Phone, error) {
+	raw, err := s.search(query, key)
+	if err != nil {
+		return Phone{}, err
+	}
+	return phoneQuery(raw)
+}
+
+func phoneQuery(raw string) (Phone, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return Phone{}, nil

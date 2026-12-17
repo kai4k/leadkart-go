@@ -44,6 +44,14 @@ func wantRefusedPanic(t *testing.T, s *ListSpec, key, reason string) {
 	for name, call := range map[string]func(){
 		"ParseSortQuery":    func() { _, _ = s.ParseSortQuery(url.Values{}) },
 		"ParseSortQueryFor": func() { _, _ = s.ParseSortQueryFor("archived", url.Values{}) },
+		"Multi":             func() { _, _ = s.Multi(url.Values{}, "owner", func(string) bool { return true }) },
+		"ParseDateRange":    func() { _, _ = s.ParseDateRange(url.Values{}, "created") },
+		"ParseAmountRange":  func() { _, _ = s.ParseAmountRange(url.Values{}, "amount") },
+		"Flag":              func() { _, _ = s.Flag(url.Values{}, "owner") },
+		"Owners":            func() { _, _ = s.Owners(url.Values{}) },
+		"Members":           func() { _, _ = s.Members(url.Values{}, "owner") },
+		"PrefixQuery":       func() { _, _ = s.PrefixQuery(url.Values{}, "owner", 2, 10) },
+		"PhoneQuery":        func() { _, _ = s.PhoneQuery(url.Values{}, "owner") },
 	} {
 		got := func() (msg string) {
 			defer func() {
@@ -182,6 +190,8 @@ func TestSeal_InProductionARefusalIsAnError(t *testing.T) {
 		for name, parse := range map[string]func() error{
 			"ParseSortQuery":    func() error { _, err := s.ParseSortQuery(url.Values{}); return err },
 			"ParseSortQueryFor": func() error { _, err := s.ParseSortQueryFor("archived", url.Values{}); return err },
+			"Members":           func() error { _, err := s.Members(url.Values{}, "owner"); return err },
+			"PrefixQuery":       func() error { _, err := s.PrefixQuery(url.Values{}, "owner", 2, 10); return err },
 		} {
 			err := parse()
 			var le *Error

@@ -2,7 +2,11 @@ package listquery_test
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +14,12 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 )
+
+// filtering is a registered spec declaring every filter key these tests read.
+var filtering = registered(listquery.ListSpec{Filters: []string{
+	"stage", "pincode", "due_from", "due_to", "amount_min", "amount_max", "has_gst",
+	"owner", "team", "assignee", "requester", "seller", "q", "phone",
+}})
 
 func stage(v string) bool { return slices.Contains([]string{"new", "contacted", "won", "lost"}, v) }
 
@@ -30,7 +40,7 @@ func TestMulti(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			q, _ := url.ParseQuery(tc.q)
-			got, err := listquery.Multi(q, "stage", stage)
+			got, err := filtering.Multi(q, "stage", stage)
 			if err != nil || !slices.Equal(got, tc.want) || (tc.want == nil) != (got == nil) {
 				t.Fatalf("Multi(%s) = %#v, %v; want %#v", tc.q, got, err, tc.want)
 			}
@@ -42,21 +52,21 @@ func TestMulti(t *testing.T) {
 		for i := range listquery.MaxValues + 1 {
 			q.Add("pincode", fmt.Sprintf("1100%02d", i))
 		}
-		_, err := listquery.Multi(q, "pincode", func(string) bool { return true })
+		_, err := filtering.Multi(q, "pincode", func(string) bool { return true })
 		wantCode(t, err, listquery.CodeTooManyValues, "")
 		q.Del("pincode")
 		for i := range listquery.MaxValues {
 			q.Add("pincode", fmt.Sprintf("1100%02d", i))
 			q.Add("pincode", fmt.Sprintf("1100%02d", i)) // duplicates fold before the count
 		}
-		if got, err := listquery.Multi(q, "pincode", func(string) bool { return true }); err != nil || len(got) != listquery.MaxValues {
+		if got, err := filtering.Multi(q, "pincode", func(string) bool { return true }); err != nil || len(got) != listquery.MaxValues {
 			t.Fatalf("25 distinct values: %d, %v", len(got), err)
 		}
 	})
 	t.Run("an invalid value names the key", func(t *testing.T) {
 		t.Parallel()
 		q, _ := url.ParseQuery("stage=new&stage=bogus")
-		_, err := listquery.Multi(q, "stage", stage)
+		_, err := filtering.Multi(q, "stage", stage)
 		wantCode(t, err, listquery.CodeInvalidFilter, "")
 		if !strings.Contains(err.Error(), "stage") {
 			t.Fatalf("detail %q does not name the key", err.Error())
@@ -88,7 +98,7 @@ func TestParseDateRange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			q, _ := url.ParseQuery(tc.q)
-			got, err := listquery.ParseDateRange(q, "due")
+			got, err := filtering.ParseDateRange(q, "due")
 			if err != nil {
 				t.Fatalf("ParseDateRange(%s): %v", tc.q, err)
 			}
@@ -117,7 +127,7 @@ func TestParseDateRange(t *testing.T) {
 		t.Run(q, func(t *testing.T) {
 			t.Parallel()
 			v, _ := url.ParseQuery(q)
-			_, err := listquery.ParseDateRange(v, "due")
+			_, err := filtering.ParseDateRange(v, "due")
 			if code == "" {
 				if err != nil {
 					t.Fatalf("another field's key is not this range's: %v", err)
@@ -132,19 +142,19 @@ func TestParseDateRange(t *testing.T) {
 func TestParseAmountRange(t *testing.T) {
 	t.Parallel()
 	q, _ := url.ParseQuery("amount_min=0&amount_max=150000")
-	got, err := listquery.ParseAmountRange(q, "amount")
+	got, err := filtering.ParseAmountRange(q, "amount")
 	if err != nil || got.Min == nil || *got.Min != 0 || got.Max == nil || *got.Max != 150000 {
 		t.Fatalf("both: %+v, %v", got, err)
 	}
 	q, _ = url.ParseQuery("amount_max=5")
-	if got, err := listquery.ParseAmountRange(q, "amount"); err != nil || got.Min != nil || *got.Max != 5 {
+	if got, err := filtering.ParseAmountRange(q, "amount"); err != nil || got.Min != nil || *got.Max != 5 {
 		t.Fatalf("max only: %+v, %v", got, err)
 	}
-	if got, err := listquery.ParseAmountRange(url.Values{}, "amount"); err != nil || got.Min != nil || got.Max != nil {
+	if got, err := filtering.ParseAmountRange(url.Values{}, "amount"); err != nil || got.Min != nil || got.Max != nil {
 		t.Fatalf("absent: %+v, %v", got, err)
 	}
 	q, _ = url.ParseQuery("amount_min=500&amount_max=500")
-	if _, err := listquery.ParseAmountRange(q, "amount"); err != nil {
+	if _, err := filtering.ParseAmountRange(q, "amount"); err != nil {
 		t.Fatalf("min equal to max: %v", err)
 	}
 	for raw, code := range map[string]string{
@@ -163,7 +173,7 @@ func TestParseAmountRange(t *testing.T) {
 		t.Run(raw, func(t *testing.T) {
 			t.Parallel()
 			v, _ := url.ParseQuery(raw)
-			_, err := listquery.ParseAmountRange(v, "amount")
+			_, err := filtering.ParseAmountRange(v, "amount")
 			if code == "" {
 				if err != nil {
 					t.Fatalf("want no error: %v", err)
@@ -179,13 +189,13 @@ func TestFlag(t *testing.T) {
 	t.Parallel()
 	for raw, want := range map[string]bool{"": false, "has_gst=": false, "has_gst=false": false, "has_gst=true": true} {
 		q, _ := url.ParseQuery(raw)
-		if got, err := listquery.Flag(q, "has_gst"); err != nil || got != want {
+		if got, err := filtering.Flag(q, "has_gst"); err != nil || got != want {
 			t.Fatalf("Flag(%s) = %v, %v; want %v", raw, got, err, want)
 		}
 	}
 	for _, raw := range []string{"has_gst=yes", "has_gst=1", "has_gst=TRUE", "has_gst=true&has_gst=false"} {
 		q, _ := url.ParseQuery(raw)
-		_, err := listquery.Flag(q, "has_gst")
+		_, err := filtering.Flag(q, "has_gst")
 		wantCode(t, err, listquery.CodeInvalidFilter, "")
 	}
 }
@@ -213,7 +223,7 @@ func TestOwners(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			q, _ := url.ParseQuery(tc.q)
-			got, err := listquery.Owners(q)
+			got, err := filtering.Owners(q)
 			if err != nil || !slices.Equal(got.Owners, tc.owners) || got.Team != tc.team || got.Unassigned != tc.unassigned {
 				t.Fatalf("Owners(%s) = %+v, %v", tc.q, got, err)
 			}
@@ -223,7 +233,7 @@ func TestOwners(t *testing.T) {
 	for i := range listquery.MaxValues + 1 {
 		tooMany.Add("owner", fmt.Sprintf("019234ab-cd56-7890-abcd-%012d", i))
 	}
-	_, err := listquery.Owners(tooMany)
+	_, err := filtering.Owners(tooMany)
 	wantCode(t, err, listquery.CodeTooManyValues, "")
 	for _, raw := range []string{
 		"owner=none&owner=" + ownerA,
@@ -237,7 +247,7 @@ func TestOwners(t *testing.T) {
 		"team=bogus",
 	} {
 		q, _ := url.ParseQuery(raw)
-		_, err := listquery.Owners(q)
+		_, err := filtering.Owners(q)
 		wantCode(t, err, listquery.CodeInvalidFilter, "")
 	}
 }
@@ -247,15 +257,15 @@ func TestOwners(t *testing.T) {
 func TestMembers(t *testing.T) {
 	t.Parallel()
 	q, _ := url.ParseQuery("assignee=" + strings.ToUpper(ownerA) + "&assignee=%20" + ownerB + "&assignee=" + ownerA + "&assignee=")
-	got, err := listquery.Members(q, "assignee")
+	got, err := filtering.Members(q, "assignee")
 	if err != nil || !slices.Equal(got, []string{ownerA, ownerB}) {
 		t.Fatalf("Members = %v, %v; want [A B] canonical, once each", got, err)
 	}
-	if got, err := listquery.Members(url.Values{}, "assignee"); err != nil || got != nil {
+	if got, err := filtering.Members(url.Values{}, "assignee"); err != nil || got != nil {
 		t.Fatalf("absent: %v, %v; want nil", got, err)
 	}
 	q, _ = url.ParseQuery("requester=none")
-	_, err = listquery.Members(q, "requester")
+	_, err = filtering.Members(q, "requester")
 	wantCode(t, err, listquery.CodeInvalidFilter, "")
 	if !strings.Contains(err.Error(), "requester") {
 		t.Fatalf("detail %q does not name the key", err.Error())
@@ -264,6 +274,87 @@ func TestMembers(t *testing.T) {
 	for i := range listquery.MaxValues + 1 {
 		tooMany.Add("seller", fmt.Sprintf("019234ab-cd56-7890-abcd-%012d", i))
 	}
-	_, err = listquery.Members(tooMany, "seller")
+	_, err = filtering.Members(tooMany, "seller")
 	wantCode(t, err, listquery.CodeTooManyValues, "")
+}
+
+// Round 4: a parser reads only a filter its spec declares. Asked for any other key, every parser
+// refuses `invalid_filter` naming that key, on every request (the query carrying it or not): a handler
+// reading a filter its spec (and so its OpenAPI operation) does not declare fails its first test. A
+// range needs both of its keys, Owners both owner and team.
+func TestFilters_AnUndeclaredKeyIsRefused(t *testing.T) {
+	t.Parallel()
+	spec := registered(listquery.ListSpec{Filters: []string{"stage", "due_from", "owner"}})
+	anyValue := func(string) bool { return true }
+	for _, tc := range []struct {
+		name, key string
+		parse     func(url.Values) error
+	}{
+		{"Multi", "city", func(q url.Values) error { _, err := spec.Multi(q, "city", anyValue); return err }},
+		{"Members", "seller", func(q url.Values) error { _, err := spec.Members(q, "seller"); return err }},
+		{"Flag", "has_gst", func(q url.Values) error { _, err := spec.Flag(q, "has_gst"); return err }},
+		{"ParseDateRange, to undeclared", "due_to", func(q url.Values) error { _, err := spec.ParseDateRange(q, "due"); return err }},
+		{"ParseDateRange", "created_from", func(q url.Values) error { _, err := spec.ParseDateRange(q, "created"); return err }},
+		{"ParseAmountRange", "amount_min", func(q url.Values) error { _, err := spec.ParseAmountRange(q, "amount"); return err }},
+		{"Owners, team undeclared", "team", func(q url.Values) error { _, err := spec.Owners(q); return err }},
+		{"PrefixQuery", "q", func(q url.Values) error { _, err := spec.PrefixQuery(q, "q", 2, 10); return err }},
+		{"PhoneQuery", "phone", func(q url.Values) error { _, err := spec.PhoneQuery(q, "phone"); return err }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			for _, q := range []url.Values{{}, {tc.key: {"x"}}} {
+				wantCode(t, tc.parse(q), listquery.CodeInvalidFilter, tc.key+": not a filter of this list")
+			}
+		})
+	}
+	if got, err := spec.Multi(url.Values{"stage": {"new"}}, "stage", stage); err != nil || !slices.Equal(got, []string{"new"}) {
+		t.Fatalf("a declared filter: %v, %v", got, err)
+	}
+}
+
+// Round 4: every parser that reads a list query is reachable only through a spec. No exported
+// function of the package (a method aside) takes the query, so a handler cannot parse a filter
+// without the registered *ListSpec, as it cannot parse a sort.
+func TestFilters_OnlyASpecReadsTheQuery(t *testing.T) {
+	t.Parallel()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	methods := 0
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, e.Name(), nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || !fn.Name.IsExported() || !takesQuery(fn) {
+				continue
+			}
+			if fn.Recv == nil {
+				t.Errorf("%s: exported func %s reads a list query without a spec: make it a *ListSpec method", e.Name(), fn.Name.Name)
+				continue
+			}
+			methods++
+		}
+	}
+	if methods < 10 { // ParseSortQuery, ParseSortQueryFor and the eight filter and search parsers
+		t.Fatalf("%d spec methods read a query, want at least 10", methods)
+	}
+}
+
+func takesQuery(fn *ast.FuncDecl) bool {
+	for _, p := range fn.Type.Params.List {
+		if sel, ok := p.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "Values" {
+			if x, ok := sel.X.(*ast.Ident); ok && x.Name == "url" {
+				return true
+			}
+		}
+	}
+	return false
 }

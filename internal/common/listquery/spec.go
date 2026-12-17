@@ -26,7 +26,8 @@ type ListSpec struct {
 	// every sort.
 	ViewSorts map[string][]string
 	// Filters are the query keys the list reads; a range lists both of its keys ("created_from",
-	// "created_to").
+	// "created_to"), an owner filter both "owner" and "team", a search its "q" or "phone". Its parsers read
+	// no other key.
 	Filters []string
 	// PageKeys are the member page-state keys a saved view may store for this list ("owner", "team",
 	// "seller", "reports_to", ...): each snake_case and one of the list's own Filters, holding membership

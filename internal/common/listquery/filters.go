@@ -12,11 +12,31 @@ import (
 // MaxValues is the most distinct values one multi-value filter takes.
 const MaxValues = 25
 
+// reads is the check every parser of s's query runs first: s is the registered instance (as for
+// [ListSpec.ParseSortQuery]: [ErrSpecNotRegistered], a panic under tests), and it declares each key the
+// parser reads among its Filters. Another key is `invalid_filter` naming it, on every request, whether
+// the query carries it or not: a handler reading a filter its spec (and so its OpenAPI operation) does
+// not declare fails its first test.
+func (s *ListSpec) reads(keys ...string) error {
+	if err := s.live(); err != nil {
+		return err
+	}
+	for _, k := range keys {
+		if !slices.Contains(s.Filters, k) {
+			return refuse(CodeInvalidFilter, k+": not a filter of this list")
+		}
+	}
+	return nil
+}
+
 // Multi reads a multi-value filter given as repeated params (`k=a&k=b`): values are trimmed, blanks
 // dropped and duplicates folded, in the order given. It answers nil when the filter is off (absent or
 // only blanks), `too_many_values` past [MaxValues] distinct values, and `invalid_filter` naming the key
-// for a value valid refuses.
-func Multi(q url.Values, key string, valid func(string) bool) ([]string, error) {
+// for a value valid refuses. s declares key ([ListSpec.reads]).
+func (s *ListSpec) Multi(q url.Values, key string, valid func(string) bool) ([]string, error) {
+	if err := s.reads(key); err != nil {
+		return nil, err
+	}
 	values, err := distinct(q, key)
 	if err != nil {
 		return nil, err
@@ -66,8 +86,11 @@ type DateRange struct{ From, To *time.Time }
 
 // ParseDateRange reads `<field>_from` and `<field>_to` (`YYYY-MM-DD`, inclusive): `invalid_<field>_from`
 // or `invalid_<field>_to` for a value that is not a calendar date (or a repeated key),
-// `invalid_<field>_range` when to is before from. Blank is an open end.
-func ParseDateRange(q url.Values, field string) (DateRange, error) {
+// `invalid_<field>_range` when to is before from. Blank is an open end. s declares both keys.
+func (s *ListSpec) ParseDateRange(q url.Values, field string) (DateRange, error) {
+	if err := s.reads(field+"_from", field+"_to"); err != nil {
+		return DateRange{}, err
+	}
 	from, err := civilDate(q, field+"_from", FromCode(field))
 	if err != nil {
 		return DateRange{}, err
@@ -102,8 +125,11 @@ type AmountRange struct{ Min, Max *int64 }
 
 // ParseAmountRange reads `<field>_min` and `<field>_max` (non-negative paise integers, inclusive):
 // `invalid_<field>_min` or `invalid_<field>_max` for anything else (or a repeated key),
-// `invalid_<field>_range` when max is below min. Blank is an open end.
-func ParseAmountRange(q url.Values, field string) (AmountRange, error) {
+// `invalid_<field>_range` when max is below min. Blank is an open end. s declares both keys.
+func (s *ListSpec) ParseAmountRange(q url.Values, field string) (AmountRange, error) {
+	if err := s.reads(field+"_min", field+"_max"); err != nil {
+		return AmountRange{}, err
+	}
 	minV, err := paise(q, field+"_min", MinCode(field))
 	if err != nil {
 		return AmountRange{}, err
@@ -139,8 +165,11 @@ func paise(q url.Values, key, code string) (*int64, error) {
 }
 
 // Flag reads a flag filter: "true" is on; absent, blank and "false" are off; anything else (or a
-// repeated key) is `invalid_filter`.
-func Flag(q url.Values, key string) (bool, error) {
+// repeated key) is `invalid_filter`. s declares key.
+func (s *ListSpec) Flag(q url.Values, key string) (bool, error) {
+	if err := s.reads(key); err != nil {
+		return false, err
+	}
 	raw, ok := single(q, key)
 	switch {
 	case !ok:
@@ -167,8 +196,12 @@ const ownerNone = "none"
 // Owners reads `owner` (repeated membership ids, or `none` alone) and `team` (one membership id).
 // Ids are canonicalised (lower-case 8-4-4-4-12); duplicates fold. A value that is not an id, `none`
 // beside another owner or a team, or a repeated `team` is `invalid_filter`; past [MaxValues] owners,
-// `too_many_values`. Which members the caller may see is leadscope.Scope.Narrow's.
-func Owners(q url.Values) (OwnerQuery, error) {
+// `too_many_values`. Which members the caller may see is leadscope.Scope.Narrow's. s declares both
+// `owner` and `team`.
+func (s *ListSpec) Owners(q url.Values) (OwnerQuery, error) {
+	if err := s.reads("owner", "team"); err != nil {
+		return OwnerQuery{}, err
+	}
 	raw, err := distinct(q, "owner")
 	if err != nil {
 		return OwnerQuery{}, err
@@ -201,7 +234,11 @@ func Owners(q url.Values) (OwnerQuery, error) {
 // answers nil when the filter is off, `too_many_values` past [MaxValues] ids and `invalid_filter`
 // naming the key for a value that is not an id. Which members the caller may see is
 // leadscope.Scope.Narrow's.
-func Members(q url.Values, key string) ([]string, error) {
+// s declares key.
+func (s *ListSpec) Members(q url.Values, key string) ([]string, error) {
+	if err := s.reads(key); err != nil {
+		return nil, err
+	}
 	raw, err := distinct(q, key)
 	if err != nil {
 		return nil, err
