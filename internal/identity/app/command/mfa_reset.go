@@ -39,11 +39,15 @@ type MfaResetCommand struct {
 	PersonID person.ID
 	Reason   string
 	Actor    authority.Actor
+	// StepUpAt is the operator's last step-up (their token's step_up_at; zero: none).
+	StepUpAt time.Time
 }
 
 // MfaResetHandler is POST /platform/persons/{personId}/mfa-resets (a lost phone): in ONE platform
 // transaction, under the staff credential guard (staff, never on oneself, LeadKart staff by a super
-// user only, ADR 0078), the person's live factor and its codes are revoked, every login of theirs
+// user only, ADR 0078; the operator stepped up in the last [mfa.StepUpFreshFor] when the gate asks,
+// review sec2 M-9), the person's live factor, its codes and any pending replacement are revoked
+// (without opening a secret), every login of theirs
 // rotates its stamp and every session ends; [integrationevents.MfaResetV1] tells the person. The
 // next sign-in enrols again where the mode asks. Lock order: person, factor, logins, sessions.
 type MfaResetHandler struct {
@@ -52,6 +56,7 @@ type MfaResetHandler struct {
 	families refreshtoken.Repository
 	factors  mfa.Repository
 	events   MfaEventEnqueuer
+	stepUp   StepUpGate
 	now      func() time.Time
 }
 
@@ -84,6 +89,11 @@ func (h MfaResetHandler) Handle(ctx context.Context, cmd MfaResetCommand) error 
 	}
 	by := cmd.Actor.OperatorPersonID()
 	now := h.now()
+	// The operator steps up first, as for impersonation (review sec2 M-9): a stolen operator session
+	// alone cannot reset a staff member's factor and sign in as them.
+	if err := h.stepUp.refuses(ctx, by.String(), cmd.StepUpAt, now); err != nil {
+		return err
+	}
 	err = h.staff.run(ctx, cmd.Actor, cmd.PersonID, func(ctx context.Context) error {
 		factorID, err := h.revokeFactor(ctx, cmd.PersonID, reason, by.String(), now)
 		if err != nil {
@@ -115,16 +125,36 @@ func (h MfaResetHandler) revokeFactor(ctx context.Context, who person.ID, reason
 	case err != nil:
 		return "", fmt.Errorf("read the factor: %w", err)
 	}
-	err = h.factors.UpdateByID(ctx, live.ID(), func(f *mfa.Factor) (bool, error) {
+	if err := h.revokeOne(ctx, live.ID(), reason, by, now); err != nil {
+		return "", err
+	}
+	// A pending replacement goes with it: the next sign-in enrols afresh.
+	pending, err := h.factors.GetPending(ctx, who.String())
+	switch {
+	case errors.Is(err, mfa.ErrFactorNotFound):
+	case err != nil:
+		return "", fmt.Errorf("read the pending factor: %w", err)
+	default:
+		if err := h.revokeOne(ctx, pending.ID(), reason, by, now); err != nil {
+			return "", err
+		}
+	}
+	return live.ID(), nil
+}
+
+// revokeOne revokes factor id; never opening its secret, so a factor whose key is gone still resets
+// (review sec1 I2).
+func (h MfaResetHandler) revokeOne(ctx context.Context, id, reason, by string, now time.Time) error {
+	err := h.factors.UpdateByID(ctx, id, func(f *mfa.Factor) (bool, error) {
 		return true, f.Revoke(reason, by, now)
 	})
 	if errors.Is(err, mfa.ErrRevoked) {
-		return "", ErrMfaNotEnrolled
+		return ErrMfaNotEnrolled
 	}
 	if err != nil {
-		return "", fmt.Errorf("revoke the factor: %w", err)
+		return fmt.Errorf("revoke the factor: %w", err)
 	}
-	return live.ID(), nil
+	return nil
 }
 
 func (h MfaResetHandler) announce(ctx context.Context, who person.ID, factorID string, by person.ID, current []*membership.Membership, now time.Time) error {
@@ -145,4 +175,11 @@ func (h MfaResetHandler) announce(ctx context.Context, who person.ID, factorID s
 		return fmt.Errorf("mfa reset event: %w", err)
 	}
 	return nil
+}
+
+// WithStepUp makes the reset ask the operator for a step-up in the last [mfa.StepUpFreshFor] (the
+// zero gate asks nobody: unit tests of the reset alone).
+func (h MfaResetHandler) WithStepUp(g StepUpGate) MfaResetHandler {
+	h.stepUp = g
+	return h
 }

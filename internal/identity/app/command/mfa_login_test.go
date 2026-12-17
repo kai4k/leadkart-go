@@ -1,10 +1,12 @@
 package command_test
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base32"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,8 +40,8 @@ func newMfaRig(t *testing.T, required bool) mfaRig {
 	factors := mfatest.NewFakeRepository()
 	events := &sentEvents{}
 	rig.handler = rig.handler.WithMfa(command.MfaSettings{
-		Factors: factors, Box: mfatest.NewFakeBox("k1"), Required: required, Events: events,
-		Attempts: &budget{allow: 100}, Strikes: &budget{allow: command.MfaChallengeAttempts},
+		Factors: factors, Box: testBox, Required: required, Events: events,
+		Attempts: &budget{allow: 100}, Strikes: newFakeStrikes(),
 		NewFactorID: func() string { return ids.NewV7().String() }, Rand: rand.Reader,
 	})
 	return mfaRig{wiredLoginRig: rig, factors: factors, events: events}
@@ -52,11 +54,11 @@ func seedConfirmedFactor(t *testing.T, factors *mfatest.FakeRepository, personID
 	secret := []byte("0123456789abcdefghij")
 	b32 := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(secret)
 	past := testNow.Add(-2 * time.Minute)
-	f, err := mfa.NewFactor(ids.NewV7().String(), personID, "", secret, past)
+	f, err := mfa.NewFactor(ids.NewV7().String(), personID, "", secret, testBox, past)
 	if err != nil {
 		t.Fatalf("NewFactor: %v", err)
 	}
-	if err := f.Confirm(codeAt(t, b32, past), past); err != nil {
+	if err := f.Confirm(codeAt(t, b32, past), testBox, past); err != nil {
 		t.Fatalf("Confirm: %v", err)
 	}
 	if err := factors.Add(t.Context(), f); err != nil {
@@ -187,4 +189,36 @@ func newUUIDPerson(t *testing.T) *person.Person {
 		t.Fatalf("person.New: %v", err)
 	}
 	return p
+}
+
+// testBox is the MFA keyring of the command tests.
+var testBox = mfatest.NewFakeBox("k1")
+
+// fakeStrikes is the shared challenge counter (command.MfaChallengeStrikes) in memory: one count and
+// one spend per challenge, as the identity.mfa_challenges row keeps them.
+type fakeStrikes struct {
+	mu    sync.Mutex
+	n     map[string]int
+	spent map[string]bool
+}
+
+func newFakeStrikes() *fakeStrikes {
+	return &fakeStrikes{n: map[string]int{}, spent: map[string]bool{}}
+}
+
+func (f *fakeStrikes) Strike(_ context.Context, jti, _ string, _ time.Time) (int, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.n[jti]++
+	return f.n[jti], f.spent[jti], nil
+}
+
+func (f *fakeStrikes) Spend(_ context.Context, jti string, _ time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.spent[jti] || f.n[jti] == 0 {
+		return false, nil
+	}
+	f.spent[jti] = true
+	return true, nil
 }

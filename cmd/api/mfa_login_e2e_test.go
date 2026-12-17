@@ -128,12 +128,12 @@ func seedFactor(t *testing.T, w identityWiring, personID string) string {
 	t.Helper()
 	secret := []byte("0123456789abcdefghij")
 	past := time.Now().Add(-time.Minute)
-	f, err := mfa.NewFactor(ids.NewV7().String(), personID, "", secret, past)
+	f, err := mfa.NewFactor(ids.NewV7().String(), personID, "", secret, w.MfaBox, past)
 	if err != nil {
 		t.Fatalf("new factor: %v", err)
 	}
 	b32 := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(secret)
-	if err := f.Confirm(totpAt(t, b32, past), past); err != nil {
+	if err := f.Confirm(totpAt(t, b32, past), w.MfaBox, past); err != nil {
 		t.Fatalf("confirm: %v", err)
 	}
 	if err := w.MfaFactors.Add(t.Context(), f); err != nil {

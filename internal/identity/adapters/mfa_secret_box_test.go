@@ -28,24 +28,24 @@ func mfaBox(t *testing.T, keys ...adapters.MfaKey) *adapters.MfaSecretBox {
 func TestSecretBox_OpensWithAPreviousKey(t *testing.T) {
 	t.Parallel()
 	a, b := mfaKey(t, "a", 1), mfaKey(t, "b", 2)
-	secret := []byte("totp secret twenty b")
-	keyID, ct, err := mfaBox(t, a).Seal(secret)
+	secret, aad := []byte("totp secret twenty b"), []byte("factor-1|person-1")
+	keyID, ct, err := mfaBox(t, a).Seal(secret, aad)
 	if err != nil || keyID != "a" || bytes.Contains(ct, secret) {
 		t.Fatalf("Seal = %q, %x, %v; want key a and no plain text", keyID, ct, err)
 	}
 	rotated := mfaBox(t, b, a)
-	got, err := rotated.Open(keyID, ct)
+	got, err := rotated.Open(keyID, ct, aad)
 	if err != nil || !bytes.Equal(got, secret) {
 		t.Fatalf("after the rotation Open = %q, %v", got, err)
 	}
-	if id, _, _ := rotated.Seal(secret); id != "b" {
+	if id, _, _ := rotated.Seal(secret, aad); id != "b" {
 		t.Fatalf("after the rotation Seal uses %q, want the new front key b", id)
 	}
-	if _, err := mfaBox(t, b).Open(keyID, ct); err == nil {
+	if _, err := mfaBox(t, b).Open(keyID, ct, aad); err == nil {
 		t.Fatal("a secret opened once its key left the keyring")
 	}
 	ct[len(ct)-1] ^= 1
-	if _, err := rotated.Open(keyID, ct); err == nil {
+	if _, err := rotated.Open(keyID, ct, aad); err == nil {
 		t.Fatal("a forged ciphertext opened")
 	}
 }
@@ -60,7 +60,7 @@ func TestRecoveryCodes_VerifyAfterKeyRotation(t *testing.T) {
 		t.Fatalf("NewRecoveryCodes: %q, %v", keyID, err)
 	}
 	factor := func() *mfa.Factor {
-		f, err := mfa.NewFactor("f", "p", "", []byte("0123456789abcdef"), enrolledAtForBox)
+		f, err := mfa.NewFactor("f", "p", "", []byte("0123456789abcdef"), mfaBox(t, a), enrolledAtForBox)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -97,3 +97,27 @@ func TestSecretBox_RefusesAShortOrRepeatedKey(t *testing.T) {
 }
 
 var enrolledAtForBox = time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+
+// Review sec1 M3: the additional data binds the key id and the factor's own context, so a ciphertext
+// moved to another factor or person, or relabelled with another key id, does not open.
+func TestSecretBox_BindsKeyAndContext(t *testing.T) {
+	t.Parallel()
+	a, b := mfaKey(t, "a", 1), mfaKey(t, "b", 1) // the same key bytes under two ids
+	box := mfaBox(t, a, b)
+	keyID, ct, err := box.Seal([]byte("totp secret twenty b"), []byte("factor-1|person-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, open := range map[string]func() ([]byte, error){
+		"another factor": func() ([]byte, error) { return box.Open(keyID, ct, []byte("factor-2|person-1")) },
+		"another person": func() ([]byte, error) { return box.Open(keyID, ct, []byte("factor-1|person-2")) },
+		"another key id": func() ([]byte, error) { return box.Open("b", ct, []byte("factor-1|person-1")) },
+	} {
+		if _, err := open(); err == nil {
+			t.Errorf("%s: opened", name)
+		}
+	}
+	if box.FrontKeyID() != "a" {
+		t.Fatalf("FrontKeyID %q, want a", box.FrontKeyID())
+	}
+}

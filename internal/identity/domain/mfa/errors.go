@@ -28,3 +28,10 @@ var ErrRevoked = errors.New("mfa: factor revoked")
 
 // ErrInvalidFactor is malformed input to a factory or a mutator.
 var ErrInvalidFactor = errors.New("mfa: invalid factor")
+
+// ErrSecretUnreadable is a factor whose sealed secret does not open: its key is not configured, or
+// the ciphertext is not this factor's. Only a code check needs it; revocation never does.
+var ErrSecretUnreadable = errors.New("mfa: the factor's secret does not open")
+
+// ErrPendingFactorExists is returned when a person who already holds a pending factor is given another.
+var ErrPendingFactorExists = errors.New("mfa: the person already holds a pending factor")

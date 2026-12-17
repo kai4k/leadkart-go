@@ -69,20 +69,21 @@ func NewMfaSecretBox(keys []MfaKey) (*MfaSecretBox, error) {
 	return b, nil
 }
 
-// Seal satisfies [mfa.SecretBox]. The key id is the additional data, so a ciphertext moved to another
-// key id does not open.
-func (b *MfaSecretBox) Seal(plain []byte) (string, []byte, error) {
+// Seal satisfies [mfa.SecretBox]. The additional data is the key id and aad (the factor's context:
+// its id and its person), so a ciphertext moved to another key id, factor or person does not open
+// (review sec1 M3).
+func (b *MfaSecretBox) Seal(plain, aad []byte) (string, []byte, error) {
 	id := b.order[0]
 	aead := b.aeads[id]
 	nonce := make([]byte, aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return "", nil, fmt.Errorf("adapters: MFA nonce: %w", err)
 	}
-	return id, aead.Seal(nonce, nonce, plain, []byte(id)), nil
+	return id, aead.Seal(nonce, nonce, plain, boxAD(id, aad)), nil
 }
 
 // Open satisfies [mfa.SecretBox].
-func (b *MfaSecretBox) Open(keyID string, ct []byte) ([]byte, error) {
+func (b *MfaSecretBox) Open(keyID string, ct, aad []byte) ([]byte, error) {
 	aead, ok := b.aeads[keyID]
 	if !ok {
 		return nil, fmt.Errorf("adapters: MFA key %q is not configured", keyID)
@@ -90,11 +91,19 @@ func (b *MfaSecretBox) Open(keyID string, ct []byte) ([]byte, error) {
 	if len(ct) < aead.NonceSize() {
 		return nil, errors.New("adapters: MFA ciphertext too short")
 	}
-	plain, err := aead.Open(nil, ct[:aead.NonceSize()], ct[aead.NonceSize():], []byte(keyID))
+	plain, err := aead.Open(nil, ct[:aead.NonceSize()], ct[aead.NonceSize():], boxAD(keyID, aad))
 	if err != nil {
 		return nil, errors.New("adapters: MFA ciphertext does not open") // never the plain or the key
 	}
 	return plain, nil
+}
+
+// FrontKeyID satisfies [mfa.SecretBox].
+func (b *MfaSecretBox) FrontKeyID() string { return b.order[0] }
+
+// boxAD is the AEAD additional data: the key id, a separator no key id holds, then the caller's aad.
+func boxAD(keyID string, aad []byte) []byte {
+	return append([]byte(keyID+"\x00"), aad...)
 }
 
 // MAC satisfies [mfa.SecretBox].

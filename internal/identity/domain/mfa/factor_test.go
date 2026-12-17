@@ -18,6 +18,7 @@ import (
 var (
 	testSecret = []byte("0123456789abcdefghij") // 20 bytes
 	enrolledAt = time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	testBox    = mfatest.NewFakeBox("k1")
 )
 
 // codeAt is the code an authenticator shows at t.
@@ -34,11 +35,11 @@ func codeAt(t *testing.T, at time.Time) string {
 
 func confirmed(t *testing.T) *mfa.Factor {
 	t.Helper()
-	f, err := mfa.NewFactor("0190a000-0000-7000-8000-00000000f001", "0190a000-0000-7000-8000-00000000f002", "jti-1", testSecret, enrolledAt)
+	f, err := mfa.NewFactor("0190a000-0000-7000-8000-00000000f001", "0190a000-0000-7000-8000-00000000f002", "jti-1", testSecret, testBox, enrolledAt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Confirm(codeAt(t, enrolledAt), enrolledAt); err != nil {
+	if err := f.Confirm(codeAt(t, enrolledAt), testBox, enrolledAt); err != nil {
 		t.Fatalf("Confirm: %v", err)
 	}
 	return f
@@ -60,11 +61,11 @@ func TestFactor_ConfirmThenVerifyWithinSkew(t *testing.T) {
 		{"the step after", now.Add(mfa.Period)},
 	} {
 		g := confirmed(t)
-		if err := g.Verify(codeAt(t, tc.at), now); err != nil {
+		if err := g.Verify(codeAt(t, tc.at), testBox, now); err != nil {
 			t.Errorf("%s: Verify = %v, want accepted", tc.name, err)
 		}
 	}
-	if err := f.Verify("12345", now); !errors.Is(err, mfa.ErrCodeInvalid) {
+	if err := f.Verify("12345", testBox, now); !errors.Is(err, mfa.ErrCodeInvalid) {
 		t.Errorf("a five-digit code: %v, want ErrCodeInvalid", err)
 	}
 }
@@ -73,19 +74,19 @@ func TestFactor_VerifyRefusesAStepAlreadyUsed(t *testing.T) {
 	t.Parallel()
 	f := confirmed(t)
 	now := enrolledAt.Add(time.Hour)
-	if err := f.Verify(codeAt(t, now), now); err != nil {
+	if err := f.Verify(codeAt(t, now), testBox, now); err != nil {
 		t.Fatalf("first use: %v", err)
 	}
-	if err := f.Verify(codeAt(t, now), now); !errors.Is(err, mfa.ErrCodeInvalid) {
+	if err := f.Verify(codeAt(t, now), testBox, now); !errors.Is(err, mfa.ErrCodeInvalid) {
 		t.Fatalf("the same code again: %v, want ErrCodeInvalid", err)
 	}
-	if err := f.Verify(codeAt(t, now.Add(-mfa.Period)), now); !errors.Is(err, mfa.ErrCodeInvalid) {
+	if err := f.Verify(codeAt(t, now.Add(-mfa.Period)), testBox, now); !errors.Is(err, mfa.ErrCodeInvalid) {
 		t.Fatalf("an earlier step after a later one: %v, want ErrCodeInvalid", err)
 	}
-	if err := f.Verify(codeAt(t, now.Add(mfa.Period)), now.Add(mfa.Period)); err != nil {
+	if err := f.Verify(codeAt(t, now.Add(mfa.Period)), testBox, now.Add(mfa.Period)); err != nil {
 		t.Fatalf("the next step: %v", err)
 	}
-	if err := f.Verify(codeAt(t, enrolledAt), enrolledAt); !errors.Is(err, mfa.ErrCodeInvalid) {
+	if err := f.Verify(codeAt(t, enrolledAt), testBox, enrolledAt); !errors.Is(err, mfa.ErrCodeInvalid) {
 		t.Fatalf("the confirmation's own step: %v, want ErrCodeInvalid", err)
 	}
 }
@@ -95,7 +96,7 @@ func TestFactor_VerifyRefusesTwoStepsAway(t *testing.T) {
 	f := confirmed(t)
 	now := enrolledAt.Add(time.Hour)
 	for _, at := range []time.Time{now.Add(-2 * mfa.Period), now.Add(2 * mfa.Period)} {
-		if err := f.Verify(codeAt(t, at), now); !errors.Is(err, mfa.ErrCodeInvalid) {
+		if err := f.Verify(codeAt(t, at), testBox, now); !errors.Is(err, mfa.ErrCodeInvalid) {
 			t.Errorf("a code two steps from now (%v): %v, want ErrCodeInvalid", at, err)
 		}
 	}
@@ -116,7 +117,7 @@ func TestFactor_RevokedVerifiesNothing(t *testing.T) {
 	if err := f.Revoke("lost phone, reset by support", "0190a000-0000-7000-8000-00000000f003", now); err != nil {
 		t.Fatalf("Revoke: %v", err)
 	}
-	if err := f.Verify(codeAt(t, now), now); !errors.Is(err, mfa.ErrRevoked) {
+	if err := f.Verify(codeAt(t, now), testBox, now); !errors.Is(err, mfa.ErrRevoked) {
 		t.Fatalf("Verify on a revoked factor: %v, want ErrRevoked", err)
 	}
 	if f.UseRecoveryCode(mfa.RecoveryCandidates(plain[0], box), now) {
@@ -132,7 +133,7 @@ func TestFactor_RevokedVerifiesNothing(t *testing.T) {
 
 func TestFactor_OTPAuthURINamesLeadKart(t *testing.T) {
 	t.Parallel()
-	got := confirmed(t).OTPAuthURI("asha@example.test")
+	got := mfa.OTPAuthURI("asha@example.test", testSecret)
 	if !regexp.MustCompile(`^otpauth://totp/LeadKart:asha@example\.test\?algorithm=SHA1&digits=6&issuer=LeadKart&period=30&secret=[A-Z2-7]+$`).MatchString(got) {
 		t.Fatalf("OTPAuthURI = %s", got)
 	}

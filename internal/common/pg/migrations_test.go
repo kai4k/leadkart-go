@@ -147,6 +147,7 @@ func TestMigrationsApplyCleanly(t *testing.T) {
 		"impersonation_sessions",  // 20261219100003 (an operator's impersonation session, ended never deleted / production lane Task 12)
 		"mfa_factors",             // 20261219100005 (a person's TOTP factor, the secret sealed / production lane Task 13)
 		"mfa_recovery_codes",      // 20261219100005 (its single-use recovery codes, HMAC only / production lane Task 13)
+		"mfa_challenges",          // 20261219100005 (a sign-in challenge's strikes and single use / review sec2 M-1, M-8)
 	}
 	var count int
 	if err := db.QueryRow(`
@@ -620,6 +621,7 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		// A second factor is revoked and a recovery code spent or replaced, never deleted (production lane Task 13).
 		"identity.mfa_factors":        {"SELECT", "INSERT", "UPDATE"},
 		"identity.mfa_recovery_codes": {"SELECT", "INSERT", "UPDATE"},
+		"identity.mfa_challenges":     {"SELECT", "INSERT", "UPDATE"},
 	}
 	if diff := cmp.Diff(wantSchemaPrivs, pg.SchemaTablePrivileges()); diff != "" {
 		t.Errorf("pg.SchemaTablePrivileges differs from the pinned set (-want +got):\n%s", diff)

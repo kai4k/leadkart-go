@@ -17,32 +17,35 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 )
 
-// uqMfaFactorsLivePerson is the index that holds one live factor per person.
-const uqMfaFactorsLivePerson = "uq_mfa_factors_live_person"
+// The indexes that hold one live and one pending factor per person.
+const (
+	uqMfaFactorsLivePerson    = "uq_mfa_factors_live_person"
+	uqMfaFactorsPendingPerson = "uq_mfa_factors_pending_person"
+)
 
 // MfaRepositoryPG is the Postgres [mfa.Repository] (identity.mfa_factors, identity.mfa_recovery_codes).
-// The TOTP secret is sealed by the [mfa.SecretBox] on write and opened on read: it never reaches the
-// database in plain, nor a log. Every statement runs under TxScopePlatform (a factor is a person's,
-// not a company's; the tables opt out of row security, see their migration); a write joins the
-// caller's unit of work when there is one. UpdateByID holds the factor's row lock, so a recovery code
-// is spent once and a TOTP step accepted once across replicas.
+// The TOTP secret arrives sealed by the domain ([mfa.NewFactor]) and is stored and read back sealed:
+// no read opens it, so a factor whose key is gone still loads, revokes and resets (review sec1 I2),
+// and it never reaches the database in plain, nor a log. Every statement runs under TxScopePlatform (a
+// factor is a person's, not a company's; the tables opt out of row security, see their migration); a
+// write joins the caller's unit of work when there is one. UpdateByID holds the factor's row lock, so a
+// recovery code is spent once and a TOTP step accepted once across replicas.
 type MfaRepositoryPG struct {
-	tx  *pg.Transactor
-	q   *db.Queries
-	box mfa.SecretBox
+	tx *pg.Transactor
+	q  *db.Queries
 }
 
 // NewMfaRepositoryPG wires the repository; every dependency is required.
-func NewMfaRepositoryPG(pool *pgxpool.Pool, tx *pg.Transactor, box mfa.SecretBox) *MfaRepositoryPG {
-	if pool == nil || tx == nil || box == nil {
-		panic("adapters: NewMfaRepositoryPG pool, tx and box required")
+func NewMfaRepositoryPG(pool *pgxpool.Pool, tx *pg.Transactor) *MfaRepositoryPG {
+	if pool == nil || tx == nil {
+		panic("adapters: NewMfaRepositoryPG pool and tx required")
 	}
-	return &MfaRepositoryPG{tx: tx, q: db.New(pool), box: box}
+	return &MfaRepositoryPG{tx: tx, q: db.New(pool)}
 }
 
 var _ mfa.Repository = (*MfaRepositoryPG)(nil)
 
-// mfaFactorRow is the shape both factor reads return.
+// mfaFactorRow is the shape every factor read returns.
 type mfaFactorRow struct {
 	ID                   pgtype.UUID
 	PersonID             pgtype.UUID
@@ -55,6 +58,7 @@ type mfaFactorRow struct {
 	RevokedAt            pgtype.Timestamptz
 	RevokeReason         string
 	RevokedByPersonID    pgtype.UUID
+	CodeLockStreak       int32
 }
 
 // Add satisfies [mfa.Repository].
@@ -63,14 +67,11 @@ func (r *MfaRepositoryPG) Add(ctx context.Context, f *mfa.Factor) error {
 	if err != nil {
 		return err
 	}
-	keyID, sealed, err := r.box.Seal(f.Secret())
-	if err != nil {
-		return fmt.Errorf("mfa repository: seal: %w", err)
-	}
 	revokedBy, err := mfaOptionalUUID("revoked by", f.RevokedBy())
 	if err != nil {
 		return err
 	}
+	keyID, sealed := f.SealedSecret()
 	step, used := f.LastUsedStep()
 	return r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
@@ -79,15 +80,29 @@ func (r *MfaRepositoryPG) Add(ctx context.Context, f *mfa.Factor) error {
 			EnrolmentChallengeID: pgconv.ZeroToNil(f.EnrolmentChallengeID()), CreatedAt: pgconv.PgRequiredTimestamp(f.CreatedAt()),
 			ConfirmedAt: pgconv.PgTimestamp(f.ConfirmedAt()), LastUsedStep: pgconv.PtrIf(step, used),
 			RevokedAt: pgconv.PgTimestamp(f.RevokedAt()), RevokeReason: f.RevokeReason(), RevokedByPersonID: revokedBy,
+			CodeLockStreak: int32(min(f.CodeLockStreak(), maxLockStreak)), //nolint:gosec // bounded just above
 		})
-		if isUniqueViolationOf(err, uqMfaFactorsLivePerson) {
-			return mfa.ErrLiveFactorExists
-		}
-		if err != nil {
-			return fmt.Errorf("mfa repository: add: %w", err)
+		if err := slotViolation(err); err != nil {
+			return err
 		}
 		return r.writeCodes(ctx, q, id, nil, f.RecoveryCodes())
 	})
+}
+
+// maxLockStreak bounds the stored streak (the lock it doubles is capped long before).
+const maxLockStreak = 1 << 16
+
+// slotViolation maps the one-live and one-pending indexes to their domain errors.
+func slotViolation(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case isUniqueViolationOf(err, uqMfaFactorsLivePerson):
+		return mfa.ErrLiveFactorExists
+	case isUniqueViolationOf(err, uqMfaFactorsPendingPerson):
+		return mfa.ErrPendingFactorExists
+	}
+	return fmt.Errorf("mfa repository: write: %w", err)
 }
 
 // UpdateByID satisfies [mfa.Repository].
@@ -118,12 +133,15 @@ func (r *MfaRepositoryPG) UpdateByID(ctx context.Context, id string, fn func(*mf
 		if err != nil {
 			return err
 		}
+		keyID, sealed := f.SealedSecret()
 		step, used := f.LastUsedStep()
-		if _, err := q.UpdateMfaFactor(ctx, db.UpdateMfaFactorParams{
-			ID: key, ConfirmedAt: pgconv.PgTimestamp(f.ConfirmedAt()), LastUsedStep: pgconv.PtrIf(step, used),
-			RevokedAt: pgconv.PgTimestamp(f.RevokedAt()), RevokeReason: f.RevokeReason(), RevokedByPersonID: revokedBy,
-		}); err != nil {
-			return fmt.Errorf("mfa repository: update: %w", err)
+		_, err = q.UpdateMfaFactor(ctx, db.UpdateMfaFactorParams{
+			ID: key, SecretCiphertext: sealed, KeyID: keyID, ConfirmedAt: pgconv.PgTimestamp(f.ConfirmedAt()),
+			LastUsedStep: pgconv.PtrIf(step, used), RevokedAt: pgconv.PgTimestamp(f.RevokedAt()), RevokeReason: f.RevokeReason(),
+			RevokedByPersonID: revokedBy, CodeLockStreak: int32(min(f.CodeLockStreak(), maxLockStreak)), //nolint:gosec // bounded just above
+		})
+		if err := slotViolation(err); err != nil {
+			return err
 		}
 		return r.writeCodes(ctx, q, key, before, f.RecoveryCodes())
 	})
@@ -131,6 +149,23 @@ func (r *MfaRepositoryPG) UpdateByID(ctx context.Context, id string, fn func(*mf
 
 // GetLive satisfies [mfa.Repository].
 func (r *MfaRepositoryPG) GetLive(ctx context.Context, personID string) (*mfa.Factor, error) {
+	return r.getByPerson(ctx, personID, func(ctx context.Context, q *db.Queries, p pgtype.UUID) (mfaFactorRow, error) {
+		row, err := q.GetLiveMfaFactorByPerson(ctx, p)
+		return mfaFactorRow(row), err
+	})
+}
+
+// GetPending satisfies [mfa.Repository].
+func (r *MfaRepositoryPG) GetPending(ctx context.Context, personID string) (*mfa.Factor, error) {
+	return r.getByPerson(ctx, personID, func(ctx context.Context, q *db.Queries, p pgtype.UUID) (mfaFactorRow, error) {
+		row, err := q.GetPendingMfaFactorByPerson(ctx, p)
+		return mfaFactorRow(row), err
+	})
+}
+
+func (r *MfaRepositoryPG) getByPerson(ctx context.Context, personID string,
+	read func(context.Context, *db.Queries, pgtype.UUID) (mfaFactorRow, error),
+) (*mfa.Factor, error) {
 	person, err := pgconv.ParseUUID("person id", personID)
 	if err != nil {
 		return nil, mfa.ErrFactorNotFound
@@ -138,22 +173,22 @@ func (r *MfaRepositoryPG) GetLive(ctx context.Context, personID string) (*mfa.Fa
 	var out *mfa.Factor
 	err = r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		row, err := q.GetLiveMfaFactorByPerson(ctx, person)
+		row, err := read(ctx, q, person)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return mfa.ErrFactorNotFound
 		}
 		if err != nil {
-			return fmt.Errorf("mfa repository: get live: %w", err)
+			return fmt.Errorf("mfa repository: get: %w", err)
 		}
-		out, err = r.hydrate(ctx, q, mfaFactorRow(row))
+		out, err = r.hydrate(ctx, q, row)
 		return err
 	})
 	return out, err
 }
 
-// GetForChallenge satisfies [mfa.Repository]: the person's live factor, when that challenge enrolled it.
+// GetForChallenge satisfies [mfa.Repository]: the person's pending factor, when that challenge enrolled it.
 func (r *MfaRepositoryPG) GetForChallenge(ctx context.Context, personID, challengeID string) (*mfa.Factor, error) {
-	f, err := r.GetLive(ctx, personID)
+	f, err := r.GetPending(ctx, personID)
 	if err != nil {
 		return nil, err
 	}
@@ -163,12 +198,59 @@ func (r *MfaRepositoryPG) GetForChallenge(ctx context.Context, personID, challen
 	return f, nil
 }
 
-// hydrate opens the secret and loads the live codes.
+// ListIDsSealedOutside is every unrevoked factor (live or pending) that a key other than frontKeyID
+// sealed: what cmd/mfa-keys reseal moves under the front key (review sec1 I2).
+func (r *MfaRepositoryPG) ListIDsSealedOutside(ctx context.Context, frontKeyID string) ([]string, error) {
+	var out []string
+	err := r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).ListMfaFactorIDsSealedOutside(ctx, frontKeyID)
+		if err != nil {
+			return fmt.Errorf("mfa repository: list sealed outside: %w", err)
+		}
+		for _, id := range rows {
+			out = append(out, pgconv.UUIDFromPg(id).String())
+		}
+		return nil
+	})
+	return out, err
+}
+
+// MfaKeyUse is what one MFA key still answers for: the unrevoked factors it seals and the live
+// recovery codes it made. A key retires only when both are zero.
+type MfaKeyUse struct {
+	Factors, RecoveryCodes int64
+}
+
+// CountByKey is the use of every key that still seals an unrevoked factor or made a live code.
+func (r *MfaRepositoryPG) CountByKey(ctx context.Context) (map[string]MfaKeyUse, error) {
+	out := map[string]MfaKeyUse{}
+	err := r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		factors, err := q.CountUnrevokedMfaFactorsByKey(ctx)
+		if err != nil {
+			return fmt.Errorf("mfa repository: count factors by key: %w", err)
+		}
+		for _, f := range factors {
+			u := out[f.KeyID]
+			u.Factors = f.Factors
+			out[f.KeyID] = u
+		}
+		codes, err := q.CountLiveMfaRecoveryCodesByKey(ctx)
+		if err != nil {
+			return fmt.Errorf("mfa repository: count codes by key: %w", err)
+		}
+		for _, c := range codes {
+			u := out[c.KeyID]
+			u.RecoveryCodes = c.Codes
+			out[c.KeyID] = u
+		}
+		return nil
+	})
+	return out, err
+}
+
+// hydrate loads the live codes; the secret stays sealed.
 func (r *MfaRepositoryPG) hydrate(ctx context.Context, q *db.Queries, row mfaFactorRow) (*mfa.Factor, error) {
-	secret, err := r.box.Open(row.KeyID, row.SecretCiphertext)
-	if err != nil {
-		return nil, fmt.Errorf("mfa repository: open the secret of factor %s: %w", pgconv.UUIDFromPg(row.ID), err)
-	}
 	rows, err := q.ListLiveMfaRecoveryCodes(ctx, row.ID)
 	if err != nil {
 		return nil, fmt.Errorf("mfa repository: codes: %w", err)
@@ -177,21 +259,23 @@ func (r *MfaRepositoryPG) hydrate(ctx context.Context, q *db.Queries, row mfaFac
 	for _, c := range rows {
 		codes = append(codes, mfa.UnmarshalRecoveryCodeFromDB(c.KeyID, c.CodeHmac, pgconv.TimeFromPg(c.CreatedAt), time.Time{}, time.Time{}))
 	}
-	var challenge string
+	rec := mfa.FactorRecord{
+		ID: pgconv.UUIDFromPg(row.ID).String(), PersonID: pgconv.UUIDFromPg(row.PersonID).String(),
+		KeyID: row.KeyID, SealedSecret: row.SecretCiphertext,
+		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), ConfirmedAt: pgconv.TimeFromPg(row.ConfirmedAt),
+		StepUsed: row.LastUsedStep != nil, RevokedAt: pgconv.TimeFromPg(row.RevokedAt), RevokeReason: row.RevokeReason,
+		CodeLockStreak: int(row.CodeLockStreak), Codes: codes,
+	}
 	if row.EnrolmentChallengeID != nil {
-		challenge = *row.EnrolmentChallengeID
+		rec.EnrolmentChallengeID = *row.EnrolmentChallengeID
 	}
-	var step int64
 	if row.LastUsedStep != nil {
-		step = *row.LastUsedStep
+		rec.LastUsedStep = *row.LastUsedStep
 	}
-	var revokedBy string
 	if row.RevokedByPersonID.Valid {
-		revokedBy = pgconv.UUIDFromPg(row.RevokedByPersonID).String()
+		rec.RevokedBy = pgconv.UUIDFromPg(row.RevokedByPersonID).String()
 	}
-	return mfa.UnmarshalFactorFromDB(pgconv.UUIDFromPg(row.ID).String(), pgconv.UUIDFromPg(row.PersonID).String(), challenge, secret,
-		pgconv.TimeFromPg(row.CreatedAt), pgconv.TimeFromPg(row.ConfirmedAt), step, row.LastUsedStep != nil,
-		pgconv.TimeFromPg(row.RevokedAt), row.RevokeReason, revokedBy, codes), nil
+	return mfa.UnmarshalFactorFromDB(rec), nil
 }
 
 // writeCodes stores what changed between the codes loaded (before) and the codes now: a new code is

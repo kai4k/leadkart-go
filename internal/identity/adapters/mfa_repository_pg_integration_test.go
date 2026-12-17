@@ -18,6 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pquerna/otp"
+	"github.com/pquerna/otp/totp"
+
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
@@ -25,6 +28,8 @@ import (
 )
 
 var mfaNow = time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+
+var mfaTestSecret = []byte("twenty byte secret!!")
 
 type mfaRig struct {
 	repo *adapters.MfaRepositoryPG
@@ -34,17 +39,36 @@ type mfaRig struct {
 func newMfaRig(t *testing.T) mfaRig {
 	t.Helper()
 	pool := repoFixture(t)
-	box := mfaBox(t, mfaKey(t, "k1", 7))
-	return mfaRig{repo: adapters.NewMfaRepositoryPG(pool, pg.NewTransactor(pool), box), box: box}
+	return mfaRig{repo: adapters.NewMfaRepositoryPG(pool, pg.NewTransactor(pool)), box: mfaBox(t, mfaKey(t, "k1", 7))}
 }
 
+// enrol is a pending factor of a sign-in challenge (not yet stored).
 func (r mfaRig) enrol(t *testing.T, personID string) *mfa.Factor {
 	t.Helper()
-	f, err := mfa.NewFactor(ids.NewV7().String(), personID, "jti-"+ids.NewV7().String(), []byte("twenty byte secret!!"), mfaNow)
+	f, err := mfa.NewFactor(ids.NewV7().String(), personID, "jti-"+ids.NewV7().String(), mfaTestSecret, r.box, mfaNow)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// confirmed is a factor confirmed with the code of mfaNow (not yet stored).
+func (r mfaRig) confirmed(t *testing.T, personID string) *mfa.Factor {
+	t.Helper()
+	f := r.enrol(t, personID)
+	if err := f.Confirm(mfaCodeAt(t, mfaNow), r.box, mfaNow); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func mfaCodeAt(t *testing.T, at time.Time) string {
+	t.Helper()
+	code, err := totp.GenerateCodeCustom(mfa.EncodeSecret(mfaTestSecret), at, totp.ValidateOpts{Period: 30, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code
 }
 
 func mfaPerson(t *testing.T) string {
@@ -57,26 +81,40 @@ func mfaPerson(t *testing.T) string {
 	return p.ID().String()
 }
 
-// SQL-contract: uq_mfa_factors_live_person holds one live factor per person; a revoked one frees the
-// slot and stays; the live factor reads back with its challenge and its secret opened.
-func TestMfaRepositoryPG_OneLiveFactorPerPerson(t *testing.T) {
+// SQL-contract: a person holds at most one pending and one live factor (uq_mfa_factors_pending_person,
+// uq_mfa_factors_live_person, review sec2 I-1): a pending enrolment never reads as live, and the live
+// one stays live beside it until the confirmation; a revoked one frees its slot and stays.
+func TestMfaRepositoryPG_OnePendingAndOneLiveFactorPerPerson(t *testing.T) {
 	r := newMfaRig(t)
 	person := mfaPerson(t)
-	first := r.enrol(t, person)
-	if err := r.repo.Add(t.Context(), first); err != nil {
-		t.Fatalf("Add: %v", err)
+	held := r.confirmed(t, person)
+	if err := r.repo.Add(t.Context(), held); err != nil {
+		t.Fatalf("Add live: %v", err)
 	}
-	if err := r.repo.Add(t.Context(), r.enrol(t, person)); !errors.Is(err, mfa.ErrLiveFactorExists) {
+	if err := r.repo.Add(t.Context(), r.confirmed(t, person)); !errors.Is(err, mfa.ErrLiveFactorExists) {
 		t.Fatalf("a second live factor: %v, want ErrLiveFactorExists", err)
 	}
-	got, err := r.repo.GetForChallenge(t.Context(), person, first.EnrolmentChallengeID())
-	if err != nil || got.ID() != first.ID() || !bytes.Equal(got.Secret(), first.Secret()) {
-		t.Fatalf("GetForChallenge = %v, %v; want the first factor with its secret", got, err)
+	pending := r.enrol(t, person)
+	if err := r.repo.Add(t.Context(), pending); err != nil {
+		t.Fatalf("Add pending beside the live one: %v", err)
 	}
-	if _, err := r.repo.GetForChallenge(t.Context(), person, "another challenge"); !errors.Is(err, mfa.ErrFactorNotFound) {
-		t.Fatalf("another challenge: %v, want ErrFactorNotFound", err)
+	if err := r.repo.Add(t.Context(), r.enrol(t, person)); !errors.Is(err, mfa.ErrPendingFactorExists) {
+		t.Fatalf("a second pending factor: %v, want ErrPendingFactorExists", err)
 	}
-	if err := r.repo.UpdateByID(t.Context(), first.ID(), func(f *mfa.Factor) (bool, error) {
+	if live, err := r.repo.GetLive(t.Context(), person); err != nil || live.ID() != held.ID() {
+		t.Fatalf("GetLive = %v, %v; want the held factor, never the pending one", live, err)
+	}
+	got, err := r.repo.GetForChallenge(t.Context(), person, pending.EnrolmentChallengeID())
+	if err != nil || got.ID() != pending.ID() {
+		t.Fatalf("GetForChallenge = %v, %v; want the pending factor", got, err)
+	}
+	if opened, err := got.OpenSecret(r.box); err != nil || !bytes.Equal(opened, mfaTestSecret) {
+		t.Fatalf("the reloaded secret opens to %q, %v", opened, err)
+	}
+	if _, err := r.repo.GetForChallenge(t.Context(), person, held.EnrolmentChallengeID()); !errors.Is(err, mfa.ErrFactorNotFound) {
+		t.Fatalf("a confirmed factor by its challenge: %v, want ErrFactorNotFound", err)
+	}
+	if err := r.repo.UpdateByID(t.Context(), held.ID(), func(f *mfa.Factor) (bool, error) {
 		return true, f.Revoke("lost the phone", person, mfaNow)
 	}); err != nil {
 		t.Fatalf("revoke: %v", err)
@@ -84,23 +122,91 @@ func TestMfaRepositoryPG_OneLiveFactorPerPerson(t *testing.T) {
 	if _, err := r.repo.GetLive(t.Context(), person); !errors.Is(err, mfa.ErrFactorNotFound) {
 		t.Fatalf("GetLive after the revocation: %v, want ErrFactorNotFound", err)
 	}
-	second := r.enrol(t, person)
-	if err := r.repo.Add(t.Context(), second); err != nil {
-		t.Fatalf("a new factor after the revocation: %v", err)
+	if err := r.repo.UpdateByID(t.Context(), pending.ID(), func(f *mfa.Factor) (bool, error) {
+		return true, f.Confirm(mfaCodeAt(t, mfaNow.Add(time.Minute)), r.box, mfaNow.Add(time.Minute))
+	}); err != nil {
+		t.Fatalf("confirm the pending one: %v", err)
 	}
-	if live, err := r.repo.GetLive(t.Context(), person); err != nil || live.ID() != second.ID() {
-		t.Fatalf("GetLive = %v, %v; want the second factor", live, err)
+	if live, err := r.repo.GetLive(t.Context(), person); err != nil || live.ID() != pending.ID() {
+		t.Fatalf("GetLive = %v, %v; want the newly confirmed factor", live, err)
 	}
 	if err := r.repo.UpdateByID(t.Context(), ids.NewV7().String(), func(*mfa.Factor) (bool, error) { return true, nil }); !errors.Is(err, mfa.ErrFactorNotFound) {
 		t.Fatalf("UpdateByID of a missing factor: %v, want ErrFactorNotFound", err)
 	}
 
 	var stored []byte
-	if err := repoFixture(t).QueryRow(t.Context(), `SELECT secret_ciphertext FROM identity.mfa_factors WHERE id = $1`, second.ID()).Scan(&stored); err != nil {
+	if err := repoFixture(t).QueryRow(t.Context(), `SELECT secret_ciphertext FROM identity.mfa_factors WHERE id = $1`, pending.ID()).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(stored, second.Secret()) {
+	if bytes.Contains(stored, mfaTestSecret) {
 		t.Fatal("the TOTP secret is stored in plain")
+	}
+}
+
+// SQL-contract: a TOTP step is spent once across reloads and repository instances (review sec1,
+// persisted replay): the confirmation's step is refused after a reload, and of two instances
+// verifying the next step at once exactly one wins.
+func TestMfaRepositoryPG_TotpStepSpentOnceAcrossInstances(t *testing.T) {
+	r := newMfaRig(t)
+	other := adapters.NewMfaRepositoryPG(repoFixture(t), pg.NewTransactor(repoFixture(t)))
+	person := mfaPerson(t)
+	f := r.confirmed(t, person)
+	if err := r.repo.Add(t.Context(), f); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	replay := mfaCodeAt(t, mfaNow)
+	if err := other.UpdateByID(t.Context(), f.ID(), func(f *mfa.Factor) (bool, error) {
+		return true, f.Verify(replay, r.box, mfaNow.Add(5*time.Second))
+	}); !errors.Is(err, mfa.ErrCodeInvalid) {
+		t.Fatalf("the confirmation's code again on another instance: %v, want refused", err)
+	}
+	next := mfaNow.Add(30 * time.Second)
+	code := mfaCodeAt(t, next)
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, repo := range []*adapters.MfaRepositoryPG{r.repo, other} {
+		wg.Go(func() {
+			errs[i] = repo.UpdateByID(t.Context(), f.ID(), func(f *mfa.Factor) (bool, error) {
+				return true, f.Verify(code, r.box, next)
+			})
+		})
+	}
+	wg.Wait()
+	if (errs[0] == nil) == (errs[1] == nil) {
+		t.Fatalf("two instances verifying one step: %v; want exactly one accepted", errs)
+	}
+}
+
+// SQL-contract: a sign-in challenge's code attempts and its single use live on its row
+// (identity.mfa_challenges, review sec2 M-1), shared by every instance.
+func TestMfaChallengeStrikesPG_CountsAndSpendsOnceAcrossInstances(t *testing.T) {
+	pool := repoFixture(t)
+	a, b := adapters.NewMfaChallengeStrikesPG(pool, pg.NewTransactor(pool)), adapters.NewMfaChallengeStrikesPG(pool, pg.NewTransactor(pool))
+	person, jti := mfaPerson(t), "jti-"+ids.NewV7().String()
+	exp := mfaNow.Add(5 * time.Minute)
+	for i, s := range []*adapters.MfaChallengeStrikesPG{a, b, a} {
+		n, spent, err := s.Strike(t.Context(), jti, person, exp)
+		if err != nil || spent || n != i+1 {
+			t.Fatalf("strike %d = %d, %v, %v; want %d, unspent", i+1, n, spent, err, i+1)
+		}
+	}
+	oks := make([]bool, 2)
+	var wg sync.WaitGroup
+	for i, s := range []*adapters.MfaChallengeStrikesPG{a, b} {
+		wg.Go(func() {
+			var err error
+			oks[i], err = s.Spend(t.Context(), jti, mfaNow)
+			if err != nil {
+				t.Errorf("spend: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	if oks[0] == oks[1] {
+		t.Fatalf("two spends of one challenge: %v; want exactly one", oks)
+	}
+	if _, spent, err := b.Strike(t.Context(), jti, person, exp); err != nil || !spent {
+		t.Fatalf("a strike after the spend: spent %v, %v; want spent", spent, err)
 	}
 }
 
@@ -109,7 +215,7 @@ func TestMfaRepositoryPG_OneLiveFactorPerPerson(t *testing.T) {
 func TestMfaRepositoryPG_RecoveryCodeUsedOnce(t *testing.T) {
 	r := newMfaRig(t)
 	person := mfaPerson(t)
-	f := r.enrol(t, person)
+	f := r.confirmed(t, person)
 	plain, keyID, hashed, err := mfa.NewRecoveryCodes(rand.Reader, r.box)
 	if err != nil {
 		t.Fatal(err)

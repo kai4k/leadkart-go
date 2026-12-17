@@ -159,13 +159,11 @@ func TestE2E_Refresh_CarriesStepUp(t *testing.T) {
 }
 
 func TestE2E_MeMfaEnrolmentConfirmation_AnswersCodesAndNoToken(t *testing.T) {
-	f, _ := mfaFixture(t, config.StaffMfaOptional)
-	staff := f.registerStaff(t, false)
-	r := f.loginRaw(t, staff.email, staff.password)
-	f.wantStatus(t, "an unenrolled staff sign-in", r, http.StatusOK)
-	access := decodeInto[ports.LoginResponse](t, r.body).AccessToken
+	f, _ := mfaFixture(t, config.StaffMfaRequired)
+	_, session, held := f.enrolledStaff(t)
+	access := f.stepUp(t, session.AccessToken, held)
 	en := f.authedJSON(t, http.MethodPost, "/api/v1/auth/me/mfa/enrolment", access, nil)
-	f.wantStatus(t, "self enrolment", en, http.StatusOK)
+	f.wantStatus(t, "self enrolment (replacing the held factor)", en, http.StatusOK)
 	secret := decodeInto[ports.MfaSecretResponse](t, en.body).Secret
 	c := f.authedJSON(t, http.MethodPost, "/api/v1/auth/me/mfa/enrolment/confirmation", access,
 		ports.MfaCodeOnlyRequest{Code: totpAt(t, secret, time.Now())})
@@ -185,9 +183,26 @@ func TestE2E_MeMfaEnrolmentConfirmation_AnswersCodesAndNoToken(t *testing.T) {
 		t.Fatalf("%d recovery codes, want 10", len(codes))
 	}
 	st := f.authedJSON(t, http.MethodGet, "/api/v1/auth/me/mfa", access, nil)
-	f.wantStatus(t, "mfa status", st, http.StatusOK)
-	if v := decodeInto[ports.MeMfaResponse](t, st.body); !v.Enrolled || v.Required || v.RecoveryCodesLeft != 10 || v.ConfirmedAt == nil {
+	f.wantStatus(t, "mfa status (this session is kept)", st, http.StatusOK)
+	if v := decodeInto[ports.MeMfaResponse](t, st.body); !v.Enrolled || !v.Required || v.RecoveryCodesLeft != 10 || v.ConfirmedAt == nil {
 		t.Fatalf("status %+v, want enrolled with ten codes", v)
+	}
+}
+
+// Review sec2 I-2: self enrolment is offered only to staff replacing a factor they hold; nothing in
+// optional mode enrols an unenrolled person, and a company member is never offered it.
+func TestE2E_MeMfaEnrolment_NotOfferedWithoutAHeldFactor(t *testing.T) {
+	f, _ := mfaFixture(t, config.StaffMfaOptional)
+	staff := f.registerStaff(t, false)
+	r := f.loginRaw(t, staff.email, staff.password)
+	f.wantStatus(t, "an unenrolled staff sign-in", r, http.StatusOK)
+	access := decodeInto[ports.LoginResponse](t, r.body).AccessToken
+	if en := f.authedJSON(t, http.MethodPost, "/api/v1/auth/me/mfa/enrolment", access, nil); en.status != http.StatusForbidden || errCodeOf(en) != ports.ErrCodeMfaNotOffered {
+		t.Fatalf("an unenrolled staff self enrolment: %d %s, want 403 mfa_not_offered", en.status, en.body)
+	}
+	co := f.registerAndLogin(t, "selfenrolco")
+	if en := f.authedJSON(t, http.MethodPost, "/api/v1/auth/me/mfa/enrolment", co.AccessToken, nil); en.status != http.StatusForbidden || errCodeOf(en) != ports.ErrCodeMfaNotOffered {
+		t.Fatalf("a company member's self enrolment: %d %s, want 403 mfa_not_offered", en.status, en.body)
 	}
 }
 
@@ -243,13 +258,13 @@ func TestE2E_Capabilities_ReportMfa(t *testing.T) {
 	}
 }
 
-// resetOperator is a super user holding the staff person permissions (a staff target's factor is a
-// super user's to reset).
+// resetOperator is a super user holding the staff person permissions, stepped up just now (a staff
+// target's factor is a super user's to reset, after a step-up in the last five minutes).
 func resetOperator(t *testing.T, f e2eFixture) (string, string) {
 	t.Helper()
 	p := permission.IdentityPermissions
 	id := ids.NewV7().String()
-	return id, mintOperatorJWTExact(t, f, id, []string{p.Platform.UsersManage, p.Platform.UsersView}, true)
+	return id, mintOperatorJWTSteppedUp(t, f, id, []string{p.Platform.UsersManage, p.Platform.UsersView}, true, time.Now())
 }
 
 func TestE2E_MfaReset_EndsSessionsAndForcesEnrolment(t *testing.T) {

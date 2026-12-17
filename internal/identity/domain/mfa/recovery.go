@@ -43,6 +43,20 @@ func (c RecoveryCode) UsedAt() time.Time { return c.usedAt }
 // RevokedAt is when its set was replaced or its factor revoked, zero while live.
 func (c RecoveryCode) RevokedAt() time.Time { return c.revokedAt }
 
+// String names the code's key and state, never its HMAC.
+func (c RecoveryCode) String() string {
+	return fmt.Sprintf("mfa.RecoveryCode{key:%s live:%t hmac:[REDACTED]}", c.keyID, c.IsLive())
+}
+
+// GoString is [RecoveryCode.String].
+func (c RecoveryCode) GoString() string { return c.String() }
+
+// Format prints [RecoveryCode.String] for every verb.
+func (c RecoveryCode) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, c.String()) }
+
+// MarshalText is the code in a log line or a JSON body, without its HMAC (see [Factor.MarshalText]).
+func (c RecoveryCode) MarshalText() ([]byte, error) { return []byte(c.String()), nil }
+
 // IsLive reports whether it is neither used nor revoked.
 func (c RecoveryCode) IsLive() bool { return c.usedAt.IsZero() && c.revokedAt.IsZero() }
 

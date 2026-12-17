@@ -49,3 +49,39 @@ func TestMfaNotices_ResetAndRecoveryCodeUsed(t *testing.T) {
 	require.NoError(t, sub.HandleReset(t.Context(), nobody))
 	require.Len(t, noticesFor(t, repo, tenantID, member), 2)
 }
+
+// Review sec2 I-3, M-10: a second-factor lock after a right password, a factor replaced from Security
+// and new recovery codes each tell the person once; an enrolment at sign-in tells nobody (the person
+// is there doing it).
+func TestMfaNotices_LockoutReplacementAndNewCodes(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	create := command.NewCreateNotificationHandler(repo, func() time.Time { return alertNow }, func() notification.ID { return notification.ID(ids.NewV7().String()) })
+	sub := subscribers.NewMfaNoticesSubscriber(create, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	tenantID, member, person := uuid.New(), uuid.New(), uuid.New()
+	at := alertNow.Add(-time.Minute)
+	lock := &identityevents.MfaCodeLockoutV1{PersonID: person, FactorID: uuid.New(), LockedUntil: at.Add(30 * time.Minute), Streak: 2,
+		NotifyTenantID: tenantID.String(), NotifyMembershipID: member.String(), OccurredAtUTC: at}
+	replaced := &identityevents.MfaEnrolledV1{PersonID: person, FactorID: uuid.New(),
+		NotifyTenantID: tenantID.String(), NotifyMembershipID: member.String(), OccurredAtUTC: at}
+	codes := &identityevents.MfaRecoveryCodesRegeneratedV1{PersonID: person, FactorID: uuid.New(),
+		NotifyTenantID: tenantID.String(), NotifyMembershipID: member.String(), OccurredAtUTC: at}
+	atSignIn := &identityevents.MfaEnrolledV1{PersonID: person, FactorID: uuid.New(), AtSignIn: true,
+		NotifyTenantID: tenantID.String(), NotifyMembershipID: member.String(), OccurredAtUTC: at.Add(time.Second)}
+	for range 2 {
+		require.NoError(t, sub.HandleCodeLockout(t.Context(), lock))
+		require.NoError(t, sub.HandleEnrolled(t.Context(), replaced))
+		require.NoError(t, sub.HandleRecoveryCodesRegenerated(t.Context(), codes))
+		require.NoError(t, sub.HandleEnrolled(t.Context(), atSignIn))
+	}
+	got := noticesFor(t, repo, tenantID, member)
+	require.Len(t, got, 3)
+	byType := map[string]*notification.Notification{}
+	for _, n := range got {
+		require.Equal(t, notification.CategoryAccountSecurity, n.Category())
+		byType[n.SourceEntityType()] = n
+	}
+	require.Contains(t, byType[subscribers.SourceMfaCodeLockout].Body(), "password")
+	require.Contains(t, byType[subscribers.SourceMfaReplaced].Body(), "authenticator")
+	require.Contains(t, byType[subscribers.SourceMfaRecoveryCodesRegenerated].Body(), "recovery codes")
+}

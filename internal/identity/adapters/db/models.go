@@ -416,7 +416,16 @@ type IdentityMembershipPermissionOverride struct {
 	ExpiresAt pgtype.Timestamptz
 }
 
-// A person's TOTP second factor; the secret sealed (AES-256-GCM, key_id). One live factor per person; revoked, never deleted. Platform scope only.
+// A sign-in challenge's code attempts (shared by every replica) and its single use. Kept, never deleted. Platform scope only.
+type IdentityMfaChallenge struct {
+	Jti       string
+	PersonID  pgtype.UUID
+	ExpiresAt pgtype.Timestamptz
+	Strikes   int32
+	SpentAt   pgtype.Timestamptz
+}
+
+// A person's TOTP second factor; the secret sealed (AES-256-GCM, key_id, bound to the factor and person). One live (confirmed) and one pending factor per person; revoked, never deleted. Platform scope only.
 type IdentityMfaFactor struct {
 	ID                   pgtype.UUID
 	PersonID             pgtype.UUID
@@ -430,6 +439,7 @@ type IdentityMfaFactor struct {
 	RevokedAt            pgtype.Timestamptz
 	RevokeReason         string
 	RevokedByPersonID    pgtype.UUID
+	CodeLockStreak       int32
 }
 
 // A factor's single-use recovery codes, only as HMAC-SHA256 under the MFA key key_id. Spent or replaced once, never deleted.

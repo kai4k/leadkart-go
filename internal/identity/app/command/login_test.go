@@ -344,6 +344,8 @@ type wiredLoginRig struct {
 	roles       *roletest.FakeRepository
 	logins      *logintest.FakeRepository
 	issuer      *jwt.Issuer
+	// clock is the rig's time (testNow until a test moves it).
+	clock *time.Time
 }
 
 // newLoginRig wires a full LoginHandler over per-aggregate fakes + a
@@ -357,7 +359,9 @@ func newLoginRig(t *testing.T) wiredLoginRig {
 		t.Fatalf("dummyHash: %v", err)
 	}
 
-	now := func() time.Time { return testNow }
+	clock := new(time.Time)
+	*clock = testNow
+	now := func() time.Time { return *clock }
 	issuer, err := jwt.NewIssuer(loginTestSigningKey, nil, now)
 	if err != nil {
 		t.Fatalf("jwt.NewIssuer: %v", err)
@@ -388,7 +392,7 @@ func newLoginRig(t *testing.T) wiredLoginRig {
 	)
 	return wiredLoginRig{
 		handler: h, router: router, families: families, tenants: tenants,
-		persons: persons, memberships: memberships, roles: roles, logins: logins, issuer: issuer,
+		persons: persons, memberships: memberships, roles: roles, logins: logins, issuer: issuer, clock: clock,
 	}
 }
 

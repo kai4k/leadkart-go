@@ -14,10 +14,11 @@ import (
 const addMfaFactor = `-- name: AddMfaFactor :exec
 INSERT INTO identity.mfa_factors
     (id, person_id, kind, secret_ciphertext, key_id, enrolment_challenge_id, created_at, confirmed_at,
-     last_used_step, revoked_at, revoke_reason, revoked_by_person_id)
+     last_used_step, revoked_at, revoke_reason, revoked_by_person_id, code_lock_streak)
 VALUES ($1, $2, 'totp', $3, $4,
         $5, $6, $7,
-        $8, $9, $10, $11)
+        $8, $9, $10, $11,
+        $12)
 `
 
 type AddMfaFactorParams struct {
@@ -32,6 +33,7 @@ type AddMfaFactorParams struct {
 	RevokedAt            pgtype.Timestamptz
 	RevokeReason         string
 	RevokedByPersonID    pgtype.UUID
+	CodeLockStreak       int32
 }
 
 // MFA factors (production lane Task 13): every statement runs under the platform scope
@@ -49,6 +51,7 @@ func (q *Queries) AddMfaFactor(ctx context.Context, arg AddMfaFactorParams) erro
 		arg.RevokedAt,
 		arg.RevokeReason,
 		arg.RevokedByPersonID,
+		arg.CodeLockStreak,
 	)
 	return err
 }
@@ -78,6 +81,73 @@ func (q *Queries) AddMfaRecoveryCode(ctx context.Context, arg AddMfaRecoveryCode
 		arg.RevokedAt,
 	)
 	return err
+}
+
+const countLiveMfaRecoveryCodesByKey = `-- name: CountLiveMfaRecoveryCodesByKey :many
+SELECT key_id, count(*)::bigint AS codes
+FROM   identity.mfa_recovery_codes
+WHERE  used_at IS NULL
+  AND  revoked_at IS NULL
+GROUP  BY key_id
+`
+
+type CountLiveMfaRecoveryCodesByKeyRow struct {
+	KeyID string
+	Codes int64
+}
+
+// How many live recovery codes each key's HMAC answers for (cmd/mfa-keys status).
+func (q *Queries) CountLiveMfaRecoveryCodesByKey(ctx context.Context) ([]CountLiveMfaRecoveryCodesByKeyRow, error) {
+	rows, err := q.db.Query(ctx, countLiveMfaRecoveryCodesByKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountLiveMfaRecoveryCodesByKeyRow
+	for rows.Next() {
+		var i CountLiveMfaRecoveryCodesByKeyRow
+		if err := rows.Scan(&i.KeyID, &i.Codes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countUnrevokedMfaFactorsByKey = `-- name: CountUnrevokedMfaFactorsByKey :many
+SELECT key_id, count(*)::bigint AS factors
+FROM   identity.mfa_factors
+WHERE  revoked_at IS NULL
+GROUP  BY key_id
+`
+
+type CountUnrevokedMfaFactorsByKeyRow struct {
+	KeyID   string
+	Factors int64
+}
+
+// How many unrevoked factors each key seals (cmd/mfa-keys status).
+func (q *Queries) CountUnrevokedMfaFactorsByKey(ctx context.Context) ([]CountUnrevokedMfaFactorsByKeyRow, error) {
+	rows, err := q.db.Query(ctx, countUnrevokedMfaFactorsByKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountUnrevokedMfaFactorsByKeyRow
+	for rows.Next() {
+		var i CountUnrevokedMfaFactorsByKeyRow
+		if err := rows.Scan(&i.KeyID, &i.Factors); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const endMfaRecoveryCode = `-- name: EndMfaRecoveryCode :execrows
@@ -112,10 +182,11 @@ func (q *Queries) EndMfaRecoveryCode(ctx context.Context, arg EndMfaRecoveryCode
 
 const getLiveMfaFactorByPerson = `-- name: GetLiveMfaFactorByPerson :one
 SELECT id, person_id, secret_ciphertext, key_id, enrolment_challenge_id, created_at, confirmed_at,
-       last_used_step, revoked_at, revoke_reason, revoked_by_person_id
+       last_used_step, revoked_at, revoke_reason, revoked_by_person_id, code_lock_streak
 FROM   identity.mfa_factors
 WHERE  person_id = $1
   AND  revoked_at IS NULL
+  AND  confirmed_at IS NOT NULL
 `
 
 type GetLiveMfaFactorByPersonRow struct {
@@ -130,8 +201,10 @@ type GetLiveMfaFactorByPersonRow struct {
 	RevokedAt            pgtype.Timestamptz
 	RevokeReason         string
 	RevokedByPersonID    pgtype.UUID
+	CodeLockStreak       int32
 }
 
+// The person's live factor: confirmed and unrevoked (uq_mfa_factors_live_person).
 func (q *Queries) GetLiveMfaFactorByPerson(ctx context.Context, personID pgtype.UUID) (GetLiveMfaFactorByPersonRow, error) {
 	row := q.db.QueryRow(ctx, getLiveMfaFactorByPerson, personID)
 	var i GetLiveMfaFactorByPersonRow
@@ -147,13 +220,14 @@ func (q *Queries) GetLiveMfaFactorByPerson(ctx context.Context, personID pgtype.
 		&i.RevokedAt,
 		&i.RevokeReason,
 		&i.RevokedByPersonID,
+		&i.CodeLockStreak,
 	)
 	return i, err
 }
 
 const getMfaFactorForUpdate = `-- name: GetMfaFactorForUpdate :one
 SELECT id, person_id, secret_ciphertext, key_id, enrolment_challenge_id, created_at, confirmed_at,
-       last_used_step, revoked_at, revoke_reason, revoked_by_person_id
+       last_used_step, revoked_at, revoke_reason, revoked_by_person_id, code_lock_streak
 FROM   identity.mfa_factors
 WHERE  id = $1
 FOR UPDATE
@@ -171,6 +245,7 @@ type GetMfaFactorForUpdateRow struct {
 	RevokedAt            pgtype.Timestamptz
 	RevokeReason         string
 	RevokedByPersonID    pgtype.UUID
+	CodeLockStreak       int32
 }
 
 // The factor under a row lock: a code is used once and a step accepted once across replicas.
@@ -189,6 +264,52 @@ func (q *Queries) GetMfaFactorForUpdate(ctx context.Context, id pgtype.UUID) (Ge
 		&i.RevokedAt,
 		&i.RevokeReason,
 		&i.RevokedByPersonID,
+		&i.CodeLockStreak,
+	)
+	return i, err
+}
+
+const getPendingMfaFactorByPerson = `-- name: GetPendingMfaFactorByPerson :one
+SELECT id, person_id, secret_ciphertext, key_id, enrolment_challenge_id, created_at, confirmed_at,
+       last_used_step, revoked_at, revoke_reason, revoked_by_person_id, code_lock_streak
+FROM   identity.mfa_factors
+WHERE  person_id = $1
+  AND  revoked_at IS NULL
+  AND  confirmed_at IS NULL
+`
+
+type GetPendingMfaFactorByPersonRow struct {
+	ID                   pgtype.UUID
+	PersonID             pgtype.UUID
+	SecretCiphertext     []byte
+	KeyID                string
+	EnrolmentChallengeID *string
+	CreatedAt            pgtype.Timestamptz
+	ConfirmedAt          pgtype.Timestamptz
+	LastUsedStep         *int64
+	RevokedAt            pgtype.Timestamptz
+	RevokeReason         string
+	RevokedByPersonID    pgtype.UUID
+	CodeLockStreak       int32
+}
+
+// The person's pending factor: unconfirmed and unrevoked (uq_mfa_factors_pending_person).
+func (q *Queries) GetPendingMfaFactorByPerson(ctx context.Context, personID pgtype.UUID) (GetPendingMfaFactorByPersonRow, error) {
+	row := q.db.QueryRow(ctx, getPendingMfaFactorByPerson, personID)
+	var i GetPendingMfaFactorByPersonRow
+	err := row.Scan(
+		&i.ID,
+		&i.PersonID,
+		&i.SecretCiphertext,
+		&i.KeyID,
+		&i.EnrolmentChallengeID,
+		&i.CreatedAt,
+		&i.ConfirmedAt,
+		&i.LastUsedStep,
+		&i.RevokedAt,
+		&i.RevokeReason,
+		&i.RevokedByPersonID,
+		&i.CodeLockStreak,
 	)
 	return i, err
 }
@@ -227,30 +348,114 @@ func (q *Queries) ListLiveMfaRecoveryCodes(ctx context.Context, factorID pgtype.
 	return items, nil
 }
 
+const listMfaFactorIDsSealedOutside = `-- name: ListMfaFactorIDsSealedOutside :many
+SELECT id
+FROM   identity.mfa_factors
+WHERE  revoked_at IS NULL
+  AND  key_id <> $1
+`
+
+// The unrevoked factors (live or pending) whose secret another key than front sealed: what
+// cmd/mfa-keys reseal moves (review sec1 I2). Rare, operator-run.
+func (q *Queries) ListMfaFactorIDsSealedOutside(ctx context.Context, frontKeyID string) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listMfaFactorIDsSealedOutside, frontKeyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const spendMfaChallenge = `-- name: SpendMfaChallenge :execrows
+UPDATE identity.mfa_challenges
+SET    spent_at = $1
+WHERE  jti = $2
+  AND  spent_at IS NULL
+`
+
+type SpendMfaChallengeParams struct {
+	SpentAt pgtype.Timestamptz
+	Jti     string
+}
+
+// The challenge used, once (review sec2 M-8): a challenge spent already matches no row.
+func (q *Queries) SpendMfaChallenge(ctx context.Context, arg SpendMfaChallengeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, spendMfaChallenge, arg.SpentAt, arg.Jti)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const strikeMfaChallenge = `-- name: StrikeMfaChallenge :one
+INSERT INTO identity.mfa_challenges (jti, person_id, expires_at, strikes)
+VALUES ($1, $2, $3, 1)
+ON CONFLICT (jti) DO UPDATE SET strikes = identity.mfa_challenges.strikes + 1
+RETURNING strikes, (spent_at IS NOT NULL)::boolean AS spent
+`
+
+type StrikeMfaChallengeParams struct {
+	Jti       string
+	PersonID  pgtype.UUID
+	ExpiresAt pgtype.Timestamptz
+}
+
+type StrikeMfaChallengeRow struct {
+	Strikes int32
+	Spent   bool
+}
+
+// One code attempt of a sign-in challenge, counted on its row in one atomic statement every replica
+// shares (review sec2 M-1); answers the count after it and whether the challenge was spent.
+func (q *Queries) StrikeMfaChallenge(ctx context.Context, arg StrikeMfaChallengeParams) (StrikeMfaChallengeRow, error) {
+	row := q.db.QueryRow(ctx, strikeMfaChallenge, arg.Jti, arg.PersonID, arg.ExpiresAt)
+	var i StrikeMfaChallengeRow
+	err := row.Scan(&i.Strikes, &i.Spent)
+	return i, err
+}
+
 const updateMfaFactor = `-- name: UpdateMfaFactor :execrows
 UPDATE identity.mfa_factors
-SET    confirmed_at = $1, last_used_step = $2,
-       revoked_at = $3, revoke_reason = $4,
-       revoked_by_person_id = $5
-WHERE  id = $6
+SET    secret_ciphertext = $1, key_id = $2,
+       confirmed_at = $3, last_used_step = $4,
+       revoked_at = $5, revoke_reason = $6,
+       revoked_by_person_id = $7, code_lock_streak = $8
+WHERE  id = $9
 `
 
 type UpdateMfaFactorParams struct {
+	SecretCiphertext  []byte
+	KeyID             string
 	ConfirmedAt       pgtype.Timestamptz
 	LastUsedStep      *int64
 	RevokedAt         pgtype.Timestamptz
 	RevokeReason      string
 	RevokedByPersonID pgtype.UUID
+	CodeLockStreak    int32
 	ID                pgtype.UUID
 }
 
 func (q *Queries) UpdateMfaFactor(ctx context.Context, arg UpdateMfaFactorParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateMfaFactor,
+		arg.SecretCiphertext,
+		arg.KeyID,
 		arg.ConfirmedAt,
 		arg.LastUsedStep,
 		arg.RevokedAt,
 		arg.RevokeReason,
 		arg.RevokedByPersonID,
+		arg.CodeLockStreak,
 		arg.ID,
 	)
 	if err != nil {

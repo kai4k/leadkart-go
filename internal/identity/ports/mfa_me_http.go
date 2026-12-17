@@ -32,7 +32,7 @@ func signedInSession(w http.ResponseWriter, r *http.Request) (command.SignedInSe
 	}
 	return command.SignedInSession{
 		PersonID: person.ID(c.Subject), LoginID: membership.ID(c.MembershipID),
-		FamilyID: refreshtoken.FamilyID(c.FamilyID), StepUpAt: c.StepUpTime(),
+		FamilyID: refreshtoken.FamilyID(c.FamilyID), StepUpAt: c.StepUpTime(), Platform: c.IsPlatform,
 	}, true
 }
 
@@ -98,6 +98,7 @@ func handleStepUp(log *slog.Logger, a app.Application) http.Handler {
 		if answerSignedIn(w, r, log, "step-up", err) {
 			return
 		}
+		noStore(w)
 		httpanswer.WriteJSON(w, http.StatusOK, StepUpResponse{
 			AccessToken: out.AccessToken, AccessTokenExpiresAt: out.ExpiresAt.UTC(), TokenType: "Bearer",
 		})
@@ -136,6 +137,7 @@ func handleMeMfaEnrolment(log *slog.Logger, a app.Application) http.Handler {
 		if answerSignedIn(w, r, log, "mfa self enrolment", err) {
 			return
 		}
+		noStore(w)
 		httpanswer.WriteJSON(w, http.StatusOK, MfaSecretResponse{Secret: out.Secret, OTPAuthURI: out.OTPAuthURI})
 	})
 }
@@ -180,7 +182,7 @@ func handleMfaRecoveryCodes(log *slog.Logger, a app.Application) http.Handler {
 
 // writeRecoveryCodes answers codes shown once: never stored by a cache on the way.
 func writeRecoveryCodes(w http.ResponseWriter, codes command.RecoveryCodes) {
-	w.Header().Set("Cache-Control", "no-store")
+	noStore(w)
 	httpanswer.WriteJSON(w, http.StatusOK, RecoveryCodesResponse{RecoveryCodes: codes})
 }
 
@@ -199,12 +201,15 @@ func handlePlatformMfaReset(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err := a.Commands.MfaReset.Handle(r.Context(), command.MfaResetCommand{
-			PersonID: pid, Reason: req.Reason, Actor: authn.AuthorityFrom(r.Context()),
+			PersonID: pid, Reason: req.Reason, Actor: authn.AuthorityFrom(r.Context()), StepUpAt: stepUpAtOf(r),
 		})
 		switch {
 		case errors.Is(err, command.ErrMfaResetReason):
 			httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed,
 				map[string][]string{"reason": {FieldCodeLength}})
+			return
+		case errors.Is(err, command.ErrStepUpRequired):
+			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeStepUpRequired, "enter a code from your authenticator app first")
 			return
 		case errors.Is(err, command.ErrMfaNotEnrolled):
 			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeMfaNotEnrolled, "this person has no second factor to reset")
@@ -223,4 +228,14 @@ func timeOrNil(t time.Time) *time.Time {
 	}
 	u := t.UTC()
 	return &u
+}
+
+// stepUpAtOf is the caller's last step-up from its token (zero when none): an operator's reset of
+// someone's factor needs one in the last five minutes (review sec2 minor).
+func stepUpAtOf(r *http.Request) time.Time {
+	c, ok := authn.ClaimsFromContext(r.Context())
+	if !ok {
+		return time.Time{}
+	}
+	return c.StepUpTime()
 }

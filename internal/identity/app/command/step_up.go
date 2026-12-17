@@ -30,17 +30,26 @@ var ErrStepUpRequired = errors.New("mfa: a recent step-up is required")
 
 // SignedInSession is the caller of a signed-in second-factor route, read from the verified access
 // token: the person, the login the session signed in with (its membership id), the session and its
-// last step-up.
+// last step-up, and whether it is a staff member's.
 type SignedInSession struct {
 	PersonID person.ID
 	LoginID  membership.ID
 	FamilyID refreshtoken.FamilyID
 	StepUpAt time.Time
+	// Platform is a session of the platform company: a staff member's (self enrolment is theirs only).
+	Platform bool
 }
 
 // stepUpFresh reports whether s stepped up in the last [mfa.StepUpFreshFor].
 func (s SignedInSession) stepUpFresh(now time.Time) bool {
 	return mfa.SteppedUpWithin(s.StepUpAt, now, mfa.StepUpFreshFor)
+}
+
+// stepUpProvenWith reports whether s stepped up in the last [mfa.StepUpFreshFor] with factor f: at or
+// after f was confirmed (to the second, as the token carries it), so a step-up made with a factor
+// since replaced does not count (review sec2 I-1).
+func (s SignedInSession) stepUpProvenWith(f *mfa.Factor, now time.Time) bool {
+	return s.stepUpFresh(now) && !s.StepUpAt.Before(f.ConfirmedAt().Truncate(time.Second))
 }
 
 // StepUpGate is the impersonation gate's view of the second factor: who it asks (a person with a
@@ -88,7 +97,8 @@ func (h LoginHandler) confirmedFactor(ctx context.Context, who person.ID) (*mfa.
 // signedInCode runs one code attempt of signed-in session s: the person's MFA budget is spent, the
 // attempt registered on the session's login, then in ONE transaction the person row is held, prove
 // checks the code, the attempt's count is cleared and then runs; the lock outcomes are announced
-// last. A wrong code is [MfaCodeInvalidError] with the tries left (or the lock it set).
+// last. A wrong code is [MfaCodeInvalidError] with the tries left (or the lock it set); a lock it
+// trips doubles per lock in a row and is told to the person (review sec2 I-3).
 func (h LoginHandler) signedInCode(ctx context.Context, s SignedInSession, prove, then func(ctx context.Context, now time.Time) error) error {
 	if h.mfa.Factors == nil {
 		return ErrMfaNotOffered
@@ -97,11 +107,20 @@ func (h LoginHandler) signedInCode(ctx context.Context, s SignedInSession, prove
 		return err
 	}
 	now := h.now()
-	outs, err := h.logins.UpdateByIDsOnFailedLogins(ctx, []membership.ID{s.LoginID}, h.lockout, now)
+	held, err := h.heldFactor(ctx, s.PersonID)
+	if err != nil {
+		return err
+	}
+	outs, err := h.logins.UpdateByIDsOnFailedLogins(ctx, []membership.ID{s.LoginID}, h.codeLockout(held), now)
 	if err != nil {
 		return fmt.Errorf("mfa: register code attempt: %w", err)
 	}
 	err = h.codeInTx(ctx, s, outs, now, prove, then)
+	if err != nil {
+		if lerr := h.tellCodeLock(ctx, held, outs, now); lerr != nil {
+			return lerr
+		}
+	}
 	if aerr := h.announceLocks(ctx, outs, now); aerr != nil {
 		return aerr
 	}
@@ -147,7 +166,7 @@ func (h LoginHandler) codeInTx(ctx context.Context, s SignedInSession, outs map[
 // signedInProof is prove for a code of the confirmed factor f given in session s.
 func (h LoginHandler) signedInProof(f *mfa.Factor, code string, s SignedInSession) func(ctx context.Context, now time.Time) error {
 	return func(ctx context.Context, now time.Time) error {
-		err := h.authenticate(ctx, f.ID(), code, now, s.LoginID)
+		err := h.authenticate(ctx, f.ID(), code, now, s.LoginID, false)
 		if errors.Is(err, ErrMfaChallengeExpired) {
 			return ErrMfaNotOffered // the factor was revoked since it was read
 		}

@@ -37,7 +37,7 @@ func TestRecoveryCodes_UsedOnceWhateverTheCase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := mfa.NewFactor("f", "p", "", []byte("0123456789abcdef"), enrolledAt)
+	f, err := mfa.NewFactor("f", "p", "", []byte("0123456789abcdef"), box, enrolledAt)
 	if err != nil {
 		t.Fatal(err)
 	}

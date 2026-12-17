@@ -50,6 +50,12 @@ const (
 	// sign-in, told to the person (their account page).
 	SourceMfaReset            = "mfa_reset"
 	SourceMfaRecoveryCodeUsed = "mfa_recovery_code_used"
+	// SourceMfaCodeLockout, SourceMfaReplaced and SourceMfaRecoveryCodesRegenerated are the notices of a
+	// second-factor lock after a right password and of the person's own factor changes (review sec2
+	// I-3, M-10).
+	SourceMfaCodeLockout              = "mfa_code_lockout"
+	SourceMfaReplaced                 = "mfa_replaced"
+	SourceMfaRecoveryCodesRegenerated = "mfa_recovery_codes_regenerated"
 )
 
 // SourceTypes is every source type the subscribers write.

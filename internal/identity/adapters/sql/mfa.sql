@@ -3,31 +3,44 @@
 -- (adapters.MfaRepositoryPG). The secret arrives sealed; the clock is the caller's.
 INSERT INTO identity.mfa_factors
     (id, person_id, kind, secret_ciphertext, key_id, enrolment_challenge_id, created_at, confirmed_at,
-     last_used_step, revoked_at, revoke_reason, revoked_by_person_id)
+     last_used_step, revoked_at, revoke_reason, revoked_by_person_id, code_lock_streak)
 VALUES (sqlc.arg(id), sqlc.arg(person_id), 'totp', sqlc.arg(secret_ciphertext), sqlc.arg(key_id),
         sqlc.narg(enrolment_challenge_id), sqlc.arg(created_at), sqlc.narg(confirmed_at),
-        sqlc.narg(last_used_step), sqlc.narg(revoked_at), sqlc.arg(revoke_reason), sqlc.narg(revoked_by_person_id));
+        sqlc.narg(last_used_step), sqlc.narg(revoked_at), sqlc.arg(revoke_reason), sqlc.narg(revoked_by_person_id),
+        sqlc.arg(code_lock_streak));
 
 -- name: GetMfaFactorForUpdate :one
 -- The factor under a row lock: a code is used once and a step accepted once across replicas.
 SELECT id, person_id, secret_ciphertext, key_id, enrolment_challenge_id, created_at, confirmed_at,
-       last_used_step, revoked_at, revoke_reason, revoked_by_person_id
+       last_used_step, revoked_at, revoke_reason, revoked_by_person_id, code_lock_streak
 FROM   identity.mfa_factors
 WHERE  id = sqlc.arg(id)
 FOR UPDATE;
 
 -- name: GetLiveMfaFactorByPerson :one
+-- The person's live factor: confirmed and unrevoked (uq_mfa_factors_live_person).
 SELECT id, person_id, secret_ciphertext, key_id, enrolment_challenge_id, created_at, confirmed_at,
-       last_used_step, revoked_at, revoke_reason, revoked_by_person_id
+       last_used_step, revoked_at, revoke_reason, revoked_by_person_id, code_lock_streak
 FROM   identity.mfa_factors
 WHERE  person_id = sqlc.arg(person_id)
-  AND  revoked_at IS NULL;
+  AND  revoked_at IS NULL
+  AND  confirmed_at IS NOT NULL;
+
+-- name: GetPendingMfaFactorByPerson :one
+-- The person's pending factor: unconfirmed and unrevoked (uq_mfa_factors_pending_person).
+SELECT id, person_id, secret_ciphertext, key_id, enrolment_challenge_id, created_at, confirmed_at,
+       last_used_step, revoked_at, revoke_reason, revoked_by_person_id, code_lock_streak
+FROM   identity.mfa_factors
+WHERE  person_id = sqlc.arg(person_id)
+  AND  revoked_at IS NULL
+  AND  confirmed_at IS NULL;
 
 -- name: UpdateMfaFactor :execrows
 UPDATE identity.mfa_factors
-SET    confirmed_at = sqlc.narg(confirmed_at), last_used_step = sqlc.narg(last_used_step),
+SET    secret_ciphertext = sqlc.arg(secret_ciphertext), key_id = sqlc.arg(key_id),
+       confirmed_at = sqlc.narg(confirmed_at), last_used_step = sqlc.narg(last_used_step),
        revoked_at = sqlc.narg(revoked_at), revoke_reason = sqlc.arg(revoke_reason),
-       revoked_by_person_id = sqlc.narg(revoked_by_person_id)
+       revoked_by_person_id = sqlc.narg(revoked_by_person_id), code_lock_streak = sqlc.arg(code_lock_streak)
 WHERE  id = sqlc.arg(id);
 
 -- name: ListLiveMfaRecoveryCodes :many
@@ -50,3 +63,41 @@ WHERE  factor_id = sqlc.arg(factor_id)
   AND  code_hmac = sqlc.arg(code_hmac)
   AND  used_at IS NULL
   AND  revoked_at IS NULL;
+
+-- name: ListMfaFactorIDsSealedOutside :many
+-- The unrevoked factors (live or pending) whose secret another key than front sealed: what
+-- cmd/mfa-keys reseal moves (review sec1 I2). Rare, operator-run.
+SELECT id
+FROM   identity.mfa_factors
+WHERE  revoked_at IS NULL
+  AND  key_id <> sqlc.arg(front_key_id);
+
+-- name: CountUnrevokedMfaFactorsByKey :many
+-- How many unrevoked factors each key seals (cmd/mfa-keys status).
+SELECT key_id, count(*)::bigint AS factors
+FROM   identity.mfa_factors
+WHERE  revoked_at IS NULL
+GROUP  BY key_id;
+
+-- name: CountLiveMfaRecoveryCodesByKey :many
+-- How many live recovery codes each key's HMAC answers for (cmd/mfa-keys status).
+SELECT key_id, count(*)::bigint AS codes
+FROM   identity.mfa_recovery_codes
+WHERE  used_at IS NULL
+  AND  revoked_at IS NULL
+GROUP  BY key_id;
+
+-- name: StrikeMfaChallenge :one
+-- One code attempt of a sign-in challenge, counted on its row in one atomic statement every replica
+-- shares (review sec2 M-1); answers the count after it and whether the challenge was spent.
+INSERT INTO identity.mfa_challenges (jti, person_id, expires_at, strikes)
+VALUES (sqlc.arg(jti), sqlc.arg(person_id), sqlc.arg(expires_at), 1)
+ON CONFLICT (jti) DO UPDATE SET strikes = identity.mfa_challenges.strikes + 1
+RETURNING strikes, (spent_at IS NOT NULL)::boolean AS spent;
+
+-- name: SpendMfaChallenge :execrows
+-- The challenge used, once (review sec2 M-8): a challenge spent already matches no row.
+UPDATE identity.mfa_challenges
+SET    spent_at = sqlc.arg(spent_at)
+WHERE  jti = sqlc.arg(jti)
+  AND  spent_at IS NULL;

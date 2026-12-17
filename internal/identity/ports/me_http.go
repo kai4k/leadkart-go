@@ -192,12 +192,14 @@ func myCompanies(ctx context.Context, log *slog.Logger, a app.Application, who p
 }
 
 // myMfa is the caller's second factor and the session's last step-up (staff two-step sign-in). On a
-// read failure the factor reads as not held (logged): the routes that need it decide again.
+// read failure it fails closed (review sec2 M-2, logged): a staff session reads as required, so the
+// BFF asks its step-up; the routes that need a factor decide again.
 func myMfa(ctx context.Context, log *slog.Logger, a app.Application, c *jwt.Claims) CapabilitiesMfaDto {
 	out := CapabilitiesMfaDto{StepUpAt: timeOrNil(c.StepUpTime())}
 	v, err := a.Queries.MfaStatus.Handle(ctx, query.MfaStatusQuery{PersonID: person.ID(c.Subject), Platform: c.IsPlatform})
 	if err != nil {
-		log.WarnContext(ctx, "capabilities: mfa status unavailable", "err", err)
+		log.ErrorContext(ctx, "capabilities: mfa status unavailable, answering required", "err", err)
+		out.Required = c.IsPlatform
 		return out
 	}
 	out.Required, out.Enrolled = v.Required, v.Enrolled

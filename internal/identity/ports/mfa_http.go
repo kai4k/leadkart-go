@@ -26,6 +26,7 @@ func writeMfaRequired(w http.ResponseWriter, err error) bool {
 	if required.Enrol {
 		code, msg = ErrCodeMfaEnrolmentRequired, "set up an authenticator app to continue"
 	}
+	noStore(w)
 	httpanswer.WriteJSON(w, http.StatusForbidden, MfaChallengeProblem{
 		Problem:   httpanswer.NewProblem(http.StatusForbidden, code, msg),
 		MfaToken:  required.Challenge.Token,
@@ -113,6 +114,7 @@ func handleLoginMfaEnrolment(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
+		noStore(w)
 		httpanswer.WriteJSON(w, http.StatusOK, MfaSecretResponse{Secret: out.Secret, OTPAuthURI: out.OTPAuthURI})
 	})
 }
@@ -153,6 +155,13 @@ func handleLoginMfaEnrolmentConfirmation(log *slog.Logger, a app.Application) ht
 				CompanyChoiceToken: out.Choice.Token, ExpiresAt: out.Choice.ExpiresAt.UTC(), Companies: companies,
 			}
 		}
+		noStore(w)
 		httpanswer.WriteJSON(w, http.StatusOK, resp)
 	})
+}
+
+// noStore marks an answer that carries a secret, an otpauth URI, recovery codes, a challenge or a
+// session token as never cached (RFC 9111 no-store; RFC 6749 §5.1 for tokens).
+func noStore(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
 }

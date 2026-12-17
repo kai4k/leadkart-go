@@ -655,6 +655,7 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 // writeSession is the 200 of a sign-in that opened a session: the login's and a company
 // choice's.
 func writeSession(w http.ResponseWriter, out command.LoginResult) {
+	noStore(w)
 	httpanswer.WriteJSON(w, http.StatusOK, LoginResponse{
 		AccessToken:          out.AccessToken,
 		RefreshToken:         out.RefreshTokenPlain,

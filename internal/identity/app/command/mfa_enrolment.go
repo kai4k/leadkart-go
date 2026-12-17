@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
@@ -31,11 +33,12 @@ type MfaEnrolmentResult struct {
 	Choice        *CompanyChoice
 }
 
-// MfaEnrolmentHandler is POST /auth/login/mfa/enrolment: the unconfirmed factor of the challenge
+// MfaEnrolmentHandler is POST /auth/login/mfa/enrolment: the pending factor of the challenge
 // (created on the first call, the SAME one on every later call with that challenge, so a reload of
-// the setup screen shows the same QR; pre-flight F-S3). An unconfirmed factor of an earlier
-// challenge (or an abandoned self enrolment) is revoked; a confirmed one means the person enrolled
-// meanwhile, and the challenge is spent ([ErrMfaChallengeExpired]).
+// the setup screen shows the same QR; pre-flight F-S3). The challenge is rechecked first (its logins'
+// stamps and the sessions opened, review sec2 M-7). A pending factor of an earlier challenge is
+// revoked; a live factor means the person enrolled meanwhile, and the challenge is spent
+// ([ErrMfaChallengeExpired]).
 type MfaEnrolmentHandler struct{ h LoginHandler }
 
 // NewMfaEnrolment builds the enrolment step on the login's wiring.
@@ -47,75 +50,117 @@ func (e MfaEnrolmentHandler) Handle(ctx context.Context, token string) (MfaSecre
 	if err != nil {
 		return MfaSecret{}, err
 	}
-	who := person.ID(c.Subject)
-	f, err := e.h.enrolFactor(ctx, who, c.ID, "replaced by a new sign-in enrolment")
+	f, err := e.h.enrolAtSignIn(ctx, c)
 	if err != nil {
 		return MfaSecret{}, err
 	}
-	return e.h.secretOf(ctx, who, f)
+	return e.h.secretOf(ctx, person.ID(c.Subject), f)
 }
 
-// enrolFactor answers the unconfirmed factor enrolled for challenge (empty: a self enrolment, never
-// reused), creating it when there is none: in one transaction the person's other live factor is
-// revoked with reason (an unconfirmed one of an earlier challenge; for a self enrolment, the
-// factor being replaced) and the new one added. A sign-in enrolment that meets a confirmed factor
-// is [ErrMfaChallengeExpired].
-func (h LoginHandler) enrolFactor(ctx context.Context, who person.ID, challenge, reason string) (*mfa.Factor, error) {
-	if challenge != "" {
-		f, err := h.mfa.Factors.GetForChallenge(ctx, who.String(), challenge)
+// enrolAtSignIn answers the pending factor challenge c enrolled, creating it when there is none, in
+// one transaction that first rechecks c is current: a pending factor of an earlier challenge is
+// revoked and the new one added. A live factor is [ErrMfaChallengeExpired] (the sign-in asked for an
+// enrolment the person no longer needs); a sign-in enrolment never touches a live factor.
+func (h LoginHandler) enrolAtSignIn(ctx context.Context, c jwt.MfaChallengeClaims) (*mfa.Factor, error) {
+	who := person.ID(c.Subject)
+	now := h.now()
+	var out *mfa.Factor
+	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		if err := h.challengeCurrent(ctx, c); err != nil {
+			return err
+		}
+		f, err := h.mfa.Factors.GetForChallenge(ctx, who.String(), c.ID)
 		switch {
-		case err == nil && f.IsConfirmed():
-			return nil, ErrMfaChallengeExpired
 		case err == nil:
-			return f, nil
+			out = f
+			return nil
 		case !errors.Is(err, mfa.ErrFactorNotFound):
-			return nil, fmt.Errorf("mfa: read the challenge's factor: %w", err)
+			return fmt.Errorf("mfa: read the challenge's factor: %w", err)
+		}
+		if err := h.refuseHeld(ctx, who); err != nil {
+			return err
+		}
+		out, err = h.addPending(ctx, who, c.ID, "replaced by a new sign-in enrolment", now)
+		return err
+	})
+	if errors.Is(err, mfa.ErrPendingFactorExists) {
+		// A concurrent call of the same challenge added it first: answer that one.
+		return h.mfa.Factors.GetForChallenge(ctx, who.String(), c.ID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// refuseHeld refuses a sign-in enrolment of a person who holds a live factor.
+func (h LoginHandler) refuseHeld(ctx context.Context, who person.ID) error {
+	held, err := h.heldFactor(ctx, who)
+	if err != nil {
+		return err
+	}
+	if held != nil {
+		return ErrMfaChallengeExpired
+	}
+	return nil
+}
+
+// challengeCurrent rechecks challenge c in the ambient transaction: its logins' stamps and the
+// sessions the person opened are still what it was issued against.
+func (h LoginHandler) challengeCurrent(ctx context.Context, c jwt.MfaChallengeClaims) error {
+	s := &factorStep{h: h, o: h.opener(), c: c, who: person.ID(c.Subject)}
+	var err error
+	if s.opened, err = h.families.CountForPerson(ctx, s.who); err != nil {
+		return fmt.Errorf("mfa: count sessions: %w", err)
+	}
+	_, err = s.reproof(ctx)
+	return err
+}
+
+// addPending revokes the person's pending factor, if any, with reason and adds a new pending factor
+// (challenge "": from Security), in the ambient transaction. The live factor is never touched: it
+// stays until the new one is confirmed (review sec2 I-1).
+func (h LoginHandler) addPending(ctx context.Context, who person.ID, challenge, reason string, now time.Time) (*mfa.Factor, error) {
+	pending, err := h.mfa.Factors.GetPending(ctx, who.String())
+	switch {
+	case errors.Is(err, mfa.ErrFactorNotFound):
+	case err != nil:
+		return nil, fmt.Errorf("mfa: read the pending factor: %w", err)
+	default:
+		if err := h.mfa.Factors.UpdateByID(ctx, pending.ID(), func(old *mfa.Factor) (bool, error) {
+			if !old.IsPending() {
+				return false, nil
+			}
+			return true, old.Revoke(reason, who.String(), now)
+		}); err != nil {
+			return nil, fmt.Errorf("mfa: revoke the earlier pending factor: %w", err)
 		}
 	}
 	secret := make([]byte, totpSecretBytes)
 	if _, err := io.ReadFull(h.mfa.Rand, secret); err != nil {
 		return nil, fmt.Errorf("mfa: secret randomness: %w", err)
 	}
-	now := h.now()
-	f, err := mfa.NewFactor(h.mfa.NewFactorID(), who.String(), challenge, secret, now)
+	f, err := mfa.NewFactor(h.mfa.NewFactorID(), who.String(), challenge, secret, h.mfa.Box, now)
 	if err != nil {
 		return nil, fmt.Errorf("mfa: new factor: %w", err)
 	}
-	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		live, err := h.mfa.Factors.GetLive(ctx, who.String())
-		switch {
-		case errors.Is(err, mfa.ErrFactorNotFound):
-		case err != nil:
-			return fmt.Errorf("mfa: read the live factor: %w", err)
-		case challenge != "" && live.IsConfirmed():
-			return ErrMfaChallengeExpired
-		default:
-			if err := h.mfa.Factors.UpdateByID(ctx, live.ID(), func(old *mfa.Factor) (bool, error) {
-				return true, old.Revoke(reason, who.String(), now)
-			}); err != nil {
-				return fmt.Errorf("mfa: revoke the earlier factor: %w", err)
-			}
-		}
-		return h.mfa.Factors.Add(ctx, f)
-	})
-	if errors.Is(err, mfa.ErrLiveFactorExists) && challenge != "" {
-		// A concurrent call of the same challenge added it first: answer that one.
-		return h.enrolFactor(ctx, who, challenge, reason)
-	}
-	if err != nil {
+	if err := h.mfa.Factors.Add(ctx, f); err != nil {
 		return nil, err
 	}
 	return f, nil
 }
 
-// secretOf is f's secret and otpauth URI, the account label the person's sign-in email.
+// secretOf is pending factor f's secret and otpauth URI, the account label the person's sign-in email.
 func (h LoginHandler) secretOf(ctx context.Context, who person.ID, f *mfa.Factor) (MfaSecret, error) {
 	p, err := h.persons.GetByID(ctx, who)
 	if err != nil {
 		return MfaSecret{}, fmt.Errorf("mfa: read the person: %w", err)
 	}
-	uri := f.OTPAuthURI(p.Email().String())
-	return MfaSecret{Secret: mfa.EncodeSecret(f.Secret()), OTPAuthURI: uri}, nil
+	secret, err := f.OpenSecret(h.mfa.Box)
+	if err != nil {
+		return MfaSecret{}, fmt.Errorf("mfa: open the new factor: %w", err)
+	}
+	return MfaSecret{Secret: mfa.EncodeSecret(secret), OTPAuthURI: mfa.OTPAuthURI(p.Email().String(), secret)}, nil
 }
 
 // MfaEnrolmentConfirmCommand confirms the challenge's factor with its first code.
@@ -151,7 +196,7 @@ func (e MfaEnrolmentConfirmHandler) Handle(ctx context.Context, cmd MfaEnrolment
 		case err != nil:
 			return fmt.Errorf("mfa: read the challenge's factor: %w", err)
 		}
-		codes, err = e.h.confirmFactor(ctx, f.ID(), cmd.Code, now, true)
+		codes, err = e.h.confirmFactor(ctx, f.ID(), cmd.Code, now, "")
 		return err
 	}
 	res, choice, err := e.h.afterFactor(ctx, c, prove)
@@ -168,15 +213,17 @@ func (e MfaEnrolmentConfirmHandler) Handle(ctx context.Context, cmd MfaEnrolment
 // confirmFactor confirms factor id with its first code under its row lock, in the ambient
 // transaction, issues its ten recovery codes and announces the enrolment; it answers the codes in
 // plain (shown once, never stored plain). A wrong code is [errMfaWrongCode]; a factor confirmed or
-// revoked meanwhile is [ErrMfaChallengeExpired].
-func (h LoginHandler) confirmFactor(ctx context.Context, id, code string, now time.Time, atSignIn bool) ([]string, error) {
+// revoked meanwhile is [ErrMfaChallengeExpired], and a live factor still held (the slot taken) is
+// [mfa.ErrLiveFactorExists]. notify is the login whose inbox is told of an enrolment from Security
+// (empty at sign-in: the person is there and nobody is told).
+func (h LoginHandler) confirmFactor(ctx context.Context, id, code string, now time.Time, notify membership.ID) ([]string, error) {
 	plain, keyID, hashed, err := mfa.NewRecoveryCodes(h.mfa.Rand, h.mfa.Box)
 	if err != nil {
 		return nil, fmt.Errorf("mfa: recovery codes: %w", err)
 	}
 	var owner string
 	err = h.mfa.Factors.UpdateByID(ctx, id, func(f *mfa.Factor) (bool, error) {
-		if err := f.Confirm(code, now); err != nil {
+		if err := f.Confirm(code, h.mfa.Box, now); err != nil {
 			return false, err
 		}
 		owner = f.PersonID()
@@ -194,9 +241,15 @@ func (h LoginHandler) confirmFactor(ctx context.Context, id, code string, now ti
 	if err != nil {
 		return nil, err
 	}
-	if err := h.mfa.Events.EnqueueInTx(ctx, integrationevents.MfaEnrolledV1{
-		PersonID: pid, FactorID: fid, AtSignIn: atSignIn, OccurredAtUTC: now.UTC(),
-	}); err != nil {
+	evt := integrationevents.MfaEnrolledV1{PersonID: pid, FactorID: fid, AtSignIn: notify == "", OccurredAtUTC: now.UTC()}
+	if notify != "" {
+		l, err := h.logins.GetByID(ctx, notify)
+		if err != nil {
+			return nil, fmt.Errorf("mfa: read the login told: %w", err)
+		}
+		evt.NotifyTenantID, evt.NotifyMembershipID = l.Owner().TenantID.String(), notify.String()
+	}
+	if err := h.mfa.Events.EnqueueInTx(ctx, evt); err != nil {
 		return nil, fmt.Errorf("mfa: enrolled event: %w", err)
 	}
 	return plain, nil

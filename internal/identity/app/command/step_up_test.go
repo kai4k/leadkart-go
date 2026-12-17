@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa/mfatest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Staff two-step sign-in, signed in (production lane Task 15): the command layer over fakes. The
@@ -22,9 +23,18 @@ import (
 // its access token's claims and the factor's secret.
 func signedInWithFactor(t *testing.T, rig mfaRig) (command.SignedInSession, *jwt.Claims, string) {
 	t.Helper()
+	return signedInAt(t, rig, "acme")
+}
+
+// signedInAt is signedInWithFactor in the company slug names (tenant.PlatformSlug: a staff member).
+func signedInAt(t *testing.T, rig mfaRig, slug string) (command.SignedInSession, *jwt.Claims, string) {
+	t.Helper()
 	const plain = "correct horse battery staple"
 	p := newUUIDPerson(t)
-	tn := newTenantWithSlug(t, "acme")
+	tn := newTenantWithSlug(t, slug)
+	if slug == tenant.PlatformSlug {
+		rig.router.slugs = map[tenant.ID]string{tn.ID(): tenant.PlatformSlug}
+	}
 	seedLoginCandidate(t, rig.wiredLoginRig, p, activeMembership(t, p, tn), plain)
 	if err := rig.tenants.Add(t.Context(), tn); err != nil {
 		t.Fatalf("tenants.Add: %v", err)
@@ -44,7 +54,7 @@ func signedInWithFactor(t *testing.T, rig mfaRig) (command.SignedInSession, *jwt
 		t.Fatalf("Verify: %v", err)
 	}
 	return command.SignedInSession{
-		PersonID: p.ID(), LoginID: membership.ID(c.MembershipID), FamilyID: refreshtoken.FamilyID(c.FamilyID),
+		PersonID: p.ID(), LoginID: membership.ID(c.MembershipID), FamilyID: refreshtoken.FamilyID(c.FamilyID), Platform: c.IsPlatform,
 	}, c, secret
 }
 
@@ -75,14 +85,14 @@ func TestStepUpHandler_ACodeStepsUpTheSessionAndAWrongOneCounts(t *testing.T) {
 func TestMeMfaEnrolmentHandler_ReplacingAFactorNeedsAFreshStepUp(t *testing.T) {
 	t.Parallel()
 	rig := newMfaRig(t, false)
-	s, _, _ := signedInWithFactor(t, rig)
+	s, _, _ := signedInAt(t, rig, tenant.PlatformSlug)
 	if _, err := rig.handler.NewMeMfaEnrolment().Handle(t.Context(), s); !errors.Is(err, command.ErrStepUpRequired) {
 		t.Fatalf("no step-up: %v, want ErrStepUpRequired", err)
 	}
 	if _, err := rig.handler.NewMfaRecoveryCodes().Handle(t.Context(), s); !errors.Is(err, command.ErrStepUpRequired) {
 		t.Fatalf("recovery codes with no step-up: %v, want ErrStepUpRequired", err)
 	}
-	s.StepUpAt = testNow.Add(-mfa.StepUpFreshFor + time.Second)
+	s.StepUpAt = testNow // stepped up with the factor it holds
 	codes, err := rig.handler.NewMfaRecoveryCodes().Handle(t.Context(), s)
 	if err != nil || len(codes) != mfa.RecoveryCodeCount {
 		t.Fatalf("recovery codes after a step-up: %d codes, %v", len(codes), err)

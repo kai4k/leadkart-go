@@ -19,8 +19,12 @@ type MfaEnrolledV1 struct {
 	PersonID uuid.UUID `json:"person_id"`
 	FactorID uuid.UUID `json:"factor_id"`
 	// AtSignIn is true for an enrolment the sign-in forced, false for one from Security.
-	AtSignIn      bool      `json:"at_sign_in"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+	AtSignIn bool `json:"at_sign_in"`
+	// NotifyTenantID and NotifyMembershipID name the inbox told of an enrolment from Security (the
+	// session's login; empty at sign-in, which tells nobody: the person is there).
+	NotifyTenantID     string    `json:"notify_tenant_id,omitempty"`
+	NotifyMembershipID string    `json:"notify_membership_id,omitempty"`
+	OccurredAtUTC      time.Time `json:"occurred_at_utc"`
 }
 
 // Topic implements [Event].
@@ -78,9 +82,12 @@ func (e MfaResetV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 type MfaRecoveryCodesRegeneratedV1 struct {
 	platformMarker
 
-	PersonID      uuid.UUID `json:"person_id"`
-	FactorID      uuid.UUID `json:"factor_id"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+	PersonID uuid.UUID `json:"person_id"`
+	FactorID uuid.UUID `json:"factor_id"`
+	// NotifyTenantID and NotifyMembershipID name the inbox told: the session's login.
+	NotifyTenantID     string    `json:"notify_tenant_id,omitempty"`
+	NotifyMembershipID string    `json:"notify_membership_id,omitempty"`
+	OccurredAtUTC      time.Time `json:"occurred_at_utc"`
 }
 
 // Topic implements [Event].
@@ -91,14 +98,40 @@ func (MfaRecoveryCodesRegeneratedV1) Topic() string {
 // OccurredAt implements [Event].
 func (e MfaRecoveryCodesRegeneratedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
+// MfaCodeLockoutV1 is a sign-in lock tripped by wrong second-factor codes after the password was
+// right (review sec2 I-3): the strongest sign this system sees that someone holds the person's
+// password. One per lock. Streak is how many such locks in a row this one is (1 the first); each
+// doubles the next lock's length, up to a day. The notifications module tells the person (a
+// security notice).
+type MfaCodeLockoutV1 struct {
+	platformMarker
+
+	PersonID    uuid.UUID `json:"person_id"`
+	FactorID    uuid.UUID `json:"factor_id"`
+	LockedUntil time.Time `json:"locked_until"`
+	Streak      int       `json:"streak"`
+	// NotifyTenantID and NotifyMembershipID name the inbox told: the login the codes were given on.
+	NotifyTenantID     string    `json:"notify_tenant_id,omitempty"`
+	NotifyMembershipID string    `json:"notify_membership_id,omitempty"`
+	OccurredAtUTC      time.Time `json:"occurred_at_utc"`
+}
+
+// Topic implements [Event].
+func (MfaCodeLockoutV1) Topic() string { return "identity.mfa_code_lockout.v1" }
+
+// OccurredAt implements [Event].
+func (e MfaCodeLockoutV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
 var (
 	_ Platform = MfaEnrolledV1{}
 	_ Platform = MfaRecoveryCodeUsedV1{}
 	_ Platform = MfaResetV1{}
 	_ Platform = MfaRecoveryCodesRegeneratedV1{}
+	_ Platform = MfaCodeLockoutV1{}
 
 	_ = register(MfaEnrolledV1{})
 	_ = register(MfaRecoveryCodeUsedV1{})
 	_ = register(MfaResetV1{})
 	_ = register(MfaRecoveryCodesRegeneratedV1{})
+	_ = register(MfaCodeLockoutV1{})
 )

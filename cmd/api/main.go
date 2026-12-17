@@ -185,7 +185,7 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	// needs (the grants migration is a no-op when the role did not exist
 	// at migration time). One query, run once; names the first missing
 	// privilege, never the DSN.
-	if err := pg.VerifyApplicationPrivileges(ctx, pool, pg.PrivilegeCheck{Production: cfg.Env == "production", Logger: logger}); err != nil {
+	if err := pg.VerifyApplicationPrivileges(ctx, pool, pg.PrivilegeCheck{Production: cfg.ProductionLike(), Logger: logger}); err != nil {
 		return err
 	}
 	logger.InfoContext(ctx, "postgres connected")
@@ -284,7 +284,7 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	publicHandler := otelhttp.NewHandler(
 		mwChain(newServer(logger, wiring.App, wirePlatform(deps), importing.Inventory, wireCrm(deps), wireTasks(deps), wireDispatch(deps), importing.Orders, wireNotifications(deps), wireCompanySettings(deps), wiring.Issuer, wiring.StampValidator,
 			withAudit(auditWriter, logger, otel.GetMeterProvider(), time.Now), withRouteIndex(routes),
-			withStepUpWindow(cfg.Identity.StaffMfa == config.StaffMfaRequired),
+			withStepUpWindow(staffMfaRequired(cfg)),
 			withHome(wireHome(deps)),
 			withPurchase(importing.Purchase),
 			withImports(importing.Imports),

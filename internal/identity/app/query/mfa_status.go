@@ -26,7 +26,7 @@ type MfaStatusView struct {
 	RecoveryCodesLeft int
 }
 
-// MfaFactorReader reads a person's live (unrevoked) factor, confirmed or not;
+// MfaFactorReader reads a person's live (confirmed, unrevoked) factor;
 // [mfa.ErrFactorNotFound] when there is none. The MFA repository satisfies it.
 type MfaFactorReader interface {
 	GetLive(ctx context.Context, personID string) (*mfa.Factor, error)

@@ -61,6 +61,8 @@ type identityWiring struct {
 	ArgonGate *argon2.Gate
 	// MfaFactors is the second-factor store (exposed so the e2e harness can seed a factor).
 	MfaFactors *adapters.MfaRepositoryPG
+	// MfaBox seals a seeded factor under the wiring's keyring (the e2e harness).
+	MfaBox *adapters.MfaSecretBox
 }
 
 // ----- Identity wiring -------------------------------------------------------
@@ -227,11 +229,11 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	if err != nil {
 		return identityWiring{}, err
 	}
-	mfaFactors := adapters.NewMfaRepositoryPG(pool, tx, mfaBox)
-	mfaRequired := cfg.Identity.StaffMfa == config.StaffMfaRequired
+	mfaFactors := adapters.NewMfaRepositoryPG(pool, tx)
+	mfaRequired := staffMfaRequired(cfg)
 	login = login.WithMfa(command.MfaSettings{
 		Factors: mfaFactors, Box: mfaBox, Required: mfaRequired,
-		Events: adapters.NewOutboxEnqueuer(), Attempts: tokenAttempts.mfa, Strikes: tokenAttempts.mfaStrikes,
+		Events: adapters.NewOutboxEnqueuer(), Attempts: tokenAttempts.mfa, Strikes: adapters.NewMfaChallengeStrikesPG(pool, tx),
 		NewFactorID: func() string { return ids.NewV7().String() }, Rand: crand.Reader,
 	})
 
@@ -245,6 +247,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 		Families:       families,
 		Persons:        persons,
 		MfaFactors:     mfaFactors,
+		MfaBox:         mfaBox,
 		App: app.Application{
 			Commands: app.Commands{
 				RegisterTenant: command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, families, logins, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
@@ -261,7 +264,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				MeMfaEnrolment:        login.NewMeMfaEnrolment(),
 				MeMfaEnrolmentConfirm: login.NewMeMfaEnrolmentConfirm(),
 				MfaRecoveryCodes:      login.NewMfaRecoveryCodes(),
-				MfaReset:              command.NewMfaResetHandler(personChangeGuard, memberships, logins, families, mfaFactors, adapters.NewOutboxEnqueuer(), now),
+				MfaReset:              command.NewMfaResetHandler(personChangeGuard, memberships, logins, families, mfaFactors, adapters.NewOutboxEnqueuer(), now).WithStepUp(command.StepUpGate{Factors: mfaFactors, Required: mfaRequired}),
 				Refresh:               command.NewRefreshHandler(families, persons, logins, memberships, tenants, permResolver, issuer, tokenAttempts.refresh, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey),
 				Logout:                command.NewLogoutHandler(families, persons, tx, now),
 				SavePreferences:       command.NewSavePreferencesHandler(preferences, now),
@@ -418,7 +421,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 }
 
 // mfaSecretBox builds the MFA keyring box (config Identity.MfaKeys, the front key seals). Production
-// requires the keyring (config.Validate); elsewhere an empty one gets a random key of this process,
+// requires the keyring (config.Validate); only development and test may run with an empty one, which gets a random key of this process,
 // with a WARN: every factor enrolled under it is unreadable after a restart.
 func mfaSecretBox(cfg config.AppConfig) (*adapters.MfaSecretBox, error) {
 	ring, err := cfg.Identity.MfaKeyring()
@@ -430,7 +433,7 @@ func mfaSecretBox(cfg config.AppConfig) (*adapters.MfaSecretBox, error) {
 		keys[i] = adapters.MfaKey{ID: k.ID, Secret: k.Key}
 	}
 	if len(keys) == 0 {
-		if cfg.Env == "production" {
+		if !config.EphemeralMfaKeyAllowed(cfg.Env) {
 			return nil, config.ErrMissingMfaKeys
 		}
 		slog.Warn("LEADKART_IDENTITY__MFA_KEYS is not set: second factors are sealed under a random key of this process and are lost at restart. Required in production.")
@@ -445,4 +448,10 @@ func mfaSecretBox(cfg config.AppConfig) (*adapters.MfaSecretBox, error) {
 		return nil, fmt.Errorf("mfa secret box: %w", err)
 	}
 	return box, nil
+}
+
+// staffMfaRequired reads the staff MFA mode failing closed (review sec2 M-3): only the exact value
+// "optional" relaxes it; an empty or unknown value is required, never optional.
+func staffMfaRequired(cfg config.AppConfig) bool {
+	return cfg.Identity.StaffMfa != config.StaffMfaOptional
 }

@@ -20,8 +20,11 @@ import (
 
 // The CI-stable handler names.
 const (
-	HandlerMfaReset            = "notifications.subscribers.MfaReset"
-	HandlerMfaRecoveryCodeUsed = "notifications.subscribers.MfaRecoveryCodeUsed"
+	HandlerMfaReset                    = "notifications.subscribers.MfaReset"
+	HandlerMfaRecoveryCodeUsed         = "notifications.subscribers.MfaRecoveryCodeUsed"
+	HandlerMfaCodeLockout              = "notifications.subscribers.MfaCodeLockout"
+	HandlerMfaEnrolled                 = "notifications.subscribers.MfaEnrolled"
+	HandlerMfaRecoveryCodesRegenerated = "notifications.subscribers.MfaRecoveryCodesRegenerated"
 )
 
 const mfaNoticeDeepLink = "/account"
@@ -68,6 +71,44 @@ func (h *MfaNoticesSubscriber) HandleRecoveryCodeUsed(ctx context.Context, evt *
 	})
 }
 
+// HandleCodeLockout is the typed cqrs handler for identity.mfa_code_lockout.v1: the password was
+// right and the second factor was not, until the sign-in locked (review sec2 I-3). One per lock.
+func (h *MfaNoticesSubscriber) HandleCodeLockout(ctx context.Context, evt *identityevents.MfaCodeLockoutV1) error {
+	return h.tell(ctx, mfaNotice{
+		tenantID: evt.NotifyTenantID, membershipID: evt.NotifyMembershipID, source: SourceMfaCodeLockout,
+		title: "Someone signed in with your password but not your second factor",
+		body: "Your password was entered correctly, then wrong two-step codes until sign-in locked until " +
+			evt.LockedUntil.UTC().Format(lockedUntilLayout) + ". If this was not you, change your password now and contact support.",
+		id: noticeID(evt.PersonID, evt.OccurredAtUTC),
+	})
+}
+
+// HandleEnrolled is the typed cqrs handler for identity.mfa_enrolled.v1: a factor replaced from
+// Security tells the person (review sec2 M-10); an enrolment at sign-in tells nobody (the person is
+// there doing it).
+func (h *MfaNoticesSubscriber) HandleEnrolled(ctx context.Context, evt *identityevents.MfaEnrolledV1) error {
+	if evt.AtSignIn {
+		return nil
+	}
+	return h.tell(ctx, mfaNotice{
+		tenantID: evt.NotifyTenantID, membershipID: evt.NotifyMembershipID, source: SourceMfaReplaced,
+		title: "Your authenticator was replaced",
+		body:  "A new authenticator app now signs you in and your other sessions were ended. If you did not do this, contact support now.",
+		id:    noticeID(evt.PersonID, evt.OccurredAtUTC),
+	})
+}
+
+// HandleRecoveryCodesRegenerated is the typed cqrs handler for
+// identity.mfa_recovery_codes_regenerated.v1 (review sec2 M-10).
+func (h *MfaNoticesSubscriber) HandleRecoveryCodesRegenerated(ctx context.Context, evt *identityevents.MfaRecoveryCodesRegeneratedV1) error {
+	return h.tell(ctx, mfaNotice{
+		tenantID: evt.NotifyTenantID, membershipID: evt.NotifyMembershipID, source: SourceMfaRecoveryCodesRegenerated,
+		title: "New recovery codes were made",
+		body:  "Your earlier recovery codes no longer work. If you did not do this, contact support now.",
+		id:    noticeID(evt.PersonID, evt.OccurredAtUTC),
+	})
+}
+
 type mfaNotice struct {
 	tenantID, membershipID, source, title, body, id string
 }
@@ -96,7 +137,7 @@ func noticeID(personID uuid.UUID, at time.Time) string {
 	return personID.String() + ":" + at.UTC().Format(time.RFC3339Nano)
 }
 
-// MfaNoticesHandlers registers both notices. Replay-safe: each says a fact happened, which does not
+// MfaNoticesHandlers registers every MFA notice. Replay-safe: each says a fact happened, which does not
 // un-happen; the dedup window keeps a double delivery to one row.
 func MfaNoticesHandlers(s *MfaNoticesSubscriber) []cqrs.EventHandler {
 	if s == nil {
@@ -105,5 +146,11 @@ func MfaNoticesHandlers(s *MfaNoticesSubscriber) []cqrs.EventHandler {
 	return []cqrs.EventHandler{
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMfaReset, s.HandleReset)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMfaRecoveryCodeUsed, s.HandleRecoveryCodeUsed)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMfaCodeLockout, s.HandleCodeLockout)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMfaEnrolled, s.HandleEnrolled)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerMfaRecoveryCodesRegenerated, s.HandleRecoveryCodesRegenerated)),
 	}
 }
+
+// lockedUntilLayout is when a second-factor lock ends, as a notice says it (UTC).
+const lockedUntilLayout = "2 Jan 2006 15:04 MST"

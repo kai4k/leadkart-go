@@ -106,6 +106,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		// A second factor is revoked and a recovery code spent or replaced, never deleted (production lane Task 13).
 		"identity.mfa_factors":        {"SELECT", "INSERT", "UPDATE"},
 		"identity.mfa_recovery_codes": {"SELECT", "INSERT", "UPDATE"},
+		// A sign-in challenge is spent, never deleted (review sec2 M-1, M-8).
+		"identity.mfa_challenges": {"SELECT", "INSERT", "UPDATE"},
 	}
 }
 
