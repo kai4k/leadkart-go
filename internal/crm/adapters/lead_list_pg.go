@@ -373,7 +373,7 @@ func (r *CrmLeadRepository) listRows(ctx context.Context, tenantID tenant.ID, fi
 		return listedRows{}, fmt.Errorf("crm lead repo: parse tenant id %q: %w", tenantID, err)
 	}
 	var rows []db.CrmCrmLead
-	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		got, err := r.pageRows(ctx, r.q.WithTx(tx), pgconv.PgUUID(tid), filter, sort, cursor, int32(clamped)+1) //nolint:gosec // clamped ≤ 200; +1 is the peek-one-extra row of ADR 0038
 		if err != nil {
 			return fmt.Errorf("crm lead repo: list page: %w", err)

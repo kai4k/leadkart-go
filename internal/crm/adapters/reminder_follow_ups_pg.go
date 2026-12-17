@@ -80,7 +80,7 @@ func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.
 		units = []string{""}
 	}
 	var rows []db.CrmReminder
-	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		for _, owner := range units {
 			a := newFollowUpArgs(pgconv.PgUUID(tid), f, limit)

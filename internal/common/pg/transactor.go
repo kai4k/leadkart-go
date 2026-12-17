@@ -140,7 +140,18 @@ func (t *Transactor) withinTenantTx(
 	bind func(ctx context.Context, tx pgx.Tx, tenantID string) error,
 	fn func(ctx context.Context, tx pgx.Tx) error,
 ) error {
-	tx, err := t.pool.BeginTx(ctx, pgx.TxOptions{})
+	return t.withinTenantTxOpts(ctx, tenantID, pgx.TxOptions{}, bind, fn)
+}
+
+// withinTenantTxOpts is [Transactor.withinTenantTx] with the transaction's options (isolation, access mode).
+func (t *Transactor) withinTenantTxOpts(
+	ctx context.Context,
+	tenantID string,
+	opts pgx.TxOptions,
+	bind func(ctx context.Context, tx pgx.Tx, tenantID string) error,
+	fn func(ctx context.Context, tx pgx.Tx) error,
+) error {
+	tx, err := t.pool.BeginTx(ctx, opts)
 	if err != nil {
 		return fmt.Errorf("pg: begin tx: %w", err)
 	}
@@ -267,4 +278,21 @@ func (t *Transactor) WithinTenantTx(ctx context.Context, tenantID string, fn fun
 	return t.WithinTxPgxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		return fn(contextWithTxScope(contextWithTx(ctx, tx), txScope{scope: TxScopeTenant, tenant: tenantID}))
 	})
+}
+
+// JoinTxPgxTenantSnapshot is [Transactor.JoinTxPgxTenantCustomPlans] for a LIST PAGE read in several statements (one
+// per member, or per null segment): without a caller's transaction it opens a REPEATABLE READ, read-only one, so
+// every statement of the page sees one snapshot. At READ COMMITTED each statement had its own, and a row moved
+// between two of them was shown twice or never (lead reassigned between two members' reads). It cannot fail with a
+// serialization error: a read-only transaction takes no write locks and REPEATABLE READ aborts only on writes. Joining
+// a caller's transaction runs on it as it is (its isolation is the caller's).
+func (t *Transactor) JoinTxPgxTenantSnapshot(
+	ctx context.Context,
+	tenantID string,
+	fn func(ctx context.Context, tx pgx.Tx) error,
+) error {
+	if _, ok := TxFromContext(ctx); ok {
+		return t.JoinTxPgxTenantCustomPlans(ctx, tenantID, fn)
+	}
+	return t.withinTenantTxOpts(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, SetTenantAndCustomPlansOnTx, fn)
 }
