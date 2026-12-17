@@ -10,7 +10,7 @@
 // create_impersonation_session_test.go) can be reused without
 // duplication.
 //
-// Wired against adapters.ImpersonationInMemoryStore (the canonical
+// Wired against identitytest.ImpersonationMemoryStore (the canonical
 // in-process impersonation.Store impl) + an inline error-injecting
 // decorator for the lookup/delete infra-error branches.
 
@@ -23,17 +23,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 )
 
-// impStoreWithErr wraps adapters.ImpersonationInMemoryStore with
+// impStoreWithErr wraps identitytest.ImpersonationMemoryStore with
 // error-injection seams for the Get + Delete infra-error branches.
 // Scoped to this file (per coordination warning — no shared
 // fakes).
 type impStoreWithErr struct {
-	*adapters.ImpersonationInMemoryStore
+	*identitytest.ImpersonationMemoryStore
 	getErr    error
 	deleteErr error
 }
@@ -42,15 +42,15 @@ func (s *impStoreWithErr) GetByID(ctx context.Context, id string) (impersonation
 	if s.getErr != nil {
 		return impersonation.Session{}, s.getErr
 	}
-	return s.ImpersonationInMemoryStore.GetByID(ctx, id)
+	return s.ImpersonationMemoryStore.GetByID(ctx, id)
 }
 
 // Remove is the end's removal (review AUD N-2: an atomic take, so two concurrent ends write one event).
-func (s *impStoreWithErr) Remove(ctx context.Context, id string) (impersonation.Session, error) {
+func (s *impStoreWithErr) Remove(ctx context.Context, id string, reason impersonation.EndReason) (impersonation.Session, error) {
 	if s.deleteErr != nil {
 		return impersonation.Session{}, s.deleteErr
 	}
-	return s.ImpersonationInMemoryStore.Remove(ctx, id)
+	return s.ImpersonationMemoryStore.Remove(ctx, id, reason)
 }
 
 // seedSession persists a fresh session for the supplied operator
@@ -78,7 +78,7 @@ func seedSession(t *testing.T, store impersonation.Store, operatorID string) str
 // the store.
 func TestEndImpersonationSession_HappyPath_DeletesSession(t *testing.T) {
 	t.Parallel()
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
 	const operatorID = "11111111-1111-1111-1111-111111111111"
 	sessionID := seedSession(t, store, operatorID)
 	h := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow })
@@ -100,7 +100,7 @@ func TestEndImpersonationSession_HappyPath_DeletesSession(t *testing.T) {
 // SessionID). Each rejection fires BEFORE any store call.
 func TestEndImpersonationSession_RejectsMissingInputs(t *testing.T) {
 	t.Parallel()
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
 	h := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow })
 
 	cases := []struct {
@@ -136,7 +136,7 @@ func TestEndImpersonationSession_RejectsMissingInputs(t *testing.T) {
 // deleted session returns nil).
 func TestEndImpersonationSession_SessionNotFound_IdempotentNil(t *testing.T) {
 	t.Parallel()
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
 	h := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow })
 
 	_, err := h.Handle(t.Context(), command.EndImpersonationSessionCommand{
@@ -154,8 +154,8 @@ func TestEndImpersonationSession_SessionNotFound_IdempotentNil(t *testing.T) {
 func TestEndImpersonationSession_LookupError_Wrapped(t *testing.T) {
 	t.Parallel()
 	store := &impStoreWithErr{
-		ImpersonationInMemoryStore: adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow }),
-		getErr:                     errors.New("redis: connection refused"),
+		ImpersonationMemoryStore: identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow }),
+		getErr:                   errors.New("redis: connection refused"),
 	}
 	h := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow })
 
@@ -185,7 +185,7 @@ func TestEndImpersonationSession_LookupError_Wrapped(t *testing.T) {
 // store.Delete.
 func TestEndImpersonationSession_DifferentOperator_IdempotentNil(t *testing.T) {
 	t.Parallel()
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
 	const realOwner = "11111111-1111-1111-1111-111111111111"
 	const otherOp = "22222222-2222-2222-2222-222222222222"
 	sessionID := seedSession(t, store, realOwner)
@@ -210,10 +210,10 @@ func TestEndImpersonationSession_DifferentOperator_IdempotentNil(t *testing.T) {
 func TestEndImpersonationSession_DeleteError_Wrapped(t *testing.T) {
 	t.Parallel()
 	store := &impStoreWithErr{
-		ImpersonationInMemoryStore: adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow }),
+		ImpersonationMemoryStore: identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow }),
 	}
 	const operatorID = "11111111-1111-1111-1111-111111111111"
-	sessionID := seedSession(t, store.ImpersonationInMemoryStore, operatorID)
+	sessionID := seedSession(t, store.ImpersonationMemoryStore, operatorID)
 	store.deleteErr = errors.New("redis: TTL expired between get + delete")
 	h := command.NewEndImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, func() time.Time { return testNow })
 

@@ -63,5 +63,8 @@ func wireNotifications(deps hostDeps) moduleWiring {
 	signedInElsewhere := bridges.NewSignedInElsewhere(tx)
 	handlers = append(handlers, notificationssubscribers.SignedInElsewhereHandlers(
 		notificationssubscribers.NewSignedInElsewhereSubscriber(notificationsCreate, signedInElsewhere, logger))...)
+	// Staff two-step sign-in: a second-factor reset and a recovery code used tell the person.
+	handlers = append(handlers, notificationssubscribers.MfaNoticesHandlers(
+		notificationssubscribers.NewMfaNoticesSubscriber(notificationsCreate, logger))...)
 	return moduleWiring{handlers: handlers}
 }

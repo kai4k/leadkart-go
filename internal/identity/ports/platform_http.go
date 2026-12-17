@@ -74,7 +74,13 @@ func handleGetPersonByEmail(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
-		httpanswer.WriteJSON(w, http.StatusOK, projectPersonViewToDto(view))
+		dto, err := withMfaEnrolled(r.Context(), a, projectPersonViewToDto(view))
+		if err != nil {
+			log.ErrorContext(r.Context(), "get person by email: mfa status failed", "err", err)
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			return
+		}
+		httpanswer.WriteJSON(w, http.StatusOK, dto)
 	})
 }
 
@@ -270,7 +276,7 @@ func readPersonDto(ctx context.Context, a app.Application, id person.ID) (Person
 	if err != nil {
 		return PersonDto{}, err
 	}
-	return projectPersonViewToDto(view), nil
+	return withMfaEnrolled(ctx, a, projectPersonViewToDto(view))
 }
 
 // writePersonResult answers a person write (ADR 0074): the person as GET
@@ -365,9 +371,14 @@ func handleCreateImpersonationSession(log *slog.Logger, a app.Application) http.
 				Reason:                req.Reason,
 				Duration:              dur,
 				OperatorIsSuperUser:   c.IsSuperUser,
+				OperatorStepUpAt:      c.StepUpTime(),
 			})
 		if errors.Is(err, command.ErrImpersonationInvalid) {
 			writeInvalid(w, ErrCodeImpersonationInvalid, err)
+			return
+		}
+		if errors.Is(err, command.ErrStepUpRequired) {
+			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeStepUpRequired, "enter a code from your authenticator app first")
 			return
 		}
 		if errors.Is(err, command.ErrImpersonationTargetMissing) {
@@ -524,3 +535,13 @@ func handlePlatformStats(log *slog.Logger, a app.Application) http.Handler {
 
 // _ guards the unused import stub when only some handlers are wired.
 var _ = tenant.ID("")
+
+// withMfaEnrolled fills dto's mfa_enrolled from the person's live factor.
+func withMfaEnrolled(ctx context.Context, a app.Application, dto PersonDto) (PersonDto, error) {
+	v, err := a.Queries.MfaStatus.Handle(ctx, query.MfaStatusQuery{PersonID: person.ID(dto.ID)})
+	if err != nil {
+		return PersonDto{}, err
+	}
+	dto.MfaEnrolled = v.Enrolled
+	return dto, nil
+}

@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 )
 
 func TestNewListImpersonationSessionsHandler_PanicsOnNilStore(t *testing.T) {
@@ -25,7 +25,7 @@ func TestNewListImpersonationSessionsHandler_PanicsOnNilStore(t *testing.T) {
 
 func TestListImpersonationSessions_RejectsEmptyOperator(t *testing.T) {
 	t.Parallel()
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
 	h := query.NewListImpersonationSessionsHandler(store, tenanttest.NewFakeRepository())
 	_, err := h.Handle(t.Context(), query.ListImpersonationSessionsQuery{})
 	if err == nil {
@@ -35,7 +35,7 @@ func TestListImpersonationSessions_RejectsEmptyOperator(t *testing.T) {
 
 func TestListImpersonationSessions_EmptyStoreReturnsEmpty(t *testing.T) {
 	t.Parallel()
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
 	h := query.NewListImpersonationSessionsHandler(store, tenanttest.NewFakeRepository())
 	got, err := h.Handle(t.Context(), query.ListImpersonationSessionsQuery{OperatorID: "op-1"})
 	if err != nil {
@@ -48,7 +48,7 @@ func TestListImpersonationSessions_EmptyStoreReturnsEmpty(t *testing.T) {
 
 func TestListImpersonationSessions_HappyPath_ProjectsAllFields(t *testing.T) {
 	t.Parallel()
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
 	sess, err := impersonation.NewSession("op-42", "tenant-acme", "diagnose stuck onboarding", 0, testNow)
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
@@ -98,7 +98,7 @@ func (s errStore) ListByOperator(_ context.Context, _ string) ([]impersonation.S
 func TestListImpersonationSessions_PropagatesStoreError(t *testing.T) {
 	t.Parallel()
 	sentinel := errors.New("store boom")
-	store := errStore{Store: adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow }), err: sentinel}
+	store := errStore{Store: identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow }), err: sentinel}
 	h := query.NewListImpersonationSessionsHandler(store, tenanttest.NewFakeRepository())
 	_, err := h.Handle(t.Context(), query.ListImpersonationSessionsQuery{OperatorID: "op-1"})
 	if !errors.Is(err, sentinel) {
@@ -120,7 +120,7 @@ func TestListImpersonationSessions_EachSessionCarriesItsOwnTenantsCurrentName(t 
 			t.Fatal(err)
 		}
 	}
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
 	for _, target := range []tenant.ID{testTenantID, tenantB, testTenantID} {
 		sess, err := impersonation.NewSession("op-1", target.String(), "diagnose stuck onboarding", 0, testNow)
 		if err != nil {

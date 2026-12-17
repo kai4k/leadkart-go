@@ -112,6 +112,10 @@ type Family struct {
 	lastUsedAt   time.Time
 	revokedAt    time.Time
 	revokeReason string
+	// mfaAt is when the sign-in that opened this session gave its second factor (zero: none);
+	// stepUpAt is the session's last step-up (zero: none). Production lane Tasks 14 and 15.
+	mfaAt    time.Time
+	stepUpAt time.Time
 	// proven are the memberships whose password the sign-in that opened this session proved (or
 	// the session it was switched from), each with its login's stamp then (ADR 0079 amendment,
 	// 2026-12-09): a company switch goes to one of them only, while that stamp is unchanged.
@@ -223,6 +227,8 @@ type FamilySnapshot struct {
 	RevokedAt    time.Time
 	RevokeReason string
 	Proven       []Proof
+	MfaAt        time.Time
+	StepUpAt     time.Time
 	Tokens       []TokenSnapshot
 }
 
@@ -239,6 +245,8 @@ func UnmarshalFromDB(s FamilySnapshot) *Family {
 		revokedAt:    s.RevokedAt,
 		revokeReason: s.RevokeReason,
 		proven:       append([]Proof(nil), s.Proven...),
+		mfaAt:        s.MfaAt,
+		stepUpAt:     s.StepUpAt,
 		tokens:       make([]Token, len(s.Tokens)),
 	}
 	for i, ts := range s.Tokens {
@@ -641,3 +649,27 @@ func (f *Family) findToken(h TokenHash) int {
 	}
 	return -1
 }
+
+// RecordSecondFactor marks a session being opened as signed in with a second factor at at (its
+// mfa_at; the access tokens carry amr ["pwd","otp"]). Called before the family is added.
+func (f *Family) RecordSecondFactor(at time.Time) { f.mfaAt = at.UTC() }
+
+// KeepStepUp carries the step-up of the session a new one replaces on the same device (a company
+// switch), so a switch does not ask for a new code. Called before the family is added.
+func (f *Family) KeepStepUp(at time.Time) { f.stepUpAt = at.UTC() }
+
+// StepUp records a step-up with a second factor at now. A revoked session steps up nothing
+// ([ErrRevoked]).
+func (f *Family) StepUp(now time.Time) error {
+	if f.IsRevoked() {
+		return ErrRevoked
+	}
+	f.stepUpAt = now.UTC()
+	return nil
+}
+
+// MfaAt is when the session's sign-in gave its second factor (zero: none).
+func (f *Family) MfaAt() time.Time { return f.mfaAt }
+
+// StepUpAt is the session's last step-up (zero: none).
+func (f *Family) StepUpAt() time.Time { return f.stepUpAt }

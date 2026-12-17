@@ -28,16 +28,27 @@ type Application struct {
 // use case. New use cases extend this struct, never reach into a
 // shared service abstraction.
 type Commands struct {
-	RegisterTenant    command.RegisterTenantHandler
-	Login             command.LoginHandler
-	ChooseCompany     command.ChooseCompanyHandler
-	SwitchCompany     command.SwitchCompanyHandler
-	Refresh           command.RefreshHandler
-	Logout            command.LogoutHandler
-	SavePreferences   command.SavePreferencesHandler
-	ChangePassword    command.ChangePasswordHandler
-	RevokeSession     command.RevokeSessionHandler
-	RevokeAllSessions command.RevokeAllSessionsHandler
+	RegisterTenant command.RegisterTenantHandler
+	Login          command.LoginHandler
+	ChooseCompany  command.ChooseCompanyHandler
+	SwitchCompany  command.SwitchCompanyHandler
+	// Staff two-step sign-in (production lane Task 14).
+	MfaLogin            command.MfaLoginHandler
+	MfaEnrolment        command.MfaEnrolmentHandler
+	MfaEnrolmentConfirm command.MfaEnrolmentConfirmHandler
+	// Signed-in second factor (production lane Task 15): step-up, self enrolment, recovery codes, and
+	// LeadKart staff's reset.
+	StepUp                command.StepUpHandler
+	MeMfaEnrolment        command.MeMfaEnrolmentHandler
+	MeMfaEnrolmentConfirm command.MeMfaEnrolmentConfirmHandler
+	MfaRecoveryCodes      command.MfaRecoveryCodesHandler
+	MfaReset              command.MfaResetHandler
+	Refresh               command.RefreshHandler
+	Logout                command.LogoutHandler
+	SavePreferences       command.SavePreferencesHandler
+	ChangePassword        command.ChangePasswordHandler
+	RevokeSession         command.RevokeSessionHandler
+	RevokeAllSessions     command.RevokeAllSessionsHandler
 
 	// Tenant management.
 	UpdateTenantProfile            command.UpdateTenantProfileHandler
@@ -117,6 +128,7 @@ type Queries struct {
 	GetMyCompanies       query.GetMyCompaniesHandler
 	GetPreferences       query.GetPreferencesHandler
 	GetCapabilities      query.CachedGetCapabilitiesHandler
+	MfaStatus            query.MfaStatusHandler
 	GetOwnPasswordPolicy query.GetOwnPasswordPolicyHandler
 	GetTenant            query.GetTenantHandler
 	GetTenantBySlug      query.GetTenantBySlugHandler

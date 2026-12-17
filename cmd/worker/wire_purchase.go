@@ -10,6 +10,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	purchasecommand "github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	purchasejobs "github.com/leadkart/leadkart-go/internal/purchase/app/jobs"
@@ -50,9 +51,15 @@ func wirePurchase(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	if err := river.AddWorkerSafely(workers, purchasejobs.NewDueScanWorker(purchaseadapters.NewDueScanRepository(pool, tx), logger, time.Now)); err != nil {
 		return moduleWiring{}, fmt.Errorf("register purchase due scan worker: %w", err)
 	}
+	stall := purchaseadapters.NewSagaStallPG(pool, tx)
 	return moduleWiring{
 		handlers: slices.Concat(purchasesubscribers.Handlers(purchasePolicyChangedSub), purchasesubscribers.HeldRowsReleasedHandlers(heldRowsReleasedSub),
 			purchasesubscribers.StockOutcomeHandlers(stockOutcomesSub)),
 		periodics: []*river.PeriodicJob{purchasejobs.DuePeriodicJob()},
+		// Purchase's two sagas (design X4E §3, §4): a receipt or a goods-return note pending past the stall bound.
+		stalls: map[string]messaging.StallCounter{
+			"purchase.goods_receipt": stall.CountStalledGoodsReceipts,
+			"purchase.debit_note":    stall.CountStalledDebitNotes,
+		},
 	}, nil
 }

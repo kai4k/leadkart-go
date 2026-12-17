@@ -17,8 +17,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/ThreeDotsLabs/watermill/message"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
@@ -166,4 +168,26 @@ func deadLetterColumn(ctx context.Context, t *testing.T, pool *pgxpool.Pool, q, 
 		t.Fatalf("messagingtest: read dead letters: %v", err)
 	}
 	return out
+}
+
+// SeedDeadLetter writes one dead letter of the named handler at the given time and returns its id: a gate
+// over the dead-letter reads needs rows at chosen ages, which the writer (stamped with its clock at
+// persist) does not give.
+func SeedDeadLetter(ctx context.Context, t *testing.T, pool *pgxpool.Pool, handlerName string, at time.Time) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO common.dead_letter (id, topic, handler_name, message_id, reason, payload, metadata, dead_lettered_at)
+		VALUES ($1, 'seeded.events', $2, $3, 'seeded', '\x7b7d', '{}', $4)`, id, handlerName, uuid.NewString(), at); err != nil {
+		t.Fatalf("messagingtest: seed dead letter: %v", err)
+	}
+	return id
+}
+
+// SeedReplay records one replay of the dead letter deadLetterID (as the replay job does) at the given time.
+func SeedReplay(ctx context.Context, t *testing.T, pool *pgxpool.Pool, deadLetterID uuid.UUID, handlerName string, at time.Time) {
+	t.Helper()
+	if _, err := pool.Exec(ctx, `INSERT INTO common.dead_letter_replay (id, dead_letter_id, message_id, handler_name, replayed_at)
+		VALUES ($1, $2, 'seeded', $3, $4)`, uuid.New(), deadLetterID, handlerName, at); err != nil {
+		t.Fatalf("messagingtest: seed replay: %v", err)
+	}
 }

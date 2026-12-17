@@ -307,6 +307,10 @@ type CapabilitiesDto struct {
 	// (never from the capabilities cache). Empty for an impersonation token (a session acts in
 	// one company only) and when the list cannot be read.
 	Companies []CompanyOptionDto `json:"companies"`
+	// Mfa is the caller's second factor and the session's last step-up (staff two-step sign-in): the
+	// web asks for a step-up before entering another company when the pair asks it (required or
+	// enrolled) and step_up_at is over 5 minutes old. Read fresh.
+	Mfa CapabilitiesMfaDto `json:"mfa"`
 }
 
 // ImpersonationContextDto is the session an impersonation token belongs to.
@@ -616,6 +620,9 @@ type PersonDto struct {
 	GlobalSuspensionReason string    `json:"global_suspension_reason,omitzero"`
 	GloballySuspendedAt    time.Time `json:"globally_suspended_at,omitzero"`
 	CreatedAt              time.Time `json:"created_at"`
+	// MfaEnrolled is whether the person holds a confirmed second factor (the platform person reads
+	// and every person write's answer).
+	MfaEnrolled bool `json:"mfa_enrolled"`
 }
 
 // GlobalSuspendPersonRequest — POST /api/v1/platform/persons/{personId}/global-suspend.
@@ -1188,4 +1195,96 @@ type UserStatusCountsDto struct {
 	Active   int `json:"active"`
 	Inactive int `json:"inactive"`
 	Left     int `json:"left"`
+}
+
+// ----- Staff two-step sign-in (production lane Tasks 14 and 15) ----------------------------------
+
+// MfaChallengeProblem is 403 mfa_required / mfa_enrolment_required: the challenge token the factor
+// routes take, and when it expires.
+type MfaChallengeProblem struct {
+	httpanswer.Problem
+
+	MfaToken  string    `json:"mfa_token"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// MfaCodeInvalidProblem is mfa_code_invalid with the tries left before the sign-in pauses.
+type MfaCodeInvalidProblem struct {
+	httpanswer.Problem
+
+	AttemptsLeft int `json:"attempts_left"`
+}
+
+// MfaTokenRequest — POST /api/v1/auth/login/mfa/enrolment.
+type MfaTokenRequest struct {
+	MfaToken string `json:"mfa_token"`
+}
+
+// MfaCodeRequest — POST /api/v1/auth/login/mfa and .../enrolment/confirmation: the challenge and a
+// code (a TOTP code, six digits, or a recovery code xxxxx-xxxxx; Go tells them apart by format).
+type MfaCodeRequest struct {
+	MfaToken string `json:"mfa_token"`
+	Code     string `json:"code"`
+}
+
+// MfaSecretResponse — a new factor's secret (base32) and its otpauth URI (the QR code).
+type MfaSecretResponse struct {
+	Secret     string `json:"secret"`
+	OTPAuthURI string `json:"otpauth_uri"`
+}
+
+// CompanyChoiceDto is the company choice a confirmed enrolment continues to.
+type CompanyChoiceDto struct {
+	CompanyChoiceToken string             `json:"company_choice_token"`
+	ExpiresAt          time.Time          `json:"expires_at"`
+	Companies          []CompanyOptionDto `json:"companies"`
+}
+
+// MfaEnrolmentConfirmationResponse — 200 of POST /api/v1/auth/login/mfa/enrolment/confirmation:
+// always the ten recovery codes, plus exactly one of session or company_choice.
+type MfaEnrolmentConfirmationResponse struct {
+	RecoveryCodes []string          `json:"recovery_codes"`
+	Session       *LoginResponse    `json:"session,omitzero"`
+	CompanyChoice *CompanyChoiceDto `json:"company_choice,omitzero"`
+}
+
+// MfaCodeOnlyRequest — the body of the signed-in code routes: POST /api/v1/auth/step-up and
+// /auth/me/mfa/enrolment/confirmation.
+type MfaCodeOnlyRequest struct {
+	Code string `json:"code"`
+}
+
+// StepUpResponse — 200 of POST /api/v1/auth/step-up: the session's access token again, carrying
+// step_up_at, expiring when the presented one did. No refresh token: the session is unchanged.
+type StepUpResponse struct {
+	AccessToken          string    `json:"access_token"`
+	AccessTokenExpiresAt time.Time `json:"access_token_expires_at"`
+	TokenType            string    `json:"token_type"`
+}
+
+// MeMfaResponse — GET /api/v1/auth/me/mfa.
+type MeMfaResponse struct {
+	Required          bool       `json:"required"`
+	Enrolled          bool       `json:"enrolled"`
+	ConfirmedAt       *time.Time `json:"confirmed_at"`
+	RecoveryCodesLeft int        `json:"recovery_codes_left"`
+}
+
+// RecoveryCodesResponse — 200 of POST /auth/me/mfa/enrolment/confirmation and
+// /auth/me/mfa/recovery-codes: the ten codes, shown once. No token (pre-flight F-B4).
+type RecoveryCodesResponse struct {
+	RecoveryCodes []string `json:"recovery_codes"`
+}
+
+// MfaResetRequest — POST /api/v1/platform/persons/{personId}/mfa-resets.
+type MfaResetRequest struct {
+	Reason string `json:"reason"`
+}
+
+// CapabilitiesMfaDto — the capabilities' second factor: whether the mode requires one of the
+// caller, whether they hold one, and the session's last step-up (null: none).
+type CapabilitiesMfaDto struct {
+	Required bool       `json:"required"`
+	Enrolled bool       `json:"enrolled"`
+	StepUpAt *time.Time `json:"step_up_at"`
 }

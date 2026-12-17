@@ -14,6 +14,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/cache"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 )
@@ -44,10 +45,13 @@ func newHostDeps(pool *pgxpool.Pool, hybridCache *cache.HybridCache, log *slog.L
 }
 
 // moduleWiring is what one module's worker wiring hands the host: its typed event handlers, registered
-// on the router, and its periodic jobs, scheduled on the river client.
+// on the router, and its periodic jobs, scheduled on the river client, and its saga stall counters.
 type moduleWiring struct {
 	handlers  []cqrs.EventHandler
 	periodics []*river.PeriodicJob
+	// stalls are the module's saga stall counters by saga name (leadkart.saga.stalled); the host merges
+	// every module's and registers the one gauge.
+	stalls map[string]messaging.StallCounter
 }
 
 // wireModules wires every module's worker side in the order the router registers their handlers. The
