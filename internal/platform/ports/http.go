@@ -2,7 +2,6 @@ package ports
 
 import (
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -100,12 +99,8 @@ func handleCreateUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 			Form:      form,
 			CreatedBy: unverifiedcontact.MembershipID(membershipID),
 		})
-		if writeDuplicate(w, err) {
-			return
-		}
 		if err != nil {
-			log.ErrorContext(r.Context(), "create unverified contact failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			contactFault(w, r, log, "create unverified contact", err, ErrCodeInvalidLeadForm)
 			return
 		}
 		warnings := []string{}
@@ -149,20 +144,8 @@ func handleLogVerificationCall(log *slog.Logger, a app.Application) http.Handler
 			CallbackWindowEndAt:   req.CallbackWindowEndAt,
 			LoggedBy:              unverifiedcontact.MembershipID(membershipID),
 		})
-		switch {
-		case errors.Is(err, command.ErrContactNotFound):
-			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeContactNotFound, "")
-			return
-		case errors.Is(err, unverifiedcontact.ErrDoNotContact):
-			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeDoNotContact, "this contact is marked do not contact")
-			return
-		case errors.Is(err, unverifiedcontact.ErrInvalid),
-			errors.Is(err, verificationcall.ErrInvalid):
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidCallOutcome, err.Error())
-			return
-		case err != nil:
-			log.ErrorContext(r.Context(), "log verification call failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+		if err != nil {
+			contactFault(w, r, log, "log verification call", err, ErrCodeInvalidCallOutcome)
 			return
 		}
 		httpanswer.WriteJSON(w, http.StatusCreated, LogVerificationCallResponse{
@@ -186,25 +169,8 @@ func handleVerifyUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 			ContactID:  unverifiedcontact.ID(contactID),
 			VerifiedBy: unverifiedcontact.MembershipID(membershipID),
 		})
-		switch {
-		case errors.Is(err, command.ErrContactNotFound):
-			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeContactNotFound, "")
-			return
-		case errors.Is(err, unverifiedcontact.ErrDoNotContact):
-			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeDoNotContact, "this contact is marked do not contact")
-			return
-		case errors.Is(err, command.ErrContactAlreadyTerminal):
-			// H11 — refuse duplicate verify: avoids a second
-			// LeadVerifiedV1 and a phantom PlatformLead.
-			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeContactAlreadyTerminal,
-				"contact is already in a terminal state")
-			return
-		case errors.Is(err, unverifiedcontact.ErrInvalid):
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidCallOutcome, err.Error())
-			return
-		case err != nil:
-			log.ErrorContext(r.Context(), "verify unverified contact failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+		if err != nil {
+			contactFault(w, r, log, "verify unverified contact", err, ErrCodeInvalidCallOutcome)
 			return
 		}
 		httpanswer.WriteJSON(w, http.StatusCreated, VerifyUnverifiedContactResponse{
@@ -238,16 +204,8 @@ func handleRejectUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 			Reason:     req.Reason,
 			RejectedBy: unverifiedcontact.MembershipID(membershipID),
 		})
-		switch {
-		case errors.Is(err, command.ErrContactNotFound):
-			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeContactNotFound, "")
-			return
-		case errors.Is(err, unverifiedcontact.ErrInvalid):
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidBody, err.Error())
-			return
-		case err != nil:
-			log.ErrorContext(r.Context(), "reject unverified contact failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+		if err != nil {
+			contactFault(w, r, log, "reject unverified contact", err, ErrCodeInvalidBody)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

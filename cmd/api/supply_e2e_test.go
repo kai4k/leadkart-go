@@ -448,3 +448,44 @@ func TestE2E_Supply_ALeadWithNoRangesVerifiesBrowsesAndSells(t *testing.T) {
 		f.waitPurchase(t, buyer, id, "confirmed")
 	}
 }
+
+// Staff can close a contact that asked not to be contacted, even one still new: a rejection contacts nobody. The contact ends
+// rejected, the mark stays on it, and every later action on it answers its own code, never 500.
+func TestE2E_Supply_ADoNotContactContactInTheQueueCanBeRejected(t *testing.T) {
+	f := newPlatformE2E(t)
+	op := f.mintPlatformOperatorToken(t)
+	c := f.createContact(t, op, supplyForm("Asked Not To Call Traders")).ContactID
+
+	if r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+c+"/do-not-contact", op, platformports.DoNotContactRequest{Reason: "asked us to stop"}); r.status != http.StatusOK {
+		t.Fatalf("mark: %d %s", r.status, r.body)
+	}
+	if r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+c+"/reject", op, platformports.RejectUnverifiedContactRequest{Reason: "wrong number"}); r.status != http.StatusNoContent {
+		t.Fatalf("reject of a marked new contact: %d %s, want 204", r.status, r.body)
+	}
+	if d := f.contactDetail(t, op, c); d.State != "rejected" || !d.DoNotContact {
+		t.Errorf("after the rejection: state %q, mark on %v; want rejected with the mark kept", d.State, d.DoNotContact)
+	}
+	for _, rt := range []struct {
+		name, path string
+		body       any
+		status     int
+		code       string
+	}{
+		{"verify", "/verify", nil, http.StatusConflict, "contact_already_terminal"},
+		{"a call", "/calls", platformports.LogVerificationCallRequest{Outcome: "no_answer"}, http.StatusConflict, "do_not_contact"},
+		{"reject again", "/reject", platformports.RejectUnverifiedContactRequest{Reason: "again"}, http.StatusNoContent, ""},
+		{"an edit", "", supplyForm("Renamed"), http.StatusConflict, "contact_not_editable"},
+	} {
+		method := http.MethodPost
+		if rt.name == "an edit" {
+			method = http.MethodPatch
+		}
+		r := f.id.authedJSON(t, method, contactsPath+"/"+c+rt.path, op, rt.body)
+		if r.status != rt.status || (rt.code != "" && !jsonHasCode(r.body, rt.code)) {
+			t.Errorf("%s on a rejected marked contact: %d %s, want %d %s", rt.name, r.status, r.body, rt.status, rt.code)
+		}
+	}
+	if r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+c+"/verify", op, nil); r.status == http.StatusInternalServerError {
+		t.Errorf("verify answered 500")
+	}
+}

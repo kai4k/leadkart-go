@@ -278,8 +278,8 @@ func (c *UnverifiedContact) MarkVerified(platformLeadID string, verifiedBy Membe
 	return nil
 }
 
-// MarkRejected moves an InCall contact to the Rejected terminal state.
-// reason is required for audit.
+// MarkRejected moves a New or InCall contact to the Rejected terminal state. A rejection does not contact the person, so it needs
+// no call and the do-not-contact mark does not block it (the mark stays on the contact). reason is required for audit.
 func (c *UnverifiedContact) MarkRejected(reason string, rejectedBy MembershipID, now time.Time) error {
 	if strings.TrimSpace(reason) == "" {
 		return fmt.Errorf("%w: rejection reason required", ErrInvalid)
@@ -290,8 +290,8 @@ func (c *UnverifiedContact) MarkRejected(reason string, rejectedBy MembershipID,
 	if c.state == StateRejected {
 		return nil // idempotent terminal
 	}
-	if c.state != StateInCall {
-		return fmt.Errorf("%w: reject requires in_call state (got %q)", ErrInvalid, c.state)
+	if c.state != StateInCall && c.state != StateNew {
+		return fmt.Errorf("%w: reject requires a new or in_call contact (got %q)", ErrInvalid, c.state)
 	}
 	c.state = StateRejected
 	c.rejectionReason = strings.TrimSpace(reason)

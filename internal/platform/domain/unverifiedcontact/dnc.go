@@ -66,3 +66,7 @@ type DoNotContactSetEvent struct {
 }
 
 func (DoNotContactSetEvent) isUnverifiedContactEvent() {}
+
+// RefuseCall answers [ErrDoNotContact] while the contact is marked, in any state: logging a call is a contact with the person,
+// whether or not it moves the contact on.
+func (c *UnverifiedContact) RefuseCall() error { return c.refuseIfDoNotContact("log a call") }

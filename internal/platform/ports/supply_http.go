@@ -281,18 +281,11 @@ func handleEditContact(log *slog.Logger, a app.Application) http.Handler {
 		err = a.Commands.EditUnverifiedContact.Handle(r.Context(), command.EditUnverifiedContactCommand{
 			ContactID: unverifiedcontact.ID(id), Form: form, EditedBy: unverifiedcontact.MembershipID(membershipID),
 		})
-		switch {
-		case errors.Is(err, command.ErrContactNotFound):
-			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeContactNotFound, "")
-		case errors.Is(err, unverifiedcontact.ErrNotEditable):
-			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeContactNotEditable, "only a new, an in-call or a busy contact can be edited")
-		case writeDuplicate(w, err):
-		case err != nil:
-			log.ErrorContext(r.Context(), "edit contact failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-		default:
-			readContact(w, r, log, a, id)
+		if err != nil {
+			contactFault(w, r, log, "edit contact", err, ErrCodeInvalidLeadForm)
+			return
 		}
+		readContact(w, r, log, a, id)
 	})
 }
 
@@ -317,13 +310,10 @@ func handleSetDoNotContact(log *slog.Logger, a app.Application, on bool) http.Ha
 			ContactID: unverifiedcontact.ID(id), On: on, Reason: req.Reason, By: unverifiedcontact.MembershipID(membershipID),
 		})
 		switch {
-		case errors.Is(err, command.ErrContactNotFound):
-			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeContactNotFound, "")
 		case errors.Is(err, unverifiedcontact.ErrInvalid):
 			httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeInvalidBody, map[string][]string{"reason": {"a reason of 1 to 500 characters is required"}})
 		case err != nil:
-			log.ErrorContext(r.Context(), "set do not contact failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			contactFault(w, r, log, "set do not contact", err, ErrCodeInvalidBody)
 		default:
 			readContact(w, r, log, a, id)
 		}

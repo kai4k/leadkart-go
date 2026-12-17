@@ -210,3 +210,32 @@ func TestDoNotContact_BlocksCallsAndVerify(t *testing.T) {
 		}
 	})
 }
+
+func TestMarkRejected_FromNewNeedsNoCall(t *testing.T) {
+	t.Parallel()
+	for name, mark := range map[string]bool{"unmarked": false, "marked do not contact": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newContact(t)
+			if mark {
+				if err := c.ChangeDoNotContact(true, "asked us to stop", agentID, now); err != nil {
+					t.Fatal(err)
+				}
+				c.PullEvents()
+			}
+			if err := c.MarkRejected("wrong number", agentID, now); err != nil {
+				t.Fatalf("MarkRejected from new = %v, want it allowed", err)
+			}
+			evs := c.PullEvents()
+			if len(evs) != 1 {
+				t.Fatalf("events = %d (%v), want only the rejection: a rejection starts no call", len(evs), evs)
+			}
+			if _, ok := evs[0].(unverifiedcontact.RejectedEvent); !ok {
+				t.Errorf("event = %T, want RejectedEvent", evs[0])
+			}
+			if c.DoNotContact().On != mark {
+				t.Errorf("mark on = %v after the rejection, want %v: a rejection keeps the mark", c.DoNotContact().On, mark)
+			}
+		})
+	}
+}
