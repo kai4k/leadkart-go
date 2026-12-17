@@ -7535,6 +7535,51 @@ paths:
         '404': { description: "`import_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/imports/{importId}/credit-applications:
+    post:
+      tags: [orders]
+      summary: Apply an import's credits oldest first for every customer
+      description: |
+        Apply credit 3. Confirms the preview of `GET .../credit-application-proposals`: the body carries its
+        `fingerprint`. Each customer of the import is applied in its own transaction under the customer's money lock: its
+        credits and bills of the import are read again under the lock, and only a customer whose state is the one the
+        fingerprint read is written, one application batch per credit (source `opening`, the credit's id), dated the later
+        of the credit's and its latest bill's `bill_date`, by the confirmer (a member, or LeadKart support inside an
+        impersonation session: `created_by_support`). A customer that moved since the preview (a receipt against one of
+        its bills, a new bill or credit), or one that is new, is not written and is listed in `skipped` with reason
+        `changed`; one whose write failed or was refused (a document dated after the company's business day included)
+        rolled back alone and is listed with reason `failed`; every other customer stands. A person previews again to have
+        a skipped customer proposed afresh. `applications` counts the entries written (one per credit and bill it
+        settled). The caller's lead scope narrows the customers (ADR 0075). Idempotent on `X-Command-Id`: a replay answers
+        the stored 200; a second command id for the same fingerprint finds nothing left to apply. Refusals: a fingerprint
+        that is not a preview's 422 `validation_failed` with `errors.fingerprint = [required | invalid]`; an import the
+        company has no opening of 404 `import_not_found`; nothing to propose (every credit applied, or none has a bill)
+        409 `nothing_to_apply`. Gate `orders.payments.record`.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: importId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApplyImportCreditsRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: What was written and who was skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApplyImportCreditsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { description: "`import_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`nothing_to_apply`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` with `errors.fingerprint = [required | invalid]`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/credit-applications/{applicationId}/reversals:
     post:
       tags: [orders]
@@ -16170,6 +16215,32 @@ components:
                     target_number: { type: string, description: 'The bill''s own number (maybe empty).' }
                     target_due_on: { type: string, format: date }
                     amount_paise: { type: integer, format: int64, minimum: 1 }
+
+    ApplyImportCreditsRequest:
+      type: object
+      additionalProperties: false
+      required: [fingerprint]
+      properties:
+        fingerprint: { type: string, description: 'The `fingerprint` of the preview the person confirmed.' }
+
+    ApplyImportCreditsResponse:
+      type: object
+      additionalProperties: false
+      required: [applied_parties, applications, amount_paise, skipped]
+      properties:
+        applied_parties: { type: integer }
+        applications: { type: integer, description: 'Entries written: one per credit and bill it settled.' }
+        amount_paise: { type: integer, format: int64 }
+        skipped:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [party_id, party_name, reason]
+            properties:
+              party_id: { type: string, format: uuid }
+              party_name: { type: string }
+              reason: { type: string, enum: [changed, failed], description: '`changed`: it moved since the preview (or is new); `failed`: its write failed or was refused and rolled back.' }
 
     OrderEffectDto:
       type: object

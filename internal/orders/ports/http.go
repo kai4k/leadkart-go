@@ -86,6 +86,7 @@ import (
 //	POST credit-applications, credit-applications/{applicationId}/reversals   apply credit, undo it (payments.record)
 //	GET  credit-applications?party_id=|source_id=|target_id=   a customer's, source's or target's applications (payments.read)
 //	GET  imports/{importId}/credit-application-proposals   an import's credits applied oldest first, previewed (payments.read)
+//	POST imports/{importId}/credit-applications   apply it for every customer that has not moved (payments.record)
 //	GET  customers/{customerLeadId}/credits                    a customer's credits still to apply (payments.read)
 //	POST cheques/{id}/{deposits,clearances,bounces,representations,returns,notices,settlements}
 //	                                         move a cheque through the bank (cheques.reconcile)
@@ -184,6 +185,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/customers/{customerLeadId}/credits", paymentRead(handleGetCustomerCredits(log, a)))
 	// apply credit 3: an import's credits applied oldest first for every customer (import_credits_http.go)
 	mux.Handle("GET /api/v1/orders/imports/{importId}/credit-application-proposals", paymentRead(handleImportCreditPreview(log, a)))
+	mux.Handle("POST /api/v1/orders/imports/{importId}/credit-applications", paymentRecord(handleApplyImportCredits(log, a)))
 
 	// the cheque register: logging is payments.record (a rep logs a cheque in the field), every
 	// step that moves it through the bank is orders.cheques.reconcile (accounts)

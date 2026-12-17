@@ -9,7 +9,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 )
 
 // The credits of one import applied oldest first for every customer (apply credit 3): a preview of what would be
@@ -117,4 +119,78 @@ func importCreditPreviewDto(v query.ImportCreditPreview) ImportCreditPreviewDto 
 		out.Parties = append(out.Parties, d)
 	}
 	return out
+}
+
+// ApplyImportCreditsRequest is POST /orders/imports/{importId}/credit-applications: the fingerprint of the preview the
+// person confirmed.
+type ApplyImportCreditsRequest struct {
+	Fingerprint string `json:"fingerprint"`
+}
+
+// ApplyImportCreditsResponse is what the confirm wrote and the customers it left out (changed since the preview, or
+// failed alone).
+type ApplyImportCreditsResponse struct {
+	AppliedParties int                      `json:"applied_parties"`
+	Applications   int                      `json:"applications"`
+	AmountPaise    int64                    `json:"amount_paise"`
+	Skipped        []ImportCreditSkippedDto `json:"skipped"`
+}
+
+// ImportCreditSkippedDto is a customer the confirm left alone; reason is changed or failed.
+type ImportCreditSkippedDto struct {
+	PartyID   string `json:"party_id"`
+	PartyName string `json:"party_name"`
+	Reason    string `json:"reason"`
+}
+
+// handleApplyImportCredits is POST /orders/imports/{importId}/credit-applications {fingerprint}: applies the import's
+// credits oldest first for every customer of the preview that has not moved, one transaction per customer, answering
+// 200 what was written and who was skipped. The author is the confirmer (a member, or the operator's person inside an
+// impersonation session). A fingerprint that is not a preview's is 422 validation_failed on `fingerprint`; an import
+// the company has no opening of 404 import_not_found; nothing to apply 409 nothing_to_apply.
+func handleApplyImportCredits(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, tid, ok := actorTenant(w, r)
+		if !ok {
+			return
+		}
+		by, operator, ok := creditAuthor(w, r)
+		if !ok {
+			return
+		}
+		importID, ok := httpanswer.PathID(w, r, "importId")
+		if !ok {
+			return
+		}
+		var req ApplyImportCreditsRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		leadIDs, restricted, ok := importLeadFilter(w, log, r, a, tid, "apply import credits")
+		if !ok {
+			return
+		}
+		res, err := a.Commands.ApplyImportCredits.Handle(r.Context(), command.ApplyImportCreditsCommand{TenantID: tid, ImportID: importID,
+			Fingerprint: req.Fingerprint, Author: creditapplication.Author{MembershipID: by, OperatorPersonID: operator}, LeadIDs: leadIDs,
+			RestrictLeads: restricted})
+		switch {
+		case httpanswer.WriteInputRefusal(w, err):
+			return
+		case errors.Is(err, settlement.ErrImportNotFound):
+			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeImportNotFound, "")
+			return
+		case errors.Is(err, settlement.ErrNothingToApply):
+			httpanswer.WriteProblem(w, http.StatusConflict, errCodeNothingToApply, "")
+			return
+		case err != nil:
+			internal(w, log, r, "apply import credits", err)
+			return
+		}
+		out := ApplyImportCreditsResponse{AppliedParties: res.AppliedParties, Applications: res.Applications, AmountPaise: res.AmountPaise,
+			Skipped: make([]ImportCreditSkippedDto, 0, len(res.Skipped))}
+		for _, s := range res.Skipped {
+			out.Skipped = append(out.Skipped, ImportCreditSkippedDto(s))
+		}
+		httpanswer.WriteJSON(w, http.StatusOK, out)
+	})
 }

@@ -69,7 +69,8 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 	documentNumbers := ordersadapters.NewDocumentNumberAllocator(pool)
 	// the customer's name and phone on every order and quotation, and the customer-name search, come
 	// from CRM's lead directory (Orders keeps only the lead id)
-	customers := ordersquery.WithCustomers(crmadapters.NewLeadDirectory(pool, tx))
+	crmDirectory := crmadapters.NewLeadDirectory(pool, tx)
+	customers := ordersquery.WithCustomers(crmDirectory)
 	businessDay := ordersquery.WithPolicy(ordersadapters.NewPolicyReplicaRepository(pool, tx)) // placed_from / placed_to in the company's day
 	enqueuer := ordersadapters.NewOutboxEnqueuer()
 	// Inventory knows which batches an order holds and when they expire; this module
@@ -101,6 +102,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 	importCredits := ordersadapters.NewImportCredits(pool, tx)
 	newReceiptID := func() receipt.ID { return receipt.ID(ids.NewV7().String()) }
 	newCreditApplicationID := func() creditapplication.ID { return creditapplication.ID(ids.NewV7().String()) }
+	applyCredit := orderscommand.NewApplyCreditHandler(tx, customerAccounts, receipts, creditApplications, creditBalances, policyReplica, now, newCreditApplicationID)
 	// apply credit plan 2 T9: the money a cancel frees, advance refunds
 	orderMoney := ordersadapters.NewOrderMoney(pool, tx)
 	advanceRefunds := ordersadapters.NewAdvanceRefundRepository(pool, tx)
@@ -168,7 +170,8 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			CancelOrder:                 orderscommand.NewCancelOrderHandler(tx, orders, customerAccounts, orderMoney, policyReplica, now),
 			RecordPayment:               orderscommand.NewRecordPaymentHandler(tx, customerAccounts, orders, payments, orderMoney, now, newPaymentID),
 			RecordReceipt:               orderscommand.NewRecordReceiptHandler(tx, customerAccounts, orders, receipts, creditApplications, creditBalances, documentNumbers, policyReplica, now, newReceiptID, newCreditApplicationID),
-			ApplyCredit:                 orderscommand.NewApplyCreditHandler(tx, customerAccounts, receipts, creditApplications, creditBalances, policyReplica, now, newCreditApplicationID),
+			ApplyCredit:                 applyCredit,
+			ApplyImportCredits:          orderscommand.NewApplyImportCreditsHandler(applyCredit, importCredits, crmDirectory, slog.Default()),
 			ReverseCreditApplication:    orderscommand.NewReverseCreditApplicationHandler(tx, customerAccounts, creditApplications, creditBalances, receipts, policyReplica, now, newCreditApplicationID),
 			CancelReceipt:               orderscommand.NewCancelReceiptHandler(tx, customerAccounts, orders, receipts, creditApplications, creditBalances, orderMoney, policyReplica, now, newCreditApplicationID),
 			RefundAdvance:               orderscommand.NewRefundAdvanceHandler(tx, customerAccounts, receipts, advanceRefunds, documentNumbers, policyReplica, now, newAdvanceRefundID),
