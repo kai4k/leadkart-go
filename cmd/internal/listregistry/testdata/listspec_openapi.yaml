@@ -1,5 +1,5 @@
 # The fixture TestListSpecs_MatchOpenAPISortEnums checks a demo list spec against: a list operation in
-# the one shape ADR 00NN §1 requires (sort schema allOf ListSort + enum, default beside it; 400 ListQueryRefused).
+# the one shape ADR 0089 §1 requires (sort schema allOf ListSort + enum, default beside it; 400 ListQueryRefused).
 openapi: 3.1.0
 info: { title: list spec fixture, version: '0' }
 x-web-only-lists: [demo.web]

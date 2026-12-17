@@ -16,7 +16,7 @@ import (
 type PlanMode string
 
 // The two plan modes. A reader that runs pg.Transactor.JoinTxPgxTenantCustomPlans is gated Custom;
-// every other reader, the all-tenant scans included, Custom and Generic (ADR 00NN, list sort and filter).
+// every other reader, the all-tenant scans included, Custom and Generic (ADR 0089, list sort and filter).
 const (
 	Custom  PlanMode = "custom"
 	Generic PlanMode = "generic"

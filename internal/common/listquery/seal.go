@@ -43,7 +43,7 @@ var sealed = struct {
 // fingerprintSeed seeds every spec's content hash; one per process.
 var fingerprintSeed = maphash.MakeSeed()
 
-// Seal marks s live (ADR 00NN §4): it records s's own address and a fingerprint of its content, and
+// Seal marks s live (ADR 0089 §4): it records s's own address and a fingerprint of its content, and
 // every parser of a list's query (the *ListSpec methods: the sort, filter, range, owner, member and
 // search parsers) refuses any spec but the sealed instance, unchanged. cmd/api seals every registered
 // spec through cmd/internal/listregistry while it wires, before it serves. Sealing the same instance

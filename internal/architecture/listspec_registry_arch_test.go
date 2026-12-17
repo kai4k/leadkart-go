@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// ADR 00NN (list sort and filter) §4: one list-key namespace. Every module's lists are declared by its
+// ADR 0089 (list sort and filter) §4: one list-key namespace. Every module's lists are declared by its
 // ports `ListSpecs()` and reach the one registry, cmd/internal/listregistry, which the OpenAPI check
 // (TestListSpecs_MatchOpenAPISortEnums) and saved views read, and which cmd/api seals at startup: a
 // list parses only through its sealed instance (listquery.Seal; a copy, a change after the seal or a

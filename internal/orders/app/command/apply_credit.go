@@ -94,10 +94,7 @@ func (h ApplyCreditHandler) Handle(ctx context.Context, cmd ApplyCreditCommand) 
 	if err != nil {
 		return SourceRef{}, err
 	}
-	refs := lineRefs(cmd.Lines)
-	if cmd.SourceKind != creditapplication.SourceReceipt { // an opening's or invoice's credit is read with the targets
-		refs = append(refs, sourceDoc(cmd.SourceKind, cmd.SourceID))
-	}
+	refs := creditRefs(cmd)
 	err = h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		if err := h.refuseOtherParties(ctx, cmd, offset, refs); err != nil {
 			return err
@@ -105,14 +102,7 @@ func (h ApplyCreditHandler) Handle(ctx context.Context, cmd ApplyCreditCommand) 
 		if err := h.money.LockMoney(ctx, cmd.TenantID, cmd.PartyID); err != nil {
 			return fmt.Errorf("lock the customer's money: %w", err)
 		}
-		balances, err := h.balances.Balances(ctx, cmd.TenantID, offset, refs)
-		if err != nil {
-			return fmt.Errorf("read the balances: %w", err)
-		}
-		if err := h.useSource(ctx, cmd, balances, appliedOn, batch.TotalPaise(), now); err != nil {
-			return err
-		}
-		return h.apps.Add(ctx, batch)
+		return h.writeLocked(ctx, cmd, offset, appliedOn, batch, now)
 	})
 	if err != nil {
 		return SourceRef{}, err
@@ -222,4 +212,30 @@ func targetsOfParty(seen map[creditapplication.DocRef]creditapplication.Balance,
 		}
 	}
 	return nil
+}
+
+// creditRefs are the documents an apply reads: each line's target and, for an opening's or invoice's credit, the
+// source itself (a receipt's is read by its own key).
+func creditRefs(cmd ApplyCreditCommand) []creditapplication.DocRef {
+	refs := lineRefs(cmd.Lines)
+	if cmd.SourceKind != creditapplication.SourceReceipt {
+		refs = append(refs, sourceDoc(cmd.SourceKind, cmd.SourceID))
+	}
+	return refs
+}
+
+// writeLocked is the write of one batch, run in a transaction that already holds the customer's money lock (P): the
+// documents are read under P, the source checked against them (and a receipt gives up the lines' sum), and the batch
+// added with its event, whose insert moves the receivables. The apply of one source and the apply of an import's credits
+// (one batch per credit, in one customer's transaction) write through this one path.
+func (h ApplyCreditHandler) writeLocked(ctx context.Context, cmd ApplyCreditCommand, offset int, appliedOn time.Time, batch *creditapplication.Batch,
+	now time.Time) error {
+	balances, err := h.balances.Balances(ctx, cmd.TenantID, offset, creditRefs(cmd))
+	if err != nil {
+		return fmt.Errorf("read the balances: %w", err)
+	}
+	if err := h.useSource(ctx, cmd, balances, appliedOn, batch.TotalPaise(), now); err != nil {
+		return err
+	}
+	return h.apps.Add(ctx, batch)
 }

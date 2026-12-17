@@ -86,7 +86,7 @@ func TestAdminServer_ServesPprof(t *testing.T) {
 	}
 }
 
-// Round 4 (ADR 00NN §4): building the server seals every registered list spec before it serves, so a
+// Round 4 (ADR 0089 §4): building the server seals every registered list spec before it serves, so a
 // list handler parses only through its sealed instance. Every spec every module's ListSpecs answers,
 // and every web-only one, is sealed afterwards.
 func TestPublicServer_SealsEveryListSpec(t *testing.T) {

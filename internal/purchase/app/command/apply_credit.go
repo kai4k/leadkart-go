@@ -101,13 +101,7 @@ func (h ApplyCreditHandler) Handle(ctx context.Context, cmd ApplyCreditCommand) 
 		if err := h.money.LockMoney(ctx, cmd.TenantID, cmd.PartyID); err != nil {
 			return err
 		}
-		if err := h.useSource(ctx, cmd, appliedOn, batch.TotalPaise(), now); err != nil {
-			return err
-		}
-		if err := h.settle.apply(ctx, cmd.TenantID, cmd.SourceKind == creditapplication.SourceDebitNote, appliedOn, cmd.Lines, now); err != nil {
-			return err
-		}
-		return h.apps.Add(ctx, batch)
+		return h.writeLocked(ctx, cmd, appliedOn, batch, now)
 	})
 }
 
@@ -200,4 +194,19 @@ func moveSource(appliedOn, documentDate time.Time, use func() error) (bool, erro
 		return false, err
 	}
 	return true, nil
+}
+
+// writeLocked is the write of one batch, run in a transaction that already holds the supplier's money lock (P): the
+// source gives up the lines' sum under its row lock, each target is settled under its row lock in request order, and
+// the batch is added with its event. The apply of one source and the apply of an import's credits (one batch per
+// credit, in one supplier's transaction) write through this one path.
+func (h ApplyCreditHandler) writeLocked(ctx context.Context, cmd ApplyCreditCommand, appliedOn time.Time, batch *creditapplication.Batch,
+	now time.Time) error {
+	if err := h.useSource(ctx, cmd, appliedOn, batch.TotalPaise(), now); err != nil {
+		return err
+	}
+	if err := h.settle.apply(ctx, cmd.TenantID, cmd.SourceKind == creditapplication.SourceDebitNote, appliedOn, cmd.Lines, now); err != nil {
+		return err
+	}
+	return h.apps.Add(ctx, batch)
 }
