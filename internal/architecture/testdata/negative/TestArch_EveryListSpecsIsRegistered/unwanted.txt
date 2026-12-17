@@ -6,3 +6,13 @@ internal/platform/ports/listspecs.go:ListSpec-literal-outside-listspecs.go
 internal/crm/ports/listspecs.go:ListSpec-literal-outside-listspecs.go
 internal/common/tablehttp/summary.go:ListSpec-literal-outside-listspecs.go
 cmd/internal/listregistry/registry.go:ListSpec-literal-outside-listspecs.go
+# a spec reached from ListSpecs through another var is returned
+internal/crm/ports/listspecs.go:leads-not-in-ListSpecs
+internal/crm/ports/listspecs.go:all-not-in-ListSpecs
+# a handler that reads a spec and passes it as a parameter builds nothing
+internal/crm/ports/http.go:ListSpec-var-outside-listspecs.go
+internal/crm/ports/http.go:ListSpec-literal-outside-listspecs.go
+# a kernel builder called from the module's own listspecs file
+internal/platform/ports/listspecs.go:ListSpec-builder-outside-listspecs.go
+internal/common/tablehttp/summary.go:ListSpec-builder-outside-listspecs.go
+internal/crm/ports/listspecs.go:ListSpecs-not-in-ListSpecs

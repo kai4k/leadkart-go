@@ -1,0 +1,10 @@
+package ports
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// Elided element types, a pointer slice and a map of slices: flagged.
+func hidden() []*listquery.ListSpec { return []*listquery.ListSpec{{Key: "purchase.hidden"}} }
+
+func byView() map[string][]listquery.ListSpec {
+	return map[string][]listquery.ListSpec{"open": {{Key: "purchase.open"}}}
+}

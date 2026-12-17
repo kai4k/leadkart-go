@@ -1,0 +1,14 @@
+package ports
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// No literal at all: a zero spec filled field by field, a spec field and new(): flagged.
+func hidden() listquery.ListSpec {
+	var s listquery.ListSpec
+	s.Key = "imports.hidden"
+	return s
+}
+
+type holder struct{ spec listquery.ListSpec }
+
+func fresh() *listquery.ListSpec { return new(listquery.ListSpec) }

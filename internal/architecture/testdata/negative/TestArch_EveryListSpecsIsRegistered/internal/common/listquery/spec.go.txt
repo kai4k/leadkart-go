@@ -1,0 +1,7 @@
+package listquery
+
+// The kernel's spec type, as the fixture's packages see it.
+type ListSpec struct {
+	Key, Route string
+	Filters    []string
+}

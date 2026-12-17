@@ -1,8 +1,12 @@
 package ports
 
-import lq "github.com/leadkart/leadkart-go/internal/common/listquery"
+import (
+	lq "github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
+)
 
-// Built in the module's own listspecs file, under a renamed import: allowed (and registered below).
+// Built in the module's own listspecs file, under a renamed import and through a kernel builder:
+// allowed (and registered below).
 func ListSpecs() []lq.ListSpec {
-	return []lq.ListSpec{{Key: "platform.tenants", Route: "GET /api/v1/platform/tenants"}}
+	return []lq.ListSpec{{Key: "platform.tenants", Route: "GET /api/v1/platform/tenants"}, tablehttp.SummarySpec("platform.summary", "")}
 }

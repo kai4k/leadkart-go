@@ -1,0 +1,6 @@
+package ports
+
+import "github.com/leadkart/leadkart-go/internal/common/tablehttp"
+
+// A kernel builder called outside listspecs.go: the spec never reaches ListSpecs. Flagged.
+var browse = tablehttp.SummarySpec("platform.browse", "GET /api/v1/marketplace/leads")

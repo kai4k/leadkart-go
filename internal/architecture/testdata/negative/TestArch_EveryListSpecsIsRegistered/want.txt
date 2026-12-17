@@ -3,3 +3,13 @@ internal/tasks/ports/http.go:ListSpecs-outside-listspecs.go
 internal/platform/ports/browse_spec.go:ListSpec-literal-outside-listspecs.go
 internal/platform/app/query/specs.go:ListSpec-literal-outside-listspecs.go
 cmd/api/lists.go:ListSpec-literal-outside-listspecs.go
+internal/inventory/ports/alias.go:ListSpec-literal-outside-listspecs.go
+internal/inventory/ports/alias.go:ListSpec-type-outside-listspecs.go
+internal/dispatch/ports/dot.go:ListSpec-literal-outside-listspecs.go
+internal/purchase/ports/elided.go:ListSpec-literal-outside-listspecs.go
+internal/imports/ports/var.go:ListSpec-var-outside-listspecs.go
+internal/imports/ports/var.go:ListSpec-literal-outside-listspecs.go
+internal/platform/ports/browse.go:ListSpec-builder-outside-listspecs.go
+internal/platform/ports/browse.go:ListSpec-var-outside-listspecs.go
+internal/crm/ports/listspecs.go:forgotten-not-in-ListSpecs
+internal/crm/ports/listspecs.go:hiddenSpec-not-in-ListSpecs
