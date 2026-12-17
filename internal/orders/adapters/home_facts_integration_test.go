@@ -267,7 +267,7 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
 		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise, grand_total_paise, number_seq,
-		                            confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, created_at, created_by_membership_id, seller_membership_id,
+		                            confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, cancel_prior_state, cancelled_by_membership_id, cancel_requested_at, created_at, created_by_membership_id, seller_membership_id,
 		                            company_state_code, place_of_supply, round_off_rule)
 		 SELECT gen_random_uuid(), c.id, gen_random_uuid(), md5('gl' || (g % 1000))::uuid, s.state,
 		        jsonb_build_array(jsonb_build_object('product_id', md5('gp' || (g % 300)), 'sku', 'S', 'description', 'd', 'quantity', 10, 'unit_mrp_paise', 1000, 'unit_sale_paise', 900, 'gst_rate_bps', 500, 'hsn', '30049099')),
@@ -275,7 +275,8 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		        CASE WHEN s.rank >= 3 THEN a.at + interval '1 hour' END, CASE WHEN s.rank >= 4 THEN a.at + interval '2 hours' END,
 		        CASE WHEN s.rank >= 5 THEN a.at + interval '3 hours' END, CASE WHEN s.rank >= 6 THEN a.at + interval '1 day' END,
 		        CASE WHEN s.rank >= 7 THEN a.at + interval '2 days' END, CASE WHEN s.rank >= 8 THEN a.at + interval '3 days' END,
-		        CASE WHEN s.state = 'cancelled' THEN a.at + interval '1 hour' END, a.at, md5('gm')::uuid, md5('gs' || (g % 30))::uuid,
+		        CASE WHEN s.state = 'cancelled' THEN a.at + interval '1 hour' END, CASE WHEN s.state = 'cancelled' THEN 'quotation_approved' END,
+		        CASE WHEN s.state = 'cancelled' THEN md5('gm')::uuid END, CASE WHEN s.state = 'cancelled' THEN a.at + interval '1 hour' END, a.at, md5('gm')::uuid, md5('gs' || (g % 30))::uuid,
 		        '29', '29', false
 		 FROM (SELECT $1::uuid AS id, $2::int AS n UNION ALL SELECT md5('go' || k)::uuid, 300 FROM generate_series(1, 20) k) c
 		 CROSS JOIN LATERAL generate_series(1, c.n) g
@@ -453,7 +454,7 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		"idx_orders_orders_tenant_created": "(created_at >= ", "idx_orders_orders_tenant_lead_created": "(created_at >= ",
 		"idx_orders_orders_tenant_pipeline": "(state = ",
 		// the collections window: the payments' instants, the receipts' dates; a payment's order by its key
-		"idx_orders_payments_tenant_received": "(received_at >= ", "idx_orders_receipts_tenant_received": "(received_on >= ", "orders_pkey": "(id = ",
+		"idx_orders_payments_tenant_received": "(received_at >= ", "idx_orders_receipts_tenant_received": "(received_on >= ", "idx_orders_receipts_tenant_date": "(received_on >= ", "orders_pkey": "(id = ",
 		"idx_orders_receipts_customer_received": "(received_on >= ",
 	}
 	bounded := map[string]bool{
@@ -544,7 +545,7 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 				if mode == "generic" && g.generic != nil {
 					want = g.generic
 				}
-				require.Equal(t, slices.Sorted(slices.Values(want)), pgtest.IndexNames(got), "%s reads other indexes than its own:\n%s", what, got)
+				require.Equal(t, slices.Sorted(slices.Values(want)), sameReceiptDateIndex(pgtest.IndexNames(got)), "%s reads other indexes than its own:\n%s", what, got)
 				if bounded[name] {
 					pgtest.ParsePlan(t, got).Walk(func(n pgtest.PlanNode) {
 						if n.IndexName == "" {
@@ -787,4 +788,17 @@ func requireSortsOnlyBoundedRows(t *testing.T, plan, what string) {
 			}
 		}
 	})
+}
+
+// sameReceiptDateIndex names the receipts' two indexes on the received date as one: the home facts' live-receipt index
+// (idx_orders_receipts_tenant_received, partial, ending in created_at) and the receipts list's date sort index
+// (idx_orders_receipts_tenant_date, whole, ending in id) both walk a tenant's receipts by received_on under the same Index
+// Cond, so a range over the dates may read either, by the table's statistics; the gate holds that it reads one of them,
+// bounded, and nothing else.
+func sameReceiptDateIndex(names []string) []string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = strings.Replace(n, "idx_orders_receipts_tenant_date", "idx_orders_receipts_tenant_received", 1)
+	}
+	return slices.Sorted(slices.Values(out))
 }
