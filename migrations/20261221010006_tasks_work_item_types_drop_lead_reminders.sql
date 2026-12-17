@@ -7,6 +7,10 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
+-- The table lock comes first: the count below then sees every row written before the lock was granted, and the
+-- ADD CONSTRAINT cannot meet a row the count did not.
+LOCK TABLE tasks.work_items IN ACCESS EXCLUSIVE MODE;
+
 -- +goose StatementBegin
 DO $$
 DECLARE n bigint;
