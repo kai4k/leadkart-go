@@ -131,6 +131,12 @@ reason does not start with `handler attempt timed out`) is never replayed and wa
     delivers the purchase again once the cause is fixed (the purchase id is unique, `uq_crm_leads_source_purchase`, so
     a second delivery creates nothing twice); until then LeadKart staff send the lead's details to the company
     administrator by hand.
+  - `orders.subscribers.ConsignmentDelivered` (the note shows delivered, the order does not; check
+    `SELECT o.state, o.delivered_at, o.cancelled_at, n.status AS note_status FROM orders.orders o JOIN dispatch.consignment_notes n ON n.tenant_id = o.tenant_id AND n.order_id = o.id WHERE o.tenant_id = '<tenant>' AND o.id = '<order_id>';`):
+    a delivery for an order that is not dispatched is a real conflict and dead-letters on purpose. If the order was
+    cancelled after the goods left, the company records the return (credit note). If it is still `dispatched`, an
+    engineer delivers the event again once the cause is fixed: a redelivery to an order already delivered or later
+    is a no-op that writes nothing, so it moves only an order still dispatched. Tell the company's order manager.
   - a `notifications.subscribers.*` notice (`Mfa*` included): the notice was not sent. For a security notice (a
     second-factor lock, a factor replaced, new recovery codes, a reset, a recovery code used) LeadKart staff tell the
     person by email; for any other notice nothing else is needed.
@@ -371,16 +377,6 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Check:** the order page's consignment link.
 - **Remedy:** none needed for the flow; the link appears when the delivery is recorded.
 - **Tell:** nobody.
-
-### orders.subscribers.ConsignmentDelivered
-
-- **Does:** on `dispatch.consignment_delivered.v1`, links the note if needed and moves the order to delivered. A
-  delivery for an order that is not dispatched is a real conflict and dead-letters on purpose.
-- **Missed:** the note shows delivered, the order does not.
-- **Check:** the order's state against the note's (`dispatch.consignment_notes.status = 'delivered'`).
-- **Remedy:** read the order's history: if the order was cancelled after the goods left, the company records the
-  return (credit note); if it is dispatched, an engineer delivers it again once the cause is fixed.
-- **Tell:** the company's order manager.
 
 ### orders.subscribers.HeldRowsReleased
 

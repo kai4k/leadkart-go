@@ -9,11 +9,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
 
-// Review G2c B2: no order-lifecycle handler is replayed automatically. A late
-// auto-invoice or consignment step applied to an order that has moved on is wrong; those
-// dead letters wait for a person. Only the policy replica, which stores a newer version
-// only, opts in.
-func TestHandlers_OnlyThePolicyReplicaIsReplaySafe(t *testing.T) {
+// Review G2c B2: an order-lifecycle handler is replayed automatically only where a late
+// delivery cannot apply a step to an order that has moved on. The policy replica stores a
+// newer version only; ConsignmentDelivered no-ops on an order already delivered or later
+// (TestConsignmentDelivered_RedeliveryIsANoOp). Auto-invoice, consignment-created, the cancel
+// compensation and the held rows wait for a person.
+func TestHandlers_ThePolicyReplicaAndTheDeliveryAreReplaySafe(t *testing.T) {
 	t.Parallel()
 	handlers := subscribers.Handlers(
 		&subscribers.AutoInvoiceSubscriber{}, &subscribers.ConsignmentCreatedSubscriber{},
@@ -21,7 +22,7 @@ func TestHandlers_OnlyThePolicyReplicaIsReplaySafe(t *testing.T) {
 		&subscribers.PolicyChangedSubscriber{}, &subscribers.HeldRowsReleasedSubscriber{})
 
 	require.ElementsMatch(t,
-		[]string{subscribers.HandlerPolicyChanged, subscribers.HandlerPolicyRepublished},
+		[]string{subscribers.HandlerPolicyChanged, subscribers.HandlerPolicyRepublished, subscribers.HandlerConsignmentDelivered},
 		messaging.ReplaySafeHandlerNames(handlers))
 }
 
