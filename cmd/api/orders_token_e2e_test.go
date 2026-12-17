@@ -178,6 +178,14 @@ func TestE2E_OrdersTokenReceiptAppliedOnInvoice(t *testing.T) {
 	if tk := dto.Token; tk == nil || tk.Earmark != "applied" || tk.AppliedPaise != token || tk.Applying || tk.Stalled || len(dto.StalledReceipts) != 0 {
 		t.Fatalf("the order's token after the invoice: %+v", tk)
 	}
+	// final contract review I3: the order's receivable carries the credit applied to it and adds up on the wire
+	rv := dto.Receivable
+	if rv.AppliedInPaise != token || rv.AppliedOutPaise != 0 || rv.ReceivedPaise != 0 {
+		t.Fatalf("the order's receivable: %+v, want the token applied in, nothing received", *rv)
+	}
+	if got := rv.BilledPaise - rv.ReceivedPaise - rv.CreditedPaise - rv.WrittenOffPaise + rv.ChargesPaise - rv.AppliedInPaise + rv.AppliedOutPaise; got != rv.OutstandingPaise {
+		t.Fatalf("the order's receivable does not add up: %d, outstanding %d (%+v)", got, rv.OutstandingPaise, *rv)
+	}
 }
 
 // receivableSettlementWire is the settlement of one ReceivableDto as the wire carries it: a field the answer leaves out

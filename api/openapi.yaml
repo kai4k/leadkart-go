@@ -15794,15 +15794,17 @@ components:
 
     OrderReceivableDto:
       type: object
-      description: "An order's invoice receivable, on the order: `outstanding_paise` = billed − net received (refunds and cheque returns negative) − credited − written off + bounce charges owed on this order. It can go negative when a cheque clears after a write-off. The receivables list row is `ReceivableDto`."
-      required: [billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise]
+      description: "An order's invoice receivable, on the order: `outstanding_paise` = billed − net received (refunds and cheque returns negative) − credited − written off + bounce charges owed on this order − the customer credit applied to it (`applied_in_paise`, a token receipt included) + its own credit applied to other bills (`applied_out_paise`). It goes negative when more came in than the bill (an overpaid invoice: credit to apply). The receivables list row is `ReceivableDto`."
+      required: [billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, applied_in_paise, applied_out_paise, outstanding_paise]
       properties:
         billed_paise:      { type: integer, format: int64 }
-        received_paise:    { type: integer, format: int64 }
+        received_paise:    { type: integer, format: int64, description: 'Cleared cheque money on the order, net of cheque returns and refunds. Money received by hand is a receipt and reaches the bill as `applied_in_paise`.' }
         credited_paise:    { type: integer, format: int64 }
         written_off_paise: { type: integer, format: int64 }
-        charges_paise:     { type: integer, format: int64, minimum: 0, description: 'GOR-M14: the bounce charges owed on this order, on top of the bill. billed − received − credited − written off + charges = outstanding, always.' }
-        outstanding_paise: { type: integer, format: int64 }
+        charges_paise:     { type: integer, format: int64, minimum: 0, description: 'GOR-M14: the bounce charges owed on this order, on top of the bill.' }
+        applied_in_paise:  { type: integer, format: int64, minimum: 0, description: 'The customer credit applied to the invoice (a token receipt, a receipt on account, an opening credit, an overpaid invoice), net of reversals; already in `outstanding_paise`.' }
+        applied_out_paise: { type: integer, format: int64, minimum: 0, description: 'The invoice''s own credit (when overpaid) applied to other bills, net of reversals; already in `outstanding_paise`.' }
+        outstanding_paise: { type: integer, format: int64, description: 'billed − received − credited − written off + charges − applied in + applied out, always.' }
 
     SalesTargetProduct:
       type: object

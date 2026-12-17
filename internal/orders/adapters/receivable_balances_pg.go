@@ -53,7 +53,8 @@ func (r *ReceivableBalances) ReceivableOf(ctx context.Context, tid tenant.ID, in
 		}
 		out = &query.OrderReceivableView{
 			BilledPaise: row.BilledPaise, ReceivedPaise: row.ReceivedPaise, CreditedPaise: row.CreditedPaise,
-			WrittenOffPaise: row.WrittenOffPaise, ChargesPaise: row.ChargesPaise, OutstandingPaise: row.OutstandingPaise,
+			WrittenOffPaise: row.WrittenOffPaise, ChargesPaise: row.ChargesPaise, AppliedInPaise: row.AppliedInPaise,
+			AppliedOutPaise: row.AppliedOutPaise, OutstandingPaise: row.OutstandingPaise,
 		}
 		return nil
 	})

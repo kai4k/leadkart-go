@@ -273,14 +273,16 @@ type StalledReceiptDto struct {
 }
 
 // OrderReceivableDto is an order's invoice receivable on the order: outstanding = billed − net
-// received (refunds and cheque returns negative) − credited − written off + bounce charges. The web
-// shows Go's figure. The receivables list row is [ReceivableDto].
+// received (refunds and cheque returns negative) − credited − written off + bounce charges − applied in
+// + applied out. The web shows Go's figure. The receivables list row is [ReceivableDto].
 type OrderReceivableDto struct {
 	BilledPaise      int64 `json:"billed_paise"`
 	ReceivedPaise    int64 `json:"received_paise"`
 	CreditedPaise    int64 `json:"credited_paise"`
 	WrittenOffPaise  int64 `json:"written_off_paise"`
 	ChargesPaise     int64 `json:"charges_paise"`
+	AppliedInPaise   int64 `json:"applied_in_paise"`
+	AppliedOutPaise  int64 `json:"applied_out_paise"`
 	OutstandingPaise int64 `json:"outstanding_paise"`
 }
 
