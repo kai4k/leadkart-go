@@ -10,6 +10,13 @@ import (
 // The registry file holds the web-only lists: allowed.
 var webOnly = []*listquery.ListSpec{{Key: "targets.targets"}}
 
+// The registry file declares and seals specs: allowed, the one place Seal is named.
+var registered []*listquery.ListSpec
+
+func seal() error { return listquery.Seal(webOnly[0]) }
+
+var sealOne = listquery.Seal
+
 func all() []*listquery.ListSpec {
 	return append(append(crmports.ListSpecs(), platformports.ListSpecs()...), inventoryports.ListSpecs()...)
 }

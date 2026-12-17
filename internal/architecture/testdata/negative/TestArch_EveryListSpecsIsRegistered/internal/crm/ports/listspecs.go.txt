@@ -5,7 +5,10 @@ import "github.com/leadkart/leadkart-go/internal/common/listquery"
 // One unexported instance per list, answered by ListSpecs: registered, nothing exported but ListSpecs.
 var leads = &listquery.ListSpec{Key: "crm.leads", Route: "GET /api/v1/crm/leads"}
 
-func followUps() *listquery.ListSpec { return leads }
+// A typed var and a local type in the module's own listspecs.go: allowed.
+var followUp *listquery.ListSpec = leads
+
+func followUps() *listquery.ListSpec { return followUp }
 
 type specs []*listquery.ListSpec
 

@@ -18,3 +18,13 @@ internal/crm/ports/listspecs.go:exports-specs
 internal/inventory/ports/listspecs.go:exports-batches
 # the export rule reads only a module's listspecs.go
 internal/common/tablehttp/summary.go:exports-SummarySpec
+# only the registry file names Seal among production sources; a test may seal what it needs
+cmd/internal/listregistry/registry.go:Seal-outside-the-registry
+internal/crm/ports/listspecs_test.go:Seal-outside-the-registry
+# a module's own listspecs file, a kernel package and the registry may declare spec vars, fields and types
+cmd/internal/listregistry/registry.go:ListSpec-var-outside-listspecs.go
+internal/crm/ports/listspecs.go:ListSpec-var-outside-listspecs.go
+internal/crm/ports/listspecs.go:ListSpec-type-outside-listspecs.go
+internal/inventory/ports/listspecs.go:ListSpec-type-outside-listspecs.go
+internal/inventory/ports/listspecs.go:ListSpec-field-outside-listspecs.go
+internal/common/tablehttp/summary.go:ListSpec-field-outside-listspecs.go

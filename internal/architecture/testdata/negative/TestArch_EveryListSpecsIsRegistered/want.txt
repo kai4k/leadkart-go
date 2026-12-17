@@ -13,3 +13,14 @@ internal/inventory/ports/listspecs.go:exports-Spec
 internal/inventory/ports/listspecs.go:exports-Table
 internal/inventory/ports/listspecs.go:exports-MaxRows
 internal/inventory/ports/listspecs.go:exports-Batches
+internal/orders/ports/stray.go:ListSpec-var-outside-listspecs.go
+internal/orders/ports/stray.go:Seal-outside-the-registry
+internal/common/tablehttp/seal.go:Seal-outside-the-registry
+internal/dispatch/ports/dot.go:Seal-outside-the-registry
+cmd/api/lists.go:Seal-outside-the-registry
+internal/tasks/ports/handler.go:ListSpec-field-outside-listspecs.go
+internal/tasks/ports/handler.go:ListSpec-var-outside-listspecs.go
+internal/purchase/ports/alias.go:ListSpec-type-outside-listspecs.go
+internal/purchase/ports/alias.go:ListSpec-var-outside-listspecs.go
+internal/purchase/ports/alias.go:ListSpec-literal-outside-listspecs.go
+internal/inventory/ports/borrowed.go:ListSpec-var-outside-listspecs.go

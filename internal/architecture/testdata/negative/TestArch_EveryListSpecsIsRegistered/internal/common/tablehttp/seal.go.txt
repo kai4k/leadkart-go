@@ -1,0 +1,7 @@
+package tablehttp
+
+import lq "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// A kernel package sealing a spec itself, under a renamed import: flagged (the kernel exemption covers
+// building a spec, never sealing one).
+func SealSummary(s *lq.ListSpec) error { return lq.Seal(s) }

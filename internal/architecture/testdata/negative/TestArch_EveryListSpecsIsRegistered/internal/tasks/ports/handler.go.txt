@@ -1,0 +1,15 @@
+package ports
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// A handler holding a spec field of its own: flagged.
+type listHandler struct {
+	spec *listquery.ListSpec
+}
+
+// A zero value declared in a function, then filled: flagged.
+func build() *listquery.ListSpec {
+	var s listquery.ListSpec
+	s.Key = "tasks.hidden"
+	return &s
+}
