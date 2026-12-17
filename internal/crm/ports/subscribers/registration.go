@@ -79,5 +79,6 @@ func LeadProjectionHandlers(sub *LeadProjectionSubscriber) []cqrs.EventHandler {
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerLeadNextFollowUpSent, sub.HandleReminderMarkedSent)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerLeadNextFollowUpCancelled, sub.HandleReminderCancelled)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerLeadNextFollowUpReassigned, sub.HandleReminderReassigned)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerLeadNextFollowUpRescheduled, sub.HandleReminderRescheduled)),
 	}
 }

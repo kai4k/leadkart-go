@@ -24,7 +24,7 @@ INSERT INTO crm.reminders (
     due_at, notes,
     sent_at, marked_sent_by_membership_id,
     cancelled_at, cancelled_by_membership_id, cancel_reason,
-    created_at, responsible_membership_id
+    created_at, responsible_membership_id, due_notified_at
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -32,7 +32,7 @@ INSERT INTO crm.reminders (
     $9, $10,
     $11, $12,
     $13, $14, $15,
-    $16, $17
+    $16, $17, $18
 );
 
 -- name: GetReminderByID :one
@@ -42,7 +42,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
+       created_at, responsible_membership_id, due_notified_at
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  id = $2;
@@ -57,17 +57,18 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
+       created_at, responsible_membership_id, due_notified_at
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  id = $2
 FOR UPDATE;
 
 -- name: UpdateReminderState :exec
--- Rewrites the mutable columns: the lifecycle and the assignee (a pending
--- reminder follows its lead to the lead's new assignee, ADR 0076 W7).
--- tenant_id + lead_id + created_by + source_call_log_id + type + due_at +
--- notes + created_at are aggregate-immutable — this query
+-- Rewrites the mutable columns: the lifecycle, the assignee (a pending
+-- reminder follows its lead to the lead's new assignee, ADR 0076 W7), and what a
+-- reschedule changes: the due time, the note and the due notice.
+-- tenant_id + lead_id + created_by + source_call_log_id + type + created_at
+-- are aggregate-immutable — this query
 -- intentionally does NOT write them.
 UPDATE crm.reminders
 SET    state                       = $2,
@@ -77,7 +78,10 @@ SET    state                       = $2,
        cancelled_by_membership_id  = $6,
        cancel_reason               = $7,
        assigned_to_membership_id   = $8,
-       responsible_membership_id   = $9
+       responsible_membership_id   = $9,
+       due_at                      = $10,
+       notes                       = $11,
+       due_notified_at             = $12
 WHERE  tenant_id = sqlc.arg('tenant_id')
   AND  id = $1;
 
@@ -122,7 +126,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
+       created_at, responsible_membership_id, due_notified_at
 FROM   crm.reminders rem
 WHERE  rem.tenant_id = $1
   AND  rem.state = 'pending'
@@ -152,7 +156,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
+       created_at, responsible_membership_id, due_notified_at
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  lead_id = $2
@@ -172,7 +176,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
+       created_at, responsible_membership_id, due_notified_at
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  lead_id   = $2

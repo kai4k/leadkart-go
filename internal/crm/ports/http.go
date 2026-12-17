@@ -96,6 +96,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/crm/reminders", read(handleListReminders(log, a)))
 	mux.Handle("POST /api/v1/crm/reminders/{reminderId}/sent", manage(handleMarkReminderSent(log, a)))
 	mux.Handle("POST /api/v1/crm/reminders/{reminderId}/cancel", manage(handleCancelReminder(log, a)))
+	mux.Handle("POST /api/v1/crm/reminders/{reminderId}/reschedule", manage(handleRescheduleReminder(log, a)))
 }
 
 // noAssignee is a membership id no lead or reminder can carry; a restricted

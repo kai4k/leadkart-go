@@ -297,6 +297,7 @@ func insertReminderRow(ctx context.Context, q *db.Queries, r *reminder.Reminder)
 		CancelReason:             r.CancelReason(),
 		CreatedAt:                pgconv.PgRequiredTimestamp(r.CreatedAt()),
 		ResponsibleMembershipID:  uuidParamOpt(r.ResponsibleMembershipID()),
+		DueNotifiedAt:            pgconv.PgTimestamp(r.DueNotifiedAt()),
 	}); err != nil {
 		// Translate the partial-unique-index 23505 fires (the
 		// callback-pending + mature-pending guards) into the domain
@@ -336,6 +337,9 @@ func persistReminderState(ctx context.Context, q *db.Queries, r *reminder.Remind
 		CancelReason:             r.CancelReason(),
 		AssignedToMembershipID:   assignedTo,
 		ResponsibleMembershipID:  uuidParamOpt(r.ResponsibleMembershipID()),
+		DueAt:                    pgconv.PgRequiredTimestamp(r.DueAt()),
+		Notes:                    r.Notes(),
+		DueNotifiedAt:            pgconv.PgTimestamp(r.DueNotifiedAt()),
 	})
 }
 
@@ -391,6 +395,7 @@ func rowToReminder(row db.CrmReminder) (*reminder.Reminder, error) {
 		CancelledAt:              pgconv.TimeFromPg(row.CancelledAt),
 		CancelledByMembershipID:  uuidStringOrEmpty(row.CancelledByMembershipID),
 		CancelReason:             row.CancelReason,
+		DueNotifiedAt:            pgconv.TimeFromPg(row.DueNotifiedAt),
 		CreatedAt:                pgconv.TimeFromPg(row.CreatedAt),
 	}), nil
 }

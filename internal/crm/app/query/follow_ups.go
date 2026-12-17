@@ -205,22 +205,32 @@ func (h ListFollowUpsHandler) leads(ctx context.Context, q ListFollowUpsQuery) (
 
 // view projects the page and names each reminder's lead in one read.
 func (h ListFollowUpsHandler) view(ctx context.Context, tid tenant.ID, page pagination.Page[*reminder.Reminder]) (pagination.Page[ReminderView], error) {
-	ids := make([]string, 0, len(page.Items))
-	for _, r := range page.Items {
+	views, err := followUpViews(ctx, h.contacts, tid, page.Items)
+	if err != nil {
+		return pagination.Page[ReminderView]{}, err
+	}
+	return pagination.Page[ReminderView]{Items: views, HasMore: page.HasMore, NextCursor: page.NextCursor}, nil
+}
+
+// followUpViews projects reminders to worklist rows, naming every reminder's lead in one read: the row of the
+// list and of a write that answers it.
+func followUpViews(ctx context.Context, contacts LeadContactReader, tid tenant.ID, items []*reminder.Reminder) ([]ReminderView, error) {
+	ids := make([]string, 0, len(items))
+	for _, r := range items {
 		ids = append(ids, r.LeadID().String())
 	}
-	contacts, err := h.contacts.Contacts(ctx, tenancy.ID(tid), ids)
+	named, err := contacts.Contacts(ctx, tenancy.ID(tid), ids)
 	if err != nil {
-		return pagination.Page[ReminderView]{}, fmt.Errorf("crm list_follow_ups: lead contacts: %w", err)
+		return nil, fmt.Errorf("crm follow-ups: lead contacts: %w", err)
 	}
-	views := make([]ReminderView, 0, len(page.Items))
-	for _, r := range page.Items {
+	views := make([]ReminderView, 0, len(items))
+	for _, r := range items {
 		v := reminderToView(r)
-		c := contacts[v.LeadID]
+		c := named[v.LeadID]
 		v.LeadName, v.LeadPhoneE164, v.LeadCity = c.Name, c.PhoneE164, c.City
 		views = append(views, v)
 	}
-	return pagination.Page[ReminderView]{Items: views, HasMore: page.HasMore, NextCursor: page.NextCursor}, nil
+	return views, nil
 }
 
 func earliest(a *time.Time, b time.Time) *time.Time {

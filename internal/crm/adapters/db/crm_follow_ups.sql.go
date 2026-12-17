@@ -19,7 +19,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
+       created_at, responsible_membership_id, due_notified_at
 FROM   crm.reminders
 WHERE  tenant_id = $1::uuid
   AND  state = 'pending'
@@ -102,6 +102,7 @@ func (q *Queries) ListFollowUpsByDueAsc(ctx context.Context, arg ListFollowUpsBy
 			&i.CancelReason,
 			&i.CreatedAt,
 			&i.ResponsibleMembershipID,
+			&i.DueNotifiedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -120,7 +121,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
+       created_at, responsible_membership_id, due_notified_at
 FROM   crm.reminders
 WHERE  tenant_id = $1::uuid
   AND  state = 'pending'
@@ -197,6 +198,7 @@ func (q *Queries) ListFollowUpsByDueDesc(ctx context.Context, arg ListFollowUpsB
 			&i.CancelReason,
 			&i.CreatedAt,
 			&i.ResponsibleMembershipID,
+			&i.DueNotifiedAt,
 		); err != nil {
 			return nil, err
 		}

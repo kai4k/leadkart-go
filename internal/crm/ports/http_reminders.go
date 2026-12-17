@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
@@ -199,5 +201,72 @@ func reminderToDto(v query.ReminderView) ReminderDto {
 		LeadName:                 v.LeadName,
 		LeadPhoneE164:            v.LeadPhoneE164,
 		LeadCity:                 v.LeadCity,
+	}
+}
+
+// handleRescheduleReminder is POST /api/v1/crm/reminders/{reminderId}/reschedule: a pending reminder moves to a later
+// time (its due notice re-arms) and the answer is the reminder as its row in the follow-ups list (ADR 0074).
+func handleRescheduleReminder(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		effTenant, ok := authn.EffectiveTenantID(r.Context())
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			return
+		}
+		tid := tenant.ID(effTenant)
+		id, ok := parseReminderID(w, r)
+		if !ok {
+			return
+		}
+		c, ok := authn.ClaimsFromContext(r.Context())
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			return
+		}
+		var req RescheduleReminderRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			return
+		}
+		scope, ok := scopeOr500(w, r, log, a)
+		if !ok {
+			return
+		}
+		// a missing due_at is the domain's 422 too, answered after the scope check (404 first, ADR 0075)
+		err := a.Commands.RescheduleReminder.Handle(r.Context(), command.RescheduleReminderCommand{
+			TenantID: tid, ReminderID: id, RescheduledByMembershipID: c.MembershipID, DueAt: req.DueAt, Notes: req.Notes,
+			OnlyAssignedTo: scope,
+		})
+		httpanswer.Answer(w, r, httpanswer.Mutation[ReminderDto]{
+			Log: log, What: "crm: read reminder after reschedule", Status: http.StatusOK, Err: err,
+			MapErr: func(w http.ResponseWriter, err error) { mapRescheduleErr(w, log, r, err) },
+			MayRead: func(ctx context.Context) bool {
+				return authn.Satisfies(ctx, permission.IdentityPermissions.Crm.Leads.Read)
+			},
+			Read: func(ctx context.Context) (ReminderDto, error) {
+				v, err := a.Queries.GetFollowUp.Handle(ctx, query.GetFollowUpQuery{TenantID: tid, ReminderID: id, OnlyAssignedTo: scope})
+				return reminderToDto(v), err
+			},
+			Hidden:    func(err error) bool { return errors.Is(err, query.ErrFollowUpNotFound) },
+			WriteJSON: httpanswer.WriteJSON,
+		})
+	})
+}
+
+func mapRescheduleErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, command.ErrReminderNotFound):
+		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeReminderNotFound, "")
+	case errors.Is(err, command.ErrReminderNotPending):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeReminderNotPending, "")
+	case errors.Is(err, reminder.ErrDueInPast):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeDueInPast, "due_at must be after now")
+	case errors.Is(err, textlimit.ErrInvalid):
+		writeTooLong(w, err)
+	case errors.Is(err, reminder.ErrInvalid):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeInvalidDueAt, err.Error())
+	default:
+		log.ErrorContext(r.Context(), "crm: reschedule reminder", "err", err)
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 	}
 }

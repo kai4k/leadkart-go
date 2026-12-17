@@ -1441,6 +1441,14 @@ The framework every list adopts in the W3 module rollouts; no list changes its w
 - **Rows.** `ReminderDto.lead_name`, `lead_phone_e164`, `lead_city` name the lead on every row of the list (absent elsewhere), so the worklist shows who to call without a second read.
 - **Lead directory** (Go-internal, for Orders and others through `cmd/internal/bridges`): `SearchByPhone`, `SearchByGSTIN` and their scoped forms beside `SearchByName`. The leads list's `phone` and `gstin` (5ah) use the same keys.
 
+## 5aj. Reschedule a follow-up (branch `feat/w3-lists-3-crm`, 2026-12-18; W3 lists plan 3, Task 5)
+
+`POST /crm/reminders/{reminderId}/reschedule` `{due_at (RFC 3339, after now), notes?}`, gate `crm.leads.manage`. A pending reminder moves to `due_at`; `notes`, when present, replaces the note (absent keeps it). The reminder's due notice re-arms: it notifies again at the new time. The same time again changes nothing.
+
+- **Answer (ADR 0074).** `200` the reminder as its row in `GET /crm/reminders` (`lead_name`, `lead_phone_e164`, `lead_city` included; there is no single-reminder GET); `204` when the caller may not read it. `X-Command-Id` replays the answer.
+- **Refusals.** `404 reminder_not_found` first (a reminder whose lead the caller may not see is not found), then `409 reminder_not_pending` (sent or cancelled), `422 due_in_past` (`due_at` not after now), `422 invalid_due_at` (missing), `422 notes_too_long`.
+- **Event.** `crm.reminder_rescheduled.v1` {tenant_id, occurred_at_utc, reminder_id, lead_id, from_due_at, to_due_at, by}; the lead's `next_follow_up_at` recomputes from it.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

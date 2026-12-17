@@ -81,3 +81,17 @@ type CancelledEvent struct {
 }
 
 func (CancelledEvent) isReminderEvent() {}
+
+// RescheduledEvent fires when [Reminder.Reschedule] moves a pending reminder to a new due time. A change of
+// the note alone (same time) is the same event with FromDueAt equal to ToDueAt.
+type RescheduledEvent struct {
+	ReminderID ID
+	TenantID   tenant.ID
+	LeadID     crmlead.ID
+	FromDueAt  time.Time
+	ToDueAt    time.Time
+	By         string
+	At         time.Time
+}
+
+func (RescheduledEvent) isReminderEvent() {}

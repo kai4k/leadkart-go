@@ -59,5 +59,6 @@ func TestNextFollowUp_EveryReminderEventRecomputesItsLead(t *testing.T) {
 	require.NoError(t, s.HandleReminderCreated(t.Context(), &integrationevents.CrmReminderCreatedV1{TenantIDClaim: ten, LeadID: lead}))
 	require.NoError(t, s.HandleReminderMarkedSent(t.Context(), &integrationevents.CrmReminderMarkedSentV1{TenantIDClaim: ten, LeadID: lead}))
 	require.NoError(t, s.HandleReminderCancelled(t.Context(), &integrationevents.CrmReminderCancelledV1{TenantIDClaim: ten, LeadID: lead}))
-	require.Len(t, p.recomputed, 3)
+	require.NoError(t, s.HandleReminderRescheduled(t.Context(), &integrationevents.CrmReminderRescheduledV1{TenantIDClaim: ten, LeadID: lead}))
+	require.Len(t, p.recomputed, 4)
 }

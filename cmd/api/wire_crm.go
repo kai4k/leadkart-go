@@ -61,12 +61,14 @@ func wireCrm(deps hostDeps) crmapp.Application {
 			CreateReminder:        crmcommand.NewCreateReminderHandler(leads, reminders, tx, now, newReminderID),
 			MarkReminderSent:      crmcommand.NewMarkReminderSentHandler(reminders, leads, now),
 			CancelReminder:        crmcommand.NewCancelReminderHandler(reminders, leads, now),
+			RescheduleReminder:    crmcommand.NewRescheduleReminderHandler(reminders, leads, now),
 			ImportCustomers:       &importCustomers,
 		},
 		Queries: crmapp.Queries{
-			GetLead:              crmquery.NewGetLeadHandler(leads),
-			ListLeads:            crmquery.NewListLeadsHandler(leads, tree, bridges.CrmBusinessDay{Policy: ordersadapters.NewPolicyReplicaRepository(pool, tx)}, now),
+			GetLead:       crmquery.NewGetLeadHandler(leads),
+			ListLeads:     crmquery.NewListLeadsHandler(leads, tree, bridges.CrmBusinessDay{Policy: ordersadapters.NewPolicyReplicaRepository(pool, tx)}, now),
 			ListFollowUps: crmquery.NewListFollowUpsHandler(reminders, leadDirectory, leadDirectory, tree, bridges.CrmBusinessDay{Policy: ordersadapters.NewPolicyReplicaRepository(pool, tx)}, now),
+			GetFollowUp:   crmquery.NewGetFollowUpHandler(reminders, reads, leadDirectory),
 
 			ListAssignmentHistory: crmquery.NewListAssignmentHistoryHandler(history),
 			ListCallLogs:          crmquery.NewListCallLogsHandler(calls),

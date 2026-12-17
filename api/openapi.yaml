@@ -9014,6 +9014,51 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+  /api/v1/crm/reminders/{reminderId}/reschedule:
+    post:
+      tags: [crm]
+      summary: Move a pending reminder to a later time
+      description: |
+        Moves a PENDING reminder to `due_at` (which must be after now) and, when `notes` is present, replaces
+        its note; an absent `notes` keeps it. The reminder's due notice re-arms: it notifies again at the new
+        time. Rescheduling to the time it already has changes nothing and raises nothing. A sent or cancelled
+        reminder answers 409 `reminder_not_pending`. Emits `crm.reminder_rescheduled.v1`.
+        The answer (ADR 0074) is the reminder as its row in `GET /crm/reminders` (the lead's name, phone and
+        city included; there is no single-reminder GET).
+        A caller without `crm.leads.read_all` (and without operator reach) reaches only a reminder whose lead
+        is theirs to see; any other reminder answers 404 `reminder_not_found`, before any 409 or 422.
+      parameters:
+        - { $ref: '#/components/parameters/ReminderId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RescheduleReminderRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The reminder, as a row of `GET /crm/reminders` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReminderDto' }
+        '204': { description: "The write committed but the caller may not read the reminder (no `crm.leads.read`), or the follow-up read failed (ADR 0074)" }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`reminder_not_pending` — the reminder is sent or cancelled"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: "`due_in_past` — `due_at` is not after now; `invalid_due_at` — `due_at` missing; `notes_too_long`, `notes_invalid_characters` — the note"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
   /api/v1/notifications:
     get:
       tags: [notifications]
@@ -14413,6 +14458,13 @@ components:
       required: [reason]
       properties:
         reason: { type: string }
+
+    RescheduleReminderRequest:
+      type: object
+      required: [due_at]
+      properties:
+        due_at: { type: string, format: date-time, description: "The new time; must be after now" }
+        notes:  { type: string, description: "Replaces the reminder's note when present; absent keeps it" }
 
     VerifyUnverifiedContactResponse:
       type: object

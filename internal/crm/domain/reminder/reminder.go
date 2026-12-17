@@ -67,6 +67,13 @@ var ErrInvalid = errs.New(errs.KindInvalidInput, "reminder", "invalid reminder")
 // Conflict.
 var ErrConflict = errs.New(errs.KindConflict, "reminder", "reminder is in a terminal state")
 
+// ErrNotPending is returned by [Reminder.Reschedule] for a sent or cancelled reminder: history stays as it was
+// (409 `reminder_not_pending`).
+var ErrNotPending = errs.New(errs.KindConflict, "reminder", "reminder is not pending")
+
+// ErrDueInPast is returned by [Reminder.Reschedule] when the new time is not after now (422 `due_in_past`).
+var ErrDueInPast = errs.New(errs.KindInvalidInput, "reminder", "the new time must be in the future")
+
 // ID is the reminder primary key — UUIDv7 string for B-tree locality.
 type ID string
 
@@ -113,6 +120,9 @@ type Reminder struct {
 
 	dueAt time.Time
 	notes string
+	// dueNotifiedAt is when the due notice for the CURRENT due time was raised; zero while it has not been. A
+	// reschedule clears it: the reminder notifies again at its new time.
+	dueNotifiedAt time.Time
 
 	// Terminal-state metadata.
 	sentAt                   time.Time
@@ -285,6 +295,7 @@ type Snapshot struct {
 	CancelledAt              time.Time
 	CancelledByMembershipID  string
 	CancelReason             string
+	DueNotifiedAt            time.Time
 	CreatedAt                time.Time
 }
 
@@ -309,6 +320,7 @@ func UnmarshalFromDB(s Snapshot) *Reminder {
 		cancelledAt:              s.CancelledAt,
 		cancelledByMembershipID:  s.CancelledByMembershipID,
 		cancelReason:             s.CancelReason,
+		dueNotifiedAt:            s.DueNotifiedAt,
 		createdAt:                s.CreatedAt,
 	}
 }
@@ -350,6 +362,9 @@ func (r *Reminder) DueAt() time.Time { return r.dueAt }
 
 // Notes returns the optional free-text notes.
 func (r *Reminder) Notes() string { return r.notes }
+
+// DueNotifiedAt returns when the due notice for the current due time was raised; zero while it has not been.
+func (r *Reminder) DueNotifiedAt() time.Time { return r.dueNotifiedAt }
 
 // SentAt returns the terminal-Sent timestamp; zero when not in
 // [StateSent].
@@ -450,6 +465,57 @@ func (r *Reminder) ReassignAs(to, by, actOperatorID, reason, batchID string, now
 		Reason: reason, BatchID: batchID, At: now.UTC(),
 	})
 	return nil
+}
+
+// Reschedule moves a PENDING reminder to a later time (`to` must be after now), optionally replacing its
+// note, and re-arms its due notice: the reminder notifies again at the new time. Rescheduling to the time it
+// already has changes nothing and raises nothing. A sent or cancelled reminder is history: [ErrNotPending].
+func (r *Reminder) Reschedule(to time.Time, notes *string, by string, now time.Time) error {
+	if err := validateUUIDString("rescheduled-by membership id", strings.TrimSpace(by)); err != nil {
+		return err
+	}
+	if now.IsZero() {
+		return fmt.Errorf("%w: now required", ErrInvalid)
+	}
+	if r.state.IsTerminal() {
+		return fmt.Errorf("%w: state=%s; reschedule not allowed", ErrNotPending, r.state)
+	}
+	if to.IsZero() {
+		return fmt.Errorf("%w: due time required", ErrInvalid)
+	}
+	if !to.After(now) {
+		return ErrDueInPast
+	}
+	if notes != nil {
+		if err := textlimit.Chars("notes", *notes, notesMaxLen); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+	}
+	to = to.UTC()
+	changed := !to.Equal(r.dueAt)
+	if notes != nil && *notes != r.notes {
+		r.notes, changed = *notes, true
+	}
+	if !changed {
+		return nil
+	}
+	from := r.dueAt
+	r.dueAt = to
+	if !to.Equal(from) {
+		r.dueNotifiedAt = time.Time{}
+	}
+	r.recordEvent(RescheduledEvent{ReminderID: r.id, TenantID: r.tenantID, LeadID: r.leadID, FromDueAt: from, ToDueAt: to, By: by, At: now.UTC()})
+	return nil
+}
+
+// MarkDueNotified records that the due notice for the current due time was raised and reports whether this call
+// raised it: false for a reminder that is not pending or was already marked, so a second runner raises nothing.
+func (r *Reminder) MarkDueNotified(now time.Time) bool {
+	if r.state != StatePending || !r.dueNotifiedAt.IsZero() {
+		return false
+	}
+	r.dueNotifiedAt = now.UTC()
+	return true
 }
 
 // requirePending refuses a change to a sent or cancelled reminder: history stays as it was.

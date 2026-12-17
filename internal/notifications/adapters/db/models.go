@@ -251,6 +251,7 @@ type CrmReminder struct {
 	CreatedAt                pgtype.Timestamptz
 	// The assignee's nearest active manager while the assignee has left (ADR 0076 L4); NULL while the assignee is active. Cleared when the reminder follows its lead to a new assignee.
 	ResponsibleMembershipID pgtype.UUID
+	DueNotifiedAt           pgtype.Timestamptz
 }
 
 // ADR 0076 W7. Append-only: one row per move of a reminder to a lead's new assignee. Never updated, never deleted.

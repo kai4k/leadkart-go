@@ -1,6 +1,8 @@
 package query_test
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -189,5 +191,41 @@ func TestListFollowUps_RejectsZeroTenant(t *testing.T) {
 	t.Parallel()
 	if _, err := followUps(remindertest.NewFakeRepository()).Handle(t.Context(), query.ListFollowUpsQuery{TenantID: tenant.ID(""), Sort: asc()}); err == nil {
 		t.Fatal("want input-validation error on zero TenantID")
+	}
+}
+
+type fakeAssignee map[crmlead.ID]string
+
+func (f fakeAssignee) AssigneeOf(_ context.Context, _ tenant.ID, id crmlead.ID) (string, error) {
+	a, ok := f[id]
+	if !ok {
+		return "", query.ErrLeadNotFound
+	}
+	return a, nil
+}
+
+func TestGetFollowUp_IsTheWorklistRowForOneReminder(t *testing.T) {
+	t.Parallel()
+	reminders := remindertest.NewFakeRepository()
+	id := seedReminder(t, reminders, assigneeA, pinnedNow().Add(time.Hour))
+	h := query.NewGetFollowUpHandler(reminders, fakeAssignee{leadIDA: assigneeA}, querytest.Contacts(map[string]leadcontact.Contact{
+		string(leadIDA): {Name: "Gupta Medical", PhoneE164: "+919800000001", City: "Indore"},
+	}))
+	v, err := h.Handle(t.Context(), query.GetFollowUpQuery{TenantID: testTenantID, ReminderID: id})
+	if err != nil || v.ID != id.String() || v.LeadName != "Gupta Medical" || v.LeadPhoneE164 != "+919800000001" || v.LeadCity != "Indore" {
+		t.Fatalf("row = %+v, %v", v, err)
+	}
+}
+
+func TestGetFollowUp_OutsideTheCallersScopeIsNotFound(t *testing.T) {
+	t.Parallel()
+	reminders := remindertest.NewFakeRepository()
+	id := seedReminder(t, reminders, assigneeA, pinnedNow().Add(time.Hour))
+	h := query.NewGetFollowUpHandler(reminders, fakeAssignee{leadIDA: assigneeA}, querytest.Contacts(nil))
+	if _, err := h.Handle(t.Context(), query.GetFollowUpQuery{TenantID: testTenantID, ReminderID: id, OnlyAssignedTo: []string{assigneeB}}); !errors.Is(err, query.ErrFollowUpNotFound) {
+		t.Fatalf("a lead outside the scope: %v, want ErrFollowUpNotFound", err)
+	}
+	if _, err := h.Handle(t.Context(), query.GetFollowUpQuery{TenantID: testTenantID, ReminderID: id, OnlyAssignedTo: []string{assigneeA}}); err != nil {
+		t.Fatalf("a lead inside the scope: %v", err)
 	}
 }

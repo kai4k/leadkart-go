@@ -330,6 +330,14 @@ crm.reminder_reassigned.v1 reason string optional
 crm.reminder_reassigned.v1 reassigned_by_membership_id string optional
 crm.reminder_reassigned.v1 reminder_id string required
 crm.reminder_reassigned.v1 tenant_id string required
+crm.reminder_rescheduled.v1 $ object required
+crm.reminder_rescheduled.v1 by string required
+crm.reminder_rescheduled.v1 from_due_at string required
+crm.reminder_rescheduled.v1 lead_id string required
+crm.reminder_rescheduled.v1 occurred_at_utc string required
+crm.reminder_rescheduled.v1 reminder_id string required
+crm.reminder_rescheduled.v1 tenant_id string required
+crm.reminder_rescheduled.v1 to_due_at string required
 dispatch.consignment_delivered.v1 $ object required
 dispatch.consignment_delivered.v1 consignment_note_id string required
 dispatch.consignment_delivered.v1 delivered_at_utc string required

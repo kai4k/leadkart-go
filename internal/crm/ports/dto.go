@@ -322,6 +322,14 @@ type CancelReminderRequest struct {
 	Reason string `json:"reason"`
 }
 
+// RescheduleReminderRequest is the body for POST /api/v1/crm/reminders/{reminderId}/reschedule.
+//
+// `due_at` is REQUIRED, an RFC 3339 timestamp after now. `notes` replaces the note when present; absent keeps it.
+type RescheduleReminderRequest struct {
+	DueAt time.Time `json:"due_at"`
+	Notes *string   `json:"notes,omitzero"`
+}
+
 // ----- Error code constants -------------------------------------------------
 
 const (
@@ -359,6 +367,8 @@ const (
 	errCodeInvalidDueAt          = "invalid_due_at"
 	errCodeReminderNotFound      = "reminder_not_found"
 	errCodeReminderTerminal      = "reminder_terminal"
+	errCodeReminderNotPending    = "reminder_not_pending"
+	errCodeDueInPast             = "due_in_past"
 )
 
 // errorResponse is the wire shape for non-success responses. RFC 9457

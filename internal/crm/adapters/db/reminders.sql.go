@@ -18,7 +18,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
+       created_at, responsible_membership_id, due_notified_at
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  lead_id   = $2
@@ -55,6 +55,7 @@ func (q *Queries) FindPendingMatureForLead(ctx context.Context, arg FindPendingM
 		&i.CancelReason,
 		&i.CreatedAt,
 		&i.ResponsibleMembershipID,
+		&i.DueNotifiedAt,
 	)
 	return i, err
 }
@@ -66,7 +67,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
+       created_at, responsible_membership_id, due_notified_at
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  id = $2
@@ -98,6 +99,7 @@ func (q *Queries) GetReminderByID(ctx context.Context, arg GetReminderByIDParams
 		&i.CancelReason,
 		&i.CreatedAt,
 		&i.ResponsibleMembershipID,
+		&i.DueNotifiedAt,
 	)
 	return i, err
 }
@@ -109,7 +111,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
+       created_at, responsible_membership_id, due_notified_at
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  id = $2
@@ -145,6 +147,7 @@ func (q *Queries) GetReminderByIDForUpdate(ctx context.Context, arg GetReminderB
 		&i.CancelReason,
 		&i.CreatedAt,
 		&i.ResponsibleMembershipID,
+		&i.DueNotifiedAt,
 	)
 	return i, err
 }
@@ -158,7 +161,7 @@ INSERT INTO crm.reminders (
     due_at, notes,
     sent_at, marked_sent_by_membership_id,
     cancelled_at, cancelled_by_membership_id, cancel_reason,
-    created_at, responsible_membership_id
+    created_at, responsible_membership_id, due_notified_at
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -166,7 +169,7 @@ INSERT INTO crm.reminders (
     $9, $10,
     $11, $12,
     $13, $14, $15,
-    $16, $17
+    $16, $17, $18
 )
 `
 
@@ -188,6 +191,7 @@ type InsertReminderParams struct {
 	CancelReason             string
 	CreatedAt                pgtype.Timestamptz
 	ResponsibleMembershipID  pgtype.UUID
+	DueNotifiedAt            pgtype.Timestamptz
 }
 
 // Reminder queries — crm.reminders is RLS+FORCE per slice A.2
@@ -227,6 +231,7 @@ func (q *Queries) InsertReminder(ctx context.Context, arg InsertReminderParams) 
 		arg.CancelReason,
 		arg.CreatedAt,
 		arg.ResponsibleMembershipID,
+		arg.DueNotifiedAt,
 	)
 	return err
 }
@@ -238,7 +243,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
+       created_at, responsible_membership_id, due_notified_at
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  lead_id = $2
@@ -295,6 +300,7 @@ func (q *Queries) ListClosedRemindersPageByLead(ctx context.Context, arg ListClo
 			&i.CancelReason,
 			&i.CreatedAt,
 			&i.ResponsibleMembershipID,
+			&i.DueNotifiedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -403,7 +409,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
+       created_at, responsible_membership_id, due_notified_at
 FROM   crm.reminders rem
 WHERE  rem.tenant_id = $1
   AND  rem.state = 'pending'
@@ -478,6 +484,7 @@ func (q *Queries) ListPendingRemindersPage(ctx context.Context, arg ListPendingR
 			&i.CancelReason,
 			&i.CreatedAt,
 			&i.ResponsibleMembershipID,
+			&i.DueNotifiedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -533,8 +540,11 @@ SET    state                       = $2,
        cancelled_by_membership_id  = $6,
        cancel_reason               = $7,
        assigned_to_membership_id   = $8,
-       responsible_membership_id   = $9
-WHERE  tenant_id = $10
+       responsible_membership_id   = $9,
+       due_at                      = $10,
+       notes                       = $11,
+       due_notified_at             = $12
+WHERE  tenant_id = $13
   AND  id = $1
 `
 
@@ -548,13 +558,17 @@ type UpdateReminderStateParams struct {
 	CancelReason             string
 	AssignedToMembershipID   pgtype.UUID
 	ResponsibleMembershipID  pgtype.UUID
+	DueAt                    pgtype.Timestamptz
+	Notes                    string
+	DueNotifiedAt            pgtype.Timestamptz
 	TenantID                 pgtype.UUID
 }
 
-// Rewrites the mutable columns: the lifecycle and the assignee (a pending
-// reminder follows its lead to the lead's new assignee, ADR 0076 W7).
-// tenant_id + lead_id + created_by + source_call_log_id + type + due_at +
-// notes + created_at are aggregate-immutable — this query
+// Rewrites the mutable columns: the lifecycle, the assignee (a pending
+// reminder follows its lead to the lead's new assignee, ADR 0076 W7), and what a
+// reschedule changes: the due time, the note and the due notice.
+// tenant_id + lead_id + created_by + source_call_log_id + type + created_at
+// are aggregate-immutable — this query
 // intentionally does NOT write them.
 func (q *Queries) UpdateReminderState(ctx context.Context, arg UpdateReminderStateParams) error {
 	_, err := q.db.Exec(ctx, updateReminderState,
@@ -567,6 +581,9 @@ func (q *Queries) UpdateReminderState(ctx context.Context, arg UpdateReminderSta
 		arg.CancelReason,
 		arg.AssignedToMembershipID,
 		arg.ResponsibleMembershipID,
+		arg.DueAt,
+		arg.Notes,
+		arg.DueNotifiedAt,
 		arg.TenantID,
 	)
 	return err

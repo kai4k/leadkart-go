@@ -103,14 +103,39 @@ func (e CrmReminderReassignedV1) OccurredAt() time.Time { return e.OccurredAtUTC
 // TenantID satisfies [TenantScoped].
 func (e CrmReminderReassignedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
 
+// CrmReminderRescheduledV1 — a pending reminder was moved to a new due time (its due notice re-arms). A change
+// of the note alone carries equal from and to times.
+//
+// Wire alias: `crm.reminder_rescheduled.v1`.
+type CrmReminderRescheduledV1 struct {
+	ReminderID    uuid.UUID `json:"reminder_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	LeadID        uuid.UUID `json:"lead_id"`
+	FromDueAt     time.Time `json:"from_due_at"`
+	ToDueAt       time.Time `json:"to_due_at"`
+	By            uuid.UUID `json:"by"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (CrmReminderRescheduledV1) Topic() string { return "crm.reminder_rescheduled.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e CrmReminderRescheduledV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e CrmReminderRescheduledV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
 // Compile-time assertions + registry binding.
 var (
 	_ TenantScoped = CrmReminderCreatedV1{}
 	_ TenantScoped = CrmReminderMarkedSentV1{}
 	_ TenantScoped = CrmReminderCancelledV1{}
 	_ TenantScoped = CrmReminderReassignedV1{}
+	_ TenantScoped = CrmReminderRescheduledV1{}
 
 	_ = register(CrmReminderReassignedV1{})
+	_ = register(CrmReminderRescheduledV1{})
 
 	_ = register(CrmReminderCreatedV1{})
 	_ = register(CrmReminderMarkedSentV1{})

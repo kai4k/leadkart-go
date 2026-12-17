@@ -32,3 +32,8 @@ func (c fakeContacts) Contacts(_ context.Context, _ tenancy.ID, ids []string) (m
 type utcDay struct{}
 
 func (utcDay) OffsetMinutes(context.Context, tenant.ID) (int, error) { return 0, nil }
+
+// Contacts names leads from contacts (by lead id).
+func Contacts(contacts map[string]leadcontact.Contact) query.LeadContactReader {
+	return fakeContacts(contacts)
+}

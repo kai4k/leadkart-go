@@ -14,11 +14,12 @@ import (
 
 // CI-stable handler names. DO NOT rename.
 const (
-	HandlerLeadLastContacted          = "crm.subscribers.LeadLastContacted"
-	HandlerLeadNextFollowUpSent       = "crm.subscribers.LeadNextFollowUpSent"
-	HandlerLeadNextFollowUpCancelled  = "crm.subscribers.LeadNextFollowUpCancelled"
-	HandlerLeadNextFollowUpReassigned = "crm.subscribers.LeadNextFollowUpReassigned"
-	HandlerLeadNextFollowUp           = "crm.subscribers.LeadNextFollowUp"
+	HandlerLeadLastContacted           = "crm.subscribers.LeadLastContacted"
+	HandlerLeadNextFollowUpSent        = "crm.subscribers.LeadNextFollowUpSent"
+	HandlerLeadNextFollowUpCancelled   = "crm.subscribers.LeadNextFollowUpCancelled"
+	HandlerLeadNextFollowUpReassigned  = "crm.subscribers.LeadNextFollowUpReassigned"
+	HandlerLeadNextFollowUp            = "crm.subscribers.LeadNextFollowUp"
+	HandlerLeadNextFollowUpRescheduled = "crm.subscribers.LeadNextFollowUpRescheduled"
 )
 
 // arch-test:idempotency-via-natural-key-precheck — the last-contacted write only moves its column forward (`last_contacted_at < logged_at`) and the next follow-up is recomputed from the lead's pending reminders, never from the event: a redelivered or reordered event writes the same value.
@@ -71,4 +72,10 @@ func (s *LeadProjectionSubscriber) HandleReminderCancelled(ctx context.Context, 
 // between leads (from_lead_id present) changes both.
 func (s *LeadProjectionSubscriber) HandleReminderReassigned(ctx context.Context, evt *integrationevents.CrmReminderReassignedV1) error {
 	return s.recompute(ctx, evt.TenantIDClaim, evt.LeadID, evt.FromLeadID)
+}
+
+// HandleReminderRescheduled is the typed handler for `crm.reminder_rescheduled.v1`: the lead's next follow-up is
+// the earliest pending due time, which the reschedule moved.
+func (s *LeadProjectionSubscriber) HandleReminderRescheduled(ctx context.Context, evt *integrationevents.CrmReminderRescheduledV1) error {
+	return s.recompute(ctx, evt.TenantIDClaim, evt.LeadID)
 }
