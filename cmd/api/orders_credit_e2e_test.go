@@ -806,3 +806,43 @@ func TestE2E_OrdersTryAgainOfAStalledStep(t *testing.T) {
 		t.Fatalf("dismiss a receipt with no failed step: %d %s, want 409 not_pending", r.status, r.body)
 	}
 }
+
+// AC3b part 3: "Try again" of a receipt cancel the order has not answered. With the order's events paused the cancelled receipt
+// reads its step pending; the retry sends the cancel's word again (200 the receipt, still pending), and when the events run the
+// order takes the cancel once (the same step twice in the outbox applies once) and the retry then has nothing pending
+// (409 not_pending). A receipt that was not cancelled and one that is not there have nothing to try again.
+func TestE2E_OrdersTryAgainOfAReceiptCancel(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	tok := f.registerAndLogin(t, "rctcanretry").AccessToken
+	events := startOrderEventStack(t, f.Pool)
+	orderPath := ordersApprovedOrder(t, f, tok)
+	orderID := orderPath[len("/api/v1/orders/orders/"):]
+	token := payToken(t, f, tok, orderID, 25_000)
+	retry := receiptsPath + "/" + token + "/cancellations/retry"
+
+	if r := f.authedJSON(t, http.MethodPost, retry, tok, nil); r.status != http.StatusConflict || errorCode(t, r.body) != "not_pending" {
+		t.Fatalf("retry the cancel of a receipt that was not cancelled: %d %s, want 409 not_pending", r.status, r.body)
+	}
+	if r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+uuid.NewString()+"/cancellations/retry", tok, nil); r.status != http.StatusNotFound {
+		t.Fatalf("retry the cancel of a receipt that is not there: %d %s, want 404", r.status, r.body)
+	}
+
+	events.pause()
+	if r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+token+"/cancellations", tok,
+		ordersports.CancelReceiptRequest{Reason: "entered twice", Order: "back_to_quotation"}); r.status != http.StatusOK {
+		t.Fatalf("cancel the receipt: %d %s", r.status, r.body)
+	}
+	r := f.authedJSON(t, http.MethodPost, retry, tok, nil)
+	var dto ordersports.ReceiptDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &dto) != nil || dto.OrderEffect == nil || dto.OrderEffect.Status != "pending" {
+		t.Fatalf("retry the cancel before the order answered: %d %s, want 200 with the step pending", r.status, r.body)
+	}
+	events.resume()
+	waitFor(t, "the order goes back to quotation once", func() bool {
+		e := readReceipt(t, f, tok, token).OrderEffect
+		return readOrder(t, f, tok, orderID).State == "quotation_approved" && e != nil && e.Status == "applied"
+	})
+	if r := f.authedJSON(t, http.MethodPost, retry, tok, nil); r.status != http.StatusConflict || errorCode(t, r.body) != "not_pending" {
+		t.Fatalf("retry the cancel the order answered: %d %s, want 409 not_pending", r.status, r.body)
+	}
+}

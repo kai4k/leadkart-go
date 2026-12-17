@@ -1276,6 +1276,10 @@ type OrdersReceipt struct {
 	OperatorPersonID pgtype.UUID
 	// When the token request to the order was last sent again (a retry); NULL: the receipt's created_at.
 	TokenRequestedAt pgtype.Timestamptz
+	// The cancel's word to the order (actor, order_choice, order_state_seen, money, refund, money_seen_paise): what a retry of the order's step sends again.
+	CancelOrderRequest []byte
+	// When the cancel's word to the order was last sent: the cancel's moment, or a retry's (the stall clock).
+	CancelRequestedAt pgtype.Timestamptz
 }
 
 // A failed order step of a receipt cancel, dismissed by a person who saw it: written once (who, when, why), never changed or deleted. Tenant-scoped, FORCE RLS.

@@ -8,13 +8,14 @@
 INSERT INTO orders.receipts (
     id, tenant_id, number_seq, customer_lead_id, amount_paise, method, from_order_id, reference, received_on, notes,
     on_account_paise, refunded_paise, order_id, earmark, earmark_reason, version, created_at, created_by_membership_id, operator_person_id,
-    cancelled_at, cancel_reason, cancelled_by_membership_id, cancelled_by_operator_person_id
+    cancelled_at, cancel_reason, cancelled_by_membership_id, cancelled_by_operator_person_id, cancel_order_request, cancel_requested_at
 ) VALUES (
     sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('number_seq'), sqlc.arg('customer_lead_id'), sqlc.arg('amount_paise'),
     sqlc.arg('method'), sqlc.narg('from_order_id'), sqlc.arg('reference'), sqlc.arg('received_on'), sqlc.arg('notes'),
     sqlc.arg('on_account_paise'), sqlc.arg('refunded_paise'), sqlc.narg('order_id'), sqlc.arg('earmark'), sqlc.arg('earmark_reason'),
     sqlc.arg('version'), sqlc.arg('created_at'), sqlc.narg('created_by_membership_id'), sqlc.narg('operator_person_id'), sqlc.narg('cancelled_at'),
-    sqlc.arg('cancel_reason'), sqlc.narg('cancelled_by_membership_id'), sqlc.narg('cancelled_by_operator_person_id')
+    sqlc.arg('cancel_reason'), sqlc.narg('cancelled_by_membership_id'), sqlc.narg('cancelled_by_operator_person_id'),
+    sqlc.narg('cancel_order_request')::jsonb, sqlc.narg('cancel_requested_at')
 );
 
 -- name: GetReceipt :one
@@ -47,7 +48,9 @@ UPDATE orders.receipts SET
     cancel_reason                   = sqlc.arg('cancel_reason'),
     cancelled_by_membership_id      = sqlc.narg('cancelled_by_membership_id'),
     cancelled_by_operator_person_id = sqlc.narg('cancelled_by_operator_person_id'),
-    token_requested_at              = sqlc.narg('token_requested_at')
+    token_requested_at              = sqlc.narg('token_requested_at'),
+    cancel_order_request            = sqlc.narg('cancel_order_request')::jsonb,
+    cancel_requested_at             = sqlc.narg('cancel_requested_at')
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id')
 AND    version   = sqlc.arg('prior_version');
@@ -97,7 +100,7 @@ ORDER  BY r.id;
 -- row from the handler). EXPLAIN-gated per filter shape (receipt_reads_explain_integration_test.go).
 SELECT r.id, r.number_seq, r.customer_lead_id, r.amount_paise, r.on_account_paise, r.refunded_paise, r.method, r.reference,
        r.received_on, r.order_id, r.earmark, r.earmark_reason, r.created_at, r.cancelled_at,
-       COALESCE(r.token_requested_at, r.created_at)::timestamptz AS pending_since,
+       COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since,
        COALESCE(CASE WHEN r.order_id IS NOT NULL
              THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = r.tenant_id AND o.id = r.order_id)
         END, 0)::bigint AS order_number_seq,

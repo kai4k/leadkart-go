@@ -177,6 +177,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/receipts/{receiptId}", paymentRead(handleGetReceipt(log, a)))
 	mux.Handle("POST /api/v1/orders/receipts/{receiptId}/cancellations", paymentRecord(handleCancelReceipt(log, a)))
 	mux.Handle("POST /api/v1/orders/receipts/{receiptId}/retry", paymentRecord(handleRetryTokenReceipt(log, a)))
+	mux.Handle("POST /api/v1/orders/receipts/{receiptId}/cancellations/retry", paymentRecord(handleRetryReceiptCancel(log, a)))
 	mux.Handle("POST /api/v1/orders/receipts/{receiptId}/effect-dismissals", paymentRecord(handleDismissReceiptEffect(log, a)))
 	mux.Handle("POST /api/v1/orders/receipts/{receiptId}/refunds", paymentRecord(handleRefundAdvance(log, a)))
 	mux.Handle("POST /api/v1/orders/advance-refunds/{advanceRefundId}/reversals", paymentRecord(handleReverseAdvanceRefund(log, a)))

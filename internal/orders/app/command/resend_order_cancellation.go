@@ -183,3 +183,85 @@ func (h DismissReceiptEffectHandler) Handle(ctx context.Context, cmd DismissRece
 	}
 	return nil
 }
+
+// ResendReceiptCancelCommand names the cancelled receipt whose word to its order is sent again.
+type ResendReceiptCancelCommand struct {
+	TenantID  tenant.ID
+	ReceiptID receipt.ID
+}
+
+// ResendReceiptCancelHandler is "Try again" of a receipt cancel the order has not answered (ADR 0086 section 5): the
+// receipt sends its cancel's word to the order again, as the cancel kept it, under the customer's money lock like every
+// write of the receipt, and restarts its stall clock. The order's step is idempotent by receipt (it reads its recorded
+// outcome first), so a late first answer and this one apply once. The permission is that of cancelling a receipt, checked at
+// the HTTP edge.
+type ResendReceiptCancelHandler struct {
+	uow      pg.UnitOfWork
+	money    MoneyLocker
+	receipts receipt.Repository
+	orders   order.Repository
+	effects  receipteffect.Repository
+	now      func() time.Time
+}
+
+// NewResendReceiptCancelHandler wires the handler; every dependency is required.
+func NewResendReceiptCancelHandler(uow pg.UnitOfWork, money MoneyLocker, receipts receipt.Repository, orders order.Repository,
+	effects receipteffect.Repository, now func() time.Time) ResendReceiptCancelHandler {
+	if uow == nil || money == nil || receipts == nil || orders == nil || effects == nil || now == nil {
+		panic("command: NewResendReceiptCancelHandler requires every dependency")
+	}
+	return ResendReceiptCancelHandler{uow: uow, money: money, receipts: receipts, orders: orders, effects: effects, now: now}
+}
+
+// Handle sends the cancel's word again. A receipt that is not there is [receipt.ErrNotFound]; one that is not cancelled, has
+// no order, whose order step is recorded, or whose order no longer names it as its token (nothing of it left to change) is
+// [ErrNothingPending].
+func (h ResendReceiptCancelHandler) Handle(ctx context.Context, cmd ResendReceiptCancelCommand) error {
+	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		r, err := h.receipts.GetByID(ctx, cmd.TenantID, cmd.ReceiptID)
+		if err != nil {
+			return err
+		}
+		if err := h.money.LockMoney(ctx, cmd.TenantID, r.CustomerLeadID()); err != nil {
+			return fmt.Errorf("lock the customer's money: %w", err)
+		}
+		return h.receipts.UpdateByID(ctx, cmd.TenantID, cmd.ReceiptID, func(r *receipt.Receipt) (bool, error) {
+			if err := h.waiting(ctx, r); err != nil {
+				return false, err
+			}
+			if err := r.ResendCancel(h.now()); err != nil {
+				if errors.Is(err, receipt.ErrNotPending) {
+					return false, ErrNothingPending
+				}
+				return false, err
+			}
+			return true, nil
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("orders resend_receipt_cancel: %w", err)
+	}
+	return nil
+}
+
+// waiting is nil when r's cancel still waits for its order: cancelled with an order, no outcome recorded, and the order
+// still names the receipt as its token (the list's stalled predicate).
+func (h ResendReceiptCancelHandler) waiting(ctx context.Context, r *receipt.Receipt) error {
+	if !r.IsCancelled() || r.OrderID() == "" {
+		return ErrNothingPending
+	}
+	switch _, err := h.effects.GetByID(ctx, r.TenantID(), receipteffect.ID(r.ID())); {
+	case err == nil:
+		return ErrNothingPending
+	case !errors.Is(err, receipteffect.ErrNotFound):
+		return err
+	}
+	o, err := h.orders.GetByID(ctx, r.TenantID(), order.ID(r.OrderID()))
+	if err != nil {
+		return err
+	}
+	if ref, ok := o.TokenRef(); !ok || ref != (order.TokenRef{Kind: order.TokenReceipt, ID: r.ID().String()}) {
+		return ErrNothingPending
+	}
+	return nil
+}

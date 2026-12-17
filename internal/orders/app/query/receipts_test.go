@@ -364,3 +364,41 @@ func TestGetReceipt_NamesItsOrder(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "SO-0042", v.OrderNumber)
 }
+
+// AC3b part 3: the single read stalls a receipt from the moment its request to the order was last sent, as the list does: a
+// token just recorded is not stalled, one recorded long ago is, and a "Try again" (of the token, or of a cancel) restarts the
+// wait.
+func TestGetReceipt_AnswersTheStallFromTheLastRequest(t *testing.T) {
+	t.Parallel()
+	b := newReceiptBooks()
+	old := receiptsClock.Add(-messaging.SagaStallAfter - time.Minute)
+	read := func(r *receipt.Receipt) query.ReceiptView {
+		v, err := b.handler().Handle(t.Context(), query.GetReceiptQuery{TenantID: b.tid, ReceiptID: r.ID(), Scope: leadscope.All()})
+		require.NoError(t, err)
+		return v
+	}
+	pending := func(at time.Time) *receipt.Receipt {
+		o := b.order(t)
+		r, err := receipt.New(receipt.NewInput{ID: receipt.ID(uuid.NewString()), TenantID: b.tid, NumberSeq: 8, CustomerLeadID: b.lead, AmountPaise: 5_000,
+			Method: payment.MethodUPI, ReceivedOn: receiptsClock.Truncate(24 * time.Hour), OrderID: o.ID().String(), By: b.by, Now: at})
+		require.NoError(t, err)
+		require.NoError(t, b.receipts.Add(t.Context(), r))
+		return r
+	}
+	fresh, stale := pending(receiptsClock), pending(old)
+	require.False(t, read(fresh).Stalled, "recorded just now")
+	require.True(t, read(stale).Stalled, "recorded past the stall time")
+	require.NoError(t, b.receipts.UpdateByID(t.Context(), b.tid, stale.ID(), func(x *receipt.Receipt) (bool, error) {
+		return true, x.ResendToken(b.by, receiptsClock)
+	}))
+	require.False(t, read(stale).Stalled, "the retry restarted the wait")
+
+	o := b.order(t)
+	r := b.tokenFor(t, o)
+	b.cancel(t, r, old)
+	require.True(t, read(r).Stalled)
+	require.NoError(t, b.receipts.UpdateByID(t.Context(), b.tid, r.ID(), func(x *receipt.Receipt) (bool, error) {
+		return true, x.ResendCancel(receiptsClock)
+	}))
+	require.False(t, read(r).Stalled, "the retry of the cancel restarted the wait")
+}

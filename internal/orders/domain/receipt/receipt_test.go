@@ -655,3 +655,36 @@ func TestReceipt_ResendToken(t *testing.T) {
 	require.ErrorIs(t, r.ResendToken(actor, later), receipt.ErrNotPending, "held: nothing is waiting")
 	require.ErrorIs(t, mustNew(t, nil).ResendToken(actor, later), receipt.ErrNotPending, "no order: no token")
 }
+
+// AC3b part 3: "Try again" of a receipt cancel the order has not answered sends the cancel's own word to the order again: the
+// same [receipt.Cancelled] (the choice, its money, the refund instruction, the actor), the stall clock restarted at the
+// retry. Only a cancelled receipt of an order has such a step.
+func TestReceipt_ResendCancel(t *testing.T) {
+	t.Parallel()
+	person := creditapplication.Author{OperatorPersonID: newID()}
+	session := membership.ID(newID())
+	refund := &order.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)}
+	word := receipt.ForOrder{Choice: receipt.OrderCancel, Money: order.MoneyRefund, Refund: refund, MoneySeenPaise: 5000, OrderStateSeen: order.StateConfirmed}
+
+	r := held(t)
+	require.NoError(t, r.Cancel("token entered by mistake", person, session, word, now))
+	evs := r.PullEvents()
+	first := evs[len(evs)-1].(receipt.Cancelled)
+	req, ok := r.CancelRequest()
+	require.True(t, ok)
+	require.Equal(t, receipt.CancelRequest{Actor: session, ForOrder: word, RequestedAt: now}, req)
+
+	later := now.Add(20 * time.Minute)
+	require.NoError(t, r.ResendCancel(later))
+	again := r.PullEvents()
+	require.Len(t, again, 1)
+	require.Equal(t, first, again[0], "the same word to the order, from what the cancel kept")
+	req, _ = r.CancelRequest()
+	require.Equal(t, later, req.RequestedAt, "the stall clock restarts")
+	require.Equal(t, now, *r.CancelledAt(), "the cancel's own moment stays")
+
+	require.ErrorIs(t, token(t).ResendCancel(later), receipt.ErrNotPending, "not cancelled")
+	plain := mustNew(t, nil)
+	require.NoError(t, plain.Cancel("entered twice", person, session, receipt.ForOrder{}, now))
+	require.ErrorIs(t, plain.ResendCancel(later), receipt.ErrNotPending, "a receipt of no order has no step")
+}

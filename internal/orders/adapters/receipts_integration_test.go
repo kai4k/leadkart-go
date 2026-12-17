@@ -92,7 +92,14 @@ func receiptSnapshot(r *receipt.Receipt) receipt.Snapshot {
 		AmountPaise: r.AmountPaise(), Method: r.Method(), FromOrderID: r.FromOrderID(), Reference: r.Reference(), ReceivedOn: r.ReceivedOn(),
 		Notes: r.Notes(), OnAccountPaise: r.OnAccountPaise(), RefundedPaise: r.RefundedPaise(), OrderID: r.OrderID(), Earmark: r.Earmark(),
 		EarmarkReason: r.EarmarkReason(), Version: r.Version(), CreatedAt: r.CreatedAt(), CreatedBy: r.CreatedBy(), CancelledAt: r.CancelledAt(),
-		CancelReason: r.CancelReason(), CancelledBy: r.CancelledBy()}
+		CancelReason: r.CancelReason(), CancelledBy: r.CancelledBy(), CancelRequest: cancelRequestOf(r)}
+}
+
+func cancelRequestOf(r *receipt.Receipt) *receipt.CancelRequest {
+	if req, ok := r.CancelRequest(); ok {
+		return &req
+	}
+	return nil
 }
 
 func (b moneyBooks) requireStoredReceipt(want *receipt.Receipt) {

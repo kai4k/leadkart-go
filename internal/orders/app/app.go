@@ -37,10 +37,11 @@ type Commands struct {
 	MarkOrderDelivered command.MarkOrderDeliveredHandler
 	CompleteOrder      command.CompleteOrderHandler
 	CancelOrder        command.CancelOrderHandler
-	// ResendOrderCancellation, ResendTokenReceipt and DismissReceiptEffect are "Try again" of a stalled cancellation, of a token
-	// the order has not answered, and the dismissal of a failed order step (ADR 0086 section 5).
+	// ResendOrderCancellation, ResendTokenReceipt, ResendReceiptCancel and DismissReceiptEffect are "Try again" of a stalled cancellation, of a token
+	// the order has not answered, of a receipt cancel the order has not answered, and the dismissal of a failed order step (ADR 0086 section 5).
 	ResendOrderCancellation command.ResendOrderCancellationHandler
 	ResendTokenReceipt      command.ResendTokenReceiptHandler
+	ResendReceiptCancel     command.ResendReceiptCancelHandler
 	DismissReceiptEffect    command.DismissReceiptEffectHandler
 	RecordPayment           command.RecordPaymentHandler
 	// RecordReceipt records customer money received, with or without bills (the rest an advance on account);

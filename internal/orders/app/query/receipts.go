@@ -68,7 +68,7 @@ type ReceiptRow struct {
 	ReceiptRowView
 	CreatedAt time.Time
 	// PendingSince is when the receipt's request to its order was last sent: created_at, or a retry's moment (the stall clock
-	// of a pending receipt).
+	// of a pending receipt, or of a cancel's word to the order).
 	PendingSince time.Time
 	// OrderInvoicedAt is the order's invoiced_at for a receipt held as its token, nil otherwise.
 	OrderInvoicedAt *time.Time
@@ -81,7 +81,7 @@ type ReceiptRow struct {
 func (r *ReceiptRow) stall(now time.Time) {
 	switch {
 	case r.CancelledAt != nil:
-		r.Stalled = messaging.SagaStalled(r.OrderEffectPending, *r.CancelledAt, now)
+		r.Stalled = messaging.SagaStalled(r.OrderEffectPending, r.PendingSince, now)
 	case r.Earmark == string(receipt.EarmarkPending):
 		r.Stalled = messaging.SagaStalled(true, r.PendingSince, now)
 	case r.Earmark == string(receipt.EarmarkHeld) && r.OrderInvoicedAt != nil:
@@ -287,7 +287,7 @@ func (h GetReceiptHandler) Handle(ctx context.Context, q GetReceiptQuery) (Recei
 		CancelledByMembershipID: r.CancelledBy().MembershipID.String(), CancelledByOperatorPersonID: r.CancelledBy().OperatorPersonID,
 		CreatedByMembershipID: r.CreatedBy().MembershipID.String(), CreatedByOperatorPersonID: r.CreatedBy().OperatorPersonID, CreatedAt: r.CreatedAt(),
 		FromOrderID: r.FromOrderID()}
-	row := ReceiptRow{ReceiptRowView: v.ReceiptRowView, CreatedAt: r.CreatedAt()}
+	row := ReceiptRow{ReceiptRowView: v.ReceiptRowView, CreatedAt: r.CreatedAt(), PendingSince: requestSentAt(r)}
 	var o *order.Order
 	if r.OrderID() != "" {
 		var err error
@@ -444,4 +444,16 @@ func (h OrderReceiptEffectsHandler) Handle(ctx context.Context, q OrderReceiptEf
 		rows = []ReceiptEffectView{}
 	}
 	return rows, nil
+}
+
+// requestSentAt is when r's request to its order was last sent: its cancel's word for a cancelled receipt (the cancel's moment,
+// or a retry's), else its token request (recorded, or a retry's). The stall clock of every wait on the order.
+func requestSentAt(r *receipt.Receipt) time.Time {
+	if req, ok := r.CancelRequest(); ok {
+		return req.RequestedAt
+	}
+	if at := r.CancelledAt(); at != nil {
+		return *at // a cancel kept no request (written outside the domain): the cancel's own moment
+	}
+	return r.PendingSince()
 }

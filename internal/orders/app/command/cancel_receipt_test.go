@@ -914,3 +914,33 @@ func TestCancelReceipt_OrderMovedWhileWaitingRefusesTheChoice(t *testing.T) {
 	require.Equal(t, order.StateInvoiced, r.order(t).State())
 	require.False(t, r.receipt(t, id).IsCancelled(), "nothing written")
 }
+
+// AC3b part 3: "Try again" of a receipt cancel the order has not answered sends the cancel's own word to the order again
+// (the same event, from what the cancel kept), under the customer's money lock. Once the order's step is recorded, or when the
+// order no longer names the receipt, nothing waits; a receipt that was not cancelled, or has no order, has no such step.
+func TestResendReceiptCancel(t *testing.T) {
+	t.Parallel()
+	r := newCancelRig(t)
+	resend := command.NewResendReceiptCancelHandler(fakeUoW{}, r.tokenRig.money, r.receipts, r.orders, r.effects, now)
+	id := r.heldToken(t, 30_000)
+	cmd := command.ResendReceiptCancelCommand{TenantID: r.tid, ReceiptID: id}
+	require.ErrorIs(t, resend.Handle(t.Context(), cmd), command.ErrNothingPending, "not cancelled")
+
+	err := r.cancelHandler().Handle(t.Context(), r.cancelCmd(id, receipt.OrderBackToQuotation))
+	require.NoError(t, err)
+	first := r.cancelled(t, id)
+	r.receipts.Events = nil
+
+	require.NoError(t, resend.Handle(t.Context(), cmd))
+	require.Len(t, r.receipts.Events, 1)
+	require.Equal(t, first, r.receipts.Events[0], "the same word to the order")
+
+	r.deliver(t, first)
+	require.ErrorIs(t, resend.Handle(t.Context(), cmd), command.ErrNothingPending, "the order answered")
+
+	plain := r.storedReceipt(t, r.lead, nil).ID()
+	err = r.cancelHandler().Handle(t.Context(), r.cancelCmd(plain, receipt.OrderNoChoice))
+	require.NoError(t, err)
+	require.ErrorIs(t, resend.Handle(t.Context(), command.ResendReceiptCancelCommand{TenantID: r.tid, ReceiptID: plain}), command.ErrNothingPending, "no order")
+	require.ErrorIs(t, resend.Handle(t.Context(), command.ResendReceiptCancelCommand{TenantID: r.tid, ReceiptID: receipt.ID(uuid.NewString())}), receipt.ErrNotFound)
+}

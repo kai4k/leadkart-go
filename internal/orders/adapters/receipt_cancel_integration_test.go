@@ -807,3 +807,31 @@ func TestReceiptRepo_ARetryRestartsTheStallClock(t *testing.T) {
 	require.Equal(t, r.CreatedAt(), got.CreatedAt())
 	b.requireStoredReceipt(got)
 }
+
+// AC3b part 3: a cancelled receipt keeps its word to its order (the choice, what was shown, the refund instruction and the
+// actor) and when it was last sent; a retry restarts only that moment, and the list's stall clock reads it.
+func TestReceiptRepo_ACancelKeepsItsWordToTheOrderAndARetryRestartsTheClock(t *testing.T) {
+	b := newMoneyBooks(t)
+	o := b.newOrder(uuid.NewString())
+	r := b.newReceipt(o.CustomerLeadID().String(), func(in *receipt.NewInput) { in.OrderID = o.ID().String() })
+	b.addReceipt(r)
+	b.updateReceipt(r, func(x *receipt.Receipt) error { x.HoldEarmark(nowUTC()); return nil })
+	word := receipt.ForOrder{Choice: receipt.OrderCancel, Money: order.MoneyRefund, MoneySeenPaise: 5_000, OrderStateSeen: order.StateTokenPaid,
+		Refund: &order.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)}}
+	cancelled := nowUTC()
+	b.updateReceipt(r, func(x *receipt.Receipt) error {
+		return x.Cancel("entered twice", creditapplication.Author{MembershipID: b.actor}, b.actor, word, cancelled)
+	})
+	got := b.receiptOf(r.ID())
+	req, ok := got.CancelRequest()
+	require.True(t, ok)
+	require.Equal(t, receipt.CancelRequest{Actor: b.actor, ForOrder: word, RequestedAt: cancelled}, req)
+	b.requireStoredReceipt(got)
+
+	later := cancelled.Add(2 * time.Hour)
+	b.updateReceipt(r, func(x *receipt.Receipt) error { return x.ResendCancel(later) })
+	again, _ := b.receiptOf(r.ID()).CancelRequest()
+	require.WithinDuration(t, later, again.RequestedAt, time.Millisecond)
+	require.Equal(t, word, again.ForOrder)
+	require.WithinDuration(t, cancelled, *b.receiptOf(r.ID()).CancelledAt(), time.Millisecond, "the cancel's own moment stays")
+}

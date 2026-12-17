@@ -180,6 +180,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			CancelOrder:                 orderscommand.NewCancelOrderHandler(tx, orders, customerAccounts, orderMoney, policyReplica, now),
 			ResendOrderCancellation:     orderscommand.NewResendOrderCancellationHandler(orders, ordersadapters.NewCancelSettlementRepository(pool, tx), now),
 			ResendTokenReceipt:          orderscommand.NewResendTokenReceiptHandler(tx, customerAccounts, receipts, now),
+			ResendReceiptCancel:         orderscommand.NewResendReceiptCancelHandler(tx, customerAccounts, receipts, orders, receiptEffects, now),
 			DismissReceiptEffect:        orderscommand.NewDismissReceiptEffectHandler(tx, receiptEffects, ordersadapters.NewReceiptEffectDismissalRepository(pool), now),
 			RecordPayment:               orderscommand.NewRecordPaymentHandler(tx, customerAccounts, orders, payments, orderMoney, now, newPaymentID),
 			RecordReceipt:               orderscommand.NewRecordReceiptHandler(tx, customerAccounts, orders, receipts, creditApplications, creditBalances, documentNumbers, policyReplica, now, newReceiptID, newCreditApplicationID),

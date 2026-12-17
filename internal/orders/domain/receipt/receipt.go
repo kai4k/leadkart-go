@@ -160,7 +160,10 @@ type Receipt struct {
 	cancelledAt      *time.Time
 	cancelReason     string
 	cancelledBy      creditapplication.Author
-	events           []Event
+	// cancelRequest is the cancel's word to the order, kept with the cancel so "Try again" sends the same; nil while the
+	// receipt stands.
+	cancelRequest *CancelRequest
+	events        []Event
 }
 
 // New constructs a receipt recorded by hand. A cheque is [ErrChequeUseRegister], the method order_transfer
@@ -492,6 +495,7 @@ func (r *Receipt) Cancel(reason string, by creditapplication.Author, actor membe
 	_, _ = r.ReleaseEarmark(ReleaseReceiptCancelled, now) // a held receipt moves; the reason is in the set
 	at := now.UTC()
 	r.cancelledAt, r.cancelReason, r.cancelledBy = &at, reason, by
+	r.cancelRequest = &CancelRequest{Actor: actor, ForOrder: forOrder.clone(), RequestedAt: at}
 	r.version++
 	r.recordEvent(Cancelled{ReceiptID: r.id, TenantID: r.tenantID, CustomerLeadID: r.customerLeadID, OrderID: r.orderID, AmountPaise: r.amount,
 		Reason: reason, By: by, Actor: actor, ForOrder: forOrder, At: at})
@@ -537,6 +541,8 @@ type Snapshot struct {
 	CancelledAt  *time.Time
 	CancelReason string
 	CancelledBy  creditapplication.Author
+	// CancelRequest is set with CancelledAt.
+	CancelRequest *CancelRequest
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
@@ -545,7 +551,7 @@ func UnmarshalFromDB(s Snapshot) *Receipt {
 		method: s.Method, fromOrderID: s.FromOrderID, reference: s.Reference, receivedOn: s.ReceivedOn, notes: s.Notes,
 		onAccount: s.OnAccountPaise, refunded: s.RefundedPaise, orderID: s.OrderID, earmark: s.Earmark, earmarkReason: s.EarmarkReason,
 		version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy, tokenRequestedAt: copyTime(s.TokenRequestedAt), cancelledAt: copyTime(s.CancelledAt),
-		cancelReason: s.CancelReason, cancelledBy: s.CancelledBy}
+		cancelReason: s.CancelReason, cancelledBy: s.CancelledBy, cancelRequest: s.CancelRequest.clone()}
 }
 
 func copyTime(t *time.Time) *time.Time {
@@ -699,6 +705,57 @@ func OrderChoicesFor(r *Receipt, o *order.Order) (choices []OrderChoice, earmark
 		return []OrderChoice{OrderKeep, OrderBackToQuotation, OrderCancel}, true
 	}
 	return nil, true
+}
+
+// CancelRequest is what a cancel sent to the receipt's order, kept with the cancel: the word to the order, the actor its
+// step moves the order with, and when the request was last sent (the cancel's moment, or a retry's: the stall clock).
+type CancelRequest struct {
+	Actor       membership.ID
+	ForOrder    ForOrder
+	RequestedAt time.Time
+}
+
+func (c *CancelRequest) clone() *CancelRequest {
+	if c == nil {
+		return nil
+	}
+	out := *c
+	out.ForOrder = c.ForOrder.clone()
+	return &out
+}
+
+func (f ForOrder) clone() ForOrder {
+	if f.Refund != nil {
+		refund := *f.Refund
+		f.Refund = &refund
+	}
+	return f
+}
+
+// CancelRequest returns the cancel's request to the order; false for a receipt that was not cancelled.
+func (r *Receipt) CancelRequest() (CancelRequest, bool) {
+	if r.cancelRequest == nil {
+		return CancelRequest{}, false
+	}
+	return *r.cancelRequest.clone(), true
+}
+
+// ResendCancel sends the cancel's word to the order again ("Try again" of a cancel the order has not answered, ADR 0086
+// section 5): the same [Cancelled], from what the cancel kept, the stall clock restarted at now. The order's step is
+// idempotent by receipt (its outcome is written once), so a late first answer and this one apply once. A receipt that was
+// not cancelled, or has no order, is [ErrNotPending].
+func (r *Receipt) ResendCancel(now time.Time) error {
+	if r.cancelRequest == nil || r.cancelledAt == nil || r.orderID == "" {
+		return ErrNotPending
+	}
+	if now.IsZero() {
+		return fmt.Errorf("%w: now is required", ErrInvalid)
+	}
+	r.cancelRequest.RequestedAt = now.UTC()
+	r.version++
+	r.recordEvent(Cancelled{ReceiptID: r.id, TenantID: r.tenantID, CustomerLeadID: r.customerLeadID, OrderID: r.orderID, AmountPaise: r.amount,
+		Reason: r.cancelReason, By: r.cancelledBy, Actor: r.cancelRequest.Actor, ForOrder: r.cancelRequest.ForOrder.clone(), At: *r.cancelledAt})
+	return nil
 }
 
 // ErrNotPending — the receipt is not waiting for its order's answer, so there is no token request to send again.

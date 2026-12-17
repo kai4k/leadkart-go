@@ -7337,6 +7337,38 @@ paths:
         '409': { description: "`not_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/receipts/{receiptId}/cancellations/retry:
+    post:
+      tags: [orders]
+      summary: Try again a receipt cancel the order has not answered
+      description: |
+        ADR 0086 section 5. A cancelled receipt of an order waits for its order's step; one that waited past the stall time reads
+        `stalled: true`. This sends the cancel's own word to the order again (the person's choice, what they were shown, the refund
+        instruction and the actor, kept with the cancel) and restarts the stall clock: the order's step is written once per
+        receipt, so a late first answer and this one apply once. 404 `receipt_not_found` (not there, or outside the caller's lead
+        scope); 409 `not_pending` when nothing waits (not cancelled, no order, the order's step recorded, or the order no longer
+        names the receipt). Answers 200 the receipt as its GET to a holder of `orders.payments.read` who sees it, else 204. Gate
+        `orders.payments.record`, that of cancelling the receipt.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The receipt, as `GET /orders/receipts/{receiptId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceiptDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { description: "`invalid_id` — a `receiptId` that is no UUID", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`not_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/receipts/{receiptId}/effect-dismissals:
     post:
       tags: [orders]

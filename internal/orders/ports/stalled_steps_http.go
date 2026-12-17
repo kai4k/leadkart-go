@@ -13,10 +13,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect"
 )
 
-// The three routes of a step that did not finish (ADR 0086 section 5; AC3b):
+// The four routes of a step that did not finish (ADR 0086 section 5; AC3b):
 //
 //	POST orders/{orderId}/cancellations/retry                 the cancelled order asks for its settlement again (orders.manage)
 //	POST receipts/{receiptId}/retry                          a token receipt asks its order again (payments.record)
+//	POST receipts/{receiptId}/cancellations/retry           a cancelled receipt sends its word to its order again (payments.record, the cancel's)
 //	POST receipts/{receiptId}/effect-dismissals {reason}  a failed order step of a receipt cancel is dismissed (payments.record)
 //
 // Each has the permission of the action it repeats or closes, and answers the resource as its GET (ADR 0074). A retry sends
@@ -87,5 +88,25 @@ func handleDismissReceiptEffect(log *slog.Logger, a app.Application) http.Handle
 		err := a.Commands.DismissReceiptEffect.Handle(r.Context(), command.DismissReceiptEffectCommand{TenantID: tid, ReceiptID: id,
 			Author: creditapplication.Author{MembershipID: by, OperatorPersonID: operator}, Reason: req.Reason})
 		answerReceipt(w, log, r, a, tid, id, creditWrite{op: "dismiss receipt order effect"}, err)
+	})
+}
+
+// handleRetryReceiptCancel is POST /orders/receipts/{receiptId}/cancellations/retry: the cancelled receipt sends its word to
+// its order again, from what the cancel kept; 200 the receipt as its GET. Permission: the cancel's (payments.record).
+func handleRetryReceiptCancel(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, tid, ok := actorTenant(w, r)
+		if !ok {
+			return
+		}
+		id, ok := parseReceiptID(w, r)
+		if !ok {
+			return
+		}
+		if !requireReceiptInScope(w, log, r, a, tid, id, "retry receipt cancel") {
+			return
+		}
+		err := a.Commands.ResendReceiptCancel.Handle(r.Context(), command.ResendReceiptCancelCommand{TenantID: tid, ReceiptID: id})
+		answerReceipt(w, log, r, a, tid, id, creditWrite{op: "retry receipt cancel"}, err)
 	})
 }
