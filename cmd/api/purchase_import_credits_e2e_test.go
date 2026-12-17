@@ -1,0 +1,285 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — newE2EFixture → startWiredPostgresForHTTP uses context.WithTimeout(90s) internally;
+// every request carries t.Context().
+//
+// arch-test:no-synctest — HTTP round trips and Postgres on the real clock.
+//
+// arch-test:raw-sql-justified — the proofs count the rows of purchase.credit_applications as the database owner: a
+// preview writes nothing, a confirm writes its applications once.
+
+// Apply credit 3 through the real server, the purchase side: an import's credits applied oldest first for every
+// supplier, the preview and the confirmation.
+
+package main
+
+import (
+	"net/http"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
+	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
+	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
+	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
+)
+
+func purchaseImportPreviewPath(importID string) string {
+	return "/api/v1/purchase/imports/" + importID + "/credit-application-proposals"
+}
+
+func purchaseImportApplyPath(importID string) string {
+	return "/api/v1/purchase/imports/" + importID + "/credit-applications"
+}
+
+// importedSupplier posts, as one import, the supplier's opening difference credit of 10.00 and bills of 6.00 (older) and
+// 8.00; it returns the import id and the opening ids by number.
+func (r purchaseRig) importedSupplier(t *testing.T) (importID string, ids map[string]string) {
+	t.Helper()
+	importID = uuid.NewString()
+	ids = map[string]string{}
+	tid := tenant.ID(r.reg.TenantID)
+	add := func(kind openingpayable.Kind, open int64, number string, monthsAgo, terms int) {
+		o, err := openingpayable.New(openingpayable.NewInput{ID: openingpayable.ID(uuid.NewString()), TenantID: tid, SupplierID: r.supplierID,
+			Kind: kind, Number: number, BillDate: purchaseDay().AddDate(0, -monthsAgo, 0), TermsDays: terms, OpenPaise: open, ImportID: importID,
+			Actor: membership.ID(r.reg.MembershipID), Now: time.Now().UTC()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := purchaseadapters.NewOpeningPayableRepository(r.f.Pool, pg.NewTransactor(r.f.Pool)).
+			AddMany(t.Context(), tid, []*openingpayable.OpeningPayable{o}); err != nil {
+			t.Fatalf("post the opening %s: %v", number, err)
+		}
+		ids[number] = o.ID().String()
+	}
+	add(openingpayable.KindBill, 600, "OLD-1", 3, 30)
+	add(openingpayable.KindBill, 800, "NEW-2", 2, 30)
+	add(openingpayable.KindOnAccount, -1000, "ADV-1", 1, 0)
+	return importID, ids
+}
+
+func (r purchaseRig) importPreview(t *testing.T, importID string) purchaseports.ImportCreditPreviewDto {
+	t.Helper()
+	x := r.f.authedJSON(t, http.MethodGet, purchaseImportPreviewPath(importID), r.tok, nil)
+	r.f.wantStatus(t, "preview", x, http.StatusOK)
+	return decodeInto[purchaseports.ImportCreditPreviewDto](t, x.body)
+}
+
+func (r purchaseRig) importConfirm(t *testing.T, tok, importID, commandID, fingerprint string) httpResp {
+	t.Helper()
+	return r.f.doWithHeaders(t, http.MethodPost, purchaseImportApplyPath(importID), tok, purchaseports.ApplyImportCreditsRequest{Fingerprint: fingerprint},
+		map[string]string{"X-Command-Id": commandID})
+}
+
+func (r purchaseRig) openingOwes(t *testing.T, id string) int64 {
+	t.Helper()
+	return int64(num(r.get(t, "/opening-payables/"+id), "outstanding_paise"))
+}
+
+func (r purchaseRig) applicationRows(t *testing.T) int {
+	t.Helper()
+	return ownerCount(t, r.f.Pool, `SELECT count(*) FROM purchase.credit_applications WHERE tenant_id = $1`, r.reg.TenantID)
+}
+
+// The import's credit of 1,000 and bills of 600 (older) and 800 propose lines of 600 and 400, named by the documents'
+// numbers; an unknown import is 404 import_not_found and an id that is no UUID 400; nothing is written.
+func TestE2E_PurchaseImportCreditPreview(t *testing.T) {
+	r := newPurchaseRig(t)
+	importID, ids := r.importedSupplier(t)
+
+	got := r.importPreview(t, importID)
+	if got.Fingerprint == "" || got.Totals.Parties != 1 || got.Totals.Credits != 1 || got.Totals.BillsSettled != 2 || got.Totals.AmountPaise != 1_000 ||
+		got.Totals.CreditLeftPaise != 0 || len(got.Parties) != 1 {
+		t.Fatalf("preview = %+v", got)
+	}
+	p := got.Parties[0]
+	if p.PartyID != r.supplierID || p.PartyName == "" || p.AmountPaise != 1_000 || len(p.Lines) != 2 {
+		t.Fatalf("party = %+v", p)
+	}
+	if l := p.Lines[0]; l.TargetNumber != "OLD-1" || l.TargetID != ids["OLD-1"] || l.AmountPaise != 600 || l.SourceNumber != "ADV-1" {
+		t.Fatalf("first line = %+v, want 600 on OLD-1 from ADV-1", l)
+	}
+	if l := p.Lines[1]; l.TargetNumber != "NEW-2" || l.AmountPaise != 400 {
+		t.Fatalf("second line = %+v, want 400 on NEW-2", l)
+	}
+	if n := r.applicationRows(t); n != 0 {
+		t.Fatalf("a preview wrote %d applications", n)
+	}
+
+	x := r.f.authedJSON(t, http.MethodGet, purchaseImportPreviewPath(uuid.NewString()), r.tok, nil)
+	if x.status != http.StatusNotFound || errorCode(t, x.body) != "import_not_found" {
+		t.Fatalf("unknown import: %d %s, want 404 import_not_found", x.status, x.body)
+	}
+	x = r.f.authedJSON(t, http.MethodGet, purchaseImportPreviewPath("not-a-uuid"), r.tok, nil)
+	if x.status != http.StatusBadRequest {
+		t.Fatalf("bad id: %d %s, want 400", x.status, x.body)
+	}
+}
+
+// The preview's 600 and 400 are written as two applications by the confirmer: the older bill owes nothing, the newer
+// 400, the credit nothing. The same fingerprint again applies nothing (409 nothing_to_apply); a malformed one is 422.
+func TestE2E_PurchaseImportCredits_PreviewThenCommit(t *testing.T) {
+	r := newPurchaseRig(t)
+	importID, ids := r.importedSupplier(t)
+	fp := r.importPreview(t, importID).Fingerprint
+
+	x := r.importConfirm(t, r.tok, importID, uuid.NewString(), fp)
+	r.f.wantStatus(t, "confirm", x, http.StatusOK)
+	got := decodeInto[purchaseports.ApplyImportCreditsResponse](t, x.body)
+	if got.AppliedParties != 1 || got.Applications != 2 || got.AmountPaise != 1_000 || len(got.Skipped) != 0 {
+		t.Fatalf("confirm = %s, want one supplier, two applications, 1,000", x.body)
+	}
+	if o, n, c := r.openingOwes(t, ids["OLD-1"]), r.openingOwes(t, ids["NEW-2"]), r.openingOwes(t, ids["ADV-1"]); o != 0 || n != 400 || c != 0 {
+		t.Fatalf("after the confirm OLD-1 owes %d, NEW-2 %d, ADV-1 %d; want 0, 400, 0", o, n, c)
+	}
+	if n := ownerCount(t, r.f.Pool, `SELECT count(*) FROM purchase.credit_applications WHERE tenant_id = $1 AND created_by_membership_id = $2`,
+		r.reg.TenantID, r.reg.MembershipID); n != 2 {
+		t.Fatalf("applications authored by the confirmer = %d, want 2", n)
+	}
+
+	x = r.importConfirm(t, r.tok, importID, uuid.NewString(), fp)
+	if x.status != http.StatusConflict || errorCode(t, x.body) != "nothing_to_apply" {
+		t.Fatalf("second confirm: %d %s, want 409 nothing_to_apply", x.status, x.body)
+	}
+	if n := r.applicationRows(t); n != 2 {
+		t.Fatalf("applications after the second confirm = %d, want 2", n)
+	}
+	x = r.importConfirm(t, r.tok, importID, uuid.NewString(), "not-a-fingerprint")
+	if x.status != http.StatusUnprocessableEntity || errorCode(t, x.body) != "validation_failed" {
+		t.Fatalf("malformed fingerprint: %d %s, want 422 validation_failed", x.status, x.body)
+	}
+	x = r.importConfirm(t, r.tok, uuid.NewString(), uuid.NewString(), fp)
+	if x.status != http.StatusNotFound || errorCode(t, x.body) != "import_not_found" {
+		t.Fatalf("unknown import: %d %s, want 404 import_not_found", x.status, x.body)
+	}
+}
+
+// A confirm replayed under its X-Command-Id answers the stored 200 and writes once.
+func TestE2E_PurchaseImportCredits_ReplayWritesOnce(t *testing.T) {
+	// served through main's public chain: the X-Command-Id replay is its idempotency middleware's
+	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
+		return crmapp.Application{}, wireOrders(depsOf(pool, nil)), []serverOption{withPurchase(wirePurchase(depsOf(pool, time.Now)))}
+	})
+	r := purchaseRigOn(t, f)
+	importID, _ := r.importedSupplier(t)
+	fp := r.importPreview(t, importID).Fingerprint
+	commandID := uuid.NewString()
+
+	first := r.importConfirm(t, r.tok, importID, commandID, fp)
+	r.f.wantStatus(t, "confirm", first, http.StatusOK)
+	again := r.importConfirm(t, r.tok, importID, commandID, fp)
+	r.f.wantStatus(t, "replay", again, http.StatusOK)
+	if again.header.Get("X-Idempotent-Replay") != "true" || string(again.body) != string(first.body) {
+		t.Fatalf("replay: header %q body %s, want the first answer %s replayed", again.header.Get("X-Idempotent-Replay"), again.body, first.body)
+	}
+	if n := r.applicationRows(t); n != 2 {
+		t.Fatalf("applications after the replay = %d, want 2", n)
+	}
+}
+
+// A payment against one of the import's bills after the preview moves the supplier: the confirm skips and lists it as
+// changed, writes nothing, and a fresh preview proposes it afresh.
+func TestE2E_PurchaseImportCredits_AMovedSupplierIsSkippedThenProposedAfresh(t *testing.T) {
+	r := newPurchaseRig(t)
+	importID, ids := r.importedSupplier(t)
+	fp := r.importPreview(t, importID).Fingerprint
+
+	r.pay(t, 300, purchaseports.ApplicationLineDto{TargetKind: "opening", TargetID: ids["NEW-2"], AmountPaise: 300})
+
+	x := r.importConfirm(t, r.tok, importID, uuid.NewString(), fp)
+	r.f.wantStatus(t, "confirm", x, http.StatusOK)
+	got := decodeInto[purchaseports.ApplyImportCreditsResponse](t, x.body)
+	if got.AppliedParties != 0 || len(got.Skipped) != 1 || got.Skipped[0].PartyID != r.supplierID || got.Skipped[0].Reason != "changed" {
+		t.Fatalf("confirm = %s, want the supplier skipped as changed", x.body)
+	}
+	if n := r.applicationRows(t); n != 1 {
+		t.Fatalf("applications = %d, want only the payment's own", n)
+	}
+	again := r.importPreview(t, importID)
+	if len(again.Parties) != 1 || again.Totals.AmountPaise != 1_000 || again.Fingerprint == fp {
+		t.Fatalf("fresh preview = %+v, want the supplier proposed afresh on a new fingerprint", again)
+	}
+}
+
+// LeadKart staff confirm inside an impersonation session: the applications are the operator's, with no member.
+func TestE2E_PurchaseImportCredits_OperatorAuthor(t *testing.T) {
+	r := newPurchaseRig(t)
+	importID, _ := r.importedSupplier(t)
+	p := permission.IdentityPermissions
+	opPerson := uuid.NewString()
+	opTok := mintOperatorJWTExact(t, r.f, opPerson, []string{p.Platform.ImpersonationManage, p.Platform.TenantsView}, false)
+	sess := r.f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", opTok,
+		identityports.CreateImpersonationSessionRequest{TargetTenantID: r.reg.TenantID, Reason: "apply the import's credits", DurationMinutes: 30})
+	r.f.wantStatus(t, "create session", sess, http.StatusCreated)
+	session := decodeInto[identityports.CreateImpersonationSessionResponse](t, sess.body)
+
+	x := r.f.authedJSON(t, http.MethodGet, purchaseImportPreviewPath(importID), session.AccessToken, nil)
+	r.f.wantStatus(t, "operator preview", x, http.StatusOK)
+	fp := decodeInto[purchaseports.ImportCreditPreviewDto](t, x.body).Fingerprint
+	x = r.importConfirm(t, session.AccessToken, importID, uuid.NewString(), fp)
+	r.f.wantStatus(t, "operator confirm", x, http.StatusOK)
+	if n := ownerCount(t, r.f.Pool, `SELECT count(*) FROM purchase.credit_applications WHERE tenant_id = $1 AND operator_person_id = $2
+		AND created_by_membership_id IS NULL`, r.reg.TenantID, opPerson); n != 2 {
+		t.Fatalf("applications by the operator with no member = %d, want 2", n)
+	}
+}
+
+// A payment against the import's newer bill races the confirm for the supplier's money lock: whichever commits first,
+// the other waits (never a deadlock or a 5xx), the confirm either applies the supplier or skips it as changed, no bill
+// owes below zero and the credit is never overdrawn.
+func TestE2E_PurchaseImportCredits_ARacingPaymentNeverOverdrawsTheCredit(t *testing.T) {
+	r := newPurchaseRig(t)
+	importID, ids := r.importedSupplier(t)
+	fp := r.importPreview(t, importID).Fingerprint
+
+	var wg sync.WaitGroup
+	var confirm, payment httpResp
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		confirm = r.importConfirm(t, r.tok, importID, uuid.NewString(), fp)
+	}()
+	go func() {
+		defer wg.Done()
+		payment = r.f.authedJSON(t, http.MethodPost, purchaseBase+"/payments", r.tok, purchaseports.PaymentRequest{SupplierID: r.supplierID, AmountPaise: 800,
+			Method: "neft", Reference: "UTR-" + uuid.NewString()[:8], PaidOn: purchaseToday(),
+			Applications: []purchaseports.ApplicationLineDto{{TargetKind: "opening", TargetID: ids["NEW-2"], AmountPaise: 800}}})
+	}()
+	wg.Wait()
+
+	if payment.status != http.StatusCreated && payment.status != http.StatusConflict {
+		t.Fatalf("payment: %d %s, want 201, or 409 when the confirm took part of the bill first", payment.status, payment.body)
+	}
+	r.f.wantStatus(t, "confirm", confirm, http.StatusOK)
+	got := decodeInto[purchaseports.ApplyImportCreditsResponse](t, confirm.body)
+	switch {
+	case got.AppliedParties == 1 && len(got.Skipped) == 0:
+		if payment.status != http.StatusConflict {
+			t.Fatalf("the confirm applied the supplier and the payment was %d, want 409: the bill had no 800 left", payment.status)
+		}
+	case got.AppliedParties == 0 && len(got.Skipped) == 1 && got.Skipped[0].Reason == "changed":
+		if payment.status != http.StatusCreated {
+			t.Fatalf("the confirm skipped the supplier as changed but the payment was %d, want 201", payment.status)
+		}
+	default:
+		t.Fatalf("confirm = %s with payment %d: neither applied nor changed", confirm.body, payment.status)
+	}
+	for _, number := range []string{"OLD-1", "NEW-2"} {
+		if owes := r.openingOwes(t, ids[number]); owes < 0 {
+			t.Fatalf("%s owes %d: overpaid", number, owes)
+		}
+	}
+	if owes := r.openingOwes(t, ids["ADV-1"]); owes < -1000 || owes > 0 {
+		t.Fatalf("the credit stands at %d, want within -1000..0", owes)
+	}
+}

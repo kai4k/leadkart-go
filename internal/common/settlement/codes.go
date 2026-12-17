@@ -13,6 +13,7 @@ const (
 	CodeAppliedBeforeDocument = "applied_before_document"
 	CodeAlreadyCancelled      = "already_cancelled"
 	CodeNothingToApply        = "nothing_to_apply"
+	CodeImportNotFound        = "import_not_found"
 	// CodePaymentDuplicateReference: money received or paid with a reference (UTR, cheque number) the company has
 	// already recorded on its side (a customer receipt in Orders, a supplier payment in Purchase); 409.
 	CodePaymentDuplicateReference = "payment_duplicate_reference"

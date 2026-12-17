@@ -18,11 +18,6 @@ import (
 // applied and the confirmation that writes it. The import is the id the importer stamped on the openings it posted;
 // both routes need the caller to see the customers (their lead scope narrows the proposal and the write alike).
 
-const (
-	errCodeImportNotFound = "import_not_found"
-	errCodeNothingToApply = "nothing_to_apply"
-)
-
 // ImportCreditPreviewDto is GET /orders/imports/{importId}/credit-application-proposals.
 type ImportCreditPreviewDto struct {
 	Fingerprint string                      `json:"fingerprint"`
@@ -95,7 +90,7 @@ func handleImportCreditPreview(log *slog.Logger, a app.Application) http.Handler
 			LeadIDs: leadIDs, RestrictLeads: restricted})
 		switch {
 		case errors.Is(err, settlement.ErrImportNotFound):
-			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeImportNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, settlement.CodeImportNotFound, "")
 			return
 		case err != nil:
 			internal(w, log, r, "import credit preview", err)
@@ -177,10 +172,10 @@ func handleApplyImportCredits(log *slog.Logger, a app.Application) http.Handler 
 		case httpanswer.WriteInputRefusal(w, err):
 			return
 		case errors.Is(err, settlement.ErrImportNotFound):
-			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeImportNotFound, "")
+			httpanswer.WriteProblem(w, http.StatusNotFound, settlement.CodeImportNotFound, "")
 			return
 		case errors.Is(err, settlement.ErrNothingToApply):
-			httpanswer.WriteProblem(w, http.StatusConflict, errCodeNothingToApply, "")
+			httpanswer.WriteProblem(w, http.StatusConflict, settlement.CodeNothingToApply, "")
 			return
 		case err != nil:
 			internal(w, log, r, "apply import credits", err)
