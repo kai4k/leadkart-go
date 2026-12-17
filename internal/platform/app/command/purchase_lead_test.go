@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount/leadaccounttest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead/platformleadtest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/platform/platformtest"
@@ -20,7 +21,7 @@ func seedAvailableLead(t *testing.T, leads *platformtest.FakePlatformLeadReposit
 	agentID := unverifiedcontact.MembershipID(ids.NewV7().String())
 	contactID := unverifiedcontact.ID(ids.NewV7().String())
 	leadID := platformlead.ID(ids.NewV7().String())
-	l, err := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, nowFunc())
+	l, err := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, platformleadtest.Publish(), nowFunc())
 	if err != nil {
 		t.Fatalf("seed lead: %v", err)
 	}
@@ -39,7 +40,7 @@ func seedLeadWithSaleLimit(t *testing.T, leads *platformtest.FakePlatformLeadRep
 		SourceContactID:        unverifiedcontact.ID(ids.NewV7().String()),
 		Form:                   sampleForm(t),
 		Tier:                   platformlead.TierStandard,
-		SaleLimit:              &limit,
+		Listing:                platformleadtest.Listing(limit),
 		VerifiedAt:             nowFunc(),
 		VerifiedByMembershipID: unverifiedcontact.MembershipID(ids.NewV7().String()),
 		CreatedAt:              nowFunc(),
@@ -91,7 +92,7 @@ func TestPurchaseLead_HappyPath(t *testing.T) {
 		t.Errorf("out.AmountPaisa=%d want 0", out.AmountPaisa)
 	}
 	l, _ := leads.GetByID(t.Context(), leadID)
-	if !l.HasBuyer(tenantID) {
+	if !platformleadtest.HasBuyer(l, tenantID) {
 		t.Error("expected tenant recorded as buyer")
 	}
 	a, _ := accounts.GetByTenant(t.Context(), leadaccount.TenantID(tenantID.String()))
@@ -131,7 +132,7 @@ func TestPurchaseLead_MultipleBuyersUnderLimit(t *testing.T) {
 		}
 	}
 	l, _ := leads.GetByID(t.Context(), leadID)
-	if !l.HasBuyer(tenantA) || !l.HasBuyer(tenantB) {
+	if !platformleadtest.HasBuyer(l, tenantA) || !platformleadtest.HasBuyer(l, tenantB) {
 		t.Error("expected both tenants recorded as buyers")
 	}
 }

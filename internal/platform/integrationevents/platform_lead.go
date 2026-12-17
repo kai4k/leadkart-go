@@ -44,6 +44,10 @@ type LeadPurchasedV1 struct {
 	PurchasedAt             time.Time    `json:"purchased_at"`
 	PurchasedByMembershipID string       `json:"purchased_by_membership_id"`
 	AmountPaisa             int64        `json:"amount_paisa"`
+	Tier                    string       `json:"tier,omitzero"`
+	PricingMode             string       `json:"pricing_mode,omitzero"`
+	ListPricePaisa          int64        `json:"list_price_paisa,omitzero"`
+	AssignToMembershipID    string       `json:"assign_to_membership_id,omitzero"`
 	LeadSnapshot            LeadSnapshot `json:"lead_snapshot"`
 }
 

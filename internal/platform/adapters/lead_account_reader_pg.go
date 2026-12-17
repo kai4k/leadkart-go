@@ -76,7 +76,7 @@ type entitlementArgs struct {
 // argsOf binds the arguments: the optional filters nil when off, and always the end-date pair that keeps every company
 // (off) or only those whose end date has passed (on).
 func argsOf(f query.EntitlementFilter, today time.Time, limit int) entitlementArgs {
-	first, last := pgconv.PgDate(time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)), pgconv.PgDate(time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC))
+	first, last := pgconv.PgDateBeforeAll(), pgconv.PgDate(time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)) // year 1 is Go's zero time, which PgDate maps to NULL
 	a := entitlementArgs{
 		modes: nilIfEmptySlice(f.Modes), ended: f.Ended,
 		noEnd: first, endsBefore: last,

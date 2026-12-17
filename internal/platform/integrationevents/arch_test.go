@@ -173,7 +173,10 @@ func TestArch_FromDomainEvent_HandlesAllRegisteredDomainEvents(t *testing.T) {
 		unverifiedcontact.MarkedBusyEvent{},
 		verificationcall.LoggedEvent{},
 		platformlead.VerifiedEvent{},
-		platformlead.PurchasedEvent{},
+		platformlead.PurchaseConfirmedEvent{},
+		platformlead.PurchaseRequestedEvent{TenantID: platformlead.TenantID(uuid.NewString())},
+		platformlead.PurchaseFailedEvent{TenantID: platformlead.TenantID(uuid.NewString())},
+		platformlead.ListingChangedEvent{},
 		// The entitlement mapper reads the tenant, so this sample carries a valid one.
 		leadaccount.EntitlementSetEvent{TenantID: leadaccount.TenantID(uuid.NewString())},
 	}

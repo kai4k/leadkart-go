@@ -26,7 +26,7 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 
 	contacts := platformadapters.NewUnverifiedContactRepository(pool, tx)
 	calls := platformadapters.NewVerificationCallRepository(pool, tx)
-	leads := platformadapters.NewPlatformLeadRepository(pool, tx)
+	leads := platformadapters.NewPlatformLeadRepository(pool, tx, platformadapters.WithPhoneKeyer(platformadapters.NewPhoneKeyer(deps.PhoneKeySecret)))
 	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
 	tiers := platformadapters.NewLeadTierReader(pool)
 	accountReader := platformadapters.NewLeadAccountReader(pool, tx)
@@ -44,7 +44,7 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 		Commands: platformapp.Commands{
 			CreateUnverifiedContact: platformcommand.NewCreateUnverifiedContactHandler(contacts, now, newContactID),
 			LogVerificationCall:     platformcommand.NewLogVerificationCallHandler(tx, calls, contacts, now, newCallID),
-			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, leads, outboxEnq, now, newLeadID),
+			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, leads, tiers, outboxEnq, now, newLeadID),
 			RejectUnverifiedContact: platformcommand.NewRejectUnverifiedContactHandler(contacts, now),
 			PurchaseLead:            platformcommand.NewPurchaseLeadHandler(tx, leads, accounts, tiers, outboxEnq, now, newPurchaseID),
 			SetEntitlement:          platformcommand.NewSetEntitlementHandler(accounts, now),

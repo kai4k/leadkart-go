@@ -90,9 +90,33 @@ func FromDomainEvent(d any) (Event, error) {
 		// Emitted by the handler with snapshot — see unverifiedcontact.VerifiedEvent above.
 		return nil, nil //nolint:nilnil // intentional suppression — handler emits directly
 
-	case platformlead.PurchasedEvent:
-		// LeadPurchasedV1 needs the LeadSnapshot the handler loads and supplies.
+	case platformlead.PurchaseConfirmedEvent:
+		// LeadPurchasedV1 needs the LeadSnapshot and the charge; the settle handler emits it.
 		return nil, nil //nolint:nilnil // intentional suppression — handler emits directly
+
+	case platformlead.PurchaseRequestedEvent:
+		tid, err := uuid.Parse(e.TenantID.String())
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidTenant, err)
+		}
+		return LeadPurchaseRequestedV1{
+			PurchaseID: e.PurchaseID.String(), TenantIDClaim: tid, PlatformLeadID: e.PlatformLeadID.String(),
+			MembershipID: e.MembershipID.String(), ListPricePaisa: e.ListPricePaisa, AssignToMembershipID: e.AssignTo, ConfirmInCrm: e.ConfirmInCrm,
+			OccurredAtUTC: e.At.UTC(),
+		}, nil
+
+	case platformlead.PurchaseFailedEvent:
+		tid, err := uuid.Parse(e.TenantID.String())
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidTenant, err)
+		}
+		return LeadPurchaseFailedV1{
+			PurchaseID: e.PurchaseID.String(), TenantIDClaim: tid, PlatformLeadID: e.PlatformLeadID.String(),
+			MembershipID: e.MembershipID.String(), Code: e.Code, OccurredAtUTC: e.At.UTC(),
+		}, nil
+
+	case platformlead.ListingChangedEvent:
+		return LeadListingChangedV1{PlatformLeadID: e.PlatformLeadID.String(), What: e.What, Reason: e.Reason, OccurredAtUTC: e.At.UTC()}, nil
 
 	// ----- LeadAccount -------------------------------------------------
 

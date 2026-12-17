@@ -98,7 +98,7 @@ func newPlatformE2E(t *testing.T) platformE2E {
 		Commands: platformapp.Commands{
 			CreateUnverifiedContact: platformcommand.NewCreateUnverifiedContactHandler(contacts, now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
 			LogVerificationCall:     platformcommand.NewLogVerificationCallHandler(tx, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
-			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, leads, outboxEnq, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
+			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, leads, tiers, outboxEnq, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: platformcommand.NewRejectUnverifiedContactHandler(contacts, now),
 			PurchaseLead:            platformcommand.NewPurchaseLeadHandler(tx, leads, accounts, tiers, outboxEnq, now, func() string { return ids.NewV7().String() }),
 			SetEntitlement:          platformcommand.NewSetEntitlementHandler(accounts, now),

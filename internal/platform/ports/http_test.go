@@ -24,6 +24,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount/leadaccounttest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadform"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead/platformleadtest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall"
 	"github.com/leadkart/leadkart-go/internal/platform/platformtest"
@@ -118,7 +119,7 @@ func buildApp(t *testing.T) (app.Application, *platformtest.FakeUnverifiedContac
 		Commands: app.Commands{
 			CreateUnverifiedContact: command.NewCreateUnverifiedContactHandler(contacts, now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
 			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
-			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
+			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
 			PurchaseLead:            command.NewPurchaseLeadHandler(uow, leads, accounts, platformtest.NewFakeTierReader(), outbox, now, func() string { return ids.NewV7().String() }),
 		},
@@ -245,7 +246,7 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("form: %v", err)
 	}
-	l, err := platformlead.NewFromUnverifiedContact(leadID, contactID, form, agentID, now())
+	l, err := platformlead.NewFromUnverifiedContact(leadID, contactID, form, agentID, platformleadtest.Publish(), now())
 	if err != nil {
 		t.Fatalf("seed lead: %v", err)
 	}
@@ -260,7 +261,7 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 		Commands: app.Commands{
 			CreateUnverifiedContact: command.NewCreateUnverifiedContactHandler(contacts, now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
 			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
-			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
+			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
 			PurchaseLead:            command.NewPurchaseLeadHandler(uow, leads, accounts, platformtest.NewFakeTierReader(), outbox, now, func() string { return ids.NewV7().String() }),
 		},
@@ -332,7 +333,7 @@ func TestHandleVerify_AlreadyTerminal_409(t *testing.T) {
 		Commands: app.Commands{
 			CreateUnverifiedContact: command.NewCreateUnverifiedContactHandler(contacts, now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
 			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
-			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
+			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
 			PurchaseLead:            command.NewPurchaseLeadHandler(uow, leads, accounts, platformtest.NewFakeTierReader(), outbox, now, func() string { return ids.NewV7().String() }),
 		},

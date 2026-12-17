@@ -34,9 +34,10 @@ func (q *Queries) GetLeadTier(ctx context.Context, code string) (GetLeadTierRow,
 const insertLeadPurchase = `-- name: InsertLeadPurchase :exec
 
 INSERT INTO platform.lead_purchases (
-    id, lead_id, tenant_id, created_by_membership_id, amount_paisa, purchased_at
+    id, lead_id, tenant_id, created_by_membership_id, purchased_at, state,
+    list_price_paisa, assign_to_membership_id, confirm_in_crm
 ) VALUES (
-    $1, $2, $3, $4, $5, $6
+    $1, $2, $3, $4, $5, $6, $7, $8, $9
 )
 `
 
@@ -45,52 +46,119 @@ type InsertLeadPurchaseParams struct {
 	LeadID                pgtype.UUID
 	TenantID              pgtype.UUID
 	CreatedByMembershipID pgtype.UUID
-	AmountPaisa           int64
 	PurchasedAt           pgtype.Timestamptz
+	State                 string
+	ListPricePaisa        int64
+	AssignToMembershipID  pgtype.UUID
+	ConfirmInCrm          bool
 }
 
-// Platform module — marketplace purchase + tier queries. Per ADR 0065.
-// One buyer row. UNIQUE(lead_id, tenant_id) makes a double-buy a 23505 that
-// the adapter translates to ErrAlreadyPurchased.
+// Platform module — marketplace purchase + tier queries. Per ADR 0065 and the purchase saga (ADR 0086).
+// A purchase request: pending, holding a slot, with no amount until the account charges it. One live purchase per
+// company and lead (the partial unique index uq_lp_lead_tenant_live); a failed one does not count.
 func (q *Queries) InsertLeadPurchase(ctx context.Context, arg InsertLeadPurchaseParams) error {
 	_, err := q.db.Exec(ctx, insertLeadPurchase,
 		arg.ID,
 		arg.LeadID,
 		arg.TenantID,
 		arg.CreatedByMembershipID,
-		arg.AmountPaisa,
 		arg.PurchasedAt,
+		arg.State,
+		arg.ListPricePaisa,
+		arg.AssignToMembershipID,
+		arg.ConfirmInCrm,
 	)
 	return err
 }
 
-const listLeadPurchaseTenantIDs = `-- name: ListLeadPurchaseTenantIDs :many
-SELECT tenant_id
+const listLeadPurchases = `-- name: ListLeadPurchases :many
+SELECT id, lead_id, tenant_id, created_by_membership_id, state, pricing_mode, list_price_paisa, amount_paisa,
+       failure_code, assign_to_membership_id, confirm_in_crm, purchased_at, confirmed_at, failed_at
 FROM   platform.lead_purchases
 WHERE  lead_id = $1
 ORDER  BY purchased_at ASC, id ASC
 `
 
-// Buyer tenant IDs for a lead — hydrates the aggregate's buyer set so
-// RecordPurchase can enforce no-double-buy + the sale-limit count. Read
-// inside the purchase tx after the lead row is locked (GetPlatformLeadByID
-// ForUpdate) so the count is race-free.
-func (q *Queries) ListLeadPurchaseTenantIDs(ctx context.Context, leadID pgtype.UUID) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listLeadPurchaseTenantIDs, leadID)
+type ListLeadPurchasesRow struct {
+	ID                    pgtype.UUID
+	LeadID                pgtype.UUID
+	TenantID              pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+	State                 string
+	PricingMode           *string
+	ListPricePaisa        int64
+	AmountPaisa           *int64
+	FailureCode           string
+	AssignToMembershipID  pgtype.UUID
+	ConfirmInCrm          bool
+	PurchasedAt           pgtype.Timestamptz
+	ConfirmedAt           pgtype.Timestamptz
+	FailedAt              pgtype.Timestamptz
+}
+
+// Every purchase row of a lead (any state), read inside the lead's locked tx so the aggregate decides the sale limit
+// and one-purchase-per-company on what it holds.
+func (q *Queries) ListLeadPurchases(ctx context.Context, leadID pgtype.UUID) ([]ListLeadPurchasesRow, error) {
+	rows, err := q.db.Query(ctx, listLeadPurchases, leadID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []pgtype.UUID
+	var items []ListLeadPurchasesRow
 	for rows.Next() {
-		var tenant_id pgtype.UUID
-		if err := rows.Scan(&tenant_id); err != nil {
+		var i ListLeadPurchasesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.LeadID,
+			&i.TenantID,
+			&i.CreatedByMembershipID,
+			&i.State,
+			&i.PricingMode,
+			&i.ListPricePaisa,
+			&i.AmountPaisa,
+			&i.FailureCode,
+			&i.AssignToMembershipID,
+			&i.ConfirmInCrm,
+			&i.PurchasedAt,
+			&i.ConfirmedAt,
+			&i.FailedAt,
+		); err != nil {
 			return nil, err
 		}
-		items = append(items, tenant_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return items, nil
+}
+
+const settleLeadPurchase = `-- name: SettleLeadPurchase :exec
+UPDATE platform.lead_purchases SET
+    state = $2, pricing_mode = $3, amount_paisa = $4, failure_code = $5, confirmed_at = $6, failed_at = $7
+WHERE id = $1
+`
+
+type SettleLeadPurchaseParams struct {
+	ID          pgtype.UUID
+	State       string
+	PricingMode *string
+	AmountPaisa *int64
+	FailureCode string
+	ConfirmedAt pgtype.Timestamptz
+	FailedAt    pgtype.Timestamptz
+}
+
+// The account's answer: confirmed (mode and amount) or failed (the code).
+func (q *Queries) SettleLeadPurchase(ctx context.Context, arg SettleLeadPurchaseParams) error {
+	_, err := q.db.Exec(ctx, settleLeadPurchase,
+		arg.ID,
+		arg.State,
+		arg.PricingMode,
+		arg.AmountPaisa,
+		arg.FailureCode,
+		arg.ConfirmedAt,
+		arg.FailedAt,
+	)
+	return err
 }

@@ -23,20 +23,12 @@ package platformleadtest
 
 import (
 	"context"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
-
-// defaultTierLimits mirrors the platform.lead_tiers seed so ListForMarketplace
-// availability matches the adapter without a tier-config dependency.
-func defaultTierLimits() map[platformlead.Tier]int {
-	return map[platformlead.Tier]int{
-		platformlead.TierStandard: 6,
-		platformlead.TierPriority: 4,
-		platformlead.TierPremium:  2,
-	}
-}
 
 // FakeRepository is the in-memory [platformlead.Repository]. Construct via
 // [NewFakeRepository] (zero value unusable). Single-test-owner: do not share
@@ -53,9 +45,6 @@ type FakeRepository struct {
 	// DrainedEvents collects events pulled at Add and committed UpdateByID.
 	DrainedEvents []platformlead.Event
 
-	// TierLimits is the per-tier default sale limit used by ListForMarketplace.
-	TierLimits map[platformlead.Tier]int
-
 	// FailAddOnce, when non-nil, makes the next Add return it (and clears
 	// itself) instead of persisting. Drives rollback regression tests that
 	// need the co-written lead Add to fail inside a UoW closure — mirrors a
@@ -67,8 +56,7 @@ type FakeRepository struct {
 // each test builds its own; no internal sync.
 func NewFakeRepository() *FakeRepository {
 	return &FakeRepository{
-		Store:      make(map[platformlead.ID]*platformlead.PlatformLead),
-		TierLimits: defaultTierLimits(),
+		Store: make(map[platformlead.ID]*platformlead.PlatformLead),
 	}
 }
 
@@ -112,7 +100,8 @@ func (r *FakeRepository) UpdateByID(
 	if !shouldPersist {
 		return nil
 	}
-	r.Purchases = append(r.Purchases, l.PullPendingPurchases()...)
+	r.Purchases = append(r.Purchases, l.PullNewPurchases()...)
+	l.PullChangedPurchases()
 	r.DrainedEvents = append(r.DrainedEvents, l.PullEvents()...)
 	return nil
 }
@@ -141,7 +130,7 @@ func (r *FakeRepository) ListForMarketplace(
 
 	var out []*platformlead.PlatformLead
 	for _, l := range r.Store {
-		if l.IsAvailable(r.TierLimits[l.Tier()]) {
+		if l.IsAvailable() {
 			out = append(out, l)
 		}
 		if len(out) >= pageSize {
@@ -165,8 +154,8 @@ func (r *FakeRepository) Snapshot() func() {
 			Form:                   v.Form(),
 			GstVerified:            v.GstVerified(),
 			Tier:                   v.Tier(),
-			SaleLimit:              v.SaleLimit(),
-			BuyerTenantIDs:         v.BuyerTenantIDs(),
+			Listing:                v.Listing(),
+			Purchases:              copyPurchases(v.Purchases()),
 			VerifiedAt:             v.VerifiedAt(),
 			VerifiedByMembershipID: v.VerifiedByMembershipID(),
 			CreatedAt:              v.CreatedAt(),
@@ -181,4 +170,48 @@ func (r *FakeRepository) Snapshot() func() {
 		r.Purchases = purchases
 		r.DrainedEvents = drained
 	}
+}
+
+// copyPurchases deep-copies a lead's purchase rows so a rolled-back tx does not keep a purchase's later state.
+func copyPurchases(in []*platformlead.LeadPurchase) []*platformlead.LeadPurchase {
+	out := make([]*platformlead.LeadPurchase, len(in))
+	for i, p := range in {
+		out[i] = platformlead.PurchaseFromDB(p.Snapshot())
+	}
+	return out
+}
+
+// Publish is a valid publication of a lead in the standard tier (limit 6, base price 500.00 rupees) for tests.
+func Publish() platformlead.Publish {
+	return platformlead.Publish{
+		Tier: platformlead.TierStandard, SaleLimit: 6, BasePricePaisa: 50000, VerifiedVia: platformlead.ViaCall,
+	}
+}
+
+// Listing is the listing facts of a listed lead with the sale limit and no purchases, for a Snapshot literal.
+func Listing(saleLimit int) platformlead.ListingSnapshot {
+	return platformlead.ListingSnapshot{
+		State: platformlead.Listed, SaleLimit: saleLimit, BasePricePaisa: 50000, CurrentPricePaisa: 50000,
+		VerifiedVia: platformlead.ViaCall, Version: 1,
+	}
+}
+
+// Buy takes a slot for the company and confirms the purchase at the amount: the interim of the purchase saga for
+// tests that only need a lead with buyers.
+func Buy(l *platformlead.PlatformLead, id string, tenant platformlead.TenantID, by unverifiedcontact.MembershipID, amountPaisa int64, now time.Time) error {
+	if err := l.RequestPurchase(platformlead.PurchaseID(id), tenant, by, nil, false, now); err != nil {
+		return err
+	}
+	_, err := l.ConfirmPurchase(platformlead.PurchaseID(id), "paid", amountPaisa, now)
+	return err
+}
+
+// HasBuyer reports whether the company holds a purchase of the lead that did not fail.
+func HasBuyer(l *platformlead.PlatformLead, tenant platformlead.TenantID) bool {
+	for _, p := range l.Purchases() {
+		if p.TenantID() == tenant && p.State() != platformlead.PurchaseFailed {
+			return true
+		}
+	}
+	return false
 }

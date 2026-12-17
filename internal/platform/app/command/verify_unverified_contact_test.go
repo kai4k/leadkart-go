@@ -60,7 +60,7 @@ func TestVerifyUnverifiedContact_HappyPath(t *testing.T) {
 		t.Fatalf("seed add: %v", err)
 	}
 
-	h := command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, outbox, nowFunc, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
+	h := command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, platformtest.NewFakeTierReader(), outbox, nowFunc, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
 	out, err := h.Handle(t.Context(), command.VerifyUnverifiedContactCommand{
 		ContactID:  cID,
 		VerifiedBy: agentID,
@@ -112,7 +112,7 @@ func TestVerifyUnverifiedContact_PromoteFromNew(t *testing.T) {
 	c, _ := unverifiedcontact.New(cID, sampleForm(t), agentID, nowFunc())
 	_ = contacts.Add(t.Context(), c) // arch-test:ignore-err — fake repo Add cannot fail by construction
 
-	h := command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, outbox, nowFunc, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
+	h := command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, platformtest.NewFakeTierReader(), outbox, nowFunc, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
 	_, err := h.Handle(t.Context(), command.VerifyUnverifiedContactCommand{
 		ContactID:  cID,
 		VerifiedBy: agentID,
@@ -130,7 +130,7 @@ func TestVerifyUnverifiedContact_ContactNotFound(t *testing.T) {
 	outbox := platformtest.NewFakeOutbox()
 	uow := platformtest.NewFakeUnitOfWork()
 
-	h := command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, outbox, nowFunc, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
+	h := command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, platformtest.NewFakeTierReader(), outbox, nowFunc, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
 	_, err := h.Handle(t.Context(), command.VerifyUnverifiedContactCommand{
 		ContactID:  unverifiedcontact.ID("01900000-0000-7000-8000-000000000999"),
 		VerifiedBy: unverifiedcontact.MembershipID(ids.NewV7().String()),
@@ -168,7 +168,7 @@ func TestVerifyUnverifiedContact_AlreadyVerified_Idempotent(t *testing.T) {
 		t.Fatalf("seed add: %v", err)
 	}
 
-	h := command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, outbox, nowFunc, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
+	h := command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, platformtest.NewFakeTierReader(), outbox, nowFunc, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
 
 	// First verify → success, lead created.
 	out1, err := h.Handle(t.Context(), command.VerifyUnverifiedContactCommand{
@@ -225,7 +225,7 @@ func TestVerifyUnverifiedContact_AlreadyRejected_Refused(t *testing.T) {
 		t.Fatalf("seed add: %v", err)
 	}
 
-	h := command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, outbox, nowFunc, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
+	h := command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, platformtest.NewFakeTierReader(), outbox, nowFunc, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
 	_, err = h.Handle(t.Context(), command.VerifyUnverifiedContactCommand{
 		ContactID:  cID,
 		VerifiedBy: agentID,
@@ -271,7 +271,7 @@ func TestVerifyUnverifiedContact_LeadAddFails_RollsBackContact(t *testing.T) {
 	addErr := errors.New("simulated insert failure")
 	leads.FailAddOnce = addErr
 
-	h := command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, outbox, nowFunc, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
+	h := command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, platformtest.NewFakeTierReader(), outbox, nowFunc, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
 	_, err = h.Handle(t.Context(), command.VerifyUnverifiedContactCommand{
 		ContactID:  cID,
 		VerifiedBy: agentID,

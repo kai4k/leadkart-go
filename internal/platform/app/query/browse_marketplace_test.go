@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadform"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead/platformleadtest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/platformtest"
 )
@@ -43,7 +44,7 @@ func seedLead(t *testing.T, leads *platformtest.FakePlatformLeadRepository) plat
 	agentID := unverifiedcontact.MembershipID(ids.NewV7().String())
 	contactID := unverifiedcontact.ID(ids.NewV7().String())
 	leadID := platformlead.ID(ids.NewV7().String())
-	l, err := platformlead.NewFromUnverifiedContact(leadID, contactID, qSampleForm(t), agentID, qNow())
+	l, err := platformlead.NewFromUnverifiedContact(leadID, contactID, qSampleForm(t), agentID, platformleadtest.Publish(), qNow())
 	if err != nil {
 		t.Fatalf("seed lead: %v", err)
 	}
@@ -105,7 +106,7 @@ func TestBrowseMarketplace_ExcludesSoldOutLeads(t *testing.T) {
 		SourceContactID:        unverifiedcontact.ID(ids.NewV7().String()),
 		Form:                   qSampleForm(t),
 		Tier:                   platformlead.TierStandard,
-		SaleLimit:              &one, // sells out after one purchase
+		Listing:                platformleadtest.Listing(one),
 		VerifiedAt:             qNow(),
 		VerifiedByMembershipID: unverifiedcontact.MembershipID(ids.NewV7().String()),
 		CreatedAt:              qNow(),
@@ -118,7 +119,7 @@ func TestBrowseMarketplace_ExcludesSoldOutLeads(t *testing.T) {
 	tenantID := platformlead.TenantID(ids.NewV7().String())
 	memberID := unverifiedcontact.MembershipID(ids.NewV7().String())
 	err := leads.UpdateByID(t.Context(), leadID, func(l *platformlead.PlatformLead) (bool, error) {
-		return true, l.RecordPurchase(ids.NewV7().String(), tenantID, memberID, 50000, 6, qNow())
+		return true, platformleadtest.Buy(l, ids.NewV7().String(), tenantID, memberID, 50000, qNow())
 	})
 	if err != nil {
 		t.Fatalf("seed purchase: %v", err)

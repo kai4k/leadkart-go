@@ -86,17 +86,13 @@ func NewPurchaseLeadHandler(
 	}
 }
 
-// purchasePackageDiscountBps is the buyer's subscription-package discount in
-// basis points. Zero until the tenant subscription/package concept lands
-// (ADR 0065 — the pricing hook is wired, the input defaults to 0).
-const purchasePackageDiscountBps = 0
-
 // Handle runs the purchase. A refusal of the account answers with its leadaccount sentinel
 // (ErrAllowanceExhausted, ErrDailyCapReached, ErrEntitlementEnded, ErrPaidModeUnavailable).
 func (h PurchaseLeadHandler) Handle(ctx context.Context, cmd PurchaseLeadCommand) (PurchaseLeadResult, error) {
 	purchaseID := h.newPurchaseID()
 	now := h.now()
 	var chargedPaisa int64
+	var chargedMode string
 	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 		// Resolve the lead's tier config (base price + default sale limit) for
 		// pricing + the limit invariant.
@@ -107,11 +103,7 @@ func (h PurchaseLeadHandler) Handle(ctx context.Context, cmd PurchaseLeadCommand
 			}
 			return fmt.Errorf("load lead: %w", err)
 		}
-		tierCfg, err := h.tiers.GetTier(ctx, lead0.Tier())
-		if err != nil {
-			return fmt.Errorf("resolve tier %q: %w", lead0.Tier(), err)
-		}
-		listPrice := platformlead.ComputePurchasePricePaisa(tierCfg.BasePricePaisa, lead0.PurchaseCount(), purchasePackageDiscountBps)
+		listPrice := lead0.CurrentPricePaisa()
 
 		// Charge first: never record the purchase before the account took it, so a refusal leaves the
 		// lead available.
@@ -121,6 +113,7 @@ func (h PurchaseLeadHandler) Handle(ctx context.Context, cmd PurchaseLeadCommand
 				return false, err
 			}
 			chargedPaisa = c.AmountPaisa
+			chargedMode = string(c.Mode)
 			return true, nil
 		})
 		switch {
@@ -134,14 +127,12 @@ func (h PurchaseLeadHandler) Handle(ctx context.Context, cmd PurchaseLeadCommand
 		// so the count-based limit is race-free. The mapper suppresses PurchasedEvent: LeadPurchasedV1 is
 		// emitted directly below.
 		err = h.leads.UpdateByID(ctx, cmd.PlatformLeadID, func(l *platformlead.PlatformLead) (bool, error) {
-			return true, l.RecordPurchase(
-				purchaseID,
-				cmd.PurchasingTenantID,
-				cmd.PurchasingMembershipID,
-				chargedPaisa,
-				tierCfg.DefaultSaleLimit,
-				now,
-			)
+			pid := platformlead.PurchaseID(purchaseID)
+			if err := l.RequestPurchase(pid, cmd.PurchasingTenantID, cmd.PurchasingMembershipID, nil, false, now); err != nil {
+				return false, err
+			}
+			_, err := l.ConfirmPurchase(pid, chargedMode, chargedPaisa, now)
+			return true, err
 		})
 		if err != nil {
 			switch {
@@ -149,7 +140,7 @@ func (h PurchaseLeadHandler) Handle(ctx context.Context, cmd PurchaseLeadCommand
 				return ErrLeadNotFound
 			case errors.Is(err, platformlead.ErrSoldOut):
 				return ErrLeadSoldOut
-			case errors.Is(err, platformlead.ErrAlreadyPurchased):
+			case errors.Is(err, platformlead.ErrAlreadyOwned):
 				return ErrLeadAlreadyPurchased
 			default:
 				return fmt.Errorf("record purchase: %w", err)

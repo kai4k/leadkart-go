@@ -31,6 +31,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/adapters"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead/platformleadtest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
 
@@ -54,7 +55,7 @@ func seedPlatformLead(t *testing.T, leadRepo *adapters.PlatformLeadRepository, c
 		t.Fatalf("seed contact: %v", err)
 	}
 
-	l, err := platformlead.NewFromUnverifiedContact(leadID, contactID, fixtureForm(t), agentID, nowUTC())
+	l, err := platformlead.NewFromUnverifiedContact(leadID, contactID, fixtureForm(t), agentID, platformleadtest.Publish(), nowUTC())
 	if err != nil {
 		t.Fatalf("ctor: %v", err)
 	}
@@ -139,7 +140,7 @@ func TestPlatformLeadRepository_Purchase_PersistsAndHydratesBuyer(t *testing.T) 
 	purchaseID := ids.NewV7().String()
 
 	err := repo.UpdateByID(t.Context(), leadID, func(l *platformlead.PlatformLead) (bool, error) {
-		return true, l.RecordPurchase(purchaseID, tenantA, memberA, 50000, 6, nowUTC())
+		return true, platformleadtest.Buy(l, purchaseID, tenantA, memberA, 50000, nowUTC())
 	})
 	if err != nil {
 		t.Fatalf("purchase: %v", err)
@@ -147,7 +148,7 @@ func TestPlatformLeadRepository_Purchase_PersistsAndHydratesBuyer(t *testing.T) 
 
 	// Reload (FOR UPDATE hydrates the buyer set): the buyer must persist.
 	err = repo.UpdateByID(t.Context(), leadID, func(l *platformlead.PlatformLead) (bool, error) {
-		if !l.HasBuyer(tenantA) {
+		if !platformleadtest.HasBuyer(l, tenantA) {
 			t.Errorf("buyer not hydrated from lead_purchases")
 		}
 		if l.PurchaseCount() != 1 {
@@ -161,17 +162,17 @@ func TestPlatformLeadRepository_Purchase_PersistsAndHydratesBuyer(t *testing.T) 
 
 	// Double-buy by the same tenant is rejected by the in-memory guard.
 	err = repo.UpdateByID(t.Context(), leadID, func(l *platformlead.PlatformLead) (bool, error) {
-		return true, l.RecordPurchase(ids.NewV7().String(), tenantA, memberA, 50000, 6, nowUTC())
+		return true, platformleadtest.Buy(l, ids.NewV7().String(), tenantA, memberA, 50000, nowUTC())
 	})
-	if !errors.Is(err, platformlead.ErrAlreadyPurchased) {
-		t.Fatalf("expected ErrAlreadyPurchased, got %v", err)
+	if !errors.Is(err, platformlead.ErrAlreadyOwned) {
+		t.Fatalf("expected ErrAlreadyOwned, got %v", err)
 	}
 }
 
 // TestPlatformLeadRepository_DuplicatePurchase_UniqueViolation validates the
-// UNIQUE(lead_id, tenant_id) constraint backstop (ADR 0065): two inserts for
+// one-live-purchase unique index backstop (ADR 0065): two inserts for
 // the same (lead, tenant) raise SQLSTATE 23505 — the race-condition guard the
-// adapter translates to ErrAlreadyPurchased when the in-memory check is stale.
+// adapter translates to ErrAlreadyOwned when the in-memory check is stale.
 func TestPlatformLeadRepository_DuplicatePurchase_UniqueViolation(t *testing.T) {
 	// arch-test:no-parallel — uses TruncateAll
 	sharedPG.TruncateAll(t)
@@ -193,8 +194,8 @@ func TestPlatformLeadRepository_DuplicatePurchase_UniqueViolation(t *testing.T) 
 				LeadID:                pgconv.PgUUID(leadUUID),
 				TenantID:              pgconv.PgUUID(tenantUUID),
 				CreatedByMembershipID: pgconv.PgUUID(uuid.New()),
-				AmountPaisa:           amount,
-				PurchasedAt:           pgconv.PgRequiredTimestamp(nowUTC()),
+				State:                 "pending", ListPricePaisa: amount,
+				PurchasedAt: pgconv.PgRequiredTimestamp(nowUTC()),
 			}
 		}
 		if e := qq.InsertLeadPurchase(ctx, row(50000)); e != nil {

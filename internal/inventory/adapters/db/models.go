@@ -1421,8 +1421,18 @@ type PlatformLeadPurchase struct {
 	LeadID                pgtype.UUID
 	TenantID              pgtype.UUID
 	CreatedByMembershipID pgtype.UUID
-	AmountPaisa           int64
+	AmountPaisa           *int64
 	PurchasedAt           pgtype.Timestamptz
+	State                 string
+	PricingMode           *string
+	ListPricePaisa        int64
+	FailureCode           string
+	AssignToMembershipID  pgtype.UUID
+	ConfirmInCrm          bool
+	CrmLeadID             pgtype.UUID
+	CrmLinkedExisting     bool
+	ConfirmedAt           pgtype.Timestamptz
+	FailedAt              pgtype.Timestamptz
 }
 
 // Per-tier marketplace config: default sale limit + base price. Readable by all (tier pricing display); writes platform-only. Per ADR 0065.
@@ -1461,7 +1471,22 @@ type PlatformPlatformLead struct {
 	VerifiedByMembershipID pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	Tier                   string
-	SaleLimit              *int32
+	SaleLimit              int32
+	ListingState           string
+	BasePricePaisa         int64
+	PriceOverridePaisa     *int64
+	PurchaseCount          int32
+	CurrentPricePaisa      int64
+	OrderValueRank         int16
+	LastVerifiedAt         pgtype.Timestamptz
+	VerifiedVia            string
+	ConsentAt              pgtype.Timestamptz
+	ConsentAskedBy         pgtype.UUID
+	PublicNote             string
+	UnlistedReason         string
+	PhoneKey               []byte
+	SearchTokens           []string
+	Version                int64
 }
 
 // Lead Agent work queue. Platform-only (no tenant). State machine: new → in_call → verified | rejected | busy. On verified, a platform_leads row is created in the same tx.

@@ -1,0 +1,291 @@
+package platformlead
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
+)
+
+// PurchaseState is where a purchase stands in the purchase saga (ADR 0086): requested and holding a slot (pending),
+// charged (confirmed), or refused by the account (failed, the slot released).
+type PurchaseState string
+
+// The three purchase states.
+const (
+	PurchasePending   PurchaseState = "pending"
+	PurchaseConfirmed PurchaseState = "confirmed"
+	PurchaseFailed    PurchaseState = "failed"
+)
+
+// PurchaseID is the purchase's UUID; it also rides the account's ledger entry and LeadPurchasedV1.
+type PurchaseID string
+
+// String returns the UUID string.
+func (p PurchaseID) String() string { return string(p) }
+
+// LeadPurchase is one company's purchase of the lead: a child of the lead aggregate (the sale limit and
+// one-purchase-per-company rule are decided on the lead under its row lock).
+type LeadPurchase struct {
+	id             PurchaseID
+	leadID         ID
+	tenantID       TenantID
+	membershipID   unverifiedcontact.MembershipID
+	assignTo       *unverifiedcontact.MembershipID
+	confirmInCrm   bool
+	listPricePaisa int64
+	pricingMode    string
+	amountPaisa    *int64
+	state          PurchaseState
+	failureCode    string
+	purchasedAt    time.Time
+	confirmedAt    *time.Time
+	failedAt       *time.Time
+}
+
+// PurchaseSnapshot is the persistence form of a purchase.
+type PurchaseSnapshot struct {
+	ID             PurchaseID
+	LeadID         ID
+	TenantID       TenantID
+	MembershipID   unverifiedcontact.MembershipID
+	AssignTo       *unverifiedcontact.MembershipID
+	ConfirmInCrm   bool
+	ListPricePaisa int64
+	PricingMode    string
+	AmountPaisa    *int64
+	State          PurchaseState
+	FailureCode    string
+	PurchasedAt    time.Time
+	ConfirmedAt    *time.Time
+	FailedAt       *time.Time
+}
+
+// PurchaseFromDB rehydrates a purchase.
+func PurchaseFromDB(s PurchaseSnapshot) *LeadPurchase {
+	return &LeadPurchase{
+		id: s.ID, leadID: s.LeadID, tenantID: s.TenantID, membershipID: s.MembershipID, assignTo: s.AssignTo,
+		confirmInCrm: s.ConfirmInCrm, listPricePaisa: s.ListPricePaisa, pricingMode: s.PricingMode, amountPaisa: s.AmountPaisa,
+		state: s.State, failureCode: s.FailureCode, purchasedAt: s.PurchasedAt, confirmedAt: s.ConfirmedAt, failedAt: s.FailedAt,
+	}
+}
+
+// Snapshot is the persistence form.
+func (p *LeadPurchase) Snapshot() PurchaseSnapshot {
+	return PurchaseSnapshot{
+		ID: p.id, LeadID: p.leadID, TenantID: p.tenantID, MembershipID: p.membershipID, AssignTo: p.assignTo,
+		ConfirmInCrm: p.confirmInCrm, ListPricePaisa: p.listPricePaisa, PricingMode: p.pricingMode, AmountPaisa: p.amountPaisa,
+		State: p.state, FailureCode: p.failureCode, PurchasedAt: p.purchasedAt, ConfirmedAt: p.confirmedAt, FailedAt: p.failedAt,
+	}
+}
+
+// ID is the purchase id.
+func (p *LeadPurchase) ID() PurchaseID { return p.id }
+
+// LeadID is the lead.
+func (p *LeadPurchase) LeadID() ID { return p.leadID }
+
+// TenantID is the buying company.
+func (p *LeadPurchase) TenantID() TenantID { return p.tenantID }
+
+// MembershipID is the member who requested it.
+func (p *LeadPurchase) MembershipID() unverifiedcontact.MembershipID { return p.membershipID }
+
+// AssignTo is the member the buyer asked to assign the lead to (nil: none).
+func (p *LeadPurchase) AssignTo() *unverifiedcontact.MembershipID { return p.assignTo }
+
+// ConfirmInCrm is whether the buyer asked for the lead to be confirmed in the CRM.
+func (p *LeadPurchase) ConfirmInCrm() bool { return p.confirmInCrm }
+
+// ListPricePaisa is the list price when it was requested.
+func (p *LeadPurchase) ListPricePaisa() int64 { return p.listPricePaisa }
+
+// PricingMode is the mode the account charged it in (empty until charged).
+func (p *LeadPurchase) PricingMode() string { return p.pricingMode }
+
+// AmountPaisa is the amount charged (nil until charged).
+func (p *LeadPurchase) AmountPaisa() *int64 { return p.amountPaisa }
+
+// State is where it stands in the saga.
+func (p *LeadPurchase) State() PurchaseState { return p.state }
+
+// FailureCode is the refusal code of a failed purchase.
+func (p *LeadPurchase) FailureCode() string { return p.failureCode }
+
+// PurchasedAt is when it was requested.
+func (p *LeadPurchase) PurchasedAt() time.Time { return p.purchasedAt }
+
+// ConfirmedAt is when it was confirmed (nil: not).
+func (p *LeadPurchase) ConfirmedAt() *time.Time { return p.confirmedAt }
+
+// FailedAt is when it failed (nil: not).
+func (p *LeadPurchase) FailedAt() *time.Time { return p.failedAt }
+
+// Purchases returns the lead's purchase rows (every state), as loaded.
+func (l *PlatformLead) Purchases() []*LeadPurchase { return l.purchases }
+
+// Purchase returns the purchase with the id.
+func (l *PlatformLead) Purchase(id PurchaseID) (*LeadPurchase, bool) {
+	for _, p := range l.purchases {
+		if p.id == id {
+			return p, true
+		}
+	}
+	return nil, false
+}
+
+// PullNewPurchases drains the purchases requested this session (the repository INSERTs them).
+func (l *PlatformLead) PullNewPurchases() []*LeadPurchase {
+	out := l.newPurchases
+	l.newPurchases = nil
+	return out
+}
+
+// PullChangedPurchases drains the purchases confirmed or failed this session (the repository UPDATEs them).
+func (l *PlatformLead) PullChangedPurchases() []*LeadPurchase {
+	out := l.changedPurchases
+	l.changedPurchases = nil
+	return out
+}
+
+// RequestPurchase takes a slot for the company and records the purchase pending. The refusals come in this order: a
+// company that already owns the lead or has one in flight is told so first, then an unlisted lead (404 at the port),
+// then a sold-out one. The list price is the lead's price at the moment before the slot is taken.
+func (l *PlatformLead) RequestPurchase(id PurchaseID, tenant TenantID, by unverifiedcontact.MembershipID, assignTo *unverifiedcontact.MembershipID, confirmInCrm bool, now time.Time) error {
+	if err := validateUUID("purchase id", id.String()); err != nil {
+		return err
+	}
+	if err := validateUUID("tenant", tenant.String()); err != nil {
+		return err
+	}
+	if err := validateUUID("membership", by.String()); err != nil {
+		return err
+	}
+	if assignTo != nil {
+		if err := validateUUID("assign to", assignTo.String()); err != nil {
+			return err
+		}
+	}
+	for _, p := range l.purchases {
+		if p.tenantID != tenant {
+			continue
+		}
+		switch p.state {
+		case PurchaseConfirmed:
+			return ErrAlreadyOwned
+		case PurchasePending:
+			return ErrPurchasePending
+		}
+	}
+	switch {
+	case l.listing.state != Listed:
+		return ErrUnlisted
+	case l.listing.purchaseCount >= l.listing.saleLimit:
+		return ErrSoldOut
+	}
+	p := &LeadPurchase{
+		id: id, leadID: l.id, tenantID: tenant, membershipID: by, assignTo: assignTo, confirmInCrm: confirmInCrm,
+		listPricePaisa: l.listing.currentPrice, state: PurchasePending, purchasedAt: now,
+	}
+	l.purchases = append(l.purchases, p)
+	l.newPurchases = append(l.newPurchases, p)
+	l.listing.purchaseCount++
+	l.listing.currentPrice = l.listing.priceFor(l.listing.purchaseCount)
+	l.listing.version++
+	l.recordEvent(PurchaseRequestedEvent{
+		PlatformLeadID: l.id, PurchaseID: id, TenantID: tenant, MembershipID: by, ListPricePaisa: p.listPricePaisa,
+		AssignTo: assignToString(assignTo), ConfirmInCrm: confirmInCrm, At: now,
+	})
+	return nil
+}
+
+// ConfirmPurchase records the account's charge: pending becomes confirmed with the mode and amount charged. Repeating
+// the answer is a no-op (false). A failed purchase is never confirmed: the account's answer is final, so it is an error.
+func (l *PlatformLead) ConfirmPurchase(id PurchaseID, mode string, amountPaisa int64, now time.Time) (bool, error) {
+	p, ok := l.Purchase(id)
+	if !ok {
+		return false, ErrPurchaseNotFound
+	}
+	switch p.state {
+	case PurchaseConfirmed:
+		return false, nil
+	case PurchaseFailed:
+		return false, fmt.Errorf("%w: purchase %s failed (%s), cannot confirm", ErrPurchaseSettled, id, p.failureCode)
+	}
+	if amountPaisa < 0 || mode == "" {
+		return false, fmt.Errorf("%w: a charge needs a mode and a non-negative amount", ErrInvalid)
+	}
+	p.state, p.pricingMode, p.amountPaisa = PurchaseConfirmed, mode, &amountPaisa
+	p.confirmedAt = &now
+	l.changedPurchases = append(l.changedPurchases, p)
+	l.recordEvent(PurchaseConfirmedEvent{PlatformLeadID: l.id, PurchaseID: id, At: now})
+	return true, nil
+}
+
+// FailPurchase records the account's refusal: pending becomes failed with the code, and the slot is released.
+// Repeating the answer is a no-op (false). A confirmed purchase never fails: it is an error.
+func (l *PlatformLead) FailPurchase(id PurchaseID, code string, now time.Time) (bool, error) {
+	p, ok := l.Purchase(id)
+	if !ok {
+		return false, ErrPurchaseNotFound
+	}
+	switch p.state {
+	case PurchaseFailed:
+		return false, nil
+	case PurchaseConfirmed:
+		return false, fmt.Errorf("%w: purchase %s is confirmed, cannot fail it (%s)", ErrPurchaseSettled, id, code)
+	}
+	if code == "" {
+		return false, fmt.Errorf("%w: a refusal needs its code", ErrInvalid)
+	}
+	p.state, p.failureCode = PurchaseFailed, code
+	p.failedAt = &now
+	l.listing.purchaseCount--
+	l.listing.currentPrice = l.listing.priceFor(l.listing.purchaseCount)
+	l.listing.version++
+	l.changedPurchases = append(l.changedPurchases, p)
+	l.recordEvent(PurchaseFailedEvent{PlatformLeadID: l.id, PurchaseID: id, TenantID: p.tenantID, MembershipID: p.membershipID, Code: code, At: now})
+	return true, nil
+}
+
+// PurchaseRequestedEvent records that a company took a slot (platform.lead_purchase_requested.v1).
+type PurchaseRequestedEvent struct {
+	PlatformLeadID ID
+	PurchaseID     PurchaseID
+	TenantID       TenantID
+	MembershipID   unverifiedcontact.MembershipID
+	ListPricePaisa int64
+	AssignTo       string // the membership id the buyer asked to assign the lead to, if any
+	ConfirmInCrm   bool
+	At             time.Time
+}
+
+func (PurchaseRequestedEvent) isPlatformLeadEvent() {}
+
+// PurchaseConfirmedEvent records that the account charged the purchase. The settle handler emits LeadPurchasedV1 itself.
+type PurchaseConfirmedEvent struct {
+	PlatformLeadID ID
+	PurchaseID     PurchaseID
+	At             time.Time
+}
+
+func (PurchaseConfirmedEvent) isPlatformLeadEvent() {}
+
+// PurchaseFailedEvent records that the account refused and the slot is back (platform.lead_purchase_failed.v1).
+type PurchaseFailedEvent struct {
+	PlatformLeadID ID
+	PurchaseID     PurchaseID
+	TenantID       TenantID
+	MembershipID   unverifiedcontact.MembershipID
+	Code           string
+	At             time.Time
+}
+
+func (PurchaseFailedEvent) isPlatformLeadEvent() {}
+
+func assignToString(m *unverifiedcontact.MembershipID) string {
+	if m == nil {
+		return ""
+	}
+	return m.String()
+}
