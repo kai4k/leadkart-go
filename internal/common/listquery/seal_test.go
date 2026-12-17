@@ -221,3 +221,33 @@ func BenchmarkSealed(b *testing.B) {
 		}
 	}
 }
+
+// In production a parser asked for a key its spec does not declare answers ErrUndeclaredFilter (never a
+// *Error: the client sent nothing wrong, so httpanswer.ListQueryProblem leaves it to the caller's 500),
+// naming the spec and the key, whether the query carries the key or not.
+//
+// arch-test:serial — swaps the package's strict seam; a parallel test would race on it.
+func TestFilters_InProductionAnUndeclaredKeyIsAnError(t *testing.T) {
+	prev := strict
+	strict = func() bool { return false }
+	t.Cleanup(func() { strict = prev })
+
+	s := mustSeal(t, sealSpec("undeclared"))
+	for key, parse := range map[string]func(url.Values) error{
+		"city":     func(q url.Values) error { _, err := s.Multi(q, "city", func(string) bool { return true }); return err },
+		"due_from": func(q url.Values) error { _, err := s.ParseDateRange(q, "due"); return err },
+		"q":        func(q url.Values) error { _, err := s.PrefixQuery(q, "q", 2, 10); return err },
+	} {
+		for _, q := range []url.Values{{}, {key: {"x"}}} {
+			err := parse(q)
+			var le *Error
+			if !errors.Is(err, ErrUndeclaredFilter) || errors.As(err, &le) {
+				t.Errorf("%s in %v: %v, want ErrUndeclaredFilter and no *Error", key, q, err)
+				continue
+			}
+			if !strings.Contains(err.Error(), s.Key) || !strings.Contains(err.Error(), `"`+key+`"`) {
+				t.Errorf("%s: %q, want the spec's key and the filter's", key, err)
+			}
+		}
+	}
+}

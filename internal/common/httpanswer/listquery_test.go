@@ -54,12 +54,14 @@ func TestListQueryProblem_CursorIsInvalidCursor(t *testing.T) {
 }
 
 // Anything else is not a list-query refusal: nothing is written and the caller answers it (500).
-// ErrCursorTooLong (Encode refusing a text over the cap) and ErrSpecNotRegistered (a list parsed through a
-// spec that is not the registered one) are the server's fault, never the client's 400.
+// ErrCursorTooLong (Encode refusing a text over the cap), ErrSpecNotRegistered (a list parsed through a
+// spec that is not the registered one) and ErrUndeclaredFilter (a parser asked for a key its spec does
+// not declare) are the server's fault, never the client's 400.
 func TestListQueryProblem_OtherErrorsAreNotMine(t *testing.T) {
 	t.Parallel()
 	for _, err := range []error{nil, errors.New("connection reset"), pagination.ErrInvalidPageSize, pagination.ErrCursorTooLong,
 		listquery.ErrSpecNotRegistered, fmt.Errorf("leads: %w", listquery.Sealed(&listquery.ListSpec{Key: "httpanswer.unsealed"})),
+		listquery.ErrUndeclaredFilter,
 	} {
 		rec := httptest.NewRecorder()
 		require.False(t, httpanswer.ListQueryProblem(rec, err))

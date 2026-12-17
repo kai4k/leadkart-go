@@ -278,11 +278,12 @@ func TestMembers(t *testing.T) {
 	wantCode(t, err, listquery.CodeTooManyValues, "")
 }
 
-// Round 4: a parser reads only a filter its spec declares. Asked for any other key, every parser
-// refuses `invalid_filter` naming that key, on every request (the query carrying it or not): a handler
-// reading a filter its spec (and so its OpenAPI operation) does not declare fails its first test. A
-// range needs both of its keys, Owners both owner and team.
-func TestFilters_AnUndeclaredKeyIsRefused(t *testing.T) {
+// Round 4: a parser reads only a filter its spec declares. Asked for any other key, the handler is out
+// of step with its spec (and so its OpenAPI operation): a programming error, never the client's. Under
+// tests every parser panics naming the key, whether the query carries it or not, so the handler's
+// first test fails; in production it is ErrUndeclaredFilter, a 500 (TestFilters_InProductionAnUndeclaredKeyIsAnError).
+// A range needs both of its keys, Owners both owner and team.
+func TestFilters_AnUndeclaredKeyIsAProgrammingError(t *testing.T) {
 	t.Parallel()
 	spec := registered(listquery.ListSpec{Filters: []string{"stage", "due_from", "owner"}})
 	anyValue := func(string) bool { return true }
@@ -303,7 +304,10 @@ func TestFilters_AnUndeclaredKeyIsRefused(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			for _, q := range []url.Values{{}, {tc.key: {"x"}}} {
-				wantCode(t, tc.parse(q), listquery.CodeInvalidFilter, tc.key+": not a filter of this list")
+				got := panicOf(func() { _ = tc.parse(q) })
+				if !strings.Contains(got, listquery.ErrUndeclaredFilter.Error()) || !strings.Contains(got, `"`+tc.key+`"`) {
+					t.Errorf("query %v: panicked %q, want ErrUndeclaredFilter naming %q", q, got, tc.key)
+				}
 			}
 		})
 	}
@@ -357,4 +361,15 @@ func takesQuery(fn *ast.FuncDecl) bool {
 		}
 	}
 	return false
+}
+
+// panicOf runs f and answers what it panicked with ("" for no panic).
+func panicOf(f func()) (msg string) {
+	defer func() {
+		if r := recover(); r != nil {
+			msg = fmt.Sprint(r)
+		}
+	}()
+	f()
+	return ""
 }

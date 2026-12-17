@@ -13,17 +13,21 @@ import (
 const MaxValues = 25
 
 // reads is the check every parser of s's query runs first: s is the registered instance (as for
-// [ListSpec.ParseSortQuery]: [ErrSpecNotRegistered], a panic under tests), and it declares each key the
-// parser reads among its Filters. Another key is `invalid_filter` naming it, on every request, whether
-// the query carries it or not: a handler reading a filter its spec (and so its OpenAPI operation) does
-// not declare fails its first test.
+// [ListSpec.ParseSortQuery]), and it declares each key the parser reads among its Filters. Either
+// failure is the handler's, never the client's: [ErrSpecNotRegistered] or [ErrUndeclaredFilter], a
+// 500, and a panic under tests naming the key, whether the query carries it or not, so a handler
+// reading a filter its spec (and so its OpenAPI operation) does not declare fails its first test.
 func (s *ListSpec) reads(keys ...string) error {
 	if err := s.live(); err != nil {
 		return err
 	}
 	for _, k := range keys {
 		if !slices.Contains(s.Filters, k) {
-			return refuse(CodeInvalidFilter, k+": not a filter of this list")
+			err := fmt.Errorf("%w: %q reads %q, which it does not declare among its filters", ErrUndeclaredFilter, s.Key, k)
+			if strict() {
+				panic(err.Error())
+			}
+			return err
 		}
 	}
 	return nil

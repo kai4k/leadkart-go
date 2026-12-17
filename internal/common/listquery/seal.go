@@ -15,6 +15,12 @@ import (
 // 500. Under tests the entry panics instead, naming the key and the reason.
 var ErrSpecNotRegistered = errors.New("list spec not registered")
 
+// ErrUndeclaredFilter is a parser asked for a query key its spec does not declare among its Filters: the
+// handler is out of step with its spec (and so its OpenAPI operation), the server's fault, never the
+// client's. Like [ErrSpecNotRegistered] it is never a *[Error]: httpanswer.ListQueryProblem leaves it,
+// the caller logs it and answers 500; under tests the parser panics instead, naming the key.
+var ErrUndeclaredFilter = errors.New("list filter not declared")
+
 // The reasons a spec is refused.
 const (
 	reasonUnsealed = "unsealed (it never reached the registry: register it in its module's ListSpecs)"
