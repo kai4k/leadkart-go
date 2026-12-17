@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"hash/maphash"
+	"maps"
+	"slices"
 	"sync"
 	"testing"
 )
@@ -141,4 +143,13 @@ func writeStrings(h *maphash.Hash, ss []string) {
 	for _, s := range ss {
 		writeString(h, s)
 	}
+}
+
+// SealedKeys is a snapshot of every sealed key, sorted: what cmd/internal/listregistry holds to exactly
+// the registered keys once it has sealed them, so a spec sealed anywhere else refuses the binary's
+// start. It hands out no spec and no way to unseal one.
+func SealedKeys() []string {
+	sealed.Lock()
+	defer sealed.Unlock()
+	return slices.Sorted(maps.Keys(sealed.byKey))
 }

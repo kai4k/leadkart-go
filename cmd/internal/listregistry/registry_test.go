@@ -1,6 +1,8 @@
 package listregistry
 
 import (
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -149,31 +151,72 @@ func TestSeal_EveryRegisteredSpecIsSealed(t *testing.T) {
 	}
 }
 
+// fakeSeals is a seal of its own for the fake registries, one per test: the real seal is
+// process-wide, so a fake key sealed there would collide with the same test's next run (-count) and
+// be a stray to the real Seal. It refuses a second instance of a key, as listquery.Seal does.
+type fakeSeals map[string]*listquery.ListSpec
+
+func (f fakeSeals) seal(s *listquery.ListSpec) error {
+	if p, taken := f[s.Key]; taken && p != s {
+		return fmt.Errorf("listquery: %q is sealed by another spec: one instance per key", s.Key)
+	}
+	f[s.Key] = s
+	return nil
+}
+
+func (f fakeSeals) keys() []string { return slices.Sorted(maps.Keys(f)) }
+
 // What can never be live is refused when the binary seals, before it serves: a ListSpecs that answers
 // a new instance on each call (the handler's would never be the sealed one), and two instances with
-// one key.
+// one key. A stable registry seals every spec it holds, each module's and the web-only ones.
 func TestSeal_RefusesWhatCannotBeLive(t *testing.T) {
 	t.Parallel()
 	fresh := module{name: "regtest", specs: func() []*listquery.ListSpec {
 		return []*listquery.ListSpec{{Key: "regtest.fresh"}}
 	}}
-	err := seal([]module{fresh}, nil)
+	seals := fakeSeals{}
+	err := seal([]module{fresh}, nil, seals.seal, seals.keys)
 	if err == nil || !strings.Contains(err.Error(), "regtest") || !strings.Contains(err.Error(), "new spec on each call") {
 		t.Fatalf("a ListSpecs answering fresh specs: %v, want it refused", err)
 	}
+	if len(seals) != 0 {
+		t.Fatalf("a refused ListSpecs sealed %v, want nothing", seals.keys())
+	}
 	one, two := &listquery.ListSpec{Key: "regtest.twin"}, &listquery.ListSpec{Key: "regtest.twin"}
-	err = seal([]module{mod("regtest", one), mod("regtest", two)}, nil)
+	seals = fakeSeals{}
+	err = seal([]module{mod("regtest", one), mod("regtest", two)}, nil, seals.seal, seals.keys)
 	if err == nil || !strings.Contains(err.Error(), "regtest.twin") {
 		t.Fatalf("two instances of one key: %v, want it refused", err)
 	}
 	stable := &listquery.ListSpec{Key: "regtest.stable"}
 	web := &listquery.ListSpec{Key: "regtest.web"}
-	if err := seal([]module{mod("regtest", stable)}, []*listquery.ListSpec{web}); err != nil {
+	seals = fakeSeals{}
+	if err := seal([]module{mod("regtest", stable)}, []*listquery.ListSpec{web}, seals.seal, seals.keys); err != nil {
 		t.Fatalf("stable specs: %v", err)
 	}
-	for _, s := range []*listquery.ListSpec{stable, web} {
-		if err := listquery.Sealed(s); err != nil {
-			t.Errorf("after seal: %v", err)
-		}
+	if seals["regtest.stable"] != stable || seals["regtest.web"] != web {
+		t.Fatalf("after seal: %v, want both instances sealed", seals)
+	}
+}
+
+// Round 5 (re-review 4, I-1): after the registry seals, the sealed set is exactly the registered one.
+// A spec sealed anywhere else (an init, a handler's constructor: never registered, so outside the key
+// namespace, OpenAPI and saved-view checks) refuses the binary's start, naming its key; so does a
+// registered spec the seal skipped.
+func TestSeal_RefusesASpecSealedOutsideTheRegistry(t *testing.T) {
+	t.Parallel()
+	stable := &listquery.ListSpec{Key: "regtest.stable"}
+	seals := fakeSeals{"regtest.stray": {Key: "regtest.stray"}}
+	err := seal([]module{mod("regtest", stable)}, nil, seals.seal, seals.keys)
+	if err == nil || !strings.Contains(err.Error(), `"regtest.stray"`) || !strings.Contains(err.Error(), "sealed outside the registry") {
+		t.Fatalf("a spec sealed elsewhere: %v, want it refused naming regtest.stray", err)
+	}
+	if strings.Contains(err.Error(), `"regtest.stable"`) {
+		t.Fatalf("the refusal names the registered spec too: %v", err)
+	}
+	skipped := fakeSeals{}
+	err = seal([]module{mod("regtest", stable)}, nil, func(*listquery.ListSpec) error { return nil }, skipped.keys)
+	if err == nil || !strings.Contains(err.Error(), `"regtest.stable"`) || !strings.Contains(err.Error(), "not sealed") {
+		t.Fatalf("a registered spec left unsealed: %v, want it refused naming regtest.stable", err)
 	}
 }

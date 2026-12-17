@@ -74,12 +74,18 @@ func WebOnly() []*listquery.ListSpec { return slices.Clone(webOnly) }
 func PageKeys() map[string][]string { return pageKeys(modules, webOnly) }
 
 // Seal seals every registered list (listquery.Seal): each module's ListSpecs and the web-only lists. A
-// binary that reads lists calls it while it wires, before it serves; a list parses only through its sealed instance.
-// Sealing again is a no-op. It refuses a ListSpecs that answers a new spec on each call (the one a
-// handler holds would never be the sealed one) and two specs with one key.
-func Seal() error { return seal(modules, webOnly) }
+// binary that reads lists calls it while it wires, before it serves; a list parses only through its
+// sealed instance. Sealing again is a no-op. It refuses a ListSpecs that answers a new spec on each
+// call (the one a handler holds would never be the sealed one) and two specs with one key. Then the
+// sealed keys must be exactly the registered ones: a spec sealed anywhere else (an init, a handler's
+// constructor) was never registered, so it escaped the key namespace, OpenAPI and saved-view checks,
+// and Seal refuses it, naming its key; TestArch_EveryListSpecsIsRegistered keeps listquery.Seal out of
+// every other production source.
+func Seal() error { return seal(modules, webOnly, listquery.Seal, listquery.SealedKeys) }
 
-func seal(mods []module, web []*listquery.ListSpec) error {
+// seal is Seal over mods and web, sealing through sealOne and reading the sealed keys from sealedKeys:
+// listquery's process-wide seal in production, a test's own for the fake registries.
+func seal(mods []module, web []*listquery.ListSpec, sealOne func(*listquery.ListSpec) error, sealedKeys func() []string) error {
 	var errs []error
 	for _, m := range mods {
 		once, again := m.specs(), m.specs()
@@ -88,11 +94,33 @@ func seal(mods []module, web []*listquery.ListSpec) error {
 			continue
 		}
 		for _, s := range once {
-			errs = append(errs, listquery.Seal(s))
+			errs = append(errs, sealOne(s))
 		}
 	}
 	for _, s := range web {
-		errs = append(errs, listquery.Seal(s))
+		errs = append(errs, sealOne(s))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	return sealedExactly(all(mods, web), sealedKeys())
+}
+
+// sealedExactly refuses a sealed key no registered spec holds, and a registered spec left unsealed.
+func sealedExactly(registered []*listquery.ListSpec, sealedKeys []string) error {
+	keys := make(map[string]bool, len(registered))
+	for _, s := range registered {
+		keys[s.Key] = true
+	}
+	var errs []error
+	for _, k := range sealedKeys {
+		if !keys[k] {
+			errs = append(errs, fmt.Errorf("listregistry: %q sealed outside the registry: only cmd/internal/listregistry seals; register the list in its module's ListSpecs", k))
+		}
+		delete(keys, k)
+	}
+	for _, k := range slices.Sorted(maps.Keys(keys)) {
+		errs = append(errs, fmt.Errorf("listregistry: %q registered but not sealed", k))
 	}
 	return errors.Join(errs...)
 }

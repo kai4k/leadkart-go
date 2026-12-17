@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -249,5 +250,24 @@ func TestFilters_InProductionAnUndeclaredKeyIsAnError(t *testing.T) {
 				t.Errorf("%s: %q, want the spec's key and the filter's", key, err)
 			}
 		}
+	}
+}
+
+// Round 5: SealedKeys is a sorted snapshot of every sealed key, the set the registry holds to exactly
+// the registered one. A spec never sealed is not in it, and changing the snapshot changes no seal.
+func TestSeal_SealedKeysIsASnapshot(t *testing.T) {
+	t.Parallel()
+	s := mustSeal(t, sealSpec("snapshot"))
+	unsealed := sealSpec("snapshot")
+	keys := SealedKeys()
+	if !slices.Contains(keys, s.Key) || slices.Contains(keys, unsealed.Key) {
+		t.Fatalf("SealedKeys() = %v, want %s in it and %s not", keys, s.Key, unsealed.Key)
+	}
+	if !slices.IsSorted(keys) {
+		t.Fatalf("SealedKeys() = %v, want it sorted", keys)
+	}
+	keys[slices.Index(keys, s.Key)] = "seal.changed"
+	if !slices.Contains(SealedKeys(), s.Key) || Sealed(s) != nil {
+		t.Fatalf("a changed snapshot changed the seal of %s", s.Key)
 	}
 }
