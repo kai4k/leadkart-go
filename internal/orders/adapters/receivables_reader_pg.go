@@ -124,7 +124,7 @@ func (s *ReceivableStore) ListOpen(ctx context.Context, tenantID tenant.ID, f qu
 				IssuedAt: pgconv.TimeFromPg(r.IssuedAt), DueOn: pgconv.TimeFromPgDate(r.DueOn),
 				BilledPaise: r.BilledPaise, ReceivedPaise: r.ReceivedPaise, CreditedPaise: r.CreditedPaise,
 				WrittenOffPaise: r.WrittenOffPaise, ChargesPaise: r.ChargesPaise, OutstandingPaise: r.OutstandingPaise, InChequesPaise: r.InChequesPaise,
-				AppliedInPaise: r.AppliedInPaise, AppliedOutPaise: r.AppliedOutPaise, CustomerCreditToApplyPaise: r.CustomerCreditToApplyPaise,
+				AppliedInPaise: r.AppliedInPaise, AppliedOutPaise: r.AppliedOutPaise, CustomerCreditToApplyPaise: r.CustomerCreditToApplyPaise, Settling: r.Settling,
 				LastRemindedAt: pgconv.TimePtrFromPg(r.LastRemindedAt),
 			})
 		}
@@ -162,7 +162,7 @@ func (s *ReceivableStore) Get(ctx context.Context, tenantID tenant.ID, invoiceID
 			IssuedAt: pgconv.TimeFromPg(r.IssuedAt), DueOn: pgconv.TimeFromPgDate(r.DueOn),
 			BilledPaise: r.BilledPaise, ReceivedPaise: r.ReceivedPaise, CreditedPaise: r.CreditedPaise,
 			WrittenOffPaise: r.WrittenOffPaise, ChargesPaise: r.ChargesPaise, OutstandingPaise: r.OutstandingPaise, InChequesPaise: r.InChequesPaise,
-			AppliedInPaise: r.AppliedInPaise, AppliedOutPaise: r.AppliedOutPaise, CustomerCreditToApplyPaise: r.CustomerCreditToApplyPaise,
+			AppliedInPaise: r.AppliedInPaise, AppliedOutPaise: r.AppliedOutPaise, CustomerCreditToApplyPaise: r.CustomerCreditToApplyPaise, Settling: r.Settling,
 			LastRemindedAt: pgconv.TimePtrFromPg(r.LastRemindedAt),
 		}
 		return nil

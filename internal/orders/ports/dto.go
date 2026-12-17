@@ -479,31 +479,33 @@ type TaxLineDto struct {
 // customer_credit_to_apply_paise is the customer's credit not applied to any bill yet (the same for each of their bills).
 // customer_phone_e164 is absent for a customer imported without a phone (workbook importer).
 type ReceivableDto struct {
-	DocumentKind               string     `json:"document_kind"`
-	DocumentID                 string     `json:"document_id"`
-	InvoiceID                  *string    `json:"invoice_id"`
-	OrderID                    *string    `json:"order_id"`
-	OpeningReceivableID        *string    `json:"opening_receivable_id"`
-	CustomerLeadID             string     `json:"customer_lead_id"`
-	CustomerName               string     `json:"customer_name"`
-	CustomerPhoneE164          string     `json:"customer_phone_e164,omitzero"`
-	InvoiceNumber              string     `json:"invoice_number"`
-	IssuedAt                   time.Time  `json:"issued_at"`
-	DueOn                      string     `json:"due_on"`
-	Status                     string     `json:"status"`
-	DaysPastDue                int        `json:"days_past_due"`
-	Bucket                     string     `json:"bucket"`
-	BilledPaise                int64      `json:"billed_paise"`
-	ReceivedPaise              int64      `json:"received_paise"`
-	CreditedPaise              int64      `json:"credited_paise"`
-	WrittenOffPaise            int64      `json:"written_off_paise"`
-	ChargesPaise               int64      `json:"charges_paise"`
-	OutstandingPaise           int64      `json:"outstanding_paise"`
-	AppliedInPaise             int64      `json:"applied_in_paise"`
-	AppliedOutPaise            int64      `json:"applied_out_paise"`
-	CustomerCreditToApplyPaise int64      `json:"customer_credit_to_apply_paise"`
-	InChequesPaise             int64      `json:"in_cheques_paise"`
-	LastRemindedAt             *time.Time `json:"last_reminded_at"`
+	DocumentKind               string    `json:"document_kind"`
+	DocumentID                 string    `json:"document_id"`
+	InvoiceID                  *string   `json:"invoice_id"`
+	OrderID                    *string   `json:"order_id"`
+	OpeningReceivableID        *string   `json:"opening_receivable_id"`
+	CustomerLeadID             string    `json:"customer_lead_id"`
+	CustomerName               string    `json:"customer_name"`
+	CustomerPhoneE164          string    `json:"customer_phone_e164,omitzero"`
+	InvoiceNumber              string    `json:"invoice_number"`
+	IssuedAt                   time.Time `json:"issued_at"`
+	DueOn                      string    `json:"due_on"`
+	Status                     string    `json:"status"`
+	DaysPastDue                int       `json:"days_past_due"`
+	Bucket                     string    `json:"bucket"`
+	BilledPaise                int64     `json:"billed_paise"`
+	ReceivedPaise              int64     `json:"received_paise"`
+	CreditedPaise              int64     `json:"credited_paise"`
+	WrittenOffPaise            int64     `json:"written_off_paise"`
+	ChargesPaise               int64     `json:"charges_paise"`
+	OutstandingPaise           int64     `json:"outstanding_paise"`
+	AppliedInPaise             int64     `json:"applied_in_paise"`
+	AppliedOutPaise            int64     `json:"applied_out_paise"`
+	CustomerCreditToApplyPaise int64     `json:"customer_credit_to_apply_paise"`
+	// Settling: the invoice's order is cancelled and has no settlement yet; it is no target or source of credit (order_settling).
+	Settling       bool       `json:"settling"`
+	InChequesPaise int64      `json:"in_cheques_paise"`
+	LastRemindedAt *time.Time `json:"last_reminded_at"`
 }
 
 // OpeningReceivableDto is one opening receivable (GET /orders/opening-receivables/{id}): what the customer
@@ -1054,6 +1056,8 @@ type CustomerCreditDto struct {
 	Number         string `json:"number"`
 	Date           string `json:"date"`
 	AvailablePaise int64  `json:"available_paise"`
+	// Settling: an invoice credit of a cancelled order with no settlement yet; it cannot be a source (order_settling).
+	Settling bool `json:"settling"`
 }
 
 // CustomerCreditsDto is GET /orders/customers/{customerLeadId}/credits: what stands to the customer's credit, oldest

@@ -16274,13 +16274,14 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [source_kind, source_id, number, date, available_paise]
+            required: [source_kind, source_id, number, date, available_paise, settling]
             properties:
               source_kind: { type: string, enum: [receipt, opening, invoice] }
               source_id: { type: string, format: uuid }
               number: { type: string, description: 'A receipt''s `RCT-0001`, an invoice''s number, an opening''s own number (maybe empty).' }
               date: { type: string, format: date, description: 'A receipt''s `received_on`, an opening''s bill date, an invoice''s business day of issue.' }
               available_paise: { type: integer, format: int64, minimum: 1, description: 'What it still holds to apply.' }
+              settling: { type: boolean, description: 'An invoice credit of a cancelled order with no settlement yet: frozen, it cannot be a source (applying it is 409 `order_settling`). False for a receipt or an opening, and again once the order is settled.' }
 
     ImportCreditPreviewDto:
       type: object
@@ -16535,7 +16536,7 @@ components:
     ReceivableDto:
       type: object
       description: 'One invoice''s receivable (`document_kind: invoice`, `invoice_id` and `order_id` set) or one opening receivable''s (`document_kind: opening`, `opening_receivable_id` set; `invoice_number` is the old books'' bill number, empty for a ledger difference).'
-      required: [document_kind, document_id, invoice_id, order_id, opening_receivable_id, customer_lead_id, customer_name, invoice_number, issued_at, due_on, status, days_past_due, bucket, billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, applied_in_paise, applied_out_paise, customer_credit_to_apply_paise, in_cheques_paise, last_reminded_at]
+      required: [document_kind, document_id, invoice_id, order_id, opening_receivable_id, customer_lead_id, customer_name, invoice_number, issued_at, due_on, status, days_past_due, bucket, billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, applied_in_paise, applied_out_paise, customer_credit_to_apply_paise, settling, in_cheques_paise, last_reminded_at]
       properties:
         document_kind:       { type: string, enum: [invoice, opening] }
         document_id:         { type: string, format: uuid, description: 'The invoice''s or the opening receivable''s id; the list''s keyset.' }
@@ -16560,6 +16561,7 @@ components:
         applied_in_paise: { type: integer, format: int64, minimum: 0, description: 'The customer credit applied to the bill (receipts, opening credits, an overpaid invoice), net of reversals; already in `outstanding_paise`. Renamed from `credit_applied_paise` (apply credit plan 2 T13).' }
         applied_out_paise:   { type: integer, format: int64, minimum: 0, description: 'The bill''s own credit (an overpaid invoice, an opening credit) applied to other bills, net of reversals; already in `outstanding_paise`.' }
         customer_credit_to_apply_paise: { type: integer, format: int64, minimum: 0, description: 'What stands to the customer''s credit and is not applied to any bill yet (receipts on account, not cancelled and not kept for an order, and receivables below zero); the same on each of the customer''s bills. Not in `outstanding_paise`: a credit covers a bill only once it is applied.' }
+        settling: { type: boolean, description: 'An invoice whose order is cancelled and has no settlement yet: frozen, neither a target nor a source of credit (applying to or from it, or reversing an application of it, is 409 `order_settling`); from the same predicate as the write. False for an opening, and again once the order is settled.' }
         in_cheques_paise:    { type: integer, format: int64, description: 'Allocated by cheques still in hand or deposited; NOT subtracted from outstanding.' }
         last_reminded_at:    { type: [string, 'null'], format: date-time }
 
@@ -17756,13 +17758,14 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [source_kind, source_id, number, date, available_paise]
+            required: [source_kind, source_id, number, date, available_paise, settling]
             properties:
               source_kind: { type: string, enum: [payment, opening, debit_note] }
               source_id: { type: string, format: uuid }
               number: { type: string, description: '`PAY-0001` or `DN-0001` in the company series; an opening payable''s own number (maybe empty).' }
               date: { type: string, format: date, description: 'A payment''s `paid_on`, an opening payable''s bill date, a debit note''s business day.' }
               available_paise: { type: integer, format: int64, minimum: 1, description: 'What it still holds to apply.' }
+              settling: { type: boolean, description: 'An invoice credit of a cancelled order with no settlement yet: frozen, it cannot be a source (applying it is 409 `order_settling`). False for a receipt or an opening, and again once the order is settled.' }
 
     PurchaseApplicationLine:
       type: object

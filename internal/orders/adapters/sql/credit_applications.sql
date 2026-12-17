@@ -90,18 +90,10 @@ SELECT u.kind::text AS document_kind, u.id::uuid AS document_id,
                  WHERE  o.tenant_id = v.tenant_id AND o.id = v.opening_receivable_id), '')::text AS opening_kind,
        (SELECT o.bill_date FROM orders.opening_receivables o
         WHERE  o.tenant_id = v.tenant_id AND o.id = v.opening_receivable_id) AS opening_bill_date,
-       COALESCE((SELECT r.state = 'cancelled'
-                        AND NOT EXISTS (SELECT 1 FROM orders.order_cancel_settlements s
-                                        WHERE  s.tenant_id = r.tenant_id AND s.order_id = r.id)
-                 FROM   orders.orders r
-                 WHERE  r.tenant_id = sqlc.arg('tenant_id') AND r.id = v.order_id),
-                (SELECT r.state = 'cancelled'
-                        AND NOT EXISTS (SELECT 1 FROM orders.order_cancel_settlements s
-                                        WHERE  s.tenant_id = r.tenant_id AND s.order_id = r.id)
-                 FROM   orders.orders r
-                 WHERE  r.tenant_id = sqlc.arg('tenant_id')
-                   AND  r.id = (SELECT i.order_id FROM orders.invoices i
-                                WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = u.id AND u.kind = 'invoice')),
+       COALESCE(orders.order_settling(sqlc.arg('tenant_id'), v.order_id),
+                orders.order_settling(sqlc.arg('tenant_id'),
+                                      (SELECT i.order_id FROM orders.invoices i
+                                       WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = u.id AND u.kind = 'invoice')),
                 false)::boolean AS order_settling
 FROM   (SELECT unnest(sqlc.arg('kinds')::text[]) AS kind,
                unnest(sqlc.arg('ids')::uuid[])   AS id) AS u
@@ -183,15 +175,17 @@ FROM   (SELECT unnest(sqlc.arg('kinds')::text[]) AS kind,
 -- its partial index's predicate (idx_orders_receipts_customer_on_account, idx_orders_receivables_tenant_credits): the
 -- live credits only, never the customer's history. A receipt is dated received_on, an opening its bill date (its key
 -- probed), an invoice by the business day of issued_at, which the caller reads (doc_on NULL; issued_at only for an
--- invoice). In no order: the caller sorts the live set.
+-- invoice). settling says the credit is an invoice of a cancelled order that has no settlement yet (orders.order_settling, the
+-- predicate the writes refuse with order_settling). In no order: the caller sorts the live set.
 SELECT 'receipt'::text AS source_kind, r.id AS source_id, r.number_seq, ''::text AS number, r.received_on AS doc_on,
-       NULL::timestamptz AS issued_at, r.on_account_paise AS available_paise
+       NULL::timestamptz AS issued_at, r.on_account_paise AS available_paise, false::boolean AS settling
 FROM   orders.receipts r
 WHERE  r.tenant_id = sqlc.arg('tenant_id') AND r.customer_lead_id = sqlc.arg('customer_lead_id')
 AND    r.on_account_paise > 0 AND r.cancelled_at IS NULL AND r.earmark NOT IN ('pending', 'held')
 UNION ALL
 SELECT v.document_kind::text, v.document_id, 0::bigint, v.invoice_number,
        (SELECT o.bill_date FROM orders.opening_receivables o WHERE o.tenant_id = v.tenant_id AND o.id = v.opening_receivable_id),
-       CASE WHEN v.document_kind = 'invoice' THEN v.issued_at END, -v.outstanding_paise
+       CASE WHEN v.document_kind = 'invoice' THEN v.issued_at END, -v.outstanding_paise,
+       COALESCE(orders.order_settling(v.tenant_id, v.order_id), false)::boolean
 FROM   orders.receivables v
 WHERE  v.tenant_id = sqlc.arg('tenant_id') AND v.customer_lead_id = sqlc.arg('customer_lead_id') AND v.outstanding_paise < 0;

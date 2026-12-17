@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -915,4 +916,51 @@ func TestReleaseEarmark_ReadsTheOrderWithoutItsRowLock(t *testing.T) {
 		command.ReleaseEarmarkCommand{TenantID: b.tid, OrderID: o.ID(), ReceiptID: second, Reason: receipt.ReleaseReason(refused[0].Reason)}),
 		"the release waited for the order's row")
 	require.Equal(t, receipt.EarmarkReleased, b.receiptOf(second).Earmark())
+}
+
+// AC3b item 6: the invoice and credit reads say `settling` where the writes answer order_settling, from one predicate
+// (orders.order_settling): the invoice of a cancelled order with no settlement yet, as a bill (the receivables list and
+// the single read) and as a credit source (the customer's credits); false for another order's invoice, and false again
+// once the settlement is recorded.
+func TestSettleOrderCancellation_TheReadsSayWhatTheWritesRefuse(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o, inv := b.invoicedAndOpen(lead)
+	b.clearedCheque(o, b.receivableOf(inv.ID().String()).outstanding+2_000) // 2,000 in credit
+	_, other := b.invoicedAndOpen(lead)
+	store, credits := adapters.NewReceivableStore(b.pool, b.tx), adapters.NewCreditReader(b.pool, b.tx)
+	settling := func() (invoice, otherInvoice bool, source bool) {
+		b.t.Helper()
+		one, err := store.Get(b.ctx, b.tid, inv.ID().String())
+		require.NoError(b.t, err)
+		two, err := store.Get(b.ctx, b.tid, other.ID().String())
+		require.NoError(b.t, err)
+		listed, err := store.ListOpen(b.ctx, b.tid, query.ReceivableFilter{CustomerLeadID: lead}, pagination.Cursor{}, 50)
+		require.NoError(b.t, err)
+		for _, r := range listed {
+			require.Equal(b.t, r.InvoiceID == other.ID().String() && two.Settling, r.Settling && r.InvoiceID == other.ID().String(), "the list row agrees with the single read")
+		}
+		got, err := credits.CustomerCredits(b.ctx, b.tid, lead)
+		require.NoError(b.t, err)
+		for _, c := range got {
+			if c.SourceID == inv.ID().String() {
+				source = c.Settling
+			} else {
+				require.False(b.t, c.Settling, "a credit that is no cancelled order's invoice")
+			}
+		}
+		return one.Settling, two.Settling, source
+	}
+	a, c, s := settling()
+	require.False(t, a || c || s, "nothing cancelled")
+
+	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyKeepAsAdvance, nil))
+	a, c, s = settling()
+	require.True(t, a, "the bill of the cancelled order")
+	require.False(t, c, "another order's bill")
+	require.True(t, s, "its credit as a source")
+
+	b.settle(b.cancelledStep(o))
+	a, c, s = settling()
+	require.False(t, a || c || s, "settled: the normal rules apply again")
 }

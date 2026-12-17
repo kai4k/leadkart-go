@@ -47,7 +47,7 @@ func receivableToDto(v query.ReceivableView) ReceivableDto {
 		DaysPastDue: v.DaysPastDue, Bucket: string(v.Bucket),
 		BilledPaise: v.BilledPaise, ReceivedPaise: v.ReceivedPaise, CreditedPaise: v.CreditedPaise,
 		WrittenOffPaise: v.WrittenOffPaise, ChargesPaise: v.ChargesPaise, OutstandingPaise: v.OutstandingPaise, InChequesPaise: v.InChequesPaise,
-		AppliedInPaise: v.AppliedInPaise, AppliedOutPaise: v.AppliedOutPaise, CustomerCreditToApplyPaise: v.CustomerCreditToApplyPaise,
+		AppliedInPaise: v.AppliedInPaise, AppliedOutPaise: v.AppliedOutPaise, CustomerCreditToApplyPaise: v.CustomerCreditToApplyPaise, Settling: v.Settling,
 		LastRemindedAt: v.LastRemindedAt,
 	}
 }

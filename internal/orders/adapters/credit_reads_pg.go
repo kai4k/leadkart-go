@@ -197,7 +197,7 @@ func (r *CreditReader) CustomerCredits(ctx context.Context, tenantID tenant.ID, 
 		}
 		for _, x := range rows {
 			c := query.CustomerCredit{SourceKind: creditapplication.SourceKind(x.SourceKind), SourceID: optionalID(x.SourceID), Number: x.Number,
-				AvailablePaise: x.AvailablePaise}
+				AvailablePaise: x.AvailablePaise, Settling: x.Settling}
 			if c.SourceKind == creditapplication.SourceReceipt {
 				c.Number = documentnumber.Format(documentnumber.KindReceipt, x.NumberSeq)
 			}

@@ -58,6 +58,9 @@ type ReceivableView struct {
 	AppliedInPaise             int64
 	AppliedOutPaise            int64
 	CustomerCreditToApplyPaise int64
+	// Settling is true for an invoice whose order is cancelled and has no settlement yet: frozen, neither a target nor a
+	// source of credit (the writes answer 409 order_settling).
+	Settling bool
 	InChequesPaise             int64
 	LastRemindedAt             *time.Time
 
