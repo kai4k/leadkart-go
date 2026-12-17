@@ -30,6 +30,9 @@ type Phone struct {
 	Exact  bool
 }
 
+// indiaCode is the one country code a phone search takes.
+const indiaCode = "+91"
+
 // The national number's length and the shortest prefix searched.
 const (
 	nationalDigits = 10
@@ -48,13 +51,13 @@ func PhoneQuery(raw string) (Phone, error) {
 	}
 	international := strings.HasPrefix(s, "+")
 	if international {
-		if strings.HasPrefix("+91", s) {
+		if len(s) <= len(indiaCode) && indiaCode[:len(s)] == s { // "+", "+9", "+91": the code typed so far
 			return Phone{}, refuse(CodePhoneQueryTooShort, fmt.Sprintf("phone: at least %d digits", minPhoneDigits))
 		}
-		if !strings.HasPrefix(s, "+91") {
+		if !strings.HasPrefix(s, indiaCode) {
 			return Phone{}, refuse(CodeInvalidFilter, "phone: an Indian number")
 		}
-		s = s[len("+91"):]
+		s = s[len(indiaCode):]
 	}
 	var b strings.Builder
 	for _, r := range s {
