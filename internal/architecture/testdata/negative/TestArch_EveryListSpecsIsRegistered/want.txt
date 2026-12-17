@@ -1,2 +1,5 @@
 internal/orders/ports/listspecs.go:unregistered
 internal/tasks/ports/http.go:ListSpecs-outside-listspecs.go
+internal/platform/ports/browse_spec.go:ListSpec-literal-outside-listspecs.go
+internal/platform/app/query/specs.go:ListSpec-literal-outside-listspecs.go
+cmd/api/lists.go:ListSpec-literal-outside-listspecs.go

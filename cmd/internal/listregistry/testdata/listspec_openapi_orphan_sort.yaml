@@ -1,0 +1,22 @@
+# An operation that offers a sort with no x-list-key: its enum would drift from any spec unchecked.
+openapi: 3.1.0
+info: { title: orphan sort fixture, version: '0' }
+paths:
+  /api/v1/demo/orphans:
+    get:
+      parameters:
+        - { $ref: '#/components/parameters/OrphanSort' }
+      responses:
+        '200': { description: ok }
+  /api/v1/demo/plain:
+    get:
+      parameters:
+        - { name: stage, in: query, schema: { type: string } }
+      responses:
+        '200': { description: ok }
+components:
+  parameters:
+    OrphanSort:
+      name: sort
+      in: query
+      schema: { type: string, enum: ['created:desc'] }

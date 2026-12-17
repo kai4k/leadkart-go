@@ -18,7 +18,8 @@ import (
 // exists; its `sort` query parameter's enum is the spec's sort values in order and its default the
 // first; the parameter's x-view-sorts is the spec's ViewSorts; the operation's x-list-key is the key;
 // every filter key is a query parameter of the operation. Each operation with an x-list-key has a
-// routed spec, and the document's x-web-only-lists is the web-only keys in order.
+// routed spec, an operation with a `sort` query parameter has an x-list-key, and the document's
+// x-web-only-lists is the web-only keys in order.
 func checkAgainstOpenAPI(t *testing.T, doc []byte, specs, webOnly []listquery.ListSpec) []string {
 	t.Helper()
 	var root map[string]any
@@ -36,6 +37,20 @@ func checkAgainstOpenAPI(t *testing.T, doc []byte, specs, webOnly []listquery.Li
 			m, _ = params[strings.TrimPrefix(ref, "#/components/parameters/")].(map[string]any)
 		}
 		return m
+	}
+	// queryParams are an operation's query parameters by name, its path item's included.
+	queryParams := func(item, op map[string]any) map[string]map[string]any {
+		query := map[string]map[string]any{}
+		for _, list := range []any{item["parameters"], op["parameters"]} {
+			ps, _ := list.([]any)
+			for _, p := range ps {
+				if m := resolve(p); m["in"] == "query" {
+					name, _ := m["name"].(string)
+					query[name] = m
+				}
+			}
+		}
+		return query
 	}
 	paths, _ := root["paths"].(map[string]any)
 	var out []string
@@ -55,16 +70,7 @@ func checkAgainstOpenAPI(t *testing.T, doc []byte, specs, webOnly []listquery.Li
 		if key, _ := op["x-list-key"].(string); key != s.Key {
 			out = append(out, fmt.Sprintf("%s: %s has x-list-key %q", s.Key, s.Route, key))
 		}
-		query := map[string]map[string]any{}
-		for _, list := range []any{item["parameters"], op["parameters"]} {
-			ps, _ := list.([]any)
-			for _, p := range ps {
-				if m := resolve(p); m["in"] == "query" {
-					name, _ := m["name"].(string)
-					query[name] = m
-				}
-			}
-		}
+		query := queryParams(item, op)
 		for _, f := range s.Filters {
 			if query[f] == nil {
 				out = append(out, fmt.Sprintf("%s: filter %q is not a query parameter of %s", s.Key, f, s.Route))
@@ -94,9 +100,16 @@ func checkAgainstOpenAPI(t *testing.T, doc []byte, specs, webOnly []listquery.Li
 	for _, path := range slices.Sorted(maps.Keys(paths)) {
 		item, _ := paths[path].(map[string]any)
 		for _, method := range slices.Sorted(maps.Keys(item)) {
-			op, _ := item[method].(map[string]any)
-			if key, ok := op["x-list-key"].(string); ok && !routed[strings.ToUpper(method)+" "+path] {
+			op, ok := item[method].(map[string]any)
+			if !ok {
+				continue // the path item's own parameters, summary, ...
+			}
+			key, keyed := op["x-list-key"].(string)
+			switch {
+			case keyed && !routed[strings.ToUpper(method)+" "+path]:
 				out = append(out, fmt.Sprintf("%s: %s %s carries x-list-key with no registered spec", key, strings.ToUpper(method), path))
+			case !keyed && queryParams(item, op)["sort"] != nil:
+				out = append(out, fmt.Sprintf("%s %s declares a sort parameter but no x-list-key: a list registers its spec and names its key", strings.ToUpper(method), path))
 			}
 		}
 	}
@@ -171,5 +184,19 @@ func TestListSpecs_MatchOpenAPISortEnums(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Review I-4: an operation that offers a sort but names no list key is a list outside the registry;
+// its enum could drift from any spec unchecked. An operation with no sort parameter is not a list here.
+func TestListSpecs_ASortParameterNeedsAListKey(t *testing.T) {
+	t.Parallel()
+	doc, err := os.ReadFile("testdata/listspec_openapi_orphan_sort.yaml")
+	if err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+	got := checkAgainstOpenAPI(t, doc, nil, nil)
+	if len(got) != 1 || !strings.Contains(got[0], "GET /api/v1/demo/orphans declares a sort parameter but no x-list-key") {
+		t.Fatalf("findings %q, want one naming GET /api/v1/demo/orphans", got)
 	}
 }

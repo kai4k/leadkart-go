@@ -1,0 +1,16 @@
+package tablehttp
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// A kernel builder constructs specs for the modules that call it from their ListSpecs: allowed by rule.
+func SummarySpec(key, route string) listquery.ListSpec {
+	return listquery.ListSpec{Key: key, Route: route}
+}
+
+func SummarySpecs(keys ...string) []listquery.ListSpec {
+	out := []listquery.ListSpec{}
+	for _, k := range keys {
+		out = append(out, SummarySpec(k, ""))
+	}
+	return out
+}

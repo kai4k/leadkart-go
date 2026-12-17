@@ -1,2 +1,8 @@
-# crm's ListSpecs is called by the registry
+# crm's and platform's ListSpecs are called by the registry
 internal/crm/ports/listspecs.go:unregistered
+internal/platform/ports/listspecs.go:unregistered
+# a module's own listspecs file, a kernel builder under internal/common and the registry may build specs
+internal/platform/ports/listspecs.go:ListSpec-literal-outside-listspecs.go
+internal/crm/ports/listspecs.go:ListSpec-literal-outside-listspecs.go
+internal/common/tablehttp/summary.go:ListSpec-literal-outside-listspecs.go
+cmd/internal/listregistry/registry.go:ListSpec-literal-outside-listspecs.go

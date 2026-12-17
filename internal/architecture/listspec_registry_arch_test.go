@@ -23,8 +23,12 @@ func TestArch_EveryListSpecsIsRegistered(t *testing.T) {
 }
 
 // checkEveryListSpecsIsRegistered reports "internal/<m>/ports/listspecs.go:unregistered" for a module
-// ports package that declares `func ListSpecs()` the registry never calls, and
-// "internal/<m>/ports/<file>:ListSpecs-outside-listspecs.go" for a ListSpecs declared elsewhere.
+// ports package that declares `func ListSpecs()` the registry never calls,
+// "internal/<m>/ports/<file>:ListSpecs-outside-listspecs.go" for a ListSpecs declared elsewhere, and
+// "<file>:ListSpec-literal-outside-listspecs.go" for a listquery.ListSpec built anywhere but a module's
+// ports/listspecs.go, a kernel package under internal/common (a builder the modules call from their
+// ListSpecs, by rule) or the registry file (the web-only lists): a spec kept elsewhere, a package var
+// say, never reaches the registry, so its keys and OpenAPI enum would go unchecked.
 func checkEveryListSpecsIsRegistered(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	declared := map[string]string{} // module -> its listspecs.go
@@ -44,6 +48,17 @@ func checkEveryListSpecsIsRegistered(t *testing.T, root, ext string) []finding {
 		}
 		declared[m[1]] = rel
 	})
+	for _, sub := range []string{"internal", "cmd"} {
+		walkSources(t, root, sub, ext, false, func(rel string, src []byte) {
+			if listSpecsFileRE.MatchString(rel) || strings.HasPrefix(rel, "internal/common/") || rel == listRegistryFile ||
+				!strings.Contains(string(src), "ListSpec") {
+				return
+			}
+			if f := parseSource(t, rel, src); f != nil && buildsListSpec(f) {
+				out = append(out, finding{key: rel + ":ListSpec-literal-outside-listspecs.go", msg: "a module builds its list specs only in ports/listspecs.go (or through a kernel builder it calls there): a spec kept elsewhere never reaches the registry"})
+			}
+		})
+	}
 	called := map[string]bool{}
 	walkSources(t, root, "cmd", ext, false, func(rel string, src []byte) {
 		if rel != listRegistryFile {
@@ -82,4 +97,35 @@ func declaresFunc(f *ast.File, name string) bool {
 		}
 	}
 	return false
+}
+
+// buildsListSpec reports a composite literal of listquery.ListSpec in f: the spec itself, or a slice,
+// array or map of them (whose elided elements are specs too).
+func buildsListSpec(f *ast.File) bool {
+	imports := importsByName(f)
+	isSpec := func(e ast.Expr) bool {
+		sel, ok := e.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "ListSpec" {
+			return false
+		}
+		id, ok := sel.X.(*ast.Ident)
+		return ok && imports[id.Name] == goModule+"internal/common/listquery"
+	}
+	found := false
+	ast.Inspect(f, func(n ast.Node) bool {
+		lit, ok := n.(*ast.CompositeLit)
+		if !ok || found {
+			return !found
+		}
+		switch typ := lit.Type.(type) {
+		case *ast.ArrayType:
+			found = isSpec(typ.Elt)
+		case *ast.MapType:
+			found = isSpec(typ.Value)
+		default:
+			found = isSpec(typ)
+		}
+		return !found
+	})
+	return found
 }
