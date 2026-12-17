@@ -62,6 +62,43 @@ func (q *Queries) GetLeadAccount(ctx context.Context, tenantID pgtype.UUID) (Get
 	return i, err
 }
 
+const getLeadAccountEntryByPurchase = `-- name: GetLeadAccountEntryByPurchase :one
+SELECT kind, amount_paisa, list_price_paisa, balance_after_paisa, allowance_used_after, at, code
+FROM   platform.lead_account_entries
+WHERE  tenant_id = $1 AND purchase_id = $2
+`
+
+type GetLeadAccountEntryByPurchaseParams struct {
+	TenantID   pgtype.UUID
+	PurchaseID pgtype.UUID
+}
+
+type GetLeadAccountEntryByPurchaseRow struct {
+	Kind               string
+	AmountPaisa        int64
+	ListPricePaisa     int64
+	BalanceAfterPaisa  int64
+	AllowanceUsedAfter int32
+	At                 pgtype.Timestamptz
+	Code               string
+}
+
+// The account's recorded answer for a purchase. A redelivered request repeats it, never recomputes it.
+func (q *Queries) GetLeadAccountEntryByPurchase(ctx context.Context, arg GetLeadAccountEntryByPurchaseParams) (GetLeadAccountEntryByPurchaseRow, error) {
+	row := q.db.QueryRow(ctx, getLeadAccountEntryByPurchase, arg.TenantID, arg.PurchaseID)
+	var i GetLeadAccountEntryByPurchaseRow
+	err := row.Scan(
+		&i.Kind,
+		&i.AmountPaisa,
+		&i.ListPricePaisa,
+		&i.BalanceAfterPaisa,
+		&i.AllowanceUsedAfter,
+		&i.At,
+		&i.Code,
+	)
+	return i, err
+}
+
 const getLeadAccountForUpdate = `-- name: GetLeadAccountForUpdate :one
 SELECT tenant_id, company_name, company_slug, balance_paisa, pricing_mode, allowance_total, allowance_used,
        ends_on, daily_cap, used_on, used_today, version, created_at, updated_at,

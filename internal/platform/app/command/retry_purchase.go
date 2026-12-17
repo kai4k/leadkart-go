@@ -59,7 +59,7 @@ func (h RetryPurchaseHandler) Handle(ctx context.Context, cmd RetryPurchaseComma
 			}
 			ev = integrationevents.LeadPurchaseRequestedV1{
 				PurchaseID: p.ID().String(), TenantIDClaim: tenant, PlatformLeadID: l.ID().String(),
-				MembershipID: p.MembershipID().String(), ListPricePaisa: p.ListPricePaisa(), ConfirmInCrm: p.ConfirmInCrm(),
+				RequestedByMembershipID: p.MembershipID().String(), ListPricePaisa: p.ListPricePaisa(), ConfirmInCrm: p.ConfirmInCrm(),
 				OccurredAtUTC: now.UTC(),
 			}
 			if a := p.AssignTo(); a != nil {

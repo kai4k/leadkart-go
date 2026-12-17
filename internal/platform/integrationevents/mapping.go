@@ -101,7 +101,7 @@ func FromDomainEvent(d any) (Event, error) {
 		}
 		return LeadPurchaseRequestedV1{
 			PurchaseID: e.PurchaseID.String(), TenantIDClaim: tid, PlatformLeadID: e.PlatformLeadID.String(),
-			MembershipID: e.MembershipID.String(), ListPricePaisa: e.ListPricePaisa, AssignToMembershipID: e.AssignTo, ConfirmInCrm: e.ConfirmInCrm,
+			RequestedByMembershipID: e.MembershipID.String(), ListPricePaisa: e.ListPricePaisa, AssignToMembershipID: e.AssignTo, ConfirmInCrm: e.ConfirmInCrm,
 			OccurredAtUTC: e.At.UTC(),
 		}, nil
 

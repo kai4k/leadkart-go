@@ -11,6 +11,9 @@ var ErrNotFound = errors.New("leadaccount: not found")
 // ErrExists reports that the company already has its account (a concurrent or replayed Add won); nothing is written.
 var ErrExists = errors.New("leadaccount: already exists")
 
+// ErrEntryNotFound reports that the account holds no ledger entry for the purchase: it has not answered it.
+var ErrEntryNotFound = errors.New("leadaccount: no ledger entry for this purchase")
+
 // ErrEntryExists reports that the account already holds a ledger entry for this purchase: it was answered before (charged or declined). It is
 // a replay, and nothing is written, the account row included.
 var ErrEntryExists = errors.New("leadaccount: ledger entry already recorded for this purchase")
@@ -23,6 +26,10 @@ type Repository interface {
 
 	// Add stores a company's first account and drains its events; [ErrExists] when it already has one.
 	Add(ctx context.Context, a *LeadAccount) error
+
+	// GetEntryByPurchase returns the account's recorded answer for a purchase, or [ErrEntryNotFound]. It is what a request delivered again
+	// repeats: the answer is final and never recomputed.
+	GetEntryByPurchase(ctx context.Context, tenantID TenantID, purchaseID string) (Entry, error)
 
 	// UpdateByID locks the company's account, runs updateFn and, on (true, nil), stores it, appends its
 	// pulled entries and drains its events. (false, nil) writes nothing; an error is returned as is and nothing is

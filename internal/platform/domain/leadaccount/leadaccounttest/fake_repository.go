@@ -105,3 +105,13 @@ func (r *FakeRepository) Snapshot() func() {
 	}
 	return func() { r.Store, r.Entries, r.DrainedEvents, r.seen = store, entries, events, seen }
 }
+
+// GetEntryByPurchase returns the recorded answer for a purchase, or [leadaccount.ErrEntryNotFound].
+func (r *FakeRepository) GetEntryByPurchase(_ context.Context, id leadaccount.TenantID, purchaseID string) (leadaccount.Entry, error) {
+	for _, e := range r.Entries {
+		if e.PurchaseID == purchaseID && e.TenantID == id {
+			return e, nil
+		}
+	}
+	return leadaccount.Entry{}, leadaccount.ErrEntryNotFound
+}

@@ -132,7 +132,7 @@ func TestChargeAccount_DeclinesWithCode(t *testing.T) {
 	}
 }
 
-func TestChargeAccount_ReplayIsANoOp(t *testing.T) {
+func TestChargeAccount_ReplayChargesOnceAndRepeatsTheAnswer(t *testing.T) {
 	t.Parallel()
 	f := newSaga(t)
 	tenant := platformlead.TenantID(ids.NewV7().String())
@@ -146,14 +146,21 @@ func TestChargeAccount_ReplayIsANoOp(t *testing.T) {
 		}
 	}
 	a, _ := f.accounts.GetByTenant(t.Context(), leadaccount.TenantID(tenant.String()))
-	if a.AllowanceUsed() != 1 || len(f.outbox.Events) != 1 {
-		t.Errorf("allowance used %d, events %d; want 1 and 1 (a redelivery charges and enqueues nothing)", a.AllowanceUsed(), len(f.outbox.Events))
+	charged := eventsOf[integrationevents.LeadPurchaseChargedV1](f)
+	if a.AllowanceUsed() != 1 || len(f.outbox.Events) != 3 || len(charged) != 3 {
+		t.Errorf("allowance used %d, events %d; want 1 and 3 (a redelivery charges nothing and repeats the recorded answer)", a.AllowanceUsed(), len(f.outbox.Events))
+	}
+	for _, c := range charged {
+		if c.PurchaseID != p.String() || c.PricingMode != "complimentary" || c.AmountPaisa != 0 || c.ListPricePaisa != 50000 {
+			t.Errorf("repeated answer = %+v, want the recorded one", c)
+		}
 	}
 }
 
-// Ruling 7: the account's answer is final, a refusal too. After a decline, staff raise the allowance and the same
-// request is delivered again: the purchase stays declined, nothing is charged, the allowance is as it was.
+// The account's answer is final, a refusal too (ruling 7 as corrected in fix wave 1). After a decline, staff raise the
+// allowance and the same request is delivered again: the purchase stays declined, nothing is charged, the allowance is as
 func TestChargeAccount_DeclineIsFinalEvenAfterTheAllowanceIsRaised(t *testing.T) {
+// it was, and the recorded decline is repeated so a lost answer heals.
 	t.Parallel()
 	f := newSaga(t)
 	tenant := platformlead.TenantID(ids.NewV7().String())
@@ -186,8 +193,8 @@ func TestChargeAccount_DeclineIsFinalEvenAfterTheAllowanceIsRaised(t *testing.T)
 	if a.AllowanceUsed() != 1 {
 		t.Errorf("allowance used = %d, want 1: the redelivery charged a purchase the account had declined", a.AllowanceUsed())
 	}
-	if len(f.outbox.Events) != 0 {
-		t.Errorf("the redelivery enqueued %d events, want none", len(f.outbox.Events))
+	if d := eventsOf[integrationevents.LeadPurchaseDeclinedV1](f); len(f.outbox.Events) != 1 || len(d) != 1 || d[0].Code != "allowance_exhausted" || d[0].PurchaseID != declined.String() {
+		t.Errorf("the redelivery enqueued %+v, want the recorded decline once", f.outbox.Events)
 	}
 	var declinedEntries int
 	for _, en := range f.accounts.Entries {

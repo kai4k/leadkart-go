@@ -110,3 +110,9 @@ AND    COALESCE(ends_on, sqlc.arg('no_end')::date) < sqlc.arg('ends_before')::da
 AND    (sqlc.narg('q_from')::text IS NULL OR (company_name_key >= sqlc.narg('q_from')::text AND company_name_key < sqlc.narg('q_to')::text))
 ORDER  BY company_name_key ASC, tenant_id ASC
 LIMIT  sqlc.arg('page_size');
+
+-- name: GetLeadAccountEntryByPurchase :one
+-- The account's recorded answer for a purchase. A redelivered request repeats it, never recomputes it.
+SELECT kind, amount_paisa, list_price_paisa, balance_after_paisa, allowance_used_after, at, code
+FROM   platform.lead_account_entries
+WHERE  tenant_id = $1 AND purchase_id = $2;

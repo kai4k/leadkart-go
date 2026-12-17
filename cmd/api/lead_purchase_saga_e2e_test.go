@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -26,27 +27,52 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	platformadapters "github.com/leadkart/leadkart-go/internal/platform/adapters"
 	platformcommand "github.com/leadkart/leadkart-go/internal/platform/app/command"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
 	platformsubscribers "github.com/leadkart/leadkart-go/internal/platform/ports/subscribers"
 )
 
-var leadPurchaseStacks sync.Map // *pgxpool.Pool -> struct{}
+var leadPurchaseStacks sync.Map // *pgxpool.Pool -> policyStack: the pool's pubsub and its one forwarder
 
 // leadMobileSeq gives every seeded lead its own mobile number.
 var leadMobileSeq atomic.Int64
 
 // startLeadPurchaseStack runs the production outbox forwarder and a router with the three steps of the lead purchase
-// saga, as cmd/worker wires them. It is started once per pool.
+// saga, as cmd/worker wires them.
 func startLeadPurchaseStack(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	if _, loaded := leadPurchaseStacks.LoadOrStore(pool, struct{}{}); loaded {
-		return
-	}
+	startLeadPurchaseSteps(t, pool)
+}
+
+// startLeadPurchaseSteps runs the pool's outbox forwarder (once) and a router with the named saga steps (every step when
+// none is named). An event whose step is not running is lost, as a lost answer is in production (the pubsub keeps nothing
+// for a handler that is not subscribed); starting the step later and sending the request again must heal it.
+func startLeadPurchaseSteps(t *testing.T, pool *pgxpool.Pool, steps ...string) {
+	t.Helper()
 	log := silentLogger()
 	tx := pg.NewTransactor(pool)
-	s := policyStack{pool: pool, pubsub: messaging.NewPubSub(watermill.NewSlogLogger(log)), tx: tx}
-	t.Cleanup(func() { _ = s.pubsub.Close() })
+	v, loaded := leadPurchaseStacks.Load(pool)
+	if !loaded {
+		s := policyStack{pool: pool, pubsub: messaging.NewPubSub(watermill.NewSlogLogger(log)), tx: tx}
+		t.Cleanup(func() { _ = s.pubsub.Close() })
+		v = s
+		leadPurchaseStacks.Store(pool, s)
+		forwarder, err := messaging.NewOutboxForwarder(pool, s.pubsub, watermill.NewSlogLogger(log))
+		if err != nil {
+			t.Fatalf("messaging.NewOutboxForwarder: %v", err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if err := forwarder.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				t.Logf("forwarder: %v", err)
+			}
+		}()
+		t.Cleanup(func() { cancel(); <-done; _ = forwarder.Close() })
+	}
+	s, _ := v.(policyStack)
 
 	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
 	leads := platformadapters.NewPlatformLeadRepository(pool, tx)
@@ -56,22 +82,12 @@ func startLeadPurchaseStack(t *testing.T, pool *pgxpool.Pool) {
 		platformcommand.NewConfirmPurchaseHandler(tx, leads, outbox, time.Now),
 		platformcommand.NewFailPurchaseHandler(leads, time.Now))
 	var handlers []cqrs.EventHandler
-	handlers = append(handlers, platformsubscribers.Handlers(nil, nil, saga)...)
-	s.runRouter(t, handlers)
-
-	forwarder, err := messaging.NewOutboxForwarder(pool, s.pubsub, watermill.NewSlogLogger(log))
-	if err != nil {
-		t.Fatalf("messaging.NewOutboxForwarder: %v", err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		if err := forwarder.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			t.Logf("forwarder: %v", err)
+	for _, h := range platformsubscribers.Handlers(nil, nil, saga) {
+		if len(steps) == 0 || slices.Contains(steps, h.HandlerName()) {
+			handlers = append(handlers, h)
 		}
-	}()
-	t.Cleanup(func() { cancel(); <-done; _ = forwarder.Close() })
+	}
+	s.runRouter(t, handlers)
 }
 
 // verifiedLead has staff create and verify a contact, and returns the new lead's id.
@@ -321,5 +337,121 @@ func TestE2E_Marketplace_TryAgainChargesOnce(t *testing.T) {
 	}
 	if r := f.id.authedJSON(t, http.MethodPost, path, b.AccessToken, nil); r.status != http.StatusConflict || decodeErrorCode(t, r.body) != platformports.ErrCodeNotPending {
 		t.Errorf("try again on a confirmed purchase: %d %s, want 409 not_pending", r.status, r.body)
+	}
+}
+
+func (f platformE2E) walletUsed(t *testing.T, b registeredTenant) int {
+	t.Helper()
+	w := f.id.authedJSON(t, http.MethodGet, "/api/v1/lead-wallet", b.AccessToken, nil)
+	var wallet platformports.LeadWalletResponse
+	if err := json.Unmarshal(w.body, &wallet); err != nil {
+		t.Fatalf("wallet %s: %v", w.body, err)
+	}
+	return wallet.AllowanceUsed
+}
+
+func (f platformE2E) tryAgain(t *testing.T, b registeredTenant, id string) {
+	t.Helper()
+	if r := f.id.authedJSON(t, http.MethodPost, "/api/v1/marketplace/purchases/"+id+"/retry", b.AccessToken, nil); r.status != http.StatusOK {
+		t.Fatalf("try again: %d %s", r.status, r.body)
+	}
+}
+
+const (
+	stepCharge  = platformsubscribers.HandlerChargeAccountOnPurchaseRequested
+	stepConfirm = platformsubscribers.HandlerConfirmPurchaseOnCharged
+	stepFail    = platformsubscribers.HandlerFailPurchaseOnDeclined
+)
+
+// C1, loss 1: the request never reached the account. Try again sends it; the purchase confirms, charged once.
+func TestE2E_Marketplace_LostRequestHealsByTryAgain(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseSteps(t, f.Pool, stepConfirm, stepFail) // nobody answers requests
+	op := f.mintPlatformOperatorToken(t)
+	lead := f.verifiedLead(t, op, "Lost Request Pharmacy")
+	b := f.buyerWithAllowance(t, "lostreq", 3)
+	id := createdID(t, f.requestPurchase(t, b, lead))
+	if st, dto := f.purchase(t, b, id); st != http.StatusOK || dto.State != "pending" {
+		t.Fatalf("purchase %d %+v, want pending", st, dto)
+	}
+
+	startLeadPurchaseSteps(t, f.Pool, stepCharge) // the account is back
+	f.tryAgain(t, b, id)
+	f.waitPurchase(t, b, id, "confirmed")
+	if used := f.walletUsed(t, b); used != 1 {
+		t.Errorf("allowance used %d, want 1", used)
+	}
+}
+
+// C1, loss 2: the account charged, but its answer never reached the lead. Try again makes the account repeat the recorded
+// answer: the lead confirms, and the company is charged once.
+func TestE2E_Marketplace_LostChargeAnswerHealsByTryAgain(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseSteps(t, f.Pool, stepCharge, stepFail) // nobody applies a charge
+	op := f.mintPlatformOperatorToken(t)
+	lead := f.verifiedLead(t, op, "Lost Charge Pharmacy")
+	b := f.buyerWithAllowance(t, "lostchg", 3)
+	id := createdID(t, f.requestPurchase(t, b, lead))
+	waitFor(t, "the account to charge", func() bool { return f.walletUsed(t, b) == 1 })
+	if st, dto := f.purchase(t, b, id); st != http.StatusOK || dto.State != "pending" {
+		t.Fatalf("purchase %d %+v, want pending while the answer is lost", st, dto)
+	}
+
+	startLeadPurchaseSteps(t, f.Pool, stepConfirm)
+	f.tryAgain(t, b, id)
+	f.waitPurchase(t, b, id, "confirmed")
+	if used := f.walletUsed(t, b); used != 1 {
+		t.Errorf("allowance used %d, want 1: the repeat must not charge again", used)
+	}
+}
+
+// C1, loss 3, and the decline end to end: two requests pass the precheck while the allowance covers one; the account
+// charges the first and declines the second; the decline's answer is lost. Try again repeats it: the second purchase fails,
+// the slot is released, and nothing more is charged, even after staff raise the allowance.
+func TestE2E_Marketplace_LostDeclineAnswerHealsByTryAgain(t *testing.T) {
+	f := newPlatformE2E(t)
+	op := f.mintPlatformOperatorToken(t)
+	first := f.verifiedLead(t, op, "Decline One Pharmacy")
+	second := f.verifiedLead(t, op, "Decline Two Pharmacy")
+	b := f.id.registerAndLogin(t, "lostdec")
+	b.AccessToken = f.mintBuyerToken(t, b)
+	f.seedAllowance(t, b.TenantID, 1)
+	// both requests are taken while the allowance is not yet used (the precheck passes), as two tabs would; the worker is
+	// not running yet, so both wait in the outbox
+	idA := createdID(t, f.requestPurchase(t, b, first))
+	idB := createdID(t, f.requestPurchase(t, b, second))
+
+	startLeadPurchaseSteps(t, f.Pool, stepCharge, stepConfirm) // nobody applies a decline
+	var won, lost string
+	waitFor(t, "one purchase to confirm", func() bool {
+		for _, id := range []string{idA, idB} {
+			if _, dto := f.purchase(t, b, id); dto.State == "confirmed" {
+				won = id
+			}
+		}
+		return won != ""
+	})
+	for _, id := range []string{idA, idB} {
+		if id != won {
+			lost = id
+		}
+	}
+	waitFor(t, "the account to answer both", func() bool {
+		_, errA := f.accounts.GetEntryByPurchase(t.Context(), leadaccount.TenantID(b.TenantID), idA)
+		_, errB := f.accounts.GetEntryByPurchase(t.Context(), leadaccount.TenantID(b.TenantID), idB)
+		return errA == nil && errB == nil
+	})
+	if st, dto := f.purchase(t, b, lost); st != http.StatusOK || dto.State != "pending" {
+		t.Fatalf("declined purchase %d %+v, want pending while the decline is lost", st, dto)
+	}
+
+	startLeadPurchaseSteps(t, f.Pool, stepFail)
+	f.tryAgain(t, b, lost)
+	dto := f.waitPurchase(t, b, lost, "failed")
+	if dto.FailureCode != "allowance_exhausted" {
+		t.Errorf("failure code %q, want allowance_exhausted", dto.FailureCode)
+	}
+	if used := f.walletUsed(t, b); used != 1 {
+		t.Errorf("allowance used %d, want 1", used)
 	}
 }

@@ -228,3 +228,32 @@ func uuidOrNull(s string) pgtype.UUID {
 func toInt32(n int) int32 {
 	return int32(n) //nolint:gosec // G115: a purchase counter, far below the column's range
 }
+
+// GetEntryByPurchase returns the account's recorded answer for a purchase, or [leadaccount.ErrEntryNotFound].
+func (r *LeadAccountRepository) GetEntryByPurchase(ctx context.Context, id leadaccount.TenantID, purchaseID string) (leadaccount.Entry, error) {
+	tid, err := uuid.Parse(id.String())
+	if err != nil {
+		return leadaccount.Entry{}, fmt.Errorf("lead account repo: parse tenant id: %w", err)
+	}
+	pid, err := uuid.Parse(purchaseID)
+	if err != nil {
+		return leadaccount.Entry{}, fmt.Errorf("lead account repo: parse purchase id: %w", err)
+	}
+	var out leadaccount.Entry
+	err = r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		row, err := r.q.WithTx(tx).GetLeadAccountEntryByPurchase(ctx, db.GetLeadAccountEntryByPurchaseParams{TenantID: pgconv.PgUUID(tid), PurchaseID: pgconv.PgUUID(pid)})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return leadaccount.ErrEntryNotFound
+			}
+			return fmt.Errorf("lead account repo: get entry: %w", err)
+		}
+		out = leadaccount.Entry{
+			TenantID: id, Kind: leadaccount.EntryKind(row.Kind), PurchaseID: purchaseID, AmountPaisa: row.AmountPaisa,
+			ListPricePaisa: row.ListPricePaisa, BalanceAfterPaisa: row.BalanceAfterPaisa, AllowanceUsedAfter: int(row.AllowanceUsedAfter),
+			At: row.At.Time, Code: row.Code,
+		}
+		return nil
+	})
+	return out, err
+}

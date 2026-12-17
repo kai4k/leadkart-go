@@ -13,14 +13,14 @@ import (
 // LeadPurchaseRequestedV1 signals a company took a slot on a lead and asks its account to pay. ListPricePaisa is the
 // price at the moment of the request; the account decides what is charged (a free allowance charges 0).
 type LeadPurchaseRequestedV1 struct {
-	PurchaseID           string    `json:"purchase_id"`
-	TenantIDClaim        uuid.UUID `json:"tenant_id"`
-	PlatformLeadID       string    `json:"platform_lead_id"`
-	MembershipID         string    `json:"membership_id"`
-	ListPricePaisa       int64     `json:"list_price_paisa"`
-	AssignToMembershipID string    `json:"assign_to_membership_id,omitzero"`
-	ConfirmInCrm         bool      `json:"confirm_in_crm,omitzero"`
-	OccurredAtUTC        time.Time `json:"occurred_at_utc"`
+	PurchaseID              string    `json:"purchase_id"`
+	TenantIDClaim           uuid.UUID `json:"tenant_id"`
+	PlatformLeadID          string    `json:"platform_lead_id"`
+	RequestedByMembershipID string    `json:"requested_by_membership_id"`
+	ListPricePaisa          int64     `json:"list_price_paisa"`
+	AssignToMembershipID    string    `json:"assign_to_membership_id,omitzero"`
+	ConfirmInCrm            bool      `json:"confirm_in_crm,omitzero"`
+	OccurredAtUTC           time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the wire alias.
@@ -40,7 +40,13 @@ type LeadPurchaseChargedV1 struct {
 	PlatformLeadID string    `json:"platform_lead_id"`
 	PricingMode    string    `json:"pricing_mode"`
 	AmountPaisa    int64     `json:"amount_paisa"`
-	OccurredAtUTC  time.Time `json:"occurred_at_utc"`
+	ListPricePaisa int64     `json:"list_price_paisa"`
+	// AllowanceTotal and AllowanceLeft are absent for an unlimited allowance, and on an answer repeated from the ledger
+	// (the entry records what was charged, not the entitlement as it was).
+	AllowanceTotal  *int      `json:"allowance_total,omitzero"`
+	AllowanceLeft   *int      `json:"allowance_left,omitzero"`
+	DailyCapReached bool      `json:"daily_cap_reached,omitzero"`
+	OccurredAtUTC   time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the wire alias.
@@ -97,6 +103,7 @@ type LeadListingChangedV1 struct {
 
 	PlatformLeadID string    `json:"platform_lead_id"`
 	What           string    `json:"what"`
+	ByMembershipID string    `json:"by_membership_id,omitzero"`
 	Reason         string    `json:"reason,omitzero"`
 	OccurredAtUTC  time.Time `json:"occurred_at_utc"`
 }

@@ -20,7 +20,7 @@ once; the same answer again is a no-op), so a late delivery cannot leave wrong s
 
 The account's answer is final, a refusal too. The ledger (`platform.lead_account_entries`) holds one entry per purchase
 (`UNIQUE (purchase_id)`): `complimentary_use` or `charge`, or `declined` with the refusal's `code` and
-amount 0. A request delivered again changes nothing and enqueues nothing, even if staff have raised the allowance since.
+amount 0. A request delivered again changes nothing (even if staff have raised the allowance since) and repeats the recorded answer, read from the entry and never recomputed.
 
 ## Reading the state
 
@@ -54,17 +54,17 @@ FROM   platform.lead_account_entries WHERE purchase_id = '<purchase id>';
      the dead-letter replay for this handler: it is not replay-safe.
    - If there is none, the request event never published or the worker is down. Check the worker and the outbox, then send
      the request again.
-2. **Pending, a charge entry.** The confirm did not run. Find the dead letter `ConfirmPurchaseOnCharged` and replay it
-   (replay-safe). If there is no dead letter the worker was down; restart it and the event is delivered.
-3. **Pending, `declined` entry.** Same as 2 with `FailPurchaseOnDeclined`.
+2. **Pending, a charge entry.** The confirm did not run. Press Try again (below): the account repeats the recorded charge
+   and the lead confirms. Replaying the dead letter of `ConfirmPurchaseOnCharged` (replay-safe) does the same.
+3. **Pending, `declined` entry.** Same as 2: Try again repeats the recorded decline and the lead fails the purchase.
 
 ### Sending the request again ("Try again")
 
 `POST /api/v1/marketplace/purchases/{purchaseId}/retry` (the buyer, with `marketplace.leads.purchase`) re-sends the
 purchase's request event by its id. It takes no new slot and charges nothing by itself. The account answers a purchase once:
-if it had already answered, the second delivery changes and enqueues nothing (so a lost *answer* needs the replay in 2 or 3,
-not another retry); if it had not, this is the answer. It is safe to press twice. A purchase already confirmed or failed is
-`409 not_pending`. Retry does not restart the stall clock: the purchase reads `stalled` until it settles.
+if it had already answered, it changes nothing and repeats the recorded answer (so a lost request, a lost charge answer and a
+lost decline answer all heal the same way); if it had not, this is the answer. It is safe to press twice. A purchase already
+confirmed or failed is `409 not_pending`. Retry does not restart the stall clock: the purchase reads `stalled` until it settles.
 
 ## Dead letters of the confirm and the fail
 
