@@ -148,6 +148,12 @@ columns of the Check query below).
     cancelled after the goods left, the company records the return (credit note) and nothing is replayed. If it is
     still `dispatched`, replay it once the cause is fixed: a redelivery to an order already delivered or later is a
     no-op that writes nothing, so it moves only an order still dispatched. Tell the company's order manager.
+  - `crm.subscribers.ReminderLeadOwner` (sets the lead's owner on that lead's pending reminders for the follow-ups
+    worklist; check
+    `SELECT r.id, r.lead_owner_membership_id, l.assignee_membership_id FROM crm.reminders r JOIN crm.crm_leads l ON l.tenant_id = r.tenant_id AND l.id = r.lead_id WHERE r.tenant_id = '<tenant>' AND r.lead_id = '<lead_id>' AND r.state = 'pending';`):
+    a dead-lettered `lead_assigned` leaves that lead's reminders hidden from the owner (they read as the old owner's)
+    until the handler runs again; nothing else repairs the column before the lead's next owner change. The handler is
+    replay-safe (it writes the lead's current owner, so a late or repeated delivery writes the same value): replay it.
   - `orders.subscribers.CancelCompensation` (a cancelled order's invoice is still owed in the books; check
     `SELECT id FROM orders.credit_notes WHERE tenant_id = '<tenant>' AND invoice_id = '<invoice_id>';` and
     `SELECT 1 FROM orders.order_cancel_settlements WHERE tenant_id = '<tenant>' AND order_id = '<order_id>';`): replay
