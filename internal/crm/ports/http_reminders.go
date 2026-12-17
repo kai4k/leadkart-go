@@ -69,6 +69,9 @@ func handleCreateReminder(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, command.ErrLeadNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
 			return
+		case errors.Is(err, command.ErrLeadTerminal):
+			httpanswer.WriteProblem(w, http.StatusConflict, errCodeLeadTerminal, "a lost lead takes no reminder")
+			return
 		case errors.Is(err, textlimit.ErrInvalid):
 			writeTooLong(w, err)
 			return

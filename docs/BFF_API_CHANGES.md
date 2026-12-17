@@ -1494,6 +1494,7 @@ The framework every list adopts in the W3 module rollouts; no list changes its w
 | One page of a list | The reads of one page see one snapshot: a lead reassigned while the page loads is neither listed twice nor missed. | None. |
 | A due notice (the bell) | Names the kind (`Callback`, `Reorder follow-up`, `Follow-up`) and the time in the company's own hours, offset named: "Callback due 18 Dec, 15:00 (UTC+05:30)." Event `crm.reminder_due.v1` gains the optional `type`. | Show the body as it comes. |
 | Notices | One notice per recipient and source, kept by a unique index, not by a 5-minute window: an event delivered again a day later raises nothing. A source that legitimately repeats an id (a lead assigned to the same member again, a work item assigned or overdue again, a cheque that bounces again) keeps the window. A person who is globally suspended or switched off is told nothing, whatever their membership says. | None. |
+| `POST /crm/leads/{leadId}/reminders` | A lost lead takes no reminder: **409 `lead_terminal`** (a converted lead still does). The call-logged callback does the same quietly: nothing is created. | Hide "Add reminder" on a lost lead; show the 409 as "This lead was lost." |
 | Contract text | `product_range` and `dosage_form` match ALL the values named (the earlier "OR" sentence was wrong); `ListQueryRefused` lists every refusal code the grammar can give. | None. |
 
 ## 5. Not decided yet (do not build around these)

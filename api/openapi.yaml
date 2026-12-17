@@ -9231,7 +9231,11 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/TenantNotActive' }
+        '409':
+          description: "`lead_terminal` — the lead is lost: a lost lead takes no reminder (a converted lead does); or `tenant_not_active` — the company is suspended"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422':
           description: "`invalid_due_at` — due_at missing or invalid; `notes_too_long` — notes over 2000 characters (it used to be reported as `invalid_due_at`); `notes_invalid_characters` — the notes hold the NUL character (U+0000)"
           content:

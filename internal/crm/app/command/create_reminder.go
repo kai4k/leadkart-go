@@ -145,6 +145,9 @@ func (h CreateReminderHandler) Handle(ctx context.Context, cmd CreateReminderCom
 			if !leadInScope(l, cmd.OnlyAssignedTo) {
 				return false, crmlead.ErrNotFound
 			}
+			if l.Stage() == crmlead.StageLost {
+				return false, crmlead.ErrTerminal // losing a lead ends its follow-ups for good; a converted lead keeps its own
+			}
 			return false, nil // a guard, nothing to persist
 		}); err != nil {
 			return err
@@ -174,6 +177,8 @@ func (h CreateReminderHandler) Handle(ctx context.Context, cmd CreateReminderCom
 	switch {
 	case errors.Is(err, crmlead.ErrNotFound):
 		return CreateReminderResult{}, ErrLeadNotFound
+	case errors.Is(err, crmlead.ErrTerminal):
+		return CreateReminderResult{}, ErrLeadTerminal
 	case errors.Is(err, reminder.ErrAlreadyExists):
 		// For mature-lead the scheduler can probe the existing row;
 		// for callback the subscriber needs neither — the partial

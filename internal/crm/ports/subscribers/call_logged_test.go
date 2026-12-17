@@ -161,3 +161,31 @@ func TestCallbackReminderCreator_DuplicateBrokerDelivery_Ack(t *testing.T) {
 		t.Fatalf("want 1 reminder after replay, got %d", len(reminders.ByID))
 	}
 }
+
+// F3: a call logged before the lead was lost reaches the subscriber after: the event is acknowledged and no
+// reminder is made (losing a lead ends its follow-ups for good).
+func TestCallbackReminderCreator_ALostLeadIsAcknowledgedAndGetsNothing(t *testing.T) {
+	t.Parallel()
+	leads := crmleadtest.NewFakeRepository()
+	reminders := remindertest.NewFakeRepository()
+	tid := uuid.New()
+	leadID := seedLeadForCallback(t, leads, tenant.ID(tid.String()))
+	if err := leads.UpdateByID(t.Context(), tenant.ID(tid.String()), leadID, func(l *crmlead.CrmLead) (bool, error) {
+		return true, l.Lose(uuid.NewString(), "gone", pinnedSubNow())
+	}); err != nil {
+		t.Fatalf("lose: %v", err)
+	}
+	create := command.NewCreateReminderHandler(leads, reminders, crmleadtest.InlineTenantUoW{}, pinnedSubNow,
+		func() reminder.ID { return reminder.ID(ids.NewV7().String()) })
+	h := subscribers.NewCallbackReminderCreator(create)
+	err := h.Handle(t.Context(), &integrationevents.CrmCallLoggedV1{
+		CallID: uuid.New(), LeadID: uuid.MustParse(leadID.String()), TenantIDClaim: tid, Outcome: "no_answer",
+		LoggedByMembershipID: uuid.New(), CallbackWindowStartAt: pinnedSubNow().Add(time.Hour), OccurredAtUTC: pinnedSubNow(),
+	})
+	if err != nil {
+		t.Fatalf("a lost lead must be acknowledged, got %v", err)
+	}
+	if len(reminders.ByID) != 0 {
+		t.Fatalf("a lost lead got %d reminders", len(reminders.ByID))
+	}
+}
