@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
@@ -100,5 +101,19 @@ func TestFixWave_ReminderMoveTrailCustodyReadAndStageFilter(t *testing.T) {
 		if err != nil || n != wantN {
 			t.Errorf("stages %v: %d leads, %v; want %d", want, n, err, wantN)
 		}
+	}
+}
+
+// A scope that resolves to nobody answers an empty page and runs no statement: the repository here holds no pool
+// and no transactor, so any statement (or any transaction) would be a nil dereference.
+func TestListFollowUps_ScopeOfNobodyRunsNoStatement(t *testing.T) {
+	reminders := adapters.NewReminderRepository(nil, nil)
+	tid := tenant.ID(ids.NewV7().String())
+	for _, dir := range []listquery.Dir{listquery.Asc, listquery.Desc} {
+		page, err := reminders.ListFollowUps(withTenantCtxFromString(t.Context(), tid.String()), tid,
+			reminder.FollowUpFilter{LeadScope: []string{}}, listquery.Sort{Key: "due", Dir: dir}, pagination.Cursor{}, 50)
+		require.NoError(t, err)
+		require.Empty(t, page.Items)
+		require.False(t, page.HasMore)
 	}
 }

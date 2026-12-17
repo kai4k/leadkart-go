@@ -26,12 +26,36 @@ var _ query.FollowUpLister = (*ReminderRepository)(nil)
 
 // followUpArgs is every parameter a follow-ups statement takes; its field names are the sqlc Params'
 // (follow_up_args_gen.go copies them into each statement's own struct).
+// leadArm is which lead group an arm of the read covers: every lead (no scope), the leads of named members, or the pool.
+type leadArm int
+
+const (
+	allLeads leadArm = iota
+	memberLeads
+	poolLeads
+)
+
+// leadArms splits a lead scope into the arms read on their own: the members' leads (one read, by lead) and the pool
+// (one read, in due order); no scope is one arm over every lead.
+func leadArms(scope []string) []leadArm {
+	if scope == nil {
+		return []leadArm{allLeads}
+	}
+	var arms []leadArm
+	if slices.ContainsFunc(scope, func(s string) bool { return s != crmlead.UnassignedPool }) {
+		arms = append(arms, memberLeads)
+	}
+	if slices.Contains(scope, crmlead.UnassignedPool) {
+		arms = append(arms, poolLeads)
+	}
+	return arms
+}
+
 type followUpArgs struct {
 	TenantID       pgtype.UUID
-	Owner, Mine    pgtype.UUID // invalid = off
-	LeadAssignees  []pgtype.UUID
-	LeadUnassigned bool
-	scoped         bool // the caller has a lead scope: the statement that starts from the scope's leads
+	Owner, Mine    pgtype.UUID   // invalid = off
+	LeadAssignees  []pgtype.UUID // the members whose leads this arm reads (the members arm)
+	arm            leadArm
 	Types          []string
 	LeadIds        []pgtype.UUID //nolint:revive // the name of the sqlc Params field (follow_up_args_gen.go copies by name)
 	DueFrom, DueTo pgtype.Timestamptz
@@ -42,9 +66,7 @@ type followUpArgs struct {
 
 func newFollowUpArgs(tid pgtype.UUID, f reminder.FollowUpFilter, limit int32) followUpArgs {
 	a := followUpArgs{
-		TenantID: tid, Mine: uuidParamOpt(f.Mine), LeadAssignees: uuidArrayOpt(f.LeadScope),
-		scoped:         f.LeadScope != nil,
-		LeadUnassigned: slices.Contains(f.LeadScope, crmlead.UnassignedPool), LeadIds: uuidArrayOpt(f.LeadIDs),
+		TenantID: tid, Mine: uuidParamOpt(f.Mine), LeadIds: uuidArrayOpt(f.LeadIDs),
 		DueFrom: pgconv.PgTimestampPtr(f.DueFrom), DueTo: pgconv.PgTimestampPtr(f.DueTo), PageSize: limit,
 	}
 	if f.Types != nil {
@@ -77,29 +99,42 @@ func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.
 	}
 	limit := int32(clamped) + 1 //nolint:gosec // clamped ≤ 200 by ClampPageSize; +1 is the peek-one-extra row of ADR 0038
 	desc := sort.Desc()
-	units := f.Owners
-	if len(units) == 0 {
-		units = []string{""}
+	arms := leadArms(f.LeadScope)
+	if len(arms) == 0 {
+		return pagination.Page[*reminder.Reminder]{Items: []*reminder.Reminder{}}, nil // a scope of nobody: an empty page, no statement
 	}
+	owners := f.Owners
+	if len(owners) == 0 {
+		owners = []string{""}
+	}
+	var members []string
+	for _, s := range f.LeadScope {
+		if s != crmlead.UnassignedPool {
+			members = append(members, s)
+		}
+	}
+	units := len(owners) * len(arms)
 	var rows []db.CrmReminder
 	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		for _, owner := range units {
-			a := newFollowUpArgs(pgconv.PgUUID(tid), f, limit)
-			a.Owner = uuidParamOpt(owner)
-			a.bind(desc, c)
-			got, err := listFollowUpsBy(ctx, q, sort, a)
-			if err != nil {
-				return fmt.Errorf("crm reminder repo: list follow-ups: %w", err)
+		for _, owner := range owners {
+			for _, arm := range arms {
+				a := newFollowUpArgs(pgconv.PgUUID(tid), f, limit)
+				a.Owner, a.arm, a.LeadAssignees = uuidParamOpt(owner), arm, uuidArrayOpt(members)
+				a.bind(desc, c)
+				got, err := listFollowUpsBy(ctx, q, sort, a)
+				if err != nil {
+					return fmt.Errorf("crm reminder repo: list follow-ups: %w", err)
+				}
+				rows = append(rows, got...)
 			}
-			rows = append(rows, got...)
 		}
 		return nil
 	})
 	if err != nil {
 		return pagination.Page[*reminder.Reminder]{}, err
 	}
-	if len(units) > 1 {
+	if units > 1 {
 		slices.SortStableFunc(rows, func(x, y db.CrmReminder) int {
 			c := x.DueAt.Time.Compare(y.DueAt.Time)
 			if c == 0 {
@@ -134,30 +169,32 @@ func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.
 	return pagination.Page[*reminder.Reminder]{Items: items, HasMore: hasMore, NextCursor: next}, nil
 }
 
-// listFollowUpsBy runs the statement of the sort: a map of the offered sorts to their statements is the config.
+// listFollowUpsBy runs the statement of the sort and the lead group of the arm: a map of the offered sorts to
+// their statements is the config.
 func listFollowUpsBy(ctx context.Context, q *db.Queries, sort listquery.Sort, a followUpArgs) ([]db.CrmReminder, error) {
-	if a.scoped {
-		switch sort.String() {
-		case "due:asc":
-			rows, err := q.ListScopedFollowUpsByDueAsc(ctx, a.forListScopedFollowUpsByDueAsc())
-			out := make([]db.CrmReminder, len(rows)) // a fenced statement's row type is the table's columns under its own name
-			for i, r := range rows {
-				out[i] = db.CrmReminder(r)
-			}
-			return out, err
-		case "due:desc":
-			rows, err := q.ListScopedFollowUpsByDueDesc(ctx, a.forListScopedFollowUpsByDueDesc())
-			out := make([]db.CrmReminder, len(rows))
-			for i, r := range rows {
-				out[i] = db.CrmReminder(r)
-			}
-			return out, err
+	key := sort.String()
+	switch {
+	case a.arm == memberLeads && key == "due:asc":
+		rows, err := q.ListScopedFollowUpsByDueAsc(ctx, a.forListScopedFollowUpsByDueAsc())
+		out := make([]db.CrmReminder, len(rows)) // a fenced statement's row type is the table's columns under its own name
+		for i, r := range rows {
+			out[i] = db.CrmReminder(r)
 		}
-	}
-	switch sort.String() {
-	case "due:asc":
+		return out, err
+	case a.arm == memberLeads && key == "due:desc":
+		rows, err := q.ListScopedFollowUpsByDueDesc(ctx, a.forListScopedFollowUpsByDueDesc())
+		out := make([]db.CrmReminder, len(rows))
+		for i, r := range rows {
+			out[i] = db.CrmReminder(r)
+		}
+		return out, err
+	case a.arm == poolLeads && key == "due:asc":
+		return q.ListPoolFollowUpsByDueAsc(ctx, a.forListPoolFollowUpsByDueAsc())
+	case a.arm == poolLeads && key == "due:desc":
+		return q.ListPoolFollowUpsByDueDesc(ctx, a.forListPoolFollowUpsByDueDesc())
+	case a.arm == allLeads && key == "due:asc":
 		return q.ListFollowUpsByDueAsc(ctx, a.forListFollowUpsByDueAsc())
-	case "due:desc":
+	case a.arm == allLeads && key == "due:desc":
 		return q.ListFollowUpsByDueDesc(ctx, a.forListFollowUpsByDueDesc())
 	}
 	return nil, fmt.Errorf("crm follow-ups: sort %q is not served", sort)

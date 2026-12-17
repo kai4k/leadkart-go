@@ -129,7 +129,7 @@ func TestFollowUps_PlansReadTheirIndex(t *testing.T) {
 
 	named := func(desc bool, over map[string]any) map[string]any {
 		out := map[string]any{
-			"tenant_id": tenantID, "lead_unassigned": false, "page_size": 51,
+			"tenant_id": tenantID, "page_size": 51,
 			"cursor_time": pagination.FirstPageTime(desc), "cursor_id": uuid.Nil,
 		}
 		if desc {
@@ -169,24 +169,25 @@ func TestFollowUps_PlansReadTheirIndex(t *testing.T) {
 		name string
 		desc bool
 	}{{"ListScopedFollowUpsByDueAsc", false}, {"ListScopedFollowUpsByDueDesc", true}} {
-		// a rep reads its leads (assignee index), then their reminders by lead (lead index); with the pool (a tenth of the
-		// company here) the planner reads the company's pending set once and joins the pool's leads to it; a scope with no
-		// leads reads no reminder
-		for _, c := range []struct {
-			name    string
-			over    map[string]any
-			indexes []string
-		}{
-			{"a rep", map[string]any{"lead_assignees": []uuid.UUID{rep}}, []string{"idx_crm_leads_tenant_assignee", "idx_crm_reminders_tenant_lead_due"}},
-			{"a rep and the pool", map[string]any{"lead_assignees": []uuid.UUID{rep}, "lead_unassigned": true}, []string{"idx_crm_leads_tenant_assignee", "idx_crm_reminders_pending_assignee_due"}},
-			{"a rep with nobody", map[string]any{"lead_assignees": []uuid.UUID{}}, []string{"idx_crm_leads_tenant_gstin_key", "idx_crm_reminders_tenant_lead_due"}},
-		} {
-			rows = append(rows, pgtest.SortGateRow{
-				Name: st.name + " " + c.name, Statement: pgtest.ShippedStatement(t, "sql/crm_follow_ups.sql", st.name),
-				Named: named(st.desc, c.over), Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
-				WantIndexes: c.indexes, WantSorts: 1, SortBound: "the pending reminders of the scope's leads",
-			})
-		}
+		// a rep reads its leads (assignee index), then their reminders by lead (lead index). A scope that resolves to nobody
+		// has no row: the adapter answers an empty page without a statement (TestListFollowUps_ScopeOfNobodyRunsNoStatement).
+		rows = append(rows, pgtest.SortGateRow{
+			Name: st.name + " a rep", Statement: pgtest.ShippedStatement(t, "sql/crm_follow_ups.sql", st.name),
+			Named: named(st.desc, map[string]any{"lead_assignees": []uuid.UUID{rep}}), Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
+			WantIndexes: []string{"idx_crm_leads_tenant_assignee", "idx_crm_reminders_tenant_lead_due"}, WantSorts: 1, SortBound: "the pending reminders of the scope's leads",
+		})
+	}
+	// the pool is its own arm: the company's pending reminders walked in due order, each kept when its lead is in the pool
+	for _, st := range []struct {
+		name string
+		desc bool
+	}{{"ListPoolFollowUpsByDueAsc", false}, {"ListPoolFollowUpsByDueDesc", true}} {
+		rows = append(rows, pgtest.SortGateRow{
+			Name: st.name, Statement: pgtest.ShippedStatement(t, "sql/crm_follow_ups.sql", st.name),
+			Named: named(st.desc, nil), Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
+			// a nested loop: each reminder of the due-order walk probes its lead by key, no hash join over the company's pending set
+			WantIndexes: []string{"crm_leads_pkey", "idx_crm_reminders_tenant_pending_due"},
+		})
 	}
 	pgtest.SortGate(t, sharedPG.Pool(), rows)
 	// an owner's reminders: that owner's own index range, however the planner prices the owner (it may read the range and
