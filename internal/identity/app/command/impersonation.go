@@ -51,6 +51,9 @@ type CreateImpersonationSessionCommand struct {
 	// OperatorIsSuperUser is the operator's own is_super_user claim: the session token is
 	// downgraded, so the flag rides in its act claim and in the session events (ADR 0087).
 	OperatorIsSuperUser bool
+	// OperatorStepUpAt is the operator token's last step-up (zero: none): starting a session needs
+	// one in the last [mfa.StepUpFreshFor] when the gate asks the operator ([StepUpGate]).
+	OperatorStepUpAt time.Time
 }
 
 // CreateImpersonationSessionResult is the wire-friendly outcome.
@@ -98,6 +101,9 @@ type CreateImpersonationSessionHandler struct {
 	tenants tenant.Repository
 	issuer  *jwt.Issuer
 	now     func() time.Time
+	// stepUp asks the operator for a recent step-up before a session starts (zero: asks nobody, the
+	// unit tests of the session itself).
+	stepUp StepUpGate
 }
 
 // NewCreateImpersonationSessionHandler wires the handler. uow and events write the session's start
@@ -121,6 +127,16 @@ func NewCreateImpersonationSessionHandler(
 		panic("command: NewCreateImpersonationSessionHandler now required")
 	}
 	return CreateImpersonationSessionHandler{store: store, uow: uow, events: events, tenants: tenants, issuer: issuer, now: now}
+}
+
+// WithStepUp returns the handler asking operators for a step-up through g (staff two-step sign-in,
+// spec call 9: a session starts only within [mfa.StepUpFreshFor] of a step-up when g asks).
+func (h CreateImpersonationSessionHandler) WithStepUp(g StepUpGate) CreateImpersonationSessionHandler {
+	if g.Factors == nil {
+		panic("command: WithStepUp factors required")
+	}
+	h.stepUp = g
+	return h
 }
 
 // Handle constructs + persists the session AND mints the scoped JWT.
@@ -183,6 +199,11 @@ func (h CreateImpersonationSessionHandler) Handle(ctx context.Context, cmd Creat
 	// kept with the session: an end the process notices itself (expiry, stamp, sign-in elsewhere) has no
 	// request carrying the flag, and its end event still names the Super Admin (review AUD N-2)
 	sess = sess.WithOperatorSuperUser(cmd.OperatorIsSuperUser)
+	// The step-up is asked last, once the request itself is sound: a target that is gone, the
+	// platform tenant, an inactive company or a bad reason never asks for a code.
+	if err := h.stepUp.refuses(ctx, cmd.OperatorID, cmd.OperatorStepUpAt, now); err != nil {
+		return CreateImpersonationSessionResult{}, err
+	}
 	// Synthetic membership_id — deterministic from session_id. The
 	// handlers that look up Membership rows by this ID will get
 	// ErrNotFound (synthetic, not in DB); they fall back to JWT

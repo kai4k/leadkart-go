@@ -75,6 +75,7 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0085 | The composition root binds queries; no bridge runs a command (ADR 0086); the repository grammar and its named exceptions | Accepted |
 | 0086 | Cross-module work is a saga: dispatch, goods receipt and the debit-note return are saved Pending, then confirmed or failed by events; no cross-module transaction (supersedes 0072; reverses D1) | Accepted |
 | 0087 | Every write is audited at the edge: one row per mutating request (refusals and anonymous writes included), an operator's foreign-scope write is that one `platform.scope.write` row, post-response with an alerted failure counter; the Import inbox records its last editor (amends 0076 P4 and A1) | Accepted |
+| 0088 | Staff two-step sign-in: one TOTP factor per person (sealed, recovery codes as HMACs), asked after the password and before the company choice, enrolment forced for staff in `required`; step-up (5 min impersonation, 8 h every request into another company); wrong codes signed in are 403; support reset; no replay capture | Accepted |
 
 Companion to 0068 and 0069 (not an ADR): [every API change the web BFF must handle](../BFF_API_CHANGES.md).
 

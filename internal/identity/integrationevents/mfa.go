@@ -35,10 +35,13 @@ func (e MfaEnrolledV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 type MfaRecoveryCodeUsedV1 struct {
 	platformMarker
 
-	PersonID      uuid.UUID `json:"person_id"`
-	FactorID      uuid.UUID `json:"factor_id"`
-	CodesLeft     int       `json:"codes_left"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+	PersonID  uuid.UUID `json:"person_id"`
+	FactorID  uuid.UUID `json:"factor_id"`
+	CodesLeft int       `json:"codes_left"`
+	// NotifyTenantID and NotifyMembershipID name the inbox told: the login the code was given on.
+	NotifyTenantID     string    `json:"notify_tenant_id,omitempty"`
+	NotifyMembershipID string    `json:"notify_membership_id,omitempty"`
+	OccurredAtUTC      time.Time `json:"occurred_at_utc"`
 }
 
 // Topic implements [Event].
@@ -47,10 +50,55 @@ func (MfaRecoveryCodeUsedV1) Topic() string { return "identity.mfa_recovery_code
 // OccurredAt implements [Event].
 func (e MfaRecoveryCodeUsedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
+// MfaResetV1 is LeadKart staff resetting a person's second factor (a lost phone, from the platform
+// surface): the factor and its codes were revoked and every session of the person ended, in one
+// transaction; the next sign-in enrols again where the mode asks. ByPersonID is the staff member.
+// The notifications module tells the person (a security notice).
+type MfaResetV1 struct {
+	platformMarker
+
+	PersonID   uuid.UUID `json:"person_id"`
+	FactorID   uuid.UUID `json:"factor_id"`
+	ByPersonID uuid.UUID `json:"by_person_id"`
+	// NotifyTenantID and NotifyMembershipID name the inbox told: the person's Active membership of
+	// the lowest company id (empty: none).
+	NotifyTenantID     string    `json:"notify_tenant_id,omitempty"`
+	NotifyMembershipID string    `json:"notify_membership_id,omitempty"`
+	OccurredAtUTC      time.Time `json:"occurred_at_utc"`
+}
+
+// Topic implements [Event].
+func (MfaResetV1) Topic() string { return "identity.mfa_reset.v1" }
+
+// OccurredAt implements [Event].
+func (e MfaResetV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// MfaRecoveryCodesRegeneratedV1 is a person replacing their recovery codes (from Security, after a
+// step-up): every earlier code was revoked in the same transaction.
+type MfaRecoveryCodesRegeneratedV1 struct {
+	platformMarker
+
+	PersonID      uuid.UUID `json:"person_id"`
+	FactorID      uuid.UUID `json:"factor_id"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
+}
+
+// Topic implements [Event].
+func (MfaRecoveryCodesRegeneratedV1) Topic() string {
+	return "identity.mfa_recovery_codes_regenerated.v1"
+}
+
+// OccurredAt implements [Event].
+func (e MfaRecoveryCodesRegeneratedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
 var (
 	_ Platform = MfaEnrolledV1{}
 	_ Platform = MfaRecoveryCodeUsedV1{}
+	_ Platform = MfaResetV1{}
+	_ Platform = MfaRecoveryCodesRegeneratedV1{}
 
 	_ = register(MfaEnrolledV1{})
 	_ = register(MfaRecoveryCodeUsedV1{})
+	_ = register(MfaResetV1{})
+	_ = register(MfaRecoveryCodesRegeneratedV1{})
 )

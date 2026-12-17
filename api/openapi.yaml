@@ -632,6 +632,149 @@ paths:
         '503': { $ref: '#/components/responses/ServiceBusy' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/auth/step-up:
+    post:
+      tags: [auth]
+      summary: Step up with a second-factor code (staff two-step sign-in)
+      description: |
+        Production lane Task 15, ADR staff-two-step. The code of the caller's confirmed factor (TOTP or
+        a recovery code) records a step-up on the session: the answer is the session's access token
+        again with `step_up_at`, expiring when the presented one did (no refresh token; every refresh
+        carries `step_up_at`). Starting impersonation needs a step-up in the last 5 minutes; every
+        request into another company needs one in the last 8 hours (`403 step_up_required`).
+        A wrong code is `403 mfa_code_invalid` with `attempts_left` and NO `WWW-Authenticate` (never
+        refresh and replay it); it counts toward the session login's 10-try lockout. Refused to an
+        impersonation token. Never captured for `X-Command-Id` replay (its answer is a token).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaCodeOnlyRequest' }
+      responses:
+        '200':
+          description: The access token with `step_up_at`.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StepUpResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`mfa_code_invalid` with `attempts_left` (no `WWW-Authenticate`), `mfa_not_offered` (no confirmed factor), or `impersonation_not_allowed`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '423':
+          description: 'The sign-in is locked (the 10-try lockout codes share); Retry-After carries the seconds until it unlocks.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/auth/me/mfa:
+    get:
+      tags: [auth]
+      summary: The caller's second factor
+      description: |
+        `required`: the staff mode requires a factor of the caller (a member of LeadKart's own company
+        with `staff_mfa = required`); `enrolled`: they hold a confirmed one, since `confirmed_at`;
+        `recovery_codes_left`: its live recovery codes. Refused to an impersonation token.
+      responses:
+        '200':
+          description: The second factor.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MeMfaResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`impersonation_not_allowed`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/auth/me/mfa/enrolment:
+    post:
+      tags: [auth]
+      summary: Set up a second factor (or a new one in place of the one held)
+      description: |
+        A new unconfirmed factor: `{secret, otpauth_uri}` for the authenticator app. A caller who holds
+        a confirmed factor replaces it, which needs a step-up in the last 5 minutes (`403
+        step_up_required`); the held factor ends when the new one is created. Confirm with
+        `.../enrolment/confirmation`. Never captured for replay (the answer is a secret).
+      responses:
+        '200':
+          description: The secret, shown once.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MfaSecretResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`step_up_required` or `impersonation_not_allowed`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/auth/me/mfa/enrolment/confirmation:
+    post:
+      tags: [auth]
+      summary: Confirm the factor being set up
+      description: |
+        The first code of the caller's unconfirmed factor confirms it and answers its ten recovery
+        codes, shown once, and NO token: the session is unchanged and keeps its `step_up_at`
+        (pre-flight F-B4). A wrong code is `403 mfa_code_invalid` with `attempts_left` and no
+        `WWW-Authenticate`; it counts toward the session login's lockout. Never captured for replay.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaCodeOnlyRequest' }
+      responses:
+        '200':
+          description: The recovery codes.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryCodesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`mfa_code_invalid` with `attempts_left`, `mfa_not_offered` (no factor waiting for confirmation), or `impersonation_not_allowed`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '423':
+          description: 'The sign-in is locked; Retry-After carries the seconds until it unlocks.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/auth/me/mfa/recovery-codes:
+    post:
+      tags: [auth]
+      summary: Replace the recovery codes
+      description: |
+        Ten new recovery codes for the caller's confirmed factor; every earlier one stops working. Needs
+        a step-up in the last 5 minutes (`403 step_up_required`); no body. Never captured for replay.
+      responses:
+        '200':
+          description: The recovery codes, shown once.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryCodesResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`step_up_required`, `mfa_not_offered` (no confirmed factor), or `impersonation_not_allowed`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /api/v1/auth/company-switches:
     post:
       tags: [auth]
@@ -3004,6 +3147,54 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+  /api/v1/platform/persons/{personId}/mfa-resets:
+    post:
+      tags: [platform]
+      summary: Reset a person's second factor (LeadKart staff)
+      description: |
+        A lost phone. Revokes the person's factor and its recovery codes, rotates every login's stamp
+        and ends every session of the person, in one step; the next sign-in enrols again where the
+        mode asks. The person is told in their inbox (`account_security`). Requires
+        `platform.users.manage`; never the caller's own person; another staff member's factor is a
+        super user's only. Replays through `X-Command-Id`.
+      x-required-permissions: [platform.users.manage]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/PersonId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaResetRequest' }
+      responses:
+        '200':
+          description: The person, as `GET /platform/persons/{personId}` returns it (`mfa_enrolled` false)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PersonDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403':
+          description: "`forbidden`, `self_modification_forbidden`, `insufficient_rank`, or `impersonation_not_allowed`"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: "`person_not_found`"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: "`mfa_not_enrolled`: the person holds no second factor"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: "`validation_failed` with `errors.reason: [length]` (10 to 500 characters)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
   /api/v1/platform/email-change-requests:
     get:
       tags: [platform]
@@ -3247,7 +3438,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CreateImpersonationSessionResponse' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403':
+          description: '`forbidden`, or `step_up_required`: the operator holds a second factor (or the staff mode is required) and their last step-up is over 5 minutes old; step up (`POST /auth/step-up`) and retry. Asked last, after the target and reason checks.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404':
           description: Target tenant not found
           content:
@@ -8754,7 +8949,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere]
+            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security]
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '403': { $ref: '#/components/responses/PasswordChangeRequired' }
@@ -12236,6 +12431,53 @@ components:
         session: { $ref: '#/components/schemas/LoginResponse' }
         company_choice: { $ref: '#/components/schemas/CompanyChoiceDto' }
 
+    MfaCodeOnlyRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { $ref: '#/components/schemas/MfaCode' }
+
+    StepUpResponse:
+      type: object
+      required: [access_token, access_token_expires_at, token_type]
+      properties:
+        access_token: { type: string }
+        access_token_expires_at: { type: string, format: date-time }
+        token_type: { type: string, enum: [Bearer] }
+
+    MeMfaResponse:
+      type: object
+      required: [required, enrolled, confirmed_at, recovery_codes_left]
+      properties:
+        required: { type: boolean }
+        enrolled: { type: boolean }
+        confirmed_at: { type: string, format: date-time, nullable: true }
+        recovery_codes_left: { type: integer, minimum: 0 }
+
+    RecoveryCodesResponse:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: array
+          minItems: 10
+          maxItems: 10
+          items: { type: string }
+
+    MfaResetRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 10, maxLength: 500 }
+
+    CapabilitiesMfa:
+      type: object
+      required: [required, enrolled, step_up_at]
+      properties:
+        required: { type: boolean, description: 'The staff mode requires a factor of the caller.' }
+        enrolled: { type: boolean, description: 'The caller holds a confirmed factor.' }
+        step_up_at: { type: string, format: date-time, nullable: true, description: "The session's last step-up (null: none)." }
+
     SwitchCompanyRequest:
       type: object
       required: [membership_id]
@@ -12383,7 +12625,7 @@ components:
 
     CapabilitiesDto:
       type: object
-      required: [person_id, membership_id, tenant_id, tenant_slug, is_platform, is_super_user, must_change_password, permissions, effective_permissions, roles, rank, tier, password_policy, companies]
+      required: [person_id, membership_id, tenant_id, tenant_slug, is_platform, is_super_user, must_change_password, permissions, effective_permissions, roles, rank, tier, password_policy, companies, mfa]
       properties:
         person_id:     { type: string, format: uuid }
         membership_id: { type: string, format: uuid }
@@ -12421,6 +12663,9 @@ components:
           description: 'Band of `rank`: owner 0; admin 1-10; manager 11-20; team_lead 21-30; user 31-99.'
         password_policy:
           $ref: '#/components/schemas/PasswordRulesDto'
+        mfa:
+          $ref: '#/components/schemas/CapabilitiesMfa'
+          description: The caller's second factor and the session's last step-up (staff two-step sign-in); an impersonation token reads false, false, null.
         companies:
           type: array
           items: { $ref: '#/components/schemas/CompanyOptionDto' }
@@ -13421,7 +13666,7 @@ components:
     # ===== Platform ====================================================
     PersonDto:
       type: object
-      required: [id, email, first_name, last_name, is_active, is_globally_suspended, created_at]
+      required: [id, email, first_name, last_name, is_active, is_globally_suspended, created_at, mfa_enrolled]
       properties:
         id:                       { type: string, format: uuid }
         email:                    { type: string }
@@ -13432,6 +13677,7 @@ components:
         global_suspension_reason: { type: string }
         globally_suspended_at:    { type: string, format: date-time }
         created_at:               { type: string, format: date-time }
+        mfa_enrolled:             { type: boolean, description: 'The person holds a confirmed second factor.' }
 
     ListAllTenantsResponse:
       type: object
@@ -16300,7 +16546,7 @@ components:
       required: [id, category, title, state, created_at]
       properties:
         id:                 { type: string, format: uuid }
-        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere] }
+        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security] }
         title:              { type: string }
         body:               { type: string }
         state:              { type: string, enum: [unread, read, dismissed] }

@@ -36,12 +36,19 @@ type Commands struct {
 	MfaLogin            command.MfaLoginHandler
 	MfaEnrolment        command.MfaEnrolmentHandler
 	MfaEnrolmentConfirm command.MfaEnrolmentConfirmHandler
-	Refresh             command.RefreshHandler
-	Logout              command.LogoutHandler
-	SavePreferences     command.SavePreferencesHandler
-	ChangePassword      command.ChangePasswordHandler
-	RevokeSession       command.RevokeSessionHandler
-	RevokeAllSessions   command.RevokeAllSessionsHandler
+	// Signed-in second factor (production lane Task 15): step-up, self enrolment, recovery codes, and
+	// LeadKart staff's reset.
+	StepUp                command.StepUpHandler
+	MeMfaEnrolment        command.MeMfaEnrolmentHandler
+	MeMfaEnrolmentConfirm command.MeMfaEnrolmentConfirmHandler
+	MfaRecoveryCodes      command.MfaRecoveryCodesHandler
+	MfaReset              command.MfaResetHandler
+	Refresh               command.RefreshHandler
+	Logout                command.LogoutHandler
+	SavePreferences       command.SavePreferencesHandler
+	ChangePassword        command.ChangePasswordHandler
+	RevokeSession         command.RevokeSessionHandler
+	RevokeAllSessions     command.RevokeAllSessionsHandler
 
 	// Tenant management.
 	UpdateTenantProfile            command.UpdateTenantProfileHandler
@@ -121,6 +128,7 @@ type Queries struct {
 	GetMyCompanies       query.GetMyCompaniesHandler
 	GetPreferences       query.GetPreferencesHandler
 	GetCapabilities      query.CachedGetCapabilitiesHandler
+	MfaStatus            query.MfaStatusHandler
 	GetOwnPasswordPolicy query.GetOwnPasswordPolicyHandler
 	GetTenant            query.GetTenantHandler
 	GetTenantBySlug      query.GetTenantBySlugHandler

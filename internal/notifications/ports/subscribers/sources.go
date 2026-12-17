@@ -46,6 +46,10 @@ const (
 	// SourceMemberSignedInElsewhere is a member's login signing in on another device and ending its earlier
 	// session, told to that company (one device per login); the source id opens with the membership.
 	SourceMemberSignedInElsewhere = "member_signed_in_elsewhere"
+	// SourceMfaReset and SourceMfaRecoveryCodeUsed are the security notices of the staff two-step
+	// sign-in, told to the person (their account page).
+	SourceMfaReset            = "mfa_reset"
+	SourceMfaRecoveryCodeUsed = "mfa_recovery_code_used"
 )
 
 // SourceTypes is every source type the subscribers write.

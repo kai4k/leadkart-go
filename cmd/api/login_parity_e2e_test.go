@@ -97,7 +97,7 @@ func newE2EChainFixtureWith(t *testing.T, mutate func(*config.AppConfig),
 	if inventoryOf != nil {
 		inventory = inventoryOf(pool)
 	}
-	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, time.Now)), inventory, crm, wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), orders, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator, append(opts, withBulkImports(wiring.BulkImport), withRouteIndex(routes))...)))
+	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, time.Now)), inventory, crm, wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), orders, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator, append(opts, withBulkImports(wiring.BulkImport), withRouteIndex(routes), withStepUpWindow(cfg.Identity.StaffMfa == config.StaffMfaRequired))...)))
 	t.Cleanup(srv.Close)
 	return e2eFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, app: wiring.App, persons: wiring.Persons, stamps: wiring.StampCache}, wiring
 }

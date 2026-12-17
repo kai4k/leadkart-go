@@ -228,8 +228,9 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 		return identityWiring{}, err
 	}
 	mfaFactors := adapters.NewMfaRepositoryPG(pool, tx, mfaBox)
+	mfaRequired := cfg.Identity.StaffMfa == config.StaffMfaRequired
 	login = login.WithMfa(command.MfaSettings{
-		Factors: mfaFactors, Box: mfaBox, Required: cfg.Identity.StaffMfa == config.StaffMfaRequired,
+		Factors: mfaFactors, Box: mfaBox, Required: mfaRequired,
 		Events: adapters.NewOutboxEnqueuer(), Attempts: tokenAttempts.mfa, Strikes: tokenAttempts.mfaStrikes,
 		NewFactorID: func() string { return ids.NewV7().String() }, Rand: crand.Reader,
 	})
@@ -252,16 +253,21 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				ChooseCompany: login.NewChooseCompany(tokenAttempts.companyChoice),
 				// ADR 0079: a signed-in person moves their one session to another company, on the
 				// same per-person company_choice budget.
-				SwitchCompany:       login.NewSwitchCompany(tokenAttempts.companyChoice),
-				MfaLogin:            login.NewMfaLogin(),
-				MfaEnrolment:        login.NewMfaEnrolment(),
-				MfaEnrolmentConfirm: login.NewMfaEnrolmentConfirm(),
-				Refresh:             command.NewRefreshHandler(families, persons, logins, memberships, tenants, permResolver, issuer, tokenAttempts.refresh, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey),
-				Logout:              command.NewLogoutHandler(families, persons, tx, now),
-				SavePreferences:     command.NewSavePreferencesHandler(preferences, now),
-				ChangePassword:      command.NewChangePasswordHandler(persons, logins, families, tenants, tx, breachChecker, changePasswordAttempts, now).WithArgonGate(argonGate),
-				RevokeSession:       command.NewRevokeSessionHandler(families, persons, tx, now),
-				RevokeAllSessions:   command.NewRevokeAllSessionsHandler(families, persons, tx, now),
+				SwitchCompany:         login.NewSwitchCompany(tokenAttempts.companyChoice),
+				MfaLogin:              login.NewMfaLogin(),
+				MfaEnrolment:          login.NewMfaEnrolment(),
+				MfaEnrolmentConfirm:   login.NewMfaEnrolmentConfirm(),
+				StepUp:                login.NewStepUp(),
+				MeMfaEnrolment:        login.NewMeMfaEnrolment(),
+				MeMfaEnrolmentConfirm: login.NewMeMfaEnrolmentConfirm(),
+				MfaRecoveryCodes:      login.NewMfaRecoveryCodes(),
+				MfaReset:              command.NewMfaResetHandler(personChangeGuard, memberships, logins, families, mfaFactors, adapters.NewOutboxEnqueuer(), now),
+				Refresh:               command.NewRefreshHandler(families, persons, logins, memberships, tenants, permResolver, issuer, tokenAttempts.refresh, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey),
+				Logout:                command.NewLogoutHandler(families, persons, tx, now),
+				SavePreferences:       command.NewSavePreferencesHandler(preferences, now),
+				ChangePassword:        command.NewChangePasswordHandler(persons, logins, families, tenants, tx, breachChecker, changePasswordAttempts, now).WithArgonGate(argonGate),
+				RevokeSession:         command.NewRevokeSessionHandler(families, persons, tx, now),
+				RevokeAllSessions:     command.NewRevokeAllSessionsHandler(families, persons, tx, now),
 
 				UpdateTenantProfile:            command.NewUpdateTenantProfileHandler(tenants, now),
 				UpdateTenantStatutory:          command.NewUpdateTenantStatutoryHandler(tenants, now),
@@ -308,8 +314,9 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				LiftPersonGlobalSuspension: command.NewLiftPersonGlobalSuspensionHandler(persons, now),
 				UpdatePersonProfile:        command.NewUpdatePersonProfileHandler(persons, now),
 
-				CreateImpersonationSession: command.NewCreateImpersonationSessionHandler(impersonationStore, tx, adapters.NewOutboxEnqueuer(), tenants, issuer, now),
-				EndImpersonationSession:    command.NewEndImpersonationSessionHandler(impersonationStore, tx, adapters.NewOutboxEnqueuer(), now),
+				CreateImpersonationSession: command.NewCreateImpersonationSessionHandler(impersonationStore, tx, adapters.NewOutboxEnqueuer(), tenants, issuer, now).
+					WithStepUp(command.StepUpGate{Factors: mfaFactors, Required: mfaRequired}),
+				EndImpersonationSession: command.NewEndImpersonationSessionHandler(impersonationStore, tx, adapters.NewOutboxEnqueuer(), now),
 
 				// Permission-elevation approval workflow (ADR 0055).
 				RequestPermissionElevation: command.NewRequestPermissionElevationHandler(permissionRequests, memberships, now, newPermissionRequestID),
@@ -342,6 +349,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				CompanyChoices: query.NewCompanyChoicesHandler(issuer, authRouter, tokenAttempts.companyChoice),
 				GetMyCompanies: query.NewGetMyCompaniesHandler(authRouter, families),
 				GetPreferences: query.NewGetPreferencesHandler(preferences),
+				MfaStatus:      query.NewMfaStatusHandler(mfaFactors, mfaRequired),
 				GetCapabilities: query.NewCachedGetCapabilitiesHandler(
 					query.NewGetCapabilitiesHandler(persons, memberships, roles),
 					hybridCache,

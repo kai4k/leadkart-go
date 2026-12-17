@@ -85,6 +85,13 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		// bundle; this endpoint is a thin projection so the frontend
 		// stops base64-decoding tokens to drive UI logic.
 		mux.Handle("GET /api/v1/auth/me/capabilities", auth(handleGetCapabilities(log, a)))
+		// Staff two-step sign-in, signed in (production lane Task 15): the step-up, the person's own
+		// factor and recovery codes. Self-service: the token's own person and session only.
+		mux.Handle("POST /api/v1/auth/step-up", auth(handleStepUp(log, a)))
+		mux.Handle("GET /api/v1/auth/me/mfa", auth(handleGetMeMfa(log, a)))
+		mux.Handle("POST /api/v1/auth/me/mfa/enrolment", auth(handleMeMfaEnrolment(log, a)))
+		mux.Handle("POST /api/v1/auth/me/mfa/enrolment/confirmation", auth(handleMeMfaEnrolmentConfirmation(log, a)))
+		mux.Handle("POST /api/v1/auth/me/mfa/recovery-codes", auth(handleMfaRecoveryCodes(log, a)))
 		// ADR 0079: a person Active in several companies moves their one session to another of
 		// them. Self-service: the token's own person and session are the only ones it reaches.
 		mux.Handle("POST /api/v1/auth/company-switches", auth(handleSwitchCompany(log, a)))
@@ -281,6 +288,9 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		// decide the email-change requests that are staff's.
 		mux.Handle("POST /api/v1/platform/persons/{personId}/password-resets",
 			platform(p.Platform.UsersManage)(notSelfPerson(handlePlatformResetPersonPassword(log, a))))
+		// Staff two-step sign-in: LeadKart staff reset a lost second factor (production lane Task 15).
+		mux.Handle("POST /api/v1/platform/persons/{personId}/mfa-resets",
+			platform(p.Platform.UsersManage)(notSelfPerson(handlePlatformMfaReset(log, a))))
 		mux.Handle("PUT /api/v1/platform/persons/{personId}/email",
 			platform(p.Platform.UsersManage)(notSelfPerson(handlePlatformChangePersonEmail(log, a))))
 		mux.Handle("GET /api/v1/platform/email-change-requests",

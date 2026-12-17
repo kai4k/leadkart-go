@@ -147,6 +147,8 @@ const (
 	// for a scoped request into another company, 5 minutes for self enrolment and new recovery
 	// codes): 403; the web asks for a code in place (POST /auth/step-up) and retries.
 	ErrCodeStepUpRequired = "step_up_required"
+	// ErrCodeMfaNotEnrolled — 409 on an MFA reset of a person who holds no second factor.
+	ErrCodeMfaNotEnrolled = "mfa_not_enrolled"
 
 	// ErrCodeStaleToken — the access token's session or security stamp is no longer the
 	// person's (a sign-in elsewhere, a sign-out, a credential change) when a company switch
@@ -574,6 +576,10 @@ const (
 	// FieldCodeNotOffered is under `membership_id` of a company choice: the membership
 	// was not one the company-choice token offered (ADR 0079).
 	FieldCodeNotOffered = "not_offered"
+
+	// FieldCodeLength — the text is shorter or longer than the field allows (an MFA reset reason:
+	// 10 to 500 characters).
+	FieldCodeLength = "length"
 	// FieldCodeNotYours is under `membership_id` of a company switch: the membership is not
 	// an Active one of the caller (another person's, one they left or were switched off
 	// from, or none at all; ADR 0079).

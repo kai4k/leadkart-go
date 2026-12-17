@@ -37,6 +37,12 @@ var selfServiceRoutes = map[string]string{
 	"GET /api/v1/auth/me/activity":            "self: own activity",
 	"GET /api/v1/auth/me/preferences":         "self: own saved look, keyed on the token subject",
 	"PUT /api/v1/auth/me/preferences":         "self: own saved look, keyed on the token subject",
+	// Staff two-step sign-in (production lane Task 15): the caller's own second factor and session.
+	"POST /api/v1/auth/step-up":                       "self: a code of the caller's own factor steps up their own session",
+	"GET /api/v1/auth/me/mfa":                         "self: the caller's own second factor",
+	"POST /api/v1/auth/me/mfa/enrolment":              "self: a factor for the caller's own person (a step-up to replace one held)",
+	"POST /api/v1/auth/me/mfa/enrolment/confirmation": "self: confirms the caller's own factor",
+	"POST /api/v1/auth/me/mfa/recovery-codes":         "self: the caller's own recovery codes, after a step-up",
 	// ADR 0079: the caller's own session, moved to one of their own Active memberships (the
 	// command refuses any other: not_yours).
 	"POST /api/v1/auth/company-switches": "self: own session, to one of the caller's own Active memberships",

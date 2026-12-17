@@ -230,7 +230,7 @@ func (m MfaLoginHandler) Handle(ctx context.Context, cmd MfaLoginCommand) (Login
 		case err != nil:
 			return fmt.Errorf("login: read the factor: %w", err)
 		}
-		return m.h.authenticate(ctx, live.ID(), cmd.Code, now)
+		return m.h.authenticate(ctx, live.ID(), cmd.Code, now, membership.ID(c.Offered[0]))
 	}
 	res, choice, err := m.h.afterFactor(ctx, c, prove)
 	if err != nil {
@@ -245,8 +245,9 @@ func (m MfaLoginHandler) Handle(ctx context.Context, cmd MfaLoginCommand) (Login
 // authenticate checks code against the person's factor id under its row lock, in the ambient
 // transaction: a TOTP step is accepted once; a recovery code is spent and its use is announced
 // ([integrationevents.MfaRecoveryCodeUsedV1]). A wrong code is [errMfaWrongCode]; a factor
-// revoked or unconfirmed meanwhile is [ErrMfaChallengeExpired].
-func (h LoginHandler) authenticate(ctx context.Context, factorID, code string, now time.Time) error {
+// revoked or unconfirmed meanwhile is [ErrMfaChallengeExpired]. notify is the login whose company
+// inbox is told of a recovery code spent.
+func (h LoginHandler) authenticate(ctx context.Context, factorID, code string, now time.Time, notify membership.ID) error {
 	var recovery bool
 	var left int
 	var owner string
@@ -272,8 +273,14 @@ func (h LoginHandler) authenticate(ctx context.Context, factorID, code string, n
 	if err != nil {
 		return err
 	}
+	l, err := h.logins.GetByID(ctx, notify)
+	if err != nil {
+		return fmt.Errorf("mfa: read the login told: %w", err)
+	}
+	tid := l.Owner().TenantID.String()
 	if err := h.mfa.Events.EnqueueInTx(ctx, integrationevents.MfaRecoveryCodeUsedV1{
 		PersonID: pid, FactorID: fid, CodesLeft: left, OccurredAtUTC: now.UTC(),
+		NotifyTenantID: tid, NotifyMembershipID: notify.String(),
 	}); err != nil {
 		return fmt.Errorf("mfa: recovery code used event: %w", err)
 	}

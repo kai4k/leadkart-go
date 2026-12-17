@@ -105,6 +105,11 @@ const (
 	// identity.person_session_started.v1), told to the members who may switch them off or mark them as
 	// left and their manager. Other companies of the person are never told.
 	CategoryMemberSignedInElsewhere Category = "member_signed_in_elsewhere"
+
+	// CategoryAccountSecurity — a security notice about the recipient's own sign-in: LeadKart staff
+	// reset their second factor, or one of their recovery codes was used (staff two-step sign-in,
+	// identity.mfa_reset.v1 and identity.mfa_recovery_code_used.v1).
+	CategoryAccountSecurity Category = "account_security"
 )
 
 // String returns the wire form.
@@ -119,7 +124,7 @@ func (c Category) IsValid() bool {
 		CategoryTargetSet, CategoryApprovalRequested, CategoryApprovalDecided,
 		CategoryInvoiceDueSoon, CategoryInvoiceOverdue, CategoryChequeBounced,
 		CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue, CategoryEmailChange, CategoryMembersAdded,
-		CategoryMemberSignedInElsewhere:
+		CategoryMemberSignedInElsewhere, CategoryAccountSecurity:
 		return true
 	}
 	return false
