@@ -4,6 +4,7 @@ package pgtest
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -25,7 +26,8 @@ const (
 // SortGateRow is one offered sort (or one null segment) of a list: the shipped statement and its
 // arguments, the company it is planned under, the plan modes its reader runs, the exact indexes the
 // plan reads and the exact number of Sort nodes it holds. A row with WantSorts above 0 states
-// SortBound, the rows the sort can see ("one page per member"); there is no boolean bypass.
+// SortBound, the rows the sort can see ("one page per member"); there is no boolean bypass, and the gate proves the bound: every
+// table read beneath a Sort must sit under a Limit, so a label cannot bound a sort of rows that grow with the data.
 type SortGateRow struct {
 	Name        string
 	Statement   Statement
@@ -40,8 +42,8 @@ type SortGateRow struct {
 
 // SortGate runs a list's plan gates from one table: per row and mode it plans the statement under
 // the row's company (each in its own rolled-back transaction, as [Statement.PlanBoth] does) and
-// requires exactly the row's indexes, no Seq Scan, and exactly WantSorts Sort nodes (Sort and
-// Incremental Sort alike).
+// requires exactly the row's indexes, no Seq Scan, exactly WantSorts Sort nodes (Sort and
+// Incremental Sort alike) and, under each, only rows a Limit bounded.
 //
 // Each plan runs with only the row's company set (`app.tenant_id`). A platform-scope (all-tenant)
 // reader is gated by passing a db whose session already holds `app.is_platform` (a connection set
@@ -102,6 +104,16 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 		if sorts != row.WantSorts {
 			t.Errorf("SortGate %s: %s plan has %d Sort node(s), want %d:\n%s", row.Name, mode, sorts, row.WantSorts, plan)
 		}
+		if row.WantSorts > 0 {
+			ParsePlan(t, plan).Walk(func(n PlanNode) {
+				if n.NodeType != "Sort" && n.NodeType != "Incremental Sort" {
+					return
+				}
+				if reads := unboundedReads(n); len(reads) > 0 {
+					t.Errorf("SortGate %s: %s plan sorts rows no LIMIT bounds (%s; stated bound %q):\n%s", row.Name, mode, strings.Join(reads, ", "), row.SortBound, plan)
+				}
+			})
+		}
 	}
 }
 
@@ -127,4 +139,30 @@ func planUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Stat
 		t.Fatalf("pgtest: plan: %s plan: %v", mode, err)
 	}
 	return got
+}
+
+// unboundedReads names the table reads beneath the Sort node s that no Limit node bounds: a Sort that sees only what a LIMIT
+// cut (one page of each of its members, the matches a capped key read returned) is bounded by the plan itself, and SortBound
+// is the sentence that says by how much. A scan of a table that reaches the Sort with no Limit between them (a company's rows,
+// a customer's history) is a Sort over a set that grows with the data, whatever label the row gives it. What a SubPlan or an
+// InitPlan reads feeds a value, not the sorted rows, and is not counted.
+func unboundedReads(s PlanNode) []string {
+	var out []string
+	var visit func(n PlanNode, limited bool)
+	visit = func(n PlanNode, limited bool) {
+		if n.Parent == "SubPlan" || n.Parent == "InitPlan" {
+			return
+		}
+		limited = limited || n.NodeType == "Limit"
+		if n.Relation != "" && !limited {
+			out = append(out, n.NodeType+" on "+n.Relation)
+		}
+		for _, c := range n.Plans {
+			visit(c, limited)
+		}
+	}
+	for _, c := range s.Plans {
+		visit(c, false)
+	}
+	return out
 }

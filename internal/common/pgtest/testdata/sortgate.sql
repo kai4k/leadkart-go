@@ -18,3 +18,13 @@ SELECT id FROM pgtest_sortgate.items
 WHERE tenant_id = sqlc.arg(tenant_id)
 ORDER BY lower(name), id
 LIMIT 10;
+
+-- name: ListItemsByLowerNameOfAPage :many
+-- the sort sees one page the index walk produced under its LIMIT, never the company's rows
+SELECT p.id FROM (
+    SELECT id, name FROM pgtest_sortgate.items
+    WHERE tenant_id = sqlc.arg(tenant_id)
+    ORDER BY name, id
+    LIMIT 20) p
+ORDER BY lower(p.name), p.id
+LIMIT 10;

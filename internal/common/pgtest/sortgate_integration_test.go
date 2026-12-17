@@ -63,7 +63,7 @@ func sortgateTable(t *testing.T) string {
 }
 
 // The gate refuses a plan that reads through another index than the row names, a sequential scan, a
-// Sort the row did not count, a counted Sort with no stated bound and a row with no plan mode; the
+// Sort the row did not count, a counted Sort with no stated bound or whose input no LIMIT bounds (a label is not a bound) and a row with no plan mode; the
 // row that states its plan exactly passes, in both modes.
 func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 	company := sortgateTable(t)
@@ -71,6 +71,7 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 	byName := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByName")
 	byLabel := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLabel")
 	byLower := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLowerName")
+	byLowerPage := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLowerNameOfAPage")
 	nameArgs := map[string]any{"tenant_id": company, "after_name": "", "after_id": "00000000-0000-0000-0000-000000000000", "page_limit": 51}
 	both := []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}
 	right := pgtest.SortGateRow{
@@ -101,6 +102,11 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
 		}, []string{"WantSorts 1 names no SortBound"}},
+		{"a counted sort whose bound is only a label", pgtest.SortGateRow{
+			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "one company's rows (500): a label the plan does not prove",
+		}, []string{"sorts rows no LIMIT bounds"}},
 		{"no plan mode", pgtest.SortGateRow{
 			Name: "name:asc", Statement: byName, Named: nameArgs, Tenant: company, WantIndexes: []string{"idx_sortgate_tenant_name"},
 		}, []string{"states no plan mode"}},
@@ -129,11 +135,11 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 		})
 	}
 
-	// A counted sort with its bound passes, and so does the whole table through the public gate.
+	// A counted sort over what a LIMIT bounded passes, and so does the whole table through the public gate.
 	bounded := pgtest.SortGateRow{
-		Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
+		Name: "lower(name)", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
 		Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
-		SortBound: "one company's rows (500): a throwaway fixture",
+		SortBound: "one page (20 rows) of the index walk",
 	}
 	pgtest.SortGate(t, db, []pgtest.SortGateRow{right, bounded})
 }
