@@ -109,3 +109,4 @@ A list's export route and the reports framework parse through the list's `ListSp
 
 - `TestDecodeRejectsATamperedCursor` (`internal/common/pagination`): a cursor this API did not issue is `ErrInvalidCursor`, never a 500.
 - `TestDecodeFor_RefusesAnotherSortsCursor`, `TestDecodeFor_RefusesAVersionOneCursor`, `TestDecodeFor_RefusesMissingOrForeignValue`, `TestDecodeFor_RoundTripsANullRow`, `TestDecode_KeepsTheNullableTimeRule` (`internal/common/pagination`): cursor v2 refuses another sort's, a pre-v2 and a tampered cursor; a null row is a cursor state only a nullable kind takes.
+- `TestParseSort`, `TestParseSortFor`, `TestMulti`, `TestParseDateRange`, `TestParseAmountRange`, `TestFlag`, `TestOwners`, `TestPhoneQuery`, `TestPrefixQuery` (`internal/common/listquery`): the grammar and its exact codes; `TestArch_KernelLeavesArePure` holds `listquery` a kernel leaf.
