@@ -27,10 +27,10 @@ func (s Sort) String() string { return s.Key + ":" + string(s.Dir) }
 // Desc reports a descending walk.
 func (s Sort) Desc() bool { return s.Dir == Desc }
 
-// ParseSort reads the `sort` query value against the offered sorts: blank is the default (the first),
+// parseSort reads the `sort` query value against the offered sorts: blank is the default (the first),
 // a key alone is that key's first offered direction, "key:dir" must be offered as is. Anything else is
 // `invalid_sort`, whose detail lists the offered values in the spec's order.
-func (s ListSpec) ParseSort(raw string) (SortOption, error) {
+func (s ListSpec) parseSort(raw string) (SortOption, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		if len(s.Sorts) == 0 {
@@ -47,16 +47,16 @@ func (s ListSpec) ParseSort(raw string) (SortOption, error) {
 	return SortOption{}, refuse(CodeInvalidSort, strings.Join(s.SortValues(), ", "))
 }
 
-// ParseSortFor is [ListSpec.ParseSort] for a view: a view in ViewSorts offers only its own sorts, its
+// parseSortFor is parseSort for a view: a view in ViewSorts offers only its own sorts, its
 // first the default, and a key alone is the view's first direction of that key; an offered sort the
 // view excludes is `sort_not_offered`, naming the view. A value the list does not offer at all stays
 // `invalid_sort`.
-func (s ListSpec) ParseSortFor(view, raw string) (SortOption, error) {
+func (s ListSpec) parseSortFor(view, raw string) (SortOption, error) {
 	offered, narrowed := s.ViewSorts[view]
 	if narrowed {
 		raw = viewValue(offered, strings.TrimSpace(raw))
 	}
-	o, err := s.ParseSort(raw)
+	o, err := s.parseSort(raw)
 	if err != nil || !narrowed {
 		return o, err
 	}
@@ -70,7 +70,7 @@ func (s ListSpec) ParseSortFor(view, raw string) (SortOption, error) {
 
 // viewValue resolves raw against a view's offered values: blank is the view's first, a key alone the
 // view's first value of that key; anything else (a full value, a key the view does not offer) is
-// left for ParseSort and the view check to judge.
+// left for parseSort and the view check to judge.
 func viewValue(offered []string, raw string) string {
 	if raw == "" {
 		if len(offered) > 0 {
@@ -89,23 +89,29 @@ func viewValue(offered []string, raw string) string {
 	return raw
 }
 
-// ParseSortQuery is [ListSpec.ParseSort] over a list's query: the `sort` parameter, once. A repeated
-// `sort` is `invalid_sort`, never silently its first value.
+// ParseSortQuery reads a list's `sort` parameter, once, against the offered sorts: absent or blank is
+// the default (the first), a key alone is that key's first offered direction, "key:dir" must be
+// offered as is. Anything else, and a repeated `sort` (never silently its first value), is
+// `invalid_sort`, whose detail lists the offered values in the spec's order. It is the only entry: a
+// handler never parses a raw string (ADR 00NN §1).
 func (s ListSpec) ParseSortQuery(q url.Values) (SortOption, error) {
 	raw, err := s.sortParam(q)
 	if err != nil {
 		return SortOption{}, err
 	}
-	return s.ParseSort(raw)
+	return s.parseSort(raw)
 }
 
-// ParseSortQueryFor is [ListSpec.ParseSortFor] over a list's query: the `sort` parameter, once.
+// ParseSortQueryFor is [ListSpec.ParseSortQuery] for a view: a view in ViewSorts offers only its own
+// sorts, its first the default, and a key alone is the view's first direction of that key; an offered
+// sort the view excludes is `sort_not_offered`, naming the view. A value the list does not offer at
+// all stays `invalid_sort`.
 func (s ListSpec) ParseSortQueryFor(view string, q url.Values) (SortOption, error) {
 	raw, err := s.sortParam(q)
 	if err != nil {
 		return SortOption{}, err
 	}
-	return s.ParseSortFor(view, raw)
+	return s.parseSortFor(view, raw)
 }
 
 func (s ListSpec) sortParam(q url.Values) (string, error) {

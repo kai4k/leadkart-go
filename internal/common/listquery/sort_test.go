@@ -3,6 +3,7 @@ package listquery_test
 import (
 	"errors"
 	"net/url"
+	"reflect"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
@@ -56,16 +57,16 @@ func TestParseSort(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := tc.spec.ParseSort(tc.raw)
+			got, err := sortOf(tc.spec, tc.raw)
 			if err != nil || got.Sort.String() != tc.want || got.Kind != tc.kind {
-				t.Fatalf("ParseSort(%q) = %v %v, %v; want %s", tc.raw, got.Sort, got.Kind, err, tc.want)
+				t.Fatalf("sort=%q: %v %v, %v; want %s", tc.raw, got.Sort, got.Kind, err, tc.want)
 			}
 		})
 	}
 	for _, raw := range []string{"name:sideways", "nope:asc", "nope", "name:desc", "name:", ":asc", "created:desc:x", "CREATED:desc"} {
 		t.Run("refuses "+raw, func(t *testing.T) {
 			t.Parallel()
-			_, err := leads.ParseSort(raw)
+			_, err := sortOf(leads, raw)
 			wantCode(t, err, listquery.CodeInvalidSort, "created:desc, name:asc")
 		})
 	}
@@ -86,14 +87,14 @@ func TestParseSortFor(t *testing.T) {
 		{"handover", "created", "created:desc"},
 		{"unassigned", "", "name:asc"}, // a view's default is its own first sort
 	} {
-		got, err := spec.ParseSortFor(tc.view, tc.raw)
+		got, err := sortFor(spec, tc.view, tc.raw)
 		if err != nil || got.Sort.String() != tc.want {
-			t.Fatalf("ParseSortFor(%q, %q) = %v, %v; want %s", tc.view, tc.raw, got.Sort, err, tc.want)
+			t.Fatalf("view %q, sort=%q: %v, %v; want %s", tc.view, tc.raw, got.Sort, err, tc.want)
 		}
 	}
-	_, err := spec.ParseSortFor("handover", "name:asc")
+	_, err := sortFor(spec, "handover", "name:asc")
 	wantCode(t, err, listquery.CodeSortNotOffered, `the "handover" view offers only created:desc`)
-	_, err = spec.ParseSortFor("handover", "nope:asc")
+	_, err = sortFor(spec, "handover", "nope:asc")
 	wantCode(t, err, listquery.CodeInvalidSort, "created:desc, name:asc")
 }
 
@@ -109,15 +110,15 @@ func TestParseSortFor_ABareKeyTakesTheViewsDirection(t *testing.T) {
 		},
 		ViewSorts: map[string][]string{"archived": {"name:desc"}},
 	}
-	if got, err := spec.ParseSortFor("archived", "name"); err != nil || got.Sort.String() != "name:desc" {
+	if got, err := sortFor(spec, "archived", "name"); err != nil || got.Sort.String() != "name:desc" {
 		t.Fatalf("bare key in the view: %v, %v; want name:desc", got.Sort, err)
 	}
-	if got, err := spec.ParseSortFor("", "name"); err != nil || got.Sort.String() != "name:asc" {
+	if got, err := sortFor(spec, "", "name"); err != nil || got.Sort.String() != "name:asc" {
 		t.Fatalf("bare key outside the view: %v, %v; want the list's first, name:asc", got.Sort, err)
 	}
-	_, err := spec.ParseSortFor("archived", "created")
+	_, err := sortFor(spec, "archived", "created")
 	wantCode(t, err, listquery.CodeSortNotOffered, `the "archived" view offers only name:desc`)
-	_, err = spec.ParseSortFor("archived", "nope")
+	_, err = sortFor(spec, "archived", "nope")
 	wantCode(t, err, listquery.CodeInvalidSort, "created:desc, name:asc, name:desc")
 }
 
@@ -146,4 +147,30 @@ func TestParseSortQuery(t *testing.T) {
 	if got, err := spec.ParseSortQueryFor("handover", url.Values{}); err != nil || got.Sort.String() != "created:desc" {
 		t.Fatalf("ParseSortQueryFor default: %v, %v", got.Sort, err)
 	}
+}
+
+// Re-review N-3: a handler reads the sort from its query, so a repeated `sort` is always refused; the
+// raw-string parse is not an entry point.
+func TestListSpec_TheQueryFormsAreTheOnlySortEntry(t *testing.T) {
+	t.Parallel()
+	typ := reflect.TypeFor[listquery.ListSpec]()
+	for _, raw := range []string{"ParseSort", "ParseSortFor"} {
+		if _, ok := typ.MethodByName(raw); ok {
+			t.Errorf("ListSpec exports %s: read the sort with ParseSortQuery / ParseSortQueryFor", raw)
+		}
+	}
+	for _, query := range []string{"ParseSortQuery", "ParseSortQueryFor"} {
+		if _, ok := typ.MethodByName(query); !ok {
+			t.Errorf("ListSpec does not export %s", query)
+		}
+	}
+}
+
+// sortOf and sortFor read a raw sort value as a handler does: through the list's query, `sort` once.
+func sortOf(s listquery.ListSpec, raw string) (listquery.SortOption, error) {
+	return s.ParseSortQuery(url.Values{"sort": {raw}})
+}
+
+func sortFor(s listquery.ListSpec, view, raw string) (listquery.SortOption, error) {
+	return s.ParseSortQueryFor(view, url.Values{"sort": {raw}})
 }

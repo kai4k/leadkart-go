@@ -22,7 +22,7 @@ func TestListQueryProblem_AnswersCodeAndDetail(t *testing.T) {
 		{Sort: listquery.Sort{Key: "created", Dir: listquery.Desc}},
 		{Sort: listquery.Sort{Key: "name", Dir: listquery.Asc}},
 	}}
-	_, sortErr := spec.ParseSort("nope:asc")
+	_, sortErr := spec.ParseSortQuery(url.Values{"sort": {"nope:asc"}})
 	q, _ := url.ParseQuery("due_from=2026-03-01&due_to=2026-02-01")
 	_, rangeErr := listquery.ParseDateRange(q, "due")
 	for _, tc := range []struct {
