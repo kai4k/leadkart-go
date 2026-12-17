@@ -24,6 +24,7 @@ import (
 //	GET  /api/v1/marketplace/leads       browse        (marketplace.leads.browse)
 //	GET  /api/v1/marketplace/leads/{leadId}  one lead in full (marketplace.leads.browse)
 //	POST /api/v1/marketplace/purchases   buy a lead    (marketplace.leads.purchase; refuses operator scope)
+//	GET  /api/v1/marketplace/purchases  My purchases (marketplace.purchases.read)
 //	GET  /api/v1/marketplace/purchases/{purchaseId}  read a purchase (marketplace.purchases.read, or marketplace.leads.purchase for one's own)
 //	POST /api/v1/marketplace/purchases/{purchaseId}/retry  try again on a pending purchase (marketplace.leads.purchase; refuses operator scope)
 //
@@ -37,9 +38,11 @@ func AddMarketplaceRoutes(mux *http.ServeMux, log *slog.Logger, a app.Applicatio
 	browse := authn.RequirePermission(verifier, stampValidator, p.Leads.Browse)
 	purchase := authn.RequirePermission(verifier, stampValidator, p.Leads.Purchase)
 	readPurchase := authn.RequireAnyPermission(verifier, stampValidator, p.Purchases.Read, p.Leads.Purchase)
+	listPurchases := authn.RequirePermission(verifier, stampValidator, p.Purchases.Read)
 	mux.Handle("GET /api/v1/marketplace/leads", browse(handleBrowseMarketplace(log, a)))
 	mux.Handle("GET /api/v1/marketplace/leads/{leadId}", browse(handleGetMarketplaceLead(log, a)))
 	mux.Handle("POST /api/v1/marketplace/purchases", authn.RejectTenantScope(purchase(handleRequestPurchase(log, a))))
+	mux.Handle("GET /api/v1/marketplace/purchases", listPurchases(handleListPurchases(log, a)))
 	mux.Handle("GET /api/v1/marketplace/purchases/{purchaseId}", readPurchase(handleGetPurchase(log, a)))
 	mux.Handle("POST /api/v1/marketplace/purchases/{purchaseId}/retry", authn.RejectTenantScope(purchase(handleRetryPurchase(log, a))))
 }
@@ -224,6 +227,11 @@ func readPurchaseDto(ctx context.Context, a app.Application, tenant platformlead
 	if err != nil {
 		return PurchaseDto{}, err
 	}
+	return purchaseDtoOf(v), nil
+}
+
+// purchaseDtoOf is the one mapping of a purchase to its wire shape: the GET, the request, Try again and the list answer it.
+func purchaseDtoOf(v query.PurchaseView) PurchaseDto {
 	dto := PurchaseDto{
 		ID: v.ID, LeadID: v.LeadID, State: v.State, PricingMode: nullable(v.PricingMode), ListPricePaisa: v.ListPricePaisa,
 		AmountPaisa: v.AmountPaisa, FailureCode: nullable(v.FailureCode), PurchasedAt: v.PurchasedAt.UTC(),
@@ -233,7 +241,7 @@ func readPurchaseDto(ctx context.Context, a app.Application, tenant platformlead
 	if l := v.Lead; l != nil {
 		dto.Lead = &PurchaseLeadDto{MaskedName: l.MaskedName, City: l.City, District: l.District, State: l.State, Tier: l.Tier}
 	}
-	return dto, nil
+	return dto
 }
 
 // nullable is a wire null for an empty string.

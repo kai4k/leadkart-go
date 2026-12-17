@@ -97,19 +97,24 @@ func (h GetPurchaseHandler) Handle(ctx context.Context, q GetPurchaseQuery) (Pur
 		}
 		return PurchaseView{}, fmt.Errorf("get purchase: %w", err)
 	}
-	s := rec.Purchase
-	if q.OnlyMember != nil && s.MembershipID != *q.OnlyMember {
+	if q.OnlyMember != nil && rec.Purchase.MembershipID != *q.OnlyMember {
 		return PurchaseView{}, platformlead.ErrPurchaseNotFound
 	}
+	return purchaseViewOf(rec, h.now()), nil
+}
+
+// purchaseViewOf is the one mapping of what the reader holds to what the buyer reads; the stall is derived at now.
+func purchaseViewOf(rec PurchaseRecord, now time.Time) PurchaseView {
+	s := rec.Purchase
 	v := PurchaseView{
 		ID: s.ID.String(), LeadID: s.LeadID.String(), TenantID: s.TenantID.String(), MembershipID: s.MembershipID.String(),
 		State: string(s.State), PricingMode: s.PricingMode, ListPricePaisa: s.ListPricePaisa,
 		AmountPaisa: s.AmountPaisa, FailureCode: s.FailureCode, PurchasedAt: s.PurchasedAt, ConfirmedAt: s.ConfirmedAt, FailedAt: s.FailedAt,
 		CrmLeadID: rec.CrmLeadID, CrmLinkedExisting: rec.CrmLinkedExisting,
-		Stalled: messaging.SagaStalled(s.State == platformlead.PurchasePending, s.RequestedAt, h.now()),
+		Stalled: messaging.SagaStalled(s.State == platformlead.PurchasePending, s.RequestedAt, now),
 	}
 	if f := rec.Lead; f != nil {
 		v.Lead = &PurchaseLead{MaskedName: f.MaskedName, City: f.City, District: f.District, State: f.State, Tier: f.Tier}
 	}
-	return v, nil
+	return v
 }

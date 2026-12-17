@@ -13,7 +13,7 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its lists join as they adopt
 // the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{entitlementsSpec, marketplaceLeadsSpec}
+	return []*listquery.ListSpec{entitlementsSpec, marketplaceLeadsSpec, purchasesSpec, walletEntriesSpec}
 }
 
 // entitlementsSpec is the staff's list of company entitlements (platform.lead_entitlements): the allowance
@@ -47,4 +47,28 @@ var marketplaceLeadsSpec = &listquery.ListSpec{
 		"product_ranges", "dosage_forms", "has_drug_licence", "has_gst", "gst_verified", "exclusive", "price_min", "price_max",
 		"verified_within_days", "slots_min", "q",
 	},
+}
+
+// purchasesSpec is a company's My purchases (platform.marketplace_purchases): the newest first is the default, or the oldest
+// first. The dates are `purchased_from` and `purchased_to` (IST days, inclusive).
+var purchasesSpec = &listquery.ListSpec{
+	Key:   "platform.marketplace_purchases",
+	Route: "GET /api/v1/marketplace/purchases",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "purchased_at", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "purchased_at", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+	},
+	Filters: []string{"state", "pricing_mode", "tier", "purchased_from", "purchased_to", "q"},
+}
+
+// walletEntriesSpec is a company's allowance statement (platform.lead_wallet_entries): the newest first is the default, or the
+// oldest first. The dates are `at_from` and `at_to` (IST days, inclusive).
+var walletEntriesSpec = &listquery.ListSpec{
+	Key:   "platform.lead_wallet_entries",
+	Route: "GET /api/v1/lead-wallet/entries",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "at", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "at", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+	},
+	Filters: []string{"kind", "at_from", "at_to"},
 }

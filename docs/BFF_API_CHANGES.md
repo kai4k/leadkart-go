@@ -1477,6 +1477,16 @@ A pending purchase holds a slot and counts in the lead's purchase count and pric
 
 **Not there yet (do not build around them):** `in_crm` and the `hide_in_crm` filter arrive with Task 12 (an always-false answer would be wrong). The masked columns are written when a lead is published; there is no backfill (pre-launch).
 
+### My purchases, the wallet and its statement (Task 8)
+
+| Route | Gate | Answer |
+| --- | --- | --- |
+| `GET /marketplace/purchases` (new) | `marketplace.purchases.read` (the company's purchases, all members'; an operator's `X-Tenant-Id` reads the scoped company's, super users only) | `{items: PurchaseDto[], has_more, next_cursor, sort}`. Every state is listed: a **failed** purchase keeps its `failure_code` and has `lead: null` (the lead is released, nothing about it shows); a confirmed free one has `amount_paisa: 0` beside `list_price_paisa`. `sort` `purchased_at:desc` (default) or `purchased_at:asc`. Filters: `state` (`pending`, `confirmed`, `failed`), `pricing_mode` (`complimentary`, `paid`), `tier` (repeated, at most 25), `purchased_from` / `purchased_to` (IST dates, inclusive; **not** `from` / `to`), `q` (2 to 100 characters, prefix of the lead's city, district, state, product ranges). A `tier` or `q` filter leaves a failed purchase out (it has no lead); the `state` filter finds it. |
+| `GET /lead-wallet` | `marketplace.wallet.read` | Unchanged: `LeadWalletResponse` (`mode`, `allowance_total`, `allowance_used`, `allowance_left`, `ends_on`, `daily_cap`, `used_today`, `balance_paisa`, `company_name`, `block`). Declined requests are not part of it. |
+| `GET /lead-wallet/entries` (new) | `marketplace.wallet.read` (operator `X-Tenant-Id`: super users only) | `{items: LeadWalletEntryDto[], has_more, next_cursor, sort}`: `{id, kind: complimentary_use\|charge, purchase_id, lead_id\|null, lead: {masked_name, city}\|null, amount_paisa, list_price_paisa, balance_after_paisa, allowance_used_after, at}`. A **declined** request is never a line, and `kind` does not offer `declined` (400). `lead_id` / `lead` are null once the company no longer owns the lead. `sort` `at:desc` (default) or `at:asc`; `at_from` / `at_to` (IST dates, inclusive). |
+
+`GET /marketplace/purchases/{purchaseId}` now also answers `lead: null` for a failed purchase whose lead is still listed (it used to show it).
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

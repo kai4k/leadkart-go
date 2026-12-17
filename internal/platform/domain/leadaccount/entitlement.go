@@ -147,3 +147,7 @@ func paidLimitField(allowance *int, endsOn *time.Time) string {
 	}
 	return "daily_cap"
 }
+
+// BusinessDayStart is the instant the IST business day `day` (a date-only value) begins: a day's instants are
+// [BusinessDayStart(day), BusinessDayStart(day+1)). The one conversion a "from" and "to" date of a list makes.
+func BusinessDayStart(day time.Time) time.Time { return expiry.DayStart(day, istOffsetMinutes) }

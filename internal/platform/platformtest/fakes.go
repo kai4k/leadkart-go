@@ -14,9 +14,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount/leadaccounttest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead/platformleadtest"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact/unverifiedcontacttest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall/verificationcalltest"
 	"github.com/leadkart/leadkart-go/internal/platform/integrationevents"
@@ -233,4 +235,60 @@ func (f *FakeMarketplace) GetMarketplaceLead(_ context.Context, _ platformlead.T
 		return query.MarketplaceLeadDetail{}, platformlead.ErrNotFound
 	}
 	return d, nil
+}
+
+// ----- purchases and statement read model fakes -----------------------------
+
+// FakePurchases is the My purchases read model over fixed records: it answers the records it holds (at most limit)
+// whatever the sort, filter and cursor, and keeps the last call so a test can see what the port asked for.
+type FakePurchases struct {
+	mu       sync.Mutex
+	Records  []query.PurchaseRecord
+	LastCall FakePurchasesCall
+}
+
+// FakePurchasesCall is what the last list was asked.
+type FakePurchasesCall struct {
+	Tenant platformlead.TenantID
+	Only   *unverifiedcontact.MembershipID
+	Sort   string
+	Filter query.PurchaseFilter
+	Cursor string
+	Limit  int
+}
+
+var _ query.PurchaseLister = (*FakePurchases)(nil)
+
+// ListPurchases answers the records it holds.
+func (f *FakePurchases) ListPurchases(_ context.Context, tenant platformlead.TenantID, only *unverifiedcontact.MembershipID, sort listquery.Sort, flt query.PurchaseFilter, cursor pagination.Cursor, limit int) ([]query.PurchaseRecord, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.LastCall = FakePurchasesCall{Tenant: tenant, Only: only, Sort: sort.String(), Filter: flt, Cursor: cursor.ID, Limit: limit}
+	return f.Records[:min(limit, len(f.Records))], nil
+}
+
+// FakeWalletEntries is the allowance statement read model over fixed entries, like [FakePurchases].
+type FakeWalletEntries struct {
+	mu       sync.Mutex
+	Entries  []query.WalletEntry
+	LastCall FakeWalletEntriesCall
+}
+
+// FakeWalletEntriesCall is what the last statement read was asked.
+type FakeWalletEntriesCall struct {
+	Tenant leadaccount.TenantID
+	Sort   string
+	Filter query.WalletEntryFilter
+	Cursor string
+	Limit  int
+}
+
+var _ query.WalletEntryReader = (*FakeWalletEntries)(nil)
+
+// ListWalletEntries answers the entries it holds.
+func (f *FakeWalletEntries) ListWalletEntries(_ context.Context, tenant leadaccount.TenantID, sort listquery.Sort, flt query.WalletEntryFilter, cursor pagination.Cursor, limit int) ([]query.WalletEntry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.LastCall = FakeWalletEntriesCall{Tenant: tenant, Sort: sort.String(), Filter: flt, Cursor: cursor.ID, Limit: limit}
+	return f.Entries[:min(limit, len(f.Entries))], nil
 }

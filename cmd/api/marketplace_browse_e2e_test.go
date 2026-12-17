@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
 )
 
@@ -143,6 +144,78 @@ func TestE2E_Marketplace_BrowseSortsAndPages(t *testing.T) {
 	} {
 		if r := f.id.authedJSON(t, http.MethodGet, path, b.AccessToken, nil); r.status != http.StatusBadRequest {
 			t.Errorf("%s = %d %s, want 400", path, r.status, r.body)
+		}
+	}
+}
+
+// My purchases shows what was paid beside the list price, and the allowance statement the same use with the lead masked; a
+// declined request is not a line and its kind is not offered.
+func TestE2E_Marketplace_MyPurchasesShowsFreeWithListPrice(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	lead := f.verifiedLeadOf(t, op, platformports.CreateUnverifiedContactRequest{
+		ContactName: "Mehta Medical Agency", MobileE164: "+919800011122", Email: "mehta@private.test", Pincode: "380001", City: "Ahmedabad", District: "Ahmedabad",
+		State: "Gujarat", HasDrugLicence: true, BusinessType: "PCD", MedicineSystem: "Allopathic", ProductRanges: []string{"Antibiotics"},
+		DosageForms: []string{"Tablet"}, OrderValue: "Upto25000", BuyTimeline: "Within15Days",
+	})
+	b := f.buyerWithAllowance(t, "mypurchases", 3)
+	b.AccessToken = f.mintBuyerTokenWith(t, b, permission.IdentityPermissions.Marketplace.Leads.Browse, permission.IdentityPermissions.Marketplace.Leads.Purchase,
+		permission.IdentityPermissions.Marketplace.Wallet.Read, permission.IdentityPermissions.Marketplace.Purchases.Read)
+	id := createdID(t, f.requestPurchase(t, b, lead))
+	f.waitPurchase(t, b, id, "confirmed")
+
+	r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/purchases?state=confirmed&pricing_mode=complimentary", b.AccessToken, nil)
+	var page platformports.ListPurchasesResponse
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &page) != nil || len(page.Items) != 1 {
+		t.Fatalf("my purchases: %d %s", r.status, r.body)
+	}
+	it := page.Items[0]
+	if it.ID != id || it.AmountPaisa == nil || *it.AmountPaisa != 0 || it.ListPricePaisa <= 0 || it.Lead == nil || it.Lead.MaskedName != "M*** Medical Agency" || it.Lead.City != "Ahmedabad" {
+		t.Errorf("purchase = %+v, want 0 paid beside a list price, the masked lead and its city", it)
+	}
+	if strings.Contains(string(r.body), "Mehta") || strings.Contains(string(r.body), "9800011122") {
+		t.Errorf("my purchases carries the raw identity: %s", r.body)
+	}
+	if r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/purchases?state=failed", b.AccessToken, nil); !strings.Contains(string(r.body), `"items":[]`) {
+		t.Errorf("failed filter: %d %s, want no items", r.status, r.body)
+	}
+	if r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/purchases?q=ahmed", b.AccessToken, nil); !strings.Contains(string(r.body), id) {
+		t.Errorf("search by the lead's city: %d %s, want the purchase", r.status, r.body)
+	}
+
+	e := f.id.authedJSON(t, http.MethodGet, "/api/v1/lead-wallet/entries", b.AccessToken, nil)
+	var entries platformports.ListWalletEntriesResponse
+	if e.status != http.StatusOK || json.Unmarshal(e.body, &entries) != nil || len(entries.Items) != 1 {
+		t.Fatalf("statement: %d %s", e.status, e.body)
+	}
+	line := entries.Items[0]
+	if line.Kind != "complimentary_use" || line.PurchaseID != id || line.AmountPaisa != 0 || line.ListPricePaisa != it.ListPricePaisa || line.AllowanceUsedAfter != 1 ||
+		line.Lead == nil || line.Lead.MaskedName != "M*** Medical Agency" || line.Lead.City != "Ahmedabad" || line.LeadID == nil || *line.LeadID != lead {
+		t.Errorf("line = %+v", line)
+	}
+	if r := f.id.authedJSON(t, http.MethodGet, "/api/v1/lead-wallet/entries?kind=declined", b.AccessToken, nil); r.status != http.StatusBadRequest {
+		t.Errorf("kind=declined = %d %s, want 400", r.status, r.body)
+	}
+	if r := f.id.authedJSON(t, http.MethodGet, "/api/v1/lead-wallet/entries?kind=charge", b.AccessToken, nil); !strings.Contains(string(r.body), `"items":[]`) {
+		t.Errorf("charge kind of a free account: %d %s, want no lines", r.status, r.body)
+	}
+}
+
+// An operator reads a company's allowance statement and purchases inside its scope only as a super user; another operator,
+// holding the same permissions, is refused.
+func TestE2E_Wallet_ReadUnderOperatorScopeIsSuperOnly(t *testing.T) {
+	f := newPlatformE2E(t)
+	company := f.id.registerAndLogin(t, "walletscope")
+	perms := []string{permission.IdentityPermissions.Marketplace.Wallet.Read, permission.IdentityPermissions.Marketplace.Purchases.Read}
+	super := f.id.mintPlatformTokenWith(t, perms, true)
+	ordinary := f.id.mintPlatformTokenWith(t, perms, false)
+	for _, path := range []string{"/api/v1/lead-wallet", "/api/v1/lead-wallet/entries", "/api/v1/marketplace/purchases"} {
+		if r := f.id.doWithHeaders(t, http.MethodGet, path, super, nil, scopeHdr(company.TenantID)); r.status != http.StatusOK {
+			t.Errorf("super operator in scope, GET %s = %d %s, want 200", path, r.status, r.body)
+		}
+		if r := f.id.doWithHeaders(t, http.MethodGet, path, ordinary, nil, scopeHdr(company.TenantID)); r.status != http.StatusForbidden {
+			t.Errorf("ordinary operator in scope, GET %s = %d %s, want 403", path, r.status, r.body)
 		}
 	}
 }

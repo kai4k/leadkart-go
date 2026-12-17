@@ -253,3 +253,41 @@ type MarketplaceLeadDetailDto struct {
 	Owned             bool                      `json:"owned"`
 	Purchase          *PurchaseDto              `json:"purchase"`
 }
+
+// ListPurchasesResponse is a page of My purchases: every purchase of the company, a failed one with its failure_code and no lead.
+type ListPurchasesResponse struct {
+	Items      []PurchaseDto `json:"items"`
+	HasMore    bool          `json:"has_more"`
+	NextCursor string        `json:"next_cursor,omitzero"`
+	Sort       string        `json:"sort"`
+}
+
+// WalletEntryLeadDto is the lead of an entry as the company that still owns it sees it.
+type WalletEntryLeadDto struct {
+	MaskedName string `json:"masked_name"`
+	City       string `json:"city"`
+}
+
+// LeadWalletEntryDto is one line of the allowance statement: a free use of the allowance (kind complimentary_use) or a
+// charge (kind charge). A declined request moved nothing and is not a line. lead_id and lead are null once the company no
+// longer owns the lead.
+type LeadWalletEntryDto struct {
+	ID                 string              `json:"id"`
+	Kind               string              `json:"kind"`
+	PurchaseID         string              `json:"purchase_id"`
+	LeadID             *string             `json:"lead_id"`
+	Lead               *WalletEntryLeadDto `json:"lead"`
+	AmountPaisa        int64               `json:"amount_paisa"`
+	ListPricePaisa     int64               `json:"list_price_paisa"`
+	BalanceAfterPaisa  int64               `json:"balance_after_paisa"`
+	AllowanceUsedAfter int                 `json:"allowance_used_after"`
+	At                 time.Time           `json:"at"`
+}
+
+// ListWalletEntriesResponse is a page of the allowance statement.
+type ListWalletEntriesResponse struct {
+	Items      []LeadWalletEntryDto `json:"items"`
+	HasMore    bool                 `json:"has_more"`
+	NextCursor string               `json:"next_cursor,omitzero"`
+	Sort       string               `json:"sort"`
+}

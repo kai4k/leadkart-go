@@ -3903,6 +3903,45 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
 
   /api/v1/marketplace/purchases:
+    get:
+      tags: [Marketplace]
+      x-list-key: platform.marketplace_purchases
+      summary: My purchases
+      description: |
+        Requires `marketplace.purchases.read`. Every purchase of the company (all members'), a page of `PurchaseDto`. A
+        failed purchase is listed with its `failure_code` and a null `lead` (the lead is released; nothing about it shows).
+        Filters: `state` (`pending`, `confirmed`, `failed`), `pricing_mode` (`complimentary`, `paid`) and `tier` (repeated, at most
+        25 values); `purchased_from` / `purchased_to` (IST dates, inclusive); `q` (2 to 100 characters, words matched by prefix
+        against the lead's city, district, state and product ranges). A `tier` or `q` filter leaves a failed purchase out (it
+        has no lead). An operator's `X-Tenant-Id` reads the scoped company's.
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['purchased_at:desc', 'purchased_at:asc']
+            default: 'purchased_at:desc'
+        - { name: state,          in: query, required: false, schema: { type: array, items: { type: string, enum: [pending, confirmed, failed] } }, style: form, explode: true }
+        - { name: pricing_mode,   in: query, required: false, schema: { type: array, items: { type: string, enum: [complimentary, paid] } }, style: form, explode: true }
+        - { name: tier,           in: query, required: false, schema: { type: array, items: { type: string } }, style: form, explode: true }
+        - { name: purchased_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: purchased_to,   in: query, required: false, schema: { type: string, format: date } }
+        - { name: q,              in: query, required: false, schema: { type: string, minLength: 2, maxLength: 100 } }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListPurchasesResponse' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [Marketplace]
       summary: Request to buy a marketplace lead
@@ -4020,6 +4059,42 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/lead-wallet/entries:
+    get:
+      tags: [Marketplace]
+      x-list-key: platform.lead_wallet_entries
+      summary: The company's allowance statement
+      description: |
+        Requires `marketplace.wallet.read`. The free uses of the allowance and the charges, one line per purchase; a declined
+        request moved nothing and is not a line (so `kind` does not offer it). `lead_id` and `lead` (masked name and city) are
+        null once the company no longer owns the lead. Filters: `kind` (repeated), `at_from` / `at_to` (IST dates, inclusive).
+        An operator's `X-Tenant-Id` reads the scoped company's.
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['at:desc', 'at:asc']
+            default: 'at:desc'
+        - { name: kind,    in: query, required: false, schema: { type: array, items: { type: string, enum: [complimentary_use, charge] } }, style: form, explode: true }
+        - { name: at_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: at_to,   in: query, required: false, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListWalletEntriesResponse' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
 
   /api/v1/platform/lead-entitlements:
     get:
@@ -14760,6 +14835,45 @@ components:
         used_today:       { type: integer, description: "Purchases of today, the IST business day." }
         set_at:           { type: string, format: date-time, nullable: true, description: "When staff last set it; null: never." }
         set_by_person_id: { type: string, format: uuid, nullable: true }
+
+    ListPurchasesResponse:
+      type: object
+      required: [items, has_more, sort]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/PurchaseDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+        sort:        { type: string, description: "The sort the server applied." }
+
+    LeadWalletEntryDto:
+      type: object
+      required: [id, kind, purchase_id, lead_id, lead, amount_paisa, list_price_paisa, balance_after_paisa, allowance_used_after, at]
+      properties:
+        id:                   { type: string, format: uuid }
+        kind:                 { type: string, enum: [complimentary_use, charge] }
+        purchase_id:          { type: string, format: uuid }
+        lead_id:              { type: string, format: uuid, nullable: true }
+        lead:
+          type: object
+          nullable: true
+          required: [masked_name, city]
+          properties:
+            masked_name: { type: string }
+            city:        { type: string }
+        amount_paisa:         { type: integer, format: int64, description: What was paid; 0 for a free use }
+        list_price_paisa:     { type: integer, format: int64 }
+        balance_after_paisa:  { type: integer, format: int64 }
+        allowance_used_after: { type: integer }
+        at:                   { type: string, format: date-time }
+
+    ListWalletEntriesResponse:
+      type: object
+      required: [items, has_more, sort]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/LeadWalletEntryDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+        sort:        { type: string, description: "The sort the server applied." }
 
     ListEntitlementsResponse:
       type: object

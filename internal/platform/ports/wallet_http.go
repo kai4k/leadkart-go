@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/platform/app"
@@ -16,12 +17,14 @@ import (
 // AddWalletRoutes registers the company's lead wallet (tenant plane):
 //
 //	GET /api/v1/lead-wallet   the allowance and balance (marketplace.wallet.read); an operator's X-Tenant-Id reads the scoped company's
+//	GET /api/v1/lead-wallet/entries  the allowance statement: free uses and charges, never a declined request (marketplace.wallet.read)
 func AddWalletRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	if verifier == nil || stampValidator == nil {
 		return
 	}
 	read := authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Marketplace.Wallet.Read)
 	mux.Handle("GET /api/v1/lead-wallet", read(handleGetLeadWallet(log, a)))
+	mux.Handle("GET /api/v1/lead-wallet/entries", read(handleListWalletEntries(log, a)))
 }
 
 func handleGetLeadWallet(log *slog.Logger, a app.Application) http.Handler {
@@ -57,4 +60,68 @@ func walletResponse(tenantID leadaccount.TenantID, v query.LeadAccountView) Lead
 		out.Block = &v.Blocked
 	}
 	return out
+}
+
+// handleListWalletEntries pages the company's allowance statement (marketplace.wallet.read): the free uses and the charges, a
+// declined request never. An operator's X-Tenant-Id reads the scoped company's.
+func handleListWalletEntries(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		s := walletEntriesSpec
+		sort, err := s.ParseSortQuery(q)
+		if err != nil {
+			listFault(w, r, log, err)
+			return
+		}
+		var f query.WalletEntryFilter
+		if f.Kinds, err = s.Multi(q, "kind", func(v string) bool {
+			return v == string(leadaccount.EntryComplimentaryUse) || v == string(leadaccount.EntryCharge)
+		}); err != nil {
+			listFault(w, r, log, err)
+			return
+		}
+		dates, err := s.ParseDateRange(q, "at")
+		if err != nil {
+			listFault(w, r, log, err)
+			return
+		}
+		f.From, f.To = istInstants(dates)
+		cursor, err := pagination.DecodeFor(q.Get("cursor"), sort.Sort.String(), sort.Kind)
+		if err != nil {
+			listFault(w, r, log, err)
+			return
+		}
+		pageSize, ok := parsePageSize(w, r)
+		if !ok {
+			return
+		}
+		tenantID, ok := authn.EffectiveTenantID(r.Context())
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
+			return
+		}
+		page, err := a.Queries.ListWalletEntries.Handle(r.Context(), query.ListWalletEntriesQuery{
+			TenantID: leadaccount.TenantID(tenantID), Sort: sort.Sort, Filter: f, Cursor: cursor, PageSize: pageSize,
+		})
+		if err != nil {
+			listFault(w, r, log, err)
+			return
+		}
+		out := ListWalletEntriesResponse{Items: make([]LeadWalletEntryDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: sort.Sort.String()}
+		for _, e := range page.Items {
+			out.Items = append(out.Items, walletEntryDto(e))
+		}
+		httpanswer.WriteJSON(w, http.StatusOK, out)
+	})
+}
+
+func walletEntryDto(e query.WalletEntry) LeadWalletEntryDto {
+	d := LeadWalletEntryDto{
+		ID: e.ID, Kind: e.Kind, PurchaseID: e.PurchaseID, AmountPaisa: e.AmountPaisa, ListPricePaisa: e.ListPricePaisa,
+		BalanceAfterPaisa: e.BalanceAfterPaisa, AllowanceUsedAfter: e.AllowanceUsedAfter, At: e.At.UTC(),
+	}
+	if l := e.Lead; l != nil {
+		d.LeadID, d.Lead = &l.ID, &WalletEntryLeadDto{MaskedName: l.MaskedName, City: l.City}
+	}
+	return d
 }

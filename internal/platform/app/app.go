@@ -42,4 +42,6 @@ type Queries struct {
 	ListEntitlements       query.ListEntitlementsHandler
 	GetEntitlement         query.GetEntitlementHandler
 	GetPurchase            query.GetPurchaseHandler
+	ListPurchases          query.ListPurchasesHandler
+	ListWalletEntries      query.ListWalletEntriesHandler
 }

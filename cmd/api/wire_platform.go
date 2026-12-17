@@ -64,6 +64,8 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 			ListEntitlements:       platformquery.NewListEntitlementsHandler(accountReader, now),
 			GetEntitlement:         platformquery.NewGetEntitlementHandler(accounts, now),
 			GetPurchase:            platformquery.NewGetPurchaseHandler(purchases, now),
+			ListPurchases:          platformquery.NewListPurchasesHandler(purchases, now),
+			ListWalletEntries:      platformquery.NewListWalletEntriesHandler(platformadapters.NewWalletEntryReader(pool, tx)),
 		},
 	}
 }

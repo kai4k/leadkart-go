@@ -17,7 +17,7 @@ SELECT lp.id, lp.lead_id, lp.tenant_id, lp.created_by_membership_id, lp.state, l
        pl.masked_name AS lead_masked_name, pl.city AS lead_city, pl.district AS lead_district, pl.state_geo AS lead_state,
        pl.tier AS lead_tier
 FROM   platform.lead_purchases lp
-LEFT   JOIN platform.platform_leads pl ON pl.id = lp.lead_id
+LEFT   JOIN platform.platform_leads pl ON pl.id = lp.lead_id AND lp.state <> 'failed'
 WHERE  lp.id = $1
 `
 
@@ -45,7 +45,7 @@ type GetLeadPurchaseRow struct {
 }
 
 // One purchase by id with the lead's public facts, read in a company's scope: RLS shows a company its own purchase rows and
-// no other's, and the lead row only while it may see it (a failed purchase releases the lead, so its facts are then NULL).
+// no other's, and the lead row only while the purchase did not fail (a failed purchase releases the lead: its facts are then NULL).
 func (q *Queries) GetLeadPurchase(ctx context.Context, id pgtype.UUID) (GetLeadPurchaseRow, error) {
 	row := q.db.QueryRow(ctx, getLeadPurchase, id)
 	var i GetLeadPurchaseRow
