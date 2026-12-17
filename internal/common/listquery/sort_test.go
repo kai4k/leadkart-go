@@ -2,6 +2,7 @@ package listquery_test
 
 import (
 	"errors"
+	"net/url"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
@@ -94,4 +95,55 @@ func TestParseSortFor(t *testing.T) {
 	wantCode(t, err, listquery.CodeSortNotOffered, `the "handover" view offers only created:desc`)
 	_, err = spec.ParseSortFor("handover", "nope:asc")
 	wantCode(t, err, listquery.CodeInvalidSort, "created:desc, name:asc")
+}
+
+// Review M-2: in a view that narrows a key to one direction, the key alone is the view's direction,
+// not the list's first; an offered key the view does not offer at all stays sort_not_offered.
+func TestParseSortFor_ABareKeyTakesTheViewsDirection(t *testing.T) {
+	t.Parallel()
+	spec := listquery.ListSpec{
+		Sorts: []listquery.SortOption{
+			{Sort: listquery.Sort{Key: "created", Dir: listquery.Desc}},
+			{Sort: listquery.Sort{Key: "name", Dir: listquery.Asc}},
+			{Sort: listquery.Sort{Key: "name", Dir: listquery.Desc}},
+		},
+		ViewSorts: map[string][]string{"archived": {"name:desc"}},
+	}
+	if got, err := spec.ParseSortFor("archived", "name"); err != nil || got.Sort.String() != "name:desc" {
+		t.Fatalf("bare key in the view: %v, %v; want name:desc", got.Sort, err)
+	}
+	if got, err := spec.ParseSortFor("", "name"); err != nil || got.Sort.String() != "name:asc" {
+		t.Fatalf("bare key outside the view: %v, %v; want the list's first, name:asc", got.Sort, err)
+	}
+	_, err := spec.ParseSortFor("archived", "created")
+	wantCode(t, err, listquery.CodeSortNotOffered, `the "archived" view offers only name:desc`)
+	_, err = spec.ParseSortFor("archived", "nope")
+	wantCode(t, err, listquery.CodeInvalidSort, "created:desc, name:asc, name:desc")
+}
+
+// Review M-1: a list reads its sort from the query once; a repeated `sort` is refused like a repeated
+// range or flag, never silently the first value.
+func TestParseSortQuery(t *testing.T) {
+	t.Parallel()
+	spec := leads
+	spec.ViewSorts = map[string][]string{"handover": {"created:desc"}}
+	for raw, want := range map[string]string{"": "created:desc", "sort=name": "name:asc", "sort=created:desc": "created:desc"} {
+		q, _ := url.ParseQuery(raw)
+		if got, err := spec.ParseSortQuery(q); err != nil || got.Sort.String() != want {
+			t.Errorf("ParseSortQuery(%s) = %v, %v; want %s", raw, got.Sort, err, want)
+		}
+	}
+	for _, raw := range []string{"sort=name:asc&sort=created:desc", "sort=name:asc&sort=name:asc", "sort=&sort="} {
+		q, _ := url.ParseQuery(raw)
+		_, err := spec.ParseSortQuery(q)
+		wantCode(t, err, listquery.CodeInvalidSort, "created:desc, name:asc")
+		_, err = spec.ParseSortQueryFor("handover", q)
+		wantCode(t, err, listquery.CodeInvalidSort, "created:desc, name:asc")
+	}
+	q, _ := url.ParseQuery("sort=name:asc")
+	_, err := spec.ParseSortQueryFor("handover", q)
+	wantCode(t, err, listquery.CodeSortNotOffered, "")
+	if got, err := spec.ParseSortQueryFor("handover", url.Values{}); err != nil || got.Sort.String() != "created:desc" {
+		t.Fatalf("ParseSortQueryFor default: %v, %v", got.Sort, err)
+	}
 }

@@ -2,6 +2,7 @@ package listquery
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 )
 
@@ -47,12 +48,13 @@ func (s ListSpec) ParseSort(raw string) (SortOption, error) {
 }
 
 // ParseSortFor is [ListSpec.ParseSort] for a view: a view in ViewSorts offers only its own sorts, its
-// first the default; an offered sort the view excludes is `sort_not_offered`, naming the view. A value
-// the list does not offer at all stays `invalid_sort`.
+// first the default, and a key alone is the view's first direction of that key; an offered sort the
+// view excludes is `sort_not_offered`, naming the view. A value the list does not offer at all stays
+// `invalid_sort`.
 func (s ListSpec) ParseSortFor(view, raw string) (SortOption, error) {
 	offered, narrowed := s.ViewSorts[view]
-	if narrowed && strings.TrimSpace(raw) == "" && len(offered) > 0 {
-		raw = offered[0]
+	if narrowed {
+		raw = viewValue(offered, strings.TrimSpace(raw))
 	}
 	o, err := s.ParseSort(raw)
 	if err != nil || !narrowed {
@@ -64,4 +66,52 @@ func (s ListSpec) ParseSortFor(view, raw string) (SortOption, error) {
 		}
 	}
 	return SortOption{}, refuse(CodeSortNotOffered, fmt.Sprintf("the %q view offers only %s", view, strings.Join(offered, ", ")))
+}
+
+// viewValue resolves raw against a view's offered values: blank is the view's first, a key alone the
+// view's first value of that key; anything else (a full value, a key the view does not offer) is
+// left for ParseSort and the view check to judge.
+func viewValue(offered []string, raw string) string {
+	if raw == "" {
+		if len(offered) > 0 {
+			return offered[0]
+		}
+		return raw
+	}
+	if strings.Contains(raw, ":") {
+		return raw
+	}
+	for _, v := range offered {
+		if key, _, _ := strings.Cut(v, ":"); key == raw {
+			return v
+		}
+	}
+	return raw
+}
+
+// ParseSortQuery is [ListSpec.ParseSort] over a list's query: the `sort` parameter, once. A repeated
+// `sort` is `invalid_sort`, never silently its first value.
+func (s ListSpec) ParseSortQuery(q url.Values) (SortOption, error) {
+	raw, err := s.sortParam(q)
+	if err != nil {
+		return SortOption{}, err
+	}
+	return s.ParseSort(raw)
+}
+
+// ParseSortQueryFor is [ListSpec.ParseSortFor] over a list's query: the `sort` parameter, once.
+func (s ListSpec) ParseSortQueryFor(view string, q url.Values) (SortOption, error) {
+	raw, err := s.sortParam(q)
+	if err != nil {
+		return SortOption{}, err
+	}
+	return s.ParseSortFor(view, raw)
+}
+
+func (s ListSpec) sortParam(q url.Values) (string, error) {
+	raw, ok := single(q, "sort")
+	if !ok {
+		return "", refuse(CodeInvalidSort, strings.Join(s.SortValues(), ", "))
+	}
+	return raw, nil
 }
