@@ -169,7 +169,8 @@ type MeMfaEnrolmentConfirmCommand struct {
 
 // MfaRecoveryCodesHandler is POST /auth/me/mfa/recovery-codes: ten new recovery codes for the
 // person's confirmed factor, every earlier one revoked, after a step-up in the last
-// [mfa.StepUpFreshFor] ([ErrStepUpRequired]). No confirmed factor is [ErrMfaNotOffered].
+// [mfa.StepUpFreshFor] proven with the factor held now, as a replacement asks ([ErrStepUpRequired]). No confirmed
+// factor is [ErrMfaNotOffered].
 type MfaRecoveryCodesHandler struct{ h LoginHandler }
 
 // NewMfaRecoveryCodes builds the regeneration on the login's wiring.
@@ -187,7 +188,7 @@ func (e MfaRecoveryCodesHandler) Handle(ctx context.Context, s SignedInSession) 
 		return nil, err
 	}
 	now := e.h.now()
-	if !s.stepUpFresh(now) {
+	if !s.stepUpProvenWith(f, now) {
 		return nil, ErrStepUpRequired
 	}
 	plain, keyID, hashed, err := mfa.NewRecoveryCodes(e.h.mfa.Rand, e.h.mfa.Box)
@@ -203,6 +204,9 @@ func (e MfaRecoveryCodesHandler) Handle(ctx context.Context, s SignedInSession) 
 			if !cur.IsConfirmed() {
 				return false, mfa.ErrRevoked
 			}
+			if !s.stepUpProvenWith(cur, now) { // rechecked on the locked row: a replacement may have landed since the read
+				return false, ErrStepUpRequired
+			}
 			return true, cur.ReplaceRecoveryCodes(keyID, hashed, now)
 		}); err != nil {
 			return err
@@ -217,6 +221,8 @@ func (e MfaRecoveryCodesHandler) Handle(ctx context.Context, s SignedInSession) 
 		})
 	})
 	switch {
+	case errors.Is(err, ErrStepUpRequired):
+		return nil, ErrStepUpRequired
 	case errors.Is(err, mfa.ErrRevoked), errors.Is(err, mfa.ErrFactorNotFound):
 		return nil, ErrMfaNotOffered
 	case err != nil:

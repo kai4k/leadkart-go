@@ -255,3 +255,26 @@ func TestMfaEnrolment_StartRechecksTheChallenge(t *testing.T) {
 		t.Fatalf("a stale challenge created a factor: %v", err)
 	}
 }
+
+// Round 3, M-E: regenerating the recovery codes asks what replacing the authenticator asks: a step-up in the last
+// 5 minutes proven with the factor held now (so a step-up made with a factor since replaced does not count), whether
+// by its code or by a recovery code (both write the same step-up time).
+func TestMfaRecoveryCodes_NeedAStepUpProvenWithTheHeldFactor(t *testing.T) {
+	t.Parallel()
+	rig, s, _ := staffWithFactor(t)
+	regenerate := func(at time.Time) error {
+		in := s
+		in.StepUpAt = at
+		_, err := rig.handler.NewMfaRecoveryCodes().Handle(t.Context(), in)
+		return err
+	}
+	if err := regenerate(testNow.Add(-mfa.StepUpFreshFor - time.Second)); !errors.Is(err, command.ErrStepUpRequired) {
+		t.Fatalf("a stale step-up: %v, want ErrStepUpRequired", err)
+	}
+	if err := regenerate(testNow.Add(-3 * time.Minute)); !errors.Is(err, command.ErrStepUpRequired) { // before the held factor was confirmed
+		t.Fatalf("a step-up older than the held factor: %v, want ErrStepUpRequired", err)
+	}
+	if err := regenerate(testNow); err != nil {
+		t.Fatalf("a step-up with the held factor: %v", err)
+	}
+}
