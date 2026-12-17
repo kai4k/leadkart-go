@@ -256,3 +256,20 @@ func TestCheckLines_AnInvoiceStillOpeningIsNoTarget(t *testing.T) {
 	f.balances[f.ref(1)] = b
 	require.ErrorIs(t, f.check(), creditapplication.ErrNotSameParty, "another customer's, first")
 }
+
+// Final money review I1: an invoice whose order is cancelled is no target, though it still owes until its cancel's
+// settlement issues the cancellation note: credit applied to it then would be refunded by a settlement nobody chose it
+// for.
+func TestCheckLines_AnInvoiceOfACancelledOrderIsNeverATarget(t *testing.T) {
+	t.Parallel()
+	f := newCheckFixture()
+	ref := creditapplication.DocRef{Kind: creditapplication.TargetInvoice, ID: newID()}
+	f.balances[ref] = creditapplication.Balance{Ref: ref, PartyID: f.src.PartyID, DocumentDate: appliedOn, OutstandingPaise: 80_000,
+		OrderCancelled: true}
+	f.lines = []creditapplication.Line{{TargetKind: ref.Kind, TargetID: ref.ID, AmountPaise: 100}}
+	err := f.check()
+	var le *settlement.LineError
+	require.ErrorAs(t, err, &le)
+	require.ErrorIs(t, err, creditapplication.ErrTargetNotOpen)
+	require.Equal(t, "target_id", le.Field)
+}

@@ -33,8 +33,10 @@ import (
 // tokenLedger is the invoices' receivables as the token saga sees them, over the fakes: an invoice's receivable opens
 // when it is refreshed, and owes the invoice less the money paid on it otherwise (Paid, a cleared cheque) and less the
 // applications set against it. It is the saga's receivable refresher and balance reader.
+// An invoice of an order that is cancelled reads OrderCancelled, as the adapter reads the order's state.
 type tokenLedger struct {
 	lead      string
+	orders    *ordertest.FakeRepository
 	invoices  *invoicetest.FakeRepository
 	apps      *creditapplicationtest.FakeRepository
 	open      map[string]bool
@@ -69,6 +71,9 @@ func (l *tokenLedger) Balances(ctx context.Context, tid tenant.ID, offset int, r
 			return nil, err
 		}
 		b := creditapplication.Balance{Ref: ref, PartyID: l.lead, DocumentDate: expiry.BusinessDay(inv.IssuedAt(), offset)}
+		if o, err := l.orders.GetByID(ctx, tid, inv.OrderID()); err == nil {
+			b.OrderCancelled = o.State() == order.StateCancelled
+		}
 		if !l.open[ref.ID] {
 			b.ReceivableOpening = true
 		} else {
@@ -108,7 +113,7 @@ func newTokenRig(t *testing.T) *tokenRig {
 	t.Helper()
 	r := &tokenRig{creditBooks: newCreditBooks(), orders: ordertest.NewFakeRepository(), invoices: invoicetest.NewFakeRepository(), events: &fakeEnqueuer{},
 		answered: tokenanswertest.NewFakeRepository()}
-	r.ledger = &tokenLedger{lead: r.lead, invoices: r.invoices, apps: r.apps, open: map[string]bool{}, paid: map[string]int64{}}
+	r.ledger = &tokenLedger{lead: r.lead, orders: r.orders, invoices: r.invoices, apps: r.apps, open: map[string]bool{}, paid: map[string]int64{}}
 	r.orderID = r.orderOf(t, r.lead)
 	return r
 }
@@ -582,4 +587,24 @@ func TestReleaseEarmark_AnOrderCancelledRefusalLeavesTheMoneyToTheSettlement(t *
 	require.Equal(t, receipt.EarmarkPending, got.Earmark())
 	require.EqualValues(t, 30_000, got.OnAccountPaise())
 	require.Len(t, r.receipts.Events, events, "nothing moved")
+}
+
+// Final money review I1: the order's acceptance held after the order was cancelled (its invoice issued and open) applies
+// nothing to the invoice: a cancelled order's invoice is no target, and the cancel's settlement releases the held
+// receipt and refunds or keeps it as the person chose.
+func TestTokenSaga_HeldAfterTheCancelAppliesNothingToTheInvoice(t *testing.T) {
+	t.Parallel()
+	r := newTokenRig(t)
+	id := r.record(t, 30_000)
+	r.accept(t, id)
+	inv := r.issue(t, invoice.Issuer{MembershipID: r.by})
+	r.openReceivable(t, inv)
+	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(o *order.Order) (bool, error) {
+		return true, o.Cancel("customer withdrew", order.MoneyRefund, &order.RefundInstruction{Method: "neft", RefundedOn: now()}, r.by, "", now())
+	}))
+
+	r.hold(t, id)
+	require.Equal(t, receipt.EarmarkHeld, r.receipt(t, id).Earmark(), "held, for the settlement to release")
+	require.Zero(t, r.apps.Batches, "nothing applied to the cancelled order's invoice")
+	require.EqualValues(t, 100_000, r.outstanding(t, inv))
 }

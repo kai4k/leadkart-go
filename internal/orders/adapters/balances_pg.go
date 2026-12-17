@@ -36,6 +36,7 @@ var _ creditapplication.BalanceReader = (*CreditBalances)(nil)
 
 // Balances satisfies [creditapplication.BalanceReader]: each named document's receivable that exists, keyed by its ref,
 // and each named invoice issued whose receivable has not opened yet (ReceivableOpening, owing 0, its order's customer).
+// An invoice's OrderCancelled says its order is cancelled.
 // An opening's DocumentDate is its bill date and OnAccount says it is an on-account opening (a credit, never a target);
 // an invoice's DocumentDate is the business day of its issue at offsetMinutes, the caller's (this read never reads
 // the policy). A ref of no such document (or a malformed id) is absent. Joins the caller's transaction when there is
@@ -74,6 +75,7 @@ func (b *CreditBalances) Balances(ctx context.Context, tid tenant.ID, offsetMinu
 				bal.OnAccount = row.OpeningKind == string(openingreceivable.KindOnAccount)
 			} else {
 				bal.DocumentDate = expiry.BusinessDay(pgconv.TimeFromPg(row.IssuedAt), offsetMinutes)
+				bal.OrderCancelled = row.OrderCancelled
 			}
 			out[ref] = bal
 		}

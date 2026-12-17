@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
@@ -294,6 +295,7 @@ func TestSettleOrderCancellation_ATokenTheOrderRefusedFirstIsTheSettlements(t *t
 		{order.MoneyRefund, 0, 30_000},
 		{order.MoneyKeepAsAdvance, 30_000, 0},
 	} {
+		// arch-test:serial — integration: each case writes its own company's books on the shared database
 		t.Run(string(tc.money), func(t *testing.T) {
 			b := newMoneyBooks(t)
 			o := b.newOrder(uuid.NewString())
@@ -353,6 +355,39 @@ func TestSettleOrderCancellation_InvoicedOrderRefundsTheInvoiceCredit(t *testing
 	require.Equal(t, map[payment.Kind]int64{payment.KindRefund: 30_000}, b.paymentsOf(o))
 	require.Zero(t, b.receivableOf(inv.ID().String()).outstanding, "the refund took the invoice's credit")
 	b.requireSettled(o, cancelsettlement.MoneyRefund, 0, 30_000)
+}
+
+// Final money review I1: between an invoiced order's cancel and its settlement, the cancelled order's invoice still
+// owes (its cancellation note comes with the settlement), but it is no target: an apply of the customer's advance to it
+// and a receipt set against it at entry are 409 target_not_open on the line, nothing written. The settlement then
+// refunds exactly the money that was on the order when the person chose (the token's 30,000), never the advance; the
+// advance stays the customer's credit to apply.
+func TestSettleOrderCancellation_ACancelledOrdersInvoiceTakesNoCreditBeforeTheSettlement(t *testing.T) {
+	b := newMoneyBooks(t)
+	o, inv := b.invoicedWithAppliedToken(30_000)
+	lead := o.CustomerLeadID().String()
+	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyRefund, b.refundToday()))
+	step := b.cancelledStep(o)
+	owed := b.receivableOf(inv.ID().String()).outstanding
+	require.Positive(t, owed, "the invoice still owes until the settlement's note")
+
+	advance := b.recordOnAccount(lead, 50_000, b.today)
+	_, err := b.applyCredit(b.tx).Handle(b.ctx, command.ApplyCreditCommand{TenantID: b.tid, Author: creditapplication.Author{MembershipID: b.actor},
+		PartyID: lead, SourceKind: creditapplication.SourceReceipt, SourceID: advance.ID().String(), Lines: []creditapplication.Line{toInvoice(inv, 50_000)}})
+	var le *settlement.LineError
+	require.ErrorAs(t, err, &le)
+	require.ErrorIs(t, err, creditapplication.ErrTargetNotOpen)
+	require.Equal(t, "target_id", le.Field)
+	_, err = b.recordReceipt().Handle(b.ctx, command.RecordReceiptCommand{TenantID: b.tid, By: b.actor, Author: creditapplication.Author{MembershipID: b.actor},
+		CustomerLeadID: lead, AmountPaise: 10_000, Method: string(payment.MethodNEFT), ReceivedOn: b.today,
+		Applications: []creditapplication.Line{toInvoice(inv, 10_000)}})
+	require.ErrorIs(t, err, creditapplication.ErrTargetNotOpen, "a receipt set against it at entry too")
+	require.Equal(t, owed, b.receivableOf(inv.ID().String()).outstanding, "nothing applied")
+
+	b.settle(step)
+	b.requireSettled(o, cancelsettlement.MoneyRefund, 0, 30_000)
+	require.Equal(t, map[payment.Kind]int64{payment.KindRefund: 30_000}, b.paymentsOf(o))
+	require.EqualValues(t, 50_000, b.onAccountOf(advance), "the advance stays on account")
 }
 
 // F2 (controller decision 5): a written-off part is never freed money. Invoiced, the token of 30,000 applied, 10,000

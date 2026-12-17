@@ -37,9 +37,9 @@ type Source struct {
 //  4. the lines' sum is within the source's credit ([ErrExceedsCredit]);
 //  5. per line, in order: the target is there (a [settlement.LineError] on "target_id" of [ErrNotFound]); is of
 //     that customer ([ErrNotSameParty]); has its receivable (an invoice still opening is [receivable.ErrOpening]);
-//     is open, an invoice or opening that owes at least 1 paisa and no on-account opening ([ErrTargetNotOpen]); is
-//     not dated after appliedOn ([ErrAppliedBeforeDocument]); owes at least the line's amount (a LineError on
-//     "amount_paise" of [ErrExceedsOutstanding]).
+//     is open, an invoice or opening that owes at least 1 paisa, no on-account opening and no invoice of a cancelled
+//     order ([ErrTargetNotOpen]); is not dated after appliedOn ([ErrAppliedBeforeDocument]); owes at least the line's
+//     amount (a LineError on "amount_paise" of [ErrExceedsOutstanding]).
 //
 // The line-shaped refusals are *settlement.LineError values wrapping the sentinel, so the port reports them as
 // errors["applications[i].<field>"]; the rest are the sentinels wrapped with detail. No refusal names another
@@ -71,7 +71,7 @@ func CheckLines(src Source, party string, balances map[DocRef]Balance, lines []L
 			return &settlement.LineError{Index: i, Field: "target_id", Err: ErrNotSameParty}
 		case b.ReceivableOpening:
 			return &settlement.LineError{Index: i, Field: "target_id", Err: receivable.ErrOpening}
-		case b.OutstandingPaise < 1 || b.OnAccount:
+		case b.OutstandingPaise < 1 || b.OnAccount || b.OrderCancelled:
 			return &settlement.LineError{Index: i, Field: "target_id", Err: ErrTargetNotOpen}
 		case on.Before(fieldcheck.CalendarDate(b.DocumentDate)):
 			return &settlement.LineError{Index: i, Field: "target_id", Err: ErrAppliedBeforeDocument}
