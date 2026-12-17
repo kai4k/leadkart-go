@@ -742,6 +742,8 @@ paths:
     post:
       tags: [auth]
       summary: Start replacing the held second factor (staff only)
+      parameters:
+        - $ref: '#/components/parameters/XDeviceToken'
       description: |
         Self-enrolment is a replacement, offered only to LeadKart staff (an Active member of the
         platform company) who hold a confirmed factor. Anyone else is `403 mfa_not_offered`: a company
@@ -772,6 +774,8 @@ paths:
     post:
       tags: [auth]
       summary: Confirm the replacement factor (staff only)
+      parameters:
+        - $ref: '#/components/parameters/XDeviceToken'
       description: |
         The first code of the caller's pending replacement confirms it. In the same transaction the
         held factor and its recovery codes end; the answer is ten new recovery codes, shown once, and
@@ -811,6 +815,8 @@ paths:
     post:
       tags: [auth]
       summary: Replace the recovery codes
+      parameters:
+        - $ref: '#/components/parameters/XDeviceToken'
       description: |
         Ten new recovery codes for the caller's confirmed factor; every earlier one stops working. Needs
         a step-up in the last 5 minutes (`403 step_up_required`); no body. Never captured for replay.
@@ -12005,10 +12011,14 @@ components:
       description: |
         The known-browser token of the `device_token` an earlier full sign-in of this browser answered (ADR 0079
         amendment, the OWASP device cookie). The BFF keeps it in an httpOnly cookie and sends it on every
-        sign-in step and step-up of that browser. A SECRET: never log it, never put it in a URL. A token that is
+        sign-in step, on step-up and on the signed-in code routes (`/auth/me/mfa/enrolment`,
+        `/auth/me/mfa/enrolment/confirmation`, `/auth/me/mfa/recovery-codes`) of that browser. A SECRET: never log it, never put it in a URL. A token that is
         absent, malformed, expired (180 days), signed by another key or minted for another email is an unknown
-        browser: the same answers, the same work, no error of its own. A known browser counts its wrong
-        passwords and codes on its own row, so a stranger's wrong guesses never lock it.
+        browser: the same answers, the same work, no error of its own. The token alone makes a browser known
+        on no login: the server trusts a browser on a login only after a sign-in proved that login's own,
+        settled password, and only while that password stands (a change, a reset or a temporary password
+        ends it). On a login it is trusted on, the browser counts its wrong passwords and codes on its own
+        row, so a stranger's wrong guesses never lock it; on every other login it counts on the login.
       schema: { type: string }
 
     XCommandId:

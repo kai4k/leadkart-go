@@ -566,3 +566,37 @@ func digestForTest(t *testing.T, r knownRig, token command.DeviceToken) login.De
 	}
 	return r.issuer.DeviceDigest(id)
 }
+
+// A challenge bound to a known browser is answered only by that browser (review M1): the second step presents
+// the browser's token again, and the challenge carries only a MAC of its digest. No token, another browser's
+// or another person's token refuses it, counting no code anywhere and opening no session; the right token
+// signs in.
+func TestKnownBrowser_ASecondStepOfABoundChallengeNeedsTheSameBrowser(t *testing.T) {
+	t.Parallel()
+	r := newKnownRig(t)
+	token := r.firstDeviceToken(t)
+	_, err := r.handler.Handle(t.Context(), command.LoginCommand{Email: r.p.Email(), Password: knownPassword, DeviceLabel: "unit", DeviceToken: token})
+	var required *command.MfaRequiredError
+	if !errors.As(err, &required) {
+		t.Fatalf("the password step answered %v, want the second step", err)
+	}
+	r.advance(time.Minute)
+	code := codeAt(t, r.secret, *r.clock)
+	other := command.DeviceToken(r.issuer.IssueDeviceToken(r.p.Email(), mustDeviceID(t)))
+	foreign := command.DeviceToken(r.issuer.IssueDeviceToken(otherAddress(t), mustDeviceID(t)))
+	for name, presented := range map[string]command.DeviceToken{"no token": "", "another browser's token": other, "another email's token": foreign} {
+		calls := r.devices.Calls()
+		rowsBefore, loginBefore := r.devices.State(r.m.ID(), digestForTest(t, r, token)).FailedCount, r.loginRow(t).FailedLoginCount()
+		_, err := r.handler.NewMfaLogin().Handle(t.Context(), command.MfaLoginCommand{Token: required.Challenge.Token, Code: code, DeviceToken: presented})
+		if !errors.Is(err, command.ErrMfaChallengeExpired) {
+			t.Fatalf("%s: %v, want ErrMfaChallengeExpired", name, err)
+		}
+		if r.devices.Calls() != calls || r.devices.State(r.m.ID(), digestForTest(t, r, token)).FailedCount != rowsBefore || r.loginRow(t).FailedLoginCount() != loginBefore {
+			t.Fatalf("%s: a count moved on a refused second step", name)
+		}
+	}
+	res, err := r.handler.NewMfaLogin().Handle(t.Context(), command.MfaLoginCommand{Token: required.Challenge.Token, Code: code, DeviceToken: token})
+	if err != nil || res.DeviceToken == "" {
+		t.Fatalf("the browser's own second step: %v, token %q", err, res.DeviceToken)
+	}
+}
