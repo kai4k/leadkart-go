@@ -422,13 +422,18 @@ func handleLogCall(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidOutcome, err.Error())
 			return
 		}
+		window, ok := req.callbackWindow()
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeInvalidCallbackWindow, "callback_window_start_at and callback_window_end_at come together, the end after the start")
+			return
+		}
 		scope, ok := scopeOr500(w, r, log, a)
 		if !ok {
 			return
 		}
 		out, err := a.Commands.LogCall.Handle(r.Context(), command.LogCallCommand{
 			TenantID: tid, LeadID: id, Outcome: outcome, Notes: req.Notes, LoggedByMembershipID: c.MembershipID,
-			OnlyAssignedTo: scope,
+			CallbackWindow: window, OnlyAssignedTo: scope,
 		})
 		if completenesshttp.WriteProblem(w, err) { // a lead without a phone cannot be called
 			return

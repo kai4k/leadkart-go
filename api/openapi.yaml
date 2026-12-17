@@ -5235,7 +5235,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`notes_too_long` — over 4000 bytes; `notes_invalid_characters` — the notes hold the NUL character (U+0000); `missing_field` — the lead has no phone: the body names it (`missing{kind, record_id, record_name, field, action}`), fill the phone first", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`notes_too_long` — over 4000 bytes; `notes_invalid_characters` — the notes hold the NUL character (U+0000); `missing_field` — the lead has no phone: the body names it (`missing{kind, record_id, record_name, field, action}`), fill the phone first; `invalid_callback_window` — one of the two callback times alone, or the end not after the start", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/crm/leads/{leadId}/convert:
     post:
@@ -5342,7 +5342,7 @@ paths:
         - name: type
           in: query
           required: false
-          schema: { type: string, enum: [manual, callback_reminder, reorder_reminder, follow_up, custom] }
+          schema: { type: string, enum: [manual, follow_up, custom] }
         - name: priority
           in: query
           required: false
@@ -14396,6 +14396,8 @@ components:
           type: string
           enum: [connected, no_answer, busy, wrong_number, not_interested, interested, callback_requested, converted, other]
         notes: { type: string }
+        callback_window_start_at: { type: string, format: date-time, description: "The window the contact asked to be called back in (RFC 3339). Both or neither; the end after the start, else 422 `invalid_callback_window`. A window makes the lead's one callback reminder, due at the start." }
+        callback_window_end_at: { type: string, format: date-time }
 
     LogCallResponse:
       type: object
@@ -14999,7 +15001,7 @@ components:
       properties:
         id:                        { type: string, format: uuid }
         tenant_id:                 { type: string, format: uuid }
-        type:                      { type: string, enum: [manual, callback_reminder, reorder_reminder, follow_up, custom] }
+        type:                      { type: string, enum: [manual, follow_up, custom] }
         priority:                  { type: string, enum: [low, medium, high, urgent] }
         state:                     { type: string, enum: [pending, in_progress, completed, overdue, cancelled] }
         title:                     { type: string }
@@ -15032,7 +15034,7 @@ components:
       type: object
       required: [type, title, assigned_to_membership_id, due_at]
       properties:
-        type:                      { type: string, enum: [manual, callback_reminder, reorder_reminder, follow_up, custom] }
+        type:                      { type: string, enum: [manual, follow_up, custom] }
         priority:                  { type: string, enum: [low, medium, high, urgent] }
         title:                     { type: string, minLength: 1, maxLength: 200 }
         description:               { type: string }

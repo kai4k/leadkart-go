@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 )
 
 // ----- Lead read DTOs --------------------------------------------------------
@@ -151,6 +152,22 @@ type ChangeTemperatureRequest struct {
 type LogCallRequest struct {
 	Outcome string `json:"outcome"`
 	Notes   string `json:"notes,omitzero"`
+	// CallbackWindowStartAt and CallbackWindowEndAt are the window the contact asked to be called back in (RFC 3339):
+	// both or neither, the end after the start. A window makes the one callback reminder.
+	CallbackWindowStartAt *time.Time `json:"callback_window_start_at,omitzero"`
+	CallbackWindowEndAt   *time.Time `json:"callback_window_end_at,omitzero"`
+}
+
+// callbackWindow reads the request's window: both or neither, the end after the start; false is an invalid window.
+func (r LogCallRequest) callbackWindow() (calllog.CallbackWindow, bool) {
+	switch {
+	case r.CallbackWindowStartAt == nil && r.CallbackWindowEndAt == nil:
+		return calllog.CallbackWindow{}, true
+	case r.CallbackWindowStartAt == nil || r.CallbackWindowEndAt == nil,
+		r.CallbackWindowStartAt.IsZero() || !r.CallbackWindowEndAt.After(*r.CallbackWindowStartAt):
+		return calllog.CallbackWindow{}, false
+	}
+	return calllog.CallbackWindow{Start: r.CallbackWindowStartAt.UTC(), End: r.CallbackWindowEndAt.UTC()}, true
 }
 
 // LogCallResponse returns the new call-log ID.
@@ -369,6 +386,7 @@ const (
 	errCodeReminderTerminal      = "reminder_terminal"
 	errCodeReminderNotPending    = "reminder_not_pending"
 	errCodeDueInPast             = "due_in_past"
+	errCodeInvalidCallbackWindow = "invalid_callback_window"
 )
 
 // errorResponse is the wire shape for non-success responses. RFC 9457

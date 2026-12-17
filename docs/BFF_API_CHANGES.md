@@ -1449,6 +1449,11 @@ The framework every list adopts in the W3 module rollouts; no list changes its w
 - **Refusals.** `404 reminder_not_found` first (a reminder whose lead the caller may not see is not found), then `409 reminder_not_pending` (sent or cancelled), `422 due_in_past` (`due_at` not after now), `422 invalid_due_at` (missing), `422 notes_too_long`.
 - **Event.** `crm.reminder_rescheduled.v1` {tenant_id, occurred_at_utc, reminder_id, lead_id, from_due_at, to_due_at, by}; the lead's `next_follow_up_at` recomputes from it.
 
+## 5ak. One to-do surface: the callback window on the call-log request (branch `feat/w3-lists-3-crm`, 2026-12-18; W3 lists plan 3, Task 8)
+
+- **`POST /crm/leads/{leadId}/calls`** gains `callback_window_start_at` and `callback_window_end_at` (RFC 3339, both or neither, the end after the start). A window makes the lead's one callback reminder (type `callback`, due at the start) in the worklist `GET /crm/reminders`; a bad window is `422 invalid_callback_window`.
+- **Tasks stops making lead follow-ups (D3).** A logged call or a conversion no longer creates a work item; the lead's follow-ups are CRM reminders. The work-item `type` enum is `manual | follow_up | custom` (`callback_reminder` and `reorder_reminder` are gone from `WorkItemDto.type`, the `type` filter and the create request). No existing work item changes.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
