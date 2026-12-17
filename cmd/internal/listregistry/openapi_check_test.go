@@ -22,7 +22,7 @@ import (
 // x-web-only-lists is the web-only keys in order. A routed operation takes the one shape ADR 00NN §1
 // writes down (sort schema allOf [ListSort, {enum}], 400 ListQueryRefused), and those two components
 // exist exactly when an operation carries x-list-key.
-func checkAgainstOpenAPI(t *testing.T, doc []byte, specs, webOnly []listquery.ListSpec) []string {
+func checkAgainstOpenAPI(t *testing.T, doc []byte, specs, webOnly []*listquery.ListSpec) []string {
 	t.Helper()
 	var root map[string]any
 	if err := yaml.Unmarshal(doc, &root); err != nil {
@@ -203,19 +203,19 @@ func TestListSpecs_MatchOpenAPISortEnums(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fixture: %v", err)
 	}
-	items := func() listquery.ListSpec {
-		return listquery.ListSpec{
+	items := func() *listquery.ListSpec {
+		return &listquery.ListSpec{
 			Key: "demo.items", Route: "GET /api/v1/demo/items",
 			Sorts:     offered("created:desc", "name:asc"),
 			ViewSorts: map[string][]string{"archived": {"created:desc"}},
 			Filters:   []string{"stage", "created_from", "created_to"},
 		}
 	}
-	web := []listquery.ListSpec{{Key: "demo.web"}}
+	web := []*listquery.ListSpec{{Key: "demo.web"}}
 	for _, tc := range []struct {
 		name    string
 		edit    func(*listquery.ListSpec)
-		webOnly []listquery.ListSpec
+		webOnly []*listquery.ListSpec
 		want    []string
 	}{
 		{"agrees", func(*listquery.ListSpec) {}, web, nil},
@@ -226,13 +226,13 @@ func TestListSpecs_MatchOpenAPISortEnums(t *testing.T) {
 		{"a missing filter parameter", func(s *listquery.ListSpec) { s.Filters = append(s.Filters, "city") }, web, []string{`filter "city" is not a query parameter`}},
 		{"a drifted x-list-key", func(s *listquery.ListSpec) { s.Key = "demo.things" }, web, []string{`demo.things: GET /api/v1/demo/items has x-list-key "demo.items"`}},
 		{"a missing route", func(s *listquery.ListSpec) { s.Route = "GET /api/v1/demo/gone" }, web, []string{"no operation GET /api/v1/demo/gone", "carries x-list-key with no registered spec"}},
-		{"drifted web-only lists", func(*listquery.ListSpec) {}, []listquery.ListSpec{{Key: "demo.web"}, {Key: "demo.more"}}, []string{"x-web-only-lists [demo.web], want [demo.web demo.more]"}},
+		{"drifted web-only lists", func(*listquery.ListSpec) {}, []*listquery.ListSpec{{Key: "demo.web"}, {Key: "demo.more"}}, []string{"x-web-only-lists [demo.web], want [demo.web demo.more]"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := items()
-			tc.edit(&s)
-			got := checkAgainstOpenAPI(t, doc, []listquery.ListSpec{s}, tc.webOnly)
+			tc.edit(s)
+			got := checkAgainstOpenAPI(t, doc, []*listquery.ListSpec{s}, tc.webOnly)
 			if len(got) != len(tc.want) {
 				t.Fatalf("findings %q, want %d matching %q", got, len(tc.want), tc.want)
 			}
@@ -267,7 +267,7 @@ func TestListSpecs_ListOperationsUseTheSharedComponents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fixture: %v", err)
 	}
-	spec := listquery.ListSpec{
+	spec := &listquery.ListSpec{
 		Key: "demo.items", Route: "GET /api/v1/demo/items",
 		Sorts:     offered("created:desc", "name:asc"),
 		ViewSorts: map[string][]string{"archived": {"created:desc"}},
@@ -279,26 +279,26 @@ func TestListSpecs_ListOperationsUseTheSharedComponents(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name  string
-		specs []listquery.ListSpec
+		specs []*listquery.ListSpec
 		edit  func(root map[string]any)
 		want  []string
 	}{
-		{"a compliant list", []listquery.ListSpec{spec}, func(map[string]any) {}, nil},
-		{"a 400 that is not ListQueryRefused", []listquery.ListSpec{spec}, func(root map[string]any) {
+		{"a compliant list", []*listquery.ListSpec{spec}, func(map[string]any) {}, nil},
+		{"a 400 that is not ListQueryRefused", []*listquery.ListSpec{spec}, func(root map[string]any) {
 			mapAt(root, "paths", "/api/v1/demo/items", "get", "responses")["400"] = map[string]any{"$ref": "#/components/responses/BadRequest"}
 		}, []string{"demo.items: GET /api/v1/demo/items answers 400 without $ref '#/components/responses/ListQueryRefused'"}},
-		{"no 400 at all", []listquery.ListSpec{spec}, func(root map[string]any) {
+		{"no 400 at all", []*listquery.ListSpec{spec}, func(root map[string]any) {
 			delete(mapAt(root, "paths", "/api/v1/demo/items", "get", "responses"), "400")
 		}, []string{"answers 400 without $ref '#/components/responses/ListQueryRefused'"}},
-		{"a bare enum, no ListSort", []listquery.ListSpec{spec}, func(root map[string]any) {
+		{"a bare enum, no ListSort", []*listquery.ListSpec{spec}, func(root map[string]any) {
 			s := sortSchema(root)
 			delete(s, "allOf")
 			s["type"], s["enum"] = "string", []any{"created:desc", "name:asc"}
 		}, []string{"demo.items: sort schema is not allOf [$ref '#/components/schemas/ListSort', {enum}]"}},
-		{"another ref in the allOf", []listquery.ListSpec{spec}, func(root map[string]any) {
+		{"another ref in the allOf", []*listquery.ListSpec{spec}, func(root map[string]any) {
 			sortSchema(root)["allOf"].([]any)[0] = map[string]any{"$ref": "#/components/schemas/Other"}
 		}, []string{"sort schema is not allOf [$ref '#/components/schemas/ListSort', {enum}]"}},
-		{"a list with the components absent", []listquery.ListSpec{spec}, func(root map[string]any) {
+		{"a list with the components absent", []*listquery.ListSpec{spec}, func(root map[string]any) {
 			delete(mapAt(root, "components", "schemas"), "ListSort")
 			delete(mapAt(root, "components", "responses"), "ListQueryRefused")
 		}, []string{
@@ -323,7 +323,7 @@ func TestListSpecs_ListOperationsUseTheSharedComponents(t *testing.T) {
 			if err != nil {
 				t.Fatalf("marshal: %v", err)
 			}
-			got := checkAgainstOpenAPI(t, doc, tc.specs, []listquery.ListSpec{{Key: "demo.web"}})
+			got := checkAgainstOpenAPI(t, doc, tc.specs, []*listquery.ListSpec{{Key: "demo.web"}})
 			if len(got) != len(tc.want) {
 				t.Fatalf("findings %q, want %d matching %q", got, len(tc.want), tc.want)
 			}

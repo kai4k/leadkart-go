@@ -49,6 +49,7 @@ import (
 
 	"github.com/riverqueue/river"
 
+	"github.com/leadkart/leadkart-go/cmd/internal/listregistry"
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/config"
@@ -173,6 +174,12 @@ func run(ctx context.Context, stdout *os.File) error {
 			logger.ErrorContext(ctx, "obs shutdown", "err", err)
 		}
 	}()
+
+	// Every registered list spec is sealed before anything runs: an export or report job parses only
+	// through a list's sealed instance (ADR 00NN §4).
+	if err := listregistry.Seal(); err != nil {
+		return fmt.Errorf("list registry: %w", err)
+	}
 
 	pool, err := pg.NewPool(ctx, cfg.Postgres.DSN, pg.PoolConfig{
 		IncludeQueryParameters: false, // PII guard — see cmd/api/main.go.

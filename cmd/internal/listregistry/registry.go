@@ -6,10 +6,12 @@
 // The composition root hands [PageKeys] to Identity's saved views, so Identity imports no module.
 // TestListSpecs_KeysAreUnique holds the keys to their form and namespace, and
 // TestListSpecs_MatchOpenAPISortEnums each routed spec to its OpenAPI operation;
-// TestArch_EveryListSpecsIsRegistered holds every module's ListSpecs to this file.
+// TestArch_EveryListSpecsIsRegistered holds every module's ListSpecs to this file. cmd/api and cmd/worker
+// [Seal] every registered spec while they wire, before they serve (ADR 00NN §4).
 package listregistry
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -32,7 +34,7 @@ import (
 // module is one module's lists: its name is the namespace its keys live in (or reports).
 type module struct {
 	name  string
-	specs func() []listquery.ListSpec
+	specs func() []*listquery.ListSpec
 }
 
 // modules are every module that declares lists, in the order All answers them.
@@ -52,7 +54,7 @@ var modules = []module{
 // webOnly are the lists with no Go list route, registered by key so saved views and the web's
 // contract know them: the targets board (a team filter in page state) and the notifications inbox.
 // The OpenAPI document repeats their keys as its top-level x-web-only-lists.
-var webOnly = []listquery.ListSpec{
+var webOnly = []*listquery.ListSpec{
 	{Key: "targets.targets", Filters: []string{"team"}, PageKeys: []string{"team"}},
 	{Key: "notifications.inbox"},
 }
@@ -61,24 +63,48 @@ var webOnly = []listquery.ListSpec{
 var pageKeyRE = regexp.MustCompile(`^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$`)
 
 // All is every registered list: each module's ListSpecs, then the web-only lists.
-func All() []listquery.ListSpec { return all(modules, webOnly) }
+func All() []*listquery.ListSpec { return all(modules, webOnly) }
 
 // WebOnly is the lists registered by key alone.
-func WebOnly() []listquery.ListSpec { return slices.Clone(webOnly) }
+func WebOnly() []*listquery.ListSpec { return slices.Clone(webOnly) }
 
 // PageKeys maps every registered list key to the page keys a saved view may store for it (none is
 // an empty list): the closed set of keys Identity's saved views accept.
 func PageKeys() map[string][]string { return pageKeys(modules, webOnly) }
 
-func all(mods []module, web []listquery.ListSpec) []listquery.ListSpec {
-	var out []listquery.ListSpec
+// Seal seals every registered list (listquery.Seal): each module's ListSpecs and the web-only lists. A
+// binary calls it while it wires, before it serves; a list parses only through its sealed instance.
+// Sealing again is a no-op. It refuses a ListSpecs that answers a new spec on each call (the one a
+// handler holds would never be the sealed one) and two specs with one key.
+func Seal() error { return seal(modules, webOnly) }
+
+func seal(mods []module, web []*listquery.ListSpec) error {
+	var errs []error
+	for _, m := range mods {
+		once, again := m.specs(), m.specs()
+		if !slices.Equal(once, again) {
+			errs = append(errs, fmt.Errorf("%s: ListSpecs answers a new spec on each call; declare each spec once, a package var in its listspecs.go", m.name))
+			continue
+		}
+		for _, s := range once {
+			errs = append(errs, listquery.Seal(s))
+		}
+	}
+	for _, s := range web {
+		errs = append(errs, listquery.Seal(s))
+	}
+	return errors.Join(errs...)
+}
+
+func all(mods []module, web []*listquery.ListSpec) []*listquery.ListSpec {
+	var out []*listquery.ListSpec
 	for _, m := range mods {
 		out = append(out, m.specs()...)
 	}
 	return append(out, web...)
 }
 
-func pageKeys(mods []module, web []listquery.ListSpec) map[string][]string {
+func pageKeys(mods []module, web []*listquery.ListSpec) map[string][]string {
 	out := map[string][]string{}
 	for _, s := range all(mods, web) {
 		out[s.Key] = append([]string{}, s.PageKeys...)
@@ -89,10 +115,10 @@ func pageKeys(mods []module, web []listquery.ListSpec) map[string][]string {
 // problems is every way the registry breaks the one namespace: a key not of the form
 // <module>.<list> (a report's reports.<kebab-key>), a key registered twice, a web-only list with a
 // route, and each spec's own problems (specProblems).
-func problems(mods []module, web []listquery.ListSpec) []string {
+func problems(mods []module, web []*listquery.ListSpec) []string {
 	var out []string
 	seen := map[string]bool{}
-	check := func(owner string, s listquery.ListSpec) {
+	check := func(owner string, s *listquery.ListSpec) {
 		switch {
 		case !listquery.ValidKey(s.Key):
 			out = append(out, fmt.Sprintf("%q is not <module>.<list> (a report: reports.<kebab-key>)", s.Key))
@@ -120,7 +146,7 @@ func problems(mods []module, web []listquery.ListSpec) []string {
 // specProblems is one well-formed spec's problems: a module's key outside its namespace (its own or
 // reports), a page key not snake_case, listed twice or not one of the spec's own filters, a sort offered twice, a routed module list with no
 // sort, and a view that offers no sort or a sort the list does not offer. owner is "" for a web-only list.
-func specProblems(owner string, s listquery.ListSpec) []string {
+func specProblems(owner string, s *listquery.ListSpec) []string {
 	var out []string
 	if ns, _, _ := strings.Cut(s.Key, "."); owner != "" && ns != owner && ns != listquery.ReportsModule {
 		out = append(out, fmt.Sprintf("%s: registered by %s, outside its namespace", s.Key, owner))

@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/cmd/internal/listregistry"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/obs"
 	companysettingsapp "github.com/leadkart/leadkart-go/internal/companysettings/app"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
@@ -78,5 +80,24 @@ func TestAdminServer_ServesPprof(t *testing.T) {
 	adminSrv.Handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("/debug/pprof/: got %d want 200", rec.Code)
+	}
+}
+
+// Round 4 (ADR 00NN §4): building the server seals every registered list spec before it serves, so a
+// list handler parses only through its sealed instance. Every spec every module's ListSpecs answers,
+// and every web-only one, is sealed afterwards.
+func TestPublicServer_SealsEveryListSpec(t *testing.T) {
+	t.Parallel()
+	if srv := newServer(silentLogger(), app.Application{}, platformapp.Application{}, inventoryapp.Application{}, crmapp.Application{}, tasksapp.Application{}, dispatchapp.Application{}, ordersapp.Application{}, notificationsapp.Application{}, companysettingsapp.Application{}, nil, nil); srv == nil {
+		t.Fatal("newServer answered no handler")
+	}
+	specs := listregistry.All()
+	if len(specs) == 0 {
+		t.Fatal("the registry lists nothing: nothing to prove sealed")
+	}
+	for _, s := range specs {
+		if err := listquery.Sealed(s); err != nil {
+			t.Errorf("after newServer: %v", err)
+		}
 	}
 }
