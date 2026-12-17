@@ -208,3 +208,22 @@ func TestHomeCheques_ReadsTheRegister(t *testing.T) {
 	require.Equal(t, got.FirstNoticeDue.NoticeDueBy, time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -10+30), "the memo date plus 30 days")
 	require.True(t, got.FirstToDeposit.StaleOn.Equal(got.FirstToDeposit.ChequeDate.AddDate(0, 3, 0)))
 }
+
+// Final review contract Minor 3: a deposit slip reads its cheques by id in one statement (ListChequesByIDs), one probe
+// of the primary key (tenant_id, id) per asked id under the custom and the generic plan, as GetReceiptsByIDs does: no
+// Seq Scan, no other index, the key always fixing tenant_id.
+func TestChequesByIDs_ProbeThePrimaryKey(t *testing.T) {
+	_, tid := seedChequeCompanies(t)
+	st := pgtest.ShippedStatement(t, "sql/cheques.sql", "ListChequesByIDs")
+	ids := []string{uuid.NewString(), uuid.NewString()}
+	for mode, plan := range st.PlanBoth(t, ordersPool(t), tid.String(), st.Args(t, nil, map[string]any{"tenant_id": tid.String(), "ids": ids})...) {
+		what := "ListChequesByIDs " + mode
+		require.Equal(t, []string{"cheques_pkey"}, pgtest.IndexNames(plan), "%s reads another index:\n%s", what, plan)
+		pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+			require.NotEqual(t, "Seq Scan", n.NodeType, "%s: Seq Scan of %s:\n%s", what, n.Relation, plan)
+			if n.IndexName != "" {
+				require.Regexp(t, `\btenant_id = `, n.IndexCond, "%s walks the key without fixing tenant_id:\n%s", what, plan)
+			}
+		})
+	}
+}

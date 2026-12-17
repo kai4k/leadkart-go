@@ -28,13 +28,18 @@ FOR    NO KEY UPDATE;
 
 -- name: ListChequesByIDs :many
 -- The named cheques, unlocked, in id order: a deposit slip reads its cheques' customers in one batch to take their money
--- locks (ascending lead id) before it locks any cheque row. A cheque's customer never changes.
-SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
-       drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,
-       bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
-FROM   orders.cheques
-WHERE  tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::uuid[])
-ORDER  BY id;
+-- locks (ascending lead id) before it locks any cheque row. A cheque's customer never changes. One probe of the key
+-- (tenant_id, id) per asked id (`LIMIT 1`: exact, the key is unique), as GetReceiptsByIDs: written as `id = ANY($2)`, a
+-- generic plan walked the company's state index with the ids as a condition.
+SELECT c.id, c.tenant_id, c.customer_lead_id, c.cheque_number, c.drawee_bank, c.drawee_key, c.drawee_ifsc, c.drawee_micr,
+       c.drawer_name, c.amount_paise, c.cheque_date, c.received_on, c.state, c.presentations, c.deposited_on, c.cleared_on,
+       c.bounced_on, c.returned_on, c.returned_reason, c.notes, c.created_by_membership_id, c.recorded_at, c.updated_at
+FROM   unnest(sqlc.arg('ids')::uuid[]) AS x(id)
+CROSS  JOIN LATERAL (SELECT k.id FROM orders.cheques k
+                     WHERE  k.tenant_id = sqlc.arg('tenant_id') AND k.id = x.id
+                     LIMIT  1) hit
+JOIN   orders.cheques c ON c.tenant_id = sqlc.arg('tenant_id') AND c.id = hit.id
+ORDER  BY c.id;
 
 -- name: GetCheque :one
 SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
