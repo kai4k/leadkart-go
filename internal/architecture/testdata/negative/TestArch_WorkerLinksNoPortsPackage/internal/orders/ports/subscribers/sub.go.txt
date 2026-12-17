@@ -1,3 +1,7 @@
 package subscribers
 
-func Handlers() {}
+import ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
+
+// A subscribers package is allowed, but one that imports its module's ports package hands it to the
+// worker: flagged through the chain.
+func Handlers() { _ = ordersports.ListSpecs }

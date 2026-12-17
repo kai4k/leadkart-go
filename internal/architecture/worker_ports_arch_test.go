@@ -19,11 +19,13 @@ func TestArch_WorkerLinksNoPortsPackage(t *testing.T) {
 }
 
 // checkWorkerLinksNoPortsPackage reports "cmd/worker:internal/<m>/ports" for each module ports package
-// in cmd/worker's production import closure (within this module), naming the chain that reaches it.
+// in cmd/worker's production import closure (within this module: the cmd, internal, api and scripts
+// trees; generated and integration-tagged files aside), naming the chain that reaches it. The closure
+// runs through every package, a module's allowed ports/subscribers included.
 func checkWorkerLinksNoPortsPackage(t *testing.T, root, ext string) []finding {
 	t.Helper()
 	imports := map[string][]string{} // package dir -> module-internal import paths (relative)
-	for _, sub := range []string{"cmd", "internal"} {
+	for _, sub := range []string{"cmd", "internal", "api", "scripts"} {
 		walkSources(t, root, sub, ext, false, func(rel string, src []byte) {
 			f := parseSource(t, rel, src)
 			if f == nil {

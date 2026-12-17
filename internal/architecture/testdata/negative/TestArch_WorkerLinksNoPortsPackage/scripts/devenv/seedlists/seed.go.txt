@@ -1,0 +1,6 @@
+package seedlists
+
+import dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
+
+// A library package under scripts is in the graph: the worker reaches dispatch's ports through it.
+var All = dispatchports.ListSpecs

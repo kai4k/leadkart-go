@@ -1,11 +1,14 @@
 package main
 
 import (
+	apilists "github.com/leadkart/leadkart-go/api/lists"
 	"github.com/leadkart/leadkart-go/cmd/internal/lists"
 	orderssubscribers "github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 	tasksports "github.com/leadkart/leadkart-go/internal/tasks/ports"
+	"github.com/leadkart/leadkart-go/scripts/devenv/seedlists"
 )
 
-// A module ports package directly (tasks) and through a cmd/internal package (crm): both flagged.
-// A module's subscribers package: allowed.
-func main() { _, _, _ = lists.All, orderssubscribers.Handlers, tasksports.ListSpecs }
+// A module ports package directly (tasks), through a cmd/internal package (crm), through a module's
+// subscribers package (orders), and through library packages under api (purchase) and scripts
+// (dispatch): each flagged. The subscribers package itself is allowed.
+func main() { _, _, _ = lists.All, orderssubscribers.Handlers, tasksports.ListSpecs; _, _ = apilists.All, seedlists.All }
