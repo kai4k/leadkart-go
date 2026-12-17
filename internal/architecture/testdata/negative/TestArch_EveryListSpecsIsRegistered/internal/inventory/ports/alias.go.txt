@@ -2,7 +2,5 @@ package ports
 
 import "github.com/leadkart/leadkart-go/internal/common/listquery"
 
-// A type alias hides the spec from a syntactic match: flagged (the alias and the literal both).
+// A type alias would hide the spec from a syntactic match: flagged.
 type spec = listquery.ListSpec
-
-func hidden() spec { return spec{Key: "inventory.hidden"} }

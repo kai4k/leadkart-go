@@ -1,0 +1,6 @@
+package ports
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// new() builds a spec without a literal: flagged.
+func fresh() *listquery.ListSpec { return new(listquery.ListSpec) }

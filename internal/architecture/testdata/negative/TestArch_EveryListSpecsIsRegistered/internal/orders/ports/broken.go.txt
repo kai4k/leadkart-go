@@ -1,0 +1,4 @@
+package ports
+
+// Does not parse: the scan fails loudly instead of dropping the file.
+func (

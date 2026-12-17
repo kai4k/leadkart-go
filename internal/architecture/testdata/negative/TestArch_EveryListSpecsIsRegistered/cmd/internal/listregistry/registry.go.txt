@@ -3,10 +3,14 @@ package listregistry
 import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
+	notificationsports "github.com/leadkart/leadkart-go/internal/notifications/ports"
 	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
 )
 
 // The registry file holds the web-only lists: allowed.
 var webOnly = []listquery.ListSpec{{Key: "targets.targets"}}
 
-func all() []listquery.ListSpec { return append(crmports.ListSpecs(), platformports.ListSpecs()...) }
+func all() []listquery.ListSpec {
+	out := append(crmports.ListSpecs(), platformports.ListSpecs()...)
+	return append(out, notificationsports.ListSpecs()...)
+}

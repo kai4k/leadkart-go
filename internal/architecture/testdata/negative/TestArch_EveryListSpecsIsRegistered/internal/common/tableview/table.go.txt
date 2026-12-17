@@ -1,0 +1,6 @@
+package tableview
+
+import "github.com/leadkart/leadkart-go/internal/common/listview"
+
+// A kernel package on listquery only through listview: a kernel all the same (transitive).
+func TableSpec(key string) listview.Spec { return listview.View(key) }

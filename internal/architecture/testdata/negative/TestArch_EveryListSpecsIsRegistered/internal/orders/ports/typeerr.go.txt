@@ -1,0 +1,4 @@
+package ports
+
+// A real type error (not a faked import's unresolved name): the scan fails loudly.
+func answer() int { return "forty-two" }

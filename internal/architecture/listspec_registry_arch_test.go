@@ -27,8 +27,9 @@ func TestArch_EveryListSpecsIsRegistered(t *testing.T) {
 // "internal/<m>/ports/<file>:ListSpecs-outside-listspecs.go" for a ListSpecs declared elsewhere, and
 // what checkListSpecConstruction finds by type: a spec built anywhere but a module's
 // ports/listspecs.go, a kernel package under internal/common (a builder the modules call from their
-// listspecs.go, by rule) or the registry file (the web-only lists), and a spec in a listspecs.go that
-// ListSpecs never reaches. Such a spec never reaches the registry, so its keys and OpenAPI enum
+// listspecs.go, by rule; it holds no spec itself) or the registry file (the web-only lists), a write
+// into a spec's fields there, and a spec in a listspecs.go that ListSpecs never reaches; the scan
+// fails rather than pass blind on a parse, package-name or type error. Such a spec never reaches the registry, so its keys and OpenAPI enum
 // would go unchecked.
 func checkEveryListSpecsIsRegistered(t *testing.T, root, ext string) []finding {
 	t.Helper()

@@ -1,0 +1,8 @@
+package listview
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// A kernel package on listquery: it may name and build specs.
+type Spec = listquery.ListSpec
+
+func View(key string) Spec { return Spec{Key: key} }

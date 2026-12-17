@@ -1,0 +1,6 @@
+package ports
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// A spec field: flagged.
+type holder struct{ spec listquery.ListSpec }

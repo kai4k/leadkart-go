@@ -12,6 +12,3 @@ var forgotten = listquery.ListSpec{Key: "crm.forgotten"}
 
 // ListSpecs is registered.
 func ListSpecs() []listquery.ListSpec { return all }
-
-// hiddenSpec builds a spec here that ListSpecs never returns: flagged.
-func hiddenSpec() listquery.ListSpec { return listquery.ListSpec{Key: "crm.hidden"} }

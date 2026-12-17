@@ -1,0 +1,11 @@
+package ports
+
+import "github.com/leadkart/leadkart-go/internal/common/listquery"
+
+// A helper mutating its spec parameter: an op-assign into its slice and a pointer to its field. Flagged.
+func derive(base listquery.ListSpec, key string) listquery.ListSpec {
+	base.Filters[0] += "_id"
+	p := &base.Route
+	*p = key
+	return base
+}
