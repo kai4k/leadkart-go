@@ -314,6 +314,9 @@ func receiptToDto(v query.ReceiptView) ReceiptDto {
 		Refunds: make([]AdvanceRefundDto, 0, len(v.Refunds)), Cancel: receiptCancelDto(v.Cancel)}
 	if e := v.OrderEffect; e != nil {
 		out.OrderEffect = &OrderEffectDto{Status: e.Status, Reason: e.Reason, OrderState: e.OrderState}
+		if d := e.Dismissal; d != nil {
+			out.OrderEffect.Dismissal = &EffectDismissalDto{DismissedAt: d.At, Reason: d.Reason, DismissedByMembership: d.MembershipID, DismissedBySupport: d.OperatorPerson != ""}
+		}
 	}
 	for _, f := range v.Refunds {
 		out.Refunds = append(out.Refunds, AdvanceRefundDto{ID: f.ID, Number: f.Number, AmountPaise: f.AmountPaise, Method: f.Method,

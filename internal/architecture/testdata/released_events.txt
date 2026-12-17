@@ -1639,6 +1639,7 @@ orders.receipt_cancelled.v1 refund.refunded_on string required
 orders.receipt_cancelled.v1 tenant_id string required
 orders.receipt_recorded.v2 $ object required
 orders.receipt_recorded.v2 amount_paise integer required
+orders.receipt_recorded.v2 by_membership_id string optional
 orders.receipt_recorded.v2 customer_lead_id string required
 orders.receipt_recorded.v2 from_order_id string optional
 orders.receipt_recorded.v2 number string required

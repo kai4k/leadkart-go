@@ -28,7 +28,10 @@ type Recorded struct {
 	OrderID        string
 	FromOrderID    string
 	By             creditapplication.Author
-	At             time.Time
+	// Actor is the membership the order's token steps move with (an operator's session membership included); never the
+	// author. Empty for a receipt that is not for an order.
+	Actor membership.ID
+	At    time.Time
 }
 
 func (Recorded) isReceiptEvent() {}

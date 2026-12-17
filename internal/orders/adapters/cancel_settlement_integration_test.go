@@ -433,9 +433,14 @@ func TestSettleOrderCancellation_RecordsAFailedOutcome(t *testing.T) {
 	lead := uuid.NewString()
 	o := b.newOrder(lead)
 	token := b.heldOn(o, 30_000)
-	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyRefund, b.refundToday()))
-	step := b.cancelledStep(o)
-	step.Refund.RefundedOn = b.today.AddDate(0, 0, -1) // before the token's received_on
+	earlier := b.refundToday()
+	earlier.RefundedOn = b.today.AddDate(0, 0, -1) // before the token's received_on
+	// the cancel route refuses an earlier day, so the order is cancelled by the aggregate; the settlement reads it from the order
+	b.reload(o, func(x *order.Order) error {
+		return x.Cancel("customer withdrew", order.MoneyRefund, earlier, b.actor, "", nowUTC())
+	})
+	_ = ordersOutboxOf[integrationevents.OrderCancelledV1](t, b.tid)
+	step := command.SettleOrderCancellationCommand{TenantID: b.tid, OrderID: o.ID(), By: b.actor}
 	b.settle(step)
 
 	s := b.settlementOf(o)
@@ -600,11 +605,16 @@ func TestSettleOrderCancellation_ARefundReferenceTakenMeanwhileIsAFailedOutcome(
 func TestSettleOrderCancellation_AnInvoicedOrdersFailedOutcomeKeepsItsNote(t *testing.T) {
 	b := newMoneyBooks(t)
 	o, inv := b.invoicedWithAppliedToken(30_000)
-	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyRefund, b.refundToday()))
-	step := b.cancelledStep(o)
 	facts, err := adapters.NewOrderMoney(b.pool, b.tx).GetOrderMoneyFacts(b.ctx, b.tid, o.ID().String(), "")
 	require.NoError(t, err)
-	step.Refund.RefundedOn = facts.NewestAppliedOn.AddDate(0, 0, -1) // before the token was applied to the bill
+	earlier := b.refundToday()
+	earlier.RefundedOn = facts.NewestAppliedOn.AddDate(0, 0, -1) // before the token was applied to the bill
+	// the cancel route refuses an earlier day, so the order is cancelled by the aggregate; the settlement reads it from the order
+	b.reload(o, func(x *order.Order) error {
+		return x.Cancel("customer withdrew", order.MoneyRefund, earlier, b.actor, "", nowUTC())
+	})
+	_ = ordersOutboxOf[integrationevents.OrderCancelledV1](t, b.tid)
+	step := command.SettleOrderCancellationCommand{TenantID: b.tid, OrderID: o.ID(), By: b.actor}
 	b.settle(step)
 
 	s := b.settlementOf(o)
@@ -963,4 +973,36 @@ func TestSettleOrderCancellation_TheReadsSayWhatTheWritesRefuse(t *testing.T) {
 	b.settle(b.cancelledStep(o))
 	a, c, s = settling()
 	require.False(t, a || c || s, "settled: the normal rules apply again")
+}
+
+// AC3b B: the cancel keeps its request on the order, in the cancel's own transaction: where it was cancelled from, the
+// refund instruction, who cancelled (the author pair) and the stall clock all round trip, and a retry restarts only the clock.
+func TestOrderRepo_TheCancelKeepsItsRequest(t *testing.T) {
+	b := newMoneyBooks(t)
+	o := b.newOrder(uuid.NewString())
+	person := uuid.NewString()
+	refund := b.refundToday()
+	b.reload(o, func(x *order.Order) error {
+		return x.Cancel("customer withdrew", order.MoneyRefund, refund, b.actor, person, nowUTC())
+	})
+	got := b.reload(o)
+	req, ok := got.CancelRequest()
+	require.True(t, ok)
+	require.Equal(t, order.StateQuotationApproved, req.PriorState)
+	require.Equal(t, refund, req.Refund)
+	require.Equal(t, b.actor, req.By)
+	require.Equal(t, person, req.OperatorPersonID)
+	require.Equal(t, order.MoneyRefund, got.CancelMoney())
+
+	later := nowUTC().Add(time.Hour)
+	again := b.reload(o, func(x *order.Order) error { return x.ResendCancellation(later) })
+	again = b.reload(again)
+	req2, _ := again.CancelRequest()
+	require.WithinDuration(t, later, req2.RequestedAt, time.Millisecond)
+	req2.RequestedAt = req.RequestedAt
+	require.Equal(t, req, req2, "a retry moves the clock and nothing else")
+
+	plain := b.reload(b.newOrder(uuid.NewString()))
+	_, ok = plain.CancelRequest()
+	require.False(t, ok)
 }

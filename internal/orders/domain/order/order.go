@@ -115,6 +115,8 @@ type Order struct {
 	cancellationReason string
 	// cancelMoney is what the cancel did with the money on the order: the person's choice, "" when none was on it.
 	cancelMoney MoneyChoice
+	// cancelRequest is the cancel's whole request to the settlement (see [CancelRequest]); zero until cancelled.
+	cancelRequest CancelRequest
 
 	createdAt             time.Time
 	createdByMembershipID membership.ID
@@ -294,7 +296,9 @@ type Snapshot struct {
 	CancelledAt         *time.Time
 	CancellationReason  string
 	// CancelMoney is the cancel's money choice, "" when none (not cancelled, or no money on the order).
-	CancelMoney           MoneyChoice
+	CancelMoney MoneyChoice
+	// CancelRequest is the cancel's request, zero when not cancelled.
+	CancelRequest         CancelRequest
 	CreatedAt             time.Time
 	CreatedByMembershipID membership.ID
 	SellerMembershipID    membership.ID
@@ -336,6 +340,7 @@ func UnmarshalFromDB(s Snapshot) *Order {
 		cancelledAt:           s.CancelledAt,
 		cancellationReason:    s.CancellationReason,
 		cancelMoney:           s.CancelMoney,
+		cancelRequest:         s.CancelRequest,
 		createdAt:             s.CreatedAt,
 		createdByMembershipID: s.CreatedByMembershipID,
 		sellerMembershipID:    s.SellerMembershipID,
@@ -672,22 +677,12 @@ func (o *Order) Cancel(reason string, money MoneyChoice, refund *RefundInstructi
 	if err != nil {
 		return err
 	}
-	priorState := o.state
+	o.cancelRequest = CancelRequest{PriorState: o.state, Refund: refund, By: actor, OperatorPersonID: operatorPersonID, RequestedAt: now}
 	o.state = StateCancelled
 	o.cancellationReason = reason
 	o.cancelledAt = &now
 	o.cancelMoney = money
-	o.recordEvent(CancelledEvent{
-		OrderID:                     o.id,
-		TenantID:                    o.tenantID,
-		PriorState:                  priorState,
-		Reason:                      reason,
-		Money:                       money,
-		Refund:                      refund,
-		CancelledAt:                 now,
-		CancelledByMembership:       actor,
-		CancelledByOperatorPersonID: operatorPersonID,
-	})
+	o.recordEvent(o.cancelledEvent())
 	return nil
 }
 

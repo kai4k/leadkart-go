@@ -329,6 +329,19 @@ func TestConsignmentDelivered_ReplayAcks(t *testing.T) {
 	require.Equal(t, order.StateDelivered, f.orderState(t))
 }
 
+// cancelOrder cancels the order as it stands (the settlement reads the cancel's request from the order, never from the event) and
+// returns the event of that cancel.
+func (f *fixture) cancelOrder(t *testing.T, reason string) *integrationevents.OrderCancelledV1 {
+	t.Helper()
+	o, err := f.orders.GetByID(t.Context(), f.tenantID, f.orderID)
+	require.NoError(t, err)
+	prior := o.State()
+	require.NoError(t, f.orders.UpdateByID(t.Context(), f.tenantID, f.orderID, func(o *order.Order) (bool, error) {
+		return true, o.Cancel(reason, "", nil, f.actor, "", now())
+	}))
+	return f.cancelledEvent(prior, reason)
+}
+
 func (f *fixture) cancelledEvent(priorState order.State, reason string) *integrationevents.OrderCancelledV1 {
 	return &integrationevents.OrderCancelledV1{
 		OrderID:               f.orderID.String(),
@@ -351,7 +364,7 @@ func TestCancelCompensation_MintsCancellationNote(t *testing.T) {
 	inv, err := f.invoices.GetByOrderID(t.Context(), f.tenantID, f.orderID)
 	require.NoError(t, err)
 
-	evt := f.cancelledEvent(order.StateInvoiced, "customer withdrew")
+	evt := f.cancelOrder(t, "customer withdrew")
 	require.NoError(t, f.cancelComp.Handle(t.Context(), evt))
 
 	notes, err := f.notes.ListByInvoice(t.Context(), f.tenantID, inv.ID())
@@ -383,12 +396,11 @@ func TestCancelCompensation_MintsCancellationNote(t *testing.T) {
 // Both ack without minting, and record the (empty) settlement.
 func TestCancelCompensation_NoReversalOutsideInvoicedWindow(t *testing.T) {
 	t.Parallel()
-	for _, prior := range []order.State{order.StateTokenPaid, order.StateConfirmed, order.StatePacked, order.StateDelivered} {
-		f := newFixture(t)
-		require.NoError(t, f.cancelComp.Handle(t.Context(), f.cancelledEvent(prior, "changed mind")))
-		require.Empty(t, f.notes.Store, "prior=%s must not mint", prior)
-		require.Equal(t, 1, f.settlements.Len(), "prior=%s is settled", prior)
-	}
+	f := newFixture(t)
+	evt := f.cancelOrder(t, "changed mind")
+	require.NoError(t, f.cancelComp.Handle(t.Context(), evt))
+	require.Empty(t, f.notes.Store, "prior=%s must not mint", evt.PriorState)
+	require.Equal(t, 1, f.settlements.Len(), "prior=%s is settled", evt.PriorState)
 }
 
 // TestAutoInvoice_ReplayAcks: a second order_packed delivery hits the

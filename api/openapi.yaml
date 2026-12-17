@@ -7305,6 +7305,77 @@ paths:
         '422': { description: "`validation_failed` (`errors.order`, `errors.money`, `errors.refund`, `errors[\"refund.method\"]`, `errors[\"refund.refunded_on\"]`: `before_money`, `date_in_future`, `required`), `validation_failed` (`errors.reason: [required]`), `reason_too_long`, `reason_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/receipts/{receiptId}/retry:
+    post:
+      tags: [orders]
+      summary: Try again a token receipt the order has not answered
+      description: |
+        ADR 0086 section 5. A token receipt (a receipt for an order) waits for its order's answer; a receipt that waited past
+        the stall time reads `stalled: true`. This sends the receipt's request to the order again, as it was, and restarts
+        the stall clock: the order answers a receipt it already decided from its ledger, so the token is accepted or refused
+        once. The caller's membership is the actor the order's steps then move with. 404 `receipt_not_found` (not there, or
+        outside the caller's lead scope); 409 `not_pending` when the receipt is not waiting for its order (held, applied,
+        released, cancelled, or no token). Answers 200 the receipt as its GET to a holder of `orders.payments.read` who sees
+        it, else 204. Gate `orders.payments.record`, that of recording the receipt.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The receipt, as `GET /orders/receipts/{receiptId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceiptDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { description: "`invalid_id` — a `receiptId` that is no UUID", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`not_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/receipts/{receiptId}/effect-dismissals:
+    post:
+      tags: [orders]
+      summary: Dismiss the failed notice of a receipt cancel's order step
+      description: |
+        A receipt cancel's order step that failed (`order_effect.status = failed`: the order moved on, or its money changed)
+        is a notice the person acts on by hand. Once they have, they dismiss it with a reason of 10 to 500 characters. The
+        dismissal records who (the member, or LeadKart support), when and why; the failed outcome is never changed or
+        deleted. The order's `receipt_effects` stops listing it; the receipt's `order_effect.dismissal` keeps it. 404
+        `receipt_not_found` (not there, or outside the caller's lead scope); 409 `not_pending` when the receipt has no failed
+        step or it was dismissed already; 422 `validation_failed` with `errors.reason = [invalid]`. Answers 200 the receipt
+        as its GET to a holder of `orders.payments.read` who sees it, else 204. Gate `orders.payments.record`, that of
+        cancelling a receipt.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DismissOrderEffectRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The receipt, as `GET /orders/receipts/{receiptId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceiptDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { description: "`invalid_id` — a `receiptId` that is no UUID; a body that is not JSON", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`not_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` — `errors.reason = [invalid]`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/receipts/{receiptId}/refunds:
     post:
       tags: [orders]
@@ -8348,6 +8419,38 @@ paths:
               schema: { $ref: '#/components/schemas/ChequesInHandProblem' }
         '500': { $ref: '#/components/responses/InternalServerError' }
         '422': { description: "`reason_too_long` — over 1000 characters; `reason_invalid_characters` — the reason holds the NUL character (U+0000); otherwise `validation_failed`, with the field: `errors.money` = `required` (money is on the order and no choice was made) or `invalid`; `errors.refund` = `required` (refund without its instruction) or `not_allowed` (an instruction without `money: refund`); `errors[\"refund.method\"]` = `invalid` (not a payment method, or `order_transfer`); `errors[\"refund.refunded_on\"]` = `required`, `date_in_future` (after the company's business day) or `before_money` (before the newest money it pays back came in); `errors[\"refund.reference\"]` = `too_long` (over 100 characters once trimmed) or `invalid_characters` (holds the NUL character)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  /api/v1/orders/orders/{orderId}/cancellations/retry:
+    post:
+      tags: [orders]
+      summary: Try again the settlement of a cancelled order
+      description: |
+        ADR 0086 section 5. A cancelled order's settlement (its money, its cancellation note, its released receipts) runs by
+        event; an order whose `cancellation.settlement` stays `pending` past the stall time reads `cancellation.stalled`.
+        This sends the settlement's request again from the order itself (the cancel keeps its money choice, its refund
+        instruction, where it was cancelled from and by whom) and restarts the stall clock; the settlement is idempotent by
+        order, so a late first answer and this one settle once. 404 `order_not_found` (not there, or outside the caller's lead
+        scope); 409 `not_pending` when the order is not cancelled or its settlement is recorded. Answers 200 the order as its
+        GET, else 204. Gate `orders.manage`, that of cancelling the order.
+      x-required-permissions: [orders.orders.manage]
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The order, as `GET /orders/orders/{orderId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`not_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/orders/{orderId}/complete:
     post:
@@ -16360,6 +16463,24 @@ components:
         status: { type: string, enum: [pending, applied, failed] }
         reason: { type: string, enum: [order_moved_on, money_changed], description: 'Failed only.' }
         order_state: { type: string, description: "Applied or failed: the order's state the step left it in." }
+        dismissal:
+          description: "A failed step's notice a person dismissed (`POST /orders/receipts/{receiptId}/effect-dismissals`): the order read stops listing it, this history keeps it. Absent while it stands."
+          $ref: '#/components/schemas/EffectDismissalDto'
+
+    EffectDismissalDto:
+      type: object
+      required: [dismissed_at, reason, dismissed_by_support]
+      properties:
+        dismissed_at: { type: string, format: date-time }
+        reason: { type: string, minLength: 10, maxLength: 500 }
+        dismissed_by_membership_id: { type: string, format: uuid, description: 'The member who dismissed it; absent when LeadKart support did (`dismissed_by_support`).' }
+        dismissed_by_support: { type: boolean, description: 'Dismissed by LeadKart support inside the company''s operator scope (the person is never named).' }
+
+    DismissOrderEffectRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 10, maxLength: 500, description: 'Why the notice is dismissed; 10 to 500 characters once trimmed (422 `errors.reason = [invalid]`).' }
 
     AdvanceRefundDto:
       type: object

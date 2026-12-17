@@ -67,6 +67,9 @@ type ReceiptRowView struct {
 type ReceiptRow struct {
 	ReceiptRowView
 	CreatedAt time.Time
+	// PendingSince is when the receipt's request to its order was last sent: created_at, or a retry's moment (the stall clock
+	// of a pending receipt).
+	PendingSince time.Time
 	// OrderInvoicedAt is the order's invoiced_at for a receipt held as its token, nil otherwise.
 	OrderInvoicedAt *time.Time
 	// OrderEffectPending is true for a cancelled receipt whose order still names it as its token with no outcome
@@ -80,7 +83,7 @@ func (r *ReceiptRow) stall(now time.Time) {
 	case r.CancelledAt != nil:
 		r.Stalled = messaging.SagaStalled(r.OrderEffectPending, *r.CancelledAt, now)
 	case r.Earmark == string(receipt.EarmarkPending):
-		r.Stalled = messaging.SagaStalled(true, r.CreatedAt, now)
+		r.Stalled = messaging.SagaStalled(true, r.PendingSince, now)
 	case r.Earmark == string(receipt.EarmarkHeld) && r.OrderInvoicedAt != nil:
 		r.Stalled = messaging.SagaStalled(true, *r.OrderInvoicedAt, now)
 	}
@@ -181,6 +184,17 @@ type OrderEffectView struct {
 	Status     string
 	Reason     string
 	OrderState string
+	// Dismissal is the person's word on a failed notice (who, when, why), nil while it stands.
+	Dismissal *EffectDismissalView
+}
+
+// EffectDismissalView is a failed notice dismissed: when, why, and who (a member, or LeadKart support: the person is never
+// named to the company).
+type EffectDismissalView struct {
+	At             time.Time
+	Reason         string
+	MembershipID   string
+	OperatorPerson string
 }
 
 // AdvanceRefundView is one advance refund of a receipt, or the reversal of one (no number; ReversesID names the refund it
@@ -351,7 +365,11 @@ func (h GetReceiptHandler) orderEffect(ctx context.Context, tid tenant.ID, r *re
 	e, err := h.effects.GetByID(ctx, tid, receipteffect.ID(r.ID()))
 	switch {
 	case err == nil:
-		return OrderEffectView{Status: string(e.Status()), Reason: string(e.Reason()), OrderState: e.OrderState().String()}, true, nil
+		v := OrderEffectView{Status: string(e.Status()), Reason: string(e.Reason()), OrderState: e.OrderState().String()}
+		if d := e.Dismissal(); d != nil {
+			v.Dismissal = &EffectDismissalView{At: d.At(), Reason: d.Reason(), MembershipID: d.By().MembershipID.String(), OperatorPerson: d.By().OperatorPersonID}
+		}
+		return v, true, nil
 	case !errors.Is(err, receipteffect.ErrNotFound):
 		return OrderEffectView{}, false, fmt.Errorf("orders get_receipt: the order effect: %w", err)
 	}

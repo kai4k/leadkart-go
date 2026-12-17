@@ -46,7 +46,8 @@ UPDATE orders.receipts SET
     cancelled_at                    = sqlc.narg('cancelled_at'),
     cancel_reason                   = sqlc.arg('cancel_reason'),
     cancelled_by_membership_id      = sqlc.narg('cancelled_by_membership_id'),
-    cancelled_by_operator_person_id = sqlc.narg('cancelled_by_operator_person_id')
+    cancelled_by_operator_person_id = sqlc.narg('cancelled_by_operator_person_id'),
+    token_requested_at              = sqlc.narg('token_requested_at')
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id')
 AND    version   = sqlc.arg('prior_version');
@@ -96,6 +97,7 @@ ORDER  BY r.id;
 -- row from the handler). EXPLAIN-gated per filter shape (receipt_reads_explain_integration_test.go).
 SELECT r.id, r.number_seq, r.customer_lead_id, r.amount_paise, r.on_account_paise, r.refunded_paise, r.method, r.reference,
        r.received_on, r.order_id, r.earmark, r.earmark_reason, r.created_at, r.cancelled_at,
+       COALESCE(r.token_requested_at, r.created_at)::timestamptz AS pending_since,
        COALESCE(CASE WHEN r.order_id IS NOT NULL
              THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = r.tenant_id AND o.id = r.order_id)
         END, 0)::bigint AS order_number_seq,

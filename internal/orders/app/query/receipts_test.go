@@ -58,7 +58,7 @@ func TestListReceiptsPage_ScopeStallAndPage(t *testing.T) {
 	tid := tenant.ID(scopeTenant)
 	old, fresh := receiptsClock.Add(-messaging.SagaStallAfter-time.Minute), receiptsClock.Add(-time.Minute)
 	row := func(earmark string, created time.Time, mutate func(*query.ReceiptRow)) query.ReceiptRow {
-		r := query.ReceiptRow{ReceiptRowView: query.ReceiptRowView{ID: uuid.NewString(), CustomerLeadID: "lead-mine", Earmark: earmark}, CreatedAt: created}
+		r := query.ReceiptRow{ReceiptRowView: query.ReceiptRowView{ID: uuid.NewString(), CustomerLeadID: "lead-mine", Earmark: earmark}, CreatedAt: created, PendingSince: created}
 		if mutate != nil {
 			mutate(&r)
 		}
@@ -270,7 +270,7 @@ func TestListReceiptsPage_NamesThePageOnly(t *testing.T) {
 	rows := make([]query.ReceiptRow, 3)
 	for i := range rows {
 		rows[i] = query.ReceiptRow{ReceiptRowView: query.ReceiptRowView{ID: uuid.NewString(), CustomerLeadID: fmt.Sprintf("lead-%d", i), Earmark: "none"},
-			CreatedAt: receiptsClock.Add(-time.Duration(i) * time.Minute)}
+			PendingSince: receiptsClock.Add(-time.Duration(i) * time.Minute), CreatedAt: receiptsClock.Add(-time.Duration(i) * time.Minute)}
 	}
 	dir := &directoryFake{contacts: map[string]leadcontact.Contact{"lead-0": {Name: "Sharma Medicos"}, "lead-1": {Name: "Gupta Pharma"},
 		"lead-2": {Name: "Next Page Chemists"}}}

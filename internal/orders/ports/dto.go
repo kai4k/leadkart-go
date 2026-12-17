@@ -946,6 +946,17 @@ type OrderEffectDto struct {
 	Status     string `json:"status"`
 	Reason     string `json:"reason,omitzero"`
 	OrderState string `json:"order_state,omitzero"`
+	// Dismissal is present once a person dismissed the failed notice: the order read stops listing it, this history keeps it.
+	Dismissal *EffectDismissalDto `json:"dismissal,omitzero"`
+}
+
+// EffectDismissalDto is a failed notice dismissed: when, why and by whom. dismissed_by_membership_id is absent when LeadKart
+// support dismissed it (dismissed_by_support), the person is never named to the company.
+type EffectDismissalDto struct {
+	DismissedAt           time.Time `json:"dismissed_at"`
+	Reason                string    `json:"reason"`
+	DismissedByMembership string    `json:"dismissed_by_membership_id,omitzero"`
+	DismissedBySupport    bool      `json:"dismissed_by_support"`
 }
 
 // AdvanceRefundDto is a refund of a receipt's money on account (RFD-0001), or the reversal of one: a reversal has no
@@ -993,6 +1004,12 @@ type CancelReceiptRequest struct {
 	Order  string             `json:"order,omitzero"`
 	Money  string             `json:"money,omitzero"`
 	Refund *RefundInstruction `json:"refund,omitzero"`
+}
+
+// DismissOrderEffectRequest is the body of POST /orders/receipts/{receiptId}/effect-dismissals: why the failed notice is
+// dismissed, 10 to 500 characters.
+type DismissOrderEffectRequest struct {
+	Reason string `json:"reason"`
 }
 
 // RefundAdvanceRequest is the body of POST /orders/receipts/{receiptId}/refunds: money on the receipt's account paid

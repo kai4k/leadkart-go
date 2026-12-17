@@ -128,6 +128,10 @@ func (h SettleOrderCancellationHandler) Handle(ctx context.Context, cmd SettleOr
 	if err != nil {
 		return fmt.Errorf("orders settle_order_cancellation: %w", err)
 	}
+	cmd, err = cmd.fromTheOrder(o)
+	if err != nil {
+		return fmt.Errorf("orders settle_order_cancellation: %w", err)
+	}
 	day, offset, err := h.clock.businessDay(ctx, cmd.TenantID)
 	if err != nil {
 		return fmt.Errorf("orders settle_order_cancellation: %w", err)
@@ -494,4 +498,18 @@ func (d SettleOrderCancellationDeps) complete() bool {
 		}
 	}
 	return d.NewPaymentID != nil && d.NewReceiptID != nil && d.NewRefundID != nil && d.Notes.Now != nil && d.Notes.NewCreditNoteID != nil
+}
+
+// fromTheOrder is the command as the order's own cancel says it: the money choice, the refund instruction, where it was
+// cancelled from and by whom are business facts the order keeps with the cancel, so the settlement of the event and the
+// settlement of a retry read the same request (the event may carry it too, but is not the source). An order that is not
+// cancelled is no settlement's.
+func (c SettleOrderCancellationCommand) fromTheOrder(o *order.Order) (SettleOrderCancellationCommand, error) {
+	req, ok := o.CancelRequest()
+	if !ok {
+		return c, fmt.Errorf("%w: the order is not cancelled", order.ErrInvalid)
+	}
+	c.PriorState, c.Reason, c.Money, c.Refund, c.By, c.OperatorPersonID = req.PriorState, o.CancellationReason(), o.CancelMoney(), req.Refund,
+		req.By, req.OperatorPersonID
+	return c, nil
 }

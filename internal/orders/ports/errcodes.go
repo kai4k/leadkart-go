@@ -29,10 +29,12 @@ const (
 	// errCodeExceedsCredit: a refund on an order past its invoice's credit not yet applied, or past its money paid (409).
 	errCodeExceedsCredit = settlement.CodeExceedsCredit
 	// errCodeOrderNotPacked: the order is not packed (sent back to quotation, or cancelled), so it cannot be invoiced (409).
-	errCodeOrderNotPacked    = "order_not_packed"
-	errCodeInvoiceConflict   = "invoice_already_exists"
-	errCodePaymentConflict   = settlement.CodePaymentDuplicateReference
-	errCodeReasonRequired    = "reason_required"
+	errCodeOrderNotPacked  = "order_not_packed"
+	errCodeInvoiceConflict = "invoice_already_exists"
+	errCodePaymentConflict = settlement.CodePaymentDuplicateReference
+	errCodeReasonRequired  = "reason_required"
+	// errCodeNotPending: the step asked to try again, or the notice asked to dismiss, is not waiting (409).
+	errCodeNotPending        = "not_pending"
 	errCodeValidation        = "validation_failed"
 	errCodeCreditNoteInvalid = "credit_note_invalid"
 	// errCodeStockExpired: the order holds stock past its printed expiry, so it cannot be packed (409).

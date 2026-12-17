@@ -119,3 +119,31 @@ func TestSettleOrderCancellation_OperatorsCancelIsAuthoredByTheOperator(t *testi
 	require.NoError(t, r.settler().Handle(t.Context(), step), "redelivered")
 	require.Equal(t, 1, r.settlements.Len())
 }
+
+// AC3b B: "Try again" of a stalled cancellation sends the settlement's request again from the order: the same request, the
+// stall clock restarted. Once the settlement is recorded, or the order is not cancelled, nothing is pending.
+func TestResendOrderCancellation(t *testing.T) {
+	t.Parallel()
+	r := newSettleRig(t)
+	resend := command.NewResendOrderCancellationHandler(r.orders, r.settlements, now)
+
+	require.ErrorIs(t, resend.Handle(t.Context(), command.ResendOrderCancellationCommand{TenantID: r.tid, OrderID: r.orderID}), command.ErrNothingPending,
+		"not cancelled: nothing is pending")
+
+	r.heldToken(t, 30_000)
+	require.NoError(t, r.cancelOrderHandler().Handle(t.Context(), r.cancelOrderCmd(order.MoneyKeepAsAdvance, nil)))
+	first := r.stepOf(t)
+	r.orders.DrainedEvents = nil
+
+	require.NoError(t, resend.Handle(t.Context(), command.ResendOrderCancellationCommand{TenantID: r.tid, OrderID: r.orderID}))
+	require.Len(t, r.orders.DrainedEvents, 1, "the request is sent again")
+	require.Equal(t, first, r.stepOf(t), "as it was: the same cancel, from the order")
+
+	require.NoError(t, r.settler().Handle(t.Context(), first))
+	r.orders.DrainedEvents = nil
+	require.ErrorIs(t, resend.Handle(t.Context(), command.ResendOrderCancellationCommand{TenantID: r.tid, OrderID: r.orderID}), command.ErrNothingPending,
+		"settled: nothing is pending")
+	require.Empty(t, r.orders.DrainedEvents)
+
+	require.ErrorIs(t, resend.Handle(t.Context(), command.ResendOrderCancellationCommand{TenantID: r.tid, OrderID: order.ID(uuid.NewString())}), order.ErrNotFound)
+}

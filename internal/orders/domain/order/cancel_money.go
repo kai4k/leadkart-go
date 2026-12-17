@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 )
 
 // Cancelling an order with money on it is one step, and the person decides what the money does (apply credit spec,
@@ -201,4 +203,50 @@ func OfferCancelMoney(f MoneyFacts, chequesInHand int) CancelOffer {
 		offer.Choices = CancelMoneyChoices(offer.FreedPaise)
 	}
 	return offer
+}
+
+// ErrNotCancelled — the order is not cancelled, so there is no cancellation to send again.
+var ErrNotCancelled = errors.New("order: not cancelled")
+
+// CancelRequest is the cancel's whole request to the settlement, a business fact the order keeps with the cancel (the
+// same change): where it was cancelled from, what was chosen for the money and how a refund is paid, who cancelled
+// (the actor the order moved with, an operator's session membership included, and LeadKart's operator person when staff
+// cancelled), and when the request was last sent (the stall clock; a retry restarts it). The settlement and a retry both
+// read it from here, never from the event.
+type CancelRequest struct {
+	PriorState       State
+	Refund           *RefundInstruction
+	By               membership.ID
+	OperatorPersonID string
+	RequestedAt      time.Time
+}
+
+// CancelRequest returns the cancel's request, false for an order that is not cancelled.
+func (o *Order) CancelRequest() (CancelRequest, bool) {
+	if o.cancelledAt == nil {
+		return CancelRequest{}, false
+	}
+	return o.cancelRequest, true
+}
+
+// ResendCancellation asks the settlement again, as the cancel did: the same request from the order, under the same order,
+// with the stall clock restarted at now (ADR 0086 §5). The settlement is idempotent by order, so a late first answer and
+// this one settle once. An order that is not cancelled is [ErrNotCancelled].
+func (o *Order) ResendCancellation(now time.Time) error {
+	if o.cancelledAt == nil {
+		return ErrNotCancelled
+	}
+	if now.IsZero() {
+		return fmt.Errorf("%w: now is required", ErrInvalid)
+	}
+	o.cancelRequest.RequestedAt = now.UTC()
+	o.recordEvent(o.cancelledEvent())
+	return nil
+}
+
+// cancelledEvent is the [CancelledEvent] of the stored cancel.
+func (o *Order) cancelledEvent() CancelledEvent {
+	r := o.cancelRequest
+	return CancelledEvent{OrderID: o.id, TenantID: o.tenantID, PriorState: r.PriorState, Reason: o.cancellationReason, Money: o.cancelMoney,
+		Refund: r.Refund, CancelledAt: *o.cancelledAt, CancelledByMembership: r.By, CancelledByOperatorPersonID: r.OperatorPersonID}
 }

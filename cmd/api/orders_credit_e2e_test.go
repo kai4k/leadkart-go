@@ -739,3 +739,70 @@ func TestE2E_OrdersReadsHeldMoneyAndItsCancelChoices(t *testing.T) {
 		t.Fatalf("after the cancel: state %s held_money %+v, want cancelled and absent", got.State, got.HeldMoney)
 	}
 }
+
+// AC3b B: "Try again" of a step that did not finish. A token receipt the order has not answered (its events paused) is sent
+// to the order again: 200 the receipt, still pending; once the order answered, nothing is pending (409 not_pending). A
+// cancelled order whose settlement has not run is asked again from what the order kept; once settled, 409 not_pending, and
+// an order that is not cancelled has nothing to retry. The notice of a receipt cancel's order step that did not fail has
+// nothing to dismiss, and a reason outside 10 to 500 characters is refused before anything is written.
+func TestE2E_OrdersTryAgainOfAStalledStep(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	tok := f.registerAndLogin(t, "tryagain").AccessToken
+	events := startOrderEventStack(t, f.Pool)
+	orderPath := ordersApprovedOrder(t, f, tok)
+	orderID := orderPath[len("/api/v1/orders/orders/"):]
+	o := readOrder(t, f, tok, orderID)
+
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/orders/"+orderID+"/cancellations/retry", tok, nil); r.status != http.StatusConflict || errorCode(t, r.body) != "not_pending" {
+		t.Fatalf("retry the cancellation of an order that is not cancelled: %d %s, want 409 not_pending", r.status, r.body)
+	}
+
+	events.pause()
+	token := recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: o.CustomerLeadID, AmountPaise: 25_000, Method: "upi",
+		Reference: "UTR-" + uuid.NewString(), ReceivedOn: o.CreatedAt.UTC().Format(time.DateOnly), OrderID: orderID})
+	retry := receiptsPath + "/" + token + "/retry"
+	r := f.authedJSON(t, http.MethodPost, retry, tok, nil)
+	var dto ordersports.ReceiptDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &dto) != nil || dto.Earmark != "pending" {
+		t.Fatalf("retry the token the order has not answered: %d %s, want 200 pending", r.status, r.body)
+	}
+	events.resume()
+	waitFor(t, "the order takes the token once", func() bool {
+		d := readOrder(t, f, tok, orderID)
+		return d.State == "token_paid" && d.Token != nil && d.Token.Earmark == "held"
+	})
+	if r := f.authedJSON(t, http.MethodPost, retry, tok, nil); r.status != http.StatusConflict || errorCode(t, r.body) != "not_pending" {
+		t.Fatalf("retry a token the order answered: %d %s, want 409 not_pending", r.status, r.body)
+	}
+	if r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+uuid.NewString()+"/retry", tok, nil); r.status != http.StatusNotFound {
+		t.Fatalf("retry a receipt that is not there: %d %s, want 404", r.status, r.body)
+	}
+
+	events.pause()
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/orders/"+orderID+"/cancel", tok,
+		ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "keep_as_advance"}); r.status != http.StatusOK {
+		t.Fatalf("cancel the order: %d %s", r.status, r.body)
+	}
+	cancelRetry := "/api/v1/orders/orders/" + orderID + "/cancellations/retry"
+	r = f.authedJSON(t, http.MethodPost, cancelRetry, tok, nil)
+	var again ordersports.OrderDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &again) != nil || again.Cancellation == nil || again.Cancellation.Settlement != "pending" {
+		t.Fatalf("retry the cancellation before it settled: %d %s, want 200 pending", r.status, r.body)
+	}
+	events.resume()
+	waitFor(t, "the settlement runs once", func() bool {
+		c := readOrder(t, f, tok, orderID).Cancellation
+		return c != nil && c.Settlement == "settled" && c.KeptPaise == 25_000
+	})
+	if r := f.authedJSON(t, http.MethodPost, cancelRetry, tok, nil); r.status != http.StatusConflict || errorCode(t, r.body) != "not_pending" {
+		t.Fatalf("retry a settled cancellation: %d %s, want 409 not_pending", r.status, r.body)
+	}
+
+	dismiss := receiptsPath + "/" + token + "/effect-dismissals"
+	if r := f.authedJSON(t, http.MethodPost, dismiss, tok, ordersports.DismissOrderEffectRequest{Reason: "short"}); r.status != http.StatusUnprocessableEntity {
+		t.Fatalf("dismiss with a short reason: %d %s, want 422", r.status, r.body)
+	}
+	if r := f.authedJSON(t, http.MethodPost, dismiss, tok, ordersports.DismissOrderEffectRequest{Reason: "The order was fixed by hand."}); r.status != http.StatusConflict || errorCode(t, r.body) != "not_pending" {
+		t.Fatalf("dismiss a receipt with no failed step: %d %s, want 409 not_pending", r.status, r.body)
+	}
+}

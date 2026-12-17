@@ -455,6 +455,8 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 	switch {
 	case mapCancelMoney(w, err):
 		// a cancel's money refusal (Task 10)
+	case errors.Is(err, command.ErrNothingPending), errors.Is(err, order.ErrNotCancelled):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeNotPending, "the order's cancellation is not waiting for its settlement")
 	case errors.As(err, &hold):
 		reasons := make([]string, len(hold.Reasons))
 		for i, rs := range hold.Reasons {

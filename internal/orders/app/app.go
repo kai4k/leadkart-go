@@ -37,7 +37,12 @@ type Commands struct {
 	MarkOrderDelivered command.MarkOrderDeliveredHandler
 	CompleteOrder      command.CompleteOrderHandler
 	CancelOrder        command.CancelOrderHandler
-	RecordPayment      command.RecordPaymentHandler
+	// ResendOrderCancellation, ResendTokenReceipt and DismissReceiptEffect are "Try again" of a stalled cancellation, of a token
+	// the order has not answered, and the dismissal of a failed order step (ADR 0086 section 5).
+	ResendOrderCancellation command.ResendOrderCancellationHandler
+	ResendTokenReceipt      command.ResendTokenReceiptHandler
+	DismissReceiptEffect    command.DismissReceiptEffectHandler
+	RecordPayment           command.RecordPaymentHandler
 	// RecordReceipt records customer money received, with or without bills (the rest an advance on account);
 	// ApplyCredit sets a customer's credit (a receipt on account, an opening credit, an overpaid invoice) against the
 	// customer's open bills. Both are money writes under the customer's money lock.

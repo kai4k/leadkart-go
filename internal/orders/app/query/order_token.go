@@ -138,7 +138,7 @@ func (h OrderTokenHandler) Handle(ctx context.Context, q OrderTokenQuery) (Order
 func receiptStall(o OrderView, r *receipt.Receipt, now time.Time) (time.Time, bool) {
 	switch {
 	case r.Earmark() == receipt.EarmarkPending:
-		return r.CreatedAt(), messaging.SagaStalled(true, r.CreatedAt(), now)
+		return r.PendingSince(), messaging.SagaStalled(true, r.PendingSince(), now)
 	case r.Earmark() == receipt.EarmarkHeld && o.InvoiceID != "" && o.InvoicedAt != nil:
 		return *o.InvoicedAt, messaging.SagaStalled(true, *o.InvoicedAt, now)
 	}

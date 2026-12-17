@@ -61,6 +61,8 @@ type Effect struct {
 	orderState order.State
 	occurredAt time.Time
 	by         membership.ID
+	// dismissal is the person's word on a failed notice, nil until dismissed.
+	dismissal *Dismissal
 }
 
 // NewInput is the input of [New].
@@ -115,12 +117,14 @@ type Snapshot struct {
 	OrderState order.State
 	OccurredAt time.Time
 	By         membership.ID
+	// Dismissal is the notice's dismissal, nil when it has none.
+	Dismissal *Dismissal
 }
 
 // UnmarshalFromDB rehydrates without validating.
 func UnmarshalFromDB(s Snapshot) *Effect {
 	return &Effect{receiptID: s.ReceiptID, tenantID: s.TenantID, orderID: s.OrderID, status: s.Status, reason: s.Reason,
-		orderState: s.OrderState, occurredAt: s.OccurredAt, by: s.By}
+		orderState: s.OrderState, occurredAt: s.OccurredAt, by: s.By, dismissal: s.Dismissal}
 }
 
 // ReceiptID returns the cancelled receipt.
@@ -146,3 +150,6 @@ func (e *Effect) OccurredAt() time.Time { return e.occurredAt }
 
 // By returns the membership the step moved the order with.
 func (e *Effect) By() membership.ID { return e.by }
+
+// Dismissal returns the dismissal of the failed notice, nil while it stands.
+func (e *Effect) Dismissal() *Dismissal { return e.dismissal }

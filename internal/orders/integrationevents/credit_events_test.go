@@ -50,9 +50,13 @@ func TestFromDomainEvent_ReceiptRecorded(t *testing.T) {
 
 	token := plain
 	token.OrderID = order
+	_, err = integrationevents.FromDomainEvent(token)
+	require.ErrorIs(t, err, integrationevents.ErrInvalidUUID, "a token names the actor its order moves with")
+	token.Actor = membership.ID(by)
 	got, err = integrationevents.FromDomainEvent(token)
 	require.NoError(t, err)
 	require.Equal(t, order, got.(integrationevents.ReceiptRecordedV2).OrderID)
+	require.Equal(t, by, got.(integrationevents.ReceiptRecordedV2).ByMembershipID)
 
 	transfer := plain
 	transfer.FromOrderID = order
@@ -69,6 +73,7 @@ func TestFromDomainEvent_ReceiptRecorded(t *testing.T) {
 	person := newUUID()
 	staff := plain
 	staff.By = creditapplication.Author{OperatorPersonID: person}
+	staff.OrderID, staff.Actor = order, membership.ID(by) // the session membership moves the order; it is not the author
 	got, err = integrationevents.FromDomainEvent(staff)
 	require.NoError(t, err)
 	ev := got.(integrationevents.ReceiptRecordedV2)

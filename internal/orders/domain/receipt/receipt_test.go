@@ -629,3 +629,29 @@ func TestReceipt_HasExactlyOneAuthor(t *testing.T) {
 		require.ErrorIs(t, err, receipt.ErrInvalid, name)
 	}
 }
+
+// AC3b B: "Try again" of a token that waits for its order's answer sends the receipt's request again: the same Recorded,
+// by the person trying again (the actor the order's steps move with), the stall clock restarted. Only a pending receipt
+// is waiting.
+func TestReceipt_ResendToken(t *testing.T) {
+	t.Parallel()
+	r := token(t)
+	first := r.PullEvents()[0].(receipt.Recorded)
+	require.Equal(t, creditapplication.Author{MembershipID: first.Actor}, first.By, "a member's own membership is the actor")
+	require.Equal(t, now, r.PendingSince())
+
+	actor := membership.ID(newID())
+	later := now.Add(10 * time.Minute)
+	require.NoError(t, r.ResendToken(actor, later))
+	again := r.PullEvents()
+	require.Len(t, again, 1)
+	second := again[0].(receipt.Recorded)
+	first.Actor = actor
+	require.Equal(t, first, second, "the same request: the same receipt, its author unchanged, the actor the one trying again")
+	require.Equal(t, later, r.PendingSince(), "the stall clock restarts")
+	require.Equal(t, now, r.CreatedAt())
+
+	require.True(t, r.HoldEarmark(later))
+	require.ErrorIs(t, r.ResendToken(actor, later), receipt.ErrNotPending, "held: nothing is waiting")
+	require.ErrorIs(t, mustNew(t, nil).ResendToken(actor, later), receipt.ErrNotPending, "no order: no token")
+}

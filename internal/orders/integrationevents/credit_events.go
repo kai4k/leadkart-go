@@ -15,15 +15,18 @@ import (
 // orders.order_token_accepted.v1 or its refusal); FromOrderID for the money of a cancelled order kept as an advance (a
 // transfer). RecordedByMembershipID is the member who recorded it, or RecordedByOperatorPersonID the operator person.
 type ReceiptRecordedV2 struct {
-	TenantIDClaim          uuid.UUID `json:"tenant_id"`
-	ReceiptID              string    `json:"receipt_id"`
-	Number                 string    `json:"number"`
-	CustomerLeadID         string    `json:"customer_lead_id"`
-	AmountPaise            int64     `json:"amount_paise"`
-	OnAccountPaise         int64     `json:"on_account_paise"`
-	OrderID                string    `json:"order_id,omitempty"`
-	FromOrderID            string    `json:"from_order_id,omitempty"`
-	RecordedByMembershipID string    `json:"recorded_by_membership_id,omitzero"`
+	TenantIDClaim  uuid.UUID `json:"tenant_id"`
+	ReceiptID      string    `json:"receipt_id"`
+	Number         string    `json:"number"`
+	CustomerLeadID string    `json:"customer_lead_id"`
+	AmountPaise    int64     `json:"amount_paise"`
+	OnAccountPaise int64     `json:"on_account_paise"`
+	OrderID        string    `json:"order_id,omitempty"`
+	FromOrderID    string    `json:"from_order_id,omitempty"`
+	// ByMembershipID is the membership the order's token steps move with (an operator's session membership included; never the
+	// author) for a receipt for an order, empty for any other.
+	ByMembershipID         string `json:"by_membership_id,omitzero"`
+	RecordedByMembershipID string `json:"recorded_by_membership_id,omitzero"`
 	// RecordedByOperatorPersonID is the LeadKart operator person when staff recorded it inside the company's operator scope: then
 	// there is no RecordedByMembershipID (exactly one of the two).
 	RecordedByOperatorPersonID string    `json:"recorded_by_operator_person_id,omitzero"`

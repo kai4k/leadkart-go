@@ -35,7 +35,7 @@ func (q *Queries) GetHeldPaiseOfOrder(ctx context.Context, arg GetHeldPaiseOfOrd
 }
 
 const getReceipt = `-- name: GetReceipt :one
-SELECT r.id, r.tenant_id, r.number_seq, r.customer_lead_id, r.amount_paise, r.method, r.from_order_id, r.reference, r.received_on, r.notes, r.on_account_paise, r.refunded_paise, r.order_id, r.earmark, r.earmark_reason, r.version, r.created_at, r.created_by_membership_id, r.cancelled_at, r.cancel_reason, r.cancelled_by_membership_id, r.cancelled_by_operator_person_id, r.operator_person_id
+SELECT r.id, r.tenant_id, r.number_seq, r.customer_lead_id, r.amount_paise, r.method, r.from_order_id, r.reference, r.received_on, r.notes, r.on_account_paise, r.refunded_paise, r.order_id, r.earmark, r.earmark_reason, r.version, r.created_at, r.created_by_membership_id, r.cancelled_at, r.cancel_reason, r.cancelled_by_membership_id, r.cancelled_by_operator_person_id, r.operator_person_id, r.token_requested_at
 FROM   orders.receipts r
 WHERE  r.tenant_id = $1
 AND    r.id        = $2
@@ -78,12 +78,13 @@ func (q *Queries) GetReceipt(ctx context.Context, arg GetReceiptParams) (GetRece
 		&i.OrdersReceipt.CancelledByMembershipID,
 		&i.OrdersReceipt.CancelledByOperatorPersonID,
 		&i.OrdersReceipt.OperatorPersonID,
+		&i.OrdersReceipt.TokenRequestedAt,
 	)
 	return i, err
 }
 
 const getReceiptForUpdate = `-- name: GetReceiptForUpdate :one
-SELECT r.id, r.tenant_id, r.number_seq, r.customer_lead_id, r.amount_paise, r.method, r.from_order_id, r.reference, r.received_on, r.notes, r.on_account_paise, r.refunded_paise, r.order_id, r.earmark, r.earmark_reason, r.version, r.created_at, r.created_by_membership_id, r.cancelled_at, r.cancel_reason, r.cancelled_by_membership_id, r.cancelled_by_operator_person_id, r.operator_person_id
+SELECT r.id, r.tenant_id, r.number_seq, r.customer_lead_id, r.amount_paise, r.method, r.from_order_id, r.reference, r.received_on, r.notes, r.on_account_paise, r.refunded_paise, r.order_id, r.earmark, r.earmark_reason, r.version, r.created_at, r.created_by_membership_id, r.cancelled_at, r.cancel_reason, r.cancelled_by_membership_id, r.cancelled_by_operator_person_id, r.operator_person_id, r.token_requested_at
 FROM   orders.receipts r
 WHERE  r.tenant_id = $1
 AND    r.id        = $2
@@ -129,12 +130,13 @@ func (q *Queries) GetReceiptForUpdate(ctx context.Context, arg GetReceiptForUpda
 		&i.OrdersReceipt.CancelledByMembershipID,
 		&i.OrdersReceipt.CancelledByOperatorPersonID,
 		&i.OrdersReceipt.OperatorPersonID,
+		&i.OrdersReceipt.TokenRequestedAt,
 	)
 	return i, err
 }
 
 const getReceiptsByIDs = `-- name: GetReceiptsByIDs :many
-SELECT r.id, r.tenant_id, r.number_seq, r.customer_lead_id, r.amount_paise, r.method, r.from_order_id, r.reference, r.received_on, r.notes, r.on_account_paise, r.refunded_paise, r.order_id, r.earmark, r.earmark_reason, r.version, r.created_at, r.created_by_membership_id, r.cancelled_at, r.cancel_reason, r.cancelled_by_membership_id, r.cancelled_by_operator_person_id, r.operator_person_id
+SELECT r.id, r.tenant_id, r.number_seq, r.customer_lead_id, r.amount_paise, r.method, r.from_order_id, r.reference, r.received_on, r.notes, r.on_account_paise, r.refunded_paise, r.order_id, r.earmark, r.earmark_reason, r.version, r.created_at, r.created_by_membership_id, r.cancelled_at, r.cancel_reason, r.cancelled_by_membership_id, r.cancelled_by_operator_person_id, r.operator_person_id, r.token_requested_at
 FROM   unnest($1::uuid[]) AS x(id)
 CROSS  JOIN LATERAL (SELECT k.id FROM orders.receipts k
                      WHERE  k.tenant_id = $2 AND k.id = x.id
@@ -188,6 +190,7 @@ func (q *Queries) GetReceiptsByIDs(ctx context.Context, arg GetReceiptsByIDsPara
 			&i.OrdersReceipt.CancelledByMembershipID,
 			&i.OrdersReceipt.CancelledByOperatorPersonID,
 			&i.OrdersReceipt.OperatorPersonID,
+			&i.OrdersReceipt.TokenRequestedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -313,6 +316,7 @@ func (q *Queries) ListEarmarkedReceiptIDsByOrder(ctx context.Context, arg ListEa
 const listReceiptsPage = `-- name: ListReceiptsPage :many
 SELECT r.id, r.number_seq, r.customer_lead_id, r.amount_paise, r.on_account_paise, r.refunded_paise, r.method, r.reference,
        r.received_on, r.order_id, r.earmark, r.earmark_reason, r.created_at, r.cancelled_at,
+       COALESCE(r.token_requested_at, r.created_at)::timestamptz AS pending_since,
        COALESCE(CASE WHEN r.order_id IS NOT NULL
              THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = r.tenant_id AND o.id = r.order_id)
         END, 0)::bigint AS order_number_seq,
@@ -362,6 +366,7 @@ type ListReceiptsPageRow struct {
 	EarmarkReason      string
 	CreatedAt          pgtype.Timestamptz
 	CancelledAt        pgtype.Timestamptz
+	PendingSince       pgtype.Timestamptz
 	OrderNumberSeq     int64
 	OrderInvoicedAt    pgtype.Timestamptz
 	OrderEffectPending bool
@@ -410,6 +415,7 @@ func (q *Queries) ListReceiptsPage(ctx context.Context, arg ListReceiptsPagePara
 			&i.EarmarkReason,
 			&i.CreatedAt,
 			&i.CancelledAt,
+			&i.PendingSince,
 			&i.OrderNumberSeq,
 			&i.OrderInvoicedAt,
 			&i.OrderEffectPending,
@@ -434,10 +440,11 @@ UPDATE orders.receipts SET
     cancelled_at                    = $6,
     cancel_reason                   = $7,
     cancelled_by_membership_id      = $8,
-    cancelled_by_operator_person_id = $9
-WHERE  tenant_id = $10
-AND    id        = $11
-AND    version   = $12
+    cancelled_by_operator_person_id = $9,
+    token_requested_at              = $10
+WHERE  tenant_id = $11
+AND    id        = $12
+AND    version   = $13
 `
 
 type UpdateReceiptParams struct {
@@ -450,6 +457,7 @@ type UpdateReceiptParams struct {
 	CancelReason                string
 	CancelledByMembershipID     pgtype.UUID
 	CancelledByOperatorPersonID pgtype.UUID
+	TokenRequestedAt            pgtype.Timestamptz
 	TenantID                    pgtype.UUID
 	ID                          pgtype.UUID
 	PriorVersion                int64
@@ -468,6 +476,7 @@ func (q *Queries) UpdateReceipt(ctx context.Context, arg UpdateReceiptParams) (i
 		arg.CancelReason,
 		arg.CancelledByMembershipID,
 		arg.CancelledByOperatorPersonID,
+		arg.TokenRequestedAt,
 		arg.TenantID,
 		arg.ID,
 		arg.PriorVersion,

@@ -267,7 +267,7 @@ func updateReceiptParams(rc *receipt.Receipt, tid, rid pgtype.UUID, priorVersion
 		TenantID: tid, ID: rid, PriorVersion: priorVersion, OnAccountPaise: rc.OnAccountPaise(), RefundedPaise: rc.RefundedPaise(),
 		Earmark: string(rc.Earmark()), EarmarkReason: string(rc.EarmarkReason()), Version: rc.Version(),
 		CancelledAt: pgconv.PgTimestampPtr(rc.CancelledAt()), CancelReason: rc.CancelReason(),
-		CancelledByMembershipID: byMember, CancelledByOperatorPersonID: byPerson,
+		CancelledByMembershipID: byMember, CancelledByOperatorPersonID: byPerson, TokenRequestedAt: pgconv.PgTimestampPtr(rc.TokenRequestedAt()),
 	}, nil
 }
 
@@ -288,7 +288,8 @@ func receiptFromRow(row db.OrdersReceipt) *receipt.Receipt {
 		OnAccountPaise: row.OnAccountPaise, RefundedPaise: row.RefundedPaise, OrderID: optionalID(row.OrderID),
 		Earmark: receipt.Earmark(row.Earmark), EarmarkReason: receipt.ReleaseReason(row.EarmarkReason), Version: row.Version,
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: creditapplication.Author{MembershipID: membership.ID(optionalID(row.CreatedByMembershipID)), OperatorPersonID: optionalID(row.OperatorPersonID)},
-		CancelledAt: pgconv.TimePtrFromPg(row.CancelledAt), CancelReason: row.CancelReason,
+		TokenRequestedAt: pgconv.TimePtrFromPg(row.TokenRequestedAt),
+		CancelledAt:      pgconv.TimePtrFromPg(row.CancelledAt), CancelReason: row.CancelReason,
 		CancelledBy: creditapplication.Author{MembershipID: membership.ID(optionalID(row.CancelledByMembershipID)),
 			OperatorPersonID: optionalID(row.CancelledByOperatorPersonID)},
 	})

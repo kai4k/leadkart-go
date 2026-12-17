@@ -29,7 +29,9 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
        company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
        token_receipt_id, token_payment_id,
-       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money,
+       cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
+       cancelled_by_operator_person_id, cancel_requested_at
 FROM   orders.orders
 WHERE  id = $1;
 
@@ -44,7 +46,9 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
        company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
        token_receipt_id, token_payment_id,
-       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money,
+       cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
+       cancelled_by_operator_person_id, cancel_requested_at
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id = ANY(sqlc.arg('ids')::uuid[])
@@ -64,7 +68,9 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
        company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
        token_receipt_id, token_payment_id,
-       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money,
+       cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
+       cancelled_by_operator_person_id, cancel_requested_at
 FROM   orders.orders
 WHERE  id = $1
 FOR NO KEY UPDATE;
@@ -93,7 +99,14 @@ UPDATE orders.orders SET
     reservation_request_id     = $19,
     stock_release_request_id   = $20,
     stock_release_requested_at = $21,
-    cancel_money               = $22
+    cancel_money               = $22,
+    cancel_prior_state              = $23,
+    cancel_refund_method            = $24,
+    cancel_refund_reference         = $25,
+    cancel_refund_on                = $26,
+    cancelled_by_membership_id      = $27,
+    cancelled_by_operator_person_id = $28,
+    cancel_requested_at             = $29
 WHERE id = $1;
 
 -- name: ListOrderNumbersByIDs :many
@@ -130,7 +143,9 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
        company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
        token_receipt_id, token_payment_id,
-       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money,
+       cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
+       cancelled_by_operator_person_id, cancel_requested_at
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))

@@ -164,7 +164,8 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 
 	// Task 13 review M2: the order read's failed receipt effects (ListFailedReceiptEffectsByOrder, on every order read and
 	// write answer for a payments.read holder) read the order's effects through idx_orders_receipt_order_effects_order and
-	// each one's receipt number by a probe of the receipts' primary key, under custom and generic plans; never a Seq Scan.
+	// each one's receipt number by a probe of the receipts' primary key and its dismissal (a notice dismissed is left out) by a probe
+	// of the dismissals' primary key, under custom and generic plans; never a Seq Scan.
 	t.Run("an order's failed receipt effects", func(t *testing.T) { // arch-test:serial — shares one seeded company
 		var failedOn string
 		require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'o' || 135)::uuid::text`, seed).Scan(&failedOn))
@@ -175,7 +176,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		st := pgtest.ShippedStatement(t, "sql/receipt_order_effects.sql", "ListFailedReceiptEffectsByOrder")
 		receipts := pgtest.UniqueKeysWith(t, ordersPool(t), "orders.receipts", "id")
 		for mode, plan := range st.PlanBoth(t, ordersPool(t), tid.String(), st.Args(t, nil, map[string]any{"tenant_id": tid.String(), "order_id": failedOn})...) {
-			require.Equal(t, []string{"idx_orders_receipt_order_effects_order", "receipts_pkey"}, pgtest.IndexNames(plan), "%s:\n%s", mode, plan)
+			require.Equal(t, []string{"idx_orders_receipt_order_effects_order", "receipt_effect_dismissals_pkey", "receipts_pkey"}, pgtest.IndexNames(plan), "%s:\n%s", mode, plan)
 			pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
 				require.NotEqual(t, "Seq Scan", n.NodeType, "%s scans %s:\n%s", mode, n.Relation, plan)
 			})

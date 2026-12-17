@@ -49,7 +49,7 @@ func (s *TokenSagaSubscriber) HandleReceiptRecorded(ctx context.Context, evt *in
 	}
 	return tokenSagaError("accept", s.accept.Handle(ctx, command.AcceptTokenReceiptCommand{
 		TenantID: tenant.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID), ReceiptID: receipt.ID(evt.ReceiptID),
-		By: membership.ID(evt.RecordedByMembershipID),
+		By: membership.ID(evt.ByMembershipID),
 	}))
 }
 

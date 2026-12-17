@@ -31,6 +31,8 @@ type creditRefusal struct {
 // The settlement vocabulary is plan 1's (settlement.Code*), with the statuses of the Global Constraints.
 var creditRefusals = []creditRefusal{
 	{receipt.ErrNotFound, http.StatusNotFound, errCodeReceiptNotFound},
+	{command.ErrNothingPending, http.StatusConflict, errCodeNotPending},
+	{receipt.ErrNotPending, http.StatusConflict, errCodeNotPending},
 	{advancerefund.ErrNotFound, http.StatusNotFound, errCodeAdvanceRefundNotFound},
 	{order.ErrNotFound, http.StatusNotFound, errCodeOrderNotFound},
 	{command.ErrRefundNotPermitted, http.StatusForbidden, errCodeNotPermitted},

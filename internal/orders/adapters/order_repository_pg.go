@@ -247,6 +247,7 @@ func updateOrderParams(o *order.Order) (db.UpdateOrderParams, error) {
 		return db.UpdateOrderParams{}, err
 	}
 	releaseID, releaseAt := o.StockReleasePending()
+	cr := cancelRequestToPg(o)
 	return db.UpdateOrderParams{
 		ID:                           pgconv.PgUUID(oid),
 		State:                        o.State().String(),
@@ -270,6 +271,13 @@ func updateOrderParams(o *order.Order) (db.UpdateOrderParams, error) {
 		StockReleaseRequestID:        pgUUIDFromStringOrNull(releaseID),
 		StockReleaseRequestedAt:      pgconv.PgTimestampPtr(releaseAt),
 		CancelMoney:                  cancelMoneyToPg(o.CancelMoney()),
+		CancelPriorState:             cr.priorState,
+		CancelRefundMethod:           cr.refundMethod,
+		CancelRefundReference:        cr.refundReference,
+		CancelRefundOn:               cr.refundOn,
+		CancelledByMembershipID:      cr.by,
+		CancelledByOperatorPersonID:  cr.operator,
+		CancelRequestedAt:            cr.requestedAt,
 	}, nil
 }
 
@@ -382,6 +390,7 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 		StockReleaseRequestID:   stringFromPgUUID(row.StockReleaseRequestID),
 		StockReleaseRequestedAt: pgconv.TimePtrFromPg(row.StockReleaseRequestedAt),
 		CancelMoney:             order.MoneyChoice(strFromPtr(row.CancelMoney)),
+		CancelRequest:           cancelRequestFromPg(row),
 	}), nil
 }
 
@@ -408,4 +417,49 @@ func cancelMoneyToPg(m order.MoneyChoice) *string {
 	}
 	s := string(m)
 	return &s
+}
+
+// cancelRequestColumns is the cancel's request as the columns it is kept in: all NULL for an order not cancelled, and no
+// refund columns for a cancel that does not refund.
+type cancelRequestColumns struct {
+	priorState, refundMethod, refundReference *string
+	refundOn                                  pgtype.Date
+	by, operator                              pgtype.UUID
+	requestedAt                               pgtype.Timestamptz
+}
+
+func cancelRequestToPg(o *order.Order) cancelRequestColumns {
+	req, ok := o.CancelRequest()
+	if !ok {
+		return cancelRequestColumns{}
+	}
+	prior := string(req.PriorState)
+	c := cancelRequestColumns{priorState: &prior, by: pgUUIDFromStringOrNull(req.By.String()),
+		operator: pgUUIDFromStringOrNull(req.OperatorPersonID), requestedAt: pgconv.PgTimestampPtr(&req.RequestedAt)}
+	if r := req.Refund; r != nil {
+		method := r.Method
+		c.refundMethod, c.refundOn = &method, pgconv.PgDate(r.RefundedOn)
+		if r.Reference != "" {
+			ref := r.Reference
+			c.refundReference = &ref
+		}
+	}
+	return c
+}
+
+// cancelRequestFromPg rebuilds the cancel's request; zero when the order is not cancelled.
+func cancelRequestFromPg(row db.OrdersOrder) order.CancelRequest {
+	if row.CancelPriorState == nil {
+		return order.CancelRequest{}
+	}
+	req := order.CancelRequest{PriorState: order.State(*row.CancelPriorState), By: membership.ID(stringFromPgUUID(row.CancelledByMembershipID)),
+		OperatorPersonID: stringFromPgUUID(row.CancelledByOperatorPersonID)}
+	if t := pgconv.TimePtrFromPg(row.CancelRequestedAt); t != nil {
+		req.RequestedAt = *t
+	}
+	if row.CancelRefundMethod != nil {
+		req.Refund = &order.RefundInstruction{Method: *row.CancelRefundMethod, Reference: strFromPtr(row.CancelRefundReference),
+			RefundedOn: pgconv.TimeFromPgDate(row.CancelRefundOn)}
+	}
+	return req
 }

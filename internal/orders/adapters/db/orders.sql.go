@@ -21,7 +21,9 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
        company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
        token_receipt_id, token_payment_id,
-       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money,
+       cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
+       cancelled_by_operator_person_id, cancel_requested_at
 FROM   orders.orders
 WHERE  id = $1
 `
@@ -70,6 +72,13 @@ func (q *Queries) GetOrderByID(ctx context.Context, id pgtype.UUID) (OrdersOrder
 		&i.StockReleaseRequestID,
 		&i.StockReleaseRequestedAt,
 		&i.CancelMoney,
+		&i.CancelPriorState,
+		&i.CancelRefundMethod,
+		&i.CancelRefundReference,
+		&i.CancelRefundOn,
+		&i.CancelledByMembershipID,
+		&i.CancelledByOperatorPersonID,
+		&i.CancelRequestedAt,
 	)
 	return i, err
 }
@@ -84,7 +93,9 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
        company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
        token_receipt_id, token_payment_id,
-       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money,
+       cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
+       cancelled_by_operator_person_id, cancel_requested_at
 FROM   orders.orders
 WHERE  id = $1
 FOR NO KEY UPDATE
@@ -138,6 +149,13 @@ func (q *Queries) GetOrderByIDForUpdate(ctx context.Context, id pgtype.UUID) (Or
 		&i.StockReleaseRequestID,
 		&i.StockReleaseRequestedAt,
 		&i.CancelMoney,
+		&i.CancelPriorState,
+		&i.CancelRefundMethod,
+		&i.CancelRefundReference,
+		&i.CancelRefundOn,
+		&i.CancelledByMembershipID,
+		&i.CancelledByOperatorPersonID,
+		&i.CancelRequestedAt,
 	)
 	return i, err
 }
@@ -152,7 +170,9 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
        company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
        token_receipt_id, token_payment_id,
-       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money,
+       cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
+       cancelled_by_operator_person_id, cancel_requested_at
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    id = ANY($2::uuid[])
@@ -215,6 +235,13 @@ func (q *Queries) GetOrdersByIDs(ctx context.Context, arg GetOrdersByIDsParams) 
 			&i.StockReleaseRequestID,
 			&i.StockReleaseRequestedAt,
 			&i.CancelMoney,
+			&i.CancelPriorState,
+			&i.CancelRefundMethod,
+			&i.CancelRefundReference,
+			&i.CancelRefundOn,
+			&i.CancelledByMembershipID,
+			&i.CancelledByOperatorPersonID,
+			&i.CancelRequestedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -373,7 +400,9 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
        company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
        token_receipt_id, token_payment_id,
-       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money,
+       cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
+       cancelled_by_operator_person_id, cancel_requested_at
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
@@ -468,6 +497,13 @@ func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) 
 			&i.StockReleaseRequestID,
 			&i.StockReleaseRequestedAt,
 			&i.CancelMoney,
+			&i.CancelPriorState,
+			&i.CancelRefundMethod,
+			&i.CancelRefundReference,
+			&i.CancelRefundOn,
+			&i.CancelledByMembershipID,
+			&i.CancelledByOperatorPersonID,
+			&i.CancelRequestedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -535,7 +571,14 @@ UPDATE orders.orders SET
     reservation_request_id     = $19,
     stock_release_request_id   = $20,
     stock_release_requested_at = $21,
-    cancel_money               = $22
+    cancel_money               = $22,
+    cancel_prior_state              = $23,
+    cancel_refund_method            = $24,
+    cancel_refund_reference         = $25,
+    cancel_refund_on                = $26,
+    cancelled_by_membership_id      = $27,
+    cancelled_by_operator_person_id = $28,
+    cancel_requested_at             = $29
 WHERE id = $1
 `
 
@@ -562,6 +605,13 @@ type UpdateOrderParams struct {
 	StockReleaseRequestID        pgtype.UUID
 	StockReleaseRequestedAt      pgtype.Timestamptz
 	CancelMoney                  *string
+	CancelPriorState             *string
+	CancelRefundMethod           *string
+	CancelRefundReference        *string
+	CancelRefundOn               pgtype.Date
+	CancelledByMembershipID      pgtype.UUID
+	CancelledByOperatorPersonID  pgtype.UUID
+	CancelRequestedAt            pgtype.Timestamptz
 }
 
 // Persists the mutable lifecycle columns. Confirmed items + money totals +
@@ -590,6 +640,13 @@ func (q *Queries) UpdateOrder(ctx context.Context, arg UpdateOrderParams) error 
 		arg.StockReleaseRequestID,
 		arg.StockReleaseRequestedAt,
 		arg.CancelMoney,
+		arg.CancelPriorState,
+		arg.CancelRefundMethod,
+		arg.CancelRefundReference,
+		arg.CancelRefundOn,
+		arg.CancelledByMembershipID,
+		arg.CancelledByOperatorPersonID,
+		arg.CancelRequestedAt,
 	)
 	return err
 }

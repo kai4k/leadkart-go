@@ -109,6 +109,9 @@ type NewInput struct {
 	// applications), 0 to AmountPaise; the rest is on account. Always 0 for a receipt for an order.
 	AppliedPaise int64
 	By           membership.ID
+	// Actor is the membership the receipt's order steps move with, for a receipt for an order (the token): an operator's
+	// session membership included, never the author. Empty means By (a member's own).
+	Actor membership.ID
 	// OperatorPersonID is LeadKart's operator person when staff record the receipt inside the company's operator scope: then By is empty
 	// (the receipt has exactly one author, the member By or this person; the session membership is never the author).
 	OperatorPersonID string
@@ -152,10 +155,12 @@ type Receipt struct {
 	version        int64
 	createdAt      time.Time
 	createdBy      creditapplication.Author
-	cancelledAt    *time.Time
-	cancelReason   string
-	cancelledBy    creditapplication.Author
-	events         []Event
+	// tokenRequestedAt is when the token request was last sent (a retry restarts the stall clock); nil: when it was recorded.
+	tokenRequestedAt *time.Time
+	cancelledAt      *time.Time
+	cancelReason     string
+	cancelledBy      creditapplication.Author
+	events           []Event
 }
 
 // New constructs a receipt recorded by hand. A cheque is [ErrChequeUseRegister], the method order_transfer
@@ -197,7 +202,18 @@ func New(in NewInput) (*Receipt, error) {
 		return nil, fmt.Errorf("%w: applied (%d) is 0 to the receipt (%d)", ErrInvalid, in.AppliedPaise, in.AmountPaise)
 	}
 	r.onAccount = in.AmountPaise - in.AppliedPaise
-	r.recordRecorded()
+	actor := in.Actor
+	if actor == "" {
+		actor = in.By // a member is the actor of their own receipt
+	}
+	if in.OrderID != "" {
+		if err := fieldcheck.UUID(ErrInvalid, "actor", actor.String()); err != nil {
+			return nil, err
+		}
+	} else {
+		actor = "" // only a token has order steps to move
+	}
+	r.recordEvent(r.recordedEvent(actor))
 	return r, nil
 }
 
@@ -225,7 +241,7 @@ func NewTransfer(in TransferInput) (*Receipt, error) {
 		return nil, err
 	}
 	r.method, r.fromOrderID, r.earmark, r.onAccount = payment.MethodOrderTransfer, in.FromOrderID, EarmarkNone, in.AmountPaise
-	r.recordRecorded()
+	r.recordEvent(r.recordedEvent("")) // a transfer is no token: no order steps move with it
 	return r, nil
 }
 
@@ -251,9 +267,9 @@ func base(id ID, tid tenant.ID, seq int64, customer string, amount int64, receiv
 		receivedOn: fieldcheck.CalendarDate(receivedOn), createdAt: now.UTC(), createdBy: by}, nil
 }
 
-func (r *Receipt) recordRecorded() {
-	r.recordEvent(Recorded{ReceiptID: r.id, TenantID: r.tenantID, Number: r.Number(), CustomerLeadID: r.customerLeadID, AmountPaise: r.amount,
-		OnAccountPaise: r.onAccount, OrderID: r.orderID, FromOrderID: r.fromOrderID, By: r.createdBy, At: r.createdAt})
+func (r *Receipt) recordedEvent(actor membership.ID) Recorded {
+	return Recorded{ReceiptID: r.id, TenantID: r.tenantID, Number: r.Number(), CustomerLeadID: r.customerLeadID, AmountPaise: r.amount,
+		OnAccountPaise: r.onAccount, OrderID: r.orderID, FromOrderID: r.fromOrderID, By: r.createdBy, Actor: actor, At: r.createdAt}
 }
 
 // HoldEarmark moves a pending receipt to held (the order accepted it as its token) and reports whether it moved;
@@ -515,6 +531,8 @@ type Snapshot struct {
 	Version        int64
 	CreatedAt      time.Time
 	CreatedBy      creditapplication.Author
+	// TokenRequestedAt is when the token request was last sent, nil when never sent again.
+	TokenRequestedAt *time.Time
 	// CancelledAt is nil while the receipt stands; CancelReason and CancelledBy are set with it.
 	CancelledAt  *time.Time
 	CancelReason string
@@ -526,7 +544,7 @@ func UnmarshalFromDB(s Snapshot) *Receipt {
 	return &Receipt{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, customerLeadID: s.CustomerLeadID, amount: s.AmountPaise,
 		method: s.Method, fromOrderID: s.FromOrderID, reference: s.Reference, receivedOn: s.ReceivedOn, notes: s.Notes,
 		onAccount: s.OnAccountPaise, refunded: s.RefundedPaise, orderID: s.OrderID, earmark: s.Earmark, earmarkReason: s.EarmarkReason,
-		version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy, cancelledAt: copyTime(s.CancelledAt),
+		version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy, tokenRequestedAt: copyTime(s.TokenRequestedAt), cancelledAt: copyTime(s.CancelledAt),
 		cancelReason: s.CancelReason, cancelledBy: s.CancelledBy}
 }
 
@@ -681,4 +699,40 @@ func OrderChoicesFor(r *Receipt, o *order.Order) (choices []OrderChoice, earmark
 		return []OrderChoice{OrderKeep, OrderBackToQuotation, OrderCancel}, true
 	}
 	return nil, true
+}
+
+// ErrNotPending — the receipt is not waiting for its order's answer, so there is no token request to send again.
+var ErrNotPending = errors.New("receipt: not pending")
+
+// PendingSince is when the receipt's request to its order was last sent: recorded, or the last "Try again". The stall clock
+// of a pending receipt.
+func (r *Receipt) PendingSince() time.Time {
+	if r.tokenRequestedAt != nil {
+		return *r.tokenRequestedAt
+	}
+	return r.createdAt
+}
+
+// TokenRequestedAt returns when the token request was last sent again, nil when it never was.
+func (r *Receipt) TokenRequestedAt() *time.Time { return copyTime(r.tokenRequestedAt) }
+
+// ResendToken sends the receipt's request to its order again ("Try again" of a token the order has not answered, ADR 0086
+// section 5): the same [Recorded], with actor, the person trying again, as the member the order's steps move with, and the
+// stall clock restarted at now. The order answers a receipt it already decided from its ledger, so the token is accepted or
+// refused once. A receipt that is not pending is [ErrNotPending].
+func (r *Receipt) ResendToken(actor membership.ID, now time.Time) error {
+	if r.earmark != EarmarkPending {
+		return ErrNotPending
+	}
+	if err := fieldcheck.UUID(ErrInvalid, "actor", actor.String()); err != nil {
+		return err
+	}
+	if now.IsZero() {
+		return fmt.Errorf("%w: now is required", ErrInvalid)
+	}
+	at := now.UTC()
+	r.tokenRequestedAt = &at
+	r.version++
+	r.recordEvent(r.recordedEvent(actor))
+	return nil
 }
