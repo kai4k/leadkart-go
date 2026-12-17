@@ -3,7 +3,8 @@
 // A tag can be moved by whoever controls the action's repository, so a workflow that names a
 // third-party action by tag runs whatever that tag points at on the day (the tj-actions/changed-files
 // compromise of March 2025). Pinning to the full commit SHA, with the release in a comment for the
-// reader and for Dependabot, freezes the code; GitHub's own actions/* may stay on their major tags.
+// reader and for Dependabot, freezes the code; a container action (`docker://`) is fixed by its sha256
+// digest the same way. GitHub's own actions/* may stay on their major tags.
 
 package architecture_test
 
@@ -17,33 +18,45 @@ import (
 	"testing"
 )
 
-// usesLine is one `uses:` entry: the reference and its trailing comment, if any.
-var usesLine = regexp.MustCompile(`^\s*(?:-\s+)?uses:\s*['"]?([^'"\s#]+)['"]?\s*(?:#\s*(.*))?$`)
+// usesEntry is one `uses:` entry, block style (`- uses: x`) or flow style (`{ uses: x, with: … }`);
+// lineComment is the comment that ends a line (a `#` after whitespace).
+var (
+	usesEntry   = regexp.MustCompile(`(?:^|[\s{,\[])uses:\s*['"]?([^'"\s,}\]#]+)`)
+	lineComment = regexp.MustCompile(`\s#\s*(.*)$`)
+)
 
-// pinnedRef is owner/repo[/path]@<40-hex commit SHA>; releaseComment names the version it is.
+// pinnedRef is owner/repo[/path]@<40-hex commit SHA>, and releaseComment names the version it is;
+// pinnedImage is a container action fixed by its sha256 digest (a tag can be pushed again).
 var (
 	pinnedRef      = regexp.MustCompile(`^[\w.-]+/[\w.-]+(?:/[\w./-]+)?@[0-9a-f]{40}$`)
 	releaseComment = regexp.MustCompile(`^v\d+(?:\.\d+)*\b`)
+	pinnedImage    = regexp.MustCompile(`^docker://[^@\s]+@sha256:[0-9a-f]{64}$`)
 )
 
 // unpinnedActions returns the `uses:` references in a workflow or action file that name a
-// third-party action other than by a full commit SHA with its release in a comment.
+// third-party action other than by a full commit SHA with its release in a comment, or a container
+// image other than by its sha256 digest.
 func unpinnedActions(body string) []string {
 	var bad []string
 	for _, line := range strings.Split(body, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
 		}
-		m := usesLine.FindStringSubmatch(line)
-		if m == nil {
-			continue
+		code, comment := line, ""
+		if loc := lineComment.FindStringSubmatchIndex(line); loc != nil {
+			code, comment = line[:loc[0]], strings.TrimSpace(line[loc[2]:loc[3]])
 		}
-		ref, comment := m[1], strings.TrimSpace(m[2])
-		if strings.HasPrefix(ref, "./") || strings.HasPrefix(ref, "actions/") {
-			continue
-		}
-		if !pinnedRef.MatchString(ref) || !releaseComment.MatchString(comment) {
-			bad = append(bad, strings.TrimSpace(line))
+		for _, m := range usesEntry.FindAllStringSubmatch(code, -1) {
+			ref := m[1]
+			switch {
+			case strings.HasPrefix(ref, "./"), strings.HasPrefix(ref, "actions/"):
+			case strings.HasPrefix(ref, "docker://"):
+				if !pinnedImage.MatchString(ref) {
+					bad = append(bad, ref)
+				}
+			case !pinnedRef.MatchString(ref) || !releaseComment.MatchString(comment):
+				bad = append(bad, ref)
+			}
 		}
 	}
 	return bad
@@ -69,9 +82,9 @@ func TestArch_ThirdPartyActionsArePinnedToACommit(t *testing.T) {
 			return rerr
 		}
 		files++
-		for _, line := range unpinnedActions(string(body)) {
+		for _, ref := range unpinnedActions(string(body)) {
 			rel, _ := filepath.Rel(repoRoot(t), path)
-			t.Errorf("%s: %q names a third-party action by tag; pin the full commit SHA with the release in a comment (`uses: owner/repo@<sha> # vX.Y.Z`)", filepath.ToSlash(rel), line)
+			t.Errorf("%s: %q is not pinned: name a third-party action by its full commit SHA with the release in a comment (`uses: owner/repo@<sha> # vX.Y.Z`), a container image by its digest (`docker://image@sha256:<digest>`)", filepath.ToSlash(rel), ref)
 		}
 		return nil
 	})
@@ -101,13 +114,25 @@ func TestArch_ThirdPartyActionsArePinnedToACommit_Fixture(t *testing.T) {
 		"        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550",
 		"      - uses: docker/login-action@8aa5831 # v4.8.0",
 		"      - uses: github/codeql-action/upload-sarif@v4",
+		// Flow style: every entry on the line is judged, the comment after the braces names the release.
+		"      - { uses: dorny/test-reporter@v3, with: { name: go } }",
+		"      steps: [{ uses: actions/checkout@v7 }, { uses: 'arduino/setup-task@v3' }]",
+		"      - { uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 } # v3.3.1",
+		// A container action runs an image: only a sha256 digest fixes it, never a tag.
+		"      - uses: docker://alpine:3.20",
+		"      - uses: docker://ghcr.io/owner/tool@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef # 1.2.0",
+		"      - { uses: docker://alpine }",
 	}, "\n")
 	want := []string{
-		"- uses: dorny/paths-filter@v4",
-		"- uses: 'golangci/golangci-lint-action@v9'",
-		"uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550",
-		"- uses: docker/login-action@8aa5831 # v4.8.0",
-		"- uses: github/codeql-action/upload-sarif@v4",
+		"dorny/paths-filter@v4",
+		"golangci/golangci-lint-action@v9",
+		"docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550",
+		"docker/login-action@8aa5831",
+		"github/codeql-action/upload-sarif@v4",
+		"dorny/test-reporter@v3",
+		"arduino/setup-task@v3",
+		"docker://alpine:3.20",
+		"docker://alpine",
 	}
 	if got := unpinnedActions(body); !slices.Equal(got, want) {
 		t.Fatalf("unpinnedActions:\n got %q\nwant %q", got, want)
