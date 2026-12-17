@@ -154,7 +154,11 @@ func (h BulkAssignLeadsHandler) Handle(ctx context.Context, cmd BulkAssignLeadsC
 func (h BulkAssignLeadsHandler) selectLeads(ctx context.Context, cmd BulkAssignLeadsCommand, limit int) (ids []crmlead.ID, remaining int, err error) {
 	// The stages narrow the list query itself (stage = ANY), so a member's whole book is never
 	// paged through to find a few leads.
-	filter := crmlead.ListFilter{AssigneeMembershipID: cmd.FromAssignee, BatchID: cmd.FromBatch, SelfFilter: cmd.OnlyAssignedTo, Stages: cmd.Stages}
+	owner := crmlead.OwnerFilterOf(cmd.OnlyAssignedTo)
+	if cmd.FromAssignee != "" {
+		owner = owner.Intersect(crmlead.OwnerFilter{Restricted: true, Members: []string{cmd.FromAssignee}})
+	}
+	filter := crmlead.ListFilter{Owner: owner, BatchID: cmd.FromBatch, Stages: cmd.Stages}
 	return bulktransfer.Pick(cmd.LeadIDs, limit,
 		func(cursor pagination.Cursor) (pagination.Page[*crmlead.CrmLead], error) {
 			return h.leads.ListPage(ctx, cmd.TenantID, filter, cursor, pagination.MaxPageSize)

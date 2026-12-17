@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	crmreminder "github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
+	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 )
 
 // ----- CRM wiring ------------------------------------------------------------
@@ -63,7 +64,7 @@ func wireCrm(deps hostDeps) crmapp.Application {
 		},
 		Queries: crmapp.Queries{
 			GetLead:              crmquery.NewGetLeadHandler(leads),
-			ListLeads:            crmquery.NewListLeadsHandler(leads),
+			ListLeads:            crmquery.NewListLeadsHandler(leads, tree, bridges.CrmBusinessDay{Policy: ordersadapters.NewPolicyReplicaRepository(pool, tx)}, now),
 			ListPendingReminders: crmquery.NewListPendingRemindersHandler(reminders),
 
 			ListAssignmentHistory: crmquery.NewListAssignmentHistoryHandler(history),

@@ -64,7 +64,7 @@ func TestListLeads_AssigneeStatusLeft(t *testing.T) {
 		perms []string
 		query string
 		want  int
-		in    []string // AssigneeIn forwarded
+		in    []string // owner set forwarded
 	}{
 		{"team lead: only the leavers of the team", []string{p.Read, p.ReadTeam}, "?assignee_status=left", 200, []string{leaverInTeam}},
 		{"all scope: every leaver of the company", []string{p.Read, p.ReadAll}, "?assignee_status=left", 200, []string{leaverElsewhere, leaverInTeam}},
@@ -93,12 +93,18 @@ func TestListLeads_AssigneeStatusLeft(t *testing.T) {
 			if tc.want != 200 {
 				return
 			}
-			got := slices.Clone(repo.last.AssigneeIn)
+			if len(tc.in) == 0 {
+				if repo.calls != 0 {
+					t.Fatalf("nobody to list, yet the repository was read: %+v", repo.last.Owner)
+				}
+				return
+			}
+			got := ownerSet(repo.last.Owner)
 			slices.Sort(got)
 			want := slices.Clone(tc.in)
 			slices.Sort(want)
-			if got == nil || !slices.Equal(got, want) {
-				t.Fatalf("AssigneeIn = %v, want %v", got, want)
+			if !slices.Equal(got, want) {
+				t.Fatalf("owner set = %v, want %v", got, want)
 			}
 		})
 	}

@@ -72,18 +72,18 @@ func TestLeadRepository_ListPoolAndSource(t *testing.T) {
 		return out
 	}
 
-	pool1 := list(crmlead.ListFilter{UnassignedOnly: true}, pagination.Cursor{}, 3)
+	pool1 := list(crmlead.ListFilter{Owner: crmlead.OwnerFilter{Restricted: true, Pool: true}}, pagination.Cursor{}, 3)
 	require.Equal(t, []crmlead.ID{p3.ID(), m2.ID(), p2.ID()}, idsOf(pool1), "the pool, newest first, without the assigned lead")
 	require.True(t, pool1.HasMore)
 	cursor, err := pagination.Decode(pool1.NextCursor)
 	require.NoError(t, err)
-	pool2 := list(crmlead.ListFilter{UnassignedOnly: true}, cursor, 3)
+	pool2 := list(crmlead.ListFilter{Owner: crmlead.OwnerFilter{Restricted: true, Pool: true}}, cursor, 3)
 	require.Equal(t, []crmlead.ID{m1.ID()}, idsOf(pool2))
 	require.False(t, pool2.HasMore)
 
-	require.Equal(t, []crmlead.ID{m2.ID(), m1.ID()}, idsOf(list(crmlead.ListFilter{Source: crmlead.SourceManual}, pagination.Cursor{}, 10)))
-	require.Equal(t, []crmlead.ID{p3.ID(), p2.ID(), p1.ID()}, idsOf(list(crmlead.ListFilter{Source: crmlead.SourcePurchased}, pagination.Cursor{}, 10)))
-	require.Equal(t, []crmlead.ID{m2.ID(), m1.ID()}, idsOf(list(crmlead.ListFilter{UnassignedOnly: true, Source: crmlead.SourceManual}, pagination.Cursor{}, 10)))
+	require.Equal(t, []crmlead.ID{m2.ID(), m1.ID()}, idsOf(list(crmlead.ListFilter{Sources: []crmlead.Source{crmlead.SourceManual}}, pagination.Cursor{}, 10)))
+	require.Equal(t, []crmlead.ID{p3.ID(), p2.ID(), p1.ID()}, idsOf(list(crmlead.ListFilter{Sources: []crmlead.Source{crmlead.SourcePurchased}}, pagination.Cursor{}, 10)))
+	require.Equal(t, []crmlead.ID{m2.ID(), m1.ID()}, idsOf(list(crmlead.ListFilter{Owner: crmlead.OwnerFilter{Restricted: true, Pool: true}, Sources: []crmlead.Source{crmlead.SourceManual}}, pagination.Cursor{}, 10)))
 }
 
 // The pool's keyset read is served by its partial index under a custom AND a generic plan, never a scan
@@ -106,8 +106,8 @@ func TestUnassignedLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *te
 	var tenantID uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pt0')::uuid`).Scan(&tenantID))
 
-	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListUnassignedCrmLeadsPage")
-	args := st.Args(t, []any{tenantID}, map[string]any{"page_size": 51, "purchased_only": false, "manual_only": false, "imported_only": false, "missing": ""})
+	st := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListUnassignedCrmLeadsPage")
+	args := st.Args(t, nil, leadListNamed(tenantID, nil))
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
@@ -172,7 +172,7 @@ func TestManualLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *testin
 	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
 	require.NoError(t, err)
 
-	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListManualCrmLeadsPage")
+	st := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListManualCrmLeadsPage")
 	keyset, phone := []string{"idx_crm_leads_tenant_manual_created"}, []string{"uq_crm_leads_tenant_manual_phone"}
 	for _, tc := range []struct {
 		name, company string
@@ -191,7 +191,7 @@ func TestManualLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *testin
 	} {
 		var tenantID uuid.UUID
 		require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text)::uuid`, tc.company).Scan(&tenantID))
-		args := st.Args(t, []any{tenantID}, map[string]any{"page_size": 51, "self_unassigned": false, "missing": ""})
+		args := st.Args(t, nil, leadListNamed(tenantID, nil))
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
 			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },

@@ -4658,113 +4658,137 @@ paths:
         '422': { description: "`phone_invalid`, `pincode_invalid`, `state_code_invalid` (not a code of `GstStateCode`), `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, `assignee_not_eligible`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     get:
       tags: [crm]
-      summary: List CRM leads (cursor-paginated, filterable)
+      x-list-key: crm.leads
+      summary: List CRM leads (cursor-paginated, filterable, sortable)
       description: |
-        Returns a cursor-paginated page of CRM leads in the caller's tenant.
+        Returns a cursor-paginated page of CRM leads in the caller's tenant, in the order `sort` names
+        (the shared list grammar, ADR 00NN). Repeatable filters (`stage`, `temperature`, `source`, `city`,
+        `district`, `state`, `pincode`, `business_type`, `medicine_system`, `product_range`,
+        `dosage_form`) OR their values within one parameter; different parameters AND. `product_range` and
+        `dosage_form` match leads holding ALL the values named. `name`, `phone` and `gstin` are
+        search boxes: at most one of them per request (400 `invalid_filter`). `name` is a case-insensitive
+        prefix of the contact name; `phone` takes the digits typed: ten digits are an exact match on the
+        number, fewer a prefix of it; `gstin` is the full 15 characters. Date params are `YYYY-MM-DD`
+        civil dates on the company's business day, inclusive at both ends.
 
-        Filters (all optional): stage, temperature, assignee, city, pincode,
-        business_type, medicine_system, name (pg_trgm partial match),
-        product_range (repeatable — AND semantics on text[] GIN), dosage_form
-        (repeatable).
+        `follow_up` buckets the lead's next pending reminder: `overdue` (due before today), `today`,
+        `week` (today through six days on) and `none` (no pending reminder). `not_contacted_since` keeps
+        the leads last contacted before that date, and those never contacted.
 
-        Lead scope (ADR 0075), by permission: callers with neither `crm.leads.read_team`
-        nor `crm.leads.read_all` see only leads assigned to themselves; `crm.leads.read_team`
-        adds everyone under the caller in the reporting hierarchy; `crm.leads.read_all`
-        (or `tenant.admin`, operator reach) sees the full tenant set. `?assignee=` outside
-        the caller's scope is 403 `forbidden`. A lead outside it is 404 on the detail.
-        The team includes members who have left and everyone under them (ADR 0076 H4).
-        `crm.leads.read_unassigned` adds the pool of leads with no assignee yet (V5), which
-        the holder may assign (within the assignment target rule).
+        Owner: `owner` (repeatable member id, or `none` for the unassigned pool) and `team` (a member:
+        the leads of everyone under them, the member included) are a union, narrowed by the caller's
+        lead scope (ADR 0075): an owner outside the scope is an empty page, never 403. Nothing asked is
+        the caller's own scope. The old `assignee` and `unassigned` params are gone: sending either is 400
+        `invalid_filter`. `crm.leads.read_unassigned` adds the pool of leads with no assignee yet (V5).
+
+        Sorts: `created`, `last_contacted`, `next_follow_up`, `name` and `temperature`; a nullable sort
+        (`last_contacted`, `next_follow_up`) puts leads with no value in one block (never-contacted
+        first on `last_contacted:asc`, last on `:desc`; no reminder last on `next_follow_up:asc`). The
+        pool, manual, missing and handover views offer `created:desc` only (400 `sort_not_offered`
+        otherwise). A cursor belongs to the sort that issued it (400 `invalid_cursor` otherwise).
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['created:desc', 'created:asc', 'last_contacted:desc', 'last_contacted:asc', 'next_follow_up:asc', 'name:asc', 'name:desc', 'temperature:desc']
+            default: 'created:desc'
+          x-view-sorts:
+            unassigned: ['created:desc']
+            manual: ['created:desc']
+            missing: ['created:desc']
+            handover: ['created:desc']
         - name: stage
           in: query
-          required: false
-          schema: { type: string, enum: [new, contacted, interested, negotiation, converted, lost] }
+          schema: { type: array, items: { type: string, enum: [new, contacted, interested, negotiation, converted, lost] } }
         - name: temperature
           in: query
-          required: false
-          schema: { type: string, enum: [hot, warm, cold, dead] }
-        - name: assignee
+          schema: { type: array, items: { type: string, enum: [hot, warm, cold, dead] } }
+        - name: source
           in: query
-          required: false
+          description: "Where the lead came from (LB-2). `purchased`: minted from a marketplace purchase; `imported`: by a workbook import; `manual`: entered by hand."
+          schema: { type: array, items: { type: string, enum: [purchased, manual, imported] } }
+        - name: city
+          in: query
+          schema: { type: array, items: { type: string } }
+        - name: district
+          in: query
+          schema: { type: array, items: { type: string } }
+        - name: state
+          in: query
+          description: A GST state code (`GstStateCode`).
+          schema: { type: array, items: { type: string } }
+        - name: pincode
+          in: query
+          schema: { type: array, items: { type: string, pattern: '^[1-9][0-9]{5}$' } }
+        - name: business_type
+          in: query
+          schema: { type: array, items: { type: string, enum: [PCD, ThirdParty] } }
+        - name: medicine_system
+          in: query
+          schema: { type: array, items: { type: string, enum: [Allopathic, Ayurvedic] } }
+        - name: product_range
+          in: query
+          schema: { type: array, items: { type: string } }
+        - name: dosage_form
+          in: query
+          schema: { type: array, items: { type: string } }
+        - name: name
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: phone
+          in: query
+          schema: { type: string }
+        - name: gstin
+          in: query
+          schema: { type: string, minLength: 15, maxLength: 15 }
+        - { name: created_from, in: query, schema: { type: string, format: date } }
+        - { name: created_to, in: query, schema: { type: string, format: date } }
+        - { name: converted_from, in: query, schema: { type: string, format: date } }
+        - { name: converted_to, in: query, schema: { type: string, format: date } }
+        - { name: last_contacted_from, in: query, schema: { type: string, format: date } }
+        - { name: last_contacted_to, in: query, schema: { type: string, format: date } }
+        - { name: not_contacted_since, in: query, schema: { type: string, format: date } }
+        - name: follow_up
+          in: query
+          schema: { type: string, enum: [overdue, today, week, none] }
+        - { name: has_phone, in: query, schema: { type: boolean } }
+        - { name: has_gst, in: query, schema: { type: boolean } }
+        - { name: has_drug_licence, in: query, schema: { type: boolean } }
+        - name: owner
+          in: query
+          description: A member id, or `none` for the unassigned pool; repeatable.
+          schema: { type: array, items: { type: string } }
+        - name: team
+          in: query
+          description: A member id; the leads of that member and everyone under them.
           schema: { type: string, format: uuid }
         - name: assignee_status
           in: query
-          required: false
           schema: { type: string, enum: [left] }
           description: |
             `left` is the handover queue (ADR 0076): the leads held by members who have
             left, within the caller's scope (every leaver of the company for an all-scope
-            caller, the leavers of the team for a team lead, none otherwise). Any other value is 400.
-        - name: unassigned
-          in: query
-          required: false
-          schema: { type: boolean }
-          description: |
-            `true` lists only leads with no assignee (the pool, LB-1), filtered in SQL before the
-            keyset page is cut, newest first. A caller without `crm.leads.read_unassigned` (or an
-            all-scope read) gets an empty page, never another member's leads. Cannot be combined
-            with `assignee` or `assignee_status` (400 `invalid_filter`); a value that is not a
-            boolean is 400 `invalid_filter`. `false` is no filter.
+            caller, the leavers of the team for a team lead, none otherwise). Any other value is 400
+            `invalid_assignee_status`. Not with `owner=none`.
         - name: handover
           in: query
-          required: false
           schema: { type: string, format: uuid }
           description: |
             The id of a handover (a leaver's `UserDto.handover.id`) or of a bulk call (its
             `batch_id`): lists the leads that batch moved, "the book X left", wherever they sit
             now, within the caller's scope (ADR 0077). Combines with the other filters; not with
-            `unassigned` (400 `invalid_filter`); not a UUID is 400 `invalid_filter`.
-        - name: source
-          in: query
-          required: false
-          schema: { type: string, enum: [purchased, manual, imported] }
-          description: |
-            Where the lead came from (LB-2): `purchased` leads were minted from a marketplace
-            purchase, `imported` ones by a workbook import, `manual` ones were entered by hand.
-            Any other value is 400 `invalid_source`.
+            `owner=none` (400 `invalid_filter`); not a UUID is 400 `invalid_filter`.
         - name: missing
           in: query
-          required: false
           schema: { type: string, enum: [phone, pincode, address, state_code, owner] }
           description: |
             Keeps the customers (leads at stage `converted`) missing this field (a gap
             `missing_fields` names). Any other value is 400 `invalid_missing_filter`.
-        - name: city
-          in: query
-          required: false
-          schema: { type: string }
-        - name: pincode
-          in: query
-          required: false
-          schema: { type: string }
-        - name: business_type
-          in: query
-          required: false
-          schema: { type: string, enum: [PCD, ThirdParty] }
-        - name: medicine_system
-          in: query
-          required: false
-          schema: { type: string, enum: [Allopathic, Ayurvedic] }
-        - name: name
-          in: query
-          required: false
-          schema: { type: string }
-          description: 'pg_trgm partial-match on contact_name'
-        - name: product_range
-          in: query
-          required: false
-          schema: { type: array, items: { type: string } }
-          style: form
-          explode: true
-        - name: dosage_form
-          in: query
-          required: false
-          schema: { type: array, items: { type: string } }
-          style: form
-          explode: true
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -4773,7 +4797,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListLeadsResponse' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -11671,6 +11695,11 @@ components:
         scope, ADR 0076), or the follow-up read failed after the commit (logged; the client refetches
         if it can). Never an error: a committed write is never answered with a non-2xx. The web reads
         the status once: 200/201 carries the body, 204 means refetch if the caller can.
+    ListQueryRefused:
+      description: "A list query the shared grammar refused (ADR 00NN, list sort and filter): `invalid_filter`, `invalid_sort`, `sort_not_offered`, `invalid_cursor`, `invalid_page_size`. The body is an ErrorResponse."
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
     BadRequest:
       description: "Malformed request (invalid body, bad param shape). On a list: `invalid_cursor`, and `invalid_page_size` when `page_size` is not a positive integer. A list that adopted the shared grammar answers its own 400 with that grammar's codes (ADR 00NN, list sort and filter, §1)."
       content:
@@ -11880,6 +11909,10 @@ components:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   schemas:
+    ListSort:
+      type: string
+      description: "A list sort as `key` or `key:dir` (`asc` | `desc`); the keys a list offers are the enum on its `sort` parameter."
+      pattern: '^[a-z][a-z0-9_]*(:(asc|desc))?$'
     # ===== Errors ======================================================
     StatusCounts:
       type: object
@@ -13969,6 +14002,8 @@ components:
       description: |
         A customer (a lead at stage `converted`) a workbook import created (`source` `imported`) may be INCOMPLETE: `phone_e164` is then null, and `missing_fields` names each gap with the actions it blocks (no `phone` blocks calling, `POST /crm/leads/{leadId}/calls` answers 422 `missing_field`; no `pincode` or `address` blocks dispatch; no `state_code` blocks quoting and invoicing). A lead at ANY stage names the gaps its actions enforce, since calling, quoting, invoicing and dispatch refuse on them at any stage (an order's customer need not be converted); `GET /crm/leads?missing=` and the counts keep the customers (stage `converted`) only. The PATCH fills a gap; a lead that has a phone keeps one.
       properties:
+        last_contacted_at:           { type: string, format: date-time, description: "The latest logged call; absent when never contacted." }
+        next_follow_up_at:           { type: string, format: date-time, description: "The earliest pending reminder; absent when none." }
         id:                          { type: string, format: uuid }
         tenant_id:                   { type: string, format: uuid }
         source:                      { type: string, enum: [purchased, manual, imported], description: '`purchased` when the lead was minted from a marketplace purchase (source_purchase_id is set), `imported` when a workbook import created it (import_id is set), else `manual` (LB-2)' }
@@ -14076,13 +14111,14 @@ components:
 
     ListLeadsResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/CrmLeadDto' }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string, description: "The sort the page is in, as `key:dir`; its cursor belongs to it." }
 
     AssignLeadRequest:
       type: object

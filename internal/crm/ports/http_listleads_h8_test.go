@@ -7,17 +7,21 @@ package ports
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
@@ -36,6 +40,7 @@ type recordingLeadsRepo struct {
 	mu    sync.Mutex
 	calls int
 	last  crmlead.ListFilter
+	sort  listquery.Sort
 }
 
 func (r *recordingLeadsRepo) Add(context.Context, *crmlead.CrmLead) error { panic("unused") }
@@ -54,12 +59,18 @@ func (r *recordingLeadsRepo) GetBySourcePurchaseID(context.Context, tenant.ID, s
 func (r *recordingLeadsRepo) UpdateByID(context.Context, tenant.ID, crmlead.ID, func(*crmlead.CrmLead) (bool, error)) error {
 	panic("unused")
 }
-func (r *recordingLeadsRepo) ListPage(_ context.Context, _ tenant.ID, f crmlead.ListFilter, _ pagination.Cursor, _ int) (pagination.Page[*crmlead.CrmLead], error) {
+func (r *recordingLeadsRepo) ListPage(context.Context, tenant.ID, crmlead.ListFilter, pagination.Cursor, int) (pagination.Page[*crmlead.CrmLead], error) {
+	panic("unused")
+}
+func (r *recordingLeadsRepo) GetListed(context.Context, tenant.ID, crmlead.ID) (crmlead.Listed, error) {
+	panic("unused")
+}
+func (r *recordingLeadsRepo) ListSorted(_ context.Context, _ tenant.ID, f crmlead.ListFilter, s listquery.Sort, _ pagination.Cursor, _ int) (pagination.Page[crmlead.Listed], error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls++
-	r.last = f
-	return pagination.Page[*crmlead.CrmLead]{}, nil
+	r.last, r.sort = f, s
+	return pagination.Page[crmlead.Listed]{}, nil
 }
 
 func silentLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -68,7 +79,7 @@ func newH8App(repo *recordingLeadsRepo) app.Application {
 	return app.Application{
 		Commands: app.Commands{},
 		Queries: app.Queries{
-			ListLeads: cmdquery.NewListLeadsHandler(repo),
+			ListLeads: cmdquery.NewListLeadsHandler(repo, nil, fixedBusinessDay{}, func() time.Time { return time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC) }),
 			GetLead:   cmdquery.NewGetLeadHandler(repo),
 		},
 	}
@@ -100,94 +111,55 @@ func h8Ctx(ctx context.Context, claims *jwt.Claims) context.Context {
 	return ctx
 }
 
-// TestHandleListLeads_H8_SelfFilterWithOtherAssignee_403 pins the H8
-// fix: a caller lacking read_all who passes ?assignee=<other> MUST
-// 403, NOT silently get an empty page from the SQL AND-intersection.
-func TestHandleListLeads_H8_SelfFilterWithOtherAssignee_403(t *testing.T) {
+// An owner the caller's scope does not hold is an empty page and no read (member ids are not records: no
+// 403, no 404); the caller's own id, and any id for an all-scope reader, reach the repository.
+func TestHandleListLeads_OwnerNarrowsTheScopeNeverWidensIt(t *testing.T) {
 	t.Parallel()
-	repo := &recordingLeadsRepo{}
-	a := newH8App(repo)
-	h := handleListLeads(silentLog(), a)
-
-	selfMembership := uuid.NewString()
-	otherMembership := uuid.NewString()
-
-	req := httptest.NewRequestWithContext(
-		h8Ctx(t.Context(), h8Claims(selfMembership, false /*hasReadAll*/)),
-		http.MethodGet, "/api/v1/crm/leads?assignee="+otherMembership, nil,
-	)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status: got %d, want 403; body=%s", rec.Code, rec.Body.String())
+	self, other := uuid.NewString(), uuid.NewString()
+	tests := []struct {
+		name      string
+		readAll   bool
+		query     string
+		wantCalls int
+		wantOwner crmlead.OwnerFilter
+	}{
+		{"own scope, another's book", false, "owner=" + other, 0, crmlead.OwnerFilter{}},
+		{"own scope, own id", false, "owner=" + self, 1, crmlead.OwnerFilter{Restricted: true, Members: []string{self}}},
+		{"own scope, nothing asked", false, "", 1, crmlead.OwnerFilter{Restricted: true, Members: []string{self}}},
+		{"all scope, nothing asked", true, "", 1, crmlead.OwnerFilter{}},
+		{"all scope, another's book", true, "owner=" + other, 1, crmlead.OwnerFilter{Restricted: true, Members: []string{other}}},
+		{"all scope, the pool", true, "owner=none", 1, crmlead.OwnerFilter{Restricted: true, Members: []string{}, Pool: true}},
+		{"own scope, the pool", false, "owner=none", 0, crmlead.OwnerFilter{}},
 	}
-	if repo.calls != 0 {
-		t.Fatalf("repository invoked despite 403 short-circuit: calls=%d", repo.calls)
-	}
-	var er errorResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &er); err != nil {
-		t.Fatalf("decode error body: %v", err)
-	}
-	if er.Error != errCodeForbidden {
-		t.Fatalf("error code: got %q, want %q", er.Error, errCodeForbidden)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			repo := &recordingLeadsRepo{}
+			rec := httptest.NewRecorder()
+			handleListLeads(silentLog(), newH8App(repo)).ServeHTTP(rec, httptest.NewRequestWithContext(
+				h8Ctx(t.Context(), h8Claims(self, tc.readAll)), http.MethodGet, "/api/v1/crm/leads?"+tc.query, nil))
+			if rec.Code != http.StatusOK || repo.calls != tc.wantCalls {
+				t.Fatalf("%d %s, repo calls %d, want 200 and %d", rec.Code, rec.Body.String(), repo.calls, tc.wantCalls)
+			}
+			if tc.wantCalls == 1 && cmp.Diff(tc.wantOwner, repo.last.Owner) != "" {
+				t.Fatalf("owner filter = %+v, want %+v", repo.last.Owner, tc.wantOwner)
+			}
+		})
 	}
 }
 
-// TestHandleListLeads_H8_SelfFilterWithSelfAssignee_200 covers the
-// harmless case: ?assignee=<self> when SelfFilter active. Same value
-// in both predicates; SQL collapses. Handler MUST dispatch.
-func TestHandleListLeads_H8_SelfFilterWithSelfAssignee_200(t *testing.T) {
+// The old owner params are refused loudly (pre-launch rename, one commit): a stale caller fails, never
+// silently lists everything.
+func TestHandleListLeads_AssigneeAndUnassignedAreRefused(t *testing.T) {
 	t.Parallel()
-	repo := &recordingLeadsRepo{}
-	a := newH8App(repo)
-	h := handleListLeads(silentLog(), a)
-
-	selfMembership := uuid.NewString()
-
-	req := httptest.NewRequestWithContext(
-		h8Ctx(t.Context(), h8Claims(selfMembership, false /*hasReadAll*/)),
-		http.MethodGet, "/api/v1/crm/leads?assignee="+selfMembership, nil,
-	)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status: got %d, want 200; body=%s", rec.Code, rec.Body.String())
-	}
-	if repo.calls != 1 {
-		t.Fatalf("repository call count: got %d, want 1", repo.calls)
-	}
-}
-
-// TestHandleListLeads_H8_ReadAllBypassesGate covers the platform-tier
-// case: caller HAS crm.leads.read_all, ?assignee=<other> is legitimate
-// (e.g. manager filters a teammate's caseload). MUST dispatch (200).
-func TestHandleListLeads_H8_ReadAllBypassesGate(t *testing.T) {
-	t.Parallel()
-	repo := &recordingLeadsRepo{}
-	a := newH8App(repo)
-	h := handleListLeads(silentLog(), a)
-
-	selfMembership := uuid.NewString()
-	otherMembership := uuid.NewString()
-
-	req := httptest.NewRequestWithContext(
-		h8Ctx(t.Context(), h8Claims(selfMembership, true /*hasReadAll*/)),
-		http.MethodGet, "/api/v1/crm/leads?assignee="+otherMembership, nil,
-	)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status: got %d, want 200; body=%s", rec.Code, rec.Body.String())
-	}
-	if repo.calls != 1 {
-		t.Fatalf("repository call count: got %d, want 1", repo.calls)
-	}
-	if repo.last.AssigneeMembershipID != otherMembership {
-		t.Fatalf("assignee filter forwarded: got %q, want %q",
-			repo.last.AssigneeMembershipID, otherMembership)
+	for _, q := range []string{"assignee=" + uuid.NewString(), "unassigned=true", "unassigned=false"} {
+		repo := &recordingLeadsRepo{}
+		rec := httptest.NewRecorder()
+		handleListLeads(silentLog(), newH8App(repo)).ServeHTTP(rec, httptest.NewRequestWithContext(
+			h8Ctx(t.Context(), h8Claims(uuid.NewString(), true)), http.MethodGet, "/api/v1/crm/leads?"+q, nil))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"error":"invalid_filter"`) || repo.calls != 0 {
+			t.Fatalf("%s: %d %s (repo calls %d), want 400 invalid_filter", q, rec.Code, rec.Body.String(), repo.calls)
+		}
 	}
 }
 
@@ -204,48 +176,63 @@ func operatorClaims(membershipID string, super bool, perms ...string) *jwt.Claim
 	}
 }
 
-// Platform-tenant membership is not scope authority: a zero-permission platform
-// member is narrowed to their own caseload exactly like any tenant member
-// (probing another assignee is 403), while a super user and an operator holding
+// Platform-tenant membership is not scope authority: a zero-permission platform member is narrowed to
+// their own caseload exactly like any tenant member, while a super user and an operator holding
 // platform.tenants.view are not narrowed.
 func TestHandleListLeads_PlatformMemberNarrowing(t *testing.T) {
 	t.Parallel()
 	view := permission.IdentityPermissions.Platform.TenantsView
-	other := uuid.NewString()
 	tests := []struct {
-		name         string
-		claims       func(self string) *jwt.Claims
-		wantSelf     bool // SelfFilter forwarded to the repository
-		probeOther   int  // status for ?assignee=<other>
-		probeOtherOK bool // repository reached
+		name     string
+		claims   func(self string) *jwt.Claims
+		wantSelf bool // the repository got the caller's own book only
 	}{
-		{"zero-permission platform member is narrowed", func(m string) *jwt.Claims { return operatorClaims(m, false) }, true, http.StatusForbidden, false},
-		{"super user is not narrowed", func(m string) *jwt.Claims { return operatorClaims(m, true) }, false, http.StatusOK, true},
-		{"operator with platform.tenants.view is not narrowed", func(m string) *jwt.Claims { return operatorClaims(m, false, view) }, false, http.StatusOK, true},
+		{"zero-permission platform member is narrowed", func(m string) *jwt.Claims { return operatorClaims(m, false) }, true},
+		{"super user is not narrowed", func(m string) *jwt.Claims { return operatorClaims(m, true) }, false},
+		{"operator with platform.tenants.view is not narrowed", func(m string) *jwt.Claims { return operatorClaims(m, false, view) }, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			self := uuid.NewString()
 			repo := &recordingLeadsRepo{}
-			h := handleListLeads(silentLog(), newH8App(repo))
-
 			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, httptest.NewRequestWithContext(h8Ctx(t.Context(), tc.claims(self)), http.MethodGet, "/api/v1/crm/leads", nil))
+			handleListLeads(silentLog(), newH8App(repo)).ServeHTTP(rec, httptest.NewRequestWithContext(h8Ctx(t.Context(), tc.claims(self)), http.MethodGet, "/api/v1/crm/leads", nil))
 			if rec.Code != http.StatusOK || repo.calls != 1 {
 				t.Fatalf("plain list: %d %s (repo calls %d)", rec.Code, rec.Body.String(), repo.calls)
 			}
-			if gotSelf := slices.Equal(repo.last.SelfFilter, []string{self}); gotSelf != tc.wantSelf {
-				t.Fatalf("SelfFilter forwarded = %v, narrowed=%v, want narrowed=%v", repo.last.SelfFilter, gotSelf, tc.wantSelf)
-			}
-
-			repo2 := &recordingLeadsRepo{}
-			rec = httptest.NewRecorder()
-			handleListLeads(silentLog(), newH8App(repo2)).ServeHTTP(rec,
-				httptest.NewRequestWithContext(h8Ctx(t.Context(), tc.claims(self)), http.MethodGet, "/api/v1/crm/leads?assignee="+other, nil))
-			if rec.Code != tc.probeOther || (repo2.calls == 1) != tc.probeOtherOK {
-				t.Fatalf("?assignee=other: %d %s (repo calls %d), want %d reached=%v", rec.Code, rec.Body.String(), repo2.calls, tc.probeOther, tc.probeOtherOK)
+			narrowed := repo.last.Owner.Restricted && slices.Equal(repo.last.Owner.Members, []string{self})
+			if narrowed != tc.wantSelf {
+				t.Fatalf("owner filter = %+v, narrowed=%v, want narrowed=%v", repo.last.Owner, narrowed, tc.wantSelf)
 			}
 		})
 	}
+}
+
+// fixedBusinessDay is a company on UTC+5:30.
+type fixedBusinessDay struct{}
+
+func (fixedBusinessDay) OffsetMinutes(context.Context, tenant.ID) (int, error) { return 330, nil }
+
+func TestMain(m *testing.M) {
+	// the list handlers parse through their sealed specs, as cmd/api seals them at startup
+	for _, s := range ListSpecs() {
+		if err := listquery.Seal(s); err != nil {
+			panic(err)
+		}
+	}
+	os.Exit(m.Run())
+}
+
+// ownerSet is the member set a list was narrowed to, "" standing for the unassigned pool; nil is
+// not narrowed.
+func ownerSet(o crmlead.OwnerFilter) []string {
+	if !o.Restricted {
+		return nil
+	}
+	out := append([]string{}, o.Members...)
+	if o.Pool {
+		out = append(out, "")
+	}
+	return out
 }

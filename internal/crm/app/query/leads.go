@@ -15,8 +15,13 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/gststate"
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -73,6 +78,10 @@ type LeadView struct {
 	// MissingFields is the lead's gaps at any stage (completeness field codes: crmlead), in order;
 	// never nil.
 	MissingFields []string
+
+	// LastContactedAt is when the lead was last called, NextFollowUpAt the earliest due time of its pending
+	// reminders; the zero time means never / none (the wire carries null).
+	LastContactedAt, NextFollowUpAt time.Time
 
 	ProfileUpdatedAt             time.Time
 	ProfileUpdatedByMembershipID string
@@ -185,74 +194,173 @@ func (h GetLeadHandler) Handle(ctx context.Context, q GetLeadQuery) (LeadView, e
 	if q.LeadID.IsZero() {
 		return LeadView{}, errors.New("crm get_lead: lead id required")
 	}
-	l, err := h.leads.GetByID(ctx, q.TenantID, q.LeadID)
+	l, err := h.leads.GetListed(ctx, q.TenantID, q.LeadID)
 	if err != nil {
 		if errors.Is(err, crmlead.ErrNotFound) {
 			return LeadView{}, ErrLeadNotFound
 		}
 		return LeadView{}, fmt.Errorf("crm get_lead: %w", err)
 	}
-	return projectLead(l), nil
+	return projectListed(l), nil
 }
 
 // ----- ListLeads ------------------------------------------------------------
 
-// ListLeadsQuery carries the cursor-pagination + filter inputs per
-// ADR 0038 + BRD §6.3.
+// TeamReader answers who reports to a member (a `team` filter names the subtree under one): the same read
+// of Identity's reporting tree a lead scope uses.
+type TeamReader interface {
+	Subtree(ctx context.Context, tenantID tenancy.ID, membershipID string) ([]hierarchy.Node, error)
+}
+
+// ListLeadsQuery carries the cursor-pagination, sort and filter inputs per ADR 0038 + BRD §6.3.
 //
-// TenantID is the explicit tenant scope per ADR 0062 (TDL canon).
-//
-// SelfFilter is the per-handler "only my assigned leads" enforcement —
-// HTTP layer populates it from the JWT membership claim when the caller
-// LACKS `crm.leads.read_all`. The repository-side filter applies it as
-// an AssigneeMembershipID exact-match.
+// TenantID is the explicit tenant scope per ADR 0062 (TDL canon). Scope is the caller's lead scope
+// (ADR 0075, resolved by the port); Owners is the `owner` / `team` filter, which the handler narrows by
+// the scope: an owner outside it, or the pool for a caller who cannot see it, is an empty page. Left, when
+// non-nil, is the handover queue (the members who have left and whose leads the caller may see).
 type ListLeadsQuery struct {
-	TenantID   tenant.ID
-	Cursor     pagination.Cursor
-	PageSize   int
-	Filter     crmlead.ListFilter
-	SelfFilter []string // nil = unrestricted; a team scope lists several (ADR 0075)
+	TenantID tenant.ID
+	Cursor   pagination.Cursor
+	PageSize int
+	Sort     listquery.Sort
+	Filter   crmlead.ListFilter
+	Scope    leadscope.Scope
+	Owners   listquery.OwnerQuery
+	Left     []string
+	// Days are the civil dates, resolved on the company's business day.
+	Days LeadDays
 }
 
 // ListLeadsHandler runs the cursor-paginated list query.
 type ListLeadsHandler struct {
-	leads LeadPager
+	leads    LeadPager
+	team     TeamReader
+	business BusinessDayReader
+	now      func() time.Time
 }
 
-// NewListLeadsHandler wires the handler.
-func NewListLeadsHandler(leads LeadPager) ListLeadsHandler {
-	if leads == nil {
-		panic("query: NewListLeadsHandler leads read model required")
+// NewListLeadsHandler wires the handler. team may be nil only when no list asks for a `team` filter.
+func NewListLeadsHandler(leads LeadPager, team TeamReader, business BusinessDayReader, now func() time.Time) ListLeadsHandler {
+	if leads == nil || business == nil || now == nil {
+		panic("query: NewListLeadsHandler leads read model, business day and clock required")
 	}
-	return ListLeadsHandler{leads: leads}
+	return ListLeadsHandler{leads: leads, team: team, business: business, now: now}
 }
 
-// Handle returns the paginated lead list. PageSize is clamped per
-// ADR 0038; SelfFilter (if non-empty) is merged into Filter.SelfFilter
-// before the repository call.
+// Handle returns the sorted, paginated lead list. The owner filter is the union of `owner` and the
+// `team` subtree, narrowed by the scope (Scope.Narrow); nothing asked is the scope's own leads, plus the
+// unassigned pool for a scope that sees it.
 func (h ListLeadsHandler) Handle(ctx context.Context, q ListLeadsQuery) (pagination.Page[LeadView], error) {
 	if q.TenantID.IsZero() {
 		return pagination.Page[LeadView]{}, errors.New("crm list_leads: tenant id required")
 	}
-	filter := q.Filter
-	if q.SelfFilter != nil {
-		filter.SelfFilter = q.SelfFilter
+	requested := slices.Clone(q.Owners.Owners)
+	if q.Owners.Team != "" {
+		if h.team == nil {
+			return pagination.Page[LeadView]{}, errors.New("crm list_leads: a team filter needs a team reader")
+		}
+		nodes, err := h.team.Subtree(ctx, tenancy.ID(q.TenantID), q.Owners.Team)
+		if err != nil {
+			return pagination.Page[LeadView]{}, fmt.Errorf("crm list_leads: team: %w", err)
+		}
+		for _, n := range nodes {
+			requested = append(requested, n.ID)
+		}
 	}
-	if filter.UnassignedOnly && filter.SelfFilter != nil && !slices.Contains(filter.SelfFilter, crmlead.UnassignedPool) {
-		// the pool is outside this caller's scope: the filter finds nothing, never someone else's leads
+	members, pool, restricted := q.Scope.Narrow(requested, q.Owners.Unassigned)
+	if len(requested) == 0 && !q.Owners.Unassigned {
+		pool = restricted && q.Scope.SeesUnassigned()
+	}
+	filter := q.Filter
+	if q.Days.any() {
+		offset, err := h.business.OffsetMinutes(ctx, q.TenantID)
+		if err != nil {
+			return pagination.Page[LeadView]{}, fmt.Errorf("crm list_leads: business day: %w", err)
+		}
+		q.Days.apply(&filter, offset, h.now())
+	}
+	filter.Owner = crmlead.OwnerFilter{Restricted: restricted, Members: members, Pool: pool}
+	if q.Left != nil {
+		filter.Owner = filter.Owner.Intersect(crmlead.OwnerFilter{Restricted: true, Members: q.Left})
+	}
+	if filter.Owner.Restricted && len(filter.Owner.Members) == 0 && !filter.Owner.Pool {
 		return pagination.Page[LeadView]{Items: []LeadView{}}, nil
 	}
-	page, err := h.leads.ListPage(ctx, q.TenantID, filter, q.Cursor, pagination.ClampPageSize(q.PageSize))
+	page, err := h.leads.ListSorted(ctx, q.TenantID, filter, q.Sort, q.Cursor, pagination.ClampPageSize(q.PageSize))
 	if err != nil {
 		return pagination.Page[LeadView]{}, fmt.Errorf("crm list_leads: %w", err)
 	}
 	views := make([]LeadView, 0, len(page.Items))
 	for _, l := range page.Items {
-		views = append(views, projectLead(l))
+		views = append(views, projectListed(l))
 	}
-	return pagination.Page[LeadView]{
-		Items:      views,
-		HasMore:    page.HasMore,
-		NextCursor: page.NextCursor,
-	}, nil
+	return pagination.Page[LeadView]{Items: views, HasMore: page.HasMore, NextCursor: page.NextCursor}, nil
+}
+
+// projectListed is [projectLead] plus the two projections the list sorts by.
+func projectListed(l crmlead.Listed) LeadView {
+	v := projectLead(l.Lead)
+	v.LastContactedAt, v.NextFollowUpAt = l.LastContactedAt, l.NextFollowUpAt
+	return v
+}
+
+// LeadDays are the date inputs of the lead list, civil dates read on the company's business day: the
+// date ranges (inclusive), the not-contacted-since date, and the follow-up bucket
+// ([FollowUpOverdue], [FollowUpToday], [FollowUpWeek], [FollowUpNone]; "" = off).
+type LeadDays struct {
+	Created, Converted, LastContacted listquery.DateRange
+	NotContactedSince                 *time.Time
+	FollowUp                          string
+}
+
+// The follow-up buckets of the leads list.
+const (
+	FollowUpOverdue = "overdue"
+	FollowUpToday   = "today"
+	FollowUpWeek    = "week"
+	FollowUpNone    = "none"
+)
+
+// FollowUpBuckets is the offered `follow_up` values.
+func FollowUpBuckets() []string {
+	return []string{FollowUpOverdue, FollowUpToday, FollowUpWeek, FollowUpNone}
+}
+
+func (d LeadDays) any() bool {
+	r := func(x listquery.DateRange) bool { return x.From != nil || x.To != nil }
+	return r(d.Created) || r(d.Converted) || r(d.LastContacted) || d.NotContactedSince != nil || d.FollowUp != ""
+}
+
+// apply turns the civil dates into the filter's instants on the business day at offset (the days
+// [from, to] are inclusive, so the range ends at the start of the day after to).
+func (d LeadDays) apply(f *crmlead.ListFilter, offset int, now time.Time) {
+	span := func(r listquery.DateRange) crmlead.TimeRange {
+		var out crmlead.TimeRange
+		if r.From != nil {
+			v := expiry.DayStart(*r.From, offset)
+			out.From = &v
+		}
+		if r.To != nil {
+			v := expiry.DayStart(r.To.AddDate(0, 0, 1), offset)
+			out.To = &v
+		}
+		return out
+	}
+	f.Created, f.Converted, f.LastContacted = span(d.Created), span(d.Converted), span(d.LastContacted)
+	if d.NotContactedSince != nil {
+		v := expiry.DayStart(*d.NotContactedSince, offset)
+		f.NotContactedSince = &v
+	}
+	today := expiry.DayStart(expiry.BusinessDay(now, offset), offset)
+	tomorrow, nextWeek := today.AddDate(0, 0, 1), today.AddDate(0, 0, 7)
+	switch d.FollowUp {
+	case FollowUpOverdue:
+		f.FollowUp = crmlead.TimeRange{To: &today}
+	case FollowUpToday:
+		f.FollowUp = crmlead.TimeRange{From: &today, To: &tomorrow}
+	case FollowUpWeek:
+		f.FollowUp = crmlead.TimeRange{From: &today, To: &nextWeek}
+	case FollowUpNone:
+		f.NoFollowUp = true
+	}
 }

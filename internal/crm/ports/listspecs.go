@@ -1,6 +1,9 @@
 package ports
 
-import "github.com/leadkart/leadkart-go/internal/common/listquery"
+import (
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+)
 
 // ListSpecs are the crm module's lists in the one list-key namespace (ADR 00NN, list sort and
 // filter): each list's key, route, offered sorts, view sorts, filters and saved-view page keys, plus
@@ -9,4 +12,39 @@ import "github.com/leadkart/leadkart-go/internal/common/listquery"
 // one unexported package var here, answered as the same pointer on every call: the registry seals it
 // at startup and the list's handlers parse through it (listquery.Seal). Its lists join as they adopt
 // the shared grammar.
-func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{} }
+func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{leadsList} }
+
+// the views a list serves from a statement of its own, which offer only their default order
+var createdOnly = []string{"created:desc"}
+
+// leadsList is GET /api/v1/crm/leads. The first sort is the default; a nullable sort's cursor carries
+// the null segment (never-contacted leads come first on last_contacted:asc and last on :desc, leads with
+// no pending reminder last on next_follow_up:asc).
+var leadsList = &listquery.ListSpec{
+	Key:   "crm.leads",
+	Route: "GET /api/v1/crm/leads",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "created", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "created", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "last_contacted", Dir: listquery.Desc}, Kind: pagination.ValueTime.Nullable()},
+		{Sort: listquery.Sort{Key: "last_contacted", Dir: listquery.Asc}, Kind: pagination.ValueTime.Nullable()},
+		{Sort: listquery.Sort{Key: "next_follow_up", Dir: listquery.Asc}, Kind: pagination.ValueTime.Nullable()},
+		{Sort: listquery.Sort{Key: "name", Dir: listquery.Asc}, Kind: pagination.ValueText},
+		{Sort: listquery.Sort{Key: "name", Dir: listquery.Desc}, Kind: pagination.ValueText},
+		{Sort: listquery.Sort{Key: "temperature", Dir: listquery.Desc}, Kind: pagination.ValueTimeNum},
+	},
+	// the pool, the manual slice, the customers' gaps and a handover read statements of their own
+	ViewSorts: map[string][]string{
+		"unassigned": createdOnly,
+		"manual":     createdOnly,
+		"missing":    createdOnly,
+		"handover":   createdOnly,
+	},
+	Filters: []string{
+		"stage", "temperature", "source", "city", "district", "state", "pincode", "business_type",
+		"medicine_system", "product_range", "dosage_form", "name", "phone", "gstin",
+		"created_from", "created_to", "converted_from", "converted_to", "last_contacted_from", "last_contacted_to",
+		"not_contacted_since", "follow_up", "has_phone", "has_gst", "has_drug_licence", "owner", "team",
+	},
+	PageKeys: []string{"owner", "team"},
+}

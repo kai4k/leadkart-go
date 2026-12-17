@@ -37,6 +37,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"slices"
 	"strings"
 
@@ -274,8 +275,8 @@ func (r *FakeRepository) ListByPhones(_ context.Context, tenantID tenant.ID, pho
 	return out, nil
 }
 
-// ListPage mirrors the adapter's list: the stage, temperature, assignee, SelfFilter (with the
-// unassigned-pool marker) and AssigneeIn filters, sorted (created_at DESC, id DESC) with the
+// ListPage mirrors the adapter's list: the stages, temperatures and owner (with the
+// unassigned pool) filters, sorted (created_at DESC, id DESC) with the
 // keyset cursor and the peek-one-extra HasMore. The other filters (city, pincode, name, ...) are
 // SQL-only and covered by the adapter integration tests.
 func (r *FakeRepository) ListPage(_ context.Context, tenantID tenant.ID, f crmlead.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*crmlead.CrmLead], error) {
@@ -324,17 +325,11 @@ func (r *FakeRepository) inBatch(id crmlead.ID, batch string) bool {
 
 func matchesFilter(l *crmlead.CrmLead, f crmlead.ListFilter) bool {
 	switch {
-	case f.Stage != "" && l.Stage() != f.Stage:
-		return false
 	case f.Stages != nil && !slices.Contains(f.Stages, l.Stage()):
 		return false
-	case f.Temperature != "" && l.Temperature() != f.Temperature:
+	case f.Temperatures != nil && !slices.Contains(f.Temperatures, l.Temperature()):
 		return false
-	case f.AssigneeMembershipID != "" && l.AssigneeMembershipID() != f.AssigneeMembershipID:
-		return false
-	case f.SelfFilter != nil && !slices.Contains(f.SelfFilter, l.AssigneeMembershipID()):
-		return false
-	case f.AssigneeIn != nil && !slices.Contains(f.AssigneeIn, l.AssigneeMembershipID()):
+	case !f.Owner.Allows(l.AssigneeMembershipID()):
 		return false
 	}
 	return true
@@ -412,4 +407,34 @@ func (r *FakeRepository) UpdateByIDs(ctx context.Context, tenantID tenant.ID, id
 		}
 	}
 	return nil
+}
+
+// GetListed is GetByID with no projections (the fake keeps none).
+func (r *FakeRepository) GetListed(ctx context.Context, tenantID tenant.ID, id crmlead.ID) (crmlead.Listed, error) {
+	l, err := r.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return crmlead.Listed{}, err
+	}
+	return crmlead.Listed{Lead: l}, nil
+}
+
+// ListSorted serves every sort as the default order (created:desc); only the stages, temperatures and
+// owner filters apply (the adapter's integration tests cover the rest). A next cursor is issued for the
+// sort asked, as the adapter's are.
+func (r *FakeRepository) ListSorted(ctx context.Context, tenantID tenant.ID, f crmlead.ListFilter, sort listquery.Sort, cursor pagination.Cursor, pageSize int) (pagination.Page[crmlead.Listed], error) {
+	page, err := r.ListPage(ctx, tenantID, f, cursor, pageSize)
+	if err != nil {
+		return pagination.Page[crmlead.Listed]{}, err
+	}
+	out := pagination.Page[crmlead.Listed]{Items: make([]crmlead.Listed, len(page.Items)), HasMore: page.HasMore}
+	for i, l := range page.Items {
+		out.Items[i] = crmlead.Listed{Lead: l}
+	}
+	if page.HasMore {
+		last := page.Items[len(page.Items)-1]
+		if out.NextCursor, err = pagination.Encode(pagination.Cursor{Key: sort.String(), SortValue: last.CreatedAt(), ID: last.ID().String()}); err != nil {
+			return pagination.Page[crmlead.Listed]{}, err
+		}
+	}
+	return out, nil
 }

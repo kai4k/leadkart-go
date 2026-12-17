@@ -42,13 +42,12 @@ func TestListLeads_UnassignedPool(t *testing.T) {
 		wantCalls int
 		wantPool  bool
 	}{
-		{name: "the pool holder lists the pool", perms: []string{p.ReadUnassigned}, query: "unassigned=true", status: 200, wantCalls: 1, wantPool: true},
-		{name: "an all-scope reader lists the pool", perms: []string{p.ReadAll}, query: "unassigned=true", status: 200, wantCalls: 1, wantPool: true},
-		{name: "without the pool permission the filter finds nothing and reads nothing", perms: nil, query: "unassigned=true", status: 200, wantCalls: 0},
-		{name: "unassigned=false is no filter", perms: []string{p.ReadAll}, query: "unassigned=false", status: 200, wantCalls: 1},
-		{name: "not combinable with an assignee", perms: []string{p.ReadAll}, query: "unassigned=true&assignee=" + uuid.NewString(), status: 400, code: "invalid_filter"},
-		{name: "not combinable with the handover queue", perms: []string{p.ReadAll}, query: "unassigned=true&assignee_status=inactive", status: 400, code: "invalid_filter"},
-		{name: "a value that is not a boolean", perms: []string{p.ReadAll}, query: "unassigned=maybe", status: 400, code: "invalid_filter"},
+		{name: "the pool holder lists the pool", perms: []string{p.ReadUnassigned}, query: "owner=none", status: 200, wantCalls: 1, wantPool: true},
+		{name: "an all-scope reader lists the pool", perms: []string{p.ReadAll}, query: "owner=none", status: 200, wantCalls: 1, wantPool: true},
+		{name: "without the pool permission the filter finds nothing and reads nothing", perms: nil, query: "owner=none", status: 200, wantCalls: 0},
+		{name: "the old unassigned param is refused", perms: []string{p.ReadAll}, query: "unassigned=true", status: 400, code: "invalid_filter"},
+		{name: "not combinable with the handover queue", perms: []string{p.ReadAll}, query: "owner=none&assignee_status=left", status: 400, code: "invalid_filter"},
+		{name: "an owner that is not an id", perms: []string{p.ReadAll}, query: "owner=maybe", status: 400, code: "invalid_filter"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,7 +59,7 @@ func TestListLeads_UnassignedPool(t *testing.T) {
 				require.Contains(t, rec.Body.String(), `"error":"`+tc.code+`"`)
 			}
 			if tc.wantCalls == 1 {
-				require.Equal(t, tc.wantPool, repo.last.UnassignedOnly)
+				require.Equal(t, tc.wantPool, repo.last.Owner.PoolOnly())
 			}
 		})
 	}
@@ -74,7 +73,7 @@ func TestListLeads_HandoverFilter(t *testing.T) {
 	rec, repo := listLeadsWith(t, all, "handover="+batch)
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.Equal(t, batch, repo.last.BatchID)
-	for _, q := range []string{"handover=not-a-uuid", "handover=" + batch + "&unassigned=true"} {
+	for _, q := range []string{"handover=not-a-uuid", "handover=" + batch + "&owner=none"} {
 		rec, repo := listLeadsWith(t, all, q)
 		require.Equal(t, 400, rec.Code, q)
 		require.Contains(t, rec.Body.String(), `"error":"invalid_filter"`)
@@ -88,11 +87,11 @@ func TestListLeads_SourceFilter(t *testing.T) {
 	for _, src := range []string{"purchased", "manual", "imported"} {
 		rec, repo := listLeadsWith(t, all, "source="+src)
 		require.Equal(t, 200, rec.Code, rec.Body.String())
-		require.Equal(t, crmlead.Source(src), repo.last.Source)
+		require.Equal(t, []crmlead.Source{crmlead.Source(src)}, repo.last.Sources)
 	}
 	rec, repo := listLeadsWith(t, all, "source=bought")
 	require.Equal(t, 400, rec.Code)
-	require.Contains(t, rec.Body.String(), `"error":"invalid_source"`)
+	require.Contains(t, rec.Body.String(), `"error":"invalid_filter"`)
 	require.Zero(t, repo.calls)
 }
 

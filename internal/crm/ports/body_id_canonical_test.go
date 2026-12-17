@@ -3,6 +3,7 @@ package ports
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,23 +13,32 @@ import (
 // Ids in a request body or query reach the repository/command in canonical
 // form, or the request is refused: a padded id, a wrapped id and the nil UUID
 // are 400, never trimmed and never forwarded raw.
-func TestListLeads_AssigneeFilterIsCanonical(t *testing.T) {
+func TestListLeads_OwnerFilterIsCanonical(t *testing.T) {
 	t.Parallel()
 	canon := uuid.NewString()
-	for name, spelled := range map[string]string{
-		"canonical": canon, "uppercase": strings.ToUpper(canon), "urn": "urn:uuid:" + canon,
-		"braces": "{" + canon + "}", "hyphenless": strings.ReplaceAll(canon, "-", ""),
+	for name, c := range map[string]struct {
+		spelled  string
+		accepted bool
+	}{
+		"canonical": {canon, true}, "uppercase": {strings.ToUpper(canon), true}, "urn": {"urn:uuid:" + canon, false},
+		"braces": {"{" + canon + "}", false}, "hyphenless": {strings.ReplaceAll(canon, "-", ""), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			repo := &recordingLeadsRepo{}
 			h := handleListLeads(silentLog(), newH8App(repo))
 			req := httptest.NewRequestWithContext(h8Ctx(t.Context(), h8Claims(uuid.NewString(), true)),
-				http.MethodGet, "/api/v1/crm/leads?assignee="+spelled, http.NoBody)
+				http.MethodGet, "/api/v1/crm/leads?owner="+c.spelled, http.NoBody)
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
-			if rec.Code != http.StatusOK || repo.last.AssigneeMembershipID != canon {
-				t.Fatalf("status %d, assignee reaching the repository = %q, want 200 and %q", rec.Code, repo.last.AssigneeMembershipID, canon)
+			if !c.accepted {
+				if rec.Code != http.StatusBadRequest || repo.calls != 0 {
+					t.Fatalf("status %d (repo calls %d), want 400 and no read", rec.Code, repo.calls)
+				}
+				return
+			}
+			if rec.Code != http.StatusOK || !slices.Equal(ownerSet(repo.last.Owner), []string{canon}) {
+				t.Fatalf("status %d, owner reaching the repository = %q, want 200 and [%q]", rec.Code, ownerSet(repo.last.Owner), canon)
 			}
 		})
 	}

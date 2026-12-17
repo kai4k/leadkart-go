@@ -229,7 +229,7 @@ func TestE2E_CrmHandover_PoolEligibilityLeaverAndBulkTransfer(t *testing.T) {
 	if got := listIDs(leadTok, "?assignee_status=left"); len(got) != 0 {
 		t.Errorf("the handover queue is %v after the transfer, want empty", got)
 	}
-	if got := listIDs(leadTok, "?assignee="+buddy.membershipID); !slices.Contains(got, customer) {
+	if got := listIDs(leadTok, "?owner="+buddy.membershipID); !slices.Contains(got, customer) {
 		t.Errorf("the converted lead did not reach the new owner: %v", got)
 	}
 	if got := remindersFor(leadTok, "?assignee="+buddy.membershipID); got != 1 {

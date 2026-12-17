@@ -1422,6 +1422,15 @@ The framework every list adopts in the W3 module rollouts; no list changes its w
 '400': { $ref: '#/components/responses/ListQueryRefused' }
 ```
 
+## 5ah. The leads list: filters, sorts, owners and two new fields (branch `feat/w3-lists-3-crm`, 2026-12-17; W3 lists plan 3)
+
+`GET /crm/leads` adopts the list grammar of 5ag (list key `crm.leads`; its `400` is `ListQueryRefused`).
+
+- **Removed (breaking, pre-launch, no shim).** `assignee` and `unassigned` are gone; sending either is `400 invalid_filter`. Use `owner=<membership id>` (repeatable), `owner=none` (the pool) and `team=<membership id>`; they are a union, narrowed by the caller's scope: an owner outside it is an empty page, never `403`. Singular `stage`, `temperature`, `city`, `pincode`, `business_type`, `medicine_system`, `source` are now repeatable (`stage=new&stage=hot`: OR within one parameter, AND between parameters); `city` ignores case and padding; `pincode` is six digits; `source` invalid is `invalid_filter` (was `invalid_source`).
+- **New filters.** `district`, `state` (a GST state code), `name` (a prefix of the contact name), `phone` (ten digits exact, 4 to 9 a prefix), `gstin` (15 characters), `created_from/_to`, `converted_from/_to`, `last_contacted_from/_to`, `not_contacted_since` (also the never-contacted), `follow_up=overdue|today|week|none`, `has_phone`, `has_gst`, `has_drug_licence`. `name`, `phone` and `gstin` are searched one at a time (`invalid_filter`). `missing`, `handover` and `assignee_status=left` are unchanged (`owner=none` with `handover` or `assignee_status` is `invalid_filter`).
+- **Sort.** `sort` offers `created:desc` (default), `created:asc`, `last_contacted:desc|asc`, `next_follow_up:asc`, `name:asc|desc`, `temperature:desc`. Leads with no value come in one block: never-contacted first on `last_contacted:asc`, last on `:desc`; no pending reminder last on `next_follow_up:asc`. The pool, `source=manual` alone, `missing` and `handover` views offer `created:desc` only (`sort_not_offered`). The response carries `sort`.
+- **Lead fields.** `LeadDto.last_contacted_at` (the latest logged call) and `next_follow_up_at` (the earliest pending reminder), each absent when none. Both follow their events, so a call or reminder shows within seconds, not in the same response.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

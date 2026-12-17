@@ -61,6 +61,11 @@ type LeadDto struct {
 	CreatedAt               time.Time      `json:"created_at"`
 	CreatedByMembershipID   string         `json:"created_by_membership_id,omitzero"`
 
+	// LastContactedAt is the latest call logged on the lead, NextFollowUpAt the earliest due time of its
+	// pending reminders; absent = never contacted / none pending.
+	LastContactedAt time.Time `json:"last_contacted_at,omitzero"`
+	NextFollowUpAt  time.Time `json:"next_follow_up_at,omitzero"`
+
 	ProfileUpdatedAt             time.Time `json:"profile_updated_at,omitzero"`
 	ProfileUpdatedByMembershipID string    `json:"profile_updated_by_membership_id,omitzero"`
 
@@ -76,6 +81,8 @@ type ListLeadsResponse struct {
 	Items      []LeadDto `json:"items"`
 	HasMore    bool      `json:"has_more"`
 	NextCursor string    `json:"next_cursor,omitzero"`
+	// Sort is the order the page is in, as the request named it (or the default).
+	Sort string `json:"sort"`
 }
 
 // ----- Mutation requests + responses ----------------------------------------

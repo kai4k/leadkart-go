@@ -7,17 +7,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
@@ -196,97 +193,6 @@ func inScope(scope []string, assignee string) bool {
 }
 
 // ----- Handlers --------------------------------------------------------------
-
-func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, ok := authn.ClaimsFromContext(r.Context())
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
-			return
-		}
-		effTenant, ok := authn.EffectiveTenantID(r.Context())
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
-			return
-		}
-		tid := tenant.ID(effTenant)
-		params := r.URL.Query()
-		cursor, err := pagination.Decode(params.Get("cursor"))
-		if err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
-			return
-		}
-		pageSize, ok := httpanswer.PageSize(w, params.Get("page_size"))
-		if !ok {
-			return
-		}
-		filter, err := parseListFilter(params)
-		if err != nil {
-			code := errCodeInvalidStage
-			if fe, ok := errors.AsType[filterError](err); ok {
-				code = fe.code
-			}
-			httpanswer.WriteProblem(w, http.StatusBadRequest, code, err.Error())
-			return
-		}
-
-		// "Only my leads" gate: callers without crm.leads.read_all see
-		// a SelfFilter-narrowed view. Platform / SuperUser short-circuit.
-		ls, err := resolveScope(r.Context(), a)
-		if err != nil {
-			log.ErrorContext(r.Context(), "crm: lead scope unresolved", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
-			return
-		}
-		selfFilter := scopeAssignees(ls)
-		if status := strings.TrimSpace(params.Get("assignee_status")); status != "" {
-			// the handover queue (ADR 0076 section 5.1): the leads of members who have left
-			if status != "left" {
-				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidAssigneeStatus, "assignee_status must be left")
-				return
-			}
-			in, err := leftInScope(r.Context(), a, tid, ls)
-			if err != nil {
-				log.ErrorContext(r.Context(), "crm: handover queue", "err", err)
-				httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
-				return
-			}
-			filter.AssigneeIn = in
-		}
-
-		// Per reviewer H8: when SelfFilter is active, a caller-supplied
-		// ?assignee=X that points at a DIFFERENT membership is a
-		// privilege probe — they're trying to filter on someone else's
-		// caseload despite lacking ReadAll. The SQL AND-combines both
-		// filters (intersection), so historically these returned an
-		// empty page silently. 403 with a clear code surfaces intent.
-		// Same-membership ?assignee=self is harmless + the SQL collapses
-		// to a single predicate.
-		if filter.AssigneeMembershipID != "" && !inScope(selfFilter, filter.AssigneeMembershipID) {
-			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeForbidden,
-				"caller lacks crm.leads.read_all; ?assignee must be the caller's own membership or, with crm.leads.read_team, one of their team")
-			return
-		}
-
-		page, err := a.Queries.ListLeads.Handle(r.Context(), query.ListLeadsQuery{
-			TenantID: tid, Cursor: cursor, PageSize: pageSize, Filter: filter, SelfFilter: selfFilter,
-		})
-		if err != nil {
-			log.ErrorContext(r.Context(), "crm: list leads", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
-			return
-		}
-		out := ListLeadsResponse{
-			Items:      make([]LeadDto, 0, len(page.Items)),
-			HasMore:    page.HasMore,
-			NextCursor: page.NextCursor,
-		}
-		for _, v := range page.Items {
-			out.Items = append(out.Items, leadViewToDto(v))
-		}
-		httpanswer.WriteJSON(w, http.StatusOK, out)
-	})
-}
 
 func handleGetLead(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -623,119 +529,6 @@ func parseLeadID(w http.ResponseWriter, r *http.Request) (crmlead.ID, bool) {
 	return crmlead.ID(id), true
 }
 
-func parseListFilter(params url.Values) (crmlead.ListFilter, error) {
-	pincode := strings.TrimSpace(params.Get("pincode"))
-	if pincode != "" && !pincodeRE.MatchString(pincode) {
-		return crmlead.ListFilter{}, errors.New("pincode must be a 6-digit Indian PIN code")
-	}
-	f := crmlead.ListFilter{
-		City:           strings.TrimSpace(params.Get("city")),
-		Pincode:        pincode,
-		BusinessType:   strings.TrimSpace(params.Get("business_type")),
-		MedicineSystem: strings.TrimSpace(params.Get("medicine_system")),
-		NameQuery:      strings.TrimSpace(params.Get("name")),
-	}
-	if s := strings.TrimSpace(params.Get("stage")); s != "" {
-		stage, err := crmlead.ParseStage(s)
-		if err != nil {
-			return crmlead.ListFilter{}, err
-		}
-		f.Stage = stage
-	}
-	if s := strings.TrimSpace(params.Get("temperature")); s != "" {
-		temp, err := crmlead.ParseTemperature(s)
-		if err != nil {
-			return crmlead.ListFilter{}, err
-		}
-		f.Temperature = temp
-	}
-	if s := params.Get("assignee"); s != "" {
-		canon, ok := authn.CanonicalID(s)
-		if !ok {
-			return crmlead.ListFilter{}, errors.New("assignee must be a UUID")
-		}
-		f.AssigneeMembershipID = canon
-	}
-	if pr := params["product_range"]; len(pr) > 0 {
-		f.ProductRanges = filterNonEmpty(pr)
-	}
-	if dr := params["dosage_form"]; len(dr) > 0 {
-		f.DosageForms = filterNonEmpty(dr)
-	}
-	if s := strings.TrimSpace(params.Get("source")); s != "" {
-		src, err := crmlead.ParseSource(s)
-		if err != nil {
-			return crmlead.ListFilter{}, filterError{code: errCodeInvalidSource, msg: "source must be purchased, manual or imported"}
-		}
-		f.Source = src
-	}
-	if s := strings.TrimSpace(params.Get("missing")); s != "" {
-		if !slices.Contains(crmlead.GapFields(), s) {
-			return crmlead.ListFilter{}, filterError{code: errCodeInvalidMissingFilter, msg: "missing must be one of " + strings.Join(crmlead.GapFields(), ", ")}
-		}
-		f.Missing = s // the converted leads (customers) that lack it
-	}
-	if err := parseHandover(params, &f); err != nil {
-		return crmlead.ListFilter{}, err
-	}
-	if err := parseUnassigned(params, &f); err != nil {
-		return crmlead.ListFilter{}, err
-	}
-	return f, nil
-}
-
-// parseHandover reads ?handover= (ADR 0077): the id of a handover or bulk call, which narrows the list
-// to the leads it moved ("the book X left"). It names who held the lead, so it does not combine with
-// the pool.
-func parseHandover(params url.Values, f *crmlead.ListFilter) error {
-	raw := strings.TrimSpace(params.Get("handover"))
-	if raw == "" {
-		return nil
-	}
-	canon, ok := authn.CanonicalID(raw)
-	if !ok {
-		return filterError{code: errCodeInvalidFilter, msg: "handover must be a UUID"}
-	}
-	f.BatchID = canon
-	return nil
-}
-
-// filterError is a refused list filter with its own error code (the default is invalid_stage).
-type filterError struct{ code, msg string }
-
-func (e filterError) Error() string { return e.msg }
-
-// parseUnassigned reads ?unassigned= (LB-1). The pool cannot be combined with an assignee or with
-// the handover queue: both name who holds the lead, and the pool is who holds none.
-func parseUnassigned(params url.Values, f *crmlead.ListFilter) error {
-	raw := strings.TrimSpace(params.Get("unassigned"))
-	if raw == "" {
-		return nil
-	}
-	on, err := strconv.ParseBool(raw)
-	if err != nil {
-		return filterError{code: errCodeInvalidFilter, msg: "unassigned must be true or false"}
-	}
-	if on && (f.AssigneeMembershipID != "" || f.BatchID != "" || strings.TrimSpace(params.Get("assignee_status")) != "") {
-		return filterError{code: errCodeInvalidFilter, msg: "unassigned cannot be combined with assignee, assignee_status or handover"}
-	}
-	f.UnassignedOnly = on
-	return nil
-}
-
-func filterNonEmpty(in []string) []string {
-	out := make([]string, 0, len(in))
-	for _, v := range in {
-		if s := strings.TrimSpace(v); s != "" {
-			out = append(out, s)
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
 // writeTooLong answers 422 with the text refusal's own code: "<field>_too_long"
 // for a text over its limit, "<field>_invalid_characters" for one holding U+0000.
 func writeTooLong(w http.ResponseWriter, err error) {
@@ -811,6 +604,7 @@ func leadViewToDto(v query.LeadView) LeadDto {
 		CreatedAt:               v.CreatedAt,
 		CreatedByMembershipID:   v.CreatedByMembershipID,
 
+		LastContactedAt: v.LastContactedAt, NextFollowUpAt: v.NextFollowUpAt,
 		ProfileUpdatedAt:             v.ProfileUpdatedAt,
 		ProfileUpdatedByMembershipID: v.ProfileUpdatedByMembershipID,
 

@@ -3,6 +3,8 @@ package crmlead
 import (
 	"context"
 	"errors"
+	"slices"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -114,48 +116,100 @@ type PhoneFinder interface {
 	ListByPhones(ctx context.Context, tenantID tenant.ID, phones []string) (map[string]ID, error)
 }
 
-// ListFilter narrows the lead-list result set per BRD §6.3. All fields
-// are optional (zero value disables the filter). Multi-select fields
-// (ProductRanges, DosageForms) use AND semantics — the lead must contain
-// ALL listed values, matching GIN @> behaviour.
-type ListFilter struct {
-	Stage                Stage
-	Stages               []Stage // any of these stages (ANDed with Stage); nil = no narrowing
-	Temperature          Temperature
-	AssigneeMembershipID string // zero string means no filter (use OnlyAssignedToMe via SelfFilter)
-	City                 string
-	Pincode              string
-	BusinessType         string
-	MedicineSystem       string
-	ProductRanges        []string
-	DosageForms          []string
-	NameQuery            string // pg_trgm partial-match search on contact_name
+// TimeRange is a half-open range of instants [From, To); nil is an open end. The query handler builds it
+// from a civil date range on the company's business-day offset.
+type TimeRange struct{ From, To *time.Time }
 
-	// UnassignedOnly narrows to leads with no assignee (LB-1, the pool). The app layer applies it
-	// only inside a scope that sees the pool; the list never widens a scope.
-	UnassignedOnly bool
-	// Source narrows to purchased, hand-entered (LB-2) or imported leads ("" = all).
-	Source Source
+// OwnerFilter narrows to the leads of some assignees. Restricted false is no narrowing; otherwise the
+// leads assigned to one of Members, plus the unassigned pool when Pool. Restricted with no members and
+// no pool matches nothing. Built from the caller's scope and its owner filter (leadscope.Scope.Narrow).
+type OwnerFilter struct {
+	Restricted bool
+	Members    []string
+	Pool       bool
+}
+
+// OwnerFilterOf reads an assignee list as the commands carry it (nil = unrestricted; [UnassignedPool]
+// among the entries stands for the pool) as an [OwnerFilter].
+func OwnerFilterOf(assignees []string) OwnerFilter {
+	if assignees == nil {
+		return OwnerFilter{}
+	}
+	out := OwnerFilter{Restricted: true, Members: []string{}}
+	for _, a := range assignees {
+		if a == UnassignedPool {
+			out.Pool = true
+			continue
+		}
+		out.Members = append(out.Members, a)
+	}
+	return out
+}
+
+// Intersect narrows o by other: a lead must satisfy both.
+func (o OwnerFilter) Intersect(other OwnerFilter) OwnerFilter {
+	switch {
+	case !o.Restricted:
+		return other
+	case !other.Restricted:
+		return o
+	}
+	out := OwnerFilter{Restricted: true, Members: []string{}, Pool: o.Pool && other.Pool}
+	for _, m := range o.Members {
+		if slices.Contains(other.Members, m) {
+			out.Members = append(out.Members, m)
+		}
+	}
+	return out
+}
+
+// PoolOnly reports the filter that asks for the unassigned pool and nobody else.
+func (o OwnerFilter) PoolOnly() bool { return o.Restricted && o.Pool && len(o.Members) == 0 }
+
+// ListFilter narrows the lead-list result set per BRD §6.3 and the W3 lists plan. All fields are optional
+// (zero value disables the filter). A multi-value filter matches any of its values, except the multi-select
+// profile fields (ProductRanges, DosageForms), which use AND semantics: the lead must contain ALL listed
+// values, as the GIN @> operator does.
+type ListFilter struct {
+	Stages          []Stage
+	Temperatures    []Temperature
+	Sources         []Source
+	Cities          []string // matched case- and space-insensitively (city_key)
+	Districts       []string
+	States          []string // GST state codes
+	Pincodes        []string
+	BusinessTypes   []string
+	MedicineSystems []string
+	ProductRanges   []string
+	DosageForms     []string
+	NameQuery       string // partial-match search on contact_name
+
+	Created, Converted, LastContacted TimeRange
+	// NotContactedSince narrows to leads never contacted, or last contacted before it.
+	NotContactedSince *time.Time
+	// FollowUp narrows to leads whose next follow-up falls in the range; NoFollowUp to leads with none
+	// pending. Both ask different questions: they are not combined by the port.
+	FollowUp   TimeRange
+	NoFollowUp bool
+
+	HasPhone, HasGST, HasDrugLicence bool
+
+	// PhoneExact is the 10 national digits of a phone search, PhonePrefix their leading 4 to 9; GSTIN the
+	// exact upper-cased GSTIN. The port refuses them with each other and with NameQuery.
+	PhoneExact, PhonePrefix, GSTIN string
+
+	// Owner narrows to the leads of these assignees: the caller's lead scope (ADR 0075) intersected with
+	// the owner and team filters, or a command's from-assignee.
+	Owner OwnerFilter
 
 	// Missing narrows to the customers (converted leads, preflight M13) that miss this field, one of
 	// [GapFields]; "" = no narrowing.
 	Missing string
 
 	// BatchID narrows to the leads one handover or one bulk call moved: the batch id its assignment-
-	// history rows share ("the book X left", ADR 0077). It never combines with UnassignedOnly (the
-	// port refuses it); "" = no narrowing.
+	// history rows share ("the book X left", ADR 0077). It never combines with the pool (the port refuses
+	// it); "" = no narrowing.
 	BatchID string
-
-	// SelfFilter constrains the result set to these assignees (ANDed with
-	// AssigneeMembershipID). Used by the app layer to enforce the caller's lead
-	// scope (ADR 0075): themselves, or themselves plus their team, for callers
-	// without [crm.leads.read_all]. nil = unrestricted.
-	SelfFilter []string
-
-	// AssigneeIn narrows to leads assigned to one of these members (ANDed with
-	// the rest): the handover queue passes the company's members who have left. nil
-	// = no narrowing; an empty non-nil list matches nothing.
-	AssigneeIn []string
 }
 
 // UnassignedPool is the entry of an assignee list (ListFilter.SelfFilter, a
@@ -165,3 +219,23 @@ const UnassignedPool = ""
 
 // Compile-time guarantee that the sentinel errors are wrapped-comparable.
 var _ = errors.Is
+
+// Listed is a lead as the Leads list reads it: the aggregate and the two projections its sorts use
+// (migration 20261221010002). The aggregate never holds the projections; a zero time means none (never
+// contacted, no pending follow-up).
+type Listed struct {
+	Lead            *CrmLead
+	LastContactedAt time.Time
+	NextFollowUpAt  time.Time
+}
+
+// Allows reports whether a lead assigned to assignee ("" = the pool) passes the filter.
+func (o OwnerFilter) Allows(assignee string) bool {
+	if !o.Restricted {
+		return true
+	}
+	if assignee == UnassignedPool {
+		return o.Pool
+	}
+	return slices.Contains(o.Members, assignee)
+}
