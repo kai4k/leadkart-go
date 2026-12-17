@@ -22,6 +22,7 @@ type MfaServerResetCommand struct {
 // their stamp.
 type MfaServerReset struct {
 	PersonID person.ID
+	Name     string // the display name, so the operator sees whom the email was
 	FactorID string
 	Logins   int
 }
@@ -69,7 +70,7 @@ func (h MfaServerResetHandler) Handle(ctx context.Context, cmd MfaServerResetCom
 		return MfaServerReset{}, fmt.Errorf("mfa_server_reset: read the person: %w", err)
 	}
 	var (
-		done    = MfaServerReset{PersonID: p.ID()}
+		done    = MfaServerReset{PersonID: p.ID(), Name: p.DisplayName()}
 		current []*membership.Membership // the ones the guard holds (it reads them again when they changed)
 	)
 	err = h.reset.staff.guard.RunStaffCredentialChange(ctx, p.ID(), func(held []*membership.Membership) error {

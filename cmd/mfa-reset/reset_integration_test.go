@@ -139,8 +139,8 @@ func TestMfaReset_ResetsOnePersonAndLeavesThePasswordAlone(t *testing.T) {
 	if err := run(ctx, []string{"--email", " Sole.Owner@mfa-reset.test ", "--reason", why}, &out, getenv); err != nil {
 		t.Fatalf("reset: %v", err)
 	}
-	if !strings.Contains(out.String(), who) || !strings.Contains(out.String(), factorID) || !strings.Contains(out.String(), "password is unchanged") {
-		t.Fatalf("it said %q, want the person, the factor and that the password stands", out.String())
+	if !strings.Contains(out.String(), "Sole Owner ("+who+")") || !strings.Contains(out.String(), factorID) || !strings.Contains(out.String(), "password is unchanged") {
+		t.Fatalf("it said %q, want the person by name and id, the factor and that the password stands", out.String())
 	}
 	for _, private := range []string{ownerEmail, why, sharedPG.AppDSN(), before.SecurityStamp().String()} {
 		if strings.Contains(strings.ToLower(out.String()), strings.ToLower(private)) {

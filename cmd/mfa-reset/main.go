@@ -77,11 +77,11 @@ func run(ctx context.Context, args []string, out io.Writer, getenv func(string) 
 		return err
 	}
 	_, err = fmt.Fprintf(out, `second factor reset
-  person  %s
+  person  %s (%s)
   factor  %s (revoked, with its recovery codes, any pending replacement and the count of wrong codes)
   logins  %d signed out (an open session ends within 30 seconds)
 The password is unchanged. Whoever signs in with it next sets up the new authenticator: the person must do
 that now, then change the password.
-`, done.PersonID, done.FactorID, done.Logins)
+`, done.Name, done.PersonID, done.FactorID, done.Logins)
 	return err
 }

@@ -23,26 +23,22 @@ recovery code they need nobody: the code signs them in. Without one, an operator
 
 It needs the api's database address (`LEADKART_POSTGRES__DSN`) and nothing else: no key, no password of a person.
 
-From a checkout, where the database is reachable:
+The api's image carries the command (`/mfa-reset`), so it always matches the running version. On the production
+host, in the folder that holds `compose.prod.yml`, with the same `--env-file` as the deploy (without it compose
+refuses: the api's required values are missing):
+
+```sh
+docker compose --env-file /etc/leadkart/.env -f compose.prod.yml run --rm --no-deps --entrypoint /mfa-reset api \
+  --email <sign-in email> --reason "<why, 10 to 500 characters>"
+```
+
+From a checkout, where the database is reachable (staging, a developer's machine):
 
 ```sh
 LEADKART_POSTGRES__DSN=… go run ./cmd/mfa-reset --email <sign-in email> --reason "<why, 10 to 500 characters>"
 ```
 
-On the production host the database is reachable only inside the compose network and the images do not carry the
-command. Build it from the deployed release tag for the host's processor, copy it there, and run it as a one-off
-container of the `api` service, which already holds the address (use the same `-f` and `--env-file` as the deploy):
-
-```sh
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o <a folder outside the repo>/mfa-reset ./cmd/mfa-reset
-# on the host
-chmod 755 ./mfa-reset
-docker compose -f compose.prod.yml run --rm --no-deps -v "$PWD/mfa-reset:/mfa-reset:ro" --entrypoint /mfa-reset api \
-  --email <sign-in email> --reason "<why, 10 to 500 characters>"
-rm ./mfa-reset
-```
-
-It prints the person's id, the factor's id and how many logins it signed out. In one transaction it did what the
+It prints the person's name and id (check it is who you meant), the factor's id and how many logins it signed out. In one transaction it did what the
 staff reset does: the factor, its recovery codes and any pending replacement revoked, the count of wrong codes and
 its lock ended, every login's stamp rotated, every session ended, the person told in their inbox.
 
@@ -60,11 +56,13 @@ super user's reset (ADR 0078), which is one more reason to have two.
 1. The person signs in and sets up the new authenticator **at once**, and stores the new recovery codes. An access token
    from before lives at most 30 seconds.
 2. The person changes the password if anyone else may know it, or if a notice says wrong codes were entered.
-3. Check the trail: one row, no actor, your reason.
+3. Check the trail: one row, no actor, your reason. On the production host:
 
-```sql
+```sh
+docker exec -i leadkart-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
 SELECT occurred_at_utc, payload FROM common.audit_log_entry
 WHERE  action = 'mfa_reset.factor_reset' ORDER BY occurred_at_utc DESC LIMIT 5;
+SQL
 ```
 
 4. Give a second person the SuperAdmin role, if that is why you are here.

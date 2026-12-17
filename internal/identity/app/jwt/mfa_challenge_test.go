@@ -1,8 +1,11 @@
 package jwt_test
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -89,5 +92,26 @@ func TestMfaChallengeCurrent_OnlyForTheStampAndSessionsItWasIssuedAgainst(t *tes
 	}
 	if rotated.MfaChallengeCurrent(jwt.MfaChallengeClaims{}, "stamp-1", 3) {
 		t.Error("claims of no verified token are current")
+	}
+}
+
+// The binding's key is derived for this use alone: an HMAC under the signing secret itself would put a second
+// use on the key that signs every access token.
+func TestMfaChallenge_TheBindingIsNotKeyedByTheSigningSecretItself(t *testing.T) {
+	t.Parallel()
+	iss := issuerWithSecret(t, "k1", hex32a, challengeNow)
+	c, err := iss.VerifyMfaChallenge(challengeToken(t, iss, "stamp-1", 3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := func(key []byte) string {
+		mac := hmac.New(sha256.New, key)
+		_, _ = fmt.Fprintf(mac, "%s\x00%s\x00%d", c.ID, "stamp-1", 3)
+		return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	}
+	derive := hmac.New(sha256.New, []byte(hex32a))
+	derive.Write([]byte("leadkart mfa challenge binding v1"))
+	if c.Bound != digest(derive.Sum(nil)) || c.Bound == digest([]byte(hex32a)) {
+		t.Fatalf("bound %q, want the digest under the derived key", c.Bound)
 	}
 }
