@@ -1309,6 +1309,8 @@ A supplier's credit (money a payment holds on account, an opening credit importe
 
 ## 5ae. Apply credit on the customer side: receipts and credit applications (branch `feat/apply-credit-orders`, 2026-12-15; apply-credit spec, owner approved 2026-12-14)
 
+> **Release gate (final review I5): the web's apply-credit plan ships before this Go is deployed.** Go main with this section must not be deployed to any environment the current web main talks to until the apply-credit web plan (plan 4) lands, regenerated from this openapi. On today's web main these break: the receivables list and detail (`ReceivableDto.credit_applied_paise` is now `applied_in_paise`), `GET /orders/opening-receivables/{id}` (`payments` and `credit_applied_paise` removed), `GET /orders/customer-accounts` (`outstanding_paise` is negative for a customer in credit), the retired `POST /orders/orders/{id}/token-payment` and `POST /orders/opening-receivables/{id}/payments` (404), `recordPayment` with `kind: full` (422), the order's payments list (`transfer_out` / `order_transfer`), and purchase's retired `POST /purchase/payments/{id}/allocations` (5ad). Merging to Go main is fine; deploying it is sequenced.
+
 A customer's money is about to be recorded as receipts and set against invoices and opening bills by credit applications, as 5ad does for suppliers. The routes follow in later commits of this branch; the first one retires the hand payment on an opening receivable (pre-launch, no shim):
 
 - **Breaking: `POST /orders/opening-receivables/{openingReceivableId}/payments` is retired** (now 404). An opening bill is settled by applying a receipt or a credit to it, never by a payment row of its own.
