@@ -38,8 +38,9 @@ const (
 
 // PhoneQuery reads a phone search as typed: spaces, hyphens and brackets are ignored, a leading
 // `+91` (or `91` before ten digits) and one leading trunk `0` are dropped. Ten digits are an exact
-// match, 4 to 9 a prefix, fewer `phone_query_too_short`; letters, another country code or more than
-// ten digits are `invalid_filter`. Blank is off.
+// match, 4 to 9 a prefix, fewer `phone_query_too_short` (so is a `+`, `+9`, `+91` or `0` typed so far:
+// a search-as-you-type box passes through them); letters, another country code or more than ten
+// digits are `invalid_filter`. Blank is off.
 func PhoneQuery(raw string) (Phone, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -47,6 +48,9 @@ func PhoneQuery(raw string) (Phone, error) {
 	}
 	international := strings.HasPrefix(s, "+")
 	if international {
+		if strings.HasPrefix("+91", s) {
+			return Phone{}, refuse(CodePhoneQueryTooShort, fmt.Sprintf("phone: at least %d digits", minPhoneDigits))
+		}
 		if !strings.HasPrefix(s, "+91") {
 			return Phone{}, refuse(CodeInvalidFilter, "phone: an Indian number")
 		}
@@ -70,9 +74,9 @@ func PhoneQuery(raw string) (Phone, error) {
 		d = d[1:]
 	}
 	switch {
-	case d == "" || len(d) > nationalDigits:
+	case len(d) > nationalDigits:
 		return Phone{}, refuse(CodeInvalidFilter, "phone: a 10-digit Indian number or its first digits")
-	case len(d) < minPhoneDigits:
+	case len(d) < minPhoneDigits: // none yet included: "+91" or "0" typed so far
 		return Phone{}, refuse(CodePhoneQueryTooShort, fmt.Sprintf("phone: at least %d digits", minPhoneDigits))
 	}
 	return Phone{Digits: d, Exact: len(d) == nationalDigits}, nil

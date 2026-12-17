@@ -27,11 +27,13 @@ func TestPhoneQuery(t *testing.T) {
 			t.Errorf("PhoneQuery(%q) = %+v, %v; want %+v", raw, got, err, want)
 		}
 	}
-	for _, raw := range []string{"987", "+91 98", "0987"} {
+	// Review M-5: a search-as-you-type box passes through "+", "+9", "+91" and "0" on the way to a valid
+	// prefix: too short, never an error.
+	for _, raw := range []string{"987", "+91 98", "0987", "+", "+9", "+91", "+91 ", "0", "+910", "(0"} {
 		_, err := listquery.PhoneQuery(raw)
 		wantCode(t, err, listquery.CodePhoneQueryTooShort, "")
 	}
-	for _, raw := range []string{"98765abc", "call 98765", "+1 4155550100", "98765432101234", "98765.43210", "+91"} {
+	for _, raw := range []string{"98765abc", "call 98765", "+1 4155550100", "+8", "+92 98765", "98765432101234", "98765.43210"} {
 		_, err := listquery.PhoneQuery(raw)
 		wantCode(t, err, listquery.CodeInvalidFilter, "")
 	}
