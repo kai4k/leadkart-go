@@ -416,6 +416,12 @@ type IdentityMembershipPermissionOverride struct {
 	ExpiresAt pgtype.Timestamptz
 }
 
+// A person's budget of the MFA routes (GCRA theoretical arrival time), shared by every replica. Kept, never deleted. Platform scope only.
+type IdentityMfaAttemptBudget struct {
+	PersonID pgtype.UUID
+	Tat      pgtype.Timestamptz
+}
+
 // A sign-in challenge's code attempts (shared by every replica) and its single use. Kept, never deleted. Platform scope only.
 type IdentityMfaChallenge struct {
 	Jti       string

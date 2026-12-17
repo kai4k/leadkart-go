@@ -102,6 +102,22 @@ SET    spent_at = sqlc.arg(spent_at)
 WHERE  jti = sqlc.arg(jti)
   AND  spent_at IS NULL;
 
+-- name: SpendMfaAttempt :execrows
+-- One attempt of a person's budget of the MFA routes (RateLimit.Mfa, round 2 item 2), a GCRA on the person's
+-- row in one atomic upsert every replica shares: the theoretical arrival time moves one emission interval on
+-- from the later of itself and now, and only while it stays within the tolerance (the burst) of now. A spent
+-- budget writes no row: the caller reads the wait with GetMfaAttemptBudget.
+INSERT INTO identity.mfa_attempt_budgets AS b (person_id, tat)
+VALUES (sqlc.arg(person_id), sqlc.arg(now)::timestamptz + make_interval(secs => sqlc.arg(emission_secs)::float8))
+ON CONFLICT (person_id) DO UPDATE
+SET    tat = GREATEST(b.tat + make_interval(secs => sqlc.arg(emission_secs)::float8), EXCLUDED.tat)
+WHERE  GREATEST(b.tat + make_interval(secs => sqlc.arg(emission_secs)::float8), EXCLUDED.tat)
+       <= sqlc.arg(now)::timestamptz + make_interval(secs => sqlc.arg(tolerance_secs)::float8);
+
+-- name: GetMfaAttemptBudget :one
+-- The theoretical arrival time of a person's MFA budget (the wait of a refused spend).
+SELECT tat FROM identity.mfa_attempt_budgets WHERE person_id = sqlc.arg(person_id);
+
 -- name: AddMfaFactorResealedAudit :exec
 -- The audit row of one factor moved to the front key by cmd/mfa-keys (review sec1 I2), in the
 -- factor's transaction: no actor (an operator command), no company; never the secret.

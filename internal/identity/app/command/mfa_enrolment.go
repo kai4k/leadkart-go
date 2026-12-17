@@ -46,7 +46,7 @@ func (h LoginHandler) NewMfaEnrolment() MfaEnrolmentHandler { return MfaEnrolmen
 
 // Handle answers the challenge's factor. See [MfaEnrolmentHandler].
 func (e MfaEnrolmentHandler) Handle(ctx context.Context, token string) (MfaSecret, error) {
-	c, err := e.h.challengeClaims(token, true)
+	c, err := e.h.challengeClaims(ctx, token, true)
 	if err != nil {
 		return MfaSecret{}, err
 	}
@@ -182,7 +182,7 @@ func (h LoginHandler) NewMfaEnrolmentConfirm() MfaEnrolmentConfirmHandler {
 
 // Handle confirms and goes on. See [MfaEnrolmentConfirmHandler].
 func (e MfaEnrolmentConfirmHandler) Handle(ctx context.Context, cmd MfaEnrolmentConfirmCommand) (MfaEnrolmentResult, error) {
-	c, err := e.h.challengeClaims(cmd.Token, true)
+	c, err := e.h.challengeClaims(ctx, cmd.Token, true)
 	if err != nil {
 		return MfaEnrolmentResult{}, err
 	}

@@ -148,6 +148,7 @@ func TestMigrationsApplyCleanly(t *testing.T) {
 		"mfa_factors",             // 20261219100005 (a person's TOTP factor, the secret sealed / production lane Task 13)
 		"mfa_recovery_codes",      // 20261219100005 (its single-use recovery codes, HMAC only / production lane Task 13)
 		"mfa_challenges",          // 20261219100005 (a sign-in challenge's strikes and single use / review sec2 M-1, M-8)
+		"mfa_attempt_budgets",     // 20261219100005 (a person's budget of the MFA routes, shared by every replica / round 2 item 2)
 	}
 	var count int
 	if err := db.QueryRow(`
@@ -619,9 +620,10 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		// An impersonation session is ended, never deleted (production lane Task 12).
 		"identity.impersonation_sessions": {"SELECT", "INSERT", "UPDATE"},
 		// A second factor is revoked and a recovery code spent or replaced, never deleted (production lane Task 13).
-		"identity.mfa_factors":        {"SELECT", "INSERT", "UPDATE"},
-		"identity.mfa_recovery_codes": {"SELECT", "INSERT", "UPDATE"},
-		"identity.mfa_challenges":     {"SELECT", "INSERT", "UPDATE"},
+		"identity.mfa_factors":         {"SELECT", "INSERT", "UPDATE"},
+		"identity.mfa_recovery_codes":  {"SELECT", "INSERT", "UPDATE"},
+		"identity.mfa_challenges":      {"SELECT", "INSERT", "UPDATE"},
+		"identity.mfa_attempt_budgets": {"SELECT", "INSERT", "UPDATE"},
 	}
 	if diff := cmp.Diff(wantSchemaPrivs, pg.SchemaTablePrivileges()); diff != "" {
 		t.Errorf("pg.SchemaTablePrivileges differs from the pinned set (-want +got):\n%s", diff)

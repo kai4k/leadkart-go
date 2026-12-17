@@ -51,6 +51,31 @@ type MfaEventEnqueuer interface {
 	EnqueueInTx(ctx context.Context, events ...integrationevents.Event) error
 }
 
+// MfaAttemptSpender is the per-person budget of the MFA routes (RateLimit.Mfa), kept in the store every
+// replica shares (round 2 item 2), so N replicas allow the budget once, not N times.
+type MfaAttemptSpender interface {
+	// Spend takes one attempt of the person's budget at now; spent, ok is false and retryAfter the
+	// wait until the next.
+	Spend(ctx context.Context, personID string, now time.Time) (ok bool, retryAfter time.Duration, err error)
+}
+
+// spendMfaAttempt takes one attempt of the person's MFA budget, or refuses with
+// [signin.TooManyAttemptsError] carrying the wait. A budget that cannot answer refuses too (fail
+// closed: no code is checked unbudgeted).
+func (h LoginHandler) spendMfaAttempt(ctx context.Context, personID string) error {
+	if h.mfa.Attempts == nil {
+		return errors.New("mfa attempt budget not wired")
+	}
+	ok, wait, err := h.mfa.Attempts.Spend(ctx, personID, h.now())
+	if err != nil {
+		return fmt.Errorf("mfa: attempt budget: %w", err)
+	}
+	if !ok {
+		return &signin.TooManyAttemptsError{RetryAfter: wait}
+	}
+	return nil
+}
+
 // MfaChallengeStrikes counts each sign-in challenge's code attempts on its stored row and spends it,
 // so the bound holds across replicas (review sec2 M-1) and a challenge is used once on every path
 // (M-8). No in-process counter guards a security limit.
@@ -71,8 +96,9 @@ type MfaSettings struct {
 	// factor to enrol at sign-in; false (optional) asks only a person who holds a factor.
 	Required bool
 	Events   MfaEventEnqueuer
-	// Attempts is the per-person budget of the MFA routes (RateLimit.Mfa).
-	Attempts AttemptLimiter
+	// Attempts is the per-person budget of the MFA routes (RateLimit.Mfa), kept where every replica
+	// shares it (round 2 item 2).
+	Attempts MfaAttemptSpender
 	// Strikes counts the code attempts of each challenge on its row, shared by every replica (at most
 	// [MfaChallengeAttempts] in its lifetime), and spends it once (review sec2 M-1, M-8).
 	Strikes     MfaChallengeStrikes
@@ -228,7 +254,7 @@ func (h LoginHandler) NewMfaLogin() MfaLoginHandler { return MfaLoginHandler{h: 
 
 // Handle verifies the challenge and the code. See [MfaLoginHandler].
 func (m MfaLoginHandler) Handle(ctx context.Context, cmd MfaLoginCommand) (LoginResult, error) {
-	c, err := m.h.challengeClaims(cmd.Token, false)
+	c, err := m.h.challengeClaims(ctx, cmd.Token, false)
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -317,7 +343,7 @@ func mfaEventIDs(personID, factorID string) (uuid.UUID, uuid.UUID, error) {
 
 // challengeClaims verifies a challenge token of the kind asked (enrol or not) and spends one
 // attempt of the person's MFA budget ([signin.TooManyAttemptsError] once spent).
-func (h LoginHandler) challengeClaims(token string, enrol bool) (jwt.MfaChallengeClaims, error) {
+func (h LoginHandler) challengeClaims(ctx context.Context, token string, enrol bool) (jwt.MfaChallengeClaims, error) {
 	if h.mfa.Factors == nil {
 		return jwt.MfaChallengeClaims{}, ErrMfaChallengeExpired
 	}
@@ -325,7 +351,7 @@ func (h LoginHandler) challengeClaims(token string, enrol bool) (jwt.MfaChalleng
 	if err != nil || c.Enrol != enrol {
 		return jwt.MfaChallengeClaims{}, ErrMfaChallengeExpired
 	}
-	if err := spendAttempt(h.mfa.Attempts, c.Subject); err != nil {
+	if err := h.spendMfaAttempt(ctx, c.Subject); err != nil {
 		return jwt.MfaChallengeClaims{}, err
 	}
 	return c, nil

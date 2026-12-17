@@ -103,7 +103,7 @@ func (h LoginHandler) signedInCode(ctx context.Context, s SignedInSession, prove
 	if h.mfa.Factors == nil {
 		return ErrMfaNotOffered
 	}
-	if err := spendAttempt(h.mfa.Attempts, s.PersonID.String()); err != nil {
+	if err := h.spendMfaAttempt(ctx, s.PersonID.String()); err != nil {
 		return err
 	}
 	now := h.now()

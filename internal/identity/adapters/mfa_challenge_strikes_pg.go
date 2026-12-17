@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -73,4 +74,67 @@ func (s *MfaChallengeStrikesPG) Spend(ctx context.Context, jti string, now time.
 		return false, fmt.Errorf("mfa challenge spend: %w", err)
 	}
 	return n == 1, nil
+}
+
+// MfaAttemptLimit is the per-person budget of the MFA routes (config RateLimit.Mfa): PerMinute attempts
+// a minute, Burst at once.
+type MfaAttemptLimit struct {
+	PerMinute float64
+	Burst     int
+}
+
+// MfaAttemptBudgetPG keeps each person's budget of the MFA routes on their row in
+// identity.mfa_attempt_budgets (round 2 item 2): a GCRA spent in one atomic upsert every replica
+// shares, so N replicas allow the budget once, not N times. No in-process counter guards a security
+// limit. Rows are kept. Every statement runs under TxScopePlatform in a transaction of its own.
+type MfaAttemptBudgetPG struct {
+	tx                  *pg.Transactor
+	q                   *db.Queries
+	emission, tolerance time.Duration
+}
+
+// NewMfaAttemptBudgetPG wires the budget; the limit must allow at least one attempt.
+func NewMfaAttemptBudgetPG(pool *pgxpool.Pool, tx *pg.Transactor, limit MfaAttemptLimit) *MfaAttemptBudgetPG {
+	if pool == nil || tx == nil {
+		panic("adapters: NewMfaAttemptBudgetPG pool and tx required")
+	}
+	if limit.PerMinute <= 0 || limit.Burst < 1 {
+		panic("adapters: NewMfaAttemptBudgetPG needs a positive rate and a burst of at least one")
+	}
+	emission := time.Duration(float64(time.Minute) / limit.PerMinute)
+	return &MfaAttemptBudgetPG{tx: tx, q: db.New(pool), emission: emission, tolerance: emission * time.Duration(limit.Burst)}
+}
+
+// Spend takes one attempt of the person's budget at now; spent, it answers false and the wait until
+// the next. It commits on its own (a cancelled request still spends: the attempt was made).
+func (b *MfaAttemptBudgetPG) Spend(ctx context.Context, personID string, now time.Time) (bool, time.Duration, error) {
+	person, err := pgconv.ParseUUID("person id", personID)
+	if err != nil {
+		return false, 0, fmt.Errorf("mfa attempt budget: %w", err)
+	}
+	var (
+		allowed bool
+		tat     pgtype.Timestamptz
+	)
+	err = b.tx.WithinTxPgx(context.WithoutCancel(ctx), pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
+		q := b.q.WithTx(tx)
+		n, err := q.SpendMfaAttempt(ctx, db.SpendMfaAttemptParams{
+			PersonID: person, Now: pgconv.PgRequiredTimestamp(now),
+			EmissionSecs: b.emission.Seconds(), ToleranceSecs: b.tolerance.Seconds(),
+		})
+		if err != nil || n == 1 {
+			allowed = n == 1
+			return err
+		}
+		// Refused: the row exists (only a held row refuses), and its arrival time says the wait.
+		tat, err = q.GetMfaAttemptBudget(ctx, person)
+		return err
+	})
+	if err != nil {
+		return false, 0, fmt.Errorf("mfa attempt budget: %w", err)
+	}
+	if allowed {
+		return true, 0, nil
+	}
+	return false, max(pgconv.TimeFromPg(tat).Add(b.emission-b.tolerance).Sub(now), time.Second), nil
 }

@@ -108,6 +108,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		"identity.mfa_recovery_codes": {"SELECT", "INSERT", "UPDATE"},
 		// A sign-in challenge is spent, never deleted (review sec2 M-1, M-8).
 		"identity.mfa_challenges": {"SELECT", "INSERT", "UPDATE"},
+		// A person's MFA budget is spent, never deleted (round 2 item 2).
+		"identity.mfa_attempt_budgets": {"SELECT", "INSERT", "UPDATE"},
 	}
 }
 

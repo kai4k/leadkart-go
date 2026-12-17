@@ -19,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa/mfatest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/signin"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 )
@@ -36,12 +37,18 @@ type mfaRig struct {
 
 func newMfaRig(t *testing.T, required bool) mfaRig {
 	t.Helper()
+	return newMfaRigWithBudget(t, required, &mfaBudget{allow: 100})
+}
+
+// newMfaRigWithBudget is newMfaRig over the per-person MFA budget given.
+func newMfaRigWithBudget(t *testing.T, required bool, attempts command.MfaAttemptSpender) mfaRig {
+	t.Helper()
 	rig := newLoginRig(t)
 	factors := mfatest.NewFakeRepository()
 	events := &sentEvents{}
 	rig.handler = rig.handler.WithMfa(command.MfaSettings{
 		Factors: factors, Box: testBox, Required: required, Events: events,
-		Attempts: &budget{allow: 100}, Strikes: newFakeStrikes(),
+		Attempts: attempts, Strikes: newFakeStrikes(),
 		NewFactorID: func() string { return ids.NewV7().String() }, Rand: rand.Reader,
 	})
 	return mfaRig{wiredLoginRig: rig, factors: factors, events: events}
@@ -74,6 +81,78 @@ func codeAt(t *testing.T, b32 string, at time.Time) string {
 		t.Fatalf("totp: %v", err)
 	}
 	return code
+}
+
+// mfaBudget is the per-person MFA budget over a count: allow spends, then refuses with a 7 s wait;
+// err fails every spend. It records each spend's person and clock.
+type mfaBudget struct {
+	mu     sync.Mutex
+	allow  int
+	err    error
+	people []string
+	at     []time.Time
+}
+
+func (b *mfaBudget) Spend(_ context.Context, personID string, now time.Time) (bool, time.Duration, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.people, b.at = append(b.people, personID), append(b.at, now)
+	if b.err != nil {
+		return false, 0, b.err
+	}
+	b.allow--
+	return b.allow >= 0, 7 * time.Second, nil
+}
+
+// Round 2 item 2: the MFA routes spend the person's budget in the shared store (never in process),
+// at the handler's clock; a spent budget answers the wait; a store that cannot answer refuses the
+// attempt (fail closed: no code is checked unbudgeted).
+func TestMfaLogin_TheAttemptBudgetIsThePersonsSharedBudget(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		budget *mfaBudget
+		want   func(error) bool
+	}{
+		{"spent", &mfaBudget{allow: 0}, func(err error) bool {
+			var tooMany *signin.TooManyAttemptsError
+			return errors.As(err, &tooMany) && tooMany.RetryAfter == 7*time.Second
+		}},
+		{"unanswered", &mfaBudget{err: errors.New("db down")}, func(err error) bool {
+			var tooMany *signin.TooManyAttemptsError
+			return err != nil && !errors.As(err, &tooMany)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rig := newMfaRigWithBudget(t, false, tc.budget)
+			const plain = "correct horse battery staple"
+			p := newTestPerson(t)
+			tn := newTenantWithSlug(t, "acme")
+			seedLoginCandidate(t, rig.wiredLoginRig, p, activeMembership(t, p, tn), plain)
+			if err := rig.tenants.Add(t.Context(), tn); err != nil {
+				t.Fatalf("tenants.Add: %v", err)
+			}
+			secret := seedConfirmedFactor(t, rig.factors, p.ID().String())
+			_, err := rig.handler.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: plain, DeviceLabel: "unit"})
+			var required *command.MfaRequiredError
+			if !errors.As(err, &required) {
+				t.Fatalf("Handle: %v, want mfa_required", err)
+			}
+
+			_, err = rig.handler.NewMfaLogin().Handle(t.Context(), command.MfaLoginCommand{Token: required.Challenge.Token, Code: codeAt(t, secret, testNow)})
+
+			if !tc.want(err) {
+				t.Fatalf("the right code over a %s budget: %v", tc.name, err)
+			}
+			if !slices.Equal(tc.budget.people, []string{p.ID().String()}) || !tc.budget.at[0].Equal(testNow) {
+				t.Fatalf("spent %v at %v, want the person once at the handler's clock", tc.budget.people, tc.budget.at)
+			}
+			if fams, _ := rig.families.ListActiveForPerson(t.Context(), p.ID()); len(fams) != 0 {
+				t.Fatalf("%d sessions, want none (the code was never checked)", len(fams))
+			}
+		})
+	}
 }
 
 func TestMfaLoginHandler_AnEnrolledPersonIsAskedThenSignsInWithTheCode(t *testing.T) {

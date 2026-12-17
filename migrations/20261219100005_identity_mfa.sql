@@ -99,6 +99,17 @@ CREATE TABLE identity.mfa_challenges (
 
 COMMENT ON TABLE identity.mfa_challenges IS 'A sign-in challenge''s code attempts (shared by every replica) and its single use. Kept, never deleted. Platform scope only.';
 
+-- arch-test:opt-out-rls (identity.mfa_attempt_budgets is a person's budget of the MFA routes, not a tenant's: same
+--   position as identity.mfa_factors above.)
+-- One row per person: the theoretical arrival time of the GCRA (RateLimit.Mfa), spent in one atomic upsert every
+-- replica shares (round 2 item 2), so N replicas allow the budget once, not N times.
+CREATE TABLE identity.mfa_attempt_budgets (
+    person_id uuid        PRIMARY KEY REFERENCES identity.persons (id),
+    tat       timestamptz NOT NULL
+);
+
+COMMENT ON TABLE identity.mfa_attempt_budgets IS 'A person''s budget of the MFA routes (GCRA theoretical arrival time), shared by every replica. Kept, never deleted. Platform scope only.';
+
 ALTER TABLE identity.refresh_token_families
     ADD COLUMN mfa_at     timestamptz NULL,
     ADD COLUMN step_up_at timestamptz NULL;
@@ -107,7 +118,7 @@ ALTER TABLE identity.refresh_token_families
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'leadkart_app') THEN
-        GRANT SELECT, INSERT, UPDATE, DELETE ON identity.mfa_factors, identity.mfa_recovery_codes, identity.mfa_challenges TO leadkart_app;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON identity.mfa_factors, identity.mfa_recovery_codes, identity.mfa_challenges, identity.mfa_attempt_budgets TO leadkart_app;
     END IF;
 END
 $$;
@@ -117,6 +128,7 @@ $$;
 ALTER TABLE identity.refresh_token_families
     DROP COLUMN IF EXISTS step_up_at,
     DROP COLUMN IF EXISTS mfa_at;
+DROP TABLE IF EXISTS identity.mfa_attempt_budgets;
 DROP TABLE IF EXISTS identity.mfa_challenges;
 DROP TABLE IF EXISTS identity.mfa_recovery_codes;
 DROP TABLE IF EXISTS identity.mfa_factors;

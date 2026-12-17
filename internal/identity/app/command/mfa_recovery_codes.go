@@ -43,7 +43,7 @@ func (e MeMfaEnrolmentHandler) Handle(ctx context.Context, s SignedInSession) (M
 	if e.h.mfa.Factors == nil || !s.Platform {
 		return MfaSecret{}, ErrMfaNotOffered
 	}
-	if err := spendAttempt(e.h.mfa.Attempts, s.PersonID.String()); err != nil {
+	if err := e.h.spendMfaAttempt(ctx, s.PersonID.String()); err != nil {
 		return MfaSecret{}, err
 	}
 	now := e.h.now()

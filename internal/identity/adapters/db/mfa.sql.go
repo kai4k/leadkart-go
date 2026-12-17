@@ -249,6 +249,18 @@ func (q *Queries) GetLiveMfaFactorByPerson(ctx context.Context, personID pgtype.
 	return i, err
 }
 
+const getMfaAttemptBudget = `-- name: GetMfaAttemptBudget :one
+SELECT tat FROM identity.mfa_attempt_budgets WHERE person_id = $1
+`
+
+// The theoretical arrival time of a person's MFA budget (the wait of a refused spend).
+func (q *Queries) GetMfaAttemptBudget(ctx context.Context, personID pgtype.UUID) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, getMfaAttemptBudget, personID)
+	var tat pgtype.Timestamptz
+	err := row.Scan(&tat)
+	return tat, err
+}
+
 const getMfaFactorForUpdate = `-- name: GetMfaFactorForUpdate :one
 SELECT id, person_id, secret_ciphertext, key_id, enrolment_challenge_id, created_at, confirmed_at,
        last_used_step, revoked_at, revoke_reason, revoked_by_person_id, code_lock_streak
@@ -399,6 +411,39 @@ func (q *Queries) ListMfaFactorIDsSealedOutside(ctx context.Context, frontKeyID 
 		return nil, err
 	}
 	return items, nil
+}
+
+const spendMfaAttempt = `-- name: SpendMfaAttempt :execrows
+INSERT INTO identity.mfa_attempt_budgets AS b (person_id, tat)
+VALUES ($1, $2::timestamptz + make_interval(secs => $3::float8))
+ON CONFLICT (person_id) DO UPDATE
+SET    tat = GREATEST(b.tat + make_interval(secs => $3::float8), EXCLUDED.tat)
+WHERE  GREATEST(b.tat + make_interval(secs => $3::float8), EXCLUDED.tat)
+       <= $2::timestamptz + make_interval(secs => $4::float8)
+`
+
+type SpendMfaAttemptParams struct {
+	PersonID      pgtype.UUID
+	Now           pgtype.Timestamptz
+	EmissionSecs  float64
+	ToleranceSecs float64
+}
+
+// One attempt of a person's budget of the MFA routes (RateLimit.Mfa, round 2 item 2), a GCRA on the person's
+// row in one atomic upsert every replica shares: the theoretical arrival time moves one emission interval on
+// from the later of itself and now, and only while it stays within the tolerance (the burst) of now. A spent
+// budget writes no row: the caller reads the wait with GetMfaAttemptBudget.
+func (q *Queries) SpendMfaAttempt(ctx context.Context, arg SpendMfaAttemptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, spendMfaAttempt,
+		arg.PersonID,
+		arg.Now,
+		arg.EmissionSecs,
+		arg.ToleranceSecs,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const spendMfaChallenge = `-- name: SpendMfaChallenge :execrows

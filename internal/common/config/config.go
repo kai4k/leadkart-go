@@ -317,7 +317,8 @@ type RateLimitConfig struct {
 
 	// Mfa is the per-PERSON budget of the second-factor routes (the sign-in code, the enrolment
 	// confirmation, the step-up and the account page's factor writes): six codes a minute, a burst of ten,
-	// well inside the sign-in lockout's ten wrong tries.
+	// well inside the sign-in lockout's ten wrong tries. Unlike the limits above it is not in process: it
+	// is kept per person in identity.mfa_attempt_budgets, so every replica spends one budget.
 	Mfa RouteLimit `koanf:"mfa"`
 
 	// BulkImport is the per-COMPANY budget of every bulk import route together (dry runs and commits,

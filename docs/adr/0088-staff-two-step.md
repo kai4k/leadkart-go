@@ -50,8 +50,9 @@ answers hold secrets or tokens and a stored copy would be permanent); only `mfa-
 
 ## Consequences
 
-- The strike counter of a challenge is per process (in memory); the per-person budget (`RateLimit.Mfa`) and
-  the lockout are the cross-replica limits.
+- Every MFA limit is shared by every replica, none in process: a challenge's code attempts and its single use
+  on its row (`identity.mfa_challenges`), the per-person budget (`RateLimit.Mfa`, a GCRA on
+  `identity.mfa_attempt_budgets`) and the lockout on the logins.
 - In `optional` mode the scope gate reads the token's `amr`: a person who enrols during a session is asked
   from their next sign-in. Production runs `required`.
 - A self enrolment that is never confirmed leaves the person without a factor (one live factor per person);

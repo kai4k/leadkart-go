@@ -33,7 +33,7 @@ func TestMigration_MfaTablesKept(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	dir := migrationsDir(t)
-	tables := []string{"identity.mfa_factors", "identity.mfa_recovery_codes", "identity.mfa_challenges"}
+	tables := []string{"identity.mfa_factors", "identity.mfa_recovery_codes", "identity.mfa_challenges", "identity.mfa_attempt_budgets"}
 	holdsOn := func(table, priv string) bool {
 		t.Helper()
 		var ok bool

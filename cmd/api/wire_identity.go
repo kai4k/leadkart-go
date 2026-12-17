@@ -233,7 +233,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	mfaRequired := staffMfaRequired(cfg)
 	login = login.WithMfa(command.MfaSettings{
 		Factors: mfaFactors, Box: mfaBox, Required: mfaRequired,
-		Events: adapters.NewOutboxEnqueuer(), Attempts: tokenAttempts.mfa, Strikes: adapters.NewMfaChallengeStrikesPG(pool, tx),
+		Events: adapters.NewOutboxEnqueuer(), Attempts: adapters.NewMfaAttemptBudgetPG(pool, tx, mfaAttemptLimit(cfg.RateLimit)), Strikes: adapters.NewMfaChallengeStrikesPG(pool, tx),
 		NewFactorID: func() string { return ids.NewV7().String() }, Rand: crand.Reader,
 	})
 
@@ -454,4 +454,16 @@ func mfaSecretBox(cfg config.AppConfig) (*adapters.MfaSecretBox, error) {
 // "optional" relaxes it; an empty or unknown value is required, never optional.
 func staffMfaRequired(cfg config.AppConfig) bool {
 	return cfg.Identity.StaffMfa != config.StaffMfaOptional
+}
+
+// mfaAttemptLimit is the per-person budget of the second-factor routes (RateLimit.Mfa), kept in
+// identity.mfa_attempt_budgets so every replica spends one budget (round 2 item 2); a challenge's own
+// code attempts are counted on its row (identity.mfa_challenges, review sec2 M-1). Partial test configs
+// take the default; Validate guarantees it in production.
+func mfaAttemptLimit(rl config.RateLimitConfig) adapters.MfaAttemptLimit {
+	l := rl.Mfa
+	if l.Burst == 0 {
+		l = config.Defaults().RateLimit.Mfa
+	}
+	return adapters.MfaAttemptLimit{PerMinute: l.PerMinute, Burst: l.Burst}
 }

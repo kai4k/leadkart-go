@@ -15,6 +15,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -207,6 +208,55 @@ func TestMfaChallengeStrikesPG_CountsAndSpendsOnceAcrossInstances(t *testing.T) 
 	}
 	if _, spent, err := b.Strike(t.Context(), jti, person, exp); err != nil || !spent {
 		t.Fatalf("a strike after the spend: spent %v, %v; want spent", spent, err)
+	}
+}
+
+// SQL-contract: the per-person budget of the MFA routes (RateLimit.Mfa) lives on the person's row
+// (identity.mfa_attempt_budgets, round 2 item 2): two instances (two replicas) spend one budget, so a
+// burst of 3 is 3 in all, never 3 per instance; the refusal says the wait, and the budget refills at
+// its rate. Concurrent spends past the burst never overspend it.
+func TestMfaAttemptBudgetPG_TwoInstancesShareOneBudget(t *testing.T) {
+	pool := repoFixture(t)
+	limit := adapters.MfaAttemptLimit{PerMinute: 6, Burst: 3} // one attempt per 10 s, three at once
+	a, b := adapters.NewMfaAttemptBudgetPG(pool, pg.NewTransactor(pool), limit), adapters.NewMfaAttemptBudgetPG(pool, pg.NewTransactor(pool), limit)
+	person := mfaPerson(t)
+	for i, s := range []*adapters.MfaAttemptBudgetPG{a, b, a} {
+		if ok, _, err := s.Spend(t.Context(), person, mfaNow); err != nil || !ok {
+			t.Fatalf("spend %d = %v, %v; want allowed (burst 3)", i+1, ok, err)
+		}
+	}
+	ok, wait, err := b.Spend(t.Context(), person, mfaNow)
+	if err != nil || ok {
+		t.Fatalf("the fourth spend on the other instance = %v, %v; want refused", ok, err)
+	}
+	if wait != 10*time.Second {
+		t.Fatalf("the wait = %v, want 10s (one attempt per 10 s)", wait)
+	}
+	if ok, _, err := a.Spend(t.Context(), mfaPerson(t), mfaNow); err != nil || !ok {
+		t.Fatalf("another person's spend = %v, %v; want allowed (one budget per person)", ok, err)
+	}
+	if ok, _, err := a.Spend(t.Context(), person, mfaNow.Add(10*time.Second)); err != nil || !ok {
+		t.Fatalf("a spend 10 s later = %v, %v; want allowed (refilled one)", ok, err)
+	}
+
+	racer := mfaPerson(t)
+	var allowed atomic.Int32
+	var wg sync.WaitGroup
+	for i := range 8 {
+		s := []*adapters.MfaAttemptBudgetPG{a, b}[i%2]
+		wg.Go(func() {
+			ok, _, err := s.Spend(t.Context(), racer, mfaNow)
+			if err != nil {
+				t.Errorf("concurrent spend: %v", err)
+			}
+			if ok {
+				allowed.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := allowed.Load(); n != 3 {
+		t.Fatalf("8 concurrent spends on two instances allowed %d, want 3 (the burst, once)", n)
 	}
 }
 

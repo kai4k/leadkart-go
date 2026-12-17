@@ -119,9 +119,6 @@ func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 // bulk route spends (one instance, shared by every kind).
 type tokenAttemptLimiters struct {
 	refresh, adminPasswordReset, emailChange, createUser, userActivation, companyChoice, bulkImport *httpmw.KeyedLimiter
-	// mfa is the per-person budget of the second-factor routes (RateLimit.Mfa). A challenge's own code
-	// attempts are counted on its row (identity.mfa_challenges), never in process (review sec2 M-1).
-	mfa *httpmw.KeyedLimiter
 }
 
 func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
@@ -140,7 +137,6 @@ func newTokenAttemptLimiters(rl config.RateLimitConfig) tokenAttemptLimiters {
 		userActivation:     httpmw.NewKeyedLimiter(perSecond(orDefault(rl.UserActivation, defaults.UserActivation))),
 		companyChoice:      httpmw.NewKeyedLimiter(perSecond(orDefault(rl.CompanyChoice, defaults.CompanyChoice))),
 		bulkImport:         httpmw.NewKeyedLimiter(perSecond(orDefault(rl.BulkImport, defaults.BulkImport))),
-		mfa:                httpmw.NewKeyedLimiter(perSecond(orDefault(rl.Mfa, defaults.Mfa))),
 	}
 }
 
