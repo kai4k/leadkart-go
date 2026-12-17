@@ -11,8 +11,15 @@
 --   temperature_rank                      hot 3, warm 2, cold 1, dead 0.
 --
 -- Pre-launch: no backfill of the two projections (a lead without a call log has none to project).
+--
+-- This migration REWRITES crm.crm_leads: the four STORED generated columns are computed for every row, under an ACCESS
+-- EXCLUSIVE lock held until the rewrite ends, so reads and writes of leads wait meanwhile. Pre-launch the table is
+-- small; run it in a quiet window, and never against a large table without a plan. lock_timeout makes it give up
+-- instead of queueing behind a long transaction (and blocking everything behind itself).
 
 -- +goose Up
+SET LOCAL lock_timeout = '5s';
+
 -- +goose StatementBegin
 
 ALTER TABLE crm.crm_leads

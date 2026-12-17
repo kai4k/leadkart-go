@@ -7,6 +7,17 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
+-- +goose StatementBegin
+DO $$
+DECLARE n bigint;
+BEGIN
+    SELECT count(*) INTO n FROM tasks.work_items WHERE type IN ('callback_reminder', 'reorder_reminder');
+    IF n > 0 THEN
+        RAISE EXCEPTION 'tasks: % work items still hold the retired types callback_reminder or reorder_reminder; this database predates lead follow-ups being CRM reminders: reset it (no rows are rewritten here)', n;
+    END IF;
+END $$;
+-- +goose StatementEnd
+
 ALTER TABLE tasks.work_items DROP CONSTRAINT work_items_type_check;
 ALTER TABLE tasks.work_items ADD CONSTRAINT work_items_type_check CHECK (type IN ('manual','follow_up','custom'));
 
