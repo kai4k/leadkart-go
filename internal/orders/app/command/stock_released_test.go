@@ -14,6 +14,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect/receipteffecttest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -65,12 +67,15 @@ func (r *reopenRig) order(t *testing.T) *order.Order {
 	return o
 }
 
+// reopen is the order's step of a cancel of the receipt ref names, the person taking the order back to quotation (the
+// production path, [command.ApplyReceiptCancelHandler]); it reports whether the order went back.
 func (r *reopenRig) reopen(t *testing.T, ref order.TokenRef) bool {
 	t.Helper()
-	moved, err := command.NewReturnToQuotationHandler(r.orders, now, uuid.NewString).Handle(t.Context(), command.ReturnToQuotationCommand{
-		TenantID: r.tid, OrderID: r.orderID, Token: ref, By: r.by})
-	require.NoError(t, err)
-	return moved
+	before := r.order(t).State()
+	require.NoError(t, command.NewApplyReceiptCancelHandler(fakeUoW{}, r.orders, receipteffecttest.NewFakeRepository(), &fakeMoneyLock{}, fixedFacts{}, now,
+		uuid.NewString).Handle(t.Context(), command.ApplyReceiptCancelCommand{TenantID: r.tid, OrderID: r.orderID, ReceiptID: receipt.ID(ref.ID),
+		Reason: "cheque bounced", By: r.by, ForOrder: receipt.ForOrder{Choice: receipt.OrderBackToQuotation}}))
+	return before != order.StateQuotationApproved && r.order(t).State() == order.StateQuotationApproved
 }
 
 func (r *reopenRig) released(t *testing.T, releaseID string) {

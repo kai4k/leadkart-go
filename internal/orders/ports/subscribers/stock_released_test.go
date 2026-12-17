@@ -9,6 +9,8 @@ import (
 	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect/receipteffecttest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
@@ -23,12 +25,13 @@ func (f *fixture) reopenPacked(t *testing.T) string {
 	snap := snapshotOf(o)
 	snap.TokenRef = token
 	f.orders.Store[f.orderID] = order.UnmarshalFromDB(snap)
-	moved, err := command.NewReturnToQuotationHandler(f.orders, now, uuid.NewString).Handle(t.Context(), command.ReturnToQuotationCommand{
-		TenantID: f.tenantID, OrderID: f.orderID, Token: token, By: f.actor})
-	require.NoError(t, err)
-	require.True(t, moved)
+	// the order's step of the receipt cancel, as its subscriber runs it (the production path)
+	require.NoError(t, command.NewApplyReceiptCancelHandler(fakeUoW{}, f.orders, receipteffecttest.NewFakeRepository(), &fakeMoneyLock{},
+		noMoney{orders: f.orders}, now, uuid.NewString).Handle(t.Context(), command.ApplyReceiptCancelCommand{TenantID: f.tenantID, OrderID: f.orderID,
+		ReceiptID: receipt.ID(token.ID), Reason: "the cheque came back", By: f.actor, ForOrder: receipt.ForOrder{Choice: receipt.OrderBackToQuotation}}))
 	got, err := f.orders.GetByID(t.Context(), f.tenantID, f.orderID)
 	require.NoError(t, err)
+	require.Equal(t, order.StateQuotationApproved, got.State())
 	releaseID, _ := got.StockReleasePending()
 	return releaseID
 }

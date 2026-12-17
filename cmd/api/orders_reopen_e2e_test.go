@@ -25,14 +25,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	dispatchsubscribers "github.com/leadkart/leadkart-go/internal/dispatch/ports/subscribers"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
-	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
@@ -97,15 +91,16 @@ func (o reopenE2E) payAndConfirm(t *testing.T, n int64) order.TokenRef {
 	return order.TokenRef{Kind: order.TokenReceipt, ID: res.ReceiptID.String()}
 }
 
-// reopen sends the order back to quotation on token, through the command Task 9's receipt cancel calls.
+// reopen sends the order back to quotation the way a person does: the token receipt is cancelled with the choice
+// back_to_quotation (Task 9), and the order's step of the cancel moves the order.
 func (o reopenE2E) reopen(t *testing.T, token order.TokenRef) {
 	t.Helper()
-	moved, err := orderscommand.NewReturnToQuotationHandler(ordersadapters.NewOrderRepository(o.f.Pool, pg.NewTransactor(o.f.Pool)), time.Now,
-		func() string { return ids.NewV7().String() }).Handle(tenancy.WithID(t.Context(), tenancy.ID(o.owner.TenantID)), orderscommand.ReturnToQuotationCommand{
-		TenantID: tenant.ID(o.owner.TenantID), OrderID: order.ID(o.orderID), Token: token, By: membership.ID(o.owner.MembershipID)})
-	if err != nil || !moved {
-		t.Fatalf("return to quotation: moved %v, %v", moved, err)
+	r := o.f.authedJSON(t, http.MethodPost, receiptsPath+"/"+token.ID+"/cancellations", o.owner.AccessToken,
+		ordersports.CancelReceiptRequest{Reason: "the cheque came back", Order: "back_to_quotation"})
+	if r.status != http.StatusOK {
+		t.Fatalf("cancel the token receipt: %d %s", r.status, r.body)
 	}
+	waitFor(t, "the order goes back to quotation", func() bool { return o.read(t).State == "quotation_approved" })
 }
 
 // released waits for Inventory's release and the order's answer: nothing held, and the order no longer waiting.
