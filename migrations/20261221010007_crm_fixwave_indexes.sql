@@ -3,6 +3,8 @@
 --   idx_crm_leads_pool_name_key_id    a scope that sees the unassigned pool searches it by name prefix: the pool's own
 --                                     leads in name-key order (partial: only unassigned leads carry an entry)
 --   idx_crm_leads_pool_phone_key      the same by phone prefix
+--   idx_crm_leads_tenant_city_key     the city filter: a company's leads of one city key (lower(btrim(city))); without it a city that
+--                                     few leads share read every lead of the company in created order
 --   idx_crm_leads_lost                the lost leads of a company: the due scan skips a lost lead's reminders by probing
 --                                     this (partial: only lost leads carry an entry, so the scan never reads the table)
 --
@@ -19,9 +21,13 @@ CREATE INDEX idx_crm_leads_pool_phone_key
 CREATE INDEX idx_crm_leads_lost
     ON crm.crm_leads (tenant_id, id) WHERE stage = 'lost';
 
+CREATE INDEX idx_crm_leads_tenant_city_key
+    ON crm.crm_leads (tenant_id, city_key);
+
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
 
+DROP INDEX crm.idx_crm_leads_tenant_city_key;
 DROP INDEX crm.idx_crm_leads_lost;
 DROP INDEX crm.idx_crm_leads_pool_phone_key;
 DROP INDEX crm.idx_crm_leads_pool_name_key_id;

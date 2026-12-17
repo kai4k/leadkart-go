@@ -85,13 +85,14 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 	// 6 companies x 10,000 leads, each member holding about 1,000 of them; 1 in 5 has no assignee, 3 in 10 were never called, 3 in 5 have no
 	// follow-up reminder
 	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id,
-			created_at, last_contacted_at, next_follow_up_at)
-		SELECT gen_random_uuid(), md5('ls' || (g % 6))::uuid, 'new', (ARRAY['hot','warm','cold','dead'])[1 + g % 4],
+			created_at, last_contacted_at, next_follow_up_at, city)
+		SELECT gen_random_uuid(), md5('ls' || (g % 6))::uuid, CASE WHEN g % 40 = 0 THEN 'lost' ELSE 'new' END, (ARRAY['hot','warm','cold','dead'])[1 + g % 4],
 		       'Lead ' || md5(g::text), '+9198' || lpad(g::text, 8, '0'),
 		       CASE WHEN g % 5 = 0 THEN NULL ELSE md5('la' || (g % 60))::uuid END,
 		       now() - (g || ' minutes')::interval,
 		       CASE WHEN g % 10 < 7 THEN now() - ((g * 7) % 100000 || ' minutes')::interval END,
-		       CASE WHEN g % 5 < 2 THEN now() + ((g * 13) % 50000 || ' minutes')::interval END
+		       CASE WHEN g % 5 < 2 THEN now() + ((g * 13) % 50000 || ' minutes')::interval END,
+		       'City ' || (g % 50)
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
 	pgtest.SeedTail(t, owner, crmTail("ls", 6), "crm.crm_leads")
@@ -136,6 +137,40 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 			}
 			rows = append(rows, row)
 		}
+	}
+	// The filters a rep types most, on the default sort: each reads the index of its own column, never the company's
+	// leads in created order with the filter applied after (a filter that matches nothing would read them all).
+	for _, fc := range []struct {
+		name  string
+		over  map[string]any
+		index string
+		sorts int
+		bound string
+	}{
+		{"stage lost", map[string]any{"stages": []string{"lost"}}, "idx_crm_leads_lost", 1, "the company's lost leads, a fortieth of them: the partial index holds only those"},
+		{"stage that matches nothing", map[string]any{"stages": []string{"converted"}}, "idx_crm_leads_tenant_customers_created", 0, ""},
+		{"city", map[string]any{"cities": []string{"city 7"}}, "idx_crm_leads_tenant_city_key", 1, "the leads of one city key of the company"},
+		{"city that matches nothing", map[string]any{"cities": []string{"nowhere"}}, "idx_crm_leads_tenant_city_key", 1, "the leads of one city key of the company"},
+		{"name prefix", map[string]any{"name_prefix": "lead 00"}, "idx_crm_leads_tenant_name_key_id", 1, "the leads whose name key starts with the prefix"},
+		{"name prefix that matches nothing", map[string]any{"name_prefix": "zzz"}, "idx_crm_leads_tenant_name_key_id", 1, "the leads whose name key starts with the prefix"},
+	} {
+		over := map[string]any{}
+		for k, v := range timeCursor(true) {
+			over[k] = v
+		}
+		for k, v := range fc.over {
+			over[k] = v
+		}
+		rows = append(rows, pgtest.SortGateRow{
+			Name:        "filter " + fc.name,
+			Statement:   pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListCrmLeadsByCreatedDesc"),
+			Named:       leadListNamed(tenantID, over),
+			Tenant:      tenantID.String(),
+			Modes:       []pgtest.PlanMode{pgtest.Custom},
+			WantIndexes: []string{fc.index},
+			WantSorts:   fc.sorts,
+			SortBound:   fc.bound,
+		})
 	}
 	pgtest.SortGate(t, sharedPG.Pool(), rows)
 	for _, mr := range nullable {

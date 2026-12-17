@@ -541,14 +541,3 @@ func stagesParam(s []crmlead.Stage) []string {
 	}
 	return out
 }
-
-// nameQueryPattern wraps the caller-supplied name in `%pat%` so the
-// ILIKE filter lights up the GIN trgm index. Empty / whitespace input
-// returns nil (no filter).
-func nameQueryPattern(raw string) *string {
-	if raw == "" {
-		return nil
-	}
-	p := "%" + raw + "%"
-	return &p
-}

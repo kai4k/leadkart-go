@@ -39,7 +39,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  (sqlc.narg('name_prefix')::text IS NULL
+        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -106,7 +107,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  (sqlc.narg('name_prefix')::text IS NULL
+        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -174,7 +176,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  (sqlc.narg('name_prefix')::text IS NULL
+        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -242,7 +245,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  (sqlc.narg('name_prefix')::text IS NULL
+        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -310,7 +314,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  (sqlc.narg('name_prefix')::text IS NULL
+        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -378,7 +383,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  (sqlc.narg('name_prefix')::text IS NULL
+        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -446,7 +452,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  (sqlc.narg('name_prefix')::text IS NULL
+        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -514,7 +521,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  (sqlc.narg('name_prefix')::text IS NULL
+        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -581,7 +589,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  (sqlc.narg('name_prefix')::text IS NULL
+        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -648,7 +657,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  (sqlc.narg('name_prefix')::text IS NULL
+        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -715,7 +725,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  (sqlc.narg('name_prefix')::text IS NULL
+        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -784,7 +795,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  (sqlc.narg('name_prefix')::text IS NULL
+        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -852,7 +864,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
+  AND  (sqlc.narg('name_prefix')::text IS NULL
+        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))

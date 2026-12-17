@@ -44,7 +44,8 @@ WHERE  tenant_id = $1::uuid
   AND  ($14::text[] IS NULL OR medicine_system = ANY($14::text[]))
   AND  ($15::text[] IS NULL OR product_ranges @> $15::text[])
   AND  ($16::text[] IS NULL OR dosage_forms @> $16::text[])
-  AND  ($17::text IS NULL OR contact_name ILIKE $17::text)
+  AND  ($17::text IS NULL
+        OR (contact_name_key >= lower($17::text) AND contact_name_key < lower($17::text) || chr(1114111)))
   AND  ($18::text IS NULL OR phone_key = $18::text)
   AND  ($19::text IS NULL
         OR (phone_key >= $19::text AND phone_key < $19::text || chr(1114111)))
@@ -97,7 +98,7 @@ type ListBatchCrmLeadsPageParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NameQuery          *string
+	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -142,7 +143,7 @@ func (q *Queries) ListBatchCrmLeadsPage(ctx context.Context, arg ListBatchCrmLea
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NameQuery,
+		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -268,7 +269,8 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL OR contact_name ILIKE $16::text)
+  AND  ($16::text IS NULL
+        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
   AND  ($17::text IS NULL OR phone_key = $17::text)
   AND  ($18::text IS NULL
         OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
@@ -320,7 +322,7 @@ type ListCrmLeadsByCreatedAscParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NameQuery          *string
+	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -364,7 +366,7 @@ func (q *Queries) ListCrmLeadsByCreatedAsc(ctx context.Context, arg ListCrmLeads
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NameQuery,
+		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -491,7 +493,8 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL OR contact_name ILIKE $16::text)
+  AND  ($16::text IS NULL
+        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
   AND  ($17::text IS NULL OR phone_key = $17::text)
   AND  ($18::text IS NULL
         OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
@@ -543,7 +546,7 @@ type ListCrmLeadsByCreatedDescParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NameQuery          *string
+	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -595,7 +598,7 @@ func (q *Queries) ListCrmLeadsByCreatedDesc(ctx context.Context, arg ListCrmLead
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NameQuery,
+		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -722,7 +725,8 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL OR contact_name ILIKE $16::text)
+  AND  ($16::text IS NULL
+        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
   AND  ($17::text IS NULL OR phone_key = $17::text)
   AND  ($18::text IS NULL
         OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
@@ -774,7 +778,7 @@ type ListCrmLeadsByLastContactedAscParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NameQuery          *string
+	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -818,7 +822,7 @@ func (q *Queries) ListCrmLeadsByLastContactedAsc(ctx context.Context, arg ListCr
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NameQuery,
+		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -945,7 +949,8 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL OR contact_name ILIKE $16::text)
+  AND  ($16::text IS NULL
+        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
   AND  ($17::text IS NULL OR phone_key = $17::text)
   AND  ($18::text IS NULL
         OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
@@ -997,7 +1002,7 @@ type ListCrmLeadsByLastContactedDescParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NameQuery          *string
+	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -1041,7 +1046,7 @@ func (q *Queries) ListCrmLeadsByLastContactedDesc(ctx context.Context, arg ListC
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NameQuery,
+		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -1168,7 +1173,8 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL OR contact_name ILIKE $16::text)
+  AND  ($16::text IS NULL
+        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
   AND  ($17::text IS NULL OR phone_key = $17::text)
   AND  ($18::text IS NULL
         OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
@@ -1220,7 +1226,7 @@ type ListCrmLeadsByLastContactedNullsAscParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NameQuery          *string
+	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -1263,7 +1269,7 @@ func (q *Queries) ListCrmLeadsByLastContactedNullsAsc(ctx context.Context, arg L
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NameQuery,
+		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -1389,7 +1395,8 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL OR contact_name ILIKE $16::text)
+  AND  ($16::text IS NULL
+        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
   AND  ($17::text IS NULL OR phone_key = $17::text)
   AND  ($18::text IS NULL
         OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
@@ -1441,7 +1448,7 @@ type ListCrmLeadsByLastContactedNullsDescParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NameQuery          *string
+	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -1484,7 +1491,7 @@ func (q *Queries) ListCrmLeadsByLastContactedNullsDesc(ctx context.Context, arg 
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NameQuery,
+		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -1609,7 +1616,8 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL OR contact_name ILIKE $16::text)
+  AND  ($16::text IS NULL
+        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
   AND  ($17::text IS NULL OR phone_key = $17::text)
   AND  ($18::text IS NULL
         OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
@@ -1661,7 +1669,7 @@ type ListCrmLeadsByNameAscParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NameQuery          *string
+	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -1705,7 +1713,7 @@ func (q *Queries) ListCrmLeadsByNameAsc(ctx context.Context, arg ListCrmLeadsByN
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NameQuery,
+		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -1831,7 +1839,8 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL OR contact_name ILIKE $16::text)
+  AND  ($16::text IS NULL
+        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
   AND  ($17::text IS NULL OR phone_key = $17::text)
   AND  ($18::text IS NULL
         OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
@@ -1883,7 +1892,7 @@ type ListCrmLeadsByNameDescParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NameQuery          *string
+	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -1927,7 +1936,7 @@ func (q *Queries) ListCrmLeadsByNameDesc(ctx context.Context, arg ListCrmLeadsBy
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NameQuery,
+		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -2054,7 +2063,8 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL OR contact_name ILIKE $16::text)
+  AND  ($16::text IS NULL
+        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
   AND  ($17::text IS NULL OR phone_key = $17::text)
   AND  ($18::text IS NULL
         OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
@@ -2106,7 +2116,7 @@ type ListCrmLeadsByNextFollowUpAscParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NameQuery          *string
+	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -2150,7 +2160,7 @@ func (q *Queries) ListCrmLeadsByNextFollowUpAsc(ctx context.Context, arg ListCrm
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NameQuery,
+		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -2277,7 +2287,8 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL OR contact_name ILIKE $16::text)
+  AND  ($16::text IS NULL
+        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
   AND  ($17::text IS NULL OR phone_key = $17::text)
   AND  ($18::text IS NULL
         OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
@@ -2329,7 +2340,7 @@ type ListCrmLeadsByNextFollowUpNullsAscParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NameQuery          *string
+	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -2372,7 +2383,7 @@ func (q *Queries) ListCrmLeadsByNextFollowUpNullsAsc(ctx context.Context, arg Li
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NameQuery,
+		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -2497,7 +2508,8 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL OR contact_name ILIKE $16::text)
+  AND  ($16::text IS NULL
+        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
   AND  ($17::text IS NULL OR phone_key = $17::text)
   AND  ($18::text IS NULL
         OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
@@ -2549,7 +2561,7 @@ type ListCrmLeadsByTemperatureDescParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NameQuery          *string
+	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -2594,7 +2606,7 @@ func (q *Queries) ListCrmLeadsByTemperatureDesc(ctx context.Context, arg ListCrm
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NameQuery,
+		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -2722,7 +2734,8 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL OR contact_name ILIKE $16::text)
+  AND  ($16::text IS NULL
+        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
   AND  ($17::text IS NULL OR phone_key = $17::text)
   AND  ($18::text IS NULL
         OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
@@ -2774,7 +2787,7 @@ type ListCustomerCrmLeadsPageParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NameQuery          *string
+	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -2818,7 +2831,7 @@ func (q *Queries) ListCustomerCrmLeadsPage(ctx context.Context, arg ListCustomer
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NameQuery,
+		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,

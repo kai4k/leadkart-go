@@ -44,7 +44,7 @@ type leadListArgs struct {
 	SourceSet, WantPurchased, WantManual, WantImported                              bool
 	Cities, Districts, States, Pincodes, BusinessTypes, MedicineSystems             []string
 	ProductRanges, DosageForms                                                      []string
-	NameQuery, PhoneExact, PhonePrefix, Gstin                                       *string
+	NamePrefix, PhoneExact, PhonePrefix, Gstin                                      *string
 	CreatedFrom, CreatedTo, ConvertedFrom, ConvertedTo                              pgtype.Timestamptz
 	LastContactedFrom, LastContactedTo, NotContactedSince, FollowUpFrom, FollowUpTo pgtype.Timestamptz
 	NoFollowUp, HasPhone, HasGstFlag, HasDrugLicenceFlag                            bool
@@ -63,7 +63,7 @@ func newLeadListArgs(tenantID pgtype.UUID, f crmlead.ListFilter, limit int32) (l
 		Districts: nullableTextArray(f.Districts), States: nullableTextArray(f.States), Pincodes: nullableTextArray(f.Pincodes),
 		BusinessTypes: nullableTextArray(f.BusinessTypes), MedicineSystems: nullableTextArray(f.MedicineSystems),
 		ProductRanges: nullableTextArray(f.ProductRanges), DosageForms: nullableTextArray(f.DosageForms),
-		NameQuery: nameQueryPattern(f.NameQuery), PhoneExact: pgconv.ZeroToNil(f.PhoneExact), PhonePrefix: pgconv.ZeroToNil(f.PhonePrefix),
+		NamePrefix: pgconv.ZeroToNil(strings.TrimSpace(f.NameQuery)), PhoneExact: pgconv.ZeroToNil(f.PhoneExact), PhonePrefix: pgconv.ZeroToNil(f.PhonePrefix),
 		Gstin:       pgconv.ZeroToNil(strings.ToUpper(strings.TrimSpace(f.GSTIN))),
 		CreatedFrom: pgconv.PgTimestampPtr(f.Created.From), CreatedTo: pgconv.PgTimestampPtr(f.Created.To),
 		ConvertedFrom: pgconv.PgTimestampPtr(f.Converted.From), ConvertedTo: pgconv.PgTimestampPtr(f.Converted.To),
