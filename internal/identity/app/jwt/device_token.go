@@ -21,8 +21,9 @@ import (
 // or badly signed token is simply an unknown browser ([Issuer.VerifyDeviceToken] answers false, with
 // no reason). The token is a secret: it is never logged, traced, audited or put in an error.
 //
-// Its two keys are derived from the signing secret, each for its use alone (as the MFA challenge's
-// binding is): one signs the token, one makes the digest the counters key a device by.
+// Its two keys are each derived for their use alone (as the MFA challenge's binding is): the signing secret
+// signs the token, and the lockout key (the phantom counter's, which rotates rarely) makes the digest the
+// server keys a device by, so a rotation of the JWT keys moves neither a count nor a lock.
 
 // DeviceTokenTTL is how long a device token is valid; every full sign-in renews it.
 const DeviceTokenTTL = 180 * 24 * time.Hour
@@ -111,11 +112,21 @@ func (i *Issuer) VerifyDeviceToken(addr email.Address, token string) (DeviceID, 
 	return id, true
 }
 
+// UseDeviceDigestKey sets the secret the known browsers' digest is keyed by: the lockout key, the secret of
+// the phantom counter (review M2). A rotation of the JWT signing key then neither restarts any browser's
+// count nor frees a thief's locked row; only a rotation of the lockout key does, as it does the phantom
+// counter's. Wiring calls it once, before the first request; without it the current signing secret keys
+// the digest (tests, and a development run with no lockout key, as the phantom counter falls back).
+func (i *Issuer) UseDeviceDigestKey(secret []byte) { i.digestSecret = secret }
+
 // DeviceDigest is the keyed digest the counters key the browser id by (the id itself is never
-// stored), under the current signing secret: a rotation of the secret restarts the browsers'
-// counters, as it restarts the phantom counter's.
+// stored), under a key derived from the lockout key for this use alone ([Issuer.UseDeviceDigestKey]).
 func (i *Issuer) DeviceDigest(id DeviceID) login.DeviceDigest {
-	mac := hmac.New(sha256.New, derivedKey(i.current.Secret, deviceDigestLabel))
+	secret := i.digestSecret
+	if len(secret) == 0 {
+		secret = i.current.Secret
+	}
+	mac := hmac.New(sha256.New, derivedKey(secret, deviceDigestLabel))
 	mac.Write(id[:])
 	var d login.DeviceDigest
 	copy(d[:], mac.Sum(nil))

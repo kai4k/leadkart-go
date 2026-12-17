@@ -198,3 +198,31 @@ func TestDeviceDigest_IsStablePerDeviceAndNeverTheID(t *testing.T) {
 		t.Error("the digest holds the id")
 	}
 }
+
+// The digest is keyed by the lockout key, the way the phantom counter is (review M2), not by the signing
+// secret: a rotation of the signing key never restarts a browser's count or ends a thief's lock, and the
+// lockout key is what a rotation of the counters means.
+func TestDeviceDigest_FollowsTheLockoutKeyNotTheSigningSecret(t *testing.T) {
+	t.Parallel()
+	const lockoutA, lockoutB = "lockout-key-a-0123456789abcdef!!", "lockout-key-b-0123456789abcdef!!"
+	id := newDevice(t)
+	first := issuerWithSecret(t, "k1", hex32a, challengeNow)
+	first.UseDeviceDigestKey([]byte(lockoutA))
+	rotated := issuerWithSecret(t, "k2", hex32b, challengeNow)
+	rotated.UseDeviceDigestKey([]byte(lockoutA))
+	if first.DeviceDigest(id) != rotated.DeviceDigest(id) {
+		t.Error("a signing-key rotation moved the digest")
+	}
+	moved := issuerWithSecret(t, "k1", hex32a, challengeNow)
+	moved.UseDeviceDigestKey([]byte(lockoutB))
+	if first.DeviceDigest(id) == moved.DeviceDigest(id) {
+		t.Error("a lockout-key rotation left the digest")
+	}
+	m := hmac.New(sha256.New, []byte(lockoutA))
+	m.Write([]byte("leadkart device digest v1"))
+	want := hmac.New(sha256.New, m.Sum(nil))
+	want.Write(id[:])
+	if d := first.DeviceDigest(id); string(d[:]) != string(want.Sum(nil)) {
+		t.Error("the digest is not under the key derived from the lockout key for this use")
+	}
+}
