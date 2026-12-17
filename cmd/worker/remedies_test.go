@@ -87,7 +87,7 @@ func remedyGaps(doc string, all []string, safe map[string]bool) []string {
 		case checkLine.FindString(body) == "":
 			gaps = append(gaps, fmt.Sprintf("`### %s` names no check (a `- **Check:**` line)", name))
 		case !hasRunnableCheck(body):
-			gaps = append(gaps, fmt.Sprintf("`### %s` names no runnable check (its `- **Check:**` line gives no `SELECT ...;` and no `go run ./cmd/...` command)", name))
+			gaps = append(gaps, fmt.Sprintf("`### %s` names no runnable check (its `- **Check:**` line gives no SQL query ending in \";\" and no `go run ./cmd/...` command)", name))
 		}
 	}
 	for _, m := range regexp.MustCompile(`(?m)^### (\S+)\s*$`).FindAllStringSubmatch(doc, -1) {

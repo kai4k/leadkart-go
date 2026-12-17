@@ -107,6 +107,18 @@ type MfaKey struct {
 	Key []byte
 }
 
+// String names the keyring entry, never its key (round 2 item 11).
+func (k MfaKey) String() string { return fmt.Sprintf("config.MfaKey{id:%s key:[REDACTED]}", k.ID) }
+
+// GoString is [MfaKey.String].
+func (k MfaKey) GoString() string { return k.String() }
+
+// Format prints [MfaKey.String] for every verb.
+func (k MfaKey) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, k.String()) }
+
+// MarshalText is [MfaKey.String]: a JSON log line never carries the key.
+func (k MfaKey) MarshalText() ([]byte, error) { return []byte(k.String()), nil }
+
 // mfaKeyID is a keyring id: short, lower case, stored with every secret and code it made.
 var mfaKeyID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 

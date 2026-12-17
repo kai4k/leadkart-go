@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 )
@@ -126,3 +127,29 @@ func (b *MfaSecretBox) sum(id string, plain []byte) []byte {
 	m.Write(plain)
 	return m.Sum(nil)
 }
+
+// String names the keyring entry, never its key (round 2 item 11).
+func (k MfaKey) String() string { return fmt.Sprintf("adapters.MfaKey{id:%s secret:[REDACTED]}", k.ID) }
+
+// GoString is [MfaKey.String].
+func (k MfaKey) GoString() string { return k.String() }
+
+// Format prints [MfaKey.String] for every verb.
+func (k MfaKey) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, k.String()) }
+
+// MarshalText is [MfaKey.String]: a JSON log line never carries the key.
+func (k MfaKey) MarshalText() ([]byte, error) { return []byte(k.String()), nil }
+
+// String names the box's keys, the front first, never a key or a derived MAC key.
+func (b *MfaSecretBox) String() string {
+	return fmt.Sprintf("adapters.MfaSecretBox{keys:%s secrets:[REDACTED]}", strings.Join(b.order, ","))
+}
+
+// GoString is [MfaSecretBox.String].
+func (b *MfaSecretBox) GoString() string { return b.String() }
+
+// Format prints [MfaSecretBox.String] for every verb.
+func (b *MfaSecretBox) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, b.String()) }
+
+// MarshalText is [MfaSecretBox.String].
+func (b *MfaSecretBox) MarshalText() ([]byte, error) { return []byte(b.String()), nil }

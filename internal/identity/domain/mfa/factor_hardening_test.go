@@ -13,6 +13,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa/mfatest"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 )
 
 // Review sec1 I2: the secret is opened only to check a code. A factor whose key is gone still
@@ -135,5 +136,35 @@ func TestCodeLockFor_DoublesPerConsecutiveLockCappedAtADay(t *testing.T) {
 	}
 	if !f.ClearCodeLockStreak() || f.CodeLockStreak() != 0 || f.ClearCodeLockStreak() {
 		t.Fatal("a successful sign-in clears the streak once")
+	}
+}
+
+// Round 2 item 11: the factor, its codes and a stored record redact in every printer, MarshalText
+// included (slog is banned in the domain; a JSON log line goes through MarshalText).
+func TestMfaHolders_RedactInEveryPrinter(t *testing.T) {
+	t.Parallel()
+	f := confirmed(t)
+	plain, keyID, hashed, err := mfa.NewRecoveryCodes(rand.Reader, mfatest.NewFakeBox("k1"))
+	if err != nil || len(plain) != mfa.RecoveryCodeCount {
+		t.Fatal(err)
+	}
+	if err := f.ReplaceRecoveryCodes(keyID, hashed, enrolledAt); err != nil {
+		t.Fatal(err)
+	}
+	_, sealed := f.SealedSecret()
+	leaks := []string{string(testSecret), mfa.EncodeSecret(testSecret), hex.EncodeToString(testSecret), fmt.Sprint(testSecret),
+		string(sealed), hex.EncodeToString(sealed), fmt.Sprint(sealed), hex.EncodeToString(hashed[0]), fmt.Sprint(hashed[0])}
+	for _, p := range identitytest.RedactionProblems(f, f.ID(), leaks...) {
+		t.Error(p)
+	}
+	for _, p := range identitytest.RedactionProblems(f.RecoveryCodes()[0], "mfa.RecoveryCode", leaks...) {
+		t.Error(p)
+	}
+	record := mfa.FactorRecord{ID: f.ID(), PersonID: f.PersonID(), KeyID: "k1", SealedSecret: sealed, Codes: f.RecoveryCodes()}
+	for _, p := range identitytest.RedactionProblems(record, f.ID(), leaks...) {
+		t.Error(p)
+	}
+	for _, p := range identitytest.RedactionProblems(&record, f.ID(), leaks...) {
+		t.Error(p)
 	}
 }

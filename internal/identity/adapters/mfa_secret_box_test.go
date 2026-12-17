@@ -3,11 +3,14 @@ package adapters_test
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/hex"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 )
 
 func mfaKey(t *testing.T, id string, fill byte) adapters.MfaKey {
@@ -119,5 +122,18 @@ func TestSecretBox_BindsKeyAndContext(t *testing.T) {
 	}
 	if box.FrontKeyID() != "a" {
 		t.Fatalf("FrontKeyID %q, want a", box.FrontKeyID())
+	}
+}
+
+// Round 2 item 11: a keyring entry and the box over it never print a key, in any printer.
+func TestMfaKeyring_RedactsInEveryPrinter(t *testing.T) {
+	t.Parallel()
+	key := mfaKey(t, "k1", 7)
+	leaks := []string{string(key.Secret), fmt.Sprint(key.Secret), hex.EncodeToString(key.Secret), "7 7 7", "map["}
+	for _, p := range identitytest.RedactionProblems(key, "k1", leaks...) {
+		t.Error(p)
+	}
+	for _, p := range identitytest.RedactionProblems(mfaBox(t, key, mfaKey(t, "k0", 9)), "k1", leaks...) {
+		t.Error(p)
 	}
 }

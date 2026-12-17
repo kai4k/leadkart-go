@@ -413,3 +413,18 @@ func (f *Factor) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, f.String()) 
 // MarshalText is the factor in a log line or a JSON body, without its secret or codes: slog's text
 // and JSON handlers both use it (the domain does not import log/slog, ADR 0047, so no LogValue).
 func (f *Factor) MarshalText() ([]byte, error) { return []byte(f.String()), nil }
+
+// String names the stored factor and its state, never its sealed secret or a code's HMAC.
+func (r FactorRecord) String() string {
+	return fmt.Sprintf("mfa.FactorRecord{id:%s person:%s key:%s confirmed:%t revoked:%t codes:%d secret:[REDACTED]}",
+		r.ID, r.PersonID, r.KeyID, !r.ConfirmedAt.IsZero(), !r.RevokedAt.IsZero(), len(r.Codes))
+}
+
+// GoString is [FactorRecord.String].
+func (r FactorRecord) GoString() string { return r.String() }
+
+// Format prints [FactorRecord.String] for every verb.
+func (r FactorRecord) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, r.String()) }
+
+// MarshalText is the record in a log line, without its sealed secret (see [Factor.MarshalText]).
+func (r FactorRecord) MarshalText() ([]byte, error) { return []byte(r.String()), nil }

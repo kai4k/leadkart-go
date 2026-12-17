@@ -1,13 +1,17 @@
 package config_test
 
 import (
+	"bytes"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/config"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 )
 
 // setEnv applies a map of LEADKART_* env vars for the duration of one
@@ -251,5 +255,17 @@ func TestLoad_RejectsBadTrustedProxies(t *testing.T) {
 	t.Setenv("LEADKART_HTTP__TRUSTED_PROXIES", "10.0.0.0/33")
 	if _, err := config.Load(); err == nil {
 		t.Fatal("Load accepted an invalid CIDR")
+	}
+}
+
+// Round 2 item 11: a parsed keyring entry never prints its key, in any printer.
+func TestMfaKey_RedactsInEveryPrinter(t *testing.T) {
+	t.Parallel()
+	key := config.MfaKey{ID: "k1", Key: bytes.Repeat([]byte{7}, 32)}
+	for _, p := range identitytest.RedactionProblems(key, "k1", string(key.Key), fmt.Sprint(key.Key), hex.EncodeToString(key.Key), "7 7 7") {
+		t.Error(p)
+	}
+	for _, p := range identitytest.RedactionProblems(&key, "k1", string(key.Key), fmt.Sprint(key.Key), hex.EncodeToString(key.Key), "7 7 7") {
+		t.Error(p)
 	}
 }
