@@ -417,7 +417,7 @@ func TestE2E_PurchaseImportCredits_AFailedSecondBatchLeavesNothingOfTheFirst(t *
 
 	const outstanding = `SELECT coalesce(sum(outstanding_paise), 0) FROM purchase.opening_payables WHERE tenant_id = $1`
 	balanceBefore := ownerCount(t, r.f.Pool, outstanding, r.reg.TenantID)
-	eventsBefore := topicEvents(t, r.f.Pool, "purchase.events")
+	applied := countWrittenEvents(t, r.f.Pool, "purchase.credit_applied.v1")
 	ownerDo(t, r.f.Pool, func(conn *pgx.Conn) error {
 		_, err := conn.Exec(t.Context(), `CREATE FUNCTION public.zz_fail_second_batch_p() RETURNS trigger LANGUAGE plpgsql AS $f$
 			BEGIN IF NEW.target_id::text = '`+lastBill+`' THEN RAISE EXCEPTION 'test: the second batch fails'; END IF; RETURN NEW; END $f$;
@@ -436,8 +436,8 @@ func TestE2E_PurchaseImportCredits_AFailedSecondBatchLeavesNothingOfTheFirst(t *
 	if got := ownerCount(t, r.f.Pool, outstanding, r.reg.TenantID); got != balanceBefore {
 		t.Fatalf("outstanding moved from %d to %d, want unchanged", balanceBefore, got)
 	}
-	if got := topicEvents(t, r.f.Pool, "purchase.events"); got != eventsBefore {
-		t.Fatalf("purchase events %d -> %d, want none from the failed supplier", eventsBefore, got)
+	if got := applied(); got != 0 {
+		t.Fatalf("%d credit events written, want none from the failed supplier", got)
 	}
 
 	ownerDo(t, r.f.Pool, func(conn *pgx.Conn) error {
@@ -450,7 +450,7 @@ func TestE2E_PurchaseImportCredits_AFailedSecondBatchLeavesNothingOfTheFirst(t *
 	if res.AppliedParties != 1 || res.Applications != 101 || len(res.Skipped) != 0 {
 		t.Fatalf("confirm after the fault = %s, want the supplier applied", x.body)
 	}
-	if got := topicEvents(t, r.f.Pool, "purchase.events"); got != eventsBefore+2 {
-		t.Fatalf("purchase events %d -> %d after the good run, want 2 more (one per batch)", eventsBefore, got)
+	if got := applied(); got != 2 {
+		t.Fatalf("%d credit events written by the good run, want 2 (one per batch)", got)
 	}
 }
