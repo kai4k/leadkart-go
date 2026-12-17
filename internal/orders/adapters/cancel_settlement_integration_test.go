@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -826,6 +827,41 @@ func TestSettleOrderCancellation_AnInvoiceIsFrozenUntilItsSettlement(t *testing.
 	require.Equal(t, 1, b.reversalsOf(into))
 }
 
+// Re-review 2 M1: the freeze holds for an application OUT of the frozen invoice too. An invoice in credit is the source
+// of an application into another order's invoice; its order is cancelled after; until the settlement the application is
+// not reversed (409 order_settling) and nothing moves, and once settled it is.
+func TestSettleOrderCancellation_AnApplicationOutOfAFrozenInvoiceIsNotReversed(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o, inv := b.invoicedAndOpen(lead)
+	b.clearedCheque(o, b.receivableOf(inv.ID().String()).outstanding+2_000) // the invoice is 2,000 in credit
+	_, other := b.invoicedAndOpen(lead)
+	_, err := b.applyCredit(b.tx).Handle(b.ctx, command.ApplyCreditCommand{TenantID: b.tid, Author: creditapplication.Author{MembershipID: b.actor},
+		PartyID: lead, SourceKind: creditapplication.SourceInvoice, SourceID: inv.ID().String(), Lines: []creditapplication.Line{toInvoice(other, 1_000)}})
+	require.NoError(t, err)
+	live, err := b.applications().ListLiveBySource(b.ctx, b.tid, inv.ID().String())
+	require.NoError(t, err)
+	require.Len(t, live, 1)
+	out := live[0]
+	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyKeepAsAdvance, nil))
+	owedBy := b.receivableOf(other.ID().String()).outstanding
+	creditOf := b.receivableOf(inv.ID().String()).outstanding
+
+	reverse := func() error {
+		_, err := b.reverseApplication(b.tx).Handle(b.ctx, command.ReverseCreditApplicationCommand{TenantID: b.tid,
+			Author: creditapplication.Author{MembershipID: b.actor}, ApplicationID: out.ID(), Reason: "applied by mistake"})
+		return err
+	}
+	require.ErrorIs(t, reverse(), creditapplication.ErrOrderSettling, "an application out of it")
+	require.Zero(t, b.reversalsOf(out))
+	require.Equal(t, owedBy, b.receivableOf(other.ID().String()).outstanding, "nothing moved")
+	require.Equal(t, creditOf, b.receivableOf(inv.ID().String()).outstanding, "nothing moved")
+
+	b.settle(b.cancelledStep(o))
+	require.NoError(t, reverse(), "reversed once settled")
+	require.Equal(t, 1, b.reversalsOf(out))
+}
+
 // Re-review N3: "no target" ends with the settlement. An invoiced order paid by a cheque is cancelled with a refund and
 // settled; the cheque then bounces (the bank's late return), so the invoice owes again; money the customer pays to cover
 // it is applied to that invoice.
@@ -848,4 +884,35 @@ func TestSettleOrderCancellation_AnInvoiceOwingAgainAfterItsSettlementIsATarget(
 		PartyID: lead, SourceKind: creditapplication.SourceReceipt, SourceID: cover.ID().String(), Lines: []creditapplication.Line{toInvoice(inv, owed)}})
 	require.NoError(t, err)
 	require.Zero(t, b.receivableOf(inv.ID().String()).outstanding)
+}
+
+// Re-review 2 M2: the release's read of the order (N1) takes no row lock. While another transaction holds the order's
+// row (as a cancel does until it commits), the release still completes at once, under the customer's money lock alone.
+func TestReleaseEarmark_ReadsTheOrderWithoutItsRowLock(t *testing.T) {
+	b := newMoneyBooks(t)
+	o := b.newOrder(uuid.NewString())
+	first := b.tokenReceipt(o, 30_000)
+	second := b.tokenReceipt(o, 20_000)
+	b.acceptToken(o, first)
+	b.holdToken(o, first)
+	_ = ordersOutboxOf[integrationevents.OrderTokenRefusedV1](t, b.tid)
+	b.acceptToken(o, second)
+	refused := ordersOutboxOf[integrationevents.OrderTokenRefusedV1](t, b.tid)
+	require.Len(t, refused, 1)
+
+	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
+	holder, err := owner.Begin(b.ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = holder.Rollback(context.WithoutCancel(b.ctx)) })
+	_, err = holder.Exec(b.ctx, `SELECT 1 FROM orders.orders WHERE id = $1 FOR UPDATE`, o.ID().String())
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(b.ctx, 3*time.Second)
+	defer cancel()
+	require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), b.receipts(), time.Now).Handle(ctx,
+		command.ReleaseEarmarkCommand{TenantID: b.tid, OrderID: o.ID(), ReceiptID: second, Reason: receipt.ReleaseReason(refused[0].Reason)}),
+		"the release waited for the order's row")
+	require.Equal(t, receipt.EarmarkReleased, b.receiptOf(second).Earmark())
 }
