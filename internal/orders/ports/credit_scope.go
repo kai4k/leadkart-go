@@ -21,22 +21,24 @@ import (
 // them as soon as the ids they read parse (review M4).
 
 // requireLeadInScope is the scope probe of a write that names a customer (a receipt's, an apply's party): the lead must
-// be in the caller's lead scope, else 404 lead_not_found.
+// be there and in the caller's lead scope, else 404 lead_not_found; the lead is read for a whole-company caller too, so
+// no write lands on a customer that does not exist (final contract review I1; precedent G4 M-1).
 func requireLeadInScope(w http.ResponseWriter, log *slog.Logger, r *http.Request, a app.Application, tid tenant.ID, lead, op string) bool {
 	scope, err := orderScope(r.Context(), a)
 	if err != nil {
 		internal(w, log, r, op+": scope", err)
 		return false
 	}
-	visible, err := query.LeadVisible(r.Context(), scope, a.Leads, tenancy.ID(tid), lead)
+	found, visible, err := query.LeadAccess(r.Context(), scope, a.Leads, tenancy.ID(tid), lead)
 	if err != nil {
 		internal(w, log, r, op+": lead scope", err)
 		return false
 	}
-	if !visible {
+	if !found || !visible {
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
+		return false
 	}
-	return visible
+	return true
 }
 
 // requireCreditDocumentsInScope is the scope probe of the documents a write sets against each other (review M5), after

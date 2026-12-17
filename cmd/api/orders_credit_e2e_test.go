@@ -436,6 +436,37 @@ func postOpeningBill(t *testing.T, f e2eFixture, owner registeredTenant, lead st
 	return bill.ID().String()
 }
 
+// Final contract review I1: a customer that is not there is 404 lead_not_found on both credit writes for a caller who
+// sees the whole company (the owner), and nothing is written.
+func TestE2E_OrdersCreditWrites_UnknownCustomerForTheWholeCompany(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	owner := f.registerAndLogin(t, "rctghost")
+	known := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
+	src := recordReceipt(t, f, owner.AccessToken, ordersports.RecordReceiptRequest{CustomerLeadID: known, AmountPaise: 1_000, Method: "upi"})
+	opening := postOpeningBill(t, f, owner, known, 500)
+	ghost := uuid.NewString()
+	for _, c := range []struct {
+		name, path string
+		body       any
+	}{
+		{"record", receiptsPath, ordersports.RecordReceiptRequest{CustomerLeadID: ghost, AmountPaise: 1_000, Method: "upi", ReceivedOn: businessToday()}},
+		{"apply", "/api/v1/orders/credit-applications", ordersports.ApplyCreditRequest{PartyID: ghost, SourceKind: "receipt", SourceID: src,
+			AppliedOn: businessToday(), Applications: []ordersports.ApplicationLineDto{{TargetKind: "opening", TargetID: opening, AmountPaise: 100}}}},
+	} {
+		if r := f.authedJSON(t, http.MethodPost, c.path, owner.AccessToken, c.body); r.status != http.StatusNotFound || errorCode(t, r.body) != "lead_not_found" {
+			t.Errorf("%s for a customer not there: %d %s, want 404 lead_not_found", c.name, r.status, r.body)
+		}
+	}
+	r := f.authedJSON(t, http.MethodGet, receiptsPath, owner.AccessToken, nil)
+	var list ordersports.ListReceiptsResponse
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &list) != nil || len(list.Items) != 1 || list.Items[0].ID != src {
+		t.Fatalf("the owner's receipts: %d %s, want only the known customer's", r.status, r.body)
+	}
+	if got := readReceipt(t, f, owner.AccessToken, src); got.OnAccountPaise != 1_000 {
+		t.Fatalf("the refused apply moved the receipt: %+v", got.ReceiptRowDto)
+	}
+}
+
 // Outside the caller's lead scope (ADR 0075): the receipts list omits a receipt, its GET is 404, and every credit write
 // is 404 before any 409 or 422 (each body below would be refused otherwise) and writes nothing.
 func TestE2E_OrdersReceipts_LeadScope(t *testing.T) {

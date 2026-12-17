@@ -104,7 +104,7 @@ func approvedOrderApp(t *testing.T) (app.Application, tenant.ID, order.ID) {
 	require.NoError(t, err)
 	require.NoError(t, orders.Add(t.Context(), o))
 	now := testNow
-	a := app.Application{Leads: unusedLeadSource{}, LeadTeam: noTeam{},
+	a := app.Application{Leads: knownLeadSource{}, LeadTeam: noTeam{},
 		Commands: app.Commands{
 			RecordPayment: command.NewRecordPaymentHandler(inlineUoW{}, refusingMoney{}, orders, paymenttest.NewFakeRepository(), noOrderMoney{}, now,
 				func() payment.ID { return payment.ID(uuid.NewString()) }),
@@ -117,7 +117,8 @@ func approvedOrderApp(t *testing.T) (app.Application, tenant.ID, order.ID) {
 	return a, tid, o.ID()
 }
 
-// wholeCompany is a caller who records and reads payments and sees every order (no lead lookups).
+// wholeCompany is a caller who records and reads payments and sees every order (a write still reads the customer it
+// names: one not there is 404).
 func wholeCompany() []string {
 	p := permission.IdentityPermissions.Orders
 	return []string{p.Payments.Record, p.Payments.Read, p.Orders.Read, p.Orders.ReadAll}
@@ -280,3 +281,26 @@ func (terms330) InvoiceTerms(context.Context, tenant.ID) (int, int, error) { ret
 
 // testNow is the fixed instant of these tests, before the receipts' dates (2026-12-01 is on or before its business day).
 func testNow() time.Time { return time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC) }
+
+// Final contract review I1: a customer that is not there is 404 lead_not_found on both credit writes for a caller who
+// sees the whole company too (the scope alone never answers "visible" for a lead it has not read); the command never
+// runs (it is not wired here: reaching it would be a 500).
+func TestOrdersHTTP_CreditWritesRefuseAnUnknownCustomerForTheWholeCompany(t *testing.T) {
+	t.Parallel()
+	tid := tenant.ID(uuid.NewString())
+	a := app.Application{Leads: oneLead{id: uuid.NewString()}, LeadTeam: noTeam{}}
+	unknown := uuid.NewString()
+	for path, body := range map[string]string{
+		"/api/v1/orders/receipts": fmt.Sprintf(`{"customer_lead_id":%q,"amount_paise":1000,"method":"upi","received_on":"2026-12-01"}`, unknown),
+		"/api/v1/orders/credit-applications": fmt.Sprintf(`{"party_id":%q,"source_kind":"receipt","source_id":%q,"applied_on":"2026-12-01",
+			"applications":[{"target_kind":"opening","target_id":%q,"amount_paise":100}]}`, unknown, uuid.NewString(), uuid.NewString()),
+	} {
+		rec := routedAs(t, a, tid, wholeCompany(), http.MethodPost, path, body)
+		require.Equal(t, http.StatusNotFound, rec.Code, "POST %s: %s", path, rec.Body)
+		var got struct {
+			Error string `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		require.Equal(t, "lead_not_found", got.Error, "POST %s", path)
+	}
+}
