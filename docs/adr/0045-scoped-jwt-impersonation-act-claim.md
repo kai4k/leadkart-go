@@ -238,3 +238,9 @@ This ADR seals the design. Code lands in **Wave 4 PR** (separate, ~3 days work):
 
 
 **Fitness function:** convention-only — not mechanically expressible. Scoped-JWT shape is enforced inside the impersonation handler's unit tests + the RFC 8693 act-claim integration test.
+
+## Amendment 2026-12-17: sessions live in Postgres
+
+Impersonation sessions are rows of `identity.impersonation_sessions` (`adapters.ImpersonationStorePG`), no longer process memory: a session survives a deploy and is the same on every replica. An end sets `ended_at` and `end_reason` once and never deletes the row (the application role holds no DELETE); the store joins the command's unit of work, so a session and its start or end event commit together. The production checklist's residual risk "sessions live in one process's memory" is gone.
+
+Amended again 2026-12-17 (review sec1 I3): every end commits with its event, including the ends the process notices itself. `command.ImpersonationEnder` takes the session out (`Remove`, joining the transaction) and writes `identity.impersonation_ended.v1` in one unit of work; the janitor ends each expired session through it every 30 s, and the request gate ends a dead operator's session (stamp rotated, signed in elsewhere) through it at once. There is no in-process queue: an end that fails rolls back whole, the session stays in the store (the gate refuses its token meanwhile) and the next request or tick retries it, so no end is lost at a deploy and none is written twice. An ended session never reopens: adding it again does nothing (the row is kept; the memory store used in tests keeps the ended ids to match).

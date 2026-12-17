@@ -161,6 +161,9 @@ func newE2EFixtureClocks(t *testing.T, now, appsNow func() time.Time, cascade bo
 	}
 	pool := startWiredPostgresForHTTP(t)
 	cfg := config.AppConfig{
+		// A test process: the ephemeral MFA key is allowed; the staff mode is optional, so no fixture
+		// operator is asked a second factor it was never given.
+		Env: config.EnvTest, Identity: config.IdentityConfig{StaffMfa: config.StaffMfaOptional},
 		JWT: config.JWTConfig{
 			KeyID:      "test-k1",
 			SigningKey: "0123456789abcdef0123456789abcdef",
@@ -341,6 +344,12 @@ func mintOperatorJWT(t *testing.T, f e2eFixture, operatorPersonID string, extra 
 // could hold no valid token.
 func mintOperatorJWTExact(t *testing.T, f e2eFixture, operatorPersonID string, perms []string, superUser bool) string {
 	t.Helper()
+	return mintOperatorJWTSteppedUp(t, f, operatorPersonID, perms, superUser, time.Time{})
+}
+
+// mintOperatorJWTSteppedUp is [mintOperatorJWTExact] whose session last stepped up at stepUpAt (zero: never).
+func mintOperatorJWTSteppedUp(t *testing.T, f e2eFixture, operatorPersonID string, perms []string, superUser bool, stepUpAt time.Time) string {
+	t.Helper()
 	if operatorPersonID == "" {
 		operatorPersonID = ids.NewV7().String()
 	}
@@ -379,6 +388,7 @@ func mintOperatorJWTExact(t *testing.T, f e2eFixture, operatorPersonID string, p
 		IsPlatform:    true,
 		IsSuperUser:   superUser,
 		Permissions:   perms,
+		StepUpAt:      stepUpAt,
 	})
 	if err != nil {
 		t.Fatalf("mint platform token: %v", err)

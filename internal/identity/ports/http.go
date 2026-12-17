@@ -61,6 +61,11 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	// credential (no bearer), so these are credential routes like the login.
 	mux.Handle("POST /api/v1/auth/login/companies", handleLoginCompanies(log, a))
 	mux.Handle("POST /api/v1/auth/login/company", handleLoginCompany(log, a))
+	// Staff two-step sign-in (production lane Task 14): the challenge token in the body is the
+	// credential, like the company choice.
+	mux.Handle("POST /api/v1/auth/login/mfa", handleLoginMfa(log, a))
+	mux.Handle("POST /api/v1/auth/login/mfa/enrolment", handleLoginMfaEnrolment(log, a))
+	mux.Handle("POST /api/v1/auth/login/mfa/enrolment/confirmation", handleLoginMfaEnrolmentConfirmation(log, a))
 	mux.Handle("POST /api/v1/auth/refresh", handleRefresh(log, a))
 	mux.Handle("POST /api/v1/auth/logout", handleLogout(log, a))
 
@@ -80,6 +85,13 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		// bundle; this endpoint is a thin projection so the frontend
 		// stops base64-decoding tokens to drive UI logic.
 		mux.Handle("GET /api/v1/auth/me/capabilities", auth(handleGetCapabilities(log, a)))
+		// Staff two-step sign-in, signed in (production lane Task 15): the step-up, the person's own
+		// factor and recovery codes. Self-service: the token's own person and session only.
+		mux.Handle("POST /api/v1/auth/step-up", auth(handleStepUp(log, a)))
+		mux.Handle("GET /api/v1/auth/me/mfa", auth(handleGetMeMfa(log, a)))
+		mux.Handle("POST /api/v1/auth/me/mfa/enrolment", auth(handleMeMfaEnrolment(log, a)))
+		mux.Handle("POST /api/v1/auth/me/mfa/enrolment/confirmation", auth(handleMeMfaEnrolmentConfirmation(log, a)))
+		mux.Handle("POST /api/v1/auth/me/mfa/recovery-codes", auth(handleMfaRecoveryCodes(log, a)))
 		// ADR 0079: a person Active in several companies moves their one session to another of
 		// them. Self-service: the token's own person and session are the only ones it reaches.
 		mux.Handle("POST /api/v1/auth/company-switches", auth(handleSwitchCompany(log, a)))
@@ -276,6 +288,9 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		// decide the email-change requests that are staff's.
 		mux.Handle("POST /api/v1/platform/persons/{personId}/password-resets",
 			platform(p.Platform.UsersManage)(notSelfPerson(handlePlatformResetPersonPassword(log, a))))
+		// Staff two-step sign-in: LeadKart staff reset a lost second factor (production lane Task 15).
+		mux.Handle("POST /api/v1/platform/persons/{personId}/mfa-resets",
+			platform(p.Platform.UsersManage)(notSelfPerson(handlePlatformMfaReset(log, a))))
 		mux.Handle("PUT /api/v1/platform/persons/{personId}/email",
 			platform(p.Platform.UsersManage)(notSelfPerson(handlePlatformChangePersonEmail(log, a))))
 		mux.Handle("GET /api/v1/platform/email-change-requests",
@@ -625,6 +640,9 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 		case writeCompanyChoiceRequired(w, err):
 			// The password was verified: the person may sign in to several companies (ADR 0079).
 			return
+		case writeMfaRequired(w, err):
+			// The password was verified: the person gives (or enrols) a second factor first.
+			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "login failed", "err", err)
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
@@ -637,6 +655,7 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 // writeSession is the 200 of a sign-in that opened a session: the login's and a company
 // choice's.
 func writeSession(w http.ResponseWriter, out command.LoginResult) {
+	noStore(w)
 	httpanswer.WriteJSON(w, http.StatusOK, LoginResponse{
 		AccessToken:          out.AccessToken,
 		RefreshToken:         out.RefreshTokenPlain,

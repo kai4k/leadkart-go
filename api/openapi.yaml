@@ -337,6 +337,14 @@ paths:
             reveals a company, and `companies` lists only those whose password this sign-in
             proved. A password that proves one such company signs straight in (`200`).
 
+            `mfa_required` / `mfa_enrolment_required` (staff two-step sign-in, ADR staff-two-step):
+            the password was CORRECT and the person must give a second factor first (a person with
+            a factor is always asked; with `staff_mfa = required` a staff member with none enrols).
+            Asked before any company choice. The body (`MfaChallengeProblem`) carries `mfa_token`
+            (valid 5 minutes) and `expires_at`; send them to `POST /api/v1/auth/login/mfa` or,
+            to enrol, `POST /api/v1/auth/login/mfa/enrolment` then `.../enrolment/confirmation`.
+            The attempt stays counted until the factor is given.
+
             `membership_switched_off` (review M7, 2026-12-08): the password was CORRECT for no
             Active membership's login but for at least one switched-off (Inactive) one's: that
             company switched their sign-in off. Answered only after the password was verified,
@@ -345,6 +353,10 @@ paths:
             admin. A person who only left companies stays `401 invalid_credentials`.
             The three extensions are on `ErrorResponse` (every error answer references it);
             `CompanyChoiceRequiredProblem` is the same body with them required.
+          headers:
+            Cache-Control:
+              description: On the answers that carry a token (`company_choice_required`, `mfa_required`, `mfa_enrolment_required`); absent on the others.
+              schema: { type: string, enum: [no-store] }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -487,6 +499,319 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceBusy' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/auth/login/mfa:
+    post:
+      tags: [auth]
+      summary: Answer a sign-in's MFA challenge with a code
+      security: []
+      description: |
+        Staff two-step sign-in (ADR staff-two-step). Takes the `mfa_token` of a `403 mfa_required`
+        login and a `code`: a TOTP code (six digits) or one of the person's recovery codes
+        (`xxxxx-xxxxx`; case, spaces and the dash ignored). Go tells them apart by format. A right
+        code goes on exactly as a password-only sign-in: one company answers `200 LoginResponse`
+        (with `must_change_password`), several answer `403 company_choice_required`. The access
+        token's `amr` is `["pwd","otp"]`. A recovery code is spent (the person is told in their
+        inbox). An auth write: no `X-Command-Id` replay capture (the answer holds tokens).
+
+        The password's attempt stays counted while the factor is asked, and each code attempt is
+        counted like a password attempt on the same 10-try sign-in lockout (15 minutes); a right code
+        clears the count. Wrong codes are also counted per PERSON, across their companies, sign-in and
+        step-up, authenticator and recovery codes, with no time window: every tenth wrong code in a row
+        locks the codes (`423`) for 15 minutes, then 30, then an hour, doubling up to 24 hours, and the
+        person is told once per lock. While locked no code is checked, a right one included. Only a right
+        code, or LeadKart staff resetting the factor, takes that count back to zero: neither waiting
+        nor a password change or reset does. `attempts_left` is the fewer tries of the two counts.
+        `POST /api/v1/auth/login` never reports the code lock: a right password answers `mfa_required`.
+        A right code that ends five or more wrong ones no lock told also tells the person, with how many.
+        One challenge allows five code attempts, then `401 mfa_challenge_expired`. A challenge out of date
+        (the person signed in since, their password changed or their factor was reset) is
+        `401 mfa_challenge_expired` too: its code is neither checked nor counted. `mfa_token` is opaque.
+        Limited per PERSON (`rate_limit.mfa`, default 6/min burst 10).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaCodeRequest' }
+      responses:
+        '200':
+          description: Tokens issued (one company).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: |
+            `mfa_code_invalid` with `attempts_left` (a wrong code, counted toward the lockout), or
+            `mfa_challenge_expired` (the token is malformed, expired, spent or stale: sign in again).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: |
+            `company_choice_required` (`CompanyChoiceRequiredProblem`) for a person whose password
+            proved several companies; else as the login after the password: `account_suspended`,
+            `temporary_password_expired`, `tenant_suspended`, `tenant_not_active`.
+          headers:
+            Cache-Control:
+              description: On `company_choice_required`, which carries a token; absent on the others.
+              schema: { type: string, enum: [no-store] }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '423':
+          description: 'The person''s codes are locked, or the sign-in is (the 10-try sign-in lockout, which codes share); a code is not checked meanwhile. Retry-After carries the seconds until a code may be tried.'
+          headers:
+            Retry-After:
+              description: Seconds until a code may be tried again.
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceBusy' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/auth/login/mfa/enrolment:
+    post:
+      tags: [auth]
+      summary: The authenticator secret of a sign-in's enrolment challenge
+      security: []
+      description: |
+        Takes the `mfa_token` of a `403 mfa_enrolment_required` login (a staff member with no
+        factor, `staff_mfa = required`) and answers the challenge's unconfirmed factor: its base32
+        `secret` and `otpauth_uri` (the QR code). Created on the first call, the SAME factor on every
+        later call with that token (a reload shows the same QR); an unconfirmed factor of an earlier
+        challenge is revoked. An auth write: no `X-Command-Id` replay capture (the answer holds the
+        secret). Limited per PERSON (`rate_limit.mfa`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaTokenRequest' }
+      responses:
+        '200':
+          description: The factor's secret.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MfaSecretResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: '`mfa_challenge_expired`: the token is malformed, expired or not an enrolment challenge, or the person enrolled meanwhile. Sign in again.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/auth/login/mfa/enrolment/confirmation:
+    post:
+      tags: [auth]
+      summary: Confirm a sign-in enrolment with the first code
+      security: []
+      description: |
+        The first TOTP code of the challenge's factor confirms it. One `200`: always the ten
+        `recovery_codes` (shown once; never stored plain), plus exactly one of `session` (the login
+        session, with `must_change_password`) or `company_choice` (send its token to
+        `POST /api/v1/auth/login/company`). Never codes without a continuation, never a continuation
+        without codes. A wrong code is `401 mfa_code_invalid {attempts_left}`, counted like
+        `POST /api/v1/auth/login/mfa`. An auth write: no `X-Command-Id` replay capture.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaCodeRequest' }
+      responses:
+        '200':
+          description: Factor confirmed; recovery codes and the continuation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MfaEnrolmentConfirmationResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: '`mfa_code_invalid` with `attempts_left`, or `mfa_challenge_expired`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: 'As the login after the password: `account_suspended`, `temporary_password_expired`, `tenant_suspended`, `tenant_not_active`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '423':
+          description: 'The sign-in is locked (the 10-try sign-in lockout, which codes share); Retry-After carries the seconds until it unlocks.'
+          headers:
+            Retry-After:
+              description: Seconds until the account unlocks.
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceBusy' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/auth/step-up:
+    post:
+      tags: [auth]
+      summary: Step up with a second-factor code (staff two-step sign-in)
+      description: |
+        Production lane Task 15, ADR staff-two-step. The code of the caller's confirmed factor (TOTP or
+        a recovery code) records a step-up on the session: the answer is the session's access token
+        again with `step_up_at`, expiring when the presented one did (no refresh token; every refresh
+        carries `step_up_at`). Starting impersonation needs a step-up in the last 5 minutes; every
+        request into another company needs one in the last 8 hours (`403 step_up_required`).
+        A wrong code is `403 mfa_code_invalid` with `attempts_left` and NO `WWW-Authenticate` (never
+        refresh and replay it); it counts toward the session login's 10-try lockout and toward the
+        person's own count of wrong codes, the one `POST /api/v1/auth/login/mfa` counts on: every tenth
+        wrong code in a row locks the codes (`423`) for 15 minutes, doubling up to 24 hours, and neither
+        waiting nor a password change or reset takes the count back, only a right code or a factor reset.
+        A right code that ends five or more wrong ones no lock told tells the person, with how many.
+        Refused to an impersonation token. Never captured for `X-Command-Id` replay (its answer is a
+        token).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaCodeOnlyRequest' }
+      responses:
+        '200':
+          description: The access token with `step_up_at`.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StepUpResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`mfa_code_invalid` with `attempts_left` (no `WWW-Authenticate`), `mfa_not_offered` (no confirmed factor), or `impersonation_not_allowed`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '423':
+          description: 'The person''s codes are locked, or the sign-in is (the 10-try lockout codes share); a code is not checked meanwhile. Retry-After carries the seconds until a code may be tried.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/auth/me/mfa:
+    get:
+      tags: [auth]
+      summary: The caller's second factor
+      description: |
+        `required`: the staff mode requires a factor of the caller (a member of LeadKart's own company
+        with `staff_mfa = required`); `enrolled`: they hold a confirmed one, since `confirmed_at`;
+        `recovery_codes_left`: its live recovery codes. Refused to an impersonation token.
+      responses:
+        '200':
+          description: The second factor.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MeMfaResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`impersonation_not_allowed`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/auth/me/mfa/enrolment:
+    post:
+      tags: [auth]
+      summary: Start replacing the held second factor (staff only)
+      description: |
+        Self-enrolment is a replacement, offered only to LeadKart staff (an Active member of the
+        platform company) who hold a confirmed factor. Anyone else is `403 mfa_not_offered`: a company
+        member is never offered a factor, and staff without one enrol at sign-in. It needs a step-up in
+        the last 5 minutes proven with the held factor, by a TOTP code or a recovery code (`403
+        step_up_required`). The answer is a pending factor's `{secret, otpauth_uri}` for the
+        authenticator app. The held factor stays live, and keeps signing in, until the replacement is
+        confirmed, so an abandoned replacement changes nothing; starting again replaces the earlier
+        pending one. Confirm with `.../enrolment/confirmation`. `Cache-Control: no-store`; never
+        captured for replay (the answer is a secret).
+      responses:
+        '200':
+          description: The secret, shown once.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MfaSecretResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`mfa_not_offered` (not staff, or no factor held), `step_up_required` or `impersonation_not_allowed`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/auth/me/mfa/enrolment/confirmation:
+    post:
+      tags: [auth]
+      summary: Confirm the replacement factor (staff only)
+      description: |
+        The first code of the caller's pending replacement confirms it. In the same transaction the
+        held factor and its recovery codes end; the answer is ten new recovery codes, shown once, and
+        NO token: this session is unchanged and keeps its `step_up_at` (pre-flight F-B4), every other
+        session of the person ends, and the person is sent a security notice. Like the start, it needs
+        a step-up in the last 5 minutes proven with the held factor (`403 step_up_required`). A wrong
+        code is `403 mfa_code_invalid` with `attempts_left` and no `WWW-Authenticate`; it counts toward
+        the session login's lockout, and the held factor is untouched. Never captured for replay.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaCodeOnlyRequest' }
+      responses:
+        '200':
+          description: The recovery codes.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryCodesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`mfa_code_invalid` with `attempts_left`, `step_up_required`, `mfa_not_offered` (no replacement waiting for confirmation), or `impersonation_not_allowed`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '423':
+          description: 'The sign-in is locked; Retry-After carries the seconds until it unlocks.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/auth/me/mfa/recovery-codes:
+    post:
+      tags: [auth]
+      summary: Replace the recovery codes
+      description: |
+        Ten new recovery codes for the caller's confirmed factor; every earlier one stops working. Needs
+        a step-up in the last 5 minutes (`403 step_up_required`); no body. Never captured for replay.
+      responses:
+        '200':
+          description: The recovery codes, shown once.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryCodesResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`step_up_required`, `mfa_not_offered` (no confirmed factor), or `impersonation_not_allowed`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /api/v1/auth/company-switches:
     post:
@@ -2860,6 +3185,54 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+  /api/v1/platform/persons/{personId}/mfa-resets:
+    post:
+      tags: [platform]
+      summary: Reset a person's second factor (LeadKart staff)
+      description: |
+        A lost phone. Revokes the person's factor and its recovery codes, rotates every login's stamp
+        and ends every session of the person, in one step; the next sign-in enrols again where the
+        mode asks. The person is told in their inbox (`account_security`). Requires
+        `platform.users.manage`; never the caller's own person; another staff member's factor is a
+        super user's only. Replays through `X-Command-Id`.
+      x-required-permissions: [platform.users.manage]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/PersonId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaResetRequest' }
+      responses:
+        '200':
+          description: The person, as `GET /platform/persons/{personId}` returns it (`mfa_enrolled` false)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PersonDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403':
+          description: "`forbidden`, `self_modification_forbidden`, `insufficient_rank`, or `impersonation_not_allowed`"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: "`person_not_found`"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: "`mfa_not_enrolled`: the person holds no second factor"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: "`validation_failed` with `errors.reason: [length]` (10 to 500 characters)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
   /api/v1/platform/email-change-requests:
     get:
       tags: [platform]
@@ -3103,7 +3476,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CreateImpersonationSessionResponse' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403':
+          description: '`forbidden`, or `step_up_required`: the operator holds a second factor (or the staff mode is required) and their last step-up is over 5 minutes old; step up (`POST /auth/step-up`) and retry. Asked last, after the target and reason checks.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404':
           description: Target tenant not found
           content:
@@ -9178,7 +9555,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere]
+            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security]
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '403': { $ref: '#/components/responses/PasswordChangeRequired' }
@@ -12231,7 +12608,9 @@ components:
           type: integer
           minimum: 0
           description: |
-            Only on `401 invalid_credentials` of the login: how many more wrong passwords may be
+            On `mfa_code_invalid`: how many more wrong second-factor codes may be tried before a `423`,
+            the fewer of what the sign-in lockout and the person's count of wrong codes leave.
+            On `401 invalid_credentials` of the login: how many more wrong passwords may be
             tried before the account pauses (`423`). Present on EVERY `401 invalid_credentials`
             of the login, for every address, with the same countdown. A right password that
             cannot become a session (no active membership, the credential changed meanwhile)
@@ -12255,6 +12634,7 @@ components:
         period: { type: string, example: '2026-12', description: 'Only on `409 target_version_conflict` of the two `PUT /sales-targets` saves: the month of the stale plan.' }
         product_id: { type: string, format: uuid, description: 'Only on `422 product_inactive` of the two `PUT /sales-targets` saves: the product line to remove.' }
         company_choice_token: { type: string, description: 'Only on `403 company_choice_required` of the login (ADR 0079): opaque, valid 5 minutes, for this person only; never an access token.' }
+        mfa_token: { type: string, description: 'Only on `403 mfa_required` / `mfa_enrolment_required` of the login: opaque, valid 5 minutes, for this person only; never an access token.' }
         expires_at: { type: string, format: date-time, description: 'Only on `403 company_choice_required` of the login: UTC expiry of `company_choice_token`.' }
         companies:
           type: array
@@ -12738,6 +13118,110 @@ components:
           type: string
           description: 'Optional. When empty, derived from User-Agent → RemoteAddr → "Unknown device".'
 
+    MfaCode:
+      type: string
+      description: 'A TOTP code (six digits) or a recovery code (`xxxxx-xxxxx`; case, spaces and the dash ignored). Go tells them apart by format.'
+      anyOf:
+        - { pattern: '^[0-9]{6}$' }
+        - { pattern: '^[a-z2-7]{5}-?[a-z2-7]{5}$' }
+
+    MfaCodeRequest:
+      type: object
+      required: [mfa_token, code]
+      properties:
+        mfa_token: { type: string, description: 'The `mfa_token` of the login''s `403 mfa_required` / `mfa_enrolment_required`.' }
+        code: { $ref: '#/components/schemas/MfaCode' }
+
+    MfaTokenRequest:
+      type: object
+      required: [mfa_token]
+      properties:
+        mfa_token: { type: string }
+
+    MfaSecretResponse:
+      type: object
+      required: [secret, otpauth_uri]
+      properties:
+        secret: { type: string, description: 'The TOTP secret, base32 without padding, for typing in.' }
+        otpauth_uri: { type: string, description: 'otpauth://totp/LeadKart:<email>?secret=…&issuer=LeadKart&algorithm=SHA1&digits=6&period=30 (the QR code).' }
+
+    MfaChallengeProblem:
+      description: The `403 mfa_required` / `mfa_enrolment_required` body of the login — `ErrorResponse` with `mfa_token` and `expires_at`.
+      allOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+        - type: object
+          required: [mfa_token, expires_at]
+
+    CompanyChoiceDto:
+      type: object
+      required: [company_choice_token, expires_at, companies]
+      properties:
+        company_choice_token: { type: string }
+        expires_at: { type: string, format: date-time }
+        companies:
+          type: array
+          items: { $ref: '#/components/schemas/CompanyOptionDto' }
+
+    MfaEnrolmentConfirmationResponse:
+      type: object
+      required: [recovery_codes]
+      description: Always the ten recovery codes, plus exactly one of `session` or `company_choice`.
+      properties:
+        recovery_codes:
+          type: array
+          minItems: 10
+          maxItems: 10
+          items: { type: string, pattern: '^[a-z2-7]{5}-[a-z2-7]{5}$' }
+        session: { $ref: '#/components/schemas/LoginResponse' }
+        company_choice: { $ref: '#/components/schemas/CompanyChoiceDto' }
+
+    MfaCodeOnlyRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { $ref: '#/components/schemas/MfaCode' }
+
+    StepUpResponse:
+      type: object
+      required: [access_token, access_token_expires_at, token_type]
+      properties:
+        access_token: { type: string }
+        access_token_expires_at: { type: string, format: date-time }
+        token_type: { type: string, enum: [Bearer] }
+
+    MeMfaResponse:
+      type: object
+      required: [required, enrolled, confirmed_at, recovery_codes_left]
+      properties:
+        required: { type: boolean }
+        enrolled: { type: boolean }
+        confirmed_at: { type: string, format: date-time, nullable: true }
+        recovery_codes_left: { type: integer, minimum: 0 }
+
+    RecoveryCodesResponse:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: array
+          minItems: 10
+          maxItems: 10
+          items: { type: string }
+
+    MfaResetRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 10, maxLength: 500 }
+
+    CapabilitiesMfa:
+      type: object
+      required: [required, enrolled, step_up_at]
+      properties:
+        required: { type: boolean, description: 'The staff mode requires a factor of the caller.' }
+        enrolled: { type: boolean, description: 'The caller holds a confirmed factor.' }
+        step_up_at: { type: string, format: date-time, nullable: true, description: "The session's last step-up (null: none)." }
+
     SwitchCompanyRequest:
       type: object
       required: [membership_id]
@@ -12886,7 +13370,7 @@ components:
 
     CapabilitiesDto:
       type: object
-      required: [person_id, membership_id, tenant_id, tenant_slug, is_platform, is_super_user, must_change_password, permissions, effective_permissions, roles, rank, tier, password_policy, companies]
+      required: [person_id, membership_id, tenant_id, tenant_slug, is_platform, is_super_user, must_change_password, permissions, effective_permissions, roles, rank, tier, password_policy, companies, mfa]
       properties:
         person_id:     { type: string, format: uuid }
         membership_id: { type: string, format: uuid }
@@ -12924,6 +13408,9 @@ components:
           description: 'Band of `rank`: owner 0; admin 1-10; manager 11-20; team_lead 21-30; user 31-99.'
         password_policy:
           $ref: '#/components/schemas/PasswordRulesDto'
+        mfa:
+          $ref: '#/components/schemas/CapabilitiesMfa'
+          description: The caller's second factor and the session's last step-up (staff two-step sign-in); an impersonation token reads false, false, null.
         companies:
           type: array
           items: { $ref: '#/components/schemas/CompanyOptionDto' }
@@ -13924,7 +14411,7 @@ components:
     # ===== Platform ====================================================
     PersonDto:
       type: object
-      required: [id, email, first_name, last_name, is_active, is_globally_suspended, created_at]
+      required: [id, email, first_name, last_name, is_active, is_globally_suspended, created_at, mfa_enrolled]
       properties:
         id:                       { type: string, format: uuid }
         email:                    { type: string }
@@ -13935,6 +14422,7 @@ components:
         global_suspension_reason: { type: string }
         globally_suspended_at:    { type: string, format: date-time }
         created_at:               { type: string, format: date-time }
+        mfa_enrolled:             { type: boolean, description: 'The person holds a confirmed second factor.' }
 
     ListAllTenantsResponse:
       type: object
@@ -17171,7 +17659,7 @@ components:
       required: [id, category, title, state, created_at]
       properties:
         id:                 { type: string, format: uuid }
-        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere] }
+        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security] }
         title:              { type: string }
         body:               { type: string }
         state:              { type: string, enum: [unread, read, dismissed] }

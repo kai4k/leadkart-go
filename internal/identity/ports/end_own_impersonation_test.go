@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
@@ -28,9 +28,9 @@ func TestEndImpersonationSession_OwnSessionNeedsNoPermission(t *testing.T) {
 		return c
 	}
 	const owner, other = "0190a000-0000-7000-8000-0000000000a1", "0190a000-0000-7000-8000-0000000000a2"
-	setup := func(t *testing.T) (app.Application, *adapters.ImpersonationInMemoryStore, string) {
+	setup := func(t *testing.T) (app.Application, *identitytest.ImpersonationMemoryStore, string) {
 		t.Helper()
-		store := adapters.NewImpersonationInMemoryStore(func() time.Time { return now })
+		store := identitytest.NewImpersonationMemoryStore(func() time.Time { return now })
 		sess, err := impersonation.NewSession(owner, "22222222-2222-4222-8222-222222222222", "investigate-customer-issue-ticket-1234", 30*time.Minute, now)
 		if err != nil {
 			t.Fatal(err)
@@ -42,7 +42,7 @@ func TestEndImpersonationSession_OwnSessionNeedsNoPermission(t *testing.T) {
 		a.Commands.EndImpersonationSession = command.NewEndImpersonationSessionHandler(store, inlineUoW{}, droppedEvents{}, func() time.Time { return now })
 		return a, store, sess.ID()
 	}
-	exists := func(t *testing.T, store *adapters.ImpersonationInMemoryStore, id string) bool {
+	exists := func(t *testing.T, store *identitytest.ImpersonationMemoryStore, id string) bool {
 		t.Helper()
 		_, err := store.GetByID(t.Context(), id)
 		return err == nil

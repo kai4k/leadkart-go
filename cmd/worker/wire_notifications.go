@@ -70,5 +70,8 @@ func wireNotifications(deps hostDeps) moduleWiring {
 	handlers = append(handlers, notificationssubscribers.CrmFollowUpHandlers(
 		notificationssubscribers.NewReminderDueSubscriber(notificationsCreate, activeMembers, bridges.CrmBusinessDay{Policy: ordersadapters.NewPolicyReplicaRepository(pool, tx)}, logger),
 		notificationssubscribers.NewLeadConvertedSubscriber(notificationsCreate, bridges.NewLeadConvertedRecipients(tx, reminderTree), logger))...)
+	// Staff two-step sign-in: a second-factor reset and a recovery code used tell the person.
+	handlers = append(handlers, notificationssubscribers.MfaNoticesHandlers(
+		notificationssubscribers.NewMfaNoticesSubscriber(notificationsCreate, logger))...)
 	return moduleWiring{handlers: handlers}
 }

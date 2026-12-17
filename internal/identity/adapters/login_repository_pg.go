@@ -188,6 +188,7 @@ func (r *LoginRepository) GetSessionGuard(ctx context.Context, id person.ID) (Se
 		if len(rows) == 0 {
 			return person.ErrNotFound
 		}
+		out.SecondFactor = rows[0].HoldsSecondFactor
 		for _, row := range rows {
 			if !row.SessionID.Valid {
 				continue

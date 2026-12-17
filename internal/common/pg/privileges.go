@@ -31,6 +31,7 @@ var privilegeRevokingMigrations = []string{
 	"20261215000002_purchase_credit_applications_kept.sql", "20261217010002_orders_receipts_and_credit_applications_kept.sql",
 	"20261217010007_orders_token_answers.sql", "20261217010011_dispatch_order_records_kept.sql",
 	"20261217010013_orders_receipt_order_effects_kept.sql",
+	"20261220020004_identity_impersonation_sessions_kept.sql", "20261220020006_identity_mfa_kept.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -102,6 +103,15 @@ func TablePrivilegeExceptions() map[string][]string {
 		"inventory.stock_requests": {"SELECT", "INSERT"},
 		// An application of credit is never rewritten or deleted: an undo is a reversal row (ADR 0071, apply credit).
 		"purchase.credit_applications": {"SELECT", "INSERT"},
+		// An impersonation session is ended, never deleted (production lane Task 12).
+		"identity.impersonation_sessions": {"SELECT", "INSERT", "UPDATE"},
+		// A second factor is revoked and a recovery code spent or replaced, never deleted (production lane Task 13).
+		"identity.mfa_factors":        {"SELECT", "INSERT", "UPDATE"},
+		"identity.mfa_recovery_codes": {"SELECT", "INSERT", "UPDATE"},
+		// A sign-in challenge is spent, never deleted (review sec2 M-1, M-8).
+		"identity.mfa_challenges": {"SELECT", "INSERT", "UPDATE"},
+		// A person's MFA budget is spent, never deleted (round 2 item 2).
+		"identity.mfa_attempt_budgets": {"SELECT", "INSERT", "UPDATE"},
 		// A receipt is cancelled, never deleted; an application of customer credit, an advance refund and an order's cancel
 		// settlement are never rewritten or deleted (ADR 0071, apply credit).
 		"orders.receipts":                 {"SELECT", "INSERT", "UPDATE"},

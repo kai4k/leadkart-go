@@ -104,6 +104,8 @@ var pageKinds = map[string]string{
 	"email_changed":                  TargetAccount,
 	"email_change_denied":            TargetAccount,
 	"members_added":                  TargetTeam,
+	"mfa_reset":                      TargetAccount,
+	"mfa_recovery_code_used":         TargetAccount,
 }
 
 // TargetOf derives the target from a notification's source type and id; ok is false for a source the

@@ -367,6 +367,9 @@ func (h RefreshHandler) Handle(ctx context.Context, cmd RefreshCommand) (Refresh
 		// is gone with the first token after the password change.
 		MustChangePassword: l.MustChangePassword(),
 		FamilyID:           family.ID().String(),
+		// The session's sign-in factors and its last step-up ride every refresh (production lane).
+		Amr:      jwt.AmrOf(family.MfaAt()),
+		StepUpAt: family.StepUpAt(),
 	})
 	if err != nil {
 		return RefreshResult{}, fmt.Errorf("refresh: issue jwt: %w", err)

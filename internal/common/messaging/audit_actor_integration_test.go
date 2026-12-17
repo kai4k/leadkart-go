@@ -39,7 +39,7 @@ func auditRouter(t *testing.T, pool *pgxpool.Pool, topic string, handlerErr erro
 		Logger:           silentLog(),
 		IdempotencyInbox: messaging.NewIdempotentReceiver(pool),
 		AuditWriter:      audit.NewWriter(pool, silentLog(), time.Now),
-		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now, nil),
 		CloseTimeout:     2 * time.Second,
 		Retry: messaging.RetryConfig{
 			MaxRetries:      1,
@@ -147,7 +147,7 @@ func TestAuditMiddleware_CarriesWhatTheHandlerAnnotated(t *testing.T) {
 		Subscriber: pubsub, Publisher: pubsub, Logger: silentLog(),
 		IdempotencyInbox: messaging.NewIdempotentReceiver(pool),
 		AuditWriter:      audit.NewWriter(pool, silentLog(), time.Now),
-		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now, nil),
 		CloseTimeout:     2 * time.Second,
 		Retry:            messaging.RetryConfig{MaxRetries: 1, InitialInterval: 10 * time.Millisecond, MaxInterval: 50 * time.Millisecond, Multiplier: 2.0},
 	})
@@ -201,7 +201,7 @@ func TestAuditMiddleware_AppendsEveryAttemptsAnnotation(t *testing.T) {
 		Subscriber: pubsub, Publisher: pubsub, Logger: silentLog(),
 		IdempotencyInbox: messaging.NewIdempotentReceiver(pool),
 		AuditWriter:      audit.NewWriter(pool, silentLog(), time.Now),
-		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now, nil),
 		CloseTimeout:     2 * time.Second,
 		Retry:            messaging.RetryConfig{MaxRetries: 2, InitialInterval: 10 * time.Millisecond, MaxInterval: 50 * time.Millisecond, Multiplier: 2.0},
 	})

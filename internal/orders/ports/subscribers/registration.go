@@ -38,7 +38,10 @@ func Handlers(
 		handlers = append(handlers, cqrs.NewEventHandler(HandlerConsignmentCreated, consignmentCreated.Handle))
 	}
 	if consignmentDelivered != nil {
-		handlers = append(handlers, cqrs.NewEventHandler(HandlerConsignmentDelivered, consignmentDelivered.Handle))
+		// Replay-safe: an order already delivered or later (complete, or cancelled after delivery) is a
+		// no-op that writes nothing, and the note re-links only to itself; an order not yet dispatched
+		// still refuses (a real conflict, not a step applied late).
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerConsignmentDelivered, consignmentDelivered.Handle)))
 	}
 	if cancelCompensation != nil {
 		// Replay-safe (re-review N4): the order is cancelled for good, and orders.order_cancel_settlements holds one

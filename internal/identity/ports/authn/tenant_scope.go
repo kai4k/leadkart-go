@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/humantext"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 )
 
@@ -57,6 +58,7 @@ const (
 	errCodeTenantScopeReadOnly     = "tenant_scope_read_only"
 	errCodeTenantNotActive         = "tenant_not_active"
 	errCodeInternal                = "internal_error"
+	errCodeStepUpRequired          = "step_up_required"
 )
 
 // TenantScopeState is what a header-supplied target tenant looks like to the
@@ -93,6 +95,8 @@ type scopeRequest struct {
 	// tableIgnored: the central table says the header does not apply to this
 	// route. It binds only a route that carries no registration marker.
 	tableIgnored bool
+	// stepUp is the step-up window every foreign-company request needs (nil: none asked).
+	stepUp *stepUpWindow
 	// done/effective memoise the decision: nested auth gates call applyScope
 	// again (each re-binds the caller's own tenant), and the second call must
 	// cost no lookup and no log line.
@@ -129,7 +133,7 @@ func TenantScope(lookup TenantLookupFunc, log *slog.Logger, opts ...TenantScopeO
 			// (/tenants/{tenantId}/...) enters a foreign company with no header at all and must
 			// reach the same reason check and access record (review G4 I-1).
 			values := r.Header.Values(TenantScopeHeader)
-			sr := &scopeRequest{values: values, lookup: lookup, log: log, tableIgnored: scopeIgnoredOn(r)}
+			sr := &scopeRequest{values: values, lookup: lookup, log: log, tableIgnored: scopeIgnoredOn(r), stepUp: cfg.stepUp}
 			ctx := context.WithValue(r.Context(), tenantLookupKey{}, lookup)
 			ctx = context.WithValue(ctx, scopeRequestKey{}, sr)
 			if cfg.record == nil {
@@ -181,6 +185,49 @@ type TenantScopeOption func(*tenantScopeConfig)
 type tenantScopeConfig struct {
 	record ScopeAccessRecorder
 	now    func() time.Time
+	stepUp *stepUpWindow
+}
+
+// stepUpWindow is the scope gate of the staff two-step sign-in (spec call 9): an operator who holds
+// a second factor (the token's amr, or a live factor the session guard records: round 2 item 3), or
+// any operator when the mode is required, needs a step-up in the last [mfa.StepUpLastsFor] for every
+// request into another company.
+type stepUpWindow struct {
+	required bool
+	now      func() time.Time
+	holds    SecondFactorHeld
+}
+
+// SecondFactorHeld answers whether the person holds a live second factor, from the session guard the
+// auth gate read for this request (adapters.SecurityStampValidator.HoldsSecondFactor: a cache hit).
+type SecondFactorHeld func(ctx context.Context, personID string) (bool, error)
+
+// refuses reports whether c's last step-up is too old for a request into another company. Outside
+// required, a token whose amr lacks the factor is asked too when the operator holds one (a session
+// signed in before the factor); a guard that cannot answer asks (fail closed).
+func (s *stepUpWindow) refuses(ctx context.Context, c *jwt.Claims) bool {
+	if s == nil {
+		return false
+	}
+	if !s.required && !c.HasSecondFactor() {
+		if held, err := s.holds(ctx, c.Subject); err == nil && !held {
+			return false
+		}
+	}
+	return !mfa.SteppedUpWithin(c.StepUpTime(), s.now(), mfa.StepUpLastsFor)
+}
+
+const stepUpMsg = "a step-up with your second factor is required to act in another company"
+
+// WithStepUpWindow makes [TenantScope] refuse a request into another company (header or path door)
+// with 403 step_up_required when the operator's last step-up is [mfa.StepUpLastsFor] old or more.
+// It asks every operator when required (the staff mode is required), else an operator who holds a
+// second factor: the token's amr says so, or holds does. The operator's own company never asks.
+func WithStepUpWindow(required bool, now func() time.Time, holds SecondFactorHeld) TenantScopeOption {
+	if now == nil || holds == nil {
+		panic("authn: WithStepUpWindow clock and second-factor reader required")
+	}
+	return func(c *tenantScopeConfig) { c.stepUp = &stepUpWindow{required: required, now: now, holds: holds} }
 }
 
 // WithScopeAccessRecorder makes [TenantScope] hand every accepted foreign-company READ to rec, its
@@ -403,6 +450,9 @@ func applyScope(w http.ResponseWriter, r *http.Request, c *jwt.Claims) (*http.Re
 	if !reasonOK {
 		return reject(http.StatusBadRequest, errCodeTenantScopeReason, scopeReasonMsg, id)
 	}
+	if sr.stepUp.refuses(r.Context(), c) {
+		return reject(http.StatusForbidden, errCodeStepUpRequired, stepUpMsg, id)
+	}
 
 	state, err := sr.lookup(r.Context(), id)
 	if err != nil {
@@ -457,6 +507,9 @@ func pathTenantAccess(
 	reason, reasonOK := scopeReason(r)
 	if !reasonOK {
 		return reject(http.StatusBadRequest, errCodeTenantScopeReason, scopeReasonMsg, pathID)
+	}
+	if sr.stepUp.refuses(r.Context(), c) {
+		return reject(http.StatusForbidden, errCodeStepUpRequired, stepUpMsg, pathID)
 	}
 	sr.done = true
 	sr.log.InfoContext(r.Context(), "operator tenant scope",

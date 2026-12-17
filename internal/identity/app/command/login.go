@@ -162,6 +162,9 @@ type LoginHandler struct {
 	// acquire overrides the gate's slot acquisition; nil in production. Tests swap
 	// it (export_test.go) to refuse an attempt before it is registered.
 	acquire func(ctx context.Context) (release func(), err error)
+
+	// mfa is the second factor of the sign-in (production lane Task 14); the zero value asks nobody.
+	mfa MfaSettings
 }
 
 // WithArgonGate returns the handler with every password verification running
@@ -325,6 +328,15 @@ func (h LoginHandler) Handle(ctx context.Context, cmd LoginCommand) (LoginResult
 // session opens the verified login's session, or answers the company choice.
 func (h LoginHandler) session(ctx context.Context, cmd LoginCommand, v verifiedLogin) (LoginResult, error) {
 	usable := usableProven(v.proven)
+	if len(usable) > 0 {
+		enrol, ask, err := h.mfa.asks(ctx, v.person.ID(), v.platform)
+		if err != nil {
+			return LoginResult{}, err
+		}
+		if ask {
+			return LoginResult{}, h.challenge(ctx, cmd, v, usable, enrol)
+		}
+	}
 	if len(usable) > 1 {
 		return LoginResult{}, h.offerChoice(ctx, v, usable)
 	}

@@ -125,6 +125,7 @@ func TestUnmarshalSession_RoundTripsEveryField_AndNormalisesUTC(t *testing.T) {
 		"a fully valid stored reason here",
 		createdAt,
 		expiresAt,
+		true,
 	)
 	if s.ID() != "sess-id-1" {
 		t.Errorf("ID = %q", s.ID())
@@ -149,6 +150,9 @@ func TestUnmarshalSession_RoundTripsEveryField_AndNormalisesUTC(t *testing.T) {
 	}
 	if !s.ExpiresAt().Equal(expiresAt.UTC()) {
 		t.Errorf("ExpiresAt = %v, want %v", s.ExpiresAt(), expiresAt.UTC())
+	}
+	if !s.OperatorIsSuperUser() {
+		t.Error("OperatorIsSuperUser = false, want the stored true")
 	}
 }
 
