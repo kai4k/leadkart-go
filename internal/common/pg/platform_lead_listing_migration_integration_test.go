@@ -118,6 +118,15 @@ func TestMigration_LeadListingCarriesLeadsAndPurchasesOver(t *testing.T) {
 	// only when none is left that the old shape cannot hold does the Down run (the test removes them as its owner)
 	exec(`DELETE FROM platform.lead_purchases WHERE state <> 'confirmed'`)
 	if err := goose.DownToContext(ctx, db, dir, leadListingMigrationPrev); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	// the Down keeps the confirmed purchase and drops the live-purchase index
+	var left, idx int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM platform.lead_purchases WHERE lead_id = $1`, lead).Scan(&left); err != nil || left != 1 {
+		t.Errorf("confirmed purchases after the down = %d (%v), want the 1 kept", left, err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_indexes WHERE schemaname = 'platform' AND indexname = 'uq_lp_lead_tenant_live'`).Scan(&idx); err != nil || idx != 0 {
+		t.Errorf("uq_lp_lead_tenant_live after the down: %d rows (%v), want it gone", idx, err)
 	}
 	if err := goose.UpToContext(ctx, db, dir, leadListingMigration); err != nil {
 		t.Fatalf("up again: %v", err)

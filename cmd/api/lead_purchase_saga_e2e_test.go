@@ -23,6 +23,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
@@ -525,5 +526,39 @@ func TestE2E_Marketplace_AnOperatorScopedByHeaderReadsThePurchase(t *testing.T) 
 	var dto platformports.PurchaseDto
 	if r.status != http.StatusOK || json.Unmarshal(r.body, &dto) != nil || dto.ID != id {
 		t.Fatalf("scoped read: %d %s, want the company's purchase", r.status, r.body)
+	}
+}
+
+// A Try again on a confirmed purchase publishes the lead to the buyer's CRM again while the CRM link is not recorded; the CRM
+// ingests by purchase id, so the buyer still has one CRM lead for it, and the allowance is not spent again.
+func TestE2E_Marketplace_TryAgainOnAConfirmedPurchaseLeavesOneCRMLead(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	lead := f.verifiedLead(t, op, "Twice Pharmacy")
+	b := f.buyerWithAllowance(t, "twicebuyer", 3)
+	id := createdID(t, f.requestPurchase(t, b, lead))
+	f.waitPurchase(t, b, id, "confirmed")
+	crmLeads := crmadapters.NewCrmLeadRepository(f.Pool, pg.NewTransactor(f.Pool))
+	waitFor(t, "the purchased lead in the buyer's CRM", func() bool {
+		_, err := crmLeads.GetBySourcePurchaseID(t.Context(), tenant.ID(b.TenantID), id)
+		return err == nil
+	})
+
+	f.tryAgain(t, b, id)
+	f.tryAgain(t, b, id)
+	waitFor(t, "the republished events are all handled", func() bool {
+		return len(messagingtest.DrainOutbox(t.Context(), t, f.Pool)) == 0
+	})
+
+	// the CRM holds the one lead of the purchase (the table is unique on it), and no republished delivery was dead-lettered
+	if _, err := crmLeads.GetBySourcePurchaseID(t.Context(), tenant.ID(b.TenantID), id); err != nil {
+		t.Fatalf("the CRM lead of the purchase: %v", err)
+	}
+	if n := messagingtest.DeadLetterCount(t.Context(), t, f.Pool, crmsubscribers.HandlerIngestLeadPurchased); n != 0 {
+		t.Errorf("%d dead letters of the CRM ingest, want none: a lead already there is a no-op", n)
+	}
+	if used := f.walletUsed(t, b); used != 1 {
+		t.Errorf("allowance used = %d, want 1: Try again spends nothing", used)
 	}
 }

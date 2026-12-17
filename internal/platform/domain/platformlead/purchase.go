@@ -37,8 +37,12 @@ type LeadPurchase struct {
 	state          PurchaseState
 	failureCode    string
 	purchasedAt    time.Time
-	confirmedAt    *time.Time
-	failedAt       *time.Time
+	// requestedAt is when the request was last sent: the purchase, or a Try again. The stall clock runs from it.
+	requestedAt time.Time
+	// crmLeadID is the buyer's CRM lead the purchase landed on, empty until the CRM reports it.
+	crmLeadID   string
+	confirmedAt *time.Time
+	failedAt    *time.Time
 }
 
 // PurchaseSnapshot is the persistence form of a purchase.
@@ -53,6 +57,8 @@ type PurchaseSnapshot struct {
 	State          PurchaseState
 	FailureCode    string
 	PurchasedAt    time.Time
+	RequestedAt    time.Time
+	CrmLeadID      string
 	ConfirmedAt    *time.Time
 	FailedAt       *time.Time
 }
@@ -62,7 +68,7 @@ func PurchaseFromDB(s PurchaseSnapshot) *LeadPurchase {
 	return &LeadPurchase{
 		id: s.ID, leadID: s.LeadID, tenantID: s.TenantID, membershipID: s.MembershipID,
 		listPricePaisa: s.ListPricePaisa, pricingMode: s.PricingMode, amountPaisa: s.AmountPaisa,
-		state: s.State, failureCode: s.FailureCode, purchasedAt: s.PurchasedAt, confirmedAt: s.ConfirmedAt, failedAt: s.FailedAt,
+		state: s.State, failureCode: s.FailureCode, purchasedAt: s.PurchasedAt, requestedAt: s.RequestedAt, crmLeadID: s.CrmLeadID, confirmedAt: s.ConfirmedAt, failedAt: s.FailedAt,
 	}
 }
 
@@ -71,7 +77,7 @@ func (p *LeadPurchase) Snapshot() PurchaseSnapshot {
 	return PurchaseSnapshot{
 		ID: p.id, LeadID: p.leadID, TenantID: p.tenantID, MembershipID: p.membershipID,
 		ListPricePaisa: p.listPricePaisa, PricingMode: p.pricingMode, AmountPaisa: p.amountPaisa,
-		State: p.state, FailureCode: p.failureCode, PurchasedAt: p.purchasedAt, ConfirmedAt: p.confirmedAt, FailedAt: p.failedAt,
+		State: p.state, FailureCode: p.failureCode, PurchasedAt: p.purchasedAt, RequestedAt: p.requestedAt, CrmLeadID: p.crmLeadID, ConfirmedAt: p.confirmedAt, FailedAt: p.failedAt,
 	}
 }
 
@@ -170,7 +176,7 @@ func (l *PlatformLead) RequestPurchase(id PurchaseID, tenant TenantID, by unveri
 	}
 	p := &LeadPurchase{
 		id: id, leadID: l.id, tenantID: tenant, membershipID: by,
-		listPricePaisa: l.listing.currentPrice, state: PurchasePending, purchasedAt: now,
+		listPricePaisa: l.listing.currentPrice, state: PurchasePending, purchasedAt: now, requestedAt: now,
 	}
 	l.purchases = append(l.purchases, p)
 	l.newPurchases = append(l.newPurchases, p)
@@ -265,3 +271,25 @@ type PurchaseFailedEvent struct {
 }
 
 func (PurchaseFailedEvent) isPlatformLeadEvent() {}
+
+// RequestedAt is when the request was last sent (the purchase, or its latest Try again).
+func (p *LeadPurchase) RequestedAt() time.Time { return p.requestedAt }
+
+// CRMLeadID is the buyer's CRM lead the purchase landed on (empty: the CRM has not reported it).
+func (p *LeadPurchase) CRMLeadID() string { return p.crmLeadID }
+
+// ResendPurchase restarts a pending purchase's stall clock for a Try again; the request itself is sent again by the
+// caller, with the same id. A purchase that is not the lead's is [ErrPurchaseNotFound], one already settled
+// [ErrPurchaseSettled].
+func (l *PlatformLead) ResendPurchase(id PurchaseID, now time.Time) error {
+	p, ok := l.Purchase(id)
+	if !ok {
+		return ErrPurchaseNotFound
+	}
+	if p.state != PurchasePending {
+		return fmt.Errorf("%w: purchase %s is %s", ErrPurchaseSettled, id, p.state)
+	}
+	p.requestedAt = now
+	l.changedPurchases = append(l.changedPurchases, p)
+	return nil
+}

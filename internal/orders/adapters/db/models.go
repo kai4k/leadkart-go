@@ -1434,6 +1434,7 @@ type PlatformLeadPurchase struct {
 	CrmLinkedExisting     bool
 	ConfirmedAt           pgtype.Timestamptz
 	FailedAt              pgtype.Timestamptz
+	RequestedAt           pgtype.Timestamptz
 }
 
 // Per-tier marketplace config: default sale limit + base price. Readable by all (tier pricing display); writes platform-only. Per ADR 0065.

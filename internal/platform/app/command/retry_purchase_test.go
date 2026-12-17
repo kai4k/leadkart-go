@@ -4,11 +4,13 @@ import (
 	"errors"
 	"github.com/google/go-cmp/cmp"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/integrationevents"
+	"github.com/leadkart/leadkart-go/internal/platform/platformtest"
 )
 
 // A pending purchase whose request never arrived is asked again by its id: the same purchase, the same price, the same
@@ -90,5 +92,62 @@ func TestRetryPurchase_ARepeatedConfirmPublishesTheLeadAgain(t *testing.T) {
 	}
 	if got := len(eventsOf[integrationevents.LeadPurchaseRequestedV1](f)); got != 0 {
 		t.Errorf("%d requests re-sent for a confirmed purchase, want none", got)
+	}
+}
+
+// Try again restarts the stall clock (ADR 0086 section 5): a purchase retried now is not stalled for another stall bound,
+// whenever it was first requested. The purchase's own purchased_at (what My purchases shows) does not move.
+func TestRetryPurchase_RestartsTheStallClock(t *testing.T) {
+	t.Parallel()
+	f := newSaga(t)
+	leadID := seedAvailableLead(t, f.leads)
+	tenant := platformlead.TenantID(ids.NewV7().String())
+	out, err := f.request.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: leadID, TenantID: tenant, MembershipID: buyer()})
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	later := nowFunc().Add(time.Hour)
+	uow := platformtest.NewFakeUnitOfWork(f.accounts, f.leads, f.outbox)
+	retry := command.NewRetryPurchaseHandler(uow, f.leads, f.outbox, func() time.Time { return later })
+
+	if err := retry.Handle(t.Context(), command.RetryPurchaseCommand{PlatformLeadID: leadID, PurchaseID: out.PurchaseID, TenantID: tenant}); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	l, _ := f.leads.GetByID(t.Context(), leadID)
+	p, _ := l.Purchase(out.PurchaseID)
+	if !p.RequestedAt().Equal(later) {
+		t.Errorf("requested at = %v, want the retry's time %v", p.RequestedAt(), later)
+	}
+	if !p.PurchasedAt().Equal(nowFunc()) {
+		t.Errorf("purchased at = %v, want it unchanged at %v", p.PurchasedAt(), nowFunc())
+	}
+}
+
+// A confirmed purchase whose CRM link is recorded needs nothing sent: the retry answers and publishes nothing.
+func TestRetryPurchase_AConfirmedPurchaseLinkedToTheCRMPublishesNothing(t *testing.T) {
+	t.Parallel()
+	f := newSaga(t)
+	leadID := seedAvailableLead(t, f.leads)
+	tenant := platformlead.TenantID(ids.NewV7().String())
+	out, err := f.request.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: leadID, TenantID: tenant, MembershipID: buyer()})
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	if err := f.confirm.Handle(t.Context(), command.ConfirmPurchaseCommand{PlatformLeadID: leadID, PurchaseID: out.PurchaseID, PricingMode: "complimentary"}); err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
+	stored := f.leads.Store[leadID]
+	for i, p := range stored.Purchases() {
+		s := p.Snapshot()
+		s.CrmLeadID = ids.NewV7().String()
+		stored.Purchases()[i] = platformlead.PurchaseFromDB(s)
+	}
+	before := len(f.outbox.Events)
+
+	if err := f.retry.Handle(t.Context(), command.RetryPurchaseCommand{PlatformLeadID: leadID, PurchaseID: out.PurchaseID, TenantID: tenant}); err != nil {
+		t.Fatalf("retry of a linked purchase: %v", err)
+	}
+	if got := len(f.outbox.Events) - before; got != 0 {
+		t.Errorf("%d events published for a purchase already in the CRM, want none", got)
 	}
 }

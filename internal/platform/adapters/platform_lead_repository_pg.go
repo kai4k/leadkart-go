@@ -213,8 +213,12 @@ func purchaseFromRow(p db.ListLeadPurchasesRow) *platformlead.LeadPurchase {
 		State:          platformlead.PurchaseState(p.State),
 		FailureCode:    p.FailureCode,
 		PurchasedAt:    pgconv.TimeFromPg(p.PurchasedAt),
+		RequestedAt:    pgconv.TimeFromPg(p.RequestedAt),
 		ConfirmedAt:    pgconv.TimePtrFromPg(p.ConfirmedAt),
 		FailedAt:       pgconv.TimePtrFromPg(p.FailedAt),
+	}
+	if p.CrmLeadID.Valid {
+		s.CrmLeadID = pgconv.UUIDFromPg(p.CrmLeadID).String()
 	}
 	if p.PricingMode != nil {
 		s.PricingMode = *p.PricingMode
@@ -370,12 +374,13 @@ func writePurchases(ctx context.Context, q *db.Queries, l *platformlead.Platform
 		if s.PricingMode != "" {
 			mode = &s.PricingMode
 		}
-		err = q.SettleLeadPurchase(ctx, db.SettleLeadPurchaseParams{
+		err = q.UpdateLeadPurchase(ctx, db.UpdateLeadPurchaseParams{
 			ID: pgconv.PgUUID(pid), State: string(s.State), PricingMode: mode, AmountPaisa: s.AmountPaisa,
 			FailureCode: s.FailureCode, ConfirmedAt: pgconv.PgTimestampPtr(s.ConfirmedAt), FailedAt: pgconv.PgTimestampPtr(s.FailedAt),
+			RequestedAt: pgconv.PgRequiredTimestamp(s.RequestedAt),
 		})
 		if err != nil {
-			return fmt.Errorf("platform lead repo: settle purchase: %w", err)
+			return fmt.Errorf("platform lead repo: update purchase: %w", err)
 		}
 	}
 	return nil

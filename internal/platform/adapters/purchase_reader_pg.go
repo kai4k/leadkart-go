@@ -52,7 +52,7 @@ func (r *PurchaseReader) GetPurchase(ctx context.Context, tenant platformlead.Te
 			TenantID:       platformlead.TenantID(pgconv.UUIDFromPg(row.TenantID).String()),
 			MembershipID:   unverifiedcontact.MembershipID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 			ListPricePaisa: row.ListPricePaisa, AmountPaisa: row.AmountPaisa, State: platformlead.PurchaseState(row.State),
-			FailureCode: row.FailureCode, PurchasedAt: pgconv.TimeFromPg(row.PurchasedAt),
+			FailureCode: row.FailureCode, PurchasedAt: pgconv.TimeFromPg(row.PurchasedAt), RequestedAt: pgconv.TimeFromPg(row.RequestedAt),
 			ConfirmedAt: pgconv.TimePtrFromPg(row.ConfirmedAt), FailedAt: pgconv.TimePtrFromPg(row.FailedAt),
 		}
 		if row.PricingMode != nil {

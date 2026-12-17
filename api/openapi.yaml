@@ -3926,8 +3926,8 @@ paths:
         Requires `marketplace.leads.purchase`; reads follow `GET /api/v1/marketplace/purchases/{purchaseId}`. Refuses an
         operator scope (`tenant_scope_not_supported`) and an impersonation session (`impersonation_not_allowed`).
         Re-sends the purchase's request by its id, for a purchase that is `stalled` (ADR 0086 section 5). It takes no new
-        slot and is safe to repeat: the company's account answers a purchase once, so nothing is charged twice. On a confirmed purchase it
-        publishes the purchase to the company's CRM again (the CRM ingests by purchase id, so the lead lands once). Answers
+        slot, restarts the stall clock and is safe to repeat: the company's account answers a purchase once, so nothing is charged twice. On a confirmed purchase whose CRM link is not recorded yet it
+        publishes the purchase to the company's CRM again (the CRM ingests by purchase id, so the lead lands once); once the link is recorded it publishes nothing. Answers
         the purchase as the GET does. A failed purchase is 409 `not_pending`.
       parameters:
         - name: purchaseId

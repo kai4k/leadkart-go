@@ -106,7 +106,7 @@ func (h GetPurchaseHandler) Handle(ctx context.Context, q GetPurchaseQuery) (Pur
 		State: string(s.State), PricingMode: s.PricingMode, ListPricePaisa: s.ListPricePaisa,
 		AmountPaisa: s.AmountPaisa, FailureCode: s.FailureCode, PurchasedAt: s.PurchasedAt, ConfirmedAt: s.ConfirmedAt, FailedAt: s.FailedAt,
 		CrmLeadID: rec.CrmLeadID, CrmLinkedExisting: rec.CrmLinkedExisting,
-		Stalled: messaging.SagaStalled(s.State == platformlead.PurchasePending, s.PurchasedAt, h.now()),
+		Stalled: messaging.SagaStalled(s.State == platformlead.PurchasePending, s.RequestedAt, h.now()),
 	}
 	if f := rec.Lead; f != nil {
 		v.Lead = &PurchaseLead{MaskedName: platformlead.MaskName(f.ContactName), City: f.City, District: f.District, State: f.State, Tier: f.Tier}

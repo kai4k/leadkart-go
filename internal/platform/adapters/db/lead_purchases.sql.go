@@ -13,7 +13,7 @@ import (
 
 const getLeadPurchase = `-- name: GetLeadPurchase :one
 SELECT lp.id, lp.lead_id, lp.tenant_id, lp.created_by_membership_id, lp.state, lp.pricing_mode, lp.list_price_paisa,
-       lp.amount_paisa, lp.failure_code, lp.purchased_at, lp.confirmed_at, lp.failed_at, lp.crm_lead_id, lp.crm_linked_existing,
+       lp.amount_paisa, lp.failure_code, lp.purchased_at, lp.requested_at, lp.confirmed_at, lp.failed_at, lp.crm_lead_id, lp.crm_linked_existing,
        pl.contact_name AS lead_contact_name, pl.city AS lead_city, pl.district AS lead_district, pl.state_geo AS lead_state,
        pl.tier AS lead_tier
 FROM   platform.lead_purchases lp
@@ -32,6 +32,7 @@ type GetLeadPurchaseRow struct {
 	AmountPaisa           *int64
 	FailureCode           string
 	PurchasedAt           pgtype.Timestamptz
+	RequestedAt           pgtype.Timestamptz
 	ConfirmedAt           pgtype.Timestamptz
 	FailedAt              pgtype.Timestamptz
 	CrmLeadID             pgtype.UUID
@@ -59,6 +60,7 @@ func (q *Queries) GetLeadPurchase(ctx context.Context, id pgtype.UUID) (GetLeadP
 		&i.AmountPaisa,
 		&i.FailureCode,
 		&i.PurchasedAt,
+		&i.RequestedAt,
 		&i.ConfirmedAt,
 		&i.FailedAt,
 		&i.CrmLeadID,
@@ -95,10 +97,10 @@ func (q *Queries) GetLeadTier(ctx context.Context, code string) (GetLeadTierRow,
 const insertLeadPurchase = `-- name: InsertLeadPurchase :exec
 
 INSERT INTO platform.lead_purchases (
-    id, lead_id, tenant_id, created_by_membership_id, purchased_at, state,
+    id, lead_id, tenant_id, created_by_membership_id, purchased_at, requested_at, state,
     list_price_paisa
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7
+    $1, $2, $3, $4, $5, $5, $6, $7
 )
 `
 
@@ -130,7 +132,7 @@ func (q *Queries) InsertLeadPurchase(ctx context.Context, arg InsertLeadPurchase
 
 const listLeadPurchases = `-- name: ListLeadPurchases :many
 SELECT id, lead_id, tenant_id, created_by_membership_id, state, pricing_mode, list_price_paisa, amount_paisa,
-       failure_code, assign_to_membership_id, confirm_in_crm, purchased_at, confirmed_at, failed_at
+       failure_code, assign_to_membership_id, confirm_in_crm, purchased_at, requested_at, crm_lead_id, confirmed_at, failed_at
 FROM   platform.lead_purchases
 WHERE  lead_id = $1
 ORDER  BY purchased_at ASC, id ASC
@@ -149,6 +151,8 @@ type ListLeadPurchasesRow struct {
 	AssignToMembershipID  pgtype.UUID
 	ConfirmInCrm          bool
 	PurchasedAt           pgtype.Timestamptz
+	RequestedAt           pgtype.Timestamptz
+	CrmLeadID             pgtype.UUID
 	ConfirmedAt           pgtype.Timestamptz
 	FailedAt              pgtype.Timestamptz
 }
@@ -177,6 +181,8 @@ func (q *Queries) ListLeadPurchases(ctx context.Context, leadID pgtype.UUID) ([]
 			&i.AssignToMembershipID,
 			&i.ConfirmInCrm,
 			&i.PurchasedAt,
+			&i.RequestedAt,
+			&i.CrmLeadID,
 			&i.ConfirmedAt,
 			&i.FailedAt,
 		); err != nil {
@@ -190,13 +196,13 @@ func (q *Queries) ListLeadPurchases(ctx context.Context, leadID pgtype.UUID) ([]
 	return items, nil
 }
 
-const settleLeadPurchase = `-- name: SettleLeadPurchase :exec
+const updateLeadPurchase = `-- name: UpdateLeadPurchase :exec
 UPDATE platform.lead_purchases SET
-    state = $2, pricing_mode = $3, amount_paisa = $4, failure_code = $5, confirmed_at = $6, failed_at = $7
+    state = $2, pricing_mode = $3, amount_paisa = $4, failure_code = $5, confirmed_at = $6, failed_at = $7, requested_at = $8
 WHERE id = $1
 `
 
-type SettleLeadPurchaseParams struct {
+type UpdateLeadPurchaseParams struct {
 	ID          pgtype.UUID
 	State       string
 	PricingMode *string
@@ -204,11 +210,13 @@ type SettleLeadPurchaseParams struct {
 	FailureCode string
 	ConfirmedAt pgtype.Timestamptz
 	FailedAt    pgtype.Timestamptz
+	RequestedAt pgtype.Timestamptz
 }
 
-// The account's answer: confirmed (mode and amount) or failed (the code).
-func (q *Queries) SettleLeadPurchase(ctx context.Context, arg SettleLeadPurchaseParams) error {
-	_, err := q.db.Exec(ctx, settleLeadPurchase,
+// A purchase that changed: the account's answer (confirmed with mode and amount, or failed with the code), or a Try again (the
+// request time restarts).
+func (q *Queries) UpdateLeadPurchase(ctx context.Context, arg UpdateLeadPurchaseParams) error {
+	_, err := q.db.Exec(ctx, updateLeadPurchase,
 		arg.ID,
 		arg.State,
 		arg.PricingMode,
@@ -216,6 +224,7 @@ func (q *Queries) SettleLeadPurchase(ctx context.Context, arg SettleLeadPurchase
 		arg.FailureCode,
 		arg.ConfirmedAt,
 		arg.FailedAt,
+		arg.RequestedAt,
 	)
 	return err
 }

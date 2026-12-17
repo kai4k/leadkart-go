@@ -20,10 +20,12 @@ type RetryPurchaseCommand struct {
 	TenantID       platformlead.TenantID
 }
 
-// RetryPurchaseHandler re-sends a pending purchase's request by its id, for a purchase whose request or answer never
-// arrived. It changes nothing on the lead: the company's account answers a purchase once (the ledger is unique on the
-// purchase id, a refusal included), so a request that was in fact answered is a no-op there and nothing is charged
-// twice. The lead is read under its lock so the re-sent request is the purchase as it stands.
+// RetryPurchaseHandler is Try again (ADR 0086 section 5). On a pending purchase it restarts the stall clock and re-sends
+// the request by its id, for a purchase whose request or answer never arrived: the company's account answers a purchase
+// once (the ledger is unique on the purchase id, a refusal included) and repeats its recorded answer, so a purchase
+// already answered is never charged twice. On a confirmed purchase it publishes LeadPurchasedV1 again from the record
+// while the CRM's link is not recorded, and sends nothing once it is. The lead is read under its lock so what is
+// re-sent is the purchase as it stands.
 type RetryPurchaseHandler struct {
 	uow       pg.UnitOfWork
 	leads     platformlead.Repository
@@ -39,8 +41,8 @@ func NewRetryPurchaseHandler(uow pg.UnitOfWork, leads platformlead.Repository, o
 	return RetryPurchaseHandler{uow: uow, leads: leads, outboxEnq: outboxEnq, now: now}
 }
 
-// Handle re-sends the request. A purchase that is not the company's is [platformlead.ErrPurchaseNotFound]; one that is
-// already confirmed or failed is [platformlead.ErrPurchaseSettled].
+// Handle answers the retry. A purchase that is not the company's is [platformlead.ErrPurchaseNotFound]; one that is
+// failed is [platformlead.ErrPurchaseSettled].
 func (h RetryPurchaseHandler) Handle(ctx context.Context, cmd RetryPurchaseCommand) error {
 	now := h.now()
 	return h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
@@ -52,8 +54,12 @@ func (h RetryPurchaseHandler) Handle(ctx context.Context, cmd RetryPurchaseComma
 			}
 			switch p.State() {
 			case platformlead.PurchaseConfirmed:
-				// the lead is the buyer's and the answer was final, but its hop to the buyer's CRM may have been lost: send it
-				// again from the recorded purchase (the CRM ingests by purchase id, so it lands once)
+				// the answer was final; only its hop to the buyer's CRM may have been lost. Once the CRM's link is recorded
+				// there is nothing to send. While it is missing, send the recorded purchase again (the CRM ingests by
+				// purchase id, so it lands once)
+				if p.CRMLeadID() != "" {
+					return false, nil
+				}
 				var amount int64
 				if a := p.AmountPaisa(); a != nil {
 					amount = *a
@@ -75,10 +81,14 @@ func (h RetryPurchaseHandler) Handle(ctx context.Context, cmd RetryPurchaseComma
 				OccurredAtUTC: now.UTC(),
 			}
 			ev = requested
-			return false, nil // nothing to persist: the lead is only read under its lock
+			// the stall clock restarts: the purchase is not stalled again for another stall bound
+			return true, l.ResendPurchase(cmd.PurchaseID, now)
 		})
 		if err != nil {
 			return fmt.Errorf("retry purchase: %w", err)
+		}
+		if ev == nil {
+			return nil
 		}
 		if err := h.outboxEnq.EnqueueInTx(ctx, ev); err != nil {
 			return fmt.Errorf("retry purchase: enqueue request: %w", err)

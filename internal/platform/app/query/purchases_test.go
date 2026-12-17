@@ -28,7 +28,7 @@ func pendingPurchase(requested time.Time) platformlead.PurchaseSnapshot {
 		ID: platformlead.PurchaseID(ids.NewV7().String()), LeadID: platformlead.ID(ids.NewV7().String()),
 		TenantID:     platformlead.TenantID(ids.NewV7().String()),
 		MembershipID: unverifiedcontact.MembershipID(ids.NewV7().String()),
-		State:        platformlead.PurchasePending, ListPricePaisa: 50000, PurchasedAt: requested,
+		State:        platformlead.PurchasePending, ListPricePaisa: 50000, PurchasedAt: requested, RequestedAt: requested,
 	}
 }
 
@@ -109,4 +109,18 @@ type recordReader struct{ r query.PurchaseRecord }
 
 func (r recordReader) GetPurchase(context.Context, platformlead.TenantID, platformlead.PurchaseID) (query.PurchaseRecord, error) {
 	return r.r, nil
+}
+
+// The stall clock runs from the last request, not from the purchase: a purchase tried again just now is not stalled.
+func TestGetPurchase_StalledCountsFromTheLastRequest(t *testing.T) {
+	t.Parallel()
+	requested := time.Date(2026, 12, 17, 6, 0, 0, 0, time.UTC)
+	s := pendingPurchase(requested)
+	now := requested.Add(2 * messaging.SagaStallAfter)
+	s.RequestedAt = now.Add(-time.Second)
+	h := query.NewGetPurchaseHandler(onePurchase{s}, func() time.Time { return now })
+	v, err := h.Handle(t.Context(), query.GetPurchaseQuery{TenantID: s.TenantID, PurchaseID: s.ID})
+	if err != nil || v.Stalled {
+		t.Fatalf("view = %+v err = %v, want a purchase retried a second ago not stalled", v, err)
+	}
 }

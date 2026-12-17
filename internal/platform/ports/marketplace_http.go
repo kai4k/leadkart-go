@@ -236,8 +236,9 @@ func handleGetPurchase(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
-// handleRetryPurchase is "Try again" on a pending purchase (ADR 0086 section 5): it re-sends the purchase's request by its
-// id. It answers the purchase as the GET does. A purchase already settled is a 409; one that is not the caller's is a 404.
+// handleRetryPurchase is "Try again" (ADR 0086 section 5): on a pending purchase it restarts the stall clock and re-sends the request by its
+// id; on a confirmed purchase it re-publishes it to the CRM only while the CRM link is not recorded. It answers the purchase as the GET
+// does. A failed purchase is a 409; one that is not the caller's is a 404.
 func handleRetryPurchase(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tenant, id, only, ok := purchaseReader(w, r)

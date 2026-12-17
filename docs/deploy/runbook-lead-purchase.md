@@ -64,7 +64,7 @@ FROM   platform.lead_account_entries WHERE purchase_id = '<purchase id>';
 purchase's request event by its id. It takes no new slot and charges nothing by itself. The account answers a purchase once:
 if it had already answered, it changes nothing and repeats the recorded answer (so a lost request, a lost charge answer and a
 lost decline answer all heal the same way); if it had not, this is the answer. It is safe to press twice. A purchase already
-failed is `409 not_pending`; on a confirmed purchase it publishes the purchase to the buyer's CRM again (the CRM ingests by purchase id, so the lead lands once). Retry does not restart the stall clock: the purchase reads `stalled` until it settles.
+failed is `409 not_pending`; on a confirmed purchase it publishes the purchase to the buyer's CRM again only while the CRM's link is not recorded (the CRM ingests by purchase id, so the lead lands once); once the link is recorded it answers 200 and sends nothing. A Try again restarts the stall clock: the purchase reads `stalled` again only after another 5 minutes.
 
 ## Dead letters of the confirm and the fail
 
