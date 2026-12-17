@@ -846,3 +846,78 @@ func TestE2E_OrdersTryAgainOfAReceiptCancel(t *testing.T) {
 		t.Fatalf("retry the cancel the order answered: %d %s, want 409 not_pending", r.status, r.body)
 	}
 }
+
+// AC3b part 3: dismissing a failed order step, through the real path. A token receipt is cancelled with "back to quotation"
+// while the order's events are paused; the order is cancelled meanwhile, so when the events run the order refuses the step
+// (order_moved_on): the receipt reads its step failed and the order lists it. Dismissed with a reason, the order stops listing
+// it and the receipt's history still shows the failed step and who dismissed it and why. The same command id again is the
+// first answer replayed and writes nothing; another id finds nothing left to dismiss (409 not_pending).
+func TestE2E_OrdersDismissesAFailedOrderStep(t *testing.T) {
+	f, _ := newE2EChainFixture(t, nil) // the public chain: the command id is replayed there
+	tok := f.registerAndLogin(t, "rctdismiss").AccessToken
+	events := startOrderEventStack(t, f.Pool)
+	orderPath := ordersApprovedOrder(t, f, tok)
+	orderID := orderPath[len("/api/v1/orders/orders/"):]
+	token := payToken(t, f, tok, orderID, 25_000)
+
+	events.pause()
+	if r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+token+"/cancellations", tok,
+		ordersports.CancelReceiptRequest{Reason: "entered twice", Order: "back_to_quotation"}); r.status != http.StatusOK {
+		t.Fatalf("cancel the receipt: %d %s", r.status, r.body)
+	}
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "keep_as_advance"}); r.status != http.StatusOK {
+		t.Fatalf("cancel the order meanwhile: %d %s", r.status, r.body)
+	}
+	events.resume()
+	waitFor(t, "the order refuses the step", func() bool {
+		e := readReceipt(t, f, tok, token).OrderEffect
+		return e != nil && e.Status == "failed"
+	})
+	if got := readReceipt(t, f, tok, token).OrderEffect; got.Reason != "order_moved_on" || got.Dismissal != nil {
+		t.Fatalf("the failed step: %+v, want order_moved_on, not dismissed", got)
+	}
+	if got := readOrder(t, f, tok, orderID).ReceiptEffects; len(got) != 1 || got[0].ReceiptID != token {
+		t.Fatalf("the order lists the failed step: %+v, want the one of %s", got, token)
+	}
+
+	dismiss := receiptsPath + "/" + token + "/effect-dismissals"
+	commandID := uuid.NewString()
+	send := func(id string) httpResp {
+		return f.doWithHeaders(t, http.MethodPost, dismiss, tok, ordersports.DismissOrderEffectRequest{Reason: "The order was cancelled by hand."},
+			map[string]string{"X-Command-Id": id})
+	}
+	first := send(commandID)
+	var dto ordersports.ReceiptDto
+	if first.status != http.StatusOK || json.Unmarshal(first.body, &dto) != nil || dto.OrderEffect == nil || dto.OrderEffect.Dismissal == nil {
+		t.Fatalf("dismiss: %d %s, want 200 with the dismissal", first.status, first.body)
+	}
+	if d := dto.OrderEffect.Dismissal; d.Reason != "The order was cancelled by hand." || d.DismissedByMembership == "" || d.DismissedBySupport {
+		t.Fatalf("the dismissal: %+v, want the reason and the member who dismissed it", d)
+	}
+	if got := readOrder(t, f, tok, orderID).ReceiptEffects; len(got) != 0 {
+		t.Fatalf("the order after the dismissal still lists %+v", got)
+	}
+	if got := readReceipt(t, f, tok, token).OrderEffect; got == nil || got.Status != "failed" || got.Dismissal == nil || got.Dismissal.DismissedAt != dto.OrderEffect.Dismissal.DismissedAt {
+		t.Fatalf("the receipt's history after the dismissal: %+v, want the failed step with its dismissal", got)
+	}
+
+	again := send(commandID)
+	if again.status != http.StatusOK || again.header.Get("X-Idempotent-Replay") != "true" || string(again.body) != string(first.body) {
+		t.Fatalf("the same command id again: %d replay=%q, want the first answer replayed", again.status, again.header.Get("X-Idempotent-Replay"))
+	}
+	tx, err := f.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	var rows int
+	if err := tx.QueryRow(t.Context(), `SELECT set_config('app.is_platform', 'true', true)`).Scan(new(string)); err != nil {
+		t.Fatalf("platform scope: %v", err)
+	}
+	if err := tx.QueryRow(t.Context(), `SELECT count(*) FROM orders.receipt_effect_dismissals WHERE receipt_id = $1`, token).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("dismissals written for the receipt: %d (%v), want 1", rows, err)
+	}
+	if r := send(uuid.NewString()); r.status != http.StatusConflict || errorCode(t, r.body) != "not_pending" {
+		t.Fatalf("dismiss again under another command id: %d %s, want 409 not_pending", r.status, r.body)
+	}
+}
