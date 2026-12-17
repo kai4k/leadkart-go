@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -414,4 +415,36 @@ func TestE2E_Supply_OnlyPlatformStaffReachTheConsole(t *testing.T) {
 func (f platformE2E) mintPlatformTokenNoSupply(t *testing.T) string {
 	t.Helper()
 	return f.id.mintPlatformTokenWith(t, []string{permission.IdentityPermissions.Marketplace.Leads.Browse}, false)
+}
+
+// A lead may carry no product ranges or dosage forms, as a contact may: it is created, called, verified, browsed and bought.
+func TestE2E_Supply_ALeadWithNoRangesVerifiesBrowsesAndSells(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	buyer := f.buyerWithAllowance(t, "norangebuyer", 3)
+
+	for name, mut := range map[string]func(*platformports.CreateUnverifiedContactRequest){
+		"null":  func(r *platformports.CreateUnverifiedContactRequest) { r.ProductRanges, r.DosageForms = nil, nil },
+		"empty": func(r *platformports.CreateUnverifiedContactRequest) { r.ProductRanges, r.DosageForms = []string{}, []string{} },
+	} {
+		req := supplyForm("No Range " + name + " Traders")
+		mut(&req)
+		_, lead := f.verifiedContact(t, op, req)
+
+		r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads/"+lead, buyer.AccessToken, nil)
+		if r.status != http.StatusOK {
+			t.Fatalf("%s: detail of a lead with no ranges = %d %s, want 200", name, r.status, r.body)
+		}
+		var d platformports.MarketplaceLeadDetailDto
+		if err := json.Unmarshal(r.body, &d); err != nil || len(d.ProductRanges) != 0 || len(d.DosageForms) != 0 {
+			t.Errorf("%s: ranges = %v, forms = %v, err = %v, want empty lists", name, d.ProductRanges, d.DosageForms, err)
+		}
+		list := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads?q=pune&page_size=100", buyer.AccessToken, nil)
+		if list.status != http.StatusOK || !strings.Contains(string(list.body), lead) {
+			t.Errorf("%s: browse = %d, want 200 listing the lead %s: %s", name, list.status, lead, list.body)
+		}
+		id := createdID(t, f.requestPurchase(t, buyer, lead))
+		f.waitPurchase(t, buyer, id, "confirmed")
+	}
 }
