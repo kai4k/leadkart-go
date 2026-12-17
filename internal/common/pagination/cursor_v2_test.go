@@ -148,7 +148,7 @@ func TestDecodeFor_RefusesMissingOrForeignValue(t *testing.T) {
 		"num sort holding a time":       {pagination.ValueNum, pagination.Cursor{Key: "k:asc", Num: ptr(int64(1)), SortValue: at, ID: cursorID}},
 		"text sort holding n":           {pagination.ValueText, pagination.Cursor{Key: "k:asc", Num: ptr(int64(1)), ID: cursorID}},
 		"text sort holding n and t":     {pagination.ValueText, pagination.Cursor{Key: "k:asc", Num: ptr(int64(1)), Text: ptr("a"), ID: cursorID}},
-		"text over 512 bytes":           {pagination.ValueText, pagination.Cursor{Key: "k:asc", Text: ptr(strings.Repeat("a", 513)), ID: cursorID}},
+		"text over 1024 bytes":          {pagination.ValueText, pagination.Cursor{Key: "k:asc", Text: ptr(strings.Repeat("a", 1025)), ID: cursorID}},
 		"time sort, no s":               {pagination.ValueTime, pagination.Cursor{Key: "k:asc", ID: cursorID}},
 		"time sort holding t":           {pagination.ValueTime, pagination.Cursor{Key: "k:asc", SortValue: at, Text: ptr("a"), ID: cursorID}},
 		"time+num missing the num":      {pagination.ValueTimeNum, pagination.Cursor{Key: "k:asc", SortValue: at, ID: cursorID}},
@@ -178,10 +178,10 @@ func TestDecodeFor_RefusesMissingOrForeignValue(t *testing.T) {
 			t.Fatalf("DecodeFor(%s): %v, want ErrInvalidCursor", raw, err)
 		}
 	}
-	// Exactly 512 bytes is a stored key's longest, and is taken.
-	ok := pagination.Cursor{Key: "k:asc", Text: ptr(strings.Repeat("a", 512)), ID: cursorID}
+	// Exactly 1024 bytes is the cap, and is taken.
+	ok := pagination.Cursor{Key: "k:asc", Text: ptr(strings.Repeat("a", 1024)), ID: cursorID}
 	if _, err := pagination.DecodeFor(pagination.Encode(ok), ok.Key, pagination.ValueText); err != nil {
-		t.Fatalf("a 512-byte text: %v", err)
+		t.Fatalf("a 1024-byte text: %v", err)
 	}
 }
 
@@ -223,4 +223,26 @@ func cursorsEqual(a, b pagination.Cursor) bool {
 	eqNum := (a.Num == nil) == (b.Num == nil) && (a.Num == nil || *a.Num == *b.Num)
 	eqText := (a.Text == nil) == (b.Text == nil) && (a.Text == nil || *a.Text == *b.Text)
 	return a.V == b.V && a.Key == b.Key && a.SortValue.Equal(b.SortValue) && eqNum && eqText && a.Null == b.Null && a.ID == b.ID
+}
+
+// Review I-3: the longest stored text key is a lead's contact name, 200 characters (CHECK
+// length(contact_name) BETWEEN 2 AND 200), lower-cased into contact_name_key. In Devanagari that is
+// 600 bytes; a page ending on such a lead must hand on a cursor the next request takes, or every row
+// after it is unreachable.
+func TestDecodeFor_RoundTripsTheLongestMultiByteKey(t *testing.T) {
+	t.Parallel()
+	name := strings.Repeat("आ", 200)
+	if len(name) != 600 {
+		t.Fatalf("fixture: %d bytes", len(name))
+	}
+	c := pagination.Cursor{Key: "name:asc", Text: &name, ID: cursorID}
+	got, err := pagination.DecodeFor(pagination.Encode(c), c.Key, pagination.ValueText)
+	if err != nil || got.Text == nil || *got.Text != name {
+		t.Fatalf("a 200-character Devanagari key: %v", err)
+	}
+	// Four bytes a character, the widest UTF-8, still fits: 200 × 4 = 800 bytes.
+	wide := strings.Repeat("𑀅", 200)
+	if _, err := pagination.DecodeFor(pagination.Encode(pagination.Cursor{Key: "name:asc", Text: &wide, ID: cursorID}), "name:asc", pagination.ValueText); err != nil {
+		t.Fatalf("a 200-character key of 4-byte characters (%d bytes): %v", len(wide), err)
+	}
 }

@@ -43,7 +43,7 @@ type Cursor struct {
 	Key       string    `json:"k,omitempty"` // "<key>:<dir>", "" for a list's single fixed order
 	SortValue time.Time `json:"s,omitzero"`  // a time or date value
 	Num       *int64    `json:"n,omitzero"`   // a money, quantity or rank value
-	Text      *string   `json:"t,omitzero"`   // a text key value (at most 512 bytes)
+	Text      *string   `json:"t,omitzero"`   // a text key value (at most 1024 bytes: the longest stored key, 200 characters, is at most 800)
 	Null      bool      `json:"z,omitempty"` // the row has no sort value: the walk is in the null segment
 	ID        string    `json:"i"`
 }
@@ -108,7 +108,7 @@ A list's export route and the reports framework parse through the list's `ListSp
 ## Fitness function
 
 - `TestDecodeRejectsATamperedCursor` (`internal/common/pagination`): a cursor this API did not issue is `ErrInvalidCursor`, never a 500.
-- `TestDecodeFor_RefusesAnotherSortsCursor`, `TestDecodeFor_RefusesAVersionOneCursor`, `TestDecodeFor_RefusesMissingOrForeignValue`, `TestDecodeFor_RoundTripsANullRow`, `TestDecode_KeepsTheNullableTimeRule` (`internal/common/pagination`): cursor v2 refuses another sort's, a pre-v2 and a tampered cursor; a null row is a cursor state only a nullable kind takes.
+- `TestDecodeFor_RefusesAnotherSortsCursor`, `TestDecodeFor_RefusesAVersionOneCursor`, `TestDecodeFor_RefusesMissingOrForeignValue`, `TestDecodeFor_RoundTripsANullRow`, `TestDecode_KeepsTheNullableTimeRule`, `TestDecodeFor_RoundTripsTheLongestMultiByteKey` (`internal/common/pagination`): cursor v2 refuses another sort's, a pre-v2 and a tampered cursor; a null row is a cursor state only a nullable kind takes.
 - `TestParseSort`, `TestParseSortFor`, `TestMulti`, `TestParseDateRange`, `TestParseAmountRange`, `TestFlag`, `TestOwners`, `TestPhoneQuery`, `TestPrefixQuery` (`internal/common/listquery`): the grammar and its exact codes; `TestArch_KernelLeavesArePure` holds `listquery` a kernel leaf.
 - `TestNarrow_OutsideScopeIsDroppedAndEmptyStaysRestricted`, `TestNarrow_PoolOnlyForTheUnassignedReader`, `TestNarrow_OwnerAndTeamAreAUnion`, `TestNarrow_LeaverInTheTreeIsKept` (`internal/common/leadscope`): an owner filter never widens a read; an empty intersection is an empty page.
 - `TestListQueryProblem_AnswersCodeAndDetail`, `TestListQueryProblem_CursorIsInvalidCursor` (`internal/common/httpanswer`): every refusal is answered with its own code; `TestSortGate_FailsOnASeqScanAndOnAnotherIndex` (`internal/common/pgtest`, integration): the per-sort plan gate refuses another index, a Seq Scan, an uncounted Sort and a counted one with no stated bound.

@@ -55,8 +55,12 @@ type Page[T any] struct { // arch-test:bare-any-generic — pure container; T ne
 // pre-launch there is no compatibility shim, the web restarts the list from its first page.
 const CursorVersion uint8 = 2
 
-// maxTextValue is the longest text sort value a cursor may carry: a stored sort key is never longer.
-const maxTextValue = 512
+// maxTextValue is the longest text sort value a cursor may carry, in bytes. The longest stored text key
+// is a lead's contact_name_key, lower(contact_name) of at most 200 characters (its CHECK): at most 800
+// bytes of UTF-8 (4 a character at worst; 600 in Devanagari). 1024 leaves headroom, so a page that
+// ends on the longest name still hands on a cursor the next request takes. A text key sorted by a
+// later list over a longer column raises this with it.
+const maxTextValue = 1024
 
 // Cursor is the typed payload encoded into the opaque base64 token.
 //
@@ -141,7 +145,7 @@ func Encode(c Cursor) string {
 //
 // It refuses, with ErrInvalidCursor (wrapped), a cursor that is not base64 JSON, of another version,
 // issued for another sort, with an id that is not a canonical UUID, missing the value its kind needs,
-// holding a value its kind does not, or holding a text over 512 bytes. A null-segment cursor (Null)
+// holding a value its kind does not, or holding a text over 1024 bytes. A null-segment cursor (Null)
 // holds the id alone, and only a nullable kind takes it; a keyed cursor with no value and no Null is
 // refused (a value stripped from it must not skip the rest of the non-null segment). Under the fixed
 // order (key "") an id alone is the null row, the rule [Decode] keeps. The decoded cursor of a null
