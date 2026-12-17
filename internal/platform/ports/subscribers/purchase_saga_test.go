@@ -18,7 +18,7 @@ func newSagaSubscriber() *subscribers.PurchaseSagaSubscriber {
 	leads := platformtest.NewFakePlatformLeadRepository()
 	accounts := platformtest.NewFakeLeadAccountRepository()
 	outbox := platformtest.NewFakeOutbox()
-	uow := platformtest.NewFakeUnitOfWork(accounts, leads)
+	uow := platformtest.NewFakeUnitOfWork(accounts, leads, outbox)
 	now := func() time.Time { return testNow }
 	return subscribers.NewPurchaseSagaSubscriber(
 		command.NewChargeAccountHandler(uow, accounts, outbox, now),

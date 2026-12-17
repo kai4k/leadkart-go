@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
 
 // PurchaseReader is the pgx/sqlc read model of one purchase ([query.PurchaseReader]). It reads under the company's own
@@ -30,13 +31,14 @@ func NewPurchaseReader(pool *pgxpool.Pool, tx *pg.Transactor) *PurchaseReader {
 
 var _ query.PurchaseReader = (*PurchaseReader)(nil)
 
-// GetPurchase returns the purchase the company holds, or [platformlead.ErrPurchaseNotFound].
-func (r *PurchaseReader) GetPurchase(ctx context.Context, tenant platformlead.TenantID, id platformlead.PurchaseID) (platformlead.PurchaseSnapshot, error) {
+// GetPurchase returns the purchase the company holds, with the lead's facts while the company may still see the lead, or
+// [platformlead.ErrPurchaseNotFound].
+func (r *PurchaseReader) GetPurchase(ctx context.Context, tenant platformlead.TenantID, id platformlead.PurchaseID) (query.PurchaseRecord, error) {
 	pid, err := uuid.Parse(id.String())
 	if err != nil {
-		return platformlead.PurchaseSnapshot{}, platformlead.ErrPurchaseNotFound
+		return query.PurchaseRecord{}, platformlead.ErrPurchaseNotFound
 	}
-	var out platformlead.PurchaseSnapshot
+	var out query.PurchaseRecord
 	err = r.tx.WithinTxPgxTenant(ctx, tenant.String(), func(ctx context.Context, tx pgx.Tx) error {
 		row, err := r.q.WithTx(tx).GetLeadPurchase(ctx, pgconv.PgUUID(pid))
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -45,8 +47,35 @@ func (r *PurchaseReader) GetPurchase(ctx context.Context, tenant platformlead.Te
 		if err != nil {
 			return fmt.Errorf("purchase reader: get: %w", err)
 		}
-		out = purchaseFromRow(db.ListLeadPurchasesRow(row)).Snapshot()
+		s := platformlead.PurchaseSnapshot{
+			ID: platformlead.PurchaseID(pgconv.UUIDFromPg(row.ID).String()), LeadID: platformlead.ID(pgconv.UUIDFromPg(row.LeadID).String()),
+			TenantID:       platformlead.TenantID(pgconv.UUIDFromPg(row.TenantID).String()),
+			MembershipID:   unverifiedcontact.MembershipID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+			ListPricePaisa: row.ListPricePaisa, AmountPaisa: row.AmountPaisa, State: platformlead.PurchaseState(row.State),
+			FailureCode: row.FailureCode, PurchasedAt: pgconv.TimeFromPg(row.PurchasedAt),
+			ConfirmedAt: pgconv.TimePtrFromPg(row.ConfirmedAt), FailedAt: pgconv.TimePtrFromPg(row.FailedAt),
+		}
+		if row.PricingMode != nil {
+			s.PricingMode = *row.PricingMode
+		}
+		out = query.PurchaseRecord{Purchase: s, CrmLinkedExisting: row.CrmLinkedExisting}
+		if row.CrmLeadID.Valid {
+			out.CrmLeadID = pgconv.UUIDFromPg(row.CrmLeadID).String()
+		}
+		if row.LeadContactName != nil {
+			out.Lead = &query.LeadFacts{
+				ContactName: *row.LeadContactName, City: deref(row.LeadCity), District: deref(row.LeadDistrict),
+				State: deref(row.LeadState), Tier: deref(row.LeadTier),
+			}
+		}
 		return nil
 	})
 	return out, err
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

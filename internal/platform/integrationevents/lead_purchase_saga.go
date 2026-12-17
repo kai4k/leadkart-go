@@ -19,7 +19,6 @@ type LeadPurchaseRequestedV1 struct {
 	RequestedByMembershipID string    `json:"requested_by_membership_id"`
 	ListPricePaisa          int64     `json:"list_price_paisa"`
 	AssignToMembershipID    string    `json:"assign_to_membership_id,omitzero"`
-	ConfirmInCrm            bool      `json:"confirm_in_crm,omitzero"`
 	OccurredAtUTC           time.Time `json:"occurred_at_utc"`
 }
 

@@ -127,16 +127,6 @@ func handleRequestPurchase(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidLeadID, "lead_id must be a UUID")
 			return
 		}
-		var assignTo *unverifiedcontact.MembershipID
-		if req.AssignToMembershipID != "" {
-			id, ok := authn.CanonicalID(req.AssignToMembershipID)
-			if !ok {
-				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "assign_to_membership_id must be a UUID")
-				return
-			}
-			m := unverifiedcontact.MembershipID(id)
-			assignTo = &m
-		}
 		c, ok := authn.ClaimsFromContext(r.Context())
 		membershipID, mok := membershipIDFromCtx(r)
 		if !ok || !mok {
@@ -156,7 +146,7 @@ func handleRequestPurchase(log *slog.Logger, a app.Application) http.Handler {
 		}
 		member := unverifiedcontact.MembershipID(membershipID)
 		out, err := a.Commands.RequestPurchase.Handle(r.Context(), command.RequestPurchaseCommand{
-			PlatformLeadID: platformlead.ID(leadID), TenantID: tenant, MembershipID: member, AssignTo: assignTo, ConfirmInCrm: req.ConfirmInCrm,
+			PlatformLeadID: platformlead.ID(leadID), TenantID: tenant, MembershipID: member,
 		})
 		httpanswer.Answer(w, r, httpanswer.Mutation[PurchaseDto]{
 			Log: log, What: "read purchase after request", Status: http.StatusCreated, CreatedID: out.PurchaseID.String(), Err: err, WriteJSON: httpanswer.WriteJSON,
@@ -185,7 +175,7 @@ func mapRequestPurchaseError(w http.ResponseWriter, log *slog.Logger, r *http.Re
 	case errors.Is(err, platformlead.ErrSoldOut):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeLeadSoldOut, "lead has reached its sale limit")
 	case errors.Is(err, platformlead.ErrAlreadyOwned):
-		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeLeadAlreadyPurchased, "company already purchased this lead")
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeAlreadyOwned, "company already purchased this lead")
 	case errors.Is(err, platformlead.ErrPurchasePending):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePurchasePending, "a purchase of this lead is already in progress")
 	default:
@@ -259,7 +249,7 @@ func handleRetryPurchase(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		err = a.Commands.RetryPurchase.Handle(r.Context(), command.RetryPurchaseCommand{
-			PlatformLeadID: platformlead.ID(current.PlatformLeadID), PurchaseID: id, TenantID: tenant,
+			PlatformLeadID: platformlead.ID(current.LeadID), PurchaseID: id, TenantID: tenant,
 		})
 		httpanswer.Answer(w, r, httpanswer.Mutation[PurchaseDto]{
 			Log: log, What: "read purchase after retry", Status: http.StatusOK, Err: err, WriteJSON: httpanswer.WriteJSON,
@@ -285,9 +275,22 @@ func readPurchaseDto(ctx context.Context, a app.Application, tenant platformlead
 	if err != nil {
 		return PurchaseDto{}, err
 	}
-	return PurchaseDto{
-		ID: v.ID, PlatformLeadID: v.PlatformLeadID, State: v.State, PricingMode: v.PricingMode, ListPricePaisa: v.ListPricePaisa,
-		AmountPaisa: v.AmountPaisa, FailureCode: v.FailureCode, AssignToMembershipID: v.AssignTo, ConfirmInCrm: v.ConfirmInCrm,
-		RequestedAt: v.PurchasedAt.UTC(), ConfirmedAt: v.ConfirmedAt, FailedAt: v.FailedAt, Stalled: v.Stalled,
-	}, nil
+	dto := PurchaseDto{
+		ID: v.ID, LeadID: v.LeadID, State: v.State, PricingMode: nullable(v.PricingMode), ListPricePaisa: v.ListPricePaisa,
+		AmountPaisa: v.AmountPaisa, FailureCode: nullable(v.FailureCode), PurchasedAt: v.PurchasedAt.UTC(),
+		ConfirmedAt: v.ConfirmedAt, FailedAt: v.FailedAt, BuyerMembershipID: v.MembershipID,
+		CrmLeadID: nullable(v.CrmLeadID), CrmLinkedExisting: v.CrmLinkedExisting, Stalled: v.Stalled,
+	}
+	if l := v.Lead; l != nil {
+		dto.Lead = &PurchaseLeadDto{MaskedName: l.MaskedName, City: l.City, District: l.District, State: l.State, Tier: l.Tier}
+	}
+	return dto, nil
+}
+
+// nullable is a wire null for an empty string.
+func nullable(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }

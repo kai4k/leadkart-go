@@ -19,8 +19,6 @@ type RequestPurchaseCommand struct {
 	PlatformLeadID platformlead.ID
 	TenantID       platformlead.TenantID
 	MembershipID   unverifiedcontact.MembershipID
-	AssignTo       *unverifiedcontact.MembershipID
-	ConfirmInCrm   bool
 }
 
 // RequestPurchaseResult is the new, pending purchase.
@@ -54,7 +52,7 @@ func (h RequestPurchaseHandler) Handle(ctx context.Context, cmd RequestPurchaseC
 	id := h.newPurchaseID()
 	now := h.now()
 	err := h.leads.UpdateByID(ctx, cmd.PlatformLeadID, func(l *platformlead.PlatformLead) (bool, error) {
-		return true, l.RequestPurchase(id, cmd.TenantID, cmd.MembershipID, cmd.AssignTo, cmd.ConfirmInCrm, now)
+		return true, l.RequestPurchase(id, cmd.TenantID, cmd.MembershipID, now)
 	})
 	switch {
 	case errors.Is(err, platformlead.ErrNotFound):

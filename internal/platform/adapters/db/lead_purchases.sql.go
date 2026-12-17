@@ -12,10 +12,13 @@ import (
 )
 
 const getLeadPurchase = `-- name: GetLeadPurchase :one
-SELECT id, lead_id, tenant_id, created_by_membership_id, state, pricing_mode, list_price_paisa, amount_paisa,
-       failure_code, assign_to_membership_id, confirm_in_crm, purchased_at, confirmed_at, failed_at
-FROM   platform.lead_purchases
-WHERE  id = $1
+SELECT lp.id, lp.lead_id, lp.tenant_id, lp.created_by_membership_id, lp.state, lp.pricing_mode, lp.list_price_paisa,
+       lp.amount_paisa, lp.failure_code, lp.purchased_at, lp.confirmed_at, lp.failed_at, lp.crm_lead_id, lp.crm_linked_existing,
+       pl.contact_name AS lead_contact_name, pl.city AS lead_city, pl.district AS lead_district, pl.state_geo AS lead_state,
+       pl.tier AS lead_tier
+FROM   platform.lead_purchases lp
+LEFT   JOIN platform.platform_leads pl ON pl.id = lp.lead_id
+WHERE  lp.id = $1
 `
 
 type GetLeadPurchaseRow struct {
@@ -28,14 +31,20 @@ type GetLeadPurchaseRow struct {
 	ListPricePaisa        int64
 	AmountPaisa           *int64
 	FailureCode           string
-	AssignToMembershipID  pgtype.UUID
-	ConfirmInCrm          bool
 	PurchasedAt           pgtype.Timestamptz
 	ConfirmedAt           pgtype.Timestamptz
 	FailedAt              pgtype.Timestamptz
+	CrmLeadID             pgtype.UUID
+	CrmLinkedExisting     bool
+	LeadContactName       *string
+	LeadCity              *string
+	LeadDistrict          *string
+	LeadState             *string
+	LeadTier              *string
 }
 
-// One purchase by id, read in a company's scope: RLS shows a company its own purchase rows and no other's.
+// One purchase by id with the lead's public facts, read in a company's scope: RLS shows a company its own purchase rows and
+// no other's, and the lead row only while it may see it (a failed purchase releases the lead, so its facts are then NULL).
 func (q *Queries) GetLeadPurchase(ctx context.Context, id pgtype.UUID) (GetLeadPurchaseRow, error) {
 	row := q.db.QueryRow(ctx, getLeadPurchase, id)
 	var i GetLeadPurchaseRow
@@ -49,11 +58,16 @@ func (q *Queries) GetLeadPurchase(ctx context.Context, id pgtype.UUID) (GetLeadP
 		&i.ListPricePaisa,
 		&i.AmountPaisa,
 		&i.FailureCode,
-		&i.AssignToMembershipID,
-		&i.ConfirmInCrm,
 		&i.PurchasedAt,
 		&i.ConfirmedAt,
 		&i.FailedAt,
+		&i.CrmLeadID,
+		&i.CrmLinkedExisting,
+		&i.LeadContactName,
+		&i.LeadCity,
+		&i.LeadDistrict,
+		&i.LeadState,
+		&i.LeadTier,
 	)
 	return i, err
 }
@@ -82,9 +96,9 @@ const insertLeadPurchase = `-- name: InsertLeadPurchase :exec
 
 INSERT INTO platform.lead_purchases (
     id, lead_id, tenant_id, created_by_membership_id, purchased_at, state,
-    list_price_paisa, assign_to_membership_id, confirm_in_crm
+    list_price_paisa
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9
+    $1, $2, $3, $4, $5, $6, $7
 )
 `
 
@@ -96,8 +110,6 @@ type InsertLeadPurchaseParams struct {
 	PurchasedAt           pgtype.Timestamptz
 	State                 string
 	ListPricePaisa        int64
-	AssignToMembershipID  pgtype.UUID
-	ConfirmInCrm          bool
 }
 
 // Platform module — marketplace purchase + tier queries. Per ADR 0065 and the purchase saga (ADR 0086).
@@ -112,8 +124,6 @@ func (q *Queries) InsertLeadPurchase(ctx context.Context, arg InsertLeadPurchase
 		arg.PurchasedAt,
 		arg.State,
 		arg.ListPricePaisa,
-		arg.AssignToMembershipID,
-		arg.ConfirmInCrm,
 	)
 	return err
 }

@@ -11,7 +11,7 @@ Each module is `internal/<module>/{domain,app,ports,adapters}` with its own Post
 |---|---|---|---|---|
 | Identity | `identity` | tenant, person, membership, role, rolehierarchy, refreshtoken, permissionrequest, impersonation, emailchange, preference, passwordpolicy, login | 58 | login phantom purge |
 | Company settings | `companysettings` | commercesettings (versioned commerce policy, GST rates, schedule classes), bankaccount | 2 | policy republish |
-| Platform | `platform` | unverifiedcontact, verificationcall, platformlead, leadcredit, leadform | 5 | — |
+| Platform | `platform` | unverifiedcontact, verificationcall, platformlead, leadaccount, leadform | 5 | — |
 | CRM | `crm` | crmlead, calllog, reminder, assignmenthistory | 13 | mature-lead scan, custody refresh |
 | Orders | `orders` | quotation, order, invoice, creditnote, payment, cheque, depositslip, receivable, openingreceivable, customeraccount, approval, writeoff, targetplan, dispatchrequest, receipt, creditapplication, advancerefund, cancelsettlement, receipteffect, tokenanswer | 37 | receivable scan |
 | Inventory | `inventory` | product, batch, stockmovement, stockrequest, receiving | 19 | expiry and reorder scans |
@@ -34,7 +34,7 @@ The company's versioned commerce policy (`commercepolicy` registry: expiry, fulf
 
 ## Platform (`internal/platform`)
 
-The lead marketplace side run by platform staff: unverified contacts, verification calls, verified platform leads, lead tiers, lead credits and purchases, lead forms. `lead_purchased.v1` hands a bought lead to the company's CRM. Tables: `unverified_contacts`, `verification_calls`, `platform_leads`, `lead_tiers`, `lead_credits`, `lead_purchases`.
+The lead marketplace side run by platform staff: unverified contacts, verification calls, verified platform leads, lead tiers, lead accounts (entitlement and ledger) and purchases, lead forms. `lead_purchased.v1` hands a bought lead to the company's CRM. Tables: `unverified_contacts`, `verification_calls`, `platform_leads`, `lead_tiers`, `lead_accounts`, `lead_account_entries`, `lead_purchases`.
 
 ## CRM (`internal/crm`)
 

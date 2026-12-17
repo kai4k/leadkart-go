@@ -244,3 +244,22 @@ func TestAnswer_AMalformedPurchaseIsAnErrorNotADecline(t *testing.T) {
 		t.Error("nothing is recorded for a malformed request")
 	}
 }
+
+// A worker whose clock reads earlier than the last charge (two workers, a skew) never starts the business day again:
+// the day moves forward only, so the cap of the later day still counts.
+func TestCharge_TheBusinessDayOnlyMovesForward(t *testing.T) {
+	t.Parallel()
+	a := newAccount(t)
+	complimentary(t, a, nil, nil, intp(1))
+	later := time.Date(2026, 12, 17, 18, 40, 0, 0, time.UTC) // the 18th, IST
+	earlier := later.Add(-time.Hour)                         // still the 17th, IST
+	if _, err := charge(t, a, later); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := charge(t, a, earlier); !errors.Is(err, leadaccount.ErrDailyCapReached) {
+		t.Fatalf("a clock behind the recorded day = %v, want daily_cap_reached", err)
+	}
+	if !a.UsedOn().Equal(leadaccount.BusinessDay(later)) {
+		t.Errorf("used_on went back to %v", a.UsedOn())
+	}
+}

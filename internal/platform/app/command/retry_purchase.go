@@ -71,11 +71,8 @@ func (h RetryPurchaseHandler) Handle(ctx context.Context, cmd RetryPurchaseComma
 			}
 			requested := integrationevents.LeadPurchaseRequestedV1{
 				PurchaseID: p.ID().String(), TenantIDClaim: tenant, PlatformLeadID: l.ID().String(),
-				RequestedByMembershipID: p.MembershipID().String(), ListPricePaisa: p.ListPricePaisa(), ConfirmInCrm: p.ConfirmInCrm(),
+				RequestedByMembershipID: p.MembershipID().String(), ListPricePaisa: p.ListPricePaisa(),
 				OccurredAtUTC: now.UTC(),
-			}
-			if a := p.AssignTo(); a != nil {
-				requested.AssignToMembershipID = a.String()
 			}
 			ev = requested
 			return false, nil // nothing to persist: the lead is only read under its lock

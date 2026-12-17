@@ -51,10 +51,12 @@ func (h ChargeAccountHandler) Handle(ctx context.Context, cmd ChargeAccountComma
 	if err != nil {
 		return fmt.Errorf("charge account: tenant id: %w", err)
 	}
-	now := h.now()
+	var now time.Time
 	return h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 		var answer leadaccount.Answer
 		err := h.accounts.UpdateByID(ctx, leadaccount.TenantID(cmd.TenantID.String()), func(a *leadaccount.LeadAccount) (bool, error) {
+			// The clock is read inside the account lock, so the charge time follows the lock order, not the arrival order.
+			now = h.now()
 			var err error
 			answer, err = a.Answer(cmd.PurchaseID.String(), cmd.ListPricePaisa, now)
 			return err == nil, err

@@ -213,7 +213,7 @@ tags:
   - name: email-change-requests
     description: A member's request to change their sign-in email, decided by an admin or LeadKart staff (ADR 0078; no email is sent)
   - name: Platform
-    description: Platform bounded context (ADR 0059) — verification pipeline, marketplace, lead credits
+    description: Platform bounded context (ADR 0059) — verification pipeline, marketplace, lead accounts
   - name: Marketplace
     description: Company-side lead marketplace — browse, buy, wallet (tenant plane; design call 3)
   - name: inventory
@@ -3319,7 +3319,7 @@ paths:
         strictly outranks the requester (an Administrator may approve any requestable permission
         without holding it, user lifecycle (create, update, deactivate, reactivate, unlock) included, except
         role management and approval, changing a user's permissions, tenant settings, marketplace purchase, recording
-        payments, payment and invoice access, tenant-wide visibility (read-all, users, roles, tenants, lead credits)
+        payments, payment and invoice access, tenant-wide visibility (read-all, users, roles, tenants, lead accounts)
         and the right to request elevation, which the Administrator must hold); or a super user / exempt operator
         acting in ANOTHER tenant (in the platform tenant an operator follows rank like anyone else).
         Never an impersonation session and never the requester. The approved grant ends no later than the
@@ -3687,7 +3687,7 @@ paths:
 
   # ============================================================================
   # Platform bounded context (ADR 0059) — Slice 1
-  # Verification pipeline + marketplace + lead credits.
+  # Verification pipeline + marketplace + lead accounts.
   # ============================================================================
 
   /api/v1/platform/unverified-contacts:
@@ -3884,7 +3884,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeNotSupported' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "Lead sold out, already bought or a purchase of it is pending, or the company may not buy now (error: lead_sold_out, lead_already_purchased, purchase_pending, allowance_exhausted, daily_cap_reached, entitlement_ended, paid_mode_unavailable)"
+          description: "Lead sold out, already bought or a purchase of it is pending, or the company may not buy now (error: lead_sold_out, already_owned, purchase_pending, allowance_exhausted, daily_cap_reached, entitlement_ended, paid_mode_unavailable)"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -14586,25 +14586,36 @@ components:
       required: [lead_id]
       properties:
         lead_id:                  { type: string, format: uuid, description: The lead to buy. The price is computed server-side. }
-        assign_to_membership_id:  { type: string, format: uuid, description: Who in the company the lead is assigned to once confirmed. }
-        confirm_in_crm:           { type: boolean, description: Whether the lead lands confirmed in the company's CRM. }
+
+    PurchaseLeadDto:
+      type: object
+      required: [masked_name, city, district, state, tier]
+      description: The lead of a purchase as its buyer sees it. The whole object is null once the buyer can no longer see the lead (a failed purchase released it).
+      properties:
+        masked_name: { type: string }
+        city:        { type: string }
+        district:    { type: string }
+        state:       { type: string }
+        tier:        { type: string }
 
     PurchaseDto:
       type: object
-      required: [id, platform_lead_id, state, list_price_paisa, amount_paisa, confirm_in_crm, requested_at, confirmed_at, failed_at, stalled]
+      required: [id, lead_id, state, pricing_mode, list_price_paisa, amount_paisa, failure_code, purchased_at, confirmed_at, failed_at, buyer_membership_id, crm_lead_id, crm_linked_existing, lead, stalled]
       properties:
         id:                       { type: string, format: uuid, description: 'Also the correlation id carried on the purchase events.' }
-        platform_lead_id:         { type: string, format: uuid }
+        lead_id:                  { type: string, format: uuid }
         state:                    { type: string, enum: [pending, confirmed, failed] }
-        pricing_mode:             { type: string, enum: [paid, complimentary, allowance], description: Present once the account charged the purchase. }
+        pricing_mode:             { type: string, enum: [paid, complimentary], nullable: true, description: Null until the account charged the purchase. }
         list_price_paisa:         { type: integer, format: int64, description: The price at the moment of the request. }
         amount_paisa:             { type: integer, format: int64, nullable: true, description: "Null until charged; 0 under a free allowance." }
-        failure_code:             { type: string, description: "Why a failed purchase was refused: the account's code, for example allowance_exhausted." }
-        assign_to_membership_id:  { type: string, format: uuid }
-        confirm_in_crm:           { type: boolean }
-        requested_at:             { type: string, format: date-time }
+        failure_code:             { type: string, nullable: true, description: "Why a failed purchase was refused: the account's code, for example allowance_exhausted." }
+        purchased_at:             { type: string, format: date-time, description: When the purchase was requested. }
         confirmed_at:             { type: string, format: date-time, nullable: true }
         failed_at:                { type: string, format: date-time, nullable: true }
+        buyer_membership_id:      { type: string, format: uuid }
+        crm_lead_id:              { type: string, format: uuid, nullable: true, description: Null until the CRM reports the lead landed. }
+        crm_linked_existing:      { type: boolean, description: True when the CRM linked the purchase to a lead the company already had. }
+        lead:                     { allOf: [{ $ref: '#/components/schemas/PurchaseLeadDto' }], nullable: true }
         stalled:                  { type: boolean, description: Derived on read; true when the purchase has been pending past the stall window (see the lead purchase runbook). }
 
     LeadWalletResponse:

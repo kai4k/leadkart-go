@@ -15,7 +15,7 @@ const (
 	ErrCodeContactAlreadyTerminal    = "contact_already_terminal"
 	ErrCodeLeadNotFound              = "lead_not_found"
 	ErrCodeLeadSoldOut               = "lead_sold_out"
-	ErrCodeLeadAlreadyPurchased      = "lead_already_purchased"
+	ErrCodeAlreadyOwned              = "already_owned"
 	ErrCodePurchasePending           = "purchase_pending"
 	ErrCodePurchaseNotFound          = "purchase_not_found"
 	ErrCodeNotPending                = "not_pending"

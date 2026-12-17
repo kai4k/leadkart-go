@@ -95,13 +95,13 @@ func TestPlatformLeadRepository_PurchaseSagaRoundTrip(t *testing.T) {
 	pid := platformlead.PurchaseID(ids.NewV7().String())
 	now := nowUTC()
 	if err := f.update(func(l *platformlead.PlatformLead) error {
-		return l.RequestPurchase(pid, tenant, member, nil, true, now)
+		return l.RequestPurchase(pid, tenant, member, now)
 	}); err != nil {
 		t.Fatalf("request: %v", err)
 	}
 	if err := f.update(func(l *platformlead.PlatformLead) error {
 		p, _ := l.Purchase(pid)
-		if p.State() != platformlead.PurchasePending || l.PurchaseCount() != 1 || !p.ConfirmInCrm() {
+		if p.State() != platformlead.PurchasePending || l.PurchaseCount() != 1 {
 			t.Errorf("hydrated pending purchase = %+v, count %d", p.Snapshot(), l.PurchaseCount())
 		}
 		_, err := l.FailPurchase(pid, "allowance_exhausted", now)
@@ -119,7 +119,7 @@ func TestPlatformLeadRepository_PurchaseSagaRoundTrip(t *testing.T) {
 		if p.State() != platformlead.PurchaseFailed || p.FailureCode() != "allowance_exhausted" {
 			t.Errorf("hydrated failed purchase = %+v", p.Snapshot())
 		}
-		return l.RequestPurchase(platformlead.PurchaseID(ids.NewV7().String()), tenant, member, nil, false, now)
+		return l.RequestPurchase(platformlead.PurchaseID(ids.NewV7().String()), tenant, member, now)
 	}); err != nil {
 		t.Fatalf("request after a failed purchase: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestRLS_UnlistedLeadInvisibleToNonOwner(t *testing.T) {
 		t.Fatal("a listed lead with a slot left must be visible to a company")
 	}
 	if err := f.update(func(l *platformlead.PlatformLead) error {
-		if err := l.RequestPurchase(pid, owner, unverifiedcontact.MembershipID(ids.NewV7().String()), nil, false, now); err != nil {
+		if err := l.RequestPurchase(pid, owner, unverifiedcontact.MembershipID(ids.NewV7().String()), now); err != nil {
 			return err
 		}
 		if _, err := l.ConfirmPurchase(pid, "complimentary", 0, now); err != nil {
@@ -165,7 +165,7 @@ func TestRLS_SoldOutLeadVisibleToItsBuyer(t *testing.T) {
 		if err := l.ChangeTier(platformlead.TierPremium, 1, 200000, now); err != nil {
 			return err
 		}
-		if err := l.RequestPurchase(pid, buyer, unverifiedcontact.MembershipID(ids.NewV7().String()), nil, false, now); err != nil {
+		if err := l.RequestPurchase(pid, buyer, unverifiedcontact.MembershipID(ids.NewV7().String()), now); err != nil {
 			return err
 		}
 		_, err := l.ConfirmPurchase(pid, "paid", 200000, now)
@@ -185,7 +185,7 @@ func TestRLS_SoldOutLeadVisibleToItsBuyer(t *testing.T) {
 		if err := l.ChangeTier(platformlead.TierPremium, 2, 200000, now); err != nil {
 			return err
 		}
-		return l.RequestPurchase(pid2, other, unverifiedcontact.MembershipID(ids.NewV7().String()), nil, false, now)
+		return l.RequestPurchase(pid2, other, unverifiedcontact.MembershipID(ids.NewV7().String()), now)
 	}); err != nil {
 		t.Fatal(err)
 	}

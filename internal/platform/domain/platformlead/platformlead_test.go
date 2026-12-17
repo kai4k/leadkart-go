@@ -101,7 +101,7 @@ func TestPublish_RefusesWhatIsNotAListing(t *testing.T) {
 func TestRequestPurchase_HoldsASlot(t *testing.T) {
 	t.Parallel()
 	l := newLead(t)
-	if err := l.RequestPurchase(purchaseP1, tenantA, memberA, nil, false, now); err != nil {
+	if err := l.RequestPurchase(purchaseP1, tenantA, memberA, now); err != nil {
 		t.Fatalf("request: %v", err)
 	}
 	if l.PurchaseCount() != 1 {
@@ -129,16 +129,16 @@ func TestRequestPurchase_HoldsASlot(t *testing.T) {
 func TestRequestPurchase_RefusesPendingAndOwned(t *testing.T) {
 	t.Parallel()
 	l := newLead(t)
-	if err := l.RequestPurchase(purchaseP1, tenantA, memberA, nil, false, now); err != nil {
+	if err := l.RequestPurchase(purchaseP1, tenantA, memberA, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.RequestPurchase(purchaseP2, tenantA, memberA, nil, false, now); !errors.Is(err, platformlead.ErrPurchasePending) {
+	if err := l.RequestPurchase(purchaseP2, tenantA, memberA, now); !errors.Is(err, platformlead.ErrPurchasePending) {
 		t.Errorf("second request while pending: %v, want ErrPurchasePending", err)
 	}
 	if _, err := l.ConfirmPurchase(purchaseP1, "complimentary", 0, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.RequestPurchase(purchaseP2, tenantA, memberA, nil, false, now); !errors.Is(err, platformlead.ErrAlreadyOwned) {
+	if err := l.RequestPurchase(purchaseP2, tenantA, memberA, now); !errors.Is(err, platformlead.ErrAlreadyOwned) {
 		t.Errorf("request after confirm: %v, want ErrAlreadyOwned", err)
 	}
 	if l.PurchaseCount() != 1 {
@@ -151,13 +151,13 @@ func TestRequestPurchase_SoldOutCountsPendingSlots(t *testing.T) {
 	p := platformleadtest.Publish()
 	p.SaleLimit = 1
 	l, _ := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, p, now)
-	if err := l.RequestPurchase(purchaseP1, tenantA, memberA, nil, false, now); err != nil {
+	if err := l.RequestPurchase(purchaseP1, tenantA, memberA, now); err != nil {
 		t.Fatal(err)
 	}
 	if l.IsAvailable() {
 		t.Error("a lead whose last slot is pending must not be available")
 	}
-	if err := l.RequestPurchase(purchaseP2, tenantB, memberB, nil, false, now); !errors.Is(err, platformlead.ErrSoldOut) {
+	if err := l.RequestPurchase(purchaseP2, tenantB, memberB, now); !errors.Is(err, platformlead.ErrSoldOut) {
 		t.Errorf("request on a sold out lead: %v, want ErrSoldOut", err)
 	}
 }
@@ -168,7 +168,7 @@ func TestRequestPurchase_UnlistedIsRefused(t *testing.T) {
 	if err := l.Unlist("duplicate of another lead", now); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.RequestPurchase(purchaseP1, tenantA, memberA, nil, false, now); !errors.Is(err, platformlead.ErrUnlisted) {
+	if err := l.RequestPurchase(purchaseP1, tenantA, memberA, now); !errors.Is(err, platformlead.ErrUnlisted) {
 		t.Errorf("request on an unlisted lead: %v, want ErrUnlisted", err)
 	}
 }
@@ -176,7 +176,7 @@ func TestRequestPurchase_UnlistedIsRefused(t *testing.T) {
 func TestFailPurchase_ReleasesTheSlot(t *testing.T) {
 	t.Parallel()
 	l := newLead(t)
-	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, nil, false, now))
+	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, now))
 	changed, err := l.FailPurchase(purchaseP1, "allowance_exhausted", now)
 	if err != nil || !changed {
 		t.Fatalf("fail: changed=%v err=%v", changed, err)
@@ -185,7 +185,7 @@ func TestFailPurchase_ReleasesTheSlot(t *testing.T) {
 		t.Errorf("count %d price %d, want 0 and 50000 (slot and price back)", l.PurchaseCount(), l.CurrentPricePaisa())
 	}
 	// A failed purchase does not block the company's next request.
-	if err := l.RequestPurchase(purchaseP2, tenantA, memberA, nil, false, now); err != nil {
+	if err := l.RequestPurchase(purchaseP2, tenantA, memberA, now); err != nil {
 		t.Errorf("request after a failed purchase: %v", err)
 	}
 }
@@ -193,8 +193,8 @@ func TestFailPurchase_ReleasesTheSlot(t *testing.T) {
 func TestConfirmAndFail_RepeatIsANoOpOppositeIsAnError(t *testing.T) {
 	t.Parallel()
 	l := newLead(t)
-	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, nil, false, now))
-	mustDo(t, l.RequestPurchase(purchaseP2, tenantB, memberB, nil, false, now))
+	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, now))
+	mustDo(t, l.RequestPurchase(purchaseP2, tenantB, memberB, now))
 	if c, err := l.ConfirmPurchase(purchaseP1, "paid", 100, now); err != nil || !c {
 		t.Fatalf("confirm: %v %v", c, err)
 	}
@@ -221,8 +221,8 @@ func TestConfirmAndFail_RepeatIsANoOpOppositeIsAnError(t *testing.T) {
 func TestChangeTier_RefusesLimitBelowBuyers(t *testing.T) {
 	t.Parallel()
 	l := newLead(t)
-	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, nil, false, now))
-	mustDo(t, l.RequestPurchase(purchaseP2, tenantB, memberB, nil, false, now))
+	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, now))
+	mustDo(t, l.RequestPurchase(purchaseP2, tenantB, memberB, now))
 	if err := l.ChangeTier(platformlead.TierPremium, 1, 200000, now); !errors.Is(err, platformlead.ErrLimitBelowBuyers) {
 		t.Errorf("limit below the slots held: %v, want ErrLimitBelowBuyers", err)
 	}
@@ -266,7 +266,7 @@ func TestCurrentPrice_FollowsPurchaseCountAndOverride(t *testing.T) {
 	if l.CurrentPricePaisa() != 80000 {
 		t.Errorf("price = %d, want the override 80000", l.CurrentPricePaisa())
 	}
-	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, nil, false, now))
+	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, now))
 	if l.CurrentPricePaisa() != 76000 {
 		t.Errorf("price = %d, want 76000 (override less 5%%)", l.CurrentPricePaisa())
 	}
@@ -291,7 +291,7 @@ func TestSearchTokensAndOrderValueRank(t *testing.T) {
 func TestUnmarshalFromDB_RoundTrip(t *testing.T) {
 	t.Parallel()
 	l := newLead(t)
-	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, nil, false, now))
+	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, now))
 	snap := platformlead.Snapshot{
 		ID: leadID, SourceContactID: contactID, Form: sampleForm(t), Tier: platformlead.TierPriority,
 		Listing: l.Listing(), Purchases: l.Purchases(), VerifiedAt: now, VerifiedByMembershipID: agentID, CreatedAt: now,

@@ -19,7 +19,7 @@ func TestRetryPurchase_ResendsThePendingRequestByItsID(t *testing.T) {
 	leadID := seedAvailableLead(t, f.leads)
 	tenant := platformlead.TenantID(ids.NewV7().String())
 	member := buyer()
-	out, err := f.request.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: leadID, TenantID: tenant, MembershipID: member, ConfirmInCrm: true})
+	out, err := f.request.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: leadID, TenantID: tenant, MembershipID: member})
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
@@ -28,7 +28,7 @@ func TestRetryPurchase_ResendsThePendingRequestByItsID(t *testing.T) {
 		t.Fatalf("retry: %v", err)
 	}
 	sent := eventsOf[integrationevents.LeadPurchaseRequestedV1](f)
-	if len(sent) != 1 || sent[0].PurchaseID != out.PurchaseID.String() || sent[0].RequestedByMembershipID != member.String() || !sent[0].ConfirmInCrm {
+	if len(sent) != 1 || sent[0].PurchaseID != out.PurchaseID.String() || sent[0].RequestedByMembershipID != member.String() {
 		t.Fatalf("re-sent requests = %+v, want one for the same purchase, buyer and flags", sent)
 	}
 	l, _ := f.leads.GetByID(t.Context(), leadID)

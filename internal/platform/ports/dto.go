@@ -116,29 +116,39 @@ type BrowseMarketplaceResponse struct {
 // RequestPurchaseBody is the purchase request: the lead to buy and what the buyer wants done with it once it is theirs.
 // The price is the lead's (ADR 0065 dynamic pricing); the client proposes no amount.
 type RequestPurchaseBody struct {
-	LeadID               string `json:"lead_id"`
-	AssignToMembershipID string `json:"assign_to_membership_id,omitzero"`
-	ConfirmInCrm         bool   `json:"confirm_in_crm,omitzero"`
+	LeadID string `json:"lead_id"`
+}
+
+// PurchaseLeadDto is the lead of a purchase as its buyer sees it: the name masked, the place, the tier. It is null once the
+// buyer can no longer see the lead (a failed purchase released it).
+type PurchaseLeadDto struct {
+	MaskedName string `json:"masked_name"`
+	City       string `json:"city"`
+	District   string `json:"district"`
+	State      string `json:"state"`
+	Tier       string `json:"tier"`
 }
 
 // PurchaseDto is a purchase as its buyer reads it (the purchase saga, ADR 0086). state is pending, confirmed or
-// failed; amount_paisa is null until the account charged it (0 under a free allowance); failure_code says why a failed
-// purchase was refused (the account's code, for example allowance_exhausted); stalled is derived on read: pending for
-// at least the stall bound.
+// failed; pricing_mode and amount_paisa are null until the account charged it (the amount is 0 under a free allowance);
+// failure_code says why a failed purchase was refused (the account's code, for example allowance_exhausted); crm_lead_id
+// is null until the CRM reports the lead landed; stalled is derived on read: pending for at least the stall bound.
 type PurchaseDto struct {
-	ID                   string     `json:"id"`
-	PlatformLeadID       string     `json:"platform_lead_id"`
-	State                string     `json:"state"`
-	PricingMode          string     `json:"pricing_mode,omitzero"`
-	ListPricePaisa       int64      `json:"list_price_paisa"`
-	AmountPaisa          *int64     `json:"amount_paisa"`
-	FailureCode          string     `json:"failure_code,omitzero"`
-	AssignToMembershipID string     `json:"assign_to_membership_id,omitzero"`
-	ConfirmInCrm         bool       `json:"confirm_in_crm"`
-	RequestedAt          time.Time  `json:"requested_at"`
-	ConfirmedAt          *time.Time `json:"confirmed_at"`
-	FailedAt             *time.Time `json:"failed_at"`
-	Stalled              bool       `json:"stalled"`
+	ID                string           `json:"id"`
+	LeadID            string           `json:"lead_id"`
+	State             string           `json:"state"`
+	PricingMode       *string          `json:"pricing_mode"`
+	ListPricePaisa    int64            `json:"list_price_paisa"`
+	AmountPaisa       *int64           `json:"amount_paisa"`
+	FailureCode       *string          `json:"failure_code"`
+	PurchasedAt       time.Time        `json:"purchased_at"`
+	ConfirmedAt       *time.Time       `json:"confirmed_at"`
+	FailedAt          *time.Time       `json:"failed_at"`
+	BuyerMembershipID string           `json:"buyer_membership_id"`
+	CrmLeadID         *string          `json:"crm_lead_id"`
+	CrmLinkedExisting bool             `json:"crm_linked_existing"`
+	Lead              *PurchaseLeadDto `json:"lead"`
+	Stalled           bool             `json:"stalled"`
 }
 
 // ----- Lead wallet ----------------------------------------------------------

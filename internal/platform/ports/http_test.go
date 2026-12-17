@@ -113,7 +113,7 @@ func buildApp(t *testing.T) (app.Application, *platformtest.FakeUnverifiedContac
 	accounts := platformtest.NewFakeLeadAccountRepository()
 	outbox := platformtest.NewFakeOutbox()
 	calls := platformtest.NewFakeVerificationCallRepository()
-	uow := platformtest.NewFakeUnitOfWork(accounts, leads)
+	uow := platformtest.NewFakeUnitOfWork(accounts, leads, outbox)
 	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
 
 	return app.Application{
@@ -236,7 +236,7 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 	accounts := platformtest.NewFakeLeadAccountRepository()
 	outbox := platformtest.NewFakeOutbox()
 	calls := platformtest.NewFakeVerificationCallRepository()
-	uow := platformtest.NewFakeUnitOfWork(accounts, leads)
+	uow := platformtest.NewFakeUnitOfWork(accounts, leads, outbox)
 	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
 
 	// Seed a lead and credit balance for the caller's tenant.
@@ -286,8 +286,8 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 	if out.ID == "" {
 		t.Error("purchase id missing")
 	}
-	if out.PlatformLeadID != leadID.String() {
-		t.Errorf("PlatformLeadID=%q want %q", out.PlatformLeadID, leadID)
+	if out.LeadID != leadID.String() {
+		t.Errorf("LeadID=%q want %q", out.LeadID, leadID)
 	}
 	// The request answers the purchase as the GET does: pending until the saga settles it.
 	if out.State != "pending" {
@@ -308,7 +308,7 @@ func TestHandleVerify_AlreadyTerminal_409(t *testing.T) {
 	accounts := platformtest.NewFakeLeadAccountRepository()
 	outbox := platformtest.NewFakeOutbox()
 	calls := platformtest.NewFakeVerificationCallRepository()
-	uow := platformtest.NewFakeUnitOfWork(accounts, leads)
+	uow := platformtest.NewFakeUnitOfWork(accounts, leads, outbox)
 	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
 
 	form, err := buildSampleForm(t)
@@ -368,16 +368,16 @@ type leadPurchaseReader struct {
 	lead  platformlead.ID
 }
 
-func (r leadPurchaseReader) GetPurchase(ctx context.Context, tenant platformlead.TenantID, id platformlead.PurchaseID) (platformlead.PurchaseSnapshot, error) {
+func (r leadPurchaseReader) GetPurchase(ctx context.Context, tenant platformlead.TenantID, id platformlead.PurchaseID) (query.PurchaseRecord, error) {
 	l, err := r.leads.GetByID(ctx, r.lead)
 	if err != nil {
-		return platformlead.PurchaseSnapshot{}, err
+		return query.PurchaseRecord{}, err
 	}
 	p, ok := l.Purchase(id)
 	if !ok || p.TenantID() != tenant {
-		return platformlead.PurchaseSnapshot{}, platformlead.ErrPurchaseNotFound
+		return query.PurchaseRecord{}, platformlead.ErrPurchaseNotFound
 	}
-	return p.Snapshot(), nil
+	return query.PurchaseRecord{Purchase: p.Snapshot()}, nil
 }
 
 // A company with no lead account (its registration event was lost) is refused as one with no allowance and paid mode off,

@@ -127,8 +127,5 @@ func purchasedEvent(l *platformlead.PlatformLead, p *platformlead.LeadPurchase, 
 		PurchasedByMembershipID: p.MembershipID().String(), AmountPaisa: amountPaisa, Tier: l.Tier().String(),
 		PricingMode: mode, ListPricePaisa: p.ListPricePaisa(), LeadSnapshot: integrationevents.SnapshotFromForm(l.Form()),
 	}
-	if a := p.AssignTo(); a != nil {
-		ev.AssignToMembershipID = a.String()
-	}
 	return ev, nil
 }

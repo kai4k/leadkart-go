@@ -192,6 +192,10 @@ func (a *LeadAccount) Charge(purchaseID string, listPricePaisa int64, now time.T
 		return Charge{}, fmt.Errorf("%w: list price must not be negative", ErrInvalid)
 	}
 	today := BusinessDay(now)
+	// The business day only moves forward: a clock behind the recorded day (a worker skew) counts on that day.
+	if last := dateOf(a.usedOn); last.After(today) {
+		today = last
+	}
 	usedToday := 0
 	if dateOf(a.usedOn).Equal(today) {
 		usedToday = a.usedToday

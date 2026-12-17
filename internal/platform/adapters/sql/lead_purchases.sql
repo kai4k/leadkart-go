@@ -5,9 +5,9 @@
 -- company and lead (the partial unique index uq_lp_lead_tenant_live); a failed one does not count.
 INSERT INTO platform.lead_purchases (
     id, lead_id, tenant_id, created_by_membership_id, purchased_at, state,
-    list_price_paisa, assign_to_membership_id, confirm_in_crm
+    list_price_paisa
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9
+    $1, $2, $3, $4, $5, $6, $7
 );
 
 -- name: SettleLeadPurchase :exec
@@ -32,8 +32,12 @@ FROM   platform.lead_tiers
 WHERE  code = $1;
 
 -- name: GetLeadPurchase :one
--- One purchase by id, read in a company's scope: RLS shows a company its own purchase rows and no other's.
-SELECT id, lead_id, tenant_id, created_by_membership_id, state, pricing_mode, list_price_paisa, amount_paisa,
-       failure_code, assign_to_membership_id, confirm_in_crm, purchased_at, confirmed_at, failed_at
-FROM   platform.lead_purchases
-WHERE  id = $1;
+-- One purchase by id with the lead's public facts, read in a company's scope: RLS shows a company its own purchase rows and
+-- no other's, and the lead row only while it may see it (a failed purchase releases the lead, so its facts are then NULL).
+SELECT lp.id, lp.lead_id, lp.tenant_id, lp.created_by_membership_id, lp.state, lp.pricing_mode, lp.list_price_paisa,
+       lp.amount_paisa, lp.failure_code, lp.purchased_at, lp.confirmed_at, lp.failed_at, lp.crm_lead_id, lp.crm_linked_existing,
+       pl.contact_name AS lead_contact_name, pl.city AS lead_city, pl.district AS lead_district, pl.state_geo AS lead_state,
+       pl.tier AS lead_tier
+FROM   platform.lead_purchases lp
+LEFT   JOIN platform.platform_leads pl ON pl.id = lp.lead_id
+WHERE  lp.id = $1;

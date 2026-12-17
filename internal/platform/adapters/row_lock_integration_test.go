@@ -41,7 +41,7 @@ func TestPlatformLeadRepository_UpdateByIDLocksTheLastSlot(t *testing.T) {
 	}
 	request := func(l *platformlead.PlatformLead) error {
 		return l.RequestPurchase(platformlead.PurchaseID(ids.NewV7().String()), platformlead.TenantID(ids.NewV7().String()),
-			unverifiedcontact.MembershipID(ids.NewV7().String()), nil, false, now)
+			unverifiedcontact.MembershipID(ids.NewV7().String()), now)
 	}
 
 	firstIn, release := make(chan struct{}), make(chan struct{})

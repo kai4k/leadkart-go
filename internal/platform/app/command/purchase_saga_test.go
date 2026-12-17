@@ -1,8 +1,10 @@
 package command_test
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/platform/app/command"
@@ -30,7 +32,7 @@ func newSaga(t *testing.T) sagaFixture {
 	leads := platformtest.NewFakePlatformLeadRepository()
 	accounts := platformtest.NewFakeLeadAccountRepository()
 	outbox := platformtest.NewFakeOutbox()
-	uow := platformtest.NewFakeUnitOfWork(accounts, leads)
+	uow := platformtest.NewFakeUnitOfWork(accounts, leads, outbox)
 	return sagaFixture{
 		leads: leads, accounts: accounts, outbox: outbox,
 		request: command.NewRequestPurchaseHandler(leads, nowFunc, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
@@ -226,8 +228,7 @@ func TestConfirmPurchase_EnqueuesLeadPurchasedOnceAndReplayIsANoOp(t *testing.T)
 	leadID := seedAvailableLead(t, f.leads)
 	tenant := platformlead.TenantID(ids.NewV7().String())
 	member := buyer()
-	assign := buyer()
-	out, err := f.request.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: leadID, TenantID: tenant, MembershipID: member, AssignTo: &assign})
+	out, err := f.request.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: leadID, TenantID: tenant, MembershipID: member})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +244,7 @@ func TestConfirmPurchase_EnqueuesLeadPurchasedOnceAndReplayIsANoOp(t *testing.T)
 	}
 	e := got[0]
 	if e.PurchaseID != out.PurchaseID.String() || e.PricingMode != "complimentary" || e.Tier != "standard" || e.ListPricePaisa != 50000 ||
-		e.AssignToMembershipID != assign.String() || e.PurchasedByMembershipID != member.String() || e.LeadSnapshot.ContactName != "Test Pharma" {
+		e.PurchasedByMembershipID != member.String() || e.LeadSnapshot.ContactName != "Test Pharma" {
 		t.Errorf("LeadPurchasedV1 = %+v", e)
 	}
 }
@@ -335,4 +336,77 @@ func TestPurchaseSaga_DeclineReleasesTheSlot(t *testing.T) {
 	if p.State() != platformlead.PurchaseFailed || p.FailureCode() != "allowance_exhausted" || l.PurchaseCount() != 0 {
 		t.Errorf("purchase %+v count %d, want failed with the code and the slot back", p.Snapshot(), l.PurchaseCount())
 	}
+}
+
+// A charge whose answer cannot be queued is rolled back with it: no ledger entry stays behind to hide the lost answer
+// (the ledger is unique on the purchase, so a stray entry would repeat an answer nobody sent).
+func TestChargeAccount_AnAnswerThatCannotBeQueuedLeavesNoEntry(t *testing.T) {
+	t.Parallel()
+	f := newSaga(t)
+	tenant := platformlead.TenantID(ids.NewV7().String())
+	seedAllowance(t, f.accounts, tenant, intp(5))
+	leadID := seedAvailableLead(t, f.leads)
+	p := platformlead.PurchaseID(ids.NewV7().String())
+	uow := platformtest.NewFakeUnitOfWork(f.accounts, f.leads, f.outbox)
+	h := command.NewChargeAccountHandler(uow, f.accounts, failingOutbox{}, nowFunc)
+
+	if err := h.Handle(t.Context(), f.chargeCmd(leadID, tenant, p)); err == nil {
+		t.Fatal("charge with a failing outbox answered nil")
+	}
+	a, _ := f.accounts.GetByTenant(t.Context(), leadaccount.TenantID(tenant.String()))
+	if a.AllowanceUsed() != 0 || len(f.accounts.Entries) != 0 {
+		t.Errorf("allowance used %d, entries %d; want 0 and 0 (rolled back with the answer)", a.AllowanceUsed(), len(f.accounts.Entries))
+	}
+	if err := f.charge.Handle(t.Context(), f.chargeCmd(leadID, tenant, p)); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(eventsOf[integrationevents.LeadPurchaseChargedV1](f)); got != 1 {
+		t.Errorf("charged events after the retry = %d, want 1", got)
+	}
+}
+
+type failingOutbox struct{}
+
+func (failingOutbox) EnqueueInTx(context.Context, ...integrationevents.Event) error {
+	return errors.New("outbox down")
+}
+
+// The clock is read inside the account lock: a worker that waited for the lock stamps the answer after the one that held it.
+func TestChargeAccount_ReadsTheClockInsideTheAccountLock(t *testing.T) {
+	t.Parallel()
+	f := newSaga(t)
+	tenant := platformlead.TenantID(ids.NewV7().String())
+	seedAllowance(t, f.accounts, tenant, intp(5))
+	leadID := seedAvailableLead(t, f.leads)
+	var calls int
+	var inside bool
+	spy := spyAccounts{FakeLeadAccountRepository: f.accounts, inside: &inside}
+	uow := platformtest.NewFakeUnitOfWork(f.accounts, f.leads, f.outbox)
+	h := command.NewChargeAccountHandler(uow, spy, f.outbox, func() time.Time {
+		calls++
+		if !inside {
+			t.Error("the clock was read outside the account lock")
+		}
+		return nowFunc()
+	})
+	if err := h.Handle(t.Context(), f.chargeCmd(leadID, tenant, platformlead.PurchaseID(ids.NewV7().String()))); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Errorf("clock reads = %d, want 1", calls)
+	}
+}
+
+// spyAccounts marks the span of UpdateByID's callback, the fake's stand-in for the row lock.
+type spyAccounts struct {
+	*platformtest.FakeLeadAccountRepository
+	inside *bool
+}
+
+func (s spyAccounts) UpdateByID(ctx context.Context, id leadaccount.TenantID, fn func(*leadaccount.LeadAccount) (bool, error)) error {
+	return s.FakeLeadAccountRepository.UpdateByID(ctx, id, func(a *leadaccount.LeadAccount) (bool, error) {
+		*s.inside = true
+		defer func() { *s.inside = false }()
+		return fn(a)
+	})
 }

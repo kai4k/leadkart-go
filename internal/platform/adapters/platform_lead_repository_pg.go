@@ -208,7 +208,6 @@ func purchaseFromRow(p db.ListLeadPurchasesRow) *platformlead.LeadPurchase {
 		LeadID:         platformlead.ID(pgconv.UUIDFromPg(p.LeadID).String()),
 		TenantID:       platformlead.TenantID(pgconv.UUIDFromPg(p.TenantID).String()),
 		MembershipID:   unverifiedcontact.MembershipID(pgconv.UUIDFromPg(p.CreatedByMembershipID).String()),
-		ConfirmInCrm:   p.ConfirmInCrm,
 		ListPricePaisa: p.ListPricePaisa,
 		AmountPaisa:    p.AmountPaisa,
 		State:          platformlead.PurchaseState(p.State),
@@ -219,10 +218,6 @@ func purchaseFromRow(p db.ListLeadPurchasesRow) *platformlead.LeadPurchase {
 	}
 	if p.PricingMode != nil {
 		s.PricingMode = *p.PricingMode
-	}
-	if p.AssignToMembershipID.Valid {
-		m := unverifiedcontact.MembershipID(pgconv.UUIDFromPg(p.AssignToMembershipID).String())
-		s.AssignTo = &m
 	}
 	return platformlead.PurchaseFromDB(s)
 }
@@ -353,18 +348,10 @@ func writePurchases(ctx context.Context, q *db.Queries, l *platformlead.Platform
 		if err != nil {
 			return err
 		}
-		var assign pgtype.UUID
-		if s.AssignTo != nil {
-			a, err := uuid.Parse(s.AssignTo.String())
-			if err != nil {
-				return fmt.Errorf("platform lead repo: parse assign to: %w", err)
-			}
-			assign = pgconv.PgUUID(a)
-		}
 		err = q.InsertLeadPurchase(ctx, db.InsertLeadPurchaseParams{
 			ID: pgconv.PgUUID(pid), LeadID: pgconv.PgUUID(leadID), TenantID: pgconv.PgUUID(tenantID),
 			CreatedByMembershipID: pgconv.PgUUID(membershipID), PurchasedAt: pgconv.PgRequiredTimestamp(s.PurchasedAt),
-			State: string(platformlead.PurchasePending), ListPricePaisa: s.ListPricePaisa, AssignToMembershipID: assign, ConfirmInCrm: s.ConfirmInCrm,
+			State: string(platformlead.PurchasePending), ListPricePaisa: s.ListPricePaisa,
 		})
 		if err != nil {
 			if isUniqueViolation(err) {

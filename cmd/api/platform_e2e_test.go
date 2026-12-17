@@ -287,7 +287,7 @@ func TestE2E_Platform_FullFlow_CreateVerifyBrowsePurchase(t *testing.T) {
 	if err := json.Unmarshal(purchaseResp.body, &purchase); err != nil {
 		t.Fatalf("decode purchase: %v", err)
 	}
-	if purchase.State != "pending" || purchase.PlatformLeadID != verified.PlatformLeadID {
+	if purchase.State != "pending" || purchase.LeadID != verified.PlatformLeadID {
 		t.Errorf("purchase = %+v, want pending on the lead", purchase)
 	}
 	f.waitPurchase(t, buyer, purchase.ID, "confirmed")

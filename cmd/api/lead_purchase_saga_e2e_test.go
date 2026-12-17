@@ -24,11 +24,17 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
+	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	platformadapters "github.com/leadkart/leadkart-go/internal/platform/adapters"
 	platformcommand "github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+	"github.com/leadkart/leadkart-go/internal/platform/integrationevents"
 	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
 	platformsubscribers "github.com/leadkart/leadkart-go/internal/platform/ports/subscribers"
 )
@@ -81,8 +87,12 @@ func startLeadPurchaseSteps(t *testing.T, pool *pgxpool.Pool, steps ...string) {
 		platformcommand.NewChargeAccountHandler(tx, accounts, outbox, time.Now),
 		platformcommand.NewConfirmPurchaseHandler(tx, leads, outbox, time.Now),
 		platformcommand.NewFailPurchaseHandler(leads, time.Now))
+	crmLeads := crmadapters.NewCrmLeadRepository(pool, tx)
+	ingest := crmsubscribers.NewPurchasedLeadIngestor(crmcommand.NewIngestPurchasedLeadHandler(crmLeads, time.Now,
+		func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }))
 	var handlers []cqrs.EventHandler
-	for _, h := range platformsubscribers.Handlers(nil, nil, saga) {
+	all := append(platformsubscribers.Handlers(nil, nil, saga), crmsubscribers.Handlers(ingest, nil, nil)...)
+	for _, h := range all {
 		if len(steps) == 0 || slices.Contains(steps, h.HandlerName()) {
 			handlers = append(handlers, h)
 		}
@@ -165,7 +175,7 @@ func TestE2E_Marketplace_BuyFreeEndToEnd(t *testing.T) {
 
 	id := createdID(t, f.requestPurchase(t, b, lead))
 	dto := f.waitPurchase(t, b, id, "confirmed")
-	if dto.AmountPaisa == nil || *dto.AmountPaisa != 0 || dto.PricingMode != "complimentary" || dto.Stalled {
+	if dto.AmountPaisa == nil || *dto.AmountPaisa != 0 || dto.PricingMode == nil || *dto.PricingMode != "complimentary" || dto.Stalled {
 		t.Errorf("purchase = %+v, want confirmed at 0 paisa in complimentary mode", dto)
 	}
 	w := f.id.authedJSON(t, http.MethodGet, "/api/v1/lead-wallet", b.AccessToken, nil)
@@ -173,8 +183,14 @@ func TestE2E_Marketplace_BuyFreeEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(w.body, &wallet); err != nil || wallet.AllowanceUsed != 1 {
 		t.Errorf("wallet %s: allowance used %d, want 1 (%v)", w.body, wallet.AllowanceUsed, err)
 	}
-	if r := f.requestPurchase(t, b, lead); r.status != http.StatusConflict || decodeErrorCode(t, r.body) != platformports.ErrCodeLeadAlreadyPurchased {
-		t.Errorf("buying it again: %d %s, want 409 lead_already_purchased", r.status, r.body)
+	// The CRM hop: the purchased lead lands in the buyer's CRM with its name and phone.
+	crmLeads := crmadapters.NewCrmLeadRepository(f.Pool, pg.NewTransactor(f.Pool))
+	waitFor(t, "the purchased lead in the buyer's CRM", func() bool {
+		l, err := crmLeads.GetBySourcePurchaseID(t.Context(), tenant.ID(b.TenantID), id)
+		return err == nil && l.Profile().ContactName == "Saga Pharmacy" && l.Profile().PhoneE164 != ""
+	})
+	if r := f.requestPurchase(t, b, lead); r.status != http.StatusConflict || decodeErrorCode(t, r.body) != platformports.ErrCodeAlreadyOwned {
+		t.Errorf("buying it again: %d %s, want 409 already_owned", r.status, r.body)
 	}
 }
 
@@ -259,8 +275,8 @@ func TestE2E_Marketplace_UnlistedIs404SoldOutIs409(t *testing.T) {
 	id := createdID(t, f.requestPurchase(t, first, soldOut))
 	f.waitPurchase(t, first, id, "confirmed")
 	second := f.buyerWithAllowance(t, "sobuyer2", 5)
-	if r := f.requestPurchase(t, second, soldOut); r.status != http.StatusNotFound && (r.status != http.StatusConflict || decodeErrorCode(t, r.body) != platformports.ErrCodeLeadSoldOut) {
-		t.Errorf("sold out lead: %d %s, want 409 lead_sold_out (or 404 where the lead is hidden)", r.status, r.body)
+	if r := f.requestPurchase(t, second, soldOut); r.status != http.StatusConflict || decodeErrorCode(t, r.body) != platformports.ErrCodeLeadSoldOut {
+		t.Errorf("sold out lead: %d %s, want 409 lead_sold_out", r.status, r.body)
 	}
 }
 
@@ -448,8 +464,8 @@ func TestE2E_Marketplace_LostDeclineAnswerHealsByTryAgain(t *testing.T) {
 	startLeadPurchaseSteps(t, f.Pool, stepFail)
 	f.tryAgain(t, b, lost)
 	dto := f.waitPurchase(t, b, lost, "failed")
-	if dto.FailureCode != "allowance_exhausted" {
-		t.Errorf("failure code %q, want allowance_exhausted", dto.FailureCode)
+	if dto.FailureCode == nil || *dto.FailureCode != "allowance_exhausted" {
+		t.Errorf("failure code %v, want allowance_exhausted", dto.FailureCode)
 	}
 	if used := f.walletUsed(t, b); used != 1 {
 		t.Errorf("allowance used %d, want 1", used)
@@ -458,4 +474,37 @@ func TestE2E_Marketplace_LostDeclineAnswerHealsByTryAgain(t *testing.T) {
 	if r := f.id.authedJSON(t, http.MethodPost, "/api/v1/marketplace/purchases/"+lost+"/retry", b.AccessToken, nil); r.status != http.StatusConflict || decodeErrorCode(t, r.body) != platformports.ErrCodeNotPending {
 		t.Errorf("try again on a failed purchase: %d %s, want 409 not_pending", r.status, r.body)
 	}
+}
+
+// A charge whose answer cannot be queued rolls back with it: no ledger entry and no allowance used stay behind, so Try
+// again charges it afresh (the ledger is unique on the purchase and would otherwise hide the lost answer).
+func TestE2E_Marketplace_AnAnswerThatCannotBeQueuedLeavesNoEntry(t *testing.T) {
+	f := newPlatformE2E(t)
+	b := f.buyerWithAllowance(t, "rollbackbuyer", 3)
+	tx := pg.NewTransactor(f.Pool)
+	accounts := platformadapters.NewLeadAccountRepository(f.Pool, tx)
+	h := platformcommand.NewChargeAccountHandler(tx, accounts, failingOutbox{}, time.Now)
+
+	purchaseID := platformlead.PurchaseID(ids.NewV7().String())
+	err := h.Handle(t.Context(), platformcommand.ChargeAccountCommand{
+		PurchaseID: purchaseID, PlatformLeadID: platformlead.ID(ids.NewV7().String()),
+		TenantID: platformlead.TenantID(b.TenantID), ListPricePaisa: 50000,
+	})
+	if err == nil {
+		t.Fatal("charge with a failing outbox answered nil")
+	}
+	w := f.id.authedJSON(t, http.MethodGet, "/api/v1/lead-wallet", b.AccessToken, nil)
+	var wallet platformports.LeadWalletResponse
+	if json.Unmarshal(w.body, &wallet) != nil || wallet.AllowanceUsed != 0 {
+		t.Errorf("wallet %s: allowance used %d, want 0 (the charge rolled back)", w.body, wallet.AllowanceUsed)
+	}
+	if _, err := accounts.GetEntryByPurchase(t.Context(), leadaccount.TenantID(b.TenantID), purchaseID.String()); !errors.Is(err, leadaccount.ErrEntryNotFound) {
+		t.Errorf("ledger entry after the rollback: %v, want ErrEntryNotFound", err)
+	}
+}
+
+type failingOutbox struct{}
+
+func (failingOutbox) EnqueueInTx(context.Context, ...integrationevents.Event) error {
+	return errors.New("outbox down")
 }

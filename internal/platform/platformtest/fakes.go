@@ -164,8 +164,22 @@ var (
 	_ pg.UnitOfWork     = (*FakeUnitOfWork)(nil)
 	_ TransactionalFake = (*FakeLeadAccountRepository)(nil)
 	_ TransactionalFake = (*FakePlatformLeadRepository)(nil)
+	_ TransactionalFake = (*FakeOutbox)(nil)
 	_ TransactionalFake = (*FakeUnverifiedContactRepository)(nil)
 )
 
 // Pins the query import while fakes ship ahead of the read-model adapter.
 var _ = query.UnverifiedContactView{}
+
+// Snapshot makes the outbox transactional: events enqueued in a unit of work that fails are gone, as the outbox row is
+// rolled back with its transaction.
+func (f *FakeOutbox) Snapshot() func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	kept := append([]integrationevents.Event(nil), f.Events...)
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.Events = kept
+	}
+}

@@ -79,20 +79,19 @@ func (r *FakeRepository) Add(_ context.Context, l *platformlead.PlatformLead) er
 // UpdateByID loads, applies updateFn, and on persist drains events + pending
 // purchases. Returns [platformlead.ErrNotFound] when the row is absent.
 //
-// No deep-copy before updateFn: the caller observes mutations even on
-// (false, nil), matching the pg adapter — both re-check invariants at persist
-// time rather than snapshot-rollback (the FakeUnitOfWork handles tx rollback
-// via Snapshot).
+// The callback works on a copy, stored only when it answers (true, nil): a failed callback keeps no changes, as a
+// rolled-back Postgres statement does; the FakeUnitOfWork rolls the rest of the unit back via Snapshot.
 func (r *FakeRepository) UpdateByID(
 	_ context.Context,
 	id platformlead.ID,
 	updateFn func(*platformlead.PlatformLead) (bool, error),
 ) error {
 
-	l, ok := r.Store[id]
+	stored, ok := r.Store[id]
 	if !ok {
 		return platformlead.ErrNotFound
 	}
+	l := clone(stored)
 	shouldPersist, err := updateFn(l)
 	if err != nil {
 		return err
@@ -100,6 +99,7 @@ func (r *FakeRepository) UpdateByID(
 	if !shouldPersist {
 		return nil
 	}
+	r.Store[id] = l
 	r.Purchases = append(r.Purchases, l.PullNewPurchases()...)
 	l.PullChangedPurchases()
 	r.DrainedEvents = append(r.DrainedEvents, l.PullEvents()...)
@@ -115,7 +115,7 @@ func (r *FakeRepository) GetByID(
 	if !ok {
 		return nil, platformlead.ErrNotFound
 	}
-	return l, nil
+	return clone(l), nil
 }
 
 // ListForMarketplace returns still-available leads (purchase count below the
@@ -148,18 +148,7 @@ func (r *FakeRepository) Snapshot() func() {
 
 	store := make(map[platformlead.ID]*platformlead.PlatformLead, len(r.Store))
 	for k, v := range r.Store {
-		store[k] = platformlead.UnmarshalFromDB(platformlead.Snapshot{
-			ID:                     v.ID(),
-			SourceContactID:        v.SourceContactID(),
-			Form:                   v.Form(),
-			GstVerified:            v.GstVerified(),
-			Tier:                   v.Tier(),
-			Listing:                v.Listing(),
-			Purchases:              copyPurchases(v.Purchases()),
-			VerifiedAt:             v.VerifiedAt(),
-			VerifiedByMembershipID: v.VerifiedByMembershipID(),
-			CreatedAt:              v.CreatedAt(),
-		})
+		store[k] = clone(v)
 	}
 	purchases := make([]*platformlead.LeadPurchase, len(r.Purchases))
 	copy(purchases, r.Purchases)
@@ -199,7 +188,7 @@ func Listing(saleLimit int) platformlead.ListingSnapshot {
 // Buy takes a slot for the company and confirms the purchase at the amount: the interim of the purchase saga for
 // tests that only need a lead with buyers.
 func Buy(l *platformlead.PlatformLead, id string, tenant platformlead.TenantID, by unverifiedcontact.MembershipID, amountPaisa int64, now time.Time) error {
-	if err := l.RequestPurchase(platformlead.PurchaseID(id), tenant, by, nil, false, now); err != nil {
+	if err := l.RequestPurchase(platformlead.PurchaseID(id), tenant, by, now); err != nil {
 		return err
 	}
 	_, err := l.ConfirmPurchase(platformlead.PurchaseID(id), "paid", amountPaisa, now)
@@ -214,4 +203,21 @@ func HasBuyer(l *platformlead.PlatformLead, tenant platformlead.TenantID) bool {
 		}
 	}
 	return false
+}
+
+// clone is a deep copy of a lead, buyer set included: a reader never holds the stored aggregate, and a callback that
+// fails leaves the stored lead as it was (Postgres rolls the statement back).
+func clone(v *platformlead.PlatformLead) *platformlead.PlatformLead {
+	return platformlead.UnmarshalFromDB(platformlead.Snapshot{
+		ID:                     v.ID(),
+		SourceContactID:        v.SourceContactID(),
+		Form:                   v.Form(),
+		GstVerified:            v.GstVerified(),
+		Tier:                   v.Tier(),
+		Listing:                v.Listing(),
+		Purchases:              copyPurchases(v.Purchases()),
+		VerifiedAt:             v.VerifiedAt(),
+		VerifiedByMembershipID: v.VerifiedByMembershipID(),
+		CreatedAt:              v.CreatedAt(),
+	})
 }

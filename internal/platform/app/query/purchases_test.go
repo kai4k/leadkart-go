@@ -3,6 +3,7 @@ package query_test
 import (
 	"context"
 	"errors"
+	"github.com/google/go-cmp/cmp"
 	"testing"
 	"time"
 
@@ -15,11 +16,11 @@ import (
 
 type onePurchase struct{ s platformlead.PurchaseSnapshot }
 
-func (r onePurchase) GetPurchase(_ context.Context, tenant platformlead.TenantID, id platformlead.PurchaseID) (platformlead.PurchaseSnapshot, error) {
+func (r onePurchase) GetPurchase(_ context.Context, tenant platformlead.TenantID, id platformlead.PurchaseID) (query.PurchaseRecord, error) {
 	if r.s.ID != id || r.s.TenantID != tenant {
-		return platformlead.PurchaseSnapshot{}, platformlead.ErrPurchaseNotFound
+		return query.PurchaseRecord{}, platformlead.ErrPurchaseNotFound
 	}
-	return r.s, nil
+	return query.PurchaseRecord{Purchase: r.s}, nil
 }
 
 func pendingPurchase(requested time.Time) platformlead.PurchaseSnapshot {
@@ -80,4 +81,32 @@ func TestGetPurchase_OnlyTheCompanysOwnAndOnlyTheRequestersWithoutReadAll(t *tes
 	if _, err := h.Handle(t.Context(), query.GetPurchaseQuery{TenantID: s.TenantID, PurchaseID: s.ID, OnlyMember: &s.MembershipID}); err != nil {
 		t.Errorf("the requester's own-only read = %v, want the purchase", err)
 	}
+}
+
+func TestGetPurchase_ShowsTheLeadMaskedAndTheCrmLink(t *testing.T) {
+	t.Parallel()
+	s := pendingPurchase(time.Date(2026, 12, 17, 6, 0, 0, 0, time.UTC))
+	s.State = platformlead.PurchaseConfirmed
+	rec := query.PurchaseRecord{
+		Purchase: s, CrmLeadID: "crm-1", CrmLinkedExisting: true,
+		Lead: &query.LeadFacts{ContactName: "Ramesh Medical Stores", City: "Pune", District: "Pune", State: "MH", Tier: "gold"},
+	}
+	h := query.NewGetPurchaseHandler(recordReader{rec}, func() time.Time { return s.PurchasedAt })
+	v, err := h.Handle(t.Context(), query.GetPurchaseQuery{TenantID: s.TenantID, PurchaseID: s.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &query.PurchaseLead{MaskedName: "R*** Medical Stores", City: "Pune", District: "Pune", State: "MH", Tier: "gold"}
+	if diff := cmp.Diff(want, v.Lead); diff != "" {
+		t.Errorf("lead (-want +got):\n%s", diff)
+	}
+	if v.CrmLeadID != "crm-1" || !v.CrmLinkedExisting {
+		t.Errorf("crm link = %q %v", v.CrmLeadID, v.CrmLinkedExisting)
+	}
+}
+
+type recordReader struct{ r query.PurchaseRecord }
+
+func (r recordReader) GetPurchase(context.Context, platformlead.TenantID, platformlead.PurchaseID) (query.PurchaseRecord, error) {
+	return r.r, nil
 }
