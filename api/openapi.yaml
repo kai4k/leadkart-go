@@ -7220,9 +7220,9 @@ paths:
       tags: [orders]
       summary: One receipt, with its refunds and its cancel's order step
       description: |
-        Apply credit plan 2 T13. The receipt, its notes, who recorded it, its cancel (`cancel_reason` and the author
-        pair: `cancelled_by_membership_id` or, for LeadKart staff in the company's operator scope,
-        `cancelled_by_operator_person_id`), `order_effect` (null unless a cancelled token receipt's order has or had a
+        Apply credit plan 2 T13. The receipt, its notes, who recorded it, its cancel (`cancel_reason` and its author:
+        `cancelled_by_membership_id`, or `cancelled_by_support: true` for LeadKart staff in the company's operator
+        scope, never named), `order_effect` (null unless a cancelled token receipt's order has or had a
         step to take: `pending` while the order still names the receipt and has not answered, then `applied`, or
         `failed` with `reason` `order_moved_on` | `money_changed` and the `order_state` it left; Go never retries a
         failed step: the web shows it where the person chose, with the reason and the order state, and offers to act on
@@ -16110,12 +16110,12 @@ components:
       allOf:
         - $ref: '#/components/schemas/ReceiptRowDto'
         - type: object
-          required: [notes, created_by_membership_id, created_at, order_effect, refunds]
+          required: [notes, cancelled_by_support, created_by_membership_id, created_at, order_effect, refunds]
           properties:
             notes: { type: string }
             cancel_reason: { type: string }
-            cancelled_by_membership_id: { type: string, format: uuid, description: 'Who cancelled it: a member of the company, or (exclusive) `cancelled_by_operator_person_id` for LeadKart staff in the operator scope.' }
-            cancelled_by_operator_person_id: { type: string, format: uuid }
+            cancelled_by_membership_id: { type: string, format: uuid, description: 'The member who cancelled it; absent when LeadKart support did (`cancelled_by_support`) or it is not cancelled.' }
+            cancelled_by_support: { type: boolean, description: 'Cancelled by LeadKart support inside the company''s operator scope (the person is never named); false otherwise.' }
             created_by_membership_id: { type: string, format: uuid }
             created_at: { type: string, format: date-time }
             order_effect:
@@ -16730,7 +16730,7 @@ components:
 
     InvoiceDto:
       type: object
-      required: [id, order_id, number_display, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, tax_lines, issued_at]
+      required: [id, order_id, number_display, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, tax_lines, issued_at, issued_by_support]
       properties:
         id:                { type: string, format: uuid }
         order_id:          { type: string, format: uuid }
@@ -16756,12 +16756,11 @@ components:
             priced onto a line (422 `missing_field`), and the invoice refuses a line without one.
           items: { $ref: '#/components/schemas/InvoiceTaxLineDto' }
         issued_at:         { type: string, format: date-time }
-        issued_by_operator_person_id:
-          type: string
-          format: uuid
+        issued_by_support:
+          type: boolean
           description: |
-            The LeadKart operator's person who issued the invoice inside the company's operator scope (an
-            impersonation session). Absent for an invoice a member issued.
+            True when LeadKart support issued the invoice inside the company's operator scope (an impersonation
+            session); the person is never named to the company. False for an invoice a member issued.
 
     InvoiceTaxLineDto:
       type: object

@@ -310,7 +310,7 @@ func receiptRowToDto(v query.ReceiptRowView) ReceiptRowDto {
 
 func receiptToDto(v query.ReceiptView) ReceiptDto {
 	out := ReceiptDto{ReceiptRowDto: receiptRowToDto(v.ReceiptRowView), Notes: v.Notes, CancelReason: v.CancelReason,
-		CancelledByMembershipID: v.CancelledByMembershipID, CancelledByOperatorPersonID: v.CancelledByOperatorPersonID,
+		CancelledByMembershipID: v.CancelledByMembershipID, CancelledBySupport: v.CancelledByOperatorPersonID != "",
 		CreatedByMembershipID: v.CreatedByMembershipID, CreatedAt: v.CreatedAt, FromOrderID: v.FromOrderID, FromOrderNumber: v.FromOrderNumber,
 		Refunds: make([]AdvanceRefundDto, 0, len(v.Refunds))}
 	if e := v.OrderEffect; e != nil {

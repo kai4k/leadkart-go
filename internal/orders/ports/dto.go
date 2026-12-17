@@ -430,9 +430,9 @@ type InvoiceDto struct {
 	// adding up across the rows to subtotal_paise and tax_paise.
 	TaxLines []TaxLineDto `json:"tax_lines"`
 	IssuedAt time.Time    `json:"issued_at"`
-	// IssuedByOperatorPersonID is the LeadKart operator's person who issued the invoice inside the company's operator scope
-	// (absent for a member's invoice).
-	IssuedByOperatorPersonID string `json:"issued_by_operator_person_id,omitempty"`
+	// IssuedBySupport is whether LeadKart support issued the invoice inside the company's operator scope (the person is
+	// never named to the company, as CreditApplicationDto.created_by_support); false for a member's invoice.
+	IssuedBySupport bool `json:"issued_by_support"`
 }
 
 // TaxLineDto is one row of an invoice's per-HSN summary. Each head is the sum of the lines' heads
@@ -941,20 +941,20 @@ type AdvanceRefundDto struct {
 }
 
 // ReceiptDto is one receipt (GET /orders/receipts/{receiptId}): the row, its notes, who recorded it and when, its
-// cancel (reason and the author pair: a member or the operator's person), the outcome of its cancel's order step
+// cancel (reason, and its author: a member, or LeadKart support never named), the outcome of its cancel's order step
 // (null when none), the order an order_transfer came from, and its refunds, oldest first.
 type ReceiptDto struct {
 	ReceiptRowDto
-	Notes                       string             `json:"notes"`
-	CancelReason                string             `json:"cancel_reason,omitzero"`
-	CancelledByMembershipID     string             `json:"cancelled_by_membership_id,omitzero"`
-	CancelledByOperatorPersonID string             `json:"cancelled_by_operator_person_id,omitzero"`
-	CreatedByMembershipID       string             `json:"created_by_membership_id"`
-	CreatedAt                   time.Time          `json:"created_at"`
-	OrderEffect                 *OrderEffectDto    `json:"order_effect"`
-	FromOrderID                 string             `json:"from_order_id,omitzero"`
-	FromOrderNumber             string             `json:"from_order_number,omitzero"`
-	Refunds                     []AdvanceRefundDto `json:"refunds"`
+	Notes                   string             `json:"notes"`
+	CancelReason            string             `json:"cancel_reason,omitzero"`
+	CancelledByMembershipID string             `json:"cancelled_by_membership_id,omitzero"`
+	CancelledBySupport      bool               `json:"cancelled_by_support"`
+	CreatedByMembershipID   string             `json:"created_by_membership_id"`
+	CreatedAt               time.Time          `json:"created_at"`
+	OrderEffect             *OrderEffectDto    `json:"order_effect"`
+	FromOrderID             string             `json:"from_order_id,omitzero"`
+	FromOrderNumber         string             `json:"from_order_number,omitzero"`
+	Refunds                 []AdvanceRefundDto `json:"refunds"`
 }
 
 // CancelReceiptRequest is the body of POST /orders/receipts/{receiptId}/cancellations: why, the person's choice for a
