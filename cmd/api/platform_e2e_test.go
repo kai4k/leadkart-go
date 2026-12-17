@@ -98,10 +98,12 @@ func newPlatformE2E(t *testing.T) platformE2E {
 
 	platformApp := platformapp.Application{
 		Commands: platformapp.Commands{
-			CreateUnverifiedContact: platformcommand.NewCreateUnverifiedContactHandler(contacts, now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
+			CreateUnverifiedContact: platformcommand.NewCreateUnverifiedContactHandler(tx, contacts, platformadapters.NewMobileRegistry(pool), now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
 			LogVerificationCall:     platformcommand.NewLogVerificationCallHandler(tx, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
 			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, leads, tiers, outboxEnq, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: platformcommand.NewRejectUnverifiedContactHandler(contacts, now),
+			EditUnverifiedContact:   platformcommand.NewEditUnverifiedContactHandler(tx, contacts, platformadapters.NewMobileRegistry(pool), now),
+			SetDoNotContact:         platformcommand.NewSetDoNotContactHandler(contacts, now),
 			RequestPurchase:         platformcommand.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 			RetryPurchase:           platformcommand.NewRetryPurchaseHandler(tx, leads, outboxEnq, now),
 			ChargeAccount:           platformcommand.NewChargeAccountHandler(tx, accounts, outboxEnq, now),
@@ -110,7 +112,9 @@ func newPlatformE2E(t *testing.T) platformE2E {
 			SetEntitlement:          platformcommand.NewSetEntitlementHandler(accounts, bridges.NewLeadAccountCompany(tx), now),
 		},
 		Queries: platformapp.Queries{
-			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(reader),
+			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(reader, now),
+			GetContactDetail:       platformquery.NewGetContactDetailHandler(reader),
+			ListContactCalls:       platformquery.NewListContactCallsHandler(reader),
 			BrowseMarketplace:      platformquery.NewBrowseMarketplaceHandler(browse, now),
 			GetMarketplaceLead:     platformquery.NewGetMarketplaceLeadHandler(browse),
 			GetLeadAccount:         platformquery.NewGetLeadAccountHandler(accounts, now),

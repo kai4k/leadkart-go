@@ -10,7 +10,8 @@ INSERT INTO platform.unverified_contacts (
     order_value, buy_timeline,
     created_at, created_by_membership_id,
     verified_at, verified_by_membership_id,
-    rejected_at, rejected_by_membership_id
+    rejected_at, rejected_by_membership_id,
+    do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
 ) VALUES (
     $1, $2, $3,
     $4, $5, $6,
@@ -20,7 +21,8 @@ INSERT INTO platform.unverified_contacts (
     $24, $25,
     $26, $27,
     $28, $29,
-    $30, $31
+    $30, $31,
+    $32, $33, $34, $35
 );
 
 -- name: UpdateUnverifiedContact :exec
@@ -33,7 +35,12 @@ UPDATE platform.unverified_contacts SET
     verified_at               = $7,
     verified_by_membership_id = $8,
     rejected_at               = $9,
-    rejected_by_membership_id = $10
+    rejected_by_membership_id = $10,
+    contact_name = $11, mobile_e164 = $12, email = $13, pincode = $14, city = $15, district = $16, state_geo = $17, street = $18,
+    has_drug_licence = $19, has_gst = $20, gst_number = $21, has_pan = $22, pan_number = $23,
+    business_type = $24, medicine_system = $25, product_ranges = $26, dosage_forms = $27,
+    order_value = $28, buy_timeline = $29,
+    do_not_contact = $30, dnc_reason = $31, dnc_set_at = $32, dnc_set_by = $33
 WHERE id = $1;
 
 -- name: GetUnverifiedContactByID :one
@@ -45,17 +52,19 @@ SELECT id, state, rejection_reason,
        order_value, buy_timeline,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
-       rejected_at, rejected_by_membership_id
+       rejected_at, rejected_by_membership_id,
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
 FROM   platform.unverified_contacts
 WHERE  id = $1;
 
--- name: ListUnverifiedContactsPage :many
--- Keyset pagination on (created_at, id) DESC. State filter optional:
--- caller passes empty string to skip the state predicate.
---
--- Caller passes pageSize+1 to detect "has next page" per ADR 0038.
--- The cursor predicate is gated by `cursor_at` non-NULL so the first
--- page (cursor zero) skips the (created_at,id) < (...) comparison.
+
+-- The supply console's list of contacts. One statement per offered sort, each bound by a keyset (the first page included) and
+-- walking an index (idx_uvc_created for both created_at sorts, idx_uvc_callback for callback_at, which lists the busy
+-- contacts); the optional filters are arms folded by a custom plan. A q that reads as a mobile number is an equality on it, any
+-- other q is a lower-cased name prefix (the reader escapes LIKE's wildcards).
+
+-- name: ListContactsOldest :many
+-- created_at, oldest first (the default: the queue is worked from its oldest).
 SELECT id, state, rejection_reason,
        busy_callback_at, busy_callback_end_at, platform_lead_id,
        contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
@@ -64,21 +73,48 @@ SELECT id, state, rejection_reason,
        order_value, buy_timeline,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
-       rejected_at, rejected_by_membership_id
+       rejected_at, rejected_by_membership_id,
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
 FROM   platform.unverified_contacts
-WHERE  (sqlc.arg(state_filter)::text = '' OR state = sqlc.arg(state_filter)::text)
-  AND  (sqlc.arg(cursor_at)::timestamptz IS NULL
-        OR (created_at, id) < (sqlc.arg(cursor_at)::timestamptz, sqlc.arg(cursor_id)::uuid))
+WHERE  (sqlc.narg(state)::text IS NULL OR state = sqlc.narg(state)::text)
+AND    (NOT sqlc.arg(callback_due)::boolean OR (state = 'busy' AND busy_callback_at <= sqlc.arg(now_at)::timestamptz))
+AND    (sqlc.narg(state_geo)::text IS NULL OR state_geo = sqlc.narg(state_geo)::text)
+AND    (sqlc.narg(city)::text IS NULL OR lower(city) = sqlc.narg(city)::text)
+AND    (sqlc.narg(from_at)::timestamptz IS NULL OR created_at >= sqlc.narg(from_at)::timestamptz)
+AND    (sqlc.narg(to_at)::timestamptz IS NULL OR created_at < sqlc.narg(to_at)::timestamptz)
+AND    (sqlc.narg(q_mobile)::text IS NULL OR mobile_e164 = sqlc.narg(q_mobile)::text)
+AND    (sqlc.narg(q_name)::text IS NULL OR lower(contact_name) LIKE sqlc.narg(q_name)::text || '%')
+AND    (created_at, id) > (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
+ORDER  BY created_at ASC, id ASC
+LIMIT  sqlc.arg(page_size);
+
+-- name: ListContactsNewest :many
+-- created_at, newest first.
+SELECT id, state, rejection_reason,
+       busy_callback_at, busy_callback_end_at, platform_lead_id,
+       contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
+       has_drug_licence, has_gst, gst_number, has_pan, pan_number,
+       business_type, medicine_system, product_ranges, dosage_forms,
+       order_value, buy_timeline,
+       created_at, created_by_membership_id,
+       verified_at, verified_by_membership_id,
+       rejected_at, rejected_by_membership_id,
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
+FROM   platform.unverified_contacts
+WHERE  (sqlc.narg(state)::text IS NULL OR state = sqlc.narg(state)::text)
+AND    (NOT sqlc.arg(callback_due)::boolean OR (state = 'busy' AND busy_callback_at <= sqlc.arg(now_at)::timestamptz))
+AND    (sqlc.narg(state_geo)::text IS NULL OR state_geo = sqlc.narg(state_geo)::text)
+AND    (sqlc.narg(city)::text IS NULL OR lower(city) = sqlc.narg(city)::text)
+AND    (sqlc.narg(from_at)::timestamptz IS NULL OR created_at >= sqlc.narg(from_at)::timestamptz)
+AND    (sqlc.narg(to_at)::timestamptz IS NULL OR created_at < sqlc.narg(to_at)::timestamptz)
+AND    (sqlc.narg(q_mobile)::text IS NULL OR mobile_e164 = sqlc.narg(q_mobile)::text)
+AND    (sqlc.narg(q_name)::text IS NULL OR lower(contact_name) LIKE sqlc.narg(q_name)::text || '%')
+AND    (created_at, id) < (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
 ORDER  BY created_at DESC, id DESC
 LIMIT  sqlc.arg(page_size);
 
--- name: ListUnverifiedContactsPageInState :many
--- The queue of one state (the tele-verification desk's "new" queue), keyset on (created_at, id) DESC
--- through idx_uvc_state_created_keyset. A statement of its own: under a generic plan (pgx prepares,
--- and plancache may switch after five executions) ListUnverifiedContactsPage's `$1 = '' OR state = $1`
--- cannot reach the index, and every page scanned and sorted every contact ever received. The cursor is
--- required (the first page binds the maximum sentinel), so it bounds the walk instead of filtering it.
--- EXPLAIN-gated under a custom and a generic plan.
+-- name: ListContactsByCallback :many
+-- callback_at, the soonest callback first: the busy contacts only (a contact with no callback has no place in this order).
 SELECT id, state, rejection_reason,
        busy_callback_at, busy_callback_end_at, platform_lead_id,
        contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
@@ -87,9 +123,79 @@ SELECT id, state, rejection_reason,
        order_value, buy_timeline,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
-       rejected_at, rejected_by_membership_id
+       rejected_at, rejected_by_membership_id,
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
 FROM   platform.unverified_contacts
-WHERE  state = sqlc.arg(state)::text
-  AND  (created_at, id) < (sqlc.arg(cursor_at)::timestamptz, sqlc.arg(cursor_id)::uuid)
-ORDER  BY created_at DESC, id DESC
+WHERE  (sqlc.narg(state)::text IS NULL OR state = sqlc.narg(state)::text)
+AND    (NOT sqlc.arg(callback_due)::boolean OR (state = 'busy' AND busy_callback_at <= sqlc.arg(now_at)::timestamptz))
+AND    (sqlc.narg(state_geo)::text IS NULL OR state_geo = sqlc.narg(state_geo)::text)
+AND    (sqlc.narg(city)::text IS NULL OR lower(city) = sqlc.narg(city)::text)
+AND    (sqlc.narg(from_at)::timestamptz IS NULL OR created_at >= sqlc.narg(from_at)::timestamptz)
+AND    (sqlc.narg(to_at)::timestamptz IS NULL OR created_at < sqlc.narg(to_at)::timestamptz)
+AND    (sqlc.narg(q_mobile)::text IS NULL OR mobile_e164 = sqlc.narg(q_mobile)::text)
+AND    (sqlc.narg(q_name)::text IS NULL OR lower(contact_name) LIKE sqlc.narg(q_name)::text || '%')
+AND    state = 'busy' AND busy_callback_at IS NOT NULL
+AND    (busy_callback_at, id) > (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
+ORDER  BY busy_callback_at ASC, id ASC
 LIMIT  sqlc.arg(page_size);
+
+-- name: ListContactCallsNewest :many
+SELECT id, contact_id, outcome_code, notes, callback_window_start_at, callback_window_end_at, logged_at, logged_by_membership_id
+FROM   platform.verification_calls
+WHERE  contact_id = sqlc.arg(contact_id)::uuid
+AND    (logged_at, id) < (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
+ORDER  BY logged_at DESC, id DESC
+LIMIT  sqlc.arg(page_size);
+
+-- name: ListContactCallsOldest :many
+SELECT id, contact_id, outcome_code, notes, callback_window_start_at, callback_window_end_at, logged_at, logged_by_membership_id
+FROM   platform.verification_calls
+WHERE  contact_id = sqlc.arg(contact_id)::uuid
+AND    (logged_at, id) > (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
+ORDER  BY logged_at ASC, id ASC
+LIMIT  sqlc.arg(page_size);
+
+-- name: CountContactCalls :one
+SELECT count(*) FROM platform.verification_calls WHERE contact_id = sqlc.arg(contact_id)::uuid;
+
+-- name: ListMobileHolders :many
+-- Everything that holds this contact's mobile number besides the contact itself: other contacts (any state) and leads.
+SELECT 'contact'::text AS kind, id, state, created_at AS at
+FROM   platform.unverified_contacts
+WHERE  mobile_e164 = sqlc.arg(mobile)::text AND id <> sqlc.arg(except_id)::uuid
+UNION ALL
+SELECT 'lead'::text, id, listing_state, created_at
+FROM   platform.platform_leads
+WHERE  mobile_e164 = sqlc.arg(mobile)::text AND source_contact_id <> sqlc.arg(except_id)::uuid
+ORDER  BY at, id;
+
+-- name: LockMobile :exec
+-- Serialises every writer of one mobile number until its transaction ends, so the holder check and the write are one step.
+SELECT pg_advisory_xact_lock(hashtextextended('platform.mobile:' || sqlc.arg(mobile)::text, 0));
+
+-- name: FindLiveContactByMobile :many
+-- A contact still in the queue (new, in call or busy) with this mobile number, other than the one given (the nil uuid for none).
+SELECT id, state, created_at
+FROM   platform.unverified_contacts
+WHERE  mobile_e164 = sqlc.arg(mobile)::text
+  AND  state IN ('new', 'in_call', 'busy')
+  AND  id <> sqlc.arg(except_id)::uuid
+ORDER  BY created_at, id
+LIMIT  1;
+
+-- name: FindRejectedContactByMobile :many
+SELECT id
+FROM   platform.unverified_contacts
+WHERE  mobile_e164 = sqlc.arg(mobile)::text
+  AND  state = 'rejected'
+  AND  id <> sqlc.arg(except_id)::uuid
+LIMIT  1;
+
+-- name: FindLeadByMobile :many
+-- A marketplace lead with this mobile number, other than the one the contact became.
+SELECT id, listing_state, created_at
+FROM   platform.platform_leads
+WHERE  mobile_e164 = sqlc.arg(mobile)::text
+  AND  source_contact_id <> sqlc.arg(except_id)::uuid
+ORDER  BY created_at, id
+LIMIT  1;

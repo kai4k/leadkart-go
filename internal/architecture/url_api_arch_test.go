@@ -246,25 +246,27 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 	irregular := map[string]bool{
 		// Module / namespace prefixes (Stripe / Auth0 canon — namespace
 		// path segments are noun-singular by convention).
-		"api":           true,
-		"v1":            true,
-		"auth":          true,
-		"platform":      true,
-		"inventory":     true,
-		"crm":           true,
-		"orders":        true,
-		"dispatch":      true,
-		"tasks":         true,
-		"notifications": true,
-		"company":       true, // the one company a caller belongs to: a singleton namespace (ADR 0070), like /me
-		"home":          true, // the caller's own Home screen: a singleton read-model namespace (web contract A-1)
-		"summary":       true, // the one summary of that Home (GET /home/summary), not a collection
-		"marketplace":   true,
-		"impersonation": true,
-		"me":            true,
-		"docs":          true,
-		"inbox":         true, // the company's one Import inbox (ADR 0081): a singleton namespace over its rows, like /home
-		"lead-wallet":   true, // the company's one lead wallet (marketplace design call 3): a singleton namespace over its entries, like /company
+		"api":            true,
+		"v1":             true,
+		"auth":           true,
+		"platform":       true,
+		"inventory":      true,
+		"crm":            true,
+		"orders":         true,
+		"dispatch":       true,
+		"tasks":          true,
+		"notifications":  true,
+		"company":        true, // the one company a caller belongs to: a singleton namespace (ADR 0070), like /me
+		"home":           true, // the caller's own Home screen: a singleton read-model namespace (web contract A-1)
+		"summary":        true, // the one summary of that Home (GET /home/summary), not a collection
+		"marketplace":    true,
+		"do-not-contact": true, // the contact's one mark, set (POST) and lifted (POST …/lift): a verb-as-resource, not a collection (supply console)
+		"lift":           true, // the act of lifting that mark
+		"impersonation":  true,
+		"me":             true,
+		"docs":           true,
+		"inbox":          true, // the company's one Import inbox (ADR 0081): a singleton namespace over its rows, like /home
+		"lead-wallet":    true, // the company's one lead wallet (marketplace design call 3): a singleton namespace over its entries, like /company
 
 		// Action / verb endpoints.
 		"audit":             true,

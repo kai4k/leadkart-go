@@ -31,9 +31,19 @@ type CreateUnverifiedContactRequest struct {
 	BuyTimeline    string   `json:"buy_timeline"`
 }
 
-// CreateUnverifiedContactResponse — 201 body, ID only.
+// CreateUnverifiedContactResponse is the 201 body: the new contact's id, and warnings (previously_rejected: a contact with
+// the same mobile number was rejected before; staff are warned, never refused).
 type CreateUnverifiedContactResponse struct {
-	ContactID string `json:"contact_id"`
+	ContactID string   `json:"contact_id"`
+	Warnings  []string `json:"warnings"`
+}
+
+// EditUnverifiedContactRequest is the PATCH body: the whole form again (every field of the create body).
+type EditUnverifiedContactRequest = CreateUnverifiedContactRequest
+
+// DoNotContactRequest is the body of setting or lifting the mark: why.
+type DoNotContactRequest struct {
+	Reason string `json:"reason"`
 }
 
 // LogVerificationCallRequest is the POST .../{id}/calls wire shape.
@@ -72,14 +82,88 @@ type UnverifiedContactDto struct {
 	StateGeo              string `json:"state_geo"`
 	CreatedAt             string `json:"created_at"`
 	CreatedByMembershipID string `json:"created_by_membership_id"`
+	DoNotContact          bool   `json:"do_not_contact"`
+	// CallbackAt and CallbackEndAt are the busy window, null outside it.
+	CallbackAt    *time.Time `json:"callback_at"`
+	CallbackEndAt *time.Time `json:"callback_end_at"`
 }
 
 // ListUnverifiedContactsResponse is the cursor-paginated envelope
-// (mirrors pagination.Page[T]).
+// (mirrors pagination.Page[T]); sort echoes the order the page is in.
 type ListUnverifiedContactsResponse struct {
 	Items      []UnverifiedContactDto `json:"items"`
 	HasMore    bool                   `json:"has_more"`
 	NextCursor string                 `json:"next_cursor,omitzero"`
+	Sort       string                 `json:"sort"`
+}
+
+// ContactHolderDto is who else holds a contact's mobile number: another contact or a lead, with its state and when it came to be.
+type ContactHolderDto struct {
+	Kind  string    `json:"kind"`
+	ID    string    `json:"id"`
+	State string    `json:"state"`
+	At    time.Time `json:"at"`
+}
+
+// DoNotContactDto is the do-not-contact mark of a contact.
+type DoNotContactDto struct {
+	On                bool       `json:"on"`
+	Reason            string     `json:"reason"`
+	SetAt             *time.Time `json:"set_at"`
+	SetByMembershipID *string    `json:"set_by_membership_id"`
+}
+
+// ContactDetailDto is one contact as the supply console reads it: the list fields, the whole form (personal data included:
+// the console is platform staff only), the mark, the other holders of the mobile number, the number of calls and the lead the
+// contact became (null until verified).
+type ContactDetailDto struct {
+	UnverifiedContactDto
+	RejectionReason  string             `json:"rejection_reason"`
+	Email            string             `json:"email"`
+	Pincode          string             `json:"pincode"`
+	District         string             `json:"district"`
+	Street           string             `json:"street"`
+	HasDrugLicence   bool               `json:"has_drug_licence"`
+	HasGst           bool               `json:"has_gst"`
+	GstNumber        string             `json:"gst_number"`
+	HasPan           bool               `json:"has_pan"`
+	PanNumber        string             `json:"pan_number"`
+	BusinessType     string             `json:"business_type"`
+	MedicineSystem   string             `json:"medicine_system"`
+	ProductRanges    []string           `json:"product_ranges"`
+	DosageForms      []string           `json:"dosage_forms"`
+	OrderValue       string             `json:"order_value"`
+	BuyTimeline      string             `json:"buy_timeline"`
+	PlatformLeadID   *string            `json:"platform_lead_id"`
+	VerifiedAt       *time.Time         `json:"verified_at"`
+	RejectedAt       *time.Time         `json:"rejected_at"`
+	DoNotContactMark DoNotContactDto    `json:"do_not_contact_mark"`
+	Duplicates       []ContactHolderDto `json:"duplicates"`
+	CallsCount       int                `json:"calls_count"`
+}
+
+// CallbackWindowDto is the window a busy call asked to be called back in.
+type CallbackWindowDto struct {
+	StartAt time.Time `json:"start_at"`
+	EndAt   time.Time `json:"end_at"`
+}
+
+// VerificationCallDto is one logged call: the outcome, the notes, the callback window (null unless busy), when and by whom.
+type VerificationCallDto struct {
+	ID                   string             `json:"id"`
+	Outcome              string             `json:"outcome"`
+	Notes                string             `json:"notes"`
+	CallbackWindow       *CallbackWindowDto `json:"callback_window"`
+	LoggedAt             time.Time          `json:"logged_at"`
+	LoggedByMembershipID string             `json:"logged_by_membership_id"`
+}
+
+// ListContactCallsResponse is the cursor-paginated envelope of a contact's calls.
+type ListContactCallsResponse struct {
+	Items      []VerificationCallDto `json:"items"`
+	HasMore    bool                  `json:"has_more"`
+	NextCursor string                `json:"next_cursor,omitzero"`
+	Sort       string                `json:"sort"`
 }
 
 // ----- Marketplace ----------------------------------------------------------

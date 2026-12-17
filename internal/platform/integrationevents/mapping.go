@@ -73,6 +73,24 @@ func FromDomainEvent(d any) (Event, error) {
 		// the callback window).
 		return nil, nil //nolint:nilnil // intentional suppression — call-log event covers this
 
+	case unverifiedcontact.EditedEvent:
+		return UnverifiedContactEditedV1{
+			ContactID:      e.ContactID.String(),
+			ByMembershipID: e.By.String(),
+			MobileChanged:  e.MobileChanged,
+			EditedAt:       e.At.UTC(),
+		}, nil
+
+	case unverifiedcontact.DoNotContactSetEvent:
+		return ContactDoNotContactSetV1{
+			ContactID:      e.ContactID.String(),
+			PlatformLeadID: e.PlatformLeadID,
+			On:             e.On,
+			Reason:         e.Reason,
+			ByMembershipID: e.By.String(),
+			OccurredAtUTC:  e.At.UTC(),
+		}, nil
+
 	// ----- VerificationCall --------------------------------------------
 
 	case verificationcall.LoggedEvent:

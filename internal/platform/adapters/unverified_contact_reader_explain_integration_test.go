@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` already bound
 //   execution.
-// arch-test:raw-sql-justified — seeds 20,000 already-handled contacts in one statement as the schema
+// arch-test:raw-sql-justified — seeds 20,000 already-handled contacts and 300 busy ones in one statement each as the schema
 //   owner for realistic statistics; the repository inserts one contact at a time.
 
 package adapters_test
@@ -11,7 +11,6 @@ package adapters_test
 import (
 	"context"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
@@ -30,105 +30,208 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
 
-// TestKeysetUnverifiedContactsPage_UsesIndexUnderRLS mirrors the identity
-// keyset EXPLAIN gate (ADR 0038) for platform.unverified_contacts: the
-// state-filtered keyset query, as it ships, must read exactly
-// idx_uvc_state_created_keyset (state, created_at DESC, id DESC) in order under
-// a custom and a generic plan: no Seq Scan, no Sort. Runs under platform scope
-// so RLS admits the rows.
-func TestKeysetUnverifiedContactsPage_UsesIndexUnderRLS(t *testing.T) {
+// TestContactListStatements_WalkTheirIndex gates the supply console's list as it ships: each sort's statement walks its own
+// index in order (idx_uvc_created for both created_at sorts, idx_uvc_callback for the callback queue), with no Seq Scan and no
+// Sort, bare and with the filters that matter (a state, callback_due), over a table where the contacts staff work are a small
+// part of everyone ever received. A contact's calls walk idx_vc_contact_keyset both ways.
+func TestContactListStatements_WalkTheirIndex(t *testing.T) {
 	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
 	sharedPG.TruncateAll(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	_ = ctx // arch-test:integration-timeout-anchor
 	pool := platformPool(t)
-	// 200 StateNew rows through the repository (the handled ones follow, in bulk)
 	seedNewContacts(t, pool, 200)
 	seedHandledContacts(t, 20000)
-	// as the owner: the application role does not own the table, and PostgreSQL skips its ANALYZE with
-	// only a warning, which left the plan to whatever statistics an earlier test had left behind
+	seedBusyContacts(t, 300)
 	sharedPG.Analyze(t, "platform.unverified_contacts")
 
-	// The statement that ships for one state's queue (ListUnverifiedContactsPageInState, read out of the
-	// sqlc file), bound as the reader binds the first page: the state set, the maximum sentinel cursor.
-	// Planned custom and generic, under the platform GUC so RLS admits the rows (the read path's authn
-	// sets app.is_platform=true), in a transaction of its own per mode. Under a generic plan the catch-all
-	// ListUnverifiedContactsPage (`$1 = '' OR state = $1`) scanned and sorted the whole table.
-	st := pgtest.ShippedStatement(t, "sql/unverified_contacts.sql", "ListUnverifiedContactsPageInState")
-	args := st.Args(t, nil, map[string]any{
-		"state": string(unverifiedcontact.StateNew), "cursor_at": pagination.FirstPageSortValue(), "cursor_id": uuid.Max.String(), "page_size": int32(51),
-	})
-	for mode, plan := range map[string]func(pgx.Tx) (string, error){
-		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, args...) },
-		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, args...) },
-	} {
-		dbtx, err := pool.Begin(t.Context())
-		if err != nil {
-			t.Fatalf("begin: %v", err)
-		}
-		rlstest.SetSessionPlatformLocal(t, t.Context(), dbtx)
-		got, err := plan(dbtx)
-		if rerr := dbtx.Rollback(context.WithoutCancel(t.Context())); rerr != nil {
-			t.Fatalf("rollback: %v", rerr)
-		}
-		if err != nil {
-			t.Fatalf("%s plan of the shipped ListUnverifiedContactsPageInState: %v", mode, err)
-		}
-		if read := pgtest.IndexNames(got); !slices.Equal(read, []string{"idx_uvc_state_created_keyset"}) {
-			t.Errorf("%s plan reads %v, want exactly idx_uvc_state_created_keyset:\n%s", mode, read, got)
-		}
-		if strings.Contains(got, `"Node Type": "Seq Scan"`) || strings.Contains(got, `"Node Type": "Sort"`) {
-			t.Errorf("%s plan scans the table or sorts the queue:\n%s", mode, got)
+	conn, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer conn.Release()
+	rlstest.SetSessionPlatform(t, t.Context(), conn.Conn())
+
+	asc := map[string]any{"cursor_time": pagination.FirstPageTime(false), "cursor_id": pagination.FirstPageIDAsc}
+	desc := map[string]any{"cursor_time": pagination.FirstPageTime(true), "cursor_id": uuid.Max.String()}
+	now := time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		stmt, index string
+		cursor      map[string]any
+	}{
+		{"ListContactsOldest", "idx_uvc_created", asc},
+		{"ListContactsNewest", "idx_uvc_created", desc},
+		{"ListContactsByCallback", "idx_uvc_callback", asc},
+	}
+	filters := []struct {
+		name string
+		with map[string]any
+	}{
+		{"unfiltered", nil},
+		{"state", map[string]any{"state": "new"}},
+		{"callback_due", map[string]any{"callback_due": true}},
+	}
+	var rows []pgtest.SortGateRow
+	for _, c := range cases {
+		for _, f := range filters {
+			if c.stmt == "ListContactsByCallback" && f.name == "state" {
+				continue // a state other than busy cannot meet the busy-only queue: the planner folds it to no rows
+			}
+			named := map[string]any{"callback_due": false, "now_at": now, "page_size": int32(51)}
+			for k, v := range c.cursor {
+				named[k] = v
+			}
+			for k, v := range f.with {
+				named[k] = v
+			}
+			want, sorts, bound := []string{c.index}, 0, ""
+			switch {
+			case f.name == "state" && c.index == "idx_uvc_created": // one state: its own index, in order
+				want = []string{"idx_uvc_state_created_keyset"}
+			case f.name == "callback_due" && c.index == "idx_uvc_created": // the due callbacks are few: read from the callback index, sorted
+				want, sorts, bound = []string{"idx_uvc_callback"}, 1, "the busy contacts whose callback window began: a callback worklist, a small part of the queue, never the table"
+			}
+			rows = append(rows, pgtest.SortGateRow{
+				Name: c.stmt + "/" + f.name, Statement: pgtest.ShippedStatement(t, "sql/unverified_contacts.sql", c.stmt),
+				Named: named, Tenant: uuid.NewString(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: want, WantSorts: sorts, SortBound: bound,
+			})
 		}
 	}
+	pgtest.SortGate(t, conn.Conn(), rows)
 }
 
-// The reader pages one state's queue through its own statement and every state through the general
-// one, newest first, each row once across pages.
-func TestUnverifiedContactReader_PagesOneStateAndEveryState(t *testing.T) {
+// A contact's calls are walked in either order on one index.
+func TestContactCallStatements_WalkTheirIndex(t *testing.T) {
+	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
+	sharedPG.TruncateAll(t)
+	pool := platformPool(t)
+	ids := seedNewContacts(t, pool, 5)
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "platform.verification_calls", Where: "true"})
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	if err != nil {
+		t.Fatalf("connect as owner: %v", err)
+	}
+	defer func() { _ = owner.Close(context.WithoutCancel(t.Context())) }()
+	if _, err := owner.Exec(t.Context(), `INSERT INTO platform.verification_calls (id, contact_id, outcome_code, logged_at, logged_by_membership_id)
+		SELECT gen_random_uuid(), ($1::text[])[1 + g % 5]::uuid, 'no_answer', timestamptz '2026-01-01' + (g || ' minutes')::interval, gen_random_uuid()
+		FROM generate_series(1, 5000) g`, ids); err != nil {
+		t.Fatalf("seed the calls: %v", err)
+	}
+	sharedPG.Analyze(t, "platform.verification_calls")
+	conn, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer conn.Release()
+	rlstest.SetSessionPlatform(t, t.Context(), conn.Conn())
+
+	var rows []pgtest.SortGateRow
+	for stmt, cursor := range map[string]map[string]any{
+		"ListContactCallsNewest": {"cursor_time": pagination.FirstPageTime(true), "cursor_id": uuid.Max.String()},
+		"ListContactCallsOldest": {"cursor_time": pagination.FirstPageTime(false), "cursor_id": pagination.FirstPageIDAsc},
+	} {
+		named := map[string]any{"contact_id": ids[0], "page_size": int32(51)}
+		for k, v := range cursor {
+			named[k] = v
+		}
+		rows = append(rows, pgtest.SortGateRow{
+			Name: stmt, Statement: pgtest.ShippedStatement(t, "sql/unverified_contacts.sql", stmt), Named: named,
+			Tenant: uuid.NewString(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_vc_contact_keyset"},
+		})
+	}
+	pgtest.SortGate(t, conn.Conn(), rows)
+}
+
+// The reader pages every sort, each contact once; the filters narrow it; the first page and the cursor of another sort are
+// told apart by the handler (ports tests).
+func TestUnverifiedContactReader_PagesEverySortAndFilters(t *testing.T) {
 	// arch-test:no-parallel — owns the table (TruncateAll)
 	sharedPG.TruncateAll(t)
 	pool := platformPool(t)
 	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))
 	newIDs := seedNewContacts(t, pool, 3) // oldest first
 	seedHandledContacts(t, 2)
-	ids := func(vs []query.UnverifiedContactView) []string {
+	idsOf := func(vs []query.UnverifiedContactView) []string {
 		out := []string{}
 		for _, v := range vs {
 			out = append(out, v.ID)
 		}
 		return out
 	}
-	page := func(state string, cursor pagination.Cursor, size int) []query.UnverifiedContactView {
+	sortOf := func(key string, dir listquery.Dir) listquery.Sort { return listquery.Sort{Key: key, Dir: dir} }
+	now := time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC)
+	list := func(sort listquery.Sort, f query.ContactFilter, cursor pagination.Cursor, size int) []query.UnverifiedContactView {
 		t.Helper()
-		got, err := reader.ListUnverifiedContactsPage(t.Context(), state, cursor, size)
+		f.NowAt = now
+		got, err := reader.ListContacts(t.Context(), sort, f, cursor, size)
 		if err != nil {
-			t.Fatalf("list %q: %v", state, err)
+			t.Fatalf("list %s: %v", sort, err)
 		}
 		return got
 	}
-	next := func(v query.UnverifiedContactView) pagination.Cursor {
-		at, err := time.Parse(time.RFC3339Nano, v.CreatedAt)
-		if err != nil {
-			t.Fatalf("parse %q: %v", v.CreatedAt, err)
-		}
-		return pagination.Cursor{SortValue: at, ID: v.ID}
+	next := func(sort listquery.Sort, v query.UnverifiedContactView) pagination.Cursor {
+		return pagination.Cursor{Key: sort.String(), SortValue: v.CreatedAt, ID: v.ID}
 	}
 
-	first := page(string(unverifiedcontact.StateNew), pagination.Cursor{}, 2)
-	if got, want := ids(first), []string{newIDs[2], newIDs[1]}; !slices.Equal(got, want) {
-		t.Fatalf("first page of the new queue = %v, want %v", got, want)
+	oldest := sortOf(query.SortContactCreatedAt, listquery.Asc)
+	first := list(oldest, query.ContactFilter{States: []string{"new"}}, pagination.Cursor{}, 2)
+	if got, want := idsOf(first), []string{newIDs[0], newIDs[1]}; !slices.Equal(got, want) {
+		t.Fatalf("first page of the new queue, oldest first = %v, want %v", got, want)
 	}
-	if got, want := ids(page(string(unverifiedcontact.StateNew), next(first[1]), 2)), []string{newIDs[0]}; !slices.Equal(got, want) {
+	if got, want := idsOf(list(oldest, query.ContactFilter{States: []string{"new"}}, next(oldest, first[1]), 2)), []string{newIDs[2]}; !slices.Equal(got, want) {
 		t.Fatalf("second page of the new queue = %v, want %v", got, want)
 	}
-	all := page("", pagination.Cursor{}, 10)
+	newest := sortOf(query.SortContactCreatedAt, listquery.Desc)
+	all := list(newest, query.ContactFilter{}, pagination.Cursor{}, 10)
 	if len(all) != 5 {
-		t.Fatalf("every state lists %d contacts, want 5: %v", len(all), ids(all))
+		t.Fatalf("every state lists %d contacts, want 5: %v", len(all), idsOf(all))
 	}
-	if got, want := ids(page("", next(all[1]), 10)), ids(all[2:]); !slices.Equal(got, want) {
+	if got, want := idsOf(list(newest, query.ContactFilter{}, next(newest, all[1]), 10)), idsOf(all[2:]); !slices.Equal(got, want) {
 		t.Fatalf("every state after the second = %v, want %v", got, want)
+	}
+	if got := list(oldest, query.ContactFilter{QMobile: "+919876000001"}, pagination.Cursor{}, 10); len(got) != 1 || got[0].ID != newIDs[1] {
+		t.Errorf("q by mobile = %v, want only the second contact", idsOf(got))
+	}
+	if got := list(oldest, query.ContactFilter{QName: "seed c"}, pagination.Cursor{}, 10); len(got) != 3 {
+		t.Errorf("q by name prefix found %d, want the 3 seeded", len(got))
+	}
+	if got := list(oldest, query.ContactFilter{QName: "zzz"}, pagination.Cursor{}, 10); len(got) != 0 {
+		t.Errorf("q by an unknown name found %d, want none", len(got))
+	}
+	if got := list(sortOf(query.SortContactCallbackAt, listquery.Asc), query.ContactFilter{}, pagination.Cursor{}, 10); len(got) != 0 {
+		t.Errorf("the callback queue lists %d with no busy contact, want none", len(got))
+	}
+}
+
+// busy contacts: callback_at orders them, callback_due keeps those whose window began.
+func TestUnverifiedContactReader_CallbackQueue(t *testing.T) {
+	// arch-test:no-parallel — owns the table (TruncateAll)
+	sharedPG.TruncateAll(t)
+	pool := platformPool(t)
+	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "platform.unverified_contacts", Where: "true"})
+	seedBusyContacts(t, 6) // callbacks one hour apart from 2026-06-01 00:00 UTC
+	byCallback := listquery.Sort{Key: query.SortContactCallbackAt, Dir: listquery.Asc}
+	now := time.Date(2026, 6, 1, 2, 30, 0, 0, time.UTC) // callbacks 0:00, 1:00, 2:00 are due
+	got, err := reader.ListContacts(t.Context(), byCallback, query.ContactFilter{CallbackDue: true, NowAt: now}, pagination.Cursor{}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("due callbacks = %d, want 3", len(got))
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i].CallbackAt == nil || got[i-1].CallbackAt == nil || got[i].CallbackAt.Before(*got[i-1].CallbackAt) {
+			t.Errorf("callbacks out of order at %d", i)
+		}
+	}
+	all, err := reader.ListContacts(t.Context(), byCallback, query.ContactFilter{NowAt: now}, pagination.Cursor{}, 10)
+	if err != nil || len(all) != 6 {
+		t.Fatalf("the callback queue = %d, %v; want 6", len(all), err)
+	}
+	// the page after the third
+	cursor := pagination.Cursor{Key: byCallback.String(), SortValue: *all[2].CallbackAt, ID: all[2].ID}
+	rest, err := reader.ListContacts(t.Context(), byCallback, query.ContactFilter{NowAt: now}, cursor, 10)
+	if err != nil || len(rest) != 3 || rest[0].ID != all[3].ID {
+		t.Fatalf("after the third = %d, %v; want the other three", len(rest), err)
 	}
 }
 
@@ -210,4 +313,25 @@ func padDigits(n, width int) string {
 		n /= 10
 	}
 	return s
+}
+
+// seedBusyContacts writes n busy contacts as the schema owner, callbacks one hour apart from 2026-06-01 00:00 UTC (each window an
+// hour long), on top of what the table holds; the test owns the table (TruncateAll).
+func seedBusyContacts(t *testing.T, n int) {
+	t.Helper()
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	if err != nil {
+		t.Fatalf("connect as owner: %v", err)
+	}
+	defer func() { _ = owner.Close(context.WithoutCancel(t.Context())) }()
+	if _, err := owner.Exec(t.Context(), `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,
+			has_drug_licence, has_gst, has_pan, business_type, medicine_system, order_value, buy_timeline, created_at, created_by_membership_id,
+			busy_callback_at, busy_callback_end_at)
+		SELECT gen_random_uuid(), 'busy', 'Busy Contact', '+9177' || lpad(g::text, 8, '0'), '411001',
+		       'Pune', 'Pune', 'Maharashtra', true, true, true, 'PCD', 'Allopathic', 'Upto25000', 'Within15Days',
+		       timestamptz '2026-05-30' + (g || ' minutes')::interval, gen_random_uuid(),
+		       timestamptz '2026-06-01' + ((g - 1) || ' hours')::interval, timestamptz '2026-06-01' + (g || ' hours')::interval
+		FROM generate_series(1, $1::int) g`, n); err != nil {
+		t.Fatalf("seed the busy contacts: %v", err)
+	}
 }

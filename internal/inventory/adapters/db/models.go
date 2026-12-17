@@ -1526,6 +1526,10 @@ type PlatformUnverifiedContact struct {
 	VerifiedByMembershipID pgtype.UUID
 	RejectedAt             pgtype.Timestamptz
 	RejectedByMembershipID pgtype.UUID
+	DoNotContact           bool
+	DncReason              string
+	DncSetAt               pgtype.Timestamptz
+	DncSetBy               pgtype.UUID
 }
 
 // Append-only call log. Each row immutable post-insert. Callback window populated when outcome=busy (auto-creates a Reminder downstream in Phase 2.2).

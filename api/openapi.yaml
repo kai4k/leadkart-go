@@ -3696,7 +3696,10 @@ paths:
         - $ref: '#/components/parameters/XCommandId'
       tags: [Platform]
       summary: Create a raw unverified contact
-      description: Lead Agent registers a new prospect for verification.
+      description: |
+        Lead Agent registers a new prospect for verification. A mobile number a live contact (new, in call or busy) or a lead
+        already holds is refused with 409 `contact_duplicate` (`holder_kind`, `holder_id`), and two creates of one number cannot
+        both pass; a rejected contact with the number only adds the `previously_rejected` warning.
       requestBody:
         required: true
         content:
@@ -3711,17 +3714,39 @@ paths:
               schema: { $ref: '#/components/schemas/CreateUnverifiedContactResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: '`contact_duplicate`: a live contact or a lead holds this mobile number (`holder_kind`, `holder_id`)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { $ref: '#/components/responses/ValidationError' }
         '400': { $ref: '#/components/responses/BadRequest' }
     get:
       tags: [Platform]
+      x-list-key: platform.unverified_contacts
       summary: List unverified contacts (Platform-only)
-      description: Cursor-paginated list of contacts. Optional `status` filter.
+      description: |
+        Requires `platform.unverified_contacts.manage` on a platform token (a company token, an operator inside a company's
+        scope included, is refused). The supply console's queue, oldest first by default. Filters: `state` (repeated, at most
+        25 values), `callback_due` (busy contacts whose callback window began), `state_geo`, `city` (case-insensitive exact),
+        `created_from` / `created_to` (IST dates, inclusive), `q` (2 to 100 characters: a mobile number as people write it, or
+        the start of the name). `sort=callback_at:asc` lists the busy contacts only, the soonest callback first.
       parameters:
-        - name: status
+        - name: sort
           in: query
           required: false
-          schema: { type: string, enum: [new, in_call, verified, rejected, busy] }
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['created_at:asc', 'created_at:desc', 'callback_at:asc']
+            default: 'created_at:asc'
+        - { name: state,        in: query, required: false, schema: { type: array, items: { type: string, enum: [new, in_call, verified, rejected, busy] } }, style: form, explode: true }
+        - { name: callback_due, in: query, required: false, schema: { type: boolean } }
+        - { name: state_geo,    in: query, required: false, schema: { type: string, minLength: 1, maxLength: 100 } }
+        - { name: city,         in: query, required: false, schema: { type: string, minLength: 1, maxLength: 100 } }
+        - { name: created_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: created_to,   in: query, required: false, schema: { type: string, format: date } }
+        - { name: q,            in: query, required: false, schema: { type: string, minLength: 2, maxLength: 100 } }
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/PageSize'
       responses:
@@ -3733,6 +3758,116 @@ paths:
               schema: { $ref: '#/components/schemas/ListUnverifiedContactsResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+
+  /api/v1/platform/unverified-contacts/{id}:
+    get:
+      tags: [Platform]
+      summary: One contact, with everything staff see (Platform-only)
+      description: |
+        The whole form (personal data included), the state, the do-not-contact mark, the other holders of the mobile number
+        (`duplicates`: contacts of any state and leads), the number of calls and the lead it became.
+      parameters:
+        - $ref: '#/components/parameters/PathID'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactDetailDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Platform]
+      summary: Edit a contact still in the queue
+      description: |
+        Replaces the whole form of a `new`, `in_call` or `busy` contact (a verified or rejected one answers 409
+        `contact_not_editable`). A changed mobile number is checked for a duplicate like a create (409 `contact_duplicate`,
+        naming `holder_kind` and `holder_id`). `200` answers the contact as `GET` does; `422` `invalid_lead_form` names the
+        field in `errors`.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/PathID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateUnverifiedContactRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The edited contact
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactDetailDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`contact_not_editable`, or `contact_duplicate` (with `holder_kind` and `holder_id`)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /api/v1/platform/unverified-contacts/{id}/do-not-contact:
+    post:
+      tags: [Platform]
+      summary: Mark a contact do-not-contact
+      description: |
+        No call is started, the contact cannot be verified or put on callback (409 `do_not_contact`), and its lead, if it has
+        one, comes off the marketplace (event `platform.contact_do_not_contact_set.v1`; a purchase already made is untouched).
+        Marking a marked contact changes nothing. `200` answers the contact as `GET` does.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/PathID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DoNotContactRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The contact
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactDetailDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /api/v1/platform/unverified-contacts/{id}/do-not-contact/lift:
+    post:
+      tags: [Platform]
+      summary: Lift a contact's do-not-contact mark
+      description: |
+        Calls may start again. A lead the mark took off the marketplace stays off until staff list it. `200` answers the contact
+        as `GET` does.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/PathID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DoNotContactRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The contact
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactDetailDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
         '400': { $ref: '#/components/responses/BadRequest' }
 
   /api/v1/platform/unverified-contacts/{id}/calls:
@@ -3760,8 +3895,41 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`do_not_contact`: the contact is marked do-not-contact'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { $ref: '#/components/responses/ValidationError' }
         '400': { $ref: '#/components/responses/BadRequest' }
+    get:
+      tags: [Platform]
+      x-list-key: platform.contact_calls
+      summary: A contact's logged calls (Platform-only)
+      description: The calls logged on the contact, newest first by default.
+      parameters:
+        - $ref: '#/components/parameters/PathID'
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['logged_at:desc', 'logged_at:asc']
+            default: 'logged_at:desc'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListContactCallsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
 
   /api/v1/platform/unverified-contacts/{id}/verify:
     post:
@@ -14226,9 +14394,13 @@ components:
 
     CreateUnverifiedContactResponse:
       type: object
-      required: [contact_id]
+      required: [contact_id, warnings]
       properties:
         contact_id: { type: string, format: uuid }
+        warnings:
+          type: array
+          items: { type: string, enum: [previously_rejected] }
+          description: "previously_rejected: a contact with this mobile number was rejected before (a warning, never a refusal)"
 
     LogVerificationCallRequest:
       type: object
@@ -14640,7 +14812,7 @@ components:
 
     UnverifiedContactDto:
       type: object
-      required: [id, state, contact_name, mobile_e164, created_at, created_by_membership_id]
+      required: [id, state, contact_name, mobile_e164, created_at, created_by_membership_id, do_not_contact, callback_at, callback_end_at]
       properties:
         id:                        { type: string, format: uuid }
         state:                     { type: string, enum: [new, in_call, verified, rejected, busy] }
@@ -14650,16 +14822,104 @@ components:
         state_geo:                 { type: string }
         created_at:                { type: string, format: date-time }
         created_by_membership_id:  { type: string, format: uuid }
+        do_not_contact:            { type: boolean }
+        callback_at:               { type: string, format: date-time, nullable: true, description: "The busy window's start, null outside it" }
+        callback_end_at:           { type: string, format: date-time, nullable: true }
 
     ListUnverifiedContactsResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/UnverifiedContactDto' }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string }
+
+    ContactHolderDto:
+      type: object
+      required: [kind, id, state, at]
+      properties:
+        kind:  { type: string, enum: [contact, lead] }
+        id:    { type: string, format: uuid }
+        state: { type: string, description: "A contact's lifecycle state, or a lead's listing state" }
+        at:    { type: string, format: date-time }
+
+    DoNotContactDto:
+      type: object
+      required: [on, reason, set_at, set_by_membership_id]
+      properties:
+        on:                  { type: boolean }
+        reason:              { type: string }
+        set_at:              { type: string, format: date-time, nullable: true }
+        set_by_membership_id: { type: string, format: uuid, nullable: true }
+
+    DoNotContactRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
+
+    ContactDetailDto:
+      allOf:
+        - $ref: '#/components/schemas/UnverifiedContactDto'
+        - type: object
+          required: [rejection_reason, email, pincode, district, street, has_drug_licence, has_gst, gst_number, has_pan, pan_number, business_type, medicine_system, product_ranges, dosage_forms, order_value, buy_timeline, platform_lead_id, verified_at, rejected_at, do_not_contact_mark, duplicates, calls_count]
+          properties:
+            rejection_reason: { type: string }
+            email:            { type: string }
+            pincode:          { type: string }
+            district:         { type: string }
+            street:           { type: string }
+            has_drug_licence: { type: boolean }
+            has_gst:          { type: boolean }
+            gst_number:       { type: string }
+            has_pan:          { type: boolean }
+            pan_number:       { type: string }
+            business_type:    { type: string }
+            medicine_system:  { type: string }
+            product_ranges:   { type: array, items: { type: string } }
+            dosage_forms:     { type: array, items: { type: string } }
+            order_value:      { type: string }
+            buy_timeline:     { type: string }
+            platform_lead_id: { type: string, format: uuid, nullable: true }
+            verified_at:      { type: string, format: date-time, nullable: true }
+            rejected_at:      { type: string, format: date-time, nullable: true }
+            do_not_contact_mark: { $ref: '#/components/schemas/DoNotContactDto' }
+            duplicates:
+              type: array
+              items: { $ref: '#/components/schemas/ContactHolderDto' }
+            calls_count:      { type: integer }
+
+    CallbackWindowDto:
+      type: object
+      required: [start_at, end_at]
+      properties:
+        start_at: { type: string, format: date-time }
+        end_at:   { type: string, format: date-time }
+
+    VerificationCallDto:
+      type: object
+      required: [id, outcome, notes, callback_window, logged_at, logged_by_membership_id]
+      properties:
+        id:                      { type: string, format: uuid }
+        outcome:                 { type: string, enum: [verified, rejected, busy, no_answer, wrong_number] }
+        notes:                   { type: string }
+        callback_window:         { allOf: [{ $ref: '#/components/schemas/CallbackWindowDto' }], nullable: true }
+        logged_at:               { type: string, format: date-time }
+        logged_by_membership_id: { type: string, format: uuid }
+
+    ListContactCallsResponse:
+      type: object
+      required: [items, has_more, sort]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/VerificationCallDto' }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+        sort:        { type: string }
 
     QuoteDto:
       type: object

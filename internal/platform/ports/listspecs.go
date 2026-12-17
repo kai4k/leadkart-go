@@ -13,7 +13,7 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its lists join as they adopt
 // the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{entitlementsSpec, marketplaceLeadsSpec, purchasesSpec, walletEntriesSpec}
+	return []*listquery.ListSpec{contactCallsSpec, contactsSpec, entitlementsSpec, marketplaceLeadsSpec, purchasesSpec, walletEntriesSpec}
 }
 
 // entitlementsSpec is the staff's list of company entitlements (platform.lead_entitlements): the allowance
@@ -71,4 +71,28 @@ var walletEntriesSpec = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "at", Dir: listquery.Asc}, Kind: pagination.ValueTime},
 	},
 	Filters: []string{"kind", "at_from", "at_to"},
+}
+
+// contactsSpec is the supply console's list of contacts (platform.unverified_contacts): oldest first is the default (the queue is
+// worked from its oldest), or newest first, or the soonest callback first (which lists the busy contacts only). The dates are
+// `created_from` and `created_to` (IST days, inclusive); q is a name prefix or a mobile number.
+var contactsSpec = &listquery.ListSpec{
+	Key:   "platform.unverified_contacts",
+	Route: "GET /api/v1/platform/unverified-contacts",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "created_at", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "created_at", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "callback_at", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+	},
+	Filters: []string{"state", "callback_due", "state_geo", "city", "created_from", "created_to", "q"},
+}
+
+// contactCallsSpec is the calls logged on one contact (platform.contact_calls): the newest first is the default.
+var contactCallsSpec = &listquery.ListSpec{
+	Key:   "platform.contact_calls",
+	Route: "GET /api/v1/platform/unverified-contacts/{id}/calls",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "logged_at", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "logged_at", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+	},
 }

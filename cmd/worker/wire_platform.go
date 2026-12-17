@@ -13,7 +13,8 @@ import (
 // company; identity.tenant_profile_updated.v1 → the account's company name follows the profile; and the lead purchase
 // saga (ADR 0086): platform.lead_purchase_requested.v1 → the account answers (a charge or a recorded decline),
 // platform.lead_purchase_charged.v1 → the lead confirms, platform.lead_purchase_declined.v1 → the lead fails the purchase
-// and releases its slot. Each step is its own transaction on one aggregate.
+// and releases its slot. And platform.contact_do_not_contact_set.v1 → the contact's lead
+// comes off the marketplace. Each step is its own transaction on one aggregate.
 func wirePlatform(deps hostDeps) moduleWiring {
 	pool, tx := deps.Pool, deps.Tx
 	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
@@ -26,5 +27,6 @@ func wirePlatform(deps hostDeps) moduleWiring {
 		platformcommand.NewChargeAccountHandler(tx, accounts, outboxEnq, time.Now),
 		platformcommand.NewConfirmPurchaseHandler(tx, leads, outboxEnq, time.Now),
 		platformcommand.NewFailPurchaseHandler(leads, time.Now))
-	return moduleWiring{handlers: platformsubscribers.Handlers(registered, renamed, purchases)}
+	return moduleWiring{handlers: platformsubscribers.Handlers(registered, renamed, purchases,
+		platformsubscribers.NewUnlistLeadOnDoNotContact(platformcommand.NewUnlistLeadHandler(leads, time.Now)))}
 }

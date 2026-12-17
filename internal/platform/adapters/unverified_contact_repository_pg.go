@@ -138,8 +138,8 @@ func insertUnverifiedContactRow(ctx context.Context, q *db.Queries, c *unverifie
 		PanNumber:              f.PanNumber(),
 		BusinessType:           string(f.BusinessType()),
 		MedicineSystem:         string(f.MedicineSystem()),
-		ProductRanges:          f.ProductRanges(),
-		DosageForms:            f.DosageForms(),
+		ProductRanges:          orEmptyStrings(f.ProductRanges()),
+		DosageForms:            orEmptyStrings(f.DosageForms()),
 		OrderValue:             string(f.OrderValue()),
 		BuyTimeline:            string(f.BuyTimeline()),
 		CreatedAt:              pgconv.PgRequiredTimestamp(c.CreatedAt()),
@@ -148,6 +148,10 @@ func insertUnverifiedContactRow(ctx context.Context, q *db.Queries, c *unverifie
 		VerifiedByMembershipID: pgUUIDOptStr(c.VerifiedByMembershipID().String()),
 		RejectedAt:             pgconv.PgTimestamp(c.RejectedAt()),
 		RejectedByMembershipID: pgUUIDOptStr(c.RejectedByMembershipID().String()),
+		DoNotContact:           c.DoNotContact().On,
+		DncReason:              c.DoNotContact().Reason,
+		DncSetAt:               pgconv.PgTimestamp(c.DoNotContact().SetAt),
+		DncSetBy:               pgUUIDOptStr(c.DoNotContact().SetBy.String()),
 	})
 	if err != nil {
 		return fmt.Errorf("unverified contact repo: insert: %w", err)
@@ -160,6 +164,7 @@ func updateUnverifiedContactRow(ctx context.Context, q *db.Queries, c *unverifie
 	if err != nil {
 		return fmt.Errorf("unverified contact repo: parse id: %w", err)
 	}
+	f := c.Form()
 	err = q.UpdateUnverifiedContact(ctx, db.UpdateUnverifiedContactParams{
 		ID:                     pgconv.PgUUID(uid),
 		State:                  c.State().String(),
@@ -171,6 +176,29 @@ func updateUnverifiedContactRow(ctx context.Context, q *db.Queries, c *unverifie
 		VerifiedByMembershipID: pgUUIDOptStr(c.VerifiedByMembershipID().String()),
 		RejectedAt:             pgconv.PgTimestamp(c.RejectedAt()),
 		RejectedByMembershipID: pgUUIDOptStr(c.RejectedByMembershipID().String()),
+		DoNotContact:           c.DoNotContact().On,
+		DncReason:              c.DoNotContact().Reason,
+		DncSetAt:               pgconv.PgTimestamp(c.DoNotContact().SetAt),
+		DncSetBy:               pgUUIDOptStr(c.DoNotContact().SetBy.String()),
+		ContactName:            f.ContactName(),
+		MobileE164:             f.MobileE164(),
+		Email:                  f.Email(),
+		Pincode:                f.Pincode(),
+		City:                   f.City(),
+		District:               f.District(),
+		StateGeo:               f.State(),
+		Street:                 f.Street(),
+		HasDrugLicence:         f.HasDrugLicence(),
+		HasGst:                 f.HasGst(),
+		GstNumber:              f.GstNumber(),
+		HasPan:                 f.HasPan(),
+		PanNumber:              f.PanNumber(),
+		BusinessType:           string(f.BusinessType()),
+		MedicineSystem:         string(f.MedicineSystem()),
+		ProductRanges:          orEmptyStrings(f.ProductRanges()),
+		DosageForms:            orEmptyStrings(f.DosageForms()),
+		OrderValue:             string(f.OrderValue()),
+		BuyTimeline:            string(f.BuyTimeline()),
 	})
 	if err != nil {
 		return fmt.Errorf("unverified contact repo: update: %w", err)
@@ -218,6 +246,12 @@ func rowToUnverifiedContact(row db.PlatformUnverifiedContact) (*unverifiedcontac
 		VerifiedByMembershipID: unverifiedcontact.MembershipID(uuidStringIfValid(row.VerifiedByMembershipID)),
 		RejectedAt:             pgconv.TimeFromPg(row.RejectedAt),
 		RejectedByMembershipID: unverifiedcontact.MembershipID(uuidStringIfValid(row.RejectedByMembershipID)),
+		DoNotContact: unverifiedcontact.DoNotContact{
+			On:     row.DoNotContact,
+			Reason: row.DncReason,
+			SetAt:  pgconv.TimeFromPg(row.DncSetAt),
+			SetBy:  unverifiedcontact.MembershipID(uuidStringIfValid(row.DncSetBy)),
+		},
 	}), nil
 }
 
@@ -256,4 +290,12 @@ func uuidStringIfValid(p pgtype.UUID) string {
 		return ""
 	}
 	return uuid.UUID(p.Bytes).String()
+}
+
+// orEmptyStrings is the empty array for a form that carries none: the columns are NOT NULL, and a nil slice would be NULL.
+func orEmptyStrings(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }

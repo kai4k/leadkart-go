@@ -13,8 +13,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/platform/app"
 	"github.com/leadkart/leadkart-go/internal/platform/app/command"
-	"github.com/leadkart/leadkart-go/internal/platform/app/query"
-	"github.com/leadkart/leadkart-go/internal/platform/domain/leadform"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall"
 )
@@ -58,6 +56,16 @@ func AddRoutes(
 		platformContactsGate(handleRejectUnverifiedContact(log, a)))
 	mux.Handle("GET /api/v1/platform/unverified-contacts",
 		platformContactsGate(handleListUnverifiedContacts(log, a)))
+	mux.Handle("GET /api/v1/platform/unverified-contacts/{id}",
+		platformContactsGate(handleGetContact(log, a)))
+	mux.Handle("GET /api/v1/platform/unverified-contacts/{id}/calls",
+		platformContactsGate(handleListContactCalls(log, a)))
+	mux.Handle("PATCH /api/v1/platform/unverified-contacts/{id}",
+		platformContactsGate(handleEditContact(log, a)))
+	mux.Handle("POST /api/v1/platform/unverified-contacts/{id}/do-not-contact",
+		platformContactsGate(handleSetDoNotContact(log, a, true)))
+	mux.Handle("POST /api/v1/platform/unverified-contacts/{id}/do-not-contact/lift",
+		platformContactsGate(handleSetDoNotContact(log, a, false)))
 
 	AddMarketplaceRoutes(mux, log, a, verifier, stampValidator)
 	AddWalletRoutes(mux, log, a, verifier, stampValidator)
@@ -73,29 +81,9 @@ func handleCreateUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
-		form, err := leadform.New(leadform.Input{
-			ContactName:    req.ContactName,
-			MobileE164:     req.MobileE164,
-			Email:          req.Email,
-			Pincode:        req.Pincode,
-			City:           req.City,
-			District:       req.District,
-			State:          req.State,
-			Street:         req.Street,
-			HasDrugLicence: req.HasDrugLicence,
-			HasGst:         req.HasGst,
-			GstNumber:      req.GstNumber,
-			HasPan:         req.HasPan,
-			PanNumber:      req.PanNumber,
-			BusinessType:   leadform.BusinessType(req.BusinessType),
-			MedicineSystem: leadform.MedicineSystem(req.MedicineSystem),
-			ProductRanges:  req.ProductRanges,
-			DosageForms:    req.DosageForms,
-			OrderValue:     leadform.OrderValue(req.OrderValue),
-			BuyTimeline:    leadform.BuyTimeline(req.BuyTimeline),
-		})
+		form, err := formOf(req)
 		if err != nil {
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidLeadForm, err.Error())
+			writeLeadFormFault(w, err)
 			return
 		}
 
@@ -109,13 +97,20 @@ func handleCreateUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 			Form:      form,
 			CreatedBy: unverifiedcontact.MembershipID(membershipID),
 		})
+		if writeDuplicate(w, err) {
+			return
+		}
 		if err != nil {
 			log.ErrorContext(r.Context(), "create unverified contact failed", "err", err)
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 			return
 		}
+		warnings := []string{}
+		if out.PreviouslyRejected {
+			warnings = append(warnings, "previously_rejected")
+		}
 		httpanswer.WriteJSON(w, http.StatusCreated, CreateUnverifiedContactResponse{
-			ContactID: out.ContactID.String(),
+			ContactID: out.ContactID.String(), Warnings: warnings,
 		})
 	})
 }
@@ -155,6 +150,9 @@ func handleLogVerificationCall(log *slog.Logger, a app.Application) http.Handler
 		case errors.Is(err, command.ErrContactNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeContactNotFound, "")
 			return
+		case errors.Is(err, unverifiedcontact.ErrDoNotContact):
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeDoNotContact, "this contact is marked do not contact")
+			return
 		case errors.Is(err, unverifiedcontact.ErrInvalid),
 			errors.Is(err, verificationcall.ErrInvalid):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidCallOutcome, err.Error())
@@ -188,6 +186,9 @@ func handleVerifyUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 		switch {
 		case errors.Is(err, command.ErrContactNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeContactNotFound, "")
+			return
+		case errors.Is(err, unverifiedcontact.ErrDoNotContact):
+			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeDoNotContact, "this contact is marked do not contact")
 			return
 		case errors.Is(err, command.ErrContactAlreadyTerminal):
 			// H11 — refuse duplicate verify: avoids a second
@@ -247,49 +248,6 @@ func handleRejectUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
-	})
-}
-
-func handleListUnverifiedContacts(log *slog.Logger, a app.Application) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		state := strings.TrimSpace(r.URL.Query().Get("status"))
-		cursor, err := pagination.Decode(r.URL.Query().Get("cursor"))
-		if err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor, "")
-			return
-		}
-		pageSize, ok := parsePageSize(w, r)
-		if !ok {
-			return
-		}
-		page, err := a.Queries.ListUnverifiedContacts.Handle(r.Context(), query.ListUnverifiedContactsQuery{
-			State:    state,
-			Cursor:   cursor,
-			PageSize: pageSize,
-		})
-		if err != nil {
-			log.ErrorContext(r.Context(), "list unverified contacts failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-		out := ListUnverifiedContactsResponse{
-			Items:      make([]UnverifiedContactDto, 0, len(page.Items)),
-			HasMore:    page.HasMore,
-			NextCursor: page.NextCursor,
-		}
-		for _, v := range page.Items {
-			out.Items = append(out.Items, UnverifiedContactDto{
-				ID:                    v.ID,
-				State:                 v.State,
-				ContactName:           v.ContactName,
-				MobileE164:            v.MobileE164,
-				City:                  v.City,
-				StateGeo:              v.StateGeo,
-				CreatedAt:             v.CreatedAt,
-				CreatedByMembershipID: v.CreatedByMembershipID,
-			})
-		}
-		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 

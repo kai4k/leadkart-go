@@ -71,7 +71,7 @@ func TestPurchaseSaga_AnAnswerNoRetryCanMendDeadLettersAtOnce(t *testing.T) {
 func TestHandlers_TheRegistrationStepIsReplaySafe(t *testing.T) {
 	t.Parallel()
 	h, _ := buildHandler(t)
-	got := messaging.ReplaySafeHandlerNames(subscribers.Handlers(h, nil, nil))
+	got := messaging.ReplaySafeHandlerNames(subscribers.Handlers(h, nil, nil, nil))
 	if len(got) != 1 || got[0] != subscribers.HandlerInitialiseLeadAccount {
 		t.Fatalf("replay-safe = %v, want only %s", got, subscribers.HandlerInitialiseLeadAccount)
 	}

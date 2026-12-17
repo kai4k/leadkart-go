@@ -1669,6 +1669,13 @@ orders.write_off_posted.v1 number_seq integer required
 orders.write_off_posted.v1 order_id string required
 orders.write_off_posted.v1 tenant_id string required
 orders.write_off_posted.v1 write_off_id string required
+platform.contact_do_not_contact_set.v1 $ object required
+platform.contact_do_not_contact_set.v1 by_membership_id string required
+platform.contact_do_not_contact_set.v1 contact_id string required
+platform.contact_do_not_contact_set.v1 occurred_at_utc string required
+platform.contact_do_not_contact_set.v1 on boolean required
+platform.contact_do_not_contact_set.v1 platform_lead_id string optional
+platform.contact_do_not_contact_set.v1 reason string required
 platform.lead_entitlement_set.v1 $ object required
 platform.lead_entitlement_set.v1 allowance_total integer? optional
 platform.lead_entitlement_set.v1 daily_cap integer? optional
@@ -1779,6 +1786,11 @@ platform.unverified_contact_created.v1 contact_id string required
 platform.unverified_contact_created.v1 created_at string required
 platform.unverified_contact_created.v1 created_by_membership_id string required
 platform.unverified_contact_created.v1 mobile_e164 string required
+platform.unverified_contact_edited.v1 $ object required
+platform.unverified_contact_edited.v1 by_membership_id string required
+platform.unverified_contact_edited.v1 contact_id string required
+platform.unverified_contact_edited.v1 edited_at string required
+platform.unverified_contact_edited.v1 mobile_changed boolean required
 platform.verification_call_logged.v1 $ object required
 platform.verification_call_logged.v1 call_id string required
 platform.verification_call_logged.v1 contact_id string required

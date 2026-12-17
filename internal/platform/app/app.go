@@ -25,6 +25,8 @@ type Commands struct {
 	LogVerificationCall     command.LogVerificationCallHandler
 	VerifyUnverifiedContact command.VerifyUnverifiedContactHandler
 	RejectUnverifiedContact command.RejectUnverifiedContactHandler
+	EditUnverifiedContact   command.EditUnverifiedContactHandler
+	SetDoNotContact         command.SetDoNotContactHandler
 	RequestPurchase         command.RequestPurchaseHandler
 	RetryPurchase           command.RetryPurchaseHandler
 	ChargeAccount           command.ChargeAccountHandler
@@ -36,6 +38,8 @@ type Commands struct {
 // Queries aggregates the Platform read-side query handlers.
 type Queries struct {
 	ListUnverifiedContacts query.ListUnverifiedContactsHandler
+	GetContactDetail       query.GetContactDetailHandler
+	ListContactCalls       query.ListContactCallsHandler
 	BrowseMarketplace      query.BrowseMarketplaceHandler
 	GetMarketplaceLead     query.GetMarketplaceLeadHandler
 	GetLeadAccount         query.GetLeadAccountHandler

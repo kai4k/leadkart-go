@@ -18,6 +18,9 @@ const (
 	ErrCodePurchasePending           = "purchase_pending"
 	ErrCodePurchaseNotFound          = "purchase_not_found"
 	ErrCodeNotPending                = "not_pending"
+	ErrCodeContactDuplicate          = "contact_duplicate"
+	ErrCodeContactNotEditable        = "contact_not_editable"
+	ErrCodeDoNotContact              = "do_not_contact"
 	ErrCodeInternalError             = "internal_error"
 	ErrCodeMembershipContextRequired = "membership_context_required"
 )

@@ -11,6 +11,134 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countContactCalls = `-- name: CountContactCalls :one
+SELECT count(*) FROM platform.verification_calls WHERE contact_id = $1::uuid
+`
+
+func (q *Queries) CountContactCalls(ctx context.Context, contactID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countContactCalls, contactID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const findLeadByMobile = `-- name: FindLeadByMobile :many
+SELECT id, listing_state, created_at
+FROM   platform.platform_leads
+WHERE  mobile_e164 = $1::text
+  AND  source_contact_id <> $2::uuid
+ORDER  BY created_at, id
+LIMIT  1
+`
+
+type FindLeadByMobileParams struct {
+	Mobile   string
+	ExceptID pgtype.UUID
+}
+
+type FindLeadByMobileRow struct {
+	ID           pgtype.UUID
+	ListingState string
+	CreatedAt    pgtype.Timestamptz
+}
+
+// A marketplace lead with this mobile number, other than the one the contact became.
+func (q *Queries) FindLeadByMobile(ctx context.Context, arg FindLeadByMobileParams) ([]FindLeadByMobileRow, error) {
+	rows, err := q.db.Query(ctx, findLeadByMobile, arg.Mobile, arg.ExceptID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FindLeadByMobileRow
+	for rows.Next() {
+		var i FindLeadByMobileRow
+		if err := rows.Scan(&i.ID, &i.ListingState, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const findLiveContactByMobile = `-- name: FindLiveContactByMobile :many
+SELECT id, state, created_at
+FROM   platform.unverified_contacts
+WHERE  mobile_e164 = $1::text
+  AND  state IN ('new', 'in_call', 'busy')
+  AND  id <> $2::uuid
+ORDER  BY created_at, id
+LIMIT  1
+`
+
+type FindLiveContactByMobileParams struct {
+	Mobile   string
+	ExceptID pgtype.UUID
+}
+
+type FindLiveContactByMobileRow struct {
+	ID        pgtype.UUID
+	State     string
+	CreatedAt pgtype.Timestamptz
+}
+
+// A contact still in the queue (new, in call or busy) with this mobile number, other than the one given (the nil uuid for none).
+func (q *Queries) FindLiveContactByMobile(ctx context.Context, arg FindLiveContactByMobileParams) ([]FindLiveContactByMobileRow, error) {
+	rows, err := q.db.Query(ctx, findLiveContactByMobile, arg.Mobile, arg.ExceptID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FindLiveContactByMobileRow
+	for rows.Next() {
+		var i FindLiveContactByMobileRow
+		if err := rows.Scan(&i.ID, &i.State, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const findRejectedContactByMobile = `-- name: FindRejectedContactByMobile :many
+SELECT id
+FROM   platform.unverified_contacts
+WHERE  mobile_e164 = $1::text
+  AND  state = 'rejected'
+  AND  id <> $2::uuid
+LIMIT  1
+`
+
+type FindRejectedContactByMobileParams struct {
+	Mobile   string
+	ExceptID pgtype.UUID
+}
+
+func (q *Queries) FindRejectedContactByMobile(ctx context.Context, arg FindRejectedContactByMobileParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, findRejectedContactByMobile, arg.Mobile, arg.ExceptID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getUnverifiedContactByID = `-- name: GetUnverifiedContactByID :one
 SELECT id, state, rejection_reason,
        busy_callback_at, busy_callback_end_at, platform_lead_id,
@@ -20,7 +148,8 @@ SELECT id, state, rejection_reason,
        order_value, buy_timeline,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
-       rejected_at, rejected_by_membership_id
+       rejected_at, rejected_by_membership_id,
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
 FROM   platform.unverified_contacts
 WHERE  id = $1
 `
@@ -60,6 +189,10 @@ func (q *Queries) GetUnverifiedContactByID(ctx context.Context, id pgtype.UUID) 
 		&i.VerifiedByMembershipID,
 		&i.RejectedAt,
 		&i.RejectedByMembershipID,
+		&i.DoNotContact,
+		&i.DncReason,
+		&i.DncSetAt,
+		&i.DncSetBy,
 	)
 	return i, err
 }
@@ -75,7 +208,8 @@ INSERT INTO platform.unverified_contacts (
     order_value, buy_timeline,
     created_at, created_by_membership_id,
     verified_at, verified_by_membership_id,
-    rejected_at, rejected_by_membership_id
+    rejected_at, rejected_by_membership_id,
+    do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
 ) VALUES (
     $1, $2, $3,
     $4, $5, $6,
@@ -85,7 +219,8 @@ INSERT INTO platform.unverified_contacts (
     $24, $25,
     $26, $27,
     $28, $29,
-    $30, $31
+    $30, $31,
+    $32, $33, $34, $35
 )
 `
 
@@ -121,6 +256,10 @@ type InsertUnverifiedContactParams struct {
 	VerifiedByMembershipID pgtype.UUID
 	RejectedAt             pgtype.Timestamptz
 	RejectedByMembershipID pgtype.UUID
+	DoNotContact           bool
+	DncReason              string
+	DncSetAt               pgtype.Timestamptz
+	DncSetBy               pgtype.UUID
 }
 
 // Platform module — UnverifiedContact queries. Per ADR 0059.
@@ -157,11 +296,115 @@ func (q *Queries) InsertUnverifiedContact(ctx context.Context, arg InsertUnverif
 		arg.VerifiedByMembershipID,
 		arg.RejectedAt,
 		arg.RejectedByMembershipID,
+		arg.DoNotContact,
+		arg.DncReason,
+		arg.DncSetAt,
+		arg.DncSetBy,
 	)
 	return err
 }
 
-const listUnverifiedContactsPage = `-- name: ListUnverifiedContactsPage :many
+const listContactCallsNewest = `-- name: ListContactCallsNewest :many
+SELECT id, contact_id, outcome_code, notes, callback_window_start_at, callback_window_end_at, logged_at, logged_by_membership_id
+FROM   platform.verification_calls
+WHERE  contact_id = $1::uuid
+AND    (logged_at, id) < ($2::timestamptz, $3::uuid)
+ORDER  BY logged_at DESC, id DESC
+LIMIT  $4
+`
+
+type ListContactCallsNewestParams struct {
+	ContactID  pgtype.UUID
+	CursorTime pgtype.Timestamptz
+	CursorID   pgtype.UUID
+	PageSize   int32
+}
+
+func (q *Queries) ListContactCallsNewest(ctx context.Context, arg ListContactCallsNewestParams) ([]PlatformVerificationCall, error) {
+	rows, err := q.db.Query(ctx, listContactCallsNewest,
+		arg.ContactID,
+		arg.CursorTime,
+		arg.CursorID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PlatformVerificationCall
+	for rows.Next() {
+		var i PlatformVerificationCall
+		if err := rows.Scan(
+			&i.ID,
+			&i.ContactID,
+			&i.OutcomeCode,
+			&i.Notes,
+			&i.CallbackWindowStartAt,
+			&i.CallbackWindowEndAt,
+			&i.LoggedAt,
+			&i.LoggedByMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listContactCallsOldest = `-- name: ListContactCallsOldest :many
+SELECT id, contact_id, outcome_code, notes, callback_window_start_at, callback_window_end_at, logged_at, logged_by_membership_id
+FROM   platform.verification_calls
+WHERE  contact_id = $1::uuid
+AND    (logged_at, id) > ($2::timestamptz, $3::uuid)
+ORDER  BY logged_at ASC, id ASC
+LIMIT  $4
+`
+
+type ListContactCallsOldestParams struct {
+	ContactID  pgtype.UUID
+	CursorTime pgtype.Timestamptz
+	CursorID   pgtype.UUID
+	PageSize   int32
+}
+
+func (q *Queries) ListContactCallsOldest(ctx context.Context, arg ListContactCallsOldestParams) ([]PlatformVerificationCall, error) {
+	rows, err := q.db.Query(ctx, listContactCallsOldest,
+		arg.ContactID,
+		arg.CursorTime,
+		arg.CursorID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PlatformVerificationCall
+	for rows.Next() {
+		var i PlatformVerificationCall
+		if err := rows.Scan(
+			&i.ID,
+			&i.ContactID,
+			&i.OutcomeCode,
+			&i.Notes,
+			&i.CallbackWindowStartAt,
+			&i.CallbackWindowEndAt,
+			&i.LoggedAt,
+			&i.LoggedByMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listContactsByCallback = `-- name: ListContactsByCallback :many
 SELECT id, state, rejection_reason,
        busy_callback_at, busy_callback_end_at, platform_lead_id,
        contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
@@ -170,32 +413,51 @@ SELECT id, state, rejection_reason,
        order_value, buy_timeline,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
-       rejected_at, rejected_by_membership_id
+       rejected_at, rejected_by_membership_id,
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
 FROM   platform.unverified_contacts
-WHERE  ($1::text = '' OR state = $1::text)
-  AND  ($2::timestamptz IS NULL
-        OR (created_at, id) < ($2::timestamptz, $3::uuid))
-ORDER  BY created_at DESC, id DESC
-LIMIT  $4
+WHERE  ($1::text IS NULL OR state = $1::text)
+AND    (NOT $2::boolean OR (state = 'busy' AND busy_callback_at <= $3::timestamptz))
+AND    ($4::text IS NULL OR state_geo = $4::text)
+AND    ($5::text IS NULL OR lower(city) = $5::text)
+AND    ($6::timestamptz IS NULL OR created_at >= $6::timestamptz)
+AND    ($7::timestamptz IS NULL OR created_at < $7::timestamptz)
+AND    ($8::text IS NULL OR mobile_e164 = $8::text)
+AND    ($9::text IS NULL OR lower(contact_name) LIKE $9::text || '%')
+AND    state = 'busy' AND busy_callback_at IS NOT NULL
+AND    (busy_callback_at, id) > ($10::timestamptz, $11::uuid)
+ORDER  BY busy_callback_at ASC, id ASC
+LIMIT  $12
 `
 
-type ListUnverifiedContactsPageParams struct {
-	StateFilter string
-	CursorAt    pgtype.Timestamptz
+type ListContactsByCallbackParams struct {
+	State       *string
+	CallbackDue bool
+	NowAt       pgtype.Timestamptz
+	StateGeo    *string
+	City        *string
+	FromAt      pgtype.Timestamptz
+	ToAt        pgtype.Timestamptz
+	QMobile     *string
+	QName       *string
+	CursorTime  pgtype.Timestamptz
 	CursorID    pgtype.UUID
 	PageSize    int32
 }
 
-// Keyset pagination on (created_at, id) DESC. State filter optional:
-// caller passes empty string to skip the state predicate.
-//
-// Caller passes pageSize+1 to detect "has next page" per ADR 0038.
-// The cursor predicate is gated by `cursor_at` non-NULL so the first
-// page (cursor zero) skips the (created_at,id) < (...) comparison.
-func (q *Queries) ListUnverifiedContactsPage(ctx context.Context, arg ListUnverifiedContactsPageParams) ([]PlatformUnverifiedContact, error) {
-	rows, err := q.db.Query(ctx, listUnverifiedContactsPage,
-		arg.StateFilter,
-		arg.CursorAt,
+// callback_at, the soonest callback first: the busy contacts only (a contact with no callback has no place in this order).
+func (q *Queries) ListContactsByCallback(ctx context.Context, arg ListContactsByCallbackParams) ([]PlatformUnverifiedContact, error) {
+	rows, err := q.db.Query(ctx, listContactsByCallback,
+		arg.State,
+		arg.CallbackDue,
+		arg.NowAt,
+		arg.StateGeo,
+		arg.City,
+		arg.FromAt,
+		arg.ToAt,
+		arg.QMobile,
+		arg.QName,
+		arg.CursorTime,
 		arg.CursorID,
 		arg.PageSize,
 	)
@@ -238,6 +500,10 @@ func (q *Queries) ListUnverifiedContactsPage(ctx context.Context, arg ListUnveri
 			&i.VerifiedByMembershipID,
 			&i.RejectedAt,
 			&i.RejectedByMembershipID,
+			&i.DoNotContact,
+			&i.DncReason,
+			&i.DncSetAt,
+			&i.DncSetBy,
 		); err != nil {
 			return nil, err
 		}
@@ -249,7 +515,7 @@ func (q *Queries) ListUnverifiedContactsPage(ctx context.Context, arg ListUnveri
 	return items, nil
 }
 
-const listUnverifiedContactsPageInState = `-- name: ListUnverifiedContactsPageInState :many
+const listContactsNewest = `-- name: ListContactsNewest :many
 SELECT id, state, rejection_reason,
        busy_callback_at, busy_callback_end_at, platform_lead_id,
        contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
@@ -258,31 +524,50 @@ SELECT id, state, rejection_reason,
        order_value, buy_timeline,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
-       rejected_at, rejected_by_membership_id
+       rejected_at, rejected_by_membership_id,
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
 FROM   platform.unverified_contacts
-WHERE  state = $1::text
-  AND  (created_at, id) < ($2::timestamptz, $3::uuid)
+WHERE  ($1::text IS NULL OR state = $1::text)
+AND    (NOT $2::boolean OR (state = 'busy' AND busy_callback_at <= $3::timestamptz))
+AND    ($4::text IS NULL OR state_geo = $4::text)
+AND    ($5::text IS NULL OR lower(city) = $5::text)
+AND    ($6::timestamptz IS NULL OR created_at >= $6::timestamptz)
+AND    ($7::timestamptz IS NULL OR created_at < $7::timestamptz)
+AND    ($8::text IS NULL OR mobile_e164 = $8::text)
+AND    ($9::text IS NULL OR lower(contact_name) LIKE $9::text || '%')
+AND    (created_at, id) < ($10::timestamptz, $11::uuid)
 ORDER  BY created_at DESC, id DESC
-LIMIT  $4
+LIMIT  $12
 `
 
-type ListUnverifiedContactsPageInStateParams struct {
-	State    string
-	CursorAt pgtype.Timestamptz
-	CursorID pgtype.UUID
-	PageSize int32
+type ListContactsNewestParams struct {
+	State       *string
+	CallbackDue bool
+	NowAt       pgtype.Timestamptz
+	StateGeo    *string
+	City        *string
+	FromAt      pgtype.Timestamptz
+	ToAt        pgtype.Timestamptz
+	QMobile     *string
+	QName       *string
+	CursorTime  pgtype.Timestamptz
+	CursorID    pgtype.UUID
+	PageSize    int32
 }
 
-// The queue of one state (the tele-verification desk's "new" queue), keyset on (created_at, id) DESC
-// through idx_uvc_state_created_keyset. A statement of its own: under a generic plan (pgx prepares,
-// and plancache may switch after five executions) ListUnverifiedContactsPage's `$1 = ” OR state = $1`
-// cannot reach the index, and every page scanned and sorted every contact ever received. The cursor is
-// required (the first page binds the maximum sentinel), so it bounds the walk instead of filtering it.
-// EXPLAIN-gated under a custom and a generic plan.
-func (q *Queries) ListUnverifiedContactsPageInState(ctx context.Context, arg ListUnverifiedContactsPageInStateParams) ([]PlatformUnverifiedContact, error) {
-	rows, err := q.db.Query(ctx, listUnverifiedContactsPageInState,
+// created_at, newest first.
+func (q *Queries) ListContactsNewest(ctx context.Context, arg ListContactsNewestParams) ([]PlatformUnverifiedContact, error) {
+	rows, err := q.db.Query(ctx, listContactsNewest,
 		arg.State,
-		arg.CursorAt,
+		arg.CallbackDue,
+		arg.NowAt,
+		arg.StateGeo,
+		arg.City,
+		arg.FromAt,
+		arg.ToAt,
+		arg.QMobile,
+		arg.QName,
+		arg.CursorTime,
 		arg.CursorID,
 		arg.PageSize,
 	)
@@ -325,6 +610,10 @@ func (q *Queries) ListUnverifiedContactsPageInState(ctx context.Context, arg Lis
 			&i.VerifiedByMembershipID,
 			&i.RejectedAt,
 			&i.RejectedByMembershipID,
+			&i.DoNotContact,
+			&i.DncReason,
+			&i.DncSetAt,
+			&i.DncSetBy,
 		); err != nil {
 			return nil, err
 		}
@@ -334,6 +623,180 @@ func (q *Queries) ListUnverifiedContactsPageInState(ctx context.Context, arg Lis
 		return nil, err
 	}
 	return items, nil
+}
+
+const listContactsOldest = `-- name: ListContactsOldest :many
+
+SELECT id, state, rejection_reason,
+       busy_callback_at, busy_callback_end_at, platform_lead_id,
+       contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
+       has_drug_licence, has_gst, gst_number, has_pan, pan_number,
+       business_type, medicine_system, product_ranges, dosage_forms,
+       order_value, buy_timeline,
+       created_at, created_by_membership_id,
+       verified_at, verified_by_membership_id,
+       rejected_at, rejected_by_membership_id,
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
+FROM   platform.unverified_contacts
+WHERE  ($1::text IS NULL OR state = $1::text)
+AND    (NOT $2::boolean OR (state = 'busy' AND busy_callback_at <= $3::timestamptz))
+AND    ($4::text IS NULL OR state_geo = $4::text)
+AND    ($5::text IS NULL OR lower(city) = $5::text)
+AND    ($6::timestamptz IS NULL OR created_at >= $6::timestamptz)
+AND    ($7::timestamptz IS NULL OR created_at < $7::timestamptz)
+AND    ($8::text IS NULL OR mobile_e164 = $8::text)
+AND    ($9::text IS NULL OR lower(contact_name) LIKE $9::text || '%')
+AND    (created_at, id) > ($10::timestamptz, $11::uuid)
+ORDER  BY created_at ASC, id ASC
+LIMIT  $12
+`
+
+type ListContactsOldestParams struct {
+	State       *string
+	CallbackDue bool
+	NowAt       pgtype.Timestamptz
+	StateGeo    *string
+	City        *string
+	FromAt      pgtype.Timestamptz
+	ToAt        pgtype.Timestamptz
+	QMobile     *string
+	QName       *string
+	CursorTime  pgtype.Timestamptz
+	CursorID    pgtype.UUID
+	PageSize    int32
+}
+
+// The supply console's list of contacts. One statement per offered sort, each bound by a keyset (the first page included) and
+// walking an index (idx_uvc_created for both created_at sorts, idx_uvc_callback for callback_at, which lists the busy
+// contacts); the optional filters are arms folded by a custom plan. A q that reads as a mobile number is an equality on it, any
+// other q is a lower-cased name prefix (the reader escapes LIKE's wildcards).
+// created_at, oldest first (the default: the queue is worked from its oldest).
+func (q *Queries) ListContactsOldest(ctx context.Context, arg ListContactsOldestParams) ([]PlatformUnverifiedContact, error) {
+	rows, err := q.db.Query(ctx, listContactsOldest,
+		arg.State,
+		arg.CallbackDue,
+		arg.NowAt,
+		arg.StateGeo,
+		arg.City,
+		arg.FromAt,
+		arg.ToAt,
+		arg.QMobile,
+		arg.QName,
+		arg.CursorTime,
+		arg.CursorID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PlatformUnverifiedContact
+	for rows.Next() {
+		var i PlatformUnverifiedContact
+		if err := rows.Scan(
+			&i.ID,
+			&i.State,
+			&i.RejectionReason,
+			&i.BusyCallbackAt,
+			&i.BusyCallbackEndAt,
+			&i.PlatformLeadID,
+			&i.ContactName,
+			&i.MobileE164,
+			&i.Email,
+			&i.Pincode,
+			&i.City,
+			&i.District,
+			&i.StateGeo,
+			&i.Street,
+			&i.HasDrugLicence,
+			&i.HasGst,
+			&i.GstNumber,
+			&i.HasPan,
+			&i.PanNumber,
+			&i.BusinessType,
+			&i.MedicineSystem,
+			&i.ProductRanges,
+			&i.DosageForms,
+			&i.OrderValue,
+			&i.BuyTimeline,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.VerifiedAt,
+			&i.VerifiedByMembershipID,
+			&i.RejectedAt,
+			&i.RejectedByMembershipID,
+			&i.DoNotContact,
+			&i.DncReason,
+			&i.DncSetAt,
+			&i.DncSetBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMobileHolders = `-- name: ListMobileHolders :many
+SELECT 'contact'::text AS kind, id, state, created_at AS at
+FROM   platform.unverified_contacts
+WHERE  mobile_e164 = $1::text AND id <> $2::uuid
+UNION ALL
+SELECT 'lead'::text, id, listing_state, created_at
+FROM   platform.platform_leads
+WHERE  mobile_e164 = $1::text AND source_contact_id <> $2::uuid
+ORDER  BY at, id
+`
+
+type ListMobileHoldersParams struct {
+	Mobile   string
+	ExceptID pgtype.UUID
+}
+
+type ListMobileHoldersRow struct {
+	Kind  string
+	ID    pgtype.UUID
+	State string
+	At    pgtype.Timestamptz
+}
+
+// Everything that holds this contact's mobile number besides the contact itself: other contacts (any state) and leads.
+func (q *Queries) ListMobileHolders(ctx context.Context, arg ListMobileHoldersParams) ([]ListMobileHoldersRow, error) {
+	rows, err := q.db.Query(ctx, listMobileHolders, arg.Mobile, arg.ExceptID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMobileHoldersRow
+	for rows.Next() {
+		var i ListMobileHoldersRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.ID,
+			&i.State,
+			&i.At,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockMobile = `-- name: LockMobile :exec
+SELECT pg_advisory_xact_lock(hashtextextended('platform.mobile:' || $1::text, 0))
+`
+
+// Serialises every writer of one mobile number until its transaction ends, so the holder check and the write are one step.
+func (q *Queries) LockMobile(ctx context.Context, mobile string) error {
+	_, err := q.db.Exec(ctx, lockMobile, mobile)
+	return err
 }
 
 const updateUnverifiedContact = `-- name: UpdateUnverifiedContact :exec
@@ -346,7 +809,12 @@ UPDATE platform.unverified_contacts SET
     verified_at               = $7,
     verified_by_membership_id = $8,
     rejected_at               = $9,
-    rejected_by_membership_id = $10
+    rejected_by_membership_id = $10,
+    contact_name = $11, mobile_e164 = $12, email = $13, pincode = $14, city = $15, district = $16, state_geo = $17, street = $18,
+    has_drug_licence = $19, has_gst = $20, gst_number = $21, has_pan = $22, pan_number = $23,
+    business_type = $24, medicine_system = $25, product_ranges = $26, dosage_forms = $27,
+    order_value = $28, buy_timeline = $29,
+    do_not_contact = $30, dnc_reason = $31, dnc_set_at = $32, dnc_set_by = $33
 WHERE id = $1
 `
 
@@ -361,6 +829,29 @@ type UpdateUnverifiedContactParams struct {
 	VerifiedByMembershipID pgtype.UUID
 	RejectedAt             pgtype.Timestamptz
 	RejectedByMembershipID pgtype.UUID
+	ContactName            string
+	MobileE164             string
+	Email                  string
+	Pincode                string
+	City                   string
+	District               string
+	StateGeo               string
+	Street                 string
+	HasDrugLicence         bool
+	HasGst                 bool
+	GstNumber              string
+	HasPan                 bool
+	PanNumber              string
+	BusinessType           string
+	MedicineSystem         string
+	ProductRanges          []string
+	DosageForms            []string
+	OrderValue             string
+	BuyTimeline            string
+	DoNotContact           bool
+	DncReason              string
+	DncSetAt               pgtype.Timestamptz
+	DncSetBy               pgtype.UUID
 }
 
 func (q *Queries) UpdateUnverifiedContact(ctx context.Context, arg UpdateUnverifiedContactParams) error {
@@ -375,6 +866,29 @@ func (q *Queries) UpdateUnverifiedContact(ctx context.Context, arg UpdateUnverif
 		arg.VerifiedByMembershipID,
 		arg.RejectedAt,
 		arg.RejectedByMembershipID,
+		arg.ContactName,
+		arg.MobileE164,
+		arg.Email,
+		arg.Pincode,
+		arg.City,
+		arg.District,
+		arg.StateGeo,
+		arg.Street,
+		arg.HasDrugLicence,
+		arg.HasGst,
+		arg.GstNumber,
+		arg.HasPan,
+		arg.PanNumber,
+		arg.BusinessType,
+		arg.MedicineSystem,
+		arg.ProductRanges,
+		arg.DosageForms,
+		arg.OrderValue,
+		arg.BuyTimeline,
+		arg.DoNotContact,
+		arg.DncReason,
+		arg.DncSetAt,
+		arg.DncSetBy,
 	)
 	return err
 }

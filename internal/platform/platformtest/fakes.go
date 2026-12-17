@@ -292,3 +292,11 @@ func (f *FakeWalletEntries) ListWalletEntries(_ context.Context, tenant leadacco
 	f.LastCall = FakeWalletEntriesCall{Tenant: tenant, Sort: sort.String(), Filter: flt, Cursor: cursor.ID, Limit: limit}
 	return f.Entries[:min(limit, len(f.Entries))], nil
 }
+
+// FakeMobileRegistry aliases the canonical in-memory mobile registry.
+type FakeMobileRegistry = unverifiedcontacttest.FakeMobileRegistry
+
+// NewFakeMobileRegistry forwards to the canonical constructor.
+func NewFakeMobileRegistry(contacts *FakeUnverifiedContactRepository) *FakeMobileRegistry {
+	return unverifiedcontacttest.NewFakeMobileRegistry(contacts)
+}

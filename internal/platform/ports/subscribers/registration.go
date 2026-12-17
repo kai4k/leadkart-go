@@ -18,7 +18,7 @@ import (
 // EventProcessor (identity.* → identity.events), so this no longer takes a
 // topic string. The composition root registers each handler via
 // messaging.Router.AddCqrsHandler.
-func Handlers(ingest *TenantRegisteredIngestor, rename *TenantProfileUpdatedIngestor, purchases *PurchaseSagaSubscriber) []cqrs.EventHandler {
+func Handlers(ingest *TenantRegisteredIngestor, rename *TenantProfileUpdatedIngestor, purchases *PurchaseSagaSubscriber, dnc *UnlistLeadOnDoNotContact) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
 	if ingest != nil {
 		// idempotent (an account that exists is a no-op), so a dead letter may be replayed at any time
@@ -29,6 +29,10 @@ func Handlers(ingest *TenantRegisteredIngestor, rename *TenantProfileUpdatedInge
 	}
 	if purchases != nil {
 		handlers = append(handlers, purchases.Handlers()...)
+	}
+	if dnc != nil {
+		// idempotent (an unlisted lead is a no-op)
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerUnlistLeadOnDoNotContact, dnc.Handle)))
 	}
 	return handlers
 }

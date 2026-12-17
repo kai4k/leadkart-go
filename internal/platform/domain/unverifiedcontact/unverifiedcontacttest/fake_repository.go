@@ -121,3 +121,41 @@ func (r *FakeRepository) Snapshot() func() {
 		r.DrainedEvents = drained
 	}
 }
+
+// FakeMobileRegistry is the in-memory [unverifiedcontact.MobileClaimer]: it answers from the contacts in a [FakeRepository]
+// and from Leads, the lead holders a test plants by mobile number. Single-test-owner, like the repository.
+type FakeMobileRegistry struct {
+	Contacts *FakeRepository
+	Leads    map[string]unverifiedcontact.Holder
+	// Claimed lists every number Claim was asked about, in order.
+	Claimed []string
+}
+
+// NewFakeMobileRegistry returns a registry over the given repository.
+func NewFakeMobileRegistry(contacts *FakeRepository) *FakeMobileRegistry {
+	return &FakeMobileRegistry{Contacts: contacts, Leads: make(map[string]unverifiedcontact.Holder)}
+}
+
+var _ unverifiedcontact.MobileClaimer = (*FakeMobileRegistry)(nil)
+
+// Claim implements [unverifiedcontact.MobileClaimer].
+func (r *FakeMobileRegistry) Claim(_ context.Context, mobile string, except unverifiedcontact.ID) (*unverifiedcontact.Holder, bool, error) {
+	r.Claimed = append(r.Claimed, mobile)
+	rejected := false
+	for id, c := range r.Contacts.Store {
+		if id == except || c.Form().MobileE164() != mobile {
+			continue
+		}
+		switch c.State() {
+		case unverifiedcontact.StateNew, unverifiedcontact.StateInCall, unverifiedcontact.StateBusy:
+			return &unverifiedcontact.Holder{Kind: unverifiedcontact.HolderContact, ID: id.String(), State: c.State().String(), At: c.CreatedAt()}, false, nil
+		case unverifiedcontact.StateRejected:
+			rejected = true
+		case unverifiedcontact.StateVerified:
+		}
+	}
+	if h, ok := r.Leads[mobile]; ok {
+		return &h, false, nil
+	}
+	return nil, rejected, nil
+}
