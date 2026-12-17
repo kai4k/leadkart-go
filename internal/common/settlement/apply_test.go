@@ -212,7 +212,7 @@ func TestApplyImport_ACancelledContextIsAnErrorNotAnAnswer(t *testing.T) {
 
 func TestApplyImport_ACancelDuringAPartyIsAnErrorToo(t *testing.T) {
 	t.Parallel()
-	docs := importOf(t, 2)
+	docs := importOf(t, 1) // one party: only the last party is protected by the arm, an earlier one is caught by the next top-of-loop check
 	fp := fingerprintOf(t, docs, day(t, "2026-12-31"))
 	ctx, cancel := context.WithCancel(t.Context())
 	_, err := settlement.ApplyImport(ctx, applyOf(t, docs, fp, func(context.Context, string, [8]byte) (settlement.PartyWork, error) {

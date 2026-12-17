@@ -442,3 +442,64 @@ func TestE2E_OrdersImportCredits_ACreditAgainst101BillsIsApplied(t *testing.T) {
 		t.Fatalf("applications = %d, want 101", n)
 	}
 }
+
+// N3: a credit of 101.00 against 101 bills is two batches (100 lines, then 1). The test makes the SECOND batch's insert
+// fail with a trigger it creates as the schema owner (the data's own failure seam; no production hook): nothing of the
+// first batch remains (no application, no moved balance, no event), the customer is listed failed, and once the fault is
+// gone the same fingerprint applies the customer in full.
+func TestE2E_OrdersImportCredits_AFailedSecondBatchLeavesNothingOfTheFirst(t *testing.T) {
+	w := newOpeningReceivablesWorld(t, "im2nd")
+	tok := w.owner.AccessToken
+	importID := uuid.New()
+	first := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	rows := []orderscommand.ImportOpeningReceivableRow{{Key: "C1#difference", PartyKey: "C1", Entry: "Opening difference", BillDate: "2026-06-01", OpenAmount: "-101"}}
+	for i := 0; i < 101; i++ { // the bill dates ascend: B-100 is the youngest and so the one line of the second batch
+		rows = append(rows, orderscommand.ImportOpeningReceivableRow{Key: fmt.Sprintf("C1|B-%03d", i), PartyKey: "C1", BillNumber: fmt.Sprintf("B-%03d", i),
+			BillDate: first.AddDate(0, 0, i).Format(time.DateOnly), OpenAmount: "1"})
+	}
+	w.commit(t, importID, rows...)
+	fp := previewFingerprint(t, w, tok, importID)
+	last := openingIDs(t, w.f, w.owner.TenantID)["B-100"]
+
+	const outboxRows = `SELECT count(*) FROM common.outbox WHERE payload::text LIKE '%"destination_topic":"orders.events"%'`
+	const outstanding = `SELECT coalesce(sum(outstanding_paise), 0) FROM orders.receivables WHERE tenant_id = $1 AND opening_receivable_id IS NOT NULL`
+	balanceBefore := ownerCount(t, w.f.Pool, outstanding, w.owner.TenantID)
+	eventsBefore := ownerCount(t, w.f.Pool, outboxRows)
+
+	ownerDo(t, w.f.Pool, func(conn *pgx.Conn) error {
+		_, err := conn.Exec(t.Context(), `CREATE FUNCTION public.zz_fail_second_batch() RETURNS trigger LANGUAGE plpgsql AS $f$
+			BEGIN IF NEW.target_id::text = '`+last+`' THEN RAISE EXCEPTION 'test: the second batch fails'; END IF; RETURN NEW; END $f$;
+			CREATE TRIGGER zz_fail_second_batch BEFORE INSERT ON orders.credit_applications FOR EACH ROW EXECUTE FUNCTION public.zz_fail_second_batch()`)
+		return err
+	})
+	r := w.confirm(t, tok, importID, uuid.NewString(), fp)
+	w.f.wantStatus(t, "confirm", r, http.StatusOK)
+	res := decodeInto[ordersports.ApplyImportCreditsResponse](t, r.body)
+	if res.AppliedParties != 0 || res.Applications != 0 || len(res.Skipped) != 1 || res.Skipped[0].PartyID != w.customerC1 || res.Skipped[0].Reason != "failed" {
+		t.Fatalf("confirm = %s, want the customer listed failed and nothing applied", r.body)
+	}
+	if n := w.applications(t); n != 0 {
+		t.Fatalf("applications = %d after a failed second batch, want 0 (the first batch rolled back)", n)
+	}
+	if got := ownerCount(t, w.f.Pool, outstanding, w.owner.TenantID); got != balanceBefore {
+		t.Fatalf("outstanding moved from %d to %d, want unchanged", balanceBefore, got)
+	}
+	if got := ownerCount(t, w.f.Pool, outboxRows); got != eventsBefore {
+		t.Fatalf("orders events %d -> %d, want none from the failed party", eventsBefore, got)
+	}
+
+	// the fault gone, the same fingerprint (nothing moved) applies the customer in full: two batches, two events
+	ownerDo(t, w.f.Pool, func(conn *pgx.Conn) error {
+		_, err := conn.Exec(t.Context(), `DROP TRIGGER zz_fail_second_batch ON orders.credit_applications; DROP FUNCTION public.zz_fail_second_batch()`)
+		return err
+	})
+	r = w.confirm(t, tok, importID, uuid.NewString(), fp)
+	w.f.wantStatus(t, "confirm after the fault", r, http.StatusOK)
+	res = decodeInto[ordersports.ApplyImportCreditsResponse](t, r.body)
+	if res.AppliedParties != 1 || res.Applications != 101 || len(res.Skipped) != 0 {
+		t.Fatalf("confirm after the fault = %s, want the customer applied", r.body)
+	}
+	if got := ownerCount(t, w.f.Pool, outboxRows); got != eventsBefore+2 {
+		t.Fatalf("orders events %d -> %d after the good run, want 2 more (one per batch)", eventsBefore, got)
+	}
+}

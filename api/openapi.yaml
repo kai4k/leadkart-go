@@ -7556,7 +7556,9 @@ paths:
         **Time budget.** No new customer is started after 6 seconds (the BFF gives up at 10): the answer is 200 with
         `remaining_parties` (the customers not reached) and `next_fingerprint` (the fingerprint reduced to them, with the
         digests the person saw): confirm again with it until both are absent. At least one customer is tried, so each
-        confirm makes progress. A request cancelled or aborted mid-run is an error, never a 200: nothing is stored under the
+        confirm makes progress. A follow-up with `next_fingerprint` can answer 409 `nothing_to_apply` when the rest was settled
+        by someone else meanwhile: treat it as finished. After a confirm whose answer was lost, a retry lists the customers it
+        already wrote as `changed`. A request cancelled or aborted mid-run is an error, never a 200: nothing is stored under the
         command id, customers already written stand, and a retry carries on. `applications` counts the entries written (one
         per credit and bill it settled). The caller's lead scope narrows the customers (ADR 0075). Idempotent on `X-Command-Id`: a replay answers
         the stored 200; a second command id for the same fingerprint finds nothing left to apply. Refusals: a fingerprint
@@ -10813,7 +10815,9 @@ paths:
         is written as several batches of at most 100. Every supplier of the fingerprint is applied, listed in `skipped` or
         counted in `remaining_parties`. **Time budget:** no new supplier is started after 6 seconds (the BFF gives up at
         10): the answer is 200 with `remaining_parties` and `next_fingerprint` (the fingerprint reduced to the suppliers not
-        reached): confirm again with it until both are absent; at least one supplier is tried each time. A cancelled or
+        reached): confirm again with it until both are absent; at least one supplier is tried each time. A follow-up can answer
+        409 `nothing_to_apply` when the rest was settled by someone else meanwhile (treat it as finished); after a confirm whose
+        answer was lost, a retry lists the suppliers it already wrote as `changed`. A cancelled or
         aborted request is an error, never a 200: nothing is stored under the command id and a retry carries on.
         `applications` counts entries written. Idempotent on `X-Command-Id`. Refusals: a fingerprint that is not a preview's 422
         `validation_failed` with

@@ -415,3 +415,27 @@ func TestApplyImportCredits_EveryBatchLeavesItsEvent(t *testing.T) {
 	}
 	require.Equal(t, 3, items)
 }
+
+// abortApps is the request cut while a customer's batch is written: the write fails with the context's error.
+type abortApps struct {
+	creditapplication.Repository
+	party  string
+	cancel context.CancelFunc
+}
+
+func (a abortApps) Add(ctx context.Context, b *creditapplication.Batch) error {
+	if b.Applications()[0].PartyID() == a.party {
+		a.cancel()
+		return context.Canceled
+	}
+	return a.Repository.Add(ctx, b)
+}
+
+// N1: the request cut while the LAST customer is written is the context error, not a 200 listing it as failed.
+func TestApplyImportCredits_ACutDuringTheLastCustomerIsAnError(t *testing.T) {
+	t.Parallel()
+	ib := newImportBooks()
+	ctx, cancel := context.WithCancel(t.Context())
+	_, err := ib.handler(abortApps{Repository: ib.apps, party: ib.b, cancel: cancel}).Handle(ctx, ib.cmd(ib.fingerprint(t)))
+	require.ErrorIs(t, err, context.Canceled)
+}

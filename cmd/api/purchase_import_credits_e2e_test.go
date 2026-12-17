@@ -385,3 +385,73 @@ func TestE2E_PurchaseImportCredits_ACreditAgainst101BillsIsApplied(t *testing.T)
 		t.Fatalf("applications = %d, want 101", n)
 	}
 }
+
+// N3: a credit of 101.00 against 101 bills is two batches (100 lines, then 1). The test makes the SECOND batch's insert
+// fail with a trigger it creates as the schema owner (no production hook): nothing of the first batch remains (no
+// application, no moved balance, no event), the supplier is listed failed, and once the fault is gone the same
+// fingerprint applies the supplier in full.
+func TestE2E_PurchaseImportCredits_AFailedSecondBatchLeavesNothingOfTheFirst(t *testing.T) {
+	r := newPurchaseRig(t)
+	importID := uuid.NewString()
+	tid := tenant.ID(r.reg.TenantID)
+	first := purchaseDay().AddDate(0, -6, 0)
+	var os []*openingpayable.OpeningPayable
+	var lastBill string
+	add := func(kind openingpayable.Kind, number string, open int64, on time.Time) {
+		o, err := openingpayable.New(openingpayable.NewInput{ID: openingpayable.ID(uuid.NewString()), TenantID: tid, SupplierID: r.supplierID, Kind: kind,
+			Number: number, BillDate: on, TermsDays: 30, OpenPaise: open, ImportID: importID, Actor: membership.ID(r.reg.MembershipID), Now: time.Now().UTC()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		os = append(os, o)
+		lastBill = o.ID().String()
+	}
+	add(openingpayable.KindDifference, "", -101, purchaseDay().AddDate(0, -1, 0))
+	for i := 0; i < 101; i++ { // the bill dates ascend: the last bill is the youngest and so the one line of the second batch
+		add(openingpayable.KindBill, "B-"+strconv.Itoa(1000+i), 1, first.AddDate(0, 0, i))
+	}
+	if err := purchaseadapters.NewOpeningPayableRepository(r.f.Pool, pg.NewTransactor(r.f.Pool)).AddMany(t.Context(), tid, os); err != nil {
+		t.Fatal(err)
+	}
+	fp := r.importPreview(t, importID).Fingerprint
+
+	const events = `SELECT count(*) FROM common.outbox WHERE payload::text LIKE '%"destination_topic":"purchase.events"%'`
+	const outstanding = `SELECT coalesce(sum(outstanding_paise), 0) FROM purchase.opening_payables WHERE tenant_id = $1`
+	balanceBefore := ownerCount(t, r.f.Pool, outstanding, r.reg.TenantID)
+	eventsBefore := ownerCount(t, r.f.Pool, events)
+	ownerDo(t, r.f.Pool, func(conn *pgx.Conn) error {
+		_, err := conn.Exec(t.Context(), `CREATE FUNCTION public.zz_fail_second_batch_p() RETURNS trigger LANGUAGE plpgsql AS $f$
+			BEGIN IF NEW.target_id::text = '`+lastBill+`' THEN RAISE EXCEPTION 'test: the second batch fails'; END IF; RETURN NEW; END $f$;
+			CREATE TRIGGER zz_fail_second_batch_p BEFORE INSERT ON purchase.credit_applications FOR EACH ROW EXECUTE FUNCTION public.zz_fail_second_batch_p()`)
+		return err
+	})
+	x := r.importConfirm(t, r.tok, importID, uuid.NewString(), fp)
+	r.f.wantStatus(t, "confirm", x, http.StatusOK)
+	res := decodeInto[purchaseports.ApplyImportCreditsResponse](t, x.body)
+	if res.AppliedParties != 0 || res.Applications != 0 || len(res.Skipped) != 1 || res.Skipped[0].PartyID != r.supplierID || res.Skipped[0].Reason != "failed" {
+		t.Fatalf("confirm = %s, want the supplier listed failed and nothing applied", x.body)
+	}
+	if n := r.applicationRows(t); n != 0 {
+		t.Fatalf("applications = %d after a failed second batch, want 0 (the first batch rolled back)", n)
+	}
+	if got := ownerCount(t, r.f.Pool, outstanding, r.reg.TenantID); got != balanceBefore {
+		t.Fatalf("outstanding moved from %d to %d, want unchanged", balanceBefore, got)
+	}
+	if got := ownerCount(t, r.f.Pool, events); got != eventsBefore {
+		t.Fatalf("purchase events %d -> %d, want none from the failed supplier", eventsBefore, got)
+	}
+
+	ownerDo(t, r.f.Pool, func(conn *pgx.Conn) error {
+		_, err := conn.Exec(t.Context(), `DROP TRIGGER zz_fail_second_batch_p ON purchase.credit_applications; DROP FUNCTION public.zz_fail_second_batch_p()`)
+		return err
+	})
+	x = r.importConfirm(t, r.tok, importID, uuid.NewString(), fp)
+	r.f.wantStatus(t, "confirm after the fault", x, http.StatusOK)
+	res = decodeInto[purchaseports.ApplyImportCreditsResponse](t, x.body)
+	if res.AppliedParties != 1 || res.Applications != 101 || len(res.Skipped) != 0 {
+		t.Fatalf("confirm after the fault = %s, want the supplier applied", x.body)
+	}
+	if got := ownerCount(t, r.f.Pool, events); got != eventsBefore+2 {
+		t.Fatalf("purchase events %d -> %d after the good run, want 2 more (one per batch)", eventsBefore, got)
+	}
+}
