@@ -241,3 +241,29 @@ func TestOwners(t *testing.T) {
 		wantCode(t, err, listquery.CodeInvalidFilter, "")
 	}
 }
+
+// Review M-7: every member filter (assignee, requester, seller, ...) reads canonical membership ids
+// through one parser, as owner does.
+func TestMembers(t *testing.T) {
+	t.Parallel()
+	q, _ := url.ParseQuery("assignee=" + strings.ToUpper(ownerA) + "&assignee=%20" + ownerB + "&assignee=" + ownerA + "&assignee=")
+	got, err := listquery.Members(q, "assignee")
+	if err != nil || !slices.Equal(got, []string{ownerA, ownerB}) {
+		t.Fatalf("Members = %v, %v; want [A B] canonical, once each", got, err)
+	}
+	if got, err := listquery.Members(url.Values{}, "assignee"); err != nil || got != nil {
+		t.Fatalf("absent: %v, %v; want nil", got, err)
+	}
+	q, _ = url.ParseQuery("requester=none")
+	_, err = listquery.Members(q, "requester")
+	wantCode(t, err, listquery.CodeInvalidFilter, "")
+	if !strings.Contains(err.Error(), "requester") {
+		t.Fatalf("detail %q does not name the key", err.Error())
+	}
+	tooMany := url.Values{}
+	for i := range listquery.MaxValues + 1 {
+		tooMany.Add("seller", fmt.Sprintf("019234ab-cd56-7890-abcd-%012d", i))
+	}
+	_, err = listquery.Members(tooMany, "seller")
+	wantCode(t, err, listquery.CodeTooManyValues, "")
+}

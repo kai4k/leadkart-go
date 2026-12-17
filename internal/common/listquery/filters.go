@@ -3,6 +3,7 @@ package listquery
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -173,18 +174,12 @@ func Owners(q url.Values) (OwnerQuery, error) {
 		return OwnerQuery{}, err
 	}
 	var out OwnerQuery
-	for _, v := range raw {
-		if v == ownerNone {
-			out.Unassigned = true
-			continue
-		}
-		id, ok := canonicalUUID(v)
-		if !ok {
-			return OwnerQuery{}, refuse(CodeInvalidFilter, "owner: a member id, or none")
-		}
-		if !contains(out.Owners, id) {
-			out.Owners = append(out.Owners, id)
-		}
+	if i := slices.Index(raw, ownerNone); i >= 0 {
+		out.Unassigned = true
+		raw = slices.Delete(raw, i, i+1)
+	}
+	if out.Owners, err = memberIDs(raw, "owner", "a member id, or none"); err != nil {
+		return OwnerQuery{}, err
 	}
 	team, ok := single(q, "team")
 	if !ok {
@@ -201,13 +196,32 @@ func Owners(q url.Values) (OwnerQuery, error) {
 	return out, nil
 }
 
-func contains(s []string, v string) bool {
-	for _, x := range s {
-		if x == v {
-			return true
+// Members reads a member filter (`assignee`, `requester`, `seller`, ...): repeated membership ids,
+// trimmed, blanks dropped, canonicalised (lower-case 8-4-4-4-12) and folded, in the order given. It
+// answers nil when the filter is off, `too_many_values` past [MaxValues] ids and `invalid_filter`
+// naming the key for a value that is not an id. Which members the caller may see is
+// leadscope.Scope.Narrow's.
+func Members(q url.Values, key string) ([]string, error) {
+	raw, err := distinct(q, key)
+	if err != nil {
+		return nil, err
+	}
+	return memberIDs(raw, key, "a member id")
+}
+
+// memberIDs canonicalises raw ids, folding the ones that differ only in case; nil when none.
+func memberIDs(raw []string, key, want string) ([]string, error) {
+	var out []string
+	for _, v := range raw {
+		id, ok := canonicalUUID(v)
+		if !ok {
+			return nil, refuse(CodeInvalidFilter, key+": "+want)
+		}
+		if !slices.Contains(out, id) {
+			out = append(out, id)
 		}
 	}
-	return false
+	return out, nil
 }
 
 // canonicalUUID accepts only the 8-4-4-4-12 hex form (either case) and answers it lower-cased.
