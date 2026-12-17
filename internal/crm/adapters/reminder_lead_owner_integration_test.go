@@ -79,12 +79,17 @@ func (w *ownerWorld) remind(t *testing.T, lead crmlead.ID, projectedOwner string
 	return r.ID()
 }
 
-// read lists the scope's follow-ups, walking the cursor to its end (at most 40 pages), and says how many pages it took.
+// read lists the scope's follow-ups, walking the cursor to its end (at most 1000 pages), and says how many pages it took.
 func (w *ownerWorld) read(t *testing.T, scope []string, pageSize int) (got []reminder.ID, pages int) {
 	t.Helper()
-	sort := listquery.Sort{Key: "due", Dir: listquery.Asc}
+	return w.readSorted(t, scope, listquery.Sort{Key: "due", Dir: listquery.Asc}, pageSize)
+}
+
+// readSorted is read in the given order.
+func (w *ownerWorld) readSorted(t *testing.T, scope []string, sort listquery.Sort, pageSize int) (got []reminder.ID, pages int) {
+	t.Helper()
 	var cursor pagination.Cursor
-	for ; pages < 40; pages++ {
+	for ; pages < 1000; pages++ {
 		page, err := w.reminders.ListFollowUps(w.ctx, w.tid, reminder.FollowUpFilter{LeadScope: scope}, sort, cursor, pageSize)
 		require.NoError(t, err)
 		for _, r := range page.Items {
