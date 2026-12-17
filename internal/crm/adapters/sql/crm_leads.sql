@@ -182,7 +182,7 @@ WHERE  tenant_id = $1
 -- COLLATE "C" (byte order), so the range is exactly "starts with q". Two plain comparisons of the
 -- column against parameter expressions, which Postgres lets an index serve behind row-level security
 -- (see migration 20261126100033) and which plan the same as parameters. The caller never sends an
--- empty q (that range would be every lead). Served by idx_crm_leads_tenant_name_key.
+-- empty q (that range would be every lead). Served by idx_crm_leads_tenant_name_key_id.
 SELECT id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
@@ -194,12 +194,12 @@ LIMIT  sqlc.arg('row_limit')::int;
 -- name: SearchLeadIDsByNameAssignedTo :many
 -- SearchLeadIDsByName inside a restricted lead scope (own or team, RG2-I1): only the leads assigned to
 -- one of the scope's members. The scope is applied here, not after, so the caller's cap counts only
--- the leads they may see. Served by idx_crm_leads_tenant_assignee_name_key, one walk per member (each
+-- the leads they may see. Served by idx_crm_leads_tenant_assignee_name_key_id, one walk per member (each
 -- asked member once, as `= ANY` took them): the company, the member, then the same name-key range, so
 -- the read touches only in-scope matches. Written as one `assignee_membership_id = ANY($2)` read, a
 -- generic plan priced the company at 1 / n_distinct(tenant_id) of the table (about one lead beside a
 -- long tail of small companies) and walked the company's whole name range through
--- idx_crm_leads_tenant_name_key, the members a filter (lane CR). Each member's walk is in name order,
+-- idx_crm_leads_tenant_name_key_id, the members a filter (lane CR). Each member's walk is in name order,
 -- the order its index gives: without it, a generic plan priced every (tenant, assignee) index at one
 -- row and took the smallest, idx_crm_leads_tenant_assignee, a walk of the member's whole book. Which
 -- of more than row_limit matches come back was never fixed (no ORDER BY outside), and is not now.

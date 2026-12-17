@@ -15,7 +15,7 @@ func leadListNamed(tenantID any, over map[string]any) map[string]any {
 		"tenant_id":  tenantID,
 		"source_set": false, "want_purchased": false, "want_manual": false, "want_imported": false,
 		"no_follow_up": false, "has_phone": false, "has_gst_flag": false, "has_drug_licence_flag": false,
-		"owner_restricted": false, "owner_members": []string{}, "owner_pool": false,
+		"owner_restricted": false, "owner_pool": false,
 		"missing": "", "page_size": 51,
 		"cursor_time": pagination.FirstPageTime(true), "cursor_id": uuid.Max,
 	}

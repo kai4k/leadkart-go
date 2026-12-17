@@ -3,9 +3,11 @@
 package adapters
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,9 +35,8 @@ type leadListArgs struct {
 	PageSize int32
 	Missing  string
 
-	Members         []pgtype.UUID
 	OwnerRestricted bool
-	OwnerMembers    []pgtype.UUID
+	OwnerMember     pgtype.UUID // the one assignee of the unit read; invalid = none (the pool alone, or no owner filter)
 	OwnerPool       bool
 
 	Stages, Temperatures                                                            []string
@@ -69,7 +70,6 @@ func newLeadListArgs(tenantID pgtype.UUID, f crmlead.ListFilter, limit int32) (l
 		NotContactedSince: pgconv.PgTimestampPtr(f.NotContactedSince),
 		FollowUpFrom:      pgconv.PgTimestampPtr(f.FollowUp.From), FollowUpTo: pgconv.PgTimestampPtr(f.FollowUp.To),
 		NoFollowUp: f.NoFollowUp, HasPhone: f.HasPhone, HasGstFlag: f.HasGST, HasDrugLicenceFlag: f.HasDrugLicence,
-		OwnerMembers: []pgtype.UUID{},
 	}
 	if len(f.Cities) > 0 {
 		for _, c := range f.Cities {
@@ -89,11 +89,15 @@ func newLeadListArgs(tenantID pgtype.UUID, f crmlead.ListFilter, limit int32) (l
 			}
 		}
 	}
-	if f.Owner.Restricted {
-		a.OwnerMembers = uuidArrayOpt(f.Owner.Members)
-		if a.OwnerMembers == nil {
-			a.OwnerMembers = []pgtype.UUID{}
+	switch {
+	case len(f.Owner.Members) > 1:
+		return leadListArgs{}, errors.New("crm lead repo: a statement reads one assignee; pageRows splits an owner filter")
+	case len(f.Owner.Members) == 1:
+		m, err := uuid.Parse(f.Owner.Members[0])
+		if err != nil {
+			return leadListArgs{}, fmt.Errorf("crm lead repo: parse assignee id %q: %w", f.Owner.Members[0], err)
 		}
+		a.OwnerMember = pgconv.PgUUID(m)
 	}
 	if f.BatchID != "" {
 		batch, err := uuid.Parse(f.BatchID)
@@ -151,11 +155,12 @@ type leadSorter func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.C
 // leadSort is one offered sort: its statements and where its nulls go. A package-level map of pure
 // functions is configuration, not state.
 type leadSort struct {
-	company, scoped           leadSorter // the non-null segment (the whole list for a sort without nulls)
-	companyNulls, scopedNulls leadSorter // the null segment; nil for a sort that has none
-	nullsFirst                bool
-	kind                      pagination.ValueKind
-	cursor                    func(db.CrmCrmLead) pagination.Cursor
+	company      leadSorter // the non-null segment (the whole list for a sort without nulls)
+	companyNulls leadSorter // the null segment; nil for a sort that has none
+	nullsFirst   bool
+	kind         pagination.ValueKind
+	cursor       func(db.CrmCrmLead) pagination.Cursor
+	order        func(a, b db.CrmCrmLead) int // the sort's total order, nulls and the id tiebreak included
 }
 
 func timeCursor(t pgtype.Timestamptz, id pgtype.UUID) pagination.Cursor {
@@ -167,100 +172,75 @@ func timeCursor(t pgtype.Timestamptz, id pgtype.UUID) pagination.Cursor {
 
 var leadSorts = map[string]leadSort{
 	"created:desc": {
-		kind: pagination.ValueTime,
+		kind:  pagination.ValueTime,
+		order: byTime(func(r db.CrmCrmLead) pgtype.Timestamptz { return r.CreatedAt }, true, false),
 		company: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByCreatedDesc(ctx, a.forListCrmLeadsByCreatedDesc())
-		},
-		scoped: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
-			return q.ListCrmLeadsOfMembersByCreatedDesc(ctx, a.forListCrmLeadsOfMembersByCreatedDesc())
 		},
 		cursor: func(r db.CrmCrmLead) pagination.Cursor { return timeCursor(r.CreatedAt, r.ID) },
 	},
 	"created:asc": {
-		kind: pagination.ValueTime,
+		kind:  pagination.ValueTime,
+		order: byTime(func(r db.CrmCrmLead) pgtype.Timestamptz { return r.CreatedAt }, false, false),
 		company: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByCreatedAsc(ctx, a.forListCrmLeadsByCreatedAsc())
-		},
-		scoped: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
-			return q.ListCrmLeadsOfMembersByCreatedAsc(ctx, a.forListCrmLeadsOfMembersByCreatedAsc())
 		},
 		cursor: func(r db.CrmCrmLead) pagination.Cursor { return timeCursor(r.CreatedAt, r.ID) },
 	},
 	"last_contacted:desc": {
 		kind: pagination.ValueTime.Nullable(), nullsFirst: false,
+		order: byTime(func(r db.CrmCrmLead) pgtype.Timestamptz { return r.LastContactedAt }, true, false),
 		company: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByLastContactedDesc(ctx, a.forListCrmLeadsByLastContactedDesc())
 		},
-		scoped: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
-			return q.ListCrmLeadsOfMembersByLastContactedDesc(ctx, a.forListCrmLeadsOfMembersByLastContactedDesc())
-		},
 		companyNulls: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByLastContactedNullsDesc(ctx, a.forListCrmLeadsByLastContactedNullsDesc())
-		},
-		scopedNulls: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
-			return q.ListCrmLeadsOfMembersByLastContactedNullsDesc(ctx, a.forListCrmLeadsOfMembersByLastContactedNullsDesc())
 		},
 		cursor: func(r db.CrmCrmLead) pagination.Cursor { return timeCursor(r.LastContactedAt, r.ID) },
 	},
 	"last_contacted:asc": {
 		kind: pagination.ValueTime.Nullable(), nullsFirst: true,
+		order: byTime(func(r db.CrmCrmLead) pgtype.Timestamptz { return r.LastContactedAt }, false, true),
 		company: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByLastContactedAsc(ctx, a.forListCrmLeadsByLastContactedAsc())
 		},
-		scoped: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
-			return q.ListCrmLeadsOfMembersByLastContactedAsc(ctx, a.forListCrmLeadsOfMembersByLastContactedAsc())
-		},
 		companyNulls: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByLastContactedNullsAsc(ctx, a.forListCrmLeadsByLastContactedNullsAsc())
-		},
-		scopedNulls: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
-			return q.ListCrmLeadsOfMembersByLastContactedNullsAsc(ctx, a.forListCrmLeadsOfMembersByLastContactedNullsAsc())
 		},
 		cursor: func(r db.CrmCrmLead) pagination.Cursor { return timeCursor(r.LastContactedAt, r.ID) },
 	},
 	"next_follow_up:asc": {
 		kind: pagination.ValueTime.Nullable(), nullsFirst: false,
+		order: byTime(func(r db.CrmCrmLead) pgtype.Timestamptz { return r.NextFollowUpAt }, false, false),
 		company: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByNextFollowUpAsc(ctx, a.forListCrmLeadsByNextFollowUpAsc())
-		},
-		scoped: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
-			return q.ListCrmLeadsOfMembersByNextFollowUpAsc(ctx, a.forListCrmLeadsOfMembersByNextFollowUpAsc())
 		},
 		companyNulls: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByNextFollowUpNullsAsc(ctx, a.forListCrmLeadsByNextFollowUpNullsAsc())
 		},
-		scopedNulls: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
-			return q.ListCrmLeadsOfMembersByNextFollowUpNullsAsc(ctx, a.forListCrmLeadsOfMembersByNextFollowUpNullsAsc())
-		},
 		cursor: func(r db.CrmCrmLead) pagination.Cursor { return timeCursor(r.NextFollowUpAt, r.ID) },
 	},
 	"name:asc": {
-		kind: pagination.ValueText,
+		kind:  pagination.ValueText,
+		order: byName(false),
 		company: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByNameAsc(ctx, a.forListCrmLeadsByNameAsc())
-		},
-		scoped: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
-			return q.ListCrmLeadsOfMembersByNameAsc(ctx, a.forListCrmLeadsOfMembersByNameAsc())
 		},
 		cursor: nameCursor,
 	},
 	"name:desc": {
-		kind: pagination.ValueText,
+		kind:  pagination.ValueText,
+		order: byName(true),
 		company: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByNameDesc(ctx, a.forListCrmLeadsByNameDesc())
-		},
-		scoped: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
-			return q.ListCrmLeadsOfMembersByNameDesc(ctx, a.forListCrmLeadsOfMembersByNameDesc())
 		},
 		cursor: nameCursor,
 	},
 	"temperature:desc": {
-		kind: pagination.ValueTimeNum,
+		kind:  pagination.ValueTimeNum,
+		order: byTemperature,
 		company: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCrmLeadsByTemperatureDesc(ctx, a.forListCrmLeadsByTemperatureDesc())
-		},
-		scoped: func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
-			return q.ListCrmLeadsOfMembersByTemperatureDesc(ctx, a.forListCrmLeadsOfMembersByTemperatureDesc())
 		},
 		cursor: func(r db.CrmCrmLead) pagination.Cursor {
 			var rank int64
@@ -280,9 +260,9 @@ func nameCursor(r db.CrmCrmLead) pagination.Cursor {
 	return pagination.Cursor{Text: &key, ID: uuidStringOrEmpty(r.ID)}
 }
 
-// pageRows reads one page (limit rows) of the list under f in sort order, starting after c. A sort with a
+// pageUnit reads one page (limit rows) of the list under f in sort order, starting after c. A sort with a
 // null segment walks the segments in its order and fills a short page from the next one.
-func (r *CrmLeadRepository) pageRows(ctx context.Context, q *db.Queries, tenantID pgtype.UUID, f crmlead.ListFilter, sort listquery.Sort, c pagination.Cursor, limit int32) ([]db.CrmCrmLead, error) {
+func (r *CrmLeadRepository) pageUnit(ctx context.Context, q *db.Queries, tenantID pgtype.UUID, f crmlead.ListFilter, sort listquery.Sort, c pagination.Cursor, limit int32) ([]db.CrmCrmLead, error) {
 	a, err := newLeadListArgs(tenantID, f, limit)
 	if err != nil {
 		return nil, err
@@ -303,19 +283,12 @@ func (r *CrmLeadRepository) pageRows(ctx context.Context, q *db.Queries, tenantI
 	if !ok {
 		return nil, fmt.Errorf("crm lead list: sort %q is not served", sort)
 	}
-	scoped := f.Owner.Restricted && !f.Owner.Pool && len(f.Owner.Members) > 0
-	if scoped {
-		a.Members = a.OwnerMembers
-	}
 	type segment struct {
 		nulls bool
 		run   leadSorter
 	}
 	segs := []segment{{false, ls.company}}
 	nulls := ls.companyNulls
-	if scoped {
-		segs[0].run, nulls = ls.scoped, ls.scopedNulls
-	}
 	if nulls != nil {
 		if ls.nullsFirst {
 			segs = []segment{{true, nulls}, segs[0]}
@@ -323,9 +296,19 @@ func (r *CrmLeadRepository) pageRows(ctx context.Context, q *db.Queries, tenantI
 			segs = append(segs, segment{true, nulls})
 		}
 	}
+	// the walk resumes in the segment the cursor stands in; a first page starts at the first segment
 	start := 0
-	if c.Null || (c.ID != "" && c.SortValue.IsZero() && c.Num == nil && c.Text == nil) {
-		start = slicesIndexNulls(len(segs), segs[0].nulls)
+	if c.ID != "" && len(segs) > 1 {
+		switch {
+		case c.Null:
+			for i, s := range segs {
+				if s.nulls {
+					start = i
+				}
+			}
+		case ls.nullsFirst:
+			start = 1
+		}
 	}
 	var out []db.CrmCrmLead
 	for i := start; i < len(segs) && len(out) < int(limit); i++ {
@@ -340,16 +323,8 @@ func (r *CrmLeadRepository) pageRows(ctx context.Context, q *db.Queries, tenantI
 	return out, nil
 }
 
-// slicesIndexNulls is the index of the null segment: 0 when it comes first, else 1.
-func slicesIndexNulls(n int, firstIsNulls bool) int {
-	if firstIsNulls || n < 2 {
-		return 0
-	}
-	return 1
-}
-
 // dedicatedPage routes created:desc to the statement of its own partial index (the pool, the manual slice,
-// the customers, a handover batch); handled false means the company or scoped statement serves it.
+// the customers, a handover batch); handled false means the company statement serves it.
 func (r *CrmLeadRepository) dedicatedPage(ctx context.Context, q *db.Queries, f crmlead.ListFilter, a leadListArgs) ([]db.CrmCrmLead, bool, error) {
 	only := func(s crmlead.Source) bool { return len(f.Sources) == 1 && f.Sources[0] == s }
 	switch {
@@ -476,3 +451,102 @@ func (r *CrmLeadRepository) GetListed(ctx context.Context, tenantID tenant.ID, i
 }
 
 var _ = time.Time{}
+
+// pageRows reads one page of the list. An owner filter naming several assignees (a team's book, with or
+// without the pool) is read one assignee at a time, each through that assignee's own index range and
+// ordered by the sort's index, and the pages are merged: the work is bounded by the assignees times the page,
+// never by the company or by an assignee's whole book. (One statement over all of them would read a
+// member's index range through a join, which the planner prices on a company-wide row estimate and
+// answers with a sort of each member's whole book.)
+func (r *CrmLeadRepository) pageRows(ctx context.Context, q *db.Queries, tenantID pgtype.UUID, f crmlead.ListFilter, sort listquery.Sort, c pagination.Cursor, limit int32) ([]db.CrmCrmLead, error) {
+	units := ownerUnits(f.Owner)
+	if len(units) <= 1 {
+		return r.pageUnit(ctx, q, tenantID, f, sort, c, limit)
+	}
+	ls, ok := leadSorts[sort.String()]
+	if !ok {
+		return nil, fmt.Errorf("crm lead list: sort %q is not served", sort)
+	}
+	var merged []db.CrmCrmLead
+	for _, u := range units {
+		fu := f
+		fu.Owner = u
+		rows, err := r.pageUnit(ctx, q, tenantID, fu, sort, c, limit)
+		if err != nil {
+			return nil, err
+		}
+		merged = append(merged, rows...)
+	}
+	slices.SortStableFunc(merged, ls.order)
+	return merged[:min(len(merged), int(limit))], nil
+}
+
+// ownerUnits splits a restricted owner filter into one filter per assignee, and one for the pool.
+func ownerUnits(o crmlead.OwnerFilter) []crmlead.OwnerFilter {
+	if !o.Restricted {
+		return nil
+	}
+	units := make([]crmlead.OwnerFilter, 0, len(o.Members)+1)
+	for _, m := range o.Members {
+		units = append(units, crmlead.OwnerFilter{Restricted: true, Members: []string{m}})
+	}
+	if o.Pool {
+		units = append(units, crmlead.OwnerFilter{Restricted: true, Members: []string{}, Pool: true})
+	}
+	return units
+}
+
+// byTime orders rows by a time column in dir, rows without a value (nullsFirst or last) by id in dir, then ties by id.
+func byTime(col func(db.CrmCrmLead) pgtype.Timestamptz, desc, nullsFirst bool) func(a, b db.CrmCrmLead) int {
+	return func(a, b db.CrmCrmLead) int {
+		ta, tb := col(a), col(b)
+		switch {
+		case ta.Valid && tb.Valid:
+			if c := ta.Time.Compare(tb.Time); c != 0 {
+				return dirSign(c, desc)
+			}
+		case ta.Valid != tb.Valid:
+			if ta.Valid == nullsFirst { // a has a value and nulls come first, or a is null and they come last
+				return 1
+			}
+			return -1
+		}
+		return dirSign(strings.Compare(uuidStringOrEmpty(a.ID), uuidStringOrEmpty(b.ID)), desc)
+	}
+}
+
+func dirSign(c int, desc bool) int {
+	if desc {
+		return -c
+	}
+	return c
+}
+
+func byName(desc bool) func(a, b db.CrmCrmLead) int {
+	key := func(r db.CrmCrmLead) string {
+		if r.ContactNameKey == nil {
+			return ""
+		}
+		return *r.ContactNameKey
+	}
+	return func(a, b db.CrmCrmLead) int {
+		if c := strings.Compare(key(a), key(b)); c != 0 {
+			return dirSign(c, desc)
+		}
+		return dirSign(strings.Compare(uuidStringOrEmpty(a.ID), uuidStringOrEmpty(b.ID)), desc)
+	}
+}
+
+// byTemperature is hottest first, newest first within a rank.
+func byTemperature(a, b db.CrmCrmLead) int {
+	rank := func(r db.CrmCrmLead) int16 {
+		if r.TemperatureRank == nil {
+			return 0
+		}
+		return *r.TemperatureRank
+	}
+	if c := cmp.Compare(rank(b), rank(a)); c != 0 {
+		return c
+	}
+	return byTime(func(r db.CrmCrmLead) pgtype.Timestamptz { return r.CreatedAt }, true, false)(a, b)
+}

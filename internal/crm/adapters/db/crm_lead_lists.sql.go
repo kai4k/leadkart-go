@@ -64,7 +64,7 @@ WHERE  l.tenant_id = $1::uuid
   AND  (NOT $32::bool OR has_gst)
   AND  (NOT $33::bool OR has_drug_licence)
   AND  (NOT $34::bool
-        OR assignee_membership_id = ANY($35::uuid[])
+        OR assignee_membership_id = $35::uuid
         OR ($36::bool AND assignee_membership_id IS NULL))
   AND  CASE $37::text
            WHEN ''           THEN true
@@ -115,7 +115,7 @@ type ListBatchCrmLeadsPageParams struct {
 	HasGstFlag         bool
 	HasDrugLicenceFlag bool
 	OwnerRestricted    bool
-	OwnerMembers       []pgtype.UUID
+	OwnerMember        pgtype.UUID
 	OwnerPool          bool
 	Missing            string
 	CursorTime         pgtype.Timestamptz
@@ -162,7 +162,7 @@ func (q *Queries) ListBatchCrmLeadsPage(ctx context.Context, arg ListBatchCrmLea
 		arg.HasGstFlag,
 		arg.HasDrugLicenceFlag,
 		arg.OwnerRestricted,
-		arg.OwnerMembers,
+		arg.OwnerMember,
 		arg.OwnerPool,
 		arg.Missing,
 		arg.CursorTime,
@@ -291,7 +291,7 @@ WHERE  tenant_id = $1::uuid
   AND  (NOT $33::bool OR has_gst)
   AND  (NOT $34::bool OR has_drug_licence)
   AND  (NOT $35::bool
-        OR assignee_membership_id = ANY($36::uuid[])
+        OR assignee_membership_id = $36::uuid
         OR ($37::bool AND assignee_membership_id IS NULL))
 ORDER  BY created_at ASC, id ASC
 LIMIT  $38::int
@@ -333,7 +333,7 @@ type ListCrmLeadsByCreatedAscParams struct {
 	HasGstFlag         bool
 	HasDrugLicenceFlag bool
 	OwnerRestricted    bool
-	OwnerMembers       []pgtype.UUID
+	OwnerMember        pgtype.UUID
 	OwnerPool          bool
 	PageSize           int32
 }
@@ -376,7 +376,7 @@ func (q *Queries) ListCrmLeadsByCreatedAsc(ctx context.Context, arg ListCrmLeads
 		arg.HasGstFlag,
 		arg.HasDrugLicenceFlag,
 		arg.OwnerRestricted,
-		arg.OwnerMembers,
+		arg.OwnerMember,
 		arg.OwnerPool,
 		arg.PageSize,
 	)
@@ -502,7 +502,7 @@ WHERE  tenant_id = $1::uuid
   AND  (NOT $33::bool OR has_gst)
   AND  (NOT $34::bool OR has_drug_licence)
   AND  (NOT $35::bool
-        OR assignee_membership_id = ANY($36::uuid[])
+        OR assignee_membership_id = $36::uuid
         OR ($37::bool AND assignee_membership_id IS NULL))
 ORDER  BY created_at DESC, id DESC
 LIMIT  $38::int
@@ -544,7 +544,7 @@ type ListCrmLeadsByCreatedDescParams struct {
 	HasGstFlag         bool
 	HasDrugLicenceFlag bool
 	OwnerRestricted    bool
-	OwnerMembers       []pgtype.UUID
+	OwnerMember        pgtype.UUID
 	OwnerPool          bool
 	PageSize           int32
 }
@@ -587,7 +587,7 @@ func (q *Queries) ListCrmLeadsByCreatedDesc(ctx context.Context, arg ListCrmLead
 		arg.HasGstFlag,
 		arg.HasDrugLicenceFlag,
 		arg.OwnerRestricted,
-		arg.OwnerMembers,
+		arg.OwnerMember,
 		arg.OwnerPool,
 		arg.PageSize,
 	)
@@ -714,7 +714,7 @@ WHERE  tenant_id = $1::uuid
   AND  (NOT $33::bool OR has_gst)
   AND  (NOT $34::bool OR has_drug_licence)
   AND  (NOT $35::bool
-        OR assignee_membership_id = ANY($36::uuid[])
+        OR assignee_membership_id = $36::uuid
         OR ($37::bool AND assignee_membership_id IS NULL))
 ORDER  BY last_contacted_at ASC, id ASC
 LIMIT  $38::int
@@ -756,7 +756,7 @@ type ListCrmLeadsByLastContactedAscParams struct {
 	HasGstFlag         bool
 	HasDrugLicenceFlag bool
 	OwnerRestricted    bool
-	OwnerMembers       []pgtype.UUID
+	OwnerMember        pgtype.UUID
 	OwnerPool          bool
 	PageSize           int32
 }
@@ -799,7 +799,7 @@ func (q *Queries) ListCrmLeadsByLastContactedAsc(ctx context.Context, arg ListCr
 		arg.HasGstFlag,
 		arg.HasDrugLicenceFlag,
 		arg.OwnerRestricted,
-		arg.OwnerMembers,
+		arg.OwnerMember,
 		arg.OwnerPool,
 		arg.PageSize,
 	)
@@ -926,7 +926,7 @@ WHERE  tenant_id = $1::uuid
   AND  (NOT $33::bool OR has_gst)
   AND  (NOT $34::bool OR has_drug_licence)
   AND  (NOT $35::bool
-        OR assignee_membership_id = ANY($36::uuid[])
+        OR assignee_membership_id = $36::uuid
         OR ($37::bool AND assignee_membership_id IS NULL))
 ORDER  BY last_contacted_at DESC, id DESC
 LIMIT  $38::int
@@ -968,7 +968,7 @@ type ListCrmLeadsByLastContactedDescParams struct {
 	HasGstFlag         bool
 	HasDrugLicenceFlag bool
 	OwnerRestricted    bool
-	OwnerMembers       []pgtype.UUID
+	OwnerMember        pgtype.UUID
 	OwnerPool          bool
 	PageSize           int32
 }
@@ -1011,7 +1011,7 @@ func (q *Queries) ListCrmLeadsByLastContactedDesc(ctx context.Context, arg ListC
 		arg.HasGstFlag,
 		arg.HasDrugLicenceFlag,
 		arg.OwnerRestricted,
-		arg.OwnerMembers,
+		arg.OwnerMember,
 		arg.OwnerPool,
 		arg.PageSize,
 	)
@@ -1138,7 +1138,7 @@ WHERE  tenant_id = $1::uuid
   AND  (NOT $32::bool OR has_gst)
   AND  (NOT $33::bool OR has_drug_licence)
   AND  (NOT $34::bool
-        OR assignee_membership_id = ANY($35::uuid[])
+        OR assignee_membership_id = $35::uuid
         OR ($36::bool AND assignee_membership_id IS NULL))
 ORDER  BY id ASC
 LIMIT  $37::int
@@ -1179,7 +1179,7 @@ type ListCrmLeadsByLastContactedNullsAscParams struct {
 	HasGstFlag         bool
 	HasDrugLicenceFlag bool
 	OwnerRestricted    bool
-	OwnerMembers       []pgtype.UUID
+	OwnerMember        pgtype.UUID
 	OwnerPool          bool
 	PageSize           int32
 }
@@ -1222,7 +1222,7 @@ func (q *Queries) ListCrmLeadsByLastContactedNullsAsc(ctx context.Context, arg L
 		arg.HasGstFlag,
 		arg.HasDrugLicenceFlag,
 		arg.OwnerRestricted,
-		arg.OwnerMembers,
+		arg.OwnerMember,
 		arg.OwnerPool,
 		arg.PageSize,
 	)
@@ -1349,7 +1349,7 @@ WHERE  tenant_id = $1::uuid
   AND  (NOT $32::bool OR has_gst)
   AND  (NOT $33::bool OR has_drug_licence)
   AND  (NOT $34::bool
-        OR assignee_membership_id = ANY($35::uuid[])
+        OR assignee_membership_id = $35::uuid
         OR ($36::bool AND assignee_membership_id IS NULL))
 ORDER  BY id DESC
 LIMIT  $37::int
@@ -1390,7 +1390,7 @@ type ListCrmLeadsByLastContactedNullsDescParams struct {
 	HasGstFlag         bool
 	HasDrugLicenceFlag bool
 	OwnerRestricted    bool
-	OwnerMembers       []pgtype.UUID
+	OwnerMember        pgtype.UUID
 	OwnerPool          bool
 	PageSize           int32
 }
@@ -1433,7 +1433,7 @@ func (q *Queries) ListCrmLeadsByLastContactedNullsDesc(ctx context.Context, arg 
 		arg.HasGstFlag,
 		arg.HasDrugLicenceFlag,
 		arg.OwnerRestricted,
-		arg.OwnerMembers,
+		arg.OwnerMember,
 		arg.OwnerPool,
 		arg.PageSize,
 	)
@@ -1559,7 +1559,7 @@ WHERE  tenant_id = $1::uuid
   AND  (NOT $33::bool OR has_gst)
   AND  (NOT $34::bool OR has_drug_licence)
   AND  (NOT $35::bool
-        OR assignee_membership_id = ANY($36::uuid[])
+        OR assignee_membership_id = $36::uuid
         OR ($37::bool AND assignee_membership_id IS NULL))
 ORDER  BY contact_name_key ASC, id ASC
 LIMIT  $38::int
@@ -1601,11 +1601,12 @@ type ListCrmLeadsByNameAscParams struct {
 	HasGstFlag         bool
 	HasDrugLicenceFlag bool
 	OwnerRestricted    bool
-	OwnerMembers       []pgtype.UUID
+	OwnerMember        pgtype.UUID
 	OwnerPool          bool
 	PageSize           int32
 }
 
+// Sorted by name ascending, by the stored name key lower(btrim(contact_name))
 func (q *Queries) ListCrmLeadsByNameAsc(ctx context.Context, arg ListCrmLeadsByNameAscParams) ([]CrmCrmLead, error) {
 	rows, err := q.db.Query(ctx, listCrmLeadsByNameAsc,
 		arg.TenantID,
@@ -1643,7 +1644,7 @@ func (q *Queries) ListCrmLeadsByNameAsc(ctx context.Context, arg ListCrmLeadsByN
 		arg.HasGstFlag,
 		arg.HasDrugLicenceFlag,
 		arg.OwnerRestricted,
-		arg.OwnerMembers,
+		arg.OwnerMember,
 		arg.OwnerPool,
 		arg.PageSize,
 	)
@@ -1769,7 +1770,7 @@ WHERE  tenant_id = $1::uuid
   AND  (NOT $33::bool OR has_gst)
   AND  (NOT $34::bool OR has_drug_licence)
   AND  (NOT $35::bool
-        OR assignee_membership_id = ANY($36::uuid[])
+        OR assignee_membership_id = $36::uuid
         OR ($37::bool AND assignee_membership_id IS NULL))
 ORDER  BY contact_name_key DESC, id DESC
 LIMIT  $38::int
@@ -1811,11 +1812,12 @@ type ListCrmLeadsByNameDescParams struct {
 	HasGstFlag         bool
 	HasDrugLicenceFlag bool
 	OwnerRestricted    bool
-	OwnerMembers       []pgtype.UUID
+	OwnerMember        pgtype.UUID
 	OwnerPool          bool
 	PageSize           int32
 }
 
+// Sorted by name descending
 func (q *Queries) ListCrmLeadsByNameDesc(ctx context.Context, arg ListCrmLeadsByNameDescParams) ([]CrmCrmLead, error) {
 	rows, err := q.db.Query(ctx, listCrmLeadsByNameDesc,
 		arg.TenantID,
@@ -1853,7 +1855,7 @@ func (q *Queries) ListCrmLeadsByNameDesc(ctx context.Context, arg ListCrmLeadsBy
 		arg.HasGstFlag,
 		arg.HasDrugLicenceFlag,
 		arg.OwnerRestricted,
-		arg.OwnerMembers,
+		arg.OwnerMember,
 		arg.OwnerPool,
 		arg.PageSize,
 	)
@@ -1980,7 +1982,7 @@ WHERE  tenant_id = $1::uuid
   AND  (NOT $33::bool OR has_gst)
   AND  (NOT $34::bool OR has_drug_licence)
   AND  (NOT $35::bool
-        OR assignee_membership_id = ANY($36::uuid[])
+        OR assignee_membership_id = $36::uuid
         OR ($37::bool AND assignee_membership_id IS NULL))
 ORDER  BY next_follow_up_at ASC, id ASC
 LIMIT  $38::int
@@ -2022,7 +2024,7 @@ type ListCrmLeadsByNextFollowUpAscParams struct {
 	HasGstFlag         bool
 	HasDrugLicenceFlag bool
 	OwnerRestricted    bool
-	OwnerMembers       []pgtype.UUID
+	OwnerMember        pgtype.UUID
 	OwnerPool          bool
 	PageSize           int32
 }
@@ -2065,7 +2067,7 @@ func (q *Queries) ListCrmLeadsByNextFollowUpAsc(ctx context.Context, arg ListCrm
 		arg.HasGstFlag,
 		arg.HasDrugLicenceFlag,
 		arg.OwnerRestricted,
-		arg.OwnerMembers,
+		arg.OwnerMember,
 		arg.OwnerPool,
 		arg.PageSize,
 	)
@@ -2192,7 +2194,7 @@ WHERE  tenant_id = $1::uuid
   AND  (NOT $32::bool OR has_gst)
   AND  (NOT $33::bool OR has_drug_licence)
   AND  (NOT $34::bool
-        OR assignee_membership_id = ANY($35::uuid[])
+        OR assignee_membership_id = $35::uuid
         OR ($36::bool AND assignee_membership_id IS NULL))
 ORDER  BY id ASC
 LIMIT  $37::int
@@ -2233,7 +2235,7 @@ type ListCrmLeadsByNextFollowUpNullsAscParams struct {
 	HasGstFlag         bool
 	HasDrugLicenceFlag bool
 	OwnerRestricted    bool
-	OwnerMembers       []pgtype.UUID
+	OwnerMember        pgtype.UUID
 	OwnerPool          bool
 	PageSize           int32
 }
@@ -2276,7 +2278,7 @@ func (q *Queries) ListCrmLeadsByNextFollowUpNullsAsc(ctx context.Context, arg Li
 		arg.HasGstFlag,
 		arg.HasDrugLicenceFlag,
 		arg.OwnerRestricted,
-		arg.OwnerMembers,
+		arg.OwnerMember,
 		arg.OwnerPool,
 		arg.PageSize,
 	)
@@ -2402,7 +2404,7 @@ WHERE  tenant_id = $1::uuid
   AND  (NOT $34::bool OR has_gst)
   AND  (NOT $35::bool OR has_drug_licence)
   AND  (NOT $36::bool
-        OR assignee_membership_id = ANY($37::uuid[])
+        OR assignee_membership_id = $37::uuid
         OR ($38::bool AND assignee_membership_id IS NULL))
 ORDER  BY temperature_rank DESC, created_at DESC, id DESC
 LIMIT  $39::int
@@ -2445,7 +2447,7 @@ type ListCrmLeadsByTemperatureDescParams struct {
 	HasGstFlag         bool
 	HasDrugLicenceFlag bool
 	OwnerRestricted    bool
-	OwnerMembers       []pgtype.UUID
+	OwnerMember        pgtype.UUID
 	OwnerPool          bool
 	PageSize           int32
 }
@@ -2489,2317 +2491,8 @@ func (q *Queries) ListCrmLeadsByTemperatureDesc(ctx context.Context, arg ListCrm
 		arg.HasGstFlag,
 		arg.HasDrugLicenceFlag,
 		arg.OwnerRestricted,
-		arg.OwnerMembers,
+		arg.OwnerMember,
 		arg.OwnerPool,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CrmCrmLead
-	for rows.Next() {
-		var i CrmCrmLead
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.SourcePurchaseID,
-			&i.SourcePlatformLeadID,
-			&i.Stage,
-			&i.Temperature,
-			&i.ContactName,
-			&i.PhoneE164,
-			&i.City,
-			&i.District,
-			&i.Pincode,
-			&i.BusinessType,
-			&i.MedicineSystem,
-			&i.OrderValue,
-			&i.BuyTimeline,
-			&i.HasDrugLicence,
-			&i.HasGst,
-			&i.GstVerified,
-			&i.ProductRanges,
-			&i.DosageForms,
-			&i.ExtraProfile,
-			&i.AssigneeMembershipID,
-			&i.AssignedAt,
-			&i.ConvertedAt,
-			&i.ConvertedByMembershipID,
-			&i.LostAt,
-			&i.LostByMembershipID,
-			&i.LostReason,
-			&i.CreatedAt,
-			&i.CreatedByMembershipID,
-			&i.AssignmentVersion,
-			&i.ProfileUpdatedAt,
-			&i.ProfileUpdatedByMembershipID,
-			&i.ContactNameKey,
-			&i.StateCode,
-			&i.Gstin,
-			&i.AddressLine1,
-			&i.AddressLine2,
-			&i.DrugLicenceNumbers,
-			&i.ContactPerson,
-			&i.ImportID,
-			&i.OperatorPersonID,
-			&i.SourceKey,
-			&i.PendingOwnerMobile,
-			&i.PendingOwnerEmail,
-			&i.LastContactedAt,
-			&i.NextFollowUpAt,
-			&i.PhoneKey,
-			&i.CityKey,
-			&i.GstinKey,
-			&i.TemperatureRank,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listCrmLeadsOfMembersByCreatedAsc = `-- name: ListCrmLeadsOfMembersByCreatedAsc :many
-SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank
-FROM   unnest($1::uuid[]) AS m(member_id)
-CROSS  JOIN LATERAL (SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
-                     FROM   crm.crm_leads
-                     WHERE  tenant_id = $2::uuid
-                       AND  assignee_membership_id = m.member_id
-          AND  (created_at, id) > ($3::timestamptz, $4::uuid)
-          AND  ($5::text[] IS NULL OR stage = ANY($5::text[]))
-          AND  ($6::text[] IS NULL OR temperature = ANY($6::text[]))
-          AND  (NOT $7::bool
-                OR ($8::bool AND source_purchase_id IS NOT NULL)
-                OR ($9::bool AND source_purchase_id IS NULL AND import_id IS NULL)
-                OR ($10::bool AND import_id IS NOT NULL))
-          AND  ($11::text[] IS NULL OR city_key = ANY($11::text[]))
-          AND  ($12::text[] IS NULL OR district = ANY($12::text[]))
-          AND  ($13::text[] IS NULL OR state_code = ANY($13::text[]))
-          AND  ($14::text[] IS NULL OR pincode = ANY($14::text[]))
-          AND  ($15::text[] IS NULL OR business_type = ANY($15::text[]))
-          AND  ($16::text[] IS NULL OR medicine_system = ANY($16::text[]))
-          AND  ($17::text[] IS NULL OR product_ranges @> $17::text[])
-          AND  ($18::text[] IS NULL OR dosage_forms @> $18::text[])
-          AND  ($19::text IS NULL OR contact_name ILIKE $19::text)
-          AND  ($20::text IS NULL OR phone_key = $20::text)
-          AND  ($21::text IS NULL
-                OR (phone_key >= $21::text AND phone_key < $21::text || chr(1114111)))
-          AND  ($22::text IS NULL OR gstin_key = $22::text)
-          AND  ($23::timestamptz IS NULL OR created_at >= $23::timestamptz)
-          AND  ($24::timestamptz IS NULL OR created_at < $24::timestamptz)
-          AND  ($25::timestamptz IS NULL OR converted_at >= $25::timestamptz)
-          AND  ($26::timestamptz IS NULL OR converted_at < $26::timestamptz)
-          AND  ($27::timestamptz IS NULL OR last_contacted_at >= $27::timestamptz)
-          AND  ($28::timestamptz IS NULL OR last_contacted_at < $28::timestamptz)
-          AND  ($29::timestamptz IS NULL
-                OR last_contacted_at IS NULL OR last_contacted_at < $29::timestamptz)
-          AND  ($30::timestamptz IS NULL OR next_follow_up_at >= $30::timestamptz)
-          AND  ($31::timestamptz IS NULL OR next_follow_up_at < $31::timestamptz)
-          AND  (NOT $32::bool OR next_follow_up_at IS NULL)
-          AND  (NOT $33::bool OR phone_e164 IS NOT NULL)
-          AND  (NOT $34::bool OR has_gst)
-          AND  (NOT $35::bool OR has_drug_licence)
-                     ORDER  BY created_at ASC, id ASC
-                     LIMIT  $36::int) l
-ORDER  BY l.created_at ASC, l.id ASC
-LIMIT  $36::int
-`
-
-type ListCrmLeadsOfMembersByCreatedAscParams struct {
-	Members            []pgtype.UUID
-	TenantID           pgtype.UUID
-	CursorTime         pgtype.Timestamptz
-	CursorID           pgtype.UUID
-	Stages             []string
-	Temperatures       []string
-	SourceSet          bool
-	WantPurchased      bool
-	WantManual         bool
-	WantImported       bool
-	Cities             []string
-	Districts          []string
-	States             []string
-	Pincodes           []string
-	BusinessTypes      []string
-	MedicineSystems    []string
-	ProductRanges      []string
-	DosageForms        []string
-	NameQuery          *string
-	PhoneExact         *string
-	PhonePrefix        *string
-	Gstin              *string
-	CreatedFrom        pgtype.Timestamptz
-	CreatedTo          pgtype.Timestamptz
-	ConvertedFrom      pgtype.Timestamptz
-	ConvertedTo        pgtype.Timestamptz
-	LastContactedFrom  pgtype.Timestamptz
-	LastContactedTo    pgtype.Timestamptz
-	NotContactedSince  pgtype.Timestamptz
-	FollowUpFrom       pgtype.Timestamptz
-	FollowUpTo         pgtype.Timestamptz
-	NoFollowUp         bool
-	HasPhone           bool
-	HasGstFlag         bool
-	HasDrugLicenceFlag bool
-	PageSize           int32
-}
-
-// Created Asc for an assignee list (the caller's own book, or its team's): one page per member through the
-// member's own index range, merged. Never the company; the sort sees at most members x page_size rows.
-func (q *Queries) ListCrmLeadsOfMembersByCreatedAsc(ctx context.Context, arg ListCrmLeadsOfMembersByCreatedAscParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listCrmLeadsOfMembersByCreatedAsc,
-		arg.Members,
-		arg.TenantID,
-		arg.CursorTime,
-		arg.CursorID,
-		arg.Stages,
-		arg.Temperatures,
-		arg.SourceSet,
-		arg.WantPurchased,
-		arg.WantManual,
-		arg.WantImported,
-		arg.Cities,
-		arg.Districts,
-		arg.States,
-		arg.Pincodes,
-		arg.BusinessTypes,
-		arg.MedicineSystems,
-		arg.ProductRanges,
-		arg.DosageForms,
-		arg.NameQuery,
-		arg.PhoneExact,
-		arg.PhonePrefix,
-		arg.Gstin,
-		arg.CreatedFrom,
-		arg.CreatedTo,
-		arg.ConvertedFrom,
-		arg.ConvertedTo,
-		arg.LastContactedFrom,
-		arg.LastContactedTo,
-		arg.NotContactedSince,
-		arg.FollowUpFrom,
-		arg.FollowUpTo,
-		arg.NoFollowUp,
-		arg.HasPhone,
-		arg.HasGstFlag,
-		arg.HasDrugLicenceFlag,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CrmCrmLead
-	for rows.Next() {
-		var i CrmCrmLead
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.SourcePurchaseID,
-			&i.SourcePlatformLeadID,
-			&i.Stage,
-			&i.Temperature,
-			&i.ContactName,
-			&i.PhoneE164,
-			&i.City,
-			&i.District,
-			&i.Pincode,
-			&i.BusinessType,
-			&i.MedicineSystem,
-			&i.OrderValue,
-			&i.BuyTimeline,
-			&i.HasDrugLicence,
-			&i.HasGst,
-			&i.GstVerified,
-			&i.ProductRanges,
-			&i.DosageForms,
-			&i.ExtraProfile,
-			&i.AssigneeMembershipID,
-			&i.AssignedAt,
-			&i.ConvertedAt,
-			&i.ConvertedByMembershipID,
-			&i.LostAt,
-			&i.LostByMembershipID,
-			&i.LostReason,
-			&i.CreatedAt,
-			&i.CreatedByMembershipID,
-			&i.AssignmentVersion,
-			&i.ProfileUpdatedAt,
-			&i.ProfileUpdatedByMembershipID,
-			&i.ContactNameKey,
-			&i.StateCode,
-			&i.Gstin,
-			&i.AddressLine1,
-			&i.AddressLine2,
-			&i.DrugLicenceNumbers,
-			&i.ContactPerson,
-			&i.ImportID,
-			&i.OperatorPersonID,
-			&i.SourceKey,
-			&i.PendingOwnerMobile,
-			&i.PendingOwnerEmail,
-			&i.LastContactedAt,
-			&i.NextFollowUpAt,
-			&i.PhoneKey,
-			&i.CityKey,
-			&i.GstinKey,
-			&i.TemperatureRank,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listCrmLeadsOfMembersByCreatedDesc = `-- name: ListCrmLeadsOfMembersByCreatedDesc :many
-SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank
-FROM   unnest($1::uuid[]) AS m(member_id)
-CROSS  JOIN LATERAL (SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
-                     FROM   crm.crm_leads
-                     WHERE  tenant_id = $2::uuid
-                       AND  assignee_membership_id = m.member_id
-          AND  (created_at, id) < ($3::timestamptz, $4::uuid)
-          AND  ($5::text[] IS NULL OR stage = ANY($5::text[]))
-          AND  ($6::text[] IS NULL OR temperature = ANY($6::text[]))
-          AND  (NOT $7::bool
-                OR ($8::bool AND source_purchase_id IS NOT NULL)
-                OR ($9::bool AND source_purchase_id IS NULL AND import_id IS NULL)
-                OR ($10::bool AND import_id IS NOT NULL))
-          AND  ($11::text[] IS NULL OR city_key = ANY($11::text[]))
-          AND  ($12::text[] IS NULL OR district = ANY($12::text[]))
-          AND  ($13::text[] IS NULL OR state_code = ANY($13::text[]))
-          AND  ($14::text[] IS NULL OR pincode = ANY($14::text[]))
-          AND  ($15::text[] IS NULL OR business_type = ANY($15::text[]))
-          AND  ($16::text[] IS NULL OR medicine_system = ANY($16::text[]))
-          AND  ($17::text[] IS NULL OR product_ranges @> $17::text[])
-          AND  ($18::text[] IS NULL OR dosage_forms @> $18::text[])
-          AND  ($19::text IS NULL OR contact_name ILIKE $19::text)
-          AND  ($20::text IS NULL OR phone_key = $20::text)
-          AND  ($21::text IS NULL
-                OR (phone_key >= $21::text AND phone_key < $21::text || chr(1114111)))
-          AND  ($22::text IS NULL OR gstin_key = $22::text)
-          AND  ($23::timestamptz IS NULL OR created_at >= $23::timestamptz)
-          AND  ($24::timestamptz IS NULL OR created_at < $24::timestamptz)
-          AND  ($25::timestamptz IS NULL OR converted_at >= $25::timestamptz)
-          AND  ($26::timestamptz IS NULL OR converted_at < $26::timestamptz)
-          AND  ($27::timestamptz IS NULL OR last_contacted_at >= $27::timestamptz)
-          AND  ($28::timestamptz IS NULL OR last_contacted_at < $28::timestamptz)
-          AND  ($29::timestamptz IS NULL
-                OR last_contacted_at IS NULL OR last_contacted_at < $29::timestamptz)
-          AND  ($30::timestamptz IS NULL OR next_follow_up_at >= $30::timestamptz)
-          AND  ($31::timestamptz IS NULL OR next_follow_up_at < $31::timestamptz)
-          AND  (NOT $32::bool OR next_follow_up_at IS NULL)
-          AND  (NOT $33::bool OR phone_e164 IS NOT NULL)
-          AND  (NOT $34::bool OR has_gst)
-          AND  (NOT $35::bool OR has_drug_licence)
-                     ORDER  BY created_at DESC, id DESC
-                     LIMIT  $36::int) l
-ORDER  BY l.created_at DESC, l.id DESC
-LIMIT  $36::int
-`
-
-type ListCrmLeadsOfMembersByCreatedDescParams struct {
-	Members            []pgtype.UUID
-	TenantID           pgtype.UUID
-	CursorTime         pgtype.Timestamptz
-	CursorID           pgtype.UUID
-	Stages             []string
-	Temperatures       []string
-	SourceSet          bool
-	WantPurchased      bool
-	WantManual         bool
-	WantImported       bool
-	Cities             []string
-	Districts          []string
-	States             []string
-	Pincodes           []string
-	BusinessTypes      []string
-	MedicineSystems    []string
-	ProductRanges      []string
-	DosageForms        []string
-	NameQuery          *string
-	PhoneExact         *string
-	PhonePrefix        *string
-	Gstin              *string
-	CreatedFrom        pgtype.Timestamptz
-	CreatedTo          pgtype.Timestamptz
-	ConvertedFrom      pgtype.Timestamptz
-	ConvertedTo        pgtype.Timestamptz
-	LastContactedFrom  pgtype.Timestamptz
-	LastContactedTo    pgtype.Timestamptz
-	NotContactedSince  pgtype.Timestamptz
-	FollowUpFrom       pgtype.Timestamptz
-	FollowUpTo         pgtype.Timestamptz
-	NoFollowUp         bool
-	HasPhone           bool
-	HasGstFlag         bool
-	HasDrugLicenceFlag bool
-	PageSize           int32
-}
-
-// Created Desc for an assignee list (the caller's own book, or its team's): one page per member through the
-// member's own index range, merged. Never the company; the sort sees at most members x page_size rows.
-func (q *Queries) ListCrmLeadsOfMembersByCreatedDesc(ctx context.Context, arg ListCrmLeadsOfMembersByCreatedDescParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listCrmLeadsOfMembersByCreatedDesc,
-		arg.Members,
-		arg.TenantID,
-		arg.CursorTime,
-		arg.CursorID,
-		arg.Stages,
-		arg.Temperatures,
-		arg.SourceSet,
-		arg.WantPurchased,
-		arg.WantManual,
-		arg.WantImported,
-		arg.Cities,
-		arg.Districts,
-		arg.States,
-		arg.Pincodes,
-		arg.BusinessTypes,
-		arg.MedicineSystems,
-		arg.ProductRanges,
-		arg.DosageForms,
-		arg.NameQuery,
-		arg.PhoneExact,
-		arg.PhonePrefix,
-		arg.Gstin,
-		arg.CreatedFrom,
-		arg.CreatedTo,
-		arg.ConvertedFrom,
-		arg.ConvertedTo,
-		arg.LastContactedFrom,
-		arg.LastContactedTo,
-		arg.NotContactedSince,
-		arg.FollowUpFrom,
-		arg.FollowUpTo,
-		arg.NoFollowUp,
-		arg.HasPhone,
-		arg.HasGstFlag,
-		arg.HasDrugLicenceFlag,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CrmCrmLead
-	for rows.Next() {
-		var i CrmCrmLead
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.SourcePurchaseID,
-			&i.SourcePlatformLeadID,
-			&i.Stage,
-			&i.Temperature,
-			&i.ContactName,
-			&i.PhoneE164,
-			&i.City,
-			&i.District,
-			&i.Pincode,
-			&i.BusinessType,
-			&i.MedicineSystem,
-			&i.OrderValue,
-			&i.BuyTimeline,
-			&i.HasDrugLicence,
-			&i.HasGst,
-			&i.GstVerified,
-			&i.ProductRanges,
-			&i.DosageForms,
-			&i.ExtraProfile,
-			&i.AssigneeMembershipID,
-			&i.AssignedAt,
-			&i.ConvertedAt,
-			&i.ConvertedByMembershipID,
-			&i.LostAt,
-			&i.LostByMembershipID,
-			&i.LostReason,
-			&i.CreatedAt,
-			&i.CreatedByMembershipID,
-			&i.AssignmentVersion,
-			&i.ProfileUpdatedAt,
-			&i.ProfileUpdatedByMembershipID,
-			&i.ContactNameKey,
-			&i.StateCode,
-			&i.Gstin,
-			&i.AddressLine1,
-			&i.AddressLine2,
-			&i.DrugLicenceNumbers,
-			&i.ContactPerson,
-			&i.ImportID,
-			&i.OperatorPersonID,
-			&i.SourceKey,
-			&i.PendingOwnerMobile,
-			&i.PendingOwnerEmail,
-			&i.LastContactedAt,
-			&i.NextFollowUpAt,
-			&i.PhoneKey,
-			&i.CityKey,
-			&i.GstinKey,
-			&i.TemperatureRank,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listCrmLeadsOfMembersByLastContactedAsc = `-- name: ListCrmLeadsOfMembersByLastContactedAsc :many
-SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank
-FROM   unnest($1::uuid[]) AS m(member_id)
-CROSS  JOIN LATERAL (SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
-                     FROM   crm.crm_leads
-                     WHERE  tenant_id = $2::uuid
-                       AND  assignee_membership_id = m.member_id
-          AND  last_contacted_at IS NOT NULL
-          AND  (last_contacted_at, id) > ($3::timestamptz, $4::uuid)
-          AND  ($5::text[] IS NULL OR stage = ANY($5::text[]))
-          AND  ($6::text[] IS NULL OR temperature = ANY($6::text[]))
-          AND  (NOT $7::bool
-                OR ($8::bool AND source_purchase_id IS NOT NULL)
-                OR ($9::bool AND source_purchase_id IS NULL AND import_id IS NULL)
-                OR ($10::bool AND import_id IS NOT NULL))
-          AND  ($11::text[] IS NULL OR city_key = ANY($11::text[]))
-          AND  ($12::text[] IS NULL OR district = ANY($12::text[]))
-          AND  ($13::text[] IS NULL OR state_code = ANY($13::text[]))
-          AND  ($14::text[] IS NULL OR pincode = ANY($14::text[]))
-          AND  ($15::text[] IS NULL OR business_type = ANY($15::text[]))
-          AND  ($16::text[] IS NULL OR medicine_system = ANY($16::text[]))
-          AND  ($17::text[] IS NULL OR product_ranges @> $17::text[])
-          AND  ($18::text[] IS NULL OR dosage_forms @> $18::text[])
-          AND  ($19::text IS NULL OR contact_name ILIKE $19::text)
-          AND  ($20::text IS NULL OR phone_key = $20::text)
-          AND  ($21::text IS NULL
-                OR (phone_key >= $21::text AND phone_key < $21::text || chr(1114111)))
-          AND  ($22::text IS NULL OR gstin_key = $22::text)
-          AND  ($23::timestamptz IS NULL OR created_at >= $23::timestamptz)
-          AND  ($24::timestamptz IS NULL OR created_at < $24::timestamptz)
-          AND  ($25::timestamptz IS NULL OR converted_at >= $25::timestamptz)
-          AND  ($26::timestamptz IS NULL OR converted_at < $26::timestamptz)
-          AND  ($27::timestamptz IS NULL OR last_contacted_at >= $27::timestamptz)
-          AND  ($28::timestamptz IS NULL OR last_contacted_at < $28::timestamptz)
-          AND  ($29::timestamptz IS NULL
-                OR last_contacted_at IS NULL OR last_contacted_at < $29::timestamptz)
-          AND  ($30::timestamptz IS NULL OR next_follow_up_at >= $30::timestamptz)
-          AND  ($31::timestamptz IS NULL OR next_follow_up_at < $31::timestamptz)
-          AND  (NOT $32::bool OR next_follow_up_at IS NULL)
-          AND  (NOT $33::bool OR phone_e164 IS NOT NULL)
-          AND  (NOT $34::bool OR has_gst)
-          AND  (NOT $35::bool OR has_drug_licence)
-                     ORDER  BY last_contacted_at ASC, id ASC
-                     LIMIT  $36::int) l
-ORDER  BY l.last_contacted_at ASC, l.id ASC
-LIMIT  $36::int
-`
-
-type ListCrmLeadsOfMembersByLastContactedAscParams struct {
-	Members            []pgtype.UUID
-	TenantID           pgtype.UUID
-	CursorTime         pgtype.Timestamptz
-	CursorID           pgtype.UUID
-	Stages             []string
-	Temperatures       []string
-	SourceSet          bool
-	WantPurchased      bool
-	WantManual         bool
-	WantImported       bool
-	Cities             []string
-	Districts          []string
-	States             []string
-	Pincodes           []string
-	BusinessTypes      []string
-	MedicineSystems    []string
-	ProductRanges      []string
-	DosageForms        []string
-	NameQuery          *string
-	PhoneExact         *string
-	PhonePrefix        *string
-	Gstin              *string
-	CreatedFrom        pgtype.Timestamptz
-	CreatedTo          pgtype.Timestamptz
-	ConvertedFrom      pgtype.Timestamptz
-	ConvertedTo        pgtype.Timestamptz
-	LastContactedFrom  pgtype.Timestamptz
-	LastContactedTo    pgtype.Timestamptz
-	NotContactedSince  pgtype.Timestamptz
-	FollowUpFrom       pgtype.Timestamptz
-	FollowUpTo         pgtype.Timestamptz
-	NoFollowUp         bool
-	HasPhone           bool
-	HasGstFlag         bool
-	HasDrugLicenceFlag bool
-	PageSize           int32
-}
-
-// LastContacted Asc for an assignee list (the caller's own book, or its team's): one page per member through the
-// member's own index range, merged. Never the company; the sort sees at most members x page_size rows.
-func (q *Queries) ListCrmLeadsOfMembersByLastContactedAsc(ctx context.Context, arg ListCrmLeadsOfMembersByLastContactedAscParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listCrmLeadsOfMembersByLastContactedAsc,
-		arg.Members,
-		arg.TenantID,
-		arg.CursorTime,
-		arg.CursorID,
-		arg.Stages,
-		arg.Temperatures,
-		arg.SourceSet,
-		arg.WantPurchased,
-		arg.WantManual,
-		arg.WantImported,
-		arg.Cities,
-		arg.Districts,
-		arg.States,
-		arg.Pincodes,
-		arg.BusinessTypes,
-		arg.MedicineSystems,
-		arg.ProductRanges,
-		arg.DosageForms,
-		arg.NameQuery,
-		arg.PhoneExact,
-		arg.PhonePrefix,
-		arg.Gstin,
-		arg.CreatedFrom,
-		arg.CreatedTo,
-		arg.ConvertedFrom,
-		arg.ConvertedTo,
-		arg.LastContactedFrom,
-		arg.LastContactedTo,
-		arg.NotContactedSince,
-		arg.FollowUpFrom,
-		arg.FollowUpTo,
-		arg.NoFollowUp,
-		arg.HasPhone,
-		arg.HasGstFlag,
-		arg.HasDrugLicenceFlag,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CrmCrmLead
-	for rows.Next() {
-		var i CrmCrmLead
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.SourcePurchaseID,
-			&i.SourcePlatformLeadID,
-			&i.Stage,
-			&i.Temperature,
-			&i.ContactName,
-			&i.PhoneE164,
-			&i.City,
-			&i.District,
-			&i.Pincode,
-			&i.BusinessType,
-			&i.MedicineSystem,
-			&i.OrderValue,
-			&i.BuyTimeline,
-			&i.HasDrugLicence,
-			&i.HasGst,
-			&i.GstVerified,
-			&i.ProductRanges,
-			&i.DosageForms,
-			&i.ExtraProfile,
-			&i.AssigneeMembershipID,
-			&i.AssignedAt,
-			&i.ConvertedAt,
-			&i.ConvertedByMembershipID,
-			&i.LostAt,
-			&i.LostByMembershipID,
-			&i.LostReason,
-			&i.CreatedAt,
-			&i.CreatedByMembershipID,
-			&i.AssignmentVersion,
-			&i.ProfileUpdatedAt,
-			&i.ProfileUpdatedByMembershipID,
-			&i.ContactNameKey,
-			&i.StateCode,
-			&i.Gstin,
-			&i.AddressLine1,
-			&i.AddressLine2,
-			&i.DrugLicenceNumbers,
-			&i.ContactPerson,
-			&i.ImportID,
-			&i.OperatorPersonID,
-			&i.SourceKey,
-			&i.PendingOwnerMobile,
-			&i.PendingOwnerEmail,
-			&i.LastContactedAt,
-			&i.NextFollowUpAt,
-			&i.PhoneKey,
-			&i.CityKey,
-			&i.GstinKey,
-			&i.TemperatureRank,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listCrmLeadsOfMembersByLastContactedDesc = `-- name: ListCrmLeadsOfMembersByLastContactedDesc :many
-SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank
-FROM   unnest($1::uuid[]) AS m(member_id)
-CROSS  JOIN LATERAL (SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
-                     FROM   crm.crm_leads
-                     WHERE  tenant_id = $2::uuid
-                       AND  assignee_membership_id = m.member_id
-          AND  last_contacted_at IS NOT NULL
-          AND  (last_contacted_at, id) < ($3::timestamptz, $4::uuid)
-          AND  ($5::text[] IS NULL OR stage = ANY($5::text[]))
-          AND  ($6::text[] IS NULL OR temperature = ANY($6::text[]))
-          AND  (NOT $7::bool
-                OR ($8::bool AND source_purchase_id IS NOT NULL)
-                OR ($9::bool AND source_purchase_id IS NULL AND import_id IS NULL)
-                OR ($10::bool AND import_id IS NOT NULL))
-          AND  ($11::text[] IS NULL OR city_key = ANY($11::text[]))
-          AND  ($12::text[] IS NULL OR district = ANY($12::text[]))
-          AND  ($13::text[] IS NULL OR state_code = ANY($13::text[]))
-          AND  ($14::text[] IS NULL OR pincode = ANY($14::text[]))
-          AND  ($15::text[] IS NULL OR business_type = ANY($15::text[]))
-          AND  ($16::text[] IS NULL OR medicine_system = ANY($16::text[]))
-          AND  ($17::text[] IS NULL OR product_ranges @> $17::text[])
-          AND  ($18::text[] IS NULL OR dosage_forms @> $18::text[])
-          AND  ($19::text IS NULL OR contact_name ILIKE $19::text)
-          AND  ($20::text IS NULL OR phone_key = $20::text)
-          AND  ($21::text IS NULL
-                OR (phone_key >= $21::text AND phone_key < $21::text || chr(1114111)))
-          AND  ($22::text IS NULL OR gstin_key = $22::text)
-          AND  ($23::timestamptz IS NULL OR created_at >= $23::timestamptz)
-          AND  ($24::timestamptz IS NULL OR created_at < $24::timestamptz)
-          AND  ($25::timestamptz IS NULL OR converted_at >= $25::timestamptz)
-          AND  ($26::timestamptz IS NULL OR converted_at < $26::timestamptz)
-          AND  ($27::timestamptz IS NULL OR last_contacted_at >= $27::timestamptz)
-          AND  ($28::timestamptz IS NULL OR last_contacted_at < $28::timestamptz)
-          AND  ($29::timestamptz IS NULL
-                OR last_contacted_at IS NULL OR last_contacted_at < $29::timestamptz)
-          AND  ($30::timestamptz IS NULL OR next_follow_up_at >= $30::timestamptz)
-          AND  ($31::timestamptz IS NULL OR next_follow_up_at < $31::timestamptz)
-          AND  (NOT $32::bool OR next_follow_up_at IS NULL)
-          AND  (NOT $33::bool OR phone_e164 IS NOT NULL)
-          AND  (NOT $34::bool OR has_gst)
-          AND  (NOT $35::bool OR has_drug_licence)
-                     ORDER  BY last_contacted_at DESC, id DESC
-                     LIMIT  $36::int) l
-ORDER  BY l.last_contacted_at DESC, l.id DESC
-LIMIT  $36::int
-`
-
-type ListCrmLeadsOfMembersByLastContactedDescParams struct {
-	Members            []pgtype.UUID
-	TenantID           pgtype.UUID
-	CursorTime         pgtype.Timestamptz
-	CursorID           pgtype.UUID
-	Stages             []string
-	Temperatures       []string
-	SourceSet          bool
-	WantPurchased      bool
-	WantManual         bool
-	WantImported       bool
-	Cities             []string
-	Districts          []string
-	States             []string
-	Pincodes           []string
-	BusinessTypes      []string
-	MedicineSystems    []string
-	ProductRanges      []string
-	DosageForms        []string
-	NameQuery          *string
-	PhoneExact         *string
-	PhonePrefix        *string
-	Gstin              *string
-	CreatedFrom        pgtype.Timestamptz
-	CreatedTo          pgtype.Timestamptz
-	ConvertedFrom      pgtype.Timestamptz
-	ConvertedTo        pgtype.Timestamptz
-	LastContactedFrom  pgtype.Timestamptz
-	LastContactedTo    pgtype.Timestamptz
-	NotContactedSince  pgtype.Timestamptz
-	FollowUpFrom       pgtype.Timestamptz
-	FollowUpTo         pgtype.Timestamptz
-	NoFollowUp         bool
-	HasPhone           bool
-	HasGstFlag         bool
-	HasDrugLicenceFlag bool
-	PageSize           int32
-}
-
-// LastContacted Desc for an assignee list (the caller's own book, or its team's): one page per member through the
-// member's own index range, merged. Never the company; the sort sees at most members x page_size rows.
-func (q *Queries) ListCrmLeadsOfMembersByLastContactedDesc(ctx context.Context, arg ListCrmLeadsOfMembersByLastContactedDescParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listCrmLeadsOfMembersByLastContactedDesc,
-		arg.Members,
-		arg.TenantID,
-		arg.CursorTime,
-		arg.CursorID,
-		arg.Stages,
-		arg.Temperatures,
-		arg.SourceSet,
-		arg.WantPurchased,
-		arg.WantManual,
-		arg.WantImported,
-		arg.Cities,
-		arg.Districts,
-		arg.States,
-		arg.Pincodes,
-		arg.BusinessTypes,
-		arg.MedicineSystems,
-		arg.ProductRanges,
-		arg.DosageForms,
-		arg.NameQuery,
-		arg.PhoneExact,
-		arg.PhonePrefix,
-		arg.Gstin,
-		arg.CreatedFrom,
-		arg.CreatedTo,
-		arg.ConvertedFrom,
-		arg.ConvertedTo,
-		arg.LastContactedFrom,
-		arg.LastContactedTo,
-		arg.NotContactedSince,
-		arg.FollowUpFrom,
-		arg.FollowUpTo,
-		arg.NoFollowUp,
-		arg.HasPhone,
-		arg.HasGstFlag,
-		arg.HasDrugLicenceFlag,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CrmCrmLead
-	for rows.Next() {
-		var i CrmCrmLead
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.SourcePurchaseID,
-			&i.SourcePlatformLeadID,
-			&i.Stage,
-			&i.Temperature,
-			&i.ContactName,
-			&i.PhoneE164,
-			&i.City,
-			&i.District,
-			&i.Pincode,
-			&i.BusinessType,
-			&i.MedicineSystem,
-			&i.OrderValue,
-			&i.BuyTimeline,
-			&i.HasDrugLicence,
-			&i.HasGst,
-			&i.GstVerified,
-			&i.ProductRanges,
-			&i.DosageForms,
-			&i.ExtraProfile,
-			&i.AssigneeMembershipID,
-			&i.AssignedAt,
-			&i.ConvertedAt,
-			&i.ConvertedByMembershipID,
-			&i.LostAt,
-			&i.LostByMembershipID,
-			&i.LostReason,
-			&i.CreatedAt,
-			&i.CreatedByMembershipID,
-			&i.AssignmentVersion,
-			&i.ProfileUpdatedAt,
-			&i.ProfileUpdatedByMembershipID,
-			&i.ContactNameKey,
-			&i.StateCode,
-			&i.Gstin,
-			&i.AddressLine1,
-			&i.AddressLine2,
-			&i.DrugLicenceNumbers,
-			&i.ContactPerson,
-			&i.ImportID,
-			&i.OperatorPersonID,
-			&i.SourceKey,
-			&i.PendingOwnerMobile,
-			&i.PendingOwnerEmail,
-			&i.LastContactedAt,
-			&i.NextFollowUpAt,
-			&i.PhoneKey,
-			&i.CityKey,
-			&i.GstinKey,
-			&i.TemperatureRank,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listCrmLeadsOfMembersByLastContactedNullsAsc = `-- name: ListCrmLeadsOfMembersByLastContactedNullsAsc :many
-SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank
-FROM   unnest($1::uuid[]) AS m(member_id)
-CROSS  JOIN LATERAL (SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
-                     FROM   crm.crm_leads
-                     WHERE  tenant_id = $2::uuid
-                       AND  assignee_membership_id = m.member_id
-                       AND  last_contacted_at IS NULL
-                       AND  id > $3::uuid
-          AND  ($4::text[] IS NULL OR stage = ANY($4::text[]))
-          AND  ($5::text[] IS NULL OR temperature = ANY($5::text[]))
-          AND  (NOT $6::bool
-                OR ($7::bool AND source_purchase_id IS NOT NULL)
-                OR ($8::bool AND source_purchase_id IS NULL AND import_id IS NULL)
-                OR ($9::bool AND import_id IS NOT NULL))
-          AND  ($10::text[] IS NULL OR city_key = ANY($10::text[]))
-          AND  ($11::text[] IS NULL OR district = ANY($11::text[]))
-          AND  ($12::text[] IS NULL OR state_code = ANY($12::text[]))
-          AND  ($13::text[] IS NULL OR pincode = ANY($13::text[]))
-          AND  ($14::text[] IS NULL OR business_type = ANY($14::text[]))
-          AND  ($15::text[] IS NULL OR medicine_system = ANY($15::text[]))
-          AND  ($16::text[] IS NULL OR product_ranges @> $16::text[])
-          AND  ($17::text[] IS NULL OR dosage_forms @> $17::text[])
-          AND  ($18::text IS NULL OR contact_name ILIKE $18::text)
-          AND  ($19::text IS NULL OR phone_key = $19::text)
-          AND  ($20::text IS NULL
-                OR (phone_key >= $20::text AND phone_key < $20::text || chr(1114111)))
-          AND  ($21::text IS NULL OR gstin_key = $21::text)
-          AND  ($22::timestamptz IS NULL OR created_at >= $22::timestamptz)
-          AND  ($23::timestamptz IS NULL OR created_at < $23::timestamptz)
-          AND  ($24::timestamptz IS NULL OR converted_at >= $24::timestamptz)
-          AND  ($25::timestamptz IS NULL OR converted_at < $25::timestamptz)
-          AND  ($26::timestamptz IS NULL OR last_contacted_at >= $26::timestamptz)
-          AND  ($27::timestamptz IS NULL OR last_contacted_at < $27::timestamptz)
-          AND  ($28::timestamptz IS NULL
-                OR last_contacted_at IS NULL OR last_contacted_at < $28::timestamptz)
-          AND  ($29::timestamptz IS NULL OR next_follow_up_at >= $29::timestamptz)
-          AND  ($30::timestamptz IS NULL OR next_follow_up_at < $30::timestamptz)
-          AND  (NOT $31::bool OR next_follow_up_at IS NULL)
-          AND  (NOT $32::bool OR phone_e164 IS NOT NULL)
-          AND  (NOT $33::bool OR has_gst)
-          AND  (NOT $34::bool OR has_drug_licence)
-                     ORDER  BY id ASC
-                     LIMIT  $35::int) l
-ORDER  BY l.id ASC
-LIMIT  $35::int
-`
-
-type ListCrmLeadsOfMembersByLastContactedNullsAscParams struct {
-	Members            []pgtype.UUID
-	TenantID           pgtype.UUID
-	CursorID           pgtype.UUID
-	Stages             []string
-	Temperatures       []string
-	SourceSet          bool
-	WantPurchased      bool
-	WantManual         bool
-	WantImported       bool
-	Cities             []string
-	Districts          []string
-	States             []string
-	Pincodes           []string
-	BusinessTypes      []string
-	MedicineSystems    []string
-	ProductRanges      []string
-	DosageForms        []string
-	NameQuery          *string
-	PhoneExact         *string
-	PhonePrefix        *string
-	Gstin              *string
-	CreatedFrom        pgtype.Timestamptz
-	CreatedTo          pgtype.Timestamptz
-	ConvertedFrom      pgtype.Timestamptz
-	ConvertedTo        pgtype.Timestamptz
-	LastContactedFrom  pgtype.Timestamptz
-	LastContactedTo    pgtype.Timestamptz
-	NotContactedSince  pgtype.Timestamptz
-	FollowUpFrom       pgtype.Timestamptz
-	FollowUpTo         pgtype.Timestamptz
-	NoFollowUp         bool
-	HasPhone           bool
-	HasGstFlag         bool
-	HasDrugLicenceFlag bool
-	PageSize           int32
-}
-
-// The null segment of LastContacted for an assignee list: one page per member, merged by id ASC.
-func (q *Queries) ListCrmLeadsOfMembersByLastContactedNullsAsc(ctx context.Context, arg ListCrmLeadsOfMembersByLastContactedNullsAscParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listCrmLeadsOfMembersByLastContactedNullsAsc,
-		arg.Members,
-		arg.TenantID,
-		arg.CursorID,
-		arg.Stages,
-		arg.Temperatures,
-		arg.SourceSet,
-		arg.WantPurchased,
-		arg.WantManual,
-		arg.WantImported,
-		arg.Cities,
-		arg.Districts,
-		arg.States,
-		arg.Pincodes,
-		arg.BusinessTypes,
-		arg.MedicineSystems,
-		arg.ProductRanges,
-		arg.DosageForms,
-		arg.NameQuery,
-		arg.PhoneExact,
-		arg.PhonePrefix,
-		arg.Gstin,
-		arg.CreatedFrom,
-		arg.CreatedTo,
-		arg.ConvertedFrom,
-		arg.ConvertedTo,
-		arg.LastContactedFrom,
-		arg.LastContactedTo,
-		arg.NotContactedSince,
-		arg.FollowUpFrom,
-		arg.FollowUpTo,
-		arg.NoFollowUp,
-		arg.HasPhone,
-		arg.HasGstFlag,
-		arg.HasDrugLicenceFlag,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CrmCrmLead
-	for rows.Next() {
-		var i CrmCrmLead
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.SourcePurchaseID,
-			&i.SourcePlatformLeadID,
-			&i.Stage,
-			&i.Temperature,
-			&i.ContactName,
-			&i.PhoneE164,
-			&i.City,
-			&i.District,
-			&i.Pincode,
-			&i.BusinessType,
-			&i.MedicineSystem,
-			&i.OrderValue,
-			&i.BuyTimeline,
-			&i.HasDrugLicence,
-			&i.HasGst,
-			&i.GstVerified,
-			&i.ProductRanges,
-			&i.DosageForms,
-			&i.ExtraProfile,
-			&i.AssigneeMembershipID,
-			&i.AssignedAt,
-			&i.ConvertedAt,
-			&i.ConvertedByMembershipID,
-			&i.LostAt,
-			&i.LostByMembershipID,
-			&i.LostReason,
-			&i.CreatedAt,
-			&i.CreatedByMembershipID,
-			&i.AssignmentVersion,
-			&i.ProfileUpdatedAt,
-			&i.ProfileUpdatedByMembershipID,
-			&i.ContactNameKey,
-			&i.StateCode,
-			&i.Gstin,
-			&i.AddressLine1,
-			&i.AddressLine2,
-			&i.DrugLicenceNumbers,
-			&i.ContactPerson,
-			&i.ImportID,
-			&i.OperatorPersonID,
-			&i.SourceKey,
-			&i.PendingOwnerMobile,
-			&i.PendingOwnerEmail,
-			&i.LastContactedAt,
-			&i.NextFollowUpAt,
-			&i.PhoneKey,
-			&i.CityKey,
-			&i.GstinKey,
-			&i.TemperatureRank,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listCrmLeadsOfMembersByLastContactedNullsDesc = `-- name: ListCrmLeadsOfMembersByLastContactedNullsDesc :many
-SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank
-FROM   unnest($1::uuid[]) AS m(member_id)
-CROSS  JOIN LATERAL (SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
-                     FROM   crm.crm_leads
-                     WHERE  tenant_id = $2::uuid
-                       AND  assignee_membership_id = m.member_id
-                       AND  last_contacted_at IS NULL
-                       AND  id < $3::uuid
-          AND  ($4::text[] IS NULL OR stage = ANY($4::text[]))
-          AND  ($5::text[] IS NULL OR temperature = ANY($5::text[]))
-          AND  (NOT $6::bool
-                OR ($7::bool AND source_purchase_id IS NOT NULL)
-                OR ($8::bool AND source_purchase_id IS NULL AND import_id IS NULL)
-                OR ($9::bool AND import_id IS NOT NULL))
-          AND  ($10::text[] IS NULL OR city_key = ANY($10::text[]))
-          AND  ($11::text[] IS NULL OR district = ANY($11::text[]))
-          AND  ($12::text[] IS NULL OR state_code = ANY($12::text[]))
-          AND  ($13::text[] IS NULL OR pincode = ANY($13::text[]))
-          AND  ($14::text[] IS NULL OR business_type = ANY($14::text[]))
-          AND  ($15::text[] IS NULL OR medicine_system = ANY($15::text[]))
-          AND  ($16::text[] IS NULL OR product_ranges @> $16::text[])
-          AND  ($17::text[] IS NULL OR dosage_forms @> $17::text[])
-          AND  ($18::text IS NULL OR contact_name ILIKE $18::text)
-          AND  ($19::text IS NULL OR phone_key = $19::text)
-          AND  ($20::text IS NULL
-                OR (phone_key >= $20::text AND phone_key < $20::text || chr(1114111)))
-          AND  ($21::text IS NULL OR gstin_key = $21::text)
-          AND  ($22::timestamptz IS NULL OR created_at >= $22::timestamptz)
-          AND  ($23::timestamptz IS NULL OR created_at < $23::timestamptz)
-          AND  ($24::timestamptz IS NULL OR converted_at >= $24::timestamptz)
-          AND  ($25::timestamptz IS NULL OR converted_at < $25::timestamptz)
-          AND  ($26::timestamptz IS NULL OR last_contacted_at >= $26::timestamptz)
-          AND  ($27::timestamptz IS NULL OR last_contacted_at < $27::timestamptz)
-          AND  ($28::timestamptz IS NULL
-                OR last_contacted_at IS NULL OR last_contacted_at < $28::timestamptz)
-          AND  ($29::timestamptz IS NULL OR next_follow_up_at >= $29::timestamptz)
-          AND  ($30::timestamptz IS NULL OR next_follow_up_at < $30::timestamptz)
-          AND  (NOT $31::bool OR next_follow_up_at IS NULL)
-          AND  (NOT $32::bool OR phone_e164 IS NOT NULL)
-          AND  (NOT $33::bool OR has_gst)
-          AND  (NOT $34::bool OR has_drug_licence)
-                     ORDER  BY id DESC
-                     LIMIT  $35::int) l
-ORDER  BY l.id DESC
-LIMIT  $35::int
-`
-
-type ListCrmLeadsOfMembersByLastContactedNullsDescParams struct {
-	Members            []pgtype.UUID
-	TenantID           pgtype.UUID
-	CursorID           pgtype.UUID
-	Stages             []string
-	Temperatures       []string
-	SourceSet          bool
-	WantPurchased      bool
-	WantManual         bool
-	WantImported       bool
-	Cities             []string
-	Districts          []string
-	States             []string
-	Pincodes           []string
-	BusinessTypes      []string
-	MedicineSystems    []string
-	ProductRanges      []string
-	DosageForms        []string
-	NameQuery          *string
-	PhoneExact         *string
-	PhonePrefix        *string
-	Gstin              *string
-	CreatedFrom        pgtype.Timestamptz
-	CreatedTo          pgtype.Timestamptz
-	ConvertedFrom      pgtype.Timestamptz
-	ConvertedTo        pgtype.Timestamptz
-	LastContactedFrom  pgtype.Timestamptz
-	LastContactedTo    pgtype.Timestamptz
-	NotContactedSince  pgtype.Timestamptz
-	FollowUpFrom       pgtype.Timestamptz
-	FollowUpTo         pgtype.Timestamptz
-	NoFollowUp         bool
-	HasPhone           bool
-	HasGstFlag         bool
-	HasDrugLicenceFlag bool
-	PageSize           int32
-}
-
-// The null segment of LastContacted for an assignee list: one page per member, merged by id DESC.
-func (q *Queries) ListCrmLeadsOfMembersByLastContactedNullsDesc(ctx context.Context, arg ListCrmLeadsOfMembersByLastContactedNullsDescParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listCrmLeadsOfMembersByLastContactedNullsDesc,
-		arg.Members,
-		arg.TenantID,
-		arg.CursorID,
-		arg.Stages,
-		arg.Temperatures,
-		arg.SourceSet,
-		arg.WantPurchased,
-		arg.WantManual,
-		arg.WantImported,
-		arg.Cities,
-		arg.Districts,
-		arg.States,
-		arg.Pincodes,
-		arg.BusinessTypes,
-		arg.MedicineSystems,
-		arg.ProductRanges,
-		arg.DosageForms,
-		arg.NameQuery,
-		arg.PhoneExact,
-		arg.PhonePrefix,
-		arg.Gstin,
-		arg.CreatedFrom,
-		arg.CreatedTo,
-		arg.ConvertedFrom,
-		arg.ConvertedTo,
-		arg.LastContactedFrom,
-		arg.LastContactedTo,
-		arg.NotContactedSince,
-		arg.FollowUpFrom,
-		arg.FollowUpTo,
-		arg.NoFollowUp,
-		arg.HasPhone,
-		arg.HasGstFlag,
-		arg.HasDrugLicenceFlag,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CrmCrmLead
-	for rows.Next() {
-		var i CrmCrmLead
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.SourcePurchaseID,
-			&i.SourcePlatformLeadID,
-			&i.Stage,
-			&i.Temperature,
-			&i.ContactName,
-			&i.PhoneE164,
-			&i.City,
-			&i.District,
-			&i.Pincode,
-			&i.BusinessType,
-			&i.MedicineSystem,
-			&i.OrderValue,
-			&i.BuyTimeline,
-			&i.HasDrugLicence,
-			&i.HasGst,
-			&i.GstVerified,
-			&i.ProductRanges,
-			&i.DosageForms,
-			&i.ExtraProfile,
-			&i.AssigneeMembershipID,
-			&i.AssignedAt,
-			&i.ConvertedAt,
-			&i.ConvertedByMembershipID,
-			&i.LostAt,
-			&i.LostByMembershipID,
-			&i.LostReason,
-			&i.CreatedAt,
-			&i.CreatedByMembershipID,
-			&i.AssignmentVersion,
-			&i.ProfileUpdatedAt,
-			&i.ProfileUpdatedByMembershipID,
-			&i.ContactNameKey,
-			&i.StateCode,
-			&i.Gstin,
-			&i.AddressLine1,
-			&i.AddressLine2,
-			&i.DrugLicenceNumbers,
-			&i.ContactPerson,
-			&i.ImportID,
-			&i.OperatorPersonID,
-			&i.SourceKey,
-			&i.PendingOwnerMobile,
-			&i.PendingOwnerEmail,
-			&i.LastContactedAt,
-			&i.NextFollowUpAt,
-			&i.PhoneKey,
-			&i.CityKey,
-			&i.GstinKey,
-			&i.TemperatureRank,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listCrmLeadsOfMembersByNameAsc = `-- name: ListCrmLeadsOfMembersByNameAsc :many
-SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank
-FROM   unnest($1::uuid[]) AS m(member_id)
-CROSS  JOIN LATERAL (SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
-                     FROM   crm.crm_leads
-                     WHERE  tenant_id = $2::uuid
-                       AND  assignee_membership_id = m.member_id
-          AND  (contact_name_key, id) > ($3::text, $4::uuid)
-          AND  ($5::text[] IS NULL OR stage = ANY($5::text[]))
-          AND  ($6::text[] IS NULL OR temperature = ANY($6::text[]))
-          AND  (NOT $7::bool
-                OR ($8::bool AND source_purchase_id IS NOT NULL)
-                OR ($9::bool AND source_purchase_id IS NULL AND import_id IS NULL)
-                OR ($10::bool AND import_id IS NOT NULL))
-          AND  ($11::text[] IS NULL OR city_key = ANY($11::text[]))
-          AND  ($12::text[] IS NULL OR district = ANY($12::text[]))
-          AND  ($13::text[] IS NULL OR state_code = ANY($13::text[]))
-          AND  ($14::text[] IS NULL OR pincode = ANY($14::text[]))
-          AND  ($15::text[] IS NULL OR business_type = ANY($15::text[]))
-          AND  ($16::text[] IS NULL OR medicine_system = ANY($16::text[]))
-          AND  ($17::text[] IS NULL OR product_ranges @> $17::text[])
-          AND  ($18::text[] IS NULL OR dosage_forms @> $18::text[])
-          AND  ($19::text IS NULL OR contact_name ILIKE $19::text)
-          AND  ($20::text IS NULL OR phone_key = $20::text)
-          AND  ($21::text IS NULL
-                OR (phone_key >= $21::text AND phone_key < $21::text || chr(1114111)))
-          AND  ($22::text IS NULL OR gstin_key = $22::text)
-          AND  ($23::timestamptz IS NULL OR created_at >= $23::timestamptz)
-          AND  ($24::timestamptz IS NULL OR created_at < $24::timestamptz)
-          AND  ($25::timestamptz IS NULL OR converted_at >= $25::timestamptz)
-          AND  ($26::timestamptz IS NULL OR converted_at < $26::timestamptz)
-          AND  ($27::timestamptz IS NULL OR last_contacted_at >= $27::timestamptz)
-          AND  ($28::timestamptz IS NULL OR last_contacted_at < $28::timestamptz)
-          AND  ($29::timestamptz IS NULL
-                OR last_contacted_at IS NULL OR last_contacted_at < $29::timestamptz)
-          AND  ($30::timestamptz IS NULL OR next_follow_up_at >= $30::timestamptz)
-          AND  ($31::timestamptz IS NULL OR next_follow_up_at < $31::timestamptz)
-          AND  (NOT $32::bool OR next_follow_up_at IS NULL)
-          AND  (NOT $33::bool OR phone_e164 IS NOT NULL)
-          AND  (NOT $34::bool OR has_gst)
-          AND  (NOT $35::bool OR has_drug_licence)
-                     ORDER  BY contact_name_key ASC, id ASC
-                     LIMIT  $36::int) l
-ORDER  BY l.contact_name_key ASC, l.id ASC
-LIMIT  $36::int
-`
-
-type ListCrmLeadsOfMembersByNameAscParams struct {
-	Members            []pgtype.UUID
-	TenantID           pgtype.UUID
-	CursorText         string
-	CursorID           pgtype.UUID
-	Stages             []string
-	Temperatures       []string
-	SourceSet          bool
-	WantPurchased      bool
-	WantManual         bool
-	WantImported       bool
-	Cities             []string
-	Districts          []string
-	States             []string
-	Pincodes           []string
-	BusinessTypes      []string
-	MedicineSystems    []string
-	ProductRanges      []string
-	DosageForms        []string
-	NameQuery          *string
-	PhoneExact         *string
-	PhonePrefix        *string
-	Gstin              *string
-	CreatedFrom        pgtype.Timestamptz
-	CreatedTo          pgtype.Timestamptz
-	ConvertedFrom      pgtype.Timestamptz
-	ConvertedTo        pgtype.Timestamptz
-	LastContactedFrom  pgtype.Timestamptz
-	LastContactedTo    pgtype.Timestamptz
-	NotContactedSince  pgtype.Timestamptz
-	FollowUpFrom       pgtype.Timestamptz
-	FollowUpTo         pgtype.Timestamptz
-	NoFollowUp         bool
-	HasPhone           bool
-	HasGstFlag         bool
-	HasDrugLicenceFlag bool
-	PageSize           int32
-}
-
-// Name Asc for an assignee list (the caller's own book, or its team's): one page per member through the
-// member's own index range, merged. Never the company; the sort sees at most members x page_size rows.
-func (q *Queries) ListCrmLeadsOfMembersByNameAsc(ctx context.Context, arg ListCrmLeadsOfMembersByNameAscParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listCrmLeadsOfMembersByNameAsc,
-		arg.Members,
-		arg.TenantID,
-		arg.CursorText,
-		arg.CursorID,
-		arg.Stages,
-		arg.Temperatures,
-		arg.SourceSet,
-		arg.WantPurchased,
-		arg.WantManual,
-		arg.WantImported,
-		arg.Cities,
-		arg.Districts,
-		arg.States,
-		arg.Pincodes,
-		arg.BusinessTypes,
-		arg.MedicineSystems,
-		arg.ProductRanges,
-		arg.DosageForms,
-		arg.NameQuery,
-		arg.PhoneExact,
-		arg.PhonePrefix,
-		arg.Gstin,
-		arg.CreatedFrom,
-		arg.CreatedTo,
-		arg.ConvertedFrom,
-		arg.ConvertedTo,
-		arg.LastContactedFrom,
-		arg.LastContactedTo,
-		arg.NotContactedSince,
-		arg.FollowUpFrom,
-		arg.FollowUpTo,
-		arg.NoFollowUp,
-		arg.HasPhone,
-		arg.HasGstFlag,
-		arg.HasDrugLicenceFlag,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CrmCrmLead
-	for rows.Next() {
-		var i CrmCrmLead
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.SourcePurchaseID,
-			&i.SourcePlatformLeadID,
-			&i.Stage,
-			&i.Temperature,
-			&i.ContactName,
-			&i.PhoneE164,
-			&i.City,
-			&i.District,
-			&i.Pincode,
-			&i.BusinessType,
-			&i.MedicineSystem,
-			&i.OrderValue,
-			&i.BuyTimeline,
-			&i.HasDrugLicence,
-			&i.HasGst,
-			&i.GstVerified,
-			&i.ProductRanges,
-			&i.DosageForms,
-			&i.ExtraProfile,
-			&i.AssigneeMembershipID,
-			&i.AssignedAt,
-			&i.ConvertedAt,
-			&i.ConvertedByMembershipID,
-			&i.LostAt,
-			&i.LostByMembershipID,
-			&i.LostReason,
-			&i.CreatedAt,
-			&i.CreatedByMembershipID,
-			&i.AssignmentVersion,
-			&i.ProfileUpdatedAt,
-			&i.ProfileUpdatedByMembershipID,
-			&i.ContactNameKey,
-			&i.StateCode,
-			&i.Gstin,
-			&i.AddressLine1,
-			&i.AddressLine2,
-			&i.DrugLicenceNumbers,
-			&i.ContactPerson,
-			&i.ImportID,
-			&i.OperatorPersonID,
-			&i.SourceKey,
-			&i.PendingOwnerMobile,
-			&i.PendingOwnerEmail,
-			&i.LastContactedAt,
-			&i.NextFollowUpAt,
-			&i.PhoneKey,
-			&i.CityKey,
-			&i.GstinKey,
-			&i.TemperatureRank,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listCrmLeadsOfMembersByNameDesc = `-- name: ListCrmLeadsOfMembersByNameDesc :many
-SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank
-FROM   unnest($1::uuid[]) AS m(member_id)
-CROSS  JOIN LATERAL (SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
-                     FROM   crm.crm_leads
-                     WHERE  tenant_id = $2::uuid
-                       AND  assignee_membership_id = m.member_id
-          AND  (contact_name_key, id) < ($3::text, $4::uuid)
-          AND  ($5::text[] IS NULL OR stage = ANY($5::text[]))
-          AND  ($6::text[] IS NULL OR temperature = ANY($6::text[]))
-          AND  (NOT $7::bool
-                OR ($8::bool AND source_purchase_id IS NOT NULL)
-                OR ($9::bool AND source_purchase_id IS NULL AND import_id IS NULL)
-                OR ($10::bool AND import_id IS NOT NULL))
-          AND  ($11::text[] IS NULL OR city_key = ANY($11::text[]))
-          AND  ($12::text[] IS NULL OR district = ANY($12::text[]))
-          AND  ($13::text[] IS NULL OR state_code = ANY($13::text[]))
-          AND  ($14::text[] IS NULL OR pincode = ANY($14::text[]))
-          AND  ($15::text[] IS NULL OR business_type = ANY($15::text[]))
-          AND  ($16::text[] IS NULL OR medicine_system = ANY($16::text[]))
-          AND  ($17::text[] IS NULL OR product_ranges @> $17::text[])
-          AND  ($18::text[] IS NULL OR dosage_forms @> $18::text[])
-          AND  ($19::text IS NULL OR contact_name ILIKE $19::text)
-          AND  ($20::text IS NULL OR phone_key = $20::text)
-          AND  ($21::text IS NULL
-                OR (phone_key >= $21::text AND phone_key < $21::text || chr(1114111)))
-          AND  ($22::text IS NULL OR gstin_key = $22::text)
-          AND  ($23::timestamptz IS NULL OR created_at >= $23::timestamptz)
-          AND  ($24::timestamptz IS NULL OR created_at < $24::timestamptz)
-          AND  ($25::timestamptz IS NULL OR converted_at >= $25::timestamptz)
-          AND  ($26::timestamptz IS NULL OR converted_at < $26::timestamptz)
-          AND  ($27::timestamptz IS NULL OR last_contacted_at >= $27::timestamptz)
-          AND  ($28::timestamptz IS NULL OR last_contacted_at < $28::timestamptz)
-          AND  ($29::timestamptz IS NULL
-                OR last_contacted_at IS NULL OR last_contacted_at < $29::timestamptz)
-          AND  ($30::timestamptz IS NULL OR next_follow_up_at >= $30::timestamptz)
-          AND  ($31::timestamptz IS NULL OR next_follow_up_at < $31::timestamptz)
-          AND  (NOT $32::bool OR next_follow_up_at IS NULL)
-          AND  (NOT $33::bool OR phone_e164 IS NOT NULL)
-          AND  (NOT $34::bool OR has_gst)
-          AND  (NOT $35::bool OR has_drug_licence)
-                     ORDER  BY contact_name_key DESC, id DESC
-                     LIMIT  $36::int) l
-ORDER  BY l.contact_name_key DESC, l.id DESC
-LIMIT  $36::int
-`
-
-type ListCrmLeadsOfMembersByNameDescParams struct {
-	Members            []pgtype.UUID
-	TenantID           pgtype.UUID
-	CursorText         string
-	CursorID           pgtype.UUID
-	Stages             []string
-	Temperatures       []string
-	SourceSet          bool
-	WantPurchased      bool
-	WantManual         bool
-	WantImported       bool
-	Cities             []string
-	Districts          []string
-	States             []string
-	Pincodes           []string
-	BusinessTypes      []string
-	MedicineSystems    []string
-	ProductRanges      []string
-	DosageForms        []string
-	NameQuery          *string
-	PhoneExact         *string
-	PhonePrefix        *string
-	Gstin              *string
-	CreatedFrom        pgtype.Timestamptz
-	CreatedTo          pgtype.Timestamptz
-	ConvertedFrom      pgtype.Timestamptz
-	ConvertedTo        pgtype.Timestamptz
-	LastContactedFrom  pgtype.Timestamptz
-	LastContactedTo    pgtype.Timestamptz
-	NotContactedSince  pgtype.Timestamptz
-	FollowUpFrom       pgtype.Timestamptz
-	FollowUpTo         pgtype.Timestamptz
-	NoFollowUp         bool
-	HasPhone           bool
-	HasGstFlag         bool
-	HasDrugLicenceFlag bool
-	PageSize           int32
-}
-
-// Name Desc for an assignee list (the caller's own book, or its team's): one page per member through the
-// member's own index range, merged. Never the company; the sort sees at most members x page_size rows.
-func (q *Queries) ListCrmLeadsOfMembersByNameDesc(ctx context.Context, arg ListCrmLeadsOfMembersByNameDescParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listCrmLeadsOfMembersByNameDesc,
-		arg.Members,
-		arg.TenantID,
-		arg.CursorText,
-		arg.CursorID,
-		arg.Stages,
-		arg.Temperatures,
-		arg.SourceSet,
-		arg.WantPurchased,
-		arg.WantManual,
-		arg.WantImported,
-		arg.Cities,
-		arg.Districts,
-		arg.States,
-		arg.Pincodes,
-		arg.BusinessTypes,
-		arg.MedicineSystems,
-		arg.ProductRanges,
-		arg.DosageForms,
-		arg.NameQuery,
-		arg.PhoneExact,
-		arg.PhonePrefix,
-		arg.Gstin,
-		arg.CreatedFrom,
-		arg.CreatedTo,
-		arg.ConvertedFrom,
-		arg.ConvertedTo,
-		arg.LastContactedFrom,
-		arg.LastContactedTo,
-		arg.NotContactedSince,
-		arg.FollowUpFrom,
-		arg.FollowUpTo,
-		arg.NoFollowUp,
-		arg.HasPhone,
-		arg.HasGstFlag,
-		arg.HasDrugLicenceFlag,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CrmCrmLead
-	for rows.Next() {
-		var i CrmCrmLead
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.SourcePurchaseID,
-			&i.SourcePlatformLeadID,
-			&i.Stage,
-			&i.Temperature,
-			&i.ContactName,
-			&i.PhoneE164,
-			&i.City,
-			&i.District,
-			&i.Pincode,
-			&i.BusinessType,
-			&i.MedicineSystem,
-			&i.OrderValue,
-			&i.BuyTimeline,
-			&i.HasDrugLicence,
-			&i.HasGst,
-			&i.GstVerified,
-			&i.ProductRanges,
-			&i.DosageForms,
-			&i.ExtraProfile,
-			&i.AssigneeMembershipID,
-			&i.AssignedAt,
-			&i.ConvertedAt,
-			&i.ConvertedByMembershipID,
-			&i.LostAt,
-			&i.LostByMembershipID,
-			&i.LostReason,
-			&i.CreatedAt,
-			&i.CreatedByMembershipID,
-			&i.AssignmentVersion,
-			&i.ProfileUpdatedAt,
-			&i.ProfileUpdatedByMembershipID,
-			&i.ContactNameKey,
-			&i.StateCode,
-			&i.Gstin,
-			&i.AddressLine1,
-			&i.AddressLine2,
-			&i.DrugLicenceNumbers,
-			&i.ContactPerson,
-			&i.ImportID,
-			&i.OperatorPersonID,
-			&i.SourceKey,
-			&i.PendingOwnerMobile,
-			&i.PendingOwnerEmail,
-			&i.LastContactedAt,
-			&i.NextFollowUpAt,
-			&i.PhoneKey,
-			&i.CityKey,
-			&i.GstinKey,
-			&i.TemperatureRank,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listCrmLeadsOfMembersByNextFollowUpAsc = `-- name: ListCrmLeadsOfMembersByNextFollowUpAsc :many
-SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank
-FROM   unnest($1::uuid[]) AS m(member_id)
-CROSS  JOIN LATERAL (SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
-                     FROM   crm.crm_leads
-                     WHERE  tenant_id = $2::uuid
-                       AND  assignee_membership_id = m.member_id
-          AND  next_follow_up_at IS NOT NULL
-          AND  (next_follow_up_at, id) > ($3::timestamptz, $4::uuid)
-          AND  ($5::text[] IS NULL OR stage = ANY($5::text[]))
-          AND  ($6::text[] IS NULL OR temperature = ANY($6::text[]))
-          AND  (NOT $7::bool
-                OR ($8::bool AND source_purchase_id IS NOT NULL)
-                OR ($9::bool AND source_purchase_id IS NULL AND import_id IS NULL)
-                OR ($10::bool AND import_id IS NOT NULL))
-          AND  ($11::text[] IS NULL OR city_key = ANY($11::text[]))
-          AND  ($12::text[] IS NULL OR district = ANY($12::text[]))
-          AND  ($13::text[] IS NULL OR state_code = ANY($13::text[]))
-          AND  ($14::text[] IS NULL OR pincode = ANY($14::text[]))
-          AND  ($15::text[] IS NULL OR business_type = ANY($15::text[]))
-          AND  ($16::text[] IS NULL OR medicine_system = ANY($16::text[]))
-          AND  ($17::text[] IS NULL OR product_ranges @> $17::text[])
-          AND  ($18::text[] IS NULL OR dosage_forms @> $18::text[])
-          AND  ($19::text IS NULL OR contact_name ILIKE $19::text)
-          AND  ($20::text IS NULL OR phone_key = $20::text)
-          AND  ($21::text IS NULL
-                OR (phone_key >= $21::text AND phone_key < $21::text || chr(1114111)))
-          AND  ($22::text IS NULL OR gstin_key = $22::text)
-          AND  ($23::timestamptz IS NULL OR created_at >= $23::timestamptz)
-          AND  ($24::timestamptz IS NULL OR created_at < $24::timestamptz)
-          AND  ($25::timestamptz IS NULL OR converted_at >= $25::timestamptz)
-          AND  ($26::timestamptz IS NULL OR converted_at < $26::timestamptz)
-          AND  ($27::timestamptz IS NULL OR last_contacted_at >= $27::timestamptz)
-          AND  ($28::timestamptz IS NULL OR last_contacted_at < $28::timestamptz)
-          AND  ($29::timestamptz IS NULL
-                OR last_contacted_at IS NULL OR last_contacted_at < $29::timestamptz)
-          AND  ($30::timestamptz IS NULL OR next_follow_up_at >= $30::timestamptz)
-          AND  ($31::timestamptz IS NULL OR next_follow_up_at < $31::timestamptz)
-          AND  (NOT $32::bool OR next_follow_up_at IS NULL)
-          AND  (NOT $33::bool OR phone_e164 IS NOT NULL)
-          AND  (NOT $34::bool OR has_gst)
-          AND  (NOT $35::bool OR has_drug_licence)
-                     ORDER  BY next_follow_up_at ASC, id ASC
-                     LIMIT  $36::int) l
-ORDER  BY l.next_follow_up_at ASC, l.id ASC
-LIMIT  $36::int
-`
-
-type ListCrmLeadsOfMembersByNextFollowUpAscParams struct {
-	Members            []pgtype.UUID
-	TenantID           pgtype.UUID
-	CursorTime         pgtype.Timestamptz
-	CursorID           pgtype.UUID
-	Stages             []string
-	Temperatures       []string
-	SourceSet          bool
-	WantPurchased      bool
-	WantManual         bool
-	WantImported       bool
-	Cities             []string
-	Districts          []string
-	States             []string
-	Pincodes           []string
-	BusinessTypes      []string
-	MedicineSystems    []string
-	ProductRanges      []string
-	DosageForms        []string
-	NameQuery          *string
-	PhoneExact         *string
-	PhonePrefix        *string
-	Gstin              *string
-	CreatedFrom        pgtype.Timestamptz
-	CreatedTo          pgtype.Timestamptz
-	ConvertedFrom      pgtype.Timestamptz
-	ConvertedTo        pgtype.Timestamptz
-	LastContactedFrom  pgtype.Timestamptz
-	LastContactedTo    pgtype.Timestamptz
-	NotContactedSince  pgtype.Timestamptz
-	FollowUpFrom       pgtype.Timestamptz
-	FollowUpTo         pgtype.Timestamptz
-	NoFollowUp         bool
-	HasPhone           bool
-	HasGstFlag         bool
-	HasDrugLicenceFlag bool
-	PageSize           int32
-}
-
-// NextFollowUp Asc for an assignee list (the caller's own book, or its team's): one page per member through the
-// member's own index range, merged. Never the company; the sort sees at most members x page_size rows.
-func (q *Queries) ListCrmLeadsOfMembersByNextFollowUpAsc(ctx context.Context, arg ListCrmLeadsOfMembersByNextFollowUpAscParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listCrmLeadsOfMembersByNextFollowUpAsc,
-		arg.Members,
-		arg.TenantID,
-		arg.CursorTime,
-		arg.CursorID,
-		arg.Stages,
-		arg.Temperatures,
-		arg.SourceSet,
-		arg.WantPurchased,
-		arg.WantManual,
-		arg.WantImported,
-		arg.Cities,
-		arg.Districts,
-		arg.States,
-		arg.Pincodes,
-		arg.BusinessTypes,
-		arg.MedicineSystems,
-		arg.ProductRanges,
-		arg.DosageForms,
-		arg.NameQuery,
-		arg.PhoneExact,
-		arg.PhonePrefix,
-		arg.Gstin,
-		arg.CreatedFrom,
-		arg.CreatedTo,
-		arg.ConvertedFrom,
-		arg.ConvertedTo,
-		arg.LastContactedFrom,
-		arg.LastContactedTo,
-		arg.NotContactedSince,
-		arg.FollowUpFrom,
-		arg.FollowUpTo,
-		arg.NoFollowUp,
-		arg.HasPhone,
-		arg.HasGstFlag,
-		arg.HasDrugLicenceFlag,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CrmCrmLead
-	for rows.Next() {
-		var i CrmCrmLead
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.SourcePurchaseID,
-			&i.SourcePlatformLeadID,
-			&i.Stage,
-			&i.Temperature,
-			&i.ContactName,
-			&i.PhoneE164,
-			&i.City,
-			&i.District,
-			&i.Pincode,
-			&i.BusinessType,
-			&i.MedicineSystem,
-			&i.OrderValue,
-			&i.BuyTimeline,
-			&i.HasDrugLicence,
-			&i.HasGst,
-			&i.GstVerified,
-			&i.ProductRanges,
-			&i.DosageForms,
-			&i.ExtraProfile,
-			&i.AssigneeMembershipID,
-			&i.AssignedAt,
-			&i.ConvertedAt,
-			&i.ConvertedByMembershipID,
-			&i.LostAt,
-			&i.LostByMembershipID,
-			&i.LostReason,
-			&i.CreatedAt,
-			&i.CreatedByMembershipID,
-			&i.AssignmentVersion,
-			&i.ProfileUpdatedAt,
-			&i.ProfileUpdatedByMembershipID,
-			&i.ContactNameKey,
-			&i.StateCode,
-			&i.Gstin,
-			&i.AddressLine1,
-			&i.AddressLine2,
-			&i.DrugLicenceNumbers,
-			&i.ContactPerson,
-			&i.ImportID,
-			&i.OperatorPersonID,
-			&i.SourceKey,
-			&i.PendingOwnerMobile,
-			&i.PendingOwnerEmail,
-			&i.LastContactedAt,
-			&i.NextFollowUpAt,
-			&i.PhoneKey,
-			&i.CityKey,
-			&i.GstinKey,
-			&i.TemperatureRank,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listCrmLeadsOfMembersByNextFollowUpNullsAsc = `-- name: ListCrmLeadsOfMembersByNextFollowUpNullsAsc :many
-SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank
-FROM   unnest($1::uuid[]) AS m(member_id)
-CROSS  JOIN LATERAL (SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
-                     FROM   crm.crm_leads
-                     WHERE  tenant_id = $2::uuid
-                       AND  assignee_membership_id = m.member_id
-                       AND  next_follow_up_at IS NULL
-                       AND  id > $3::uuid
-          AND  ($4::text[] IS NULL OR stage = ANY($4::text[]))
-          AND  ($5::text[] IS NULL OR temperature = ANY($5::text[]))
-          AND  (NOT $6::bool
-                OR ($7::bool AND source_purchase_id IS NOT NULL)
-                OR ($8::bool AND source_purchase_id IS NULL AND import_id IS NULL)
-                OR ($9::bool AND import_id IS NOT NULL))
-          AND  ($10::text[] IS NULL OR city_key = ANY($10::text[]))
-          AND  ($11::text[] IS NULL OR district = ANY($11::text[]))
-          AND  ($12::text[] IS NULL OR state_code = ANY($12::text[]))
-          AND  ($13::text[] IS NULL OR pincode = ANY($13::text[]))
-          AND  ($14::text[] IS NULL OR business_type = ANY($14::text[]))
-          AND  ($15::text[] IS NULL OR medicine_system = ANY($15::text[]))
-          AND  ($16::text[] IS NULL OR product_ranges @> $16::text[])
-          AND  ($17::text[] IS NULL OR dosage_forms @> $17::text[])
-          AND  ($18::text IS NULL OR contact_name ILIKE $18::text)
-          AND  ($19::text IS NULL OR phone_key = $19::text)
-          AND  ($20::text IS NULL
-                OR (phone_key >= $20::text AND phone_key < $20::text || chr(1114111)))
-          AND  ($21::text IS NULL OR gstin_key = $21::text)
-          AND  ($22::timestamptz IS NULL OR created_at >= $22::timestamptz)
-          AND  ($23::timestamptz IS NULL OR created_at < $23::timestamptz)
-          AND  ($24::timestamptz IS NULL OR converted_at >= $24::timestamptz)
-          AND  ($25::timestamptz IS NULL OR converted_at < $25::timestamptz)
-          AND  ($26::timestamptz IS NULL OR last_contacted_at >= $26::timestamptz)
-          AND  ($27::timestamptz IS NULL OR last_contacted_at < $27::timestamptz)
-          AND  ($28::timestamptz IS NULL
-                OR last_contacted_at IS NULL OR last_contacted_at < $28::timestamptz)
-          AND  ($29::timestamptz IS NULL OR next_follow_up_at >= $29::timestamptz)
-          AND  ($30::timestamptz IS NULL OR next_follow_up_at < $30::timestamptz)
-          AND  (NOT $31::bool OR next_follow_up_at IS NULL)
-          AND  (NOT $32::bool OR phone_e164 IS NOT NULL)
-          AND  (NOT $33::bool OR has_gst)
-          AND  (NOT $34::bool OR has_drug_licence)
-                     ORDER  BY id ASC
-                     LIMIT  $35::int) l
-ORDER  BY l.id ASC
-LIMIT  $35::int
-`
-
-type ListCrmLeadsOfMembersByNextFollowUpNullsAscParams struct {
-	Members            []pgtype.UUID
-	TenantID           pgtype.UUID
-	CursorID           pgtype.UUID
-	Stages             []string
-	Temperatures       []string
-	SourceSet          bool
-	WantPurchased      bool
-	WantManual         bool
-	WantImported       bool
-	Cities             []string
-	Districts          []string
-	States             []string
-	Pincodes           []string
-	BusinessTypes      []string
-	MedicineSystems    []string
-	ProductRanges      []string
-	DosageForms        []string
-	NameQuery          *string
-	PhoneExact         *string
-	PhonePrefix        *string
-	Gstin              *string
-	CreatedFrom        pgtype.Timestamptz
-	CreatedTo          pgtype.Timestamptz
-	ConvertedFrom      pgtype.Timestamptz
-	ConvertedTo        pgtype.Timestamptz
-	LastContactedFrom  pgtype.Timestamptz
-	LastContactedTo    pgtype.Timestamptz
-	NotContactedSince  pgtype.Timestamptz
-	FollowUpFrom       pgtype.Timestamptz
-	FollowUpTo         pgtype.Timestamptz
-	NoFollowUp         bool
-	HasPhone           bool
-	HasGstFlag         bool
-	HasDrugLicenceFlag bool
-	PageSize           int32
-}
-
-// The null segment of NextFollowUp for an assignee list: one page per member, merged by id ASC.
-func (q *Queries) ListCrmLeadsOfMembersByNextFollowUpNullsAsc(ctx context.Context, arg ListCrmLeadsOfMembersByNextFollowUpNullsAscParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listCrmLeadsOfMembersByNextFollowUpNullsAsc,
-		arg.Members,
-		arg.TenantID,
-		arg.CursorID,
-		arg.Stages,
-		arg.Temperatures,
-		arg.SourceSet,
-		arg.WantPurchased,
-		arg.WantManual,
-		arg.WantImported,
-		arg.Cities,
-		arg.Districts,
-		arg.States,
-		arg.Pincodes,
-		arg.BusinessTypes,
-		arg.MedicineSystems,
-		arg.ProductRanges,
-		arg.DosageForms,
-		arg.NameQuery,
-		arg.PhoneExact,
-		arg.PhonePrefix,
-		arg.Gstin,
-		arg.CreatedFrom,
-		arg.CreatedTo,
-		arg.ConvertedFrom,
-		arg.ConvertedTo,
-		arg.LastContactedFrom,
-		arg.LastContactedTo,
-		arg.NotContactedSince,
-		arg.FollowUpFrom,
-		arg.FollowUpTo,
-		arg.NoFollowUp,
-		arg.HasPhone,
-		arg.HasGstFlag,
-		arg.HasDrugLicenceFlag,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CrmCrmLead
-	for rows.Next() {
-		var i CrmCrmLead
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.SourcePurchaseID,
-			&i.SourcePlatformLeadID,
-			&i.Stage,
-			&i.Temperature,
-			&i.ContactName,
-			&i.PhoneE164,
-			&i.City,
-			&i.District,
-			&i.Pincode,
-			&i.BusinessType,
-			&i.MedicineSystem,
-			&i.OrderValue,
-			&i.BuyTimeline,
-			&i.HasDrugLicence,
-			&i.HasGst,
-			&i.GstVerified,
-			&i.ProductRanges,
-			&i.DosageForms,
-			&i.ExtraProfile,
-			&i.AssigneeMembershipID,
-			&i.AssignedAt,
-			&i.ConvertedAt,
-			&i.ConvertedByMembershipID,
-			&i.LostAt,
-			&i.LostByMembershipID,
-			&i.LostReason,
-			&i.CreatedAt,
-			&i.CreatedByMembershipID,
-			&i.AssignmentVersion,
-			&i.ProfileUpdatedAt,
-			&i.ProfileUpdatedByMembershipID,
-			&i.ContactNameKey,
-			&i.StateCode,
-			&i.Gstin,
-			&i.AddressLine1,
-			&i.AddressLine2,
-			&i.DrugLicenceNumbers,
-			&i.ContactPerson,
-			&i.ImportID,
-			&i.OperatorPersonID,
-			&i.SourceKey,
-			&i.PendingOwnerMobile,
-			&i.PendingOwnerEmail,
-			&i.LastContactedAt,
-			&i.NextFollowUpAt,
-			&i.PhoneKey,
-			&i.CityKey,
-			&i.GstinKey,
-			&i.TemperatureRank,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listCrmLeadsOfMembersByTemperatureDesc = `-- name: ListCrmLeadsOfMembersByTemperatureDesc :many
-SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank
-FROM   unnest($1::uuid[]) AS m(member_id)
-CROSS  JOIN LATERAL (SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
-                     FROM   crm.crm_leads
-                     WHERE  tenant_id = $2::uuid
-                       AND  assignee_membership_id = m.member_id
-          AND  (temperature_rank, created_at, id) < ($3::bigint, $4::timestamptz, $5::uuid)
-          AND  ($6::text[] IS NULL OR stage = ANY($6::text[]))
-          AND  ($7::text[] IS NULL OR temperature = ANY($7::text[]))
-          AND  (NOT $8::bool
-                OR ($9::bool AND source_purchase_id IS NOT NULL)
-                OR ($10::bool AND source_purchase_id IS NULL AND import_id IS NULL)
-                OR ($11::bool AND import_id IS NOT NULL))
-          AND  ($12::text[] IS NULL OR city_key = ANY($12::text[]))
-          AND  ($13::text[] IS NULL OR district = ANY($13::text[]))
-          AND  ($14::text[] IS NULL OR state_code = ANY($14::text[]))
-          AND  ($15::text[] IS NULL OR pincode = ANY($15::text[]))
-          AND  ($16::text[] IS NULL OR business_type = ANY($16::text[]))
-          AND  ($17::text[] IS NULL OR medicine_system = ANY($17::text[]))
-          AND  ($18::text[] IS NULL OR product_ranges @> $18::text[])
-          AND  ($19::text[] IS NULL OR dosage_forms @> $19::text[])
-          AND  ($20::text IS NULL OR contact_name ILIKE $20::text)
-          AND  ($21::text IS NULL OR phone_key = $21::text)
-          AND  ($22::text IS NULL
-                OR (phone_key >= $22::text AND phone_key < $22::text || chr(1114111)))
-          AND  ($23::text IS NULL OR gstin_key = $23::text)
-          AND  ($24::timestamptz IS NULL OR created_at >= $24::timestamptz)
-          AND  ($25::timestamptz IS NULL OR created_at < $25::timestamptz)
-          AND  ($26::timestamptz IS NULL OR converted_at >= $26::timestamptz)
-          AND  ($27::timestamptz IS NULL OR converted_at < $27::timestamptz)
-          AND  ($28::timestamptz IS NULL OR last_contacted_at >= $28::timestamptz)
-          AND  ($29::timestamptz IS NULL OR last_contacted_at < $29::timestamptz)
-          AND  ($30::timestamptz IS NULL
-                OR last_contacted_at IS NULL OR last_contacted_at < $30::timestamptz)
-          AND  ($31::timestamptz IS NULL OR next_follow_up_at >= $31::timestamptz)
-          AND  ($32::timestamptz IS NULL OR next_follow_up_at < $32::timestamptz)
-          AND  (NOT $33::bool OR next_follow_up_at IS NULL)
-          AND  (NOT $34::bool OR phone_e164 IS NOT NULL)
-          AND  (NOT $35::bool OR has_gst)
-          AND  (NOT $36::bool OR has_drug_licence)
-                     ORDER  BY temperature_rank DESC, created_at DESC, id DESC
-                     LIMIT  $37::int) l
-ORDER  BY l.temperature_rank DESC, l.created_at DESC, l.id DESC
-LIMIT  $37::int
-`
-
-type ListCrmLeadsOfMembersByTemperatureDescParams struct {
-	Members            []pgtype.UUID
-	TenantID           pgtype.UUID
-	CursorNum          int64
-	CursorTime         pgtype.Timestamptz
-	CursorID           pgtype.UUID
-	Stages             []string
-	Temperatures       []string
-	SourceSet          bool
-	WantPurchased      bool
-	WantManual         bool
-	WantImported       bool
-	Cities             []string
-	Districts          []string
-	States             []string
-	Pincodes           []string
-	BusinessTypes      []string
-	MedicineSystems    []string
-	ProductRanges      []string
-	DosageForms        []string
-	NameQuery          *string
-	PhoneExact         *string
-	PhonePrefix        *string
-	Gstin              *string
-	CreatedFrom        pgtype.Timestamptz
-	CreatedTo          pgtype.Timestamptz
-	ConvertedFrom      pgtype.Timestamptz
-	ConvertedTo        pgtype.Timestamptz
-	LastContactedFrom  pgtype.Timestamptz
-	LastContactedTo    pgtype.Timestamptz
-	NotContactedSince  pgtype.Timestamptz
-	FollowUpFrom       pgtype.Timestamptz
-	FollowUpTo         pgtype.Timestamptz
-	NoFollowUp         bool
-	HasPhone           bool
-	HasGstFlag         bool
-	HasDrugLicenceFlag bool
-	PageSize           int32
-}
-
-// Temperature Desc for an assignee list (the caller's own book, or its team's): one page per member through the
-// member's own index range, merged. Never the company; the sort sees at most members x page_size rows.
-func (q *Queries) ListCrmLeadsOfMembersByTemperatureDesc(ctx context.Context, arg ListCrmLeadsOfMembersByTemperatureDescParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listCrmLeadsOfMembersByTemperatureDesc,
-		arg.Members,
-		arg.TenantID,
-		arg.CursorNum,
-		arg.CursorTime,
-		arg.CursorID,
-		arg.Stages,
-		arg.Temperatures,
-		arg.SourceSet,
-		arg.WantPurchased,
-		arg.WantManual,
-		arg.WantImported,
-		arg.Cities,
-		arg.Districts,
-		arg.States,
-		arg.Pincodes,
-		arg.BusinessTypes,
-		arg.MedicineSystems,
-		arg.ProductRanges,
-		arg.DosageForms,
-		arg.NameQuery,
-		arg.PhoneExact,
-		arg.PhonePrefix,
-		arg.Gstin,
-		arg.CreatedFrom,
-		arg.CreatedTo,
-		arg.ConvertedFrom,
-		arg.ConvertedTo,
-		arg.LastContactedFrom,
-		arg.LastContactedTo,
-		arg.NotContactedSince,
-		arg.FollowUpFrom,
-		arg.FollowUpTo,
-		arg.NoFollowUp,
-		arg.HasPhone,
-		arg.HasGstFlag,
-		arg.HasDrugLicenceFlag,
 		arg.PageSize,
 	)
 	if err != nil {
@@ -4925,7 +2618,7 @@ WHERE  tenant_id = $1::uuid
   AND  (NOT $31::bool OR has_gst)
   AND  (NOT $32::bool OR has_drug_licence)
   AND  (NOT $33::bool
-        OR assignee_membership_id = ANY($34::uuid[])
+        OR assignee_membership_id = $34::uuid
         OR ($35::bool AND assignee_membership_id IS NULL))
   AND  CASE $36::text
            WHEN ''           THEN true
@@ -4975,7 +2668,7 @@ type ListCustomerCrmLeadsPageParams struct {
 	HasGstFlag         bool
 	HasDrugLicenceFlag bool
 	OwnerRestricted    bool
-	OwnerMembers       []pgtype.UUID
+	OwnerMember        pgtype.UUID
 	OwnerPool          bool
 	Missing            string
 	CursorTime         pgtype.Timestamptz
@@ -4990,9 +2683,9 @@ type ListCustomerCrmLeadsPageParams struct {
 // cursor's z flag saying which. The reader runs custom plans (JoinTxPgxTenantCustomPlans), so the
 // optional filters fold away per call.
 //
-// Company statements (ListCrmLeads*) read the company's index range; the scoped ones
-// (ListCrmLeadsOfMembers*) read one page per member of an assignee list, LATERAL, and merge: bounded by
-// the members, never the company.
+// Company statements (ListCrmLeads*) read the company's index range; an assignee list (the caller's own book or
+// its team's) runs the same statement once per member, the owner arm naming that one member, and the
+// adapter merges the pages: each read is bounded by the member's own index range, never the company.
 // The customers (kind customer: a lead at stage converted) of ?missing= and of ?source=imported, through the
 // customers' own partial index idx_crm_leads_tenant_customers_created: `stage = 'converted'` is a literal here,
 // so the index serves it under a generic plan too. Same filters, keyset and order as ListCrmLeadsPage.
@@ -5031,7 +2724,7 @@ func (q *Queries) ListCustomerCrmLeadsPage(ctx context.Context, arg ListCustomer
 		arg.HasGstFlag,
 		arg.HasDrugLicenceFlag,
 		arg.OwnerRestricted,
-		arg.OwnerMembers,
+		arg.OwnerMember,
 		arg.OwnerPool,
 		arg.Missing,
 		arg.CursorTime,
@@ -5161,7 +2854,7 @@ WHERE  tenant_id = $1::uuid
   AND  (NOT $31::bool OR has_gst)
   AND  (NOT $32::bool OR has_drug_licence)
   AND  (NOT $33::bool
-        OR assignee_membership_id = ANY($34::uuid[])
+        OR assignee_membership_id = $34::uuid
         OR ($35::bool AND assignee_membership_id IS NULL))
   AND  CASE $36::text
            WHEN ''           THEN true
@@ -5211,7 +2904,7 @@ type ListManualCrmLeadsPageParams struct {
 	HasGstFlag         bool
 	HasDrugLicenceFlag bool
 	OwnerRestricted    bool
-	OwnerMembers       []pgtype.UUID
+	OwnerMember        pgtype.UUID
 	OwnerPool          bool
 	Missing            string
 	CursorTime         pgtype.Timestamptz
@@ -5256,7 +2949,7 @@ func (q *Queries) ListManualCrmLeadsPage(ctx context.Context, arg ListManualCrmL
 		arg.HasGstFlag,
 		arg.HasDrugLicenceFlag,
 		arg.OwnerRestricted,
-		arg.OwnerMembers,
+		arg.OwnerMember,
 		arg.OwnerPool,
 		arg.Missing,
 		arg.CursorTime,

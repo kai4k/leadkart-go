@@ -184,9 +184,11 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 	forUpdate := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListCrmLeadsForUpdate")
 	scoped := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByNameAssignedTo")
 	// who holds leads (the sales targets' people): one probe per member of an index that starts
-	// with (tenant, assignee); the three such indexes answer it alike
+	// with (tenant, assignee); every such index answers it alike
 	owners := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListMembersHoldingLeads")
-	byAssignee := []string{"idx_crm_leads_tenant_assignee", "idx_crm_leads_tenant_assignee_name_key", "idx_crm_leads_tenant_assignee_created"}
+	byAssignee := []string{"idx_crm_leads_tenant_assignee", "idx_crm_leads_tenant_assignee_name_key_id", "idx_crm_leads_tenant_assignee_created",
+		"idx_crm_leads_assignee_last_contacted", "idx_crm_leads_assignee_never_contacted", "idx_crm_leads_assignee_next_follow_up",
+		"idx_crm_leads_assignee_no_follow_up", "idx_crm_leads_assignee_temperature_rank"}
 	byName := map[string]any{"name_prefix": "Store A", "row_limit": 2001}
 	withMembers := func(members []string) map[string]any {
 		named := maps.Clone(byName)
@@ -214,7 +216,7 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 				return
 			}
 			walks++
-			require.Equal(t, "idx_crm_leads_tenant_assignee_name_key", n.IndexName, "%s reads leads by %s %q, not each member's name walk:\n%s", what, n.NodeType, n.IndexName, plan)
+			require.Equal(t, "idx_crm_leads_tenant_assignee_name_key_id", n.IndexName, "%s reads leads by %s %q, not each member's name walk:\n%s", what, n.NodeType, n.IndexName, plan)
 			require.Contains(t, n.IndexCond, "tenant_id = ", "%s walks the index without the company fixed:\n%s", what, plan)
 			require.Contains(t, n.IndexCond, "assignee_membership_id = ", "%s walks the index without the member fixed:\n%s", what, plan)
 		})
@@ -230,9 +232,9 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 		{"contacts", contacts, contacts.Args(t, nil, map[string]any{"tenant_id": tenantID, "lead_ids": page}), leadByIDKeys, probes},
 		{"pending owners, locked", pending, pending.Args(t, nil, map[string]any{"tenant_id": tenantID, "ids": page}), leadByIDKeys, lockedProbes},
 		{"leads for update", forUpdate, forUpdate.Args(t, nil, map[string]any{"tenant_id": tenantID, "ids": page}), leadByIDKeys, lockedProbes},
-		{"search, all scope", search, search.Args(t, []any{tenantID}, byName), []string{"idx_crm_leads_tenant_name_key"}, nil},
-		{"search, own scope", scoped, scoped.Args(t, nil, withMembers(team[:1])), []string{"idx_crm_leads_tenant_assignee_name_key"}, perMember},
-		{"search, team scope", scoped, scoped.Args(t, nil, withMembers(team)), []string{"idx_crm_leads_tenant_assignee_name_key"}, perMember},
+		{"search, all scope", search, search.Args(t, []any{tenantID}, byName), []string{"idx_crm_leads_tenant_name_key_id"}, nil},
+		{"search, own scope", scoped, scoped.Args(t, nil, withMembers(team[:1])), []string{"idx_crm_leads_tenant_assignee_name_key_id"}, perMember},
+		{"search, team scope", scoped, scoped.Args(t, nil, withMembers(team)), []string{"idx_crm_leads_tenant_assignee_name_key_id"}, perMember},
 		{"lead owners of a team", owners, owners.Args(t, nil, map[string]any{"tenant_id": tenantID, "member_ids": team}), byAssignee, nil},
 	}
 	for _, tc := range cases {
