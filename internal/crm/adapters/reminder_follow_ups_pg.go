@@ -173,6 +173,12 @@ func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.
 	if err != nil {
 		return pagination.Page[*reminder.Reminder]{}, err
 	}
+	return followUpPage(rows, clamped, more, examined, sort)
+}
+
+// followUpPage builds the page from the rows kept: the first clamped of them, with the cursor on the last item of a full
+// page, or on the last row READ when the scope check left the page short and more rows exist beyond what was read.
+func followUpPage(rows []db.CrmReminder, clamped int, more bool, examined db.CrmReminder, sort listquery.Sort) (pagination.Page[*reminder.Reminder], error) {
 	hasMore := len(rows) > clamped
 	if hasMore {
 		rows = rows[:clamped]
@@ -185,9 +191,8 @@ func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.
 		}
 		items = append(items, hydrated)
 	}
-	// The cursor stands on the last item of a full page; on the last row READ when the scope check left the page short
-	// and more rows exist beyond what was read.
 	var next string
+	var err error
 	switch {
 	case hasMore && len(items) > 0:
 		last := items[len(items)-1]

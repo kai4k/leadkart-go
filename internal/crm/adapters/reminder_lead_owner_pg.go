@@ -28,9 +28,9 @@ func NewReminderLeadOwnerPG(pool *pgxpool.Pool, tx *pg.Transactor) *ReminderLead
 	return &ReminderLeadOwnerPG{tx: tx, q: db.New(pool)}
 }
 
-var _ command.ReminderLeadOwnerProjection = (*ReminderLeadOwnerPG)(nil)
+var _ command.ReminderLeadOwnerProjector = (*ReminderLeadOwnerPG)(nil)
 
-// ProjectLeadOwner satisfies [command.ReminderLeadOwnerProjection].
+// ProjectLeadOwner satisfies [command.ReminderLeadOwnerProjector].
 func (p *ReminderLeadOwnerPG) ProjectLeadOwner(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) error {
 	tid, err := pgconv.ParseUUID("crm reminder lead owner: tenant id", tenantID.String())
 	if err != nil {

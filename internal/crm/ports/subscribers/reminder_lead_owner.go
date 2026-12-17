@@ -22,11 +22,11 @@ const HandlerReminderLeadOwner = "crm.subscribers.ReminderLeadOwner"
 // model, migration 20261221010009). A lead's owner changes by one event only, `crm.lead_assigned.v1`: a single
 // assignment, a bulk call, a hand-over and an owner claim all raise it. One lead per message, one transaction.
 type ReminderLeadOwnerSubscriber struct {
-	proj command.ReminderLeadOwnerProjection
+	proj command.ReminderLeadOwnerProjector
 }
 
 // NewReminderLeadOwnerSubscriber wires the subscriber.
-func NewReminderLeadOwnerSubscriber(proj command.ReminderLeadOwnerProjection) *ReminderLeadOwnerSubscriber {
+func NewReminderLeadOwnerSubscriber(proj command.ReminderLeadOwnerProjector) *ReminderLeadOwnerSubscriber {
 	return &ReminderLeadOwnerSubscriber{proj: proj}
 }
 

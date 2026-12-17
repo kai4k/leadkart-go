@@ -2,6 +2,7 @@
 
 // arch-test:raw-sql-justified — goose migration test: seeds a work item of a retired type and reads the
 // constraint from the catalog around a migration that must refuse, which no typed helper does.
+// arch-test:no-synctest — the migration runs against a real Postgres container; the test waits for its lock request on the database, which synctest cannot virtualise.
 package pg_test
 
 import (
@@ -77,6 +78,7 @@ func TestMigration_WorkItemTypesRefusesARetiredTypeRow(t *testing.T) {
 // Fix wave 2 F6: the migration takes its table lock before it counts the retired rows, so a row written while it
 // waits for the lock is counted: the refusal that names the cause is the only one. (Counting first would pass, wait,
 // and end on the bare constraint error of the ADD.)
+// arch-test:parallel-safe — own testcontainer (startPostgres), no process-global state beyond the goose dialect every migration test sets the same way.
 func TestMigration_WorkItemTypesCountsAfterItHoldsTheLock(t *testing.T) {
 	t.Parallel()
 	dsn := startPostgres(t)

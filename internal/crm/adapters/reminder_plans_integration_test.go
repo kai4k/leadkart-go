@@ -206,14 +206,14 @@ func TestFollowUps_PlansReadTheirIndex(t *testing.T) {
 
 // planNode is the part of an EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) node the bound reads.
 type planNode struct {
-	NodeType   string     `json:"Node Type"`  //nolint:tagliatelle // EXPLAIN names its keys
-	IndexName  string     `json:"Index Name"` //nolint:tagliatelle // EXPLAIN names its keys
-	ActualRows float64    `json:"Actual Rows"`
-	Loops      float64    `json:"Actual Loops"`
-	Removed    float64    `json:"Rows Removed by Filter"`
-	SharedHit  int64      `json:"Shared Hit Blocks"`
-	SharedRead int64      `json:"Shared Read Blocks"`
-	ChildPlans []planNode `json:"Plans"`
+	NodeType   string     `json:"Node Type"`              //nolint:tagliatelle // EXPLAIN names its keys
+	IndexName  string     `json:"Index Name"`             //nolint:tagliatelle // EXPLAIN names its keys
+	ActualRows float64    `json:"Actual Rows"`            //nolint:tagliatelle // EXPLAIN names its keys
+	Loops      float64    `json:"Actual Loops"`           //nolint:tagliatelle // EXPLAIN names its keys
+	Removed    float64    `json:"Rows Removed by Filter"` //nolint:tagliatelle // EXPLAIN names its keys
+	SharedHit  int64      `json:"Shared Hit Blocks"`      //nolint:tagliatelle // EXPLAIN names its keys
+	SharedRead int64      `json:"Shared Read Blocks"`     //nolint:tagliatelle // EXPLAIN names its keys
+	ChildPlans []planNode `json:"Plans"`                  //nolint:tagliatelle // EXPLAIN names its keys
 }
 
 func (n planNode) walk(visit func(planNode)) {
@@ -235,7 +235,7 @@ func analyse(t *testing.T, st pgtest.Statement, tenantID uuid.UUID, named map[st
 	var raw []byte
 	require.NoError(t, tx.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+st.SQL, st.Args(t, nil, named)...).Scan(&raw))
 	var doc []struct {
-		Plan planNode `json:"Plan"`
+		Plan planNode `json:"Plan"` //nolint:tagliatelle // EXPLAIN names its keys
 	}
 	require.NoError(t, json.Unmarshal(raw, &doc))
 	require.Len(t, doc, 1)

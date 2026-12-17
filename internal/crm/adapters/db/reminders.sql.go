@@ -603,7 +603,7 @@ WHERE  r.tenant_id = $1::uuid
   AND  r.state = 'pending'
   AND  l.tenant_id = r.tenant_id
   AND  l.id = r.lead_id
-  AND  r.lead_owner_membership_id IS DISTINCT FROM l.assignee_membership_id
+  AND  COALESCE(r.lead_owner_membership_id, '00000000-0000-0000-0000-000000000000'::uuid) <> COALESCE(l.assignee_membership_id, '00000000-0000-0000-0000-000000000000'::uuid)
 `
 
 type ProjectLeadOwnerOnPendingRemindersParams struct {
