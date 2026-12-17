@@ -130,6 +130,8 @@ type Queries struct {
 	OrderToken query.OrderTokenHandler
 	// OrderCancellation is a cancelled order's money and its settlement (apply credit plan 2 T10).
 	OrderCancellation query.OrderCancellationHandler
+	// OrderHeldMoney is the money an order holds that a cancel decides and the choices the cancel accepts (AC3b item 1).
+	OrderHeldMoney query.OrderHeldMoneyHandler
 	// ListReceipts is the receipts newest first and GetReceipt one receipt with its refunds and its cancel's order step;
 	// OrderReceiptEffects is the order read's failed receipt-cancel steps; CreditRecordScope is the lead-scope probe of a
 	// credit application's or an advance refund's reversal, CreditDocumentsScope the probe of the documents a receipt or

@@ -54,6 +54,8 @@ type StalledReceiptView struct {
 type OrderTokenResult struct {
 	Token           *OrderTokenView
 	StalledReceipts []StalledReceiptView
+	// Earmarked is every receipt earmarked to the order (pending or held), oldest id first: what a cancel would release.
+	Earmarked []HeldReceiptView
 }
 
 // TokenReceiptReadModel loads a receipt or a handful, and lists the receipts still earmarked to an order (pending or held).
@@ -111,6 +113,7 @@ func (h OrderTokenHandler) Handle(ctx context.Context, q OrderTokenQuery) (Order
 	earmarked := make(map[receipt.ID]*receipt.Receipt, len(rows))
 	for _, r := range rows {
 		earmarked[r.ID()] = r
+		out.Earmarked = append(out.Earmarked, HeldReceiptView{ID: r.ID().String(), Number: r.Number(), AmountPaise: r.AmountPaise()})
 		if since, stalled := receiptStall(o, r, now); stalled {
 			out.StalledReceipts = append(out.StalledReceipts, StalledReceiptView{ReceiptID: r.ID().String(), Number: r.Number(),
 				Earmark: string(r.Earmark()), Since: since})

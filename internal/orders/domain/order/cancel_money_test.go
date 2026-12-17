@@ -198,3 +198,40 @@ func TestRefundableOf(t *testing.T) {
 		require.Equal(t, [2]int64{tc.credit, tc.net}, [2]int64{credit, net}, name)
 	}
 }
+
+// What a cancel offers is one rule the cancel command and the order read share: money on the order offers keeping it as
+// an advance or paying it back; nothing on it offers nothing; a cheque still in hand, or an invoice whose receivable has
+// not opened, blocks the cancel's money whatever is on it, and every choice the offer lists passes CheckMoneyChoice.
+func TestOfferCancelMoney(t *testing.T) {
+	t.Parallel()
+	both := []order.MoneyChoice{order.MoneyKeepAsAdvance, order.MoneyRefund}
+	for _, c := range []struct {
+		name    string
+		facts   order.MoneyFacts
+		cheques int
+		freed   int64
+		choices []order.MoneyChoice
+		blocker order.CancelBlocker
+	}{
+		{"nothing on it", order.MoneyFacts{State: order.StateConfirmed}, 0, 0, nil, ""},
+		{"earmarked token", order.MoneyFacts{State: order.StateConfirmed, EarmarkedPaise: 5_000}, 0, 5_000, both, ""},
+		{"cheque in hand", order.MoneyFacts{State: order.StateConfirmed, EarmarkedPaise: 5_000}, 1, 5_000, nil, order.BlockedByCheques},
+		{"receivable not open", order.MoneyFacts{State: order.StateInvoiced, Invoiced: true, EarmarkedPaise: 5_000}, 0, 5_000, nil, order.BlockedByOpening},
+		{"cheque first", order.MoneyFacts{State: order.StateInvoiced, Invoiced: true}, 2, 0, nil, order.BlockedByCheques},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := order.OfferCancelMoney(c.facts, c.cheques)
+			require.Equal(t, c.freed, got.FreedPaise)
+			require.Equal(t, c.choices, got.Choices)
+			require.Equal(t, c.blocker, got.Blocker)
+			for _, m := range got.Choices {
+				var refund *order.RefundInstruction
+				if m == order.MoneyRefund {
+					refund = refundOn("2026-12-16")
+				}
+				require.NoError(t, order.CheckMoneyChoice(got.FreedPaise, m, refund))
+			}
+		})
+	}
+}

@@ -61,7 +61,7 @@ func CheckMoneyChoice(onOrderPaise int64, money MoneyChoice, refund *RefundInstr
 		return fmt.Errorf("%w: money choice %q", ErrInvalid, money)
 	case refund != nil && money != MoneyRefund:
 		return fmt.Errorf("%w: a refund instruction goes with the choice to refund", ErrInvalid)
-	case money == "" && onOrderPaise > 0:
+	case money == "" && len(CancelMoneyChoices(onOrderPaise)) > 0:
 		return fmt.Errorf("%w: %d paise are on the order", ErrMoneyChoiceRequired, onOrderPaise)
 	case money == MoneyRefund && refund == nil:
 		return ErrRefundRequired
@@ -156,4 +156,49 @@ func (o *Order) ClearToken(ref TokenRef) bool {
 	}
 	o.tokenRef = TokenRef{}
 	return true
+}
+
+// CancelBlocker is why a cancel's money cannot be decided now ("" when it can): the first the cancel meets.
+type CancelBlocker string
+
+// The blockers, in the order the cancel checks them.
+const (
+	// BlockedByCheques — a cheque allocated to the order is still in hand or deposited (409 order_has_cheques_in_hand).
+	BlockedByCheques CancelBlocker = "cheques_in_hand"
+	// BlockedByOpening — the order's invoice has no receivable yet, so what the cancel frees is not known (409
+	// receivable_opening).
+	BlockedByOpening CancelBlocker = "receivable_opening"
+)
+
+// CancelOffer is what a cancel of the order does with its money, as the cancel decides it: the money it frees
+// ([FreedMoney]), the choices it accepts for it (none when nothing is freed or when blocked), and what blocks it.
+type CancelOffer struct {
+	FreedPaise int64
+	Choices    []MoneyChoice
+	Blocker    CancelBlocker
+}
+
+// CancelMoneyChoices is what a cancel accepts for freedPaise on the order: keeping it as an advance or paying it back;
+// nothing when nothing is on it (no choice is needed). [CheckMoneyChoice] requires one exactly when this lists some.
+func CancelMoneyChoices(freedPaise int64) []MoneyChoice {
+	if freedPaise <= 0 {
+		return nil
+	}
+	return []MoneyChoice{MoneyKeepAsAdvance, MoneyRefund}
+}
+
+// OfferCancelMoney is the one rule of a cancel's money, run by the cancel command (under the locks) and the order read:
+// chequesInHand is how many cheques allocated to the order are in hand or deposited. Cheques block first, then an
+// invoice whose receivable has not opened.
+func OfferCancelMoney(f MoneyFacts, chequesInHand int) CancelOffer {
+	offer := CancelOffer{FreedPaise: FreedMoney(f)}
+	switch {
+	case chequesInHand > 0:
+		offer.Blocker = BlockedByCheques
+	case f.Invoiced && !f.ReceivableOpen:
+		offer.Blocker = BlockedByOpening
+	default:
+		offer.Choices = CancelMoneyChoices(offer.FreedPaise)
+	}
+	return offer
 }

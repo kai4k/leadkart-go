@@ -211,6 +211,9 @@ type OrderDto struct {
 	// Cancellation is a cancelled order's money and its settlement: on the single read (and the order write answers) to a
 	// caller holding orders.payments.read; absent before the cancel.
 	Cancellation *CancellationDto `json:"cancellation,omitzero"`
+	// HeldMoney is the money the order holds that a cancel decides, and the choices the cancel accepts for it now: to a
+	// caller holding orders.payments.read; absent when nothing is held or the order cannot be cancelled.
+	HeldMoney *HeldMoneyDto `json:"held_money,omitzero"`
 	// CreditTermsDays is the credit terms the order was confirmed under; CreditOverride is set when it
 	// was confirmed past a credit hold; CreditWarnings is on a confirm answer only, when the company
 	// warns instead of blocking.
@@ -254,6 +257,24 @@ type CancellationDto struct {
 	// came back.
 	ReturnedAfterSettlementPaise int64  `json:"returned_after_settlement_paise,omitzero"`
 	TransferReceiptID            string `json:"transfer_receipt_id,omitzero"`
+}
+
+// HeldMoneyDto is the money an order holds that a cancel decides: AmountPaise is what the cancel frees, Receipts the
+// receipts earmarked to the order, Choices the money choices the cancel command accepts now (keep_as_advance, refund;
+// the same rule, order.OfferCancelMoney), and BlockedBy what stops the cancel's money (cheques_in_hand,
+// receivable_opening) when Choices is empty for that reason.
+type HeldMoneyDto struct {
+	AmountPaise int64                 `json:"amount_paise"`
+	Receipts    []HeldMoneyReceiptDto `json:"receipts"`
+	Choices     []string              `json:"choices"`
+	BlockedBy   string                `json:"blocked_by,omitzero"`
+}
+
+// HeldMoneyReceiptDto is a receipt earmarked to the order.
+type HeldMoneyReceiptDto struct {
+	ID          string `json:"id"`
+	Number      string `json:"number"`
+	AmountPaise int64  `json:"amount_paise"`
 }
 
 // StockReleaseDto is an order's wait for its stock release: asked at RequestedAt; Stalled once the answer is overdue

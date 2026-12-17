@@ -705,3 +705,30 @@ func clearedChequeOn(t *testing.T, f e2eFixture, tok, lead, orderID string, pais
 // businessToday is the company's business day now (the default policy's UTC+05:30), YYYY-MM-DD: a receipt, an
 // application or a refund is never dated after it, and a bill issued now is dated it.
 func businessToday() string { return expiry.BusinessDay(time.Now(), 330).Format(time.DateOnly) }
+
+// A token_paid order reads the money it holds and the choices its cancel accepts (AC3b item 1): the token receipt, its
+// amount, keep_as_advance and refund; a cancel that names a choice from the list is accepted, and once cancelled the
+// order holds nothing a cancel decides, so the read has no held money.
+func TestE2E_OrdersReadsHeldMoneyAndItsCancelChoices(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	tok := f.registerAndLogin(t, "heldmoney").AccessToken
+	orderPath := ordersApprovedOrder(t, f, tok)
+	orderID := orderPath[len("/api/v1/orders/orders/"):]
+	if got := readOrder(t, f, tok, orderID); got.HeldMoney != nil {
+		t.Fatalf("an order that holds nothing: held_money %+v, want absent", got.HeldMoney)
+	}
+	token := payToken(t, f, tok, orderID, 25_000)
+	held := readOrder(t, f, tok, orderID).HeldMoney
+	if held == nil || held.AmountPaise != 25_000 || len(held.Receipts) != 1 || held.Receipts[0].ID != token ||
+		held.Receipts[0].AmountPaise != 25_000 || held.Receipts[0].Number == "" || held.BlockedBy != "" ||
+		len(held.Choices) != 2 || held.Choices[0] != "keep_as_advance" || held.Choices[1] != "refund" {
+		t.Fatalf("held money: %+v", held)
+	}
+	r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer left", Money: held.Choices[0]})
+	if r.status != http.StatusOK && r.status != http.StatusNoContent {
+		t.Fatalf("cancel with a listed choice: %d %s", r.status, r.body)
+	}
+	if got := readOrder(t, f, tok, orderID); got.State != "cancelled" || got.HeldMoney != nil {
+		t.Fatalf("after the cancel: state %s held_money %+v, want cancelled and absent", got.State, got.HeldMoney)
+	}
+}

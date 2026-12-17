@@ -27,17 +27,18 @@ import (
 
 // tokenReads is one order and the rows its token is read from, over fakes.
 type tokenReads struct {
-	tid      tenant.ID
-	lead     string
-	by       membership.ID
-	at       time.Time
-	receipts *receipttest.FakeRepository
-	payments *paymenttest.FakeRepository
-	cheques  *chequetest.FakeRepository
-	apps     *creditapplicationtest.FakeRepository
-	order    *order.Order
-	clock    time.Time
-	seq      int64
+	tid       tenant.ID
+	lead      string
+	by        membership.ID
+	at        time.Time
+	receipts  *receipttest.FakeRepository
+	payments  *paymenttest.FakeRepository
+	cheques   *chequetest.FakeRepository
+	apps      *creditapplicationtest.FakeRepository
+	order     *order.Order
+	clock     time.Time
+	seq       int64
+	earmarked []query.HeldReceiptView
 }
 
 func newTokenReads(t *testing.T) *tokenReads {
@@ -61,6 +62,8 @@ func (r *tokenReads) read(t *testing.T) query.OrderTokenResult {
 	got, err := query.NewOrderTokenHandler(r.receipts, r.payments, r.cheques, r.apps, func() time.Time { return r.clock }).
 		Handle(t.Context(), query.OrderTokenQuery{TenantID: r.tid, Order: query.OrderViewOf(r.order)})
 	require.NoError(t, err)
+	r.earmarked = got.Earmarked // the earmarked receipts have their own test; these compare the token and the stalls
+	got.Earmarked = nil
 	return got
 }
 
@@ -177,4 +180,16 @@ func TestOrderToken_AChequeLineIsReadFromThePayments(t *testing.T) {
 	line(payment.KindChequeReturn)
 	want.AmountPaise = 0
 	require.Equal(t, query.OrderTokenResult{Token: &want}, r.read(t), "the ref is not live money")
+}
+
+// The receipts earmarked to the order (pending or held) are listed with their number and amount, for the order read's
+// held money; a cancelled one is not earmarked.
+func TestOrderToken_ListsTheEarmarkedReceipts(t *testing.T) {
+	t.Parallel()
+	r := newTokenReads(t)
+	r.read(t)
+	require.Empty(t, r.earmarked)
+	rc := r.tokenReceipt(t, 30_000, r.at)
+	r.read(t)
+	require.Equal(t, []query.HeldReceiptView{{ID: rc.ID().String(), Number: "RCT-0007", AmountPaise: 30_000}}, r.earmarked)
 }

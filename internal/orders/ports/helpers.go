@@ -304,6 +304,11 @@ func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id orde
 			dto.ReceiptEffects = append(dto.ReceiptEffects, ReceiptEffectDto{ReceiptID: e.ReceiptID, ReceiptNumber: e.ReceiptNumber,
 				Status: query.OrderEffectFailed, Reason: e.Reason, OrderState: e.OrderState, OccurredAt: e.OccurredAt})
 		}
+		held, err := a.Queries.OrderHeldMoney.Handle(ctx, query.OrderHeldMoneyQuery{TenantID: tid, Order: *v, Earmarked: res.Earmarked})
+		if err != nil {
+			return OrderDto{}, err
+		}
+		dto.HeldMoney = heldMoneyDto(held)
 		cancelled, err := a.Queries.OrderCancellation.Handle(ctx, query.OrderCancellationQuery{TenantID: tid, Order: *v})
 		if err != nil {
 			return OrderDto{}, err
@@ -315,6 +320,20 @@ func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id orde
 		}
 	}
 	return dto, nil
+}
+
+// heldMoneyDto is the order read's held money, nil when the order holds none; its lists are never null.
+func heldMoneyDto(v *query.HeldMoneyView) *HeldMoneyDto {
+	if v == nil {
+		return nil
+	}
+	out := &HeldMoneyDto{AmountPaise: v.AmountPaise, Receipts: make([]HeldMoneyReceiptDto, 0, len(v.Receipts)),
+		Choices: make([]string, 0, len(v.Choices)), BlockedBy: v.BlockedBy}
+	for _, r := range v.Receipts {
+		out.Receipts = append(out.Receipts, HeldMoneyReceiptDto{ID: r.ID, Number: r.Number, AmountPaise: r.AmountPaise})
+	}
+	out.Choices = append(out.Choices, v.Choices...)
+	return out
 }
 
 // answerOrderChildWrite answers a write on an order's sub-resource (record payment, credit

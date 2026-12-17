@@ -399,10 +399,11 @@ func checkCancelMoney(ctx context.Context, onOrder OrderMoneyReader, tid tenant.
 	if err != nil {
 		return 0, fmt.Errorf("read the money on the order: %w", err)
 	}
-	if facts.Invoiced && !facts.ReceivableOpen {
+	offer := order.OfferCancelMoney(facts, len(cheques))
+	if offer.Blocker == order.BlockedByOpening {
 		return 0, fmt.Errorf("%w: the order's invoice", receivable.ErrOpening)
 	}
-	freed := order.FreedMoney(facts)
+	freed := offer.FreedPaise
 	if err := order.CheckMoneyChoice(freed, money, refund); err != nil {
 		return 0, moneyChoiceField(err)
 	}

@@ -15962,6 +15962,9 @@ components:
         cancellation:
           $ref: '#/components/schemas/CancellationDto'
           description: "A cancelled order's money and its settlement: on the single read and the order write answers to a caller holding `orders.payments.read`; absent before the cancel."
+        held_money:
+          $ref: '#/components/schemas/HeldMoneyDto'
+          description: "The money the order holds that a cancel decides, and the choices the cancel accepts for it now (AC3b): on the single read and the order write answers to a caller holding `orders.payments.read`; absent when nothing is held, or the order cannot be cancelled (cancelled, completed, dispatching). The web shows `choices` and computes none."
         stock_release:
           type: object
           description: "Present while the order, sent back to quotation, waits for Inventory to release its stock (apply credit plan 2 T8): it cannot be confirmed until then (409 `order_stock_release_pending`). Pending is visible and never timed out: `stalled` says it has waited past the saga's stall time. On the single read and the order write answers and on the list row (read from the order's own row), so a stalled release shows in the list."
@@ -16425,6 +16428,24 @@ components:
         source_id: { type: string, format: uuid }
         applied_on: { type: string, format: date, description: 'Omitted: the business day.' }
         applications: { type: array, minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/ApplicationLineDto' } }
+
+    HeldMoneyDto:
+      type: object
+      required: [amount_paise, receipts, choices]
+      description: "The money an order holds that a cancel decides. `amount_paise` is what the cancel frees (token receipts still earmarked, the order's net payments, or an invoice's overpaid credit, by the order's state); `receipts` the receipts earmarked to the order; `choices` the `money` values `POST /orders/{id}/cancellations` accepts now (`keep_as_advance`, `refund`), from the rule the cancel runs; empty with `blocked_by` while the cancel's money cannot be decided: `cheques_in_hand` (a cheque allocated to the order is in hand or deposited: 409 `order_has_cheques_in_hand`) or `receivable_opening` (the invoice's receivable has not opened: 409 `receivable_opening`)."
+      properties:
+        amount_paise: { type: integer, format: int64, minimum: 1 }
+        receipts:
+          type: array
+          items:
+            type: object
+            required: [id, number, amount_paise]
+            properties:
+              id: { type: string, format: uuid }
+              number: { type: string }
+              amount_paise: { type: integer, format: int64, minimum: 1 }
+        choices: { type: array, items: { type: string, enum: [keep_as_advance, refund] } }
+        blocked_by: { type: string, enum: [cheques_in_hand, receivable_opening] }
 
     CancellationDto:
       type: object
