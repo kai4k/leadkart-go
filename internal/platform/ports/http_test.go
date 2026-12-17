@@ -335,8 +335,8 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 	}
 	mux := wireMux(t, claims, a)
 
-	body := ports.PurchaseLeadRequest{}
-	rec := doRequest(t, mux, "POST", "/api/v1/platform/marketplace/leads/"+leadID.String()+"/purchase", body)
+	body := ports.PurchaseLeadRequest{LeadID: leadID.String()}
+	rec := doRequest(t, mux, "POST", "/api/v1/marketplace/purchases", body)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status=%d body=%s want 201", rec.Code, rec.Body.String())
 	}

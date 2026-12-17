@@ -305,6 +305,7 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 	"POST /api/v1/email-change-requests/{requestId}/approve",
 	"POST /api/v1/email-change-requests/{requestId}/cancel",
 	"POST /api/v1/email-change-requests/{requestId}/deny",
+	"POST /api/v1/marketplace/purchases",
 	"POST /api/v1/orders/approvals/{approvalId}/approve",
 	"POST /api/v1/orders/approvals/{approvalId}/cancel",
 	"POST /api/v1/orders/approvals/{approvalId}/reject",
@@ -339,14 +340,6 @@ var impersonationOpenSelfService = []string{
 	"GET /api/v1/home/summary",
 	"GET /api/v1/permission-requests",
 	"GET /api/v1/permission-requests/{requestId}",
-}
-
-// impersonationOpenPlatformReads restates authn.ImpersonationOpenPlatformReads on
-// purpose: the two tenant-plane reads that live under /api/v1/platform/ but are
-// gated by tenant permissions, and so stay open to a session. Exactly these.
-var impersonationOpenPlatformReads = []string{
-	"GET /api/v1/platform/marketplace/leads",
-	"GET /api/v1/platform/lead-credits/balance",
 }
 
 // impersonationOpenAuthRoutes are the authenticated /api/v1/auth/ routes an
@@ -406,8 +399,8 @@ func TestUndecidedAuthRoutes_FlagsEveryRouteInNeitherOrBothSets(t *testing.T) {
 // registered /api/v1 route, an impersonation token (a live session carrying
 // tenant.admin, i.e. Admin-equivalent authority that would satisfy the permission
 // gates)
-//   - is answered 403 impersonation_not_allowed on the platform plane (less the
-//     two pinned tenant-plane reads) and on the pinned list, and only there;
+//   - is answered 403 impersonation_not_allowed on the platform plane and
+//     on the pinned list, and only there;
 //   - for every authenticated /api/v1/auth/ route, whatever its gate, finds it in
 //     exactly one of two pinned sets (refused / open), so a new one must be decided;
 //   - is refused on every platform-anchored route, wherever it lives;
@@ -429,9 +422,6 @@ func TestArch_ImpersonationToken_RefusedExactlyWhereTheListSays(t *testing.T) {
 	if got := authn.ImpersonationRefusals(); !slices.Equal(got, impersonationRefusedOutsideThePlatformPlane) {
 		t.Errorf("authn.ImpersonationRefusals changed.\n got:  %v\n want: %v\nChanging what an impersonation session may reach is a reviewed decision: update both lists and the ADR.", got, impersonationRefusedOutsideThePlatformPlane)
 	}
-	if got := authn.ImpersonationOpenPlatformReads(); !slices.Equal(got, impersonationOpenPlatformReads) {
-		t.Errorf("authn.ImpersonationOpenPlatformReads changed.\n got:  %v\n want: %v\nThe exemptions from the platform-plane refusal are a reviewed decision: update both lists and the ADR.", got, impersonationOpenPlatformReads)
-	}
 	registered := map[string]bool{}
 	var authenticatedAuth []string
 	for _, reg := range apiRoutes(t) {
@@ -451,9 +441,6 @@ func TestArch_ImpersonationToken_RefusedExactlyWhereTheListSays(t *testing.T) {
 			continue
 		case got != want:
 			t.Errorf("%s:%d %s: impersonation token got %d %s; refused = %v, want %v", reg.File, reg.Line, reg.Pattern, rec.Code, rec.Body.String(), got, want)
-		}
-		if slices.Contains(impersonationOpenPlatformReads, reg.Pattern) && (reg.has(tagAnchor) || !reg.has(tagAuthz)) {
-			t.Errorf("%s:%d %s is exempt from the platform-plane refusal but is not a plain tenant-permission route", reg.File, reg.Line, reg.Pattern)
 		}
 		if reg.has(tagAnchor) && !want {
 			t.Errorf("%s:%d %s is platform-anchored but an impersonation token is not refused on it", reg.File, reg.Line, reg.Pattern)
@@ -476,11 +463,6 @@ func TestArch_ImpersonationToken_RefusedExactlyWhereTheListSays(t *testing.T) {
 	}
 	for _, p := range both {
 		t.Errorf("%s is both refused and pinned open: decide once", p)
-	}
-	for _, entry := range impersonationOpenPlatformReads {
-		if !registered[entry] {
-			t.Errorf("impersonationOpenPlatformReads entry %q is not a registered route: remove it", entry)
-		}
 	}
 	for _, entry := range impersonationOpenAuthRoutes {
 		if !registered[entry] {

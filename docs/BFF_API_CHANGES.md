@@ -1422,6 +1422,20 @@ The framework every list adopts in the W3 module rollouts; no list changes its w
 '400': { $ref: '#/components/responses/ListQueryRefused' }
 ```
 
+## 5ah. Marketplace routes moved (D5; branch `feat/w2-marketplace`, 2026-12-17)
+
+The company-side marketplace and the lead wallet leave `/api/v1/platform/*` for the tenant plane. The permission names moved with them (the web reads a permission's module to decide scope behaviour); the same release carries the new platform-only names. No body shape changes except the purchase, which names the lead in its body.
+
+| Was | Now | Gate | Notes |
+| --- | --- | --- | --- |
+| `GET /platform/marketplace/leads` | `GET /marketplace/leads` | `marketplace.leads.browse` | an operator's `X-Tenant-Id` reads the scoped company's view; open to an impersonation session |
+| `POST /platform/marketplace/leads/{id}/purchase` | `POST /marketplace/purchases` body `{lead_id}` | `marketplace.leads.purchase` | 403 `tenant_scope_not_supported` under an operator scope; 403 `impersonation_not_allowed` for an impersonation session |
+| `GET /platform/lead-credits/balance` | `GET /lead-wallet` | `marketplace.wallet.read` | answers `{tenant_id, balance}` until the lead account lands |
+
+No `/api/v1/platform/*` route is open to an impersonation session any more (`impersonationOpenPlatformReads` is gone).
+
+Permission names: `platform.marketplace.browse` → `marketplace.leads.browse`; `platform.marketplace.purchase` → `marketplace.leads.purchase`; `platform.lead_credits.read` → `marketplace.wallet.read`; new `marketplace.purchases.read`, `platform.lead_entitlements.manage` and `platform.marketplace_catalogue.manage` (platform-reserved: `tenant.admin` never implies them), `crm.distribution_rules.manage`. Senior Manager and Sales Manager are seeded with browse, purchases read and wallet read (not purchase). The Admin must-hold list (20 names) swaps `platform.marketplace.purchase` and `platform.lead_credits.read` for `marketplace.leads.purchase` and `marketplace.wallet.read`. `platform.lead_credits.topup` stays until the lead account replaces credits.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

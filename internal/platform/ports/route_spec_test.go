@@ -18,7 +18,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const platformCodeRoutesPath = "http.go"
+// platformCodeRoutesPaths are the files whose mux.Handle patterns this gate reads: the platform group and the
+// company-side marketplace and wallet groups (tenant plane, design call 3).
+var platformCodeRoutesPaths = []string{"http.go", "marketplace_http.go", "wallet_http.go"}
+
 const platformSpecPath = "../../../api/openapi.yaml"
 
 // platformOwnedPrefixes are the prefixes THIS module owns under the shared
@@ -27,7 +30,8 @@ const platformSpecPath = "../../../api/openapi.yaml"
 // New sub-resource = append here AND add the spec entry; the gate enforces both.
 var platformOwnedPrefixes = []string{
 	"/api/v1/platform/unverified-contacts",
-	"/api/v1/platform/marketplace/",
+	"/api/v1/marketplace/",
+	"/api/v1/lead-wallet",
 	"/api/v1/platform/lead-credits",
 }
 
@@ -54,9 +58,13 @@ func (r platformRouteKey) String() string { return r.method + " " + r.path }
 func TestArch_RouteHasSpecOperation(t *testing.T) {
 	t.Parallel()
 
-	codeRoutes, err := extractPlatformCodeRoutes(platformCodeRoutesPath)
-	if err != nil {
-		t.Fatalf("extract code routes: %v", err)
+	var codeRoutes []platformRouteKey
+	for _, path := range platformCodeRoutesPaths {
+		routes, err := extractPlatformCodeRoutes(path)
+		if err != nil {
+			t.Fatalf("extract code routes %s: %v", path, err)
+		}
+		codeRoutes = append(codeRoutes, routes...)
 	}
 	specRoutes, err := extractPlatformSpecRoutes(platformSpecPath)
 	if err != nil {

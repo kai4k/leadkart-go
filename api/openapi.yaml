@@ -96,10 +96,8 @@ info:
     operator signs in on another device (the token carries the operator's own session)
     `401 session_replaced`. While it
     lives it is Admin-equivalent in the target tenant and is refused with `403
-    impersonation_not_allowed` on every `/api/v1/platform/*` route EXCEPT two reads of
-    the scoped tenant's own data, `GET /api/v1/platform/marketplace/leads` and
-    `GET /api/v1/platform/lead-credits/balance` (they are gated by tenant permissions;
-    the marketplace purchase stays refused), on tenant
+    impersonation_not_allowed` on every `/api/v1/platform/*` route (no platform path is open),
+    on the marketplace purchase `POST /api/v1/marketplace/purchases`, on tenant
     registration, tenant suspend / activate,
     `GET /api/v1/search`, and the routes that
     act on "the caller": change password, request email change, sessions, own
@@ -216,6 +214,8 @@ tags:
     description: A member's request to change their sign-in email, decided by an admin or LeadKart staff (ADR 0078; no email is sent)
   - name: Platform
     description: Platform bounded context (ADR 0059) — verification pipeline, marketplace, lead credits
+  - name: Marketplace
+    description: Company-side lead marketplace — browse, buy, wallet (tenant plane; design call 3)
   - name: inventory
     description: Product / Batch / StockMovement aggregates per BRD §6.5 (ADR 0061)
   - name: crm
@@ -3815,15 +3815,40 @@ paths:
         '422': { $ref: '#/components/responses/ValidationError' }
         '400': { $ref: '#/components/responses/BadRequest' }
 
-  /api/v1/platform/marketplace/leads:
-    get:
-      tags: [Platform]
-      summary: Browse marketplace leads (tenant-facing)
-      description: |
-        Cursor-paginated list of UNSOLD platform leads. All filters optional.
-        `product_ranges` + `dosage_forms` are CSV (`?product_ranges=Cardiac,Diabetic`)
-        and match ANY-overlap via GIN.
+  /api/v1/platform/lead-credits/topup:
+    post:
       parameters:
+        - $ref: '#/components/parameters/XCommandId'
+      tags: [Platform]
+      summary: Top up a tenant's lead-credit balance (Platform-only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TopupLeadCreditsRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: Topped up
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TopupLeadCreditsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /api/v1/marketplace/leads:
+    get:
+      tags: [Marketplace]
+      summary: Browse marketplace leads (company)
+      description: |
+        Requires `marketplace.leads.browse`. Cursor-paginated list of UNSOLD platform leads.
+        All filters optional. `product_ranges` + `dosage_forms` are CSV
+        (`?product_ranges=Cardiac,Diabetic`) and match ANY-overlap via GIN. An operator's
+        `X-Tenant-Id` reads the scoped company's view.
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
         - { name: state,            in: query, required: false, schema: { type: string } }
         - { name: city,             in: query, required: false, schema: { type: string } }
         - { name: district,         in: query, required: false, schema: { type: string } }
@@ -3850,16 +3875,17 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '400': { $ref: '#/components/responses/BadRequest' }
 
-  /api/v1/platform/marketplace/leads/{id}/purchase:
+  /api/v1/marketplace/purchases:
     post:
-      tags: [Platform]
-      summary: Purchase a marketplace lead with credits
+      tags: [Marketplace]
+      summary: Buy a marketplace lead
       description: |
-        Debits 1 credit from the caller's tenant lead-credit balance + transfers
-        the lead to the tenant's CRM (via the LeadPurchasedV1 event consumed by CRM).
+        Requires `marketplace.leads.purchase`. Refuses an operator scope (`tenant_scope_not_supported`)
+        and an impersonation session (`impersonation_not_allowed`). Debits 1 credit from the caller's
+        tenant lead-credit balance and transfers the lead to the tenant's CRM (via the LeadPurchasedV1
+        event consumed by CRM). The body names the lead; the price is computed server-side.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
-        - $ref: '#/components/parameters/PathID'
       requestBody:
         required: true
         content:
@@ -3883,33 +3909,11 @@ paths:
         '422': { $ref: '#/components/responses/ValidationError' }
         '400': { $ref: '#/components/responses/BadRequest' }
 
-  /api/v1/platform/lead-credits/topup:
-    post:
-      parameters:
-        - $ref: '#/components/parameters/XCommandId'
-      tags: [Platform]
-      summary: Top up a tenant's lead-credit balance (Platform-only)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/TopupLeadCreditsRequest' }
-      responses:
-        '429': { $ref: '#/components/responses/TooManyRequests' }
-        '200':
-          description: Topped up
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/TopupLeadCreditsResponse' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '422': { $ref: '#/components/responses/ValidationError' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-
-  /api/v1/platform/lead-credits/balance:
+  /api/v1/lead-wallet:
     get:
-      tags: [Platform]
-      summary: Get current tenant's lead-credit balance
+      tags: [Marketplace]
+      summary: Get the company's lead wallet
+      description: Requires `marketplace.wallet.read`. An operator's `X-Tenant-Id` reads the scoped company's wallet.
       parameters:
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -14426,9 +14430,9 @@ components:
 
     PurchaseLeadRequest:
       type: object
-      required: [amount_paisa]
+      required: [lead_id]
       properties:
-        amount_paisa: { type: integer, format: int64, minimum: 1, description: 'INR paise. Forensic price field. Slice 1 always charges 1 credit per lead.' }
+        lead_id: { type: string, format: uuid, description: The lead to buy. The price is computed server-side. }
 
     PurchaseLeadResponse:
       type: object

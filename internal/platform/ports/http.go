@@ -3,7 +3,6 @@ package ports
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -17,7 +16,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadcredit"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadform"
-	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall"
 )
@@ -62,17 +60,8 @@ func AddRoutes(
 	mux.Handle("GET /api/v1/platform/unverified-contacts",
 		platformContactsGate(handleListUnverifiedContacts(log, a)))
 
-	// Marketplace browse — held by every tenant role.
-	browse := authn.RequirePermission(verifier, stampValidator,
-		permission.IdentityPermissions.Marketplace.Leads.Browse)
-	mux.Handle("GET /api/v1/platform/marketplace/leads",
-		browse(handleBrowseMarketplace(log, a)))
-
-	// Marketplace purchase — tenant-facing, so NO requirePlatform.
-	purchase := authn.RequirePermission(verifier, stampValidator,
-		permission.IdentityPermissions.Marketplace.Leads.Purchase)
-	mux.Handle("POST /api/v1/platform/marketplace/leads/{id}/purchase",
-		authn.RejectTenantScope(purchase(handlePurchaseLead(log, a))))
+	AddMarketplaceRoutes(mux, log, a, verifier, stampValidator)
+	AddWalletRoutes(mux, log, a, verifier, stampValidator)
 
 	// LeadCredits topup — Platform-tier only: the anchor atop the permission so
 	// a mis-granted tenant role still can't credit balances.
@@ -80,14 +69,6 @@ func AddRoutes(
 		permission.IdentityPermissions.PlatformLeadCredits.Topup)
 	mux.Handle("POST /api/v1/platform/lead-credits/topup",
 		topup(handleTopupLeadCredits(log, a)))
-
-	// LeadCredits read — held by every tenant role and Platform.
-	read := authn.RequirePermission(verifier, stampValidator,
-		permission.IdentityPermissions.Marketplace.Wallet.Read)
-	// Reads the SCOPED tenant's wallet: an explicit marker, because the
-	// /platform/ group is otherwise ignored by the central scope table.
-	mux.Handle("GET /api/v1/platform/lead-credits/balance",
-		authn.HonourTenantScope(read(handleGetLeadCreditBalance(log, a))))
 }
 
 // ----- Handlers ------------------------------------------------------------
@@ -319,134 +300,6 @@ func handleListUnverifiedContacts(log *slog.Logger, a app.Application) http.Hand
 	})
 }
 
-func handleBrowseMarketplace(log *slog.Logger, a app.Application) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		filter := platformlead.MarketplaceFilter{
-			State:          strings.TrimSpace(q.Get("state")),
-			City:           strings.TrimSpace(q.Get("city")),
-			District:       strings.TrimSpace(q.Get("district")),
-			Pincode:        strings.TrimSpace(q.Get("pincode")),
-			BusinessType:   strings.TrimSpace(q.Get("business_type")),
-			MedicineSystem: strings.TrimSpace(q.Get("medicine_system")),
-			OrderValue:     strings.TrimSpace(q.Get("order_value")),
-			BuyTimeline:    strings.TrimSpace(q.Get("buy_timeline")),
-			ProductRanges:  parseCSV(q.Get("product_ranges")),
-			DosageForms:    parseCSV(q.Get("dosage_forms")),
-			HasDrugLicence: parseBoolPtr(q.Get("has_drug_licence")),
-			HasGst:         parseBoolPtr(q.Get("has_gst")),
-			GstVerified:    parseBoolPtr(q.Get("gst_verified")),
-		}
-		cursor, err := pagination.Decode(q.Get("cursor"))
-		if err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor, "")
-			return
-		}
-		pageSize, ok := parsePageSize(w, r)
-		if !ok {
-			return
-		}
-
-		page, err := a.Queries.BrowseMarketplace.Handle(r.Context(), query.BrowseMarketplaceQuery{
-			Filter:   filter,
-			Cursor:   cursor,
-			PageSize: pageSize,
-		})
-		if err != nil {
-			log.ErrorContext(r.Context(), "browse marketplace failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-		out := BrowseMarketplaceResponse{
-			Items:      make([]MarketplaceLeadDto, 0, len(page.Items)),
-			HasMore:    page.HasMore,
-			NextCursor: page.NextCursor,
-		}
-		for _, v := range page.Items {
-			out.Items = append(out.Items, MarketplaceLeadDto{
-				ID:             v.ID,
-				ContactName:    v.ContactName,
-				City:           v.City,
-				District:       v.District,
-				State:          v.State,
-				Pincode:        v.PinCode,
-				HasDrugLicence: v.HasDrugLicence,
-				HasGst:         v.HasGst,
-				GstVerified:    v.GstVerified,
-				HasPan:         v.HasPan,
-				BusinessType:   v.BusinessType,
-				MedicineSystem: v.MedicineSystem,
-				ProductRanges:  v.ProductRanges,
-				DosageForms:    v.DosageForms,
-				OrderValue:     v.OrderValue,
-				BuyTimeline:    v.BuyTimeline,
-				VerifiedAt:     v.VerifiedAt,
-			})
-		}
-		httpanswer.WriteJSON(w, http.StatusOK, out)
-	})
-}
-
-func handlePurchaseLead(log *slog.Logger, a app.Application) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		leadID, ok := parsePathUUID(w, r, "id", ErrCodeInvalidLeadID)
-		if !ok {
-			return
-		}
-		// Body is optional/empty — price is computed server-side (ADR 0065).
-		var req PurchaseLeadRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
-			return
-		}
-		c, ok := authn.ClaimsFromContext(r.Context())
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
-			return
-		}
-		membershipID, ok := membershipIDFromCtx(r)
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
-			return
-		}
-
-		_ = req // body currently carries no fields; price is server-computed
-		out, err := a.Commands.PurchaseLead.Handle(r.Context(), command.PurchaseLeadCommand{
-			PlatformLeadID:         platformlead.ID(leadID),
-			PurchasingTenantID:     platformlead.TenantID(c.TenantID),
-			PurchasingMembershipID: unverifiedcontact.MembershipID(membershipID),
-		})
-		switch {
-		case errors.Is(err, command.ErrLeadNotFound):
-			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeLeadNotFound, "")
-			return
-		case errors.Is(err, command.ErrLeadSoldOut):
-			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeLeadSoldOut, "lead has reached its sale limit")
-			return
-		case errors.Is(err, command.ErrLeadAlreadyPurchased):
-			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeLeadAlreadyPurchased, "tenant already purchased this lead")
-			return
-		case errors.Is(err, command.ErrInsufficientCredits):
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInsufficientCredits,
-				"tenant has insufficient lead credits")
-			return
-		case errors.Is(err, leadcredit.ErrConflict):
-			httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeCreditConflict,
-				"credit row update conflict; retry")
-			return
-		case err != nil:
-			log.ErrorContext(r.Context(), "purchase lead failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-		httpanswer.WriteJSON(w, http.StatusCreated, PurchaseLeadResponse{
-			PurchaseID:     out.PurchaseID,
-			PlatformLeadID: leadID,
-			AmountPaisa:    out.AmountPaisa,
-		})
-	})
-}
-
 func handleTopupLeadCredits(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req TopupLeadCreditsRequest
@@ -488,40 +341,6 @@ func handleTopupLeadCredits(log *slog.Logger, a app.Application) http.Handler {
 		httpanswer.WriteJSON(w, http.StatusOK, TopupLeadCreditsResponse{
 			TenantID:   tenantID,
 			NewBalance: out.NewBalance,
-		})
-	})
-}
-
-func handleGetLeadCreditBalance(log *slog.Logger, a app.Application) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Balance is for the JWT's tenant. A platform user without
-		// impersonation sees the platform tenant's (usually zero) row;
-		// per-tenant operator views await a future GET .../tenants/{id}/balance.
-		// An operator scoped via X-Tenant-Id (ADR 0039) reads that tenant's row.
-		tenantID, ok := authn.EffectiveTenantID(r.Context())
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
-			return
-		}
-		out, err := a.Queries.GetLeadCreditBalance.Handle(r.Context(), query.GetLeadCreditBalanceQuery{
-			TenantID: leadcredit.TenantID(tenantID),
-		})
-		switch {
-		case errors.Is(err, query.ErrCreditRowNotFound):
-			// No row yet → 200 + zero balance; row is INSERTed lazily on first topup.
-			httpanswer.WriteJSON(w, http.StatusOK, LeadCreditBalanceResponse{
-				TenantID: tenantID,
-				Balance:  0,
-			})
-			return
-		case err != nil:
-			log.ErrorContext(r.Context(), "get lead credit balance failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-		httpanswer.WriteJSON(w, http.StatusOK, LeadCreditBalanceResponse{
-			TenantID: out.TenantID,
-			Balance:  out.Balance,
 		})
 	})
 }

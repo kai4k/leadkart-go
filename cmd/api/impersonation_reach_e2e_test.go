@@ -111,18 +111,18 @@ func TestE2E_Impersonation_RefusalList_RefusedWithStateUnchangedAndOrdinaryRoute
 	f.requireImpersonationRefused(t, "platform stats", http.MethodGet, "/api/v1/platform/stats", tok, nil)
 	f.requireImpersonationRefused(t, "platform tenants", http.MethodGet, "/api/v1/platform/tenants", tok, nil)
 	f.requireImpersonationRefused(t, "platform persons", http.MethodGet, "/api/v1/platform/persons", tok, nil)
-	f.requireImpersonationRefused(t, "marketplace purchase", http.MethodPost, "/api/v1/platform/marketplace/leads/"+someID+"/purchase", tok, map[string]string{})
+	f.requireImpersonationRefused(t, "marketplace purchase", http.MethodPost, "/api/v1/marketplace/purchases", tok, map[string]string{"lead_id": someID})
 	f.requireImpersonationRefused(t, "lead credit top-up", http.MethodPost, "/api/v1/platform/lead-credits/topup", tok, map[string]string{})
-	// The two tenant-plane reads under /platform/ are NOT refused: they read the
+	// The two tenant-plane reads (marketplace browse, lead wallet) are NOT refused: they read the
 	// supported tenant's own wallet and catalogue under tenant permissions (ADR 0069).
 	// Observed against Postgres: both answer 200. The wallet is the SUPPORTED
 	// tenant's (the token's tenant), the catalogue is the unfiltered marketplace.
-	if r := f.authedJSON(t, http.MethodGet, "/api/v1/platform/lead-credits/balance", tok, nil); r.status != http.StatusOK {
-		t.Errorf("GET lead-credits/balance under a session = %d %s; want 200", r.status, r.body)
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/lead-wallet", tok, nil); r.status != http.StatusOK {
+		t.Errorf("GET lead-wallet under a session = %d %s; want 200", r.status, r.body)
 	} else if want := `{"tenant_id":"` + tenantA.TenantID + `","balance":0}`; strings.TrimSpace(string(r.body)) != want {
-		t.Errorf("GET lead-credits/balance under a session = %s; want %s", r.body, want)
+		t.Errorf("GET lead-wallet under a session = %s; want %s", r.body, want)
 	}
-	if r := f.authedJSON(t, http.MethodGet, "/api/v1/platform/marketplace/leads", tok, nil); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads", tok, nil); r.status != http.StatusOK {
 		t.Errorf("GET marketplace/leads under a session = %d %s; want 200", r.status, r.body)
 	} else if want := `{"items":[],"has_more":false}`; strings.TrimSpace(string(r.body)) != want {
 		t.Errorf("GET marketplace/leads under a session = %s; want %s", r.body, want)

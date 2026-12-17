@@ -113,11 +113,12 @@ type BrowseMarketplaceResponse struct {
 	NextCursor string               `json:"next_cursor,omitzero"`
 }
 
-// PurchaseLeadRequest is the (empty) purchase body. The price is computed
+// PurchaseLeadRequest is the purchase body: the lead to buy. The price is computed
 // server-side at purchase time (ADR 0065 dynamic pricing) — the client does
-// not propose an amount. Kept as a type for a stable request surface + future
-// fields (e.g. an idempotency key).
-type PurchaseLeadRequest struct{}
+// not propose an amount.
+type PurchaseLeadRequest struct {
+	LeadID string `json:"lead_id"`
+}
 
 // PurchaseLeadResponse — 201 body. AmountPaisa is the computed price the buyer
 // was charged (snapshotted on the lead_purchases row).

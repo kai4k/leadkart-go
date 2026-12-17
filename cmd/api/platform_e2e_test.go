@@ -243,7 +243,7 @@ func TestE2E_Platform_FullFlow_CreateVerifyBrowsePurchase(t *testing.T) {
 	}
 
 	// Step 4: Buyer browses the marketplace.
-	browseResp := f.id.authedJSON(t, http.MethodGet, "/api/v1/platform/marketplace/leads", buyer.AccessToken, nil)
+	browseResp := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads", buyer.AccessToken, nil)
 	if browseResp.status != http.StatusOK {
 		t.Fatalf("browse: status %d body %s", browseResp.status, browseResp.body)
 	}
@@ -264,8 +264,8 @@ func TestE2E_Platform_FullFlow_CreateVerifyBrowsePurchase(t *testing.T) {
 	// Step 5: Buyer purchases the lead. Price is computed server-side
 	// (ADR 0065 dynamic pricing) — first buyer pays the standard tier base.
 	purchaseResp := f.id.authedJSON(t, http.MethodPost,
-		"/api/v1/platform/marketplace/leads/"+verified.PlatformLeadID+"/purchase", buyer.AccessToken,
-		platformports.PurchaseLeadRequest{})
+		"/api/v1/marketplace/purchases", buyer.AccessToken,
+		platformports.PurchaseLeadRequest{LeadID: verified.PlatformLeadID})
 	if purchaseResp.status != http.StatusCreated {
 		t.Fatalf("purchase: status %d body %s", purchaseResp.status, purchaseResp.body)
 	}
@@ -279,7 +279,7 @@ func TestE2E_Platform_FullFlow_CreateVerifyBrowsePurchase(t *testing.T) {
 
 	// Step 6: Buyer's balance is now 9 (flat 1 credit per lead per ADR 0059).
 	balResp := f.id.authedJSON(t, http.MethodGet,
-		"/api/v1/platform/lead-credits/balance", buyer.AccessToken, nil)
+		"/api/v1/lead-wallet", buyer.AccessToken, nil)
 	if balResp.status != http.StatusOK {
 		t.Fatalf("balance: status %d body %s", balResp.status, balResp.body)
 	}
@@ -297,7 +297,7 @@ func TestE2E_Platform_FullFlow_CreateVerifyBrowsePurchase(t *testing.T) {
 	// purchase count reaches the sale limit.
 	buyer2 := f.id.registerAndLogin(t, "buyer2")
 	buyer2.AccessToken = f.mintBuyerToken(t, buyer2)
-	browse2 := f.id.authedJSON(t, http.MethodGet, "/api/v1/platform/marketplace/leads", buyer2.AccessToken, nil)
+	browse2 := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads", buyer2.AccessToken, nil)
 	var browse2Resp platformports.BrowseMarketplaceResponse
 	_ = json.Unmarshal(browse2.body, &browse2Resp) // arch-test:ignore-err — best-effort decode; loop below tolerates empty Items slice
 	var stillListed bool
