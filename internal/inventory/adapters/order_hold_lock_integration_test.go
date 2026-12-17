@@ -25,7 +25,7 @@ func TestReleaseOrderStock_ConcurrentReleasesDrainOnceAndLeaveTheOtherOrdersHold
 		p, b := rig.seedStockedBatch(t, 100)
 		orderA, orderB := uuid.NewString(), uuid.NewString()
 		for _, o := range []string{orderA, orderB} {
-			res, err := rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{
+			res, err := rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{RequestID: uuid.New(),
 				TenantID: rig.tid, OrderID: o, ActorMembershipID: rig.actor,
 				Lines: []command.ReserveLine{{ProductID: p.ID(), Quantity: 10}},
 			})

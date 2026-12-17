@@ -30,7 +30,6 @@ type Commands struct {
 	ReviseQuotation    command.ReviseQuotationHandler
 	ApproveQuotation   command.ApproveQuotationHandler
 	RejectQuotation    command.RejectQuotationHandler
-	RecordTokenPayment command.RecordTokenPaymentHandler
 	ConfirmOrder       command.ConfirmOrderHandler
 	PackOrder          command.PackOrderHandler
 	InvoiceOrder       command.InvoiceOrderHandler
@@ -39,6 +38,19 @@ type Commands struct {
 	CompleteOrder      command.CompleteOrderHandler
 	CancelOrder        command.CancelOrderHandler
 	RecordPayment      command.RecordPaymentHandler
+	// RecordReceipt records customer money received, with or without bills (the rest an advance on account);
+	// ApplyCredit sets a customer's credit (a receipt on account, an opening credit, an overpaid invoice) against the
+	// customer's open bills. Both are money writes under the customer's money lock.
+	RecordReceipt command.RecordReceiptHandler
+	ApplyCredit   command.ApplyCreditHandler
+	// ReverseCreditApplication undoes an application of credit with a reversing entry; CancelReceipt cancels a receipt
+	// entered by mistake, with the person's choice for its order (the order applies it by event); RefundAdvance pays
+	// money on a receipt's account back (RFD-0001) and ReverseAdvanceRefund undoes one. All are money writes under the
+	// customer's money lock.
+	ReverseCreditApplication command.ReverseCreditApplicationHandler
+	CancelReceipt            command.CancelReceiptHandler
+	RefundAdvance            command.RefundAdvanceHandler
+	ReverseAdvanceRefund     command.ReverseAdvanceRefundHandler
 	// FillOpeningReceivableNumber fills the number of an opening bill imported without one, once.
 	FillOpeningReceivableNumber command.FillOpeningReceivableNumberHandler
 	MintCreditNote              command.MintCreditNoteHandler
@@ -112,6 +124,23 @@ type Queries struct {
 	PricingRules query.PricingRulesHandler
 	// OrderReceivable is what an order's invoice owes, from the receivables projection.
 	OrderReceivable query.OrderReceivableHandler
+	// OrderToken is the money that pays an order's token (a token receipt and its earmark, or a cheque line).
+	OrderToken query.OrderTokenHandler
+	// OrderCancellation is a cancelled order's money and its settlement (apply credit plan 2 T10).
+	OrderCancellation query.OrderCancellationHandler
+	// ListReceipts is the receipts newest first and GetReceipt one receipt with its refunds and its cancel's order step;
+	// OrderReceiptEffects is the order read's failed receipt-cancel steps; CreditRecordScope is the lead-scope probe of a
+	// credit application's or an advance refund's reversal, CreditDocumentsScope the probe of the documents a receipt or
+	// an apply sets against each other (apply credit plan 2 T13).
+	ListReceipts         query.ListReceiptsPageHandler
+	GetReceipt           query.GetReceiptHandler
+	OrderReceiptEffects  query.OrderReceiptEffectsHandler
+	CreditRecordScope    query.CreditRecordScopeHandler
+	CreditDocumentsScope query.CreditDocumentsScopeHandler
+	// ListCreditApplications is one customer's, source's or target's credit applications and reversals, newest first;
+	// GetCustomerCredits is what stands to a customer's credit, oldest first (apply credit plan 2 T14).
+	ListCreditApplications query.ListCreditApplicationsHandler
+	GetCustomerCredits     query.GetCustomerCreditsHandler
 	// ListWriteOffsByOrder is an order's write-offs, oldest first.
 	ListWriteOffsByOrder query.ListWriteOffsByOrderHandler
 	// ListReceivables is what customers owe, oldest due date first; GetReceivable is one invoice's

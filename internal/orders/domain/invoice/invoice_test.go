@@ -38,18 +38,18 @@ func sampleNumber() invoicenumber.Number {
 func sampleNewInput(t *testing.T) invoice.NewInput {
 	t.Helper()
 	return invoice.NewInput{
-		ID:                   invoice.ID(ids.NewV7().String()),
-		TenantID:             tenant.ID(ids.NewV7().String()),
-		OrderID:              order.ID(ids.NewV7().String()),
-		Number:               sampleNumber(),
-		LineItems:            []quotation.LineItem{sampleItem()},
-		TaxBasis:             quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "29"},
-		Totals:               quotation.Totals{SubtotalPaise: 650000, Tax: quotation.Tax{CGST: 16250, SGST: 16250}, GrandTotalPaise: 682500},
-		TaxRule:              gsttax.Sales{},
-		IssuedAt:             fixedNow(),
-		IssuedByMembershipID: membership.ID(ids.NewV7().String()),
-		TermsDays:            30,
-		DueOn:                time.Date(2026, 6, 25, 0, 0, 0, 0, time.UTC),
+		ID:        invoice.ID(ids.NewV7().String()),
+		TenantID:  tenant.ID(ids.NewV7().String()),
+		OrderID:   order.ID(ids.NewV7().String()),
+		Number:    sampleNumber(),
+		LineItems: []quotation.LineItem{sampleItem()},
+		TaxBasis:  quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "29"},
+		Totals:    quotation.Totals{SubtotalPaise: 650000, Tax: quotation.Tax{CGST: 16250, SGST: 16250}, GrandTotalPaise: 682500},
+		TaxRule:   gsttax.Sales{},
+		IssuedAt:  fixedNow(),
+		Issuer:    invoice.Issuer{MembershipID: membership.ID(ids.NewV7().String())},
+		TermsDays: 30,
+		DueOn:     time.Date(2026, 6, 25, 0, 0, 0, 0, time.UTC),
 	}
 }
 
@@ -114,7 +114,8 @@ func TestInvoice_New_RejectsInvalid(t *testing.T) {
 		{"grand without the round-off", func(in *invoice.NewInput) { in.Totals.RoundOffPaise = 20 }},
 		{"bad place of supply", func(in *invoice.NewInput) { in.TaxBasis.PlaceOfSupply = "K" }},
 		{"zero issued at", func(in *invoice.NewInput) { in.IssuedAt = time.Time{} }},
-		{"zero issuer", func(in *invoice.NewInput) { in.IssuedByMembershipID = "" }},
+		{"zero issuer", func(in *invoice.NewInput) { in.Issuer = invoice.Issuer{} }},
+		{"both issuers", func(in *invoice.NewInput) { in.Issuer.OperatorPersonID = ids.NewV7().String() }},
 		{"negative terms", func(in *invoice.NewInput) { in.TermsDays = -1 }},
 		{"terms over a year", func(in *invoice.NewInput) { in.TermsDays = 366 }},
 		{"no due date", func(in *invoice.NewInput) { in.DueOn = time.Time{} }},
@@ -135,18 +136,18 @@ func TestInvoice_UnmarshalFromDB_Roundtrip(t *testing.T) {
 	t.Parallel()
 	original, _ := invoice.New(sampleNewInput(t))
 	snap := invoice.Snapshot{
-		ID:                   original.ID(),
-		TenantID:             original.TenantID(),
-		OrderID:              original.OrderID(),
-		Number:               original.Number(),
-		LineItems:            original.LineItems(),
-		TaxLines:             original.TaxLines(),
-		TaxBasis:             original.TaxBasis(),
-		Totals:               original.Totals(),
-		IssuedAt:             original.IssuedAt(),
-		IssuedByMembershipID: original.IssuedByMembershipID(),
-		TermsDays:            original.TermsDays(),
-		DueOn:                original.DueOn(),
+		ID:        original.ID(),
+		TenantID:  original.TenantID(),
+		OrderID:   original.OrderID(),
+		Number:    original.Number(),
+		LineItems: original.LineItems(),
+		TaxLines:  original.TaxLines(),
+		TaxBasis:  original.TaxBasis(),
+		Totals:    original.Totals(),
+		IssuedAt:  original.IssuedAt(),
+		Issuer:    original.Issuer(),
+		TermsDays: original.TermsDays(),
+		DueOn:     original.DueOn(),
 	}
 	hydrated := invoice.UnmarshalFromDB(snap)
 	if hydrated.TermsDays() != 30 || !hydrated.DueOn().Equal(original.DueOn()) {
@@ -221,5 +222,20 @@ func TestInvoice_New_BuildsThePerHSNSummary(t *testing.T) {
 	}
 	if taxable != inv.SubtotalPaise() || tax != inv.TaxPaise() {
 		t.Errorf("the rows add up to %d + %d, the invoice is %d + %d", taxable, tax, inv.SubtotalPaise(), inv.TaxPaise())
+	}
+}
+
+// Apply credit plan 2 T3 (F9): an operator issuing an invoice inside the company's operator scope is its issuer, with no
+// membership; the pair round-trips through the snapshot.
+func TestNew_AnOperatorIssuesWithoutAMembership(t *testing.T) {
+	t.Parallel()
+	in := sampleNewInput(t)
+	in.Issuer = invoice.Issuer{OperatorPersonID: ids.NewV7().String()}
+	inv, err := invoice.New(in)
+	if err != nil {
+		t.Fatalf("an operator's invoice: %v", err)
+	}
+	if got := inv.Issuer(); got != in.Issuer {
+		t.Fatalf("issuer %+v, want %+v", got, in.Issuer)
 	}
 }

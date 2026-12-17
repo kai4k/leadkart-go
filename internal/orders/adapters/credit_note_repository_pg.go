@@ -57,9 +57,6 @@ func (r *CreditNoteRepository) addOnTx(ctx context.Context, tx pgx.Tx, c *credit
 	if err != nil {
 		return err
 	}
-	if err := lockOrderForReceivable(ctx, q, params.TenantID, orderID); err != nil {
-		return err
-	}
 	if err := q.InsertCreditNote(ctx, params); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "uq_orders_credit_notes_cancellation" {
@@ -70,7 +67,7 @@ func (r *CreditNoteRepository) addOnTx(ctx context.Context, tx pgx.Tx, c *credit
 	if err := q.InsertSalesLedgerForCreditNote(ctx, db.InsertSalesLedgerForCreditNoteParams{TenantID: params.TenantID, CreditNoteID: params.ID}); err != nil {
 		return fmt.Errorf("orders repo: sales ledger of credit note: %w", err)
 	}
-	return refreshReceivable(ctx, q, params.TenantID, orderID)
+	return refreshReceivable(ctx, tx, params.TenantID, orderID)
 }
 
 // GetByID returns the credit note or [creditnote.ErrNotFound].

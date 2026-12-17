@@ -79,7 +79,7 @@ func TestChange(t *testing.T) {
 func gate(acc *customeraccount.Account, mut func(*customeraccount.GateInput)) customeraccount.Decision {
 	in := customeraccount.GateInput{
 		Enabled: true, Enforcement: "block", DefaultLimitPaise: 100000, BlockOnOverdue: true,
-		Account: acc, ExposurePaise: 40000, OrderTotalPaise: 50000, Today: day("2026-11-30"),
+		Account: acc, ExposurePaise: 40000, OrderTotalPaise: 50000,
 	}
 	if mut != nil {
 		mut(&in)
@@ -90,7 +90,6 @@ func gate(acc *customeraccount.Account, mut func(*customeraccount.GateInput)) cu
 func TestEvaluate(t *testing.T) {
 	t.Parallel()
 	acc := newAccount(t)
-	overdue := day("2026-11-01")
 	tests := []struct {
 		name        string
 		mut         func(*customeraccount.GateInput)
@@ -104,10 +103,10 @@ func TestEvaluate(t *testing.T) {
 		{"exactly the limit passes", func(in *customeraccount.GateInput) { in.ExposurePaise = 50000 }, nil, false, false},
 		{"limit 0 means no limit", func(in *customeraccount.GateInput) { in.DefaultLimitPaise = 0; in.ExposurePaise = 1 << 40 }, nil, false, false},
 		{"warn mode warns and does not block", func(in *customeraccount.GateInput) { in.Enforcement = "warn"; in.ExposurePaise = 60000 }, []customeraccount.Reason{customeraccount.ReasonOverLimit}, false, true},
-		{"overdue past grace", func(in *customeraccount.GateInput) { in.OldestDueOn = &overdue }, []customeraccount.Reason{customeraccount.ReasonOverdue}, true, false},
-		{"overdue inside grace", func(in *customeraccount.GateInput) { in.OldestDueOn = &overdue; in.OverdueGraceDays = 30 }, nil, false, false},
-		{"overdue ignored when the rule is off", func(in *customeraccount.GateInput) { in.OldestDueOn = &overdue; in.BlockOnOverdue = false }, nil, false, false},
-		{"both reasons", func(in *customeraccount.GateInput) { in.ExposurePaise = 60000; in.OldestDueOn = &overdue }, []customeraccount.Reason{customeraccount.ReasonOverLimit, customeraccount.ReasonOverdue}, true, false},
+		{"overdue past the cutoff", func(in *customeraccount.GateInput) { in.OverduePaise = 1 }, []customeraccount.Reason{customeraccount.ReasonOverdue}, true, false},
+		{"nothing past the cutoff (grace is in the cutoff the reader is asked for)", func(in *customeraccount.GateInput) { in.OverduePaise = 0 }, nil, false, false},
+		{"overdue ignored when the rule is off", func(in *customeraccount.GateInput) { in.OverduePaise = 1; in.BlockOnOverdue = false }, nil, false, false},
+		{"both reasons", func(in *customeraccount.GateInput) { in.ExposurePaise = 60000; in.OverduePaise = 1 }, []customeraccount.Reason{customeraccount.ReasonOverLimit, customeraccount.ReasonOverdue}, true, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -116,6 +115,53 @@ func TestEvaluate(t *testing.T) {
 			require.Equal(t, tc.wantReasons, d.Reasons)
 			require.Equal(t, tc.wantBlocked, d.Blocked)
 			require.Equal(t, tc.wantWarn, d.Warned)
+		})
+	}
+}
+
+// The overdue hold counts the customer's credit to apply (plan 2 Task 12): credit that stands to the customer covers
+// the overdue part, so the hold blocks only when what is overdue is more than that credit.
+func TestEvaluate_OverdueHeldOnlyBeyondTheCreditToApply(t *testing.T) {
+	t.Parallel()
+	acc := newAccount(t)
+	for _, tc := range []struct {
+		name        string
+		credit      int64
+		wantReasons []customeraccount.Reason
+	}{
+		{"overdue covered exactly by the credit", 5000, nil},
+		{"overdue one paisa beyond the credit", 4999, []customeraccount.Reason{customeraccount.ReasonOverdue}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := gate(acc, func(in *customeraccount.GateInput) { in.OverduePaise, in.CreditToApplyPaise = 5000, tc.credit })
+			require.Equal(t, tc.wantReasons, d.Reasons)
+			require.Equal(t, tc.wantReasons != nil, d.Blocked)
+		})
+	}
+}
+
+// The limit is judged net (plan 2 Task 12): the exposure is the open bills gross plus the unbilled orders, less the
+// credit to apply.
+func TestEvaluate_LimitIsJudgedNet(t *testing.T) {
+	t.Parallel()
+	acc := newAccount(t)
+	for _, tc := range []struct {
+		name        string
+		credit      int64
+		wantReasons []customeraccount.Reason
+	}{
+		{"90,000 owed less 30,000 credit plus a 20,000 order is the 80,000 limit", 30000, nil},
+		{"one paisa less credit is over the limit", 29999, []customeraccount.Reason{customeraccount.ReasonOverLimit}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ex := customeraccount.Exposure{ReceivablePaise: 90000, CreditToApplyPaise: tc.credit}
+			d := gate(acc, func(in *customeraccount.GateInput) {
+				in.DefaultLimitPaise, in.OrderTotalPaise, in.ExposurePaise, in.CreditToApplyPaise = 80000, 20000, ex.TotalPaise(), ex.CreditToApplyPaise
+			})
+			require.Equal(t, tc.wantReasons, d.Reasons)
+			require.Equal(t, 90000-tc.credit, d.ExposurePaise, "the decision answers the net exposure")
 		})
 	}
 }
@@ -162,13 +208,25 @@ func TestTermsOr(t *testing.T) {
 func TestState(t *testing.T) {
 	t.Parallel()
 	acc := newAccount(t)
-	overdue := day("2026-11-01")
-	in := customeraccount.GateInput{Enabled: true, Enforcement: "block", DefaultLimitPaise: 100, BlockOnOverdue: true, Account: acc, ExposurePaise: 50, Today: day("2026-11-30")}
+	in := customeraccount.GateInput{Enabled: true, Enforcement: "block", DefaultLimitPaise: 100, BlockOnOverdue: true, Account: acc, ExposurePaise: 50}
 	require.Equal(t, customeraccount.StateOK, customeraccount.StateOf(in))
 	in.ExposurePaise = 101
 	require.Equal(t, customeraccount.StateOverLimit, customeraccount.StateOf(in))
-	in.OldestDueOn = &overdue
+	in.OverduePaise = 1
 	require.Equal(t, customeraccount.StateOverdue, customeraccount.StateOf(in), "overdue ranks above over limit")
 	require.NoError(t, acc.Change(customeraccount.ChangeInput{Hold: customeraccount.HoldOn, Reason: "x", By: "m", Now: day("2026-11-30")}))
 	require.Equal(t, customeraccount.StateOnHold, customeraccount.StateOf(in))
+}
+
+func TestOverdueCutoff_IsTheBusinessDayLessTheGrace(t *testing.T) {
+	t.Parallel()
+	// 2026-06-02 20:00 UTC is already 2026-06-03 at +14h; 3 grace days give 2026-05-31.
+	now := time.Date(2026, 6, 2, 20, 0, 0, 0, time.UTC)
+	got := customeraccount.OverdueCutoff(now, 14*60, 3)
+	if got.Format("2006-01-02") != "2026-05-31" {
+		t.Fatalf("cutoff = %s, want 2026-05-31", got.Format("2006-01-02"))
+	}
+	if got := customeraccount.OverdueCutoff(now, 0, 0); got.Format("2006-01-02") != "2026-06-02" {
+		t.Fatalf("no grace cutoff = %s, want 2026-06-02", got.Format("2006-01-02"))
+	}
 }

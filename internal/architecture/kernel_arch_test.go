@@ -43,6 +43,7 @@ var kernelLeaves = map[string]string{
 	"commercepolicy":  "companysettings' published language (ADR 0070)",
 	"parcel":          "the carrier value object Orders and Dispatch agree on",
 	"textlimit":       "the one free-text length rule",
+	"fieldcheck":      "the constructor field checks (uuid, text, positive amount, calendar date); Orders and Purchase",
 	"humantext":       "the one rule for text people type that others read",
 	"lifecycle":       "the ?status= filter every inactive-not-deleted list shares",
 	"completeness":    "the gap and note published shape",

@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,7 +60,7 @@ VALUES ($1, $2, $3, $4, current_date - 30, (date_trunc('month', current_date) + 
 }
 
 // TestE2E_Orders_QuoteToInvoiceLifecycle drives the full operator path:
-// quotation create → read → approve(+order) → token-payment → confirm → pack →
+// quotation create → read → approve(+order) → token receipt → confirm → pack →
 // invoice (gapless number) → invoice read → payments list, asserting status
 // codes, wire shapes, and the money math at each hop.
 func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
@@ -126,13 +127,8 @@ func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
 		t.Fatalf("order state=%s total=%d want quotation_approved 106200", ord.State, ord.GrandTotalPaise)
 	}
 
-	// Token payment (payments.record gate) → token_paid.
-	resp = f.authedJSON(t, http.MethodPost, orderPath+"/token-payment", tok, ordersports.RecordTokenPaymentRequest{
-		Method: "upi", AmountPaise: 25000, ExternalReference: "UTR-" + uuid.NewString(),
-	})
-	if resp.status != http.StatusOK {
-		t.Fatalf("token-payment: status %d body %s", resp.status, resp.body)
-	}
+	// Token: a receipt for the order (payments.record gate); the order takes it by event → token_paid.
+	payToken(t, f, tok, strings.TrimPrefix(orderPath, "/api/v1/orders/orders/"), 25000)
 
 	// Confirm → pack → manual invoice.
 	for _, step := range []string{"/confirm", "/pack"} {
@@ -184,17 +180,16 @@ func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
 		t.Fatalf("invoice tax line %+v want 30049099 @1800 taxable %d tax %d", tl, invDto.SubtotalPaise, invDto.TaxPaise)
 	}
 
-	// Payments list shows the token receipt.
-	resp = f.authedJSON(t, http.MethodGet, orderPath+"/payments", tok, nil)
-	if resp.status != http.StatusOK {
-		t.Fatalf("list payments: status %d body %s", resp.status, resp.body)
-	}
-	var pays ordersports.ListPaymentsResponse
-	if err := json.Unmarshal(resp.body, &pays); err != nil {
-		t.Fatalf("list payments decode: %v", err)
-	}
-	if len(pays.Payments) != 1 || pays.Payments[0].Kind != "token" || pays.Payments[0].AmountPaise != 25000 {
-		t.Fatalf("payments = %+v want one token 25000", pays.Payments)
+	// The order's receipts show the token receipt, set against the invoice once its receivable opened; it is no payment.
+	orderID := strings.TrimPrefix(orderPath, "/api/v1/orders/orders/")
+	waitFor(t, "the token is applied to the invoice", func() bool {
+		r := f.authedJSON(t, http.MethodGet, receiptsPath+"?order_id="+orderID, tok, nil)
+		var l ordersports.ListReceiptsResponse
+		return r.status == http.StatusOK && json.Unmarshal(r.body, &l) == nil && len(l.Items) == 1 && l.Items[0].AmountPaise == 25000 &&
+			l.Items[0].Earmark == "applied"
+	})
+	if n := ordersPaymentCount(t, f, tok, orderPath); n != 0 {
+		t.Fatalf("payments = %d, want none (a token is a receipt)", n)
 	}
 
 	mustGet("post-invoice")

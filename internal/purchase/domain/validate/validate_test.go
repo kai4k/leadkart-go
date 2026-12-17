@@ -2,45 +2,15 @@ package validate_test
 
 import (
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
 var errAggregate = errors.New("aggregate: invalid")
-
-// A refusal matches the sentinel the caller named, or this package's own when it named none.
-func TestValidate_UUID(t *testing.T) {
-	t.Parallel()
-	require.NoError(t, validate.UUID(errAggregate, "id", "0193a1b2-0000-7000-8000-000000000001"))
-	require.NoError(t, validate.UUID(errAggregate, "id", "  0193a1b2-0000-7000-8000-000000000001 "), "outer spaces are trimmed")
-	err := validate.UUID(errAggregate, "id", "not-a-uuid")
-	require.ErrorIs(t, err, errAggregate)
-	require.ErrorContains(t, err, "id must be a uuid")
-	require.ErrorIs(t, validate.UUID(nil, "id", ""), validate.ErrInvalid, "no sentinel named: the package's own")
-}
-
-func TestValidate_Text(t *testing.T) {
-	t.Parallel()
-	got, err := validate.Text(errAggregate, "name", "  Carton Co  ", 20, false)
-	require.NoError(t, err)
-	require.Equal(t, "Carton Co", got, "the trimmed text")
-
-	_, err = validate.Text(errAggregate, "name", "   ", 20, false)
-	require.ErrorIs(t, err, errAggregate)
-	require.ErrorContains(t, err, "name required")
-	got, err = validate.Text(errAggregate, "name", "   ", 20, true)
-	require.NoError(t, err, "an optional text may be empty")
-	require.Empty(t, got)
-
-	_, err = validate.Text(errAggregate, "name", strings.Repeat("x", 21), 20, false)
-	require.ErrorIs(t, err, errAggregate)
-	_, err = validate.Text(nil, "name", "a\x00b", 20, false)
-	require.ErrorIs(t, err, validate.ErrInvalid, "a NUL is no text")
-}
 
 func TestValidate_NonNegative(t *testing.T) {
 	t.Parallel()
@@ -79,12 +49,9 @@ func TestValidate_Rate(t *testing.T) {
 	require.ErrorIs(t, validate.Rate(nil, "rate", -1), validate.ErrInvalid)
 }
 
-func TestValidate_Positive(t *testing.T) {
+// validate.ErrInvalid is the fieldcheck sentinel itself: a refusal from either package matches both names.
+func TestValidate_ErrInvalidIsTheLeafs(t *testing.T) {
 	t.Parallel()
-	require.NoError(t, validate.Positive(errAggregate, "amount", 1))
-	err := validate.Positive(errAggregate, "amount", 0)
-	require.ErrorIs(t, err, errAggregate)
-	require.ErrorContains(t, err, "amount must be > 0 (got 0)")
-	require.ErrorIs(t, validate.Positive(errAggregate, "amount", -5), errAggregate)
-	require.ErrorIs(t, validate.Positive(nil, "amount", 0), validate.ErrInvalid)
+	require.ErrorIs(t, validate.NonNegative(nil, "paise", -1), fieldcheck.ErrInvalid)
+	require.ErrorIs(t, fieldcheck.Positive(nil, "amount", 0), validate.ErrInvalid)
 }

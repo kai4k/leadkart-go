@@ -14,7 +14,7 @@ import (
 const getPaymentByID = `-- name: GetPaymentByID :one
 SELECT id, tenant_id, order_id, kind, method, amount_paise,
        external_reference, notes, received_at, recorded_at, recorded_by_membership_id, cheque_id, cheque_presentation,
-       opening_receivable_id
+       customer_lead_id
 FROM   orders.payments
 WHERE  id = $1
 `
@@ -36,27 +36,27 @@ func (q *Queries) GetPaymentByID(ctx context.Context, id pgtype.UUID) (OrdersPay
 		&i.RecordedByMembershipID,
 		&i.ChequeID,
 		&i.ChequePresentation,
-		&i.OpeningReceivableID,
+		&i.CustomerLeadID,
 	)
 	return i, err
 }
 
-const insertPayment = `-- name: InsertPayment :exec
+const insertPayment = `-- name: InsertPayment :execrows
 
 INSERT INTO orders.payments (
-    id, tenant_id, order_id, opening_receivable_id, kind, method, amount_paise,
-    external_reference, notes, received_at, recorded_at, recorded_by_membership_id, cheque_id, cheque_presentation
-) VALUES (
-    $1, $2, $3, $4, $5, $6, $7,
-    $8, $9, $10, $11, $12, $13, $14
+    id, tenant_id, order_id, kind, method, amount_paise,
+    external_reference, notes, received_at, recorded_at, recorded_by_membership_id, cheque_id, cheque_presentation,
+    customer_lead_id
 )
+SELECT $1, o.tenant_id, o.id, $2, $3, $4,
+       $5, $6, $7, $8, $9, $10, $11,
+       o.customer_lead_id
+FROM   orders.orders o
+WHERE  o.tenant_id = $12 AND o.id = $13
 `
 
 type InsertPaymentParams struct {
 	ID                     pgtype.UUID
-	TenantID               pgtype.UUID
-	OrderID                pgtype.UUID
-	OpeningReceivableID    pgtype.UUID
 	Kind                   string
 	Method                 string
 	AmountPaise            int64
@@ -67,17 +67,18 @@ type InsertPaymentParams struct {
 	RecordedByMembershipID pgtype.UUID
 	ChequeID               pgtype.UUID
 	ChequePresentation     *int32
+	TenantID               pgtype.UUID
+	OrderID                pgtype.UUID
 }
 
 // Orders module — Payment queries (BRD §6.4). Append-only. Tenant scoping
-// via RLS. A payment is against an order or an opening receivable, exactly one
-// (orders_payments_one_target_check).
-func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) error {
-	_, err := q.db.Exec(ctx, insertPayment,
+// via RLS.
+// customer_lead_id is the order's customer (migration 20261217010015), read from the order row in the same statement:
+// an order's customer never changes. A plain read of the order: it takes no lock beyond the foreign key's KEY SHARE.
+// An unknown order selects no row, so nothing is written and the repository answers order.ErrNotFound (0 rows).
+func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertPayment,
 		arg.ID,
-		arg.TenantID,
-		arg.OrderID,
-		arg.OpeningReceivableID,
 		arg.Kind,
 		arg.Method,
 		arg.AmountPaise,
@@ -88,65 +89,19 @@ func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) er
 		arg.RecordedByMembershipID,
 		arg.ChequeID,
 		arg.ChequePresentation,
+		arg.TenantID,
+		arg.OrderID,
 	)
-	return err
-}
-
-const listPaymentsByOpeningReceivable = `-- name: ListPaymentsByOpeningReceivable :many
-SELECT id, tenant_id, order_id, kind, method, amount_paise,
-       external_reference, notes, received_at, recorded_at, recorded_by_membership_id, cheque_id, cheque_presentation,
-       opening_receivable_id
-FROM   orders.payments
-WHERE  tenant_id             = $1
-AND    opening_receivable_id = $2
-ORDER  BY received_at, id
-`
-
-type ListPaymentsByOpeningReceivableParams struct {
-	TenantID            pgtype.UUID
-	OpeningReceivableID pgtype.UUID
-}
-
-// An opening's receipts in receipt order (idx_orders_payments_tenant_opening_received).
-func (q *Queries) ListPaymentsByOpeningReceivable(ctx context.Context, arg ListPaymentsByOpeningReceivableParams) ([]OrdersPayment, error) {
-	rows, err := q.db.Query(ctx, listPaymentsByOpeningReceivable, arg.TenantID, arg.OpeningReceivableID)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	defer rows.Close()
-	var items []OrdersPayment
-	for rows.Next() {
-		var i OrdersPayment
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.OrderID,
-			&i.Kind,
-			&i.Method,
-			&i.AmountPaise,
-			&i.ExternalReference,
-			&i.Notes,
-			&i.ReceivedAt,
-			&i.RecordedAt,
-			&i.RecordedByMembershipID,
-			&i.ChequeID,
-			&i.ChequePresentation,
-			&i.OpeningReceivableID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+	return result.RowsAffected(), nil
 }
 
 const listPaymentsByOrder = `-- name: ListPaymentsByOrder :many
 SELECT id, tenant_id, order_id, kind, method, amount_paise,
        external_reference, notes, received_at, recorded_at, recorded_by_membership_id, cheque_id, cheque_presentation,
-       opening_receivable_id
+       customer_lead_id
 FROM   orders.payments
 WHERE  order_id = $1
 ORDER  BY received_at, id
@@ -175,7 +130,7 @@ func (q *Queries) ListPaymentsByOrder(ctx context.Context, orderID pgtype.UUID) 
 			&i.RecordedByMembershipID,
 			&i.ChequeID,
 			&i.ChequePresentation,
-			&i.OpeningReceivableID,
+			&i.CustomerLeadID,
 		); err != nil {
 			return nil, err
 		}

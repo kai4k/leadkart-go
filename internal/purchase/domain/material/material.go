@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
@@ -106,13 +107,13 @@ func NameKey(name string) string { return strings.ToLower(strings.Join(strings.F
 
 func normalise(d Details) (Details, error) {
 	var err error
-	if d.Name, err = validate.Text(ErrInvalid, "name", d.Name, MaxNameChars, false); err != nil {
+	if d.Name, err = fieldcheck.Text(ErrInvalid, "name", d.Name, MaxNameChars, false); err != nil {
 		return d, err
 	}
-	if d.Unit, err = validate.Text(ErrInvalid, "unit", d.Unit, MaxUnitChars, false); err != nil {
+	if d.Unit, err = fieldcheck.Text(ErrInvalid, "unit", d.Unit, MaxUnitChars, false); err != nil {
 		return d, err
 	}
-	if d.HSN, err = validate.Text(ErrInvalid, "hsn", d.HSN, MaxHSNChars, true); err != nil {
+	if d.HSN, err = fieldcheck.Text(ErrInvalid, "hsn", d.HSN, MaxHSNChars, true); err != nil {
 		return d, err
 	}
 	if !commercepolicy.IsGSTSlab(d.GSTRateBps) {
@@ -126,13 +127,13 @@ func normalise(d Details) (Details, error) {
 
 // New constructs an active material with nothing on hand.
 func New(in NewInput) (*Material, error) {
-	if err := validate.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
 		return nil, err
 	}
 	d, err := normalise(in.Details)
@@ -209,7 +210,7 @@ func (m *Material) apply(kind MovementKind, qty int64, reference string, actor m
 	if m.onHand+qty < 0 {
 		return fmt.Errorf("%w: %d on hand, %d asked", ErrInsufficientStock, m.onHand, -qty)
 	}
-	ref, err := validate.Text(ErrInvalid, "reference", reference, 200, true)
+	ref, err := fieldcheck.Text(ErrInvalid, "reference", reference, 200, true)
 	if err != nil {
 		return err
 	}

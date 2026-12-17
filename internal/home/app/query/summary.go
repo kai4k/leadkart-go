@@ -429,7 +429,7 @@ func (h SummaryHandler) gather(ctx context.Context, q Query, r homefacts.LeadRes
 	}
 	if n.payments > 0 {
 		group.Go(func() error {
-			v, err := h.orders.RecentPayments(gctx, q.TenantID, r, n.payments)
+			v, err := h.orders.RecentPayments(gctx, q.TenantID, r, n.payments, clk.policy.OffsetMinutes)
 			payments = v
 			return wrap("recent payments", err)
 		})

@@ -1,15 +1,14 @@
 // Package payment owns the [Payment] aggregate: the immutable receipt for a
-// single payment event against an order or an opening receivable (BRD §6.4, ADR 0063;
-// workbook importer ruling 17: an opening receivable takes receipts and refunds, never a cheque's
-// clearance).
+// single payment event against an order (BRD §6.4, ADR 0063). Money for an opening receivable is a
+// receipt applied to it (apply credit), never a payment.
 //
-// Kinds (see [Kind]): "token" (upfront deposit, BRD §6.4 step 4), "full"
-// (balance at completion, step 10), "refund" (returned post-cancellation,
-// linked to a [creditnote.CreditNote] for the audit chain).
+// Kinds (see [Kind]): "full" (a cleared cheque line, written by the clearance), "cheque_return" (that line taken back
+// by the bank), "refund" (money paid back on the order) and "transfer_out" (the cancel settlement's). Money received by
+// hand is a receipt (orders.receipts), never a payment (apply credit plan 2 Task 13).
 //
 // Invariants:
 //   - Append-only. Each payment is its own row; Order.paid_amount is the
-//     derived sum of token + full minus refunds.
+//     derived sum of full payments less refunds, cheque returns and transfers out.
 //   - Idempotency via the (tenant_id, external_reference) partial unique index
 //     when ExternalReference is set — guards against double-recording the same
 //     real-world payment (e.g. retried webhook). Empty ExternalReference
@@ -25,7 +24,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
@@ -57,9 +55,7 @@ type Kind string
 
 // Closed catalogue.
 const (
-	// KindToken — upfront deposit (typically 10-30% of grand_total).
-	KindToken Kind = "token"
-	// KindFull — balance payment at completion.
+	// KindFull — a cleared cheque line: written only by the cheque's clearance, with its cheque.
 	KindFull Kind = "full"
 	// KindRefund — refund post-cancellation. AmountPaise is positive; the sign
 	// in the derived paid_amount is applied at query time.
@@ -67,6 +63,9 @@ const (
 	// KindChequeReturn — a cleared cheque that came back late (the bank's return memo after
 	// clearance). Written by the cheque bounce, never recorded by hand; it counts negative, like a refund.
 	KindChequeReturn Kind = "cheque_return"
+	// KindTransferOut — an order's money moved to the customer's account when the order is cancelled (ruling Q3): method
+	// order_transfer, never on a cheque. Counts negative; built only by [NewTransferOut].
+	KindTransferOut Kind = "transfer_out"
 )
 
 // String returns the wire form.
@@ -75,14 +74,16 @@ func (k Kind) String() string { return string(k) }
 // IsValid reports whether k is a known catalogue entry.
 func (k Kind) IsValid() bool {
 	switch k {
-	case KindToken, KindFull, KindRefund, KindChequeReturn:
+	case KindFull, KindRefund, KindChequeReturn, KindTransferOut:
 		return true
 	}
 	return false
 }
 
 // IsNegative reports whether the kind takes money out of what an order has received.
-func (k Kind) IsNegative() bool { return k == KindRefund || k == KindChequeReturn }
+func (k Kind) IsNegative() bool {
+	return k == KindRefund || k == KindChequeReturn || k == KindTransferOut
+}
 
 // NetPaise is what payments add up to for an order: receipts less refunds and cheque returns (the
 // receivables projection's `net`, in Go).
@@ -111,6 +112,9 @@ const (
 	MethodCheque      Method = "cheque"
 	MethodCash        Method = "cash"
 	MethodCardOffline Method = "card_offline"
+	// MethodOrderTransfer — money moved from a cancelled order onto the customer's account; written only by the
+	// cancel settlement ([NewTransferOut] and the receipt of [receipt.NewTransfer]).
+	MethodOrderTransfer Method = "order_transfer"
 )
 
 // String returns the wire form.
@@ -119,7 +123,7 @@ func (m Method) String() string { return string(m) }
 // IsValid reports whether m is a known catalogue entry.
 func (m Method) IsValid() bool {
 	switch m {
-	case MethodUPI, MethodNEFT, MethodRTGS, MethodIMPS, MethodCheque, MethodCash, MethodCardOffline:
+	case MethodUPI, MethodNEFT, MethodRTGS, MethodIMPS, MethodCheque, MethodCash, MethodCardOffline, MethodOrderTransfer:
 		return true
 	}
 	return false
@@ -130,7 +134,6 @@ type Payment struct {
 	id                   ID
 	tenantID             tenant.ID
 	orderID              order.ID
-	openingReceivableID  openingreceivable.ID
 	kind                 Kind
 	method               Method
 	amountPaise          int64
@@ -145,12 +148,9 @@ type Payment struct {
 
 // NewInput is the ctor input.
 type NewInput struct {
-	ID       ID
-	TenantID tenant.ID
-	OrderID  order.ID
-	// OpeningReceivableID is the opening receivable the receipt pays instead of an order: exactly one of
-	// OrderID and OpeningReceivableID is set.
-	OpeningReceivableID  openingreceivable.ID
+	ID                   ID
+	TenantID             tenant.ID
+	OrderID              order.ID
 	Kind                 Kind
 	Method               Method
 	AmountPaise          int64
@@ -166,16 +166,33 @@ type NewInput struct {
 	ChequePresentation int
 }
 
-// New constructs a Payment.
+// New constructs a Payment. A transfer out and the method order_transfer are the cancel settlement's alone
+// ([NewTransferOut]): New refuses both.
 func New(in NewInput) (*Payment, error) {
+	if in.Kind == KindTransferOut || in.Method == MethodOrderTransfer {
+		return nil, fmt.Errorf("%w: a transfer out is built by NewTransferOut only", ErrInvalid)
+	}
+	return build(in)
+}
+
+// NewTransferOut constructs the payment that moves an order's money onto the customer's account when the order is
+// cancelled (ruling Q3): kind transfer_out, method order_transfer, no external reference and no cheque. Kind and
+// Method of in are ignored. The only way to build that kind.
+func NewTransferOut(in NewInput) (*Payment, error) {
+	in.Kind, in.Method = KindTransferOut, MethodOrderTransfer
+	in.ExternalReference, in.ChequeID, in.ChequePresentation = "", "", 0
+	return build(in)
+}
+
+func build(in NewInput) (*Payment, error) {
 	if in.ID.IsZero() {
 		return nil, fmt.Errorf("%w: id required", ErrInvalid)
 	}
 	if in.TenantID == "" {
 		return nil, fmt.Errorf("%w: tenant_id required", ErrInvalid)
 	}
-	if err := checkTarget(in); err != nil {
-		return nil, err
+	if in.OrderID == "" {
+		return nil, fmt.Errorf("%w: order_id required", ErrInvalid)
 	}
 	if !in.Kind.IsValid() {
 		return nil, fmt.Errorf("%w: kind %q not in catalogue", ErrInvalid, in.Kind)
@@ -185,6 +202,10 @@ func New(in NewInput) (*Payment, error) {
 	}
 	if in.Method == MethodCheque && in.ChequeID == "" && !in.Kind.IsNegative() {
 		return nil, ErrChequeUseRegister
+	}
+	if (in.Kind == KindFull || in.Kind == KindChequeReturn) && in.ChequeID == "" {
+		// money received by hand is a receipt; a full payment or a cheque return is a cheque's alone
+		return nil, fmt.Errorf("%w: a %s payment is written by a cheque's clearance or bounce only", ErrInvalid, in.Kind)
 	}
 	if in.AmountPaise <= 0 {
 		return nil, fmt.Errorf("%w: amount_paise must be positive (got %d)", ErrInvalid, in.AmountPaise)
@@ -215,7 +236,6 @@ func New(in NewInput) (*Payment, error) {
 		id:                   in.ID,
 		tenantID:             in.TenantID,
 		orderID:              in.OrderID,
-		openingReceivableID:  in.OpeningReceivableID,
 		kind:                 in.Kind,
 		method:               in.Method,
 		amountPaise:          in.AmountPaise,
@@ -234,7 +254,6 @@ type Snapshot struct {
 	ID                   ID
 	TenantID             tenant.ID
 	OrderID              order.ID
-	OpeningReceivableID  openingreceivable.ID
 	Kind                 Kind
 	Method               Method
 	AmountPaise          int64
@@ -253,7 +272,6 @@ func UnmarshalFromDB(s Snapshot) *Payment {
 		id:                   s.ID,
 		tenantID:             s.TenantID,
 		orderID:              s.OrderID,
-		openingReceivableID:  s.OpeningReceivableID,
 		kind:                 s.Kind,
 		method:               s.Method,
 		amountPaise:          s.AmountPaise,
@@ -281,11 +299,8 @@ func (p *Payment) ID() ID { return p.id }
 // TenantID returns the owning tenant.
 func (p *Payment) TenantID() tenant.ID { return p.tenantID }
 
-// OrderID returns the linked order ("" for a receipt against an opening receivable).
+// OrderID returns the linked order.
 func (p *Payment) OrderID() order.ID { return p.orderID }
-
-// OpeningReceivableID returns the opening receivable the receipt pays ("" for an order's payment).
-func (p *Payment) OpeningReceivableID() openingreceivable.ID { return p.openingReceivableID }
 
 // Kind returns the payment class.
 func (p *Payment) Kind() Kind { return p.kind }
@@ -311,20 +326,3 @@ func (p *Payment) RecordedAt() time.Time { return p.recordedAt }
 
 // RecordedByMembership returns the operator.
 func (p *Payment) RecordedByMembership() membership.ID { return p.recordedByMembership }
-
-// checkTarget refuses a payment that names no target or both: it pays an order, or an opening
-// receivable. A payment of an opening is a receipt (full) or a refund, never a token, a cheque return
-// or a cheque's clearance (ruling 17: openings take payments, not cheque allocations).
-func checkTarget(in NewInput) error {
-	switch {
-	case (in.OrderID == "") == (in.OpeningReceivableID == ""):
-		return fmt.Errorf("%w: exactly one of order_id and opening_receivable_id", ErrInvalid)
-	case in.OpeningReceivableID == "":
-		return nil
-	case in.Kind != KindFull && in.Kind != KindRefund:
-		return fmt.Errorf("%w: an opening receivable takes a full payment or a refund, not %q", ErrInvalid, in.Kind)
-	case in.ChequeID != "":
-		return fmt.Errorf("%w: an opening receivable takes no cheque clearance", ErrInvalid)
-	}
-	return nil
-}

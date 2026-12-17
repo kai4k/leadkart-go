@@ -27,7 +27,6 @@ import (
 
 	"github.com/ThreeDotsLabs/watermill"
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -39,7 +38,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	dispatchcommand "github.com/leadkart/leadkart-go/internal/dispatch/app/command"
-	dispatchquery "github.com/leadkart/leadkart-go/internal/dispatch/app/query"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
 	dispatchsubscribers "github.com/leadkart/leadkart-go/internal/dispatch/ports/subscribers"
@@ -51,7 +49,12 @@ import (
 	inventorysubscribers "github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 	orderssubscribers "github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
@@ -109,13 +112,18 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	movements := inventoryadapters.NewStockMovementRepository(pool, tx)
 	policy := inventoryadapters.NewPolicyReplicaRepository(pool, tx)
 	newMID := func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) }
+	inventoryRequests := inventoryadapters.NewStockRequestRepository(pool, tx)
+	inventoryOutbox := inventoryadapters.NewOutboxEnqueuer()
 	reserve := inventorysubscribers.NewReserveStockSubscriber(
-		inventorycommand.NewReserveOrderStockHandler(tx, batches, movements, movements, inventoryadapters.NewOutboxEnqueuer(), policy, time.Now, newMID), log)
+		inventorycommand.NewReserveOrderStockHandler(tx, batches, movements, movements, inventoryRequests, inventoryOutbox, policy, time.Now, newMID), log)
 
-	// Dispatch: a consignment note slot per packed order.
+	// Dispatch: a consignment note slot per packed order (refreshed by a newer pack; withdrawn when the order goes back to
+	// quotation, apply credit plan 2 T8).
 	dispatchRepo := dispatchadapters.NewConsignmentNoteRepository(pool, tx)
+	dispatchReopens, dispatchLock := dispatchadapters.NewOrderReopenRepository(pool), dispatchadapters.NewOrderNotesLocker(pool)
+	dispatchCancellations := dispatchadapters.NewOrderCancellationRepository(pool)
 	dispatchPacked := dispatchsubscribers.NewOrderPackedIngestor(
-		dispatchcommand.NewCreateConsignmentNoteHandler(tx, dispatchRepo, time.Now,
+		dispatchcommand.NewCreateConsignmentNoteHandler(tx, dispatchRepo, dispatchLock, dispatchReopens, dispatchCancellations, time.Now,
 			func() consignmentnote.ID { return consignmentnote.ID(ids.NewV7().String()) }))
 
 	// Orders: auto-invoice on pack, dispatched on the consignment note.
@@ -125,21 +133,20 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	invoiceOrder := orderscommand.NewInvoiceOrderHandler(tx, orderRepo, ordersadapters.NewInvoiceRepository(pool, tx),
 		ordersadapters.NewInvoiceNumberAllocator(pool), orderscommand.InvoiceOrderDeps{
 			Stock: stockGuard, HeldGaps: bridges.HeldStockInvoiceGap{Held: inventoryquery.NewOrderHoldInvoiceGapHandler(movements)},
-			Parties: bridges.NewSupplyStates(tx), Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx),
+			Parties: bridges.NewSupplyStates(tx), Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx), Events: ordersadapters.NewOutboxEnqueuer(),
 		}, time.Now, func() invoice.ID { return invoice.ID(ids.NewV7().String()) })
 	attach := orderscommand.NewAttachConsignmentHandler(orderRepo)
 
 	release := inventorysubscribers.NewReleaseStockSubscriber(
-		inventorycommand.NewReleaseOrderStockHandler(tx, batches, movements, movements, time.Now, newMID), log)
+		inventorycommand.NewReleaseOrderStockHandler(tx, batches, movements, movements, time.Now, newMID),
+		inventorycommand.NewReleaseReopenedOrderStockHandler(tx, inventoryRequests, batches, movements, movements, inventoryOutbox, time.Now, newMID), log)
 	dispatchCancelled := dispatchsubscribers.NewOrderCancelledSubscriber(
-		dispatchquery.NewGetConsignmentNoteByOrderHandler(dispatchRepo), dispatchcommand.NewCancelForOrderHandler(dispatchRepo, time.Now), log)
+		dispatchcommand.NewCancelForOrderHandler(tx, dispatchRepo, dispatchLock, dispatchCancellations, time.Now), log)
 	dispatchOutcome := dispatchsubscribers.NewDispatchOutcomeSubscriber(
-		dispatchcommand.NewCompleteDispatchHandler(dispatchRepo, time.Now), dispatchcommand.NewFailDispatchHandler(dispatchRepo, time.Now))
+		dispatchcommand.NewCompleteDispatchHandler(dispatchRepo, time.Now), dispatchcommand.NewFailDispatchHandler(tx, dispatchRepo, dispatchLock, dispatchReopens, time.Now))
 
 	// The dispatch saga (design X4E §2): Orders decides against its ledger, Inventory ships the hold against the
 	// confirmed items, and the answers settle the order and the note. Built the way cmd/worker builds them.
-	inventoryRequests := inventoryadapters.NewStockRequestRepository(pool, tx)
-	inventoryOutbox := inventoryadapters.NewOutboxEnqueuer()
 	shipBatches, shipLedger := batch.Repository(batches), inventorycommand.ReservationLedger(movements)
 	if opts.shipBatches != nil {
 		shipBatches = opts.shipBatches(shipBatches)
@@ -156,14 +163,57 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 		orderscommand.NewConfirmDispatchHandler(tx, orderRepo, dispatchRequests, dispatchOutbox, time.Now),
 		orderscommand.NewReverseDispatchHandler(tx, orderRepo, dispatchRequests, dispatchOutbox, time.Now))
 
+	// The cheque token: a cleared cheque line is the order's token, taken (and given back) in the order's own transaction.
+	payments := ordersadapters.NewPaymentRepository(pool, tx)
+	chequeToken := orderssubscribers.NewChequeTokenSubscriber(
+		orderscommand.NewTakeChequeTokenHandler(tx, orderRepo, payments, time.Now),
+		orderscommand.NewReturnChequeTokenHandler(tx, orderRepo, payments, time.Now))
+
 	var handlers []cqrs.EventHandler
 	handlers = append(handlers, inventorysubscribers.Handlers(reserve, release, nil, nil, shipStarted, nil, nil)...)
 	handlers = append(handlers, dispatchsubscribers.Handlers(dispatchPacked, dispatchCancelled)...)
 	handlers = append(handlers, dispatchsubscribers.DispatchOutcomeHandlers(dispatchOutcome)...)
+	handlers = append(handlers, dispatchsubscribers.OrderReopenedHandlers(dispatchsubscribers.NewOrderReopenedSubscriber(
+		dispatchcommand.NewWithdrawForReopenHandler(tx, dispatchRepo, dispatchLock, dispatchReopens)))...)
+	// An order sent back to quotation waits for Inventory's release of its stock (apply credit plan 2 T8).
+	handlers = append(handlers, orderssubscribers.StockReleasedHandlers(orderssubscribers.NewStockReleasedSubscriber(orderscommand.NewStockReleasedHandler(orderRepo)))...)
 	handlers = append(handlers, orderssubscribers.DispatchSagaHandlers(ordersSaga)...)
+	handlers = append(handlers, orderssubscribers.ChequeTokenHandlers(chequeToken)...)
+	// The invoice's money step: an issued invoice opens its receivable under the customer's money lock (apply credit plan 2
+	// T3) and the order's held token is applied to it (T7). The token saga (T7): a receipt recorded for an order reaches the
+	// order, and the money side holds or releases it on the answer.
+	accounts, receipts := ordersadapters.NewCustomerAccountRepository(pool, tx), ordersadapters.NewReceiptRepository(pool, tx)
+	tokens := orderscommand.TokenMoney{
+		Receipts: receipts, Applications: ordersadapters.NewCreditApplicationRepository(pool, tx), Balances: ordersadapters.NewCreditBalances(pool, tx),
+		Invoices: ordersadapters.NewInvoiceRepository(pool, tx), Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx), Now: time.Now,
+		NewApplicationID: func() creditapplication.ID { return creditapplication.ID(ids.NewV7().String()) },
+	}
+	handlers = append(handlers, orderssubscribers.InvoiceReceivableHandlers(orderssubscribers.NewInvoiceReceivableSubscriber(
+		orderscommand.NewOpenInvoiceReceivableHandler(tx, accounts, ordersadapters.NewReceivableStore(pool, tx), tokens)))...)
+	handlers = append(handlers, orderssubscribers.TokenSagaHandlers(orderssubscribers.NewTokenSagaSubscriber(
+		orderscommand.NewAcceptTokenReceiptHandler(tx, orderRepo, receipts, ordersadapters.NewTokenAnswerRepository(pool, tx), ordersadapters.NewOutboxEnqueuer(), time.Now),
+		orderscommand.NewHoldEarmarkHandler(tx, accounts, tokens),
+		orderscommand.NewReleaseEarmarkHandler(tx, accounts, orderRepo, receipts, time.Now)))...)
+	// A token receipt cancelled: the order applies the person's choice and records how it ended (T9).
+	handlers = append(handlers, orderssubscribers.ReceiptCancelledHandlers(orderssubscribers.NewReceiptCancelledSubscriber(
+		orderscommand.NewApplyReceiptCancelHandler(tx, orderRepo, ordersadapters.NewReceiptOrderEffectRepository(pool, tx), accounts,
+			ordersadapters.NewOrderMoney(pool, tx), time.Now, func() string { return ids.NewV7().String() })))...)
+	// A cancelled order's money: the cancel's settlement under the customer's money lock (T10), built as cmd/worker builds it.
+	settle := orderscommand.NewSettleOrderCancellationHandler(tx, accounts, orderscommand.SettleOrderCancellationDeps{
+		Orders: orderRepo, Settlements: ordersadapters.NewCancelSettlementRepository(pool, tx), Receipts: receipts, Payments: payments,
+		Refunds: ordersadapters.NewAdvanceRefundRepository(pool, tx), Numbers: ordersadapters.NewDocumentNumberAllocator(pool),
+		OnOrder: ordersadapters.NewOrderMoney(pool, tx), Receivables: ordersadapters.NewReceivableStore(pool, tx),
+		Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx),
+		Notes: orderscommand.MintCreditNoteDeps{CreditNotes: ordersadapters.NewCreditNoteRepository(pool, tx), Invoices: ordersadapters.NewInvoiceRepository(pool, tx),
+			Allocator: ordersadapters.NewInvoiceNumberAllocator(pool), Now: time.Now,
+			NewCreditNoteID: func() creditnote.ID { return creditnote.ID(ids.NewV7().String()) }},
+		NewPaymentID: func() payment.ID { return payment.ID(ids.NewV7().String()) },
+		NewReceiptID: func() receipt.ID { return receipt.ID(ids.NewV7().String()) },
+		NewRefundID:  func() advancerefund.ID { return advancerefund.ID(ids.NewV7().String()) },
+	}, time.Now)
 	handlers = append(handlers, orderssubscribers.Handlers(
 		orderssubscribers.NewAutoInvoiceSubscriber(invoiceOrder),
-		orderssubscribers.NewConsignmentCreatedSubscriber(attach, log), nil, nil, nil, nil)...)
+		orderssubscribers.NewConsignmentCreatedSubscriber(attach, log), nil, orderssubscribers.NewCancelCompensationSubscriber(settle), nil, nil)...)
 	if opts.keep != nil {
 		kept := handlers[:0]
 		for _, h := range handlers {
@@ -174,6 +224,13 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 		handlers = kept
 	}
 	handlers = append(handlers, opts.extra...)
+	for _, h := range handlers {
+		if h.HandlerName() == orderssubscribers.HandlerAcceptTokenReceipt {
+			// a stack that carries the token saga: payToken starts no second one on the pool
+			tokenSagaPools.Store(pool, true)
+			t.Cleanup(func() { tokenSagaPools.Delete(pool) })
+		}
+	}
 	// The replayer is built from the handlers as registered, before a test wraps any.
 	replayer := messaging.NewDeadLetterReplayer(pool, log, messaging.ReplaySafeHandlerNames(handlers))
 	if opts.wrap != nil {
@@ -222,11 +279,7 @@ func confirmedOrderOn(t *testing.T, f e2eFixture, tok, productID, sku string) (o
 	}
 	orderID, _ = invObj(t, ap.body)["order_id"].(string)
 	orderPath = "/api/v1/orders/orders/" + orderID
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/token-payment", tok, ordersports.RecordTokenPaymentRequest{
-		Method: "upi", AmountPaise: 25000, ExternalReference: "UTR-" + uuid.NewString(),
-	}); r.status != http.StatusOK {
-		t.Fatalf("token payment: %d %s", r.status, r.body)
-	}
+	payToken(t, f, tok, orderID, 25000)
 	if r := f.authedJSON(t, http.MethodPost, orderPath+"/confirm", tok, nil); r.status != http.StatusOK {
 		t.Fatalf("confirm: %d %s", r.status, r.body)
 	}
@@ -313,7 +366,7 @@ func TestE2E_Orders_AnOrderHoldingExpiredStockCannotBePackedInvoicedOrDispatched
 	dispatchRefusedWith(t, f, tok, noteID, "BDX-1", "order_not_invoiced")
 
 	// The order is not stuck: it can still be cancelled.
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "stock expired"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "stock expired", Money: "keep_as_advance"}); r.status != http.StatusOK {
 		t.Fatalf("cancel: %d %s", r.status, r.body)
 	}
 }
@@ -394,7 +447,7 @@ func TestE2E_Orders_AnInvoiceEventArrivingAfterTheExpiryIssuesNoInvoice(t *testi
 		return tx.QueryRow(t.Context(), `SELECT id::text FROM dispatch.consignment_notes WHERE order_id = $1`, orderID).Scan(&noteID)
 	})
 	dispatchRefusedWith(t, f, tok, noteID, "BDX-1", "order_not_invoiced")
-	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "stock expired"}); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "stock expired", Money: "keep_as_advance"}); r.status != http.StatusOK {
 		t.Fatalf("cancel: %d %s", r.status, r.body)
 	}
 }

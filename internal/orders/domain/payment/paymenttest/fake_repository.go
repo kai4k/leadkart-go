@@ -8,7 +8,6 @@ import (
 	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 )
@@ -68,22 +67,6 @@ func (r *FakeRepository) ListByOrder(
 			a.ReceivedAt().Compare(b.ReceivedAt()), // received_at ASC
 			cmp.Compare(a.ID(), b.ID()),            // id ASC tiebreaker
 		)
-	})
-	return out, nil
-}
-
-// ListByOpeningReceivable satisfies [payment.Repository], in receipt order.
-func (r *FakeRepository) ListByOpeningReceivable(
-	_ context.Context, tenantID tenant.ID, id openingreceivable.ID,
-) ([]*payment.Payment, error) {
-	out := make([]*payment.Payment, 0)
-	for _, p := range r.Store {
-		if p.TenantID() == tenantID && p.OpeningReceivableID() == id {
-			out = append(out, p)
-		}
-	}
-	slices.SortFunc(out, func(a, b *payment.Payment) int {
-		return cmp.Or(a.ReceivedAt().Compare(b.ReceivedAt()), cmp.Compare(a.ID(), b.ID()))
 	})
 	return out, nil
 }

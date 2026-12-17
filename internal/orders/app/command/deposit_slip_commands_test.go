@@ -43,9 +43,9 @@ func newSlipRig(t *testing.T) *slipRig {
 	r := &slipRig{chequeRig: rig, slips: rig.slips, bank: uuid.NewString(), closedBank: uuid.NewString()}
 	clock := func() time.Time { return r.today.Add(6 * time.Hour) }
 	banks := fakeBanks{r.bank: {Label: "HDFC current, HDFC Bank, ****5678", Active: true}, r.closedBank: {Label: "Old account", Active: false}}
-	r.create = command.NewCreateDepositSlipHandler(fakeUoW{}, r.slips, r.cheques, banks, documentnumbertest.NewFakeAllocator(), clock, func() depositslip.ID { return depositslip.ID(uuid.NewString()) })
-	r.set = command.NewSetDepositSlipChequesHandler(fakeUoW{}, r.slips, r.cheques, clock)
-	r.depositAll = command.NewDepositSlipHandler(fakeUoW{}, r.slips, r.cheques, terms30(), clock)
+	r.create = command.NewCreateDepositSlipHandler(fakeUoW{}, &fakeMoneyLock{}, r.slips, r.cheques, banks, documentnumbertest.NewFakeAllocator(), clock, func() depositslip.ID { return depositslip.ID(uuid.NewString()) })
+	r.set = command.NewSetDepositSlipChequesHandler(fakeUoW{}, &fakeMoneyLock{}, r.slips, r.cheques, clock)
+	r.depositAll = command.NewDepositSlipHandler(fakeUoW{}, &fakeMoneyLock{}, r.slips, r.cheques, terms30(), clock)
 	r.clearAll = command.NewClearDepositSlipHandler(fakeUoW{}, r.slips, r.clear)
 	return r
 }
@@ -129,7 +129,7 @@ func TestDepositSlip_ACheckOnADraftIsNotDepositedOrHandedBackAlone(t *testing.T)
 	var onSlip *command.ChequeOnOpenSlipError
 	require.ErrorAs(t, err, &onSlip)
 	require.Equal(t, "DS-0001", onSlip.SlipNumber)
-	handBack := command.NewReturnChequeHandler(fakeUoW{}, r.cheques, r.slips, terms30(), r.clock())
+	handBack := command.NewReturnChequeHandler(fakeUoW{}, &fakeMoneyLock{}, r.cheques, r.slips, terms30(), r.clock())
 	require.ErrorIs(t, handBack.Handle(t.Context(), command.ReturnChequeCommand{TenantID: r.tid, ChequeID: a, Reason: "paid by UPI"}), depositslip.ErrChequeOnOpenSlip)
 	got, _ := r.cheques.GetByID(t.Context(), r.tid, a)
 	require.Equal(t, cheque.StateInHand, got.State())

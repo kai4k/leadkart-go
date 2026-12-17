@@ -5708,7 +5708,7 @@ paths:
         - name: status
           in: query
           required: false
-          schema: { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed] }
+          schema: { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed, withdrawn] }
           description: "List only (with `order_id`: 400 `invalid_filter`). Any other value is 400 `invalid_status_filter`."
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
@@ -5775,7 +5775,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`dispatch_in_progress` — the note is `dispatching` for another docket (or a person is moving it by hand while the saga runs); wait for the outcome. `invalid_status_transition` — the note is `in_transit`, `delivered` or `failed`. The refusals of the order and the goods (`order_not_invoiced`, `order_not_dispatchable`, `order_stock_not_held`, `order_stock_mismatch`, `order_stock_expired`) are no longer answers of this call: they arrive as `dispatch_failure.code` on a `dispatch_failed` note, and nothing moved (the order is back in `invoiced`)."
+          description: "`dispatch_in_progress` — the note is `dispatching` for another docket (or a person is moving it by hand while the saga runs); wait for the outcome. `invalid_status_transition` — the note is `in_transit`, `delivered`, `failed` or `withdrawn` (its order went back to quotation; the next pack makes it `pending`). The refusals of the order and the goods (`order_not_invoiced`, `order_not_dispatchable`, `order_stock_not_held`, `order_stock_mismatch`, `order_stock_expired`) are no longer answers of this call: they arrive as `dispatch_failure.code` on a `dispatch_failed` note, and nothing moved (the order is back in `invoiced`)."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -6195,7 +6195,7 @@ paths:
         requester), `over_your_limit`, `permission_required` (`orders.discounts.approve` /
         `orders.write_offs.approve`), `impersonation_cannot_decide`; 404 `approval_not_found` for a
         request outside the caller's chain. Approving a write-off posts it in the same transaction,
-        under the order lock, against the balance still outstanding; when a payment or a credit note
+        under the customer's money lock, against the balance still outstanding; when a payment or a credit note
         settled that balance while the request waited, the decision closes the request (it reads
         `superseded`, leaving every decide box), nothing is written off, and the answer is 409
         `write_off_outlived`. Answers the request as `GET` returns it (ADR 0074), else 204.
@@ -6213,7 +6213,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: "`self_decision`, `not_senior`, `over_your_limit`, `permission_required`, `impersonation_cannot_decide`, `tenant_scope_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`invalid_state_transition` (no longer pending), `write_off_outlived` (the balance was settled while it waited; the request is now closed)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`invalid_state_transition` (no longer pending), `write_off_outlived` (the balance was settled while it waited; the request is now closed), `receivable_opening` (the invoice was just issued and its balance is still opening; try again in a few seconds)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`exceeds_outstanding`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -6274,6 +6274,9 @@ paths:
     post:
       tags: [orders]
       summary: Reject a quotation (with reason)
+      description: |
+        A quotation outside the caller's lead scope is 404 `quotation_not_found` before any check of the body but its JSON
+        (a missing `reason`, 400 `reason_required`, included).
       parameters:
         - { $ref: '#/components/parameters/QuotationId' }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -6365,7 +6368,7 @@ paths:
           action-blocking field at any stage, but the counts, like `GET /crm/leads?missing=`, read the
           customers).
         - `opening_receivable`: what customers still owe from the old books (the opening rows
-          `GET /orders/receivables` lists, after the cover of their opening credits); field `bill_number`
+          `GET /orders/receivables` lists: each at its stored outstanding, net of the credit applied to it); field `bill_number`
           (a bill imported without one; blocks nothing). Lane OA round 1.
         - `opening_payable`: what the company still owes its suppliers from the old books (the opening rows
           `GET /purchase/payables` lists); field `bill_number`, as above.
@@ -6430,8 +6433,8 @@ paths:
         (ADR 0075); the `customer_lead_id` filter cannot reach past it. Filters (all optional):
         `status` (400 `invalid_status_filter`), `bucket` (400 `invalid_bucket_filter`),
         `customer_lead_id` (400 `invalid_customer_lead_id`), `customer` (starts-with, same rules as the
-        order list). An opening credit (an advance received) is never listed: it covers its customer's open
-        opening receivables oldest first (`credit_applied_paise`), and a row it clears is not listed.
+        order list). A credit (an advance received, an opening credit, an overpaid invoice) is never listed, and it covers
+        a bill only once it is applied to it (`applied_in_paise`); a bill its applications cleared is not listed.
         `missing=bill_number` narrows to the opening bills imported without a number (Complete your data;
         the `opening_receivable` count of `GET /data-completeness` is exactly these rows); any other value
         is 400 `invalid_missing_filter`. Gate `orders.payments.read`.
@@ -6485,15 +6488,15 @@ paths:
   /api/v1/orders/opening-receivables/{openingReceivableId}:
     get:
       tags: [orders]
-      summary: One opening receivable with its payments
+      summary: One opening receivable
       description: |
         What a customer owed at the cut-over to LeadKart, imported from the old books (workbook
         importer): one open bill (`kind: bill`) or the ledger difference (`kind: difference`). With what
-        was received against it, the part the customer's opening credits cover (`credit_applied_paise`,
-        oldest first, read-side), what is still owed, the due status on the business date and its
-        payments. A negative `open_paise` is an opening credit (an advance received): never aged, no
-        `bucket`. Unknown, or its customer outside the caller's lead scope: 404
-        `opening_receivable_not_found`. Gate `orders.payments.read`.
+        was received against it, the customer credit applied to it (`applied_in_paise`), its own credit applied to other
+        bills (`applied_out_paise`: an opening credit as a source), what is still owed (net of both) and the due status on the business date. A
+        negative `open_paise` is an opening credit (an advance received): never aged, no `bucket`.
+        Unknown, or its customer outside the caller's lead scope: 404 `opening_receivable_not_found`.
+        Gate `orders.payments.read`.
       x-required-permissions: [orders.payments.read]
       parameters:
         - { $ref: '#/components/parameters/OpeningReceivableId' }
@@ -6549,42 +6552,6 @@ paths:
         '404': { description: "`opening_receivable_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: '`bill_number_taken` (`errors.bill_number: [bill_number_taken]`): the customer''s bill of that date has this number.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: '`field_already_set` (`errors.bill_number: [field_already_set]`) or `validation_failed` (`errors.bill_number`: `required`, `invalid`, `not_a_bill`).', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '500': { $ref: '#/components/responses/InternalServerError' }
-
-  /api/v1/orders/opening-receivables/{openingReceivableId}/payments:
-    post:
-      tags: [orders]
-      summary: Record a receipt against an opening receivable
-      description: |
-        Kinds `full` (a receipt) and `refund` only, never by cheque (ruling 17: an opening receivable
-        takes payments, not cheque allocations). The receivable's outstanding moves in the same
-        transaction. Unknown, or its customer outside the caller's lead scope: 404
-        `opening_receivable_not_found`, nothing written. An on-account receipt is a credit on the customer's
-        account, never paid: 409 `on_account_not_payable`, nothing written (applying it to a bill is a later
-        feature). Gate `orders.payments.record`.
-      x-required-permissions: [orders.payments.record]
-      parameters:
-        - { $ref: '#/components/parameters/OpeningReceivableId' }
-        - { $ref: '#/components/parameters/XCommandId' }
-        - $ref: '#/components/parameters/XTenantId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/RecordPaymentRequest' }
-      responses:
-        '429': { $ref: '#/components/responses/TooManyRequests' }
-        '201':
-          description: Recorded (the new payment id)
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/RecordPaymentResponse' }
-        '400': { description: "`invalid_opening_receivable_id`, or a malformed body", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
-        '404': { description: "`opening_receivable_not_found`; nothing is written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '409': { description: "`payment_duplicate_reference`; `on_account_not_payable` (an on-account receipt takes no payment)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`validation_failed` (a token or cheque payment, or another validation); `external_reference_too_long`, `notes_too_long` and the invalid-character codes as for an order's payment", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/invoices/{invoiceId}/due-date-changes:
@@ -6841,10 +6808,12 @@ paths:
       description: |
         RCV-I12, the Payments > Customers list: every customer in the caller's lead scope (ADR 0075/0076; a
         scope that sees no lead is an empty page) who owes something on an open invoice or whose account was
-        set (terms, limit or hold). Ordered longest overdue first: by the oldest open due date, then the
+        set (terms, limit or hold), or who holds credit to apply (a receipt on account, an opening credit, an
+        overpaid invoice). Ordered longest overdue first: by the oldest open due date, then the
         customers who owe nothing, then by lead id (keyset; pass `next_cursor` back as `cursor`).
-        `outstanding_paise` sums the open receivables; `overdue_paise` is the part due before today less the
-        company's `credit.overdue_grace_days`. The unbilled exposure and the credit `state` are on the single
+        `outstanding_paise` is the net balance: the open receivables less the credit to apply (negative when the
+        customer is in credit); `overdue_paise` is the part of the open receivables due before today less the
+        company's `credit.overdue_grace_days`, bill by bill (an unapplied credit clears no bill). The unbilled exposure and the credit `state` are on the single
         read (`GET /orders/customer-accounts/{leadId}`). Gate `orders.payments.read`.
       x-required-permissions: [orders.payments.read]
       parameters:
@@ -6867,9 +6836,11 @@ paths:
       summary: A customer's credit account
       description: |
         The credit terms, limit and hold agreed with one customer lead, and the position the credit gate
-        judges it by: `exposure_paise` (open receivables plus orders confirmed but not yet invoiced),
-        `overdue_paise`, `oldest_due_on` and `state` (`ok`, `over_limit`, `overdue` or `on_hold`, in that
-        rising rank). A null `terms_days` or `limit_paise` means the company default; the `effective_*`
+        judges it by: `exposure_paise` (open receivables plus orders confirmed but not yet invoiced, less
+        `credit_to_apply_paise`, the credit not applied to any bill yet; negative when the credit is more),
+        `overdue_paise` (bill-wise: the open bills past due after the grace days; the account reads `overdue`
+        only when it is more than `credit_to_apply_paise`), `oldest_due_on` and `state` (`ok`, `over_limit`,
+        `overdue` or `on_hold`, in that rising rank). A null `terms_days` or `limit_paise` means the company default; the `effective_*`
         fields say what applies (a limit of 0 means no limit). A customer nobody set anything for reads
         as all defaults at version 0. A lead outside the caller's scope is 404 `customer_account_not_found`
         (ADR 0075). Gate `orders.payments.read`.
@@ -7163,6 +7134,411 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/receipts:
+    post:
+      tags: [orders]
+      summary: Record money received from a customer (RCT-0001), with or without bills, or a token for an order
+      description: |
+        Apply credit plan 2 T13. Money received by hand is a receipt (the hand token route and the hand `full` payment
+        are retired). `applications` set it against the customer's invoices and opening bills as it is entered (1 to
+        100 lines, oldest first is the web's suggestion); the rest stays on account (an advance). With `order_id` the
+        receipt is the token of an order waiting for one (`quotation_approved`): it is saved `pending`, whole, with no
+        applications, and the order takes it as its token by event (the token saga; `GET /orders/receipts/{receiptId}`
+        shows the earmark and `stalled` once it waits past the saga's stall time). `method` is a hand method:
+        `order_transfer` is the cancel settlement's alone (422 `validation_failed`, `errors.method = [not_allowed]`) and
+        `cheque` the register's (422 `cheque_payment_use_register`: log it with `POST /orders/cheques`). `reference`
+        (UTR, cheque number) is the company's once when not empty (409 `payment_duplicate_reference`). `received_on`
+        is required, not after the company's business day (422 `date_in_future` on `received_on`; malformed 400
+        `invalid_date`). Ids (`customer_lead_id`, `order_id`, `applications[i].target_id`) that are no UUID are 422
+        `validation_failed` with `errors.<field> = [invalid_id]`, the only 422 before the scope probe. Scope first (F14,
+        ADR 0075): once those ids parse, and before any other check of the body (a missing or malformed date included),
+        an `order_id` outside the caller's lead scope is 404 `order_not_found`, a customer outside it 404
+        `lead_not_found`, and a line's target that is not there or of a customer outside it 404
+        `credit_target_not_found` on `errors["applications[i].target_id"]`. Refusals: 404 `order_not_found`,
+        `credit_target_not_found`; 409 `order_not_awaiting_token` (the order is past its token),
+        `payment_duplicate_reference`, `exceeds_outstanding`, `target_not_open` (a bill that owes nothing), `order_settling` (an invoice of an order that is cancelled and not settled yet), `receivable_opening` (an invoice whose
+        receivable opens a moment later: try again); 422 `not_same_party`, `applied_before_document`, `date_in_future`,
+        `validation_failed` (`errors.applications = [not_allowed]` with an `order_id`, `errors.method`), a text past its
+        limit (`reference_too_long`, `notes_too_long`). A refused line names itself:
+        `errors["applications[i].<field>"] = [code]`. A refusal writes nothing and takes no number. Answers 201
+        `{id, number}`. Gate `orders.payments.record`.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordReceiptRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: Recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreatedNumberResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { description: "`order_not_found`, `lead_not_found` (outside the caller's lead scope, or not there), `credit_target_not_found` (on its line)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`order_not_awaiting_token`, `payment_duplicate_reference`, `exceeds_outstanding`, `target_not_open`, `order_settling`, `receivable_opening`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` with `errors` keyed by the field (`errors.method = [not_allowed]` for `order_transfer`, `[invalid]` for a method outside the set; `errors.amount_paise = [too_small]`; `errors[\"applications[i].target_kind\"] = [invalid]`, `errors[\"applications[i].target_id\"] = [duplicate | not_allowed]` (one target twice, the receipt itself); `errors.applications = [not_allowed]` with an `order_id`; `[invalid_id]` on an id; `errors.received_on = [required]`), `cheque_payment_use_register`, `not_same_party`, `applied_before_document`, `date_in_future`, `reference_too_long`, `notes_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    get:
+      tags: [orders]
+      summary: The receipts, newest first (cursor-paginated)
+      description: |
+        Apply credit plan 2 T13. Newest first by `(created_at, id)`; keyset. Filters (optional): `customer_lead_id`,
+        `order_id` (the receipts earmarked to an order, its token's included); a filter that is no UUID is 400
+        `invalid_id` (the credit-applications list's rule). Follows the caller's orders lead scope (ADR 0075): a receipt
+        of a customer outside it is never listed. `stalled` is true while a receipt waits past the saga's stall time
+        (pending for its order's answer, held while its order is invoiced, cancelled while its order's step is on its
+        way); pending is never timed out.
+        Gate `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/XTenantId'
+        - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: order_id, in: query, required: false, schema: { type: string, format: uuid } }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: Receipts page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListReceiptsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/receipts/{receiptId}:
+    get:
+      tags: [orders]
+      summary: One receipt, with its refunds and its cancel's order step
+      description: |
+        Apply credit plan 2 T13. The receipt, its notes, who recorded it, its cancel (`cancel_reason` and its author:
+        `cancelled_by_membership_id`, or `cancelled_by_support: true` for LeadKart staff in the company's operator
+        scope, never named), `order_effect` (null unless a cancelled token receipt's order has or had a
+        step to take: `pending` while the order still names the receipt and has not answered, then `applied`, or
+        `failed` with `reason` `order_moved_on` | `money_changed` and the `order_state` it left; Go never retries a
+        failed step: the web shows it where the person chose, with the reason and the order state, and offers to act on
+        the order), `from_order_id` / `from_order_number` for an `order_transfer` (money kept from a cancelled order),
+        and `refunds`, oldest first: each advance refund (RFD-0001) and each reversal (no number, `reverses_id` naming
+        the refund it undoes, with its `reason`); a refund undone names its reversal (`reversed_by_id`). Unknown, or its
+        customer outside the caller's lead scope: 404 `receipt_not_found`. Gate `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The receipt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceiptDto' }
+        '400': { description: "`invalid_id` — a `receiptId` that is no UUID", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/receipts/{receiptId}/cancellations:
+    post:
+      tags: [orders]
+      summary: Cancel a receipt entered by mistake
+      description: |
+        Apply credit plan 2 T9, T13. Every live application from the receipt is reversed with the reason (its bills owe
+        again) and the receipt is cancelled; it keeps its number. A token receipt whose order still takes it as its token
+        asks the person what the order does (`order`): on a `token_paid` order `back_to_quotation` or `cancel_order`, on
+        a `confirmed` or `packed` one `keep` too; none is asked otherwise (422 `validation_failed`, `errors.order =
+        [required]` when one is offered and missing, `[not_allowed]` when none is). The order takes the choice by event:
+        `order_effect` reads `pending` until it answers. `money` and `refund` (the order cancel's money fields) go with
+        `cancel_order` only (422 `errors.money` / `errors.refund = [not_allowed]` otherwise; `[required]` when money is on
+        the order; `errors["refund.refunded_on"] = [before_money]` before the newest of that money came in, `[date_in_future]`
+        after the business day; `errors["refund.method"] = [invalid]`). A choice the order no longer offers (it moved
+        meanwhile) is 409 `order_choice_not_allowed`; cheques for the order still in hand or deposited 409
+        `order_has_cheques_in_hand` with their list. Refusals: 404 `receipt_not_found` (not there, or outside the caller's
+        lead scope, before any 409/422); 409 `already_cancelled`, `receipt_token_pending` (it still waits for its order's
+        answer), `receipt_refunded` (money was refunded from it), `order_transfer_not_returned` (an `order_transfer`
+        receipt, the advance a cancelled order's money became, is cancelled only to undo a cheque of that order the bank
+        returned after the settlement; none has), `payment_duplicate_reference` (the refund's reference),
+        `receivable_opening`. The scope probe answers before any check of the body but its JSON (a malformed
+        `refund.refunded_on`, 400 `invalid_date`, included). Answers 200 the
+        receipt as its GET to a holder of `orders.payments.read` who sees it, else 204. Gate `orders.payments.record`.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CancelReceiptRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The receipt, as `GET /orders/receipts/{receiptId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceiptDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { description: "`invalid_id` — a `receiptId` that is no UUID; a body that is not JSON", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`already_cancelled`, `receipt_token_pending`, `receipt_refunded`, `order_transfer_not_returned`, `order_choice_not_allowed`, `order_has_cheques_in_hand` (the body then also carries `cheques`: `[{id, number, amount_paise, status}]`, as the order cancel's), `payment_duplicate_reference`, `receivable_opening`, `order_settling` (an application of the receipt is into an invoice of an order that is cancelled and not settled yet: cancel after the settlement)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChequesInHandProblem' }
+        '422': { description: "`validation_failed` (`errors.order`, `errors.money`, `errors.refund`, `errors[\"refund.method\"]`, `errors[\"refund.refunded_on\"]`: `before_money`, `date_in_future`, `required`), `validation_failed` (`errors.reason: [required]`), `reason_too_long`, `reason_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/receipts/{receiptId}/refunds:
+    post:
+      tags: [orders]
+      summary: Pay back money on a receipt's account (RFD-0001)
+      description: |
+        Apply credit plan 2 T9, T13. An advance refund: at most the receipt's money on account (409 `exceeds_credit`);
+        its `on_account_paise` falls and `refunded_paise` rises by it. A receipt cancelled, or pending or held for an
+        order, holds no credit to refund (409 `source_not_credit`). `refunded_on` is required, not after the business
+        day (422 `date_in_future` on `refunded_on`) and not before the money was received (422
+        `applied_before_document`). `method` is how it was paid back (a cheque included; never `order_transfer`, 422
+        `validation_failed`). A refund is never edited: a wrong one is undone by its reversal. Unknown, or its customer
+        outside the caller's lead scope: 404 `receipt_not_found`, before any check of the body but its JSON (a missing
+        or malformed `refunded_on` included) and any 409/422. Answers 201 `{id, number}`. Gate
+        `orders.payments.record`.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefundAdvanceRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: Refunded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreatedNumberResponse' }
+        '400': { description: "`invalid_id` — a `receiptId` that is no UUID; a body that is not JSON", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`exceeds_credit`, `source_not_credit`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`date_in_future`, `applied_before_document`, `validation_failed` (`errors.refunded_on = [required]`, `errors.method = [invalid]`, `errors.amount_paise = [too_small]`), `reference_too_long`, `notes_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/advance-refunds/{advanceRefundId}/reversals:
+    post:
+      tags: [orders]
+      summary: Undo an advance refund
+      description: |
+        Apply credit plan 2 T9, T13. A reversing row (same receipt and amount, the reason and the author pair): the
+        receipt's money goes back on account and the refund names its reversal (`reversed_by_id`). A reversal is never
+        reversed (409 `reversal_not_reversible`), a refund only once (409 `already_reversed`). Unknown, or its customer
+        outside the caller's lead scope: 404 `advance_refund_not_found`, before any 409/422. Answers 200 the refund's
+        receipt as its GET to a holder of `orders.payments.read` who sees it, else 204. An `advanceRefundId` that is no
+        UUID is 400 `invalid_id`. Gate `orders.payments.record`.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { name: advanceRefundId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreditReasonRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The refund's receipt, as `GET /orders/receipts/{receiptId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceiptDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`reversal_not_reversible`, `already_reversed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (`errors.reason: [required]`), `reason_too_long`, `reason_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/credit-applications:
+    post:
+      tags: [orders]
+      summary: Apply a customer's credit to the customer's bills
+      description: |
+        Apply credit plan 2 T13. Sets a source's credit against invoices and opening bills of the same customer
+        (`party_id`), in one transaction under the customer's money lock. Sources (`source_kind`): `receipt` (its
+        `on_account_paise`; a receipt cancelled, or pending or held for an order, holds none), `opening` (an opening
+        receivable below zero) and `invoice` (an overpaid invoice, below zero); anything that holds no credit is 409
+        `source_not_credit`. Targets (`target_kind`): `invoice`, `opening` (an open bill: outstanding ≥ 1). An invoice of an order that is cancelled and not settled yet is frozen until its settlement runs: neither a source nor a target (409 `order_settling`); once settled the normal rules apply again. Refusals
+        (plan 1's vocabulary): more than the source holds 409 `exceeds_credit`; more than a target owes 409
+        `exceeds_outstanding` (the write-off's 422 stays: its own route); a target that owes nothing 409 `target_not_open`;
+        an invoice whose receivable opens a moment later 409 `receivable_opening`; the source or a target of another
+        customer the caller sees 422 `not_same_party`; `applied_on` before the source's or a target's document date 422
+        `applied_before_document` (a receipt's `received_on`, an opening's `bill_date`, an invoice's business day of
+        issue), after the business day 422 `date_in_future` (omitted it is the business day); the batch's shape (1 to
+        100 lines, distinct targets, each above 0) 422 `validation_failed`. A refused line names itself:
+        `errors["applications[i].<field>"] = [code]`. An id (`party_id`, `source_id`, `applications[i].target_id`) that
+        is no UUID is 422 `validation_failed` `[invalid_id]`, the only 422 before the scope probe. Scope first (F14,
+        ADR 0075): once those ids parse, and before any other check of the body (a malformed `applied_on` included), a
+        `party_id` outside the caller's lead scope is 404 `lead_not_found`; a source not there or of a customer outside
+        it 404 `credit_source_not_found` (a receipt, an opening or an invoice alike); a target not there or of a
+        customer outside it 404 `credit_target_not_found` on its line. A refusal writes nothing. Answers 200 the source
+        as its GET (a receipt `ReceiptDto`, an opening `OpeningReceivableDto`, an invoice `ReceivableDetailDto`) to a
+        holder of `orders.payments.read` who sees it, else 204. Gate `orders.payments.record`.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApplyCreditRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The source as its GET returns it, by `source_kind`
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ReceiptDto'
+                  - $ref: '#/components/schemas/OpeningReceivableDto'
+                  - $ref: '#/components/schemas/ReceivableDetailDto'
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { description: "`lead_not_found`, `credit_source_not_found`, `credit_target_not_found` (on its line)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`exceeds_credit`, `exceeds_outstanding`, `target_not_open`, `order_settling`, `source_not_credit`, `receivable_opening`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`not_same_party`, `applied_before_document`, `date_in_future`, `validation_failed` with `errors` keyed by the field: `errors.applications = [required | too_many]`, `errors.source_kind = [invalid]`, `errors[\"applications[i].target_kind\"] = [invalid]`, `errors[\"applications[i].target_id\"] = [invalid_id | duplicate | not_allowed]` (one target twice, the source itself), `errors[\"applications[i].amount_paise\"] = [too_small]`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    get:
+      tags: [orders]
+      summary: A customer's, a source's or a target's credit applications, newest first (cursor-paginated)
+      description: |
+        Apply credit plan 2 T14 (plan 1's list, the orders kinds). One customer's credit applications and their
+        reversals (`party_id`), one source's (`source_id`: a receipt, an opening credit or an overpaid invoice) or one
+        target's (`target_id`: an invoice or an opening bill), newest first (keyset on `created_at`, `id`). Exactly one
+        of the three filters: none, or more than one, is 400 `invalid_filter`; a filter that is no UUID is 400
+        `invalid_id` (the purchase list's contract, one body for the same list on both sides); ids are read
+        canonical. Scope first (ADR 0075): the filter's customer is probed before anything
+        is listed: a `party_id` not there or outside the caller's lead scope is 404 `lead_not_found`, a source 404
+        `credit_source_not_found`, a target 404 `credit_target_not_found` (a document not there, or of a customer
+        outside the scope). A reversal names the application it undoes (`reverses_id`), and the application names its
+        reversal (`reversed_by_id`). `source_number` and `target_number` are the documents' numbers as people know them:
+        a receipt's `RCT-0001`, an invoice's number, an opening's own (maybe empty). The author is the member
+        (`created_by_membership_id`) or LeadKart support (`created_by_support: true`, an operator inside the company's
+        operator scope, never named). Gate `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - { name: party_id, in: query, required: false, schema: { type: string, format: uuid }, description: 'The customer lead.' }
+        - { name: source_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: target_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: A page of credit applications
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListCreditApplicationsResponse' }
+        '400': { description: "`invalid_filter` — not exactly one of `party_id`, `source_id`, `target_id`; `invalid_id` — a filter that is no UUID; `invalid_cursor`; `invalid_page_size` — `page_size` is not a positive integer", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`lead_not_found`, `credit_source_not_found`, `credit_target_not_found` (not there, or outside the caller's lead scope)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/customers/{customerLeadId}/credits:
+    get:
+      tags: [orders]
+      summary: A customer's credits still to apply
+      description: |
+        Apply credit plan 2 T14. What stands to the customer's credit, still to apply: its receipts' money on account
+        (a receipt cancelled, or pending or held for an order, holds none; a token released by its order does), its
+        opening credits (an opening receivable below zero) and its overpaid invoices (below zero). One row per credit,
+        oldest `date` first (a receipt's `received_on`, an opening's bill date, an invoice's business day of issue: the
+        date an application of it is checked against); `credit_to_apply_paise` is their sum, the customer account's
+        `credit_to_apply_paise`. `number`: a receipt's `RCT-0001`, an invoice's number, an opening's own (maybe empty).
+        Read through the live credits only, never the customer's history. 400 `invalid_id` for an id that
+        is no UUID; 404 `lead_not_found` for a customer not there or outside the caller's lead scope (ADR 0075). Gate
+        `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - { name: customerLeadId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The customer's credits
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerCreditsDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`lead_not_found` (not there, or outside the caller's lead scope)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/credit-applications/{applicationId}/reversals:
+    post:
+      tags: [orders]
+      summary: Undo an application of credit
+      description: |
+        Apply credit plan 2 T13. A reversing entry with the reason and the author pair: the target owes again and the
+        source holds its credit again. A reversal is never reversed (409 `reversal_not_reversible`), an application only
+        once (409 `already_reversed`). An application in or out of an invoice of an order that is cancelled and not
+        settled yet waits for the settlement (409 `order_settling`). Unknown, or its customer outside the caller's lead
+        scope: 404 `credit_application_not_found`, before any 409/422. Answers 200 the source as its GET (as the apply does), else
+        204. An `applicationId` that is no UUID is 400 `invalid_id`. Gate `orders.payments.record`.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { name: applicationId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreditReasonRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The source as its GET returns it
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ReceiptDto'
+                  - $ref: '#/components/schemas/OpeningReceivableDto'
+                  - $ref: '#/components/schemas/ReceivableDetailDto'
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`reversal_not_reversible`, `already_reversed`, `order_settling` (the source or the target is an invoice of an order that is cancelled and not settled yet)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (`errors.reason: [required]`), `reason_too_long`, `reason_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/cheques:
     get:
       tags: [orders]
@@ -7205,7 +7581,8 @@ paths:
         Number is 6 digits; `cheque_date` may be after `received_on` (a post-dated cheque). Allocations
         name the customer's orders it pays; their sum may not exceed the amount. Answers 201 with the
         cheque. 409 `cheque_duplicate` (the same number on the same bank is already in play), 422
-        `cheque_stale`, `allocation_exceeds_amount`, `allocation_order_invalid`, `validation_failed`.
+        `cheque_stale`, `allocation_exceeds_amount`, `allocation_order_invalid`, `validation_failed`. A customer
+        that is not there, or outside the caller's lead scope, is 404 `lead_not_found` (for a whole-company caller too).
         Gate `orders.payments.record`.
       x-required-permissions: [orders.payments.record]
       parameters:
@@ -7243,7 +7620,8 @@ paths:
         refuses the whole series: 409 `cheque_duplicate` (a number already in play on that bank, or
         repeated in the series), 422 `cheque_stale`, `allocation_exceeds_amount`, `allocation_order_invalid`,
         `invalid_date`, `validation_failed` (the detail names the cheque: "cheque 3 of the series").
-        A customer outside the caller's lead scope is 404 `lead_not_found`. Answers 201 `{ids}`, in the
+        A customer that is not there, or outside the caller's lead scope, is 404 `lead_not_found` (for a whole-company
+        caller too). Answers 201 `{ids}`, in the
         order given (the route's own envelope for a create of many, ADR 0074). Gate `orders.payments.record`.
       x-required-permissions: [orders.payments.record]
       parameters:
@@ -7451,7 +7829,9 @@ paths:
       tags: [orders]
       summary: Take a bounced cheque back into hand to present it again
       description: |
-        `bounced` to `in_hand`, presentations plus one. 422 `cheque_stale` after the three months.
+        `bounced` to `in_hand`, presentations plus one. 422 `cheque_stale` after the three months. 409
+        `cheque_order_cancelled` while an order the cheque is allocated to is cancelled: its clearance would bring money
+        onto an order whose cancel was settled, so re-allocate the cheque first (apply credit plan 2 T10).
         Gate `orders.cheques.reconcile`.
       x-required-permissions: [orders.cheques.reconcile]
       parameters:
@@ -7475,7 +7855,11 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409':
+          description: "`cheque_order_cancelled` — an order the cheque is allocated to is cancelled: re-allocate the cheque, then present it again. Otherwise `invalid_cheque_transition` (the cheque is not bounced)."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
@@ -7682,39 +8066,6 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
-  /api/v1/orders/orders/{orderId}/token-payment:
-    post:
-      tags: [orders]
-      summary: Record the token payment + advance to token_paid
-      parameters:
-        - { $ref: '#/components/parameters/OrderId' }
-        - { $ref: '#/components/parameters/XCommandId' }
-        - $ref: '#/components/parameters/XTenantId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/RecordTokenPaymentRequest' }
-      responses:
-        '429': { $ref: '#/components/responses/TooManyRequests' }
-        '200':
-          description: The updated order, as `GET /orders/orders/{orderId}` returns it
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/OrderDto' }
-        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409':
-          description: "`token_payment_already_recorded` — the order is already `token_paid`, so its token payment was recorded; nothing is written. `invalid_state_transition` — the order is in any other state (a later one, or cancelled). `payment_duplicate_reference` — the external reference was already recorded."
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`external_reference_too_long` (over 100 characters), `notes_too_long` (over 2000); otherwise validation (`validation_failed`). Nothing is written. Also `external_reference_invalid_characters` / `notes_invalid_characters` — the value holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '500': { $ref: '#/components/responses/InternalServerError' }
-
   /api/v1/orders/orders/{orderId}/confirm:
     post:
       tags: [orders]
@@ -7722,12 +8073,15 @@ paths:
       description: |
         Runs the credit gate first (only when the company turned `credit.enabled` on), inside the
         confirm transaction with the customer's credit lock held: the customer's exposure (open
-        receivables plus orders confirmed but not yet invoiced, net of their payments) plus what is still
-        UNPAID of this order (its grand total less the payments it already has: an advance or a token is
-        no credit) against the limit, any receivable past due plus `credit.overdue_grace_days` (when
-        `credit.block_on_overdue`), and a manual hold. Under `credit.enforcement=block` a hold is 409
-        `credit_hold` with the `reasons` (`over_limit`, `overdue`, `on_hold`), `exposure_paise` and
-        `limit_paise`; under `warn` the confirm goes ahead and the answer carries `credit_warnings`. The
+        receivables plus orders confirmed but not yet invoiced, net of their payments and, confirmed or
+        packed, the token receipts they hold, less the customer's credit to apply: receipts on account and receivables below
+        zero) plus what is still UNPAID of this order (its grand total less the payments and the token it
+        already has: an advance or a token is no credit) against the limit; the open bills past due before
+        the business day less `credit.overdue_grace_days` (when `credit.block_on_overdue`) hold only when
+        they are more than the credit to apply; and a manual hold. Under `credit.enforcement=block` a hold
+        is 409 `credit_hold` with the `reasons` (`over_limit`, `overdue`, `on_hold`), `exposure_paise`
+        (net of the credit to apply), `limit_paise` and `credit_to_apply_paise`; under `warn` the confirm
+        goes ahead and the answer carries `credit_warnings`. The
         body is optional: `credit_override_reason` confirms past a hold and needs `orders.credit.override`
         (a held confirm that carries a reason from a caller without it is 403 `credit_override_denied`);
         `credit_terms_days` asks for credit terms for this order (else the quotation's), and longer than
@@ -7758,10 +8112,10 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Invalid state transition, or `credit_hold` (the body then also carries `reasons`, `exposure_paise` and `limit_paise`)
+          description: "Invalid state transition; `credit_hold` (the body then also carries `reasons`, `exposure_paise` (net of the credit to apply), `limit_paise` and `credit_to_apply_paise`); `order_stock_release_pending` — the order went back to quotation and Inventory has not released its stock yet (the order read shows `stock_release`); try again once it is gone; or `order_token_withdrawn` — the money that paid the token_paid order's token was taken away (its token receipt cancelled, or its cheque line returned after clearance) and the order's own step is still on its way; the order's token money is no longer there, so it cannot be confirmed until a token is in place again or the order is changed; refetch it"
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              schema: { $ref: '#/components/schemas/CreditHoldProblem' }
         '500': { $ref: '#/components/responses/InternalServerError' }
         '422': { $ref: '#/components/responses/Unprocessable' }
 
@@ -7791,7 +8145,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`invalid_state_transition` — the order is not `confirmed`. `order_stock_expired` — the order holds units on a batch past its printed expiry month (judged on the company's business day): expired stock is never sold, so the order stays `confirmed`, nothing is published (no invoice, no consignment note) and it can be cancelled, which releases the hold."
+          description: "`invalid_state_transition` — the order is not `confirmed` (an order already `packed` answers 200 as it is: the pack is idempotent, the first pack's carrier, boxes and moment stay, and nothing is published). `order_stock_expired` — the order holds units on a batch past its printed expiry month (judged on the company's business day): expired stock is never sold, so the order stays `confirmed`, nothing is published (no invoice, no consignment note) and it can be cancelled, which releases the hold."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -7841,7 +8195,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`invalid_state_transition` or `invoice_already_exists`; `order_stock_expired` — the order holds stock past its printed expiry; `number_series_full` — the company's invoice series has no number left this financial year within 16 characters (CGST Rule 46(b)): nothing is issued and the order stays `packed`; a shorter `doc.invoice_prefix` leaves room for more."
+          description: "`invoice_already_exists` — the order is invoiced already. `order_not_packed` — the order is not packed (and has no invoice): it went back to quotation, or was cancelled, after its pack; pack it again to invoice it. `order_stock_expired` — a held batch is past its printed expiry. `number_series_full` — the company's invoice series has no number left this financial year within 16 characters (CGST Rule 46(b)): nothing is issued and the order stays `packed`; a shorter `doc.invoice_prefix` leaves room for more. Otherwise `invalid_state_transition`."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -7851,7 +8205,20 @@ paths:
   /api/v1/orders/orders/{orderId}/cancel:
     post:
       tags: [orders]
-      summary: Cancel an order (with reason)
+      summary: Cancel an order (with reason, and what the money on it does)
+      description: |
+        The person decides what the money on the order does (apply credit plan 2 T10; spec "Cancelling with money
+        on it"): `money` is required while money is on the order (a token receipt pending or held, cleared cheque
+        money, or, invoiced, what the bill took in less any write-off). `keep_as_advance` keeps all of it with the
+        customer as credit to apply; `refund` pays all of it back by `refund` (method, reference, day) and needs
+        `orders.payments.record`. Go never picks one. The check runs under the order's lock and the customer's money
+        lock, so it and the cancel are one step against every money writer. The money moves afterwards, in the
+        cancel's settlement (by `orders.order_cancelled.v1`); the order's `cancellation` shows it pending, then
+        settled (with `kept_paise` / `refunded_paise`) or failed (with `failure_reason`: the invoice is still reversed and
+        the receipts released, only the money choice failed: act by hand).
+        An order outside the caller's lead scope is 404 `order_not_found` before any check of the body but its JSON (a
+        missing `reason`, 400 `reason_required`; a refund without `orders.payments.record`, 403; a malformed
+        `refund.refunded_on`, 400 `invalid_date`) and any 409 or 422.
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -7871,15 +8238,19 @@ paths:
         '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409':
-          description: "`order_dispatch_in_progress` — a dispatch attempt holds the order (state `dispatching`): the goods are being shipped, so it is cancelled once the attempt has settled (dispatched, or back to `invoiced` when Inventory refused). Otherwise the order is already terminal (`invalid_state_transition`)."
+        '403':
+          description: "`permission_required` — `money: refund` without `orders.payments.record` (checked before any lock); otherwise the tenant scope is read-only."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`order_has_cheques_in_hand` — cheques allocated to the order are still in hand or deposited: hand them back or allocate them elsewhere, then cancel; the body then also carries `cheques`: `[{id, number, amount_paise, status}]` (`status` `in_hand` or `deposited`). `order_dispatch_in_progress` — a dispatch attempt holds the order (state `dispatching`): the goods are being shipped, so it is cancelled once the attempt has settled (dispatched, or back to `invoiced` when Inventory refused). Otherwise the order is already terminal (`invalid_state_transition`). `payment_duplicate_reference` — `refund.reference` is another payment's reference already (a company's payment references are unique; read before any lock): give another. `receivable_opening` — the order is invoiced and its invoice's receivable has not opened yet (a moment after the invoice), so the money on it is not known: try again in a few seconds."
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChequesInHandProblem' }
         '500': { $ref: '#/components/responses/InternalServerError' }
-        '422': { description: "`reason_too_long` — over 1000 characters; otherwise validation (`validation_failed`); `reason_invalid_characters` — the reason holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`reason_too_long` — over 1000 characters; `reason_invalid_characters` — the reason holds the NUL character (U+0000); otherwise `validation_failed`, with the field: `errors.money` = `required` (money is on the order and no choice was made) or `invalid`; `errors.refund` = `required` (refund without its instruction) or `not_allowed` (an instruction without `money: refund`); `errors[\"refund.method\"]` = `invalid` (not a payment method, or `order_transfer`); `errors[\"refund.refunded_on\"]` = `required`, `date_in_future` (after the company's business day) or `before_money` (before the newest money it pays back came in); `errors[\"refund.reference\"]` = `too_long` (over 100 characters once trimmed) or `invalid_characters` (holds the NUL character)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/orders/orders/{orderId}/complete:
     post:
@@ -7934,14 +8305,18 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
     post:
       tags: [orders]
-      summary: Record a payment receipt (balance / full / refund)
+      summary: Record money paid back on an order (kind refund)
       description: |
-        Kinds `full` and `refund` only. `kind: token` is refused with
-        `422 token_payment_route_required`: a token receipt must advance the
-        order, so it goes through `POST /orders/orders/{orderId}/token-payment`.
+        Kind `refund` only (apply credit plan 2 T13). Money received by hand is a receipt (`POST /orders/receipts`), a
+        token included (a receipt with `order_id`); a `full` payment is written only by a cheque's clearance. Any
+        other kind (`full`, `token`, ...) is `422 validation_failed` and nothing is written.
         The order must exist in the caller's company: an unknown id, or another
         company's order, is `404 order_not_found` and nothing is written (it
         used to answer 201 and store a payment that belonged to no order).
+        A `refund` is capped, under the customer's money lock, at what the order may pay back (apply credit plan 2
+        T10): with an invoice, its credit not yet applied (`max(0, -outstanding)`); never invoiced, its money paid (net
+        payments). More is `409 exceeds_credit`; an invoice whose receivable has not opened yet is `409
+        receivable_opening` (try again in a moment). One credit is never both refunded and applied.
         Other payment rules (part payments, an amount over the balance, a state
         check) are not enforced yet: they wait for an owner decision.
       parameters:
@@ -7966,11 +8341,11 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { description: "`order_not_found` — no such order in the caller's company (an unknown id or another company's order); nothing is written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409':
-          description: Duplicate external reference
+          description: "`payment_duplicate_reference` — the external reference is the company's already; `exceeds_credit` — a refund past the order's credit not yet applied (or its money paid, never invoiced); `receivable_opening` — a refund on an invoice whose receivable has not opened yet"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`token_payment_route_required` — kind is `token`: use POST /orders/orders/{orderId}/token-payment; `external_reference_too_long` (over 100 characters), `notes_too_long` (over 2000); otherwise validation (`validation_failed`); `external_reference_invalid_characters` / `notes_invalid_characters` — the value holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` — a kind other than `refund` (money received is a receipt: `POST /orders/receipts`); `external_reference_too_long` (over 100 characters), `notes_too_long` (over 2000); otherwise validation (`validation_failed`); `external_reference_invalid_characters` / `notes_invalid_characters` — the value holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/orders/{orderId}/credit-notes:
@@ -8247,8 +8622,9 @@ paths:
       description: |
         A write-off is a non-GST settlement voucher (Tally's "Bad debts" / "Kasar" journal), never a
         tax credit note: GSTR-1 does not change. The amount is checked against the invoice's
-        outstanding balance (billed − net payments − credit notes − write-offs) under the order lock:
-        422 `exceeds_outstanding` above it; 409 `no_invoice` before the invoice. Within the caller's
+        outstanding balance (billed − net payments − credit notes − write-offs) under the customer's money lock:
+        422 `exceeds_outstanding` above it; 409 `no_invoice` before the invoice; 409 `receivable_opening`
+        right after the issue, while the invoice's balance is still opening (try again in a few seconds). Within the caller's
         own limit (their rank tier's `approvals.write_off_limit_paise.*`; the Administrator tier has
         none) it posts at once (`status: posted`, `id` the write-off); above it a request goes to
         someone whose limit covers it (`status: pending_approval`, `id` the request), and posts in
@@ -8275,7 +8651,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`no_invoice`, `approval_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`no_invoice`, `receivable_opening` (the invoice was just issued and its balance is still opening; try again in a few seconds), `approval_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`exceeds_outstanding`, `write_off_invalid`, `approval_invalid` (a request's reason is 10 to 1000 characters)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -10193,10 +10569,13 @@ paths:
         `not_same_party`, one dated after `paid_on` is 422 `applied_before_document`, an unknown one is 404
         (`bill_not_found`, `opening_payable_not_found`). A refused line names itself:
         `errors["applications[i].amount_paise"]` or `errors["applications[i].target_id"]` = `[code]`, `i` the
-        line's index in the request. At most 100 lines, distinct targets, each above 0 (422
-        `invalid_credit_application`); their sum at most the amount (422 `invalid_payment`). An id that is no
-        UUID (`supplier_id`, a `target_id`) is 422 `validation_failed` with `errors.<field>: [invalid_id]`;
-        ids are compared canonical. Cash above 10,000 rupees to one supplier in a day answers a
+        line's index in the request. At most 100 lines and distinct targets (422 `invalid_credit_application`),
+        each above 0 (422 `validation_failed`, `errors["applications[i].amount_paise"]: [too_small]`); their
+        sum at most the amount (422 `invalid_payment`). An id that is no UUID (`supplier_id`, a `target_id`)
+        is 422 `validation_failed` with `errors.<field>: [invalid_id]`; ids are compared canonical. A field
+        its own check refuses is 422 `validation_failed` with `errors.<field>: [code]` (`amount_paise`
+        `[too_small]`); a `reference` over 100 characters is 422 `reference_too_long` (a NUL in it
+        `reference_invalid_characters`). Cash above 10,000 rupees to one supplier in a day answers a
         `cash_over_limit` warning, never a refusal (Income Tax Act s.40A(3)). A supplier switched off can
         still be paid. One live payment per reference: a non-empty `reference` (trimmed, compared exactly)
         that a live (not cancelled) supplier payment of the company already carries is 409
@@ -10219,7 +10598,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`exceeds_outstanding`, `target_not_open`, `payment_duplicate_reference`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_payment`, `invalid_credit_application`, `not_same_party`, `applied_before_document`, `date_in_future`, `validation_failed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_payment`, `invalid_credit_application`, `not_same_party`, `applied_before_document`, `date_in_future`, `validation_failed` (`errors.<field>: [code]`: `invalid_id`, `too_small`, `required`), `reference_too_long`, `reference_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -10267,9 +10646,10 @@ paths:
         payment is cancelled: it keeps its number, answers `cancelled_at` and `cancel_reason`, and its money
         no longer counts (it leaves the supplier's `on_account_paise` and is no source of credit, 409
         `source_not_credit`). No field is ever edited: a wrong payment is cancelled and a new one recorded.
-        A second cancel is 409 `already_cancelled`; an unknown payment 404 `payment_not_found`; a reason
-        empty or over 500 characters 422 `invalid_payment`. Gate `purchase.payments.record`; answers the
-        payment as its GET to a holder of `purchase.payments.read`, else 204 (ADR 0074).
+        A second cancel is 409 `already_cancelled`; an unknown payment 404 `payment_not_found`; an empty
+        reason 422 `validation_failed` (`errors.reason: [required]`), one over 500 characters 422
+        `reason_too_long` (a NUL in it `reason_invalid_characters`). Gate `purchase.payments.record`; answers
+        the payment as its GET to a holder of `purchase.payments.read`, else 204 (ADR 0074).
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - { name: paymentId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -10287,7 +10667,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`already_cancelled`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_payment`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (`errors.reason: [required]`), `reason_too_long`, `reason_invalid_characters`, `invalid_payment`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/credit-applications:
@@ -10308,8 +10688,9 @@ paths:
         or a target of another supplier 422 `not_same_party`; `applied_on` before the source's or a target's
         document date 422 `applied_before_document` (payment `paid_on`, opening `bill_date`, debit note its
         business day, bill `bill_date`); `applied_on` after the business day 422 `date_in_future`
-        (`?as_of=` never moves it; omitted it is the business day); 1 to 100 lines, distinct targets, each
-        above 0, a source never applied to itself 422 `invalid_credit_application`; an unknown source 404
+        (`?as_of=` never moves it; omitted it is the business day); 1 to 100 lines, distinct targets, a
+        source never applied to itself 422 `invalid_credit_application`; a line of 0 or less 422
+        `validation_failed` (`errors["applications[i].amount_paise"]: [too_small]`); an unknown source 404
         (`payment_not_found`, `opening_payable_not_found`, `debit_note_not_found`); an unknown target 404
         `bill_not_found` or `opening_payable_not_found` on its line (`errors["applications[i].target_id"]`). An id
         that is no UUID (`party_id`, `source_id`, a `target_id`) is 422 `validation_failed` with
@@ -10344,7 +10725,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`exceeds_credit`, `exceeds_outstanding`, `target_not_open`, `source_not_credit`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`not_same_party`, `applied_before_document`, `date_in_future`, `invalid_credit_application`, `validation_failed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`not_same_party`, `applied_before_document`, `date_in_future`, `invalid_credit_application`, `validation_failed` (`errors.<field>: [code]`: `invalid_id`, `too_small`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -10383,8 +10764,9 @@ paths:
         target and amount, the `reason`, dated the business day. The source holds the credit again and the
         target owes it again, whatever was paid on it since (it is never refused for that). An application is
         undone once: a second time is 409 `already_reversed`; a reversal is never undone itself, 409
-        `reversal_not_reversible`; an unknown application 404 `credit_application_not_found`; a reason empty
-        or over 500 characters 422 `invalid_credit_application`. Gate `purchase.payments.record`; answers the
+        `reversal_not_reversible`; an unknown application 404 `credit_application_not_found`; an empty reason
+        422 `validation_failed` (`errors.reason: [required]`), one over 500 characters 422 `reason_too_long`
+        (a NUL in it `reason_invalid_characters`). Gate `purchase.payments.record`; answers the
         source as its GET, as `POST /purchase/credit-applications` does (ADR 0074).
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
@@ -10411,7 +10793,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`already_reversed`, `reversal_not_reversible`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_credit_application`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (`errors.reason: [required]`), `reason_too_long`, `reason_invalid_characters`, `invalid_credit_application`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/reorder-suggestions:
@@ -10545,7 +10927,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`not_quarantined`, `exceeds_outstanding`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_debit_note`, `supplier_mismatch`, `batch_not_from_supplier`, `item_mismatch`, `bill_line_required`, `missing_field` (`missing{kind: company, field: gstin, action: purchasing}`: record the company GSTIN; `missing{kind: supplier, field: state, action: purchasing}`: a supplier an import brought without its state, set it first, before any batch is checked); `validation_failed` with `errors.<field>: [invalid_id]` for a body id that is no UUID (`supplier_id`, `bill_id`, `lines[i].batch_id`, `lines[i].product_id`; read canonical, so an upper-case UUID names the same record)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_debit_note`, `supplier_mismatch`, `batch_not_from_supplier`, `item_mismatch`, `bill_line_required`, `missing_field` (`missing{kind: company, field: gstin, action: purchasing}`: record the company GSTIN; `missing{kind: supplier, field: state, action: purchasing}`: a supplier an import brought without its state, set it first, before any batch is checked); `validation_failed` with `errors.<field>: [invalid_id]` for a body id that is no UUID (`supplier_id`, `bill_id`, `lines[i].batch_id`, `lines[i].product_id`; read canonical, so an upper-case UUID names the same record), and with `errors.<field>: [code]` for a field its own check refuses (`errors[\"lines[i].description\"]`: `[required]` on an `expired` or `damaged` line, `[too_long]` over 200 characters, `[invalid_characters]` for a NUL; a code never carries the line index)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -10606,7 +10988,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`debit_note_failed` (Inventory refused to send the goods back: a failed note is final)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_debit_note`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` (`errors.supplier_credit_ref: [required]`), `supplier_credit_ref_too_long`, `supplier_credit_ref_invalid_characters`, `invalid_debit_note`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/debit-notes/{noteId}/retry:
@@ -11498,6 +11880,35 @@ components:
       properties:
         active:   { type: integer }
         inactive: { type: integer }
+
+    CreditHoldProblem:
+      description: "The 409 of an order confirm. On `credit_hold` the ErrorResponse problem also carries the four fields below (absent on its other 409 codes): why the credit gate held the order and the position it judged."
+      allOf:
+        - { $ref: '#/components/schemas/ErrorResponse' }
+        - type: object
+          properties:
+            reasons: { type: array, minItems: 1, items: { type: string, enum: [over_limit, overdue, on_hold] }, description: "Only on `credit_hold`: why the order is held." }
+            exposure_paise: { type: integer, format: int64, description: 'What the customer owes and has ordered, net of the credit to apply; negative when the credit is more.' }
+            limit_paise: { type: integer, format: int64, minimum: 0, description: 'The credit limit judged (the account''s or the company default); 0 is no limit.' }
+            credit_to_apply_paise: { type: integer, format: int64, minimum: 0, description: 'The customer''s credit not applied to any bill yet; it also covers the overdue part.' }
+
+    ChequesInHandProblem:
+      description: "The 409 of an order cancel, and of a token receipt's cancel with `order: cancel_order`. On `order_has_cheques_in_hand` the ErrorResponse problem also carries `cheques` (absent on the other 409 codes): the cheques allocated to the order not cleared yet, to hand back or allocate elsewhere first."
+      allOf:
+        - { $ref: '#/components/schemas/ErrorResponse' }
+        - type: object
+          properties:
+            cheques: { type: array, minItems: 1, items: { $ref: '#/components/schemas/ChequeInHandDto' }, description: "Only on `order_has_cheques_in_hand`." }
+
+    ChequeInHandDto:
+      type: object
+      description: A cheque allocated to the order that has not cleared yet.
+      required: [id, number, amount_paise, status]
+      properties:
+        id:           { type: string, format: uuid }
+        number:       { type: string, description: The cheque's number as written on it. }
+        amount_paise: { type: integer, format: int64, minimum: 1 }
+        status:       { type: string, enum: [in_hand, deposited], description: "In hand, or deposited and not cleared yet." }
 
     ErrorResponse:
       type: object
@@ -14536,14 +14947,14 @@ components:
 
     ConsignmentNoteDto:
       type: object
-      required: [id, tenant_id, order_id, order_number_display, customer_name, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id]
+      required: [id, tenant_id, order_id, order_number_display, customer_name, status, carrier_name, box_count, weight_grams, packed_at, created_at, created_by_membership_id]
       properties:
         id:                       { type: string, format: uuid }
         tenant_id:                { type: string, format: uuid }
         order_id:                 { type: string, format: uuid }
         order_number_display:     { type: string, example: 'SO-0412', description: 'RW2-2: the order''s human number (one batched read per page); empty when the order is not found' }
         customer_name:            { type: string, description: 'RW2-2: the order''s customer (the lead''s contact name); empty when the lead is gone, as on OrderDto' }
-        status:                   { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed] }
+        status:                   { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed, withdrawn], description: '`withdrawn` — the order went back to quotation after the pack this note serves: never dispatched; a note that was `dispatching` when the order went back is withdrawn once the attempt fails, unless a newer pack waits on it (`pending_repack`), which it then serves; the order''s next pack makes it `pending` again with that pack''s carrier, boxes, weight and delivery date; a cancelled order fails it' }
         carrier_name:             { type: string }
         docket_number:            { type: string }
         box_count:                { type: integer, format: int32, minimum: 1 }
@@ -14563,6 +14974,18 @@ components:
           properties:
             code:      { type: string, enum: [order_not_invoiced, order_not_dispatchable, order_stock_not_held, order_stock_mismatch, order_stock_expired], description: 'Orders refuses the first two, Inventory the other three; a closed list' }
             failed_at: { type: string, format: date-time }
+        packed_at:                { type: string, format: date-time, description: 'The pack of the order this note serves (apply credit plan 2 T8)' }
+        withdrawn_at:             { type: string, format: date-time, description: 'When the order went back to quotation and withdrew the note; present only while `withdrawn`' }
+        pending_repack:
+          type: object
+          description: 'The order was packed again while this note was `dispatching` (after it went back to quotation): that pack waits on the note. If the running attempt fails, the note becomes `pending` with this pack (or `withdrawn` if the order went back to quotation again after it) and the field is gone; if the attempt succeeds, the note stays `dispatched` with its docket and this pack stays as a record ("packed again at …"). On a `failed` note (the order was cancelled) the stored pack stays as a record and is never applied. Absent when none'
+          required: [packed_at, carrier_name, box_count, weight_grams]
+          properties:
+            packed_at:            { type: string, format: date-time }
+            carrier_name:         { type: string }
+            box_count:            { type: integer, format: int32, minimum: 1 }
+            weight_grams:         { type: integer, format: int64, minimum: 1 }
+            expected_delivery_at: { type: string, format: date-time }
         created_at:               { type: string, format: date-time }
         created_by_membership_id: { type: string, format: uuid }
 
@@ -15111,7 +15534,7 @@ components:
                 days_left: { type: integer }
             recent_activity:
               type: object
-              description: 'Owner, `orders.payments.read` (the payments list''s own permission). The two newest payments received (`kind` `payment_received`), inside the caller''s orders scope; other kinds are not produced yet.'
+              description: 'Owner, `orders.payments.read` (the payments list''s own permission). The two newest payments received (`kind` `payment_received`), inside the caller''s orders scope: receipts (not cancelled, not an order transfer) and payments on an order (cleared cheque money, hand payments; not a refund, a returned cheque or a transfer out), in one order, newest business day first; an item''s `id` is the receipt''s or the payment''s id. Other kinds are not produced yet.'
               required: [items]
               properties:
                 items:
@@ -15201,7 +15624,7 @@ components:
                       temperature: { type: string }
             collections:
               type: object
-              description: 'Accounts, `orders.payments.read`. Seven business days, oldest first, what came in per day (refunds are not collections).'
+              description: 'Accounts, `orders.payments.read`. Seven business days, oldest first, what came in per day: receipts (not cancelled) on the day received, and payments on an order (cleared cheque money on the day the bank took it, hand payments on the day received), less a cheque that came back. Order refunds, advance refunds and an order transfer (its `transfer_out` payment and `order_transfer` receipt: money already counted once) are not collections.'
               required: [today_paise, week_paise, days]
               properties:
                 today_paise: { type: integer, format: int64 }
@@ -15339,6 +15762,27 @@ components:
         receivable:
           $ref: '#/components/schemas/OrderReceivableDto'
           description: "What the order's invoice owes, from Go's receivables projection: on the single read and the order write answers once the order is invoiced, to a caller holding `orders.invoices.read`; absent from the list. The web shows it and never re-computes it."
+        token:
+          $ref: '#/components/schemas/OrderTokenDto'
+          description: "The money that pays the order's token: on the single read and the order write answers to a caller holding `orders.payments.read`, once a token receipt was recorded for the order or a cleared cheque line paid it; absent from the list and before any token money."
+        stalled_receipts:
+          type: array
+          description: "Every receipt still earmarked to the order that has waited past the saga's stall time (pending, or held while its application to the invoice waits), the token's included: a receipt behind another token, waiting for its refusal, is seen too. Same audience as `token`; absent when none."
+          items: { $ref: '#/components/schemas/StalledReceiptDto' }
+        receipt_effects:
+          type: array
+          description: "The failed order steps of the order's receipt cancels (apply credit plan 2 T9, T13; failed rows only): the person chose what the order does when they cancelled its token receipt, and it could not be done: `order_moved_on` (the order moved past the state the choice was made for) or `money_changed` (cancel_order: the money on the order, or a cheque in hand for it, changed since the person was asked). The order is left as `order_state` says. Go never retries one: show it where the person chose, with the reason and the order state, and offer them to act on the order. Same audience as `token`; absent when none."
+          items: { $ref: '#/components/schemas/ReceiptEffectDto' }
+        cancellation:
+          $ref: '#/components/schemas/CancellationDto'
+          description: "A cancelled order's money and its settlement: on the single read and the order write answers to a caller holding `orders.payments.read`; absent before the cancel."
+        stock_release:
+          type: object
+          description: "Present while the order, sent back to quotation, waits for Inventory to release its stock (apply credit plan 2 T8): it cannot be confirmed until then (409 `order_stock_release_pending`). Pending is visible and never timed out: `stalled` says it has waited past the saga's stall time. On the single read and the order write answers and on the list row (read from the order's own row), so a stalled release shows in the list."
+          required: [requested_at, stalled]
+          properties:
+            requested_at: { type: string, format: date-time }
+            stalled: { type: boolean }
         credit_terms_days:   { type: integer, minimum: 0, maximum: 365, description: 'The credit terms the order was confirmed under; the invoice copies them. Absent before confirm.' }
         credit_override:
           type: object
@@ -15354,17 +15798,44 @@ components:
           description: 'On a confirm answer only, when the company warns instead of blocking: why the customer is over its credit rules.'
           items: { type: string, enum: [over_limit, overdue, on_hold] }
 
+    OrderTokenDto:
+      type: object
+      description: "The money that pays an order's token (apply credit, the token saga): a receipt earmarked to the order, or a cleared cheque line's payment. A receipt is recorded `pending`; the order takes it as its token by event (`token_paid`) and it is `held`; once the order's invoice is issued it is `applied` to the invoice, up to what the invoice still owes (the rest stays on the customer's account). A receipt the order refused is `released` (its money is the customer's credit) and no longer the order's token. Pending is visible and never timed out: `stalled` says it has waited past the saga's stall time."
+      required: [kind, number, amount_paise, applied_paise, applying, stalled]
+      properties:
+        kind: { type: string, enum: [receipt, cheque_payment] }
+        receipt_id: { type: string, format: uuid, description: 'Kind `receipt` only.' }
+        payment_id: { type: string, format: uuid, description: 'Kind `cheque_payment` only: the full payment the cleared cheque line wrote.' }
+        number: { type: string, example: 'RCT-0007', description: "The receipt's number, or the cheque's." }
+        amount_paise: { type: integer, format: int64, minimum: 0, description: "The token's money, from the receipt or the payment rows: the receipt's full amount; 0 for a cheque line the bank took back after it cleared." }
+        applied_paise: { type: integer, format: int64, minimum: 0, description: "What of an applied receipt reached the order's invoice: less than `amount_paise` when the invoice owed less (the rest stays on the customer's account); 0 before it is applied, and for a cheque line." }
+        earmark: { type: string, enum: [pending, held, applied, released], description: 'Kind `receipt` only: where the receipt stands with the order.' }
+        applying: { type: boolean, description: 'True while the order is invoiced and its receipt is still held: the invoice''s money step is applying it.' }
+        stalled: { type: boolean, description: 'True when a pending receipt, or its application to the invoice, has waited past the saga''s stall time (ADR 0086 §5).' }
+
+    StalledReceiptDto:
+      type: object
+      description: "A receipt earmarked to an order that has waited past the saga's stall time (ADR 0086 §5: pending is visible and never timed out)."
+      required: [receipt_id, number, earmark, waiting_since]
+      properties:
+        receipt_id: { type: string, format: uuid }
+        number: { type: string, example: 'RCT-0008' }
+        earmark: { type: string, enum: [pending, held], description: '`pending`: the order''s answer, or the money side''s hold or release of it, has not arrived; `held`: its application to the invoice waits.' }
+        waiting_since: { type: string, format: date-time, description: 'When the wait began: the receipt''s recording (pending), or the order''s invoicing (held).' }
+
     OrderReceivableDto:
       type: object
-      description: "An order's invoice receivable, on the order: `outstanding_paise` = billed − net received (refunds and cheque returns negative) − credited − written off + bounce charges owed on this order. It can go negative when a cheque clears after a write-off. The receivables list row is `ReceivableDto`."
-      required: [billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise]
+      description: "An order's invoice receivable, on the order: `outstanding_paise` = billed − net received (refunds and cheque returns negative) − credited − written off + bounce charges owed on this order − the customer credit applied to it (`applied_in_paise`, a token receipt included) + its own credit applied to other bills (`applied_out_paise`). It goes negative when more came in than the bill (an overpaid invoice: credit to apply). The receivables list row is `ReceivableDto`."
+      required: [billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, applied_in_paise, applied_out_paise, outstanding_paise]
       properties:
         billed_paise:      { type: integer, format: int64 }
-        received_paise:    { type: integer, format: int64 }
+        received_paise:    { type: integer, format: int64, description: 'Cleared cheque money on the order, net of cheque returns and refunds. Money received by hand is a receipt and reaches the bill as `applied_in_paise`.' }
         credited_paise:    { type: integer, format: int64 }
         written_off_paise: { type: integer, format: int64 }
-        charges_paise:     { type: integer, format: int64, minimum: 0, description: 'GOR-M14: the bounce charges owed on this order, on top of the bill. billed − received − credited − written off + charges = outstanding, always.' }
-        outstanding_paise: { type: integer, format: int64 }
+        charges_paise:     { type: integer, format: int64, minimum: 0, description: 'GOR-M14: the bounce charges owed on this order, on top of the bill.' }
+        applied_in_paise:  { type: integer, format: int64, minimum: 0, description: 'The customer credit applied to the invoice (a token receipt, a receipt on account, an opening credit, an overpaid invoice), net of reversals; already in `outstanding_paise`.' }
+        applied_out_paise: { type: integer, format: int64, minimum: 0, description: 'The invoice''s own credit (when overpaid) applied to other bills, net of reversals; already in `outstanding_paise`.' }
+        outstanding_paise: { type: integer, format: int64, description: 'billed − received − credited − written off + charges − applied in + applied out, always.' }
 
     SalesTargetProduct:
       type: object
@@ -15466,15 +15937,6 @@ components:
         period: { type: string, example: '2026-11' }
         versions: { type: array, items: { $ref: '#/components/schemas/SalesTargetVersion' } }
 
-    RecordTokenPaymentRequest:
-      type: object
-      required: [method, amount_paise]
-      properties:
-        method:             { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline], description: '`cheque` is 422 `cheque_payment_use_register`: log the cheque with `POST /orders/cheques` (allocated to this order, it pays the token when it clears).' }
-        amount_paise:       { type: integer, format: int64, minimum: 1 }
-        external_reference: { type: string }
-        notes:              { type: string }
-
     PackOrderRequest:
       type: object
       required: [carrier_name, box_count, weight_grams]
@@ -15496,13 +15958,239 @@ components:
       required: [reason]
       properties:
         reason: { type: string, minLength: 1 }
+        money:
+          type: string
+          enum: [keep_as_advance, refund]
+          description: 'What the money on the order does; required while money is on it (422 `errors.money` = `required`). Go never picks one.'
+        refund:
+          $ref: '#/components/schemas/RefundInstruction'
+          description: 'How a refund is paid back: with `money: refund` only (required then).'
+
+    RefundInstruction:
+      type: object
+      required: [method, refunded_on]
+      properties:
+        method: { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline], description: 'How the money was paid back (a cheque included; never order_transfer).' }
+        reference: { type: string, maxLength: 100, description: 'The bank reference (UTR, cheque number); optional.' }
+        refunded_on: { type: string, format: date, description: 'The day it was paid back: not after the business day, not before the newest money it pays back came in.' }
+
+    ReceiptEffectDto:
+      type: object
+      description: "A failed order step of a receipt cancel, on the order read (apply credit plan 2 T9, T13). Go never retries it: the person acts on the order."
+      required: [receipt_id, receipt_number, status, reason, order_state, occurred_at]
+      properties:
+        receipt_id: { type: string, format: uuid }
+        receipt_number: { type: string, example: 'RCT-0007' }
+        status: { type: string, enum: [failed] }
+        reason: { type: string, enum: [order_moved_on, money_changed], description: '`order_moved_on`: the order moved past the state the choice was made for; `money_changed`: cancel_order, and the money on the order (or a cheque in hand for it) changed since the person was asked.' }
+        order_state: { type: string, description: "The order's state the step left it in." }
+        occurred_at: { type: string, format: date-time }
+
+    ApplicationLineDto:
+      type: object
+      required: [target_kind, target_id, amount_paise]
+      properties:
+        target_kind: { type: string, enum: [invoice, opening] }
+        target_id: { type: string, format: uuid, description: "The invoice's id, or the opening receivable's." }
+        amount_paise: { type: integer, format: int64, minimum: 1 }
+
+    RecordReceiptRequest:
+      type: object
+      required: [customer_lead_id, amount_paise, method, received_on]
+      properties:
+        customer_lead_id: { type: string, format: uuid }
+        amount_paise: { type: integer, format: int64, minimum: 1 }
+        method: { type: string, enum: [upi, neft, rtgs, imps, cash, card_offline], description: 'A hand method. `cheque` is 422 `cheque_payment_use_register` (the register''s); `order_transfer` is 422 `validation_failed`, `errors.method = [not_allowed]` (the cancel settlement''s alone).' }
+        reference: { type: string, maxLength: 100, description: 'UTR, UPI reference: the company''s once when not empty (409 `payment_duplicate_reference`).' }
+        received_on: { type: string, format: date, description: 'Not after the business day (422 `date_in_future`).' }
+        notes: { type: string, maxLength: 2000 }
+        order_id: { type: string, format: uuid, description: 'The order waiting for its token (`quotation_approved`) this receipt is the token of: saved pending, whole; the order takes it by event. No applications then.' }
+        applications: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/ApplicationLineDto' }, description: 'The bills the receipt is set against as it is entered; the rest stays on account.' }
+
+    CreatedNumberResponse:
+      type: object
+      required: [id, number]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, example: 'RCT-0001' }
+
+    ReceiptRowDto:
+      type: object
+      required: [id, number, customer_lead_id, customer_name, amount_paise, on_account_paise, refunded_paise, method, reference, received_on, earmark, stalled]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, example: 'RCT-0001' }
+        customer_lead_id: { type: string, format: uuid }
+        customer_name: { type: string, description: "The lead's contact name; empty when the lead is gone." }
+        amount_paise: { type: integer, format: int64, minimum: 1 }
+        on_account_paise: { type: integer, format: int64, minimum: 0, description: 'What of it is still on account (credit to apply or refund): amount − applied − refunded.' }
+        refunded_paise: { type: integer, format: int64, minimum: 0 }
+        method: { type: string, enum: [upi, neft, rtgs, imps, cash, card_offline, order_transfer], description: '`order_transfer`: money kept from a cancelled order (the cancel settlement''s), never a collection.' }
+        reference: { type: string }
+        received_on: { type: string, format: date }
+        order_id: { type: string, format: uuid, description: 'The order the receipt is earmarked to (its token); absent for none.' }
+        earmark: { type: string, enum: [none, pending, held, applied, released], description: '`pending`: the order has not answered; `held`: the order took it as its token (whole, no credit); `applied`: set against the order''s invoice; `released`: the customer''s credit again.' }
+        earmark_reason: { type: string, enum: [order_cancelled, token_already_recorded, order_not_awaiting_token, receipt_cancelled], description: 'Why a released receipt was released.' }
+        cancelled_at: { type: string, format: date-time }
+        stalled: { type: boolean, description: 'True while it waits past the saga''s stall time (ADR 0086 §5): pending for its order''s answer, held while its order is invoiced, or cancelled while its order''s step is on its way. Never timed out.' }
+
+    ListReceiptsResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/ReceiptRowDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+
+    CreditApplicationDto:
+      type: object
+      additionalProperties: false
+      description: 'One credit application (a customer''s credit set against an invoice or an opening bill), or a reversal undoing one (`reverses_id`). Its net effect is `+amount_paise`, a reversal''s `-amount_paise`.'
+      required: [id, party_id, source_kind, source_id, source_number, target_kind, target_id, target_number, amount_paise, applied_on, reason, created_at, created_by_support]
+      properties:
+        id: { type: string, format: uuid }
+        party_id: { type: string, format: uuid, description: The customer lead. }
+        source_kind: { type: string, enum: [receipt, opening, invoice] }
+        source_id: { type: string, format: uuid }
+        source_number: { type: string, example: RCT-0004, description: 'A receipt''s `RCT-0001`, an invoice''s number, an opening''s own number (maybe empty).' }
+        target_kind: { type: string, enum: [invoice, opening] }
+        target_id: { type: string, format: uuid }
+        target_number: { type: string, description: 'An invoice''s number, or an opening''s own number (maybe empty).' }
+        amount_paise: { type: integer, format: int64, minimum: 1 }
+        applied_on: { type: string, format: date }
+        reverses_id: { type: string, format: uuid, description: 'Set on a reversal: the application it undoes.' }
+        reversed_by_id: { type: string, format: uuid, description: 'Set on an application that was undone: its reversal.' }
+        reason: { type: string, description: 'Why a reversal undid its application; empty on an application.' }
+        created_at: { type: string, format: date-time }
+        created_by_membership_id: { type: string, format: uuid, description: 'The member who wrote it; absent when LeadKart support did.' }
+        created_by_support: { type: boolean, description: 'Written by LeadKart support inside the company''s operator scope (the person is never named).' }
+
+    ListCreditApplicationsResponse:
+      type: object
+      additionalProperties: false
+      required: [items, has_more]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/CreditApplicationDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+
+    CustomerCreditsDto:
+      type: object
+      additionalProperties: false
+      required: [credit_to_apply_paise, credits]
+      properties:
+        credit_to_apply_paise: { type: integer, format: int64, description: 'The sum of the credits: the customer account''s `credit_to_apply_paise`.' }
+        credits:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [source_kind, source_id, number, date, available_paise]
+            properties:
+              source_kind: { type: string, enum: [receipt, opening, invoice] }
+              source_id: { type: string, format: uuid }
+              number: { type: string, description: 'A receipt''s `RCT-0001`, an invoice''s number, an opening''s own number (maybe empty).' }
+              date: { type: string, format: date, description: 'A receipt''s `received_on`, an opening''s bill date, an invoice''s business day of issue.' }
+              available_paise: { type: integer, format: int64, minimum: 1, description: 'What it still holds to apply.' }
+
+    OrderEffectDto:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [pending, applied, failed] }
+        reason: { type: string, enum: [order_moved_on, money_changed], description: 'Failed only.' }
+        order_state: { type: string, description: "Applied or failed: the order's state the step left it in." }
+
+    AdvanceRefundDto:
+      type: object
+      required: [id, amount_paise, method, reference, refunded_on]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, example: 'RFD-0001', description: 'Absent for a reversal.' }
+        amount_paise: { type: integer, format: int64, minimum: 1 }
+        method: { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline], description: 'How it was paid back (a cheque included; never order_transfer). A reversal carries its refund''s.' }
+        reference: { type: string }
+        refunded_on: { type: string, format: date, description: 'The day it was paid back (a reversal: the business day it was undone).' }
+        reverses_id: { type: string, format: uuid, description: 'A reversal: the refund it undoes.' }
+        reversed_by_id: { type: string, format: uuid, description: 'A refund that was undone: its reversal.' }
+        reason: { type: string, description: 'A reversal: why.' }
+
+    ReceiptDto:
+      allOf:
+        - $ref: '#/components/schemas/ReceiptRowDto'
+        - type: object
+          required: [notes, cancelled_by_support, created_by_membership_id, created_at, order_effect, refunds]
+          properties:
+            notes: { type: string }
+            cancel_reason: { type: string }
+            cancelled_by_membership_id: { type: string, format: uuid, description: 'The member who cancelled it; absent when LeadKart support did (`cancelled_by_support`) or it is not cancelled.' }
+            cancelled_by_support: { type: boolean, description: 'Cancelled by LeadKart support inside the company''s operator scope (the person is never named); false otherwise.' }
+            created_by_membership_id: { type: string, format: uuid }
+            created_at: { type: string, format: date-time }
+            order_effect:
+              description: "The outcome of a cancelled token receipt's order step; null when none (not cancelled, or its cancel left the order nothing to do)."
+              oneOf:
+                - $ref: '#/components/schemas/OrderEffectDto'
+                - type: 'null'
+            from_order_id: { type: string, format: uuid, description: 'An `order_transfer`: the cancelled order the money came from.' }
+            from_order_number: { type: string, example: 'SO-0042' }
+            refunds: { type: array, items: { $ref: '#/components/schemas/AdvanceRefundDto' }, description: 'Its advance refunds and their reversals, oldest first.' }
+
+    CancelReceiptRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1 }
+        order: { type: string, enum: [back_to_quotation, keep, cancel_order], description: "A token receipt's order: what it does (only the choices its state offers)." }
+        money: { type: string, enum: [keep_as_advance, refund], description: 'With `order: cancel_order` only: what the money on the order does.' }
+        refund: { $ref: '#/components/schemas/RefundInstruction' }
+
+    RefundAdvanceRequest:
+      type: object
+      required: [amount_paise, method, refunded_on]
+      properties:
+        amount_paise: { type: integer, format: int64, minimum: 1 }
+        method: { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline] }
+        reference: { type: string, maxLength: 100 }
+        refunded_on: { type: string, format: date }
+        notes: { type: string, maxLength: 2000 }
+
+    CreditReasonRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1 }
+
+    ApplyCreditRequest:
+      type: object
+      required: [party_id, source_kind, source_id, applications]
+      properties:
+        party_id: { type: string, format: uuid, description: 'The customer lead the source and every target belong to.' }
+        source_kind: { type: string, enum: [receipt, opening, invoice] }
+        source_id: { type: string, format: uuid }
+        applied_on: { type: string, format: date, description: 'Omitted: the business day.' }
+        applications: { type: array, minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/ApplicationLineDto' } }
+
+    CancellationDto:
+      type: object
+      required: [money, settlement, kept_paise, refunded_paise, stalled]
+      description: "A cancelled order's money (apply credit plan 2 T10). `money` is the person's choice (`none` when no money was on the order). `settlement` is `pending` until the cancel's settlement runs (`stalled` once it has waited past the saga's stall time; never timed out), `settled` with what was kept as an advance (a transfer included) and refunded, or `failed` with why: the invoice is still reversed and the receipts released, but the choice moved no money (nothing kept or refunded); the person refunds or applies the money by hand. `failure_reason`: `refund_dated_before_money`, `refund_exceeds_credit`, or `refund_duplicate_reference` (another payment took the refund's reference between the cancel and its settlement)."
+      properties:
+        money: { type: string, enum: [none, keep_as_advance, refund] }
+        settlement: { type: string, enum: [pending, settled, failed] }
+        failure_reason: { type: string, enum: [refund_dated_before_money, refund_exceeds_credit, refund_duplicate_reference] }
+        kept_paise: { type: integer, format: int64, minimum: 0 }
+        refunded_paise: { type: integer, format: int64, minimum: 0 }
+        stalled: { type: boolean }
+        returned_after_settlement_paise: { type: integer, format: int64, minimum: 1, description: 'Cheque money the bank returned on the order after its settlement was recorded (a cleared cheque that bounced late). The return is the bank''s fact and the settlement is not undone; the person decides. Absent when nothing came back.' }
+        transfer_receipt_id: { type: string, format: uuid, description: 'With `returned_after_settlement_paise` on a `keep_as_advance` settlement: the order_transfer receipt that kept the money as an advance, while it stands. The return left it unfunded; the person may cancel that receipt (the receipt cancel) to undo the advance.' }
 
     RecordPaymentRequest:
       type: object
       required: [kind, method, amount_paise]
       properties:
-        kind:               { type: string, enum: [token, full, refund] }
-        method:             { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline], description: '`cheque` is refused for a receipt (422 `cheque_payment_use_register`): a cheque is logged with `POST /orders/cheques` and becomes a payment when it clears. A refund paid out by cheque is accepted.' }
+        kind:               { type: string, enum: [refund], description: 'Only `refund`: money received is a receipt (`POST /orders/receipts`), and a `full` payment is a cheque clearance''s.' }
+        method:             { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline], description: 'How the money was paid back; a refund by cheque is accepted.' }
         amount_paise:       { type: integer, format: int64, minimum: 1 }
         external_reference: { type: string }
         notes:              { type: string }
@@ -15542,14 +16230,12 @@ components:
 
     PaymentDto:
       type: object
-      description: '`order_id` or `opening_receivable_id` names what the receipt pays; exactly one is present.'
-      required: [id, kind, method, amount_paise, received_at]
+      required: [id, order_id, kind, method, amount_paise, received_at]
       properties:
         id:                 { type: string, format: uuid }
         order_id:           { type: string, format: uuid }
-        opening_receivable_id: { type: string, format: uuid }
-        kind:               { type: string, enum: [token, full, refund, cheque_return], description: '`cheque_return` is a cleared cheque that came back late; it counts negative and is written by the cheque bounce, never recorded by hand.' }
-        method:             { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline] }
+        kind:               { type: string, enum: [full, refund, cheque_return, transfer_out], description: 'A cleared cheque line is always `full`; an order waiting for its token takes it as its token a moment after the clearance (by event). `cheque_return` is a cleared cheque that came back late; it counts negative and is written by the cheque bounce, never recorded by hand. `transfer_out` (method `order_transfer`) is the cancel settlement''s, on a cancelled order that was never invoiced whose money the person kept as an advance: it counts negative and moves the order''s money to the customer''s account (a receipt of method `order_transfer` names the order); never a collection.' }
+        method:             { type: string, enum: [upi, neft, rtgs, imps, cheque, cash, card_offline, order_transfer], description: '`order_transfer` only on a `transfer_out`.' }
         amount_paise:       { type: integer, format: int64 }
         external_reference: { type: string }
         received_at:        { type: string, format: date-time }
@@ -15563,7 +16249,7 @@ components:
     ReceivableDto:
       type: object
       description: 'One invoice''s receivable (`document_kind: invoice`, `invoice_id` and `order_id` set) or one opening receivable''s (`document_kind: opening`, `opening_receivable_id` set; `invoice_number` is the old books'' bill number, empty for a ledger difference).'
-      required: [document_kind, document_id, invoice_id, order_id, opening_receivable_id, customer_lead_id, customer_name, invoice_number, issued_at, due_on, status, days_past_due, bucket, billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, credit_applied_paise, in_cheques_paise, last_reminded_at]
+      required: [document_kind, document_id, invoice_id, order_id, opening_receivable_id, customer_lead_id, customer_name, invoice_number, issued_at, due_on, status, days_past_due, bucket, billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, applied_in_paise, applied_out_paise, customer_credit_to_apply_paise, in_cheques_paise, last_reminded_at]
       properties:
         document_kind:       { type: string, enum: [invoice, opening] }
         document_id:         { type: string, format: uuid, description: 'The invoice''s or the opening receivable''s id; the list''s keyset.' }
@@ -15583,15 +16269,17 @@ components:
         received_paise:      { type: integer, format: int64 }
         credited_paise:      { type: integer, format: int64 }
         written_off_paise:   { type: integer, format: int64 }
-        charges_paise:       { type: integer, format: int64, minimum: 0, description: 'GOR-M14: the bounce charges owed on the order, on top of the bill; the row adds up: billed − received − credited − written off + charges = outstanding.' }
-        outstanding_paise:   { type: integer, format: int64, description: 'billed − received (refunds and cheque returns negative) − credited − written off + bounce charges owed on the order.' }
-        credit_applied_paise: { type: integer, format: int64, minimum: 0, description: 'The part of an opening receivable its customer''s opening credits cover, oldest first, read-side; already taken off `outstanding_paise` in the list. 0 for an invoice.' }
+        charges_paise:       { type: integer, format: int64, minimum: 0, description: 'GOR-M14: the bounce charges owed on the order, on top of the bill; the row adds up: billed − received − credited − written off + charges − credit applied (`applied_in_paise`) + applied out (`applied_out_paise`) = outstanding.' }
+        outstanding_paise:   { type: integer, format: int64, description: 'billed − received (refunds and cheque returns negative) − credited − written off + bounce charges owed on the order − the customer credit applied to the bill + the bill''s own credit applied to other bills (plan 2 Task 11: the stored settlement).' }
+        applied_in_paise: { type: integer, format: int64, minimum: 0, description: 'The customer credit applied to the bill (receipts, opening credits, an overpaid invoice), net of reversals; already in `outstanding_paise`. Renamed from `credit_applied_paise` (apply credit plan 2 T13).' }
+        applied_out_paise:   { type: integer, format: int64, minimum: 0, description: 'The bill''s own credit (an overpaid invoice, an opening credit) applied to other bills, net of reversals; already in `outstanding_paise`.' }
+        customer_credit_to_apply_paise: { type: integer, format: int64, minimum: 0, description: 'What stands to the customer''s credit and is not applied to any bill yet (receipts on account, not cancelled and not kept for an order, and receivables below zero); the same on each of the customer''s bills. Not in `outstanding_paise`: a credit covers a bill only once it is applied.' }
         in_cheques_paise:    { type: integer, format: int64, description: 'Allocated by cheques still in hand or deposited; NOT subtracted from outstanding.' }
         last_reminded_at:    { type: [string, 'null'], format: date-time }
 
     OpeningReceivableDto:
       type: object
-      required: [id, customer_lead_id, customer_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, received_paise, credit_applied_paise, outstanding_paise, status, days_past_due, import_id, created_at, payments, missing_fields]
+      required: [id, customer_lead_id, customer_name, kind, number, bill_date, due_on, terms_days, bill_amount_paise, open_paise, applied_in_paise, applied_out_paise, outstanding_paise, status, days_past_due, import_id, created_at, missing_fields]
       properties:
         id:                   { type: string, format: uuid }
         customer_lead_id:     { type: string, format: uuid }
@@ -15604,15 +16292,14 @@ components:
         terms_days:           { type: integer, minimum: 0, maximum: 365 }
         bill_amount_paise:    { type: [integer, 'null'], format: int64, description: The bill's full amount when the old books had it (information only). }
         open_paise:           { type: integer, format: int64, description: 'Open at the cut-over; negative is an opening credit (an advance received).' }
-        received_paise:       { type: integer, format: int64, description: Payments received less refunds. }
-        credit_applied_paise: { type: integer, format: int64, minimum: 0, description: 'The part the customer''s opening credits cover, oldest first, read-side.' }
-        outstanding_paise:    { type: integer, format: int64, description: 'open − received − credit_applied; negative for an unused credit.' }
+        applied_in_paise:     { type: integer, format: int64, minimum: 0, description: 'The customer credit applied to it, net of reversals (was `credit_applied_paise`).' }
+        applied_out_paise:    { type: integer, format: int64, minimum: 0, description: 'Its own credit applied to other bills, net of reversals: an opening credit as a source.' }
+        outstanding_paise:    { type: integer, format: int64, description: 'open − applied_in + applied_out (an opening takes no payments); negative for a credit not yet applied.' }
         status:               { type: string, enum: [paid, not_due, due_soon, due_today, overdue, on_account], description: '`on_account` for an on-account receipt (label it On account): a credit, never due.' }
         days_past_due:        { type: integer, minimum: 0 }
         bucket:               { type: string, enum: [not_due, 1-30, 31-60, 61-90, 90+], description: 'Absent for a credit: it is never aged.' }
         import_id:            { type: string, format: uuid }
         created_at:           { type: string, format: date-time }
-        payments:             { type: array, items: { $ref: '#/components/schemas/PaymentDto' } }
         missing_fields:       { type: array, items: { $ref: '#/components/schemas/MissingFieldGap' }, description: 'What the import left missing: `bill_number` for a bill imported without one (it blocks nothing; fill it with PATCH). Empty otherwise.' }
 
     OpeningPayableDto:
@@ -15692,11 +16379,12 @@ components:
     CustomerAccountRowDto:
       type: object
       description: 'One customer of the Payments > Customers list. A null `terms_days` / `limit_paise` is the company default (the `effective_*` fields say what applies; a limit of 0 is no limit); `version` 0 = never set.'
-      required: [customer_lead_id, customer_name, outstanding_paise, overdue_paise, oldest_due_on, terms_days, effective_terms_days, limit_paise, effective_limit_paise, hold, hold_reason, version]
+      required: [customer_lead_id, customer_name, outstanding_paise, credit_to_apply_paise, overdue_paise, oldest_due_on, terms_days, effective_terms_days, limit_paise, effective_limit_paise, hold, hold_reason, version]
       properties:
         customer_lead_id:      { type: string, format: uuid }
         customer_name:         { type: string, description: 'The lead''s contact name; empty when the lead is gone.' }
-        outstanding_paise:     { type: integer, format: int64, minimum: 0 }
+        outstanding_paise:     { type: integer, format: int64, description: 'The net balance: open receivables less the credit to apply; negative when the customer is in credit.' }
+        credit_to_apply_paise: { type: integer, format: int64, minimum: 0, description: 'What stands to the customer''s credit and is not applied yet: receipts on account (not cancelled, not kept for an order) and receivables below zero (opening credits, overpaid invoices).' }
         overdue_paise:         { type: integer, format: int64, minimum: 0 }
         oldest_due_on:         { type: [string, 'null'], format: date, description: 'The oldest open due date; null when nothing is owed.' }
         terms_days:            { type: [integer, 'null'], minimum: 0, maximum: 365 }
@@ -15709,7 +16397,7 @@ components:
 
     CustomerAccountDto:
       type: object
-      required: [customer_lead_id, customer_name, terms_days, effective_terms_days, limit_paise, effective_limit_paise, default_terms_days, default_limit_paise, hold, hold_reason, version, exposure_paise, overdue_paise, oldest_due_on, state]
+      required: [customer_lead_id, customer_name, terms_days, effective_terms_days, limit_paise, effective_limit_paise, default_terms_days, default_limit_paise, hold, hold_reason, version, exposure_paise, credit_to_apply_paise, overdue_paise, oldest_due_on, state]
       properties:
         customer_lead_id: { type: string, format: uuid }
         customer_name: { type: string }
@@ -15722,8 +16410,9 @@ components:
         hold: { type: string, enum: [auto, on, off] }
         hold_reason: { type: string }
         version: { type: integer, format: int64, description: '0 for an account nobody set anything for.' }
-        exposure_paise: { type: integer, format: int64, description: 'Open receivables plus orders confirmed but not yet invoiced.' }
-        overdue_paise: { type: integer, format: int64 }
+        exposure_paise: { type: integer, format: int64, description: 'What the limit is judged by: open receivables plus orders confirmed but not yet invoiced (each less its payments; a confirmed or packed one also less the token receipt it holds), less `credit_to_apply_paise`; negative when the credit is more.' }
+        credit_to_apply_paise: { type: integer, format: int64, minimum: 0, description: 'What stands to the customer''s credit and is not applied yet: receipts on account (not cancelled, not kept for an order) and receivables below zero (opening credits, overpaid invoices). The exposure is net of it, and it covers `overdue_paise` before the account reads `overdue`.' }
+        overdue_paise: { type: integer, format: int64, description: 'Bill-wise: the open bills past due after `credit.overdue_grace_days`.' }
         oldest_due_on: { type: string, format: date, nullable: true }
         state: { type: string, enum: [ok, over_limit, overdue, on_hold] }
 
@@ -16049,7 +16738,7 @@ components:
 
     InvoiceDto:
       type: object
-      required: [id, order_id, number_display, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, tax_lines, issued_at]
+      required: [id, order_id, number_display, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, tax_lines, issued_at, issued_by_support]
       properties:
         id:                { type: string, format: uuid }
         order_id:          { type: string, format: uuid }
@@ -16075,6 +16764,11 @@ components:
             priced onto a line (422 `missing_field`), and the invoice refuses a line without one.
           items: { $ref: '#/components/schemas/InvoiceTaxLineDto' }
         issued_at:         { type: string, format: date-time }
+        issued_by_support:
+          type: boolean
+          description: |
+            True when LeadKart support issued the invoice inside the company's operator scope (an impersonation
+            session); the person is never named to the company. False for an invoice a member issued.
 
     InvoiceTaxLineDto:
       type: object

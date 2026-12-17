@@ -19,12 +19,14 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id');
 
 -- name: GetDepositSlipForUpdate :one
+-- The slip row (N). FOR NO KEY UPDATE: UpdateDepositSlip writes the state and the deposit day only (never the key or
+-- number_seq), so a slip-cheque line naming the slip (FOR KEY SHARE) never waits for the slip's writer.
 SELECT id, tenant_id, number_seq, bank_account_id, bank_label, state, deposit_on,
        created_by_membership_id, created_at, updated_at
 FROM   orders.deposit_slips
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id        = sqlc.arg('id')
-FOR    UPDATE;
+FOR    NO KEY UPDATE;
 
 -- name: UpdateDepositSlip :exec
 UPDATE orders.deposit_slips

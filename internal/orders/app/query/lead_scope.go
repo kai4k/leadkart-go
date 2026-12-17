@@ -25,9 +25,9 @@ func leadIDsInScope(ctx context.Context, scope leadscope.Scope, leads LeadSource
 	return ids, true, nil
 }
 
-// LeadVisible reports whether one lead is visible to the scope, reading it only when the scope
+// leadVisible reports whether one lead is visible to the scope, reading it only when the scope
 // alone does not decide ([leadscope.Scope.LeadVerdict]).
-func LeadVisible(ctx context.Context, scope leadscope.Scope, leads LeadSource, tid tenancy.ID, leadID string) (bool, error) {
+func leadVisible(ctx context.Context, scope leadscope.Scope, leads LeadSource, tid tenancy.ID, leadID string) (bool, error) {
 	if visible, known := scope.LeadVerdict(); known {
 		return visible, nil
 	}

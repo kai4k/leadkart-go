@@ -171,8 +171,8 @@ func TestOrder_HappyPath_FullLifecycle(t *testing.T) {
 		fn   func() error
 		want order.State
 	}{
-		{"token-paid", func() error { return o.RecordTokenPayment(actor, now.Add(1*time.Hour)) }, order.StateTokenPaid},
-		{"confirmed", func() error { return o.Confirm(actor, now.Add(2*time.Hour)) }, order.StateConfirmed},
+		{"token-paid", func() error { return o.RecordToken(chequeRef(), actor, now.Add(1*time.Hour)) }, order.StateTokenPaid},
+		{"confirmed", func() error { return o.Confirm(actor, now.Add(2*time.Hour), ids.NewV7().String()) }, order.StateConfirmed},
 		{"packed", func() error { return o.MarkPacked(actor, now.Add(3*time.Hour)) }, order.StatePacked},
 		{"invoiced", func() error { return o.AttachInvoice("inv-uuid-1", actor, now.Add(4*time.Hour)) }, order.StateInvoiced},
 		{"dispatching", func() error { return o.StartDispatch(actor, now.Add(5*time.Hour)) }, order.StateDispatching},
@@ -215,7 +215,7 @@ func TestOrder_RejectsSkippingStates(t *testing.T) {
 	}
 
 	// quotation_approved → confirmed also skips (must pass token_paid).
-	err = o.Confirm(actor, fixedNow().Add(time.Hour))
+	err = o.Confirm(actor, fixedNow().Add(time.Hour), ids.NewV7().String())
 	if !errors.Is(err, order.ErrInvalidTransition) {
 		t.Errorf("skip Confirm: got %v want ErrInvalidTransition", err)
 	}
@@ -226,15 +226,16 @@ func TestOrder_SelfTransitionIsIdempotent(t *testing.T) {
 	o, _ := order.New(sampleNewInput(t))
 	o.PullEvents()
 	actor := membership.ID(ids.NewV7().String())
-	require.NoError(t, o.RecordTokenPayment(actor, fixedNow().Add(time.Hour)))
+	ref := chequeRef()
+	require.NoError(t, o.RecordToken(ref, actor, fixedNow().Add(time.Hour)))
 	o.PullEvents()
 
 	// Re-call: no error, no event.
-	if err := o.RecordTokenPayment(actor, fixedNow().Add(2*time.Hour)); err != nil {
-		t.Fatalf("re-RecordTokenPayment: %v", err)
+	if err := o.RecordToken(ref, actor, fixedNow().Add(2*time.Hour)); err != nil {
+		t.Fatalf("re-RecordToken: %v", err)
 	}
 	if got := len(o.PullEvents()); got != 0 {
-		t.Errorf("re-RecordTokenPayment events=%d want 0", got)
+		t.Errorf("re-RecordToken events=%d want 0", got)
 	}
 }
 
@@ -246,7 +247,7 @@ func TestOrder_Cancel_FromVariousStates(t *testing.T) {
 	{
 		o, _ := order.New(sampleNewInput(t))
 		o.PullEvents()
-		if err := o.Cancel("customer changed mind", actor, fixedNow().Add(time.Hour)); err != nil {
+		if err := o.Cancel("customer changed mind", "", nil, actor, "", fixedNow().Add(time.Hour)); err != nil {
 			t.Fatalf("cancel from quotation_approved: %v", err)
 		}
 		if o.State() != order.StateCancelled {
@@ -268,13 +269,13 @@ func TestOrder_Cancel_FromVariousStates(t *testing.T) {
 	// From invoiced — drives CreditNote compensation.
 	{
 		o, _ := order.New(sampleNewInput(t))
-		require.NoError(t, o.RecordTokenPayment(actor, fixedNow().Add(time.Hour)))
-		require.NoError(t, o.Confirm(actor, fixedNow().Add(2*time.Hour)))
+		require.NoError(t, o.RecordToken(chequeRef(), actor, fixedNow().Add(time.Hour)))
+		require.NoError(t, o.Confirm(actor, fixedNow().Add(2*time.Hour), ids.NewV7().String()))
 		require.NoError(t, o.MarkPacked(actor, fixedNow().Add(3*time.Hour)))
 		require.NoError(t, o.AttachInvoice("inv-1", actor, fixedNow().Add(4*time.Hour)))
 		o.PullEvents()
 
-		if err := o.Cancel("warehouse damage", actor, fixedNow().Add(5*time.Hour)); err != nil {
+		if err := o.Cancel("warehouse damage", "", nil, actor, "", fixedNow().Add(5*time.Hour)); err != nil {
 			t.Fatalf("cancel from invoiced: %v", err)
 		}
 		events := o.PullEvents()
@@ -294,8 +295,8 @@ func TestOrder_CancelFromCompleteIsRejected(t *testing.T) {
 	actor := membership.ID(ids.NewV7().String())
 
 	// Walk to complete.
-	require.NoError(t, o.RecordTokenPayment(actor, fixedNow().Add(time.Hour)))
-	require.NoError(t, o.Confirm(actor, fixedNow().Add(2*time.Hour)))
+	require.NoError(t, o.RecordToken(chequeRef(), actor, fixedNow().Add(time.Hour)))
+	require.NoError(t, o.Confirm(actor, fixedNow().Add(2*time.Hour), ids.NewV7().String()))
 	require.NoError(t, o.MarkPacked(actor, fixedNow().Add(3*time.Hour)))
 	require.NoError(t, o.AttachInvoice("inv-1", actor, fixedNow().Add(4*time.Hour)))
 	require.NoError(t, o.StartDispatch(actor, fixedNow().Add(5*time.Hour)))
@@ -303,7 +304,7 @@ func TestOrder_CancelFromCompleteIsRejected(t *testing.T) {
 	require.NoError(t, o.MarkDelivered(actor, fixedNow().Add(6*time.Hour)))
 	require.NoError(t, o.MarkComplete(actor, fixedNow().Add(7*time.Hour)))
 
-	if err := o.Cancel("too late", actor, fixedNow().Add(8*time.Hour)); !errors.Is(err, order.ErrInvalidTransition) {
+	if err := o.Cancel("too late", "", nil, actor, "", fixedNow().Add(8*time.Hour)); !errors.Is(err, order.ErrInvalidTransition) {
 		t.Errorf("cancel from complete: got %v want ErrInvalidTransition", err)
 	}
 }
@@ -312,10 +313,10 @@ func TestOrder_CancelIdempotent(t *testing.T) {
 	t.Parallel()
 	o, _ := order.New(sampleNewInput(t))
 	actor := membership.ID(ids.NewV7().String())
-	require.NoError(t, o.Cancel("first", actor, fixedNow().Add(time.Hour)))
+	require.NoError(t, o.Cancel("first", "", nil, actor, "", fixedNow().Add(time.Hour)))
 	o.PullEvents()
 
-	if err := o.Cancel("second", actor, fixedNow().Add(2*time.Hour)); err != nil {
+	if err := o.Cancel("second", "", nil, actor, "", fixedNow().Add(2*time.Hour)); err != nil {
 		t.Fatalf("second Cancel: %v", err)
 	}
 	if got := len(o.PullEvents()); got != 0 {
@@ -330,8 +331,8 @@ func TestOrder_AttachInvoiceRequiresInvoiceID(t *testing.T) {
 	t.Parallel()
 	o, _ := order.New(sampleNewInput(t))
 	actor := membership.ID(ids.NewV7().String())
-	require.NoError(t, o.RecordTokenPayment(actor, fixedNow().Add(time.Hour)))
-	require.NoError(t, o.Confirm(actor, fixedNow().Add(2*time.Hour)))
+	require.NoError(t, o.RecordToken(chequeRef(), actor, fixedNow().Add(time.Hour)))
+	require.NoError(t, o.Confirm(actor, fixedNow().Add(2*time.Hour), ids.NewV7().String()))
 	require.NoError(t, o.MarkPacked(actor, fixedNow().Add(3*time.Hour)))
 
 	if err := o.AttachInvoice("", actor, fixedNow().Add(4*time.Hour)); !errors.Is(err, order.ErrInvalid) {
@@ -386,7 +387,7 @@ func TestOrder_Cancel_ReasonTooLong(t *testing.T) {
 	}
 	actor := membership.ID(ids.NewV7().String())
 
-	err = o.Cancel(strings.Repeat("é", 1001), actor, fixedNow())
+	err = o.Cancel(strings.Repeat("é", 1001), "", nil, actor, "", fixedNow())
 	te, ok := textlimit.Of(err)
 	if !errors.Is(err, order.ErrInvalid) || !ok || te.Code() != "reason_too_long" {
 		t.Fatalf("want ErrInvalid + reason_too_long, got %v", err)
@@ -394,7 +395,7 @@ func TestOrder_Cancel_ReasonTooLong(t *testing.T) {
 	if o.State() == order.StateCancelled {
 		t.Fatal("a refused cancel must not change the state")
 	}
-	if err := o.Cancel(strings.Repeat("é", 1000), actor, fixedNow()); err != nil {
+	if err := o.Cancel(strings.Repeat("é", 1000), "", nil, actor, "", fixedNow()); err != nil {
 		t.Fatalf("1000 characters must be accepted: %v", err)
 	}
 }
@@ -406,8 +407,8 @@ func invoicedOrder(t *testing.T) (*order.Order, membership.ID) {
 	require.NoError(t, err)
 	actor := membership.ID(ids.NewV7().String())
 	now := fixedNow()
-	require.NoError(t, o.RecordTokenPayment(actor, now))
-	require.NoError(t, o.Confirm(actor, now))
+	require.NoError(t, o.RecordToken(chequeRef(), actor, now))
+	require.NoError(t, o.Confirm(actor, now, ids.NewV7().String()))
 	require.NoError(t, o.MarkPacked(actor, now))
 	require.NoError(t, o.AttachInvoice("inv-1", actor, now))
 	o.PullEvents()
@@ -509,7 +510,7 @@ func TestOrder_CancelWhileDispatchingIsRefused(t *testing.T) {
 	o, actor := invoicedOrder(t)
 	require.NoError(t, o.StartDispatch(actor, fixedNow().Add(time.Hour)))
 	o.PullEvents()
-	err := o.Cancel("changed my mind", actor, fixedNow().Add(2*time.Hour))
+	err := o.Cancel("changed my mind", "", nil, actor, "", fixedNow().Add(2*time.Hour))
 	require.ErrorIs(t, err, order.ErrDispatchInProgress)
 	require.Equal(t, order.StateDispatching, o.State())
 	require.Empty(t, o.PullEvents())

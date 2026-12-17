@@ -24,10 +24,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
-	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
 // Sentinels.
@@ -135,7 +135,7 @@ func build(in NewInput) (*OpeningPayable, error) {
 		{"id", in.ID.String()}, {"tenant_id", in.TenantID.String()}, {"supplier_id", in.SupplierID},
 		{"import_id", in.ImportID},
 	} {
-		if err := validate.UUID(ErrInvalid, f.name, f.v); err != nil {
+		if err := fieldcheck.UUID(ErrInvalid, f.name, f.v); err != nil {
 			return nil, err
 		}
 	}
@@ -148,7 +148,7 @@ func build(in NewInput) (*OpeningPayable, error) {
 	if err := checkOnAccount(in); err != nil {
 		return nil, err
 	}
-	number, err := validate.Text(ErrInvalid, "number", in.Number, MaxNumberChars, true)
+	number, err := fieldcheck.Text(ErrInvalid, "number", in.Number, MaxNumberChars, true)
 	if err != nil {
 		return nil, err
 	}
@@ -161,10 +161,10 @@ func build(in NewInput) (*OpeningPayable, error) {
 	if in.TermsDays < 0 || in.TermsDays > MaxTermsDays {
 		return nil, fmt.Errorf("%w: terms are 0 to %d days", ErrInvalid, MaxTermsDays)
 	}
-	billDate := calendarDate(in.BillDate)
+	billDate := fieldcheck.CalendarDate(in.BillDate)
 	dueOn := billDate.AddDate(0, 0, in.TermsDays)
 	if !in.DueOn.IsZero() {
-		dueOn = calendarDate(in.DueOn)
+		dueOn = fieldcheck.CalendarDate(in.DueOn)
 	}
 	if dueOn.Before(billDate) {
 		return nil, fmt.Errorf("%w: due_on %s is before bill_date %s", ErrInvalid, dueOn.Format(time.DateOnly), billDate.Format(time.DateOnly))
@@ -205,14 +205,10 @@ func checkAuthor(actor membership.ID, operatorPersonID string) error {
 	if author == "" {
 		author = operatorPersonID
 	}
-	return validate.UUID(ErrInvalid, "author", author)
+	return fieldcheck.UUID(ErrInvalid, "author", author)
 }
 
 // calendarDate is t's wall-clock date at midnight UTC (the storage of a `date`).
-func calendarDate(t time.Time) time.Time {
-	y, m, d := t.Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-}
 
 // ApplyPayment takes an application of supplier credit (a payment or an opening credit) off what is still owed.
 // Only an open entry takes one: a bill or a difference that still owes; an on-account entry, a credit and an
@@ -254,7 +250,7 @@ func (b Balance) CheckPayment(amount int64) error {
 	if b.Kind == KindOnAccount || b.Outstanding <= 0 {
 		return fmt.Errorf("%w: opening payable %s owes nothing (%s, %d outstanding)", creditapplication.ErrTargetNotOpen, b.ID, b.Kind, b.Outstanding)
 	}
-	if err := validate.Positive(ErrInvalid, "amount_paise", amount); err != nil {
+	if err := fieldcheck.Positive(ErrInvalid, "amount_paise", amount); err != nil {
 		return err
 	}
 	if amount > b.Outstanding {
@@ -516,7 +512,7 @@ func (o *OpeningPayable) FillNumber(number string, now time.Time) (changed bool,
 	if o.kind != KindBill {
 		return false, fmt.Errorf("%w: %s is a %s", ErrNotABill, o.id, o.kind)
 	}
-	number, err = validate.Text(ErrInvalid, "number", number, MaxNumberChars, false)
+	number, err = fieldcheck.Text(ErrInvalid, "number", number, MaxNumberChars, false)
 	if err != nil {
 		return false, err
 	}

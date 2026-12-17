@@ -59,13 +59,39 @@ AND    id        = sqlc.arg('id')
 AND    kind      = 'bill'
 AND    number    = '';
 
+-- name: SetOpeningReceivableNumber :execrows
+-- The filled number of a bill on its receivable row, and nothing else: the fill is no money write (no money lock), so it
+-- never recomputes what the row owes (what applications moved stays as stored). Under the opening row's lock.
+UPDATE orders.receivables
+SET    invoice_number = sqlc.arg('number'), updated_at = now()
+WHERE  tenant_id     = sqlc.arg('tenant_id')
+AND    document_kind = 'opening'
+AND    document_id   = sqlc.arg('id');
+
+-- name: InsertOpeningReceivableRows :exec
+-- The receivable row of each opening a chunk just posted (in the chunk's transaction): new rows only, never a
+-- recompute of a stored one, so no money lock is needed (nothing else can name a row not yet committed); a stored
+-- row is a unique violation. outstanding = open; an opening takes no payment, credit note, write-off, bounce charge or
+-- cheque, so those are 0 and the row adds up. The bill date is the row's issue instant: midnight UTC of it.
+INSERT INTO orders.receivables (
+    tenant_id, opening_receivable_id, customer_lead_id, invoice_number, issued_at, due_on,
+    billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, in_cheques_paise,
+    outstanding_paise, updated_at, created_by_membership_id, operator_person_id
+)
+SELECT r.tenant_id, r.id, r.customer_lead_id, r.number, (r.bill_date::timestamp AT TIME ZONE 'UTC'), r.due_on,
+       r.open_paise, 0, 0, 0, 0, 0,
+       r.open_paise, now(), r.created_by_membership_id, r.operator_person_id
+FROM   orders.opening_receivables r
+WHERE  r.tenant_id = sqlc.arg('tenant_id')
+AND    r.id = ANY(sqlc.arg('ids')::uuid[]);
+
 -- name: OpeningReceivableBalance :one
--- The opening's receivable as the projection keeps it (a primary-key probe), and the part of it the
--- customer's opening credits cover, read-side, oldest first (preflight m16, orders.opening_cover over the
--- customer's openings, once; 0 for a credit or an opening the credits do not reach).
-SELECT r.received_paise, r.outstanding_paise, COALESCE(oc.applied_paise, 0)::bigint AS credit_applied_paise
+-- The opening's receivable as the projection keeps it (a probe of its primary key, (tenant, kind, document)): the stored
+-- outstanding (net of the applications, plan 2 Task 11), the customer credit applied to it (applied_in_paise: the
+-- applications naming it as their target, net of reversals) and its own credit applied to other bills
+-- (applied_out_paise: an opening credit as a source). An opening takes no payments: its received_paise is 0, not read.
+SELECT r.outstanding_paise, r.applied_in_paise, r.applied_out_paise
 FROM   orders.receivables r
-LEFT   JOIN LATERAL orders.opening_cover(r.tenant_id, r.customer_lead_id) AS oc(document_id, applied_paise) ON oc.document_id = r.document_id
 WHERE  r.tenant_id     = sqlc.arg('tenant_id')
 AND    r.document_kind = 'opening'
 AND    r.document_id   = sqlc.arg('opening_receivable_id');

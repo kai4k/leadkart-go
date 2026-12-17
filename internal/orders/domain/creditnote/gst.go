@@ -214,3 +214,137 @@ func IsLineError(err error) (*LineError, bool) {
 	}
 	return nil, false
 }
+
+// CancellationCredit is what the cancellation note of a cancelled order credits on inv, given the notes already on it
+// and the part of it written off (writtenOffPaise, the receivable's): everything the invoice still stands for less the
+// written-off part (billed − credited − written off), to the paisa, so the money the cancel frees is the money the
+// person was asked about and a written-off part never turns into credit (F2, Task 10). Nothing written off is the whole
+// remainder ([Remainder], its round-off included); a part is spread over the lines by their value ([creditUpTo]). A
+// zero Credit (no lines) is nothing left to credit; a negative write-off is [ErrInvalid].
+func CancellationCredit(inv *invoice.Invoice, existing []*CreditNote, writtenOffPaise int64, rule quotation.TaxRule) (Credit, error) {
+	if writtenOffPaise < 0 {
+		return Credit{}, fmt.Errorf("%w: written off %d", ErrInvalid, writtenOffPaise)
+	}
+	if writtenOffPaise == 0 {
+		asks, err := Remainder(inv, existing, rule)
+		if err != nil || len(asks) == 0 {
+			return Credit{}, err
+		}
+		return Price(inv, existing, asks, rule)
+	}
+	amount := RemainingPaise(inv.GrandTotalPaise(), existing) - writtenOffPaise
+	if amount <= 0 {
+		return Credit{}, nil
+	}
+	return creditUpTo(inv, existing, amount, rule)
+}
+
+// creditUpTo prices a note of exactly amount paise on inv, less than all it still stands for: each line with value left
+// takes its share of amount by its gross value, then the largest taxable value whose gross (taxable + its heads by the
+// rule) fits the share; the paise the rounding leaves are taken back one taxable paisa at a time, line by line, while
+// they fit, and what is still left (a paisa or two of a head's rounding) is the note's round-off. A note that takes every
+// line whole keeps the difference to amount as its round-off.
+func creditUpTo(inv *invoice.Invoice, existing []*CreditNote, amount int64, rule quotation.TaxRule) (Credit, error) {
+	left, _, err := remaining(inv, existing, rule)
+	if err != nil {
+		return Credit{}, err
+	}
+	intrastate := !inv.TaxBasis().Interstate()
+	gross := func(i int, taxable int64) (int64, error) {
+		l := left[i]
+		if taxable == l.taxable {
+			return taxable + l.tax.Total(), nil
+		}
+		c, s, g, err := rule.LineTax(intrastate, taxable, int(l.item.GstRateBps))
+		return taxable + c + s + g, err
+	}
+	var whole int64
+	for i, l := range left {
+		if l.taxable > 0 {
+			g, err := gross(i, l.taxable)
+			if err != nil {
+				return Credit{}, err
+			}
+			whole += g
+		}
+	}
+	taken := make([]int64, len(left))
+	var sum int64
+	if amount >= whole {
+		for i, l := range left {
+			taken[i] = max(l.taxable, 0)
+		}
+		sum = whole
+	} else {
+		if sum, err = shareOut(left, taken, amount, whole, gross); err != nil {
+			return Credit{}, err
+		}
+	}
+	var asks []LineRequest
+	for i, t := range taken {
+		if t > 0 {
+			asks = append(asks, LineRequest{Line: i, TaxablePaise: t})
+		}
+	}
+	if len(asks) == 0 {
+		return Credit{}, fmt.Errorf("%w: %d paise spread over no line", ErrInvalid, amount)
+	}
+	out, err := Price(inv, existing, asks, rule)
+	if err != nil {
+		return Credit{}, err
+	}
+	out.RoundOffPaise = amount - sum
+	out.AmountPaise = out.TaxablePaise + out.Tax.Total() + out.RoundOffPaise
+	if out.AmountPaise != amount || out.RoundOffPaise < -49 || out.RoundOffPaise > 50 {
+		return Credit{}, fmt.Errorf("%w: %d paise priced as %d with a round-off of %d", ErrInvalid, amount, out.AmountPaise, out.RoundOffPaise)
+	}
+	return out, nil
+}
+
+// shareOut sets taken[i], the taxable value each line gives to a note of amount paise (less than whole, the gross of
+// everything left), and returns the gross of what it took: a line's share is its gross value's part of amount, the
+// largest taxable value whose gross fits it; the rest is taken back a taxable paisa at a time while it fits.
+func shareOut(left []lineLeft, taken []int64, amount, whole int64, gross func(int, int64) (int64, error)) (int64, error) {
+	var sum int64
+	for i, l := range left {
+		if l.taxable <= 0 {
+			continue
+		}
+		lineGross, err := gross(i, l.taxable)
+		if err != nil {
+			return 0, err
+		}
+		share := lineGross * amount / whole                       // < lineGross: amount < whole
+		t := share * 10_000 / (10_000 + int64(l.item.GstRateBps)) // the estimate; the heads' rounding may push it over
+		g, err := gross(i, t)
+		for err == nil && t > 0 && g > share {
+			t--
+			g, err = gross(i, t)
+		}
+		if err != nil {
+			return 0, err
+		}
+		taken[i], sum = t, sum+g
+	}
+	for moved := true; moved && sum < amount; {
+		moved = false
+		for i, l := range left {
+			if taken[i] >= l.taxable || sum >= amount {
+				continue
+			}
+			now, err := gross(i, taken[i])
+			if err != nil {
+				return 0, err
+			}
+			next, err := gross(i, taken[i]+1)
+			if err != nil {
+				return 0, err
+			}
+			if sum-now+next <= amount {
+				taken[i]++
+				sum, moved = sum-now+next, true
+			}
+		}
+	}
+	return sum, nil
+}

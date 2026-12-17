@@ -24,6 +24,7 @@ func TestSagaEvents_AreInTheCatalogueWithTheirTopics(t *testing.T) {
 		{integrationevents.OrderDispatchStartedV1{}, "orders.order_dispatch_started.v1"},
 		{integrationevents.OrderDispatchedV1{}, "orders.order_dispatched.v1"},
 		{integrationevents.OrderDispatchRefusedV1{}, "orders.order_dispatch_refused.v1"},
+		{integrationevents.OrderReopenedV1{}, "orders.order_reopened.v1"},
 	} {
 		t.Run(tc.topic, func(t *testing.T) {
 			t.Parallel()

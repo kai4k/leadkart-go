@@ -16,7 +16,10 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
        created_at, created_by_membership_id, customer_lead_id,
-       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
+       packed_at, withdrawn_at,
+       pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id
 FROM   dispatch.consignment_notes
 WHERE  id = $1
 `
@@ -47,6 +50,14 @@ func (q *Queries) GetConsignmentNoteByID(ctx context.Context, id pgtype.UUID) (D
 		&i.DispatchRequestedBy,
 		&i.DispatchFailureCode,
 		&i.DispatchFailedAt,
+		&i.PackedAt,
+		&i.WithdrawnAt,
+		&i.PendingRepackPackedAt,
+		&i.PendingRepackCarrierName,
+		&i.PendingRepackBoxCount,
+		&i.PendingRepackWeightGrams,
+		&i.PendingRepackExpectedDeliveryAt,
+		&i.PendingRepackByMembershipID,
 	)
 	return i, err
 }
@@ -56,7 +67,10 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
        created_at, created_by_membership_id, customer_lead_id,
-       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
+       packed_at, withdrawn_at,
+       pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id
 FROM   dispatch.consignment_notes
 WHERE  id = $1
 FOR UPDATE
@@ -90,6 +104,14 @@ func (q *Queries) GetConsignmentNoteByIDForUpdate(ctx context.Context, id pgtype
 		&i.DispatchRequestedBy,
 		&i.DispatchFailureCode,
 		&i.DispatchFailedAt,
+		&i.PackedAt,
+		&i.WithdrawnAt,
+		&i.PendingRepackPackedAt,
+		&i.PendingRepackCarrierName,
+		&i.PendingRepackBoxCount,
+		&i.PendingRepackWeightGrams,
+		&i.PendingRepackExpectedDeliveryAt,
+		&i.PendingRepackByMembershipID,
 	)
 	return i, err
 }
@@ -99,7 +121,10 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
        created_at, created_by_membership_id, customer_lead_id,
-       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
+       packed_at, withdrawn_at,
+       pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id
 FROM   dispatch.consignment_notes
 WHERE  order_id = $1
 `
@@ -130,6 +155,14 @@ func (q *Queries) GetConsignmentNoteByOrderID(ctx context.Context, orderID pgtyp
 		&i.DispatchRequestedBy,
 		&i.DispatchFailureCode,
 		&i.DispatchFailedAt,
+		&i.PackedAt,
+		&i.WithdrawnAt,
+		&i.PendingRepackPackedAt,
+		&i.PendingRepackCarrierName,
+		&i.PendingRepackBoxCount,
+		&i.PendingRepackWeightGrams,
+		&i.PendingRepackExpectedDeliveryAt,
+		&i.PendingRepackByMembershipID,
 	)
 	return i, err
 }
@@ -140,12 +173,12 @@ INSERT INTO dispatch.consignment_notes (
     id, tenant_id, order_id, status, carrier_name, docket_number,
     box_count, weight_grams, expected_delivery_at,
     dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-    created_at, created_by_membership_id, customer_lead_id
+    created_at, created_by_membership_id, customer_lead_id, packed_at, withdrawn_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9,
     $10, $11, $12, $13, $14,
-    $15, $16, $17
+    $15, $16, $17, $18, $19
 )
 `
 
@@ -167,6 +200,8 @@ type InsertConsignmentNoteParams struct {
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
 	CustomerLeadID        pgtype.UUID
+	PackedAt              pgtype.Timestamptz
+	WithdrawnAt           pgtype.Timestamptz
 }
 
 // Dispatch module — ConsignmentNote queries. Per ADR 0063.
@@ -191,6 +226,8 @@ func (q *Queries) InsertConsignmentNote(ctx context.Context, arg InsertConsignme
 		arg.CreatedAt,
 		arg.CreatedByMembershipID,
 		arg.CustomerLeadID,
+		arg.PackedAt,
+		arg.WithdrawnAt,
 	)
 	return err
 }
@@ -200,7 +237,10 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
        created_at, created_by_membership_id, customer_lead_id,
-       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
+       packed_at, withdrawn_at,
+       pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id
 FROM   dispatch.consignment_notes
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR status = $2)
@@ -259,6 +299,14 @@ func (q *Queries) ListConsignmentNotesPage(ctx context.Context, arg ListConsignm
 			&i.DispatchRequestedBy,
 			&i.DispatchFailureCode,
 			&i.DispatchFailedAt,
+			&i.PackedAt,
+			&i.WithdrawnAt,
+			&i.PendingRepackPackedAt,
+			&i.PendingRepackCarrierName,
+			&i.PendingRepackBoxCount,
+			&i.PendingRepackWeightGrams,
+			&i.PendingRepackExpectedDeliveryAt,
+			&i.PendingRepackByMembershipID,
 		); err != nil {
 			return nil, err
 		}
@@ -275,14 +323,20 @@ SELECT n.id, n.tenant_id, n.order_id, n.status, n.carrier_name, n.docket_number,
        n.box_count, n.weight_grams, n.expected_delivery_at,
        n.dispatched_at, n.in_transit_at, n.delivered_at, n.failed_at, n.failure_reason,
        n.created_at, n.created_by_membership_id, n.customer_lead_id,
-       n.dispatch_attempt_id, n.dispatch_requested_at, n.dispatch_requested_by, n.dispatch_failure_code, n.dispatch_failed_at
+       n.dispatch_attempt_id, n.dispatch_requested_at, n.dispatch_requested_by, n.dispatch_failure_code, n.dispatch_failed_at,
+       n.packed_at, n.withdrawn_at,
+       n.pending_repack_packed_at, n.pending_repack_carrier_name, n.pending_repack_box_count, n.pending_repack_weight_grams,
+       n.pending_repack_expected_delivery_at, n.pending_repack_by_membership_id
 FROM   (SELECT DISTINCT unnest($1::uuid[]) AS lead_id) l
 CROSS  JOIN LATERAL (
          SELECT c.id, c.tenant_id, c.order_id, c.status, c.carrier_name, c.docket_number,
                 c.box_count, c.weight_grams, c.expected_delivery_at,
                 c.dispatched_at, c.in_transit_at, c.delivered_at, c.failed_at, c.failure_reason,
                 c.created_at, c.created_by_membership_id, c.customer_lead_id,
-                c.dispatch_attempt_id, c.dispatch_requested_at, c.dispatch_requested_by, c.dispatch_failure_code, c.dispatch_failed_at
+                c.dispatch_attempt_id, c.dispatch_requested_at, c.dispatch_requested_by, c.dispatch_failure_code, c.dispatch_failed_at,
+                c.packed_at, c.withdrawn_at,
+                c.pending_repack_packed_at, c.pending_repack_carrier_name, c.pending_repack_box_count, c.pending_repack_weight_grams,
+                c.pending_repack_expected_delivery_at, c.pending_repack_by_membership_id
          FROM   dispatch.consignment_notes c
          WHERE  c.tenant_id = $2
          AND    c.customer_lead_id = l.lead_id
@@ -356,6 +410,14 @@ func (q *Queries) ListConsignmentNotesPageOfLeads(ctx context.Context, arg ListC
 			&i.DispatchRequestedBy,
 			&i.DispatchFailureCode,
 			&i.DispatchFailedAt,
+			&i.PackedAt,
+			&i.WithdrawnAt,
+			&i.PendingRepackPackedAt,
+			&i.PendingRepackCarrierName,
+			&i.PendingRepackBoxCount,
+			&i.PendingRepackWeightGrams,
+			&i.PendingRepackExpectedDeliveryAt,
+			&i.PendingRepackByMembershipID,
 		); err != nil {
 			return nil, err
 		}
@@ -380,28 +442,54 @@ UPDATE dispatch.consignment_notes SET
     dispatch_requested_at = $10,
     dispatch_requested_by = $11,
     dispatch_failure_code = $12,
-    dispatch_failed_at    = $13
+    dispatch_failed_at    = $13,
+    carrier_name          = $14,
+    box_count             = $15,
+    weight_grams          = $16,
+    expected_delivery_at  = $17,
+    packed_at             = $18,
+    withdrawn_at          = $19,
+    pending_repack_packed_at            = $20,
+    pending_repack_carrier_name         = $21,
+    pending_repack_box_count            = $22,
+    pending_repack_weight_grams         = $23,
+    pending_repack_expected_delivery_at = $24,
+    pending_repack_by_membership_id     = $25
 WHERE id = $1
 `
 
 type UpdateConsignmentNoteStateParams struct {
-	ID                  pgtype.UUID
-	Status              string
-	DocketNumber        string
-	DispatchedAt        pgtype.Timestamptz
-	InTransitAt         pgtype.Timestamptz
-	DeliveredAt         pgtype.Timestamptz
-	FailedAt            pgtype.Timestamptz
-	FailureReason       string
-	DispatchAttemptID   pgtype.UUID
-	DispatchRequestedAt pgtype.Timestamptz
-	DispatchRequestedBy pgtype.UUID
-	DispatchFailureCode string
-	DispatchFailedAt    pgtype.Timestamptz
+	ID                              pgtype.UUID
+	Status                          string
+	DocketNumber                    string
+	DispatchedAt                    pgtype.Timestamptz
+	InTransitAt                     pgtype.Timestamptz
+	DeliveredAt                     pgtype.Timestamptz
+	FailedAt                        pgtype.Timestamptz
+	FailureReason                   string
+	DispatchAttemptID               pgtype.UUID
+	DispatchRequestedAt             pgtype.Timestamptz
+	DispatchRequestedBy             pgtype.UUID
+	DispatchFailureCode             string
+	DispatchFailedAt                pgtype.Timestamptz
+	CarrierName                     string
+	BoxCount                        int32
+	WeightGrams                     int64
+	ExpectedDeliveryAt              pgtype.Timestamptz
+	PackedAt                        pgtype.Timestamptz
+	WithdrawnAt                     pgtype.Timestamptz
+	PendingRepackPackedAt           pgtype.Timestamptz
+	PendingRepackCarrierName        *string
+	PendingRepackBoxCount           *int32
+	PendingRepackWeightGrams        *int64
+	PendingRepackExpectedDeliveryAt pgtype.Timestamptz
+	PendingRepackByMembershipID     pgtype.UUID
 }
 
-// Persists the mutable lifecycle columns, the dispatch saga's attempt included. The immutable shipment
-// facts (carrier, box_count, weight, expected_delivery, created_*) never change.
+// Persists the mutable lifecycle columns, the dispatch saga's attempt included, and the pack the note serves: a newer
+// pack of the order (after it went back to quotation) refreshes carrier, box_count, weight and expected_delivery with
+// packed_at (apply credit plan 2 T8). The pending_repack_* columns are a newer pack recorded while the note was dispatching
+// (T8 re-review 2). created_* never change.
 func (q *Queries) UpdateConsignmentNoteState(ctx context.Context, arg UpdateConsignmentNoteStateParams) error {
 	_, err := q.db.Exec(ctx, updateConsignmentNoteState,
 		arg.ID,
@@ -417,6 +505,18 @@ func (q *Queries) UpdateConsignmentNoteState(ctx context.Context, arg UpdateCons
 		arg.DispatchRequestedBy,
 		arg.DispatchFailureCode,
 		arg.DispatchFailedAt,
+		arg.CarrierName,
+		arg.BoxCount,
+		arg.WeightGrams,
+		arg.ExpectedDeliveryAt,
+		arg.PackedAt,
+		arg.WithdrawnAt,
+		arg.PendingRepackPackedAt,
+		arg.PendingRepackCarrierName,
+		arg.PendingRepackBoxCount,
+		arg.PendingRepackWeightGrams,
+		arg.PendingRepackExpectedDeliveryAt,
+		arg.PendingRepackByMembershipID,
 	)
 	return err
 }

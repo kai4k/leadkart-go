@@ -105,20 +105,35 @@ func summarise(items []quotation.LineItem, amounts []quotation.LineAmount) ([]Ta
 	return out, nil
 }
 
+// Issuer is who issued an invoice, an author pair (plan 1's shape): the member who issued it, or the LeadKart
+// operator's person who issued it inside the company's operator scope (ADR 0080), with no membership. Exactly one is set.
+type Issuer struct {
+	MembershipID     membership.ID
+	OperatorPersonID string
+}
+
+// check refuses an issuer that is not exactly one of the member and the operator person.
+func (i Issuer) check() error {
+	if (i.MembershipID == "") == (i.OperatorPersonID == "") {
+		return fmt.Errorf("%w: the issuer is exactly one of the member and the operator person", ErrInvalid)
+	}
+	return nil
+}
+
 // Invoice is the aggregate root. Append-only.
 type Invoice struct {
-	id                   ID
-	tenantID             tenant.ID
-	orderID              order.ID
-	number               invoicenumber.Number
-	lineItems            []quotation.LineItem
-	taxLines             []TaxLine
-	taxBasis             quotation.TaxBasis
-	totals               quotation.Totals
-	issuedAt             time.Time
-	issuedByMembershipID membership.ID
-	termsDays            int
-	dueOn                time.Time
+	id        ID
+	tenantID  tenant.ID
+	orderID   order.ID
+	number    invoicenumber.Number
+	lineItems []quotation.LineItem
+	taxLines  []TaxLine
+	taxBasis  quotation.TaxBasis
+	totals    quotation.Totals
+	issuedAt  time.Time
+	issuer    Issuer
+	termsDays int
+	dueOn     time.Time
 }
 
 // MaxTermsDays bounds the credit terms of an invoice (the column's CHECK).
@@ -135,11 +150,13 @@ type NewInput struct {
 	// TaxBasis and Totals are the order's (order.Order.TaxBasis / Totals): the invoice prints what
 	// the order was made for, by head, with its place of supply. New checks Totals against the lines
 	// worked out by TaxRule (gsttax.Sales, injected by the app layer) and builds the per-HSN summary.
-	TaxBasis             quotation.TaxBasis
-	Totals               quotation.Totals
-	TaxRule              quotation.TaxRule
-	IssuedAt             time.Time
-	IssuedByMembershipID membership.ID
+	TaxBasis quotation.TaxBasis
+	Totals   quotation.Totals
+	TaxRule  quotation.TaxRule
+	IssuedAt time.Time
+	// Issuer is who issued the invoice: the member, or the LeadKart operator's person inside the company's operator
+	// scope (exactly one, migration 20261217010004).
+	Issuer Issuer
 	// TermsDays is the credit terms the invoice was issued on; DueOn is the printed due date
 	// (the invoice's business date plus the terms, a date at midnight UTC). Both are written
 	// once and never change.
@@ -205,8 +222,8 @@ func New(in NewInput) (*Invoice, error) {
 	if in.IssuedAt.IsZero() {
 		return nil, fmt.Errorf("%w: issued_at required", ErrInvalid)
 	}
-	if in.IssuedByMembershipID == "" {
-		return nil, fmt.Errorf("%w: issued_by_membership_id required", ErrInvalid)
+	if err := in.Issuer.check(); err != nil {
+		return nil, err
 	}
 	if in.TermsDays < 0 || in.TermsDays > MaxTermsDays {
 		return nil, fmt.Errorf("%w: terms_days must be 0..%d (got %d)", ErrInvalid, MaxTermsDays, in.TermsDays)
@@ -219,35 +236,35 @@ func New(in NewInput) (*Invoice, error) {
 	copy(items, in.LineItems)
 
 	return &Invoice{
-		id:                   in.ID,
-		tenantID:             in.TenantID,
-		orderID:              in.OrderID,
-		number:               in.Number,
-		lineItems:            items,
-		taxLines:             taxes,
-		taxBasis:             in.TaxBasis,
-		totals:               in.Totals,
-		issuedAt:             in.IssuedAt,
-		issuedByMembershipID: in.IssuedByMembershipID,
-		termsDays:            in.TermsDays,
-		dueOn:                in.DueOn,
+		id:        in.ID,
+		tenantID:  in.TenantID,
+		orderID:   in.OrderID,
+		number:    in.Number,
+		lineItems: items,
+		taxLines:  taxes,
+		taxBasis:  in.TaxBasis,
+		totals:    in.Totals,
+		issuedAt:  in.IssuedAt,
+		issuer:    in.Issuer,
+		termsDays: in.TermsDays,
+		dueOn:     in.DueOn,
 	}, nil
 }
 
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
-	ID                   ID
-	TenantID             tenant.ID
-	OrderID              order.ID
-	Number               invoicenumber.Number
-	LineItems            []quotation.LineItem
-	TaxLines             []TaxLine
-	TaxBasis             quotation.TaxBasis
-	Totals               quotation.Totals
-	IssuedAt             time.Time
-	IssuedByMembershipID membership.ID
-	TermsDays            int
-	DueOn                time.Time
+	ID        ID
+	TenantID  tenant.ID
+	OrderID   order.ID
+	Number    invoicenumber.Number
+	LineItems []quotation.LineItem
+	TaxLines  []TaxLine
+	TaxBasis  quotation.TaxBasis
+	Totals    quotation.Totals
+	IssuedAt  time.Time
+	Issuer    Issuer
+	TermsDays int
+	DueOn     time.Time
 }
 
 // UnmarshalFromDB rehydrates the aggregate without re-validating.
@@ -257,18 +274,18 @@ func UnmarshalFromDB(s Snapshot) *Invoice {
 	taxes := make([]TaxLine, len(s.TaxLines))
 	copy(taxes, s.TaxLines)
 	return &Invoice{
-		id:                   s.ID,
-		tenantID:             s.TenantID,
-		orderID:              s.OrderID,
-		number:               s.Number,
-		lineItems:            items,
-		taxLines:             taxes,
-		taxBasis:             s.TaxBasis,
-		totals:               s.Totals,
-		issuedAt:             s.IssuedAt,
-		issuedByMembershipID: s.IssuedByMembershipID,
-		termsDays:            s.TermsDays,
-		dueOn:                s.DueOn,
+		id:        s.ID,
+		tenantID:  s.TenantID,
+		orderID:   s.OrderID,
+		number:    s.Number,
+		lineItems: items,
+		taxLines:  taxes,
+		taxBasis:  s.TaxBasis,
+		totals:    s.Totals,
+		issuedAt:  s.IssuedAt,
+		issuer:    s.Issuer,
+		termsDays: s.TermsDays,
+		dueOn:     s.DueOn,
 	}
 }
 
@@ -322,5 +339,5 @@ func (inv *Invoice) TermsDays() int { return inv.termsDays }
 // DueOn returns the printed due date (a date at midnight UTC); it never changes.
 func (inv *Invoice) DueOn() time.Time { return inv.dueOn }
 
-// IssuedByMembershipID returns the membership that issued this invoice.
-func (inv *Invoice) IssuedByMembershipID() membership.ID { return inv.issuedByMembershipID }
+// Issuer returns who issued this invoice: the member, or the operator's person.
+func (inv *Invoice) Issuer() Issuer { return inv.issuer }

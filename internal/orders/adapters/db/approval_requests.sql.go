@@ -84,7 +84,7 @@ SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        subject_ref, customer_lead_id
 FROM   orders.approval_requests
 WHERE  tenant_id = $1 AND id = $2
-FOR    UPDATE
+FOR    NO KEY UPDATE
 `
 
 type GetApprovalRequestForUpdateParams struct {
@@ -92,6 +92,9 @@ type GetApprovalRequestForUpdateParams struct {
 	ID       pgtype.UUID
 }
 
+// The request row (N), before the customer's money lock. FOR NO KEY UPDATE: UpdateApprovalRequest writes the decision
+// columns only (the unique indexes are partial), so the write-off the decision inserts naming it (FOR KEY SHARE) never
+// waits for a writer of the request.
 func (q *Queries) GetApprovalRequestForUpdate(ctx context.Context, arg GetApprovalRequestForUpdateParams) (OrdersApprovalRequest, error) {
 	row := q.db.QueryRow(ctx, getApprovalRequestForUpdate, arg.TenantID, arg.ID)
 	var i OrdersApprovalRequest

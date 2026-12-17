@@ -100,7 +100,7 @@ func TestE2E_Orders_ALateEventIsNeverReplayedOntoAnOrderThatMovedOn(t *testing.T
 	)
 	g := newGates(reserve, release, invoice, noteSlot)
 	g.set(true, reserve, release, invoice, noteSlot)
-	stack := startFulfilmentStackWith(t, f.Pool, fulfilmentOptions{wrap: g.wrap, handlerTimeout: 300 * time.Millisecond})
+	stack := startFulfilmentStackWith(t, f.Pool, fulfilmentOptions{wrap: g.wrap, handlerTimeout: time.Second})
 
 	inCompany := func(fn func(tx pgx.Tx) error) {
 		t.Helper()
@@ -155,7 +155,7 @@ func TestE2E_Orders_ALateEventIsNeverReplayedOntoAnOrderThatMovedOn(t *testing.T
 	}
 	cancel := func(s scenario) {
 		t.Helper()
-		if r := f.authedJSON(t, http.MethodPost, s.orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "changed mind"}); r.status != http.StatusOK {
+		if r := f.authedJSON(t, http.MethodPost, s.orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "changed mind", Money: "keep_as_advance"}); r.status != http.StatusOK {
 			t.Fatalf("cancel: %d %s", r.status, r.body)
 		}
 	}
