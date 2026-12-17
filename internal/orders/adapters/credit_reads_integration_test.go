@@ -93,6 +93,8 @@ func TestCustomerCredits_EveryKindOfCredit(t *testing.T) {
 	require.Len(t, refused, 1)
 	require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), b.receipts(), time.Now).Handle(b.ctx, command.ReleaseEarmarkCommand{
 		TenantID: b.tid, OrderID: cancelled.ID(), ReceiptID: token, Reason: receipt.ReleaseReason(refused[0].Reason)}))
+	require.Equal(t, receipt.EarmarkPending, b.receiptOf(token).Earmark(), "the order's refusal leaves it to the cancel's settlement")
+	b.settle(b.cancelledStep(cancelled)) // kept as an advance: the settlement releases it
 	released := b.receiptOf(token)
 	require.Equal(t, receipt.EarmarkReleased, released.Earmark())
 	opening := postOnAccount(t, b, lead, -2_500)   // OA-1, billed 2026-04-01
