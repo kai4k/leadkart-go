@@ -41,7 +41,12 @@ func Handlers(
 		handlers = append(handlers, cqrs.NewEventHandler(HandlerConsignmentDelivered, consignmentDelivered.Handle))
 	}
 	if cancelCompensation != nil {
-		handlers = append(handlers, cqrs.NewEventHandler(HandlerCancelCompensation, cancelCompensation.Handle))
+		// Replay-safe (re-review N4): the order is cancelled for good, and orders.order_cancel_settlements holds one
+		// settlement per order (its key), read under the customer's money lock before any step: a late order_cancelled
+		// of a settled order does nothing, and one that never settled (a dead letter, e.g. number_series_full) settles
+		// the cancel as the person chose. Until it does, the order's money waits for it (its pending tokens, its
+		// invoice frozen as a credit source and target), so the replay is what releases it.
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerCancelCompensation, cancelCompensation.Handle)))
 	}
 	if policyChanged != nil {
 		// Replay-safe: the replica stores a policy only when its version is newer than

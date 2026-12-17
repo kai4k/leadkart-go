@@ -196,7 +196,8 @@ func refundMethod(m string) bool {
 // Minor 6): the note is a step no choice decides, so the failed path's prepare issues it too and could not record the
 // failure; leaving the invoice unreversed to record one would be worse. The note's series prints CN, which fits 16
 // characters up to serial 9,999,999 in a financial year, so it does not happen in practice; if it did, the event
-// retries, then dead-letters, and the cancellation reads stalled for a person to look at.
+// retries, then dead-letters, and the cancellation reads stalled; the dead-letter replay delivers it again (the handler
+// is ReplaySafe, re-review N4), and the settlement runs once when it can.
 func refusalReason(err error) (cancelsettlement.FailureReason, bool) {
 	switch {
 	case errors.Is(err, errRefundBeforeMoney), errors.Is(err, creditapplication.ErrAppliedBeforeDocument):

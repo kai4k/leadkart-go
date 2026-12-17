@@ -755,3 +755,34 @@ func TestSettleOrderCancellation_ATokenRefusedBeforeTheCancelIsTheSettlements(t 
 		})
 	}
 }
+
+// Re-review N4: the settlement is replay-safe. order_cancelled delivered again, as the dead-letter replay does hours
+// later, finds the order's one settlement (its key) under P and moves nothing: one refund, one settlement, the same
+// settled_at, the customer's credit unchanged.
+func TestSettleOrderCancellation_ARedeliveredCancelSettlesOnce(t *testing.T) {
+	b := newMoneyBooks(t)
+	o := b.newOrder(uuid.NewString())
+	lead := o.CustomerLeadID().String()
+	b.heldOn(o, 30_000)
+	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyRefund, b.refundToday()))
+	step := b.cancelledStep(o)
+	b.settle(step)
+	first := b.settlementOf(o)
+	credit := b.creditToApply(lead)
+
+	for range 3 {
+		require.NoError(t, b.settler(b.tx).Handle(b.ctx, step)) // a fresh delivery, as the replay job sends it
+	}
+	again := b.settlementOf(o)
+	require.Equal(t, first.SettledAt(), again.SettledAt(), "one settlement")
+	b.requireSettled(o, cancelsettlement.MoneyRefund, 0, 30_000)
+	require.Len(t, b.refundsOf(o), 1, "refunded once")
+	require.Equal(t, credit, b.creditToApply(lead))
+	var rows int
+	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		tx, _ := pg.TxFromContext(ctx)
+		return tx.QueryRow(ctx, `SELECT count(*) FROM orders.order_cancel_settlements WHERE tenant_id = $1 AND order_id = $2`,
+			b.tid.String(), o.ID().String()).Scan(&rows)
+	}))
+	require.Equal(t, 1, rows)
+}

@@ -9,11 +9,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
 
-// Review G2c B2: no order-lifecycle handler is replayed automatically. A late
+// Review G2c B2: no order-lifecycle handler is replayed automatically, but the cancel settlement (re-review N4). A late
 // auto-invoice or consignment step applied to an order that has moved on is wrong; those
 // dead letters wait for a person. Only the policy replica, which stores a newer version
-// only, opts in.
-func TestHandlers_OnlyThePolicyReplicaIsReplaySafe(t *testing.T) {
+// only, opts in; and the cancel settlement: one settlement per order (its key), read under P before any step, so a
+// replayed order_cancelled of a settled order does nothing, and one that never settled settles the terminal order.
+func TestHandlers_OnlyThePolicyReplicaAndTheCancelSettlementAreReplaySafe(t *testing.T) {
 	t.Parallel()
 	handlers := subscribers.Handlers(
 		&subscribers.AutoInvoiceSubscriber{}, &subscribers.ConsignmentCreatedSubscriber{},
@@ -21,7 +22,7 @@ func TestHandlers_OnlyThePolicyReplicaIsReplaySafe(t *testing.T) {
 		&subscribers.PolicyChangedSubscriber{}, &subscribers.HeldRowsReleasedSubscriber{})
 
 	require.ElementsMatch(t,
-		[]string{subscribers.HandlerPolicyChanged, subscribers.HandlerPolicyRepublished},
+		[]string{subscribers.HandlerCancelCompensation, subscribers.HandlerPolicyChanged, subscribers.HandlerPolicyRepublished},
 		messaging.ReplaySafeHandlerNames(handlers))
 }
 
