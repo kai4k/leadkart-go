@@ -191,6 +191,12 @@ func refundMethod(m string) bool {
 // released receipt's money on account, an invoice's max(0, −outstanding), or the net payments of an order never
 // invoiced), read under the money lock it holds, so no step asks for more than the credit. It stays mapped so that a
 // later step refunding a chosen amount fails as a recorded outcome, never a retry.
+//
+// invoicenumber.ErrSeriesFull from the cancellation note is not a recorded outcome, by decision (final review, contract
+// Minor 6): the note is a step no choice decides, so the failed path's prepare issues it too and could not record the
+// failure; leaving the invoice unreversed to record one would be worse. The note's series prints CN, which fits 16
+// characters up to serial 9,999,999 in a financial year, so it does not happen in practice; if it did, the event
+// retries, then dead-letters, and the cancellation reads stalled for a person to look at.
 func refusalReason(err error) (cancelsettlement.FailureReason, bool) {
 	switch {
 	case errors.Is(err, errRefundBeforeMoney), errors.Is(err, creditapplication.ErrAppliedBeforeDocument):
