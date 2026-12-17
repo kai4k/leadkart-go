@@ -20,7 +20,7 @@ import (
 )
 
 // stallNow is the clock of the stall tests: years before any other test's rows, so a count across every
-// company (the gauge runs as the platform) sees only the rows the test made.
+// company (the gauge runs as the platform) sees no other test's rows; an earlier run's stay, so the test counts its own.
 var stallNow = time.Date(2001, 3, 1, 12, 0, 0, 0, time.UTC)
 
 // A receipt or a return note pending for 6 minutes is stalled; 4 minutes is not yet; a settled one never is,
@@ -59,6 +59,20 @@ func TestSagaStallPG_CountsOnlyPendingPastTheCutoff(t *testing.T) {
 		require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return notes.Add(ctx, d) }))
 	}
 
+	stall := adapters.NewSagaStallPG(pool, b.tx)
+	cutoff := stallNow.Add(-messaging.SagaStallAfter)
+	counts := func() (receipts, notes int64) {
+		t.Helper()
+		receipts, err := stall.CountStalledGoodsReceipts(t.Context(), cutoff)
+		require.NoError(t, err)
+		notes, err = stall.CountStalledDebitNotes(t.Context(), cutoff)
+		require.NoError(t, err)
+		return receipts, notes
+	}
+	// the gauge counts across every company: what another run (or -count=2) left stays, so the test measures
+	// what its own rows add
+	receiptsBefore, notesBefore := counts()
+
 	receipt(stallNow.Add(-6*time.Minute), true)
 	receipt(stallNow.Add(-4*time.Minute), true)
 	receipt(stallNow.Add(-time.Hour), false)
@@ -66,12 +80,7 @@ func TestSagaStallPG_CountsOnlyPendingPastTheCutoff(t *testing.T) {
 	note(stallNow.Add(-4*time.Minute), debitnote.ReasonDamaged)
 	note(stallNow.Add(-time.Hour), debitnote.ReasonShort)
 
-	stall := adapters.NewSagaStallPG(pool, b.tx)
-	cutoff := stallNow.Add(-messaging.SagaStallAfter)
-	n, err := stall.CountStalledGoodsReceipts(t.Context(), cutoff)
-	require.NoError(t, err)
-	require.Equal(t, int64(1), n, "the receipt pending for 6 minutes only")
-	n, err = stall.CountStalledDebitNotes(t.Context(), cutoff)
-	require.NoError(t, err)
-	require.Equal(t, int64(1), n, "the return pending for 6 minutes only")
+	receiptsAfter, notesAfter := counts()
+	require.Equal(t, int64(1), receiptsAfter-receiptsBefore, "the receipt pending for 6 minutes only")
+	require.Equal(t, int64(1), notesAfter-notesBefore, "the return pending for 6 minutes only")
 }

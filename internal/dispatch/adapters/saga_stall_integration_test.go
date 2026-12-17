@@ -21,7 +21,7 @@ import (
 )
 
 // stallNow is the clock of the stall test: years before any other test's notes, so a count across every
-// company (the gauge runs as the platform) sees only the notes the test made.
+// company (the gauge runs as the platform) sees no other test's notes; an earlier run's stay, so the test counts its own.
 var stallNow = time.Date(2001, 3, 1, 12, 0, 0, 0, time.UTC)
 
 // A note dispatching for 6 minutes is stalled; 4 minutes is not yet; a dispatched one never is, however old.
@@ -45,11 +45,19 @@ func TestSagaStallPG_CountsOnlyPendingPastTheCutoff(t *testing.T) {
 			return true, nil
 		}))
 	}
+	stall, cutoff := adapters.NewSagaStallPG(pool, tx), stallNow.Add(-messaging.SagaStallAfter)
+	count := func() int64 {
+		t.Helper()
+		n, err := stall.CountStalledDispatches(t.Context(), cutoff)
+		require.NoError(t, err)
+		return n
+	}
+	// the gauge counts across every company: what another run (or -count=2) left stays, so the test measures
+	// what its own notes add
+	before := count()
 	note(stallNow.Add(-6*time.Minute), false)
 	note(stallNow.Add(-4*time.Minute), false)
 	note(stallNow.Add(-time.Hour), true)
 
-	n, err := adapters.NewSagaStallPG(pool, tx).CountStalledDispatches(t.Context(), stallNow.Add(-messaging.SagaStallAfter))
-	require.NoError(t, err)
-	require.Equal(t, int64(1), n, "the note dispatching for 6 minutes only")
+	require.Equal(t, int64(1), count()-before, "the note dispatching for 6 minutes only")
 }
