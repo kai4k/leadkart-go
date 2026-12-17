@@ -696,21 +696,28 @@ paths:
   /api/v1/auth/me/mfa/enrolment:
     post:
       tags: [auth]
-      summary: Set up a second factor (or a new one in place of the one held)
+      summary: Start replacing the held second factor (staff only)
       description: |
-        A new unconfirmed factor: `{secret, otpauth_uri}` for the authenticator app. A caller who holds
-        a confirmed factor replaces it, which needs a step-up in the last 5 minutes (`403
-        step_up_required`); the held factor ends when the new one is created. Confirm with
-        `.../enrolment/confirmation`. Never captured for replay (the answer is a secret).
+        Self-enrolment is a replacement, offered only to LeadKart staff (an Active member of the
+        platform company) who hold a confirmed factor. Anyone else is `403 mfa_not_offered`: a company
+        member is never offered a factor, and staff without one enrol at sign-in. It needs a step-up in
+        the last 5 minutes proven with the held factor, by a TOTP code or a recovery code (`403
+        step_up_required`). The answer is a pending factor's `{secret, otpauth_uri}` for the
+        authenticator app. The held factor stays live, and keeps signing in, until the replacement is
+        confirmed, so an abandoned replacement changes nothing; starting again replaces the earlier
+        pending one. Confirm with `.../enrolment/confirmation`. `Cache-Control: no-store`; never
+        captured for replay (the answer is a secret).
       responses:
         '200':
           description: The secret, shown once.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MfaSecretResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403':
-          description: '`step_up_required` or `impersonation_not_allowed`'
+          description: '`mfa_not_offered` (not staff, or no factor held), `step_up_required` or `impersonation_not_allowed`'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -719,12 +726,15 @@ paths:
   /api/v1/auth/me/mfa/enrolment/confirmation:
     post:
       tags: [auth]
-      summary: Confirm the factor being set up
+      summary: Confirm the replacement factor (staff only)
       description: |
-        The first code of the caller's unconfirmed factor confirms it and answers its ten recovery
-        codes, shown once, and NO token: the session is unchanged and keeps its `step_up_at`
-        (pre-flight F-B4). A wrong code is `403 mfa_code_invalid` with `attempts_left` and no
-        `WWW-Authenticate`; it counts toward the session login's lockout. Never captured for replay.
+        The first code of the caller's pending replacement confirms it. In the same transaction the
+        held factor and its recovery codes end; the answer is ten new recovery codes, shown once, and
+        NO token: this session is unchanged and keeps its `step_up_at` (pre-flight F-B4), every other
+        session of the person ends, and the person is sent a security notice. Like the start, it needs
+        a step-up in the last 5 minutes proven with the held factor (`403 step_up_required`). A wrong
+        code is `403 mfa_code_invalid` with `attempts_left` and no `WWW-Authenticate`; it counts toward
+        the session login's lockout, and the held factor is untouched. Never captured for replay.
       requestBody:
         required: true
         content:
@@ -741,7 +751,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403':
-          description: '`mfa_code_invalid` with `attempts_left`, `mfa_not_offered` (no factor waiting for confirmation), or `impersonation_not_allowed`.'
+          description: '`mfa_code_invalid` with `attempts_left`, `step_up_required`, `mfa_not_offered` (no replacement waiting for confirmation), or `impersonation_not_allowed`.'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
