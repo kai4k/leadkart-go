@@ -90,9 +90,8 @@ func handleReverseCreditApplication(log *slog.Logger, a app.Application) http.Ha
 		if !ok {
 			return
 		}
-		raw, ok := authn.CanonicalID(r.PathValue("applicationId"))
+		raw, ok := httpanswer.PathID(w, r, "applicationId")
 		if !ok {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidApplicationID, "applicationId must be a UUID")
 			return
 		}
 		id := creditapplication.ID(raw)

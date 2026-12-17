@@ -7189,11 +7189,12 @@ paths:
       tags: [orders]
       summary: The receipts, newest first (cursor-paginated)
       description: |
-        Apply credit plan 2 T13. Newest first by `(created_at, id)`; keyset. Filters (optional): `customer_lead_id` (400
-        `invalid_customer_lead_id`), `order_id` (the receipts earmarked to an order, its token's included; 400
-        `invalid_order_id`). Follows the caller's orders lead scope (ADR 0075): a receipt of a customer outside it is never
-        listed. `stalled` is true while a receipt waits past the saga's stall time (pending for its order's answer, held
-        while its order is invoiced, cancelled while its order's step is on its way); pending is never timed out.
+        Apply credit plan 2 T13. Newest first by `(created_at, id)`; keyset. Filters (optional): `customer_lead_id`,
+        `order_id` (the receipts earmarked to an order, its token's included); a filter that is no UUID is 400
+        `invalid_id` (the credit-applications list's rule). Follows the caller's orders lead scope (ADR 0075): a receipt
+        of a customer outside it is never listed. `stalled` is true while a receipt waits past the saga's stall time
+        (pending for its order's answer, held while its order is invoiced, cancelled while its order's step is on its
+        way); pending is never timed out.
         Gate `orders.payments.read`.
       x-required-permissions: [orders.payments.read]
       parameters:
@@ -7347,7 +7348,8 @@ paths:
         receipt's money goes back on account and the refund names its reversal (`reversed_by_id`). A reversal is never
         reversed (409 `reversal_not_reversible`), a refund only once (409 `already_reversed`). Unknown, or its customer
         outside the caller's lead scope: 404 `advance_refund_not_found`, before any 409/422. Answers 200 the refund's
-        receipt as its GET to a holder of `orders.payments.read` who sees it, else 204. Gate `orders.payments.record`.
+        receipt as its GET to a holder of `orders.payments.read` who sees it, else 204. An `advanceRefundId` that is no
+        UUID is 400 `invalid_id`. Gate `orders.payments.record`.
       x-required-permissions: [orders.payments.record]
       parameters:
         - { name: advanceRefundId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -7505,7 +7507,7 @@ paths:
         source holds its credit again. A reversal is never reversed (409 `reversal_not_reversible`), an application only
         once (409 `already_reversed`). Unknown, or its customer outside the caller's lead scope: 404
         `credit_application_not_found`, before any 409/422. Answers 200 the source as its GET (as the apply does), else
-        204. Gate `orders.payments.record`.
+        204. An `applicationId` that is no UUID is 400 `invalid_id`. Gate `orders.payments.record`.
       x-required-permissions: [orders.payments.record]
       parameters:
         - { name: applicationId, in: path, required: true, schema: { type: string, format: uuid } }

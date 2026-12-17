@@ -103,3 +103,14 @@ func QueryID(w http.ResponseWriter, name, raw string) (string, bool) {
 	}
 	return id, true
 }
+
+// PathID reads the request's path value name by the same rule: canonical ([ids.Canonical]); anything else answers 400
+// invalid_id naming the value and false.
+func PathID(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
+	id, err := ids.Canonical(r.PathValue(name))
+	if err != nil {
+		WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidID, name+" must be a UUID")
+		return "", false
+	}
+	return id, true
+}

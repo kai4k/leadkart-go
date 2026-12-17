@@ -309,3 +309,23 @@ func TestOrdersHTTP_CreditWritesRefuseAnUnknownCustomerForTheWholeCompany(t *tes
 		require.Equal(t, "lead_not_found", got.Error, "POST %s", path)
 	}
 }
+
+// Final review contract Minor 1: one rule for a malformed id on the credit routes, purchase's: the receipts list's
+// filters and the reversal paths answer 400 invalid_id (httpanswer.QueryID's code) before anything is read.
+func TestOrdersHTTP_MalformedIDsAnswerInvalidID(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/orders/receipts?customer_lead_id=nope"},
+		{http.MethodGet, "/api/v1/orders/receipts?order_id=nope"},
+		{http.MethodPost, "/api/v1/orders/credit-applications/nope/reversals"},
+		{http.MethodPost, "/api/v1/orders/advance-refunds/nope/reversals"},
+	} {
+		rec := routedAs(t, app.Application{}, tenant.ID(uuid.NewString()), wholeCompany(), c.method, c.path, `{"reason":"wrong bill"}`)
+		require.Equal(t, http.StatusBadRequest, rec.Code, "%s %s: %s", c.method, c.path, rec.Body)
+		var got struct {
+			Error string `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		require.Equal(t, "invalid_id", got.Error, "%s %s", c.method, c.path)
+	}
+}

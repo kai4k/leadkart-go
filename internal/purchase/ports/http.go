@@ -87,14 +87,10 @@ func actorTenant(w http.ResponseWriter, r *http.Request) (membership.ID, tenant.
 	return membership.ID(c.MembershipID), tenant.ID(eff), true
 }
 
-// pathID reads a canonical UUID path value, answering 400 for anything else.
+// pathID reads a canonical UUID path value, answering 400 invalid_id for anything else (the one path-id rule,
+// [httpanswer.PathID]).
 func pathID(w http.ResponseWriter, r *http.Request, name string) (string, bool) {
-	id, ok := authn.CanonicalID(r.PathValue(name))
-	if !ok {
-		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidID, name+" must be a UUID")
-		return "", false
-	}
-	return id, true
+	return httpanswer.PathID(w, r, name)
 }
 
 // optionalID reads an optional canonical UUID query value ("" = none), answering 400 invalid_id for a bad one (the one

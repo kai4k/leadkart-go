@@ -111,11 +111,11 @@ func handleListReceipts(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		lead, ok := queryID(w, q.Get("customer_lead_id"), errCodeInvalidCustomerLead, "customer_lead_id")
+		lead, ok := httpanswer.QueryID(w, "customer_lead_id", q.Get("customer_lead_id"))
 		if !ok {
 			return
 		}
-		orderID, ok := queryID(w, q.Get("order_id"), errCodeInvalidOrderID, "order_id")
+		orderID, ok := httpanswer.QueryID(w, "order_id", q.Get("order_id"))
 		if !ok {
 			return
 		}
@@ -136,19 +136,6 @@ func handleListReceipts(log *slog.Logger, a app.Application) http.Handler {
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
-}
-
-// queryID reads an optional UUID query value ("" = none), canonical; a bad one is 400 code naming the parameter.
-func queryID(w http.ResponseWriter, raw, code, name string) (string, bool) {
-	if raw == "" {
-		return "", true
-	}
-	id, ok := authn.CanonicalID(raw)
-	if !ok {
-		httpanswer.WriteProblem(w, http.StatusBadRequest, code, name+" must be a UUID")
-		return "", false
-	}
-	return id, true
 }
 
 // handleGetReceipt is GET /orders/receipts/{receiptId}.
@@ -289,9 +276,8 @@ func handleReverseAdvanceRefund(log *slog.Logger, a app.Application) http.Handle
 		if !ok {
 			return
 		}
-		raw, ok := authn.CanonicalID(r.PathValue("advanceRefundId"))
+		raw, ok := httpanswer.PathID(w, r, "advanceRefundId")
 		if !ok {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidAdvanceRefundID, "advanceRefundId must be a UUID")
 			return
 		}
 		id := advancerefund.ID(raw)

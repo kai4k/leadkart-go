@@ -649,7 +649,7 @@ func mapCancelMoney(w http.ResponseWriter, err error) bool {
 func bodyID(w http.ResponseWriter, field, raw string) (string, bool) {
 	id, ok := authn.CanonicalID(raw)
 	if !ok {
-		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidation, map[string][]string{field: {errCodeInvalidID}})
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidation, map[string][]string{field: {httpanswer.ErrCodeInvalidID}})
 		return "", false
 	}
 	return id, true

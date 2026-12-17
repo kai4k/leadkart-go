@@ -95,12 +95,9 @@ const (
 
 // Apply credit plan 2 Task 13: receipts, credit applications and advance refunds.
 const (
-	errCodeInvalidID              = "invalid_id"
-	errCodeInvalidReceiptID       = "invalid_receipt_id"
-	errCodeInvalidApplicationID   = "invalid_application_id"
-	errCodeInvalidAdvanceRefundID = "invalid_advance_refund_id"
-	errCodeReceiptNotFound        = "receipt_not_found"
-	errCodeAdvanceRefundNotFound  = "advance_refund_not_found"
+	errCodeInvalidReceiptID      = "invalid_receipt_id"
+	errCodeReceiptNotFound       = "receipt_not_found"
+	errCodeAdvanceRefundNotFound = "advance_refund_not_found"
 	// errCodeCreditApplicationNotFound: no such application or reversal in the caller's scope (404).
 	errCodeCreditApplicationNotFound = "credit_application_not_found" //nolint:gosec // G101: error code, not a credential
 	// errCodeCreditSourceNotFound / errCodeCreditTargetNotFound: an apply's opening or invoice source, or a line's

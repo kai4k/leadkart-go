@@ -101,3 +101,28 @@ func TestQueryID(t *testing.T) {
 		}
 	}
 }
+
+// A path id by the same rule: read canonical, anything else (blank included: a path names one record) is 400 invalid_id
+// naming the value.
+func TestPathID(t *testing.T) {
+	t.Parallel()
+	const id = "0193b4b2-7c1d-7a3e-9f00-1234567890ab"
+	for _, tt := range []struct {
+		raw, want string
+		ok        bool
+	}{
+		{id, id, true}, {"0193B4B2-7C1D-7A3E-9F00-1234567890AB", id, true}, {"not-a-uuid", "", false}, {"", "", false},
+	} {
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.SetPathValue("applicationId", tt.raw)
+		got, ok := httpanswer.PathID(rec, r, "applicationId")
+		require.Equal(t, tt.want, got, tt.raw)
+		require.Equal(t, tt.ok, ok, tt.raw)
+		if !tt.ok {
+			require.Equal(t, http.StatusBadRequest, rec.Code, tt.raw)
+			require.JSONEq(t, `{"type":"https://leadkart.api/errors/invalid_id","title":"Bad Request","status":400,"detail":"applicationId must be a UUID",
+				"error":"invalid_id","message":"applicationId must be a UUID"}`, rec.Body.String(), tt.raw)
+		}
+	}
+}
