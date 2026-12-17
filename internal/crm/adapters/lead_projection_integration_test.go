@@ -14,7 +14,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/app/command"
+	"github.com/leadkart/leadkart-go/internal/crm/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 )
 
@@ -96,4 +100,55 @@ func TestNextFollowUp_ReminderMovedRecomputesBothLeadsInState(t *testing.T) {
 	_, nextB := projectionOf(t, b.String())
 	require.Nil(t, nextA)
 	require.NotNil(t, nextB)
+}
+
+// A lost lead has no next follow-up and no due notice, even before its reminders are cancelled: the projection and the
+// due scan skip it; and the cancellation the loss starts keeps every reminder, cancelled with its reason, and brings the
+// projection to the same place (a converted lead is not touched).
+func TestLostLead_HasNoFollowUpAndItsRemindersEnd(t *testing.T) {
+	f := newReminderLockFixture(t)
+	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
+	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(), f.tx)
+	lost, converted := f.lead(t, ctx), f.lead(t, ctx)
+	assignee := uuid.NewString()
+	due := time.Now().UTC().Add(2 * time.Minute)
+	mk := func(lead crmlead.ID) *reminder.Reminder {
+		r, err := reminder.NewManualReminder(reminder.ID(ids.NewV7().String()), f.tid, lead, assignee, assignee, due, "call", due.Add(-time.Hour))
+		require.NoError(t, err)
+		require.NoError(t, f.reminders.Add(ctx, r))
+		return r
+	}
+	rLost, rConverted := mk(lost), mk(converted)
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	defer func() { _ = owner.Close(t.Context()) }()
+	_, err = owner.Exec(t.Context(), `UPDATE crm.crm_leads SET stage = 'lost', lost_reason = 'x', lost_at = now() WHERE id = $1::uuid`, lost.String())
+	require.NoError(t, err)
+	_, err = owner.Exec(t.Context(), `UPDATE crm.crm_leads SET stage = 'converted', converted_at = now(), converted_by_membership_id = $2::uuid WHERE id = $1::uuid`, converted.String(), assignee)
+	require.NoError(t, err)
+
+	require.NoError(t, proj.RecomputeNextFollowUp(ctx, f.tid, lost))
+	require.NoError(t, proj.RecomputeNextFollowUp(ctx, f.tid, converted))
+	_, nextLost := projectionOf(t, lost.String())
+	_, nextConverted := projectionOf(t, converted.String())
+	require.Nil(t, nextLost, "a lost lead has no next follow-up")
+	require.NotNil(t, nextConverted, "a converted lead keeps its follow-ups: a customer is called again")
+
+	listed, err := adapters.NewReminderDueScannerPG(sharedPG.Pool(), f.tx).DueReminders(t.Context(), due.Add(time.Minute), jobs.ReminderDueScanLimit)
+	require.NoError(t, err)
+	var ours []reminder.ID
+	for _, c := range listed {
+		if c.TenantID == f.tid {
+			ours = append(ours, c.ReminderID)
+		}
+	}
+	require.Equal(t, []reminder.ID{rConverted.ID()}, ours, "the scan never lists a lost lead's reminder")
+
+	n, err := command.NewCancelLostLeadRemindersHandler(f.reminders, time.Now).Handle(ctx, command.CancelLostLeadRemindersCommand{TenantID: f.tid, LeadID: lost, By: assignee})
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	got, err := f.reminders.GetByID(ctx, f.tid, rLost.ID())
+	require.NoError(t, err)
+	require.Equal(t, reminder.StateCancelled, got.State(), "kept, cancelled with its reason, never deleted")
+	require.Equal(t, command.LostLeadReminderReason, got.CancelReason())
 }

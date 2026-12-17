@@ -82,3 +82,12 @@ func LeadProjectionHandlers(sub *LeadProjectionSubscriber) []cqrs.EventHandler {
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerLeadNextFollowUpRescheduled, sub.HandleReminderRescheduled)),
 	}
 }
+
+// LeadLostHandlers returns the cqrs handler that ends a lost lead's follow-ups. A nil subscriber registers none.
+func LeadLostHandlers(sub *LeadLostSubscriber) []cqrs.EventHandler {
+	if sub == nil {
+		return nil
+	}
+	// Replay-safe: it cancels only what is still pending, so a late delivery finds nothing to do.
+	return []cqrs.EventHandler{messaging.ReplaySafe(cqrs.NewEventHandler(HandlerLeadLostReminders, sub.Handle))}
+}

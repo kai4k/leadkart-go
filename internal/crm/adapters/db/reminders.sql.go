@@ -497,12 +497,14 @@ func (q *Queries) ListPendingRemindersPage(ctx context.Context, arg ListPendingR
 }
 
 const listRemindersDueToNotifyAllTenants = `-- name: ListRemindersDueToNotifyAllTenants :many
-SELECT tenant_id, id
-FROM   crm.reminders
-WHERE  state = 'pending'
-  AND  due_notified_at IS NULL
-  AND  due_at <= $1::timestamptz
-ORDER  BY due_at, id
+SELECT r.tenant_id, r.id
+FROM   crm.reminders r
+WHERE  r.state = 'pending'
+  AND  r.due_notified_at IS NULL
+  AND  r.due_at <= $1::timestamptz
+  AND  NOT EXISTS (SELECT 1 FROM crm.crm_leads l
+                   WHERE  l.tenant_id = r.tenant_id AND l.id = r.lead_id AND l.stage = 'lost')
+ORDER  BY r.due_at, r.id
 LIMIT  $2
 `
 
@@ -519,7 +521,8 @@ type ListRemindersDueToNotifyAllTenantsRow struct {
 // The due scan's candidates, across companies under platform scope: pending reminders whose due notice is not yet
 // raised and whose due time is at or before the cutoff (now plus the notice lead), earliest first. Candidates only,
 // no lock: the once-only guarantee is Reminder.MarkDueNotified under UpdateByID's row lock. Served by
-// idx_crm_reminders_due_unnotified (due_at, id), in its order.
+// idx_crm_reminders_due_unnotified (due_at, id), in its order. A lost lead's reminder is never a candidate (its follow-ups
+// are cancelled when it is lost; this covers the moment between the two): an anti-join probing the lead by its key.
 func (q *Queries) ListRemindersDueToNotifyAllTenants(ctx context.Context, arg ListRemindersDueToNotifyAllTenantsParams) ([]ListRemindersDueToNotifyAllTenantsRow, error) {
 	rows, err := q.db.Query(ctx, listRemindersDueToNotifyAllTenants, arg.Cutoff, arg.RowLimit)
 	if err != nil {

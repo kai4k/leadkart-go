@@ -228,6 +228,7 @@ func TestWiring_TheDueScanAndTheLeadProjectionAreRegistered(t *testing.T) {
 	for _, want := range []string{
 		"crmjobs.NewReminderDueScanWorker", "crmjobs.ReminderDueScanJob", "crmjobs.ReminderDueScanInterval",
 		"crmsubscribers.NewLeadProjectionSubscriber", "crmsubscribers.LeadProjectionHandlers",
+		"crmsubscribers.NewLeadLostSubscriber", "crmsubscribers.LeadLostHandlers",
 	} {
 		if uses[want] != 1 {
 			t.Errorf("cmd/worker wire_crm.go uses %s %d times, want once", want, uses[want])

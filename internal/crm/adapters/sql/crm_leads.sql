@@ -450,13 +450,14 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
 -- name: RecomputeLeadNextFollowUp :exec
 -- The projection of the earliest pending reminder, recomputed from state (never from the event that
 -- announced it), so a replay or a reordered event cannot resurrect a reminder that is done. The one writer
--- of next_follow_up_at. Served by idx_crm_reminders_tenant_lead_due.
+-- of next_follow_up_at. Served by idx_crm_reminders_tenant_lead_due. A lost lead has none: its follow-ups ended
+-- with it (they are cancelled, and this covers the moment before that lands).
 UPDATE crm.crm_leads l
-SET    next_follow_up_at = (SELECT min(r.due_at)
+SET    next_follow_up_at = CASE WHEN l.stage = 'lost' THEN NULL ELSE (SELECT min(r.due_at)
                             FROM   crm.reminders r
                             WHERE  r.tenant_id = sqlc.arg('tenant_id')::uuid
                               AND  r.lead_id = sqlc.arg('lead_id')::uuid
-                              AND  r.state = 'pending')
+                              AND  r.state = 'pending') END
 WHERE  l.tenant_id = sqlc.arg('tenant_id')::uuid
   AND  l.id = sqlc.arg('lead_id')::uuid;
 

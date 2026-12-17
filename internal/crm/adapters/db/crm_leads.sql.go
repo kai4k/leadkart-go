@@ -1123,11 +1123,11 @@ func (q *Queries) ListPendingOwnersOfCrmLeads(ctx context.Context, arg ListPendi
 
 const recomputeLeadNextFollowUp = `-- name: RecomputeLeadNextFollowUp :exec
 UPDATE crm.crm_leads l
-SET    next_follow_up_at = (SELECT min(r.due_at)
+SET    next_follow_up_at = CASE WHEN l.stage = 'lost' THEN NULL ELSE (SELECT min(r.due_at)
                             FROM   crm.reminders r
                             WHERE  r.tenant_id = $1::uuid
                               AND  r.lead_id = $2::uuid
-                              AND  r.state = 'pending')
+                              AND  r.state = 'pending') END
 WHERE  l.tenant_id = $1::uuid
   AND  l.id = $2::uuid
 `
@@ -1139,7 +1139,8 @@ type RecomputeLeadNextFollowUpParams struct {
 
 // The projection of the earliest pending reminder, recomputed from state (never from the event that
 // announced it), so a replay or a reordered event cannot resurrect a reminder that is done. The one writer
-// of next_follow_up_at. Served by idx_crm_reminders_tenant_lead_due.
+// of next_follow_up_at. Served by idx_crm_reminders_tenant_lead_due. A lost lead has none: its follow-ups ended
+// with it (they are cancelled, and this covers the moment before that lands).
 func (q *Queries) RecomputeLeadNextFollowUp(ctx context.Context, arg RecomputeLeadNextFollowUpParams) error {
 	_, err := q.db.Exec(ctx, recomputeLeadNextFollowUp, arg.TenantID, arg.LeadID)
 	return err
