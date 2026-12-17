@@ -110,7 +110,7 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 		applied = batch.TotalPaise()
 	}
 	in := payment.NewInput{ID: id, TenantID: cmd.TenantID, Actor: cmd.Actor, SupplierID: cmd.SupplierID, AmountPaise: cmd.AmountPaise,
-		Method: cmd.Method, Reference: cmd.Reference, PaidOn: cmd.PaidOn, AppliedPaise: applied, Now: now}
+		Method: cmd.Method, Reference: cmd.Reference, PaidOn: cmd.PaidOn, AppliedPaise: applied, OperatorPersonID: cmd.Author.OperatorPersonID, Now: now}
 	if err := payment.CheckNew(in); err != nil {
 		return RecordPaymentResult{}, err
 	}

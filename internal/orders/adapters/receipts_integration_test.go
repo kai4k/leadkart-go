@@ -88,7 +88,7 @@ func receiptSnapshot(r *receipt.Receipt) receipt.Snapshot {
 	return receipt.Snapshot{ID: r.ID(), TenantID: r.TenantID(), NumberSeq: r.NumberSeq(), CustomerLeadID: r.CustomerLeadID(),
 		AmountPaise: r.AmountPaise(), Method: r.Method(), FromOrderID: r.FromOrderID(), Reference: r.Reference(), ReceivedOn: r.ReceivedOn(),
 		Notes: r.Notes(), OnAccountPaise: r.OnAccountPaise(), RefundedPaise: r.RefundedPaise(), OrderID: r.OrderID(), Earmark: r.Earmark(),
-		EarmarkReason: r.EarmarkReason(), Version: r.Version(), CreatedAt: r.CreatedAt(), CreatedBy: r.CreatedBy(), CancelledAt: r.CancelledAt(),
+		EarmarkReason: r.EarmarkReason(), Version: r.Version(), CreatedAt: r.CreatedAt(), CreatedBy: r.CreatedBy(), CreatedByOperatorPersonID: r.CreatedByOperatorPersonID(), CancelledAt: r.CancelledAt(),
 		CancelReason: r.CancelReason(), CancelledBy: r.CancelledBy()}
 }
 
@@ -409,4 +409,19 @@ func TestReceiptRepo_UpdateRefusedWithoutMoneyLockBeforeTheRowLock(t *testing.T)
 	require.ErrorIs(t, err, adapters.ErrMoneyLockNotHeld)
 	require.False(t, ran)
 	require.Less(t, time.Since(start), 10*time.Second, "the refusal waited for the row another transaction holds")
+}
+
+// AC3b item 3: the operator person who recorded a receipt inside the company's operator scope round trips; a member's
+// receipt has none.
+func TestReceiptRepo_TheOperatorWhoRecordedItRoundTrips(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	byStaff := b.newReceipt(lead, func(in *receipt.NewInput) { in.OperatorPersonID = uuid.NewString() })
+	byMember := b.newReceipt(lead, nil)
+	b.addReceipt(byStaff)
+	b.addReceipt(byMember)
+	b.requireStoredReceipt(byStaff)
+	b.requireStoredReceipt(byMember)
+	require.NotEmpty(t, byStaff.CreatedByOperatorPersonID())
+	require.Empty(t, byMember.CreatedByOperatorPersonID())
 }

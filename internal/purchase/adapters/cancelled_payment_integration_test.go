@@ -79,3 +79,28 @@ func TestCancelledPayment_StaysInTheListMarkedCancelled(t *testing.T) {
 	require.Equal(t, standing.String(), page.Items[1].ID)
 	require.Nil(t, page.Items[1].CancelledAt)
 }
+
+// AC3b item 3: the operator person who recorded a payment inside the company's operator scope round trips, and a member's
+// payment has none.
+func TestPayment_TheOperatorWhoRecordedItRoundTrips(t *testing.T) {
+	b := newOpeningBooks(t)
+	payments := adapters.NewPaymentRepository(purchasePool(t), b.tx)
+	paidOn := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	operator := ids.NewV7().String()
+	record := func(seq int64, person string) *payment.Payment {
+		p, err := payment.New(payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: seq, Actor: b.actor,
+			OperatorPersonID: person, SupplierID: b.supplier.String(), AmountPaise: 700000, Method: payment.MethodCash, PaidOn: paidOn, Now: creditNow()})
+		require.NoError(t, err)
+		require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return payments.Add(ctx, p) }))
+		return p
+	}
+	staff, member := record(1, operator), record(2, "")
+	for want, p := range map[string]*payment.Payment{operator: staff, "": member} {
+		got, err := payments.GetByID(t.Context(), b.tid, p.ID())
+		require.NoError(t, err)
+		require.Equal(t, want, got.CreatedByOperatorPersonID())
+	}
+	_, err := payment.New(payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 3, Actor: b.actor,
+		OperatorPersonID: "not-a-uuid", SupplierID: b.supplier.String(), AmountPaise: 1, Method: payment.MethodCash, PaidOn: paidOn, Now: creditNow()})
+	require.ErrorIs(t, err, payment.ErrInvalid)
+}

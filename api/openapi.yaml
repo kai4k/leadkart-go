@@ -16378,13 +16378,14 @@ components:
       allOf:
         - $ref: '#/components/schemas/ReceiptRowDto'
         - type: object
-          required: [notes, cancelled_by_support, created_by_membership_id, created_at, order_effect, refunds, cancel]
+          required: [notes, cancelled_by_support, created_by_support, created_at, order_effect, refunds, cancel]
           properties:
             notes: { type: string }
             cancel_reason: { type: string }
             cancelled_by_membership_id: { type: string, format: uuid, description: 'The member who cancelled it; absent when LeadKart support did (`cancelled_by_support`) or it is not cancelled.' }
             cancelled_by_support: { type: boolean, description: 'Cancelled by LeadKart support inside the company''s operator scope (the person is never named); false otherwise.' }
-            created_by_membership_id: { type: string, format: uuid }
+            created_by_membership_id: { type: string, format: uuid, description: 'The member who recorded it; absent when LeadKart support did (`created_by_support`).' }
+            created_by_support: { type: boolean, description: 'Recorded by LeadKart support inside the company''s operator scope (the person is never named); false otherwise.' }
             created_at: { type: string, format: date-time }
             order_effect:
               description: "The outcome of a cancelled token receipt's order step; null when none (not cancelled, or its cancel left the order nothing to do)."
@@ -17802,7 +17803,7 @@ components:
 
     PurchasePayment:
       type: object
-      required: [id, number, supplier_id, supplier_name, amount_paise, method, reference, paid_on, on_account_paise, applied_paise, cancelled_at, cancel_reason, created_at]
+      required: [id, number, supplier_id, supplier_name, amount_paise, method, reference, paid_on, on_account_paise, applied_paise, cancelled_at, cancel_reason, created_at, created_by_support]
       properties:
         id: { type: string, format: uuid }
         number: { type: string, example: PAY-0004 }
@@ -17817,6 +17818,7 @@ components:
         cancelled_at: { type: [string, 'null'], format: date-time, description: 'Set when the payment was cancelled (kept with its number, its money no longer counted); null while it stands.' }
         cancel_reason: { type: string, description: 'Why it was cancelled; empty while it stands.' }
         created_at: { type: string, format: date-time }
+        created_by_support: { type: boolean, description: 'Recorded by LeadKart support inside the company''s operator scope (the person is never named); false otherwise.' }
 
     PurchasePaymentPage:
       type: object

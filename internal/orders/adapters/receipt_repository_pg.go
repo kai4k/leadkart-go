@@ -240,6 +240,7 @@ func insertReceiptParams(rc *receipt.Receipt) (db.InsertReceiptParams, error) {
 	}{
 		{"customer lead id", rc.CustomerLeadID(), &p.CustomerLeadID, false},
 		{"created by", rc.CreatedBy().String(), &p.CreatedByMembershipID, false},
+		{"created by operator person id", rc.CreatedByOperatorPersonID(), &p.CreatedByOperatorPersonID, true},
 		{"from order id", rc.FromOrderID(), &p.FromOrderID, true},
 		{"order id", rc.OrderID(), &p.OrderID, true},
 		{"cancelled by membership id", rc.CancelledBy().MembershipID.String(), &p.CancelledByMembershipID, true},
@@ -286,7 +287,7 @@ func receiptFromRow(row db.OrdersReceipt) *receipt.Receipt {
 		FromOrderID: optionalID(row.FromOrderID), Reference: row.Reference, ReceivedOn: pgconv.TimeFromPgDate(row.ReceivedOn), Notes: row.Notes,
 		OnAccountPaise: row.OnAccountPaise, RefundedPaise: row.RefundedPaise, OrderID: optionalID(row.OrderID),
 		Earmark: receipt.Earmark(row.Earmark), EarmarkReason: receipt.ReleaseReason(row.EarmarkReason), Version: row.Version,
-		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: membership.ID(optionalID(row.CreatedByMembershipID)),
+		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: membership.ID(optionalID(row.CreatedByMembershipID)), CreatedByOperatorPersonID: optionalID(row.CreatedByOperatorPersonID),
 		CancelledAt: pgconv.TimePtrFromPg(row.CancelledAt), CancelReason: row.CancelReason,
 		CancelledBy: creditapplication.Author{MembershipID: membership.ID(optionalID(row.CancelledByMembershipID)),
 			OperatorPersonID: optionalID(row.CancelledByOperatorPersonID)},

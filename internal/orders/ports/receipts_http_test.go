@@ -343,3 +343,15 @@ func TestOrdersHTTP_MalformedIDsAnswerInvalidID(t *testing.T) {
 }
 
 func textOnly(_ string, err error) error { return err }
+
+// AC3b item 3: a receipt recorded by LeadKart support says so and names no membership (the session's is never shown);
+// a member's names theirs.
+func TestReceiptToDto_CreatedBySupport(t *testing.T) {
+	t.Parallel()
+	member := receiptToDto(query.ReceiptView{CreatedByMembershipID: "m-1"})
+	require.False(t, member.CreatedBySupport)
+	require.Equal(t, "m-1", member.CreatedByMembershipID)
+	staff := receiptToDto(query.ReceiptView{CreatedByMembershipID: "session", CreatedByOperatorPersonID: "p-1"})
+	require.True(t, staff.CreatedBySupport)
+	require.Empty(t, staff.CreatedByMembershipID)
+}

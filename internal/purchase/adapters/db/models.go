@@ -1264,6 +1264,8 @@ type OrdersReceipt struct {
 	CancelReason                string
 	CancelledByMembershipID     pgtype.UUID
 	CancelledByOperatorPersonID pgtype.UUID
+	// The LeadKart operator's person who recorded the receipt inside the company's operator scope (ADR 0080), or NULL for a member's receipt.
+	CreatedByOperatorPersonID pgtype.UUID
 }
 
 // How a token receipt cancel's order step ended (the receipt-cancel saga): applied, or failed with why (order_moved_on, money_changed) and the order's state then. One row per receipt, written in the order's transaction; a redelivery finds it. Never changed or deleted.
@@ -1780,6 +1782,8 @@ type PurchaseSupplierPayment struct {
 	CancelReason                string
 	CancelledByMembershipID     pgtype.UUID
 	CancelledByOperatorPersonID pgtype.UUID
+	// The LeadKart operator's person who recorded the payment inside the company's operator scope (ADR 0080), or NULL for a member's payment.
+	CreatedByOperatorPersonID pgtype.UUID
 }
 
 // Reference data from BRD Appendix C.5: a suggested GST rate (basis points) per ProductCategory. NOT applied to a product: the rate is the company GST rate entry the product names. Read-only for tenants; SuperAdmin write endpoint TODO.

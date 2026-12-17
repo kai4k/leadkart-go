@@ -535,6 +535,9 @@ type PaymentDto struct {
 	CancelledAt    *time.Time `json:"cancelled_at"`
 	CancelReason   string     `json:"cancel_reason"`
 	CreatedAt      time.Time  `json:"created_at"`
+	// CreatedBySupport is whether LeadKart support recorded the payment inside the company's operator scope (the person is
+	// never named, as CreditApplicationDto.created_by_support).
+	CreatedBySupport bool `json:"created_by_support"`
 }
 
 // PaymentRowDto is one line of the payment list.

@@ -309,7 +309,8 @@ func receiptRowToDto(v query.ReceiptRowView) ReceiptRowDto {
 func receiptToDto(v query.ReceiptView) ReceiptDto {
 	out := ReceiptDto{ReceiptRowDto: receiptRowToDto(v.ReceiptRowView), Notes: v.Notes, CancelReason: v.CancelReason,
 		CancelledByMembershipID: v.CancelledByMembershipID, CancelledBySupport: v.CancelledByOperatorPersonID != "",
-		CreatedByMembershipID: v.CreatedByMembershipID, CreatedAt: v.CreatedAt, FromOrderID: v.FromOrderID, FromOrderNumber: v.FromOrderNumber,
+		CreatedByMembershipID: createdByMember(v.CreatedByMembershipID, v.CreatedByOperatorPersonID), CreatedBySupport: v.CreatedByOperatorPersonID != "",
+		CreatedAt: v.CreatedAt, FromOrderID: v.FromOrderID, FromOrderNumber: v.FromOrderNumber,
 		Refunds: make([]AdvanceRefundDto, 0, len(v.Refunds)), Cancel: receiptCancelDto(v.Cancel)}
 	if e := v.OrderEffect; e != nil {
 		out.OrderEffect = &OrderEffectDto{Status: e.Status, Reason: e.Reason, OrderState: e.OrderState}
@@ -337,4 +338,13 @@ func refusalCode(err error) string {
 		return f.code
 	}
 	return errCodeValidation
+}
+
+// createdByMember is the member who recorded a document, or "" when LeadKart support did: the session membership an
+// operator's write moves with is never shown to the company.
+func createdByMember(membershipID, operatorPersonID string) string {
+	if operatorPersonID != "" {
+		return ""
+	}
+	return membershipID
 }

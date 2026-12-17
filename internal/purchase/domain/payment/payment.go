@@ -64,15 +64,18 @@ func (m Method) IsValid() bool {
 
 // NewInput is the constructor input.
 type NewInput struct {
-	ID          ID
-	TenantID    tenant.ID
-	NumberSeq   int64
-	Actor       membership.ID
-	SupplierID  string
-	AmountPaise int64
-	Method      Method
-	Reference   string
-	PaidOn      time.Time
+	ID        ID
+	TenantID  tenant.ID
+	NumberSeq int64
+	Actor     membership.ID
+	// OperatorPersonID is LeadKart's operator person when staff record the payment inside the company's operator scope, else
+	// "" (Actor is then the session membership); the payment read says created_by_support from it.
+	OperatorPersonID string
+	SupplierID       string
+	AmountPaise      int64
+	Method           Method
+	Reference        string
+	PaidOn           time.Time
 	// AppliedPaise is what the entry sets against bills and opening payables at once (the sum of its
 	// applications), 0 to AmountPaise; the rest is on account.
 	AppliedPaise int64
@@ -81,22 +84,23 @@ type NewInput struct {
 
 // Payment is the aggregate root.
 type Payment struct {
-	id           ID
-	tenantID     tenant.ID
-	numberSeq    int64
-	supplierID   string
-	amount       int64
-	method       Method
-	reference    string
-	paidOn       time.Time
-	onAccount    int64
-	cancelledAt  *time.Time
-	cancelReason string
-	cancelledBy  creditapplication.Author
-	version      int64
-	createdAt    time.Time
-	createdBy    membership.ID
-	events       []Event
+	id                ID
+	tenantID          tenant.ID
+	numberSeq         int64
+	supplierID        string
+	amount            int64
+	method            Method
+	reference         string
+	paidOn            time.Time
+	onAccount         int64
+	cancelledAt       *time.Time
+	cancelReason      string
+	cancelledBy       creditapplication.Author
+	version           int64
+	createdAt         time.Time
+	createdBy         membership.ID
+	createdByOperator string
+	events            []Event
 }
 
 // New constructs a payment: what its applications take at entry (AppliedPaise) is 0 to the amount; the rest is on
@@ -110,6 +114,11 @@ func New(in NewInput) (*Payment, error) {
 	}
 	if err := fieldcheck.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
 		return nil, err
+	}
+	if in.OperatorPersonID != "" {
+		if err := fieldcheck.UUID(ErrInvalid, "operator_person_id", in.OperatorPersonID); err != nil {
+			return nil, err
+		}
 	}
 	if err := fieldcheck.UUID(ErrInvalid, "supplier_id", in.SupplierID); err != nil {
 		return nil, err
@@ -130,7 +139,7 @@ func New(in NewInput) (*Payment, error) {
 	now := in.Now.UTC()
 	p := &Payment{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, amount: in.AmountPaise,
 		method: in.Method, reference: ref, paidOn: in.PaidOn.UTC(), onAccount: in.AmountPaise - in.AppliedPaise,
-		createdAt: now, createdBy: in.Actor}
+		createdAt: now, createdBy: in.Actor, createdByOperator: in.OperatorPersonID}
 	p.recordEvent(Recorded{PaymentID: p.id, TenantID: p.tenantID, SupplierID: p.supplierID, AmountPaise: p.amount, At: now})
 	return p, nil
 }
@@ -232,13 +241,15 @@ type Snapshot struct {
 	Version      int64
 	CreatedAt    time.Time
 	CreatedBy    membership.ID
+	// CreatedByOperatorPersonID is the operator person who recorded it, or "".
+	CreatedByOperatorPersonID string
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *Payment {
 	return &Payment{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, amount: s.AmountPaise,
 		method: s.Method, reference: s.Reference, paidOn: s.PaidOn, onAccount: s.OnAccount, cancelledAt: copyTime(s.CancelledAt),
-		cancelReason: s.CancelReason, cancelledBy: s.CancelledBy, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
+		cancelReason: s.CancelReason, cancelledBy: s.CancelledBy, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy, createdByOperator: s.CreatedByOperatorPersonID}
 }
 
 func copyTime(t *time.Time) *time.Time {
@@ -294,6 +305,10 @@ func (p *Payment) CreatedAt() time.Time { return p.createdAt }
 
 // CreatedBy returns the member that recorded the payment.
 func (p *Payment) CreatedBy() membership.ID { return p.createdBy }
+
+// CreatedByOperatorPersonID is the LeadKart operator person who recorded the payment inside the company's operator scope,
+// or "": the payment read says created_by_support, never the person.
+func (p *Payment) CreatedByOperatorPersonID() string { return p.createdByOperator }
 
 // PullEvents drains the recorded domain events.
 func (p *Payment) PullEvents() []Event {

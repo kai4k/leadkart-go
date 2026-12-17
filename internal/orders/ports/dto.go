@@ -967,16 +967,19 @@ type AdvanceRefundDto struct {
 // (null when none), the order an order_transfer came from, and its refunds, oldest first.
 type ReceiptDto struct {
 	ReceiptRowDto
-	Notes                   string             `json:"notes"`
-	CancelReason            string             `json:"cancel_reason,omitzero"`
-	CancelledByMembershipID string             `json:"cancelled_by_membership_id,omitzero"`
-	CancelledBySupport      bool               `json:"cancelled_by_support"`
-	CreatedByMembershipID   string             `json:"created_by_membership_id"`
-	CreatedAt               time.Time          `json:"created_at"`
-	OrderEffect             *OrderEffectDto    `json:"order_effect"`
-	FromOrderID             string             `json:"from_order_id,omitzero"`
-	FromOrderNumber         string             `json:"from_order_number,omitzero"`
-	Refunds                 []AdvanceRefundDto `json:"refunds"`
+	Notes                   string `json:"notes"`
+	CancelReason            string `json:"cancel_reason,omitzero"`
+	CancelledByMembershipID string `json:"cancelled_by_membership_id,omitzero"`
+	CancelledBySupport      bool   `json:"cancelled_by_support"`
+	CreatedByMembershipID   string `json:"created_by_membership_id,omitzero"`
+	// CreatedBySupport is whether LeadKart support recorded the receipt inside the company's operator scope (the person is
+	// never named; created_by_membership_id is then absent).
+	CreatedBySupport bool               `json:"created_by_support"`
+	CreatedAt        time.Time          `json:"created_at"`
+	OrderEffect      *OrderEffectDto    `json:"order_effect"`
+	FromOrderID      string             `json:"from_order_id,omitzero"`
+	FromOrderNumber  string             `json:"from_order_number,omitzero"`
+	Refunds          []AdvanceRefundDto `json:"refunds"`
 	// Cancel is what cancelling the receipt offers now (AC3b): the choices the cancel accepts, from the rule it runs.
 	Cancel ReceiptCancelDto `json:"cancel"`
 }

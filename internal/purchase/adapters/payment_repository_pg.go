@@ -53,6 +53,10 @@ func (r *PaymentRepository) Add(ctx context.Context, p *payment.Payment) error {
 		if err != nil {
 			return err
 		}
+		operatorUUID, err := optionalUUID("created_by_operator_person_id", p.CreatedByOperatorPersonID())
+		if err != nil {
+			return err
+		}
 		by, err := parseID("created_by", p.CreatedBy().String())
 		if err != nil {
 			return err
@@ -60,7 +64,7 @@ func (r *PaymentRepository) Add(ctx context.Context, p *payment.Payment) error {
 		if err := r.q.WithTx(tx).InsertSupplierPayment(ctx, db.InsertSupplierPaymentParams{
 			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), NumberSeq: p.NumberSeq(), SupplierID: pgconv.PgUUID(sup),
 			AmountPaise: p.AmountPaise(), Method: string(p.Method()), Reference: p.Reference(), PaidOn: pgconv.PgDate(p.PaidOn()),
-			OnAccountPaise: p.OnAccountPaise(), CreatedAt: pgconv.PgRequiredTimestamp(p.CreatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
+			OnAccountPaise: p.OnAccountPaise(), CreatedAt: pgconv.PgRequiredTimestamp(p.CreatedAt()), CreatedByMembershipID: pgconv.PgUUID(by), CreatedByOperatorPersonID: operatorUUID,
 		}); err != nil {
 			if isUnique(err, uqPaymentReference) {
 				return payment.ErrDuplicateReference
@@ -143,7 +147,7 @@ func rowToPayment(row db.PurchaseSupplierPayment) (*payment.Payment, error) {
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), AmountPaise: row.AmountPaise,
 		Method: payment.Method(row.Method), Reference: row.Reference, PaidOn: pgconv.TimeFromPgDate(row.PaidOn),
 		OnAccount: row.OnAccountPaise, Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
-		CreatedBy:   membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()), CreatedByOperatorPersonID: optionalID(row.CreatedByOperatorPersonID),
 		CancelledAt: pgconv.TimePtrFromPg(row.CancelledAt), CancelReason: row.CancelReason,
 		CancelledBy: creditapplication.Author{MembershipID: optionalMembership(row.CancelledByMembershipID), OperatorPersonID: optionalID(row.CancelledByOperatorPersonID)},
 	}), nil
