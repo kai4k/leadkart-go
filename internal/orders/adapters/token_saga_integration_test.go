@@ -23,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cancelsettlement"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
@@ -73,7 +74,9 @@ func (b moneyBooks) creditToApply(lead string) int64 {
 }
 
 // An order cancelled while its token receipt is pending: the order refuses the receipt (order_cancelled) in its own
-// transaction, the money side releases it with that reason, and the receipt's money is the customer's credit to apply.
+// transaction; the refusal releases nothing (final money review I2: the settlement owns the cancelled order's money), and
+// the settlement releases it with that reason, kept as the person chose: the receipt's money is the customer's credit to
+// apply.
 func TestTokenSaga_OrderCancelledWhileTokenPending(t *testing.T) {
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
@@ -91,6 +94,9 @@ func TestTokenSaga_OrderCancelledWhileTokenPending(t *testing.T) {
 	require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), b.receipts(), time.Now).Handle(b.ctx, command.ReleaseEarmarkCommand{
 		TenantID: b.tid, OrderID: o.ID(), ReceiptID: id, Reason: receipt.ReleaseReason(refused[0].Reason)}))
 
+	require.Equal(t, receipt.EarmarkPending, b.receiptOf(id).Earmark(), "the refusal leaves the money to the settlement")
+	b.settle(b.cancelledStep(o))
+	b.requireSettled(o, cancelsettlement.MoneyKeep, 30_000, 0)
 	got, err := b.receipts().GetByID(b.ctx, b.tid, id)
 	require.NoError(t, err)
 	require.Equal(t, receipt.EarmarkReleased, got.Earmark())

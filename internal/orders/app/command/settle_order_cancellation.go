@@ -315,8 +315,9 @@ func (s settling) cancellationNote(ctx context.Context, writtenOff int64) error 
 }
 
 // releaseEarmarks releases every receipt still earmarked to the order (pending or held) with order_cancelled, each under
-// its row lock, and answers those it released, as they stand (all their money on account). A receipt its own token
-// answer releases later finds it released and does nothing.
+// its row lock, and answers those it released, as they stand (all their money on account). It is the only release of a
+// cancelled order's receipts (final money review I2): the order's refusal for its cancel releases nothing, and a later
+// answer of the order finds the receipt released and does nothing, so each is refunded or kept once.
 func (s settling) releaseEarmarks(ctx context.Context) ([]*receipt.Receipt, error) {
 	ids, err := s.deps.Receipts.ListEarmarkedByOrder(ctx, s.cmd.TenantID, s.o.ID().String())
 	if err != nil {

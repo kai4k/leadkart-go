@@ -367,6 +367,11 @@ func TestAcceptTokenReceipt_RefusesWithTheReason(t *testing.T) {
 
 			r.release(t, id, tc.want)
 			got := r.receipt(t, id)
+			if tc.want == receipt.ReleaseOrderCancelled {
+				// final money review I2: the cancel's settlement owns the money of a cancelled order; the refusal leaves it
+				require.Equal(t, receipt.EarmarkPending, got.Earmark(), "the settlement releases it, as the person chose")
+				return
+			}
 			require.Equal(t, receipt.EarmarkReleased, got.Earmark())
 			require.Equal(t, tc.want, got.EarmarkReason())
 		})
@@ -453,14 +458,14 @@ func TestTokenSaga_RefusedAfterReleaseIsANoOp(t *testing.T) {
 	t.Parallel()
 	r := newTokenRig(t)
 	id := r.record(t, 30_000)
-	r.release(t, id, receipt.ReleaseOrderCancelled)
-	events := len(r.receipts.Events)
-	r.release(t, id, receipt.ReleaseOrderCancelled)
 	r.release(t, id, receipt.ReleaseTokenAlreadyRecorded)
+	events := len(r.receipts.Events)
+	r.release(t, id, receipt.ReleaseTokenAlreadyRecorded)
+	r.release(t, id, receipt.ReleaseOrderNotAwaitingToken)
 	require.Len(t, r.receipts.Events, events, "a released receipt is not released again")
 	got := r.receipt(t, id)
 	require.Equal(t, receipt.EarmarkReleased, got.Earmark())
-	require.Equal(t, receipt.ReleaseOrderCancelled, got.EarmarkReason())
+	require.Equal(t, receipt.ReleaseTokenAlreadyRecorded, got.EarmarkReason())
 	r.accept(t, id) // the receipt reaching its order late, after its money went back to the customer
 	accepted, refused := r.answers()
 	require.Empty(t, accepted, "an order never takes a released receipt")
@@ -560,4 +565,21 @@ func TestConfirmOrder_UnpaidCountsTheHeldReceipt(t *testing.T) {
 		}
 		require.Equal(t, tc.want, r.order(t).State(), "limit %d", tc.limit)
 	}
+}
+
+// Final money review I2: the settlement of an order's cancel is the single owner of its token money. The order's
+// refusal for a cancel (order_cancelled) releases nothing: the receipt stays pending, with all its money, for the
+// settlement to release and refund or keep as the person chose, whatever order the two arrive in. Handled again, it
+// still changes nothing.
+func TestReleaseEarmark_AnOrderCancelledRefusalLeavesTheMoneyToTheSettlement(t *testing.T) {
+	t.Parallel()
+	r := newTokenRig(t)
+	id := r.record(t, 30_000)
+	events := len(r.receipts.Events)
+	r.release(t, id, receipt.ReleaseOrderCancelled)
+	r.release(t, id, receipt.ReleaseOrderCancelled)
+	got := r.receipt(t, id)
+	require.Equal(t, receipt.EarmarkPending, got.Earmark())
+	require.EqualValues(t, 30_000, got.OnAccountPaise())
+	require.Len(t, r.receipts.Events, events, "nothing moved")
 }

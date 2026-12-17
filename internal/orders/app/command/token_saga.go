@@ -340,6 +340,12 @@ type ReleaseEarmarkCommand struct {
 // ReleaseEarmarkHandler releases a pending receipt the order refused, with the reason, under the customer's money lock
 // (P): its money is the customer's credit again. A receipt already held, released or applied is left as it is (a
 // refusal never undoes an acceptance, and a redelivery releases nothing twice).
+//
+// A refusal because the order is cancelled (order_cancelled) releases nothing (final money review I2): the cancel's
+// settlement is the single owner of a cancelled order's money, so it alone releases the receipt and refunds it or keeps
+// it as the person chose, whichever of the refusal and the settlement comes first. Every such receipt was recorded
+// before the cancel (a receipt is never recorded for a cancelled order: [RecordReceiptHandler] reads the order under P,
+// which the cancel holds to its commit), and every cancel is settled, so none waits for nothing.
 type ReleaseEarmarkHandler struct {
 	uow      pg.UnitOfWork
 	money    MoneyLocker
@@ -356,10 +362,13 @@ func NewReleaseEarmarkHandler(uow pg.UnitOfWork, money MoneyLocker, receipts rec
 }
 
 // Handle releases the receipt. A reason outside the set is [receipt.ErrInvalid] (a malformed event), refused before any
-// lock.
+// lock; order_cancelled does nothing.
 func (h ReleaseEarmarkHandler) Handle(ctx context.Context, cmd ReleaseEarmarkCommand) error {
 	if !cmd.Reason.IsValid() {
 		return fmt.Errorf("orders release_earmark: %w: release reason %q", receipt.ErrInvalid, cmd.Reason)
+	}
+	if cmd.Reason == receipt.ReleaseOrderCancelled {
+		return nil // the cancel's settlement releases it
 	}
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		customer, err := earmarkedCustomer(ctx, h.receipts, cmd.TenantID, cmd.OrderID, cmd.ReceiptID)

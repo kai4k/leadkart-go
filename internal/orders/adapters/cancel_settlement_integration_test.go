@@ -273,10 +273,65 @@ func TestSettleOrderCancellation_RefundsAPendingToken(t *testing.T) {
 	// a refusal answered before the cancel, delivered late: its release finds the receipt released and changes nothing
 	require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), b.receipts(), time.Now).Handle(b.ctx, command.ReleaseEarmarkCommand{
 		TenantID: b.tid, OrderID: o.ID(), ReceiptID: token, Reason: receipt.ReleaseOrderNotAwaitingToken}))
+	// and a refusal for the cancel, delivered after the settlement: the settlement released it already
+	require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), b.receipts(), time.Now).Handle(b.ctx, command.ReleaseEarmarkCommand{
+		TenantID: b.tid, OrderID: o.ID(), ReceiptID: token, Reason: receipt.ReleaseOrderCancelled}))
 	r := b.receiptOf(token)
 	require.Equal(t, receipt.ReleaseOrderCancelled, r.EarmarkReason(), "the settlement's release stands")
 	require.EqualValues(t, 30_000, r.RefundedPaise())
 	require.Len(t, b.refundsOf(o), 1)
+}
+
+// Final money review I2: whatever order the events arrive in, a cancelled order's token money is refunded exactly once
+// under refund and kept whole under keep_as_advance. The order refuses the pending token first (order_cancelled), that
+// refusal is handled, delivered again, then the settlement runs, then the refusal once more: the settlement releases the
+// receipt and refunds or keeps all of it, once; the refusals move nothing.
+func TestSettleOrderCancellation_ATokenTheOrderRefusedFirstIsTheSettlements(t *testing.T) {
+	for _, tc := range []struct {
+		money          order.MoneyChoice
+		kept, refunded int64
+	}{
+		{order.MoneyRefund, 0, 30_000},
+		{order.MoneyKeepAsAdvance, 30_000, 0},
+	} {
+		t.Run(string(tc.money), func(t *testing.T) {
+			b := newMoneyBooks(t)
+			o := b.newOrder(uuid.NewString())
+			lead := o.CustomerLeadID().String()
+			token := b.tokenReceipt(o, 30_000)
+			var refund *order.RefundInstruction
+			if tc.money == order.MoneyRefund {
+				refund = b.refundToday()
+			}
+			require.NoError(t, b.cancelOrder(b.tx, o, tc.money, refund))
+			before := b.creditToApply(lead)
+			step := b.cancelledStep(o)
+
+			b.acceptToken(o, token)
+			refused := ordersOutboxOf[integrationevents.OrderTokenRefusedV1](t, b.tid)
+			require.Len(t, refused, 1)
+			release := func() {
+				t.Helper()
+				require.NoError(t, command.NewReleaseEarmarkHandler(b.tx, b.accounts(), b.receipts(), time.Now).Handle(b.ctx, command.ReleaseEarmarkCommand{
+					TenantID: b.tid, OrderID: o.ID(), ReceiptID: token, Reason: receipt.ReleaseReason(refused[0].Reason)}))
+			}
+			release()
+			release() // redelivered
+			require.Equal(t, receipt.EarmarkPending, b.receiptOf(token).Earmark(), "the refusal leaves the money to the settlement")
+
+			b.settle(step)
+			b.settle(step) // redelivered
+			release()      // and the refusal once more, late
+			b.requireSettled(o, cancelsettlement.MoneyOf(tc.money), tc.kept, tc.refunded)
+			r := b.receiptOf(token)
+			require.Equal(t, receipt.EarmarkReleased, r.Earmark())
+			require.Equal(t, receipt.ReleaseOrderCancelled, r.EarmarkReason())
+			require.EqualValues(t, tc.refunded, r.RefundedPaise())
+			require.EqualValues(t, tc.kept, r.OnAccountPaise())
+			require.Len(t, b.refundsOf(o), min(1, int(tc.refunded)), "refunded once")
+			require.Equal(t, before+tc.kept, b.creditToApply(lead), "kept money is the customer's credit to apply; refunded money is gone")
+		})
+	}
 }
 
 // F2 on real books: invoiced, the token of 30,000 applied by the invoice's money step, refund. The cancellation note
