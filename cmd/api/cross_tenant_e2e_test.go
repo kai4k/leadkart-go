@@ -139,6 +139,12 @@ func newE2EFixtureCustom(t *testing.T, now func() time.Time, cascade bool, grace
 // newE2EFixtureOnBusinessClock wires Identity, Orders, Home and Company settings on the one clock now, so a
 // test about the business calendar (which month is current, which is past, the Home's day-25 prompt) reads every
 // period from that clock and never from a literal month that the wall clock leaves behind.
+//
+// Floor: a test that adds a GST rate through the API (e2eRate, so invCreateProduct and the
+// invoicedOrderID / packedOrderID chain built on it) needs now on or after 30 October 2026. Company
+// settings runs on this clock too and those fixtures confirm their rates on "2026-10-30"; an earlier
+// clock refuses them as `confirmed_on: in_future`. A test that seeds products directly (seedPricedProduct)
+// has no floor.
 func newE2EFixtureOnBusinessClock(t *testing.T, now func() time.Time) e2eFixture {
 	t.Helper()
 	return newE2EFixtureClocks(t, now, now, false, 0, 0, nil)

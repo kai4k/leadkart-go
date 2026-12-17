@@ -223,6 +223,12 @@ func (s *Settings) Change(in ChangeInput) (ChangeResult, error) {
 		s.policy.DrugSchedule.Mode != commercepolicy.DrugScheduleOff && in.ScheduledProducts > 0 {
 		return ChangeResult{}, commercepolicy.FieldErrors{"drug_schedule.mode": {CodeScheduleInUse}}.Err()
 	}
+	// A changed document prefix is judged against what the series printed this financial year (read
+	// from Orders by the caller). Known window: Orders prints from its replica of this policy, which
+	// trails a commit by the event's delivery (usually seconds). A prefix the other series has just
+	// left (credit notes CDN -> CRN) can be taken by this one (invoices -> CDN) before Orders has
+	// learned the first change, and in that window both series may print CDN; nothing prevents it
+	// short of a printed-number store shared by the two tables.
 	if errs := commercepolicy.CheckIssuedSeries(s.policy, res.Policy, in.Series); errs != nil {
 		return ChangeResult{}, errs.Err()
 	}
