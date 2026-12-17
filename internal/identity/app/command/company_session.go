@@ -512,10 +512,17 @@ func (o sessionOpener) recheck(ctx context.Context, c credentialCheck, target me
 	return cur, l, proven, nil
 }
 
+// loginRead is one of the two reads of a login: plain ([login.Repository] GetByID) or under a SHARE lock.
+type loginRead func(ctx context.Context, id membership.ID) (*login.Login, error)
+
 // recheckLogin re-reads a membership's login under a SHARE lock; one that is gone, or has no
 // password, is refused.
 func (o sessionOpener) recheckLogin(ctx context.Context, id membership.ID, refused error) (*login.Login, error) {
-	l, err := o.logins.GetByIDForShare(ctx, id)
+	return o.recheckLoginBy(ctx, o.logins.GetByIDForShare, id, refused)
+}
+
+func (o sessionOpener) recheckLoginBy(ctx context.Context, read loginRead, id membership.ID, refused error) (*login.Login, error) {
+	l, err := read(ctx, id)
 	switch {
 	case errors.Is(err, login.ErrNotFound):
 		return nil, refused

@@ -282,33 +282,6 @@ func TestMfaCodes_AReplacementsFirstCodeNeitherCountsNorClears(t *testing.T) {
 	wantLockedFor(t, h, h.stepUp(t, wrongCode), 15*time.Minute, "the tenth wrong code of a held factor")
 }
 
-// A right code that opens nothing (its challenge went stale) is not accepted: the lock its registration set
-// stands, and is told.
-func TestMfaCodes_ARightCodeThatOpensNothingLeavesItsLockAndIsTold(t *testing.T) {
-	t.Parallel()
-	h := newHolder(t)
-	h.wrongStepUps(t, 9)
-	h.wait(16 * time.Minute)
-	ch := h.passwordStep(t, h.s.PersonID)
-	l, err := h.logins.GetByID(t.Context(), h.s.LoginID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h.logins.UpdateByID(t.Context(), l.Owner(), func(l *login.Login) (bool, error) {
-		return true, l.RotateSecurityStamp("password_changed", *h.clock)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_, err = h.handler.NewMfaLogin().Handle(t.Context(), command.MfaLoginCommand{Token: ch.Challenge.Token, Code: h.rightCode(t)})
-	if !errors.Is(err, command.ErrMfaChallengeExpired) {
-		t.Fatalf("a stale challenge: %v, want it expired", err)
-	}
-	if got := lockoutNotices(h.mfaRig); len(got) != 1 {
-		t.Fatalf("notices %+v, want the standing lock's", got)
-	}
-	wantLockedFor(t, h, h.stepUp(t, wrongCode), 15*time.Minute, "the next code")
-}
-
 // countedFactors counts the codes checked for real: each is one update of the factor under its row lock.
 type countedFactors struct {
 	mfa.Repository

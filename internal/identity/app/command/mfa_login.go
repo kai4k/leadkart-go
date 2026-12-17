@@ -355,20 +355,29 @@ func (h LoginHandler) challengeClaims(ctx context.Context, token string, enrol b
 // afterFactor runs one code attempt of challenge c (g: the guess at the held factor, nil for an enrolment's
 // first code) and, when prove accepts the code, goes on as the password-only sign-in. In order:
 //
-//  1. One of the challenge's [MfaChallengeAttempts] is counted on its row (none left, or the challenge
+//  1. The challenge must be current ([LoginHandler.challengeCurrent]): one issued before a sign-in, a
+//     changed password or a factor reset is [ErrMfaChallengeExpired], its code counted nowhere and never
+//     tried (round 5, F5). Step 4 checks again, for what changes meanwhile.
+//  2. One of the challenge's [MfaChallengeAttempts] is counted on its row (none left, or the challenge
 //     spent: [ErrMfaChallengeExpired]).
-//  2. The attempt is registered on each offered login, as a password attempt is, and a guess on the
+//  3. The attempt is registered on each offered login, as a password attempt is, and a guess on the
 //     person's code count ([LoginHandler.attemptCode]): a lock an earlier attempt set on either answers
 //     the lock and checks no code.
-//  3. In ONE transaction: the person row (no key update), prove (the code, under the factor's row
+//  4. In ONE transaction: the person row (no key update), prove (the code, under the factor's row
 //     lock), the success clear of the code count and of this attempt's count on each offered login, the offered logins
 //     re-read under a SHARE lock (their stamps' fingerprint and the sessions the person opened must
 //     still be the challenge's), then either the session (one company; its family's mfa_at set) or,
 //     for several, nothing more: the company choice token is issued after the commit, carrying the
 //     second factor's time so the session it opens records it.
-//  4. A wrong code rolls the transaction back and answers the registration's countdown (or the lock
+//  5. A wrong code rolls the transaction back and answers the registration's countdown (or the lock
 //     it set); every lock the attempt set that still stands is announced.
 func (h LoginHandler) afterFactor(ctx context.Context, c jwt.MfaChallengeClaims, g guess, prove func(ctx context.Context, now time.Time) error) (LoginResult, *CompanyChoice, error) {
+	// Plain reads: the locks of a check outside step 4 would hold nothing once it is over.
+	if err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		return h.challengeCurrent(ctx, c, h.logins.GetByID)
+	}); err != nil {
+		return LoginResult{}, nil, err
+	}
 	var expires time.Time
 	if c.ExpiresAt != nil {
 		expires = c.ExpiresAt.Time
@@ -409,7 +418,7 @@ func (h LoginHandler) heldFactor(ctx context.Context, who person.ID) (*mfa.Facto
 	return f, nil
 }
 
-// factorSession is [LoginHandler.afterFactor] step 3, for the attempt registered as a.
+// factorSession is [LoginHandler.afterFactor] step 4, for the attempt registered as a.
 func (h LoginHandler) factorSession(ctx context.Context, c jwt.MfaChallengeClaims, a codeAttempt, prove func(ctx context.Context, now time.Time) error) (LoginResult, *CompanyChoice, error) {
 	s := &factorStep{h: h, o: h.opener(), c: c, who: a.who, attempt: a, prove: prove}
 	s.o.op = "login mfa"
@@ -499,9 +508,13 @@ func (s *factorStep) clearAttempts(ctx context.Context) error {
 // reproof re-reads the offered logins under a SHARE lock: their stamps' fingerprint and the
 // sessions the person opened must still be the challenge's.
 func (s *factorStep) reproof(ctx context.Context) ([]refreshtoken.Proof, error) {
+	return s.reproofBy(ctx, s.h.logins.GetByIDForShare)
+}
+
+func (s *factorStep) reproofBy(ctx context.Context, read loginRead) ([]refreshtoken.Proof, error) {
 	proven := make([]refreshtoken.Proof, 0, len(s.c.Offered))
 	for _, id := range s.c.Offered {
-		l, err := s.o.recheckLogin(ctx, membership.ID(id), ErrMfaChallengeExpired)
+		l, err := s.o.recheckLoginBy(ctx, read, membership.ID(id), ErrMfaChallengeExpired)
 		if err != nil {
 			return nil, err
 		}

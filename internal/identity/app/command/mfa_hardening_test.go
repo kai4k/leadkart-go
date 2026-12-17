@@ -16,7 +16,7 @@ import (
 
 // Final review fix wave (production lane B): replacement keeps the held factor until the new one is
 // confirmed (sec2 I-1), self enrolment is staff only and needs a step-up proven with the held factor
-// on both legs (sec2 I-2). The code lock (sec2 I-3, replaced by round 4) is in mfa_code_lock_test.go.
+// on both legs (sec2 I-2). The code lock (sec2 I-3, replaced by round 4) is in mfa_lock_escalation_test.go.
 
 const staffPassword = "correct horse battery staple"
 

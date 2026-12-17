@@ -66,7 +66,7 @@ func (h LoginHandler) enrolAtSignIn(ctx context.Context, c jwt.MfaChallengeClaim
 	now := h.now()
 	var out *mfa.Factor
 	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		if err := h.challengeCurrent(ctx, c); err != nil {
+		if err := h.challengeCurrent(ctx, c, h.logins.GetByIDForShare); err != nil {
 			return err
 		}
 		f, err := h.mfa.Factors.GetForChallenge(ctx, who.String(), c.ID)
@@ -105,15 +105,15 @@ func (h LoginHandler) refuseHeld(ctx context.Context, who person.ID) error {
 	return nil
 }
 
-// challengeCurrent rechecks challenge c in the ambient transaction: its logins' stamps and the
-// sessions the person opened are still what it was issued against.
-func (h LoginHandler) challengeCurrent(ctx context.Context, c jwt.MfaChallengeClaims) error {
+// challengeCurrent rechecks challenge c in the ambient transaction: its logins' stamps (read as read
+// does) and the sessions the person opened are still what it was issued against.
+func (h LoginHandler) challengeCurrent(ctx context.Context, c jwt.MfaChallengeClaims, read loginRead) error {
 	s := &factorStep{h: h, o: h.opener(), c: c, who: person.ID(c.Subject)}
 	var err error
 	if s.opened, err = h.families.CountForPerson(ctx, s.who); err != nil {
 		return fmt.Errorf("mfa: count sessions: %w", err)
 	}
-	_, err = s.reproof(ctx)
+	_, err = s.reproofBy(ctx, read)
 	return err
 }
 
