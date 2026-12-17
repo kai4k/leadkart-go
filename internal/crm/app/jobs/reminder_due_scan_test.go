@@ -68,3 +68,53 @@ func TestReminderDueScan_NotifiesDueOnceAndSkipsDone(t *testing.T) {
 	require.NoError(t, w.Work(t.Context(), &river.Job[jobs.ReminderDueScanJob]{}))
 	require.Equal(t, 1, dueEvents(repo, due), "a second run raises nothing")
 }
+
+// queueScanner serves its candidates a batch at a time, each served once (as the real scan does once a notice is
+// marked), and counts the calls.
+type queueScanner struct {
+	queue []jobs.DueCandidate
+	calls int
+}
+
+func (s *queueScanner) DueReminders(_ context.Context, _ time.Time, limit int) ([]jobs.DueCandidate, error) {
+	s.calls++
+	n := min(limit, len(s.queue))
+	batch := s.queue[:n]
+	s.queue = s.queue[n:]
+	return batch, nil
+}
+
+func TestReminderDueScan_DrainsEveryBatchInOneRun(t *testing.T) {
+	t.Parallel()
+	const tid = tenant.ID("01923400-0000-7000-8000-aaaaaaaa0002")
+	now := pinnedNow()
+	repo := remindertest.NewFakeRepository()
+	total := jobs.ReminderDueScanLimit*2 + 200
+	scan := &queueScanner{}
+	var last reminder.ID
+	for range total {
+		last = seedDueReminder(t, repo, tid, now.Add(time.Minute))
+		scan.queue = append(scan.queue, jobs.DueCandidate{TenantID: tid, ReminderID: last})
+	}
+	w := jobs.NewReminderDueScanWorker(scan, repo, silentLog(), pinnedNow)
+
+	require.NoError(t, w.Work(t.Context(), &river.Job[jobs.ReminderDueScanJob]{}))
+	require.Equal(t, 1, dueEvents(repo, last), "the last candidate of the last batch is noticed in the same run")
+	require.Equal(t, 3, scan.calls, "three batches: two full, one short")
+}
+
+func TestReminderDueScan_StopsWhenACancelledContextEndsTheRun(t *testing.T) {
+	t.Parallel()
+	const tid = tenant.ID("01923400-0000-7000-8000-aaaaaaaa0002")
+	repo := remindertest.NewFakeRepository()
+	scan := &queueScanner{}
+	for range jobs.ReminderDueScanLimit * 2 {
+		scan.queue = append(scan.queue, jobs.DueCandidate{TenantID: tid, ReminderID: seedDueReminder(t, repo, tid, pinnedNow().Add(time.Minute))})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	w := jobs.NewReminderDueScanWorker(scan, repo, silentLog(), pinnedNow)
+
+	require.NoError(t, w.Work(ctx, &river.Job[jobs.ReminderDueScanJob]{}))
+	require.Zero(t, scan.calls, "a cancelled run lists nothing and logs no error per candidate")
+}
