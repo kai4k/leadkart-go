@@ -286,6 +286,11 @@ type ReminderDto struct {
 	CancelledByMembershipID  string    `json:"cancelled_by_membership_id,omitzero"`
 	CancelReason             string    `json:"cancel_reason,omitzero"`
 	CreatedAt                time.Time `json:"created_at"`
+
+	// the lead the reminder belongs to, named by the follow-ups list and by a reschedule
+	LeadName      string `json:"lead_name,omitzero"`
+	LeadPhoneE164 string `json:"lead_phone_e164,omitzero"`
+	LeadCity      string `json:"lead_city,omitzero"`
 }
 
 // ListRemindersResponse is the cursor-paginated reminder page shape.
@@ -293,6 +298,7 @@ type ListRemindersResponse struct {
 	Items      []ReminderDto `json:"items"`
 	HasMore    bool          `json:"has_more"`
 	NextCursor string        `json:"next_cursor,omitzero"`
+	Sort       string        `json:"sort"`
 }
 
 // CreateReminderRequest is the body for POST /api/v1/crm/leads/{leadId}/reminders.
@@ -329,6 +335,7 @@ const (
 	errCodeLeadNotFound          = "lead_not_found"
 	errCodeAssigneeNotEligible   = "assignee_not_eligible"
 	errCodeInvalidResponsible    = "invalid_responsible"
+	errCodeSearchTooBroad        = "search_too_broad"
 	errCodeTooManyLeads          = "too_many_leads"
 	errCodeInvalidAssigneeStatus = "invalid_assignee_status"
 	errCodeInvalidFilter         = "invalid_filter"

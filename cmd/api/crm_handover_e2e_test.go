@@ -232,7 +232,7 @@ func TestE2E_CrmHandover_PoolEligibilityLeaverAndBulkTransfer(t *testing.T) {
 	if got := listIDs(leadTok, "?owner="+buddy.membershipID); !slices.Contains(got, customer) {
 		t.Errorf("the converted lead did not reach the new owner: %v", got)
 	}
-	if got := remindersFor(leadTok, "?assignee="+buddy.membershipID); got != 1 {
+	if got := remindersFor(leadTok, "?owner="+buddy.membershipID); got != 1 {
 		t.Errorf("the pending reminder moved with its lead: new owner has %d, want 1", got)
 	}
 	if got := remindersFor(leadTok, "?responsible=me"); got != 0 {

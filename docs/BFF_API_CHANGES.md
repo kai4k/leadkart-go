@@ -1431,6 +1431,16 @@ The framework every list adopts in the W3 module rollouts; no list changes its w
 - **Sort.** `sort` offers `created:desc` (default), `created:asc`, `last_contacted:desc|asc`, `next_follow_up:asc`, `name:asc|desc`, `temperature:desc`. Leads with no value come in one block: never-contacted first on `last_contacted:asc`, last on `:desc`; no pending reminder last on `next_follow_up:asc`. The pool, `source=manual` alone, `missing` and `handover` views offer `created:desc` only (`sort_not_offered`). The response carries `sort`.
 - **Lead fields.** `LeadDto.last_contacted_at` (the latest logged call) and `next_follow_up_at` (the earliest pending reminder), each absent when none. Both follow their events, so a call or reminder shows within seconds, not in the same response.
 
+## 5ai. The follow-ups worklist and finding leads by phone or GSTIN (branch `feat/w3-lists-3-crm`, 2026-12-18; W3 lists plan 3, Task 4)
+
+`GET /crm/reminders` adopts the list grammar of 5ag (list key `crm.follow_ups`; its `400` is `ListQueryRefused`), and the lead directory finds leads by phone and GSTIN for the modules that hold only a lead id.
+
+- **Removed (breaking, pre-launch, no shim).** `assignee` is gone; sending it is `400 invalid_filter`. `owner` (repeatable) and `team` name the member a reminder reminds (`assigned_to`), a union that only narrows the caller's lead scope; `owner=none` is `400 invalid_filter`.
+- **New filters.** `due` (`overdue` before now, `today` from now to the end of the company's day, `upcoming` after it), `due_from` / `due_to` (inclusive dates on that day), `type` (repeatable), `phone` (the lead's number: ten digits exact, 4 to 9 a prefix, as typed), `name` (the lead's name starts with it; not with `phone`). `phone` or `name` naming more than 500 leads is `422 search_too_broad`. `responsible=me` and `lead_id` stay.
+- **Sort.** `sort` offers `due:asc` (default) and `due:desc`; the answer carries `sort`, and a cursor is that sort's alone.
+- **Rows.** `ReminderDto.lead_name`, `lead_phone_e164`, `lead_city` name the lead on every row of the list (absent elsewhere), so the worklist shows who to call without a second read.
+- **Lead directory** (Go-internal, for Orders and others through `cmd/internal/bridges`): `SearchByPhone`, `SearchByGSTIN` and their scoped forms beside `SearchByName`. The leads list's `phone` and `gstin` (5ah) use the same keys.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

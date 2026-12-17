@@ -12,7 +12,7 @@ import (
 // one unexported package var here, answered as the same pointer on every call: the registry seals it
 // at startup and the list's handlers parse through it (listquery.Seal). Its lists join as they adopt
 // the shared grammar.
-func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{leadsList} }
+func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{leadsList, followUpsList} }
 
 // the views a list serves from a statement of its own, which offer only their default order
 var createdOnly = []string{"created:desc"}
@@ -46,5 +46,18 @@ var leadsList = &listquery.ListSpec{
 		"created_from", "created_to", "converted_from", "converted_to", "last_contacted_from", "last_contacted_to",
 		"not_contacted_since", "follow_up", "has_phone", "has_gst", "has_drug_licence", "owner", "team",
 	},
+	PageKeys: []string{"owner", "team"},
+}
+
+// followUpsList is GET /api/v1/crm/reminders, the follow-ups worklist: the pending reminders by due time,
+// soonest first by default. `owner` and `team` name the member a reminder reminds (`owner=none` is not offered).
+var followUpsList = &listquery.ListSpec{
+	Key:   "crm.follow_ups",
+	Route: "GET /api/v1/crm/reminders",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "due", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "due", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+	},
+	Filters:  []string{"due", "due_from", "due_to", "type", "owner", "team", "phone", "name"},
 	PageKeys: []string{"owner", "team"},
 }

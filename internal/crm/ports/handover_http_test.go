@@ -14,7 +14,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
-	cmdquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
+	"github.com/leadkart/leadkart-go/internal/crm/app/query/querytest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
@@ -144,7 +144,7 @@ func TestHandleListReminders_ResponsibleMeIncludesTheLeaversTheCallerStandsFor(t
 	// projection when a member leaves, so nothing is discovered at read time. freshLeaver's custody
 	// has not been written (the event is in flight), so the manager sees it after the refresh.
 	a := app.Application{
-		Queries:  app.Queries{ListPendingReminders: cmdquery.NewListPendingRemindersHandler(reminders)},
+		Queries:  app.Queries{ListFollowUps: querytest.FollowUps(reminders, pinnedFollowUpNow, nil)},
 		LeadTeam: directoryTeam{active: map[string]bool{self: true, myLeaver: false, freshLeaver: false}, under: map[string][]string{self: {myLeaver, freshLeaver}}},
 	}
 	for query, want := range map[string]int{
@@ -229,3 +229,6 @@ func TestHandleHandoverSummary(t *testing.T) {
 		})
 	}
 }
+
+// pinnedFollowUpNow is the instant the follow-ups worklist tests read the due buckets at.
+var pinnedFollowUpNow = time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)

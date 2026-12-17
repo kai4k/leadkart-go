@@ -23,6 +23,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
@@ -159,12 +160,6 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id remin
 	return rem, nil
 }
 
-// matchesCustody is the list's "mine" part: the reminders that remind Mine, or whose custody
-// projection names them. An empty Mine matches everything.
-func matchesCustody(rem *reminder.Reminder, filter reminder.PendingFilter) bool {
-	return filter.Mine == "" || rem.AssignedToMembershipID() == filter.Mine || rem.ResponsibleMembershipID() == filter.Mine
-}
-
 // ListPagePending returns the pending reminders matching filter, sorted
 // by (due_at ASC, id ASC) — same sort tuple as the adapter's keyset
 // index. PageSize is honored but cursor pagination is simplified (no
@@ -180,9 +175,6 @@ func (r *FakeRepository) ListPagePending(_ context.Context, tenantID tenant.ID, 
 			continue
 		}
 		if filter.AssigneeMembershipID != "" && rem.AssignedToMembershipID() != filter.AssigneeMembershipID {
-			continue
-		}
-		if !matchesCustody(rem, filter) {
 			continue
 		}
 		if filter.LeadAssigneeIn != nil && !slices.Contains(filter.LeadAssigneeIn, r.leadAssignee(rem)) {
@@ -230,4 +222,46 @@ func (r *FakeRepository) GetPendingMatureForLead(_ context.Context, tenantID ten
 		return rem, nil
 	}
 	return nil, reminder.ErrNotFound
+}
+
+// ListFollowUps returns the pending reminders matching filter in due order (either way), without keyset
+// arithmetic (the adapter's integration tests cover the real read).
+func (r *FakeRepository) ListFollowUps(_ context.Context, tenantID tenant.ID, f reminder.FollowUpFilter, sort listquery.Sort, _ pagination.Cursor, pageSize int) (pagination.Page[*reminder.Reminder], error) {
+	var out []*reminder.Reminder
+	for _, rem := range r.ByID {
+		if rem.TenantID() == tenantID && r.followUpMatches(rem, f) {
+			out = append(out, rem)
+		}
+	}
+	slices.SortFunc(out, func(a, b *reminder.Reminder) int {
+		c := a.DueAt().Compare(b.DueAt())
+		if c == 0 {
+			c = cmp.Compare(a.ID(), b.ID())
+		}
+		if sort.Desc() {
+			return -c
+		}
+		return c
+	})
+	hasMore := pageSize > 0 && len(out) > pageSize
+	if hasMore {
+		out = out[:pageSize]
+	}
+	return pagination.Page[*reminder.Reminder]{Items: out, HasMore: hasMore}, nil
+}
+
+// followUpMatches is the worklist's filter over one reminder: pending, and every narrowing that is set.
+func (r *FakeRepository) followUpMatches(rem *reminder.Reminder, f reminder.FollowUpFilter) bool {
+	switch {
+	case rem.State() != reminder.StatePending,
+		f.Owners != nil && !slices.Contains(f.Owners, rem.AssignedToMembershipID()),
+		f.Mine != "" && rem.AssignedToMembershipID() != f.Mine && rem.ResponsibleMembershipID() != f.Mine,
+		f.LeadScope != nil && !slices.Contains(f.LeadScope, r.leadAssignee(rem)),
+		f.Types != nil && !slices.Contains(f.Types, rem.Type().String()),
+		f.LeadIDs != nil && !slices.Contains(f.LeadIDs, rem.LeadID().String()),
+		f.DueFrom != nil && rem.DueAt().Before(*f.DueFrom),
+		f.DueTo != nil && !rem.DueAt().Before(*f.DueTo):
+		return false
+	}
+	return true
 }

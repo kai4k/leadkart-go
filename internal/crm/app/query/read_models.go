@@ -8,7 +8,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
-	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -33,11 +32,6 @@ type LeadLoader interface {
 // LeadPager reads one keyset page of the company's leads under a filter.
 type LeadPager interface {
 	ListSorted(ctx context.Context, tenantID tenant.ID, filter crmlead.ListFilter, sort listquery.Sort, cursor pagination.Cursor, pageSize int) (pagination.Page[crmlead.Listed], error)
-}
-
-// PendingReminderLister reads one keyset page of the pending reminders under a filter.
-type PendingReminderLister interface {
-	ListPagePending(ctx context.Context, tenantID tenant.ID, filter reminder.PendingFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*reminder.Reminder], error)
 }
 
 // BusinessDayReader answers the company's civil-time offset from UTC in minutes (its commerce policy's business

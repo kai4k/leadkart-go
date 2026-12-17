@@ -29,6 +29,7 @@ func wireCrm(deps hostDeps) crmapp.Application {
 	calls := crmadapters.NewCallLogRepository(pool, tx)
 	history := crmadapters.NewAssignmentHistoryRepository(pool, tx)
 	reminders := crmadapters.NewReminderRepository(pool, tx)
+	leadDirectory := crmadapters.NewLeadDirectory(pool, tx)
 
 	newCrmLeadID := func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }
 	newCallLogID := func() calllog.ID { return calllog.ID(ids.NewV7().String()) }
@@ -65,7 +66,7 @@ func wireCrm(deps hostDeps) crmapp.Application {
 		Queries: crmapp.Queries{
 			GetLead:              crmquery.NewGetLeadHandler(leads),
 			ListLeads:            crmquery.NewListLeadsHandler(leads, tree, bridges.CrmBusinessDay{Policy: ordersadapters.NewPolicyReplicaRepository(pool, tx)}, now),
-			ListPendingReminders: crmquery.NewListPendingRemindersHandler(reminders),
+			ListFollowUps: crmquery.NewListFollowUpsHandler(reminders, leadDirectory, leadDirectory, tree, bridges.CrmBusinessDay{Policy: ordersadapters.NewPolicyReplicaRepository(pool, tx)}, now),
 
 			ListAssignmentHistory: crmquery.NewListAssignmentHistoryHandler(history),
 			ListCallLogs:          crmquery.NewListCallLogsHandler(calls),

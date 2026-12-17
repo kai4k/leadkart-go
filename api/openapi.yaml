@@ -8868,28 +8868,58 @@ paths:
   /api/v1/crm/reminders:
     get:
       tags: [crm]
-      summary: List pending reminders (cursor-paginated)
+      x-list-key: crm.follow_ups
+      summary: The follow-ups worklist (pending reminders, cursor-paginated, filterable, sortable)
       description: |
-        Returns a cursor-paginated page of pending reminders in the
-        caller's tenant, sorted by `due_at` ASC (overdue first,
-        upcoming after). Filters: `type`, `assignee`, `lead_id`.
+        Returns a cursor-paginated page of pending reminders in the caller's tenant, in the order `sort`
+        names (default `due:asc`: overdue first), each row naming its lead (`lead_name`, `lead_phone_e164`,
+        `lead_city`). `due` buckets on the company's business day: `overdue` is before now, `today` from now
+        to the end of the day, `upcoming` after it; `due_from` / `due_to` are inclusive civil dates on that
+        day. `owner` (repeatable) and `team` name the member a reminder reminds (the reminder's
+        `assigned_to`), `owner=none` is refused `invalid_filter`; `phone` and `name` find the lead (one at a
+        time) and answer `422 search_too_broad` when they name more than 500 leads. `assignee` is gone:
+        `400 invalid_filter`.
 
-        A reminder is visible exactly when its LEAD is (ADR 0076 V6): the list holds
-        the reminders on leads in the caller's lead scope, whoever each reminds. The
-        reminder's own assignee (`assignee`) only narrows the list further; naming a
-        member outside the scope is not an error, it just finds nothing. The route
+        A reminder is visible exactly when its LEAD is (ADR 0076 V6): the list holds the reminders on leads
+        in the caller's lead scope, whoever each reminds; every filter only narrows it further. The route
         honours `X-Tenant-Id` (reads only), so it can also answer the scope errors below.
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['due:asc', 'due:desc']
+            default: 'due:asc'
+        - name: due
+          in: query
+          required: false
+          schema: { type: string, enum: [overdue, today, upcoming] }
+        - { name: due_from, in: query, schema: { type: string, format: date } }
+        - { name: due_to, in: query, schema: { type: string, format: date } }
         - name: type
           in: query
           required: false
-          schema: { type: string, enum: [callback, mature_lead, manual] }
-        - name: assignee
+          schema: { type: array, items: { type: string, enum: [callback, mature_lead, manual] } }
+        - name: owner
           in: query
-          required: false
+          description: A member id; repeatable. The member a reminder reminds.
+          schema: { type: array, items: { type: string, format: uuid } }
+        - name: team
+          in: query
+          description: A member id; the reminders of that member and everyone under them.
           schema: { type: string, format: uuid }
+        - name: phone
+          in: query
+          description: The lead's number, whole or its first 4 to 9 digits, as typed.
+          schema: { type: string }
+        - name: name
+          in: query
+          description: The lead's name starts with this.
+          schema: { type: string, minLength: 1, maxLength: 200 }
         - name: responsible
           in: query
           required: false
@@ -8911,7 +8941,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListRemindersResponse' }
-        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '422': { description: "`search_too_broad`: the `name` or `phone` search names more than 500 leads", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -14347,17 +14378,21 @@ components:
         cancelled_at:                  { type: string, format: date-time }
         cancelled_by_membership_id:    { type: string, format: uuid }
         cancel_reason:                 { type: string }
+        lead_name:                     { type: string, description: 'The lead the reminder belongs to; named by the follow-ups list and a reschedule' }
+        lead_phone_e164:               { type: string }
+        lead_city:                     { type: string }
         created_at:                    { type: string, format: date-time }
 
     ListRemindersResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/ReminderDto' }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string, description: "The order the page is in, as the request's sort" }
 
     CreateReminderRequest:
       type: object

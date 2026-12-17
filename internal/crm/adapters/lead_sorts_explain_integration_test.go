@@ -131,7 +131,7 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 				WantIndexes: []string{g.assignee},
 			}
 			if g.nullableSegment {
-				nullable = append(nullable, memberRead{row, m})
+				nullable = append(nullable, memberRead{"assignee_membership_id", row, m})
 				continue
 			}
 			rows = append(rows, row)
@@ -147,6 +147,7 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 }
 
 type memberRead struct {
+	column string // the member column the index starts after the company with
 	row    pgtest.SortGateRow
 	member string
 }
@@ -176,7 +177,7 @@ func requireMemberRangeOnly(t *testing.T, mr memberRead) {
 		}
 		if n.IndexName != "" {
 			require.Contains(t, n.IndexCond, "tenant_id = '"+mr.row.Tenant+"'", "plan:\n%s", plan)
-			require.Contains(t, n.IndexCond, "assignee_membership_id = '"+mr.member+"'", "the index read is not bounded by the member:\n%s", plan)
+			require.Contains(t, n.IndexCond, mr.column+" = '"+mr.member+"'", "the index read is not bounded by the member:\n%s", plan)
 		}
 	})
 	require.LessOrEqual(t, sorts, 1, "plan:\n%s", plan)

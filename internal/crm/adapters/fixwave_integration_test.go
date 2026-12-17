@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
@@ -56,11 +57,11 @@ func TestFixWave_ReminderMoveTrailCustodyReadAndStageFilter(t *testing.T) {
 	if err := reminders.UpdateByID(tctx, tid, r.ID(), func(x *reminder.Reminder) (bool, error) { return true, x.StandInFor(manager) }); err != nil {
 		t.Fatal(err)
 	}
-	page, err := reminders.ListPagePending(tctx, tid, reminder.PendingFilter{Mine: manager}, pagination.Cursor{}, 50)
+	page, err := reminders.ListFollowUps(tctx, tid, reminder.FollowUpFilter{Mine: manager}, listquery.Sort{Key: "due", Dir: listquery.Asc}, pagination.Cursor{}, 50)
 	if err != nil || len(page.Items) != 1 || page.Items[0].ID() != r.ID() {
 		t.Fatalf("the manager's reminders = %d, %v; want the leaver's reminder through the projection", len(page.Items), err)
 	}
-	if page, err = reminders.ListPagePending(tctx, tid, reminder.PendingFilter{Mine: heir}, pagination.Cursor{}, 50); err != nil || len(page.Items) != 0 {
+	if page, err = reminders.ListFollowUps(tctx, tid, reminder.FollowUpFilter{Mine: heir}, listquery.Sort{Key: "due", Dir: listquery.Asc}, pagination.Cursor{}, 50); err != nil || len(page.Items) != 0 {
 		t.Fatalf("another member's reminders = %d, %v; want none", len(page.Items), err)
 	}
 

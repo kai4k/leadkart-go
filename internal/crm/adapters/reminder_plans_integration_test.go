@@ -10,12 +10,15 @@ package adapters_test
 
 import (
 	"context"
+	"maps"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 )
@@ -107,12 +110,11 @@ func TestClosedLeadRemindersRead_UsesItsIndexUnderCustomAndGenericPlans(t *testi
 	}
 }
 
-// Review G4 final M-14: the Home "my reminders" read must keep its index arms under BOTH plan modes.
-// pgx's statement cache switches a query to the generic plan after five executions, and a generic plan
-// cannot fold a "$n IS NULL OR ..." catch-all away: the old one-statement list then scanned the
-// tenant's whole pending set. The dedicated statement has two plain equality arms (the caller as the
-// reminded member, the caller as the custody stand-in), each served by its own partial index.
-func TestMyRemindersRead_KeepsBothIndexArmsUnderCustomAndGenericPlans(t *testing.T) {
+// The follow-ups worklist reads a company's pending reminders in due order, either way, through the one index
+// built for it whatever filter narrows it, an owner through that owner's own partial index, and a member's
+// "mine" through the two partial indexes of its arms: no Seq Scan, no Sort for the company. Custom plans: the
+// reader runs them (JoinTxPgxTenantCustomPlans).
+func TestFollowUps_PlansReadTheirIndex(t *testing.T) {
 	ctx := t.Context()
 	// 6 companies x 10,000 pending reminders: 400 assignees each, 1 in 20 held for a stand-in
 	seedReminderCompanies(t, "r", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at, responsible_membership_id)
@@ -120,24 +122,57 @@ func TestMyRemindersRead_KeepsBothIndexArmsUnderCustomAndGenericPlans(t *testing
 		       'manual', 'pending', now() + (g || ' minutes')::interval, now(),
 		       CASE WHEN g % 20 = 0 THEN md5($1::text ||'s' || (g % 40))::uuid END
 		FROM generate_series(1, 60000) g`)
+	var tenantID, mine, owner, lead uuid.UUID
+	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('rt0')::uuid, md5('rs0')::uuid, md5('ra0')::uuid, md5('rl0')::uuid`).Scan(&tenantID, &mine, &owner, &lead))
 
-	var tenantID, mine uuid.UUID
-	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('rt0')::uuid, md5('rs0')::uuid`).Scan(&tenantID, &mine))
-
-	st := pgtest.ShippedStatement(t, "sql/reminders.sql", "ListMyPendingRemindersPage")
-	args := st.Args(t, []any{tenantID}, map[string]any{"mine": mine, "lead_unassigned": false, "page_size": 51})
-	for mode, plan := range map[string]func(pgx.Tx) (string, error){
-		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
-		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
-	} {
-		tx, err := sharedPG.Pool().Begin(ctx)
-		require.NoError(t, err)
-		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
-		got, err := plan(tx)
-		require.NoError(t, tx.Rollback(ctx))
-		require.NoError(t, err)
-		require.Contains(t, got, "idx_crm_reminders_pending_assignee_due", "%s plan lost the reminded-member arm:\n%s", mode, got)
-		require.Contains(t, got, "idx_crm_reminders_pending_responsible_due", "%s plan lost the stand-in arm:\n%s", mode, got)
-		require.NotContains(t, got, "Seq Scan", "%s plan scans the whole table:\n%s", mode, got)
+	named := func(desc bool, over map[string]any) map[string]any {
+		out := map[string]any{
+			"tenant_id": tenantID, "lead_unassigned": false, "page_size": 51,
+			"cursor_time": pagination.FirstPageTime(desc), "cursor_id": uuid.Nil,
+		}
+		if desc {
+			out["cursor_id"] = uuid.Max
+		}
+		maps.Copy(out, over)
+		return out
+	}
+	var rows []pgtest.SortGateRow
+	for _, st := range []struct {
+		name string
+		desc bool
+	}{{"ListFollowUpsByDueAsc", false}, {"ListFollowUpsByDueDesc", true}} {
+		for _, c := range []struct {
+			name    string
+			over    map[string]any
+			indexes []string
+			sorts   int
+		}{
+			{"no filter", nil, []string{"idx_crm_reminders_tenant_pending_due"}, 0},
+			{"a type", map[string]any{"types": []string{"manual"}}, []string{"idx_crm_reminders_tenant_pending_due"}, 0},
+			{"a lead set", map[string]any{"lead_ids": []uuid.UUID{lead}}, []string{"idx_crm_reminders_tenant_lead_due"}, 1},
+			{"mine", map[string]any{"mine": mine}, []string{"idx_crm_reminders_pending_assignee_due", "idx_crm_reminders_pending_responsible_due"}, 1},
+		} {
+			rows = append(rows, pgtest.SortGateRow{
+				Name:      st.name + " " + c.name,
+				Statement: pgtest.ShippedStatement(t, "sql/crm_follow_ups.sql", st.name),
+				Named:     named(st.desc, c.over), Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
+				WantIndexes: c.indexes, WantSorts: c.sorts,
+				SortBound: "one lead's pending reminders, or the member's own and the ones held for them: never the company",
+			})
+		}
+	}
+	pgtest.SortGate(t, sharedPG.Pool(), rows)
+	// an owner's reminders: that owner's own index range, however the planner prices the owner (it may read the range and
+	// sort it), never the company's
+	for _, name := range []string{"ListFollowUpsByDueAsc", "ListFollowUpsByDueDesc"} {
+		desc := strings.HasSuffix(name, "Desc")
+		row := pgtest.SortGateRow{
+			Name: name + " an owner", Statement: pgtest.ShippedStatement(t, "sql/crm_follow_ups.sql", name),
+			Named: named(desc, map[string]any{"owner": owner}), Tenant: tenantID.String(), WantIndexes: []string{"idx_crm_reminders_pending_assignee_due"},
+		}
+		t.Run(row.Name, func(t *testing.T) {
+			t.Parallel()
+			requireMemberRangeOnly(t, memberRead{"assigned_to_membership_id", row, owner.String()})
+		})
 	}
 }

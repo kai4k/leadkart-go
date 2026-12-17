@@ -154,17 +154,6 @@ func (r *ReminderRepository) ListPagePending(
 	read := func(ctx context.Context, q *db.Queries) ([]db.CrmReminder, error) {
 		return q.ListPendingRemindersPage(ctx, params)
 	}
-	if filter.Mine != "" {
-		// the Home read has a statement of its own so both its index arms survive a generic plan
-		mineParams := db.ListMyPendingRemindersPageParams{
-			TenantID: params.TenantID, Mine: uuidParamOpt(filter.Mine), Assignee: params.Assignee,
-			LeadAssignees: params.LeadAssignees, LeadUnassigned: params.LeadUnassigned, Type: params.Type,
-			LeadID: params.LeadID, CursorDueAt: params.CursorDueAt, CursorID: params.CursorID, PageSize: params.PageSize,
-		}
-		read = func(ctx context.Context, q *db.Queries) ([]db.CrmReminder, error) {
-			return q.ListMyPendingRemindersPage(ctx, mineParams)
-		}
-	}
 	var rows []db.CrmReminder
 	// JoinTx: inside a unit of work (the assignment moving a lead's reminders) the list reads on the
 	// caller's transaction, so it sees that transaction's own writes and takes no second connection.

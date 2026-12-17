@@ -1,0 +1,87 @@
+// Package main (followupsgen) writes crm_follow_ups.sql (the follow-ups worklist statements) and
+// follow_up_args_gen.go (the mapping from followUpArgs to each statement's sqlc Params) from one filter block,
+// one select list and a table of sorts, with the same engine as the lead list (listsqlgen). A filter is one edit
+// here (plus its argument in reminder_follow_ups_pg.go); a sort is one row of the table. Run it with
+// `go generate ./internal/crm/adapters`; TestGeneratedFilesAreCurrent fails when either file differs from what
+// this spec renders.
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/leadkart/leadkart-go/internal/crm/adapters/listsqlgen"
+)
+
+// filter is the one filter block of every statement. `state = 'pending'` is a literal so the pending partial
+// indexes are proved; the lead scope is the caller's (ADR 0076 V6: a reminder is visible exactly when its lead is).
+const filter = `
+  AND  state = 'pending'
+  AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
+  AND  (sqlc.narg('mine')::uuid IS NULL
+        OR assigned_to_membership_id = sqlc.narg('mine')::uuid OR responsible_membership_id = sqlc.narg('mine')::uuid)
+  AND  (sqlc.narg('lead_assignees')::uuid[] IS NULL OR lead_id IN (
+            SELECT l.id FROM crm.crm_leads l
+            WHERE  l.tenant_id = sqlc.arg('tenant_id')::uuid
+              AND  (l.assignee_membership_id = ANY(sqlc.narg('lead_assignees')::uuid[])
+                    OR (sqlc.arg('lead_unassigned')::bool AND l.assignee_membership_id IS NULL))))
+  AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
+  AND  (sqlc.narg('lead_ids')::uuid[] IS NULL OR lead_id = ANY(sqlc.narg('lead_ids')::uuid[]))
+  AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
+  AND  (sqlc.narg('due_to')::timestamptz IS NULL OR due_at < sqlc.narg('due_to')::timestamptz)
+`
+
+const columns = `id, tenant_id, lead_id, assigned_to_membership_id,
+       created_by_membership_id, source_call_log_id,
+       type, state,
+       due_at, notes,
+       sent_at, marked_sent_by_membership_id,
+       cancelled_at, cancelled_by_membership_id, cancel_reason,
+       created_at, responsible_membership_id`
+
+// sorts is the table of offered sorts. The first is the default.
+var sorts = []listsqlgen.Sort{
+	{Key: "Due", Order: []string{"due_at", "id"}},
+	{Key: "Due", Desc: true, Order: []string{"due_at", "id"}},
+}
+
+var spec = listsqlgen.Spec{
+	Command: "go generate ./internal/crm/adapters",
+	Banner: `The follow-ups worklist statements (plan W3 lists 3, Task 4): the pending reminders in due order, either way.
+The reader runs custom plans (JoinTxPgxTenantCustomPlans), so the optional filters fold away per call. A list
+that names several owners runs the statement once per owner (the owner arm naming that one member, through
+idx_crm_reminders_pending_assignee_due) and the adapter merges the pages; the company read walks
+idx_crm_reminders_tenant_pending_due.`,
+	Table: "crm.reminders", Columns: columns, Tenant: "tenant_id", Filter: filter,
+	Cursor: map[string]string{
+		"due_at": "sqlc.arg('cursor_time')::timestamptz",
+		"id":     "sqlc.arg('cursor_id')::uuid",
+	},
+	Statements: listsqlgen.Statements("ListFollowUpsBy", sorts),
+	Go:         listsqlgen.GoMapping{Package: "adapters", DBPath: "github.com/leadkart/leadkart-go/internal/crm/adapters/db", Args: "followUpArgs"},
+}
+
+func main() {
+	sql, err := spec.SQL()
+	if err != nil {
+		fail(err)
+	}
+	args, err := spec.GoArgs()
+	if err != nil {
+		fail(err)
+	}
+	for path, body := range map[string][]byte{
+		filepath.Join("sql", "crm_follow_ups.sql"): []byte(sql),
+		"follow_up_args_gen.go":                    args,
+	} {
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			fail(err)
+		}
+	}
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "followupsgen:", err)
+	os.Exit(1)
+}

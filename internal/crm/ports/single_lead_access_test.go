@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	cmdquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
+	"github.com/leadkart/leadkart-go/internal/crm/app/query/querytest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory/assignmenthistorytest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
@@ -330,7 +331,7 @@ func TestReminders_FollowTheLeadsScopeNotTheRemindersAssignee(t *testing.T) {
 			}
 			return l.AssigneeMembershipID()
 		}
-		w.app.Queries.ListPendingReminders = cmdquery.NewListPendingRemindersHandler(w.reminders)
+		w.app.Queries.ListFollowUps = querytest.FollowUps(w.reminders, pinnedFollowUpNow, nil)
 		return w
 	}
 	t.Run("the reminded member outside the lead's scope", func(t *testing.T) {

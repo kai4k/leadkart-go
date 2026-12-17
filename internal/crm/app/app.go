@@ -76,9 +76,9 @@ type Commands struct {
 // Queries aggregates all CRM query handlers. Read-side only — no state
 // mutation.
 type Queries struct {
-	GetLead              query.GetLeadHandler
-	ListLeads            query.ListLeadsHandler
-	ListPendingReminders query.ListPendingRemindersHandler
+	GetLead       query.GetLeadHandler
+	ListLeads     query.ListLeadsHandler
+	ListFollowUps query.ListFollowUpsHandler
 	// ListAssignmentHistory and ListCallLogs are the audit reads of one lead (ADR 0076 section 5.3).
 	ListAssignmentHistory query.ListAssignmentHistoryHandler
 	ListCallLogs          query.ListCallLogsHandler
