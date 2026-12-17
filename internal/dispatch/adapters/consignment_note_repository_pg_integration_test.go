@@ -17,6 +17,7 @@ package adapters_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -188,5 +189,59 @@ func TestConsignmentNoteRepository_FailedAttemptIsKeptAndTriedAgain(t *testing.T
 	}
 	if got.Status() != consignmentnote.StatusDispatching || got.DispatchAttemptID() != second || got.DispatchFailureCode() != "" || got.DispatchFailedAt() != nil {
 		t.Fatalf("new attempt: status=%q attempt=%q code=%q failedAt=%v", got.Status(), got.DispatchAttemptID(), got.DispatchFailureCode(), got.DispatchFailedAt())
+	}
+}
+
+// Task 8 re-review 2, the SQL contract: a pack recorded on a dispatching note round-trips through its pending_repack_*
+// columns (the delivery date optional), and the failed attempt's note that applies it clears them.
+func TestConsignmentNoteRepository_APendingRepackRoundTripsAndIsCleared(t *testing.T) {
+	t.Parallel()
+	pool := dispatchPool(t)
+	repo := adapters.NewConsignmentNoteRepository(pool, pg.NewTransactor(pool))
+	tenantID := tenant.ID(ids.NewV7().String())
+	cn := newNote(t, tenantID, consignmentnote.OrderID(ids.NewV7().String()))
+	if err := repo.Add(t.Context(), cn); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	actor, attempt := membership.ID(ids.NewV7().String()), ids.NewV7().String()
+	packedAt := cn.PackedAt().Add(2 * time.Hour)
+	eta := packedAt.Add(72 * time.Hour)
+	update := func(fn func(c *consignmentnote.ConsignmentNote) (bool, error)) {
+		t.Helper()
+		if err := repo.UpdateByID(t.Context(), tenantID, cn.ID(), fn); err != nil {
+			t.Fatalf("update: %v", err)
+		}
+	}
+	update(func(c *consignmentnote.ConsignmentNote) (bool, error) {
+		return true, c.RequestDispatch(attempt, "BD-1", actor, nowUTC())
+	})
+	update(func(c *consignmentnote.ConsignmentNote) (bool, error) {
+		return c.Repack(consignmentnote.Repack{CarrierName: "Delhivery", BoxCount: 2, WeightGrams: 900, ExpectedDeliveryAt: &eta, PackedAt: packedAt, By: actor})
+	})
+	got, err := repo.GetByID(t.Context(), tenantID, cn.ID())
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	p := got.PendingRepack()
+	if p == nil || !p.PackedAt.Equal(packedAt) || p.CarrierName != "Delhivery" || p.BoxCount != 2 || p.WeightGrams != 900 ||
+		p.ExpectedDeliveryAt == nil || !p.ExpectedDeliveryAt.Equal(eta) || p.By != actor {
+		t.Fatalf("pending repack: %+v", p)
+	}
+	if got.Status() != consignmentnote.StatusDispatching || got.CarrierName() != "BlueDart" {
+		t.Fatalf("the running attempt's note changed: status=%q carrier=%q", got.Status(), got.CarrierName())
+	}
+
+	update(func(c *consignmentnote.ConsignmentNote) (bool, error) {
+		if _, err := c.FailDispatch(attempt, consignmentnote.FailureOrderNotInvoiced, nowUTC()); err != nil {
+			return false, err
+		}
+		return c.ApplyPendingRepack()
+	})
+	got, err = repo.GetByID(t.Context(), tenantID, cn.ID())
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if got.PendingRepack() != nil || got.Status() != consignmentnote.StatusPending || !got.PackedAt().Equal(packedAt) || got.CarrierName() != "Delhivery" {
+		t.Fatalf("applied: status=%q packedAt=%s carrier=%q pending=%+v", got.Status(), got.PackedAt(), got.CarrierName(), got.PendingRepack())
 	}
 }

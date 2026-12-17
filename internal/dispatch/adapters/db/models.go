@@ -288,6 +288,33 @@ type DispatchConsignmentNote struct {
 	DispatchRequestedBy pgtype.UUID
 	DispatchFailureCode string
 	DispatchFailedAt    pgtype.Timestamptz
+	// The pack of the order this note serves: a reopen withdraws only a note of an earlier pack; a newer pack refreshes it (apply credit plan 2 T8).
+	PackedAt pgtype.Timestamptz
+	// The reopen (order sent back to quotation) that withdrew the note; set exactly while the note is withdrawn.
+	WithdrawnAt                     pgtype.Timestamptz
+	PendingRepackPackedAt           pgtype.Timestamptz
+	PendingRepackCarrierName        *string
+	PendingRepackBoxCount           *int32
+	PendingRepackWeightGrams        *int64
+	PendingRepackExpectedDeliveryAt pgtype.Timestamptz
+	PendingRepackByMembershipID     pgtype.UUID
+}
+
+// An order cancelled before its consignment note existed (apply credit plan 2 T8): a late create of that order's note lands failed. Recorded once under the order's note lock; never changed or deleted. Tenant-scoped, FORCE RLS.
+type DispatchOrderCancellation struct {
+	TenantID              pgtype.UUID
+	OrderID               pgtype.UUID
+	Reason                string
+	CancelledAt           pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+}
+
+// The latest reopen (sent back to quotation) of each order, upserted to the greater time: a late create of an older pack's note lands withdrawn (apply credit plan 2 T8). Tenant-scoped, FORCE RLS.
+type DispatchOrderReopen struct {
+	TenantID              pgtype.UUID
+	OrderID               pgtype.UUID
+	ReopenedAt            pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
 }
 
 // Cross-tenant email→tenant index for login. NOT RLS-scoped (intentional — login flow predates tenant context). Maintained via Watermill events.
@@ -858,6 +885,26 @@ type NotificationsNotification struct {
 	DismissedAt           pgtype.Timestamptz
 }
 
+// Money on account paid back to a customer (RFD-0001), from one receipt. Append-only: a wrong refund is reversed by an unnumbered row with a reason (reverses_id, unique). Never rewritten or deleted.
+type OrdersAdvanceRefund struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	NumberSeq             *int64
+	CustomerLeadID        pgtype.UUID
+	ReceiptID             pgtype.UUID
+	OrderID               pgtype.UUID
+	AmountPaise           int64
+	Method                string
+	Reference             string
+	PaidOn                pgtype.Date
+	Notes                 string
+	ReversesID            pgtype.UUID
+	Reason                string
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+}
+
 // Discount and write-off approval requests: pending -> approved | rejected | withdrawn | superseded. requested_value / limit_at_request are bps (discount) or paise (write_off). The decider is never the requester.
 type OrdersApprovalRequest struct {
 	ID                    pgtype.UUID
@@ -934,6 +981,24 @@ type OrdersChequeReturn struct {
 	CreatedByMembershipID pgtype.UUID
 	RecordedAt            pgtype.Timestamptz
 	ChargedOrderID        pgtype.UUID
+}
+
+// Customer credit set against what is owed, one row per application or reversal. Append-only: net effect +amount, a reversal -amount (reverses_id, unique). Never rewritten or deleted.
+type OrdersCreditApplication struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	PartyID               pgtype.UUID
+	SourceKind            string
+	SourceID              pgtype.UUID
+	TargetKind            string
+	TargetID              pgtype.UUID
+	AmountPaise           int64
+	ReversesID            pgtype.UUID
+	Reason                string
+	AppliedOn             pgtype.Date
+	CreatedAt             pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
 }
 
 // CreditNote aggregate per BRD §A-014. Append-only; credit_note (post-delivery) stacks, cancellation_note (pre-delivery) at most one per invoice.
@@ -1065,6 +1130,8 @@ type OrdersInvoice struct {
 	SgstPaise     int64
 	IgstPaise     int64
 	RoundOffPaise int64
+	// The LeadKart operator's person who issued the invoice inside the company's operator scope (ADR 0080), or NULL for a member's invoice; exactly one of it and issued_by_membership_id is set.
+	IssuedByOperatorPersonID pgtype.UUID
 }
 
 type OrdersInvoiceDueDateChange struct {
@@ -1139,11 +1206,42 @@ type OrdersOrder struct {
 	// GST state code of the customer (the state recorded on the lead), frozen from the approved quotation revision; never inferred.
 	PlaceOfSupply string
 	// Whether the company rounded the document total to the rupee (invoice.round_off = nearest_rupee) when the revision was made.
-	RoundOffRule  bool
-	CgstPaise     int64
-	SgstPaise     int64
-	IgstPaise     int64
-	RoundOffPaise int64
+	RoundOffRule            bool
+	CgstPaise               int64
+	SgstPaise               int64
+	IgstPaise               int64
+	RoundOffPaise           int64
+	TokenReceiptID          pgtype.UUID
+	TokenPaymentID          pgtype.UUID
+	ReservationRequestID    pgtype.UUID
+	StockReleaseRequestID   pgtype.UUID
+	StockReleaseRequestedAt pgtype.Timestamptz
+	CancelMoney             *string
+}
+
+// The money side of an order's cancel (ADR 0086 §2), one row per order: none, keep_as_advance or refund, with what was kept and refunded; outcome failed (with failure_reason) when it could not be settled as chosen. Append-only.
+type OrdersOrderCancelSettlement struct {
+	TenantID              pgtype.UUID
+	OrderID               pgtype.UUID
+	Money                 string
+	KeptPaise             int64
+	RefundedPaise         int64
+	SettledAt             pgtype.Timestamptz
+	Outcome               string
+	FailureReason         string
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+}
+
+// The order's answer to each token receipt (the token saga): accepted, or refused with a reason. Written once in the order's transaction beside the decision; a redelivered receipt gets the stored answer. Never changed or deleted.
+type OrdersOrderTokenAnswer struct {
+	TenantID              pgtype.UUID
+	ReceiptID             pgtype.UUID
+	OrderID               pgtype.UUID
+	Outcome               string
+	Reason                string
+	AnsweredAt            pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
 }
 
 // Payment aggregate per BRD §6.4. Append-only receipts ledger; external_reference unique per tenant for webhook idempotency.
@@ -1161,7 +1259,7 @@ type OrdersPayment struct {
 	RecordedByMembershipID pgtype.UUID
 	ChequeID               pgtype.UUID
 	ChequePresentation     *int32
-	OpeningReceivableID    pgtype.UUID
+	CustomerLeadID         pgtype.UUID
 }
 
 type OrdersPaymentReminderLog struct {
@@ -1200,6 +1298,44 @@ type OrdersQuotation struct {
 	CreditTermsDays        *int32
 }
 
+// Customer money received (RCT-0001), with or without bills. on_account_paise is what is not yet set against a bill, refunded_paise what was paid back; an earmark keeps it for an order (its token: pending, held, applied or released with a reason). order_transfer: money moved from another order. Cancelled whole, never edited or deleted.
+type OrdersReceipt struct {
+	ID                          pgtype.UUID
+	TenantID                    pgtype.UUID
+	NumberSeq                   int64
+	CustomerLeadID              pgtype.UUID
+	AmountPaise                 int64
+	Method                      string
+	FromOrderID                 pgtype.UUID
+	Reference                   string
+	ReceivedOn                  pgtype.Date
+	Notes                       string
+	OnAccountPaise              int64
+	RefundedPaise               int64
+	OrderID                     pgtype.UUID
+	Earmark                     string
+	EarmarkReason               string
+	Version                     int64
+	CreatedAt                   pgtype.Timestamptz
+	CreatedByMembershipID       pgtype.UUID
+	CancelledAt                 pgtype.Timestamptz
+	CancelReason                string
+	CancelledByMembershipID     pgtype.UUID
+	CancelledByOperatorPersonID pgtype.UUID
+}
+
+// How a token receipt cancel's order step ended (the receipt-cancel saga): applied, or failed with why (order_moved_on, money_changed) and the order's state then. One row per receipt, written in the order's transaction; a redelivery finds it. Never changed or deleted.
+type OrdersReceiptOrderEffect struct {
+	TenantID              pgtype.UUID
+	ReceiptID             pgtype.UUID
+	OrderID               pgtype.UUID
+	Status                string
+	Reason                string
+	OrderState            string
+	OccurredAt            pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+}
+
 // What customers owe, one row per invoice: billed, received (payments less refunds), credited and outstanding. A projection written in the transaction of the invoice, payment or credit note that changes it; read by the Home summary.
 type OrdersReceivable struct {
 	TenantID              pgtype.UUID
@@ -1228,6 +1364,10 @@ type OrdersReceivable struct {
 	DocumentKind string
 	// The invoice or the opening receivable the row is for, generated.
 	DocumentID pgtype.UUID
+	// Customer credit set against this document: its net applications as the target.
+	AppliedInPaise int64
+	// This document's own credit used (an opening credit or an overpaid invoice): its net applications as the source.
+	AppliedOutPaise int64
 }
 
 // What a member billed: one row per invoice line and per credit note (negative), pre-tax. A projection written in the transaction that issues the document; read by the sales-target roll-up and the Home sales numbers.
@@ -1244,6 +1384,8 @@ type OrdersSalesLedger struct {
 	Paise                 int64
 	Quantity              int64
 	CreatedByMembershipID pgtype.UUID
+	// The LeadKart operator's person who issued the source document inside the company's operator scope (ADR 0080), or NULL for a member's document; exactly one of it and created_by_membership_id is set.
+	CreatedByOperatorPersonID pgtype.UUID
 }
 
 // A member's sales target for one month: a value in paise (NULL = cleared) and product lines. Never deleted; a team's target is the sum of its subtree, computed by the reads.

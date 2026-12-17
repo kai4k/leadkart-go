@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -18,82 +20,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
-
-// ----- RecordTokenPayment (→ token_paid) ------------------------------------
-
-// RecordTokenPaymentCommand records the upfront token receipt + advances the
-// order quotation_approved → token_paid in one tx.
-type RecordTokenPaymentCommand struct {
-	TenantID             tenant.ID
-	OrderID              order.ID
-	Method               string
-	AmountPaise          int64
-	ExternalReference    string
-	Notes                string
-	RecordedByMembership membership.ID
-}
-
-// RecordTokenPaymentHandler runs the token-payment flow.
-type RecordTokenPaymentHandler struct {
-	uow          pg.UnitOfWork
-	orders       order.Repository
-	payments     payment.Repository
-	now          func() time.Time
-	newPaymentID func() payment.ID
-}
-
-// NewRecordTokenPaymentHandler wires the handler.
-func NewRecordTokenPaymentHandler(
-	uow pg.UnitOfWork, orders order.Repository, payments payment.Repository,
-	now func() time.Time, newPaymentID func() payment.ID,
-) RecordTokenPaymentHandler {
-	if now == nil {
-		panic("NewRecordTokenPaymentHandler requires a clock")
-	}
-	return RecordTokenPaymentHandler{uow: uow, orders: orders, payments: payments, now: now, newPaymentID: newPaymentID}
-}
-
-// Handle records the token payment + advances the order atomically.
-func (h RecordTokenPaymentHandler) Handle(ctx context.Context, cmd RecordTokenPaymentCommand) error {
-	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		now := h.now().UTC()
-		// Advance the order FIRST: UpdateByID row-locks it, so a repeated or
-		// concurrent token payment sees token_paid and is refused before any
-		// payment row is written (the transition alone is a self no-op, which
-		// used to let a second receipt through).
-		if err := h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
-			if o.State() == order.StateTokenPaid {
-				return false, order.ErrTokenAlreadyRecorded
-			}
-			if err := o.RecordTokenPayment(cmd.RecordedByMembership, now); err != nil {
-				return false, fmt.Errorf("advance: %w", err)
-			}
-			return true, nil
-		}); err != nil {
-			return err
-		}
-		p, err := payment.New(payment.NewInput{
-			ID:                   h.newPaymentID(),
-			TenantID:             cmd.TenantID,
-			OrderID:              cmd.OrderID,
-			Kind:                 payment.KindToken,
-			Method:               payment.Method(cmd.Method),
-			AmountPaise:          cmd.AmountPaise,
-			ExternalReference:    cmd.ExternalReference,
-			Notes:                cmd.Notes,
-			ReceivedAt:           now,
-			RecordedAt:           now,
-			RecordedByMembership: cmd.RecordedByMembership,
-		})
-		if err != nil {
-			return fmt.Errorf("orders record_token_payment: construct payment: %w", err)
-		}
-		if err := h.payments.Add(ctx, p); err != nil {
-			return fmt.Errorf("orders record_token_payment: add payment: %w", err)
-		}
-		return nil
-	})
-}
 
 // ----- ConfirmOrder (→ confirmed, emits OrderConfirmedV1) -------------------
 
@@ -127,36 +53,62 @@ type ConfirmOrderHandler struct {
 	orders     order.Repository
 	quotations quotation.Repository
 	payments   payment.Repository
+	held       HeldTokenReader
+	tokens     TokenLiveReader
 	enqueuer   OutboxEnqueuer
 	accounts   customeraccount.Repository
 	exposure   customeraccount.ExposureReader
 	rules      CreditRulesReader
 	now        func() time.Time
+	// newRequestID mints the reservation request a confirm asks Inventory to reserve the order's stock under.
+	newRequestID func() string
 }
 
-// NewConfirmOrderHandler wires the handler. payments answers what this order has already been paid:
-// the gate judges only the part still unpaid (RCV-I5).
+// HeldTokenReader answers the money an order holds as its token: the sum of its held token receipts (the token saga).
+type HeldTokenReader interface {
+	GetHeldPaiseOfOrder(ctx context.Context, tenantID tenant.ID, orderID string) (int64, error)
+}
+
+// TokenLiveReader answers, in one statement in the caller's transaction, whether the money a token_paid order names as
+// its token still pays it: a token receipt not cancelled and still earmarked (pending, held or applied), or a cleared
+// cheque line no cheque_return of the same cheque and presentation reverses. The money side takes token money away
+// under the customer's money lock and the order's own step follows by event, so a confirm reads it under that lock.
+type TokenLiveReader interface {
+	IsTokenLive(ctx context.Context, tid tenant.ID, ref order.TokenRef) (bool, error)
+}
+
+// NewConfirmOrderHandler wires the handler. payments answers what this order has already been paid and held the
+// token receipts it holds: the gate judges only the part still unpaid (RCV-I5, F22). tokens answers whether a
+// token_paid order's token money still stands (apply credit plan 2 T9). newRequestID mints the reservation request of
+// each confirm (apply credit plan 2 T8).
 func NewConfirmOrderHandler(
-	uow pg.UnitOfWork, orders order.Repository, quotations quotation.Repository, payments payment.Repository, enqueuer OutboxEnqueuer,
-	accounts customeraccount.Repository, exposure customeraccount.ExposureReader, rules CreditRulesReader, now func() time.Time,
+	uow pg.UnitOfWork, orders order.Repository, quotations quotation.Repository, payments payment.Repository, held HeldTokenReader, tokens TokenLiveReader,
+	enqueuer OutboxEnqueuer, accounts customeraccount.Repository, exposure customeraccount.ExposureReader, rules CreditRulesReader, now func() time.Time, newRequestID func() string,
 ) ConfirmOrderHandler {
-	if accounts == nil || exposure == nil || rules == nil || quotations == nil || payments == nil {
-		panic("command: NewConfirmOrderHandler needs the quotations, the payments, the customer accounts, the exposure reader and the credit rules")
+	if accounts == nil || exposure == nil || rules == nil || quotations == nil || payments == nil || held == nil || tokens == nil {
+		panic("command: NewConfirmOrderHandler needs the quotations, the payments, the held tokens, the token liveness, the customer accounts, the exposure reader and the credit rules")
 	}
-	if now == nil {
-		panic("NewConfirmOrderHandler requires a clock")
+	if now == nil || newRequestID == nil {
+		panic("NewConfirmOrderHandler requires a clock and a request id factory")
 	}
-	return ConfirmOrderHandler{uow: uow, orders: orders, quotations: quotations, payments: payments, enqueuer: enqueuer, accounts: accounts, exposure: exposure, rules: rules, now: now}
+	return ConfirmOrderHandler{uow: uow, orders: orders, quotations: quotations, payments: payments, held: held, tokens: tokens, enqueuer: enqueuer, accounts: accounts,
+		exposure: exposure, rules: rules, now: now, newRequestID: newRequestID}
 }
 
 // Handle runs the credit gate, advances to confirmed and enqueues OrderConfirmedV1 in one tx.
-// A [*CreditHoldError] is the gate stopping the confirm.
+// A [*CreditHoldError] is the gate stopping the confirm. An order whose stock is still being released after a return to
+// quotation is [order.ErrStockReleasePending], decided before the gate takes the customer's money lock.
+// A token_paid order whose token money is gone (taken away by the money side, the order's own step still on its way) is
+// [order.ErrTokenWithdrawn], decided under that lock before anything is written.
 func (h ConfirmOrderHandler) Handle(ctx context.Context, cmd ConfirmOrderCommand) (ConfirmOrderResult, error) {
 	var result ConfirmOrderResult
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		var ev integrationevents.OrderConfirmedV1
 		if err := h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
 			now := h.now().UTC()
+			if pending, _ := o.StockReleasePending(); pending != "" {
+				return false, fmt.Errorf("confirm: %w", order.ErrStockReleasePending)
+			}
 			if o.State() == order.StateTokenPaid {
 				warnings, err := h.creditGate(ctx, cmd, o, now)
 				if err != nil {
@@ -164,7 +116,7 @@ func (h ConfirmOrderHandler) Handle(ctx context.Context, cmd ConfirmOrderCommand
 				}
 				result.CreditWarnings = warnings
 			}
-			if err := o.Confirm(cmd.ConfirmedByMembership, now); err != nil {
+			if err := o.Confirm(cmd.ConfirmedByMembership, now, h.newRequestID()); err != nil {
 				return false, fmt.Errorf("confirm: %w", err)
 			}
 			var err error
@@ -184,8 +136,11 @@ func (h ConfirmOrderHandler) Handle(ctx context.Context, cmd ConfirmOrderCommand
 // and any override on the order. It returns the warnings of a company that warns.
 func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCommand, o *order.Order, now time.Time) ([]string, error) {
 	lead := o.CustomerLeadID().String()
-	if err := h.exposure.LockCredit(ctx, cmd.TenantID, lead); err != nil {
+	if err := h.exposure.LockMoney(ctx, cmd.TenantID, lead); err != nil {
 		return nil, fmt.Errorf("lock customer credit: %w", err)
+	}
+	if err := h.requireLiveToken(ctx, cmd.TenantID, o); err != nil {
+		return nil, err
 	}
 	rules, err := h.rules.CreditRules(ctx, cmd.TenantID)
 	if err != nil {
@@ -202,7 +157,7 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 	if err := o.SnapshotCreditTerms(terms); err != nil {
 		return nil, err
 	}
-	ex, err := h.exposure.Exposure(ctx, cmd.TenantID, lead, now)
+	ex, err := h.exposure.Exposure(ctx, cmd.TenantID, lead, overdueCutoff(rules, now))
 	if err != nil {
 		return nil, fmt.Errorf("read customer exposure: %w", err)
 	}
@@ -210,7 +165,7 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 	if err != nil {
 		return nil, err
 	}
-	d := customeraccount.Evaluate(gateInputFor(rules, acc, ex, unpaid, now))
+	d := customeraccount.Evaluate(gateInputFor(rules, acc, ex, unpaid))
 	switch {
 	case d.Blocked && cmd.OverrideReason != "" && cmd.CanOverride:
 		if err := o.RecordCreditOverride(cmd.ConfirmedByMembership, cmd.OverrideReason, now); err != nil {
@@ -219,7 +174,7 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 	case d.Blocked && cmd.OverrideReason != "":
 		return nil, ErrCreditOverrideDenied
 	case d.Blocked:
-		return nil, &CreditHoldError{Reasons: d.Reasons, ExposurePaise: d.ExposurePaise, LimitPaise: d.LimitPaise}
+		return nil, &CreditHoldError{Reasons: d.Reasons, ExposurePaise: d.ExposurePaise, LimitPaise: d.LimitPaise, CreditToApplyPaise: ex.CreditToApplyPaise}
 	}
 	if !d.Warned {
 		return nil, nil
@@ -229,6 +184,25 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 		warnings[i] = string(r)
 	}
 	return warnings, nil
+}
+
+// requireLiveToken refuses, under the customer's money lock, a token_paid order whose token money is gone: its token
+// receipt cancelled, or the cheque line that paid it returned after clearance, while the order's own step (the receipt
+// cancel's, the cheque return's) is still on its way. The money side takes token money away under that lock, so the
+// read (one statement, [TokenLiveReader]) is consistent with it. A token taken by hand names no money and is not read.
+func (h ConfirmOrderHandler) requireLiveToken(ctx context.Context, tid tenant.ID, o *order.Order) error {
+	ref, ok := o.TokenRef()
+	if !ok {
+		return nil
+	}
+	live, err := h.tokens.IsTokenLive(ctx, tid, ref)
+	if err != nil {
+		return fmt.Errorf("read the order's token money: %w", err)
+	}
+	if !live {
+		return fmt.Errorf("confirm: %w: %s %s", order.ErrTokenWithdrawn, ref.Kind, ref.ID)
+	}
+	return nil
 }
 
 // resolveTerms is the order's credit terms: the confirm's own request, else the quotation's, else the
@@ -252,13 +226,19 @@ func (h ConfirmOrderHandler) resolveTerms(ctx context.Context, cmd ConfirmOrderC
 }
 
 // unpaid is the credit this order asks for: what is still unpaid of it (an advance or a token is no
-// credit), read under the order's row lock, as the other unbilled orders are judged net of their payments.
+// credit), read under the order's row lock and the customer's money lock, as the other unbilled orders are judged net
+// of their payments: the order's total less its net payments and less the token receipts it holds (F22). The token is
+// counted from the receipts (held), never from the order's token ref, which names money but not that it is still there.
 func (h ConfirmOrderHandler) unpaid(ctx context.Context, tid tenant.ID, o *order.Order) (int64, error) {
 	paid, err := h.payments.ListByOrder(ctx, tid, o.ID())
 	if err != nil {
 		return 0, fmt.Errorf("read the order's payments: %w", err)
 	}
-	return max(o.GrandTotalPaise()-payment.NetPaise(paid), 0), nil
+	held, err := h.held.GetHeldPaiseOfOrder(ctx, tid, o.ID().String())
+	if err != nil {
+		return 0, fmt.Errorf("read the order's held token: %w", err)
+	}
+	return max(o.GrandTotalPaise()-payment.NetPaise(paid)-held, 0), nil
 }
 
 // quotedTerms is the credit terms the order's approved quotation asked for (nil = none asked).
@@ -297,6 +277,7 @@ func buildOrderConfirmed(o *order.Order, actor membership.ID, now time.Time) (in
 		GrandTotalPaise:         o.GrandTotalPaise(),
 		ConfirmedAtUTC:          now,
 		ConfirmedByMembershipID: actor.String(),
+		ReservationRequestID:    o.ReservationRequestID(),
 	}, nil
 }
 
@@ -312,6 +293,9 @@ type PackOrderCommand struct {
 	WeightGrams        int64
 	ExpectedDeliveryAt *time.Time
 	PackedByMembership membership.ID
+	// PackedByOperatorPersonID is LeadKart's operator person when staff pack inside the company's operator scope (their
+	// membership is the session's synthetic one), else "". The auto-invoice names them as the invoice's issuer.
+	PackedByOperatorPersonID string
 }
 
 // PackOrderHandler runs the pack flow (confirmed → packed) + emits
@@ -339,7 +323,9 @@ func NewPackOrderHandler(uow pg.UnitOfWork, orders order.Repository, enqueuer Ou
 	return PackOrderHandler{uow: uow, orders: orders, enqueuer: enqueuer, stock: stock, now: now}
 }
 
-// Handle advances to packed + enqueues OrderPackedV1 in one tx.
+// Handle advances to packed + enqueues OrderPackedV1 in one tx. A pack of an order already packed is idempotent: the order
+// does not move and nothing is published (apply credit plan 2 T8 review minor 2: a second order_packed with a new moment
+// would refresh Dispatch's note as a newer pack).
 func (h PackOrderHandler) Handle(ctx context.Context, cmd PackOrderCommand) error {
 	// The consignment note's own rules (common/parcel), checked BEFORE any
 	// state change: a pack Dispatch would refuse must never reach `packed`.
@@ -367,15 +353,23 @@ func (h PackOrderHandler) Handle(ctx context.Context, cmd PackOrderCommand) erro
 		return fmt.Errorf("orders pack_order: %w", order.ErrStockExpired)
 	}
 	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		var customerLead string
+		var (
+			customerLead string
+			moved        bool
+		)
 		if err := h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
+			wasPacked := o.State() == order.StatePacked
 			if err := o.MarkPacked(cmd.PackedByMembership, now); err != nil {
 				return false, fmt.Errorf("pack: %w", err)
 			}
+			moved = !wasPacked
 			customerLead = o.CustomerLeadID().String()
-			return true, nil
+			return moved, nil
 		}); err != nil {
 			return err
+		}
+		if !moved {
+			return nil // already packed: the pack is idempotent, no new fact (Dispatch's note keeps the pack it serves)
 		}
 		var eta *time.Time
 		if cmd.ExpectedDeliveryAt != nil {
@@ -387,15 +381,16 @@ func (h PackOrderHandler) Handle(ctx context.Context, cmd PackOrderCommand) erro
 			return fmt.Errorf("pack: tenant id: %w", err)
 		}
 		return h.enqueuer.EnqueueInTx(ctx, integrationevents.OrderPackedV1{
-			OrderID:               cmd.OrderID.String(),
-			TenantIDClaim:         tid,
-			CustomerLeadID:        customerLead,
-			BoxCount:              cmd.BoxCount,
-			WeightGrams:           cmd.WeightGrams,
-			CarrierName:           cmd.CarrierName,
-			ExpectedDeliveryAtUTC: eta,
-			PackedAtUTC:           now,
-			PackedByMembershipID:  cmd.PackedByMembership.String(),
+			OrderID:                  cmd.OrderID.String(),
+			TenantIDClaim:            tid,
+			CustomerLeadID:           customerLead,
+			BoxCount:                 cmd.BoxCount,
+			WeightGrams:              cmd.WeightGrams,
+			CarrierName:              cmd.CarrierName,
+			ExpectedDeliveryAtUTC:    eta,
+			PackedAtUTC:              now,
+			PackedByMembershipID:     cmd.PackedByMembership.String(),
+			PackedByOperatorPersonID: cmd.PackedByOperatorPersonID,
 		})
 	})
 }
@@ -500,36 +495,107 @@ func (h CompleteOrderHandler) Handle(ctx context.Context, cmd CompleteOrderComma
 	})
 }
 
-// CancelOrderCommand cancels a non-terminal order; the drained
-// OrderCancelledV1 fires the compensation subscribers (ADR 0063 §4).
+// CancelOrderCommand cancels a non-terminal order, with the person's word for the money on it; the drained
+// OrderCancelledV1 carries it to the cancel's settlement and the other modules' compensations (ADR 0063 §4).
 type CancelOrderCommand struct {
-	TenantID              tenant.ID
-	OrderID               order.ID
-	Reason                string
+	TenantID tenant.ID
+	OrderID  order.ID
+	Reason   string
+	// CancelledByMembership is the membership the order moves with (an operator's session membership included);
+	// OperatorPersonID is LeadKart's operator person when staff cancel inside the company's operator scope, else "" (the
+	// settlement's author pair).
 	CancelledByMembership membership.ID
+	OperatorPersonID      string
+	// Money is what the money on the order does (keep_as_advance, refund; "" when none is on it) and Refund how a refund
+	// is paid back (with refund only). Go never picks one (spec "Cancelling with money on it").
+	Money  order.MoneyChoice
+	Refund *order.RefundInstruction
+	// CanRefund is whether the caller may record payments (a refund needs it, 403 otherwise).
+	CanRefund bool
 }
 
-// CancelOrderHandler runs the cancel transition.
+// CancelOrderHandler cancels an order in ONE tenant transaction under the order's row lock (O) and then its customer's
+// money lock (P), rule R1 (F3a): under both, the cheques in hand for the order and the money the cancel frees are read
+// and the person's choice checked against them, so the check and the cancel are one step against every money writer (a
+// cheque clearing, a token receipt recorded, a refund). The money moves later, in the cancel's settlement
+// ([SettleOrderCancellationHandler]), by the order's cancelled event.
 type CancelOrderHandler struct {
-	orders order.Repository
-	now    func() time.Time
+	uow     pg.UnitOfWork
+	orders  order.Repository
+	money   MoneyLocker
+	onOrder OrderMoneyReader
+	clock   businessClock
 }
 
-// NewCancelOrderHandler wires the handler.
-func NewCancelOrderHandler(orders order.Repository, now func() time.Time) CancelOrderHandler {
-	if now == nil {
-		panic("NewCancelOrderHandler requires a clock")
+// NewCancelOrderHandler wires the handler; terms gives the business day (and its offset, the day money came in). Every
+// dependency is required.
+func NewCancelOrderHandler(uow pg.UnitOfWork, orders order.Repository, money MoneyLocker, onOrder OrderMoneyReader, terms InvoiceTermsReader,
+	now func() time.Time) CancelOrderHandler {
+	if uow == nil || orders == nil || money == nil || onOrder == nil || terms == nil || now == nil {
+		panic("command: NewCancelOrderHandler needs the unit of work, the orders, the money lock, the order money, the terms and a clock")
 	}
-	return CancelOrderHandler{orders: orders, now: now}
+	return CancelOrderHandler{uow: uow, orders: orders, money: money, onOrder: onOrder, clock: newBusinessClock(terms, now)}
 }
 
-// Handle runs the cancel transition.
+// Handle cancels the order. Refusals, the first met answering (a refusal writes nothing):
+//
+//  1. the input alone, before any read or lock: the reason ([order.CheckCancellationReason], order.ErrInvalid), then
+//     the money fields ([checkMoneyInput]: errors.money invalid, errors.refund
+//     not_allowed or required, [ErrRefundNotPermitted], errors["refund.method"] invalid, errors["refund.refunded_on"]
+//     required or date_in_future, errors["refund.reference"] too_long or invalid_characters);
+//  2. from an unlocked read, before any lock: a refund reference another payment has already
+//     ([checkRefundReference]: payment.ErrAlreadyExistsForExternalReference, 409 payment_duplicate_reference);
+//  3. under O: order.ErrNotFound, the order's own refusal ([order.Order.CheckCancel]: order.ErrDispatchInProgress,
+//     order.ErrInvalidTransition); a cancelled order is a no-op;
+//  4. under O then P ([checkCancelMoney]): a cheque for the order in hand or deposited (*order.ChequesInHandError, 409
+//     order_has_cheques_in_hand), an invoice whose receivable has not opened (receivable.ErrOpening, 409
+//     receivable_opening), the money choice against the money the cancel frees (errors.money required), a refund dated
+//     before that money came in (errors["refund.refunded_on"] before_money);
+//  5. the cancel's own input again ([order.Order.Cancel]).
 func (h CancelOrderHandler) Handle(ctx context.Context, cmd CancelOrderCommand) error {
-	return h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
-		prior := o.State()
-		if err := o.Cancel(cmd.Reason, cmd.CancelledByMembership, h.now().UTC()); err != nil {
-			return false, fmt.Errorf("orders cancel_order: %w", err)
-		}
-		return o.State() != prior, nil
+	if cmd.TenantID == "" {
+		return errors.New("orders cancel_order: tenant id required")
+	}
+	today, offset, err := h.clock.businessDay(ctx, cmd.TenantID)
+	if err != nil {
+		return fmt.Errorf("orders cancel_order: %w", err)
+	}
+	if _, err := order.CheckCancellationReason(cmd.Reason); err != nil {
+		return fmt.Errorf("orders cancel_order: %w", err)
+	}
+	if err := checkMoneyInput(cmd.Money, cmd.Refund, cmd.CanRefund, today); err != nil {
+		return err
+	}
+	if cmd.Money == order.MoneyRefund && cmd.Refund == nil {
+		return &FieldError{Field: "refund", Reason: "required", Err: order.ErrRefundRequired}
+	}
+	if err := checkRefundReference(ctx, h.onOrder, cmd.TenantID, cmd.Refund); err != nil {
+		return err
+	}
+	refund := cmd.Refund
+	if refund != nil {
+		refund = &order.RefundInstruction{Method: refund.Method, Reference: strings.TrimSpace(refund.Reference),
+			RefundedOn: fieldcheck.CalendarDate(refund.RefundedOn)}
+	}
+	now := h.clock.now().UTC()
+	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		return h.orders.UpdateByID(ctx, cmd.TenantID, cmd.OrderID, func(o *order.Order) (bool, error) {
+			if o.State() == order.StateCancelled {
+				return false, nil // cancelled already: a cancel again changes nothing
+			}
+			if err := o.CheckCancel(); err != nil {
+				return false, fmt.Errorf("orders cancel_order: %w", err)
+			}
+			if err := h.money.LockMoney(ctx, cmd.TenantID, o.CustomerLeadID().String()); err != nil {
+				return false, fmt.Errorf("orders cancel_order: lock the customer's money: %w", err)
+			}
+			if _, err := checkCancelMoney(ctx, h.onOrder, cmd.TenantID, o.ID().String(), "", cmd.Money, refund, offset); err != nil {
+				return false, err
+			}
+			if err := o.Cancel(cmd.Reason, cmd.Money, refund, cmd.CancelledByMembership, cmd.OperatorPersonID, now); err != nil {
+				return false, fmt.Errorf("orders cancel_order: %w", err)
+			}
+			return true, nil
+		})
 	})
 }

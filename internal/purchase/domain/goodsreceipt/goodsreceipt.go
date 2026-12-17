@@ -16,6 +16,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
@@ -276,7 +277,7 @@ func buildLine(n int, l LineInput) (Line, error) {
 	if l.Kind != LineProduct && l.Kind != LineMaterial {
 		return Line{}, fmt.Errorf("%w: %s: kind %q unknown", ErrInvalid, pre, l.Kind)
 	}
-	if err := validate.UUID(ErrInvalid, pre+" item_id", l.ItemID); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, pre+" item_id", l.ItemID); err != nil {
 		return Line{}, err
 	}
 	for name, v := range map[string]int64{"received_qty": l.ReceivedQty, "free_qty": l.FreeQty, "rejected_qty": l.RejectedQty} {
@@ -295,7 +296,7 @@ func buildLine(n int, l LineInput) (Line, error) {
 	if !commercepolicy.IsGSTSlab(l.GSTRateBps) || l.POLineNo < 0 {
 		return Line{}, fmt.Errorf("%w: %s: gst_rate_bps not a GST slab or po_line_no out of range", ErrInvalid, pre)
 	}
-	desc, err := validate.Text(ErrInvalid, pre+" description", l.Description, 200, true)
+	desc, err := fieldcheck.Text(ErrInvalid, pre+" description", l.Description, 200, true)
 	if err != nil {
 		return Line{}, err
 	}
@@ -310,7 +311,7 @@ func buildLine(n int, l LineInput) (Line, error) {
 
 // withBatchFacts adds and checks what a medicine line must state about its batch.
 func withBatchFacts(line Line, l LineInput, pre string) (Line, error) {
-	bn, err := validate.Text(ErrInvalid, pre+" batch_number", l.BatchNumber, 100, false)
+	bn, err := fieldcheck.Text(ErrInvalid, pre+" batch_number", l.BatchNumber, 100, false)
 	if err != nil {
 		return Line{}, err
 	}
@@ -336,34 +337,34 @@ func (l Line) takesUnits() bool { return l.Kind == LineProduct && l.ReceivedQty+
 // must say yes; its Recorded event asks), else received at once (materials only, or every medicine unit
 // rejected: nothing for Inventory to decide).
 func New(in NewInput) (*GoodsReceipt, error) {
-	if err := validate.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "supplier_id", in.SupplierID); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "supplier_id", in.SupplierID); err != nil {
 		return nil, err
 	}
 	if in.PurchaseOrderID != "" {
-		if err := validate.UUID(ErrInvalid, "purchase_order_id", in.PurchaseOrderID); err != nil {
+		if err := fieldcheck.UUID(ErrInvalid, "purchase_order_id", in.PurchaseOrderID); err != nil {
 			return nil, err
 		}
 	}
 	if in.NumberSeq <= 0 || in.ReceivedOn.IsZero() {
 		return nil, fmt.Errorf("%w: number_seq and received_on are required", ErrInvalid)
 	}
-	ref, err := validate.Text(ErrInvalid, "supplier_ref", in.SupplierRef, 100, false)
+	ref, err := fieldcheck.Text(ErrInvalid, "supplier_ref", in.SupplierRef, 100, false)
 	if err != nil {
 		return nil, err
 	}
 	if RefKey(ref) == "" {
 		return nil, fmt.Errorf("%w: supplier_ref needs a letter or a digit", ErrInvalid)
 	}
-	notes, err := validate.Text(ErrInvalid, "notes", in.Notes, 1000, true)
+	notes, err := fieldcheck.Text(ErrInvalid, "notes", in.Notes, 1000, true)
 	if err != nil {
 		return nil, err
 	}

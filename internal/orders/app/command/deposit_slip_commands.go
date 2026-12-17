@@ -39,8 +39,9 @@ type BankAccountReader interface {
 	BankAccount(ctx context.Context, tenantID tenant.ID, id string) (BankAccountInfo, error)
 }
 
-// slipLines reads the cheques a slip names, in id order (every writer locks cheques in id order, so two
-// slips over the same cheques queue instead of deadlocking), and refuses one that is not in hand.
+// slipLines locks the cheques a slip names, in id order (every writer locks cheques in id order, so two
+// slips over the same cheques queue instead of deadlocking), and refuses one that is not in hand. The caller
+// holds their customers' money locks ([lockSlipMoney]).
 func slipLines(ctx context.Context, cheques cheque.Repository, tid tenant.ID, chequeIDs []string) ([]depositslip.Line, error) {
 	ids := slices.Clone(chequeIDs)
 	slices.Sort(ids)
@@ -61,15 +62,43 @@ func slipLines(ctx context.Context, cheques cheque.Repository, tid tenant.ID, ch
 	return lines, nil
 }
 
-// lockSlipCheques takes the row lock of every cheque on a slip, in id order, BEFORE any order lock: a
-// slip's deposit or clearance then touches the orders of each cheque without ever holding an order while
-// it waits for a cheque, so a concurrent single-cheque bounce (cheque, then its orders) queues instead of
-// deadlocking (RCV-M2).
-func lockSlipCheques(ctx context.Context, cheques cheque.Repository, tid tenant.ID, lines []depositslip.Line) error {
+// lockSlipMoney takes the money lock of every customer whose cheque a slip names, before any cheque row is locked
+// (plan 2 Task 3, F16): the cheques are read unlocked in one batch (a cheque's customer never changes) and the locks
+// taken in ascending lead id, so two slips over the same customers, or a slip and a single-cheque writer (its customer's
+// lock, then its cheque), queue instead of deadlocking. An id that names no cheque takes no lock (the cheque's own read
+// refuses it later).
+func lockSlipMoney(ctx context.Context, money MoneyLocker, cheques cheque.Repository, tid tenant.ID, chequeIDs []string) error {
+	ids := make([]cheque.ID, len(chequeIDs))
+	for i, id := range chequeIDs {
+		ids[i] = cheque.ID(id)
+	}
+	found, err := cheques.ListByIDs(ctx, tid, ids)
+	if err != nil {
+		return fmt.Errorf("read the cheques on the slip: %w", err)
+	}
+	leads := make([]string, len(found))
+	for i, c := range found {
+		leads[i] = c.CustomerLeadID()
+	}
+	if err := money.LockMoneyOfMany(ctx, tid, leads); err != nil {
+		return fmt.Errorf("lock the customers' money: %w", err)
+	}
+	return nil
+}
+
+// lineIDs is the cheque ids of a slip's lines.
+func lineIDs(lines []depositslip.Line) []string {
 	ids := make([]string, len(lines))
 	for i, l := range lines {
 		ids[i] = l.ChequeID
 	}
+	return ids
+}
+
+// lockSlipCheques takes the row lock of every cheque on a slip, in id order, after the customers' money locks
+// ([lockSlipMoney]): every multi-cheque writer locks cheques in id order, so two of them queue instead of deadlocking.
+func lockSlipCheques(ctx context.Context, cheques cheque.Repository, tid tenant.ID, lines []depositslip.Line) error {
+	ids := lineIDs(lines)
 	slices.Sort(ids)
 	for _, id := range ids {
 		if err := cheques.UpdateByID(ctx, tid, cheque.ID(id), func(*cheque.Cheque) (bool, error) { return false, nil }); err != nil {
@@ -91,6 +120,7 @@ type CreateDepositSlipCommand struct {
 // CreateDepositSlipHandler makes a slip; the number is gapless (DS-0001) and commits with the slip.
 type CreateDepositSlipHandler struct {
 	uow     pg.UnitOfWork
+	money   MoneyLocker
 	slips   depositslip.Repository
 	cheques cheque.Repository
 	banks   BankAccountReader
@@ -100,14 +130,14 @@ type CreateDepositSlipHandler struct {
 }
 
 // NewCreateDepositSlipHandler wires the handler.
-func NewCreateDepositSlipHandler(uow pg.UnitOfWork, slips depositslip.Repository, cheques cheque.Repository, banks BankAccountReader, numbers documentnumber.Allocator, now func() time.Time, newID func() depositslip.ID) CreateDepositSlipHandler {
-	if banks == nil || numbers == nil || newID == nil {
-		panic("command: NewCreateDepositSlipHandler banks, numbers and newID required")
+func NewCreateDepositSlipHandler(uow pg.UnitOfWork, money MoneyLocker, slips depositslip.Repository, cheques cheque.Repository, banks BankAccountReader, numbers documentnumber.Allocator, now func() time.Time, newID func() depositslip.ID) CreateDepositSlipHandler {
+	if money == nil || banks == nil || numbers == nil || newID == nil {
+		panic("command: NewCreateDepositSlipHandler money lock, banks, numbers and newID required")
 	}
 	if now == nil {
 		panic("NewCreateDepositSlipHandler requires a clock")
 	}
-	return CreateDepositSlipHandler{uow: uow, slips: slips, cheques: cheques, banks: banks, numbers: numbers, now: now, newID: newID}
+	return CreateDepositSlipHandler{uow: uow, money: money, slips: slips, cheques: cheques, banks: banks, numbers: numbers, now: now, newID: newID}
 }
 
 // Handle returns the new slip's id. [ErrBankAccountNotFound], [ErrBankAccountInactive], [ErrChequeNotInHand],
@@ -124,6 +154,9 @@ func (h CreateDepositSlipHandler) Handle(ctx context.Context, cmd CreateDepositS
 		}
 		if !bank.Active {
 			return ErrBankAccountInactive
+		}
+		if err := lockSlipMoney(ctx, h.money, h.cheques, cmd.TenantID, cmd.ChequeIDs); err != nil {
+			return err
 		}
 		lines, err := slipLines(ctx, h.cheques, cmd.TenantID, cmd.ChequeIDs)
 		if err != nil {
@@ -162,23 +195,30 @@ type SetDepositSlipChequesCommand struct {
 // SetDepositSlipChequesHandler changes the cheques of a draft slip.
 type SetDepositSlipChequesHandler struct {
 	uow     pg.UnitOfWork
+	money   MoneyLocker
 	slips   depositslip.Repository
 	cheques cheque.Repository
 	now     func() time.Time
 }
 
 // NewSetDepositSlipChequesHandler wires the handler.
-func NewSetDepositSlipChequesHandler(uow pg.UnitOfWork, slips depositslip.Repository, cheques cheque.Repository, now func() time.Time) SetDepositSlipChequesHandler {
+func NewSetDepositSlipChequesHandler(uow pg.UnitOfWork, money MoneyLocker, slips depositslip.Repository, cheques cheque.Repository, now func() time.Time) SetDepositSlipChequesHandler {
+	if money == nil {
+		panic("command: NewSetDepositSlipChequesHandler needs the money lock")
+	}
 	if now == nil {
 		panic("NewSetDepositSlipChequesHandler requires a clock")
 	}
-	return SetDepositSlipChequesHandler{uow: uow, slips: slips, cheques: cheques, now: now}
+	return SetDepositSlipChequesHandler{uow: uow, money: money, slips: slips, cheques: cheques, now: now}
 }
 
 // Handle replaces the cheques. A cheque already on this slip may stay (it is in hand until the slip is deposited).
 func (h SetDepositSlipChequesHandler) Handle(ctx context.Context, cmd SetDepositSlipChequesCommand) error {
 	err := h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
 		return h.slips.UpdateByID(ctx, cmd.TenantID, cmd.SlipID, func(s *depositslip.Slip) (bool, error) {
+			if err := lockSlipMoney(ctx, h.money, h.cheques, cmd.TenantID, cmd.ChequeIDs); err != nil {
+				return false, err
+			}
 			lines, err := slipLines(ctx, h.cheques, cmd.TenantID, cmd.ChequeIDs)
 			if err != nil {
 				return false, err
@@ -206,14 +246,18 @@ type DepositSlipCommand struct {
 // deposited (its date has not arrived, or it is stale) refuses the whole slip: nothing changes.
 type DepositSlipHandler struct {
 	uow     pg.UnitOfWork
+	money   MoneyLocker
 	slips   depositslip.Repository
 	cheques cheque.Repository
-	clock   chequeClock
+	clock   businessClock
 }
 
 // NewDepositSlipHandler wires the handler.
-func NewDepositSlipHandler(uow pg.UnitOfWork, slips depositslip.Repository, cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) DepositSlipHandler {
-	return DepositSlipHandler{uow: uow, slips: slips, cheques: cheques, clock: newChequeClock(terms, now)}
+func NewDepositSlipHandler(uow pg.UnitOfWork, money MoneyLocker, slips depositslip.Repository, cheques cheque.Repository, terms InvoiceTermsReader, now func() time.Time) DepositSlipHandler {
+	if money == nil {
+		panic("command: NewDepositSlipHandler needs the money lock")
+	}
+	return DepositSlipHandler{uow: uow, money: money, slips: slips, cheques: cheques, clock: newBusinessClock(terms, now)}
 }
 
 // Handle deposits the slip. [depositslip.ErrNotDraft], [cheque.ErrNotDue] and [cheque.ErrStale] are the caller's answers.
@@ -225,6 +269,9 @@ func (h DepositSlipHandler) Handle(ctx context.Context, cmd DepositSlipCommand) 
 		}
 		return h.slips.UpdateByID(ctx, cmd.TenantID, cmd.SlipID, func(s *depositslip.Slip) (bool, error) {
 			if err := s.Deposit(on, h.clock.now().UTC()); err != nil {
+				return false, err
+			}
+			if err := lockSlipMoney(ctx, h.money, h.cheques, cmd.TenantID, lineIDs(s.Lines())); err != nil {
 				return false, err
 			}
 			if err := lockSlipCheques(ctx, h.cheques, cmd.TenantID, s.Lines()); err != nil {
@@ -295,7 +342,10 @@ func (h ClearDepositSlipHandler) Handle(ctx context.Context, cmd ClearDepositSli
 				return ErrExceptNotOnSlip
 			}
 		}
-		if err := lockSlipCheques(ctx, h.clear.cheques, cmd.TenantID, s.Lines()); err != nil {
+		if err := lockSlipMoney(ctx, h.clear.money.money, h.clear.money.cheques, cmd.TenantID, lineIDs(s.Lines())); err != nil {
+			return err
+		}
+		if err := lockSlipCheques(ctx, h.clear.money.cheques, cmd.TenantID, s.Lines()); err != nil {
 			return err
 		}
 		for _, l := range s.Lines() {

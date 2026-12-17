@@ -58,7 +58,7 @@ func TestDepositSlip_LifecycleAndTheOneOpenSlipRule(t *testing.T) {
 	today := expiry.BusinessDay(time.Now(), 330)
 	bank := uuid.NewString()
 
-	record := command.NewRecordChequeHandler(cheques, orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
+	record := command.NewRecordChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, orders, policy, time.Now, func() cheque.ID { return cheque.ID(uuid.NewString()) })
 	mk := func(number string, date time.Time) cheque.ID {
 		id, err := record.Handle(ctx, command.RecordChequeCommand{
 			TenantID: tid, CustomerLeadID: uuid.NewString(), Number: number, DraweeBank: "SBI", DrawerName: "Gupta Pharma", AmountPaise: 100000, ChequeDate: date, By: actor,
@@ -68,9 +68,9 @@ func TestDepositSlip_LifecycleAndTheOneOpenSlipRule(t *testing.T) {
 	}
 	a, b, future := mk("300001", today), mk("300002", today), mk("300003", today.AddDate(0, 0, 20))
 
-	create := command.NewCreateDepositSlipHandler(tx, slips, cheques, fixedBank{id: bank}, adapters.NewDocumentNumberAllocator(pool), time.Now, func() depositslip.ID { return depositslip.ID(uuid.NewString()) })
-	deposit := command.NewDepositSlipHandler(tx, slips, cheques, policy, time.Now)
-	clear := command.NewClearDepositSlipHandler(tx, slips, command.NewClearChequeHandler(tx, cheques, payments, orders, policy, time.Now, func() payment.ID { return payment.ID(uuid.NewString()) }))
+	create := command.NewCreateDepositSlipHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), slips, cheques, fixedBank{id: bank}, adapters.NewDocumentNumberAllocator(pool), time.Now, func() depositslip.ID { return depositslip.ID(uuid.NewString()) })
+	deposit := command.NewDepositSlipHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), slips, cheques, policy, time.Now)
+	clear := command.NewClearDepositSlipHandler(tx, slips, command.NewClearChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, payments, adapters.NewOutboxEnqueuer(), policy, time.Now, func() payment.ID { return payment.ID(uuid.NewString()) }))
 
 	id, err := create.Handle(ctx, command.CreateDepositSlipCommand{TenantID: tid, BankAccountID: bank, ChequeIDs: []string{a.String(), b.String()}, By: actor})
 	require.NoError(t, err)
@@ -83,7 +83,7 @@ func TestDepositSlip_LifecycleAndTheOneOpenSlipRule(t *testing.T) {
 	_, err = create.Handle(ctx, command.CreateDepositSlipCommand{TenantID: tid, BankAccountID: bank, ChequeIDs: []string{b.String()}, By: actor})
 	require.ErrorIs(t, err, depositslip.ErrChequeOnOpenSlip, "the partial unique index keeps a cheque on one open slip")
 	// a cheque on the draft is not deposited on its own (RCV-I6): the refusal names the slip
-	alone := command.NewDepositChequeHandler(tx, cheques, slips, policy, time.Now).Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: b})
+	alone := command.NewDepositChequeHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), cheques, slips, policy, time.Now).Handle(ctx, command.ChequeDayCommand{TenantID: tid, ChequeID: b})
 	var onSlip *command.ChequeOnOpenSlipError
 	require.ErrorAs(t, alone, &onSlip)
 	require.Equal(t, documentnumber.Format(documentnumber.KindDepositSlip, got.NumberSeq()), onSlip.SlipNumber)
@@ -140,17 +140,27 @@ func TestDepositSlipList_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one deposit slip
+	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one deposit slip.
+	// The gate owns the statistics of both tables the statement reads: the slips and their cheques (three a slip),
+	// counted per slip by key. It once seeded no cheque and passed only while orders.deposit_slip_cheques had never
+	// been analysed (the 10-page default made the key probe cheapest); analysed empty, a Seq Scan of no pages won.
 	tail := pgtest.Tail{Seed: "ds", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ds", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.deposit_slips", Where: "tenant_id IN (SELECT md5('ds' || g)::uuid FROM generate_series(0, 4) g)"},
-		tail.Rows("orders.deposit_slips"))
+	cheques := pgtest.Tail{Seed: "ds", From: 5, To: 5004, Each: 3, Like: pgtest.Company("ds", 0)}
+	seeded := "tenant_id IN (SELECT md5('ds' || g)::uuid FROM generate_series(0, 4) g)"
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.deposit_slip_cheques", Where: seeded}, cheques.Rows("orders.deposit_slip_cheques"),
+		pgtest.Rows{Table: "orders.deposit_slips", Where: seeded}, tail.Rows("orders.deposit_slips"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.deposit_slips (id, tenant_id, number_seq, bank_account_id, bank_label, state, deposit_on, created_by_membership_id, created_at, updated_at)
-		SELECT gen_random_uuid(), md5('ds' || (g % 5))::uuid, g, gen_random_uuid(), 'HDFC', 'draft', NULL, gen_random_uuid(), now() - (g || ' minutes')::interval, now()
+		SELECT md5('ds-s' || g)::uuid, md5('ds' || (g % 5))::uuid, g, gen_random_uuid(), 'HDFC', 'draft', NULL, gen_random_uuid(), now() - (g || ' minutes')::interval, now()
 		FROM generate_series(1, 100000) g`)
 	require.NoError(t, err)
-	pgtest.SeedTail(t, owner, tail, "orders.deposit_slips") // and analysed
+	_, err = owner.Exec(ctx, `INSERT INTO orders.deposit_slip_cheques (tenant_id, slip_id, cheque_id, amount_paise, draft, created_by_membership_id)
+		SELECT md5('ds' || (g % 5))::uuid, md5('ds-s' || g)::uuid, md5('ds-c' || g || '-' || k)::uuid, 35000, true, gen_random_uuid()
+		FROM generate_series(1, 100000) g CROSS JOIN generate_series(1, 3) k`)
+	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, tail, "orders.deposit_slips")           // and analysed
+	pgtest.SeedTail(t, owner, cheques, "orders.deposit_slip_cheques") // and analysed
 	var tid uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ds1')::uuid`).Scan(&tid))
 

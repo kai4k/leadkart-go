@@ -64,11 +64,10 @@ func TestMintCreditNote_AtPoolSaturation_NeverWaitsForASecondConnection(t *testi
 
 	tx := pg.NewTransactor(pool)
 	invoiceRepo := adapters.NewInvoiceRepository(pool, tx)
-	mint := command.NewMintCreditNoteHandler(
-		tx, adapters.NewCreditNoteRepository(pool, tx), invoiceRepo, adapters.NewOrderRepository(pool, tx),
-		adapters.NewInvoiceNumberAllocator(pool), nowUTC,
-		func() creditnote.ID { return creditnote.ID(uuid.NewString()) },
-	)
+	mint := command.NewMintCreditNoteHandler(tx, adapters.NewCustomerAccountRepository(pool, tx), adapters.NewOrderRepository(pool, tx), command.MintCreditNoteDeps{
+		CreditNotes: adapters.NewCreditNoteRepository(pool, tx), Invoices: invoiceRepo, Allocator: adapters.NewInvoiceNumberAllocator(pool), Now: nowUTC,
+		NewCreditNoteID: func() creditnote.ID { return creditnote.ID(uuid.NewString()) },
+	})
 
 	ctx, cancel := context.WithTimeout(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), deadline)
 	defer cancel()

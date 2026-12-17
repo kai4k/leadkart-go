@@ -49,30 +49,6 @@ func (q *Queries) CountExpiredBatchesHeldByOrder(ctx context.Context, arg CountE
 	return column_1, err
 }
 
-const countReservationsForSource = `-- name: CountReservationsForSource :one
-SELECT COUNT(*)
-FROM   inventory.stock_movements
-WHERE  tenant_id = $1
-AND    source_reference = $2
-AND    type = 'reservation'
-`
-
-type CountReservationsForSourceParams struct {
-	TenantID        pgtype.UUID
-	SourceReference *string
-}
-
-// True-hold idempotency probe (ADR 0063 §4). Returns the number of
-// reservation rows logged against an order (source_reference). The reserve
-// handler no-ops when this is > 0 — an at-least-once redelivery of
-// orders.order_confirmed.v1 must not double-reserve.
-func (q *Queries) CountReservationsForSource(ctx context.Context, arg CountReservationsForSourceParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countReservationsForSource, arg.TenantID, arg.SourceReference)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const firstHeldBatchMissingForInvoice = `-- name: FirstHeldBatchMissingForInvoice :many
 SELECT b.id, COALESCE(b.batch_number, b.source_key, '')::text AS batch_number,
        (CASE WHEN b.batch_number IS NULL THEN 'batch_number' ELSE 'mrp' END)::text AS missing_field

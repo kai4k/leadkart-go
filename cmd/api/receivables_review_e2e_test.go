@@ -73,8 +73,8 @@ func TestE2E_Receivables_ReviewFixes_ScopeDatesChequeMethodAndSeries(t *testing.
 	}
 
 	// RCV-I13: a receipt by cheque goes through the register
-	if d := f.authedJSON(t, http.MethodPost, "/api/v1/orders/orders/"+orderID+"/token-payment", owner.AccessToken, ordersports.RecordTokenPaymentRequest{
-		Method: "cheque", AmountPaise: 25000,
+	if d := f.authedJSON(t, http.MethodPost, receiptsPath, owner.AccessToken, ordersports.RecordReceiptRequest{
+		CustomerLeadID: lead, Method: "cheque", AmountPaise: 25000, ReceivedOn: yesterday, OrderID: orderID,
 	}); d.status != http.StatusUnprocessableEntity || errorCode(t, d.body) != "cheque_payment_use_register" {
 		t.Errorf("a token by cheque by hand: %d %s", d.status, d.body)
 	}

@@ -14,17 +14,32 @@ const (
 	errCodeInvalidTransition  = "invalid_state_transition"
 	// errCodeOrderDispatchInProgress: the order is being dispatched (a dispatch attempt holds it), so it cannot be cancelled (409).
 	errCodeOrderDispatchInProgress = "order_dispatch_in_progress"
-	errCodeInvoiceConflict         = "invoice_already_exists"
-	errCodePaymentConflict         = settlement.CodePaymentDuplicateReference
-	errCodeReasonRequired          = "reason_required"
-	errCodeValidation              = "validation_failed"
-	errCodeCreditNoteInvalid       = "credit_note_invalid"
-	// errCodeTokenAlreadyPaid: the order's token payment was already recorded (409).
-	errCodeTokenAlreadyPaid = "token_payment_already_recorded"
-	// errCodeTokenRoute: POST /payments cannot take kind=token; use /token-payment (422).
-	errCodeTokenRoute = "token_payment_route_required"
+	// errCodeOrderStockReleasePending: the order went back to quotation and Inventory has not released its stock yet, so
+	// it cannot be confirmed (409).
+	errCodeOrderStockReleasePending = "order_stock_release_pending"
+	// errCodeOrderTokenWithdrawn: the money that paid a token_paid order's token is gone (its receipt cancelled, its cheque
+	// line returned) and the order's own step is still on its way, so it cannot be confirmed (409).
+	errCodeOrderTokenWithdrawn = "order_token_withdrawn"
+	// errCodeOrderHasChequesInHand: cheques allocated to the order are still in hand or deposited, so it cannot be cancelled
+	// until they are handed back or re-allocated (409, F3b); the body lists them.
+	errCodeOrderHasChequesInHand = "order_has_cheques_in_hand"
+	// errCodeOrderSettling: an invoice of an order that is cancelled and not settled yet is frozen: no credit source or
+	// target, and no application in or out of it is reversed until the settlement runs (409, re-review N2).
+	errCodeOrderSettling = "order_settling"
+	// errCodeExceedsCredit: a refund on an order past its invoice's credit not yet applied, or past its money paid (409).
+	errCodeExceedsCredit = settlement.CodeExceedsCredit
+	// errCodeOrderNotPacked: the order is not packed (sent back to quotation, or cancelled), so it cannot be invoiced (409).
+	errCodeOrderNotPacked    = "order_not_packed"
+	errCodeInvoiceConflict   = "invoice_already_exists"
+	errCodePaymentConflict   = settlement.CodePaymentDuplicateReference
+	errCodeReasonRequired    = "reason_required"
+	errCodeValidation        = "validation_failed"
+	errCodeCreditNoteInvalid = "credit_note_invalid"
 	// errCodeStockExpired: the order holds stock past its printed expiry, so it cannot be packed (409).
 	errCodeStockExpired = "order_stock_expired"
+	// errCodeNumberSeriesFull: the invoice or credit-note series has no number left this financial year
+	// within 16 characters (409; review I1).
+	errCodeNumberSeriesFull = "number_series_full"
 	// errCodeCreditNoteExceedsInvoice: the notes would add up to more than the invoice (422).
 	errCodeCreditNoteExceedsInvoice = "credit_note_exceeds_invoice" //nolint:gosec // G101: error code, not a credential
 	errCodeCreditNoteLimitReached   = "credit_note_limit_reached"   // creditnote.MaxCreditNotesPerInvoice (RG2-M11)
@@ -72,8 +87,39 @@ const (
 	// Write-offs.
 	errCodeExceedsOutstanding = "exceeds_outstanding" // 422
 	errCodeNoInvoice          = "no_invoice"          // 409: nothing is owed before the invoice
-	errCodeWriteOffOutlived   = "write_off_outlived"  // 409: the balance was settled while the request waited; it is closed
-	errCodeWriteOffInvalid    = "write_off_invalid"
+	// errCodeReceivableOpening: the invoice is issued and its receivable opens a moment later (orders.invoice_issued.v1);
+	// money judged in that window is refused, to be tried again in a few seconds (409).
+	errCodeReceivableOpening = "receivable_opening"
+	errCodeWriteOffOutlived  = "write_off_outlived" // 409: the balance was settled while the request waited; it is closed
+	errCodeWriteOffInvalid   = "write_off_invalid"
 	// errCodeWriteOffLimitReached: the invoice already carries writeoff.MaxPerInvoice write-offs (422).
 	errCodeWriteOffLimitReached = "write_off_limit_reached"
+)
+
+// Apply credit plan 2 Task 13: receipts, credit applications and advance refunds.
+const (
+	errCodeReceiptNotFound       = "receipt_not_found"
+	errCodeAdvanceRefundNotFound = "advance_refund_not_found"
+	// errCodeCreditApplicationNotFound: no such application or reversal in the caller's scope (404).
+	errCodeCreditApplicationNotFound = "credit_application_not_found" //nolint:gosec // G101: error code, not a credential
+	// errCodeCreditSourceNotFound / errCodeCreditTargetNotFound: an apply's opening or invoice source, or a line's
+	// target, is not there (404; the target keyed applications[i].target_id).
+	errCodeCreditSourceNotFound = "credit_source_not_found"
+	errCodeCreditTargetNotFound = "credit_target_not_found"
+	// errCodeInvalidFilter: the credit-application list asked with none or several of party_id, source_id and target_id
+	// (400; it takes exactly one).
+	errCodeInvalidFilter = "invalid_filter"
+	// errCodeOrderNotAwaitingToken: a receipt for an order that is not waiting for its token (409).
+	errCodeOrderNotAwaitingToken = "order_not_awaiting_token"
+	// errCodeReceiptTokenPending: the receipt waits for its order's answer, so it cannot be cancelled yet (409).
+	errCodeReceiptTokenPending = "receipt_token_pending"
+	// errCodeReceiptRefunded: the receipt has money refunded, so it cannot be cancelled (409).
+	errCodeReceiptRefunded = "receipt_refunded"
+	// errCodeOrderTransferNotReturned: an order_transfer receipt is cancelled only to undo a cheque of its order the bank
+	// returned after the settlement, and none has (409).
+	errCodeOrderTransferNotReturned = "order_transfer_not_returned"
+	// errCodeOrderChoiceNotAllowed: the receipt's order does not offer that choice (as it stands now) (409).
+	errCodeOrderChoiceNotAllowed = "order_choice_not_allowed"
+	// errCodeDateInFuture: a receipt, application or refund dated after the company's business day (422, on its field).
+	errCodeDateInFuture = "date_in_future"
 )

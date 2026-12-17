@@ -41,8 +41,9 @@ func NewReceivableStore(pool *pgxpool.Pool, tx *pg.Transactor) *ReceivableStore 
 }
 
 var (
-	_ query.ReceivableReader   = (*ReceivableStore)(nil)
-	_ command.ReceivableLedger = (*ReceivableStore)(nil)
+	_ query.ReceivableReader      = (*ReceivableStore)(nil)
+	_ command.ReceivableLedger    = (*ReceivableStore)(nil)
+	_ command.ReceivableRefresher = (*ReceivableStore)(nil)
 )
 
 func parseTenantUUID(tenantID tenant.ID) (pgtype.UUID, error) {
@@ -123,7 +124,8 @@ func (s *ReceivableStore) ListOpen(ctx context.Context, tenantID tenant.ID, f qu
 				IssuedAt: pgconv.TimeFromPg(r.IssuedAt), DueOn: pgconv.TimeFromPgDate(r.DueOn),
 				BilledPaise: r.BilledPaise, ReceivedPaise: r.ReceivedPaise, CreditedPaise: r.CreditedPaise,
 				WrittenOffPaise: r.WrittenOffPaise, ChargesPaise: r.ChargesPaise, OutstandingPaise: r.OutstandingPaise, InChequesPaise: r.InChequesPaise,
-				CreditAppliedPaise: r.CreditAppliedPaise, LastRemindedAt: pgconv.TimePtrFromPg(r.LastRemindedAt),
+				AppliedInPaise: r.AppliedInPaise, AppliedOutPaise: r.AppliedOutPaise, CustomerCreditToApplyPaise: r.CustomerCreditToApplyPaise,
+				LastRemindedAt: pgconv.TimePtrFromPg(r.LastRemindedAt),
 			})
 		}
 		return nil
@@ -160,6 +162,7 @@ func (s *ReceivableStore) Get(ctx context.Context, tenantID tenant.ID, invoiceID
 			IssuedAt: pgconv.TimeFromPg(r.IssuedAt), DueOn: pgconv.TimeFromPgDate(r.DueOn),
 			BilledPaise: r.BilledPaise, ReceivedPaise: r.ReceivedPaise, CreditedPaise: r.CreditedPaise,
 			WrittenOffPaise: r.WrittenOffPaise, ChargesPaise: r.ChargesPaise, OutstandingPaise: r.OutstandingPaise, InChequesPaise: r.InChequesPaise,
+			AppliedInPaise: r.AppliedInPaise, AppliedOutPaise: r.AppliedOutPaise, CustomerCreditToApplyPaise: r.CustomerCreditToApplyPaise,
 			LastRemindedAt: pgconv.TimePtrFromPg(r.LastRemindedAt),
 		}
 		return nil
@@ -287,7 +290,7 @@ func (s *ReceivableStore) ids(tenantID tenant.ID, invoiceID, rowID, by string) (
 }
 
 // OpeningFigures satisfies [query.OpeningFiguresReader]: the opening's receivable row (a primary-key
-// probe) and the cover of its customer's opening credits. No row (or a malformed id) is
+// probe): its stored outstanding and the credit applied to it. No row (or a malformed id) is
 // [openingreceivable.ErrNotFound].
 func (s *ReceivableStore) OpeningFigures(ctx context.Context, tenantID tenant.ID, id openingreceivable.ID) (query.OpeningFigures, error) {
 	tid, err := parseTenantUUID(tenantID)
@@ -307,7 +310,7 @@ func (s *ReceivableStore) OpeningFigures(ctx context.Context, tenantID tenant.ID
 		if qerr != nil {
 			return fmt.Errorf("orders receivables: opening figures: %w", qerr)
 		}
-		out = query.OpeningFigures{ReceivedPaise: r.ReceivedPaise, OutstandingPaise: r.OutstandingPaise, CreditAppliedPaise: r.CreditAppliedPaise}
+		out = query.OpeningFigures{OutstandingPaise: r.OutstandingPaise, AppliedInPaise: r.AppliedInPaise, AppliedOutPaise: r.AppliedOutPaise}
 		return nil
 	})
 	return out, err

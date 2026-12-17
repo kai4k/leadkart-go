@@ -20,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff/writeofftest"
 )
@@ -65,6 +66,7 @@ type world struct {
 	policy    quotationtest.Policy
 	team      fakeTeam
 	balances  fakeBalances
+	money     *fakeMoneyLock
 }
 
 const (
@@ -79,6 +81,7 @@ func newWorld(t *testing.T) *world {
 		quotes: quotationtest.NewFakeRepository(), orders: ordertest.NewFakeRepository(),
 		approvals: approvaltest.NewFakeRepository(), writeOffs: writeofftest.NewFakeRepository(),
 		numbers: documentnumbertest.NewFakeAllocator(), catalog: quotationtest.NewFakeCatalog(),
+		money: &fakeMoneyLock{},
 		team: fakeTeam{Below: map[string][]string{
 			lead: {rep}, manager: {lead, rep, peerLead}, accManager: {accExec},
 		}},
@@ -124,7 +127,7 @@ func (w *world) askDiscount(id quotation.ID) (approval.ID, error) {
 }
 
 func (w *world) decide(id approval.ID, c approval.Caller, action command.DecideAction, reason string) error {
-	return command.NewDecideApprovalHandler(fakeUoW{}, w.approvals, w.team, w.policy, w.orders, w.writeOffs, w.balances, w.numbers, now,
+	return command.NewDecideApprovalHandler(fakeUoW{}, w.money, w.approvals, w.team, w.policy, w.orders, w.writeOffs, w.balances, w.numbers, now,
 		func() writeoff.ID { return writeoff.ID(uuid.NewString()) }).
 		Handle(w.t.Context(), command.DecideApprovalCommand{TenantID: w.tid, RequestID: id, Action: action, Reason: reason, Caller: c})
 }
@@ -409,7 +412,7 @@ func (w *world) order() order.ID {
 }
 
 func (w *world) writeOff(oid order.ID, amount int64, by approval.Caller) (command.PostWriteOffResult, error) {
-	return command.NewPostWriteOffHandler(fakeUoW{}, w.orders, w.writeOffs, w.approvals, w.balances, w.numbers, w.policy, now,
+	return command.NewPostWriteOffHandler(fakeUoW{}, w.money, w.orders, w.writeOffs, w.approvals, w.balances, w.numbers, w.policy, now,
 		func() writeoff.ID { return writeoff.ID(uuid.NewString()) }, func() approval.ID { return approval.ID(uuid.NewString()) }).
 		Handle(w.t.Context(), command.PostWriteOffCommand{TenantID: w.tid, OrderID: oid, AmountPaise: amount, Reason: "short payment on delivery", PostedBy: by})
 }
@@ -494,5 +497,20 @@ func TestWriteOffs(t *testing.T) {
 		w.balances.NoInvoice = true
 		_, err := w.writeOff(oid, 100, caller(accManager, 20))
 		require.ErrorIs(t, err, command.ErrInvoiceNotFound)
+	})
+	// Plan 2 T3 review I1: between the issue and orders.invoice_issued.v1's money step the order has an invoice and no
+	// receivable yet; that is not "no invoice" but a balance still opening, a retryable 409 receivable_opening.
+	t.Run("an invoiced order whose receivable is still opening", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		orders, tid, oid, actor, _ := packedOrder(t)
+		require.NoError(t, orders.UpdateByID(t.Context(), tid, oid, func(o *order.Order) (bool, error) {
+			return true, o.AttachInvoice(uuid.NewString(), actor, now())
+		}))
+		w.orders, w.tid = orders, tid
+		w.balances.NoInvoice = true
+		_, err := w.writeOff(oid, 100, caller(accManager, 20))
+		require.ErrorIs(t, err, receivable.ErrOpening)
+		require.NotErrorIs(t, err, command.ErrInvoiceNotFound)
 	})
 }

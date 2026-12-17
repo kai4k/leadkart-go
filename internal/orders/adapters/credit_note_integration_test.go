@@ -20,6 +20,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
@@ -56,7 +57,7 @@ func seedInvoiceGraph(t *testing.T, tx *pg.Transactor, tid tenant.ID, actor memb
 		if err := orders.Add(ctx, o); err != nil {
 			return err
 		}
-		num, err := alloc.Allocate(ctx, tid, invoicenumber.FromDate(nowUTC()), invoicenumber.KindInvoice)
+		num, err := alloc.Allocate(ctx, tid, nowUTC(), invoicenumber.KindInvoice)
 		if err != nil {
 			return err
 		}
@@ -64,7 +65,7 @@ func seedInvoiceGraph(t *testing.T, tx *pg.Transactor, tid tenant.ID, actor memb
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 			ID: invoice.ID(uuid.NewString()), TenantID: tid, OrderID: o.ID(), Number: num,
 			LineItems: o.ConfirmedItems(), TaxBasis: o.TaxBasis(), Totals: o.Totals(),
-			IssuedAt: nowUTC(), IssuedByMembershipID: actor, TaxRule: gsttax.Sales{},
+			IssuedAt: nowUTC(), Issuer: invoice.Issuer{MembershipID: actor}, TaxRule: gsttax.Sales{},
 		})
 		if err != nil {
 			return err
@@ -72,6 +73,9 @@ func seedInvoiceGraph(t *testing.T, tx *pg.Transactor, tid tenant.ID, actor memb
 		invID = inv.ID()
 		return invoices.Add(ctx, inv)
 	}))
+	// the invoice's money step, as orders.invoice_issued.v1 runs it: its receivable opens under the customer's money lock
+	require.NoError(t, command.NewOpenInvoiceReceivableHandler(tx, adapters.NewCustomerAccountRepository(ordersPool(t), tx), adapters.NewReceivableStore(ordersPool(t), tx), tokenMoney(ordersPool(t), tx)).
+		Handle(ctx, command.OpenInvoiceReceivableCommand{TenantID: tid, InvoiceID: invID, OrderID: o.ID(), CustomerLeadID: o.CustomerLeadID().String()}))
 	return invID
 }
 
@@ -93,7 +97,10 @@ func mintNote(t *testing.T, tx *pg.Transactor, repo *adapters.CreditNoteReposito
 	actor := membership.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	return tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		num, err := alloc.Allocate(ctx, tid, invoicenumber.FromDate(nowUTC()), kind)
+		if err := lockInvoiceCustomer(ctx, tx, tid, invID); err != nil {
+			return err
+		}
+		num, err := alloc.Allocate(ctx, tid, nowUTC(), kind)
 		if err != nil {
 			return err
 		}
@@ -131,7 +138,7 @@ func TestCreditNoteRepository_RoundTripAndCancellationUniqueness(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, notes, 1)
 	require.Equal(t, invoicenumber.KindCancellationNote, notes[0].Kind())
-	require.Equal(t, "CN/2026-27/00001", notes[0].Number().String())
+	require.Equal(t, "CN/26-27/00001", notes[0].Number().String())
 	require.Equal(t, int64(94500), notes[0].AmountPaise())
 	// GOR-I6: the lines, the taxable value and the heads round-trip
 	want := creditOf(94500)
@@ -166,7 +173,7 @@ func mintNoteSeqProbe(t *testing.T, tx *pg.Transactor, tid tenant.ID) (int64, er
 	var seq int64
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	err := tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		n, err := alloc.Allocate(ctx, tid, invoicenumber.FromDate(nowUTC()), invoicenumber.KindCancellationNote)
+		n, err := alloc.Allocate(ctx, tid, nowUTC(), invoicenumber.KindCancellationNote)
 		if err != nil {
 			return err
 		}
@@ -177,4 +184,19 @@ func mintNoteSeqProbe(t *testing.T, tx *pg.Transactor, tid tenant.ID) (int64, er
 		return seq, nil
 	}
 	return 0, err
+}
+
+// lockInvoiceCustomer takes the money lock of the customer of the invoice's order in the transaction on ctx, as every
+// money writer does before it writes (a credit note refreshes the invoice's receivable, which checks the lock).
+func lockInvoiceCustomer(ctx context.Context, tx *pg.Transactor, tid tenant.ID, invID invoice.ID) error {
+	pool := sharedPG.Pool()
+	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
+	if err != nil {
+		return err
+	}
+	o, err := adapters.NewOrderRepository(pool, tx).GetByID(ctx, tid, inv.OrderID())
+	if err != nil {
+		return err
+	}
+	return adapters.NewCustomerAccountRepository(pool, tx).LockMoney(ctx, tid, o.CustomerLeadID().String())
 }

@@ -92,17 +92,6 @@ LIMIT  sqlc.arg('row_limit');
 -- name: ProductExistsForTenant :one
 SELECT EXISTS (SELECT 1 FROM inventory.products WHERE tenant_id = $1 AND id = $2);
 
--- name: CountReservationsForSource :one
--- True-hold idempotency probe (ADR 0063 §4). Returns the number of
--- reservation rows logged against an order (source_reference). The reserve
--- handler no-ops when this is > 0 — an at-least-once redelivery of
--- orders.order_confirmed.v1 must not double-reserve.
-SELECT COUNT(*)
-FROM   inventory.stock_movements
-WHERE  tenant_id = $1
-AND    source_reference = sqlc.arg(source_reference)
-AND    type = 'reservation';
-
 -- name: ListOutstandingReservationsForSource :many
 -- Net outstanding reserved quantity per batch for an order (source_reference):
 --   net = Σ reservation − Σ release

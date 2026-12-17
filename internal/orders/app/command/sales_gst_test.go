@@ -86,8 +86,8 @@ func TestSalesGST_PlaceOfSupplyIsReadAtQuotationAndFrozenOnOrderAndInvoice(t *te
 	// the invoice prints the order's figures by head
 	require.NoError(t, orders.UpdateByID(ctx, tid, o.ID(), func(ord *order.Order) (bool, error) {
 		for _, step := range []func() error{
-			func() error { return ord.RecordTokenPayment(actor, now()) },
-			func() error { return ord.Confirm(actor, now()) },
+			func() error { return ord.RecordToken(receiptToken(), actor, now()) },
+			func() error { return ord.Confirm(actor, now(), uuid.NewString()) },
 			func() error { return ord.MarkPacked(actor, now()) },
 		} {
 			if err := step(); err != nil {
@@ -98,7 +98,7 @@ func TestSalesGST_PlaceOfSupplyIsReadAtQuotationAndFrozenOnOrderAndInvoice(t *te
 	}))
 	invoices := invoicetest.NewFakeRepository()
 	res, err := command.NewInvoiceOrderHandler(fakeUoW{}, orders, invoices, invoicenumbertest.NewFakeAllocator(), invoiceDeps(stockFresh()), now, invID).
-		Handle(ctx, command.InvoiceOrderCommand{TenantID: tid, OrderID: o.ID(), IssuedByMembership: actor})
+		Handle(ctx, command.InvoiceOrderCommand{TenantID: tid, OrderID: o.ID(), IssuedByMembership: actor, Author: invoice.Issuer{MembershipID: actor}})
 	require.NoError(t, err)
 	inv, err := invoices.GetByOrderID(ctx, tid, o.ID())
 	require.NoError(t, err)

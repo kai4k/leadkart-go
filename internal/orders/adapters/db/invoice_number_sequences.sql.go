@@ -53,3 +53,91 @@ func (q *Queries) EnsureInvoiceNumberSequence(ctx context.Context, arg EnsureInv
 	_, err := q.db.Exec(ctx, ensureInvoiceNumberSequence, arg.TenantID, arg.FinancialYear, arg.Kind)
 	return err
 }
+
+const listInvoiceNumberSequencesInYear = `-- name: ListInvoiceNumberSequencesInYear :many
+SELECT kind, last_used
+FROM   orders.invoice_number_sequences
+WHERE  tenant_id = $1
+  AND  financial_year = $2
+  AND  kind IN ('invoice', 'credit_note')
+`
+
+type ListInvoiceNumberSequencesInYearParams struct {
+	TenantID      pgtype.UUID
+	FinancialYear string
+}
+
+type ListInvoiceNumberSequencesInYearRow struct {
+	Kind     string
+	LastUsed int64
+}
+
+// What the invoice and credit-note series printed in one financial year, read
+// before a company changes a document prefix (company settings asks through a
+// bridge). The last serial of each series:
+func (q *Queries) ListInvoiceNumberSequencesInYear(ctx context.Context, arg ListInvoiceNumberSequencesInYearParams) ([]ListInvoiceNumberSequencesInYearRow, error) {
+	rows, err := q.db.Query(ctx, listInvoiceNumberSequencesInYear, arg.TenantID, arg.FinancialYear)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInvoiceNumberSequencesInYearRow
+	for rows.Next() {
+		var i ListInvoiceNumberSequencesInYearRow
+		if err := rows.Scan(&i.Kind, &i.LastUsed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPrintedPrefixesInYear = `-- name: ListPrintedPrefixesInYear :many
+SELECT 'invoice'::text AS kind, split_part(i.number_display, '/', 1)::text AS prefix
+FROM   orders.invoices i
+WHERE  i.tenant_id = $1
+  AND  i.number_financial_year = $2
+UNION
+SELECT 'credit_note'::text AS kind, split_part(c.number_display, '/', 1)::text AS prefix
+FROM   orders.credit_notes c
+WHERE  c.tenant_id = $1
+  AND  c.number_kind = 'credit_note'
+  AND  c.number_financial_year = $2
+ORDER BY kind, prefix
+`
+
+type ListPrintedPrefixesInYearParams struct {
+	TenantID      pgtype.UUID
+	FinancialYear string
+}
+
+type ListPrintedPrefixesInYearRow struct {
+	Kind   string
+	Prefix string
+}
+
+// Every prefix each series printed (the text before the first "/"); the unique
+// number indexes lead with (tenant_id, ..., number_financial_year); UNION drops
+// the repeats.
+func (q *Queries) ListPrintedPrefixesInYear(ctx context.Context, arg ListPrintedPrefixesInYearParams) ([]ListPrintedPrefixesInYearRow, error) {
+	rows, err := q.db.Query(ctx, listPrintedPrefixesInYear, arg.TenantID, arg.FinancialYear)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPrintedPrefixesInYearRow
+	for rows.Next() {
+		var i ListPrintedPrefixesInYearRow
+		if err := rows.Scan(&i.Kind, &i.Prefix); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

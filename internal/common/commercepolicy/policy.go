@@ -100,12 +100,29 @@ type Tax struct {
 	AnnualReturnFiled map[string]string `json:"annual_return_filed"`
 }
 
-// Doc is the document-number display prefix. The number itself is gapless and
-// at most 16 characters whatever the prefix (legal invariant, not a setting).
+// Doc is the document-number display prefix of the invoice and credit-note
+// series. The number itself is gapless per series and financial year.
 type Doc struct {
 	InvoicePrefix    string `json:"invoice_prefix"`
 	CreditNotePrefix string `json:"credit_note_prefix"`
 }
+
+// The tax document number (invoice, credit note, cancellation note) is
+// PREFIX/YY-YY/NNNNN: at most [MaxDocumentNumberLength] characters (CGST Rule
+// 46(b), and the e-invoice system's document number), so a prefix is at most
+// [MaxDocPrefixLength] beside the short financial year and a serial of
+// [DocumentNumberSerialDigits] digits. Orders' invoicenumber formats it from
+// these; the prefix settings are checked against them.
+const (
+	MaxDocumentNumberLength    = 16
+	DocumentNumberSerialDigits = 5
+	// documentNumberYearPart is the separators and the short financial year: "/26-27/".
+	documentNumberYearPart = len("/26-27/")
+	MaxDocPrefixLength     = MaxDocumentNumberLength - documentNumberYearPart - DocumentNumberSerialDigits
+	// CancellationNotePrefix is the fixed prefix of the cancellation-note series,
+	// which neither company prefix may take.
+	CancellationNotePrefix = "CN"
+)
 
 // EInvoice is the e-invoice dispatch gate.
 type EInvoice struct {

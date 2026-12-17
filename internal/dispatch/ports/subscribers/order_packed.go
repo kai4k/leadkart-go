@@ -76,9 +76,13 @@ func (h *OrderPackedIngestor) Handle(ctx context.Context, evt *ordersevents.Orde
 		// that moment, not at the worker's clock (a late consumption or a
 		// dead-letter replay must still succeed). A zero value falls back to now.
 		RulesJudgedAt: evt.PackedAtUTC,
+		// The note serves this pack: a reopen withdraws only a note of an earlier pack, and only a newer pack refreshes
+		// it (apply credit plan 2 T8, F7).
+		PackedAt: evt.PackedAtUTC,
 	})
 	if err != nil {
-		// retry — DB hiccup or transient; idempotent so safe.
+		// retry — DB hiccup or transient; idempotent so safe. (A newer pack of a dispatching note is no longer an error:
+		// it is recorded on the note and applied if the attempt fails, T8 re-review 2.)
 		return fmt.Errorf("dispatch subscribers: create consignment note: %w", err)
 	}
 	return nil

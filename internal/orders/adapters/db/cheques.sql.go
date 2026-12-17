@@ -117,7 +117,7 @@ SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, 
        bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
 FROM orders.cheques
 WHERE  tenant_id = $1 AND id = $2
-FOR    UPDATE
+FOR    NO KEY UPDATE
 `
 
 type GetChequeForUpdateParams struct {
@@ -125,6 +125,9 @@ type GetChequeForUpdateParams struct {
 	ID       pgtype.UUID
 }
 
+// The cheque row (C), taken under its customer's money lock. FOR NO KEY UPDATE: no cheque writer changes a key a foreign key
+// can use (UpdateChequeState writes the state and dates; uq_orders_cheques_active_number is partial), so a payment,
+// allocation or return naming the cheque (FOR KEY SHARE) never waits for its writer, while two writers still queue.
 func (q *Queries) GetChequeForUpdate(ctx context.Context, arg GetChequeForUpdateParams) (OrdersCheque, error) {
 	row := q.db.QueryRow(ctx, getChequeForUpdate, arg.TenantID, arg.ID)
 	var i OrdersCheque
@@ -344,6 +347,71 @@ func (q *Queries) ListChequeReturns(ctx context.Context, arg ListChequeReturnsPa
 			&i.ComplaintFiledOn,
 			&i.CreatedByMembershipID,
 			&i.RecordedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChequesByIDs = `-- name: ListChequesByIDs :many
+SELECT c.id, c.tenant_id, c.customer_lead_id, c.cheque_number, c.drawee_bank, c.drawee_key, c.drawee_ifsc, c.drawee_micr,
+       c.drawer_name, c.amount_paise, c.cheque_date, c.received_on, c.state, c.presentations, c.deposited_on, c.cleared_on,
+       c.bounced_on, c.returned_on, c.returned_reason, c.notes, c.created_by_membership_id, c.recorded_at, c.updated_at
+FROM   unnest($1::uuid[]) AS x(id)
+CROSS  JOIN LATERAL (SELECT k.id FROM orders.cheques k
+                     WHERE  k.tenant_id = $2 AND k.id = x.id
+                     LIMIT  1) hit
+JOIN   orders.cheques c ON c.tenant_id = $2 AND c.id = hit.id
+ORDER  BY c.id
+`
+
+type ListChequesByIDsParams struct {
+	Ids      []pgtype.UUID
+	TenantID pgtype.UUID
+}
+
+// The named cheques, unlocked, in id order: a deposit slip reads its cheques' customers in one batch to take their money
+// locks (ascending lead id) before it locks any cheque row. A cheque's customer never changes. One probe of the key
+// (tenant_id, id) per asked id (`LIMIT 1`: exact, the key is unique), as GetReceiptsByIDs: written as `id = ANY($2)`, a
+// generic plan walked the company's state index with the ids as a condition.
+func (q *Queries) ListChequesByIDs(ctx context.Context, arg ListChequesByIDsParams) ([]OrdersCheque, error) {
+	rows, err := q.db.Query(ctx, listChequesByIDs, arg.Ids, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrdersCheque
+	for rows.Next() {
+		var i OrdersCheque
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.CustomerLeadID,
+			&i.ChequeNumber,
+			&i.DraweeBank,
+			&i.DraweeKey,
+			&i.DraweeIfsc,
+			&i.DraweeMicr,
+			&i.DrawerName,
+			&i.AmountPaise,
+			&i.ChequeDate,
+			&i.ReceivedOn,
+			&i.State,
+			&i.Presentations,
+			&i.DepositedOn,
+			&i.ClearedOn,
+			&i.BouncedOn,
+			&i.ReturnedOn,
+			&i.ReturnedReason,
+			&i.Notes,
+			&i.CreatedByMembershipID,
+			&i.RecordedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

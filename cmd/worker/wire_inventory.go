@@ -27,6 +27,7 @@ import (
 //
 //	orders.order_confirmed.v1 → reserve FEFO stock (guard: available)
 //	orders.order_cancelled.v1 → release the hold if still held
+//	orders.order_reopened.v1  → release the hold once per request, void a reserve not yet run, answer orders
 //
 // and the three saga requests, each answered by event: orders.order_dispatch_started.v1 ships the hold,
 // purchase.goods_receipt_recorded.v1 takes the receipt's stock in, purchase.debit_note_recorded.v1 returns the
@@ -44,11 +45,15 @@ func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverR
 	newStockMovementID := func() stockmovement.ID { return stockmovement.ID(ids.NewV7().String()) }
 	// The company expiry rule is read from the Inventory replica of the policy.
 	inventoryPolicyReplica := inventoryadapters.NewPolicyReplicaRepository(pool, tx)
-	inventoryReserve := inventorycommand.NewReserveOrderStockHandler(tx, inventoryBatchRepo, inventoryMovementRepo, inventoryMovementRepo, inventoryOutbox, inventoryPolicyReplica, time.Now, newStockMovementID)
-	inventoryRelease := inventorycommand.NewReleaseOrderStockHandler(tx, inventoryBatchRepo, inventoryMovementRepo, inventoryMovementRepo, time.Now, newStockMovementID)
 	// The saga requests (design X4E): Orders and Purchase ask by event, each request is decided once in
-	// inventory.stock_requests together with its effect and its reply, in one tenant transaction.
+	// inventory.stock_requests together with its effect and its reply, in one tenant transaction. An order's reserve
+	// is decided there too, by the confirm's reservation request (apply credit plan 2 T8).
 	inventoryRequests := inventoryadapters.NewStockRequestRepository(pool, tx)
+	inventoryReserve := inventorycommand.NewReserveOrderStockHandler(tx, inventoryBatchRepo, inventoryMovementRepo, inventoryMovementRepo, inventoryRequests, inventoryOutbox, inventoryPolicyReplica, time.Now, newStockMovementID)
+	inventoryRelease := inventorycommand.NewReleaseOrderStockHandler(tx, inventoryBatchRepo, inventoryMovementRepo, inventoryMovementRepo, time.Now, newStockMovementID)
+	// An order sent back to quotation: its hold released once per request, the confirm's reserve voided when it has not run.
+	inventoryReleaseReopened := inventorycommand.NewReleaseReopenedOrderStockHandler(tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo,
+		inventoryMovementRepo, inventoryOutbox, time.Now, newStockMovementID)
 	inventoryProducts := inventoryadapters.NewProductRepository(pool, tx)
 	newBatchID := func() batch.ID { return batch.ID(ids.NewV7().String()) }
 	inventoryDispatchStartedSub := inventorysubscribers.NewOrderDispatchStartedSubscriber(inventorycommand.NewShipOrderForDispatchHandler(
@@ -58,7 +63,7 @@ func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverR
 	inventoryNoteRecordedSub := inventorysubscribers.NewDebitNoteRecordedSubscriber(inventorycommand.NewReturnDebitNoteGoodsHandler(
 		tx, inventoryRequests, inventoryBatchRepo, inventoryMovementRepo, inventoryPolicyReplica, inventoryOutbox, time.Now, newStockMovementID))
 	inventoryReserveSub := inventorysubscribers.NewReserveStockSubscriber(inventoryReserve, logger)
-	inventoryReleaseSub := inventorysubscribers.NewReleaseStockSubscriber(inventoryRelease, logger)
+	inventoryReleaseSub := inventorysubscribers.NewReleaseStockSubscriber(inventoryRelease, inventoryReleaseReopened, logger)
 	// companysettings.policy_changed.v1 -> Inventory's replica of the company
 	// commerce policy (ADR 0070): stored only when the version is newer.
 	inventoryRescanEnqueuer := inventoryadapters.NewExpiryRescanEnqueuer()

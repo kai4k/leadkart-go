@@ -42,7 +42,7 @@ func (q *Queries) OutstandingOfOrder(ctx context.Context, arg OutstandingOfOrder
 }
 
 const receivableOfInvoice = `-- name: ReceivableOfInvoice :one
-SELECT billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise
+SELECT billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, applied_in_paise, applied_out_paise, outstanding_paise
 FROM   orders.receivables
 WHERE  tenant_id  = $1
 AND    invoice_id = $2
@@ -59,10 +59,12 @@ type ReceivableOfInvoiceRow struct {
 	CreditedPaise    int64
 	WrittenOffPaise  int64
 	ChargesPaise     int64
+	AppliedInPaise   int64
+	AppliedOutPaise  int64
 	OutstandingPaise int64
 }
 
-// The order read's receivable: what was billed, received, credited and written off, and what is
+// The order read's receivable: what was billed, received, credited, written off and applied in and out, and what is
 // still outstanding, as Go's projection works it out (the web never re-computes it).
 func (q *Queries) ReceivableOfInvoice(ctx context.Context, arg ReceivableOfInvoiceParams) (ReceivableOfInvoiceRow, error) {
 	row := q.db.QueryRow(ctx, receivableOfInvoice, arg.TenantID, arg.InvoiceID)
@@ -73,6 +75,8 @@ func (q *Queries) ReceivableOfInvoice(ctx context.Context, arg ReceivableOfInvoi
 		&i.CreditedPaise,
 		&i.WrittenOffPaise,
 		&i.ChargesPaise,
+		&i.AppliedInPaise,
+		&i.AppliedOutPaise,
 		&i.OutstandingPaise,
 	)
 	return i, err

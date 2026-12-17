@@ -24,13 +24,16 @@ FROM   orders.approval_requests
 WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: GetApprovalRequestForUpdate :one
+-- The request row (N), before the customer's money lock. FOR NO KEY UPDATE: UpdateApprovalRequest writes the decision
+-- columns only (the unique indexes are partial), so the write-off the decision inserts naming it (FOR KEY SHARE) never
+-- waits for a writer of the request.
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
        state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
        subject_ref, customer_lead_id
 FROM   orders.approval_requests
 WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
-FOR    UPDATE;
+FOR    NO KEY UPDATE;
 
 -- name: UpdateApprovalRequest :exec
 -- The decision columns only: a request's subject, value and requester never change.

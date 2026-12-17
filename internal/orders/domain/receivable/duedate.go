@@ -13,6 +13,11 @@ var ErrInvalid = errors.New("receivable: invalid")
 // ErrNotFound is the answer for an invoice with no receivable row. Map to HTTP 404.
 var ErrNotFound = errors.New("receivable: not found")
 
+// ErrOpening is money judged on an invoice that is issued but whose receivable has not opened yet:
+// orders.invoice_issued.v1's money step opens it a moment after the issue (plan 2 Task 3, F4). The write is refused,
+// to be tried again in a few seconds. Map to HTTP 409 receivable_opening.
+var ErrOpening = errors.New("receivable: the invoice's balance is still opening; try again in a few seconds")
+
 // MaxReasonChars bounds the reason of a due-date change and the note of a reminder (the columns' CHECKs).
 const MaxReasonChars = 500
 

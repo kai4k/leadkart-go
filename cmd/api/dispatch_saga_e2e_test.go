@@ -97,7 +97,7 @@ func newTxRigWith(t *testing.T, name string, opts fulfilmentOptions) txRig {
 func newTxRigOn(t *testing.T, f e2eFixture, reg registeredTenant, pool *pgxpool.Pool, opts fulfilmentOptions) txRig {
 	t.Helper()
 	rec := &busRecorder{}
-	opts.keep = stockStackHandler
+	opts.keep = orderEventStackHandler
 	opts.extra = rec.handlers()
 	stack := startFulfilmentStackWith(t, pool, opts)
 	return txRig{f: f, tid: reg.TenantID, actor: membership.ID(reg.MembershipID), tok: reg.AccessToken, stack: stack, bus: rec}
@@ -146,7 +146,7 @@ func line(productID, _ string) ordersports.QuotationLineRequest {
 
 // readyOrder takes an order of the given lines to the point where the goods are still in the
 // warehouse: confirmed and reserved (one hold per batch in batches), packed, invoiced, its
-// consignment note created and pending. The stock stack reserves; nothing else runs on its own.
+// consignment note created and pending. The order event stack reserves; nothing else runs on its own.
 func (r txRig) readyOrder(t *testing.T, items []ordersports.QuotationLineRequest, batches []string) readyOrder {
 	t.Helper()
 	return r.orderWithNote(t, items, batches, true)
@@ -167,9 +167,7 @@ func (r txRig) orderWithNote(t *testing.T, items []ordersports.QuotationLineRequ
 	o := readyOrder{batches: batches}
 	o.orderID, _ = invObj(t, ap.body)["order_id"].(string)
 	o.orderPath = "/api/v1/orders/orders/" + o.orderID
-	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/token-payment", r.tok, ordersports.RecordTokenPaymentRequest{Method: "upi", AmountPaise: 25000, ExternalReference: "UTR-" + uuid.NewString()}); x.status != http.StatusOK {
-		t.Fatalf("token payment: %d %s", x.status, x.body)
-	}
+	payToken(t, r.f, r.tok, o.orderID, 25000)
 	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/confirm", r.tok, nil); x.status != http.StatusOK {
 		t.Fatalf("confirm: %d %s", x.status, x.body)
 	}
@@ -187,6 +185,8 @@ func (r txRig) orderWithNote(t *testing.T, items []ordersports.QuotationLineRequ
 		if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/invoice", r.tok, nil); x.status != http.StatusOK {
 			t.Fatalf("invoice: %d %s", x.status, x.body)
 		}
+		// the invoice is owed a moment later; an order cancel waits for that (409 receivable_opening before)
+		waitForReceivableOpen(t, r.f, r.tok, o.orderPath)
 	}
 	mk := r.f.authedJSON(t, http.MethodPost, "/api/v1/dispatch/consignment-notes", r.tok, dispatchports.CreateConsignmentNoteRequest{OrderID: o.orderID, CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500})
 	if mk.status != http.StatusCreated {
@@ -478,7 +478,7 @@ func TestE2E_DispatchSaga_OrdersRefusalFailsTheNote(t *testing.T) {
 	t.Run("a cancelled order's note is failed with it and is not dispatched", func(t *testing.T) {
 		// arch-test:serial — the scenarios share one stack and one company; each runs to completion first.
 		c, _, cBatch := r.oneLine(t, "SG-CANC", 20)
-		if x := r.f.authedJSON(t, http.MethodPost, c.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "changed mind"}); x.status != http.StatusOK {
+		if x := r.f.authedJSON(t, http.MethodPost, c.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "changed mind", Money: "keep_as_advance"}); x.status != http.StatusOK {
 			t.Fatalf("cancel: %d %s", x.status, x.body)
 		}
 		waitFor(t, "the cancel releases the hold", func() bool { _, reserved := r.stockOf(t, cBatch); return reserved == 0 })
@@ -720,7 +720,7 @@ func TestE2E_DispatchSaga_CancelWhileDispatchingIsRefused(t *testing.T) {
 		n, _ := r.movementsOf(t, o.orderID, "outbound")
 		return n == 1 && r.orderState(t, o.orderID) == "dispatching"
 	})
-	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "too late"}); x.status != http.StatusConflict || errorCode(t, x.body) != "order_dispatch_in_progress" {
+	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "too late", Money: "keep_as_advance"}); x.status != http.StatusConflict || errorCode(t, x.body) != "order_dispatch_in_progress" {
 		t.Fatalf("cancel while dispatching: %d %s; want 409 order_dispatch_in_progress", x.status, x.body)
 	}
 	if x := r.dispatch(t, o.noteID, "ANOTHER"); x.status != http.StatusConflict || errorCode(t, x.body) != "dispatch_in_progress" {
@@ -740,7 +740,7 @@ func TestE2E_DispatchSaga_ACancelledOrderFailsADispatchingNote(t *testing.T) {
 	o, _, batchID := r.oneLine(t, "SG-CANCELLED", 20)
 
 	r.dispatched(t, o.noteID, "BDX-Y")
-	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "changed mind"}); x.status != http.StatusOK {
+	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "changed mind", Money: "keep_as_advance"}); x.status != http.StatusOK {
 		t.Fatalf("cancel: %d %s", x.status, x.body)
 	}
 	r.waitNote(t, o.noteID, "failed")
@@ -868,7 +868,7 @@ func TestE2E_DispatchSaga_EachStepCommitsOnItsOwnOnAOneConnectionPool(t *testing
 	request := dispatchcommand.NewRequestDispatchHandler(notes, bridges.CustomerAddress{Facts: crmquery.NewLeadAddressFactsHandler(crmadapters.NewLeadDirectory(one, tx))},
 		func() string { return ids.NewV7().String() }, time.Now, messaging.SagaStalled)
 	complete := dispatchcommand.NewCompleteDispatchHandler(notes, time.Now)
-	fail := dispatchcommand.NewFailDispatchHandler(notes, time.Now)
+	fail := dispatchcommand.NewFailDispatchHandler(tx, notes, dispatchadapters.NewOrderNotesLocker(one), dispatchadapters.NewOrderReopenRepository(one), time.Now)
 
 	// run takes one dispatch through every step and returns the refusal's reason ("" when the goods shipped).
 	run := func(t *testing.T, o readyOrder) string {
@@ -1300,7 +1300,7 @@ func TestE2E_DispatchSaga_OrdersRefusesACancelledOrderBeforeTheCancelReachesTheN
 	}})
 	o, _, batchID := r.oneLine(t, "SG-CANCELFIRST", 20)
 
-	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "changed mind"}); x.status != http.StatusOK {
+	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/cancel", r.tok, ordersports.CancelOrderRequest{Reason: "changed mind", Money: "keep_as_advance"}); x.status != http.StatusOK {
 		t.Fatalf("cancel: %d %s", x.status, x.body)
 	}
 	if n := r.note(t, o.noteID); n.Status != "pending" {

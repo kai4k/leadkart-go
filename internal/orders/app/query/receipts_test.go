@@ -1,0 +1,279 @@
+package query_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund/advancerefundtest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication/creditapplicationtest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt/receipttest"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect/receipteffecttest"
+)
+
+// receiptsClock is the read's now: every stall below is judged against it.
+var receiptsClock = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+
+func receiptsNow() time.Time { return receiptsClock }
+
+// rowsReader answers fixed rows and records the filter it was asked for.
+type rowsReader struct {
+	rows  []query.ReceiptRow
+	asked *query.ReceiptFilter
+}
+
+func (r *rowsReader) ListReceiptsPage(_ context.Context, _ tenant.ID, f query.ReceiptFilter, _ pagination.Cursor, limit int) ([]query.ReceiptRow, error) {
+	r.asked = &f
+	return r.rows[:min(limit, len(r.rows))], nil
+}
+
+// The receipts list is the caller's lead scope: a scope with no leads reads nothing; a rep's passes its leads. Each row
+// is stalled when its wait is past the saga's stall time: pending since it was recorded, held since its order was
+// invoiced, cancelled with its order's step on the way since the cancel; never a fresh wait. A page holds what was
+// asked and names the next.
+func TestListReceiptsPage_ScopeStallAndPage(t *testing.T) {
+	t.Parallel()
+	tid := tenant.ID(scopeTenant)
+	old, fresh := receiptsClock.Add(-messaging.SagaStallAfter-time.Minute), receiptsClock.Add(-time.Minute)
+	row := func(earmark string, created time.Time, mutate func(*query.ReceiptRow)) query.ReceiptRow {
+		r := query.ReceiptRow{ReceiptRowView: query.ReceiptRowView{ID: uuid.NewString(), CustomerLeadID: "lead-mine", Earmark: earmark}, CreatedAt: created}
+		if mutate != nil {
+			mutate(&r)
+		}
+		return r
+	}
+	rows := []query.ReceiptRow{
+		row("pending", old, nil),
+		row("pending", fresh, nil),
+		row("held", old, func(r *query.ReceiptRow) { r.OrderInvoicedAt = &old }),
+		row("held", old, nil), // held before the invoice: no wait
+		row("none", old, func(r *query.ReceiptRow) { r.CancelledAt, r.OrderEffectPending = &old, true }),
+		row("none", old, func(r *query.ReceiptRow) { r.CancelledAt = &old }),
+	}
+	want := []bool{true, false, true, false, true, false}
+
+	reader := &rowsReader{rows: rows}
+	leads := &leadsFake{assignee: map[string]string{"lead-mine": scopeMe, "lead-other": scopePeer}}
+	h := query.NewListReceiptsPageHandler(reader, leads, query.WithClock(receiptsNow))
+
+	page, err := h.Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tid, Scope: leadscope.All(), PageSize: 5})
+	require.NoError(t, err)
+	require.False(t, reader.asked.RestrictToLeads, "the whole company is not narrowed")
+	require.Len(t, page.Items, 5)
+	require.True(t, page.HasMore)
+	require.NotEmpty(t, page.NextCursor)
+	for i, v := range page.Items {
+		require.Equal(t, want[i], v.Stalled, "row %d", i)
+	}
+
+	mine := scopeOf(t, leadscope.Input{MembershipID: scopeMe})
+	_, err = h.Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tid, Scope: mine, OrderID: "order-1"})
+	require.NoError(t, err)
+	require.True(t, reader.asked.RestrictToLeads)
+	require.Equal(t, []string{"lead-mine"}, reader.asked.LeadIDs)
+	require.Equal(t, "order-1", reader.asked.OrderID, "the order filter reaches the read")
+
+	reader.asked = nil
+	nobody := &leadsFake{assignee: map[string]string{}}
+	page, err = query.NewListReceiptsPageHandler(reader, nobody).Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tid, Scope: mine})
+	require.NoError(t, err)
+	require.Empty(t, page.Items)
+	require.Nil(t, reader.asked, "a scope with no leads reads nothing")
+}
+
+// receiptBooks holds one company's orders, receipts, refunds and order effects in fakes.
+type receiptBooks struct {
+	tid      tenant.ID
+	lead     string
+	by       membership.ID
+	orders   *ordertest.FakeRepository
+	receipts *receipttest.FakeRepository
+	refunds  *advancerefundtest.FakeRepository
+	effects  *receipteffecttest.FakeRepository
+	leads    *leadsFake
+}
+
+func newReceiptBooks() *receiptBooks {
+	lead := uuid.NewString()
+	return &receiptBooks{tid: tenant.ID(scopeTenant), lead: lead, by: membership.ID(uuid.NewString()), orders: ordertest.NewFakeRepository(),
+		receipts: receipttest.NewFakeRepository(), refunds: advancerefundtest.NewFakeRepository(), effects: receipteffecttest.NewFakeRepository(),
+		leads: &leadsFake{assignee: map[string]string{lead: scopeMe}}}
+}
+
+func (b *receiptBooks) handler() query.GetReceiptHandler {
+	return query.NewGetReceiptHandler(b.receipts, b.refunds, b.effects, b.orders, b.leads, query.WithClock(receiptsNow))
+}
+
+// order stores an order of the books' customer, quotation_approved.
+func (b *receiptBooks) order(t *testing.T) *order.Order {
+	t.Helper()
+	o, err := order.New(order.NewInput{NumberSeq: 42, ID: order.ID(uuid.NewString()), TenantID: b.tid, ApprovedQuotationID: quotation.ID(uuid.NewString()),
+		CustomerLeadID: quotation.CustomerLeadID(b.lead), ConfirmedItems: []quotation.LineItem{{ProductID: uuid.NewString(), SKU: "S", Quantity: 1,
+			UnitMrpPaise: 1_000, ListRatePaise: 1_000, UnitSalePaise: 1_000, HSN: "30049099"}},
+		CreatedByMembershipID: b.by, Now: receiptsClock, TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within})
+	require.NoError(t, err)
+	require.NoError(t, b.orders.Add(t.Context(), o))
+	return o
+}
+
+// tokenFor stores a receipt held as o's token, the order token_paid by it, and returns the receipt.
+func (b *receiptBooks) tokenFor(t *testing.T, o *order.Order) *receipt.Receipt {
+	t.Helper()
+	r, err := receipt.New(receipt.NewInput{ID: receipt.ID(uuid.NewString()), TenantID: b.tid, NumberSeq: 7, CustomerLeadID: b.lead, AmountPaise: 5_000,
+		Method: payment.MethodUPI, ReceivedOn: receiptsClock.Truncate(24 * time.Hour), OrderID: o.ID().String(), By: b.by, Now: receiptsClock})
+	require.NoError(t, err)
+	r.HoldEarmark(receiptsClock)
+	require.NoError(t, b.receipts.Add(t.Context(), r))
+	require.NoError(t, b.orders.UpdateByID(t.Context(), b.tid, o.ID(), func(x *order.Order) (bool, error) {
+		return true, x.RecordToken(order.TokenRef{Kind: order.TokenReceipt, ID: r.ID().String()}, b.by, receiptsClock)
+	}))
+	return r
+}
+
+func (b *receiptBooks) cancel(t *testing.T, r *receipt.Receipt, at time.Time) {
+	t.Helper()
+	require.NoError(t, b.receipts.UpdateByID(t.Context(), b.tid, r.ID(), func(x *receipt.Receipt) (bool, error) {
+		return true, x.Cancel("entered twice", creditapplication.Author{MembershipID: b.by}, b.by,
+			receipt.ForOrder{Choice: receipt.OrderBackToQuotation, OrderStateSeen: order.StateTokenPaid}, at)
+	}))
+}
+
+// A cancelled token receipt's order effect is pending while its order still names it and has not answered, then the
+// recorded outcome (a failed one with its reason and the order's state); a receipt never cancelled has none. The
+// pending effect stalls past the saga's stall time from the cancel.
+func TestGetReceipt_OrderEffect(t *testing.T) {
+	t.Parallel()
+	b := newReceiptBooks()
+	o := b.order(t)
+	r := b.tokenFor(t, o)
+
+	v, err := b.handler().Handle(t.Context(), query.GetReceiptQuery{TenantID: b.tid, ReceiptID: r.ID(), Scope: leadscope.All()})
+	require.NoError(t, err)
+	require.Nil(t, v.OrderEffect, "not cancelled: no order step")
+	require.Equal(t, "held", v.Earmark)
+	require.Equal(t, "RCT-0007", v.Number)
+
+	b.cancel(t, r, receiptsClock.Add(-messaging.SagaStallAfter-time.Minute))
+	v, err = b.handler().Handle(t.Context(), query.GetReceiptQuery{TenantID: b.tid, ReceiptID: r.ID(), Scope: leadscope.All()})
+	require.NoError(t, err)
+	require.Equal(t, &query.OrderEffectView{Status: "pending"}, v.OrderEffect, "the order still names the receipt")
+	require.True(t, v.Stalled, "the order's step waits past the stall time")
+	require.Equal(t, "entered twice", v.CancelReason)
+	require.Equal(t, b.by.String(), v.CancelledByMembershipID)
+
+	e, err := receipteffect.New(receipteffect.NewInput{TenantID: b.tid, ReceiptID: receipteffect.ID(r.ID()), OrderID: o.ID().String(),
+		Status: receipteffect.Failed, Reason: receipteffect.ReasonOrderMovedOn, OrderState: order.StateConfirmed, By: b.by, At: receiptsClock})
+	require.NoError(t, err)
+	require.NoError(t, b.effects.Add(t.Context(), e))
+	v, err = b.handler().Handle(t.Context(), query.GetReceiptQuery{TenantID: b.tid, ReceiptID: r.ID(), Scope: leadscope.All()})
+	require.NoError(t, err)
+	require.Equal(t, &query.OrderEffectView{Status: "failed", Reason: "order_moved_on", OrderState: "confirmed"}, v.OrderEffect)
+	require.False(t, v.Stalled, "an answered step waits for nothing")
+}
+
+// A receipt's refunds are listed oldest first, the reversal unnumbered and naming the refund it undoes; the refund names
+// its reversal. Outside the caller's lead scope the receipt is not found, and so is its scope probe.
+func TestGetReceipt_RefundsAndScope(t *testing.T) {
+	t.Parallel()
+	b := newReceiptBooks()
+	r, err := receipt.New(receipt.NewInput{ID: receipt.ID(uuid.NewString()), TenantID: b.tid, NumberSeq: 3, CustomerLeadID: b.lead, AmountPaise: 9_000,
+		Method: payment.MethodNEFT, ReceivedOn: receiptsClock.Truncate(24 * time.Hour), By: b.by, Now: receiptsClock})
+	require.NoError(t, err)
+	require.NoError(t, b.receipts.Add(t.Context(), r))
+	refund, err := advancerefund.New(advancerefund.NewInput{ID: advancerefund.ID(uuid.NewString()), TenantID: b.tid, NumberSeq: 1, CustomerLeadID: b.lead,
+		ReceiptID: r.ID(), AmountPaise: 2_000, Method: payment.MethodUPI, PaidOn: receiptsClock.Truncate(24 * time.Hour),
+		Author: creditapplication.Author{MembershipID: b.by}, Now: receiptsClock})
+	require.NoError(t, err)
+	require.NoError(t, b.refunds.Add(t.Context(), refund))
+	reversal, err := advancerefund.NewReversal(refund, "paid twice", creditapplication.Author{MembershipID: b.by}, receiptsClock.Truncate(24*time.Hour),
+		receiptsClock.Add(time.Minute), advancerefund.ID(uuid.NewString()))
+	require.NoError(t, err)
+	require.NoError(t, b.refunds.Add(t.Context(), reversal))
+
+	v, err := b.handler().Handle(t.Context(), query.GetReceiptQuery{TenantID: b.tid, ReceiptID: r.ID(), Scope: leadscope.All()})
+	require.NoError(t, err)
+	require.Len(t, v.Refunds, 2)
+	require.Equal(t, "RFD-0001", v.Refunds[0].Number)
+	require.Equal(t, reversal.ID().String(), v.Refunds[0].ReversedByID)
+	require.Empty(t, v.Refunds[1].Number, "a reversal has no number")
+	require.Equal(t, refund.ID().String(), v.Refunds[1].ReversesID)
+	require.Equal(t, "paid twice", v.Refunds[1].Reason)
+
+	peer := scopeOf(t, leadscope.Input{MembershipID: scopePeer})
+	_, err = b.handler().Handle(t.Context(), query.GetReceiptQuery{TenantID: b.tid, ReceiptID: r.ID(), Scope: peer})
+	require.ErrorIs(t, err, query.ErrReceiptNotFound)
+	require.ErrorIs(t, b.handler().InScope(t.Context(), query.GetReceiptQuery{TenantID: b.tid, ReceiptID: r.ID(), Scope: peer}), query.ErrReceiptNotFound)
+	require.NoError(t, b.handler().InScope(t.Context(), query.GetReceiptQuery{TenantID: b.tid, ReceiptID: r.ID(), Scope: leadscope.All()}))
+
+	// a reversal's scope probe: the refund's customer
+	scope := query.NewCreditRecordScopeHandler(creditapplicationtest.NewFakeRepository(), b.refunds, b.leads)
+	require.ErrorIs(t, scope.Handle(t.Context(), query.CreditRecordScopeQuery{TenantID: b.tid, AdvanceRefundID: refund.ID(), Scope: peer}),
+		advancerefund.ErrNotFound)
+	require.NoError(t, scope.Handle(t.Context(), query.CreditRecordScopeQuery{TenantID: b.tid, AdvanceRefundID: refund.ID(), Scope: leadscope.All()}))
+	require.ErrorIs(t, scope.Handle(t.Context(), query.CreditRecordScopeQuery{TenantID: b.tid, ApplicationID: creditapplication.ID(uuid.NewString()),
+		Scope: leadscope.All()}), creditapplication.ErrNotFound)
+	require.Error(t, scope.Handle(t.Context(), query.CreditRecordScopeQuery{TenantID: b.tid, Scope: leadscope.All()}), "name one record")
+}
+
+// fixedEffects answers the order's failed effects, or nothing.
+type fixedEffects struct {
+	rows []query.ReceiptEffectView
+	err  error
+}
+
+func (f fixedEffects) ListFailedByOrder(context.Context, tenant.ID, string) ([]query.ReceiptEffectView, error) {
+	return f.rows, f.err
+}
+
+// The order read's receipt effects are never nil, and a read failure is the read's.
+func TestOrderReceiptEffects_NeverNil(t *testing.T) {
+	t.Parallel()
+	got, err := query.NewOrderReceiptEffectsHandler(fixedEffects{}).Handle(t.Context(), query.OrderReceiptEffectsQuery{TenantID: "t", OrderID: "o"})
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Empty(t, got)
+	_, err = query.NewOrderReceiptEffectsHandler(fixedEffects{err: errors.New("down")}).Handle(t.Context(), query.OrderReceiptEffectsQuery{TenantID: "t"})
+	require.Error(t, err)
+}
+
+// Review M8: the customers' names are asked for the page's rows only, never for the extra row read to know a next page
+// is there.
+func TestListReceiptsPage_NamesThePageOnly(t *testing.T) {
+	t.Parallel()
+	rows := make([]query.ReceiptRow, 3)
+	for i := range rows {
+		rows[i] = query.ReceiptRow{ReceiptRowView: query.ReceiptRowView{ID: uuid.NewString(), CustomerLeadID: fmt.Sprintf("lead-%d", i), Earmark: "none"},
+			CreatedAt: receiptsClock.Add(-time.Duration(i) * time.Minute)}
+	}
+	dir := &directoryFake{contacts: map[string]leadcontact.Contact{"lead-0": {Name: "Sharma Medicos"}, "lead-1": {Name: "Gupta Pharma"},
+		"lead-2": {Name: "Next Page Chemists"}}}
+	h := query.NewListReceiptsPageHandler(&rowsReader{rows: rows}, &leadsFake{}, query.WithClock(receiptsNow), query.WithCustomers(dir))
+	page, err := h.Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tenant.ID(scopeTenant), Scope: leadscope.All(), PageSize: 2})
+	require.NoError(t, err)
+	require.True(t, page.HasMore)
+	require.Equal(t, []string{"Sharma Medicos", "Gupta Pharma"}, []string{page.Items[0].CustomerName, page.Items[1].CustomerName})
+	require.Equal(t, 1, dir.contactsCalls)
+	require.ElementsMatch(t, []string{"lead-0", "lead-1"}, dir.askedIDs, "the extra row is never named")
+}

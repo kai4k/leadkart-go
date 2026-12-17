@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
@@ -179,11 +180,11 @@ func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 	}
 	out := make([]Line, 0, len(in))
 	for i, l := range in {
-		pre := fmt.Sprintf("line %d", i+1)
-		if err := validate.Qty(ErrInvalid, pre+" qty", l.Qty, 1); err != nil {
+		pre := fmt.Sprintf("lines[%d]", i)
+		if err := validate.Qty(ErrInvalid, pre+".qty", l.Qty, 1); err != nil {
 			return nil, err
 		}
-		if err := validate.Rate(ErrInvalid, pre+" rate_paise", l.RatePaise); err != nil {
+		if err := validate.Rate(ErrInvalid, pre+".rate_paise", l.RatePaise); err != nil {
 			return nil, err
 		}
 		if l.RatePaise == 0 {
@@ -195,15 +196,15 @@ func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 		if l.CGSTPaise < 0 || l.SGSTPaise < 0 || l.IGSTPaise < 0 || l.Tax()*10000 > l.Taxable()*commercepolicy.MaxGSTRateBps+10000 {
 			return nil, fmt.Errorf("%w: %s: tax heads out of range", ErrInvalid, pre)
 		}
-		desc, err := validate.Text(ErrInvalid, pre+" description", l.Description, 200, reason != ReasonRateDifference && reason != ReasonShort)
+		desc, err := fieldcheck.Text(ErrInvalid, pre+".description", l.Description, 200, reason != ReasonRateDifference && reason != ReasonShort)
 		if err != nil {
 			return nil, err
 		}
 		if reason.ReturnsGoods() {
-			if err := validate.UUID(ErrInvalid, pre+" product_id", l.ProductID); err != nil {
+			if err := fieldcheck.UUID(ErrInvalid, pre+".product_id", l.ProductID); err != nil {
 				return nil, err
 			}
-			if err := validate.UUID(ErrInvalid, pre+" batch_id", l.BatchID); err != nil {
+			if err := fieldcheck.UUID(ErrInvalid, pre+".batch_id", l.BatchID); err != nil {
 				return nil, err
 			}
 		} else if l.BatchID != "" {
@@ -218,20 +219,20 @@ func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 
 // New constructs a debit note.
 func New(in NewInput) (*DebitNote, error) {
-	if err := validate.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "supplier_id", in.SupplierID); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "supplier_id", in.SupplierID); err != nil {
 		return nil, err
 	}
 	if in.BillID != "" {
-		if err := validate.UUID(ErrInvalid, "bill_id", in.BillID); err != nil {
+		if err := fieldcheck.UUID(ErrInvalid, "bill_id", in.BillID); err != nil {
 			return nil, err
 		}
 	}
@@ -365,7 +366,7 @@ func (d *DebitNote) RecordCreditNote(ref string, now time.Time) error {
 	if d.status == StatusFailed {
 		return fmt.Errorf("%w: a failed note takes no supplier credit note", ErrFailed)
 	}
-	r, err := validate.Text(ErrInvalid, "supplier_credit_ref", ref, 100, false)
+	r, err := fieldcheck.Text(ErrInvalid, "supplier_credit_ref", ref, 100, false)
 	if err != nil {
 		return err
 	}

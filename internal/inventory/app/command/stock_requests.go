@@ -124,6 +124,7 @@ var answerTypes = map[answerKey]func([]byte) (integrationevents.Event, error){
 	{stockrequest.KindPurchaseReceipt, stockrequest.OutcomeRefused}: decodeAnswer[integrationevents.PurchasedStockRefusedV1],
 	{stockrequest.KindMakerReturn, stockrequest.OutcomeDone}:        decodeAnswer[integrationevents.StockReturnedToMakerV1],
 	{stockrequest.KindMakerReturn, stockrequest.OutcomeRefused}:     decodeAnswer[integrationevents.StockReturnRefusedV1],
+	{stockrequest.KindOrderRelease, stockrequest.OutcomeDone}:       decodeAnswer[integrationevents.OrderStockReleasedV1],
 }
 
 func decodeAnswer[E integrationevents.Event](raw []byte) (integrationevents.Event, error) {

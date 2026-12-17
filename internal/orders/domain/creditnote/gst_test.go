@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
@@ -27,8 +28,8 @@ func issue(t *testing.T, basis quotation.TaxBasis, items ...quotation.LineItem) 
 	require.NoError(t, err)
 	inv, err := invoice.New(invoice.NewInput{
 		ID: invoice.ID(ids.NewV7().String()), TenantID: tenant.ID(ids.NewV7().String()), OrderID: order.ID(ids.NewV7().String()),
-		Number: invoicenumber.MustNew(invoicenumber.KindInvoice, "2026-27", 1), LineItems: items, TaxBasis: basis, Totals: totals, TaxRule: rule,
-		IssuedAt: fixedNow(), IssuedByMembershipID: membership.ID(ids.NewV7().String()), TermsDays: 30, DueOn: time.Date(2026, 6, 25, 0, 0, 0, 0, time.UTC),
+		Number: invoicenumbertest.Number(invoicenumber.KindInvoice, "2026-27", 1), LineItems: items, TaxBasis: basis, Totals: totals, TaxRule: rule,
+		IssuedAt: fixedNow(), Issuer: invoice.Issuer{MembershipID: membership.ID(ids.NewV7().String())}, TermsDays: 30, DueOn: time.Date(2026, 6, 25, 0, 0, 0, 0, time.UTC),
 	})
 	require.NoError(t, err)
 	return inv
@@ -43,7 +44,7 @@ func note(t *testing.T, inv *invoice.Invoice, c creditnote.Credit, seq int64) *c
 	t.Helper()
 	n, err := creditnote.New(creditnote.NewInput{
 		ID: creditnote.ID(ids.NewV7().String()), TenantID: inv.TenantID(), InvoiceID: inv.ID(),
-		Number: invoicenumber.MustNew(invoicenumber.KindCreditNote, "2026-27", seq), Kind: invoicenumber.KindCreditNote,
+		Number: invoicenumbertest.Number(invoicenumber.KindCreditNote, "2026-27", seq), Kind: invoicenumber.KindCreditNote,
 		Reason: "return", Credit: c, IssuedAt: fixedNow(), IssuedByMembership: membership.ID(ids.NewV7().String()),
 	})
 	require.NoError(t, err)
@@ -137,4 +138,74 @@ func TestPrice_RefusesABadRequest(t *testing.T) {
 	require.ErrorIs(t, err, creditnote.ErrInvalid, "no lines")
 	_, err = creditnote.Price(inv, nil, []creditnote.LineRequest{{Line: 0, TaxablePaise: 1}}, nil)
 	require.ErrorIs(t, err, quotation.ErrNoTaxRule)
+}
+
+// F2 (Task 10, controller decision 5): a cancellation note credits what the invoice still stands for less what was
+// written off (billed − credited − written off), to the paisa, so the money a cancel frees is what the person was asked
+// about; a written-off part is never freed. With nothing written off it is the whole remainder (the round-off
+// included); a part is spread over the lines by value, each line's heads by the rule, the last paise as the note's
+// round-off; nothing left once the write-off covers it.
+func TestCancellationCredit_CreditsWhatIsLeftLessTheWriteOff(t *testing.T) {
+	t.Parallel()
+	// 10 x 90.00 at 18% = 900.00 + IGST 162.00; 3 x 3.33 at 5% = 9.99 + IGST 0.50; 1,072.49 -> 1,072.00
+	inter := issue(t, quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "27", RoundOff: true},
+		item("p1", "30049099", 10, 9000, 1800), item("p2", "30039011", 3, 333, 500))
+	// within the state (CGST + SGST, each rounded): 7 x 13.37 at 18%, 1 x 250.00 at 5%, no round-off
+	within := issue(t, quotation.TaxBasis{CompanyState: "29", PlaceOfSupply: "29"},
+		item("p3", "30049099", 7, 1337, 1800), item("p4", "30039011", 1, 25000, 500))
+
+	whole, err := creditnote.CancellationCredit(inter, nil, 0, rule)
+	require.NoError(t, err)
+	rest, err := creditnote.Remainder(inter, nil, rule)
+	require.NoError(t, err)
+	want, err := creditnote.Price(inter, nil, rest, rule)
+	require.NoError(t, err)
+	require.Equal(t, want, whole, "nothing written off: the whole remainder")
+
+	for _, tc := range []struct {
+		name       string
+		inv        *invoice.Invoice
+		existing   func(*invoice.Invoice) []*creditnote.CreditNote
+		writtenOff int64
+	}{
+		{"a write-off of 100.00", inter, nil, 10_000},
+		{"a write-off of one paisa", inter, nil, 1},
+		{"a write-off inside the round-off", inter, nil, 30},
+		{"most of it written off", inter, nil, 107_199},
+		{"within the state", within, nil, 7_77},
+		{"after an earlier credit note", inter, func(inv *invoice.Invoice) []*creditnote.CreditNote {
+			c, err := creditnote.Price(inv, nil, []creditnote.LineRequest{{Line: 0, TaxablePaise: 45000}}, rule)
+			require.NoError(t, err)
+			return []*creditnote.CreditNote{note(t, inv, c, 1)}
+		}, 2_345},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var existing []*creditnote.CreditNote
+			if tc.existing != nil {
+				existing = tc.existing(tc.inv)
+			}
+			left := creditnote.RemainingPaise(tc.inv.GrandTotalPaise(), existing)
+			got, err := creditnote.CancellationCredit(tc.inv, existing, tc.writtenOff, rule)
+			require.NoError(t, err)
+			require.Equal(t, left-tc.writtenOff, got.AmountPaise, "billed − credited − written off, to the paisa")
+			n, err := creditnote.New(creditnote.NewInput{ID: creditnote.ID(ids.NewV7().String()), TenantID: tc.inv.TenantID(), InvoiceID: tc.inv.ID(),
+				Number: invoicenumbertest.Number(invoicenumber.KindCancellationNote, "2026-27", 1), Kind: invoicenumber.KindCancellationNote,
+				Reason: "order cancelled", Credit: got, IssuedAt: fixedNow(), IssuedByMembership: membership.ID(ids.NewV7().String())})
+			require.NoError(t, err, "a note the aggregate takes: heads within the lines, a round-off of a rupee at most")
+			for _, l := range got.Lines {
+				left, err := creditnote.Price(tc.inv, existing, []creditnote.LineRequest{{Line: l.Line, TaxablePaise: l.TaxablePaise}}, rule)
+				require.NoError(t, err, "each line within what it still stands for")
+				require.Equal(t, left.Lines[0].Tax, l.Tax, "each line's heads by the rule")
+			}
+			require.NoError(t, creditnote.CheckWithinInvoice(tc.inv.GrandTotalPaise(), append(existing, n), 0))
+		})
+	}
+
+	none, err := creditnote.CancellationCredit(inter, nil, inter.GrandTotalPaise(), rule)
+	require.NoError(t, err)
+	require.Zero(t, none.AmountPaise, "all of it written off: nothing to credit")
+	require.Empty(t, none.Lines)
+	_, err = creditnote.CancellationCredit(inter, nil, -1, rule)
+	require.ErrorIs(t, err, creditnote.ErrInvalid)
 }

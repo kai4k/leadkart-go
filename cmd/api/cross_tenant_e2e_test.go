@@ -136,17 +136,23 @@ func newE2EFixtureCustom(t *testing.T, now func() time.Time, cascade bool, grace
 	return newE2EFixtureClocks(t, now, nil, cascade, grace, idle, wire)
 }
 
-// newE2EFixtureOnBusinessClock wires Identity, Orders and Home on the one clock now, so a test about the
-// business calendar (which month is current, which is past, the Home's day-25 prompt) reads every
+// newE2EFixtureOnBusinessClock wires Identity, Orders, Home and Company settings on the one clock now, so a
+// test about the business calendar (which month is current, which is past, the Home's day-25 prompt) reads every
 // period from that clock and never from a literal month that the wall clock leaves behind.
+//
+// Floor: a test that adds a GST rate through the API (e2eRate, so invCreateProduct and the
+// invoicedOrderID / packedOrderID chain built on it) needs now on or after 30 October 2026. Company
+// settings runs on this clock too and those fixtures confirm their rates on "2026-10-30"; an earlier
+// clock refuses them as `confirmed_on: in_future`. A test that seeds products directly (seedPricedProduct)
+// has no floor.
 func newE2EFixtureOnBusinessClock(t *testing.T, now func() time.Time) e2eFixture {
 	t.Helper()
 	return newE2EFixtureClocks(t, now, now, false, 0, 0, nil)
 }
 
 // newE2EFixtureClocks is the one fixture builder: now is Identity's (and Platform's and CRM's) clock;
-// appsNow, when non-nil, is also Orders' and Home's (nil leaves them on the wall clock, as every
-// fixture before the business-clock one).
+// appsNow, when non-nil, is also Orders', Home's and Company settings' (nil leaves them on the wall clock,
+// as every fixture before the business-clock one).
 func newE2EFixtureClocks(t *testing.T, now, appsNow func() time.Time, cascade bool, grace, idle time.Duration, wire func(w *identityWiring, pool *pgxpool.Pool)) e2eFixture {
 	t.Helper()
 	homeNow := appsNow
@@ -190,7 +196,7 @@ func newE2EFixtureClocks(t *testing.T, now, appsNow func() time.Time, cascade bo
 	if err != nil {
 		t.Fatalf("trusted proxies: %v", err)
 	}
-	srv := httptest.NewServer(argonClientContext(trusted)(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, now)), wireInventory(depsOf(pool, nil)), wireCrm(depsOf(pool, now)), wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, appsNow)), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator,
+	srv := httptest.NewServer(argonClientContext(trusted)(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, now)), wireInventory(depsOf(pool, nil)), wireCrm(depsOf(pool, now)), wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, appsNow)), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, appsNow)), wiring.Issuer, wiring.StampValidator,
 		withAudit(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.GetMeterProvider(), time.Now),
 		withHome(wireHome(depsOf(pool, homeNow))),
 		withPurchase(wirePurchase(depsOf(pool, time.Now))))))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -23,9 +24,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receivable"
 )
 
 // ----- actor / tenant / id extraction ---------------------------------------
@@ -264,6 +267,9 @@ func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id orde
 		return OrderDto{}, err
 	}
 	dto := orderToDto(*v)
+	if sr := v.StockRelease; sr != nil {
+		dto.StockRelease = &StockReleaseDto{RequestedAt: sr.RequestedAt, Stalled: sr.Stalled}
+	}
 	if v.InvoiceID != "" && authn.Satisfies(ctx, permission.IdentityPermissions.Orders.Invoices.Read) {
 		rv, err := a.Queries.OrderReceivable.Handle(ctx, query.OrderReceivableQuery{TenantID: tid, InvoiceID: v.InvoiceID})
 		if err != nil {
@@ -272,8 +278,40 @@ func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id orde
 		if rv != nil {
 			dto.Receivable = &OrderReceivableDto{
 				BilledPaise: rv.BilledPaise, ReceivedPaise: rv.ReceivedPaise, CreditedPaise: rv.CreditedPaise,
-				WrittenOffPaise: rv.WrittenOffPaise, ChargesPaise: rv.ChargesPaise, OutstandingPaise: rv.OutstandingPaise,
+				WrittenOffPaise: rv.WrittenOffPaise, ChargesPaise: rv.ChargesPaise, AppliedInPaise: rv.AppliedInPaise,
+				AppliedOutPaise: rv.AppliedOutPaise, OutstandingPaise: rv.OutstandingPaise,
 			}
+		}
+	}
+	if authn.Satisfies(ctx, permission.IdentityPermissions.Orders.Payments.Read) {
+		res, err := a.Queries.OrderToken.Handle(ctx, query.OrderTokenQuery{TenantID: tid, Order: *v})
+		if err != nil {
+			return OrderDto{}, err
+		}
+		if tv := res.Token; tv != nil {
+			dto.Token = &OrderTokenDto{Kind: tv.Kind, ReceiptID: tv.ReceiptID, PaymentID: tv.PaymentID, Number: tv.Number, AmountPaise: tv.AmountPaise,
+				AppliedPaise: tv.AppliedPaise, Earmark: tv.Earmark, Applying: tv.Applying, Stalled: tv.Stalled}
+		}
+		for _, s := range res.StalledReceipts {
+			dto.StalledReceipts = append(dto.StalledReceipts, StalledReceiptDto{ReceiptID: s.ReceiptID, Number: s.Number, Earmark: s.Earmark,
+				WaitingSince: s.Since})
+		}
+		effects, err := a.Queries.OrderReceiptEffects.Handle(ctx, query.OrderReceiptEffectsQuery{TenantID: tid, OrderID: v.ID})
+		if err != nil {
+			return OrderDto{}, err
+		}
+		for _, e := range effects {
+			dto.ReceiptEffects = append(dto.ReceiptEffects, ReceiptEffectDto{ReceiptID: e.ReceiptID, ReceiptNumber: e.ReceiptNumber,
+				Status: query.OrderEffectFailed, Reason: e.Reason, OrderState: e.OrderState, OccurredAt: e.OccurredAt})
+		}
+		cancelled, err := a.Queries.OrderCancellation.Handle(ctx, query.OrderCancellationQuery{TenantID: tid, Order: *v})
+		if err != nil {
+			return OrderDto{}, err
+		}
+		if c := cancelled.Cancellation; c != nil {
+			dto.Cancellation = &CancellationDto{Money: c.Money, Settlement: c.Settlement, FailureReason: c.FailureReason, KeptPaise: c.KeptPaise,
+				RefundedPaise: c.RefundedPaise, Stalled: c.Stalled, ReturnedAfterSettlementPaise: c.ReturnedAfterSettlementPaise,
+				TransferReceiptID: c.TransferReceiptID}
 		}
 	}
 	return dto, nil
@@ -396,6 +434,8 @@ func mapPricing(w http.ResponseWriter, err error) bool {
 func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	var hold *command.CreditHoldError
 	switch {
+	case mapCancelMoney(w, err):
+		// a cancel's money refusal (Task 10)
 	case errors.As(err, &hold):
 		reasons := make([]string, len(hold.Reasons))
 		for i, rs := range hold.Reasons {
@@ -406,7 +446,7 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 				Type: httpanswer.ProblemType(errCodeCreditHold), Title: http.StatusText(http.StatusConflict), Status: http.StatusConflict,
 				Detail: "the customer's credit is on hold", Error: errCodeCreditHold, Message: "the customer's credit is on hold",
 			},
-			Reasons: reasons, ExposurePaise: hold.ExposurePaise, LimitPaise: hold.LimitPaise,
+			Reasons: reasons, ExposurePaise: hold.ExposurePaise, LimitPaise: hold.LimitPaise, CreditToApplyPaise: hold.CreditToApplyPaise,
 		})
 	case errors.Is(err, command.ErrTermsNeedManage):
 		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeTermsNeedManage, err.Error())
@@ -414,16 +454,22 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeCreditOverrideDenied, err.Error())
 	case errors.Is(err, order.ErrNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
-	case errors.Is(err, order.ErrTokenAlreadyRecorded):
-		httpanswer.WriteProblem(w, http.StatusConflict, errCodeTokenAlreadyPaid, "the token payment for this order was already recorded")
 	case errors.Is(err, order.ErrStockExpired):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeStockExpired, "the order holds stock past its printed expiry; cancel the order, or return the expired batch to the maker, instead of packing it")
 	case errors.Is(err, order.ErrDispatchInProgress):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderDispatchInProgress, "the order is being dispatched; it can be cancelled once the dispatch has settled")
+	case errors.Is(err, order.ErrStockReleasePending):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderStockReleasePending, "the order's stock is still being released after it went back to quotation; try again in a moment")
+	case errors.Is(err, order.ErrTokenWithdrawn):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderTokenWithdrawn, "the money that paid the order's token was taken away; the order cannot be confirmed until a token is in place again or the order is changed")
 	case errors.Is(err, order.ErrInvalidTransition):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeInvalidTransition, err.Error())
 	case errors.Is(err, payment.ErrAlreadyExistsForExternalReference):
+		// a cancel's refund by a reference another payment has already (ruling C2)
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodePaymentConflict, "")
+	case errors.Is(err, receivable.ErrOpening):
+		// a cancel of an invoiced order whose receivable has not opened yet (F4)
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeReceivableOpening, receivable.ErrOpening.Error())
 	case errors.Is(err, textlimit.ErrInvalid):
 		te, _ := textlimit.Of(err)
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
@@ -539,7 +585,7 @@ func invoiceToDto(v query.InvoiceView) InvoiceDto {
 	return InvoiceDto{
 		ID: v.ID, OrderID: v.OrderID, NumberDisplay: v.NumberDisplay, Items: viewItemsToDto(v.Items),
 		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise, SalesTaxDto: salesTaxToDto(v.Tax),
-		TaxLines: taxLinesToDto(v.TaxLines), IssuedAt: v.IssuedAt,
+		TaxLines: taxLinesToDto(v.TaxLines), IssuedAt: v.IssuedAt, IssuedBySupport: v.IssuedByOperatorPersonID != "",
 	}
 }
 
@@ -553,7 +599,104 @@ func taxLinesToDto(lines []query.TaxLineView) []TaxLineDto {
 
 func paymentToDto(v query.PaymentView) PaymentDto {
 	return PaymentDto{
-		ID: v.ID, OrderID: v.OrderID, OpeningReceivableID: v.OpeningReceivableID, Kind: v.Kind, Method: v.Method,
+		ID: v.ID, OrderID: v.OrderID, Kind: v.Kind, Method: v.Method,
 		AmountPaise: v.AmountPaise, ExternalReference: v.ExternalReference, ReceivedAt: v.ReceivedAt,
 	}
+}
+
+// writeChequesInHand answers 409 order_has_cheques_in_hand with the cheques allocated to the order still in hand or
+// deposited (F3b): the person hands them back or re-allocates them, then cancels.
+func writeChequesInHand(w http.ResponseWriter, e *order.ChequesInHandError) {
+	const msg = "cheques for this order are still in hand or deposited; hand them back or allocate them elsewhere, then cancel"
+	out := make([]ChequeInHandDto, len(e.Cheques))
+	for i, c := range e.Cheques {
+		out[i] = ChequeInHandDto(c)
+	}
+	httpanswer.WriteJSON(w, http.StatusConflict, ChequesInHandProblem{
+		Problem: httpanswer.Problem{
+			Type: httpanswer.ProblemType(errCodeOrderHasChequesInHand), Title: http.StatusText(http.StatusConflict), Status: http.StatusConflict,
+			Detail: msg, Error: errCodeOrderHasChequesInHand, Message: msg,
+		},
+		Cheques: out,
+	})
+}
+
+// mapCancelMoney answers a cancel's money refusal and reports whether err was one: a field (errors.money, errors.refund,
+// errors["refund.method"], errors["refund.refunded_on"]: 422 validation_failed), cheques still in hand for the order
+// (409 order_has_cheques_in_hand), a refund without the right to record payments (403 permission_required).
+func mapCancelMoney(w http.ResponseWriter, err error) bool {
+	var (
+		field   *command.FieldError
+		cheques *order.ChequesInHandError
+	)
+	switch {
+	case errors.As(err, &field):
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidation, map[string][]string{field.Field: {field.Reason}})
+	case errors.As(err, &cheques):
+		writeChequesInHand(w, cheques)
+	case errors.Is(err, command.ErrRefundNotPermitted):
+		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeNotPermitted, "a refund needs the right to record payments")
+	default:
+		return false
+	}
+	return true
+}
+
+// ----- apply credit plan 2 Task 13: receipts, applications, advance refunds ---------------
+
+// bodyID reads a UUID a body names, canonical (an upper-case id is the same record), answering 422 validation_failed
+// with errors[field] = [invalid_id] for anything else, an empty one included (purchase's rule for a body id).
+func bodyID(w http.ResponseWriter, field, raw string) (string, bool) {
+	id, ok := authn.CanonicalID(raw)
+	if !ok {
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidation, map[string][]string{field: {httpanswer.ErrCodeInvalidID}})
+		return "", false
+	}
+	return id, true
+}
+
+// optionalBodyID is [bodyID] for an id the body may leave out: an empty one stays empty.
+func optionalBodyID(w http.ResponseWriter, field, raw string) (string, bool) {
+	if raw == "" {
+		return "", true
+	}
+	return bodyID(w, field, raw)
+}
+
+// requiredDate reads a date a body must name: empty is 422 validation_failed errors[field] = [required], malformed 400
+// invalid_date ([parseDate]).
+func requiredDate(w http.ResponseWriter, field, raw string) (time.Time, bool) {
+	d, ok := parseDate(w, field, raw)
+	if ok && d.IsZero() {
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidation, map[string][]string{field: {"required"}})
+		return time.Time{}, false
+	}
+	return d, ok
+}
+
+// refundInstruction reads a cancel's refund instruction (nil for none): its date is YYYY-MM-DD (400 invalid_date
+// naming refund.refunded_on); an instruction without one is the command's 422 (refund.refunded_on required).
+func refundInstruction(w http.ResponseWriter, in *RefundInstruction) (*order.RefundInstruction, bool) {
+	if in == nil {
+		return nil, true
+	}
+	on, ok := parseDate(w, "refund.refunded_on", in.RefundedOn)
+	if !ok {
+		return nil, false
+	}
+	return &order.RefundInstruction{Method: in.Method, Reference: in.Reference, RefundedOn: on}, true
+}
+
+// applicationLines maps the wire's application lines onto the command's, each target id canonical ([bodyID], keyed
+// applications[i].target_id); a target_kind outside invoice | opening is the command's 422.
+func applicationLines(w http.ResponseWriter, in []ApplicationLineDto) ([]creditapplication.Line, bool) {
+	out := make([]creditapplication.Line, 0, len(in))
+	for i, l := range in {
+		id, ok := bodyID(w, fmt.Sprintf("applications[%d].target_id", i), l.TargetID)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, creditapplication.Line{TargetKind: creditapplication.TargetKind(l.TargetKind), TargetID: id, AmountPaise: l.AmountPaise})
+	}
+	return out, true
 }

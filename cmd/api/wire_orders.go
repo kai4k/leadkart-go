@@ -28,14 +28,17 @@ import (
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/writeoff"
 )
 
@@ -91,7 +94,18 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 	// Company settings own the bank accounts a slip is paid into; Orders cannot read that schema, so the
 	// composition root binds the port to the company settings query.
 	bankAccountQuery := companysettingsquery.NewGetBankAccountHandler(companysettingsadapters.NewBankAccountRepository(pool, tx))
-	clearCheque := orderscommand.NewClearChequeHandler(tx, cheques, payments, orders, policyReplica, now, newPaymentID)
+	receipts := ordersadapters.NewReceiptRepository(pool, tx)
+	creditApplications := ordersadapters.NewCreditApplicationRepository(pool, tx)
+	creditBalances := ordersadapters.NewCreditBalances(pool, tx)
+	creditReader := ordersadapters.NewCreditReader(pool, tx)
+	newReceiptID := func() receipt.ID { return receipt.ID(ids.NewV7().String()) }
+	newCreditApplicationID := func() creditapplication.ID { return creditapplication.ID(ids.NewV7().String()) }
+	// apply credit plan 2 T9: the money a cancel frees, advance refunds
+	orderMoney := ordersadapters.NewOrderMoney(pool, tx)
+	advanceRefunds := ordersadapters.NewAdvanceRefundRepository(pool, tx)
+	receiptEffects := ordersadapters.NewReceiptOrderEffectRepository(pool, tx)
+	newAdvanceRefundID := func() advancerefund.ID { return advancerefund.ID(ids.NewV7().String()) }
+	clearCheque := orderscommand.NewClearChequeHandler(tx, customerAccounts, cheques, payments, enqueuer, policyReplica, now, newPaymentID)
 
 	// Which orders a caller sees follows the lead's assignee and the reporting hierarchy
 	// (leadscope, ADR 0075); both live in other modules, so the composition root answers them.
@@ -127,7 +141,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 	// customer with a state, as each is recorded when it is issued (an imported record may lack one)
 	invoiceGuards := orderscommand.InvoiceOrderDeps{
 		Stock: stockGuard, HeldGaps: bridges.HeldStockInvoiceGap{Held: inventoryquery.NewOrderHoldInvoiceGapHandler(heldStock)},
-		Parties: supplyStates, Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx),
+		Parties: supplyStates, Terms: ordersadapters.NewPolicyReplicaRepository(pool, tx), Events: enqueuer,
 	}
 	// an order confirmed past a credit hold names its overrider (Identity's member directory, RCV-M27)
 	overriders := ordersquery.WithMemberNames(bridges.NewMemberNames(tx))
@@ -141,40 +155,47 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			ApproveQuotation:        orderscommand.NewApproveQuotationHandler(tx, quotations, orders, approvals, documentNumbers, policyReplica, leadAssignments, now, newOrderID),
 			RejectQuotation:         orderscommand.NewRejectQuotationHandler(tx, quotations, approvals, now),
 			RequestDiscountApproval: orderscommand.NewRequestDiscountApprovalHandler(tx, quotations, approvals, policyReplica, now, newApprovalID),
-			PostWriteOff: orderscommand.NewPostWriteOffHandler(tx, orders, writeOffs, approvals, balances, documentNumbers, policyReplica, now,
+			PostWriteOff: orderscommand.NewPostWriteOffHandler(tx, customerAccounts, orders, writeOffs, approvals, balances, documentNumbers, policyReplica, now,
 				newWriteOffID, newApprovalID),
-			DecideApproval:              orderscommand.NewDecideApprovalHandler(tx, approvals, team, policyReplica, orders, writeOffs, balances, documentNumbers, now, newWriteOffID),
-			RecordTokenPayment:          orderscommand.NewRecordTokenPaymentHandler(tx, orders, payments, now, newPaymentID),
-			ConfirmOrder:                orderscommand.NewConfirmOrderHandler(tx, orders, quotations, payments, enqueuer, customerAccounts, customerAccounts, policyReplica, now),
+			DecideApproval:              orderscommand.NewDecideApprovalHandler(tx, customerAccounts, approvals, team, policyReplica, orders, writeOffs, balances, documentNumbers, now, newWriteOffID),
+			ConfirmOrder:                orderscommand.NewConfirmOrderHandler(tx, orders, quotations, payments, receipts, orderMoney, enqueuer, customerAccounts, customerAccounts, policyReplica, now, func() string { return ids.NewV7().String() }),
 			PackOrder:                   orderscommand.NewPackOrderHandler(tx, orders, enqueuer, stockGuard, now),
 			InvoiceOrder:                orderscommand.NewInvoiceOrderHandler(tx, orders, invoices, allocator, invoiceGuards, now, newInvoiceID),
 			AttachConsignment:           orderscommand.NewAttachConsignmentHandler(orders),
 			MarkOrderDelivered:          orderscommand.NewMarkOrderDeliveredHandler(orders, now),
 			CompleteOrder:               orderscommand.NewCompleteOrderHandler(orders, now),
-			CancelOrder:                 orderscommand.NewCancelOrderHandler(orders, now),
-			RecordPayment:               orderscommand.NewRecordPaymentHandler(orders, openingReceivables, payments, now, newPaymentID),
+			CancelOrder:                 orderscommand.NewCancelOrderHandler(tx, orders, customerAccounts, orderMoney, policyReplica, now),
+			RecordPayment:               orderscommand.NewRecordPaymentHandler(tx, customerAccounts, orders, payments, orderMoney, now, newPaymentID),
+			RecordReceipt:               orderscommand.NewRecordReceiptHandler(tx, customerAccounts, orders, receipts, creditApplications, creditBalances, documentNumbers, policyReplica, now, newReceiptID, newCreditApplicationID),
+			ApplyCredit:                 orderscommand.NewApplyCreditHandler(tx, customerAccounts, receipts, creditApplications, creditBalances, policyReplica, now, newCreditApplicationID),
+			ReverseCreditApplication:    orderscommand.NewReverseCreditApplicationHandler(tx, customerAccounts, creditApplications, creditBalances, receipts, policyReplica, now, newCreditApplicationID),
+			CancelReceipt:               orderscommand.NewCancelReceiptHandler(tx, customerAccounts, orders, receipts, creditApplications, creditBalances, orderMoney, policyReplica, now, newCreditApplicationID),
+			RefundAdvance:               orderscommand.NewRefundAdvanceHandler(tx, customerAccounts, receipts, advanceRefunds, documentNumbers, policyReplica, now, newAdvanceRefundID),
+			ReverseAdvanceRefund:        orderscommand.NewReverseAdvanceRefundHandler(tx, customerAccounts, receipts, advanceRefunds, policyReplica, now, newAdvanceRefundID),
 			FillOpeningReceivableNumber: orderscommand.NewFillOpeningReceivableNumberHandler(openingReceivables),
-			MintCreditNote:              orderscommand.NewMintCreditNoteHandler(tx, creditNotes, invoices, orders, allocator, now, newCreditNoteID),
-			SetTargets:                  orderscommand.NewSetTargetsHandler(tx, ordersadapters.NewTargetPlanRepository(pool, tx), people, products, businessOffset, now),
-			ChangeDueDate:               orderscommand.NewChangeDueDateHandler(tx, receivables, policyReplica, now, newRowID),
-			LogReminder:                 orderscommand.NewLogReminderHandler(tx, receivables, now, newRowID),
-			SetCustomerAccount:          orderscommand.NewSetCustomerAccountHandler(tx, customerAccounts, now),
+			MintCreditNote: orderscommand.NewMintCreditNoteHandler(tx, customerAccounts, orders, orderscommand.MintCreditNoteDeps{
+				CreditNotes: creditNotes, Invoices: invoices, Allocator: allocator, Now: now, NewCreditNoteID: newCreditNoteID,
+			}),
+			SetTargets:         orderscommand.NewSetTargetsHandler(tx, ordersadapters.NewTargetPlanRepository(pool, tx), people, products, businessOffset, now),
+			ChangeDueDate:      orderscommand.NewChangeDueDateHandler(tx, receivables, policyReplica, now, newRowID),
+			LogReminder:        orderscommand.NewLogReminderHandler(tx, receivables, now, newRowID),
+			SetCustomerAccount: orderscommand.NewSetCustomerAccountHandler(tx, customerAccounts, now),
 
-			RecordCheque:         orderscommand.NewRecordChequeHandler(cheques, orders, policyReplica, now, newChequeID),
-			RecordChequeSeries:   orderscommand.NewRecordChequeSeriesHandler(tx, cheques, orders, policyReplica, now, newChequeID),
-			SetChequeAllocations: orderscommand.NewSetChequeAllocationsHandler(tx, cheques, payments, orders, policyReplica, now, newPaymentID),
-			DepositCheque:        orderscommand.NewDepositChequeHandler(tx, cheques, depositSlips, policyReplica, now),
+			RecordCheque:         orderscommand.NewRecordChequeHandler(tx, customerAccounts, cheques, orders, policyReplica, now, newChequeID),
+			RecordChequeSeries:   orderscommand.NewRecordChequeSeriesHandler(tx, customerAccounts, cheques, orders, policyReplica, now, newChequeID),
+			SetChequeAllocations: orderscommand.NewSetChequeAllocationsHandler(tx, customerAccounts, cheques, payments, orders, enqueuer, policyReplica, now, newPaymentID),
+			DepositCheque:        orderscommand.NewDepositChequeHandler(tx, customerAccounts, cheques, depositSlips, policyReplica, now),
 			ClearCheque:          clearCheque,
-			BounceCheque:         orderscommand.NewBounceChequeHandler(tx, cheques, payments, orders, policyReplica, now, newPaymentID),
-			RepresentCheque:      orderscommand.NewRepresentChequeHandler(cheques, policyReplica, now),
-			ReturnCheque:         orderscommand.NewReturnChequeHandler(tx, cheques, depositSlips, policyReplica, now),
-			ChequeNotice:         orderscommand.NewChequeNoticeHandler(cheques, policyReplica, now),
-			FileChequeComplaint:  orderscommand.NewFileChequeComplaintHandler(cheques, policyReplica, now),
-			SettleCheque:         orderscommand.NewSettleChequeHandler(cheques, policyReplica, now),
+			BounceCheque:         orderscommand.NewBounceChequeHandler(tx, customerAccounts, cheques, payments, orders, enqueuer, policyReplica, now, newPaymentID),
+			RepresentCheque:      orderscommand.NewRepresentChequeHandler(tx, customerAccounts, cheques, orders, policyReplica, now),
+			ReturnCheque:         orderscommand.NewReturnChequeHandler(tx, customerAccounts, cheques, depositSlips, policyReplica, now),
+			ChequeNotice:         orderscommand.NewChequeNoticeHandler(tx, customerAccounts, cheques, policyReplica, now),
+			FileChequeComplaint:  orderscommand.NewFileChequeComplaintHandler(tx, customerAccounts, cheques, policyReplica, now),
+			SettleCheque:         orderscommand.NewSettleChequeHandler(tx, customerAccounts, cheques, policyReplica, now),
 
-			CreateDepositSlip:     orderscommand.NewCreateDepositSlipHandler(tx, depositSlips, cheques, bridges.BankAccount{Get: bankAccountQuery}, documentNumbers, now, func() depositslip.ID { return depositslip.ID(ids.NewV7().String()) }),
-			SetDepositSlipCheques: orderscommand.NewSetDepositSlipChequesHandler(tx, depositSlips, cheques, now),
-			DepositSlip:           orderscommand.NewDepositSlipHandler(tx, depositSlips, cheques, policyReplica, now),
+			CreateDepositSlip:     orderscommand.NewCreateDepositSlipHandler(tx, customerAccounts, depositSlips, cheques, bridges.BankAccount{Get: bankAccountQuery}, documentNumbers, now, func() depositslip.ID { return depositslip.ID(ids.NewV7().String()) }),
+			SetDepositSlipCheques: orderscommand.NewSetDepositSlipChequesHandler(tx, customerAccounts, depositSlips, cheques, now),
+			DepositSlip:           orderscommand.NewDepositSlipHandler(tx, customerAccounts, depositSlips, cheques, policyReplica, now),
 			ClearDepositSlip:      orderscommand.NewClearDepositSlipHandler(tx, depositSlips, clearCheque),
 		},
 		Queries: ordersapp.Queries{
@@ -192,12 +213,21 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			QuotationDiscount:        ordersquery.NewQuotationDiscountHandler(approvalReads),
 			PricingRules:             ordersquery.NewPricingRulesHandler(approvalReads),
 			OrderReceivable:          ordersquery.NewOrderReceivableHandler(balances),
+			OrderToken:               ordersquery.NewOrderTokenHandler(receipts, payments, cheques, creditApplications, now),
+			OrderCancellation:        ordersquery.NewOrderCancellationHandler(ordersadapters.NewCancelSettlementRepository(pool, tx), orderMoney, now),
+			ListReceipts:             ordersquery.NewListReceiptsPageHandler(ordersadapters.NewReceiptReader(pool, tx), leadAssignments, customers, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			GetReceipt:               ordersquery.NewGetReceiptHandler(receipts, advanceRefunds, receiptEffects, orders, leadAssignments, customers),
+			OrderReceiptEffects:      ordersquery.NewOrderReceiptEffectsHandler(receiptEffects),
+			CreditRecordScope:        ordersquery.NewCreditRecordScopeHandler(creditApplications, advanceRefunds, leadAssignments),
+			CreditDocumentsScope:     ordersquery.NewCreditDocumentsScopeHandler(receipts, creditBalances, leadAssignments),
+			ListCreditApplications:   ordersquery.NewListCreditApplicationsHandler(creditReader, receipts, creditBalances, leadAssignments),
+			GetCustomerCredits:       ordersquery.NewGetCustomerCreditsHandler(creditReader, leadAssignments, businessDay),
 			ListWriteOffsByOrder:     ordersquery.NewListWriteOffsByOrderHandler(orders, writeOffs, leadAssignments),
 			GetTargets:               ordersquery.NewGetTargetsHandler(targetReader, people, products, policyReplica, now),
 			GetTargetHistory:         ordersquery.NewGetTargetHistoryHandler(targetReader, people, products),
 			ListReceivables:          ordersquery.NewListReceivablesPageHandler(receivables, leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			GetReceivable:            ordersquery.NewGetReceivableHandler(receivables, leadAssignments, customers, businessDay),
-			GetOpeningReceivable:     ordersquery.NewGetOpeningReceivableHandler(openingReceivables, receivables, payments, leadAssignments, customers, businessDay),
+			GetOpeningReceivable:     ordersquery.NewGetOpeningReceivableHandler(openingReceivables, receivables, leadAssignments, customers, businessDay),
 			ListCheques:              ordersquery.NewListChequesPageHandler(cheques, leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			GetCheque:                ordersquery.NewGetChequeHandler(cheques, cheques, leadAssignments, customers, businessDay),
 			ListDepositSlips:         ordersquery.NewListDepositSlipsPageHandler(depositSlips),

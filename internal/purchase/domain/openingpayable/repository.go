@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -40,7 +41,7 @@ func KeyOf(supplierID string, kind Kind, number string, billDate time.Time) Key 
 	if kind == KindDifference {
 		return Key{SupplierID: supplierID, Kind: kind}
 	}
-	return Key{SupplierID: supplierID, Kind: kind, Number: strings.TrimSpace(number), BillDate: calendarDate(billDate)}
+	return Key{SupplierID: supplierID, Kind: kind, Number: strings.TrimSpace(number), BillDate: fieldcheck.CalendarDate(billDate)}
 }
 
 // Unique reports whether the key names one entry: a bill or an on-account payment without a number has no

@@ -1,11 +1,13 @@
 package debitnote_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -100,4 +102,23 @@ func TestRecordCreditNote(t *testing.T) {
 	require.Empty(t, d.PullEvents())
 	require.ErrorIs(t, d.RecordCreditNote("CN/23", now), debitnote.ErrCreditNoteRecorded)
 	require.Equal(t, "CN/22", d.SupplierCreditRef())
+}
+
+// A line's field refusal names its wire field (lines[i].<field>), so the port answers errors[that] = [code].
+func TestNew_LineFieldRefusalsNameTheWireField(t *testing.T) {
+	t.Parallel()
+	second := goods()
+	second.BatchID = "nope"
+	_, err := debitnote.New(input(debitnote.ReasonExpired, goods(), second))
+	fe, ok := fieldcheck.Of(err)
+	require.True(t, ok, "%v", err)
+	require.Equal(t, "lines[1].batch_id", fe.Field)
+	require.Equal(t, "invalid_id", fe.Code)
+
+	diff := debitnote.LineInput{Description: strings.Repeat("x", 201), Qty: 1, RatePaise: 50, GSTRateBps: 500}
+	_, err = debitnote.New(input(debitnote.ReasonRateDifference, diff))
+	fe, ok = fieldcheck.Of(err)
+	require.True(t, ok, "%v", err)
+	require.Equal(t, "lines[0].description", fe.Field)
+	require.Equal(t, "too_long", fe.Code)
 }

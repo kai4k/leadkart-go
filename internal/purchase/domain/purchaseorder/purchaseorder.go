@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
@@ -162,7 +163,7 @@ func buildLines(in []LineInput) ([]Line, error) {
 		if l.Kind != LineProduct && l.Kind != LineMaterial {
 			return nil, fmt.Errorf("%w: line %d: kind %q unknown", ErrInvalid, i+1, l.Kind)
 		}
-		if err := validate.UUID(ErrInvalid, fmt.Sprintf("line %d item_id", i+1), l.ItemID); err != nil {
+		if err := fieldcheck.UUID(ErrInvalid, fmt.Sprintf("line %d item_id", i+1), l.ItemID); err != nil {
 			return nil, err
 		}
 		if err := validate.Qty(ErrInvalid, fmt.Sprintf("line %d ordered_qty", i+1), l.OrderedQty, 1); err != nil {
@@ -177,7 +178,7 @@ func buildLines(in []LineInput) ([]Line, error) {
 		if !commercepolicy.IsGSTSlab(l.GSTRateBps) {
 			return nil, fmt.Errorf("%w: line %d: gst_rate_bps must be a GST slab %v", ErrInvalid, i+1, commercepolicy.GSTSlabsBps())
 		}
-		desc, err := validate.Text(ErrInvalid, "description", l.Description, 200, true)
+		desc, err := fieldcheck.Text(ErrInvalid, "description", l.Description, 200, true)
 		if err != nil {
 			return nil, err
 		}
@@ -191,21 +192,21 @@ func buildLines(in []LineInput) ([]Line, error) {
 }
 
 func checkHeader(d Details) (string, error) {
-	if err := validate.UUID(ErrInvalid, "supplier_id", d.SupplierID); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "supplier_id", d.SupplierID); err != nil {
 		return "", err
 	}
-	return validate.Text(ErrInvalid, "notes", d.Notes, 1000, true)
+	return fieldcheck.Text(ErrInvalid, "notes", d.Notes, 1000, true)
 }
 
 // New constructs a draft purchase order.
 func New(in NewInput) (*PurchaseOrder, error) {
-	if err := validate.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
 		return nil, err
 	}
-	if err := validate.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
+	if err := fieldcheck.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
 		return nil, err
 	}
 	if in.NumberSeq <= 0 {
@@ -260,7 +261,7 @@ func (po *PurchaseOrder) Place(now time.Time) error {
 
 // Cancel withdraws the order before any receipt.
 func (po *PurchaseOrder) Cancel(reason string, now time.Time) error {
-	r, err := validate.Text(ErrInvalid, "reason", reason, 500, false)
+	r, err := fieldcheck.Text(ErrInvalid, "reason", reason, 500, false)
 	if err != nil {
 		return err
 	}
@@ -275,7 +276,7 @@ func (po *PurchaseOrder) Cancel(reason string, now time.Time) error {
 
 // ShortClose ends an order that will not be filled in full.
 func (po *PurchaseOrder) ShortClose(reason string, now time.Time) error {
-	r, err := validate.Text(ErrInvalid, "reason", reason, 500, false)
+	r, err := fieldcheck.Text(ErrInvalid, "reason", reason, 500, false)
 	if err != nil {
 		return err
 	}

@@ -138,7 +138,7 @@ func TestCompanySettingsConstructors_PanicOnNilNow(t *testing.T) {
 		"NewCreateBankAccountHandler":       func() { command.NewCreateBankAccountHandler(accounts, nil, func() bankaccount.ID { return "a" }) },
 		"NewUpdateBankAccountHandler":       func() { command.NewUpdateBankAccountHandler(accounts, nil) },
 		"NewSetBankAccountActiveHandler":    func() { command.NewSetBankAccountActiveHandler(accounts, nil) },
-		"NewChangeSettingsHandler":          func() { command.NewChangeSettingsHandler(repo, noUsage{}, nil) },
+		"NewChangeSettingsHandler":          func() { command.NewChangeSettingsHandler(repo, noUsage{}, fakeSeries{}, nil) },
 		"NewAddGSTRateHandler":              func() { command.NewAddGSTRateHandler(repo, nil, newID) },
 		"NewUpdateGSTRateHandler":           func() { command.NewUpdateGSTRateHandler(repo, nil) },
 		"NewRepublishHandler":               func() { command.NewRepublishHandler(repo, nil) },

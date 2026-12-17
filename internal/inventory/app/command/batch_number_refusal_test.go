@@ -17,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch/batchtest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockrequest/stockrequesttest"
 )
 
 // seedNumberless lands an imported batch with every printed value but its number, holding qty.
@@ -45,8 +46,8 @@ func TestReserveOrderStock_ANumberlessBatchIsNeverAllocatedAndIsTheGap(t *testin
 	p := seedProduct(t, newFakeProductRepo(), newTenantID(t), actor, "SKU-NBN-1")
 	b := seedNumberless(t, batches, p, actor, "1001|||", 50)
 
-	h := command.NewReserveOrderStockHandler(&fakeUoW{}, batches, movements, &fakeReservationLedger{}, &fakeEnqueuer{}, policytest.Default(), fixedClock, testNewMovementID)
-	res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{
+	h := command.NewReserveOrderStockHandler(&fakeUoW{}, batches, movements, &fakeReservationLedger{}, stockrequesttest.NewFakeRepository(), &fakeEnqueuer{}, policytest.Default(), fixedClock, testNewMovementID)
+	res, err := h.Handle(t.Context(), command.ReserveOrderStockCommand{RequestID: uuid.New(),
 		TenantID: p.TenantID(), OrderID: uuid.NewString(), ActorMembershipID: actor,
 		Lines: []command.ReserveLine{{ProductID: p.ID(), Quantity: 5}},
 	})

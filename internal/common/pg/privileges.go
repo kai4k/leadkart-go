@@ -28,8 +28,10 @@ var privilegeRevokingMigrations = []string{
 	"20261210030002_imports_inbox_grants.sql", "20261210040003_opening_balances_kept.sql",
 	"20261211000003_identity_membership_logins_kept.sql", "20261212060002_imports_claimed_keys_grants.sql",
 	"20261212090006_inventory_stock_requests_grants.sql", "20261214210002_opening_bill_number_fill.sql",
-	"20261215000002_purchase_credit_applications_kept.sql", "20261219100004_identity_impersonation_sessions_kept.sql",
-	"20261219100006_identity_mfa_kept.sql",
+	"20261215000002_purchase_credit_applications_kept.sql", "20261217010002_orders_receipts_and_credit_applications_kept.sql",
+	"20261217010007_orders_token_answers.sql", "20261217010011_dispatch_order_records_kept.sql",
+	"20261217010013_orders_receipt_order_effects_kept.sql",
+	"20261219100004_identity_impersonation_sessions_kept.sql", "20261219100006_identity_mfa_kept.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -110,6 +112,20 @@ func TablePrivilegeExceptions() map[string][]string {
 		"identity.mfa_challenges": {"SELECT", "INSERT", "UPDATE"},
 		// A person's MFA budget is spent, never deleted (round 2 item 2).
 		"identity.mfa_attempt_budgets": {"SELECT", "INSERT", "UPDATE"},
+		// A receipt is cancelled, never deleted; an application of customer credit, an advance refund and an order's cancel
+		// settlement are never rewritten or deleted (ADR 0071, apply credit).
+		"orders.receipts":                 {"SELECT", "INSERT", "UPDATE"},
+		"orders.credit_applications":      {"SELECT", "INSERT"},
+		"orders.advance_refunds":          {"SELECT", "INSERT"},
+		"orders.order_cancel_settlements": {"SELECT", "INSERT"},
+		// The order answers a token receipt once; a redelivery reads the answer back (apply credit, the token saga).
+		"orders.order_token_answers": {"SELECT", "INSERT"},
+		// A receipt cancel's order step is recorded once; a redelivery reads it back (apply credit, the receipt-cancel saga).
+		"orders.receipt_order_effects": {"SELECT", "INSERT"},
+		// Dispatch's record of an order's latest reopen is moved forward, never deleted; an order cancelled before its note
+		// existed is recorded once, never changed or deleted (apply credit plan 2 T8).
+		"dispatch.order_reopens":       {"SELECT", "INSERT", "UPDATE"},
+		"dispatch.order_cancellations": {"SELECT", "INSERT"},
 	}
 }
 
