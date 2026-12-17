@@ -29,7 +29,7 @@ func TestOrderCancellation_PendingSettledOrFailed(t *testing.T) {
 	after := &fakeAftermath{byOrder: map[string]query.ReturnsAfterSettlement{}}
 	h := query.NewOrderCancellationHandler(settlements, after, func() time.Time { return at })
 	view := func(money string) query.OrderView {
-		return query.OrderView{ID: uuid.NewString(), CancelledAt: &cancelledAt, CancelMoney: money}
+		return query.OrderView{ID: uuid.NewString(), CancelledAt: &cancelledAt, CancelRequestedAt: cancelledAt, CancelMoney: money}
 	}
 	read := func(v query.OrderView) *query.CancellationView {
 		t.Helper()
@@ -52,6 +52,9 @@ func TestOrderCancellation_PendingSettledOrFailed(t *testing.T) {
 	require.Equal(t, &query.CancellationView{Money: "refund", Settlement: query.SettlementPending}, read(pending))
 	at = cancelledAt.Add(messaging.SagaStallAfter + time.Second)
 	require.Equal(t, &query.CancellationView{Money: "refund", Settlement: query.SettlementPending, Stalled: true}, read(pending))
+	retried := view("refund")
+	retried.CancelRequestedAt = at // a Try again restarts the clock: the stall counts from the request, not the cancel
+	require.Equal(t, &query.CancellationView{Money: "refund", Settlement: query.SettlementPending}, read(retried))
 
 	kept := view("keep_as_advance")
 	record(kept, cancelsettlement.NewInput{Money: cancelsettlement.MoneyKeep, KeptPaise: 30_000})

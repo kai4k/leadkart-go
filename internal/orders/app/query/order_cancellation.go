@@ -97,7 +97,7 @@ func (h OrderCancellationHandler) Handle(ctx context.Context, q OrderCancellatio
 	s, err := h.settlements.GetByID(ctx, q.TenantID, cancelsettlement.ID(o.ID))
 	switch {
 	case errors.Is(err, cancelsettlement.ErrNotFound):
-		v.Stalled = messaging.SagaStalled(true, *o.CancelledAt, h.now())
+		v.Stalled = messaging.SagaStalled(true, o.CancelRequestedAt, h.now())
 		return OrderCancellationResult{Cancellation: v}, nil
 	case err != nil:
 		return OrderCancellationResult{}, fmt.Errorf("orders cancellation: %w", err)

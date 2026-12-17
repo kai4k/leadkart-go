@@ -73,23 +73,26 @@ type OrderView struct {
 	CustomerLeadID      string
 	// CustomerName and CustomerPhoneE164 are the lead's contact (LB-7), filled by the handlers from the
 	// lead directory; empty where no directory is wired or the lead is gone.
-	CustomerName       string
-	CustomerPhoneE164  string
-	State              string
-	Items              []LineItemView
-	SubtotalPaise      int64
-	TaxPaise           int64
-	GrandTotalPaise    int64
-	Tax                TaxView
-	InvoiceID          string
-	ConsignmentNoteID  string
-	ConfirmedAt        *time.Time
-	PackedAt           *time.Time
-	InvoicedAt         *time.Time
-	DispatchedAt       *time.Time
-	DeliveredAt        *time.Time
-	CompletedAt        *time.Time
-	CancelledAt        *time.Time
+	CustomerName      string
+	CustomerPhoneE164 string
+	State             string
+	Items             []LineItemView
+	SubtotalPaise     int64
+	TaxPaise          int64
+	GrandTotalPaise   int64
+	Tax               TaxView
+	InvoiceID         string
+	ConsignmentNoteID string
+	ConfirmedAt       *time.Time
+	PackedAt          *time.Time
+	InvoicedAt        *time.Time
+	DispatchedAt      *time.Time
+	DeliveredAt       *time.Time
+	CompletedAt       *time.Time
+	CancelledAt       *time.Time
+	// CancelRequestedAt is when the cancel's request to the settlement was last sent: the cancel's moment, or a retry's; the stall clock
+	// the read counts from. Zero for an order that is not cancelled.
+	CancelRequestedAt  time.Time
 	CancellationReason string
 	// CancelMoney is what a cancelled order's money does, as the person chose on the cancel (keep_as_advance, refund), "" when
 	// none was on it or the order is not cancelled.
@@ -483,6 +486,7 @@ func OrderViewOf(o *order.Order) OrderView {
 		DeliveredAt:          o.DeliveredAt(),
 		CompletedAt:          o.CompletedAt(),
 		CancelledAt:          o.CancelledAt(),
+		CancelRequestedAt:    cancelRequestedAt(o),
 		CancellationReason:   o.CancellationReason(),
 		CancelMoney:          string(o.CancelMoney()),
 		CreatedAt:            o.CreatedAt(),
@@ -526,4 +530,10 @@ func markStalledReleases(views []OrderView, now time.Time) {
 			r.Stalled = messaging.SagaStalled(true, r.RequestedAt, now)
 		}
 	}
+}
+
+// cancelRequestedAt is when the cancel's request to the settlement was last sent, zero for an order that is not cancelled.
+func cancelRequestedAt(o *order.Order) time.Time {
+	r, _ := o.CancelRequest()
+	return r.RequestedAt
 }

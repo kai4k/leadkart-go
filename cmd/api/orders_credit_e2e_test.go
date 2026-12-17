@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,6 +32,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -1047,4 +1049,43 @@ func TestE2E_OrdersRefundNamesTheDayItWasPaid(t *testing.T) {
 	if !found {
 		t.Errorf("the refund is not on the order's payments: %s", r.body)
 	}
+}
+
+// AC3b fix wave I1: "Try again" of a cancellation restarts the stall clock the order read shows. A cancel whose settlement has
+// not run reads stalled once it waited past the saga's stall time; the retry asks again and the order then reads not stalled
+// (so the person sees the retry did something), until it has waited that long again.
+func TestE2E_OrdersTryAgainOfACancellationRestartsItsStallClock(t *testing.T) {
+	var skew atomic.Int64
+	f := newE2EFixtureClocks(t, time.Now, func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }, false, 0, 0, nil)
+	tok := f.registerAndLogin(t, "cancelclock").AccessToken
+	events := startOrderEventStack(t, f.Pool)
+	orderPath := ordersApprovedOrder(t, f, tok)
+	orderID := orderPath[len("/api/v1/orders/orders/"):]
+	payToken(t, f, tok, orderID, 25_000)
+
+	events.pause()
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "keep_as_advance"}); r.status != http.StatusOK {
+		t.Fatalf("cancel the order: %d %s", r.status, r.body)
+	}
+	if c := readOrder(t, f, tok, orderID).Cancellation; c == nil || c.Settlement != "pending" || c.Stalled {
+		t.Fatalf("a fresh cancel: %+v, want pending, not stalled", c)
+	}
+	skew.Store(int64(messaging.SagaStallAfter + time.Minute))
+	if c := readOrder(t, f, tok, orderID).Cancellation; c == nil || !c.Stalled {
+		t.Fatalf("a cancel unanswered past the stall time: %+v, want stalled", c)
+	}
+
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/orders/"+orderID+"/cancellations/retry", tok, nil)
+	var again ordersports.OrderDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &again) != nil || again.Cancellation == nil || again.Cancellation.Stalled {
+		t.Fatalf("the retry's answer: %d %s, want 200 pending and not stalled", r.status, r.body)
+	}
+	if c := readOrder(t, f, tok, orderID).Cancellation; c == nil || c.Settlement != "pending" || c.Stalled {
+		t.Fatalf("the order read after the retry: %+v, want pending, not stalled", c)
+	}
+	skew.Add(int64(messaging.SagaStallAfter + time.Minute))
+	if c := readOrder(t, f, tok, orderID).Cancellation; c == nil || !c.Stalled {
+		t.Fatalf("the retry unanswered past the stall time again: %+v, want stalled", c)
+	}
+	events.resume()
 }
