@@ -9,8 +9,8 @@
 // Display format: PREFIX/YY-YY/NNNNN, e.g. INV/26-27/00047 — the company's
 // prefix (doc.invoice_prefix, doc.credit_note_prefix), the short financial
 // year of the IST business day and a five-digit serial: at most 16 characters
-// (CGST Rule 46(b), the e-invoice system's document number). [SeriesAt]
-// decides the series, [NewInSeries] prints the number.
+// (CGST Rule 46(b), the e-invoice system's document number). [FinancialYearAt]
+// and [PrefixFor] decide the series, [NewInSeries] prints the number.
 package invoicenumber
 
 import (
@@ -137,14 +137,6 @@ func PrefixFor(p commercepolicy.Policy, kind Kind) string {
 		return p.Doc.CreditNotePrefix
 	}
 	return commercepolicy.CancellationNotePrefix
-}
-
-// SeriesAt is the series a document of kind issued at the instant at belongs
-// to under the company's commerce policy p: the financial year of its business
-// day ([FinancialYearAt] at expiry.business_day_utc_offset_minutes) and the
-// kind's prefix ([PrefixFor]).
-func SeriesAt(p commercepolicy.Policy, kind Kind, at time.Time) Series {
-	return Series{Kind: kind, Prefix: PrefixFor(p, kind), FinancialYear: FinancialYearAt(at, p.Expiry.BusinessDayUTCOffsetMinutes)}
 }
 
 // Number is an immutable allocated invoice/credit-note/cancellation number,

@@ -179,7 +179,7 @@ func TestFinancialYear_Short(t *testing.T) {
 
 // S05 / Q3: the number is the company's prefix, the short financial year and a five-digit serial, at
 // most 16 characters (CGST Rule 46(b)); the series is the kind's in the year of the IST business day.
-func TestSeriesAt_ReadsThePrefixesAndTheBusinessDay(t *testing.T) {
+func TestSeries_ReadsThePrefixesAndTheBusinessDay(t *testing.T) {
 	t.Parallel()
 	p := commercepolicy.Default()
 	p.Doc.InvoicePrefix, p.Doc.CreditNotePrefix = "TAX1", "CR"
@@ -193,7 +193,8 @@ func TestSeriesAt_ReadsThePrefixesAndTheBusinessDay(t *testing.T) {
 		{invoicenumber.KindCancellationNote, "CN/27-28/00047"},
 	}
 	for _, c := range cases {
-		s := invoicenumber.SeriesAt(p, c.kind, at)
+		s := invoicenumber.Series{Kind: c.kind, Prefix: invoicenumber.PrefixFor(p, c.kind),
+			FinancialYear: invoicenumber.FinancialYearAt(at, p.Expiry.BusinessDayUTCOffsetMinutes)}
 		n, err := invoicenumber.NewInSeries(s, 47)
 		if err != nil {
 			t.Fatalf("NewInSeries(%+v): %v", s, err)

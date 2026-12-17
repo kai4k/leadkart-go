@@ -19,5 +19,5 @@ var _ companysettingscommand.NumberSeriesReader = NumberSeries{}
 
 // SeriesThisYear satisfies the company settings number-series port.
 func (b NumberSeries) SeriesThisYear(ctx context.Context, tenantID tenant.ID) (commercepolicy.IssuedSeries, error) {
-	return b.Query.SeriesThisYear(ctx, tenantID)
+	return b.Query.Handle(ctx, ordersquery.NumberSeriesQuery{TenantID: tenantID})
 }

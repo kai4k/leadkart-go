@@ -39,22 +39,17 @@ type NumberSeriesQuery struct {
 	TenantID tenant.ID
 }
 
-// Handle returns the series of the current financial year.
+// Handle reads the series of the financial year of the company's business day.
 func (h NumberSeriesHandler) Handle(ctx context.Context, q NumberSeriesQuery) (commercepolicy.IssuedSeries, error) {
-	return h.SeriesThisYear(ctx, q.TenantID)
-}
-
-// SeriesThisYear reads the series of the financial year of the company's business day.
-func (h NumberSeriesHandler) SeriesThisYear(ctx context.Context, tenantID tenant.ID) (commercepolicy.IssuedSeries, error) {
-	if tenantID == "" {
+	if q.TenantID == "" {
 		return commercepolicy.IssuedSeries{}, errors.New("number series: tenant id required")
 	}
-	policy, err := h.policy.ReadPolicy(ctx, tenantID)
+	policy, err := h.policy.ReadPolicy(ctx, q.TenantID)
 	if err != nil {
 		return commercepolicy.IssuedSeries{}, fmt.Errorf("number series: %w", err)
 	}
 	fy := invoicenumber.FinancialYearAt(h.now(), policy.Policy.Expiry.BusinessDayUTCOffsetMinutes)
-	issued, err := h.issued.IssuedInYear(ctx, tenantID, fy)
+	issued, err := h.issued.IssuedInYear(ctx, q.TenantID, fy)
 	if err != nil {
 		return commercepolicy.IssuedSeries{}, fmt.Errorf("number series: %w", err)
 	}

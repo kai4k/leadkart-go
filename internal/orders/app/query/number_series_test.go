@@ -39,10 +39,10 @@ func TestNumberSeries_ReadsTheFinancialYearOfTheBusinessDay(t *testing.T) {
 	require.Equal(t, want, got)
 	require.Equal(t, invoicenumber.FinancialYear("2027-28"), asked)
 
-	_, err = h.SeriesThisYear(t.Context(), "")
+	_, err = h.Handle(t.Context(), query.NumberSeriesQuery{})
 	require.Error(t, err)
 
 	boom := errors.New("replica down")
-	_, err = query.NewNumberSeriesHandler(fakeIssued{asked: &asked}, failingPolicy{err: boom}, at).SeriesThisYear(t.Context(), "t-1")
+	_, err = query.NewNumberSeriesHandler(fakeIssued{asked: &asked}, failingPolicy{err: boom}, at).Handle(t.Context(), query.NumberSeriesQuery{TenantID: "t-1"})
 	require.ErrorIs(t, err, boom)
 }
