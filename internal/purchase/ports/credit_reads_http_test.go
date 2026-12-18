@@ -48,8 +48,8 @@ func (c creditReads) SupplierCredits(context.Context, tenant.ID, string) ([]quer
 // paymentRows answers the payment list.
 type paymentRows []query.PaymentRow
 
-func (p paymentRows) ListPage(context.Context, tenant.ID, query.PaymentFilter, listquery.Sort, pagination.Cursor, int) ([]query.PaymentRow, error) {
-	return p, nil
+func (p paymentRows) ListPage(context.Context, tenant.ID, query.PaymentFilter, listquery.Sort, pagination.Cursor, int) (query.PaymentScan, error) {
+	return query.PaymentScan{Rows: p}, nil
 }
 
 func (paymentRows) SupplierIDsByName(context.Context, tenant.ID, string, int) ([]string, error) {
@@ -232,10 +232,10 @@ type capturingPayments struct {
 	got    *int
 }
 
-func (c capturingPayments) ListPage(_ context.Context, _ tenant.ID, f query.PaymentFilter, s listquery.Sort, _ pagination.Cursor, _ int) ([]query.PaymentRow, error) {
+func (c capturingPayments) ListPage(_ context.Context, _ tenant.ID, f query.PaymentFilter, s listquery.Sort, _ pagination.Cursor, _ int) (query.PaymentScan, error) {
 	*c.filter, *c.sort = f, s
 	*c.got++
-	return nil, nil
+	return query.PaymentScan{}, nil
 }
 
 func (c capturingPayments) SupplierIDsByName(context.Context, tenant.ID, string, int) ([]string, error) {
@@ -299,7 +299,7 @@ func TestPurchaseHTTP_PaymentListParsesItsQuery(t *testing.T) {
 	require.Zero(t, reads, "a refused query reads nothing")
 }
 
-// tooBroadPayments names more suppliers than a list may filter by, or refuses on its own keys.
+// tooBroadPayments names more suppliers than a list may filter by.
 type tooBroadPayments struct{ manySuppliers bool }
 
 func (c tooBroadPayments) SupplierIDsByName(_ context.Context, _ tenant.ID, _ string, limit int) ([]string, error) {
@@ -313,15 +313,15 @@ func (c tooBroadPayments) SupplierIDsByName(_ context.Context, _ tenant.ID, _ st
 	return out, nil
 }
 
-func (c tooBroadPayments) ListPage(context.Context, tenant.ID, query.PaymentFilter, listquery.Sort, pagination.Cursor, int) ([]query.PaymentRow, error) {
-	return nil, query.ErrSearchTooBroad
+func (c tooBroadPayments) ListPage(context.Context, tenant.ID, query.PaymentFilter, listquery.Sort, pagination.Cursor, int) (query.PaymentScan, error) {
+	return query.PaymentScan{}, nil
 }
 
-// A typed text that names too many suppliers, and one that starts too many payment numbers or references, are each a 400
-// search_too_broad, never a 500 and never a truncated list.
+// A typed text that names too many suppliers is a 400 search_too_broad, never a 500 and never a truncated list (a text that starts many numbers is
+// no refusal: the walk answers a short page with more to come).
 func TestPurchaseHTTP_PaymentListRefusesASearchThatIsTooBroad(t *testing.T) {
 	t.Parallel()
-	for name, c := range map[string]tooBroadPayments{"suppliers": {manySuppliers: true}, "keys": {}} {
+	for name, c := range map[string]tooBroadPayments{"suppliers": {manySuppliers: true}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			a := app.Application{Now: func() time.Time { return creditNow }, Queries: app.Queries{ListPayments: query.NewListPaymentsHandler(c)}}

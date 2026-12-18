@@ -12,6 +12,7 @@ import (
 )
 
 const cashPaidToSupplierOn = `-- name: CashPaidToSupplierOn :one
+
 SELECT (coalesce(sum(amount_paise), 0))::bigint AS cash_paise
 FROM   purchase.supplier_payments
 WHERE  tenant_id = $1
@@ -27,93 +28,13 @@ type CashPaidToSupplierOnParams struct {
 	PaidOn     pgtype.Date
 }
 
+// END generated
 // Cash already paid to one supplier on a date (Income Tax Act s.40A(3): above 10,000 rupees a day draws a warning); a cancelled payment's cash does not count.
 func (q *Queries) CashPaidToSupplierOn(ctx context.Context, arg CashPaidToSupplierOnParams) (int64, error) {
 	row := q.db.QueryRow(ctx, cashPaidToSupplierOn, arg.TenantID, arg.SupplierID, arg.PaidOn)
 	var cash_paise int64
 	err := row.Scan(&cash_paise)
 	return cash_paise, err
-}
-
-const countPaymentSearchKeys = `-- name: CountPaymentSearchKeys :one
-SELECT count(*)::int AS matches,
-       -- the key ranges are read only up to scan_cap rows (residuals apply outside): a range that fills it may hold more matches than were read,
-       -- so the count is not complete and the search is too broad whatever it kept
-       ((SELECT count(*) FROM (SELECT 1 FROM purchase.supplier_payments c WHERE c.tenant_id = $1
-                               AND c.number_key >= $2::text AND c.number_key < $2::text || chr(1114111)
-                               AND    (NOT $3::boolean OR c.number_key = $2::text)
-                               ORDER BY c.number_key LIMIT $4) c1) >= $4
-        OR (SELECT count(*) FROM (SELECT 1 FROM purchase.supplier_payments c WHERE c.tenant_id = $1
-                                  AND c.reference <> '' AND c.reference_key >= $5::text AND c.reference_key < $5::text || chr(1114111)
-                                  AND    (NOT $3::boolean OR c.reference_key = $5::text)
-                                  ORDER BY c.reference_key LIMIT $4) c2) >= $4)::boolean AS capped
-FROM (
-    (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
-     WHERE  i.tenant_id = $1
-     AND    i.number_key >= $2::text AND i.number_key < $2::text || chr(1114111)
-     AND    (NOT $3::boolean OR i.number_key = $2::text)
-     ORDER  BY i.number_key
-     LIMIT  $4) n
-     WHERE  TRUE
-     AND    ($6::uuid IS NULL OR n.supplier_id = $6)
-     AND    (cardinality($7::text[]) = 0 OR n.method = ANY($7::text[]))
-     AND    (cardinality($8::text[]) = 0 OR n.status = ANY($8::text[]))
-     AND    ($9::date IS NULL OR n.paid_on >= $9::date)
-     AND    ($10::date IS NULL OR n.paid_on <= $10::date)
-     LIMIT  $11)
-    UNION ALL
-    (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
-     WHERE  i.tenant_id = $1
-     AND    i.reference <> '' AND i.reference_key >= $5::text AND i.reference_key < $5::text || chr(1114111)
-     AND    (NOT $3::boolean OR i.reference_key = $5::text)
-     ORDER  BY i.reference_key
-     LIMIT  $4) f
-     WHERE  NOT (f.number_key >= $2::text AND f.number_key < $2::text || chr(1114111))
-     AND    ($6::uuid IS NULL OR f.supplier_id = $6)
-     AND    (cardinality($7::text[]) = 0 OR f.method = ANY($7::text[]))
-     AND    (cardinality($8::text[]) = 0 OR f.status = ANY($8::text[]))
-     AND    ($9::date IS NULL OR f.paid_on >= $9::date)
-     AND    ($10::date IS NULL OR f.paid_on <= $10::date)
-     LIMIT  $11)) k
-`
-
-type CountPaymentSearchKeysParams struct {
-	TenantID        pgtype.UUID
-	NumberPrefix    string
-	ExactOnly       bool
-	ScanCap         int32
-	ReferencePrefix string
-	SupplierID      pgtype.UUID
-	Methods         []string
-	Statuses        []string
-	PaidFrom        pgtype.Date
-	PaidTo          pgtype.Date
-	ProbeLimit      int32
-}
-
-type CountPaymentSearchKeysRow struct {
-	Matches int32
-	Capped  bool
-}
-
-// How many payments a typed text matches by their number or their reference, among the ones the read asks for (its supplier, status, method and date filters), counting at most probe_limit of each (the reader asks for one more than the most a search may read, key_limit): the list refuses a text that matches more (search_too_broad), so ListSupplierPaymentsMatching never reads a truncated set.
-func (q *Queries) CountPaymentSearchKeys(ctx context.Context, arg CountPaymentSearchKeysParams) (CountPaymentSearchKeysRow, error) {
-	row := q.db.QueryRow(ctx, countPaymentSearchKeys,
-		arg.TenantID,
-		arg.NumberPrefix,
-		arg.ExactOnly,
-		arg.ScanCap,
-		arg.ReferencePrefix,
-		arg.SupplierID,
-		arg.Methods,
-		arg.Statuses,
-		arg.PaidFrom,
-		arg.PaidTo,
-		arg.ProbeLimit,
-	)
-	var i CountPaymentSearchKeysRow
-	err := row.Scan(&i.Matches, &i.Capped)
-	return i, err
 }
 
 const getDebitNoteByID = `-- name: GetDebitNoteByID :one
@@ -699,33 +620,20 @@ func (q *Queries) ListSupplierCredits(ctx context.Context, arg ListSupplierCredi
 	return items, nil
 }
 
-const listSupplierPaymentsByAmountAsc = `-- name: ListSupplierPaymentsByAmountAsc :many
+const listSupplierPaymentsByIDs = `-- name: ListSupplierPaymentsByIDs :many
 SELECT p.id, p.number_seq, p.supplier_id,
        (SELECT s.name FROM purchase.suppliers s WHERE s.id = p.supplier_id)::text AS supplier_name,
        p.amount_paise, p.method, p.reference, p.paid_on, p.on_account_paise, p.created_at, p.cancelled_at
 FROM   purchase.supplier_payments p
-WHERE  p.tenant_id = $1
-AND    (cardinality($2::text[]) = 0 OR p.method = ANY($2::text[]))
-AND    (cardinality($3::text[]) = 0 OR p.status = ANY($3::text[]))
-AND    ($4::date IS NULL OR p.paid_on >= $4::date)
-AND    ($5::date IS NULL OR p.paid_on <= $5::date)
-AND    (p.amount_paise, p.id) > ($6::bigint, $7::uuid)
-ORDER  BY p.amount_paise, p.id
-LIMIT  $8
+WHERE  p.tenant_id = $1 AND p.id = ANY($2::uuid[])
 `
 
-type ListSupplierPaymentsByAmountAscParams struct {
-	TenantID  pgtype.UUID
-	Methods   []string
-	Statuses  []string
-	PaidFrom  pgtype.Date
-	PaidTo    pgtype.Date
-	CursorNum int64
-	CursorID  pgtype.UUID
-	RowLimit  int32
+type ListSupplierPaymentsByIDsParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
 }
 
-type ListSupplierPaymentsByAmountAscRow struct {
+type ListSupplierPaymentsByIDsRow struct {
 	ID             pgtype.UUID
 	NumberSeq      int64
 	SupplierID     pgtype.UUID
@@ -739,1455 +647,16 @@ type ListSupplierPaymentsByAmountAscRow struct {
 	CancelledAt    pgtype.Timestamptz
 }
 
-// The supplier payments list (GET /purchase/payments) sorted by the payment's amount (ADR 0089, list sort and filter), smallest first: keyset on (amount_paise, id) ASC,
-// the first page included (a bound above or below every row, never a NULL arm). One statement per sort and direction, each
-// served by its own index (idx_purchase_payments_tenant_amount). Filters are off at their neutral value and every arm folds under a custom plan (the reader
-// plans custom): no statuses or methods = every one; a NULL paid_from or paid_to = open end;
-// a supplier's, a typed text's are the statements beside this one (ListSupplierPaymentsOfSuppliers, ListSupplierPaymentsMatching: a seek walk per supplier, no Sort of a multi-page set). status is the stored derived status, one of cancelled | applied |
-// unapplied | partly_applied. A cancelled payment stays listed with its cancelled_at (kept with its number, its money no
-// longer counted). The supplier's name is a scalar subquery, one probe of the suppliers' key per page row (a join would let the planner start from the suppliers). EXPLAIN-gated per sort and filter shape (payments_list_explain_integration_test.go).
-func (q *Queries) ListSupplierPaymentsByAmountAsc(ctx context.Context, arg ListSupplierPaymentsByAmountAscParams) ([]ListSupplierPaymentsByAmountAscRow, error) {
-	rows, err := q.db.Query(ctx, listSupplierPaymentsByAmountAsc,
-		arg.TenantID,
-		arg.Methods,
-		arg.Statuses,
-		arg.PaidFrom,
-		arg.PaidTo,
-		arg.CursorNum,
-		arg.CursorID,
-		arg.RowLimit,
-	)
+// The rows of the page a walk of the supplier payments list answered (WalkSupplierPayments*): read by id, in the ids' order (the caller keeps it). The supplier's name is a probe of the suppliers' key per row.
+func (q *Queries) ListSupplierPaymentsByIDs(ctx context.Context, arg ListSupplierPaymentsByIDsParams) ([]ListSupplierPaymentsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listSupplierPaymentsByIDs, arg.TenantID, arg.Ids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListSupplierPaymentsByAmountAscRow
+	var items []ListSupplierPaymentsByIDsRow
 	for rows.Next() {
-		var i ListSupplierPaymentsByAmountAscRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.SupplierID,
-			&i.SupplierName,
-			&i.AmountPaise,
-			&i.Method,
-			&i.Reference,
-			&i.PaidOn,
-			&i.OnAccountPaise,
-			&i.CreatedAt,
-			&i.CancelledAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSupplierPaymentsByAmountDesc = `-- name: ListSupplierPaymentsByAmountDesc :many
-SELECT p.id, p.number_seq, p.supplier_id,
-       (SELECT s.name FROM purchase.suppliers s WHERE s.id = p.supplier_id)::text AS supplier_name,
-       p.amount_paise, p.method, p.reference, p.paid_on, p.on_account_paise, p.created_at, p.cancelled_at
-FROM   purchase.supplier_payments p
-WHERE  p.tenant_id = $1
-AND    (cardinality($2::text[]) = 0 OR p.method = ANY($2::text[]))
-AND    (cardinality($3::text[]) = 0 OR p.status = ANY($3::text[]))
-AND    ($4::date IS NULL OR p.paid_on >= $4::date)
-AND    ($5::date IS NULL OR p.paid_on <= $5::date)
-AND    (p.amount_paise, p.id) < ($6::bigint, $7::uuid)
-ORDER  BY p.amount_paise DESC, p.id DESC
-LIMIT  $8
-`
-
-type ListSupplierPaymentsByAmountDescParams struct {
-	TenantID  pgtype.UUID
-	Methods   []string
-	Statuses  []string
-	PaidFrom  pgtype.Date
-	PaidTo    pgtype.Date
-	CursorNum int64
-	CursorID  pgtype.UUID
-	RowLimit  int32
-}
-
-type ListSupplierPaymentsByAmountDescRow struct {
-	ID             pgtype.UUID
-	NumberSeq      int64
-	SupplierID     pgtype.UUID
-	SupplierName   string
-	AmountPaise    int64
-	Method         string
-	Reference      string
-	PaidOn         pgtype.Date
-	OnAccountPaise int64
-	CreatedAt      pgtype.Timestamptz
-	CancelledAt    pgtype.Timestamptz
-}
-
-// The supplier payments list (GET /purchase/payments) sorted by the payment's amount (ADR 0089, list sort and filter), largest first: keyset on (amount_paise, id) DESC,
-// the first page included (a bound above or below every row, never a NULL arm). One statement per sort and direction, each
-// served by its own index (idx_purchase_payments_tenant_amount). Filters are off at their neutral value and every arm folds under a custom plan (the reader
-// plans custom): no statuses or methods = every one; a NULL paid_from or paid_to = open end;
-// a supplier's, a typed text's are the statements beside this one (ListSupplierPaymentsOfSuppliers, ListSupplierPaymentsMatching: a seek walk per supplier, no Sort of a multi-page set). status is the stored derived status, one of cancelled | applied |
-// unapplied | partly_applied. A cancelled payment stays listed with its cancelled_at (kept with its number, its money no
-// longer counted). The supplier's name is a scalar subquery, one probe of the suppliers' key per page row (a join would let the planner start from the suppliers). EXPLAIN-gated per sort and filter shape (payments_list_explain_integration_test.go).
-func (q *Queries) ListSupplierPaymentsByAmountDesc(ctx context.Context, arg ListSupplierPaymentsByAmountDescParams) ([]ListSupplierPaymentsByAmountDescRow, error) {
-	rows, err := q.db.Query(ctx, listSupplierPaymentsByAmountDesc,
-		arg.TenantID,
-		arg.Methods,
-		arg.Statuses,
-		arg.PaidFrom,
-		arg.PaidTo,
-		arg.CursorNum,
-		arg.CursorID,
-		arg.RowLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSupplierPaymentsByAmountDescRow
-	for rows.Next() {
-		var i ListSupplierPaymentsByAmountDescRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.SupplierID,
-			&i.SupplierName,
-			&i.AmountPaise,
-			&i.Method,
-			&i.Reference,
-			&i.PaidOn,
-			&i.OnAccountPaise,
-			&i.CreatedAt,
-			&i.CancelledAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSupplierPaymentsByDateAsc = `-- name: ListSupplierPaymentsByDateAsc :many
-SELECT p.id, p.number_seq, p.supplier_id,
-       (SELECT s.name FROM purchase.suppliers s WHERE s.id = p.supplier_id)::text AS supplier_name,
-       p.amount_paise, p.method, p.reference, p.paid_on, p.on_account_paise, p.created_at, p.cancelled_at
-FROM   purchase.supplier_payments p
-WHERE  p.tenant_id = $1
-AND    (cardinality($2::text[]) = 0 OR p.method = ANY($2::text[]))
-AND    (cardinality($3::text[]) = 0 OR p.status = ANY($3::text[]))
-AND    ($4::date IS NULL OR p.paid_on >= $4::date)
-AND    ($5::date IS NULL OR p.paid_on <= $5::date)
-AND    (p.paid_on, p.id) > ($6::date, $7::uuid)
-ORDER  BY p.paid_on, p.id
-LIMIT  $8
-`
-
-type ListSupplierPaymentsByDateAscParams struct {
-	TenantID   pgtype.UUID
-	Methods    []string
-	Statuses   []string
-	PaidFrom   pgtype.Date
-	PaidTo     pgtype.Date
-	CursorDate pgtype.Date
-	CursorID   pgtype.UUID
-	RowLimit   int32
-}
-
-type ListSupplierPaymentsByDateAscRow struct {
-	ID             pgtype.UUID
-	NumberSeq      int64
-	SupplierID     pgtype.UUID
-	SupplierName   string
-	AmountPaise    int64
-	Method         string
-	Reference      string
-	PaidOn         pgtype.Date
-	OnAccountPaise int64
-	CreatedAt      pgtype.Timestamptz
-	CancelledAt    pgtype.Timestamptz
-}
-
-// The supplier payments list (GET /purchase/payments) sorted by the payment's date (ADR 0089, list sort and filter), oldest first: keyset on (paid_on, id) ASC,
-// the first page included (a bound above or below every row, never a NULL arm). One statement per sort and direction, each
-// served by its own index (idx_purchase_payments_tenant_paid_on). Filters are off at their neutral value and every arm folds under a custom plan (the reader
-// plans custom): no statuses or methods = every one; a NULL paid_from or paid_to = open end;
-// a supplier's, a typed text's are the statements beside this one (ListSupplierPaymentsOfSuppliers, ListSupplierPaymentsMatching: a seek walk per supplier, no Sort of a multi-page set). status is the stored derived status, one of cancelled | applied |
-// unapplied | partly_applied. A cancelled payment stays listed with its cancelled_at (kept with its number, its money no
-// longer counted). The supplier's name is a scalar subquery, one probe of the suppliers' key per page row (a join would let the planner start from the suppliers). EXPLAIN-gated per sort and filter shape (payments_list_explain_integration_test.go).
-func (q *Queries) ListSupplierPaymentsByDateAsc(ctx context.Context, arg ListSupplierPaymentsByDateAscParams) ([]ListSupplierPaymentsByDateAscRow, error) {
-	rows, err := q.db.Query(ctx, listSupplierPaymentsByDateAsc,
-		arg.TenantID,
-		arg.Methods,
-		arg.Statuses,
-		arg.PaidFrom,
-		arg.PaidTo,
-		arg.CursorDate,
-		arg.CursorID,
-		arg.RowLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSupplierPaymentsByDateAscRow
-	for rows.Next() {
-		var i ListSupplierPaymentsByDateAscRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.SupplierID,
-			&i.SupplierName,
-			&i.AmountPaise,
-			&i.Method,
-			&i.Reference,
-			&i.PaidOn,
-			&i.OnAccountPaise,
-			&i.CreatedAt,
-			&i.CancelledAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSupplierPaymentsByDateDesc = `-- name: ListSupplierPaymentsByDateDesc :many
-SELECT p.id, p.number_seq, p.supplier_id,
-       (SELECT s.name FROM purchase.suppliers s WHERE s.id = p.supplier_id)::text AS supplier_name,
-       p.amount_paise, p.method, p.reference, p.paid_on, p.on_account_paise, p.created_at, p.cancelled_at
-FROM   purchase.supplier_payments p
-WHERE  p.tenant_id = $1
-AND    (cardinality($2::text[]) = 0 OR p.method = ANY($2::text[]))
-AND    (cardinality($3::text[]) = 0 OR p.status = ANY($3::text[]))
-AND    ($4::date IS NULL OR p.paid_on >= $4::date)
-AND    ($5::date IS NULL OR p.paid_on <= $5::date)
-AND    (p.paid_on, p.id) < ($6::date, $7::uuid)
-ORDER  BY p.paid_on DESC, p.id DESC
-LIMIT  $8
-`
-
-type ListSupplierPaymentsByDateDescParams struct {
-	TenantID   pgtype.UUID
-	Methods    []string
-	Statuses   []string
-	PaidFrom   pgtype.Date
-	PaidTo     pgtype.Date
-	CursorDate pgtype.Date
-	CursorID   pgtype.UUID
-	RowLimit   int32
-}
-
-type ListSupplierPaymentsByDateDescRow struct {
-	ID             pgtype.UUID
-	NumberSeq      int64
-	SupplierID     pgtype.UUID
-	SupplierName   string
-	AmountPaise    int64
-	Method         string
-	Reference      string
-	PaidOn         pgtype.Date
-	OnAccountPaise int64
-	CreatedAt      pgtype.Timestamptz
-	CancelledAt    pgtype.Timestamptz
-}
-
-// The supplier payments list (GET /purchase/payments) sorted by the payment's date (ADR 0089, list sort and filter), newest first: keyset on (paid_on, id) DESC,
-// the first page included (a bound above or below every row, never a NULL arm). One statement per sort and direction, each
-// served by its own index (idx_purchase_payments_tenant_paid_on). Filters are off at their neutral value and every arm folds under a custom plan (the reader
-// plans custom): no statuses or methods = every one; a NULL paid_from or paid_to = open end;
-// a supplier's, a typed text's are the statements beside this one (ListSupplierPaymentsOfSuppliers, ListSupplierPaymentsMatching: a seek walk per supplier, no Sort of a multi-page set). status is the stored derived status, one of cancelled | applied |
-// unapplied | partly_applied. A cancelled payment stays listed with its cancelled_at (kept with its number, its money no
-// longer counted). The supplier's name is a scalar subquery, one probe of the suppliers' key per page row (a join would let the planner start from the suppliers). EXPLAIN-gated per sort and filter shape (payments_list_explain_integration_test.go).
-func (q *Queries) ListSupplierPaymentsByDateDesc(ctx context.Context, arg ListSupplierPaymentsByDateDescParams) ([]ListSupplierPaymentsByDateDescRow, error) {
-	rows, err := q.db.Query(ctx, listSupplierPaymentsByDateDesc,
-		arg.TenantID,
-		arg.Methods,
-		arg.Statuses,
-		arg.PaidFrom,
-		arg.PaidTo,
-		arg.CursorDate,
-		arg.CursorID,
-		arg.RowLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSupplierPaymentsByDateDescRow
-	for rows.Next() {
-		var i ListSupplierPaymentsByDateDescRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.SupplierID,
-			&i.SupplierName,
-			&i.AmountPaise,
-			&i.Method,
-			&i.Reference,
-			&i.PaidOn,
-			&i.OnAccountPaise,
-			&i.CreatedAt,
-			&i.CancelledAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSupplierPaymentsMatchingByAmountAsc = `-- name: ListSupplierPaymentsMatchingByAmountAsc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.amount_paise, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest($3::uuid[]) AS party) f
-    CROSS  JOIN (SELECT $4::bigint AS amount_paise, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.supplier_id AS party
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $2
-             AND    y.supplier_id = f.party
-             AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
-             AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
-             AND    ($8::uuid IS NULL OR y.supplier_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.paid_on >= $11::date)
-             AND    ($12::date IS NULL OR y.paid_on <= $12::date)
-             AND    (y.amount_paise, y.id) > (c.amount_paise, c.id)
-             ORDER  BY y.amount_paise ASC, y.id ASC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.amount_paise, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.supplier_id AS party
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $2
-             AND    y.supplier_id = w.party
-             AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
-             AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
-             AND    ($8::uuid IS NULL OR y.supplier_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.paid_on >= $11::date)
-             AND    ($12::date IS NULL OR y.paid_on <= $12::date)
-             AND    (y.amount_paise, y.id) > (w.amount_paise, w.id)
-             ORDER  BY y.amount_paise ASC, y.id ASC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-)
-,
-keyed AS (
-    SELECT h.id, h.amount_paise
-    FROM   (
-             (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
-              WHERE  i.tenant_id = $2
-              AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
-              AND    (NOT $13::boolean OR i.number_key = $6::text)
-              ORDER  BY i.number_key
-              LIMIT  $14) n
-              WHERE  TRUE
-              AND    ($8::uuid IS NULL OR n.supplier_id = $8)
-              AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
-              AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
-              AND    ($11::date IS NULL OR n.paid_on >= $11::date)
-              AND    ($12::date IS NULL OR n.paid_on <= $12::date)
-              LIMIT  $15)
-             UNION ALL
-             (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
-              WHERE  i.tenant_id = $2
-              AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
-              AND    (NOT $13::boolean OR i.reference_key = $7::text)
-              ORDER  BY i.reference_key
-              LIMIT  $14) f
-              WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
-              AND    ($8::uuid IS NULL OR f.supplier_id = $8)
-              AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
-              AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
-              AND    ($11::date IS NULL OR f.paid_on >= $11::date)
-              AND    ($12::date IS NULL OR f.paid_on <= $12::date)
-              LIMIT  $15)) k
-    CROSS  JOIN LATERAL (
-             SELECT r.id, r.amount_paise
-             FROM   purchase.supplier_payments r
-             WHERE  r.tenant_id = $2 AND r.id = k.id
-             AND    ($8::uuid IS NULL OR r.supplier_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR r.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR r.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR r.paid_on >= $11::date)
-             AND    ($12::date IS NULL OR r.paid_on <= $12::date)
-             AND    (r.amount_paise, r.id) > ($4::bigint, $5::uuid)
-             LIMIT  1) h
-)
-SELECT t.id, t.number_seq, t.supplier_id,
-       (SELECT s.name FROM purchase.suppliers s WHERE s.id = t.supplier_id)::text AS supplier_name,
-       t.amount_paise, t.method, t.reference, t.paid_on, t.on_account_paise, t.created_at, t.cancelled_at
-FROM   (SELECT m.id, m.amount_paise FROM (SELECT w.id, w.amount_paise FROM walk w UNION ALL SELECT kd.id, kd.amount_paise FROM keyed kd) m ORDER BY m.amount_paise ASC, m.id ASC LIMIT $1::integer) p
-JOIN   purchase.supplier_payments t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.amount_paise ASC, p.id ASC
-`
-
-type ListSupplierPaymentsMatchingByAmountAscParams struct {
-	RowLimit          int32
-	TenantID          pgtype.UUID
-	SearchSupplierIds []pgtype.UUID
-	CursorNum         int64
-	CursorID          pgtype.UUID
-	NumberPrefix      string
-	ReferencePrefix   string
-	SupplierID        pgtype.UUID
-	Methods           []string
-	Statuses          []string
-	PaidFrom          pgtype.Date
-	PaidTo            pgtype.Date
-	ExactOnly         bool
-	ScanCap           int32
-	KeyLimit          int32
-}
-
-type ListSupplierPaymentsMatchingByAmountAscRow struct {
-	ID             pgtype.UUID
-	NumberSeq      int64
-	SupplierID     pgtype.UUID
-	SupplierName   string
-	AmountPaise    int64
-	Method         string
-	Reference      string
-	PaidOn         pgtype.Date
-	OnAccountPaise int64
-	CreatedAt      pgtype.Timestamptz
-	CancelledAt    pgtype.Timestamptz
-}
-
-// The supplier payments list sorted by the payment's amount, smallest first, of the payments a typed text matches: those whose number or reference starts with it (read through their key
-// indexes, at most key_limit of each: the reader counts them first and refuses a text that matches more, search_too_broad, so this read never sees a truncated set),
-// and those of the suppliers whose name starts with it (search_supplier_ids, the walk of ListSupplierPaymentsOfSuppliersByAmountAsc, the payments already read by key left out).
-// The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller asked for), and are residual of the walks. EXPLAIN-gated.
-func (q *Queries) ListSupplierPaymentsMatchingByAmountAsc(ctx context.Context, arg ListSupplierPaymentsMatchingByAmountAscParams) ([]ListSupplierPaymentsMatchingByAmountAscRow, error) {
-	rows, err := q.db.Query(ctx, listSupplierPaymentsMatchingByAmountAsc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.SearchSupplierIds,
-		arg.CursorNum,
-		arg.CursorID,
-		arg.NumberPrefix,
-		arg.ReferencePrefix,
-		arg.SupplierID,
-		arg.Methods,
-		arg.Statuses,
-		arg.PaidFrom,
-		arg.PaidTo,
-		arg.ExactOnly,
-		arg.ScanCap,
-		arg.KeyLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSupplierPaymentsMatchingByAmountAscRow
-	for rows.Next() {
-		var i ListSupplierPaymentsMatchingByAmountAscRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.SupplierID,
-			&i.SupplierName,
-			&i.AmountPaise,
-			&i.Method,
-			&i.Reference,
-			&i.PaidOn,
-			&i.OnAccountPaise,
-			&i.CreatedAt,
-			&i.CancelledAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSupplierPaymentsMatchingByAmountDesc = `-- name: ListSupplierPaymentsMatchingByAmountDesc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.amount_paise, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest($3::uuid[]) AS party) f
-    CROSS  JOIN (SELECT $4::bigint AS amount_paise, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.supplier_id AS party
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $2
-             AND    y.supplier_id = f.party
-             AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
-             AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
-             AND    ($8::uuid IS NULL OR y.supplier_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.paid_on >= $11::date)
-             AND    ($12::date IS NULL OR y.paid_on <= $12::date)
-             AND    (y.amount_paise, y.id) < (c.amount_paise, c.id)
-             ORDER  BY y.amount_paise DESC, y.id DESC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.amount_paise, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.supplier_id AS party
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $2
-             AND    y.supplier_id = w.party
-             AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
-             AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
-             AND    ($8::uuid IS NULL OR y.supplier_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.paid_on >= $11::date)
-             AND    ($12::date IS NULL OR y.paid_on <= $12::date)
-             AND    (y.amount_paise, y.id) < (w.amount_paise, w.id)
-             ORDER  BY y.amount_paise DESC, y.id DESC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-)
-,
-keyed AS (
-    SELECT h.id, h.amount_paise
-    FROM   (
-             (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
-              WHERE  i.tenant_id = $2
-              AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
-              AND    (NOT $13::boolean OR i.number_key = $6::text)
-              ORDER  BY i.number_key
-              LIMIT  $14) n
-              WHERE  TRUE
-              AND    ($8::uuid IS NULL OR n.supplier_id = $8)
-              AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
-              AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
-              AND    ($11::date IS NULL OR n.paid_on >= $11::date)
-              AND    ($12::date IS NULL OR n.paid_on <= $12::date)
-              LIMIT  $15)
-             UNION ALL
-             (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
-              WHERE  i.tenant_id = $2
-              AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
-              AND    (NOT $13::boolean OR i.reference_key = $7::text)
-              ORDER  BY i.reference_key
-              LIMIT  $14) f
-              WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
-              AND    ($8::uuid IS NULL OR f.supplier_id = $8)
-              AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
-              AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
-              AND    ($11::date IS NULL OR f.paid_on >= $11::date)
-              AND    ($12::date IS NULL OR f.paid_on <= $12::date)
-              LIMIT  $15)) k
-    CROSS  JOIN LATERAL (
-             SELECT r.id, r.amount_paise
-             FROM   purchase.supplier_payments r
-             WHERE  r.tenant_id = $2 AND r.id = k.id
-             AND    ($8::uuid IS NULL OR r.supplier_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR r.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR r.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR r.paid_on >= $11::date)
-             AND    ($12::date IS NULL OR r.paid_on <= $12::date)
-             AND    (r.amount_paise, r.id) < ($4::bigint, $5::uuid)
-             LIMIT  1) h
-)
-SELECT t.id, t.number_seq, t.supplier_id,
-       (SELECT s.name FROM purchase.suppliers s WHERE s.id = t.supplier_id)::text AS supplier_name,
-       t.amount_paise, t.method, t.reference, t.paid_on, t.on_account_paise, t.created_at, t.cancelled_at
-FROM   (SELECT m.id, m.amount_paise FROM (SELECT w.id, w.amount_paise FROM walk w UNION ALL SELECT kd.id, kd.amount_paise FROM keyed kd) m ORDER BY m.amount_paise DESC, m.id DESC LIMIT $1::integer) p
-JOIN   purchase.supplier_payments t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.amount_paise DESC, p.id DESC
-`
-
-type ListSupplierPaymentsMatchingByAmountDescParams struct {
-	RowLimit          int32
-	TenantID          pgtype.UUID
-	SearchSupplierIds []pgtype.UUID
-	CursorNum         int64
-	CursorID          pgtype.UUID
-	NumberPrefix      string
-	ReferencePrefix   string
-	SupplierID        pgtype.UUID
-	Methods           []string
-	Statuses          []string
-	PaidFrom          pgtype.Date
-	PaidTo            pgtype.Date
-	ExactOnly         bool
-	ScanCap           int32
-	KeyLimit          int32
-}
-
-type ListSupplierPaymentsMatchingByAmountDescRow struct {
-	ID             pgtype.UUID
-	NumberSeq      int64
-	SupplierID     pgtype.UUID
-	SupplierName   string
-	AmountPaise    int64
-	Method         string
-	Reference      string
-	PaidOn         pgtype.Date
-	OnAccountPaise int64
-	CreatedAt      pgtype.Timestamptz
-	CancelledAt    pgtype.Timestamptz
-}
-
-// The supplier payments list sorted by the payment's amount, largest first, of the payments a typed text matches: those whose number or reference starts with it (read through their key
-// indexes, at most key_limit of each: the reader counts them first and refuses a text that matches more, search_too_broad, so this read never sees a truncated set),
-// and those of the suppliers whose name starts with it (search_supplier_ids, the walk of ListSupplierPaymentsOfSuppliersByAmountDesc, the payments already read by key left out).
-// The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller asked for), and are residual of the walks. EXPLAIN-gated.
-func (q *Queries) ListSupplierPaymentsMatchingByAmountDesc(ctx context.Context, arg ListSupplierPaymentsMatchingByAmountDescParams) ([]ListSupplierPaymentsMatchingByAmountDescRow, error) {
-	rows, err := q.db.Query(ctx, listSupplierPaymentsMatchingByAmountDesc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.SearchSupplierIds,
-		arg.CursorNum,
-		arg.CursorID,
-		arg.NumberPrefix,
-		arg.ReferencePrefix,
-		arg.SupplierID,
-		arg.Methods,
-		arg.Statuses,
-		arg.PaidFrom,
-		arg.PaidTo,
-		arg.ExactOnly,
-		arg.ScanCap,
-		arg.KeyLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSupplierPaymentsMatchingByAmountDescRow
-	for rows.Next() {
-		var i ListSupplierPaymentsMatchingByAmountDescRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.SupplierID,
-			&i.SupplierName,
-			&i.AmountPaise,
-			&i.Method,
-			&i.Reference,
-			&i.PaidOn,
-			&i.OnAccountPaise,
-			&i.CreatedAt,
-			&i.CancelledAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSupplierPaymentsMatchingByDateAsc = `-- name: ListSupplierPaymentsMatchingByDateAsc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.paid_on, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest($3::uuid[]) AS party) f
-    CROSS  JOIN (SELECT $4::date AS paid_on, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.paid_on, y.supplier_id AS party
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $2
-             AND    y.supplier_id = f.party
-             AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
-             AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
-             AND    ($8::uuid IS NULL OR y.supplier_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.paid_on >= $11::date)
-             AND    ($12::date IS NULL OR y.paid_on <= $12::date)
-             AND    (y.paid_on, y.id) > (c.paid_on, c.id)
-             ORDER  BY y.paid_on ASC, y.id ASC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.paid_on, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.paid_on, y.supplier_id AS party
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $2
-             AND    y.supplier_id = w.party
-             AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
-             AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
-             AND    ($8::uuid IS NULL OR y.supplier_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.paid_on >= $11::date)
-             AND    ($12::date IS NULL OR y.paid_on <= $12::date)
-             AND    (y.paid_on, y.id) > (w.paid_on, w.id)
-             ORDER  BY y.paid_on ASC, y.id ASC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-)
-,
-keyed AS (
-    SELECT h.id, h.paid_on
-    FROM   (
-             (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
-              WHERE  i.tenant_id = $2
-              AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
-              AND    (NOT $13::boolean OR i.number_key = $6::text)
-              ORDER  BY i.number_key
-              LIMIT  $14) n
-              WHERE  TRUE
-              AND    ($8::uuid IS NULL OR n.supplier_id = $8)
-              AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
-              AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
-              AND    ($11::date IS NULL OR n.paid_on >= $11::date)
-              AND    ($12::date IS NULL OR n.paid_on <= $12::date)
-              LIMIT  $15)
-             UNION ALL
-             (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
-              WHERE  i.tenant_id = $2
-              AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
-              AND    (NOT $13::boolean OR i.reference_key = $7::text)
-              ORDER  BY i.reference_key
-              LIMIT  $14) f
-              WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
-              AND    ($8::uuid IS NULL OR f.supplier_id = $8)
-              AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
-              AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
-              AND    ($11::date IS NULL OR f.paid_on >= $11::date)
-              AND    ($12::date IS NULL OR f.paid_on <= $12::date)
-              LIMIT  $15)) k
-    CROSS  JOIN LATERAL (
-             SELECT r.id, r.paid_on
-             FROM   purchase.supplier_payments r
-             WHERE  r.tenant_id = $2 AND r.id = k.id
-             AND    ($8::uuid IS NULL OR r.supplier_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR r.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR r.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR r.paid_on >= $11::date)
-             AND    ($12::date IS NULL OR r.paid_on <= $12::date)
-             AND    (r.paid_on, r.id) > ($4::date, $5::uuid)
-             LIMIT  1) h
-)
-SELECT t.id, t.number_seq, t.supplier_id,
-       (SELECT s.name FROM purchase.suppliers s WHERE s.id = t.supplier_id)::text AS supplier_name,
-       t.amount_paise, t.method, t.reference, t.paid_on, t.on_account_paise, t.created_at, t.cancelled_at
-FROM   (SELECT m.id, m.paid_on FROM (SELECT w.id, w.paid_on FROM walk w UNION ALL SELECT kd.id, kd.paid_on FROM keyed kd) m ORDER BY m.paid_on ASC, m.id ASC LIMIT $1::integer) p
-JOIN   purchase.supplier_payments t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.paid_on ASC, p.id ASC
-`
-
-type ListSupplierPaymentsMatchingByDateAscParams struct {
-	RowLimit          int32
-	TenantID          pgtype.UUID
-	SearchSupplierIds []pgtype.UUID
-	CursorDate        pgtype.Date
-	CursorID          pgtype.UUID
-	NumberPrefix      string
-	ReferencePrefix   string
-	SupplierID        pgtype.UUID
-	Methods           []string
-	Statuses          []string
-	PaidFrom          pgtype.Date
-	PaidTo            pgtype.Date
-	ExactOnly         bool
-	ScanCap           int32
-	KeyLimit          int32
-}
-
-type ListSupplierPaymentsMatchingByDateAscRow struct {
-	ID             pgtype.UUID
-	NumberSeq      int64
-	SupplierID     pgtype.UUID
-	SupplierName   string
-	AmountPaise    int64
-	Method         string
-	Reference      string
-	PaidOn         pgtype.Date
-	OnAccountPaise int64
-	CreatedAt      pgtype.Timestamptz
-	CancelledAt    pgtype.Timestamptz
-}
-
-// The supplier payments list sorted by the payment's date, oldest first, of the payments a typed text matches: those whose number or reference starts with it (read through their key
-// indexes, at most key_limit of each: the reader counts them first and refuses a text that matches more, search_too_broad, so this read never sees a truncated set),
-// and those of the suppliers whose name starts with it (search_supplier_ids, the walk of ListSupplierPaymentsOfSuppliersByDateAsc, the payments already read by key left out).
-// The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller asked for), and are residual of the walks. EXPLAIN-gated.
-func (q *Queries) ListSupplierPaymentsMatchingByDateAsc(ctx context.Context, arg ListSupplierPaymentsMatchingByDateAscParams) ([]ListSupplierPaymentsMatchingByDateAscRow, error) {
-	rows, err := q.db.Query(ctx, listSupplierPaymentsMatchingByDateAsc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.SearchSupplierIds,
-		arg.CursorDate,
-		arg.CursorID,
-		arg.NumberPrefix,
-		arg.ReferencePrefix,
-		arg.SupplierID,
-		arg.Methods,
-		arg.Statuses,
-		arg.PaidFrom,
-		arg.PaidTo,
-		arg.ExactOnly,
-		arg.ScanCap,
-		arg.KeyLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSupplierPaymentsMatchingByDateAscRow
-	for rows.Next() {
-		var i ListSupplierPaymentsMatchingByDateAscRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.SupplierID,
-			&i.SupplierName,
-			&i.AmountPaise,
-			&i.Method,
-			&i.Reference,
-			&i.PaidOn,
-			&i.OnAccountPaise,
-			&i.CreatedAt,
-			&i.CancelledAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSupplierPaymentsMatchingByDateDesc = `-- name: ListSupplierPaymentsMatchingByDateDesc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.paid_on, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest($3::uuid[]) AS party) f
-    CROSS  JOIN (SELECT $4::date AS paid_on, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.paid_on, y.supplier_id AS party
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $2
-             AND    y.supplier_id = f.party
-             AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
-             AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
-             AND    ($8::uuid IS NULL OR y.supplier_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.paid_on >= $11::date)
-             AND    ($12::date IS NULL OR y.paid_on <= $12::date)
-             AND    (y.paid_on, y.id) < (c.paid_on, c.id)
-             ORDER  BY y.paid_on DESC, y.id DESC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.paid_on, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.paid_on, y.supplier_id AS party
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $2
-             AND    y.supplier_id = w.party
-             AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
-             AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
-             AND    ($8::uuid IS NULL OR y.supplier_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.paid_on >= $11::date)
-             AND    ($12::date IS NULL OR y.paid_on <= $12::date)
-             AND    (y.paid_on, y.id) < (w.paid_on, w.id)
-             ORDER  BY y.paid_on DESC, y.id DESC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-)
-,
-keyed AS (
-    SELECT h.id, h.paid_on
-    FROM   (
-             (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
-              WHERE  i.tenant_id = $2
-              AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
-              AND    (NOT $13::boolean OR i.number_key = $6::text)
-              ORDER  BY i.number_key
-              LIMIT  $14) n
-              WHERE  TRUE
-              AND    ($8::uuid IS NULL OR n.supplier_id = $8)
-              AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
-              AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
-              AND    ($11::date IS NULL OR n.paid_on >= $11::date)
-              AND    ($12::date IS NULL OR n.paid_on <= $12::date)
-              LIMIT  $15)
-             UNION ALL
-             (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
-              WHERE  i.tenant_id = $2
-              AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
-              AND    (NOT $13::boolean OR i.reference_key = $7::text)
-              ORDER  BY i.reference_key
-              LIMIT  $14) f
-              WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
-              AND    ($8::uuid IS NULL OR f.supplier_id = $8)
-              AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
-              AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
-              AND    ($11::date IS NULL OR f.paid_on >= $11::date)
-              AND    ($12::date IS NULL OR f.paid_on <= $12::date)
-              LIMIT  $15)) k
-    CROSS  JOIN LATERAL (
-             SELECT r.id, r.paid_on
-             FROM   purchase.supplier_payments r
-             WHERE  r.tenant_id = $2 AND r.id = k.id
-             AND    ($8::uuid IS NULL OR r.supplier_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR r.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR r.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR r.paid_on >= $11::date)
-             AND    ($12::date IS NULL OR r.paid_on <= $12::date)
-             AND    (r.paid_on, r.id) < ($4::date, $5::uuid)
-             LIMIT  1) h
-)
-SELECT t.id, t.number_seq, t.supplier_id,
-       (SELECT s.name FROM purchase.suppliers s WHERE s.id = t.supplier_id)::text AS supplier_name,
-       t.amount_paise, t.method, t.reference, t.paid_on, t.on_account_paise, t.created_at, t.cancelled_at
-FROM   (SELECT m.id, m.paid_on FROM (SELECT w.id, w.paid_on FROM walk w UNION ALL SELECT kd.id, kd.paid_on FROM keyed kd) m ORDER BY m.paid_on DESC, m.id DESC LIMIT $1::integer) p
-JOIN   purchase.supplier_payments t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.paid_on DESC, p.id DESC
-`
-
-type ListSupplierPaymentsMatchingByDateDescParams struct {
-	RowLimit          int32
-	TenantID          pgtype.UUID
-	SearchSupplierIds []pgtype.UUID
-	CursorDate        pgtype.Date
-	CursorID          pgtype.UUID
-	NumberPrefix      string
-	ReferencePrefix   string
-	SupplierID        pgtype.UUID
-	Methods           []string
-	Statuses          []string
-	PaidFrom          pgtype.Date
-	PaidTo            pgtype.Date
-	ExactOnly         bool
-	ScanCap           int32
-	KeyLimit          int32
-}
-
-type ListSupplierPaymentsMatchingByDateDescRow struct {
-	ID             pgtype.UUID
-	NumberSeq      int64
-	SupplierID     pgtype.UUID
-	SupplierName   string
-	AmountPaise    int64
-	Method         string
-	Reference      string
-	PaidOn         pgtype.Date
-	OnAccountPaise int64
-	CreatedAt      pgtype.Timestamptz
-	CancelledAt    pgtype.Timestamptz
-}
-
-// The supplier payments list sorted by the payment's date, newest first, of the payments a typed text matches: those whose number or reference starts with it (read through their key
-// indexes, at most key_limit of each: the reader counts them first and refuses a text that matches more, search_too_broad, so this read never sees a truncated set),
-// and those of the suppliers whose name starts with it (search_supplier_ids, the walk of ListSupplierPaymentsOfSuppliersByDateDesc, the payments already read by key left out).
-// The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller asked for), and are residual of the walks. EXPLAIN-gated.
-func (q *Queries) ListSupplierPaymentsMatchingByDateDesc(ctx context.Context, arg ListSupplierPaymentsMatchingByDateDescParams) ([]ListSupplierPaymentsMatchingByDateDescRow, error) {
-	rows, err := q.db.Query(ctx, listSupplierPaymentsMatchingByDateDesc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.SearchSupplierIds,
-		arg.CursorDate,
-		arg.CursorID,
-		arg.NumberPrefix,
-		arg.ReferencePrefix,
-		arg.SupplierID,
-		arg.Methods,
-		arg.Statuses,
-		arg.PaidFrom,
-		arg.PaidTo,
-		arg.ExactOnly,
-		arg.ScanCap,
-		arg.KeyLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSupplierPaymentsMatchingByDateDescRow
-	for rows.Next() {
-		var i ListSupplierPaymentsMatchingByDateDescRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.SupplierID,
-			&i.SupplierName,
-			&i.AmountPaise,
-			&i.Method,
-			&i.Reference,
-			&i.PaidOn,
-			&i.OnAccountPaise,
-			&i.CreatedAt,
-			&i.CancelledAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSupplierPaymentsOfSuppliersByAmountAsc = `-- name: ListSupplierPaymentsOfSuppliersByAmountAsc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.amount_paise, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest($3::uuid[]) AS party) f
-    CROSS  JOIN (SELECT $4::bigint AS amount_paise, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.supplier_id AS party
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $2
-             AND    y.supplier_id = f.party
-             AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
-             AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
-             AND    ($8::date IS NULL OR y.paid_on >= $8::date)
-             AND    ($9::date IS NULL OR y.paid_on <= $9::date)
-             AND    (y.amount_paise, y.id) > (c.amount_paise, c.id)
-             ORDER  BY y.amount_paise ASC, y.id ASC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.amount_paise, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.supplier_id AS party
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $2
-             AND    y.supplier_id = w.party
-             AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
-             AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
-             AND    ($8::date IS NULL OR y.paid_on >= $8::date)
-             AND    ($9::date IS NULL OR y.paid_on <= $9::date)
-             AND    (y.amount_paise, y.id) > (w.amount_paise, w.id)
-             ORDER  BY y.amount_paise ASC, y.id ASC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-)
-SELECT t.id, t.number_seq, t.supplier_id,
-       (SELECT s.name FROM purchase.suppliers s WHERE s.id = t.supplier_id)::text AS supplier_name,
-       t.amount_paise, t.method, t.reference, t.paid_on, t.on_account_paise, t.created_at, t.cancelled_at
-FROM   (SELECT w.id, w.amount_paise FROM walk w ORDER BY w.amount_paise ASC, w.id ASC LIMIT $1::integer) p
-JOIN   purchase.supplier_payments t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.amount_paise ASC, p.id ASC
-`
-
-type ListSupplierPaymentsOfSuppliersByAmountAscParams struct {
-	RowLimit    int32
-	TenantID    pgtype.UUID
-	SupplierIds []pgtype.UUID
-	CursorNum   int64
-	CursorID    pgtype.UUID
-	Methods     []string
-	Statuses    []string
-	PaidFrom    pgtype.Date
-	PaidTo      pgtype.Date
-}
-
-type ListSupplierPaymentsOfSuppliersByAmountAscRow struct {
-	ID             pgtype.UUID
-	NumberSeq      int64
-	SupplierID     pgtype.UUID
-	SupplierName   string
-	AmountPaise    int64
-	Method         string
-	Reference      string
-	PaidOn         pgtype.Date
-	OnAccountPaise int64
-	CreatedAt      pgtype.Timestamptz
-	CancelledAt    pgtype.Timestamptz
-}
-
-// The supplier payments list sorted by the payment's amount, smallest first, of the suppliers named (supplier_ids: the supplier filter's one): for each supplier its payments walked in the
-// sort's order one seek at a time (a LIMIT 1 read of idx_purchase_payments_supplier_amount (tenant, supplier, amount_paise, id), the keyset in its Index Cond), at most row_limit steps a supplier; the page is the first
-// row_limit of the walked keys (one sort of at most suppliers x row_limit keys), read by its keys. A LIMIT 1 seek is an index walk at any estimate, so a supplier's
-// history is never read past its page (ADR 0089 sections 6 and 7; ListDebitNotesPageOfSuppliers is the canon). The status, method and date filters are residual of each seek.
-// The supplier's name is a probe of the suppliers' key per page row. EXPLAIN-gated (payments_list_explain_integration_test.go).
-func (q *Queries) ListSupplierPaymentsOfSuppliersByAmountAsc(ctx context.Context, arg ListSupplierPaymentsOfSuppliersByAmountAscParams) ([]ListSupplierPaymentsOfSuppliersByAmountAscRow, error) {
-	rows, err := q.db.Query(ctx, listSupplierPaymentsOfSuppliersByAmountAsc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.SupplierIds,
-		arg.CursorNum,
-		arg.CursorID,
-		arg.Methods,
-		arg.Statuses,
-		arg.PaidFrom,
-		arg.PaidTo,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSupplierPaymentsOfSuppliersByAmountAscRow
-	for rows.Next() {
-		var i ListSupplierPaymentsOfSuppliersByAmountAscRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.SupplierID,
-			&i.SupplierName,
-			&i.AmountPaise,
-			&i.Method,
-			&i.Reference,
-			&i.PaidOn,
-			&i.OnAccountPaise,
-			&i.CreatedAt,
-			&i.CancelledAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSupplierPaymentsOfSuppliersByAmountDesc = `-- name: ListSupplierPaymentsOfSuppliersByAmountDesc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.amount_paise, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest($3::uuid[]) AS party) f
-    CROSS  JOIN (SELECT $4::bigint AS amount_paise, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.supplier_id AS party
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $2
-             AND    y.supplier_id = f.party
-             AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
-             AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
-             AND    ($8::date IS NULL OR y.paid_on >= $8::date)
-             AND    ($9::date IS NULL OR y.paid_on <= $9::date)
-             AND    (y.amount_paise, y.id) < (c.amount_paise, c.id)
-             ORDER  BY y.amount_paise DESC, y.id DESC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.amount_paise, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.supplier_id AS party
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $2
-             AND    y.supplier_id = w.party
-             AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
-             AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
-             AND    ($8::date IS NULL OR y.paid_on >= $8::date)
-             AND    ($9::date IS NULL OR y.paid_on <= $9::date)
-             AND    (y.amount_paise, y.id) < (w.amount_paise, w.id)
-             ORDER  BY y.amount_paise DESC, y.id DESC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-)
-SELECT t.id, t.number_seq, t.supplier_id,
-       (SELECT s.name FROM purchase.suppliers s WHERE s.id = t.supplier_id)::text AS supplier_name,
-       t.amount_paise, t.method, t.reference, t.paid_on, t.on_account_paise, t.created_at, t.cancelled_at
-FROM   (SELECT w.id, w.amount_paise FROM walk w ORDER BY w.amount_paise DESC, w.id DESC LIMIT $1::integer) p
-JOIN   purchase.supplier_payments t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.amount_paise DESC, p.id DESC
-`
-
-type ListSupplierPaymentsOfSuppliersByAmountDescParams struct {
-	RowLimit    int32
-	TenantID    pgtype.UUID
-	SupplierIds []pgtype.UUID
-	CursorNum   int64
-	CursorID    pgtype.UUID
-	Methods     []string
-	Statuses    []string
-	PaidFrom    pgtype.Date
-	PaidTo      pgtype.Date
-}
-
-type ListSupplierPaymentsOfSuppliersByAmountDescRow struct {
-	ID             pgtype.UUID
-	NumberSeq      int64
-	SupplierID     pgtype.UUID
-	SupplierName   string
-	AmountPaise    int64
-	Method         string
-	Reference      string
-	PaidOn         pgtype.Date
-	OnAccountPaise int64
-	CreatedAt      pgtype.Timestamptz
-	CancelledAt    pgtype.Timestamptz
-}
-
-// The supplier payments list sorted by the payment's amount, largest first, of the suppliers named (supplier_ids: the supplier filter's one): for each supplier its payments walked in the
-// sort's order one seek at a time (a LIMIT 1 read of idx_purchase_payments_supplier_amount (tenant, supplier, amount_paise, id), the keyset in its Index Cond), at most row_limit steps a supplier; the page is the first
-// row_limit of the walked keys (one sort of at most suppliers x row_limit keys), read by its keys. A LIMIT 1 seek is an index walk at any estimate, so a supplier's
-// history is never read past its page (ADR 0089 sections 6 and 7; ListDebitNotesPageOfSuppliers is the canon). The status, method and date filters are residual of each seek.
-// The supplier's name is a probe of the suppliers' key per page row. EXPLAIN-gated (payments_list_explain_integration_test.go).
-func (q *Queries) ListSupplierPaymentsOfSuppliersByAmountDesc(ctx context.Context, arg ListSupplierPaymentsOfSuppliersByAmountDescParams) ([]ListSupplierPaymentsOfSuppliersByAmountDescRow, error) {
-	rows, err := q.db.Query(ctx, listSupplierPaymentsOfSuppliersByAmountDesc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.SupplierIds,
-		arg.CursorNum,
-		arg.CursorID,
-		arg.Methods,
-		arg.Statuses,
-		arg.PaidFrom,
-		arg.PaidTo,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSupplierPaymentsOfSuppliersByAmountDescRow
-	for rows.Next() {
-		var i ListSupplierPaymentsOfSuppliersByAmountDescRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.SupplierID,
-			&i.SupplierName,
-			&i.AmountPaise,
-			&i.Method,
-			&i.Reference,
-			&i.PaidOn,
-			&i.OnAccountPaise,
-			&i.CreatedAt,
-			&i.CancelledAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSupplierPaymentsOfSuppliersByDateAsc = `-- name: ListSupplierPaymentsOfSuppliersByDateAsc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.paid_on, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest($3::uuid[]) AS party) f
-    CROSS  JOIN (SELECT $4::date AS paid_on, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.paid_on, y.supplier_id AS party
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $2
-             AND    y.supplier_id = f.party
-             AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
-             AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
-             AND    ($8::date IS NULL OR y.paid_on >= $8::date)
-             AND    ($9::date IS NULL OR y.paid_on <= $9::date)
-             AND    (y.paid_on, y.id) > (c.paid_on, c.id)
-             ORDER  BY y.paid_on ASC, y.id ASC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.paid_on, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.paid_on, y.supplier_id AS party
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $2
-             AND    y.supplier_id = w.party
-             AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
-             AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
-             AND    ($8::date IS NULL OR y.paid_on >= $8::date)
-             AND    ($9::date IS NULL OR y.paid_on <= $9::date)
-             AND    (y.paid_on, y.id) > (w.paid_on, w.id)
-             ORDER  BY y.paid_on ASC, y.id ASC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-)
-SELECT t.id, t.number_seq, t.supplier_id,
-       (SELECT s.name FROM purchase.suppliers s WHERE s.id = t.supplier_id)::text AS supplier_name,
-       t.amount_paise, t.method, t.reference, t.paid_on, t.on_account_paise, t.created_at, t.cancelled_at
-FROM   (SELECT w.id, w.paid_on FROM walk w ORDER BY w.paid_on ASC, w.id ASC LIMIT $1::integer) p
-JOIN   purchase.supplier_payments t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.paid_on ASC, p.id ASC
-`
-
-type ListSupplierPaymentsOfSuppliersByDateAscParams struct {
-	RowLimit    int32
-	TenantID    pgtype.UUID
-	SupplierIds []pgtype.UUID
-	CursorDate  pgtype.Date
-	CursorID    pgtype.UUID
-	Methods     []string
-	Statuses    []string
-	PaidFrom    pgtype.Date
-	PaidTo      pgtype.Date
-}
-
-type ListSupplierPaymentsOfSuppliersByDateAscRow struct {
-	ID             pgtype.UUID
-	NumberSeq      int64
-	SupplierID     pgtype.UUID
-	SupplierName   string
-	AmountPaise    int64
-	Method         string
-	Reference      string
-	PaidOn         pgtype.Date
-	OnAccountPaise int64
-	CreatedAt      pgtype.Timestamptz
-	CancelledAt    pgtype.Timestamptz
-}
-
-// The supplier payments list sorted by the payment's date, oldest first, of the suppliers named (supplier_ids: the supplier filter's one): for each supplier its payments walked in the
-// sort's order one seek at a time (a LIMIT 1 read of idx_purchase_payments_supplier_date (tenant, supplier, paid_on, id), the keyset in its Index Cond), at most row_limit steps a supplier; the page is the first
-// row_limit of the walked keys (one sort of at most suppliers x row_limit keys), read by its keys. A LIMIT 1 seek is an index walk at any estimate, so a supplier's
-// history is never read past its page (ADR 0089 sections 6 and 7; ListDebitNotesPageOfSuppliers is the canon). The status, method and date filters are residual of each seek.
-// The supplier's name is a probe of the suppliers' key per page row. EXPLAIN-gated (payments_list_explain_integration_test.go).
-func (q *Queries) ListSupplierPaymentsOfSuppliersByDateAsc(ctx context.Context, arg ListSupplierPaymentsOfSuppliersByDateAscParams) ([]ListSupplierPaymentsOfSuppliersByDateAscRow, error) {
-	rows, err := q.db.Query(ctx, listSupplierPaymentsOfSuppliersByDateAsc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.SupplierIds,
-		arg.CursorDate,
-		arg.CursorID,
-		arg.Methods,
-		arg.Statuses,
-		arg.PaidFrom,
-		arg.PaidTo,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSupplierPaymentsOfSuppliersByDateAscRow
-	for rows.Next() {
-		var i ListSupplierPaymentsOfSuppliersByDateAscRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.SupplierID,
-			&i.SupplierName,
-			&i.AmountPaise,
-			&i.Method,
-			&i.Reference,
-			&i.PaidOn,
-			&i.OnAccountPaise,
-			&i.CreatedAt,
-			&i.CancelledAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSupplierPaymentsOfSuppliersByDateDesc = `-- name: ListSupplierPaymentsOfSuppliersByDateDesc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.paid_on, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest($3::uuid[]) AS party) f
-    CROSS  JOIN (SELECT $4::date AS paid_on, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.paid_on, y.supplier_id AS party
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $2
-             AND    y.supplier_id = f.party
-             AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
-             AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
-             AND    ($8::date IS NULL OR y.paid_on >= $8::date)
-             AND    ($9::date IS NULL OR y.paid_on <= $9::date)
-             AND    (y.paid_on, y.id) < (c.paid_on, c.id)
-             ORDER  BY y.paid_on DESC, y.id DESC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.paid_on, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.paid_on, y.supplier_id AS party
-             FROM   purchase.supplier_payments y
-             WHERE  y.tenant_id = $2
-             AND    y.supplier_id = w.party
-             AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
-             AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
-             AND    ($8::date IS NULL OR y.paid_on >= $8::date)
-             AND    ($9::date IS NULL OR y.paid_on <= $9::date)
-             AND    (y.paid_on, y.id) < (w.paid_on, w.id)
-             ORDER  BY y.paid_on DESC, y.id DESC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-)
-SELECT t.id, t.number_seq, t.supplier_id,
-       (SELECT s.name FROM purchase.suppliers s WHERE s.id = t.supplier_id)::text AS supplier_name,
-       t.amount_paise, t.method, t.reference, t.paid_on, t.on_account_paise, t.created_at, t.cancelled_at
-FROM   (SELECT w.id, w.paid_on FROM walk w ORDER BY w.paid_on DESC, w.id DESC LIMIT $1::integer) p
-JOIN   purchase.supplier_payments t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.paid_on DESC, p.id DESC
-`
-
-type ListSupplierPaymentsOfSuppliersByDateDescParams struct {
-	RowLimit    int32
-	TenantID    pgtype.UUID
-	SupplierIds []pgtype.UUID
-	CursorDate  pgtype.Date
-	CursorID    pgtype.UUID
-	Methods     []string
-	Statuses    []string
-	PaidFrom    pgtype.Date
-	PaidTo      pgtype.Date
-}
-
-type ListSupplierPaymentsOfSuppliersByDateDescRow struct {
-	ID             pgtype.UUID
-	NumberSeq      int64
-	SupplierID     pgtype.UUID
-	SupplierName   string
-	AmountPaise    int64
-	Method         string
-	Reference      string
-	PaidOn         pgtype.Date
-	OnAccountPaise int64
-	CreatedAt      pgtype.Timestamptz
-	CancelledAt    pgtype.Timestamptz
-}
-
-// The supplier payments list sorted by the payment's date, newest first, of the suppliers named (supplier_ids: the supplier filter's one): for each supplier its payments walked in the
-// sort's order one seek at a time (a LIMIT 1 read of idx_purchase_payments_supplier_date (tenant, supplier, paid_on, id), the keyset in its Index Cond), at most row_limit steps a supplier; the page is the first
-// row_limit of the walked keys (one sort of at most suppliers x row_limit keys), read by its keys. A LIMIT 1 seek is an index walk at any estimate, so a supplier's
-// history is never read past its page (ADR 0089 sections 6 and 7; ListDebitNotesPageOfSuppliers is the canon). The status, method and date filters are residual of each seek.
-// The supplier's name is a probe of the suppliers' key per page row. EXPLAIN-gated (payments_list_explain_integration_test.go).
-func (q *Queries) ListSupplierPaymentsOfSuppliersByDateDesc(ctx context.Context, arg ListSupplierPaymentsOfSuppliersByDateDescParams) ([]ListSupplierPaymentsOfSuppliersByDateDescRow, error) {
-	rows, err := q.db.Query(ctx, listSupplierPaymentsOfSuppliersByDateDesc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.SupplierIds,
-		arg.CursorDate,
-		arg.CursorID,
-		arg.Methods,
-		arg.Statuses,
-		arg.PaidFrom,
-		arg.PaidTo,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSupplierPaymentsOfSuppliersByDateDescRow
-	for rows.Next() {
-		var i ListSupplierPaymentsOfSuppliersByDateDescRow
+		var i ListSupplierPaymentsByIDsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.NumberSeq,
@@ -2276,4 +745,561 @@ func (q *Queries) UpdateSupplierPayment(ctx context.Context, arg UpdateSupplierP
 		arg.CancelledByOperatorPersonID,
 	)
 	return err
+}
+
+const walkSupplierPaymentsByAmountAsc = `-- name: WalkSupplierPaymentsByAmountAsc :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.paid_on, x.amount_paise, x.supplier_id, x.method, x.status, x.number_key, x.reference, x.reference_key, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::bigint AS amount_paise, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.paid_on, s.amount_paise, s.supplier_id, s.method, s.status, s.number_key, s.reference, s.reference_key, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.method = ANY($5::text[]))
+            AND ($6::date IS NULL OR s.paid_on >= $6::date)
+            AND ($7::date IS NULL OR s.paid_on <= $7::date)
+            AND (NOT $8::boolean
+                 OR (s.number_key >= $9::text AND s.number_key < $9::text || chr(1114111))
+                 OR (s.reference <> '' AND s.reference_key >= $10::text AND s.reference_key < $10::text || chr(1114111))
+                 OR COALESCE(s.supplier_id = ANY($11::uuid[]), false))), false)::boolean AS matched
+             FROM (
+                 SELECT id, paid_on, amount_paise, supplier_id, method, status, number_key, reference, reference_key
+                 FROM   purchase.supplier_payments
+                 WHERE  tenant_id = $12::uuid
+             AND    ($13::text <> 'supplier' OR supplier_id = $14::uuid)
+             AND    ($13::text <> 'cancelled' OR status = 'cancelled')
+                 AND    (amount_paise, id) > (c.amount_paise, c.id)
+                 ORDER  BY amount_paise ASC, id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.paid_on, x.amount_paise, x.supplier_id, x.method, x.status, x.number_key, x.reference, x.reference_key, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.paid_on, s.amount_paise, s.supplier_id, s.method, s.status, s.number_key, s.reference, s.reference_key, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.method = ANY($5::text[]))
+            AND ($6::date IS NULL OR s.paid_on >= $6::date)
+            AND ($7::date IS NULL OR s.paid_on <= $7::date)
+            AND (NOT $8::boolean
+                 OR (s.number_key >= $9::text AND s.number_key < $9::text || chr(1114111))
+                 OR (s.reference <> '' AND s.reference_key >= $10::text AND s.reference_key < $10::text || chr(1114111))
+                 OR COALESCE(s.supplier_id = ANY($11::uuid[]), false))), false)::boolean AS matched
+             FROM (
+                 SELECT id, paid_on, amount_paise, supplier_id, method, status, number_key, reference, reference_key
+                 FROM   purchase.supplier_payments
+                 WHERE  tenant_id = $12::uuid
+             AND    ($13::text <> 'supplier' OR supplier_id = $14::uuid)
+             AND    ($13::text <> 'cancelled' OR status = 'cancelled')
+                 AND    (amount_paise, id) > (w.amount_paise, w.id)
+                 ORDER  BY amount_paise ASC, id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $15::boolean THEN $1::int + 1 ELSE $16::int END
+    AND    w.m < $16::int
+)
+SELECT t.id, t.paid_on, t.amount_paise, t.supplier_id, t.method, t.status, t.number_key, t.reference, t.reference_key,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.paid_on, w.amount_paise, w.supplier_id, w.method, w.status, w.number_key, w.reference, w.reference_key, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkSupplierPaymentsByAmountAscParams struct {
+	ScanBudget        int32
+	CursorNum         int64
+	CursorID          pgtype.UUID
+	Statuses          []string
+	Methods           []string
+	PaidFrom          pgtype.Date
+	PaidTo            pgtype.Date
+	Searching         bool
+	NumberPrefix      string
+	ReferencePrefix   string
+	SearchSupplierIds []pgtype.UUID
+	WalkTenant        pgtype.UUID
+	Walk              string
+	WalkSupplier      pgtype.UUID
+	HasResidual       bool
+	PageSize          int32
+}
+
+type WalkSupplierPaymentsByAmountAscRow struct {
+	ID           pgtype.UUID
+	PaidOn       pgtype.Date
+	AmountPaise  int64
+	SupplierID   pgtype.UUID
+	Method       string
+	Status       *string
+	NumberKey    *string
+	Reference    string
+	ReferenceKey *string
+	Matched      bool
+	IsLast       bool
+	Scanned      int64
+	N            int32
+}
+
+// The supplier payments list by the amount, smallest first (see WalkSupplierPaymentsByAmountDesc).
+func (q *Queries) WalkSupplierPaymentsByAmountAsc(ctx context.Context, arg WalkSupplierPaymentsByAmountAscParams) ([]WalkSupplierPaymentsByAmountAscRow, error) {
+	rows, err := q.db.Query(ctx, walkSupplierPaymentsByAmountAsc,
+		arg.ScanBudget,
+		arg.CursorNum,
+		arg.CursorID,
+		arg.Statuses,
+		arg.Methods,
+		arg.PaidFrom,
+		arg.PaidTo,
+		arg.Searching,
+		arg.NumberPrefix,
+		arg.ReferencePrefix,
+		arg.SearchSupplierIds,
+		arg.WalkTenant,
+		arg.Walk,
+		arg.WalkSupplier,
+		arg.HasResidual,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalkSupplierPaymentsByAmountAscRow
+	for rows.Next() {
+		var i WalkSupplierPaymentsByAmountAscRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PaidOn,
+			&i.AmountPaise,
+			&i.SupplierID,
+			&i.Method,
+			&i.Status,
+			&i.NumberKey,
+			&i.Reference,
+			&i.ReferenceKey,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walkSupplierPaymentsByAmountDesc = `-- name: WalkSupplierPaymentsByAmountDesc :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.paid_on, x.amount_paise, x.supplier_id, x.method, x.status, x.number_key, x.reference, x.reference_key, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::bigint AS amount_paise, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.paid_on, s.amount_paise, s.supplier_id, s.method, s.status, s.number_key, s.reference, s.reference_key, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.method = ANY($5::text[]))
+            AND ($6::date IS NULL OR s.paid_on >= $6::date)
+            AND ($7::date IS NULL OR s.paid_on <= $7::date)
+            AND (NOT $8::boolean
+                 OR (s.number_key >= $9::text AND s.number_key < $9::text || chr(1114111))
+                 OR (s.reference <> '' AND s.reference_key >= $10::text AND s.reference_key < $10::text || chr(1114111))
+                 OR COALESCE(s.supplier_id = ANY($11::uuid[]), false))), false)::boolean AS matched
+             FROM (
+                 SELECT id, paid_on, amount_paise, supplier_id, method, status, number_key, reference, reference_key
+                 FROM   purchase.supplier_payments
+                 WHERE  tenant_id = $12::uuid
+             AND    ($13::text <> 'supplier' OR supplier_id = $14::uuid)
+             AND    ($13::text <> 'cancelled' OR status = 'cancelled')
+                 AND    (amount_paise, id) < (c.amount_paise, c.id)
+                 ORDER  BY amount_paise DESC, id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.paid_on, x.amount_paise, x.supplier_id, x.method, x.status, x.number_key, x.reference, x.reference_key, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.paid_on, s.amount_paise, s.supplier_id, s.method, s.status, s.number_key, s.reference, s.reference_key, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.method = ANY($5::text[]))
+            AND ($6::date IS NULL OR s.paid_on >= $6::date)
+            AND ($7::date IS NULL OR s.paid_on <= $7::date)
+            AND (NOT $8::boolean
+                 OR (s.number_key >= $9::text AND s.number_key < $9::text || chr(1114111))
+                 OR (s.reference <> '' AND s.reference_key >= $10::text AND s.reference_key < $10::text || chr(1114111))
+                 OR COALESCE(s.supplier_id = ANY($11::uuid[]), false))), false)::boolean AS matched
+             FROM (
+                 SELECT id, paid_on, amount_paise, supplier_id, method, status, number_key, reference, reference_key
+                 FROM   purchase.supplier_payments
+                 WHERE  tenant_id = $12::uuid
+             AND    ($13::text <> 'supplier' OR supplier_id = $14::uuid)
+             AND    ($13::text <> 'cancelled' OR status = 'cancelled')
+                 AND    (amount_paise, id) < (w.amount_paise, w.id)
+                 ORDER  BY amount_paise DESC, id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $15::boolean THEN $1::int + 1 ELSE $16::int END
+    AND    w.m < $16::int
+)
+SELECT t.id, t.paid_on, t.amount_paise, t.supplier_id, t.method, t.status, t.number_key, t.reference, t.reference_key,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.paid_on, w.amount_paise, w.supplier_id, w.method, w.status, w.number_key, w.reference, w.reference_key, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkSupplierPaymentsByAmountDescParams struct {
+	ScanBudget        int32
+	CursorNum         int64
+	CursorID          pgtype.UUID
+	Statuses          []string
+	Methods           []string
+	PaidFrom          pgtype.Date
+	PaidTo            pgtype.Date
+	Searching         bool
+	NumberPrefix      string
+	ReferencePrefix   string
+	SearchSupplierIds []pgtype.UUID
+	WalkTenant        pgtype.UUID
+	Walk              string
+	WalkSupplier      pgtype.UUID
+	HasResidual       bool
+	PageSize          int32
+}
+
+type WalkSupplierPaymentsByAmountDescRow struct {
+	ID           pgtype.UUID
+	PaidOn       pgtype.Date
+	AmountPaise  int64
+	SupplierID   pgtype.UUID
+	Method       string
+	Status       *string
+	NumberKey    *string
+	Reference    string
+	ReferenceKey *string
+	Matched      bool
+	IsLast       bool
+	Scanned      int64
+	N            int32
+}
+
+// The supplier payments list by the amount, largest first: a walk of idx_purchase_payments_tenant_amount (a supplier's idx_purchase_payments_supplier_amount, the cancelled ones' idx_purchase_payments_cancelled_amount); the date range is residual here.
+func (q *Queries) WalkSupplierPaymentsByAmountDesc(ctx context.Context, arg WalkSupplierPaymentsByAmountDescParams) ([]WalkSupplierPaymentsByAmountDescRow, error) {
+	rows, err := q.db.Query(ctx, walkSupplierPaymentsByAmountDesc,
+		arg.ScanBudget,
+		arg.CursorNum,
+		arg.CursorID,
+		arg.Statuses,
+		arg.Methods,
+		arg.PaidFrom,
+		arg.PaidTo,
+		arg.Searching,
+		arg.NumberPrefix,
+		arg.ReferencePrefix,
+		arg.SearchSupplierIds,
+		arg.WalkTenant,
+		arg.Walk,
+		arg.WalkSupplier,
+		arg.HasResidual,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalkSupplierPaymentsByAmountDescRow
+	for rows.Next() {
+		var i WalkSupplierPaymentsByAmountDescRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PaidOn,
+			&i.AmountPaise,
+			&i.SupplierID,
+			&i.Method,
+			&i.Status,
+			&i.NumberKey,
+			&i.Reference,
+			&i.ReferenceKey,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walkSupplierPaymentsByDateAsc = `-- name: WalkSupplierPaymentsByDateAsc :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.paid_on, x.amount_paise, x.supplier_id, x.method, x.status, x.number_key, x.reference, x.reference_key, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::date AS paid_on, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.paid_on, s.amount_paise, s.supplier_id, s.method, s.status, s.number_key, s.reference, s.reference_key, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.method = ANY($5::text[]))
+            AND (NOT $6::boolean
+                 OR (s.number_key >= $7::text AND s.number_key < $7::text || chr(1114111))
+                 OR (s.reference <> '' AND s.reference_key >= $8::text AND s.reference_key < $8::text || chr(1114111))
+                 OR COALESCE(s.supplier_id = ANY($9::uuid[]), false))), false)::boolean AS matched
+             FROM (
+                 SELECT id, paid_on, amount_paise, supplier_id, method, status, number_key, reference, reference_key
+                 FROM   purchase.supplier_payments
+                 WHERE  tenant_id = $10::uuid
+             AND    ($11::text <> 'supplier' OR supplier_id = $12::uuid)
+             AND    ($11::text <> 'cancelled' OR status = 'cancelled')
+             AND    ($13::date IS NULL OR paid_on >= $13::date)
+             AND    ($14::date IS NULL OR paid_on <= $14::date)
+                 AND    (paid_on, id) > (c.paid_on, c.id)
+                 ORDER  BY paid_on ASC, id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.paid_on, x.amount_paise, x.supplier_id, x.method, x.status, x.number_key, x.reference, x.reference_key, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.paid_on, s.amount_paise, s.supplier_id, s.method, s.status, s.number_key, s.reference, s.reference_key, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.method = ANY($5::text[]))
+            AND (NOT $6::boolean
+                 OR (s.number_key >= $7::text AND s.number_key < $7::text || chr(1114111))
+                 OR (s.reference <> '' AND s.reference_key >= $8::text AND s.reference_key < $8::text || chr(1114111))
+                 OR COALESCE(s.supplier_id = ANY($9::uuid[]), false))), false)::boolean AS matched
+             FROM (
+                 SELECT id, paid_on, amount_paise, supplier_id, method, status, number_key, reference, reference_key
+                 FROM   purchase.supplier_payments
+                 WHERE  tenant_id = $10::uuid
+             AND    ($11::text <> 'supplier' OR supplier_id = $12::uuid)
+             AND    ($11::text <> 'cancelled' OR status = 'cancelled')
+             AND    ($13::date IS NULL OR paid_on >= $13::date)
+             AND    ($14::date IS NULL OR paid_on <= $14::date)
+                 AND    (paid_on, id) > (w.paid_on, w.id)
+                 ORDER  BY paid_on ASC, id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $15::boolean THEN $1::int + 1 ELSE $16::int END
+    AND    w.m < $16::int
+)
+SELECT t.id, t.paid_on, t.amount_paise, t.supplier_id, t.method, t.status, t.number_key, t.reference, t.reference_key,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.paid_on, w.amount_paise, w.supplier_id, w.method, w.status, w.number_key, w.reference, w.reference_key, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkSupplierPaymentsByDateAscParams struct {
+	ScanBudget        int32
+	CursorDate        pgtype.Date
+	CursorID          pgtype.UUID
+	Statuses          []string
+	Methods           []string
+	Searching         bool
+	NumberPrefix      string
+	ReferencePrefix   string
+	SearchSupplierIds []pgtype.UUID
+	WalkTenant        pgtype.UUID
+	Walk              string
+	WalkSupplier      pgtype.UUID
+	PaidFrom          pgtype.Date
+	PaidTo            pgtype.Date
+	HasResidual       bool
+	PageSize          int32
+}
+
+type WalkSupplierPaymentsByDateAscRow struct {
+	ID           pgtype.UUID
+	PaidOn       pgtype.Date
+	AmountPaise  int64
+	SupplierID   pgtype.UUID
+	Method       string
+	Status       *string
+	NumberKey    *string
+	Reference    string
+	ReferenceKey *string
+	Matched      bool
+	IsLast       bool
+	Scanned      int64
+	N            int32
+}
+
+// The supplier payments list by the payment's date, oldest first (see WalkSupplierPaymentsByDateDesc).
+func (q *Queries) WalkSupplierPaymentsByDateAsc(ctx context.Context, arg WalkSupplierPaymentsByDateAscParams) ([]WalkSupplierPaymentsByDateAscRow, error) {
+	rows, err := q.db.Query(ctx, walkSupplierPaymentsByDateAsc,
+		arg.ScanBudget,
+		arg.CursorDate,
+		arg.CursorID,
+		arg.Statuses,
+		arg.Methods,
+		arg.Searching,
+		arg.NumberPrefix,
+		arg.ReferencePrefix,
+		arg.SearchSupplierIds,
+		arg.WalkTenant,
+		arg.Walk,
+		arg.WalkSupplier,
+		arg.PaidFrom,
+		arg.PaidTo,
+		arg.HasResidual,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalkSupplierPaymentsByDateAscRow
+	for rows.Next() {
+		var i WalkSupplierPaymentsByDateAscRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PaidOn,
+			&i.AmountPaise,
+			&i.SupplierID,
+			&i.Method,
+			&i.Status,
+			&i.NumberKey,
+			&i.Reference,
+			&i.ReferenceKey,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walkSupplierPaymentsByDateDesc = `-- name: WalkSupplierPaymentsByDateDesc :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.paid_on, x.amount_paise, x.supplier_id, x.method, x.status, x.number_key, x.reference, x.reference_key, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::date AS paid_on, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.paid_on, s.amount_paise, s.supplier_id, s.method, s.status, s.number_key, s.reference, s.reference_key, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.method = ANY($5::text[]))
+            AND (NOT $6::boolean
+                 OR (s.number_key >= $7::text AND s.number_key < $7::text || chr(1114111))
+                 OR (s.reference <> '' AND s.reference_key >= $8::text AND s.reference_key < $8::text || chr(1114111))
+                 OR COALESCE(s.supplier_id = ANY($9::uuid[]), false))), false)::boolean AS matched
+             FROM (
+                 SELECT id, paid_on, amount_paise, supplier_id, method, status, number_key, reference, reference_key
+                 FROM   purchase.supplier_payments
+                 WHERE  tenant_id = $10::uuid
+             AND    ($11::text <> 'supplier' OR supplier_id = $12::uuid)
+             AND    ($11::text <> 'cancelled' OR status = 'cancelled')
+             AND    ($13::date IS NULL OR paid_on >= $13::date)
+             AND    ($14::date IS NULL OR paid_on <= $14::date)
+                 AND    (paid_on, id) < (c.paid_on, c.id)
+                 ORDER  BY paid_on DESC, id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.paid_on, x.amount_paise, x.supplier_id, x.method, x.status, x.number_key, x.reference, x.reference_key, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.paid_on, s.amount_paise, s.supplier_id, s.method, s.status, s.number_key, s.reference, s.reference_key, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.method = ANY($5::text[]))
+            AND (NOT $6::boolean
+                 OR (s.number_key >= $7::text AND s.number_key < $7::text || chr(1114111))
+                 OR (s.reference <> '' AND s.reference_key >= $8::text AND s.reference_key < $8::text || chr(1114111))
+                 OR COALESCE(s.supplier_id = ANY($9::uuid[]), false))), false)::boolean AS matched
+             FROM (
+                 SELECT id, paid_on, amount_paise, supplier_id, method, status, number_key, reference, reference_key
+                 FROM   purchase.supplier_payments
+                 WHERE  tenant_id = $10::uuid
+             AND    ($11::text <> 'supplier' OR supplier_id = $12::uuid)
+             AND    ($11::text <> 'cancelled' OR status = 'cancelled')
+             AND    ($13::date IS NULL OR paid_on >= $13::date)
+             AND    ($14::date IS NULL OR paid_on <= $14::date)
+                 AND    (paid_on, id) < (w.paid_on, w.id)
+                 ORDER  BY paid_on DESC, id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $15::boolean THEN $1::int + 1 ELSE $16::int END
+    AND    w.m < $16::int
+)
+SELECT t.id, t.paid_on, t.amount_paise, t.supplier_id, t.method, t.status, t.number_key, t.reference, t.reference_key,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.paid_on, w.amount_paise, w.supplier_id, w.method, w.status, w.number_key, w.reference, w.reference_key, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkSupplierPaymentsByDateDescParams struct {
+	ScanBudget        int32
+	CursorDate        pgtype.Date
+	CursorID          pgtype.UUID
+	Statuses          []string
+	Methods           []string
+	Searching         bool
+	NumberPrefix      string
+	ReferencePrefix   string
+	SearchSupplierIds []pgtype.UUID
+	WalkTenant        pgtype.UUID
+	Walk              string
+	WalkSupplier      pgtype.UUID
+	PaidFrom          pgtype.Date
+	PaidTo            pgtype.Date
+	HasResidual       bool
+	PageSize          int32
+}
+
+type WalkSupplierPaymentsByDateDescRow struct {
+	ID           pgtype.UUID
+	PaidOn       pgtype.Date
+	AmountPaise  int64
+	SupplierID   pgtype.UUID
+	Method       string
+	Status       *string
+	NumberKey    *string
+	Reference    string
+	ReferenceKey *string
+	Matched      bool
+	IsLast       bool
+	Scanned      int64
+	N            int32
+}
+
+// BEGIN generated by internal/purchase/adapters/paymentsqlgen (go generate ./internal/purchase/adapters, then go tool sqlc generate)
+// The supplier payments list (GET /purchase/payments) by the payment's date, newest first: a walk of idx_purchase_payments_tenant_paid_on (a supplier's idx_purchase_payments_supplier_date, the cancelled ones' idx_purchase_payments_cancelled), the date range in the seek, the status, method and typed text residual.
+func (q *Queries) WalkSupplierPaymentsByDateDesc(ctx context.Context, arg WalkSupplierPaymentsByDateDescParams) ([]WalkSupplierPaymentsByDateDescRow, error) {
+	rows, err := q.db.Query(ctx, walkSupplierPaymentsByDateDesc,
+		arg.ScanBudget,
+		arg.CursorDate,
+		arg.CursorID,
+		arg.Statuses,
+		arg.Methods,
+		arg.Searching,
+		arg.NumberPrefix,
+		arg.ReferencePrefix,
+		arg.SearchSupplierIds,
+		arg.WalkTenant,
+		arg.Walk,
+		arg.WalkSupplier,
+		arg.PaidFrom,
+		arg.PaidTo,
+		arg.HasResidual,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalkSupplierPaymentsByDateDescRow
+	for rows.Next() {
+		var i WalkSupplierPaymentsByDateDescRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PaidOn,
+			&i.AmountPaise,
+			&i.SupplierID,
+			&i.Method,
+			&i.Status,
+			&i.NumberKey,
+			&i.Reference,
+			&i.ReferenceKey,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

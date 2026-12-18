@@ -25,14 +25,14 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
-// AC3b part 3: the supplier payments list (ADR 0089) reads each sort through its own index, one statement family per read, and never sorts
-// a multi-page set (sections 6 and 7). The gated company holds 15,000 payments over 200 suppliers: one big (half of them), one medium (a
-// twenty-fifth), the rest small; beside it four companies of 3,750 payments and a tail of 5,000 small companies of one payment each, so one
-// company or one supplier is a small part of the table, as in production. The reader plans custom (readList): the neutral arms fold, so
-// the company's list (the first page and a later one) walks the sort's index with the keyset in its Index Cond and no sort, its cancelled
-// payments (a rare status) their own partial index in the sort's order; a supplier's payments, and those of the suppliers a text names, are
-// a seek walk per supplier down its (tenant, supplier, sort key, id) index with one bounded sort of the walked keys, at any supplier size;
-// the number and reference key reads are each bounded by key_limit. Never a Seq Scan, never a Sort the gate does not bound (SortBound).
+// AC3b part 3, LF-SB: the supplier payments list (ADR 0089) reads each sort as a walk of its own ordered index under the list scan budget
+// (PROGRAM.md, LIST SCAN BUDGET): a recursive LIMIT 1 seek per index entry, the filters the index does not serve (status, method, a typed text,
+// and the dates of an amount sort) residual on the row each seek returns, at most scan_budget + 1 entries read, never a Sort. The gated company
+// holds 15,000 payments over 200 suppliers: one big (half of them), one medium (a twenty-fifth), the rest small; beside it four companies of
+// 3,750 payments and a tail of 5,000 small companies of one payment each, so one company or one supplier is a small part of the table, as in
+// production. The reader plans custom (readList): the walk selector folds, so the company's list walks the sort's index, a supplier's its
+// (tenant, supplier, sort key, id) index and the cancelled ones their partial index, each with the keyset in its Index Cond. The gate counts
+// the reads exactly (pgtest.ReadsUnder) and holds them to the statement's own step count.
 func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 	const seed = "pyl"
 	ctx := t.Context()
@@ -93,117 +93,101 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'big')::uuid::text, md5($1::text || 'medium')::uuid::text, md5($1::text || 'c0s' || 5)::uuid::text`, seed).Scan(&big, &medium, &small))
 	byNumber, byReference := "pay-3901", "UTR-3920" // payments of the seeded company each: its number, its reference
 	named := []string{small, medium}                // the suppliers whose name matched the typed text
-	// the most suppliers a typed text may name (query.MaxSearchSuppliers: a text that names more is refused, so no read walks more suppliers
-	// than this, however many a company has): the walks of the largest set a read can hold
+	// the most suppliers a typed text may name (query.MaxSearchSuppliers: a text that names more is refused): the largest set a read can hold
 	capRows, err := owner.Query(ctx, `SELECT md5($1::text || 'c0s' || (2 * k + 1))::uuid::text FROM generate_series(0, $2::int - 1) k`, seed, query.MaxSearchSuppliers)
 	require.NoError(t, err)
 	atTheCap, err := pgx.CollectRows(capRows, pgx.RowTo[string])
 	require.NoError(t, err)
 	day := time.Now().UTC().Truncate(24 * time.Hour)
 
-	base := func(desc bool, set map[string]any) map[string]any {
-		out := map[string]any{"tenant_id": tid.String(), "methods": []string{}, "statuses": []string{}, "row_limit": 51,
-			"cursor_date": pagination.FirstPageTime(desc), "cursor_num": pagination.FirstPageNum(desc), "cursor_id": uuid.Max.String()}
-		if !desc {
-			out["cursor_id"] = uuid.Nil.String()
-		}
-		maps.Copy(out, set)
-		return out
-	}
-	// each page row's supplier name and the page's rows by key are probes after the cut
-	probes := []string{"suppliers_pkey"}
-	const onePage = "one page of each supplier's walk"
-	const textBound = "at most scan_cap index rows of each key range (key_limit kept) and one page of each matched supplier's walk"
 	for _, s := range []struct {
-		name, suffix, index, cancelled, supplierIndex string
-		desc                                          bool
-		later                                         map[string]any
+		name, statement, index, cancelled, supplierIndex, keyset string
+		desc                                                     bool
+		later                                                    map[string]any
 	}{
-		{"date:desc", "ByDateDesc", "idx_purchase_payments_tenant_paid_on", "idx_purchase_payments_cancelled", "idx_purchase_payments_supplier_date", true,
+		{"date:desc", "WalkSupplierPaymentsByDateDesc", "idx_purchase_payments_tenant_paid_on", "idx_purchase_payments_cancelled", "idx_purchase_payments_supplier_date", "ROW(paid_on, id) <", true,
 			map[string]any{"cursor_date": day.AddDate(0, 0, -100), "cursor_id": uuid.NewString()}},
-		{"date:asc", "ByDateAsc", "idx_purchase_payments_tenant_paid_on", "idx_purchase_payments_cancelled", "idx_purchase_payments_supplier_date", false,
+		{"date:asc", "WalkSupplierPaymentsByDateAsc", "idx_purchase_payments_tenant_paid_on", "idx_purchase_payments_cancelled", "idx_purchase_payments_supplier_date", "ROW(paid_on, id) >", false,
 			map[string]any{"cursor_date": day.AddDate(0, 0, -100), "cursor_id": uuid.NewString()}},
-		{"amount:desc", "ByAmountDesc", "idx_purchase_payments_tenant_amount", "idx_purchase_payments_cancelled_amount", "idx_purchase_payments_supplier_amount", true,
+		{"amount:desc", "WalkSupplierPaymentsByAmountDesc", "idx_purchase_payments_tenant_amount", "idx_purchase_payments_cancelled_amount", "idx_purchase_payments_supplier_amount", "ROW(amount_paise, id) <", true,
 			map[string]any{"cursor_num": 2_500, "cursor_id": uuid.NewString()}},
-		{"amount:asc", "ByAmountAsc", "idx_purchase_payments_tenant_amount", "idx_purchase_payments_cancelled_amount", "idx_purchase_payments_supplier_amount", false,
+		{"amount:asc", "WalkSupplierPaymentsByAmountAsc", "idx_purchase_payments_tenant_amount", "idx_purchase_payments_cancelled_amount", "idx_purchase_payments_supplier_amount", "ROW(amount_paise, id) >", false,
 			map[string]any{"cursor_num": 2_500, "cursor_id": uuid.NewString()}},
 	} {
+		amount := strings.Contains(s.name, "amount")
+		// base binds the walk's arguments at their neutral value; a row sets what it asks for. has_residual is what the reader computes: any filter
+		// the index does not serve (the date range is the index's own on a date sort)
+		base := func(set map[string]any) map[string]any {
+			out := map[string]any{"walk_tenant": tid.String(), "walk": "all", "statuses": []string{}, "methods": []string{}, "searching": false,
+				"number_prefix": "", "reference_prefix": "", "search_supplier_ids": []string{}, "scan_budget": pagination.ScanBudget, "page_size": 51,
+				"cursor_date": pagination.FirstPageTime(s.desc), "cursor_num": pagination.FirstPageNum(s.desc), "cursor_id": uuid.Max.String()}
+			if !s.desc {
+				out["cursor_id"] = uuid.Nil.String()
+			}
+			maps.Copy(out, set)
+			_, dated := out["paid_from"]
+			out["has_residual"] = len(out["statuses"].([]string)) > 0 || len(out["methods"].([]string)) > 0 || out["searching"] == true || (amount && dated)
+			return out
+		}
 		var rows []pgtest.SortGateRow
-		op := ">"
-		if s.desc {
-			op = "<"
-		}
-		keyset := "ROW(paid_on, id) " + op + " " // the walk's keyset in the Index Cond: the read stops at the page
-		if strings.Contains(s.name, "amount") {
-			keyset = "ROW(amount_paise, id) " + op + " "
-		}
-		// a walk or a seek walk is held to main's page harness (requirePage): its index (exactly), the keyset in the Index Cond, an Index
-		// Scan in page order, a LIMIT 1 seek per supplier, a recursive walk of at most a page of steps, no residual Filter, the supplier's
-		// name and the page's rows by key probes; the shapes that carry a residual filter (a status, a method, a date range) are LF-SB debt
-		pageShape := func(statement, name string, index string, shape shape, terms ...string) func(testing.TB, pgtest.PlanMode, string) {
-			r := reads{index: append([]string{byTenant, keyset}, terms...), "suppliers_pkey": {"id = "}}
-			if shape == seek {
-				r["supplier_payments_pkey"] = []string{"id = "}
+		// add is one row of the gate: the walk of an index, held to the scan budget and to its own step count
+		add := func(name, index string, set map[string]any, spends bool) {
+			r := pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/payments.sql", s.statement), Named: base(set), Tenant: tid.String(),
+				Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{index}, ScanBudget: pagination.ScanBudget, StepsColumn: "scanned",
+				PlanChecks: []func(testing.TB, pgtest.PlanMode, string){func(t testing.TB, _ pgtest.PlanMode, plan string) {
+					t.Helper()
+					found := false
+					pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+						found = found || (n.IndexName == index && strings.Contains(n.IndexCond, s.keyset))
+					})
+					if !found {
+						t.Errorf("%q is in no Index Cond of %s (it would be read as a Filter):\n%s", s.keyset, index, plan)
+					}
+				}}}
+			if spends {
+				r.ScanAtLeast = pagination.ScanBudget
 			}
-			tc := listCase{name: s.name + "/" + name, stmt: statement, reads: r, shape: shape}
-			return func(t testing.TB, mode pgtest.PlanMode, plan string) {
-				tc := tc
-				tc.name += " (" + string(mode) + ")"
-				requirePage(t, tc, plan)
-			}
+			rows = append(rows, r)
 		}
-		add := func(statement, name string, args map[string]any, indexes []string, sorts int, bound string) *pgtest.SortGateRow {
-			if sorts > 0 {
-				indexes = append(slices.Clone(indexes), "supplier_payments_pkey") // the page's rows read back by key
-			}
-			row := pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/payments.sql", statement), Named: args,
-				Tenant: tid.String(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: append(slices.Clone(indexes), probes...), WantSorts: sorts, SortBound: bound, MinRows: 1}
-			if sorts > 0 {
-				row.SortRows = pgtest.SortRowsCeiling
-			}
-			rows = append(rows, row)
-			return &rows[len(rows)-1]
+		half := map[string]any{"paid_from": day.AddDate(0, 0, -150), "paid_to": day}
+		supplier := func(id string, set map[string]any) map[string]any {
+			return mergeSet(set, map[string]any{"walk": "supplier", "walk_supplier": id})
 		}
-		// a typed text: two key arms (number, reference) under the scan cap and the named suppliers' walks
-		search := func(r *pgtest.SortGateRow, parties int) {
-			r.SortRows = 0
-			r.Search = &pgtest.CappedSearch{Arms: 2, ScanCap: query.MaxSearchScan, KeyLimit: query.MaxSearchKeys, Parties: parties, MaxParties: query.MaxSearchSuppliers}
+		text := func(q string, ids []string, set map[string]any) map[string]any {
+			return mergeSet(set, map[string]any{"searching": true, "number_prefix": strings.ToUpper(q), "reference_prefix": strings.ToLower(q), "search_supplier_ids": ids})
 		}
-		company, ofSuppliers, matching := "ListSupplierPayments"+s.suffix, "ListSupplierPaymentsOfSuppliers"+s.suffix, "ListSupplierPaymentsMatching"+s.suffix
-		// the company's list: one walk of the sort's index, no Sort; its cancelled ones their own index in the same order
-		add(company, "the company's list as it opens", base(s.desc, nil), []string{s.index}, 0, "").PlanChecks = append([]func(testing.TB, pgtest.PlanMode, string){}, pageShape(company, "opens", s.index, walk))
-		add(company, "a later page", base(s.desc, s.later), []string{s.index}, 0, "").PlanChecks = append([]func(testing.TB, pgtest.PlanMode, string){}, pageShape(company, "later", s.index, walk))
-		add(company, "cancelled ones", base(s.desc, map[string]any{"statuses": []string{"cancelled"}}), []string{s.cancelled}, 0, "").PlanChecks = append([]func(testing.TB, pgtest.PlanMode, string){}, pageShape(company, "cancelled", s.cancelled, walk))
-		add(company, "unapplied and partly applied", base(s.desc, map[string]any{"statuses": []string{"unapplied", "partly_applied"}}), []string{s.index}, 0, "")
-		add(company, "one method", base(s.desc, map[string]any{"methods": []string{"cash"}}), []string{s.index}, 0, "")
-		add(company, "half the year's payments", base(s.desc, map[string]any{"paid_from": day.AddDate(0, 0, -150), "paid_to": day}), []string{s.index}, 0, "")
-		// a supplier's: a seek walk down its index whatever its size
-		for _, c := range []struct {
-			name string
-			id   string
-			set  map[string]any
-		}{
-			{"a small supplier", small, nil},
-			{"a medium supplier", medium, nil},
-			{"the big supplier", big, nil},
-			{"the big supplier's later page", big, s.later},
-			{"the big supplier's cancelled ones", big, map[string]any{"statuses": []string{"cancelled"}}},
-			{"the big supplier, one method, half the year", big, map[string]any{"methods": []string{"cash"}, "paid_from": day.AddDate(0, 0, -150), "paid_to": day}},
-		} {
-			add(ofSuppliers, c.name, base(s.desc, mergeSet(c.set, map[string]any{"supplier_ids": []string{c.id}})), []string{s.supplierIndex}, 1, onePage)
+		// the company's list: one walk of the sort's index; its cancelled ones their own index in the same order
+		add("the company's list as it opens", s.index, nil, false)
+		add("a later page", s.index, s.later, false)
+		add("cancelled ones", s.cancelled, map[string]any{"walk": "cancelled"}, false)
+		add("unapplied and partly applied", s.index, map[string]any{"statuses": []string{"unapplied", "partly_applied"}}, false)
+		add("one method", s.index, map[string]any{"methods": []string{"cash"}}, false)
+		add("half the year's payments", s.index, half, false)
+		add("cancelled and applied", s.index, map[string]any{"statuses": []string{"cancelled", "applied"}}, false)
+		// a supplier's: a walk down its index whatever its size
+		add("a small supplier", s.supplierIndex, supplier(small, nil), false)
+		add("a medium supplier", s.supplierIndex, supplier(medium, nil), false)
+		add("the big supplier", s.supplierIndex, supplier(big, nil), false)
+		add("the big supplier's later page", s.supplierIndex, supplier(big, s.later), false)
+		add("the big supplier's cancelled ones", s.supplierIndex, supplier(big, map[string]any{"statuses": []string{"cancelled"}}), true)
+		add("the big supplier, one method, half the year", s.supplierIndex, supplier(big, mergeSet(half, map[string]any{"methods": []string{"cash"}})), false)
+		// a typed text: the number and reference prefixes and the suppliers named are one residual of the company's walk
+		add("a number", s.index, text(byNumber, nil, nil), true)
+		add("a reference", s.index, text(byReference, nil, nil), true)
+		add("a small supplier by name", s.index, text("supplier", []string{small}, nil), true)
+		add("suppliers by name", s.index, text("supplier", named, nil), false)
+		add("suppliers by name, the big one among them", s.index, text("supplier", append(slices.Clone(named), big), nil), false)
+		add("suppliers by name, at the cap of suppliers a text may name", s.index, text("supplier", atTheCap, nil), false)
+		add("a number of one supplier", s.supplierIndex, supplier(big, text(byNumber, nil, nil)), true)
+		add("a text that matches nothing", s.index, text("zz-nothing", nil, nil), true)
+		// the rows of a page are read by id
+		ids := make([]string, 51)
+		for i := range ids {
+			ids[i] = uuid.NewString()
 		}
-		// a typed text: the number and reference key reads (at most key_limit each) and the named suppliers' walks
-		textIndexes := []string{"idx_purchase_payments_tenant_number", "idx_purchase_payments_tenant_reference", s.supplierIndex}
-		text := func(q string, set map[string]any) map[string]any {
-			return base(s.desc, mergeSet(set, map[string]any{"number_prefix": strings.ToUpper(q), "reference_prefix": strings.ToLower(q), "key_limit": query.MaxSearchKeys, "scan_cap": query.MaxSearchScan, "exact_only": false, "search_supplier_ids": []string{}}))
-		}
-		search(add(matching, "a number", text(byNumber, nil), textIndexes, 1, textBound), 0)
-		search(add(matching, "a reference", text(byReference, nil), textIndexes, 1, textBound), 0)
-		search(add(matching, "a small supplier by name", text("supplier", map[string]any{"search_supplier_ids": []string{small}}), textIndexes, 1, textBound), 1)
-		search(add(matching, "suppliers by name", text("supplier", map[string]any{"search_supplier_ids": named}), textIndexes, 2, textBound), len(named))
-		search(add(matching, "suppliers by name, the big one among them", text("supplier", map[string]any{"search_supplier_ids": append(slices.Clone(named), big)}), textIndexes, 2, textBound), len(named)+1)
-		search(add(matching, "suppliers by name, at the cap of suppliers a text may name", text("supplier", map[string]any{"search_supplier_ids": atTheCap}), textIndexes, 1, textBound), len(atTheCap))
-		search(add(matching, "a number of one supplier", text(byNumber, map[string]any{"supplier_id": big}), textIndexes, 1, textBound), 0)
+		rows = append(rows, pgtest.SortGateRow{Name: s.name + "/the page's rows by id", Statement: pgtest.ShippedStatement(t, "sql/payments.sql", "ListSupplierPaymentsByIDs"),
+			Named: map[string]any{"tenant_id": tid.String(), "ids": ids}, Tenant: tid.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
+			WantIndexes: []string{"supplier_payments_pkey", "suppliers_pkey"}})
 		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
 			pgtest.SortGate(t, purchasePool(t), rows)
 		})

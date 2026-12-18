@@ -26,7 +26,7 @@ func TestWalkSet_ResidualsAreOutsideTheSeek(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, seek := range strings.Split(sql, "LIMIT  1)")[:2] {
-		inner := seek[strings.LastIndex(seek, "SELECT id, a, created_at"):]
+		inner := seek[strings.LastIndex(seek, "WHERE"):]
 		if strings.Contains(inner, "s.a <> 'x'") {
 			t.Errorf("a residual sits inside a seek:\n%s", inner)
 		}
