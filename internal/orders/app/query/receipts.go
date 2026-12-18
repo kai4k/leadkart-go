@@ -501,3 +501,11 @@ func requestSentAt(r *receipt.Receipt) time.Time {
 	}
 	return r.PendingSince()
 }
+
+// MaxReceiptSearchKeys is the most receipts a typed text may match by their number or their reference (each counted apart): the
+// receipts list reads them by key and sorts them, so a text that starts more of them than this is
+// [ErrReceiptSearchTooBroad] (400 search_too_broad), never a sort of a company's receipts.
+const MaxReceiptSearchKeys = 1000
+
+// ErrReceiptSearchTooBroad — the typed text starts the number or the reference of more receipts than a list reads: type more of it.
+var ErrReceiptSearchTooBroad = errors.New("orders query: the search matches too many receipts")

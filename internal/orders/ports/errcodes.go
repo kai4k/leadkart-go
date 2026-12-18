@@ -58,6 +58,7 @@ const (
 	errCodeCustomerQueryTooShort = "customer_query_too_short"
 	errCodeCustomerQueryTooLong  = "customer_query_too_long"
 	errCodeCustomerQueryTooBroad = "customer_query_too_broad"
+	errCodeSearchTooBroad        = "search_too_broad"
 	errCodeUnauthenticated       = "unauthenticated"
 	errCodeInternalError         = "internal_error"
 

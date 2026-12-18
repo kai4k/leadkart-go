@@ -6,6 +6,7 @@ package adapters
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -38,7 +39,7 @@ func NewReceiptReader(pool *pgxpool.Pool, tx *pg.Transactor) *ReceiptReader {
 var _ query.ReceiptListReader = (*ReceiptReader)(nil)
 
 // receiptsListArgs are the values every receipts statement binds: the filters, the page size and the keyset bound. The sort's
-// statement takes the bound as its date or its number ([receiptsPage]).
+// statement takes the bound as its date or its amount ([receiptsPage]).
 type receiptsListArgs struct {
 	tenant                        pgtype.UUID
 	customer, order               pgtype.UUID
@@ -46,7 +47,6 @@ type receiptsListArgs struct {
 	leads, searchLeads            []pgtype.UUID
 	methods, statuses             []string
 	from, to                      pgtype.Date
-	searching                     bool
 	numberPrefix, referencePrefix string
 	cursorDate                    pgtype.Date
 	cursorNum                     int64
@@ -81,13 +81,10 @@ func receiptsListArgsOf(tenantID tenant.ID, f query.ReceiptFilter, sort listquer
 	a.restrict = f.RestrictToLeads
 	a.methods, a.statuses = append([]string{}, f.Methods...), append([]string{}, f.Statuses...)
 	a.from, a.to = civilDate(f.ReceivedFrom), civilDate(f.ReceivedTo)
-	// no matched customer binds NULL (never an empty array): the customer arm of the search then folds away under a custom plan
 	if s := f.Search; s != nil {
-		a.searching, a.numberPrefix, a.referencePrefix = true, s.NumberPrefix, s.ReferencePrefix
-		if len(s.LeadIDs) > 0 {
-			if a.searchLeads, err = pgconv.ParseUUIDs("orders receipts: matched customer id", s.LeadIDs); err != nil {
-				return a, err
-			}
+		a.numberPrefix, a.referencePrefix = s.NumberPrefix, s.ReferencePrefix
+		if a.searchLeads, err = pgconv.ParseUUIDs("orders receipts: matched customer id", s.LeadIDs); err != nil {
+			return a, err
 		}
 	}
 	desc := sort.Desc()
@@ -125,17 +122,66 @@ func civilDate(t *time.Time) pgtype.Date {
 	return pgconv.PgDate(*t)
 }
 
-// ListReceiptsPage satisfies [query.ReceiptListReader]: the sort's own statement, one per sort and direction, each served by
-// its own index. The statements carry their filters as arms that fold under a custom plan
-// ([pg.Transactor.JoinTxPgxTenantCustomPlans]).
+// receiptsRead is which of the four statements of a sort answers a list read (ADR 0089 sections 6 and 7): a typed text reads the
+// matching statement; an order's receipts its own walk; a customer's, and a rep's scope's, the customers' walk (one per customer); the rest the company's statement.
+type receiptsRead int
+
+const (
+	readCompany receiptsRead = iota
+	readCustomers
+	readOrder
+	readMatching
+)
+
+// receiptsReadOf picks the statement of a list read and, for the customers' one, the customers it walks: the one named when it
+// is in the caller's scope (none when it is not), else the scope's.
+func receiptsReadOf(f query.ReceiptFilter, a *receiptsListArgs) receiptsRead {
+	switch {
+	case f.Search != nil:
+		return readMatching
+	case f.OrderID != "":
+		return readOrder
+	case f.CustomerLeadID != "":
+		if a.restrict && !slices.ContainsFunc(a.leads, func(l pgtype.UUID) bool { return l == a.customer }) {
+			a.leads = []pgtype.UUID{} // a customer outside the scope: nothing to read
+		} else {
+			a.leads = []pgtype.UUID{a.customer}
+		}
+		return readCustomers
+	case f.RestrictToLeads:
+		return readCustomers
+	}
+	return readCompany
+}
+
+// ListReceiptsPage satisfies [query.ReceiptListReader]: the statement the read needs ([receiptsReadOf]) of the sort, each served
+// by its own index. The statements carry their filters as arms that fold under a custom plan
+// ([pg.Transactor.JoinTxPgxTenantCustomPlans]). A typed text that matches more receipts by their number or reference than a read
+// may hold is [query.ErrReceiptSearchTooBroad], counted before anything is read.
 func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenant.ID, f query.ReceiptFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) ([]query.ReceiptRow, error) {
 	a, err := receiptsListArgsOf(tenantID, f, sort, cursor, limit)
 	if err != nil {
 		return nil, err
 	}
+	read := receiptsReadOf(f, &a)
 	out := []query.ReceiptRow{}
+	if read == readCustomers && len(a.leads) == 0 {
+		return out, nil
+	}
 	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.listBySort(ctx, r.q.WithTx(tx), sort, a)
+		q := r.q.WithTx(tx)
+		if read == readMatching {
+			//nolint:gosec // MaxReceiptSearchKeys is a small constant
+			matches, cerr := q.CountReceiptSearchKeys(ctx, db.CountReceiptSearchKeysParams{TenantID: a.tenant, NumberPrefix: a.numberPrefix,
+				ReferencePrefix: a.referencePrefix, ProbeLimit: int32(query.MaxReceiptSearchKeys) + 1})
+			if cerr != nil {
+				return fmt.Errorf("orders receipts: count the text's matches: %w", cerr)
+			}
+			if int(matches) > query.MaxReceiptSearchKeys {
+				return query.ErrReceiptSearchTooBroad
+			}
+		}
+		rows, qerr := r.listBySort(ctx, q, read, sort, a)
 		if qerr != nil {
 			return fmt.Errorf("orders receipts: list: %w", qerr)
 		}
@@ -158,37 +204,106 @@ func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenant.ID
 	return out, nil
 }
 
-// listBySort runs the statement of the sort; its rows are converted to the date-descending row type (the four row types
-// carry the same columns).
-func (r *ReceiptReader) listBySort(ctx context.Context, q *db.Queries, sort listquery.Sort, a receiptsListArgs) ([]db.ListReceiptsByDateDescRow, error) {
+// listBySort runs the statement of the read and the sort; its rows are converted to the date-descending row type (every
+// statement carries the same columns).
+func (r *ReceiptReader) listBySort(ctx context.Context, q *db.Queries, read receiptsRead, sort listquery.Sort, a receiptsListArgs) ([]db.ListReceiptsByDateDescRow, error) {
+	switch read {
+	case readCustomers:
+		return listReceiptsOfCustomers(ctx, q, sort, a)
+	case readOrder:
+		return listReceiptsOfOrder(ctx, q, sort, a)
+	case readMatching:
+		return listReceiptsMatching(ctx, q, sort, a)
+	}
+	return listReceiptsOfCompany(ctx, q, sort, a)
+}
+
+func listReceiptsOfCompany(ctx context.Context, q *db.Queries, sort listquery.Sort, a receiptsListArgs) ([]db.ListReceiptsByDateDescRow, error) {
 	switch sort.String() {
 	case "date:desc":
-		return q.ListReceiptsByDateDesc(ctx, db.ListReceiptsByDateDescParams{TenantID: a.tenant, CustomerLeadID: a.customer, OrderID: a.order,
-			RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to,
-			Searching: a.searching, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, SearchLeadIds: a.searchLeads,
-			CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
+		return q.ListReceiptsByDateDesc(ctx, db.ListReceiptsByDateDescParams{TenantID: a.tenant,
+			Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
 	case "date:asc":
-		rows, err := q.ListReceiptsByDateAsc(ctx, db.ListReceiptsByDateAscParams{TenantID: a.tenant, CustomerLeadID: a.customer, OrderID: a.order,
-			RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to,
-			Searching: a.searching, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, SearchLeadIds: a.searchLeads,
-			CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
+		rows, err := q.ListReceiptsByDateAsc(ctx, db.ListReceiptsByDateAscParams{TenantID: a.tenant,
+			Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
 		return convertReceiptRows(rows, func(x db.ListReceiptsByDateAscRow) db.ListReceiptsByDateDescRow {
 			return db.ListReceiptsByDateDescRow(x)
 		}), err
 	case "amount:desc":
-		rows, err := q.ListReceiptsByAmountDesc(ctx, db.ListReceiptsByAmountDescParams{TenantID: a.tenant, CustomerLeadID: a.customer, OrderID: a.order,
-			RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to,
-			Searching: a.searching, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, SearchLeadIds: a.searchLeads,
-			CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
+		rows, err := q.ListReceiptsByAmountDesc(ctx, db.ListReceiptsByAmountDescParams{TenantID: a.tenant,
+			Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
 		return convertReceiptRows(rows, func(x db.ListReceiptsByAmountDescRow) db.ListReceiptsByDateDescRow {
 			return db.ListReceiptsByDateDescRow(x)
 		}), err
 	case "amount:asc":
-		rows, err := q.ListReceiptsByAmountAsc(ctx, db.ListReceiptsByAmountAscParams{TenantID: a.tenant, CustomerLeadID: a.customer, OrderID: a.order,
-			RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to,
-			Searching: a.searching, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, SearchLeadIds: a.searchLeads,
-			CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
+		rows, err := q.ListReceiptsByAmountAsc(ctx, db.ListReceiptsByAmountAscParams{TenantID: a.tenant,
+			Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
 		return convertReceiptRows(rows, func(x db.ListReceiptsByAmountAscRow) db.ListReceiptsByDateDescRow {
+			return db.ListReceiptsByDateDescRow(x)
+		}), err
+	}
+	return nil, fmt.Errorf("orders receipts: no statement for the sort %q", sort)
+}
+
+func listReceiptsOfCustomers(ctx context.Context, q *db.Queries, sort listquery.Sort, a receiptsListArgs) ([]db.ListReceiptsByDateDescRow, error) {
+	switch sort.String() {
+	case "date:desc":
+		rows, err := q.ListReceiptsOfCustomersByDateDesc(ctx, db.ListReceiptsOfCustomersByDateDescParams{TenantID: a.tenant, LeadIds: a.leads, Methods: a.methods,
+			Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
+		return convertReceiptRows(rows, func(x db.ListReceiptsOfCustomersByDateDescRow) db.ListReceiptsByDateDescRow {
+			return db.ListReceiptsByDateDescRow(x)
+		}), err
+	case "date:asc":
+		rows, err := q.ListReceiptsOfCustomersByDateAsc(ctx, db.ListReceiptsOfCustomersByDateAscParams{TenantID: a.tenant, LeadIds: a.leads, Methods: a.methods,
+			Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
+		return convertReceiptRows(rows, func(x db.ListReceiptsOfCustomersByDateAscRow) db.ListReceiptsByDateDescRow {
+			return db.ListReceiptsByDateDescRow(x)
+		}), err
+	case "amount:desc":
+		rows, err := q.ListReceiptsOfCustomersByAmountDesc(ctx, db.ListReceiptsOfCustomersByAmountDescParams{TenantID: a.tenant, LeadIds: a.leads, Methods: a.methods,
+			Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
+		return convertReceiptRows(rows, func(x db.ListReceiptsOfCustomersByAmountDescRow) db.ListReceiptsByDateDescRow {
+			return db.ListReceiptsByDateDescRow(x)
+		}), err
+	case "amount:asc":
+		rows, err := q.ListReceiptsOfCustomersByAmountAsc(ctx, db.ListReceiptsOfCustomersByAmountAscParams{TenantID: a.tenant, LeadIds: a.leads, Methods: a.methods,
+			Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
+		return convertReceiptRows(rows, func(x db.ListReceiptsOfCustomersByAmountAscRow) db.ListReceiptsByDateDescRow {
+			return db.ListReceiptsByDateDescRow(x)
+		}), err
+	}
+	return nil, fmt.Errorf("orders receipts: no statement for the sort %q", sort)
+}
+
+func listReceiptsMatching(ctx context.Context, q *db.Queries, sort listquery.Sort, a receiptsListArgs) ([]db.ListReceiptsByDateDescRow, error) {
+	key := int32(query.MaxReceiptSearchKeys) //nolint:gosec // a small constant
+	switch sort.String() {
+	case "date:desc":
+		rows, err := q.ListReceiptsMatchingByDateDesc(ctx, db.ListReceiptsMatchingByDateDescParams{TenantID: a.tenant, NumberPrefix: a.numberPrefix, KeyLimit: key,
+			ReferencePrefix: a.referencePrefix, CustomerLeadID: a.customer, OrderID: a.order, RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods,
+			Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, SearchLeadIds: a.searchLeads, RowLimit: a.limit})
+		return convertReceiptRows(rows, func(x db.ListReceiptsMatchingByDateDescRow) db.ListReceiptsByDateDescRow {
+			return db.ListReceiptsByDateDescRow(x)
+		}), err
+	case "date:asc":
+		rows, err := q.ListReceiptsMatchingByDateAsc(ctx, db.ListReceiptsMatchingByDateAscParams{TenantID: a.tenant, NumberPrefix: a.numberPrefix, KeyLimit: key,
+			ReferencePrefix: a.referencePrefix, CustomerLeadID: a.customer, OrderID: a.order, RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods,
+			Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, SearchLeadIds: a.searchLeads, RowLimit: a.limit})
+		return convertReceiptRows(rows, func(x db.ListReceiptsMatchingByDateAscRow) db.ListReceiptsByDateDescRow {
+			return db.ListReceiptsByDateDescRow(x)
+		}), err
+	case "amount:desc":
+		rows, err := q.ListReceiptsMatchingByAmountDesc(ctx, db.ListReceiptsMatchingByAmountDescParams{TenantID: a.tenant, NumberPrefix: a.numberPrefix, KeyLimit: key,
+			ReferencePrefix: a.referencePrefix, CustomerLeadID: a.customer, OrderID: a.order, RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods,
+			Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, SearchLeadIds: a.searchLeads, RowLimit: a.limit})
+		return convertReceiptRows(rows, func(x db.ListReceiptsMatchingByAmountDescRow) db.ListReceiptsByDateDescRow {
+			return db.ListReceiptsByDateDescRow(x)
+		}), err
+	case "amount:asc":
+		rows, err := q.ListReceiptsMatchingByAmountAsc(ctx, db.ListReceiptsMatchingByAmountAscParams{TenantID: a.tenant, NumberPrefix: a.numberPrefix, KeyLimit: key,
+			ReferencePrefix: a.referencePrefix, CustomerLeadID: a.customer, OrderID: a.order, RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods,
+			Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, SearchLeadIds: a.searchLeads, RowLimit: a.limit})
+		return convertReceiptRows(rows, func(x db.ListReceiptsMatchingByAmountAscRow) db.ListReceiptsByDateDescRow {
 			return db.ListReceiptsByDateDescRow(x)
 		}), err
 	}
@@ -209,4 +324,34 @@ func orderNumber(seq int64) string {
 		return ""
 	}
 	return documentnumber.Format(documentnumber.KindSalesOrder, seq)
+}
+
+func listReceiptsOfOrder(ctx context.Context, q *db.Queries, sort listquery.Sort, a receiptsListArgs) ([]db.ListReceiptsByDateDescRow, error) {
+	switch sort.String() {
+	case "date:desc":
+		rows, err := q.ListReceiptsOfOrderByDateDesc(ctx, db.ListReceiptsOfOrderByDateDescParams{TenantID: a.tenant, OrderID: a.order, CustomerLeadID: a.customer, RestrictLeads: a.restrict,
+			LeadIds: a.leads, Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
+		return convertReceiptRows(rows, func(x db.ListReceiptsOfOrderByDateDescRow) db.ListReceiptsByDateDescRow {
+			return db.ListReceiptsByDateDescRow(x)
+		}), err
+	case "date:asc":
+		rows, err := q.ListReceiptsOfOrderByDateAsc(ctx, db.ListReceiptsOfOrderByDateAscParams{TenantID: a.tenant, OrderID: a.order, CustomerLeadID: a.customer, RestrictLeads: a.restrict,
+			LeadIds: a.leads, Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
+		return convertReceiptRows(rows, func(x db.ListReceiptsOfOrderByDateAscRow) db.ListReceiptsByDateDescRow {
+			return db.ListReceiptsByDateDescRow(x)
+		}), err
+	case "amount:desc":
+		rows, err := q.ListReceiptsOfOrderByAmountDesc(ctx, db.ListReceiptsOfOrderByAmountDescParams{TenantID: a.tenant, OrderID: a.order, CustomerLeadID: a.customer, RestrictLeads: a.restrict,
+			LeadIds: a.leads, Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
+		return convertReceiptRows(rows, func(x db.ListReceiptsOfOrderByAmountDescRow) db.ListReceiptsByDateDescRow {
+			return db.ListReceiptsByDateDescRow(x)
+		}), err
+	case "amount:asc":
+		rows, err := q.ListReceiptsOfOrderByAmountAsc(ctx, db.ListReceiptsOfOrderByAmountAscParams{TenantID: a.tenant, OrderID: a.order, CustomerLeadID: a.customer, RestrictLeads: a.restrict,
+			LeadIds: a.leads, Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
+		return convertReceiptRows(rows, func(x db.ListReceiptsOfOrderByAmountAscRow) db.ListReceiptsByDateDescRow {
+			return db.ListReceiptsByDateDescRow(x)
+		}), err
+	}
+	return nil, fmt.Errorf("orders receipts: no statement for the sort %q", sort)
 }

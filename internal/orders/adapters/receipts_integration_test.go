@@ -456,3 +456,34 @@ func TestReceiptList_NamesTheOrderOfEachRow(t *testing.T) {
 	}
 	require.Equal(t, map[string]string{token.ID().String(): documentnumber.Format(documentnumber.KindSalesOrder, o.NumberSeq()), plain.ID().String(): ""}, got)
 }
+
+// AC3b item 15: every status a list can filter by is read from the stored state of the receipt, so a receipt in each state
+// answers to its own status and to no other (cancelled beats the rest; pending and held are a token's two states).
+func TestReceiptList_EveryStatusMapsFromItsStoredState(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o := b.newOrder(lead)
+	pending := b.newReceipt(lead, func(in *receipt.NewInput) { in.OrderID = o.ID().String() })
+	held := b.newReceipt(lead, func(in *receipt.NewInput) { in.OrderID = o.ID().String() })
+	applied := b.newReceipt(lead, func(in *receipt.NewInput) { in.AppliedPaise = in.AmountPaise })
+	unapplied := b.newReceipt(lead, nil)
+	partly := b.newReceipt(lead, func(in *receipt.NewInput) { in.AppliedPaise = 4_000 })
+	cancelled := b.newReceipt(lead, nil)
+	for _, r := range []*receipt.Receipt{pending, held, applied, unapplied, partly, cancelled} {
+		b.addReceipt(r)
+	}
+	b.updateReceipt(held, func(x *receipt.Receipt) error {
+		require.True(t, x.HoldEarmark(nowUTC()))
+		return nil
+	})
+	b.updateReceipt(cancelled, func(x *receipt.Receipt) error {
+		return x.Cancel("entered twice", creditapplication.Author{MembershipID: b.actor}, b.actor, receipt.ForOrder{}, nowUTC())
+	})
+	reader := adapters.NewReceiptReader(b.pool, b.tx)
+	for status, want := range map[string]*receipt.Receipt{"pending": pending, "held": held, "applied": applied, "unapplied": unapplied, "partly_applied": partly, "cancelled": cancelled} {
+		rows, err := reader.ListReceiptsPage(b.ctx, b.tid, query.ReceiptFilter{Statuses: []string{status}}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 51)
+		require.NoError(t, err, status)
+		require.Len(t, rows, 1, status)
+		require.Equal(t, want.ID().String(), rows[0].ID, status)
+	}
+}
