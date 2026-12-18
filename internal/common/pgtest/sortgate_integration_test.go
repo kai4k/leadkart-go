@@ -307,3 +307,42 @@ func TestSortFindings_CountsRowsReadAndRefusesASeqScan(t *testing.T) {
 		})
 	}
 }
+
+// The scan budget is judged over every scan of the plan, Sort or none: rows read and dropped count, the look-ahead row is allowed, a
+// seed that does not spend the budget is refused when the row asks for the proof, and a budget that is not the row's argument is refused.
+func TestScanFindings_CountsEveryScanAgainstTheBudget(t *testing.T) {
+	scan := func(rows, removed int) string {
+		return fmt.Sprintf(`[{"Plan": {"Node Type": "Limit", "Actual Rows": 1, "Actual Loops": 1, "Plans": [{"Node Type": "Index Scan", "Relation Name": "items", "Actual Rows": %d, "Rows Removed by Filter": %d, "Actual Loops": 1}]}}]`, rows, removed)
+	}
+	row := pgtest.SortGateRow{Name: "r", Named: map[string]any{"scan_budget": int32(100)}, ScanBudget: 100}
+	atLeast := row
+	atLeast.ScanAtLeast = 101
+	wrong := row
+	wrong.ScanBudget = 50
+	for _, c := range []struct {
+		name  string
+		plan  string
+		row   pgtest.SortGateRow
+		wants string
+	}{
+		{"the budget and its look-ahead row", scan(1, 100), row, ""},
+		{"a filter that drops rows over the budget", scan(1, 200), row, "read 201 rows, over the scan budget of 100"},
+		{"a seed that spends the budget", scan(1, 100), atLeast, ""},
+		{"a seed too small to spend it", scan(1, 20), atLeast, "under the 101 the seed must make them read"},
+		{"a budget that is not the argument", scan(1, 10), wrong, "is not the row's scan_budget argument"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := pgtest.ScanFindings(t, c.plan, c.row)
+			if c.wants == "" {
+				if len(got) != 0 {
+					t.Fatalf("findings %q, want none", got)
+				}
+				return
+			}
+			if len(got) != 1 || !strings.Contains(got[0], c.wants) {
+				t.Fatalf("findings %q, want one containing %q", got, c.wants)
+			}
+		})
+	}
+}
