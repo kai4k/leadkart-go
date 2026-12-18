@@ -16,7 +16,7 @@
 
 CREATE INDEX IF NOT EXISTS idx_pl_open_exclusive_slots
     ON platform.platform_leads (slots_left, id)
-    WHERE listing_state = 'listed' AND purchase_count < sale_limit AND sale_limit = 1;
+    WHERE listing_state = 'listed' AND slots_left > 0 AND sale_limit = 1;
 
 ALTER TABLE platform.unverified_contacts
     ADD COLUMN IF NOT EXISTS contact_name_key text COLLATE "C" GENERATED ALWAYS AS (lower(contact_name)) STORED;

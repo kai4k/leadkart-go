@@ -5,20 +5,32 @@
 -- reads the column in its WHERE only, with a prefix no longer than the masked pincode shows; the search reads search_tokens
 -- (the lower-cased city, district, state and product ranges, all shown on the card).
 --
--- Every browse statement is one sort over its own partial index (listing_state = 'listed' AND purchase_count <
--- sale_limit), keyset on the sort key and the id, with the company's own purchases of the lead left out. Optional filters
--- are NULL when off: the reader runs them under force_custom_plan (Transactor.JoinTxPgxTenantCustomPlans).
+-- Every browse statement is one sort over its own partial index (listing_state = 'listed' AND slots_left > 0), keyset on the sort
+-- key and the id, with the company's own purchases of the lead left out. Optional filters are NULL when off: the reader runs them
+-- under force_custom_plan (Transactor.JoinTxPgxTenantCustomPlans), so a parameter that is a constant folds away at plan time.
+--
+-- slots_left is a stored generated column (sale_limit - purchase_count), never the expression: under the row-level policy a user qual
+-- is an index condition only if it is leakproof, and int4mi is not, so the expression's equality and keyset ran as a Filter and every
+-- page re-read the pages before it. "Open" is `slots_left > 0` rather than `purchase_count < sale_limit` because the planner estimates a
+-- column against a constant from the column's statistics and a column against a column by a default third.
 --
 -- A filter on a column other than the statement's sort key is a residual test of the walk of that sort's index and must never become
 -- the index scan itself (the planner would then Sort every row in range, not one page). So the price, the verification time, the
 -- slots left and the sale limit (`exclusive`) carry `+ 0` (or an interval of nothing) on every statement but the one that sorts by
--- them. On BrowseSlots `exclusive` is `sale_limit = 1`, which the partial idx_pl_open_exclusive_slots (slots_left, id) holds in the slots order (an open
--- exclusive lead holds exactly one slot): the walk is ordered and needs no Sort. Adding `slots_left = 1` made the planner multiply two
--- correlated selectivities, estimate a fraction of the exclusive leads and Sort a merge join of the company's purchases. `slots_left` is a stored generated column
--- (`sale_limit - purchase_count`) and never the expression: under the row-level policy a user qual is an index condition only if it
--- is leakproof, and `int4mi` is not, so the expression's equality and keyset ran as a Filter and every page re-read the pages before it.
+-- them. On BrowseSlots `exclusive` is `sale_limit = 1 AND slots_left = 1` (an open exclusive lead holds exactly one slot) and its keyset
+-- is the id alone: the partial idx_pl_open_exclusive_slots holds those leads, so the equality fixes the slots and the id order is the
+-- slots order.
+--
+-- The purchases are left out by an anti join that does not apply to `exclusive`: an open exclusive lead (limit 1, count below it) has
+-- no purchase by anyone that is not failed, because purchase_count is exactly a lead's non-failed purchases, written in the one save of
+-- the lead (the request adds both, the failure takes both away; platformlead TestPurchaseCount_IsTheNonFailedPurchasesAfterEveryTransition
+-- and the adapter test requireCountIsNonFailedRows pin it). There is no window to tolerate: both change in one transaction, so a
+-- reader sees a lead's count and its purchases together; and a purchase that turns failed while the lead is still full only keeps the
+-- lead out of the list until the same save frees the slot. The anti join's own condition ends with `exclusive IS NOT TRUE`, which
+-- folds to false at plan time when the filter is on and leaves the join with an empty inner side.
 -- The plan gates (browse_reader_explain_integration_test.go) hold every filter, alone, under every sort to its sort index (no Seq Scan,
--- no Sort), and every sort, with and without `exclusive`, at a mid-list cursor with its keyset in the Index Cond.
+-- no Sort), and every sort, with and without `exclusive`, at cursors 10, 50 and 90 % through the set over three sizes of the exclusive
+-- tier, with its keyset in the Index Cond of the scan node.
 
 -- name: BrowseNewest :many
 -- last_verified_at, newest first (the default).
@@ -26,9 +38,9 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.purchase_count < pl.sale_limit
+WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
-                   WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed')
+                   WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed' AND sqlc.narg(exclusive) IS NOT TRUE)
 AND    (sqlc.narg(states)::text[] IS NULL OR pl.state_geo = ANY(sqlc.narg(states)::text[]))
 AND    (sqlc.narg(districts)::text[] IS NULL OR pl.district = ANY(sqlc.narg(districts)::text[]))
 AND    (sqlc.narg(cities)::text[] IS NULL OR pl.city = ANY(sqlc.narg(cities)::text[]))
@@ -62,9 +74,9 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.purchase_count < pl.sale_limit
+WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
-                   WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed')
+                   WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed' AND sqlc.narg(exclusive) IS NOT TRUE)
 AND    (sqlc.narg(states)::text[] IS NULL OR pl.state_geo = ANY(sqlc.narg(states)::text[]))
 AND    (sqlc.narg(districts)::text[] IS NULL OR pl.district = ANY(sqlc.narg(districts)::text[]))
 AND    (sqlc.narg(cities)::text[] IS NULL OR pl.city = ANY(sqlc.narg(cities)::text[]))
@@ -98,9 +110,9 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.purchase_count < pl.sale_limit
+WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
-                   WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed')
+                   WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed' AND sqlc.narg(exclusive) IS NOT TRUE)
 AND    (sqlc.narg(states)::text[] IS NULL OR pl.state_geo = ANY(sqlc.narg(states)::text[]))
 AND    (sqlc.narg(districts)::text[] IS NULL OR pl.district = ANY(sqlc.narg(districts)::text[]))
 AND    (sqlc.narg(cities)::text[] IS NULL OR pl.city = ANY(sqlc.narg(cities)::text[]))
@@ -134,9 +146,9 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.purchase_count < pl.sale_limit
+WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
-                   WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed')
+                   WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed' AND sqlc.narg(exclusive) IS NOT TRUE)
 AND    (sqlc.narg(states)::text[] IS NULL OR pl.state_geo = ANY(sqlc.narg(states)::text[]))
 AND    (sqlc.narg(districts)::text[] IS NULL OR pl.district = ANY(sqlc.narg(districts)::text[]))
 AND    (sqlc.narg(cities)::text[] IS NULL OR pl.city = ANY(sqlc.narg(cities)::text[]))
@@ -152,7 +164,7 @@ AND    (sqlc.narg(dosage_forms)::text[] IS NULL OR pl.dosage_forms && sqlc.narg(
 AND    (sqlc.narg(has_drug_licence)::boolean IS NULL OR pl.has_drug_licence = sqlc.narg(has_drug_licence))
 AND    (sqlc.narg(has_gst)::boolean IS NULL OR pl.has_gst = sqlc.narg(has_gst))
 AND    (sqlc.narg(gst_verified)::boolean IS NULL OR pl.gst_verified = sqlc.narg(gst_verified))
-AND    (sqlc.narg(exclusive)::boolean IS NULL OR (sqlc.narg(exclusive) AND pl.sale_limit = 1) OR (NOT sqlc.narg(exclusive) AND pl.sale_limit > 1))
+AND    (sqlc.narg(exclusive)::boolean IS NULL OR (sqlc.narg(exclusive) AND pl.sale_limit = 1 AND pl.slots_left = 1) OR (NOT sqlc.narg(exclusive) AND pl.sale_limit > 1))
 AND    (sqlc.narg(price_min)::bigint IS NULL OR pl.current_price_paisa + 0 >= sqlc.narg(price_min))
 AND    (sqlc.narg(price_max)::bigint IS NULL OR pl.current_price_paisa + 0 <= sqlc.narg(price_max))
 AND    (sqlc.narg(verified_since)::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= sqlc.narg(verified_since))
@@ -160,7 +172,7 @@ AND    (sqlc.narg(slots_min)::int IS NULL OR pl.slots_left >= sqlc.narg(slots_mi
 AND    (sqlc.narg(q_tokens)::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest(sqlc.narg(q_tokens)::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
-AND    (pl.slots_left, pl.id) < (sqlc.arg(cursor_num)::int, sqlc.arg(cursor_id)::uuid)
+AND    (CASE WHEN sqlc.narg(exclusive) IS TRUE THEN pl.id < sqlc.arg(cursor_id)::uuid ELSE (pl.slots_left, pl.id) < (sqlc.arg(cursor_num)::int, sqlc.arg(cursor_id)::uuid) END)
 ORDER  BY pl.slots_left DESC, pl.id DESC
 LIMIT  sqlc.arg(page_size);
 
@@ -170,9 +182,9 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.purchase_count < pl.sale_limit
+WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
-                   WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed')
+                   WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed' AND sqlc.narg(exclusive) IS NOT TRUE)
 AND    (sqlc.narg(states)::text[] IS NULL OR pl.state_geo = ANY(sqlc.narg(states)::text[]))
 AND    (sqlc.narg(districts)::text[] IS NULL OR pl.district = ANY(sqlc.narg(districts)::text[]))
 AND    (sqlc.narg(cities)::text[] IS NULL OR pl.city = ANY(sqlc.narg(cities)::text[]))

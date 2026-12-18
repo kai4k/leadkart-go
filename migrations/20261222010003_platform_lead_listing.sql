@@ -61,16 +61,16 @@ ALTER TABLE platform.platform_leads
 -- Browse indexes: every one is partial over the rows a company may buy, so it holds nothing else.
 CREATE INDEX IF NOT EXISTS idx_pl_open_verified
     ON platform.platform_leads (last_verified_at DESC, id DESC)
-    WHERE listing_state = 'listed' AND purchase_count < sale_limit;
+    WHERE listing_state = 'listed' AND slots_left > 0;
 CREATE INDEX IF NOT EXISTS idx_pl_open_price
     ON platform.platform_leads (current_price_paisa, id)
-    WHERE listing_state = 'listed' AND purchase_count < sale_limit;
+    WHERE listing_state = 'listed' AND slots_left > 0;
 CREATE INDEX IF NOT EXISTS idx_pl_open_slots
     ON platform.platform_leads (slots_left, id)
-    WHERE listing_state = 'listed' AND purchase_count < sale_limit;
+    WHERE listing_state = 'listed' AND slots_left > 0;
 CREATE INDEX IF NOT EXISTS idx_pl_open_order_value
     ON platform.platform_leads (order_value_rank, last_verified_at, id)
-    WHERE listing_state = 'listed' AND purchase_count < sale_limit;
+    WHERE listing_state = 'listed' AND slots_left > 0;
 CREATE INDEX IF NOT EXISTS idx_pl_search_tokens_gin ON platform.platform_leads USING gin (search_tokens);
 CREATE INDEX IF NOT EXISTS idx_pl_mobile ON platform.platform_leads (mobile_e164);
 CREATE INDEX IF NOT EXISTS idx_pl_phone_key ON platform.platform_leads (phone_key) WHERE phone_key IS NOT NULL;

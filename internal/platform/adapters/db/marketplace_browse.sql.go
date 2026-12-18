@@ -17,25 +17,25 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.purchase_count < pl.sale_limit
+WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
-                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $1::uuid AND lp.state <> 'failed')
-AND    ($2::text[] IS NULL OR pl.state_geo = ANY($2::text[]))
-AND    ($3::text[] IS NULL OR pl.district = ANY($3::text[]))
-AND    ($4::text[] IS NULL OR pl.city = ANY($4::text[]))
-AND    ($5::text[] IS NULL
-        OR EXISTS (SELECT 1 FROM unnest($5::text[]) p WHERE pl.pincode LIKE p || '%'))
-AND    ($6::text[] IS NULL OR pl.business_type = ANY($6::text[]))
-AND    ($7::text[] IS NULL OR pl.medicine_system = ANY($7::text[]))
-AND    ($8::text[] IS NULL OR pl.order_value = ANY($8::text[]))
-AND    ($9::text[] IS NULL OR pl.buy_timeline = ANY($9::text[]))
-AND    ($10::text[] IS NULL OR pl.tier = ANY($10::text[]))
-AND    ($11::text[] IS NULL OR pl.product_ranges && $11::text[])
-AND    ($12::text[] IS NULL OR pl.dosage_forms && $12::text[])
-AND    ($13::boolean IS NULL OR pl.has_drug_licence = $13)
-AND    ($14::boolean IS NULL OR pl.has_gst = $14)
-AND    ($15::boolean IS NULL OR pl.gst_verified = $15)
-AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit <= 1) OR (NOT $16 AND pl.sale_limit > 1))
+                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $1::uuid AND lp.state <> 'failed' AND $2 IS NOT TRUE)
+AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
+AND    ($4::text[] IS NULL OR pl.district = ANY($4::text[]))
+AND    ($5::text[] IS NULL OR pl.city = ANY($5::text[]))
+AND    ($6::text[] IS NULL
+        OR EXISTS (SELECT 1 FROM unnest($6::text[]) p WHERE pl.pincode LIKE p || '%'))
+AND    ($7::text[] IS NULL OR pl.business_type = ANY($7::text[]))
+AND    ($8::text[] IS NULL OR pl.medicine_system = ANY($8::text[]))
+AND    ($9::text[] IS NULL OR pl.order_value = ANY($9::text[]))
+AND    ($10::text[] IS NULL OR pl.buy_timeline = ANY($10::text[]))
+AND    ($11::text[] IS NULL OR pl.tier = ANY($11::text[]))
+AND    ($12::text[] IS NULL OR pl.product_ranges && $12::text[])
+AND    ($13::text[] IS NULL OR pl.dosage_forms && $13::text[])
+AND    ($14::boolean IS NULL OR pl.has_drug_licence = $14)
+AND    ($15::boolean IS NULL OR pl.has_gst = $15)
+AND    ($16::boolean IS NULL OR pl.gst_verified = $16)
+AND    ($2::boolean IS NULL OR ($2 AND pl.sale_limit <= 1) OR (NOT $2 AND pl.sale_limit > 1))
 AND    ($17::bigint IS NULL OR pl.current_price_paisa + 0 >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa + 0 <= $18)
 AND    ($19::timestamptz IS NULL OR pl.last_verified_at >= $19)
@@ -50,6 +50,7 @@ LIMIT  $24
 
 type BrowseNewestParams struct {
 	Tenant          pgtype.UUID
+	Exclusive       interface{}
 	States          []string
 	Districts       []string
 	Cities          []string
@@ -64,7 +65,6 @@ type BrowseNewestParams struct {
 	HasDrugLicence  *bool
 	HasGst          *bool
 	GstVerified     *bool
-	Exclusive       *bool
 	PriceMin        *int64
 	PriceMax        *int64
 	VerifiedSince   pgtype.Timestamptz
@@ -107,24 +107,37 @@ type BrowseNewestRow struct {
 // reads the column in its WHERE only, with a prefix no longer than the masked pincode shows; the search reads search_tokens
 // (the lower-cased city, district, state and product ranges, all shown on the card).
 //
-// Every browse statement is one sort over its own partial index (listing_state = 'listed' AND purchase_count <
-// sale_limit), keyset on the sort key and the id, with the company's own purchases of the lead left out. Optional filters
-// are NULL when off: the reader runs them under force_custom_plan (Transactor.JoinTxPgxTenantCustomPlans).
+// Every browse statement is one sort over its own partial index (listing_state = 'listed' AND slots_left > 0), keyset on the sort
+// key and the id, with the company's own purchases of the lead left out. Optional filters are NULL when off: the reader runs them
+// under force_custom_plan (Transactor.JoinTxPgxTenantCustomPlans), so a parameter that is a constant folds away at plan time.
+//
+// slots_left is a stored generated column (sale_limit - purchase_count), never the expression: under the row-level policy a user qual
+// is an index condition only if it is leakproof, and int4mi is not, so the expression's equality and keyset ran as a Filter and every
+// page re-read the pages before it. "Open" is `slots_left > 0` rather than `purchase_count < sale_limit` because the planner estimates a
+// column against a constant from the column's statistics and a column against a column by a default third.
 //
 // A filter on a column other than the statement's sort key is a residual test of the walk of that sort's index and must never become
 // the index scan itself (the planner would then Sort every row in range, not one page). So the price, the verification time, the
 // slots left and the sale limit (`exclusive`) carry `+ 0` (or an interval of nothing) on every statement but the one that sorts by
-// them. On BrowseSlots `exclusive` is `sale_limit = 1`, which the partial idx_pl_open_exclusive_slots (slots_left, id) holds in the slots order (an open
-// exclusive lead holds exactly one slot): the walk is ordered and needs no Sort. Adding `slots_left = 1` made the planner multiply two
-// correlated selectivities, estimate a fraction of the exclusive leads and Sort a merge join of the company's purchases. `slots_left` is a stored generated column
-// (`sale_limit - purchase_count`) and never the expression: under the row-level policy a user qual is an index condition only if it
-// is leakproof, and `int4mi` is not, so the expression's equality and keyset ran as a Filter and every page re-read the pages before it.
+// them. On BrowseSlots `exclusive` is `sale_limit = 1 AND slots_left = 1` (an open exclusive lead holds exactly one slot) and its keyset
+// is the id alone: the partial idx_pl_open_exclusive_slots holds those leads, so the equality fixes the slots and the id order is the
+// slots order.
+//
+// The purchases are left out by an anti join that does not apply to `exclusive`: an open exclusive lead (limit 1, count below it) has
+// no purchase by anyone that is not failed, because purchase_count is exactly a lead's non-failed purchases, written in the one save of
+// the lead (the request adds both, the failure takes both away; platformlead TestPurchaseCount_IsTheNonFailedPurchasesAfterEveryTransition
+// and the adapter test requireCountIsNonFailedRows pin it). There is no window to tolerate: both change in one transaction, so a
+// reader sees a lead's count and its purchases together; and a purchase that turns failed while the lead is still full only keeps the
+// lead out of the list until the same save frees the slot. The anti join's own condition ends with `exclusive IS NOT TRUE`, which
+// folds to false at plan time when the filter is on and leaves the join with an empty inner side.
 // The plan gates (browse_reader_explain_integration_test.go) hold every filter, alone, under every sort to its sort index (no Seq Scan,
-// no Sort), and every sort, with and without `exclusive`, at a mid-list cursor with its keyset in the Index Cond.
+// no Sort), and every sort, with and without `exclusive`, at cursors 10, 50 and 90 % through the set over three sizes of the exclusive
+// tier, with its keyset in the Index Cond of the scan node.
 // last_verified_at, newest first (the default).
 func (q *Queries) BrowseNewest(ctx context.Context, arg BrowseNewestParams) ([]BrowseNewestRow, error) {
 	rows, err := q.db.Query(ctx, browseNewest,
 		arg.Tenant,
+		arg.Exclusive,
 		arg.States,
 		arg.Districts,
 		arg.Cities,
@@ -139,7 +152,6 @@ func (q *Queries) BrowseNewest(ctx context.Context, arg BrowseNewestParams) ([]B
 		arg.HasDrugLicence,
 		arg.HasGst,
 		arg.GstVerified,
-		arg.Exclusive,
 		arg.PriceMin,
 		arg.PriceMax,
 		arg.VerifiedSince,
@@ -195,25 +207,25 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.purchase_count < pl.sale_limit
+WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
-                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $1::uuid AND lp.state <> 'failed')
-AND    ($2::text[] IS NULL OR pl.state_geo = ANY($2::text[]))
-AND    ($3::text[] IS NULL OR pl.district = ANY($3::text[]))
-AND    ($4::text[] IS NULL OR pl.city = ANY($4::text[]))
-AND    ($5::text[] IS NULL
-        OR EXISTS (SELECT 1 FROM unnest($5::text[]) p WHERE pl.pincode LIKE p || '%'))
-AND    ($6::text[] IS NULL OR pl.business_type = ANY($6::text[]))
-AND    ($7::text[] IS NULL OR pl.medicine_system = ANY($7::text[]))
-AND    ($8::text[] IS NULL OR pl.order_value = ANY($8::text[]))
-AND    ($9::text[] IS NULL OR pl.buy_timeline = ANY($9::text[]))
-AND    ($10::text[] IS NULL OR pl.tier = ANY($10::text[]))
-AND    ($11::text[] IS NULL OR pl.product_ranges && $11::text[])
-AND    ($12::text[] IS NULL OR pl.dosage_forms && $12::text[])
-AND    ($13::boolean IS NULL OR pl.has_drug_licence = $13)
-AND    ($14::boolean IS NULL OR pl.has_gst = $14)
-AND    ($15::boolean IS NULL OR pl.gst_verified = $15)
-AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit <= 1) OR (NOT $16 AND pl.sale_limit > 1))
+                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $1::uuid AND lp.state <> 'failed' AND $2 IS NOT TRUE)
+AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
+AND    ($4::text[] IS NULL OR pl.district = ANY($4::text[]))
+AND    ($5::text[] IS NULL OR pl.city = ANY($5::text[]))
+AND    ($6::text[] IS NULL
+        OR EXISTS (SELECT 1 FROM unnest($6::text[]) p WHERE pl.pincode LIKE p || '%'))
+AND    ($7::text[] IS NULL OR pl.business_type = ANY($7::text[]))
+AND    ($8::text[] IS NULL OR pl.medicine_system = ANY($8::text[]))
+AND    ($9::text[] IS NULL OR pl.order_value = ANY($9::text[]))
+AND    ($10::text[] IS NULL OR pl.buy_timeline = ANY($10::text[]))
+AND    ($11::text[] IS NULL OR pl.tier = ANY($11::text[]))
+AND    ($12::text[] IS NULL OR pl.product_ranges && $12::text[])
+AND    ($13::text[] IS NULL OR pl.dosage_forms && $13::text[])
+AND    ($14::boolean IS NULL OR pl.has_drug_licence = $14)
+AND    ($15::boolean IS NULL OR pl.has_gst = $15)
+AND    ($16::boolean IS NULL OR pl.gst_verified = $16)
+AND    ($2::boolean IS NULL OR ($2 AND pl.sale_limit <= 1) OR (NOT $2 AND pl.sale_limit > 1))
 AND    ($17::bigint IS NULL OR pl.current_price_paisa + 0 >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa + 0 <= $18)
 AND    ($19::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= $19)
@@ -228,6 +240,7 @@ LIMIT  $25
 
 type BrowseOrderValueParams struct {
 	Tenant          pgtype.UUID
+	Exclusive       interface{}
 	States          []string
 	Districts       []string
 	Cities          []string
@@ -242,7 +255,6 @@ type BrowseOrderValueParams struct {
 	HasDrugLicence  *bool
 	HasGst          *bool
 	GstVerified     *bool
-	Exclusive       *bool
 	PriceMin        *int64
 	PriceMax        *int64
 	VerifiedSince   pgtype.Timestamptz
@@ -283,6 +295,7 @@ type BrowseOrderValueRow struct {
 func (q *Queries) BrowseOrderValue(ctx context.Context, arg BrowseOrderValueParams) ([]BrowseOrderValueRow, error) {
 	rows, err := q.db.Query(ctx, browseOrderValue,
 		arg.Tenant,
+		arg.Exclusive,
 		arg.States,
 		arg.Districts,
 		arg.Cities,
@@ -297,7 +310,6 @@ func (q *Queries) BrowseOrderValue(ctx context.Context, arg BrowseOrderValuePara
 		arg.HasDrugLicence,
 		arg.HasGst,
 		arg.GstVerified,
-		arg.Exclusive,
 		arg.PriceMin,
 		arg.PriceMax,
 		arg.VerifiedSince,
@@ -354,25 +366,25 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.purchase_count < pl.sale_limit
+WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
-                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $1::uuid AND lp.state <> 'failed')
-AND    ($2::text[] IS NULL OR pl.state_geo = ANY($2::text[]))
-AND    ($3::text[] IS NULL OR pl.district = ANY($3::text[]))
-AND    ($4::text[] IS NULL OR pl.city = ANY($4::text[]))
-AND    ($5::text[] IS NULL
-        OR EXISTS (SELECT 1 FROM unnest($5::text[]) p WHERE pl.pincode LIKE p || '%'))
-AND    ($6::text[] IS NULL OR pl.business_type = ANY($6::text[]))
-AND    ($7::text[] IS NULL OR pl.medicine_system = ANY($7::text[]))
-AND    ($8::text[] IS NULL OR pl.order_value = ANY($8::text[]))
-AND    ($9::text[] IS NULL OR pl.buy_timeline = ANY($9::text[]))
-AND    ($10::text[] IS NULL OR pl.tier = ANY($10::text[]))
-AND    ($11::text[] IS NULL OR pl.product_ranges && $11::text[])
-AND    ($12::text[] IS NULL OR pl.dosage_forms && $12::text[])
-AND    ($13::boolean IS NULL OR pl.has_drug_licence = $13)
-AND    ($14::boolean IS NULL OR pl.has_gst = $14)
-AND    ($15::boolean IS NULL OR pl.gst_verified = $15)
-AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit <= 1) OR (NOT $16 AND pl.sale_limit > 1))
+                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $1::uuid AND lp.state <> 'failed' AND $2 IS NOT TRUE)
+AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
+AND    ($4::text[] IS NULL OR pl.district = ANY($4::text[]))
+AND    ($5::text[] IS NULL OR pl.city = ANY($5::text[]))
+AND    ($6::text[] IS NULL
+        OR EXISTS (SELECT 1 FROM unnest($6::text[]) p WHERE pl.pincode LIKE p || '%'))
+AND    ($7::text[] IS NULL OR pl.business_type = ANY($7::text[]))
+AND    ($8::text[] IS NULL OR pl.medicine_system = ANY($8::text[]))
+AND    ($9::text[] IS NULL OR pl.order_value = ANY($9::text[]))
+AND    ($10::text[] IS NULL OR pl.buy_timeline = ANY($10::text[]))
+AND    ($11::text[] IS NULL OR pl.tier = ANY($11::text[]))
+AND    ($12::text[] IS NULL OR pl.product_ranges && $12::text[])
+AND    ($13::text[] IS NULL OR pl.dosage_forms && $13::text[])
+AND    ($14::boolean IS NULL OR pl.has_drug_licence = $14)
+AND    ($15::boolean IS NULL OR pl.has_gst = $15)
+AND    ($16::boolean IS NULL OR pl.gst_verified = $16)
+AND    ($2::boolean IS NULL OR ($2 AND pl.sale_limit <= 1) OR (NOT $2 AND pl.sale_limit > 1))
 AND    ($17::bigint IS NULL OR pl.current_price_paisa >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa <= $18)
 AND    ($19::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= $19)
@@ -387,6 +399,7 @@ LIMIT  $24
 
 type BrowsePriceAscParams struct {
 	Tenant          pgtype.UUID
+	Exclusive       interface{}
 	States          []string
 	Districts       []string
 	Cities          []string
@@ -401,7 +414,6 @@ type BrowsePriceAscParams struct {
 	HasDrugLicence  *bool
 	HasGst          *bool
 	GstVerified     *bool
-	Exclusive       *bool
 	PriceMin        *int64
 	PriceMax        *int64
 	VerifiedSince   pgtype.Timestamptz
@@ -441,6 +453,7 @@ type BrowsePriceAscRow struct {
 func (q *Queries) BrowsePriceAsc(ctx context.Context, arg BrowsePriceAscParams) ([]BrowsePriceAscRow, error) {
 	rows, err := q.db.Query(ctx, browsePriceAsc,
 		arg.Tenant,
+		arg.Exclusive,
 		arg.States,
 		arg.Districts,
 		arg.Cities,
@@ -455,7 +468,6 @@ func (q *Queries) BrowsePriceAsc(ctx context.Context, arg BrowsePriceAscParams) 
 		arg.HasDrugLicence,
 		arg.HasGst,
 		arg.GstVerified,
-		arg.Exclusive,
 		arg.PriceMin,
 		arg.PriceMax,
 		arg.VerifiedSince,
@@ -511,25 +523,25 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.purchase_count < pl.sale_limit
+WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
-                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $1::uuid AND lp.state <> 'failed')
-AND    ($2::text[] IS NULL OR pl.state_geo = ANY($2::text[]))
-AND    ($3::text[] IS NULL OR pl.district = ANY($3::text[]))
-AND    ($4::text[] IS NULL OR pl.city = ANY($4::text[]))
-AND    ($5::text[] IS NULL
-        OR EXISTS (SELECT 1 FROM unnest($5::text[]) p WHERE pl.pincode LIKE p || '%'))
-AND    ($6::text[] IS NULL OR pl.business_type = ANY($6::text[]))
-AND    ($7::text[] IS NULL OR pl.medicine_system = ANY($7::text[]))
-AND    ($8::text[] IS NULL OR pl.order_value = ANY($8::text[]))
-AND    ($9::text[] IS NULL OR pl.buy_timeline = ANY($9::text[]))
-AND    ($10::text[] IS NULL OR pl.tier = ANY($10::text[]))
-AND    ($11::text[] IS NULL OR pl.product_ranges && $11::text[])
-AND    ($12::text[] IS NULL OR pl.dosage_forms && $12::text[])
-AND    ($13::boolean IS NULL OR pl.has_drug_licence = $13)
-AND    ($14::boolean IS NULL OR pl.has_gst = $14)
-AND    ($15::boolean IS NULL OR pl.gst_verified = $15)
-AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit <= 1) OR (NOT $16 AND pl.sale_limit > 1))
+                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $1::uuid AND lp.state <> 'failed' AND $2 IS NOT TRUE)
+AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
+AND    ($4::text[] IS NULL OR pl.district = ANY($4::text[]))
+AND    ($5::text[] IS NULL OR pl.city = ANY($5::text[]))
+AND    ($6::text[] IS NULL
+        OR EXISTS (SELECT 1 FROM unnest($6::text[]) p WHERE pl.pincode LIKE p || '%'))
+AND    ($7::text[] IS NULL OR pl.business_type = ANY($7::text[]))
+AND    ($8::text[] IS NULL OR pl.medicine_system = ANY($8::text[]))
+AND    ($9::text[] IS NULL OR pl.order_value = ANY($9::text[]))
+AND    ($10::text[] IS NULL OR pl.buy_timeline = ANY($10::text[]))
+AND    ($11::text[] IS NULL OR pl.tier = ANY($11::text[]))
+AND    ($12::text[] IS NULL OR pl.product_ranges && $12::text[])
+AND    ($13::text[] IS NULL OR pl.dosage_forms && $13::text[])
+AND    ($14::boolean IS NULL OR pl.has_drug_licence = $14)
+AND    ($15::boolean IS NULL OR pl.has_gst = $15)
+AND    ($16::boolean IS NULL OR pl.gst_verified = $16)
+AND    ($2::boolean IS NULL OR ($2 AND pl.sale_limit <= 1) OR (NOT $2 AND pl.sale_limit > 1))
 AND    ($17::bigint IS NULL OR pl.current_price_paisa >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa <= $18)
 AND    ($19::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= $19)
@@ -544,6 +556,7 @@ LIMIT  $24
 
 type BrowsePriceDescParams struct {
 	Tenant          pgtype.UUID
+	Exclusive       interface{}
 	States          []string
 	Districts       []string
 	Cities          []string
@@ -558,7 +571,6 @@ type BrowsePriceDescParams struct {
 	HasDrugLicence  *bool
 	HasGst          *bool
 	GstVerified     *bool
-	Exclusive       *bool
 	PriceMin        *int64
 	PriceMax        *int64
 	VerifiedSince   pgtype.Timestamptz
@@ -598,6 +610,7 @@ type BrowsePriceDescRow struct {
 func (q *Queries) BrowsePriceDesc(ctx context.Context, arg BrowsePriceDescParams) ([]BrowsePriceDescRow, error) {
 	rows, err := q.db.Query(ctx, browsePriceDesc,
 		arg.Tenant,
+		arg.Exclusive,
 		arg.States,
 		arg.Districts,
 		arg.Cities,
@@ -612,7 +625,6 @@ func (q *Queries) BrowsePriceDesc(ctx context.Context, arg BrowsePriceDescParams
 		arg.HasDrugLicence,
 		arg.HasGst,
 		arg.GstVerified,
-		arg.Exclusive,
 		arg.PriceMin,
 		arg.PriceMax,
 		arg.VerifiedSince,
@@ -668,25 +680,25 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.purchase_count < pl.sale_limit
+WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
-                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $1::uuid AND lp.state <> 'failed')
-AND    ($2::text[] IS NULL OR pl.state_geo = ANY($2::text[]))
-AND    ($3::text[] IS NULL OR pl.district = ANY($3::text[]))
-AND    ($4::text[] IS NULL OR pl.city = ANY($4::text[]))
-AND    ($5::text[] IS NULL
-        OR EXISTS (SELECT 1 FROM unnest($5::text[]) p WHERE pl.pincode LIKE p || '%'))
-AND    ($6::text[] IS NULL OR pl.business_type = ANY($6::text[]))
-AND    ($7::text[] IS NULL OR pl.medicine_system = ANY($7::text[]))
-AND    ($8::text[] IS NULL OR pl.order_value = ANY($8::text[]))
-AND    ($9::text[] IS NULL OR pl.buy_timeline = ANY($9::text[]))
-AND    ($10::text[] IS NULL OR pl.tier = ANY($10::text[]))
-AND    ($11::text[] IS NULL OR pl.product_ranges && $11::text[])
-AND    ($12::text[] IS NULL OR pl.dosage_forms && $12::text[])
-AND    ($13::boolean IS NULL OR pl.has_drug_licence = $13)
-AND    ($14::boolean IS NULL OR pl.has_gst = $14)
-AND    ($15::boolean IS NULL OR pl.gst_verified = $15)
-AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit = 1) OR (NOT $16 AND pl.sale_limit > 1))
+                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $1::uuid AND lp.state <> 'failed' AND $2 IS NOT TRUE)
+AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
+AND    ($4::text[] IS NULL OR pl.district = ANY($4::text[]))
+AND    ($5::text[] IS NULL OR pl.city = ANY($5::text[]))
+AND    ($6::text[] IS NULL
+        OR EXISTS (SELECT 1 FROM unnest($6::text[]) p WHERE pl.pincode LIKE p || '%'))
+AND    ($7::text[] IS NULL OR pl.business_type = ANY($7::text[]))
+AND    ($8::text[] IS NULL OR pl.medicine_system = ANY($8::text[]))
+AND    ($9::text[] IS NULL OR pl.order_value = ANY($9::text[]))
+AND    ($10::text[] IS NULL OR pl.buy_timeline = ANY($10::text[]))
+AND    ($11::text[] IS NULL OR pl.tier = ANY($11::text[]))
+AND    ($12::text[] IS NULL OR pl.product_ranges && $12::text[])
+AND    ($13::text[] IS NULL OR pl.dosage_forms && $13::text[])
+AND    ($14::boolean IS NULL OR pl.has_drug_licence = $14)
+AND    ($15::boolean IS NULL OR pl.has_gst = $15)
+AND    ($16::boolean IS NULL OR pl.gst_verified = $16)
+AND    ($2::boolean IS NULL OR ($2 AND pl.sale_limit = 1 AND pl.slots_left = 1) OR (NOT $2 AND pl.sale_limit > 1))
 AND    ($17::bigint IS NULL OR pl.current_price_paisa + 0 >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa + 0 <= $18)
 AND    ($19::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= $19)
@@ -694,13 +706,14 @@ AND    ($20::int IS NULL OR pl.slots_left >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
-AND    (pl.slots_left, pl.id) < ($22::int, $23::uuid)
+AND    (CASE WHEN $2 IS TRUE THEN pl.id < $22::uuid ELSE (pl.slots_left, pl.id) < ($23::int, $22::uuid) END)
 ORDER  BY pl.slots_left DESC, pl.id DESC
 LIMIT  $24
 `
 
 type BrowseSlotsParams struct {
 	Tenant          pgtype.UUID
+	Exclusive       interface{}
 	States          []string
 	Districts       []string
 	Cities          []string
@@ -715,14 +728,13 @@ type BrowseSlotsParams struct {
 	HasDrugLicence  *bool
 	HasGst          *bool
 	GstVerified     *bool
-	Exclusive       *bool
 	PriceMin        *int64
 	PriceMax        *int64
 	VerifiedSince   pgtype.Timestamptz
 	SlotsMin        *int32
 	QTokens         []string
-	CursorNum       int32
 	CursorID        pgtype.UUID
+	CursorNum       int32
 	PageSize        int32
 }
 
@@ -755,6 +767,7 @@ type BrowseSlotsRow struct {
 func (q *Queries) BrowseSlots(ctx context.Context, arg BrowseSlotsParams) ([]BrowseSlotsRow, error) {
 	rows, err := q.db.Query(ctx, browseSlots,
 		arg.Tenant,
+		arg.Exclusive,
 		arg.States,
 		arg.Districts,
 		arg.Cities,
@@ -769,14 +782,13 @@ func (q *Queries) BrowseSlots(ctx context.Context, arg BrowseSlotsParams) ([]Bro
 		arg.HasDrugLicence,
 		arg.HasGst,
 		arg.GstVerified,
-		arg.Exclusive,
 		arg.PriceMin,
 		arg.PriceMax,
 		arg.VerifiedSince,
 		arg.SlotsMin,
 		arg.QTokens,
-		arg.CursorNum,
 		arg.CursorID,
+		arg.CursorNum,
 		arg.PageSize,
 	)
 	if err != nil {
