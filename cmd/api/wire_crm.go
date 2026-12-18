@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
 	crmreminder "github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 )
@@ -27,12 +28,14 @@ func wireCrm(deps hostDeps) crmapp.Application {
 
 	leads := crmadapters.NewCrmLeadRepository(pool, tx)
 	calls := crmadapters.NewCallLogRepository(pool, tx)
+	notes := crmadapters.NewLeadNoteRepository(pool, tx)
 	history := crmadapters.NewAssignmentHistoryRepository(pool, tx)
 	reminders := crmadapters.NewReminderRepository(pool, tx)
 	leadDirectory := crmadapters.NewLeadDirectory(pool, tx)
 
 	newCrmLeadID := func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }
 	newCallLogID := func() calllog.ID { return calllog.ID(ids.NewV7().String()) }
+	newLeadNoteID := func() leadnote.ID { return leadnote.ID(ids.NewV7().String()) }
 	newHistoryID := func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }
 	newReminderID := func() crmreminder.ID { return crmreminder.ID(ids.NewV7().String()) }
 
@@ -56,6 +59,7 @@ func wireCrm(deps hostDeps) crmapp.Application {
 			ChangeLeadStage:       crmcommand.NewChangeLeadStageHandler(leads, now),
 			ChangeLeadTemperature: crmcommand.NewChangeLeadTemperatureHandler(leads, now),
 			LogCall:               crmcommand.NewLogCallHandler(leads, calls, tx, now, newCallLogID),
+			AddLeadNote:           crmcommand.NewAddLeadNoteHandler(leads, notes, now, newLeadNoteID),
 			ConvertLead:           crmcommand.NewConvertLeadHandler(leads, now),
 			LoseLead:              crmcommand.NewLoseLeadHandler(leads, now),
 			CreateReminder:        crmcommand.NewCreateReminderHandler(leads, reminders, tx, now, newReminderID),
@@ -72,6 +76,7 @@ func wireCrm(deps hostDeps) crmapp.Application {
 
 			ListAssignmentHistory: crmquery.NewListAssignmentHistoryHandler(history),
 			ListCallLogs:          crmquery.NewListCallLogsHandler(calls),
+			ListLeadNotes:         crmquery.NewListLeadNotesHandler(notes),
 
 			ListReminderAssignments: crmquery.NewListReminderAssignmentsHandler(crmadapters.NewReminderAssignmentHistoryPG(pool, tx)),
 			ListClosedLeadReminders: crmquery.NewListClosedLeadRemindersHandler(reminders),

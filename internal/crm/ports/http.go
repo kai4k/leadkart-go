@@ -49,6 +49,8 @@ var pincodeRE = regexp.MustCompile(`^[1-9][0-9]{5}$`)
 //	POST   /api/v1/crm/leads/{leadId}/stage        change stage
 //	POST   /api/v1/crm/leads/{leadId}/temperature  change temperature
 //	POST   /api/v1/crm/leads/{leadId}/calls        log a call
+//	GET    /api/v1/crm/leads/{leadId}/notes        the lead's notes, newest first
+//	POST   /api/v1/crm/leads/{leadId}/notes        write a note (append-only)
 //	POST   /api/v1/crm/leads/{leadId}/convert      terminal-convert
 //	POST   /api/v1/crm/leads/{leadId}/lose         terminal-lose
 //
@@ -86,6 +88,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/stage", manage(handleChangeStage(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/temperature", manage(handleChangeTemperature(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/calls", manage(handleLogCall(log, a)))
+	mux.Handle("GET /api/v1/crm/leads/{leadId}/notes", read(handleListLeadNotes(log, a)))
+	mux.Handle("POST /api/v1/crm/leads/{leadId}/notes", manage(handleAddLeadNote(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/convert", manage(handleConvertLead(log, a)))
 	mux.Handle("POST /api/v1/crm/leads/{leadId}/lose", manage(handleLoseLead(log, a)))
 

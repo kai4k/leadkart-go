@@ -231,6 +231,19 @@ type CrmCrmLead struct {
 	TemperatureRank *int16
 }
 
+// LeadNote aggregate (W3 lists 3b). Append-only: written once, never edited or removed. Tenant-scoped FORCE RLS.
+type CrmLeadNote struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	LeadID                pgtype.UUID
+	Body                  string
+	CreatedByMembershipID pgtype.UUID
+	ByName                string
+	ImportID              pgtype.UUID
+	SourceKey             *string
+	CreatedAt             pgtype.Timestamptz
+}
+
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.
 type CrmReminder struct {
 	ID                       pgtype.UUID

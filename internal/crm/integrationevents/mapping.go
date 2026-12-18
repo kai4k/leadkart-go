@@ -9,6 +9,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 )
 
@@ -210,6 +211,27 @@ func FromDomainEvent(d any) (Event, error) {
 			out.CallbackWindowEndAt = e.CallbackWindowEnd.UTC()
 		}
 		return out, nil
+
+	// ----- leadnote aggregate ----------------------------------------
+
+	case leadnote.AddedEvent:
+		noteID, err := parseUUID("note_id", e.NoteID.String())
+		if err != nil {
+			return nil, err
+		}
+		leadID, err := parseUUID("lead_id", e.LeadID.String())
+		if err != nil {
+			return nil, err
+		}
+		tenantID, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, err
+		}
+		by, err := parseUUID("by", e.By)
+		if err != nil {
+			return nil, err
+		}
+		return CrmLeadNoteAddedV1{NoteID: noteID, LeadID: leadID, TenantIDClaim: tenantID, By: by, OccurredAtUTC: e.At.UTC()}, nil
 
 	// ----- reminder aggregate ----------------------------------------
 

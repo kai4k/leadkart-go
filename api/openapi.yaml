@@ -5614,6 +5614,69 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { description: "`notes_too_long` — over 4000 bytes; `notes_invalid_characters` — the notes hold the NUL character (U+0000); `missing_field` — the lead has no phone: the body names it (`missing{kind, record_id, record_name, field, action}`), fill the phone first; `invalid_callback_window` — one of the two callback times alone, or the end not after the start", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
+  /api/v1/crm/leads/{leadId}/notes:
+    get:
+      tags: [crm]
+      summary: The notes on a lead
+      description: |
+        Newest first, cursor-paginated (ADR 0038); each row names the member who wrote it by membership id, a
+        member who has left included; a note an import carried also names its author as the file wrote it
+        (`by_name`). Notes are append-only: there is no route that edits or removes one. Gate `crm.leads.read`; a
+        lead outside the caller's lead scope is 404 `lead_not_found`. A `page_size` that is not a positive integer
+        is 400 `invalid_page_size`.
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string }
+        - name: page_size
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: One page of notes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListLeadNotesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [crm]
+      summary: Write a note on a lead
+      description: |
+        Adds one note and emits `crm.lead_note_added.v1`. A lead in ANY stage takes a note, a lost or a converted
+        lead included. A note is never edited or removed (ADR 0071). Gate `crm.leads.manage`; single-lead access
+        follows the list rule: a lead outside the caller's scope answers 404 `lead_not_found`, exactly like a lead
+        that does not exist.
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddLeadNoteRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: Note written
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AddLeadNoteResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { description: "`validation_failed` with `errors.body = [required]` — the body is empty or blank; `body_too_long` — over 2000 characters; `body_invalid_characters` — the body holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
   /api/v1/crm/leads/{leadId}/convert:
     post:
       tags: [crm]
@@ -14981,6 +15044,37 @@ components:
       required: [items, has_more]
       properties:
         items:       { type: array, items: { $ref: '#/components/schemas/LeadCallDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+
+    AddLeadNoteRequest:
+      type: object
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 2000, description: "The note's text, 1 to 2000 characters after trimming; no U+0000" }
+
+    AddLeadNoteResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    LeadNoteDto:
+      type: object
+      required: [id, lead_id, body, created_by_membership_id, created_at]
+      properties:
+        id:                       { type: string, format: uuid }
+        lead_id:                  { type: string, format: uuid }
+        body:                     { type: string }
+        created_by_membership_id: { type: string, format: uuid }
+        by_name:                  { type: string, description: "The author's name as an imported workbook wrote it; absent on a note a member typed" }
+        created_at:               { type: string, format: date-time }
+
+    ListLeadNotesResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/LeadNoteDto' } }
         has_more:    { type: boolean }
         next_cursor: { type: string }
 

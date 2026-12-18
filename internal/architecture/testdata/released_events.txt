@@ -261,6 +261,12 @@ crm.lead_lost.v1 lost_by_membership_id string required
 crm.lead_lost.v1 occurred_at_utc string required
 crm.lead_lost.v1 reason string required
 crm.lead_lost.v1 tenant_id string required
+crm.lead_note_added.v1 $ object required
+crm.lead_note_added.v1 by string required
+crm.lead_note_added.v1 lead_id string required
+crm.lead_note_added.v1 note_id string required
+crm.lead_note_added.v1 occurred_at_utc string required
+crm.lead_note_added.v1 tenant_id string required
 crm.lead_stage_changed.v1 $ object required
 crm.lead_stage_changed.v1 changed_by_membership_id string required
 crm.lead_stage_changed.v1 lead_id string required

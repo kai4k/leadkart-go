@@ -63,6 +63,7 @@ type Commands struct {
 	ChangeLeadStage       command.ChangeLeadStageHandler
 	ChangeLeadTemperature command.ChangeLeadTemperatureHandler
 	LogCall               command.LogCallHandler
+	AddLeadNote           command.AddLeadNoteHandler
 	ConvertLead           command.ConvertLeadHandler
 	LoseLead              command.LoseLeadHandler
 	CreateReminder        command.CreateReminderHandler
@@ -85,6 +86,8 @@ type Queries struct {
 	// ListAssignmentHistory and ListCallLogs are the audit reads of one lead (ADR 0076 section 5.3).
 	ListAssignmentHistory query.ListAssignmentHistoryHandler
 	ListCallLogs          query.ListCallLogsHandler
+	// ListLeadNotes is a lead's append-only notes, newest first.
+	ListLeadNotes query.ListLeadNotesHandler
 	// ListReminderAssignments is the trail of reminders following their lead (ADR 0076 W7).
 	ListReminderAssignments query.ListReminderAssignmentsHandler
 	// ListClosedLeadReminders is a lead's sent and cancelled reminders, newest closed first.

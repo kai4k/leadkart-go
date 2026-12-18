@@ -1498,6 +1498,13 @@ The framework every list adopts in the W3 module rollouts; no list changes its w
 | `GET /crm/reminders` (a caller with a team or a lead scope) | The read is bounded by the page, not by the company or the team. A page can come back **shorter than `page_size` while `has_more` is true and `next_cursor` is set** (rows whose lead moved away from the caller were dropped; the next call carries on after them). | Follow `next_cursor` while `has_more`, whatever the page length; never stop on a short page. |
 | Contract text | `product_range` and `dosage_form` match ALL the values named (the earlier "OR" sentence was wrong); `ListQueryRefused` lists every refusal code the grammar can give. | None. |
 
+## 5aq. Notes on a lead: written once, never edited (branch `feat/w3-lists-3b-crm`, 2026-12-25; W3 lists plan 3, Task 13)
+
+- **`POST /crm/leads/{leadId}/notes`** `{body}` (1 to 2000 characters after trimming), gate `crm.leads.manage`: `201 {id}`. A lead in ANY stage takes a note, a lost or a converted lead included. `X-Command-Id` replays the answer and writes no second note. Refusals: `404 lead_not_found` (a lead outside the caller's scope is not found), `422 validation_failed` with `errors.body = ["required"]` (empty or blank), `422 body_too_long`, `422 body_invalid_characters`.
+- **`GET /crm/leads/{leadId}/notes`**, gate `crm.leads.read`, the lead's scope: newest first, cursor-paged (`cursor`, `page_size`; `has_more`, `next_cursor`). A row is `{id, lead_id, body, created_by_membership_id, by_name?, created_at}`; the author is named by membership id, a member who has left included; `by_name` is the author's name as an imported workbook wrote it and is absent on a typed note.
+- **No edit and no delete.** There is no route, no UPDATE or DELETE statement, no policy and no database privilege for either (`crm.lead_notes` is pinned to SELECT and INSERT). A correction is a newer note. Show no edit or delete control.
+- **Event.** `crm.lead_note_added.v1` {tenant_id, occurred_at_utc, lead_id, note_id, by}; the body is not on it.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
