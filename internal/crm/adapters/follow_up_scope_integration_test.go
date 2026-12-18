@@ -8,6 +8,7 @@ package adapters_test
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -125,14 +126,20 @@ func TestFollowUps_OneRequestWithAResidualReadsAtMostTheScanBudget(t *testing.T)
 	} {
 		for _, dir := range []listquery.Dir{listquery.Asc, listquery.Desc} {
 			f := reminder.FollowUpFilter{Owners: ownerIDs(t, "fb", tc.owners), Types: []string{"a type nothing has"}}
-			var page pagination.Page[*reminder.Reminder]
-			reads := pgtest.RequestReads(t, pool, "crm.reminders", func() {
-				var err error
-				page, err = repo.ListFollowUps(withTenantCtxFromString(t.Context(), tenantID.String()), tenant.ID(tenantID.String()), f, listquery.Sort{Key: "due", Dir: dir}, pagination.Cursor{}, tc.page)
-				require.NoError(t, err, tc.name)
-			})
-			require.Empty(t, page.Items, "%s: nothing matches", tc.name)
-			require.True(t, page.HasMore, "%s: the budget was spent before the end: a short page that says there is more", tc.name)
+			// The table's counters are cluster-wide and other backends flush theirs late, which can only ADD to a delta: the request's own reads are the same every
+			// time, so the least of five measurements is the request's (review N2), and the bound stays what it was.
+			reads := int64(math.MaxInt64)
+			for range 5 {
+				var page pagination.Page[*reminder.Reminder]
+				got := pgtest.RequestReads(t, pool, "crm.reminders", func() {
+					var err error
+					page, err = repo.ListFollowUps(withTenantCtxFromString(t.Context(), tenantID.String()), tenant.ID(tenantID.String()), f, listquery.Sort{Key: "due", Dir: dir}, pagination.Cursor{}, tc.page)
+					require.NoError(t, err, tc.name)
+				})
+				require.Empty(t, page.Items, "%s: nothing matches", tc.name)
+				require.True(t, page.HasMore, "%s: the budget was spent before the end: a short page that says there is more", tc.name)
+				reads = min(reads, got)
+			}
 			require.LessOrEqual(t, reads, int64(pagination.ScanBudget+1), "%s (%s): the request read %d entries; the budget is %d and one look-ahead step", tc.name, dir, reads, pagination.ScanBudget)
 			require.Greater(t, reads, int64(pagination.ScanBudget/2), "%s (%s): the walks spent their shares (%d entries)", tc.name, dir, reads)
 		}
@@ -172,6 +179,11 @@ func TestFollowUps_OneRequestWithNoResidualReadsEachWalksPageAndNoMore(t *testin
 			}
 		}
 		require.LessOrEqual(t, steps, int64(tc.owners*(tc.page+1)), "%s: each walk stopped at its page and its look-ahead row (%d steps)", tc.name, steps)
-		require.Greater(t, steps, int64(tc.page), "%s: and the walks did read (%d steps)", tc.name, steps)
+		// the path is pinned (review N1): one batch of one walk per owner, no company walk, and every owner that holds reminders (20 do, 500 each: more than a page
+		// and its look-ahead row) read exactly its page and one row more, so the request took the exact batch and not the company's walk
+		require.Equal(t, 1, counter.Batches(), "%s: one round trip of walks", tc.name)
+		require.Equal(t, tc.owners, counter.Counts()["WalkFollowUpsByDueAscBatch"], "%s: one walk per owner", tc.name)
+		require.Zero(t, counter.Counts()["WalkFollowUpsByDueAsc"], "%s: the company's walk did not run", tc.name)
+		require.GreaterOrEqual(t, steps, int64(min(tc.owners, 20)*(tc.page+1)), "%s: every owner that holds reminders read its page and its look-ahead row (%d steps)", tc.name, steps)
 	}
 }

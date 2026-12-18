@@ -10,12 +10,12 @@ package adapters_test
 
 import (
 	"context"
-	"github.com/jackc/pgx/v5"
 	"maps"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -230,11 +230,14 @@ func TestLeadWalks_ReadTheirIndex(t *testing.T) {
 	pgtest.SortGate(t, sharedPG.Pool(), rows)
 }
 
+// rowQuerier is what segmentCount needs of the owner's connection.
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 // segmentCount is how many leads the member holds in the segment the statement walks: all of them for a sort without nulls, those with a value for a value
 // segment, those without for a null segment.
-func segmentCount(t *testing.T, owner interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}, tenantID, member uuid.UUID, stmt string) int {
+func segmentCount(t *testing.T, owner rowQuerier, tenantID, member uuid.UUID, stmt string) int {
 	t.Helper()
 	cond := "true"
 	switch {
