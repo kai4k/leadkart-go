@@ -136,3 +136,31 @@ func TestLeadRepository_AKeyIsUniquePerImportKind(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorIs(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{again}), crmlead.ErrSourceKeyTaken)
 }
+
+// FilersOf names, per lead, its current owner and its creator (the follow-up author's fallbacks), only for leads of
+// the company asked: another company's lead and an unknown id are absent.
+func TestLeadRepository_FilersOfNamesOwnerAndCreator(t *testing.T) {
+	repo := importedLeadRepo(t)
+	ctx := t.Context()
+	tid, other := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
+	creator, owner := ids.NewV7().String(), ids.NewV7().String()
+	mk := func(tn tenant.ID, key string) *crmlead.CrmLead {
+		l, err := crmlead.NewImportedLead(crmlead.ID(ids.NewV7().String()), tn, crmlead.Profile{ContactName: key},
+			bulkimport.Origin{ImportID: uuid.New(), SourceKey: key}, crmlead.ImportedState{Stage: crmlead.StageNew, Temperature: crmlead.TemperatureWarm}, creator, uuid.Nil, importedAt)
+		require.NoError(t, err)
+		return l
+	}
+	unowned, owned, foreign := mk(tid, "u"), mk(tid, "o"), mk(other, "f")
+	require.NoError(t, owned.Assign(owner, creator, "", importedAt))
+	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{unowned, owned}))
+	require.NoError(t, repo.AddMany(ctx, other, []*crmlead.CrmLead{foreign}))
+
+	got, err := repo.FilersOf(ctx, tid, []crmlead.ID{unowned.ID(), owned.ID(), foreign.ID(), crmlead.ID(ids.NewV7().String())})
+	require.NoError(t, err)
+	require.Len(t, got, 2, "another company's lead and an unknown id are absent")
+	require.Equal(t, crmlead.Filer{Creator: creator}, got[unowned.ID()])
+	require.Equal(t, crmlead.Filer{Assignee: owner, Creator: creator}, got[owned.ID()])
+	none, err := repo.FilersOf(ctx, tid, nil)
+	require.NoError(t, err)
+	require.Empty(t, none)
+}
