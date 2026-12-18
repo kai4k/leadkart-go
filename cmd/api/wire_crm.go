@@ -56,7 +56,7 @@ func wireCrm(deps hostDeps) crmapp.Application {
 		Directory: tree,
 		Holdings:  crmadapters.NewHoldingsReader(pool, tx),
 		Commands: crmapp.Commands{
-			IngestPurchasedLead:   crmcommand.NewIngestPurchasedLeadHandler(leads, now, newCrmLeadID),
+			IngestPurchasedLead:   crmcommand.NewIngestPurchasedLeadHandler(leads, leads, now, newCrmLeadID),
 			CreateLead:            crmcommand.NewCreateLeadHandler(leads, leads, history, tx, tree, now, newCrmLeadID, newHistoryID),
 			UpdateLeadProfile:     crmcommand.NewUpdateLeadProfileHandler(leads, leads, tx, now),
 			AssignLead:            assignLead,

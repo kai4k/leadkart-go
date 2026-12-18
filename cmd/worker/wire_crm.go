@@ -32,7 +32,7 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 	newCrmReminderID := func() crmreminder.ID { return crmreminder.ID(ids.NewV7().String()) }
 	crmCreateReminder := crmcommand.NewCreateReminderHandler(crmLeads, crmReminders, tx, time.Now, newCrmReminderID)
 	crmIngest := crmsubscribers.NewPurchasedLeadIngestor(
-		crmcommand.NewIngestPurchasedLeadHandler(crmLeads, time.Now, newCrmLeadID))
+		crmcommand.NewIngestPurchasedLeadHandler(crmLeads, crmLeads, time.Now, newCrmLeadID))
 	crmHistory := crmadapters.NewAssignmentHistoryRepository(pool, tx)
 	newCrmHistoryID := func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }
 	ownerDirectory := bridges.NewOwnerDirectory(tx)

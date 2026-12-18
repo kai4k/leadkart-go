@@ -89,7 +89,7 @@ func startLeadPurchaseSteps(t *testing.T, pool *pgxpool.Pool, steps ...string) {
 		platformcommand.NewConfirmPurchaseHandler(tx, leads, outbox, time.Now),
 		platformcommand.NewFailPurchaseHandler(leads, time.Now))
 	crmLeads := crmadapters.NewCrmLeadRepository(pool, tx)
-	ingest := crmsubscribers.NewPurchasedLeadIngestor(crmcommand.NewIngestPurchasedLeadHandler(crmLeads, time.Now,
+	ingest := crmsubscribers.NewPurchasedLeadIngestor(crmcommand.NewIngestPurchasedLeadHandler(crmLeads, crmLeads, time.Now,
 		func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }))
 	var handlers []cqrs.EventHandler
 	all := append(platformsubscribers.Handlers(nil, nil, saga, platformsubscribers.NewUnlistLeadOnDoNotContact(platformcommand.NewFollowDoNotContactHandler(leads, leads, time.Now))), crmsubscribers.Handlers(ingest, nil, nil)...)

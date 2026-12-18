@@ -252,6 +252,15 @@ type CrmLeadNote struct {
 	CreatedAt             pgtype.Timestamptz
 }
 
+// A purchase attached to the lead that already held its number (marketplace 13c). Append-only. Tenant-scoped FORCE RLS.
+type CrmLeadPurchaseLink struct {
+	PurchaseID     pgtype.UUID
+	TenantID       pgtype.UUID
+	LeadID         pgtype.UUID
+	PlatformLeadID pgtype.UUID
+	LinkedAt       pgtype.Timestamptz
+}
+
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.
 type CrmReminder struct {
 	ID                       pgtype.UUID

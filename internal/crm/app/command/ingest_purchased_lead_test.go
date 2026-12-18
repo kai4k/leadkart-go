@@ -3,6 +3,7 @@ package command_test
 import (
 	"context"
 	"errors"
+	"github.com/stretchr/testify/require"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
@@ -42,7 +43,7 @@ func validSnapshot(purchase string) crmlead.PurchaseSnapshot {
 func TestIngest_HappyPath(t *testing.T) {
 	t.Parallel()
 	leads := newFakeLeads()
-	h := command.NewIngestPurchasedLeadHandler(leads, fixedTime, newTestLeadID)
+	h := command.NewIngestPurchasedLeadHandler(leads, leads, fixedTime, newTestLeadID)
 	out, err := h.Handle(t.Context(), command.IngestPurchasedLeadCommand{
 		PurchaseID:              "01923400-0000-7000-8000-dddddddd0001",
 		TenantID:                ingestTenantID,
@@ -64,7 +65,7 @@ func TestIngest_HappyPath(t *testing.T) {
 func TestIngest_IdempotentOnSamePurchaseID(t *testing.T) {
 	t.Parallel()
 	leads := newFakeLeads()
-	h := command.NewIngestPurchasedLeadHandler(leads, fixedTime, newTestLeadID)
+	h := command.NewIngestPurchasedLeadHandler(leads, leads, fixedTime, newTestLeadID)
 	cmd := command.IngestPurchasedLeadCommand{
 		PurchaseID: "01923400-0000-7000-8000-dddddddd0002", TenantID: ingestTenantID,
 		Snapshot: validSnapshot("01923400-0000-7000-8000-dddddddd0002"),
@@ -88,7 +89,7 @@ func TestIngest_IdempotentOnSamePurchaseID(t *testing.T) {
 func TestIngest_MissingPurchaseID(t *testing.T) {
 	t.Parallel()
 	leads := newFakeLeads()
-	h := command.NewIngestPurchasedLeadHandler(leads, fixedTime, newTestLeadID)
+	h := command.NewIngestPurchasedLeadHandler(leads, leads, fixedTime, newTestLeadID)
 	_, err := h.Handle(t.Context(), command.IngestPurchasedLeadCommand{TenantID: "t", Snapshot: validSnapshot("")})
 	if err == nil {
 		t.Fatal("want error")
@@ -98,7 +99,7 @@ func TestIngest_MissingPurchaseID(t *testing.T) {
 func TestIngest_NormalisesProvenanceOnSnapshot(t *testing.T) {
 	t.Parallel()
 	leads := newFakeLeads()
-	h := command.NewIngestPurchasedLeadHandler(leads, fixedTime, newTestLeadID)
+	h := command.NewIngestPurchasedLeadHandler(leads, leads, fixedTime, newTestLeadID)
 	// Snapshot fields left blank — handler should fill them from the
 	// command top-level so the persisted aggregate carries source info.
 	snap := validSnapshot("01923400-0000-7000-8000-dddddddd0003")
@@ -127,7 +128,7 @@ func TestIngest_NormalisesProvenanceOnSnapshot(t *testing.T) {
 func TestIngest_LookupFailureBubbles(t *testing.T) {
 	t.Parallel()
 	leads := &erroringLeads{FakeRepository: newFakeLeads()}
-	h := command.NewIngestPurchasedLeadHandler(leads, fixedTime, newTestLeadID)
+	h := command.NewIngestPurchasedLeadHandler(leads, leads, fixedTime, newTestLeadID)
 	_, err := h.Handle(t.Context(), command.IngestPurchasedLeadCommand{
 		PurchaseID: "p", TenantID: "t", Snapshot: validSnapshot("p"),
 	})
@@ -146,4 +147,63 @@ type erroringLeads struct {
 
 func (*erroringLeads) GetBySourcePurchaseID(_ context.Context, _ tenant.ID, _ string) (*crmlead.CrmLead, error) {
 	return nil, errors.New("synthetic lookup failure")
+}
+
+// A bought number the company already holds attaches to the lead that holds it: no second lead, and
+// the holder keeps its owner.
+func TestIngest_AttachesToTheLeadHoldingThePhone(t *testing.T) {
+	t.Parallel()
+	leads := newFakeLeads()
+	h := command.NewIngestPurchasedLeadHandler(leads, leads, fixedTime, newTestLeadID)
+	holderID := seedLead(t, leads)
+	holder, err := leads.GetByID(t.Context(), testTenantID, holderID)
+	require.NoError(t, err)
+	own := holder.Profile()
+	snap := validSnapshot("01923400-0000-7000-8000-dddddddd0010")
+	snap.MobileE164 = own.PhoneE164
+
+	out, err := h.Handle(t.Context(), command.IngestPurchasedLeadCommand{
+		PurchaseID: snap.PurchaseID, TenantID: testTenantID, PlatformLeadID: snap.PlatformLeadID, Snapshot: snap})
+
+	require.NoError(t, err)
+	require.Equal(t, holderID, out.LeadID)
+	require.True(t, out.Attached, "the purchase joined an existing lead")
+	require.False(t, out.AlreadyExisted)
+	require.Len(t, leads.ByID, 1, "no second lead")
+	got, err := leads.GetBySourcePurchaseID(t.Context(), testTenantID, snap.PurchaseID)
+	require.NoError(t, err)
+	require.Equal(t, holderID, got.ID(), "the purchase finds the holder after the attach")
+}
+
+func TestIngest_AttachReplayIsANoOp(t *testing.T) {
+	t.Parallel()
+	leads := newFakeLeads()
+	h := command.NewIngestPurchasedLeadHandler(leads, leads, fixedTime, newTestLeadID)
+	holderID := seedLead(t, leads)
+	holder, err := leads.GetByID(t.Context(), testTenantID, holderID)
+	require.NoError(t, err)
+	snap := validSnapshot("01923400-0000-7000-8000-dddddddd0011")
+	snap.MobileE164 = holder.Profile().PhoneE164
+	cmd := command.IngestPurchasedLeadCommand{PurchaseID: snap.PurchaseID, TenantID: testTenantID, PlatformLeadID: snap.PlatformLeadID, Snapshot: snap}
+	_, err = h.Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	before := len(leads.EmittedEventsByLead[holderID])
+
+	out, err := h.Handle(t.Context(), cmd)
+
+	require.NoError(t, err)
+	require.True(t, out.AlreadyExisted)
+	require.Equal(t, holderID, out.LeadID)
+	require.Len(t, leads.EmittedEventsByLead[holderID], before, "the replay records nothing")
+}
+
+func TestIngest_NoHolderCreatesAsBefore(t *testing.T) {
+	t.Parallel()
+	leads := newFakeLeads()
+	h := command.NewIngestPurchasedLeadHandler(leads, leads, fixedTime, newTestLeadID)
+	snap := validSnapshot("01923400-0000-7000-8000-dddddddd0012")
+	out, err := h.Handle(t.Context(), command.IngestPurchasedLeadCommand{PurchaseID: snap.PurchaseID, TenantID: ingestTenantID, Snapshot: snap})
+	require.NoError(t, err)
+	require.False(t, out.Attached)
+	require.Len(t, leads.ByID, 1)
 }

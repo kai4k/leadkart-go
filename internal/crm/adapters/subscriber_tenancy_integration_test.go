@@ -85,7 +85,7 @@ func wireCrmRouter(t *testing.T, pool *pgxpool.Pool) (*gochannel.GoChannel, func
 	tx := pg.NewTransactor(pool)
 	leads := adapters.NewCrmLeadRepository(pool, tx)
 	ingest := subscribers.NewPurchasedLeadIngestor(
-		command.NewIngestPurchasedLeadHandler(leads, time.Now, func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }))
+		command.NewIngestPurchasedLeadHandler(leads, leads, time.Now, func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }))
 	// cqrs wiring (ADR 0067): register the typed handler on the router via
 	// the EventProcessor. The `topic` arg is the bus topic the test
 	// publishes to; the EventProcessor derives its own subscribe topic

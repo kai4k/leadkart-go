@@ -346,3 +346,19 @@ func TestMapping_PhoneChangedV1(t *testing.T) {
 		t.Fatalf("event: %T %+v", got, got)
 	}
 }
+
+func TestMapping_PurchaseAttachedV1(t *testing.T) {
+	t.Parallel()
+	purchase := uuid.MustParse("01923400-0000-7000-8000-00000000000a")
+	platformLead := uuid.MustParse("01923400-0000-7000-8000-00000000000b")
+	got, err := integrationevents.FromDomainEvent(crmlead.PurchaseAttachedEvent{
+		LeadID: crmlead.ID(leadID.String()), TenantID: tenant.ID(tenantID.String()),
+		PurchaseID: purchase.String(), PlatformLeadID: platformLead.String(), At: at})
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	v1, ok := got.(integrationevents.CrmPurchaseAttachedV1)
+	if !ok || v1.Topic() != "crm.purchase_attached.v1" || v1.LeadID != leadID || v1.PurchaseID != purchase || v1.PlatformLeadID != platformLead {
+		t.Fatalf("event: %T %+v", got, got)
+	}
+}

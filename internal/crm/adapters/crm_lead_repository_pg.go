@@ -174,7 +174,20 @@ func (r *CrmLeadRepository) GetBySourcePurchaseID(ctx context.Context, tenantID 
 		row, err := q.GetCrmLeadByPurchaseID(ctx, pgconv.PgUUID(pid))
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return crmlead.ErrNotFound
+				// not a lead of its own: perhaps attached to the lead that held its number
+				leadID, lerr := q.GetLeadIDByPurchaseLink(ctx, pgconv.PgUUID(pid))
+				if errors.Is(lerr, pgx.ErrNoRows) {
+					return crmlead.ErrNotFound
+				}
+				if lerr != nil {
+					return fmt.Errorf("crm lead repo: get by purchase link: %w", lerr)
+				}
+				linked, lerr := loadLead(ctx, q, crmlead.ID(pgconv.UUIDFromPg(leadID).String()), false)
+				if lerr != nil {
+					return lerr
+				}
+				out = linked
+				return nil
 			}
 			return fmt.Errorf("crm lead repo: get by purchase id: %w", err)
 		}
@@ -233,10 +246,41 @@ func (r *CrmLeadRepository) updateOnTx(
 	if err := persistLeadState(ctx, q, l); err != nil {
 		return mapPhoneTaken(err)
 	}
+	if err := insertPurchaseLinks(ctx, q, l); err != nil {
+		return err
+	}
 	return drainLeadEvents(ctx, tx, l)
 }
 
 // ----- Helpers --------------------------------------------------------------
+
+// insertPurchaseLinks writes the purchases the lead was attached since it was loaded. A purchase links once (the key): a
+// second attach of one purchase is the table's refusal, which the ingest's lookup by purchase id makes unreachable.
+func insertPurchaseLinks(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) error {
+	for _, link := range l.PullPurchaseLinks() {
+		pid, err := uuid.Parse(link.PurchaseID)
+		if err != nil {
+			return fmt.Errorf("crm lead repo: parse purchase id %q: %w", link.PurchaseID, err)
+		}
+		plid, err := uuid.Parse(link.PlatformLeadID)
+		if err != nil {
+			return fmt.Errorf("crm lead repo: parse platform lead id %q: %w", link.PlatformLeadID, err)
+		}
+		tid, err := uuid.Parse(l.TenantID().String())
+		if err != nil {
+			return fmt.Errorf("crm lead repo: parse tenant id: %w", err)
+		}
+		lid, err := uuid.Parse(l.ID().String())
+		if err != nil {
+			return fmt.Errorf("crm lead repo: parse lead id: %w", err)
+		}
+		if err := q.InsertLeadPurchaseLink(ctx, db.InsertLeadPurchaseLinkParams{PurchaseID: pgconv.PgUUID(pid), TenantID: pgconv.PgUUID(tid),
+			LeadID: pgconv.PgUUID(lid), PlatformLeadID: pgconv.PgUUID(plid), LinkedAt: pgconv.PgTimestamp(link.At)}); err != nil {
+			return fmt.Errorf("crm lead repo: link purchase: %w", err)
+		}
+	}
+	return nil
+}
 
 func loadLead(ctx context.Context, q *db.Queries, id crmlead.ID, forUpdate bool) (*crmlead.CrmLead, error) {
 	lid, err := uuid.Parse(id.String())

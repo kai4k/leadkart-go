@@ -198,6 +198,8 @@ type CrmLead struct {
 	// subscriber. Manual-import paths (slice 2+) leave these zero.
 	sourcePurchaseID     string // platform.lead-purchased.v1 PurchaseID; UNIQUE on the table
 	sourcePlatformLeadID string // platform_leads.id
+	// purchaseLinks are the purchases attached since the lead was loaded ([CrmLead.AttachPurchase]), drained by the repository.
+	purchaseLinks []PurchaseLink
 	// origin is the import and the row key a workbook import landed the lead under (a customer, [NewImported]); nil
 	// for a lead entered by hand or bought.
 	origin *bulkimport.Origin

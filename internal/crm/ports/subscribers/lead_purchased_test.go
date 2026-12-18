@@ -55,7 +55,7 @@ func validEvent(tenantID string, purchase string) platformevents.LeadPurchasedV1
 func TestPurchasedLeadIngestor_HappyPath(t *testing.T) {
 	t.Parallel()
 	leads := crmleadtest.NewFakeRepository()
-	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }))
+	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, leads, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }))
 	tenantID := uuid.NewString()
 	purchase := uuid.NewString()
 	evt := validEvent(tenantID, purchase)
@@ -74,7 +74,7 @@ func TestPurchasedLeadIngestor_HappyPath(t *testing.T) {
 func TestPurchasedLeadIngestor_IdempotentOnReplay(t *testing.T) {
 	t.Parallel()
 	leads := crmleadtest.NewFakeRepository()
-	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }))
+	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, leads, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }))
 	tenantID := uuid.NewString()
 	purchase := uuid.NewString()
 	evt := validEvent(tenantID, purchase)
@@ -169,7 +169,8 @@ func TestLeadPurchasedV1_FrozenWireContract(t *testing.T) {
 // unique uq_crm_leads_source_purchase holds it, crm/adapters TestH9_DoubleDeliveryIdempotent).
 func TestPurchasedLeadIngestor_IsReplaySafe(t *testing.T) {
 	t.Parallel()
-	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(crmleadtest.NewFakeRepository(), time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }))
+	fakeLeads := crmleadtest.NewFakeRepository()
+	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(fakeLeads, fakeLeads, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }))
 	names := messaging.ReplaySafeHandlerNames(subscribers.Handlers(h, nil, nil))
 	if !slices.Contains(names, subscribers.HandlerIngestLeadPurchased) {
 		t.Fatalf("replay-safe handlers %v, want %s", names, subscribers.HandlerIngestLeadPurchased)

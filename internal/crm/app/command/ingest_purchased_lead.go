@@ -47,6 +47,8 @@ type IngestPurchasedLeadCommand struct {
 type IngestPurchasedLeadResult struct {
 	LeadID         crmlead.ID
 	AlreadyExisted bool
+	// Attached is true when the purchase joined the lead that already held the number, instead of creating one.
+	Attached bool
 }
 
 // IngestPurchasedLeadHandler ingests a purchased lead into the
@@ -54,6 +56,7 @@ type IngestPurchasedLeadResult struct {
 // the existing lead's ID with AlreadyExisted=true + no events emitted.
 type IngestPurchasedLeadHandler struct {
 	leads     crmlead.Repository
+	phones    crmlead.PhoneFinder
 	now       func() time.Time
 	newLeadID func() crmlead.ID
 }
@@ -66,9 +69,12 @@ type IngestPurchasedLeadHandler struct {
 // `TestArch_HandlersInjectIDFactory` discipline. Production passes
 // `func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }`;
 // tests inject a deterministic counter so the minted ID is pinnable.
-func NewIngestPurchasedLeadHandler(leads crmlead.Repository, now func() time.Time, newLeadID func() crmlead.ID) IngestPurchasedLeadHandler {
+func NewIngestPurchasedLeadHandler(leads crmlead.Repository, phones crmlead.PhoneFinder, now func() time.Time, newLeadID func() crmlead.ID) IngestPurchasedLeadHandler {
 	if leads == nil {
 		panic("command: NewIngestPurchasedLeadHandler leads repository required")
+	}
+	if phones == nil {
+		panic("command: NewIngestPurchasedLeadHandler phone finder required")
 	}
 	if newLeadID == nil {
 		panic("command: NewIngestPurchasedLeadHandler newLeadID required")
@@ -76,7 +82,7 @@ func NewIngestPurchasedLeadHandler(leads crmlead.Repository, now func() time.Tim
 	if now == nil {
 		panic("command: NewIngestPurchasedLeadHandler now required")
 	}
-	return IngestPurchasedLeadHandler{leads: leads, now: now, newLeadID: newLeadID}
+	return IngestPurchasedLeadHandler{leads: leads, phones: phones, now: now, newLeadID: newLeadID}
 }
 
 // Handle is the subscriber entrypoint. Returns nil + AlreadyExisted=true
@@ -113,6 +119,24 @@ func (h IngestPurchasedLeadHandler) Handle(ctx context.Context, cmd IngestPurcha
 	}
 	if snap.PurchasedByMembershipID == "" {
 		snap.PurchasedByMembershipID = cmd.PurchasedByMembershipID
+	}
+
+	// A number the company already holds is that lead's: attach the purchase to the oldest holder (design 2.9).
+	if snap.MobileE164 != "" {
+		holder, err := h.phones.FindByPhone(ctx, cmd.TenantID, snap.MobileE164, "")
+		switch {
+		case err == nil:
+			if err := h.leads.UpdateByID(ctx, cmd.TenantID, holder.LeadID, func(l *crmlead.CrmLead) (bool, error) {
+				return true, l.AttachPurchase(snap.PurchaseID, snap.PlatformLeadID, h.now())
+			}); err != nil {
+				return IngestPurchasedLeadResult{}, fmt.Errorf("crm ingest: attach: %w", err)
+			}
+			return IngestPurchasedLeadResult{LeadID: holder.LeadID, Attached: true}, nil
+		case errors.Is(err, crmlead.ErrNotFound):
+			// nobody holds it: create as before
+		default:
+			return IngestPurchasedLeadResult{}, fmt.Errorf("crm ingest: find holder: %w", err)
+		}
 	}
 
 	leadID := h.newLeadID()
