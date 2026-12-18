@@ -1628,6 +1628,8 @@ All of it is platform staff only: `platform.unverified_contacts.manage` on a pla
 - **`q` decides the sort.** A name searches in name order (`sort=contact_name:asc`, the default when `q` is a name; the creation and callback orders are `400 sort_not_offered`); a mobile number lists that number's holders (a number's rejected twins are not capped) in `created_at:asc` or `created_at:desc` (`callback_at:asc` and `contact_name:asc` are `400 sort_not_offered`); no `q`: `created_at:asc` (default), `created_at:desc`, `callback_at:asc`. The web offers the sorts of the view it is in and resets a sort the view does not offer when `q` changes.
 - **The cursor is opaque** and belongs to the sort that issued it; a cursor from another sort is `400 invalid_cursor` (start again from the first page). It is never built or edited by the client.
 - **`sort=callback_at:asc` and a logged call.** The cursor stands on the callback time, which a call changes: after the web logs a call, it reads the queue again from the first page (a contact whose callback moved between two pages of one walk could repeat or be skipped).
+- **The response names its `view`** (`browse`, `name`, `number`): use it to pick the sort menu instead of parsing `q`. `sort=callback_at:asc` with a `state` filter that leaves out `busy` is `400 sort_not_offered` (the queue lists busy contacts): drop the callback sort from the menu while a state filter without busy is set.
+- **The detail lists at most 50 other holders of the number** (`duplicates`, oldest first) and sets `duplicates_more` when there are more: show "and more" beside the list.
 
 ## 5. Not decided yet (do not build around these)
 

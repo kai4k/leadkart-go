@@ -4156,6 +4156,10 @@ paths:
             allOf:
               - $ref: '#/components/schemas/ListSort'
               - enum: ['created_at:asc', 'created_at:desc', 'callback_at:asc', 'contact_name:asc']
+            description: |
+              The listed default is that of the browse and number views; a name search (view `name`) defaults to `contact_name:asc`, the only
+              sort that view offers (the response's `view` says which one answered). A sort the view does not offer is 400
+              `sort_not_offered`; so is `callback_at:asc` with a `state` filter that leaves out `busy` (the queue lists the busy contacts).
             default: 'created_at:asc'
           x-view-sorts:
             browse: ['created_at:asc', 'created_at:desc', 'callback_at:asc']
@@ -16426,7 +16430,7 @@ components:
 
     ListUnverifiedContactsResponse:
       type: object
-      required: [items, has_more, sort]
+      required: [items, has_more, sort, view]
       properties:
         items:
           type: array
@@ -16443,6 +16447,12 @@ components:
             Opaque. Present when `has_more` is true: the key after which the next page resumes (the last row scanned, which may be
             beyond the last item returned). A cursor from another sort is 400 `invalid_cursor`.
         sort:        { type: string }
+        view:
+          type: string
+          enum: [browse, name, number]
+          description: |
+            What the request's `q` made the list: browse (none), name (a name search) or number (a mobile number's holders). It
+            decides the sorts offered (`x-view-sorts`), so a client need not parse the number to know them.
 
     ContactHolderDto:
       type: object
@@ -16472,7 +16482,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/UnverifiedContactDto'
         - type: object
-          required: [rejection_reason, email, pincode, district, street, has_drug_licence, has_gst, gst_number, has_pan, pan_number, business_type, medicine_system, product_ranges, dosage_forms, order_value, buy_timeline, platform_lead_id, verified_at, rejected_at, do_not_contact_mark, duplicates, calls_count]
+          required: [rejection_reason, email, pincode, district, street, has_drug_licence, has_gst, gst_number, has_pan, pan_number, business_type, medicine_system, product_ranges, dosage_forms, order_value, buy_timeline, platform_lead_id, verified_at, rejected_at, do_not_contact_mark, duplicates, duplicates_more, calls_count]
           properties:
             rejection_reason: { type: string }
             email:            { type: string }
@@ -16497,6 +16507,8 @@ components:
             duplicates:
               type: array
               items: { $ref: '#/components/schemas/ContactHolderDto' }
+              description: The other holders of the number, oldest first, at most 50.
+            duplicates_more: { type: boolean, description: "True when the number has more holders than the 50 listed." }
             calls_count:      { type: integer }
 
     CallbackWindowDto:
