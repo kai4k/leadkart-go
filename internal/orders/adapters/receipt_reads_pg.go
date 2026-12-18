@@ -241,22 +241,22 @@ func listReceiptsOfCompany(ctx context.Context, q *db.Queries, sort listquery.So
 	switch sort.String() {
 	case "date:desc":
 		return q.ListReceiptsByDateDesc(ctx, db.ListReceiptsByDateDescParams{TenantID: a.tenant,
-			RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
+			Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
 	case "date:asc":
 		rows, err := q.ListReceiptsByDateAsc(ctx, db.ListReceiptsByDateAscParams{TenantID: a.tenant,
-			RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
+			Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
 		return convertReceiptRows(rows, func(x db.ListReceiptsByDateAscRow) db.ListReceiptsByDateDescRow {
 			return db.ListReceiptsByDateDescRow(x)
 		}), err
 	case "amount:desc":
 		rows, err := q.ListReceiptsByAmountDesc(ctx, db.ListReceiptsByAmountDescParams{TenantID: a.tenant,
-			RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
+			Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
 		return convertReceiptRows(rows, func(x db.ListReceiptsByAmountDescRow) db.ListReceiptsByDateDescRow {
 			return db.ListReceiptsByDateDescRow(x)
 		}), err
 	case "amount:asc":
 		rows, err := q.ListReceiptsByAmountAsc(ctx, db.ListReceiptsByAmountAscParams{TenantID: a.tenant,
-			RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
+			Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
 		return convertReceiptRows(rows, func(x db.ListReceiptsByAmountAscRow) db.ListReceiptsByDateDescRow {
 			return db.ListReceiptsByDateDescRow(x)
 		}), err

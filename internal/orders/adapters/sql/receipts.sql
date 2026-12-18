@@ -119,7 +119,6 @@ FROM (
            COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
     FROM   orders.receipts r
     WHERE  r.tenant_id = sqlc.arg('tenant_id')
-    AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
     AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR r.method = ANY(sqlc.arg('methods')::text[]))
     AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR r.status = ANY(sqlc.arg('statuses')::text[]))
     AND    (sqlc.narg('received_from')::date IS NULL OR r.received_on >= sqlc.narg('received_from')::date)
@@ -399,7 +398,6 @@ FROM (
            COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
     FROM   orders.receipts r
     WHERE  r.tenant_id = sqlc.arg('tenant_id')
-    AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
     AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR r.method = ANY(sqlc.arg('methods')::text[]))
     AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR r.status = ANY(sqlc.arg('statuses')::text[]))
     AND    (sqlc.narg('received_from')::date IS NULL OR r.received_on >= sqlc.narg('received_from')::date)
@@ -679,7 +677,6 @@ FROM (
            COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
     FROM   orders.receipts r
     WHERE  r.tenant_id = sqlc.arg('tenant_id')
-    AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
     AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR r.method = ANY(sqlc.arg('methods')::text[]))
     AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR r.status = ANY(sqlc.arg('statuses')::text[]))
     AND    (sqlc.narg('received_from')::date IS NULL OR r.received_on >= sqlc.narg('received_from')::date)
@@ -959,7 +956,6 @@ FROM (
            COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
     FROM   orders.receipts r
     WHERE  r.tenant_id = sqlc.arg('tenant_id')
-    AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
     AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR r.method = ANY(sqlc.arg('methods')::text[]))
     AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR r.status = ANY(sqlc.arg('statuses')::text[]))
     AND    (sqlc.narg('received_from')::date IS NULL OR r.received_on >= sqlc.narg('received_from')::date)

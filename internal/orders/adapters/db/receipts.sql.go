@@ -482,28 +482,25 @@ FROM (
            COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
     FROM   orders.receipts r
     WHERE  r.tenant_id = $1
-    AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
-    AND    (cardinality($4::text[]) = 0 OR r.method = ANY($4::text[]))
-    AND    (cardinality($5::text[]) = 0 OR r.status = ANY($5::text[]))
-    AND    ($6::date IS NULL OR r.received_on >= $6::date)
-    AND    ($7::date IS NULL OR r.received_on <= $7::date)
-    AND    (r.amount_paise, r.id) > ($8::bigint, $9::uuid)
+    AND    (cardinality($2::text[]) = 0 OR r.method = ANY($2::text[]))
+    AND    (cardinality($3::text[]) = 0 OR r.status = ANY($3::text[]))
+    AND    ($4::date IS NULL OR r.received_on >= $4::date)
+    AND    ($5::date IS NULL OR r.received_on <= $5::date)
+    AND    (r.amount_paise, r.id) > ($6::bigint, $7::uuid)
     ORDER  BY r.amount_paise ASC, r.id ASC
-    LIMIT  $10) x
+    LIMIT  $8) x
 ORDER  BY x.amount_paise ASC, x.id ASC
 `
 
 type ListReceiptsByAmountAscParams struct {
-	TenantID      pgtype.UUID
-	RestrictLeads bool
-	LeadIds       []pgtype.UUID
-	Methods       []string
-	Statuses      []string
-	ReceivedFrom  pgtype.Date
-	ReceivedTo    pgtype.Date
-	CursorNum     int64
-	CursorID      pgtype.UUID
-	RowLimit      int32
+	TenantID     pgtype.UUID
+	Methods      []string
+	Statuses     []string
+	ReceivedFrom pgtype.Date
+	ReceivedTo   pgtype.Date
+	CursorNum    int64
+	CursorID     pgtype.UUID
+	RowLimit     int32
 }
 
 type ListReceiptsByAmountAscRow struct {
@@ -541,8 +538,6 @@ type ListReceiptsByAmountAscRow struct {
 func (q *Queries) ListReceiptsByAmountAsc(ctx context.Context, arg ListReceiptsByAmountAscParams) ([]ListReceiptsByAmountAscRow, error) {
 	rows, err := q.db.Query(ctx, listReceiptsByAmountAsc,
 		arg.TenantID,
-		arg.RestrictLeads,
-		arg.LeadIds,
 		arg.Methods,
 		arg.Statuses,
 		arg.ReceivedFrom,
@@ -609,28 +604,25 @@ FROM (
            COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
     FROM   orders.receipts r
     WHERE  r.tenant_id = $1
-    AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
-    AND    (cardinality($4::text[]) = 0 OR r.method = ANY($4::text[]))
-    AND    (cardinality($5::text[]) = 0 OR r.status = ANY($5::text[]))
-    AND    ($6::date IS NULL OR r.received_on >= $6::date)
-    AND    ($7::date IS NULL OR r.received_on <= $7::date)
-    AND    (r.amount_paise, r.id) < ($8::bigint, $9::uuid)
+    AND    (cardinality($2::text[]) = 0 OR r.method = ANY($2::text[]))
+    AND    (cardinality($3::text[]) = 0 OR r.status = ANY($3::text[]))
+    AND    ($4::date IS NULL OR r.received_on >= $4::date)
+    AND    ($5::date IS NULL OR r.received_on <= $5::date)
+    AND    (r.amount_paise, r.id) < ($6::bigint, $7::uuid)
     ORDER  BY r.amount_paise DESC, r.id DESC
-    LIMIT  $10) x
+    LIMIT  $8) x
 ORDER  BY x.amount_paise DESC, x.id DESC
 `
 
 type ListReceiptsByAmountDescParams struct {
-	TenantID      pgtype.UUID
-	RestrictLeads bool
-	LeadIds       []pgtype.UUID
-	Methods       []string
-	Statuses      []string
-	ReceivedFrom  pgtype.Date
-	ReceivedTo    pgtype.Date
-	CursorNum     int64
-	CursorID      pgtype.UUID
-	RowLimit      int32
+	TenantID     pgtype.UUID
+	Methods      []string
+	Statuses     []string
+	ReceivedFrom pgtype.Date
+	ReceivedTo   pgtype.Date
+	CursorNum    int64
+	CursorID     pgtype.UUID
+	RowLimit     int32
 }
 
 type ListReceiptsByAmountDescRow struct {
@@ -668,8 +660,6 @@ type ListReceiptsByAmountDescRow struct {
 func (q *Queries) ListReceiptsByAmountDesc(ctx context.Context, arg ListReceiptsByAmountDescParams) ([]ListReceiptsByAmountDescRow, error) {
 	rows, err := q.db.Query(ctx, listReceiptsByAmountDesc,
 		arg.TenantID,
-		arg.RestrictLeads,
-		arg.LeadIds,
 		arg.Methods,
 		arg.Statuses,
 		arg.ReceivedFrom,
@@ -736,28 +726,25 @@ FROM (
            COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
     FROM   orders.receipts r
     WHERE  r.tenant_id = $1
-    AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
-    AND    (cardinality($4::text[]) = 0 OR r.method = ANY($4::text[]))
-    AND    (cardinality($5::text[]) = 0 OR r.status = ANY($5::text[]))
-    AND    ($6::date IS NULL OR r.received_on >= $6::date)
-    AND    ($7::date IS NULL OR r.received_on <= $7::date)
-    AND    (r.received_on, r.id) > ($8::date, $9::uuid)
+    AND    (cardinality($2::text[]) = 0 OR r.method = ANY($2::text[]))
+    AND    (cardinality($3::text[]) = 0 OR r.status = ANY($3::text[]))
+    AND    ($4::date IS NULL OR r.received_on >= $4::date)
+    AND    ($5::date IS NULL OR r.received_on <= $5::date)
+    AND    (r.received_on, r.id) > ($6::date, $7::uuid)
     ORDER  BY r.received_on ASC, r.id ASC
-    LIMIT  $10) x
+    LIMIT  $8) x
 ORDER  BY x.received_on ASC, x.id ASC
 `
 
 type ListReceiptsByDateAscParams struct {
-	TenantID      pgtype.UUID
-	RestrictLeads bool
-	LeadIds       []pgtype.UUID
-	Methods       []string
-	Statuses      []string
-	ReceivedFrom  pgtype.Date
-	ReceivedTo    pgtype.Date
-	CursorDate    pgtype.Date
-	CursorID      pgtype.UUID
-	RowLimit      int32
+	TenantID     pgtype.UUID
+	Methods      []string
+	Statuses     []string
+	ReceivedFrom pgtype.Date
+	ReceivedTo   pgtype.Date
+	CursorDate   pgtype.Date
+	CursorID     pgtype.UUID
+	RowLimit     int32
 }
 
 type ListReceiptsByDateAscRow struct {
@@ -795,8 +782,6 @@ type ListReceiptsByDateAscRow struct {
 func (q *Queries) ListReceiptsByDateAsc(ctx context.Context, arg ListReceiptsByDateAscParams) ([]ListReceiptsByDateAscRow, error) {
 	rows, err := q.db.Query(ctx, listReceiptsByDateAsc,
 		arg.TenantID,
-		arg.RestrictLeads,
-		arg.LeadIds,
 		arg.Methods,
 		arg.Statuses,
 		arg.ReceivedFrom,
@@ -863,28 +848,25 @@ FROM (
            COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
     FROM   orders.receipts r
     WHERE  r.tenant_id = $1
-    AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
-    AND    (cardinality($4::text[]) = 0 OR r.method = ANY($4::text[]))
-    AND    (cardinality($5::text[]) = 0 OR r.status = ANY($5::text[]))
-    AND    ($6::date IS NULL OR r.received_on >= $6::date)
-    AND    ($7::date IS NULL OR r.received_on <= $7::date)
-    AND    (r.received_on, r.id) < ($8::date, $9::uuid)
+    AND    (cardinality($2::text[]) = 0 OR r.method = ANY($2::text[]))
+    AND    (cardinality($3::text[]) = 0 OR r.status = ANY($3::text[]))
+    AND    ($4::date IS NULL OR r.received_on >= $4::date)
+    AND    ($5::date IS NULL OR r.received_on <= $5::date)
+    AND    (r.received_on, r.id) < ($6::date, $7::uuid)
     ORDER  BY r.received_on DESC, r.id DESC
-    LIMIT  $10) x
+    LIMIT  $8) x
 ORDER  BY x.received_on DESC, x.id DESC
 `
 
 type ListReceiptsByDateDescParams struct {
-	TenantID      pgtype.UUID
-	RestrictLeads bool
-	LeadIds       []pgtype.UUID
-	Methods       []string
-	Statuses      []string
-	ReceivedFrom  pgtype.Date
-	ReceivedTo    pgtype.Date
-	CursorDate    pgtype.Date
-	CursorID      pgtype.UUID
-	RowLimit      int32
+	TenantID     pgtype.UUID
+	Methods      []string
+	Statuses     []string
+	ReceivedFrom pgtype.Date
+	ReceivedTo   pgtype.Date
+	CursorDate   pgtype.Date
+	CursorID     pgtype.UUID
+	RowLimit     int32
 }
 
 type ListReceiptsByDateDescRow struct {
@@ -922,8 +904,6 @@ type ListReceiptsByDateDescRow struct {
 func (q *Queries) ListReceiptsByDateDesc(ctx context.Context, arg ListReceiptsByDateDescParams) ([]ListReceiptsByDateDescRow, error) {
 	rows, err := q.db.Query(ctx, listReceiptsByDateDesc,
 		arg.TenantID,
-		arg.RestrictLeads,
-		arg.LeadIds,
 		arg.Methods,
 		arg.Statuses,
 		arg.ReceivedFrom,
