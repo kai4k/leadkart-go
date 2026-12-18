@@ -537,13 +537,18 @@ LIMIT  sqlc.arg('row_limit')::int;
 -- name: ListImportedLeadsPendingStep :many
 -- The leads of an import chunk that still carry the next step their row named (a note and a follow-up date),
 -- with what the subscriber needs to turn it into a note and one reminder: the owner now, the stage, the
--- import and key. Served by the primary key.
-SELECT id, assignee_membership_id, stage, created_by_membership_id, import_id, source_key,
-       pending_note, pending_follow_up_at, import_kind
-FROM   crm.crm_leads
-WHERE  tenant_id = sqlc.arg('tenant_id')
-  AND  id = ANY(sqlc.arg('ids')::uuid[])
-  AND  (pending_note IS NOT NULL OR pending_follow_up_at IS NOT NULL);
+-- import and key. One probe of the key per asked id (a LATERAL, the company checked outside the probe): as
+-- `tenant_id = $1 AND id = ANY($2)` a generic plan walked the company's leads through idx_crm_leads_tenant_created.
+SELECT l.id, l.assignee_membership_id, l.stage, l.created_by_membership_id, l.import_id, l.source_key,
+       l.pending_note, l.pending_follow_up_at, l.import_kind
+FROM   (SELECT DISTINCT unnest(sqlc.arg('ids')::uuid[]) AS id) x
+CROSS  JOIN LATERAL (SELECT ld.id, ld.tenant_id, ld.assignee_membership_id, ld.stage, ld.created_by_membership_id, ld.import_id,
+                            ld.source_key, ld.pending_note, ld.pending_follow_up_at, ld.import_kind
+                     FROM   crm.crm_leads ld
+                     WHERE  ld.id = x.id
+                     LIMIT  1) l
+WHERE  l.tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  (l.pending_note IS NOT NULL OR l.pending_follow_up_at IS NOT NULL);
 
 -- name: ClearImportedLeadPendingStep :execrows
 -- Forgets the next step a lead's row named, once the note and the reminder are written. Idempotent.
