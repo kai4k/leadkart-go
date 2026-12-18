@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"text/template"
@@ -71,15 +70,13 @@ func (st WalkStatement) validate() error {
 func (st WalkStatement) CursorParams() []string {
 	var out []string
 	for _, k := range st.keys() {
-		m := paramName.FindStringSubmatch(k.Param)
+		m := paramRe.FindStringSubmatch(k.Param)
 		if m != nil {
 			out = append(out, m[1])
 		}
 	}
 	return append(out, "cursor_id")
 }
-
-var paramName = regexp.MustCompile(`sqlc\.n?arg\(\s*'?([a-z_]+)'?\s*\)`)
 
 // keys answers the statement's ordered columns before the id.
 func (st WalkStatement) keys() []WalkKey {
