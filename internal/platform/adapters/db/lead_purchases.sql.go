@@ -12,10 +12,15 @@ import (
 )
 
 const countPendingPurchases = `-- name: CountPendingPurchases :one
-SELECT count(*)::bigint FROM platform.lead_purchases WHERE tenant_id = $1::uuid AND state = 'pending'
+SELECT count(*)::bigint
+FROM   platform.lead_purchases lp
+WHERE  lp.tenant_id = $1::uuid
+AND    lp.state = 'pending'
+AND    NOT EXISTS (SELECT 1 FROM platform.lead_account_entries e WHERE e.purchase_id = lp.id)
 `
 
-// The company's purchases requested whose charge has not landed: each will take one of its allowance and of its day.
+// The company's purchases requested that its account has not answered: each will take one of its allowance and of its day.
+// A charged or declined one is left out, though the lead may not have recorded the answer yet.
 func (q *Queries) CountPendingPurchases(ctx context.Context, tenantID pgtype.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countPendingPurchases, tenantID)
 	var column_1 int64

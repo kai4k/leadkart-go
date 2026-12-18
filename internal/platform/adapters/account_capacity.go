@@ -33,7 +33,7 @@ func NewAccountCapacity(account query.GetLeadAccountHandler, pool *pgxpool.Pool,
 
 var _ command.CapacityReader = AccountCapacity{}
 
-// Capacity is what the allowance and today's cap still hold, and how many purchases are requested but not charged yet; nil is no limit.
+// Capacity is what the allowance and today's cap still hold, and how many purchases are requested but not answered yet; nil is no limit.
 func (c AccountCapacity) Capacity(ctx context.Context, tenant platformlead.TenantID) (command.Capacity, error) {
 	v, err := c.account.Handle(ctx, query.GetLeadAccountQuery{TenantID: leadaccount.TenantID(tenant.String())})
 	if err != nil {
@@ -52,7 +52,7 @@ func (c AccountCapacity) Capacity(ctx context.Context, tenant platformlead.Tenan
 	return room, nil
 }
 
-// pending counts the company's purchases requested whose charge has not landed.
+// pending counts the company's purchases requested that its account has not answered.
 func (c AccountCapacity) pending(ctx context.Context, tenant platformlead.TenantID) (int, error) {
 	tid, err := uuid.Parse(tenant.String())
 	if err != nil {

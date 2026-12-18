@@ -29,7 +29,7 @@ const (
 type Capacity struct {
 	AllowanceLeft *int
 	DailyLeft     *int
-	// Pending is the purchases requested whose charge has not landed: each will take one of the allowance and of the day.
+	// Pending is the purchases requested that the account has not answered: each will take one of the allowance and of the day.
 	Pending int
 }
 

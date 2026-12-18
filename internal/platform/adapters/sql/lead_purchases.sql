@@ -49,5 +49,10 @@ WHERE  lp.id = $1;
 SELECT lead_id FROM platform.lead_purchases WHERE id = $1;
 
 -- name: CountPendingPurchases :one
--- The company's purchases requested whose charge has not landed: each will take one of its allowance and of its day.
-SELECT count(*)::bigint FROM platform.lead_purchases WHERE tenant_id = sqlc.arg(tenant_id)::uuid AND state = 'pending';
+-- The company's purchases requested that its account has not answered: each will take one of its allowance and of its day.
+-- A charged or declined one is left out, though the lead may not have recorded the answer yet.
+SELECT count(*)::bigint
+FROM   platform.lead_purchases lp
+WHERE  lp.tenant_id = sqlc.arg(tenant_id)::uuid
+AND    lp.state = 'pending'
+AND    NOT EXISTS (SELECT 1 FROM platform.lead_account_entries e WHERE e.purchase_id = lp.id);
