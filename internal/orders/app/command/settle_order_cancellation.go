@@ -116,13 +116,13 @@ func NewSettleOrderCancellationHandler(uow pg.UnitOfWork, money MoneyLocker, dep
 	return SettleOrderCancellationHandler{uow: uow, money: money, deps: deps, clock: newBusinessClock(deps.Terms, now)}
 }
 
-// Handle settles the cancel. A command without its company, order or member, or with a money choice outside the set or
-// a refund instruction that does not go with it, is order.ErrInvalid (a malformed event); an order that is not there is
+// Handle settles the cancel. A command without its company or order, an order that is not cancelled, or one whose stored cancel request has a
+// member that is no uuid, a money choice outside the set or a refund instruction that does not go with it, is order.ErrInvalid; an order that is not there is
 // order.ErrNotFound. A failed settlement is a recorded outcome and returns nil (ADR 0086 §2); only an infrastructure
 // fault returns an error.
 func (h SettleOrderCancellationHandler) Handle(ctx context.Context, cmd SettleOrderCancellationCommand) error {
-	if err := checkSettleInput(cmd); err != nil {
-		return fmt.Errorf("orders settle_order_cancellation: %w", err)
+	if cmd.TenantID == "" || cmd.OrderID == "" {
+		return fmt.Errorf("orders settle_order_cancellation: %w: the company and the order are required", order.ErrInvalid)
 	}
 	o, err := h.deps.Orders.GetByID(ctx, cmd.TenantID, cmd.OrderID)
 	if err != nil {
@@ -130,6 +130,9 @@ func (h SettleOrderCancellationHandler) Handle(ctx context.Context, cmd SettleOr
 	}
 	cmd, err = cmd.fromTheOrder(o)
 	if err != nil {
+		return fmt.Errorf("orders settle_order_cancellation: %w", err)
+	}
+	if err := checkSettleInput(cmd); err != nil { // the order's stored request, the one source the settlement reads, is what is judged
 		return fmt.Errorf("orders settle_order_cancellation: %w", err)
 	}
 	day, offset, err := h.clock.businessDay(ctx, cmd.TenantID)
