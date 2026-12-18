@@ -149,6 +149,7 @@ func (r *FakeMobileRegistry) Claim(_ context.Context, mobile string, except unve
 			return nil, false, fmt.Errorf("%w: the number carries the mark", unverifiedcontact.ErrDoNotContact)
 		}
 	}
+	var verified *unverifiedcontact.Holder
 	for id, c := range r.Contacts.Store {
 		if id == except || c.Form().MobileE164() != mobile {
 			continue
@@ -159,10 +160,15 @@ func (r *FakeMobileRegistry) Claim(_ context.Context, mobile string, except unve
 		case unverifiedcontact.StateRejected:
 			rejected = true
 		case unverifiedcontact.StateVerified:
+			verified = &unverifiedcontact.Holder{Kind: unverifiedcontact.HolderContact, ID: id.String(), State: c.State().String(), At: c.CreatedAt()}
 		}
 	}
+	// as in the adapter: a verified contact yields to its lead, and holds the number while the lead is not written
 	if h, ok := r.Leads[mobile]; ok {
 		return &h, false, nil
+	}
+	if verified != nil {
+		return verified, false, nil
 	}
 	return nil, rejected, nil
 }

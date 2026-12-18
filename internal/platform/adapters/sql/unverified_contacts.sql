@@ -178,13 +178,14 @@ ORDER  BY at, id;
 SELECT pg_advisory_xact_lock(hashtextextended('platform.mobile:' || sqlc.arg(mobile)::text, 0));
 
 -- name: FindLiveContactByMobile :many
--- A contact still in the queue (new, in call or busy) with this mobile number, other than the one given (the nil uuid for none).
+-- A live contact (new, in call, busy or verified: spec call 12) with this mobile number, other than the one given (the nil uuid for
+-- none). A verified contact comes last: its lead, when there is one, is the better answer.
 SELECT id, state, created_at
 FROM   platform.unverified_contacts
 WHERE  mobile_e164 = sqlc.arg(mobile)::text
-  AND  state IN ('new', 'in_call', 'busy')
+  AND  state IN ('new', 'in_call', 'busy', 'verified')
   AND  id <> sqlc.arg(except_id)::uuid
-ORDER  BY created_at, id
+ORDER  BY (state = 'verified'), created_at, id
 LIMIT  1;
 
 -- name: FindRejectedContactByMobile :many

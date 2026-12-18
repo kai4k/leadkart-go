@@ -54,10 +54,11 @@ func claimMobile(ctx context.Context, q *db.Queries, mobile string, except unver
 	if err != nil {
 		return nil, false, fmt.Errorf("mobile registry: live contact: %w", err)
 	}
-	if len(live) > 0 {
-		return &unverifiedcontact.Holder{
-			Kind: unverifiedcontact.HolderContact, ID: uuidStringIfValid(live[0].ID), State: live[0].State, At: pgconv.TimeFromPg(live[0].CreatedAt),
-		}, false, nil
+	// A contact still in the queue is the holder. A verified one yields to its lead when that exists (the lead is what the
+	// number is sold as), and holds the number itself while the lead is not written yet.
+	verifiedOnly := len(live) > 0 && live[0].State == "verified"
+	if len(live) > 0 && !verifiedOnly {
+		return contactHolder(live[0]), false, nil
 	}
 	lead, err := q.FindLeadByMobile(ctx, db.FindLeadByMobileParams{Mobile: mobile, ExceptID: pgconv.PgUUID(exceptID)})
 	if err != nil {
@@ -68,9 +69,16 @@ func claimMobile(ctx context.Context, q *db.Queries, mobile string, except unver
 			Kind: unverifiedcontact.HolderLead, ID: uuidStringIfValid(lead[0].ID), State: lead[0].ListingState, At: pgconv.TimeFromPg(lead[0].CreatedAt),
 		}, false, nil
 	}
+	if verifiedOnly {
+		return contactHolder(live[0]), false, nil
+	}
 	rejected, err := q.FindRejectedContactByMobile(ctx, db.FindRejectedContactByMobileParams{Mobile: mobile, ExceptID: pgconv.PgUUID(exceptID)})
 	if err != nil {
 		return nil, false, fmt.Errorf("mobile registry: rejected contact: %w", err)
 	}
 	return nil, len(rejected) > 0, nil
+}
+
+func contactHolder(c db.FindLiveContactByMobileRow) *unverifiedcontact.Holder {
+	return &unverifiedcontact.Holder{Kind: unverifiedcontact.HolderContact, ID: uuidStringIfValid(c.ID), State: c.State, At: pgconv.TimeFromPg(c.CreatedAt)}
 }

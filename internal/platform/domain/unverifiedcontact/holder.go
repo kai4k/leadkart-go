@@ -24,7 +24,7 @@ type Holder struct {
 	At    time.Time
 }
 
-// ErrDuplicate is returned when a mobile number is already held by a live contact (new, in call or busy) or by a lead.
+// ErrDuplicate is returned when a mobile number is already held by a live contact (new, in call, busy or verified) or by a lead.
 // [DuplicateError] carries the holder.
 var ErrDuplicate = errors.New("unverifiedcontact: mobile already held")
 
@@ -45,7 +45,7 @@ func (e *DuplicateError) Is(target error) bool { return target == ErrDuplicate }
 type MobileClaimer interface {
 	// Claim locks the number for the transaction in ctx and refuses it with [ErrDoNotContact] while any contact that holds the
 	// number (of any state, other than except) carries the do-not-contact mark: the mark is the person's request about their phone and
-	// follows the number past a rejection. Otherwise it answers the live holder (a contact in new, in call or busy, or a
+	// follows the number past a rejection. Otherwise it answers the live holder (a contact in new, in call, busy or verified, or a
 	// lead) other than the contact except (empty for a contact not yet stored), or nil when the number is free; and whether
 	// a rejected contact held it before (a warning for staff, never a refusal).
 	Claim(ctx context.Context, mobileE164 string, except ID) (live *Holder, previouslyRejected bool, err error)

@@ -104,9 +104,9 @@ const findLiveContactByMobile = `-- name: FindLiveContactByMobile :many
 SELECT id, state, created_at
 FROM   platform.unverified_contacts
 WHERE  mobile_e164 = $1::text
-  AND  state IN ('new', 'in_call', 'busy')
+  AND  state IN ('new', 'in_call', 'busy', 'verified')
   AND  id <> $2::uuid
-ORDER  BY created_at, id
+ORDER  BY (state = 'verified'), created_at, id
 LIMIT  1
 `
 
@@ -121,7 +121,8 @@ type FindLiveContactByMobileRow struct {
 	CreatedAt pgtype.Timestamptz
 }
 
-// A contact still in the queue (new, in call or busy) with this mobile number, other than the one given (the nil uuid for none).
+// A live contact (new, in call, busy or verified: spec call 12) with this mobile number, other than the one given (the nil uuid for
+// none). A verified contact comes last: its lead, when there is one, is the better answer.
 func (q *Queries) FindLiveContactByMobile(ctx context.Context, arg FindLiveContactByMobileParams) ([]FindLiveContactByMobileRow, error) {
 	rows, err := q.db.Query(ctx, findLiveContactByMobile, arg.Mobile, arg.ExceptID)
 	if err != nil {

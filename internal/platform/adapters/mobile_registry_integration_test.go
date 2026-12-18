@@ -277,3 +277,31 @@ func TestMobileClaim_RefusesANumberThatCarriesTheMark(t *testing.T) {
 		t.Errorf("claim after the lift = %+v, warned %v, %v; want free with the rejected warning", h, warned, err)
 	}
 }
+
+// A verified contact holds its number (spec call 12) even when its lead is not written yet, so the window of a verify by event
+// is closed; once the lead exists, the lead is the holder the answer names.
+func TestMobileClaim_AVerifiedContactHoldsTheNumberBeforeItsLead(t *testing.T) {
+	rig := newSupplyRig(t)
+	const mobile = "+919811100031"
+	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
+	id := rig.created(t, "Verified Early", mobile)
+	err := rig.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
+		return rig.contacts.UpdateByID(ctx, id, func(c *unverifiedcontact.UnverifiedContact) (bool, error) {
+			if err := c.StartCall(nowUTC()); err != nil {
+				return false, err
+			}
+			return true, c.MarkVerified(ids.NewV7().String(), agent, nowUTC())
+		})
+	})
+	if err != nil {
+		t.Fatalf("verify without a lead: %v", err)
+	}
+	var h *unverifiedcontact.Holder
+	err = rig.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) (err error) {
+		h, _, err = rig.mobiles.Claim(ctx, mobile, "")
+		return err
+	})
+	if err != nil || h == nil || h.Kind != unverifiedcontact.HolderContact || h.State != "verified" || h.ID != id.String() {
+		t.Errorf("claim of a verified contact's number = %+v, %v; want the contact (verified) as holder", h, err)
+	}
+}
