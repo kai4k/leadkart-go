@@ -223,7 +223,7 @@ func (h ImportCustomersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 // known is the leads that carry keys, and the import that landed each: rule 3's lookup, and a commit's
 // check of the rows assume_taken names ([bulkimport.Taken.Confirm]).
 func (h ImportCustomersHandler) known(ctx context.Context, tid tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
-	there, err := h.leads.ListIDsBySourceKeys(ctx, tid, bulkimport.StorableKeys(keys))
+	there, err := h.leads.ListIDsBySourceKeys(ctx, tid, bulkimport.KindCustomers, bulkimport.StorableKeys(keys))
 	if err != nil {
 		return nil, fmt.Errorf("import customers: known keys: %w", err)
 	}

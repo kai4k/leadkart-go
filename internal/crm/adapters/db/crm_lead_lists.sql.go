@@ -26,7 +26,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  id IN (SELECT h.lead_id FROM crm.assignment_history h
@@ -230,6 +230,7 @@ func (q *Queries) ListBatchCrmLeadsPage(ctx context.Context, arg ListBatchCrmLea
 			&i.TemperatureRank,
 			&i.PendingNote,
 			&i.PendingFollowUpAt,
+			&i.ImportKind,
 		); err != nil {
 			return nil, err
 		}
@@ -256,7 +257,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
@@ -456,6 +457,7 @@ func (q *Queries) ListCrmLeadsByCreatedAsc(ctx context.Context, arg ListCrmLeads
 			&i.TemperatureRank,
 			&i.PendingNote,
 			&i.PendingFollowUpAt,
+			&i.ImportKind,
 		); err != nil {
 			return nil, err
 		}
@@ -483,7 +485,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
@@ -691,6 +693,7 @@ func (q *Queries) ListCrmLeadsByCreatedDesc(ctx context.Context, arg ListCrmLead
 			&i.TemperatureRank,
 			&i.PendingNote,
 			&i.PendingFollowUpAt,
+			&i.ImportKind,
 		); err != nil {
 			return nil, err
 		}
@@ -717,7 +720,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  last_contacted_at IS NOT NULL
@@ -918,6 +921,7 @@ func (q *Queries) ListCrmLeadsByLastContactedAsc(ctx context.Context, arg ListCr
 			&i.TemperatureRank,
 			&i.PendingNote,
 			&i.PendingFollowUpAt,
+			&i.ImportKind,
 		); err != nil {
 			return nil, err
 		}
@@ -944,7 +948,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  last_contacted_at IS NOT NULL
@@ -1145,6 +1149,7 @@ func (q *Queries) ListCrmLeadsByLastContactedDesc(ctx context.Context, arg ListC
 			&i.TemperatureRank,
 			&i.PendingNote,
 			&i.PendingFollowUpAt,
+			&i.ImportKind,
 		); err != nil {
 			return nil, err
 		}
@@ -1171,7 +1176,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  last_contacted_at IS NULL
@@ -1370,6 +1375,7 @@ func (q *Queries) ListCrmLeadsByLastContactedNullsAsc(ctx context.Context, arg L
 			&i.TemperatureRank,
 			&i.PendingNote,
 			&i.PendingFollowUpAt,
+			&i.ImportKind,
 		); err != nil {
 			return nil, err
 		}
@@ -1396,7 +1402,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  last_contacted_at IS NULL
@@ -1595,6 +1601,7 @@ func (q *Queries) ListCrmLeadsByLastContactedNullsDesc(ctx context.Context, arg 
 			&i.TemperatureRank,
 			&i.PendingNote,
 			&i.PendingFollowUpAt,
+			&i.ImportKind,
 		); err != nil {
 			return nil, err
 		}
@@ -1621,7 +1628,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
@@ -1821,6 +1828,7 @@ func (q *Queries) ListCrmLeadsByNameAsc(ctx context.Context, arg ListCrmLeadsByN
 			&i.TemperatureRank,
 			&i.PendingNote,
 			&i.PendingFollowUpAt,
+			&i.ImportKind,
 		); err != nil {
 			return nil, err
 		}
@@ -1847,7 +1855,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
@@ -2047,6 +2055,7 @@ func (q *Queries) ListCrmLeadsByNameDesc(ctx context.Context, arg ListCrmLeadsBy
 			&i.TemperatureRank,
 			&i.PendingNote,
 			&i.PendingFollowUpAt,
+			&i.ImportKind,
 		); err != nil {
 			return nil, err
 		}
@@ -2073,7 +2082,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  next_follow_up_at IS NOT NULL
@@ -2274,6 +2283,7 @@ func (q *Queries) ListCrmLeadsByNextFollowUpAsc(ctx context.Context, arg ListCrm
 			&i.TemperatureRank,
 			&i.PendingNote,
 			&i.PendingFollowUpAt,
+			&i.ImportKind,
 		); err != nil {
 			return nil, err
 		}
@@ -2300,7 +2310,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  next_follow_up_at IS NULL
@@ -2499,6 +2509,7 @@ func (q *Queries) ListCrmLeadsByNextFollowUpNullsAsc(ctx context.Context, arg Li
 			&i.TemperatureRank,
 			&i.PendingNote,
 			&i.PendingFollowUpAt,
+			&i.ImportKind,
 		); err != nil {
 			return nil, err
 		}
@@ -2525,7 +2536,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
@@ -2727,6 +2738,7 @@ func (q *Queries) ListCrmLeadsByTemperatureDesc(ctx context.Context, arg ListCrm
 			&i.TemperatureRank,
 			&i.PendingNote,
 			&i.PendingFollowUpAt,
+			&i.ImportKind,
 		); err != nil {
 			return nil, err
 		}
@@ -2753,7 +2765,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  stage = 'converted'
@@ -2954,6 +2966,7 @@ func (q *Queries) ListCustomerCrmLeadsPage(ctx context.Context, arg ListCustomer
 			&i.TemperatureRank,
 			&i.PendingNote,
 			&i.PendingFollowUpAt,
+			&i.ImportKind,
 		); err != nil {
 			return nil, err
 		}

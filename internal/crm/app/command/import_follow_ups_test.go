@@ -169,3 +169,20 @@ func TestImportFollowUps_ADateAloneForTodayIsNotFutureBeforeTenIST(t *testing.T)
 		command.ImportFollowUpRow{Key: "F3", LeadKey: "L1", Date: "2026-12-10 09:00"})
 	require.Equal(t, []bulkimport.State{bulkimport.StateCreated, bulkimport.StateToFix, bulkimport.StateToFix}, states(res))
 }
+
+// A follow-up's lead_key resolves only among leads: a customer keyed alike does not take the call, the row waits.
+func TestImportFollowUps_LeadKeyNeverBindsToACustomer(t *testing.T) {
+	t.Parallel()
+	r := newFollowUpsRig(owners{})
+	cust, err := crmlead.NewImported(crmlead.ID(uuid.NewString()), importTenant, crmlead.Profile{ContactName: "Customer", Pincode: "302001"},
+		bulkimport.Origin{ImportID: uuid.New(), SourceKey: "17"}, uuid.NewString(), uuid.Nil, importAt)
+	require.NoError(t, err)
+	require.NoError(t, r.leads.Add(t.Context(), cust))
+	res := r.land(t, command.ImportFollowUpRow{Key: "F1", LeadKey: "17", Date: "2026-12-01"})
+	require.Equal(t, []bulkimport.State{bulkimport.StateToFix}, states(res))
+	require.Equal(t, bulkimport.CodeWaitingFor, res.Rows[0].Reasons[0].Code)
+	require.Empty(t, r.calls.ByID)
+	r.keyedLead(t, "17")
+	res = r.land(t, command.ImportFollowUpRow{Key: "F2", LeadKey: "17", Date: "2026-12-01"})
+	require.Equal(t, []bulkimport.State{bulkimport.StateCreated}, states(res))
+}

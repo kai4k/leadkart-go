@@ -313,7 +313,7 @@ func (h ImportFollowUpsHandler) fileCall(tenantID tenant.ID, importID uuid.UUID,
 func (h ImportFollowUpsHandler) parents(ctx context.Context, tid tenant.ID, req bulkimport.LandingRequest[ImportFollowUpRow], leadKeys []string) (bulkimport.Parents, error) {
 	resolved := map[string]string{}
 	if keys := bulkimport.StorableKeys(leadKeys); len(keys) > 0 {
-		there, err := h.leads.ListIDsBySourceKeys(ctx, tid, keys)
+		there, err := h.leads.ListIDsBySourceKeys(ctx, tid, bulkimport.KindLeads, keys)
 		if err != nil {
 			return bulkimport.Parents{}, fmt.Errorf("import follow-ups: leads by key: %w", err)
 		}

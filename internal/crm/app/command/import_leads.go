@@ -203,7 +203,7 @@ func (h ImportLeadsHandler) decide(ctx context.Context, tenantID tenant.ID, auth
 
 // known is the leads that carry keys, and the import that landed each.
 func (h ImportLeadsHandler) known(ctx context.Context, tid tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
-	there, err := h.leads.ListIDsBySourceKeys(ctx, tid, bulkimport.StorableKeys(keys))
+	there, err := h.leads.ListIDsBySourceKeys(ctx, tid, bulkimport.KindLeads, bulkimport.StorableKeys(keys))
 	if err != nil {
 		return nil, fmt.Errorf("import leads: known keys: %w", err)
 	}

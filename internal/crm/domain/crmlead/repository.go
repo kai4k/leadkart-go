@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -57,9 +58,10 @@ type Repository interface {
 	// [ErrPhoneTaken].
 	AddMany(ctx context.Context, tenantID tenant.ID, ls []*CrmLead) error
 
-	// ListIDsBySourceKeys answers, among keys, the customers of tenantID that carry one as the key an import
-	// landed them under (design 2026-12-12 §4.2.1: the record is its own claim), each with its id and import.
-	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]Keyed, error)
+	// ListIDsBySourceKeys answers, among keys, the records of import kind kind (customers or leads: one key space
+	// each) of tenantID that carry one as the key an import landed them under (design 2026-12-12 §4.2.1: the record
+	// is its own claim), each with its id and import.
+	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, kind bulkimport.Kind, keys []string) (map[string]Keyed, error)
 
 	// UpdateByID loads the lead (scoped to tenantID), runs updateFn (which
 	// mutates state via aggregate methods), then persists + emits events —

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
@@ -136,7 +137,7 @@ func (r *LeadReads) LeadIDsBySourceKeys(ctx context.Context, tenantID tenant.ID,
 		return nil, fmt.Errorf("crm lead reads: %w", err)
 	}
 	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.q.WithTx(tx).ListCrmLeadIDsBySourceKeys(ctx, db.ListCrmLeadIDsBySourceKeysParams{TenantID: tid, Keys: keys})
+		rows, qerr := r.q.WithTx(tx).ListCrmLeadIDsBySourceKeys(ctx, db.ListCrmLeadIDsBySourceKeysParams{TenantID: tid, ImportKind: string(bulkimport.KindCustomers), Keys: keys})
 		if qerr != nil {
 			return fmt.Errorf("crm lead reads: ids by source keys: %w", qerr)
 		}

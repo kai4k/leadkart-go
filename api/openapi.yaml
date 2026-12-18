@@ -9516,7 +9516,7 @@ paths:
           holding them yet leaves the lead waiting for that member. A value that cannot be kept is left out with a note
           (`invalid`, `too_long`). A lost row without `lost_reason` lands with the reason `Not given (imported)` and a
           `defaulted` note on `lost_reason`.
-        - `already_there`: its source key was imported before (as a lead or a customer: one key space); skipped.
+        - `already_there`: its source key was imported before as a lead (customers have their own key space); skipped.
         - `to_fix`: `reasons` say why; a commit holds the row in the Import inbox. `required` / `too_long` on
           `source_key` or `name`; `duplicate_in_workbook`; `invalid` on `stage` or `temperature` (an unknown value);
           `clashes_with` on `phone` (a lead of the company holds it, `record_id`, or an earlier row of the import,
@@ -14269,7 +14269,7 @@ components:
         One lead as the Leads sheet has it, for the `leads` kind (CRM, `POST /crm/leads/bulk`, permission `crm.leads.import`):
         every value a string, parsed by Go. The profile members read as the customer's do (`CustomerImportRow`).
       properties:
-        source_key: { type: string, description: "The exporter's stable key of the lead (at most 200 characters); required. Leads and customers share one key space." }
+        source_key: { type: string, description: "The exporter's stable key of the lead (at most 200 characters); required. Leads have their own key space: a customer with the same key does not count." }
         name: { type: string, description: "The lead's name (at most 200 characters); required." }
         contact_person: { type: string }
         phone: { type: string, description: "An Indian mobile, as people write it. One phone is one lead: a clash is `to_fix`." }

@@ -148,12 +148,13 @@ func TestListLeads_MissingFilter(t *testing.T) {
 func TestCustomerLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "cu")
-	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, import_id, source_key, operator_person_id, created_at)
+	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, import_id, source_key, import_kind, operator_person_id, created_at)
 		SELECT gen_random_uuid(), md5('cu' || (g % 6))::uuid,
 		       CASE WHEN g > 59400 THEN 'converted' ELSE 'new' END, 'warm', 'Lead ' || g,
 		       CASE WHEN g > 59400 AND g % 2 = 0 THEN NULL ELSE '+9196' || lpad(g::text, 8, '0') END,
 		       CASE WHEN g > 59400 THEN md5('ci' || (g % 6))::uuid END,
 		       CASE WHEN g > 59400 THEN 'k' || g END,
+		       CASE WHEN g > 59400 THEN 'customers' END,
 		       CASE WHEN g > 59400 THEN md5('co')::uuid END,
 		       now() - (g || ' minutes')::interval
 		FROM generate_series(1, 60000) g`)
@@ -340,7 +341,7 @@ func TestCrmLeadRepository_SourceKeyIsUnique(t *testing.T) {
 	require.ErrorIs(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{withKey(tid, uuid.New(), "C1", "Second")}), crmlead.ErrSourceKeyTaken)
 	require.NoError(t, repo.AddMany(ctx, other, []*crmlead.CrmLead{withKey(other, uuid.New(), "C1", "Elsewhere")}))
 
-	got, err := repo.ListIDsBySourceKeys(ctx, tid, []string{"C1", "C2"})
+	got, err := repo.ListIDsBySourceKeys(ctx, tid, bulkimport.KindCustomers, []string{"C1", "C2"})
 	require.NoError(t, err)
 	require.Equal(t, map[string]crmlead.Keyed{"C1": {ID: first.ID(), ImportID: imp}}, got)
 }

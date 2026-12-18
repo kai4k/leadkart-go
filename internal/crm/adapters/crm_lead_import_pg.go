@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
@@ -101,6 +102,7 @@ func insertLeadsParams(tenantID tenant.ID, ls []*crmlead.CrmLead) (db.InsertCrmL
 		rows.ExtraProfiles = append(rows.ExtraProfiles, string(extra))
 		rows.ImportIds = append(rows.ImportIds, uuidParamOpt(l.ImportID()))
 		rows.SourceKeys = append(rows.SourceKeys, sourceKeyOf(l))
+		rows.ImportKinds = append(rows.ImportKinds, string(l.ImportKind()))
 		rows.ConvertedAts = append(rows.ConvertedAts, pgconv.PgTimestamp(l.ConvertedAt()))
 		rows.ConvertedByMembershipIds = append(rows.ConvertedByMembershipIds, uuidParamOpt(l.ConvertedByMembershipID()))
 		rows.CreatedAts = append(rows.CreatedAts, pgconv.PgRequiredTimestamp(l.CreatedAt()))
@@ -180,7 +182,7 @@ func (r *CrmLeadRepository) ListByPhones(ctx context.Context, tenantID tenant.ID
 // ListIDsBySourceKeys satisfies [crmlead.Repository]: the keys among keys that a customer of tenantID
 // carries as the key an import landed it under, each with its lead id and import; it joins the
 // transaction on ctx when there is one.
-func (r *CrmLeadRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]crmlead.Keyed, error) {
+func (r *CrmLeadRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, kind bulkimport.Kind, keys []string) (map[string]crmlead.Keyed, error) {
 	out := map[string]crmlead.Keyed{}
 	if len(keys) == 0 {
 		return out, nil
@@ -190,7 +192,7 @@ func (r *CrmLeadRepository) ListIDsBySourceKeys(ctx context.Context, tenantID te
 		return nil, fmt.Errorf("crm lead repo: %w", err)
 	}
 	run := func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := r.q.WithTx(tx).ListCrmLeadIDsBySourceKeys(ctx, db.ListCrmLeadIDsBySourceKeysParams{TenantID: tid, Keys: keys})
+		rows, err := r.q.WithTx(tx).ListCrmLeadIDsBySourceKeys(ctx, db.ListCrmLeadIDsBySourceKeysParams{TenantID: tid, ImportKind: string(kind), Keys: keys})
 		if err != nil {
 			return fmt.Errorf("crm lead repo: ids by source keys: %w", err)
 		}

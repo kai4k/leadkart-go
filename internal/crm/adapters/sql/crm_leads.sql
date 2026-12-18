@@ -28,7 +28,7 @@ INSERT INTO crm.crm_leads (
     lost_at, lost_by_membership_id, lost_reason,
     created_at, created_by_membership_id,
     assignment_version,
-    gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key
+    gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key, import_kind
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -41,7 +41,7 @@ INSERT INTO crm.crm_leads (
     $27, $28, $29,
     $30, $31,
     $32,
-    $33, $34, $35, $36, $37, $38, $39, $40
+    $33, $34, $35, $36, $37, $38, $39, $40, $41
 );
 
 -- name: GetCrmLeadByID :one
@@ -59,7 +59,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
 FROM   crm.crm_leads
 WHERE  id = $1;
 
@@ -80,7 +80,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE;
@@ -103,7 +103,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1;
 
@@ -284,7 +284,7 @@ INSERT INTO crm.crm_leads (
     business_type, medicine_system, order_value, buy_timeline,
     has_drug_licence, has_gst, gst_verified,
     gstin, address_line1, address_line2, drug_licence_numbers, contact_person, extra_profile,
-    import_id, source_key, converted_at, converted_by_membership_id,
+    import_id, source_key, import_kind, converted_at, converted_by_membership_id,
     created_at, created_by_membership_id, operator_person_id,
     assignee_membership_id, assigned_at, assignment_version, pending_owner_mobile, pending_owner_email,
     lost_at, lost_by_membership_id, lost_reason, product_ranges, dosage_forms, pending_note, pending_follow_up_at
@@ -295,7 +295,7 @@ SELECT u.id, sqlc.arg(tenant_id)::uuid, u.stage, u.temperature,
        u.has_drug_licence, u.has_gst, u.gst_verified,
        NULLIF(u.gstin, ''), NULLIF(u.address_line1, ''), NULLIF(u.address_line2, ''),
        NULLIF(u.drug_licence_numbers, ''), NULLIF(u.contact_person, ''), u.extra_profile::jsonb,
-       u.import_id, NULLIF(u.source_key, ''), u.converted_at, u.converted_by_membership_id,
+       u.import_id, NULLIF(u.source_key, ''), NULLIF(u.import_kind, ''), u.converted_at, u.converted_by_membership_id,
        u.created_at, u.created_by_membership_id, u.operator_person_id,
        u.assignee_membership_id, u.assigned_at, u.assignment_version, NULLIF(u.pending_owner_mobile, ''), NULLIF(u.pending_owner_email, ''),
        u.lost_at, u.lost_by_membership_id, u.lost_reason,
@@ -325,6 +325,7 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(extra_profiles)::text[]) AS extra_profile,
                unnest(sqlc.arg(import_ids)::uuid[]) AS import_id,
                unnest(sqlc.arg(source_keys)::text[]) AS source_key,
+               unnest(sqlc.arg(import_kinds)::text[]) AS import_kind,
                unnest(sqlc.arg(converted_ats)::timestamptz[]) AS converted_at,
                unnest(sqlc.arg(converted_by_membership_ids)::uuid[]) AS converted_by_membership_id,
                unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at,
@@ -344,12 +345,14 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(pending_follow_up_ats)::timestamptz[]) AS pending_follow_up_at) AS u;
 
 -- name: ListCrmLeadIDsBySourceKeys :many
--- The keys among `keys` some customer of the company carries as the key an import landed it under (the
--- record is its own claim, design 2026-12-12 §4.2.1), each with its lead id and the import that landed it.
+-- The keys among `keys` some record of `import_kind` (customers or leads: one key space each) carries as the key
+-- an import landed it under (the record is its own claim, design 2026-12-12 §4.2.1), each with its lead id and
+-- the import that landed it.
 -- Served by uq_crm_leads_source_key.
 SELECT source_key::text AS source_key, id, import_id
 FROM   crm.crm_leads
-WHERE  tenant_id = $1
+WHERE  tenant_id = sqlc.arg('tenant_id')
+  AND  import_kind = sqlc.arg('import_kind')::text
   AND  source_key = ANY(sqlc.arg('keys')::text[]);
 
 -- name: GetCrmLeadAssignee :one
@@ -428,7 +431,7 @@ CROSS  JOIN LATERAL (
            gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
            pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
     FROM   crm.crm_leads ld
     WHERE  ld.id = x.id
     FOR    UPDATE) l
@@ -536,7 +539,7 @@ LIMIT  sqlc.arg('row_limit')::int;
 -- with what the subscriber needs to turn it into a note and one reminder: the owner now, the stage, the
 -- import and key. Served by the primary key.
 SELECT id, assignee_membership_id, stage, created_by_membership_id, import_id, source_key,
-       pending_note, pending_follow_up_at
+       pending_note, pending_follow_up_at, import_kind
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')
   AND  id = ANY(sqlc.arg('ids')::uuid[])

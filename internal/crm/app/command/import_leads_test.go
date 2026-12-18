@@ -259,3 +259,17 @@ func TestImportLeads_NoteIsBoundedInCharactersNeverAbortsTheChunk(t *testing.T) 
 	require.NoError(t, err)
 	require.Equal(t, strings.Repeat("क", 900), l.PendingNote())
 }
+
+// Leads and customers are two key spaces: a customer keyed "17" does not make lead "17" already_there.
+func TestImportLeads_AKeyACustomerHasIsNotTaken(t *testing.T) {
+	t.Parallel()
+	r := newLeadsRig()
+	cust := r.commit(t, uuid.New(), command.ImportCustomerRow{Key: "17", Name: "Customer Seventeen"})
+	require.Equal(t, []bulkimport.State{bulkimport.StateIncomplete}, states(cust))
+	res := r.commitLeads(t, uuid.New(), command.ImportLeadRow{Key: "17", Name: "Lead Seventeen"})
+	require.Equal(t, []bulkimport.State{bulkimport.StateIncomplete}, states(res))
+	require.NotEqual(t, cust.Rows[0].ID, res.Rows[0].ID)
+	again := r.commit(t, uuid.New(), command.ImportCustomerRow{Key: "17", Name: "Customer Seventeen"})
+	require.Equal(t, []bulkimport.State{bulkimport.StateAlreadyThere}, states(again))
+	require.Equal(t, cust.Rows[0].ID, again.Rows[0].ID)
+}

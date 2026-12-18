@@ -234,6 +234,8 @@ type CrmCrmLead struct {
 	TemperatureRank   *int16
 	PendingNote       *string
 	PendingFollowUpAt pgtype.Timestamptz
+	// The import kind (customers or leads) that landed the record; NULL for a lead entered by hand or bought. With source_key it is unique per company.
+	ImportKind *string
 }
 
 // LeadNote aggregate (W3 lists 3b). Append-only: written once, never edited or removed. Tenant-scoped FORCE RLS.

@@ -52,6 +52,7 @@ func NewImported(id ID, tenantID tenant.ID, p Profile, origin bulkimport.Origin,
 	if err != nil {
 		return nil, err
 	}
+	l.importKind = bulkimport.KindCustomers
 	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredImport, Origin: &origin, Stage: l.stage, At: now})
 	return l, nil
 }
@@ -75,6 +76,7 @@ func NewImportedLead(id ID, tenantID tenant.ID, p Profile, origin bulkimport.Ori
 	if err != nil {
 		return nil, err
 	}
+	l.importKind = bulkimport.KindLeads
 	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredImport, Origin: &origin, Stage: l.stage, At: now})
 	return l, nil
 }
@@ -145,6 +147,9 @@ func (l *CrmLead) ImportID() string {
 	}
 	return l.origin.ImportID.String()
 }
+
+// ImportKind is the import kind that landed the lead: customers or leads; "" for a lead not imported, or read back.
+func (l *CrmLead) ImportKind() bulkimport.Kind { return l.importKind }
 
 // Origin returns the import and the source key the lead was landed under; nil for a lead not imported.
 func (l *CrmLead) Origin() *bulkimport.Origin {

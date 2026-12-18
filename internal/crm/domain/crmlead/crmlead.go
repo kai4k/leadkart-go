@@ -201,6 +201,9 @@ type CrmLead struct {
 	// origin is the import and the row key a workbook import landed the lead under (a customer, [NewImported]); nil
 	// for a lead entered by hand or bought.
 	origin *bulkimport.Origin
+	// importKind is the import kind that landed the lead (customers or leads): its key space. Written at the first insert;
+	// empty on a lead read back from the table, which never writes it again.
+	importKind bulkimport.Kind
 
 	// Current assignee (mirrored from the latest crm.assignment_history row).
 	// Cleared (zero) when the lead has never been assigned.

@@ -8,7 +8,7 @@ import. Every value is a string; Go parses it. Gate `crm.leads.import`.
 
 | Column | Meaning |
 |---|---|
-| `source_key` | The exporter's stable key of the lead, at most 200 characters; required. Leads and customers share one key space: a key a customer has is `already_there`. |
+| `source_key` | The exporter's stable key of the lead, at most 200 characters; required. A lead key is its own key space: a customer with the same key does not make it `already_there`. |
 | `name` | The lead's name, at most 200 characters; required. |
 | `contact_person`, `phone`, `email`, `address_line1`, `address_line2`, `city`, `district`, `pincode`, `state`, `gstin`, `pan`, `drug_licence_numbers`, `business_type`, `medicine_system` | As the Customers sheet of `workbook-v1.md`. One phone is one lead: a phone a lead of the company holds, or an earlier row carries, is `to_fix` (`clashes_with`). |
 | `has_drug_licence`, `has_gst` | Yes or No. |

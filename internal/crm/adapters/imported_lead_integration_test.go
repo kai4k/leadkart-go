@@ -78,12 +78,13 @@ func TestLeadRepository_ImportedLeadsKeepTheirStateAndNextStep(t *testing.T) {
 func TestImportedLeadsRead_UsesItsPartialIndex(t *testing.T) {
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "il")
-	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, source_purchase_id, import_id, source_key, operator_person_id, created_at)
+	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, source_purchase_id, import_id, source_key, import_kind, operator_person_id, created_at)
 		SELECT gen_random_uuid(), md5('il' || (g % 6))::uuid,
 		       CASE WHEN g % 200 = 0 THEN 'interested' ELSE 'new' END, 'warm', 'Lead ' || g, '+9198' || lpad(g::text, 8, '0'),
 		       CASE WHEN g % 200 = 0 THEN NULL ELSE gen_random_uuid() END,
 		       CASE WHEN g % 200 = 0 THEN md5('ii' || (g % 6))::uuid END,
 		       CASE WHEN g % 200 = 0 THEN 'k' || g END,
+		       CASE WHEN g % 200 = 0 THEN 'leads' END,
 		       CASE WHEN g % 200 = 0 THEN md5('io')::uuid END,
 		       now() - (g || ' minutes')::interval
 		FROM generate_series(1, 60000) g`)
@@ -105,4 +106,32 @@ func TestImportedLeadsRead_UsesItsPartialIndex(t *testing.T) {
 	read := pgtest.IndexNames(got)
 	require.Contains(t, read, "idx_crm_leads_tenant_imported_created")
 	require.NotContains(t, got, "Seq Scan", "the imported slice scans the whole table:\n%s", got)
+}
+
+// A customer and a lead may carry the same source key (one key space per import kind); a second lead with the
+// key is ErrSourceKeyTaken, and each read names its kind.
+func TestLeadRepository_AKeyIsUniquePerImportKind(t *testing.T) {
+	repo := importedLeadRepo(t)
+	ctx := t.Context()
+	tid := tenant.ID(ids.NewV7().String())
+	member := ids.NewV7().String()
+	origin := bulkimport.Origin{ImportID: uuid.New(), SourceKey: "17"}
+	cust, err := crmlead.NewImported(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: "Customer"}, origin, member, uuid.Nil, importedAt)
+	require.NoError(t, err)
+	lead, err := crmlead.NewImportedLead(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: "Lead"}, origin,
+		crmlead.ImportedState{Stage: crmlead.StageNew, Temperature: crmlead.TemperatureWarm}, member, uuid.Nil, importedAt)
+	require.NoError(t, err)
+	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{cust, lead}))
+
+	asCustomers, err := repo.ListIDsBySourceKeys(ctx, tid, bulkimport.KindCustomers, []string{"17"})
+	require.NoError(t, err)
+	asLeads, err := repo.ListIDsBySourceKeys(ctx, tid, bulkimport.KindLeads, []string{"17"})
+	require.NoError(t, err)
+	require.Equal(t, cust.ID(), asCustomers["17"].ID)
+	require.Equal(t, lead.ID(), asLeads["17"].ID)
+
+	again, err := crmlead.NewImportedLead(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{ContactName: "Lead twin"}, origin,
+		crmlead.ImportedState{Stage: crmlead.StageNew, Temperature: crmlead.TemperatureWarm}, member, uuid.Nil, importedAt)
+	require.NoError(t, err)
+	require.ErrorIs(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{again}), crmlead.ErrSourceKeyTaken)
 }
