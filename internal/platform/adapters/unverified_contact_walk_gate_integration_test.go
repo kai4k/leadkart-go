@@ -7,6 +7,8 @@
 package adapters_test
 
 import (
+	"github.com/jackc/pgx/v5"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -147,13 +149,16 @@ var gateEquality = map[string]string{"state_geo": "state_geo = ", "city": "city_
 func TestContactListStatements_WalkTheirIndex(t *testing.T) {
 	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
 	seedGateTable(t)
-	if n := contactWalkGate(t); n < 100 {
+	if n := contactWalkGate(t, nil); n < 100 {
 		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
 	}
 }
 
-// contactWalkGate plans every row of the gate on the table as it stands.
-func contactWalkGate(t *testing.T) int {
+// deadEntries answers the index entries a seed left dead inside one walk, given the live entries (steps) the walk read.
+type deadEntries func(t *testing.T, sort listquery.Sort, f query.ContactFilter, w adapters.ContactWalkInfo, steps int64) int
+
+// contactWalkGate plans every row of the gate on the table as it stands; dead, when set, is the dead index entries a seed left in each walk.
+func contactWalkGate(t *testing.T, dead deadEntries) int {
 	t.Helper()
 	pool := platformPool(t)
 	conn, err := pool.Acquire(t.Context())
@@ -295,6 +300,13 @@ func contactWalkGate(t *testing.T) int {
 				if r.spends {
 					row.ScanAtLeast = w.Budget
 				}
+				if dead != nil {
+					steps := walkSteps(t, conn.Conn(), row)
+					if steps > int64(w.Budget)+1 {
+						t.Errorf("%s: the walk stepped %d live entries, over its budget of %d and the look-ahead row", row.Name, steps, w.Budget)
+					}
+					row.DeadEntries = dead(t, sort, r.f, w, steps)
+				}
 				if strings.Contains(r.name, "sixty") {
 					row.MinRows = 1
 				}
@@ -367,10 +379,18 @@ func TestContactListStates_EachHasItsPartialIndex(t *testing.T) {
 func TestContactListStatements_WalkTheirIndexAfterUpdatesPastTheLastVacuum(t *testing.T) {
 	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
 	seedGateTable(t)
-	if _, err := ownerConn(t).Exec(t.Context(), `UPDATE platform.unverified_contacts SET street = 'Updated after the vacuum' WHERE (hashtext(id::text) % 3) = 0`); err != nil {
+	if _, err := ownerConn(t).Exec(t.Context(), `UPDATE platform.unverified_contacts SET street = $1 WHERE (hashtext(id::text) % 3) = 0`, gateUpdatedStreet); err != nil {
 		t.Fatalf("update past the vacuum: %v", err)
 	}
-	if n := contactWalkGate(t); n < 100 {
+	// owner ruling 2026-12-18 (logged): the budget governs the LIVE entries walked (the statement's own step count is held to budget + 1 for every
+	// row) and the server's read count may exceed it by the dead entries the update left in the walked range, exactly: the updated rows among the
+	// rows the walk stepped over (autovacuum clears them; the production checklist says so)
+	now := time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC)
+	owner := ownerConn(t)
+	dead := func(t *testing.T, sort listquery.Sort, f query.ContactFilter, w adapters.ContactWalkInfo, steps int64) int {
+		return updatedInWalk(t, owner, sort, f, w, steps, now)
+	}
+	if n := contactWalkGate(t, dead); n < 100 {
 		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
 	}
 }
@@ -387,7 +407,7 @@ func TestContactListStatements_WalkTheirIndexOnATableNeverVacuumed(t *testing.T)
 	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
 	seedGateRows(t)
 	sharedPG.Analyze(t, "platform.unverified_contacts")
-	if n := contactWalkGate(t); n < 100 {
+	if n := contactWalkGate(t, nil); n < 100 {
 		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
 	}
 }
@@ -401,7 +421,87 @@ func TestContactListStatements_WalkTheirIndexAfterRowLocksPastTheLastVacuum(t *t
 	if _, err := ownerConn(t).Exec(t.Context(), `SELECT id FROM platform.unverified_contacts WHERE (hashtext(id::text) % 3) = 0 FOR UPDATE`); err != nil {
 		t.Fatalf("lock past the vacuum: %v", err)
 	}
-	if n := contactWalkGate(t); n < 100 {
+	if n := contactWalkGate(t, nil); n < 100 {
 		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
 	}
+}
+
+// walkSteps is the live index entries the walk of a row read, as the statement itself says (the `scanned` of its rows: its step counter).
+func walkSteps(t testing.TB, conn *pgx.Conn, row pgtest.SortGateRow) int64 {
+	t.Helper()
+	rows, err := conn.Query(t.Context(), row.Statement.SQL, row.Statement.Args(t, nil, row.Named)...)
+	if err != nil {
+		t.Fatalf("%s: run the walk: %v", row.Name, err)
+	}
+	defer rows.Close()
+	var steps int64
+	for rows.Next() {
+		vals, err := rows.Values()
+		if err != nil {
+			t.Fatalf("%s: read the walk: %v", row.Name, err)
+		}
+		steps = vals[9].(int64)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("%s: read the walk: %v", row.Name, err)
+	}
+	return steps
+}
+
+const gateUpdatedStreet = "Updated after the vacuum"
+
+// updatedInWalk is the number of rows the seed updated among the first steps rows of the walk's index order: each left one dead entry beside its live one
+// in the index the walk reads (the key columns did not change; an update that found room on its page, a HOT update, leaves none, so the count is
+// an upper bound that is equal when none did). The order is the walk's own: the sort's key and id, under the conditions of the walk's index.
+func updatedInWalk(t testing.TB, owner *pgx.Conn, sort listquery.Sort, f query.ContactFilter, w adapters.ContactWalkInfo, steps int64, now time.Time) int {
+	t.Helper()
+	if steps == 0 {
+		return 0
+	}
+	var where []string
+	args := []any{}
+	arg := func(v any) string { args = append(args, v); return "$" + strconv.Itoa(len(args)) }
+	var order string
+	switch sort.Key {
+	case query.SortContactCallbackAt:
+		where = append(where, "state = 'busy'", "busy_callback_at IS NOT NULL")
+		if f.CallbackDue {
+			where = append(where, "busy_callback_at <= "+arg(now))
+		}
+		order = "busy_callback_at, id"
+	case query.SortContactName:
+		where = append(where, "contact_name_key >= lower("+arg(f.QName)+"::text)", "contact_name_key < lower("+arg(f.QName)+"::text) || chr(1114111)")
+		order = "contact_name_key, id"
+	default:
+		switch w.Selector {
+		case "state":
+			where = append(where, "state = "+arg(w.State))
+		case "state_geo":
+			where = append(where, "state_geo = "+arg(f.StateGeo))
+		case "city":
+			where = append(where, "city_key = "+arg(f.City))
+		case "mobile":
+			where = append(where, "mobile_e164 = "+arg(f.QMobile))
+		}
+		if f.From != nil {
+			where = append(where, "created_at >= "+arg(*f.From))
+		}
+		if f.To != nil {
+			where = append(where, "created_at < "+arg(*f.To))
+		}
+		order = "created_at, id"
+		if sort.Desc() {
+			order = "created_at DESC, id DESC"
+		}
+	}
+	if len(where) == 0 {
+		where = []string{"true"}
+	}
+	var n int
+	err := owner.QueryRow(t.Context(), `SELECT count(*) FROM (SELECT street FROM platform.unverified_contacts WHERE `+strings.Join(where, " AND ")+
+		` ORDER BY `+order+` LIMIT `+arg(steps)+`) walked WHERE street = `+arg(gateUpdatedStreet), args...).Scan(&n)
+	if err != nil {
+		t.Fatalf("count the updated rows in the walk: %v", err)
+	}
+	return n
 }
