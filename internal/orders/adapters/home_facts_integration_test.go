@@ -23,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
@@ -788,4 +789,33 @@ func requireSortsOnlyBoundedRows(t *testing.T, plan, what string) {
 			}
 		}
 	})
+}
+
+// Receipts of one day, recorded at the same instant, are told apart by id (`received_on DESC, id DESC`): with UUIDv7 ids
+// minted in order (what the wires mint), the last recorded comes first, in the company's list and a restricted scope's.
+func TestHomeRecentPayments_ReceiptsOfOneDayComeNewestMintedFirst(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	day := time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)
+	created := expiry.DayStart(day, 330).Add(10 * time.Hour)
+	var minted []string
+	for i := range 4 {
+		r := b.newReceipt(lead, func(in *receipt.NewInput) {
+			in.ID, in.AmountPaise, in.ReceivedOn, in.Now = receipt.ID(ids.NewV7().String()), int64(100*(i+1)), day, created
+		})
+		b.addReceipt(r)
+		minted = append(minted, r.ID().String())
+	}
+	want := []string{minted[3], minted[2], minted[1], minted[0]}
+
+	facts := adapters.NewHomeFacts(b.pool, b.tx)
+	for name, r := range map[string]homefacts.LeadRestriction{"the company": {}, "a restricted scope": {Restricted: true, LeadIDs: []string{lead}}} {
+		got, err := facts.RecentPayments(b.ctx, tenancy.ID(b.tid.String()), r, 10, 330)
+		require.NoError(t, err)
+		order := make([]string, 0, len(got))
+		for _, p := range got {
+			order = append(order, p.ID)
+		}
+		require.Equal(t, want, order, name)
+	}
 }
