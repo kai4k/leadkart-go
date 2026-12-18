@@ -226,6 +226,36 @@ func TestFollowUps_PlansReadTheirIndex(t *testing.T) {
 	}
 }
 
+// requireLeadsRangeOnly is the gate of the one read of a search that found many leads (the leads' twin statements): the lead index and nothing
+// else, no Seq Scan, at most one Sort, every scan of that index bounded by the company and the named leads (`tenant_id = … AND lead_id = ANY`), so
+// whatever it sorts is those leads' own reminders, never the company's. The planner may also walk the lead index per lead in order; both are bounded.
+func requireLeadsRangeOnly(t *testing.T, row pgtest.SortGateRow) {
+	t.Helper()
+	ctx := t.Context()
+	args := row.Statement.Args(t, nil, row.Named)
+	tx, err := sharedPG.Pool().Begin(ctx)
+	require.NoError(t, err)
+	rlstest.SetSessionTenant(t, ctx, tx, row.Tenant)
+	plan, err := row.Statement.Plan(ctx, tx, args...)
+	require.NoError(t, tx.Rollback(ctx))
+	require.NoError(t, err)
+	require.Equal(t, row.WantIndexes, pgtest.IndexNames(plan), "plan:\n%s", plan)
+	sorts := 0
+	pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+		switch n.NodeType {
+		case "Seq Scan":
+			t.Errorf("plan scans the table:\n%s", plan)
+		case "Sort", "Incremental Sort":
+			sorts++
+		}
+		if n.IndexName != "" {
+			require.Contains(t, n.IndexCond, "tenant_id = '"+row.Tenant+"'", "plan:\n%s", plan)
+			require.Contains(t, n.IndexCond, "lead_id = ANY", "the index read is not bounded by the leads:\n%s", plan)
+		}
+	})
+	require.LessOrEqual(t, sorts, 1, "plan:\n%s", plan)
+}
+
 // planNode is the part of an EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) node the bound reads.
 type planNode struct {
 	NodeType   string     `json:"Node Type"`              //nolint:tagliatelle // EXPLAIN names its keys
@@ -371,4 +401,51 @@ func TestFollowUps_EachArmReadsAPageNotTheCompany(t *testing.T) {
 	require.NoError(t, err)
 	t.Logf("one page of the 200-member team and the pool: %s", time.Since(start))
 	require.Equal(t, want, gotIDs, "a scope of the whole team and the pool is the company's first page")
+}
+
+// AC3b fix wave 3 (N4): a search that found more than adapters.MaxLeadSeeks leads is ONE read over them, never a seek per lead and owner. Both
+// sides of the cap are gated: up to the cap each lead is the lead's own range of the lead index (the "a lead" rows of TestFollowUps_PlansReadTheirIndex,
+// run once per lead); past it the leads' twin statement reads the lead index by `lead_id = ANY(500 leads)` and sorts only those leads' own reminders,
+// the owners named a residual of that read (TestFollowUps_ALeadSearchOfManyLeadsAnswersWhatSeeksPerLeadAnswer) and not a multiplier.
+func TestFollowUps_ASearchOfManyLeadsIsOneBoundedRead(t *testing.T) {
+	ctx := t.Context()
+	seedReminderCompanies(t, "q", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at, responsible_membership_id, lead_owner_membership_id)
+		SELECT gen_random_uuid(), md5($1::text ||'t' || (g % 6))::uuid, md5($1::text ||'l' || (g % 3000))::uuid, md5($1::text ||'a' || (g % 400))::uuid,
+		       'manual', 'pending', now() + (g || ' minutes')::interval, now(), NULL, NULL
+		FROM generate_series(1, 60000) g`)
+	var tenantID uuid.UUID
+	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('qt0')::uuid`).Scan(&tenantID))
+	// company 0's leads are those l with l % 6 = 0 (3,000 of them, with 10,000 reminders); a search names 25 or 100 of them, the ones a name or a phone
+	// starts: a handful of the company's leads, as a search is (a search that names a sixth of them is a company walk the planner may rightly choose)
+	leadsOf := func(n int) []uuid.UUID {
+		rows, err := sharedPG.Pool().Query(ctx, `SELECT md5('ql' || (g * 6))::uuid FROM generate_series(0, $1::int - 1) g`, n)
+		require.NoError(t, err)
+		leads, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		require.NoError(t, err)
+		return leads
+	}
+	for _, c := range []struct {
+		name string
+		desc bool
+		over map[string]any
+	}{
+		{"ListLeadsFollowUpsByDueAsc", false, map[string]any{"lead_ids": leadsOf(25)}},
+		{"ListLeadsFollowUpsByDueDesc", true, map[string]any{"lead_ids": leadsOf(25)}},
+		{"ListLeadsFollowUpsByDueAsc", false, map[string]any{"lead_ids": leadsOf(100)}},
+		{"ListLeadsFollowUpsByDueDesc", true, map[string]any{"lead_ids": leadsOf(100)}},
+	} {
+		named := map[string]any{"tenant_id": tenantID, "page_size": 51, "cursor_time": pagination.FirstPageTime(c.desc), "cursor_id": uuid.Nil}
+		if c.desc {
+			named["cursor_id"] = uuid.Max
+		}
+		maps.Copy(named, c.over)
+		row := pgtest.SortGateRow{
+			Name: c.name, Statement: pgtest.ShippedStatement(t, "sql/crm_follow_ups.sql", c.name), Named: named, Tenant: tenantID.String(),
+			WantIndexes: []string{"idx_crm_reminders_tenant_lead_due"},
+		}
+		t.Run(fmt.Sprintf("%s %d leads", row.Name, len(c.over["lead_ids"].([]uuid.UUID))), func(t *testing.T) {
+			t.Parallel()
+			requireLeadsRangeOnly(t, row)
+		})
+	}
 }

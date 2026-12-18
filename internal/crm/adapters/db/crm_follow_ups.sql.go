@@ -203,6 +203,200 @@ func (q *Queries) ListFollowUpsByDueDesc(ctx context.Context, arg ListFollowUpsB
 	return items, nil
 }
 
+const listLeadsFollowUpsByDueAsc = `-- name: ListLeadsFollowUpsByDueAsc :many
+SELECT id, tenant_id, lead_id, assigned_to_membership_id,
+       created_by_membership_id, source_call_log_id,
+       type, state,
+       due_at, notes,
+       sent_at, marked_sent_by_membership_id,
+       cancelled_at, cancelled_by_membership_id, cancel_reason,
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
+FROM   crm.reminders
+WHERE  tenant_id = $1::uuid
+  AND  lead_id = ANY($2::uuid[])
+  AND  state = 'pending'
+  AND  ($3::uuid IS NULL OR assigned_to_membership_id = $3::uuid)
+  AND  ($4::uuid IS NULL OR responsible_membership_id = $4::uuid)
+  AND  ($5::uuid IS NULL
+        OR assigned_to_membership_id = $5::uuid OR responsible_membership_id = $5::uuid)
+  AND  ($6::text[] IS NULL OR type = ANY($6::text[]))
+  AND  ($7::uuid IS NULL OR lead_id = $7::uuid)
+  AND  ($8::timestamptz IS NULL OR due_at >= $8::timestamptz)
+  AND  ($9::timestamptz IS NULL OR due_at < $9::timestamptz)
+  AND  ($10::uuid[] IS NULL OR assigned_to_membership_id = ANY($10::uuid[]))
+  AND  (due_at, id) > ($11::timestamptz, $12::uuid)
+ORDER  BY due_at ASC, id ASC
+LIMIT  $13::int
+`
+
+type ListLeadsFollowUpsByDueAscParams struct {
+	TenantID    pgtype.UUID
+	LeadIds     []pgtype.UUID
+	Owner       pgtype.UUID
+	Responsible pgtype.UUID
+	Mine        pgtype.UUID
+	Types       []string
+	Lead        pgtype.UUID
+	DueFrom     pgtype.Timestamptz
+	DueTo       pgtype.Timestamptz
+	Owners      []pgtype.UUID
+	CursorTime  pgtype.Timestamptz
+	CursorID    pgtype.UUID
+	PageSize    int32
+}
+
+// Sort due:asc. For a search that found many leads: their reminders in one read.
+func (q *Queries) ListLeadsFollowUpsByDueAsc(ctx context.Context, arg ListLeadsFollowUpsByDueAscParams) ([]CrmReminder, error) {
+	rows, err := q.db.Query(ctx, listLeadsFollowUpsByDueAsc,
+		arg.TenantID,
+		arg.LeadIds,
+		arg.Owner,
+		arg.Responsible,
+		arg.Mine,
+		arg.Types,
+		arg.Lead,
+		arg.DueFrom,
+		arg.DueTo,
+		arg.Owners,
+		arg.CursorTime,
+		arg.CursorID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CrmReminder
+	for rows.Next() {
+		var i CrmReminder
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.LeadID,
+			&i.AssignedToMembershipID,
+			&i.CreatedByMembershipID,
+			&i.SourceCallLogID,
+			&i.Type,
+			&i.State,
+			&i.DueAt,
+			&i.Notes,
+			&i.SentAt,
+			&i.MarkedSentByMembershipID,
+			&i.CancelledAt,
+			&i.CancelledByMembershipID,
+			&i.CancelReason,
+			&i.CreatedAt,
+			&i.ResponsibleMembershipID,
+			&i.DueNotifiedAt,
+			&i.LeadOwnerMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLeadsFollowUpsByDueDesc = `-- name: ListLeadsFollowUpsByDueDesc :many
+SELECT id, tenant_id, lead_id, assigned_to_membership_id,
+       created_by_membership_id, source_call_log_id,
+       type, state,
+       due_at, notes,
+       sent_at, marked_sent_by_membership_id,
+       cancelled_at, cancelled_by_membership_id, cancel_reason,
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
+FROM   crm.reminders
+WHERE  tenant_id = $1::uuid
+  AND  lead_id = ANY($2::uuid[])
+  AND  state = 'pending'
+  AND  ($3::uuid IS NULL OR assigned_to_membership_id = $3::uuid)
+  AND  ($4::uuid IS NULL OR responsible_membership_id = $4::uuid)
+  AND  ($5::uuid IS NULL
+        OR assigned_to_membership_id = $5::uuid OR responsible_membership_id = $5::uuid)
+  AND  ($6::text[] IS NULL OR type = ANY($6::text[]))
+  AND  ($7::uuid IS NULL OR lead_id = $7::uuid)
+  AND  ($8::timestamptz IS NULL OR due_at >= $8::timestamptz)
+  AND  ($9::timestamptz IS NULL OR due_at < $9::timestamptz)
+  AND  ($10::uuid[] IS NULL OR assigned_to_membership_id = ANY($10::uuid[]))
+  AND  (due_at, id) < ($11::timestamptz, $12::uuid)
+ORDER  BY due_at DESC, id DESC
+LIMIT  $13::int
+`
+
+type ListLeadsFollowUpsByDueDescParams struct {
+	TenantID    pgtype.UUID
+	LeadIds     []pgtype.UUID
+	Owner       pgtype.UUID
+	Responsible pgtype.UUID
+	Mine        pgtype.UUID
+	Types       []string
+	Lead        pgtype.UUID
+	DueFrom     pgtype.Timestamptz
+	DueTo       pgtype.Timestamptz
+	Owners      []pgtype.UUID
+	CursorTime  pgtype.Timestamptz
+	CursorID    pgtype.UUID
+	PageSize    int32
+}
+
+// Sort due:desc. For a search that found many leads: their reminders in one read.
+func (q *Queries) ListLeadsFollowUpsByDueDesc(ctx context.Context, arg ListLeadsFollowUpsByDueDescParams) ([]CrmReminder, error) {
+	rows, err := q.db.Query(ctx, listLeadsFollowUpsByDueDesc,
+		arg.TenantID,
+		arg.LeadIds,
+		arg.Owner,
+		arg.Responsible,
+		arg.Mine,
+		arg.Types,
+		arg.Lead,
+		arg.DueFrom,
+		arg.DueTo,
+		arg.Owners,
+		arg.CursorTime,
+		arg.CursorID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CrmReminder
+	for rows.Next() {
+		var i CrmReminder
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.LeadID,
+			&i.AssignedToMembershipID,
+			&i.CreatedByMembershipID,
+			&i.SourceCallLogID,
+			&i.Type,
+			&i.State,
+			&i.DueAt,
+			&i.Notes,
+			&i.SentAt,
+			&i.MarkedSentByMembershipID,
+			&i.CancelledAt,
+			&i.CancelledByMembershipID,
+			&i.CancelReason,
+			&i.CreatedAt,
+			&i.ResponsibleMembershipID,
+			&i.DueNotifiedAt,
+			&i.LeadOwnerMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOwnedFollowUpsByDueAsc = `-- name: ListOwnedFollowUpsByDueAsc :many
 SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        created_by_membership_id, source_call_log_id,

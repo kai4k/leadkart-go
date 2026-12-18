@@ -29,6 +29,10 @@ var _ query.FollowUpLister = (*ReminderRepository)(nil)
 // owner lags the lead): the third round ends the read, the page may be short, and it still carries the next cursor.
 const maxScopeRounds = 3
 
+// MaxLeadSeeks is the most leads a follow-ups search reads one seek each (each on the lead's own range of the lead index): past it the search
+// is one read over all the leads, the owners named and "mine" its residuals, never multiplied by the leads.
+const MaxLeadSeeks = 20
+
 // unitKind is which seek a unit of the read is: every pending reminder of the company (no owner named, no scope), the
 // reminders one member is assigned (a named owner), the reminders whose lead one member owns, or those whose lead
 // nobody owns.
@@ -40,6 +44,8 @@ const (
 	leadOwnerUnit
 	poolUnit
 	responsibleUnit
+	// leadsUnit is the one read of a search that found more than [MaxLeadSeeks] leads (lead_id = ANY): the named owners are a residual of it.
+	leadsUnit
 )
 
 // followUpUnit is one seek of a follow-ups read: its kind, the member it names and the one lead it reads (a search that found
@@ -64,6 +70,9 @@ func followUpUnits(f reminder.FollowUpFilter) []followUpUnit {
 	units := scopeUnits(f)
 	if len(units) == 0 {
 		return nil
+	}
+	if len(uniqueStrings(f.LeadIDs)) > MaxLeadSeeks {
+		return []followUpUnit{{kind: leadsUnit}}
 	}
 	if len(f.LeadIDs) > 0 && len(f.Owners) == 0 {
 		units = []followUpUnit{{kind: companyUnit}}
@@ -129,6 +138,8 @@ type followUpArgs struct {
 	Lead           pgtype.UUID // the one lead read; invalid = every lead
 	LeadOwner      pgtype.UUID // the owned-leads statements: the member whose leads they read
 	Types          []string
+	LeadIds        []pgtype.UUID // the leads of a leadsUnit
+	Owners         []pgtype.UUID // the owners named, any of them, a residual of a leadsUnit; nil = off
 	DueFrom, DueTo pgtype.Timestamptz
 	CursorTime     pgtype.Timestamptz
 	CursorID       pgtype.UUID
@@ -142,6 +153,10 @@ func newFollowUpArgs(tid pgtype.UUID, f reminder.FollowUpFilter, limit int32) fo
 	}
 	if f.Types != nil {
 		a.Types = f.Types
+	}
+	a.Owners = uuidArrayOpt(f.Owners)
+	if len(f.LeadIDs) > 0 {
+		a.LeadIds = uuidArrayOpt(uniqueStrings(f.LeadIDs))
 	}
 	return a
 }
@@ -338,6 +353,10 @@ func listFollowUpsBy(ctx context.Context, q *db.Queries, sort listquery.Sort, ki
 		return q.ListPoolFollowUpsByDueAsc(ctx, a.forListPoolFollowUpsByDueAsc())
 	case kind == poolUnit && key == "due:desc":
 		return q.ListPoolFollowUpsByDueDesc(ctx, a.forListPoolFollowUpsByDueDesc())
+	case kind == leadsUnit && key == "due:asc":
+		return q.ListLeadsFollowUpsByDueAsc(ctx, a.forListLeadsFollowUpsByDueAsc())
+	case kind == leadsUnit && key == "due:desc":
+		return q.ListLeadsFollowUpsByDueDesc(ctx, a.forListLeadsFollowUpsByDueDesc())
 	case key == "due:asc":
 		return q.ListFollowUpsByDueAsc(ctx, a.forListFollowUpsByDueAsc())
 	case key == "due:desc":

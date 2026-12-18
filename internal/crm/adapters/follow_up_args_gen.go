@@ -101,3 +101,39 @@ func (a followUpArgs) forListPoolFollowUpsByDueDesc() db.ListPoolFollowUpsByDueD
 		PageSize:    a.PageSize,
 	}
 }
+
+func (a followUpArgs) forListLeadsFollowUpsByDueAsc() db.ListLeadsFollowUpsByDueAscParams {
+	return db.ListLeadsFollowUpsByDueAscParams{
+		TenantID:    a.TenantID,
+		LeadIds:     a.LeadIds,
+		Owner:       a.Owner,
+		Responsible: a.Responsible,
+		Mine:        a.Mine,
+		Types:       a.Types,
+		Lead:        a.Lead,
+		DueFrom:     a.DueFrom,
+		DueTo:       a.DueTo,
+		Owners:      a.Owners,
+		CursorTime:  a.CursorTime,
+		CursorID:    a.CursorID,
+		PageSize:    a.PageSize,
+	}
+}
+
+func (a followUpArgs) forListLeadsFollowUpsByDueDesc() db.ListLeadsFollowUpsByDueDescParams {
+	return db.ListLeadsFollowUpsByDueDescParams{
+		TenantID:    a.TenantID,
+		LeadIds:     a.LeadIds,
+		Owner:       a.Owner,
+		Responsible: a.Responsible,
+		Mine:        a.Mine,
+		Types:       a.Types,
+		Lead:        a.Lead,
+		DueFrom:     a.DueFrom,
+		DueTo:       a.DueTo,
+		Owners:      a.Owners,
+		CursorTime:  a.CursorTime,
+		CursorID:    a.CursorID,
+		PageSize:    a.PageSize,
+	}
+}

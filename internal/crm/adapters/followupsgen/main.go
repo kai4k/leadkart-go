@@ -41,6 +41,11 @@ const ownedFilter = filter + `  AND  lead_owner_membership_id = sqlc.arg('lead_o
 const poolFilter = filter + `  AND  lead_owner_membership_id IS NULL
 `
 
+// leadsFilter is [filter] for a search that found many leads: the named owners (any of them) are a residual of the one seek over the leads, not a
+// seek each (an owner and a lead multiplied is hundreds of statements).
+const leadsFilter = filter + `  AND  (sqlc.narg('owners')::uuid[] IS NULL OR assigned_to_membership_id = ANY(sqlc.narg('owners')::uuid[]))
+`
+
 const columns = `id, tenant_id, lead_id, assigned_to_membership_id,
        created_by_membership_id, source_call_log_id,
        type, state,
@@ -70,7 +75,7 @@ page's leads against the caller's real scope by primary key.`,
 		"due_at": "sqlc.arg('cursor_time')::timestamptz",
 		"id":     "sqlc.arg('cursor_id')::uuid",
 	},
-	Statements: slices.Concat(listsqlgen.Statements("ListFollowUpsBy", sorts), owned(), pool()),
+	Statements: slices.Concat(listsqlgen.Statements("ListFollowUpsBy", sorts), owned(), pool(), leads()),
 	Go:         listsqlgen.GoMapping{Package: "adapters", DBPath: "github.com/leadkart/leadkart-go/internal/crm/adapters/db", Args: "followUpArgs"},
 }
 
@@ -106,6 +111,19 @@ func main() {
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, "followupsgen:", err)
 	os.Exit(1)
+}
+
+// leads is the twin for a search that found more leads than a seek each is worth: one read of the pending reminders of all of them, the
+// lead index's range of each (lead_id = ANY), sorted in due order under the page's limit. The sort sees only those leads' own reminders, which
+// the cap on the leads a search may name bounds (query.MaxSearchedLeads).
+func leads() []listsqlgen.Statement {
+	out := listsqlgen.Statements("ListLeadsFollowUpsBy", sorts)
+	for i := range out {
+		out[i].Filter = leadsFilter
+		out[i].Where = []string{"lead_id = ANY(sqlc.arg('lead_ids')::uuid[])"}
+		out[i].Doc += " For a search that found many leads: their reminders in one read."
+	}
+	return out
 }
 
 // pool is the twin for the leads nobody owns (lead_owner_membership_id IS NULL): one seek on the pool's partial index,
