@@ -111,7 +111,8 @@ func TestMobileClaim_TwoCreatesOfOneNumberCannotBothPass(t *testing.T) {
 	if got := <-second; !errors.As(got, &dup) || dup.Holder.Kind != unverifiedcontact.HolderContact {
 		t.Fatalf("the second create = %v, want a duplicate held by the first contact", got)
 	}
-	got, err := rig.reader.ListContacts(t.Context(), query.ContactSortOldest, query.ContactFilter{QMobile: mobile, NowAt: nowUTC()}, emptyCursor, 10)
+	gotScan, err := rig.reader.ListContacts(t.Context(), query.ContactSortOldest, query.ContactFilter{QMobile: mobile, NowAt: nowUTC()}, emptyCursor, 10)
+	got := gotScan.Rows
 	if err != nil || len(got) != 1 {
 		t.Fatalf("contacts holding the number = %d, %v; want exactly 1", len(got), err)
 	}
