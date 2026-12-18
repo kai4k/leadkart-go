@@ -36,6 +36,7 @@ ON CONFLICT (tenant_id, lead_id) DO NOTHING;
 -- name: CountOpenLeadsByMember :many
 -- The open leads (not converted, not lost) each of the members holds, and the leads the rules picked them for that no assignment has
 -- reached yet (routing and assigning are two steps: a burst must count what it already promised).
+-- The picks are reached from the company's waiting leads, so the cost follows the pool and not the picks ever made.
 SELECT member, sum(n)::bigint AS open_leads
 FROM (
     SELECT assignee_membership_id AS member, count(*) AS n
@@ -46,12 +47,12 @@ FROM (
     GROUP  BY assignee_membership_id
     UNION ALL
     SELECT p.member, count(*)
-    FROM   crm.distribution_picks p
-    JOIN   crm.crm_leads l ON l.tenant_id = p.tenant_id AND l.id = p.lead_id
-    WHERE  p.tenant_id = sqlc.arg(tenant_id)::uuid
-    AND    p.member = ANY(sqlc.arg(members)::uuid[])
+    FROM   crm.crm_leads l
+    JOIN   crm.distribution_picks p ON p.tenant_id = l.tenant_id AND p.lead_id = l.id
+    WHERE  l.tenant_id = sqlc.arg(tenant_id)::uuid
     AND    l.assignee_membership_id IS NULL
     AND    l.stage NOT IN ('converted', 'lost')
+    AND    p.member = ANY(sqlc.arg(members)::uuid[])
     GROUP  BY p.member
 ) t
 GROUP  BY member;
