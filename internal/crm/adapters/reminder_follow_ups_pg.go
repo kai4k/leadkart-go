@@ -297,11 +297,11 @@ func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.
 // ([followUpPathOf]) says how: one walk; several in ONE batch, an equal share of the scan budget each when any judges a residual (so a request reads at
 // most the budget and one look-ahead step in all), or each stopping at its page when none does; else the company's walk.
 func walkFollowUps(ctx context.Context, q *db.Queries, sort listquery.Sort, plans []walkPlan, a followUpWalkArgs, limit int) (keys []followUpKey, stop *followUpKey, err error) {
-	path := pagination.PathOfWalks(len(plans), slices.ContainsFunc(plans, a.hasResidual), limit)
+	path := pagination.PathOfWalks(len(plans), slices.ContainsFunc(plans, a.hasResidual), limit, pagination.ScanBudget)
 	if path == pagination.WalkCompany {
 		plans, path = []walkPlan{{walk: walkCompany}}, pagination.WalkOne
 	}
-	budget := pagination.WalkBudget(path, len(plans))
+	budget := pagination.WalkBudget(path, len(plans), pagination.ScanBudget)
 	var rowsOf [][]pagination.WalkRow[followUpKey]
 	if len(plans) == 1 {
 		var rows []pagination.WalkRow[followUpKey]

@@ -86,6 +86,7 @@ func MergeWalks[K any](outcomes []WalkOutcome[K], compare func(a, b K) int, limi
 // (orders/adapters/receipt_scope_pg.go): see [PathOfWalks].
 type WalkPath int
 
+// The paths of [PathOfWalks].
 const (
 	WalkOne      WalkPath = iota // at most one walk: it has the whole budget
 	WalkExact                    // several walks that judge no residual, in one batch: each stops at its page, so the page is exact
@@ -102,9 +103,10 @@ const (
 
 // PathOfWalks picks how arms walks are run when limit rows (a page and its look-ahead row) are asked for, and anyResidual says that some walk judges a
 // filter its index does not serve: at most one walk; more than [WalkMaxArms] is the company's walk; none with a residual and arms x limit within
-// [WalkMergeEntries] is one batch of exact walks; with a residual and at most ScanBudget / (limit + 1) arms, one batch of equal shares of the budget
-// ([WalkBudget]), so the request never reads more than the budget and one look-ahead step per walk; else the company's walk.
-func PathOfWalks(arms int, anyResidual bool, limit int) WalkPath {
+// [WalkMergeEntries] is one batch of exact walks; with a residual and at most budget / (limit + 1) arms, one batch of equal shares of the budget
+// ([WalkBudget]), so the request never reads more than the budget and one look-ahead step per walk; else the company's walk. The budget is the request's
+// whole [ScanBudget], or what is left of it when an earlier segment of the same read spent some.
+func PathOfWalks(arms int, anyResidual bool, limit, budget int) WalkPath {
 	switch {
 	case arms <= 1:
 		return WalkOne
@@ -112,17 +114,17 @@ func PathOfWalks(arms int, anyResidual bool, limit int) WalkPath {
 		return WalkCompany
 	case !anyResidual && arms*limit <= WalkMergeEntries:
 		return WalkExact
-	case arms <= ScanBudget/(limit+1):
+	case arms <= budget/(limit+1):
 		return WalkBudgeted
 	}
 	return WalkCompany
 }
 
-// WalkBudget is the scan budget each walk of a read gets: the whole budget alone or in an exact batch, an equal share of it (less the look-ahead step)
-// in a budgeted one, so that arms x (budget + 1) stays within [ScanBudget].
-func WalkBudget(path WalkPath, arms int) int {
+// WalkBudget is the scan budget each walk of a read gets out of budget: all of it alone or in an exact batch, an equal share of it (less the look-ahead
+// step) in a budgeted one, so that arms x (share + 1) stays within budget.
+func WalkBudget(path WalkPath, arms, budget int) int {
 	if path == WalkBudgeted {
-		return ScanBudget/arms - 1
+		return budget/arms - 1
 	}
-	return ScanBudget
+	return budget
 }

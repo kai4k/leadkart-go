@@ -27,7 +27,10 @@ type Spec struct {
 	Filter     string // the filter block: lines starting `AND  `, shared by every statement
 	Cursor     map[string]string
 	Statements []Statement
-	Go         GoMapping
+	// Walks, when it has statements, are the list's budgeted walks (see [WalkSet]): rendered after Statements together with their :batchmany twins, and
+	// mapped by GoArgs like the rest. Its Table and Columns are its own.
+	Walks WalkSet
+	Go    GoMapping
 }
 
 // GoMapping names what the mapping file converts: the list's argument type (a field per sqlc parameter,
@@ -95,7 +98,7 @@ func Statements(prefix string, sorts []Sort) []Statement {
 	return out
 }
 
-var paramRe = regexp.MustCompile(`sqlc\.n?arg\('([a-z_]+)'\)`)
+var paramRe = regexp.MustCompile(`sqlc\.n?arg\(\s*'?([a-z_]+)'?\s*\)`) // quoted (the filter blocks) or bare (the walk template's own)
 
 // SQL renders the statements file.
 func (s Spec) SQL() (string, error) {
@@ -110,6 +113,17 @@ func (s Spec) SQL() (string, error) {
 			return "", err
 		}
 		b.WriteString("\n" + q)
+	}
+	if len(s.Walks.Statements) > 0 {
+		one, err := s.Walks.Render(false)
+		if err != nil {
+			return "", err
+		}
+		batch, err := s.Walks.RenderBatch()
+		if err != nil {
+			return "", err
+		}
+		b.WriteString("\n" + one + "\n" + batch)
 	}
 	return b.String(), nil
 }
@@ -250,6 +264,27 @@ func (s Spec) GoArgs() ([]byte, error) {
 			fs[i] = field(p)
 		}
 		stmts = append(stmts, stmt{Name: st.Name, Fields: fs})
+	}
+	for _, st := range s.Walks.Statements {
+		for _, suffix := range []string{"", "Batch"} {
+			one := WalkSet{Table: s.Walks.Table, Columns: s.Walks.Columns, Statements: []WalkStatement{st}}
+			var q string
+			var err error
+			if suffix == "" {
+				q, err = one.Render(false)
+			} else {
+				q, err = one.RenderBatch()
+			}
+			if err != nil {
+				return nil, err
+			}
+			ps := Params(q)
+			fs := make([]string, len(ps))
+			for i, p := range ps {
+				fs[i] = field(p)
+			}
+			stmts = append(stmts, stmt{Name: st.Name + suffix, Fields: fs})
+		}
 	}
 	var out bytes.Buffer
 	if err := goTmpl().Execute(&out, map[string]any{"Spec": s, "Stmts": stmts}); err != nil {

@@ -17,6 +17,3767 @@ var (
 	ErrBatchAlreadyClosed = errors.New("batch already closed")
 )
 
+const walkCrmLeadsByCreatedAscBatch = `-- name: WalkCrmLeadsByCreatedAscBatch :batchmany
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($4::text[] IS NULL OR stage = ANY($4::text[]))
+            AND ($5::text[] IS NULL OR temperature = ANY($5::text[]))
+            AND (NOT $6::bool
+        OR ($7::bool AND source_purchase_id IS NOT NULL)
+        OR ($8::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($9::bool AND import_id IS NOT NULL))
+            AND ($10::text[] IS NULL OR city_key = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR district = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR state_code = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR pincode = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR business_type = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR medicine_system = ANY($15::text[]))
+            AND ($16::text[] IS NULL OR product_ranges @> $16::text[])
+            AND ($17::text[] IS NULL OR dosage_forms @> $17::text[])
+            AND ($18::text IS NULL
+        OR (contact_name_key >= lower($18::text) AND contact_name_key < lower($18::text) || chr(1114111)))
+            AND ($19::text IS NULL OR phone_key = $19::text)
+            AND ($20::text IS NULL
+        OR (phone_key >= $20::text AND phone_key < $20::text || chr(1114111)))
+            AND ($21::text IS NULL OR gstin_key = $21::text)
+            AND ($22::timestamptz IS NULL OR converted_at >= $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR converted_at < $23::timestamptz)
+            AND ($24::timestamptz IS NULL OR last_contacted_at >= $24::timestamptz)
+  AND  ($25::timestamptz IS NULL OR last_contacted_at < $25::timestamptz)
+            AND ($26::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $26::timestamptz)
+            AND ($27::timestamptz IS NULL OR next_follow_up_at >= $27::timestamptz)
+  AND  ($28::timestamptz IS NULL OR next_follow_up_at < $28::timestamptz)
+            AND (NOT $29::bool OR next_follow_up_at IS NULL)
+            AND (NOT $30::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $31::bool OR has_gst)
+            AND (NOT $32::bool OR has_drug_licence)
+            AND (NOT $33::bool
+        OR assignee_membership_id = ANY($34::uuid[])
+        OR ($35::bool AND assignee_membership_id IS NULL))
+            AND CASE $36::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $37::uuid
+             AND    ($38::text <> 'assignee' OR assignee_membership_id = $39::uuid)
+             AND    ($38::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($38::text <> 'city' OR city_key = $40::text)
+             AND    ($38::text <> 'stage' OR stage = $41::text)
+             AND    ($38::text <> 'manual' OR source_purchase_id IS NULL)
+             AND    ($38::text <> 'imported' OR import_id IS NOT NULL)
+             AND    ($38::text <> 'imported_member' OR imported_assignee_membership_id = $39::uuid)
+             AND    ($42::timestamptz IS NULL OR created_at >= $42::timestamptz)
+  AND  ($43::timestamptz IS NULL OR created_at < $43::timestamptz)
+                 AND    (created_at, id) > (c.created_at, c.id)
+                 ORDER  BY created_at ASC, id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($4::text[] IS NULL OR stage = ANY($4::text[]))
+            AND ($5::text[] IS NULL OR temperature = ANY($5::text[]))
+            AND (NOT $6::bool
+        OR ($7::bool AND source_purchase_id IS NOT NULL)
+        OR ($8::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($9::bool AND import_id IS NOT NULL))
+            AND ($10::text[] IS NULL OR city_key = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR district = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR state_code = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR pincode = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR business_type = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR medicine_system = ANY($15::text[]))
+            AND ($16::text[] IS NULL OR product_ranges @> $16::text[])
+            AND ($17::text[] IS NULL OR dosage_forms @> $17::text[])
+            AND ($18::text IS NULL
+        OR (contact_name_key >= lower($18::text) AND contact_name_key < lower($18::text) || chr(1114111)))
+            AND ($19::text IS NULL OR phone_key = $19::text)
+            AND ($20::text IS NULL
+        OR (phone_key >= $20::text AND phone_key < $20::text || chr(1114111)))
+            AND ($21::text IS NULL OR gstin_key = $21::text)
+            AND ($22::timestamptz IS NULL OR converted_at >= $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR converted_at < $23::timestamptz)
+            AND ($24::timestamptz IS NULL OR last_contacted_at >= $24::timestamptz)
+  AND  ($25::timestamptz IS NULL OR last_contacted_at < $25::timestamptz)
+            AND ($26::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $26::timestamptz)
+            AND ($27::timestamptz IS NULL OR next_follow_up_at >= $27::timestamptz)
+  AND  ($28::timestamptz IS NULL OR next_follow_up_at < $28::timestamptz)
+            AND (NOT $29::bool OR next_follow_up_at IS NULL)
+            AND (NOT $30::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $31::bool OR has_gst)
+            AND (NOT $32::bool OR has_drug_licence)
+            AND (NOT $33::bool
+        OR assignee_membership_id = ANY($34::uuid[])
+        OR ($35::bool AND assignee_membership_id IS NULL))
+            AND CASE $36::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $37::uuid
+             AND    ($38::text <> 'assignee' OR assignee_membership_id = $39::uuid)
+             AND    ($38::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($38::text <> 'city' OR city_key = $40::text)
+             AND    ($38::text <> 'stage' OR stage = $41::text)
+             AND    ($38::text <> 'manual' OR source_purchase_id IS NULL)
+             AND    ($38::text <> 'imported' OR import_id IS NOT NULL)
+             AND    ($38::text <> 'imported_member' OR imported_assignee_membership_id = $39::uuid)
+             AND    ($42::timestamptz IS NULL OR created_at >= $42::timestamptz)
+  AND  ($43::timestamptz IS NULL OR created_at < $43::timestamptz)
+                 AND    (created_at, id) > (w.created_at, w.id)
+                 ORDER  BY created_at ASC, id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $44::boolean THEN $1::int + 1 ELSE $45::int END
+    AND    w.m < $45::int
+)
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.created_at, w.last_contacted_at, w.next_follow_up_at, w.contact_name_key, w.temperature_rank, w.stage, w.temperature, w.source_purchase_id, w.import_id, w.city_key, w.district, w.state_code, w.pincode, w.business_type, w.medicine_system, w.product_ranges, w.dosage_forms, w.phone_key, w.phone_e164, w.gstin_key, w.converted_at, w.has_gst, w.has_drug_licence, w.assignee_membership_id, w.address_line1, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkCrmLeadsByCreatedAscBatchBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type WalkCrmLeadsByCreatedAscBatchParams struct {
+	ScanBudget         int32
+	CursorTime         pgtype.Timestamptz
+	CursorID           pgtype.UUID
+	Stages             []string
+	Temperatures       []string
+	SourceSet          bool
+	WantPurchased      bool
+	WantManual         bool
+	WantImported       bool
+	Cities             []string
+	Districts          []string
+	States             []string
+	Pincodes           []string
+	BusinessTypes      []string
+	MedicineSystems    []string
+	ProductRanges      []string
+	DosageForms        []string
+	NamePrefix         *string
+	PhoneExact         *string
+	PhonePrefix        *string
+	Gstin              *string
+	ConvertedFrom      pgtype.Timestamptz
+	ConvertedTo        pgtype.Timestamptz
+	LastContactedFrom  pgtype.Timestamptz
+	LastContactedTo    pgtype.Timestamptz
+	NotContactedSince  pgtype.Timestamptz
+	FollowUpFrom       pgtype.Timestamptz
+	FollowUpTo         pgtype.Timestamptz
+	NoFollowUp         bool
+	HasPhone           bool
+	HasGstFlag         bool
+	HasDrugLicenceFlag bool
+	OwnerRestricted    bool
+	OwnerMembers       []pgtype.UUID
+	OwnerPool          bool
+	Missing            string
+	TenantID           pgtype.UUID
+	Walk               string
+	WalkMember         pgtype.UUID
+	WalkCity           *string
+	WalkStage          *string
+	CreatedFrom        pgtype.Timestamptz
+	CreatedTo          pgtype.Timestamptz
+	HasResidual        bool
+	PageSize           int32
+}
+
+type WalkCrmLeadsByCreatedAscBatchRow struct {
+	ID                   pgtype.UUID
+	CreatedAt            pgtype.Timestamptz
+	LastContactedAt      pgtype.Timestamptz
+	NextFollowUpAt       pgtype.Timestamptz
+	ContactNameKey       *string
+	TemperatureRank      *int16
+	Stage                string
+	Temperature          string
+	SourcePurchaseID     pgtype.UUID
+	ImportID             pgtype.UUID
+	CityKey              *string
+	District             string
+	StateCode            *string
+	Pincode              string
+	BusinessType         string
+	MedicineSystem       string
+	ProductRanges        []string
+	DosageForms          []string
+	PhoneKey             *string
+	PhoneE164            *string
+	GstinKey             *string
+	ConvertedAt          pgtype.Timestamptz
+	HasGst               bool
+	HasDrugLicence       bool
+	AssigneeMembershipID pgtype.UUID
+	AddressLine1         *string
+	Matched              bool
+	IsLast               bool
+	Scanned              int64
+	N                    int32
+}
+
+// Sort created:asc.
+func (q *Queries) WalkCrmLeadsByCreatedAscBatch(ctx context.Context, arg []WalkCrmLeadsByCreatedAscBatchParams) *WalkCrmLeadsByCreatedAscBatchBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.ScanBudget,
+			a.CursorTime,
+			a.CursorID,
+			a.Stages,
+			a.Temperatures,
+			a.SourceSet,
+			a.WantPurchased,
+			a.WantManual,
+			a.WantImported,
+			a.Cities,
+			a.Districts,
+			a.States,
+			a.Pincodes,
+			a.BusinessTypes,
+			a.MedicineSystems,
+			a.ProductRanges,
+			a.DosageForms,
+			a.NamePrefix,
+			a.PhoneExact,
+			a.PhonePrefix,
+			a.Gstin,
+			a.ConvertedFrom,
+			a.ConvertedTo,
+			a.LastContactedFrom,
+			a.LastContactedTo,
+			a.NotContactedSince,
+			a.FollowUpFrom,
+			a.FollowUpTo,
+			a.NoFollowUp,
+			a.HasPhone,
+			a.HasGstFlag,
+			a.HasDrugLicenceFlag,
+			a.OwnerRestricted,
+			a.OwnerMembers,
+			a.OwnerPool,
+			a.Missing,
+			a.TenantID,
+			a.Walk,
+			a.WalkMember,
+			a.WalkCity,
+			a.WalkStage,
+			a.CreatedFrom,
+			a.CreatedTo,
+			a.HasResidual,
+			a.PageSize,
+		}
+		batch.Queue(walkCrmLeadsByCreatedAscBatch, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &WalkCrmLeadsByCreatedAscBatchBatchResults{br, len(arg), false}
+}
+
+func (b *WalkCrmLeadsByCreatedAscBatchBatchResults) Query(f func(int, []WalkCrmLeadsByCreatedAscBatchRow, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		var items []WalkCrmLeadsByCreatedAscBatchRow
+		if b.closed {
+			if f != nil {
+				f(t, items, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		err := func() error {
+			rows, err := b.br.Query()
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var i WalkCrmLeadsByCreatedAscBatchRow
+				if err := rows.Scan(
+					&i.ID,
+					&i.CreatedAt,
+					&i.LastContactedAt,
+					&i.NextFollowUpAt,
+					&i.ContactNameKey,
+					&i.TemperatureRank,
+					&i.Stage,
+					&i.Temperature,
+					&i.SourcePurchaseID,
+					&i.ImportID,
+					&i.CityKey,
+					&i.District,
+					&i.StateCode,
+					&i.Pincode,
+					&i.BusinessType,
+					&i.MedicineSystem,
+					&i.ProductRanges,
+					&i.DosageForms,
+					&i.PhoneKey,
+					&i.PhoneE164,
+					&i.GstinKey,
+					&i.ConvertedAt,
+					&i.HasGst,
+					&i.HasDrugLicence,
+					&i.AssigneeMembershipID,
+					&i.AddressLine1,
+					&i.Matched,
+					&i.IsLast,
+					&i.Scanned,
+					&i.N,
+				); err != nil {
+					return err
+				}
+				items = append(items, i)
+			}
+			return rows.Err()
+		}()
+		if f != nil {
+			f(t, items, err)
+		}
+	}
+}
+
+func (b *WalkCrmLeadsByCreatedAscBatchBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
+const walkCrmLeadsByCreatedDescBatch = `-- name: WalkCrmLeadsByCreatedDescBatch :batchmany
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($4::text[] IS NULL OR stage = ANY($4::text[]))
+            AND ($5::text[] IS NULL OR temperature = ANY($5::text[]))
+            AND (NOT $6::bool
+        OR ($7::bool AND source_purchase_id IS NOT NULL)
+        OR ($8::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($9::bool AND import_id IS NOT NULL))
+            AND ($10::text[] IS NULL OR city_key = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR district = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR state_code = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR pincode = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR business_type = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR medicine_system = ANY($15::text[]))
+            AND ($16::text[] IS NULL OR product_ranges @> $16::text[])
+            AND ($17::text[] IS NULL OR dosage_forms @> $17::text[])
+            AND ($18::text IS NULL
+        OR (contact_name_key >= lower($18::text) AND contact_name_key < lower($18::text) || chr(1114111)))
+            AND ($19::text IS NULL OR phone_key = $19::text)
+            AND ($20::text IS NULL
+        OR (phone_key >= $20::text AND phone_key < $20::text || chr(1114111)))
+            AND ($21::text IS NULL OR gstin_key = $21::text)
+            AND ($22::timestamptz IS NULL OR converted_at >= $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR converted_at < $23::timestamptz)
+            AND ($24::timestamptz IS NULL OR last_contacted_at >= $24::timestamptz)
+  AND  ($25::timestamptz IS NULL OR last_contacted_at < $25::timestamptz)
+            AND ($26::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $26::timestamptz)
+            AND ($27::timestamptz IS NULL OR next_follow_up_at >= $27::timestamptz)
+  AND  ($28::timestamptz IS NULL OR next_follow_up_at < $28::timestamptz)
+            AND (NOT $29::bool OR next_follow_up_at IS NULL)
+            AND (NOT $30::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $31::bool OR has_gst)
+            AND (NOT $32::bool OR has_drug_licence)
+            AND (NOT $33::bool
+        OR assignee_membership_id = ANY($34::uuid[])
+        OR ($35::bool AND assignee_membership_id IS NULL))
+            AND CASE $36::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $37::uuid
+             AND    ($38::text <> 'assignee' OR assignee_membership_id = $39::uuid)
+             AND    ($38::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($38::text <> 'city' OR city_key = $40::text)
+             AND    ($38::text <> 'stage' OR stage = $41::text)
+             AND    ($38::text <> 'manual' OR source_purchase_id IS NULL)
+             AND    ($38::text <> 'imported' OR import_id IS NOT NULL)
+             AND    ($38::text <> 'imported_member' OR imported_assignee_membership_id = $39::uuid)
+             AND    ($42::timestamptz IS NULL OR created_at >= $42::timestamptz)
+  AND  ($43::timestamptz IS NULL OR created_at < $43::timestamptz)
+                 AND    (created_at, id) < (c.created_at, c.id)
+                 ORDER  BY created_at DESC, id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($4::text[] IS NULL OR stage = ANY($4::text[]))
+            AND ($5::text[] IS NULL OR temperature = ANY($5::text[]))
+            AND (NOT $6::bool
+        OR ($7::bool AND source_purchase_id IS NOT NULL)
+        OR ($8::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($9::bool AND import_id IS NOT NULL))
+            AND ($10::text[] IS NULL OR city_key = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR district = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR state_code = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR pincode = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR business_type = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR medicine_system = ANY($15::text[]))
+            AND ($16::text[] IS NULL OR product_ranges @> $16::text[])
+            AND ($17::text[] IS NULL OR dosage_forms @> $17::text[])
+            AND ($18::text IS NULL
+        OR (contact_name_key >= lower($18::text) AND contact_name_key < lower($18::text) || chr(1114111)))
+            AND ($19::text IS NULL OR phone_key = $19::text)
+            AND ($20::text IS NULL
+        OR (phone_key >= $20::text AND phone_key < $20::text || chr(1114111)))
+            AND ($21::text IS NULL OR gstin_key = $21::text)
+            AND ($22::timestamptz IS NULL OR converted_at >= $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR converted_at < $23::timestamptz)
+            AND ($24::timestamptz IS NULL OR last_contacted_at >= $24::timestamptz)
+  AND  ($25::timestamptz IS NULL OR last_contacted_at < $25::timestamptz)
+            AND ($26::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $26::timestamptz)
+            AND ($27::timestamptz IS NULL OR next_follow_up_at >= $27::timestamptz)
+  AND  ($28::timestamptz IS NULL OR next_follow_up_at < $28::timestamptz)
+            AND (NOT $29::bool OR next_follow_up_at IS NULL)
+            AND (NOT $30::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $31::bool OR has_gst)
+            AND (NOT $32::bool OR has_drug_licence)
+            AND (NOT $33::bool
+        OR assignee_membership_id = ANY($34::uuid[])
+        OR ($35::bool AND assignee_membership_id IS NULL))
+            AND CASE $36::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $37::uuid
+             AND    ($38::text <> 'assignee' OR assignee_membership_id = $39::uuid)
+             AND    ($38::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($38::text <> 'city' OR city_key = $40::text)
+             AND    ($38::text <> 'stage' OR stage = $41::text)
+             AND    ($38::text <> 'manual' OR source_purchase_id IS NULL)
+             AND    ($38::text <> 'imported' OR import_id IS NOT NULL)
+             AND    ($38::text <> 'imported_member' OR imported_assignee_membership_id = $39::uuid)
+             AND    ($42::timestamptz IS NULL OR created_at >= $42::timestamptz)
+  AND  ($43::timestamptz IS NULL OR created_at < $43::timestamptz)
+                 AND    (created_at, id) < (w.created_at, w.id)
+                 ORDER  BY created_at DESC, id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $44::boolean THEN $1::int + 1 ELSE $45::int END
+    AND    w.m < $45::int
+)
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.created_at, w.last_contacted_at, w.next_follow_up_at, w.contact_name_key, w.temperature_rank, w.stage, w.temperature, w.source_purchase_id, w.import_id, w.city_key, w.district, w.state_code, w.pincode, w.business_type, w.medicine_system, w.product_ranges, w.dosage_forms, w.phone_key, w.phone_e164, w.gstin_key, w.converted_at, w.has_gst, w.has_drug_licence, w.assignee_membership_id, w.address_line1, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkCrmLeadsByCreatedDescBatchBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type WalkCrmLeadsByCreatedDescBatchParams struct {
+	ScanBudget         int32
+	CursorTime         pgtype.Timestamptz
+	CursorID           pgtype.UUID
+	Stages             []string
+	Temperatures       []string
+	SourceSet          bool
+	WantPurchased      bool
+	WantManual         bool
+	WantImported       bool
+	Cities             []string
+	Districts          []string
+	States             []string
+	Pincodes           []string
+	BusinessTypes      []string
+	MedicineSystems    []string
+	ProductRanges      []string
+	DosageForms        []string
+	NamePrefix         *string
+	PhoneExact         *string
+	PhonePrefix        *string
+	Gstin              *string
+	ConvertedFrom      pgtype.Timestamptz
+	ConvertedTo        pgtype.Timestamptz
+	LastContactedFrom  pgtype.Timestamptz
+	LastContactedTo    pgtype.Timestamptz
+	NotContactedSince  pgtype.Timestamptz
+	FollowUpFrom       pgtype.Timestamptz
+	FollowUpTo         pgtype.Timestamptz
+	NoFollowUp         bool
+	HasPhone           bool
+	HasGstFlag         bool
+	HasDrugLicenceFlag bool
+	OwnerRestricted    bool
+	OwnerMembers       []pgtype.UUID
+	OwnerPool          bool
+	Missing            string
+	TenantID           pgtype.UUID
+	Walk               string
+	WalkMember         pgtype.UUID
+	WalkCity           *string
+	WalkStage          *string
+	CreatedFrom        pgtype.Timestamptz
+	CreatedTo          pgtype.Timestamptz
+	HasResidual        bool
+	PageSize           int32
+}
+
+type WalkCrmLeadsByCreatedDescBatchRow struct {
+	ID                   pgtype.UUID
+	CreatedAt            pgtype.Timestamptz
+	LastContactedAt      pgtype.Timestamptz
+	NextFollowUpAt       pgtype.Timestamptz
+	ContactNameKey       *string
+	TemperatureRank      *int16
+	Stage                string
+	Temperature          string
+	SourcePurchaseID     pgtype.UUID
+	ImportID             pgtype.UUID
+	CityKey              *string
+	District             string
+	StateCode            *string
+	Pincode              string
+	BusinessType         string
+	MedicineSystem       string
+	ProductRanges        []string
+	DosageForms          []string
+	PhoneKey             *string
+	PhoneE164            *string
+	GstinKey             *string
+	ConvertedAt          pgtype.Timestamptz
+	HasGst               bool
+	HasDrugLicence       bool
+	AssigneeMembershipID pgtype.UUID
+	AddressLine1         *string
+	Matched              bool
+	IsLast               bool
+	Scanned              int64
+	N                    int32
+}
+
+// Sort created:desc.
+func (q *Queries) WalkCrmLeadsByCreatedDescBatch(ctx context.Context, arg []WalkCrmLeadsByCreatedDescBatchParams) *WalkCrmLeadsByCreatedDescBatchBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.ScanBudget,
+			a.CursorTime,
+			a.CursorID,
+			a.Stages,
+			a.Temperatures,
+			a.SourceSet,
+			a.WantPurchased,
+			a.WantManual,
+			a.WantImported,
+			a.Cities,
+			a.Districts,
+			a.States,
+			a.Pincodes,
+			a.BusinessTypes,
+			a.MedicineSystems,
+			a.ProductRanges,
+			a.DosageForms,
+			a.NamePrefix,
+			a.PhoneExact,
+			a.PhonePrefix,
+			a.Gstin,
+			a.ConvertedFrom,
+			a.ConvertedTo,
+			a.LastContactedFrom,
+			a.LastContactedTo,
+			a.NotContactedSince,
+			a.FollowUpFrom,
+			a.FollowUpTo,
+			a.NoFollowUp,
+			a.HasPhone,
+			a.HasGstFlag,
+			a.HasDrugLicenceFlag,
+			a.OwnerRestricted,
+			a.OwnerMembers,
+			a.OwnerPool,
+			a.Missing,
+			a.TenantID,
+			a.Walk,
+			a.WalkMember,
+			a.WalkCity,
+			a.WalkStage,
+			a.CreatedFrom,
+			a.CreatedTo,
+			a.HasResidual,
+			a.PageSize,
+		}
+		batch.Queue(walkCrmLeadsByCreatedDescBatch, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &WalkCrmLeadsByCreatedDescBatchBatchResults{br, len(arg), false}
+}
+
+func (b *WalkCrmLeadsByCreatedDescBatchBatchResults) Query(f func(int, []WalkCrmLeadsByCreatedDescBatchRow, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		var items []WalkCrmLeadsByCreatedDescBatchRow
+		if b.closed {
+			if f != nil {
+				f(t, items, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		err := func() error {
+			rows, err := b.br.Query()
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var i WalkCrmLeadsByCreatedDescBatchRow
+				if err := rows.Scan(
+					&i.ID,
+					&i.CreatedAt,
+					&i.LastContactedAt,
+					&i.NextFollowUpAt,
+					&i.ContactNameKey,
+					&i.TemperatureRank,
+					&i.Stage,
+					&i.Temperature,
+					&i.SourcePurchaseID,
+					&i.ImportID,
+					&i.CityKey,
+					&i.District,
+					&i.StateCode,
+					&i.Pincode,
+					&i.BusinessType,
+					&i.MedicineSystem,
+					&i.ProductRanges,
+					&i.DosageForms,
+					&i.PhoneKey,
+					&i.PhoneE164,
+					&i.GstinKey,
+					&i.ConvertedAt,
+					&i.HasGst,
+					&i.HasDrugLicence,
+					&i.AssigneeMembershipID,
+					&i.AddressLine1,
+					&i.Matched,
+					&i.IsLast,
+					&i.Scanned,
+					&i.N,
+				); err != nil {
+					return err
+				}
+				items = append(items, i)
+			}
+			return rows.Err()
+		}()
+		if f != nil {
+			f(t, items, err)
+		}
+	}
+}
+
+func (b *WalkCrmLeadsByCreatedDescBatchBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
+const walkCrmLeadsByLastContactedAscBatch = `-- name: WalkCrmLeadsByLastContactedAscBatch :batchmany
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::timestamptz AS last_contacted_at, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($4::text[] IS NULL OR stage = ANY($4::text[]))
+            AND ($5::text[] IS NULL OR temperature = ANY($5::text[]))
+            AND (NOT $6::bool
+        OR ($7::bool AND source_purchase_id IS NOT NULL)
+        OR ($8::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($9::bool AND import_id IS NOT NULL))
+            AND ($10::text[] IS NULL OR city_key = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR district = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR state_code = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR pincode = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR business_type = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR medicine_system = ANY($15::text[]))
+            AND ($16::text[] IS NULL OR product_ranges @> $16::text[])
+            AND ($17::text[] IS NULL OR dosage_forms @> $17::text[])
+            AND ($18::text IS NULL
+        OR (contact_name_key >= lower($18::text) AND contact_name_key < lower($18::text) || chr(1114111)))
+            AND ($19::text IS NULL OR phone_key = $19::text)
+            AND ($20::text IS NULL
+        OR (phone_key >= $20::text AND phone_key < $20::text || chr(1114111)))
+            AND ($21::text IS NULL OR gstin_key = $21::text)
+            AND ($22::timestamptz IS NULL OR created_at >= $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR created_at < $23::timestamptz)
+            AND ($24::timestamptz IS NULL OR converted_at >= $24::timestamptz)
+  AND  ($25::timestamptz IS NULL OR converted_at < $25::timestamptz)
+            AND ($26::timestamptz IS NULL OR next_follow_up_at >= $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR next_follow_up_at < $27::timestamptz)
+            AND (NOT $28::bool OR next_follow_up_at IS NULL)
+            AND (NOT $29::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $30::bool OR has_gst)
+            AND (NOT $31::bool OR has_drug_licence)
+            AND (NOT $32::bool
+        OR assignee_membership_id = ANY($33::uuid[])
+        OR ($34::bool AND assignee_membership_id IS NULL))
+            AND CASE $35::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $36::uuid
+             AND    ($37::text <> 'assignee' OR assignee_membership_id = $38::uuid)
+             AND    ($37::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($37::text <> 'city' OR city_key = $39::text)
+             AND    ($37::text <> 'stage' OR stage = $40::text) AND last_contacted_at IS NOT NULL
+             AND    ($41::timestamptz IS NULL OR last_contacted_at >= $41::timestamptz)
+  AND  ($42::timestamptz IS NULL OR last_contacted_at < $42::timestamptz)
+  AND  ($43::timestamptz IS NULL OR last_contacted_at < $43::timestamptz)
+                 AND    (last_contacted_at, id) > (c.last_contacted_at, c.id)
+                 ORDER  BY last_contacted_at ASC, id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($4::text[] IS NULL OR stage = ANY($4::text[]))
+            AND ($5::text[] IS NULL OR temperature = ANY($5::text[]))
+            AND (NOT $6::bool
+        OR ($7::bool AND source_purchase_id IS NOT NULL)
+        OR ($8::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($9::bool AND import_id IS NOT NULL))
+            AND ($10::text[] IS NULL OR city_key = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR district = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR state_code = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR pincode = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR business_type = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR medicine_system = ANY($15::text[]))
+            AND ($16::text[] IS NULL OR product_ranges @> $16::text[])
+            AND ($17::text[] IS NULL OR dosage_forms @> $17::text[])
+            AND ($18::text IS NULL
+        OR (contact_name_key >= lower($18::text) AND contact_name_key < lower($18::text) || chr(1114111)))
+            AND ($19::text IS NULL OR phone_key = $19::text)
+            AND ($20::text IS NULL
+        OR (phone_key >= $20::text AND phone_key < $20::text || chr(1114111)))
+            AND ($21::text IS NULL OR gstin_key = $21::text)
+            AND ($22::timestamptz IS NULL OR created_at >= $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR created_at < $23::timestamptz)
+            AND ($24::timestamptz IS NULL OR converted_at >= $24::timestamptz)
+  AND  ($25::timestamptz IS NULL OR converted_at < $25::timestamptz)
+            AND ($26::timestamptz IS NULL OR next_follow_up_at >= $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR next_follow_up_at < $27::timestamptz)
+            AND (NOT $28::bool OR next_follow_up_at IS NULL)
+            AND (NOT $29::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $30::bool OR has_gst)
+            AND (NOT $31::bool OR has_drug_licence)
+            AND (NOT $32::bool
+        OR assignee_membership_id = ANY($33::uuid[])
+        OR ($34::bool AND assignee_membership_id IS NULL))
+            AND CASE $35::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $36::uuid
+             AND    ($37::text <> 'assignee' OR assignee_membership_id = $38::uuid)
+             AND    ($37::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($37::text <> 'city' OR city_key = $39::text)
+             AND    ($37::text <> 'stage' OR stage = $40::text) AND last_contacted_at IS NOT NULL
+             AND    ($41::timestamptz IS NULL OR last_contacted_at >= $41::timestamptz)
+  AND  ($42::timestamptz IS NULL OR last_contacted_at < $42::timestamptz)
+  AND  ($43::timestamptz IS NULL OR last_contacted_at < $43::timestamptz)
+                 AND    (last_contacted_at, id) > (w.last_contacted_at, w.id)
+                 ORDER  BY last_contacted_at ASC, id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $44::boolean THEN $1::int + 1 ELSE $45::int END
+    AND    w.m < $45::int
+)
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.created_at, w.last_contacted_at, w.next_follow_up_at, w.contact_name_key, w.temperature_rank, w.stage, w.temperature, w.source_purchase_id, w.import_id, w.city_key, w.district, w.state_code, w.pincode, w.business_type, w.medicine_system, w.product_ranges, w.dosage_forms, w.phone_key, w.phone_e164, w.gstin_key, w.converted_at, w.has_gst, w.has_drug_licence, w.assignee_membership_id, w.address_line1, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkCrmLeadsByLastContactedAscBatchBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type WalkCrmLeadsByLastContactedAscBatchParams struct {
+	ScanBudget         int32
+	CursorTime         pgtype.Timestamptz
+	CursorID           pgtype.UUID
+	Stages             []string
+	Temperatures       []string
+	SourceSet          bool
+	WantPurchased      bool
+	WantManual         bool
+	WantImported       bool
+	Cities             []string
+	Districts          []string
+	States             []string
+	Pincodes           []string
+	BusinessTypes      []string
+	MedicineSystems    []string
+	ProductRanges      []string
+	DosageForms        []string
+	NamePrefix         *string
+	PhoneExact         *string
+	PhonePrefix        *string
+	Gstin              *string
+	CreatedFrom        pgtype.Timestamptz
+	CreatedTo          pgtype.Timestamptz
+	ConvertedFrom      pgtype.Timestamptz
+	ConvertedTo        pgtype.Timestamptz
+	FollowUpFrom       pgtype.Timestamptz
+	FollowUpTo         pgtype.Timestamptz
+	NoFollowUp         bool
+	HasPhone           bool
+	HasGstFlag         bool
+	HasDrugLicenceFlag bool
+	OwnerRestricted    bool
+	OwnerMembers       []pgtype.UUID
+	OwnerPool          bool
+	Missing            string
+	TenantID           pgtype.UUID
+	Walk               string
+	WalkMember         pgtype.UUID
+	WalkCity           *string
+	WalkStage          *string
+	LastContactedFrom  pgtype.Timestamptz
+	LastContactedTo    pgtype.Timestamptz
+	NotContactedSince  pgtype.Timestamptz
+	HasResidual        bool
+	PageSize           int32
+}
+
+type WalkCrmLeadsByLastContactedAscBatchRow struct {
+	ID                   pgtype.UUID
+	CreatedAt            pgtype.Timestamptz
+	LastContactedAt      pgtype.Timestamptz
+	NextFollowUpAt       pgtype.Timestamptz
+	ContactNameKey       *string
+	TemperatureRank      *int16
+	Stage                string
+	Temperature          string
+	SourcePurchaseID     pgtype.UUID
+	ImportID             pgtype.UUID
+	CityKey              *string
+	District             string
+	StateCode            *string
+	Pincode              string
+	BusinessType         string
+	MedicineSystem       string
+	ProductRanges        []string
+	DosageForms          []string
+	PhoneKey             *string
+	PhoneE164            *string
+	GstinKey             *string
+	ConvertedAt          pgtype.Timestamptz
+	HasGst               bool
+	HasDrugLicence       bool
+	AssigneeMembershipID pgtype.UUID
+	AddressLine1         *string
+	Matched              bool
+	IsLast               bool
+	Scanned              int64
+	N                    int32
+}
+
+// Sort last_contacted:asc, the leads that have been contacted (the never contacted come first: see its null segment).
+func (q *Queries) WalkCrmLeadsByLastContactedAscBatch(ctx context.Context, arg []WalkCrmLeadsByLastContactedAscBatchParams) *WalkCrmLeadsByLastContactedAscBatchBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.ScanBudget,
+			a.CursorTime,
+			a.CursorID,
+			a.Stages,
+			a.Temperatures,
+			a.SourceSet,
+			a.WantPurchased,
+			a.WantManual,
+			a.WantImported,
+			a.Cities,
+			a.Districts,
+			a.States,
+			a.Pincodes,
+			a.BusinessTypes,
+			a.MedicineSystems,
+			a.ProductRanges,
+			a.DosageForms,
+			a.NamePrefix,
+			a.PhoneExact,
+			a.PhonePrefix,
+			a.Gstin,
+			a.CreatedFrom,
+			a.CreatedTo,
+			a.ConvertedFrom,
+			a.ConvertedTo,
+			a.FollowUpFrom,
+			a.FollowUpTo,
+			a.NoFollowUp,
+			a.HasPhone,
+			a.HasGstFlag,
+			a.HasDrugLicenceFlag,
+			a.OwnerRestricted,
+			a.OwnerMembers,
+			a.OwnerPool,
+			a.Missing,
+			a.TenantID,
+			a.Walk,
+			a.WalkMember,
+			a.WalkCity,
+			a.WalkStage,
+			a.LastContactedFrom,
+			a.LastContactedTo,
+			a.NotContactedSince,
+			a.HasResidual,
+			a.PageSize,
+		}
+		batch.Queue(walkCrmLeadsByLastContactedAscBatch, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &WalkCrmLeadsByLastContactedAscBatchBatchResults{br, len(arg), false}
+}
+
+func (b *WalkCrmLeadsByLastContactedAscBatchBatchResults) Query(f func(int, []WalkCrmLeadsByLastContactedAscBatchRow, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		var items []WalkCrmLeadsByLastContactedAscBatchRow
+		if b.closed {
+			if f != nil {
+				f(t, items, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		err := func() error {
+			rows, err := b.br.Query()
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var i WalkCrmLeadsByLastContactedAscBatchRow
+				if err := rows.Scan(
+					&i.ID,
+					&i.CreatedAt,
+					&i.LastContactedAt,
+					&i.NextFollowUpAt,
+					&i.ContactNameKey,
+					&i.TemperatureRank,
+					&i.Stage,
+					&i.Temperature,
+					&i.SourcePurchaseID,
+					&i.ImportID,
+					&i.CityKey,
+					&i.District,
+					&i.StateCode,
+					&i.Pincode,
+					&i.BusinessType,
+					&i.MedicineSystem,
+					&i.ProductRanges,
+					&i.DosageForms,
+					&i.PhoneKey,
+					&i.PhoneE164,
+					&i.GstinKey,
+					&i.ConvertedAt,
+					&i.HasGst,
+					&i.HasDrugLicence,
+					&i.AssigneeMembershipID,
+					&i.AddressLine1,
+					&i.Matched,
+					&i.IsLast,
+					&i.Scanned,
+					&i.N,
+				); err != nil {
+					return err
+				}
+				items = append(items, i)
+			}
+			return rows.Err()
+		}()
+		if f != nil {
+			f(t, items, err)
+		}
+	}
+}
+
+func (b *WalkCrmLeadsByLastContactedAscBatchBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
+const walkCrmLeadsByLastContactedDescBatch = `-- name: WalkCrmLeadsByLastContactedDescBatch :batchmany
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::timestamptz AS last_contacted_at, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($4::text[] IS NULL OR stage = ANY($4::text[]))
+            AND ($5::text[] IS NULL OR temperature = ANY($5::text[]))
+            AND (NOT $6::bool
+        OR ($7::bool AND source_purchase_id IS NOT NULL)
+        OR ($8::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($9::bool AND import_id IS NOT NULL))
+            AND ($10::text[] IS NULL OR city_key = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR district = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR state_code = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR pincode = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR business_type = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR medicine_system = ANY($15::text[]))
+            AND ($16::text[] IS NULL OR product_ranges @> $16::text[])
+            AND ($17::text[] IS NULL OR dosage_forms @> $17::text[])
+            AND ($18::text IS NULL
+        OR (contact_name_key >= lower($18::text) AND contact_name_key < lower($18::text) || chr(1114111)))
+            AND ($19::text IS NULL OR phone_key = $19::text)
+            AND ($20::text IS NULL
+        OR (phone_key >= $20::text AND phone_key < $20::text || chr(1114111)))
+            AND ($21::text IS NULL OR gstin_key = $21::text)
+            AND ($22::timestamptz IS NULL OR created_at >= $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR created_at < $23::timestamptz)
+            AND ($24::timestamptz IS NULL OR converted_at >= $24::timestamptz)
+  AND  ($25::timestamptz IS NULL OR converted_at < $25::timestamptz)
+            AND ($26::timestamptz IS NULL OR next_follow_up_at >= $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR next_follow_up_at < $27::timestamptz)
+            AND (NOT $28::bool OR next_follow_up_at IS NULL)
+            AND (NOT $29::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $30::bool OR has_gst)
+            AND (NOT $31::bool OR has_drug_licence)
+            AND (NOT $32::bool
+        OR assignee_membership_id = ANY($33::uuid[])
+        OR ($34::bool AND assignee_membership_id IS NULL))
+            AND CASE $35::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $36::uuid
+             AND    ($37::text <> 'assignee' OR assignee_membership_id = $38::uuid)
+             AND    ($37::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($37::text <> 'city' OR city_key = $39::text)
+             AND    ($37::text <> 'stage' OR stage = $40::text) AND last_contacted_at IS NOT NULL
+             AND    ($41::timestamptz IS NULL OR last_contacted_at >= $41::timestamptz)
+  AND  ($42::timestamptz IS NULL OR last_contacted_at < $42::timestamptz)
+  AND  ($43::timestamptz IS NULL OR last_contacted_at < $43::timestamptz)
+                 AND    (last_contacted_at, id) < (c.last_contacted_at, c.id)
+                 ORDER  BY last_contacted_at DESC, id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($4::text[] IS NULL OR stage = ANY($4::text[]))
+            AND ($5::text[] IS NULL OR temperature = ANY($5::text[]))
+            AND (NOT $6::bool
+        OR ($7::bool AND source_purchase_id IS NOT NULL)
+        OR ($8::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($9::bool AND import_id IS NOT NULL))
+            AND ($10::text[] IS NULL OR city_key = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR district = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR state_code = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR pincode = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR business_type = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR medicine_system = ANY($15::text[]))
+            AND ($16::text[] IS NULL OR product_ranges @> $16::text[])
+            AND ($17::text[] IS NULL OR dosage_forms @> $17::text[])
+            AND ($18::text IS NULL
+        OR (contact_name_key >= lower($18::text) AND contact_name_key < lower($18::text) || chr(1114111)))
+            AND ($19::text IS NULL OR phone_key = $19::text)
+            AND ($20::text IS NULL
+        OR (phone_key >= $20::text AND phone_key < $20::text || chr(1114111)))
+            AND ($21::text IS NULL OR gstin_key = $21::text)
+            AND ($22::timestamptz IS NULL OR created_at >= $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR created_at < $23::timestamptz)
+            AND ($24::timestamptz IS NULL OR converted_at >= $24::timestamptz)
+  AND  ($25::timestamptz IS NULL OR converted_at < $25::timestamptz)
+            AND ($26::timestamptz IS NULL OR next_follow_up_at >= $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR next_follow_up_at < $27::timestamptz)
+            AND (NOT $28::bool OR next_follow_up_at IS NULL)
+            AND (NOT $29::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $30::bool OR has_gst)
+            AND (NOT $31::bool OR has_drug_licence)
+            AND (NOT $32::bool
+        OR assignee_membership_id = ANY($33::uuid[])
+        OR ($34::bool AND assignee_membership_id IS NULL))
+            AND CASE $35::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $36::uuid
+             AND    ($37::text <> 'assignee' OR assignee_membership_id = $38::uuid)
+             AND    ($37::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($37::text <> 'city' OR city_key = $39::text)
+             AND    ($37::text <> 'stage' OR stage = $40::text) AND last_contacted_at IS NOT NULL
+             AND    ($41::timestamptz IS NULL OR last_contacted_at >= $41::timestamptz)
+  AND  ($42::timestamptz IS NULL OR last_contacted_at < $42::timestamptz)
+  AND  ($43::timestamptz IS NULL OR last_contacted_at < $43::timestamptz)
+                 AND    (last_contacted_at, id) < (w.last_contacted_at, w.id)
+                 ORDER  BY last_contacted_at DESC, id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $44::boolean THEN $1::int + 1 ELSE $45::int END
+    AND    w.m < $45::int
+)
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.created_at, w.last_contacted_at, w.next_follow_up_at, w.contact_name_key, w.temperature_rank, w.stage, w.temperature, w.source_purchase_id, w.import_id, w.city_key, w.district, w.state_code, w.pincode, w.business_type, w.medicine_system, w.product_ranges, w.dosage_forms, w.phone_key, w.phone_e164, w.gstin_key, w.converted_at, w.has_gst, w.has_drug_licence, w.assignee_membership_id, w.address_line1, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkCrmLeadsByLastContactedDescBatchBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type WalkCrmLeadsByLastContactedDescBatchParams struct {
+	ScanBudget         int32
+	CursorTime         pgtype.Timestamptz
+	CursorID           pgtype.UUID
+	Stages             []string
+	Temperatures       []string
+	SourceSet          bool
+	WantPurchased      bool
+	WantManual         bool
+	WantImported       bool
+	Cities             []string
+	Districts          []string
+	States             []string
+	Pincodes           []string
+	BusinessTypes      []string
+	MedicineSystems    []string
+	ProductRanges      []string
+	DosageForms        []string
+	NamePrefix         *string
+	PhoneExact         *string
+	PhonePrefix        *string
+	Gstin              *string
+	CreatedFrom        pgtype.Timestamptz
+	CreatedTo          pgtype.Timestamptz
+	ConvertedFrom      pgtype.Timestamptz
+	ConvertedTo        pgtype.Timestamptz
+	FollowUpFrom       pgtype.Timestamptz
+	FollowUpTo         pgtype.Timestamptz
+	NoFollowUp         bool
+	HasPhone           bool
+	HasGstFlag         bool
+	HasDrugLicenceFlag bool
+	OwnerRestricted    bool
+	OwnerMembers       []pgtype.UUID
+	OwnerPool          bool
+	Missing            string
+	TenantID           pgtype.UUID
+	Walk               string
+	WalkMember         pgtype.UUID
+	WalkCity           *string
+	WalkStage          *string
+	LastContactedFrom  pgtype.Timestamptz
+	LastContactedTo    pgtype.Timestamptz
+	NotContactedSince  pgtype.Timestamptz
+	HasResidual        bool
+	PageSize           int32
+}
+
+type WalkCrmLeadsByLastContactedDescBatchRow struct {
+	ID                   pgtype.UUID
+	CreatedAt            pgtype.Timestamptz
+	LastContactedAt      pgtype.Timestamptz
+	NextFollowUpAt       pgtype.Timestamptz
+	ContactNameKey       *string
+	TemperatureRank      *int16
+	Stage                string
+	Temperature          string
+	SourcePurchaseID     pgtype.UUID
+	ImportID             pgtype.UUID
+	CityKey              *string
+	District             string
+	StateCode            *string
+	Pincode              string
+	BusinessType         string
+	MedicineSystem       string
+	ProductRanges        []string
+	DosageForms          []string
+	PhoneKey             *string
+	PhoneE164            *string
+	GstinKey             *string
+	ConvertedAt          pgtype.Timestamptz
+	HasGst               bool
+	HasDrugLicence       bool
+	AssigneeMembershipID pgtype.UUID
+	AddressLine1         *string
+	Matched              bool
+	IsLast               bool
+	Scanned              int64
+	N                    int32
+}
+
+// Sort last_contacted:desc, the leads that have been contacted.
+func (q *Queries) WalkCrmLeadsByLastContactedDescBatch(ctx context.Context, arg []WalkCrmLeadsByLastContactedDescBatchParams) *WalkCrmLeadsByLastContactedDescBatchBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.ScanBudget,
+			a.CursorTime,
+			a.CursorID,
+			a.Stages,
+			a.Temperatures,
+			a.SourceSet,
+			a.WantPurchased,
+			a.WantManual,
+			a.WantImported,
+			a.Cities,
+			a.Districts,
+			a.States,
+			a.Pincodes,
+			a.BusinessTypes,
+			a.MedicineSystems,
+			a.ProductRanges,
+			a.DosageForms,
+			a.NamePrefix,
+			a.PhoneExact,
+			a.PhonePrefix,
+			a.Gstin,
+			a.CreatedFrom,
+			a.CreatedTo,
+			a.ConvertedFrom,
+			a.ConvertedTo,
+			a.FollowUpFrom,
+			a.FollowUpTo,
+			a.NoFollowUp,
+			a.HasPhone,
+			a.HasGstFlag,
+			a.HasDrugLicenceFlag,
+			a.OwnerRestricted,
+			a.OwnerMembers,
+			a.OwnerPool,
+			a.Missing,
+			a.TenantID,
+			a.Walk,
+			a.WalkMember,
+			a.WalkCity,
+			a.WalkStage,
+			a.LastContactedFrom,
+			a.LastContactedTo,
+			a.NotContactedSince,
+			a.HasResidual,
+			a.PageSize,
+		}
+		batch.Queue(walkCrmLeadsByLastContactedDescBatch, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &WalkCrmLeadsByLastContactedDescBatchBatchResults{br, len(arg), false}
+}
+
+func (b *WalkCrmLeadsByLastContactedDescBatchBatchResults) Query(f func(int, []WalkCrmLeadsByLastContactedDescBatchRow, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		var items []WalkCrmLeadsByLastContactedDescBatchRow
+		if b.closed {
+			if f != nil {
+				f(t, items, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		err := func() error {
+			rows, err := b.br.Query()
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var i WalkCrmLeadsByLastContactedDescBatchRow
+				if err := rows.Scan(
+					&i.ID,
+					&i.CreatedAt,
+					&i.LastContactedAt,
+					&i.NextFollowUpAt,
+					&i.ContactNameKey,
+					&i.TemperatureRank,
+					&i.Stage,
+					&i.Temperature,
+					&i.SourcePurchaseID,
+					&i.ImportID,
+					&i.CityKey,
+					&i.District,
+					&i.StateCode,
+					&i.Pincode,
+					&i.BusinessType,
+					&i.MedicineSystem,
+					&i.ProductRanges,
+					&i.DosageForms,
+					&i.PhoneKey,
+					&i.PhoneE164,
+					&i.GstinKey,
+					&i.ConvertedAt,
+					&i.HasGst,
+					&i.HasDrugLicence,
+					&i.AssigneeMembershipID,
+					&i.AddressLine1,
+					&i.Matched,
+					&i.IsLast,
+					&i.Scanned,
+					&i.N,
+				); err != nil {
+					return err
+				}
+				items = append(items, i)
+			}
+			return rows.Err()
+		}()
+		if f != nil {
+			f(t, items, err)
+		}
+	}
+}
+
+func (b *WalkCrmLeadsByLastContactedDescBatchBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
+const walkCrmLeadsByLastContactedNullsAscBatch = `-- name: WalkCrmLeadsByLastContactedNullsAscBatch :batchmany
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($3::text[] IS NULL OR stage = ANY($3::text[]))
+            AND ($4::text[] IS NULL OR temperature = ANY($4::text[]))
+            AND (NOT $5::bool
+        OR ($6::bool AND source_purchase_id IS NOT NULL)
+        OR ($7::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($8::bool AND import_id IS NOT NULL))
+            AND ($9::text[] IS NULL OR city_key = ANY($9::text[]))
+            AND ($10::text[] IS NULL OR district = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR state_code = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR pincode = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR business_type = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR medicine_system = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR product_ranges @> $15::text[])
+            AND ($16::text[] IS NULL OR dosage_forms @> $16::text[])
+            AND ($17::text IS NULL
+        OR (contact_name_key >= lower($17::text) AND contact_name_key < lower($17::text) || chr(1114111)))
+            AND ($18::text IS NULL OR phone_key = $18::text)
+            AND ($19::text IS NULL
+        OR (phone_key >= $19::text AND phone_key < $19::text || chr(1114111)))
+            AND ($20::text IS NULL OR gstin_key = $20::text)
+            AND ($21::timestamptz IS NULL OR created_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR created_at < $22::timestamptz)
+            AND ($23::timestamptz IS NULL OR converted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR converted_at < $24::timestamptz)
+            AND ($25::timestamptz IS NULL OR last_contacted_at >= $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR last_contacted_at < $26::timestamptz)
+            AND ($27::timestamptz IS NULL OR next_follow_up_at >= $27::timestamptz)
+  AND  ($28::timestamptz IS NULL OR next_follow_up_at < $28::timestamptz)
+            AND (NOT $29::bool OR next_follow_up_at IS NULL)
+            AND (NOT $30::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $31::bool OR has_gst)
+            AND (NOT $32::bool OR has_drug_licence)
+            AND (NOT $33::bool
+        OR assignee_membership_id = ANY($34::uuid[])
+        OR ($35::bool AND assignee_membership_id IS NULL))
+            AND CASE $36::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $37::uuid
+             AND    ($38::text <> 'assignee' OR assignee_membership_id = $39::uuid)
+             AND    ($38::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($38::text <> 'city' OR city_key = $40::text)
+             AND    ($38::text <> 'stage' OR stage = $41::text) AND last_contacted_at IS NULL
+                 AND    (id) > (c.id)
+                 ORDER  BY id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($3::text[] IS NULL OR stage = ANY($3::text[]))
+            AND ($4::text[] IS NULL OR temperature = ANY($4::text[]))
+            AND (NOT $5::bool
+        OR ($6::bool AND source_purchase_id IS NOT NULL)
+        OR ($7::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($8::bool AND import_id IS NOT NULL))
+            AND ($9::text[] IS NULL OR city_key = ANY($9::text[]))
+            AND ($10::text[] IS NULL OR district = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR state_code = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR pincode = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR business_type = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR medicine_system = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR product_ranges @> $15::text[])
+            AND ($16::text[] IS NULL OR dosage_forms @> $16::text[])
+            AND ($17::text IS NULL
+        OR (contact_name_key >= lower($17::text) AND contact_name_key < lower($17::text) || chr(1114111)))
+            AND ($18::text IS NULL OR phone_key = $18::text)
+            AND ($19::text IS NULL
+        OR (phone_key >= $19::text AND phone_key < $19::text || chr(1114111)))
+            AND ($20::text IS NULL OR gstin_key = $20::text)
+            AND ($21::timestamptz IS NULL OR created_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR created_at < $22::timestamptz)
+            AND ($23::timestamptz IS NULL OR converted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR converted_at < $24::timestamptz)
+            AND ($25::timestamptz IS NULL OR last_contacted_at >= $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR last_contacted_at < $26::timestamptz)
+            AND ($27::timestamptz IS NULL OR next_follow_up_at >= $27::timestamptz)
+  AND  ($28::timestamptz IS NULL OR next_follow_up_at < $28::timestamptz)
+            AND (NOT $29::bool OR next_follow_up_at IS NULL)
+            AND (NOT $30::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $31::bool OR has_gst)
+            AND (NOT $32::bool OR has_drug_licence)
+            AND (NOT $33::bool
+        OR assignee_membership_id = ANY($34::uuid[])
+        OR ($35::bool AND assignee_membership_id IS NULL))
+            AND CASE $36::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $37::uuid
+             AND    ($38::text <> 'assignee' OR assignee_membership_id = $39::uuid)
+             AND    ($38::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($38::text <> 'city' OR city_key = $40::text)
+             AND    ($38::text <> 'stage' OR stage = $41::text) AND last_contacted_at IS NULL
+                 AND    (id) > (w.id)
+                 ORDER  BY id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $42::boolean THEN $1::int + 1 ELSE $43::int END
+    AND    w.m < $43::int
+)
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.created_at, w.last_contacted_at, w.next_follow_up_at, w.contact_name_key, w.temperature_rank, w.stage, w.temperature, w.source_purchase_id, w.import_id, w.city_key, w.district, w.state_code, w.pincode, w.business_type, w.medicine_system, w.product_ranges, w.dosage_forms, w.phone_key, w.phone_e164, w.gstin_key, w.converted_at, w.has_gst, w.has_drug_licence, w.assignee_membership_id, w.address_line1, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkCrmLeadsByLastContactedNullsAscBatchBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type WalkCrmLeadsByLastContactedNullsAscBatchParams struct {
+	ScanBudget         int32
+	CursorID           pgtype.UUID
+	Stages             []string
+	Temperatures       []string
+	SourceSet          bool
+	WantPurchased      bool
+	WantManual         bool
+	WantImported       bool
+	Cities             []string
+	Districts          []string
+	States             []string
+	Pincodes           []string
+	BusinessTypes      []string
+	MedicineSystems    []string
+	ProductRanges      []string
+	DosageForms        []string
+	NamePrefix         *string
+	PhoneExact         *string
+	PhonePrefix        *string
+	Gstin              *string
+	CreatedFrom        pgtype.Timestamptz
+	CreatedTo          pgtype.Timestamptz
+	ConvertedFrom      pgtype.Timestamptz
+	ConvertedTo        pgtype.Timestamptz
+	LastContactedFrom  pgtype.Timestamptz
+	LastContactedTo    pgtype.Timestamptz
+	FollowUpFrom       pgtype.Timestamptz
+	FollowUpTo         pgtype.Timestamptz
+	NoFollowUp         bool
+	HasPhone           bool
+	HasGstFlag         bool
+	HasDrugLicenceFlag bool
+	OwnerRestricted    bool
+	OwnerMembers       []pgtype.UUID
+	OwnerPool          bool
+	Missing            string
+	TenantID           pgtype.UUID
+	Walk               string
+	WalkMember         pgtype.UUID
+	WalkCity           *string
+	WalkStage          *string
+	HasResidual        bool
+	PageSize           int32
+}
+
+type WalkCrmLeadsByLastContactedNullsAscBatchRow struct {
+	ID                   pgtype.UUID
+	CreatedAt            pgtype.Timestamptz
+	LastContactedAt      pgtype.Timestamptz
+	NextFollowUpAt       pgtype.Timestamptz
+	ContactNameKey       *string
+	TemperatureRank      *int16
+	Stage                string
+	Temperature          string
+	SourcePurchaseID     pgtype.UUID
+	ImportID             pgtype.UUID
+	CityKey              *string
+	District             string
+	StateCode            *string
+	Pincode              string
+	BusinessType         string
+	MedicineSystem       string
+	ProductRanges        []string
+	DosageForms          []string
+	PhoneKey             *string
+	PhoneE164            *string
+	GstinKey             *string
+	ConvertedAt          pgtype.Timestamptz
+	HasGst               bool
+	HasDrugLicence       bool
+	AssigneeMembershipID pgtype.UUID
+	AddressLine1         *string
+	Matched              bool
+	IsLast               bool
+	Scanned              int64
+	N                    int32
+}
+
+// The null segment of LastContactedAsc: the leads with no last_contacted_at, by the rest of the key; the cursor's null flag says the walk is here.
+func (q *Queries) WalkCrmLeadsByLastContactedNullsAscBatch(ctx context.Context, arg []WalkCrmLeadsByLastContactedNullsAscBatchParams) *WalkCrmLeadsByLastContactedNullsAscBatchBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.ScanBudget,
+			a.CursorID,
+			a.Stages,
+			a.Temperatures,
+			a.SourceSet,
+			a.WantPurchased,
+			a.WantManual,
+			a.WantImported,
+			a.Cities,
+			a.Districts,
+			a.States,
+			a.Pincodes,
+			a.BusinessTypes,
+			a.MedicineSystems,
+			a.ProductRanges,
+			a.DosageForms,
+			a.NamePrefix,
+			a.PhoneExact,
+			a.PhonePrefix,
+			a.Gstin,
+			a.CreatedFrom,
+			a.CreatedTo,
+			a.ConvertedFrom,
+			a.ConvertedTo,
+			a.LastContactedFrom,
+			a.LastContactedTo,
+			a.FollowUpFrom,
+			a.FollowUpTo,
+			a.NoFollowUp,
+			a.HasPhone,
+			a.HasGstFlag,
+			a.HasDrugLicenceFlag,
+			a.OwnerRestricted,
+			a.OwnerMembers,
+			a.OwnerPool,
+			a.Missing,
+			a.TenantID,
+			a.Walk,
+			a.WalkMember,
+			a.WalkCity,
+			a.WalkStage,
+			a.HasResidual,
+			a.PageSize,
+		}
+		batch.Queue(walkCrmLeadsByLastContactedNullsAscBatch, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &WalkCrmLeadsByLastContactedNullsAscBatchBatchResults{br, len(arg), false}
+}
+
+func (b *WalkCrmLeadsByLastContactedNullsAscBatchBatchResults) Query(f func(int, []WalkCrmLeadsByLastContactedNullsAscBatchRow, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		var items []WalkCrmLeadsByLastContactedNullsAscBatchRow
+		if b.closed {
+			if f != nil {
+				f(t, items, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		err := func() error {
+			rows, err := b.br.Query()
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var i WalkCrmLeadsByLastContactedNullsAscBatchRow
+				if err := rows.Scan(
+					&i.ID,
+					&i.CreatedAt,
+					&i.LastContactedAt,
+					&i.NextFollowUpAt,
+					&i.ContactNameKey,
+					&i.TemperatureRank,
+					&i.Stage,
+					&i.Temperature,
+					&i.SourcePurchaseID,
+					&i.ImportID,
+					&i.CityKey,
+					&i.District,
+					&i.StateCode,
+					&i.Pincode,
+					&i.BusinessType,
+					&i.MedicineSystem,
+					&i.ProductRanges,
+					&i.DosageForms,
+					&i.PhoneKey,
+					&i.PhoneE164,
+					&i.GstinKey,
+					&i.ConvertedAt,
+					&i.HasGst,
+					&i.HasDrugLicence,
+					&i.AssigneeMembershipID,
+					&i.AddressLine1,
+					&i.Matched,
+					&i.IsLast,
+					&i.Scanned,
+					&i.N,
+				); err != nil {
+					return err
+				}
+				items = append(items, i)
+			}
+			return rows.Err()
+		}()
+		if f != nil {
+			f(t, items, err)
+		}
+	}
+}
+
+func (b *WalkCrmLeadsByLastContactedNullsAscBatchBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
+const walkCrmLeadsByLastContactedNullsDescBatch = `-- name: WalkCrmLeadsByLastContactedNullsDescBatch :batchmany
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($3::text[] IS NULL OR stage = ANY($3::text[]))
+            AND ($4::text[] IS NULL OR temperature = ANY($4::text[]))
+            AND (NOT $5::bool
+        OR ($6::bool AND source_purchase_id IS NOT NULL)
+        OR ($7::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($8::bool AND import_id IS NOT NULL))
+            AND ($9::text[] IS NULL OR city_key = ANY($9::text[]))
+            AND ($10::text[] IS NULL OR district = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR state_code = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR pincode = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR business_type = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR medicine_system = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR product_ranges @> $15::text[])
+            AND ($16::text[] IS NULL OR dosage_forms @> $16::text[])
+            AND ($17::text IS NULL
+        OR (contact_name_key >= lower($17::text) AND contact_name_key < lower($17::text) || chr(1114111)))
+            AND ($18::text IS NULL OR phone_key = $18::text)
+            AND ($19::text IS NULL
+        OR (phone_key >= $19::text AND phone_key < $19::text || chr(1114111)))
+            AND ($20::text IS NULL OR gstin_key = $20::text)
+            AND ($21::timestamptz IS NULL OR created_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR created_at < $22::timestamptz)
+            AND ($23::timestamptz IS NULL OR converted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR converted_at < $24::timestamptz)
+            AND ($25::timestamptz IS NULL OR last_contacted_at >= $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR last_contacted_at < $26::timestamptz)
+            AND ($27::timestamptz IS NULL OR next_follow_up_at >= $27::timestamptz)
+  AND  ($28::timestamptz IS NULL OR next_follow_up_at < $28::timestamptz)
+            AND (NOT $29::bool OR next_follow_up_at IS NULL)
+            AND (NOT $30::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $31::bool OR has_gst)
+            AND (NOT $32::bool OR has_drug_licence)
+            AND (NOT $33::bool
+        OR assignee_membership_id = ANY($34::uuid[])
+        OR ($35::bool AND assignee_membership_id IS NULL))
+            AND CASE $36::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $37::uuid
+             AND    ($38::text <> 'assignee' OR assignee_membership_id = $39::uuid)
+             AND    ($38::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($38::text <> 'city' OR city_key = $40::text)
+             AND    ($38::text <> 'stage' OR stage = $41::text) AND last_contacted_at IS NULL
+                 AND    (id) < (c.id)
+                 ORDER  BY id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($3::text[] IS NULL OR stage = ANY($3::text[]))
+            AND ($4::text[] IS NULL OR temperature = ANY($4::text[]))
+            AND (NOT $5::bool
+        OR ($6::bool AND source_purchase_id IS NOT NULL)
+        OR ($7::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($8::bool AND import_id IS NOT NULL))
+            AND ($9::text[] IS NULL OR city_key = ANY($9::text[]))
+            AND ($10::text[] IS NULL OR district = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR state_code = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR pincode = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR business_type = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR medicine_system = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR product_ranges @> $15::text[])
+            AND ($16::text[] IS NULL OR dosage_forms @> $16::text[])
+            AND ($17::text IS NULL
+        OR (contact_name_key >= lower($17::text) AND contact_name_key < lower($17::text) || chr(1114111)))
+            AND ($18::text IS NULL OR phone_key = $18::text)
+            AND ($19::text IS NULL
+        OR (phone_key >= $19::text AND phone_key < $19::text || chr(1114111)))
+            AND ($20::text IS NULL OR gstin_key = $20::text)
+            AND ($21::timestamptz IS NULL OR created_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR created_at < $22::timestamptz)
+            AND ($23::timestamptz IS NULL OR converted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR converted_at < $24::timestamptz)
+            AND ($25::timestamptz IS NULL OR last_contacted_at >= $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR last_contacted_at < $26::timestamptz)
+            AND ($27::timestamptz IS NULL OR next_follow_up_at >= $27::timestamptz)
+  AND  ($28::timestamptz IS NULL OR next_follow_up_at < $28::timestamptz)
+            AND (NOT $29::bool OR next_follow_up_at IS NULL)
+            AND (NOT $30::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $31::bool OR has_gst)
+            AND (NOT $32::bool OR has_drug_licence)
+            AND (NOT $33::bool
+        OR assignee_membership_id = ANY($34::uuid[])
+        OR ($35::bool AND assignee_membership_id IS NULL))
+            AND CASE $36::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $37::uuid
+             AND    ($38::text <> 'assignee' OR assignee_membership_id = $39::uuid)
+             AND    ($38::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($38::text <> 'city' OR city_key = $40::text)
+             AND    ($38::text <> 'stage' OR stage = $41::text) AND last_contacted_at IS NULL
+                 AND    (id) < (w.id)
+                 ORDER  BY id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $42::boolean THEN $1::int + 1 ELSE $43::int END
+    AND    w.m < $43::int
+)
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.created_at, w.last_contacted_at, w.next_follow_up_at, w.contact_name_key, w.temperature_rank, w.stage, w.temperature, w.source_purchase_id, w.import_id, w.city_key, w.district, w.state_code, w.pincode, w.business_type, w.medicine_system, w.product_ranges, w.dosage_forms, w.phone_key, w.phone_e164, w.gstin_key, w.converted_at, w.has_gst, w.has_drug_licence, w.assignee_membership_id, w.address_line1, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkCrmLeadsByLastContactedNullsDescBatchBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type WalkCrmLeadsByLastContactedNullsDescBatchParams struct {
+	ScanBudget         int32
+	CursorID           pgtype.UUID
+	Stages             []string
+	Temperatures       []string
+	SourceSet          bool
+	WantPurchased      bool
+	WantManual         bool
+	WantImported       bool
+	Cities             []string
+	Districts          []string
+	States             []string
+	Pincodes           []string
+	BusinessTypes      []string
+	MedicineSystems    []string
+	ProductRanges      []string
+	DosageForms        []string
+	NamePrefix         *string
+	PhoneExact         *string
+	PhonePrefix        *string
+	Gstin              *string
+	CreatedFrom        pgtype.Timestamptz
+	CreatedTo          pgtype.Timestamptz
+	ConvertedFrom      pgtype.Timestamptz
+	ConvertedTo        pgtype.Timestamptz
+	LastContactedFrom  pgtype.Timestamptz
+	LastContactedTo    pgtype.Timestamptz
+	FollowUpFrom       pgtype.Timestamptz
+	FollowUpTo         pgtype.Timestamptz
+	NoFollowUp         bool
+	HasPhone           bool
+	HasGstFlag         bool
+	HasDrugLicenceFlag bool
+	OwnerRestricted    bool
+	OwnerMembers       []pgtype.UUID
+	OwnerPool          bool
+	Missing            string
+	TenantID           pgtype.UUID
+	Walk               string
+	WalkMember         pgtype.UUID
+	WalkCity           *string
+	WalkStage          *string
+	HasResidual        bool
+	PageSize           int32
+}
+
+type WalkCrmLeadsByLastContactedNullsDescBatchRow struct {
+	ID                   pgtype.UUID
+	CreatedAt            pgtype.Timestamptz
+	LastContactedAt      pgtype.Timestamptz
+	NextFollowUpAt       pgtype.Timestamptz
+	ContactNameKey       *string
+	TemperatureRank      *int16
+	Stage                string
+	Temperature          string
+	SourcePurchaseID     pgtype.UUID
+	ImportID             pgtype.UUID
+	CityKey              *string
+	District             string
+	StateCode            *string
+	Pincode              string
+	BusinessType         string
+	MedicineSystem       string
+	ProductRanges        []string
+	DosageForms          []string
+	PhoneKey             *string
+	PhoneE164            *string
+	GstinKey             *string
+	ConvertedAt          pgtype.Timestamptz
+	HasGst               bool
+	HasDrugLicence       bool
+	AssigneeMembershipID pgtype.UUID
+	AddressLine1         *string
+	Matched              bool
+	IsLast               bool
+	Scanned              int64
+	N                    int32
+}
+
+// The null segment of LastContactedDesc: the leads with no last_contacted_at, by the rest of the key; the cursor's null flag says the walk is here.
+func (q *Queries) WalkCrmLeadsByLastContactedNullsDescBatch(ctx context.Context, arg []WalkCrmLeadsByLastContactedNullsDescBatchParams) *WalkCrmLeadsByLastContactedNullsDescBatchBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.ScanBudget,
+			a.CursorID,
+			a.Stages,
+			a.Temperatures,
+			a.SourceSet,
+			a.WantPurchased,
+			a.WantManual,
+			a.WantImported,
+			a.Cities,
+			a.Districts,
+			a.States,
+			a.Pincodes,
+			a.BusinessTypes,
+			a.MedicineSystems,
+			a.ProductRanges,
+			a.DosageForms,
+			a.NamePrefix,
+			a.PhoneExact,
+			a.PhonePrefix,
+			a.Gstin,
+			a.CreatedFrom,
+			a.CreatedTo,
+			a.ConvertedFrom,
+			a.ConvertedTo,
+			a.LastContactedFrom,
+			a.LastContactedTo,
+			a.FollowUpFrom,
+			a.FollowUpTo,
+			a.NoFollowUp,
+			a.HasPhone,
+			a.HasGstFlag,
+			a.HasDrugLicenceFlag,
+			a.OwnerRestricted,
+			a.OwnerMembers,
+			a.OwnerPool,
+			a.Missing,
+			a.TenantID,
+			a.Walk,
+			a.WalkMember,
+			a.WalkCity,
+			a.WalkStage,
+			a.HasResidual,
+			a.PageSize,
+		}
+		batch.Queue(walkCrmLeadsByLastContactedNullsDescBatch, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &WalkCrmLeadsByLastContactedNullsDescBatchBatchResults{br, len(arg), false}
+}
+
+func (b *WalkCrmLeadsByLastContactedNullsDescBatchBatchResults) Query(f func(int, []WalkCrmLeadsByLastContactedNullsDescBatchRow, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		var items []WalkCrmLeadsByLastContactedNullsDescBatchRow
+		if b.closed {
+			if f != nil {
+				f(t, items, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		err := func() error {
+			rows, err := b.br.Query()
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var i WalkCrmLeadsByLastContactedNullsDescBatchRow
+				if err := rows.Scan(
+					&i.ID,
+					&i.CreatedAt,
+					&i.LastContactedAt,
+					&i.NextFollowUpAt,
+					&i.ContactNameKey,
+					&i.TemperatureRank,
+					&i.Stage,
+					&i.Temperature,
+					&i.SourcePurchaseID,
+					&i.ImportID,
+					&i.CityKey,
+					&i.District,
+					&i.StateCode,
+					&i.Pincode,
+					&i.BusinessType,
+					&i.MedicineSystem,
+					&i.ProductRanges,
+					&i.DosageForms,
+					&i.PhoneKey,
+					&i.PhoneE164,
+					&i.GstinKey,
+					&i.ConvertedAt,
+					&i.HasGst,
+					&i.HasDrugLicence,
+					&i.AssigneeMembershipID,
+					&i.AddressLine1,
+					&i.Matched,
+					&i.IsLast,
+					&i.Scanned,
+					&i.N,
+				); err != nil {
+					return err
+				}
+				items = append(items, i)
+			}
+			return rows.Err()
+		}()
+		if f != nil {
+			f(t, items, err)
+		}
+	}
+}
+
+func (b *WalkCrmLeadsByLastContactedNullsDescBatchBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
+const walkCrmLeadsByNameAscBatch = `-- name: WalkCrmLeadsByNameAscBatch :batchmany
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::text AS contact_name_key, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($4::text[] IS NULL OR stage = ANY($4::text[]))
+            AND ($5::text[] IS NULL OR temperature = ANY($5::text[]))
+            AND (NOT $6::bool
+        OR ($7::bool AND source_purchase_id IS NOT NULL)
+        OR ($8::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($9::bool AND import_id IS NOT NULL))
+            AND ($10::text[] IS NULL OR city_key = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR district = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR state_code = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR pincode = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR business_type = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR medicine_system = ANY($15::text[]))
+            AND ($16::text[] IS NULL OR product_ranges @> $16::text[])
+            AND ($17::text[] IS NULL OR dosage_forms @> $17::text[])
+            AND ($18::text IS NULL OR phone_key = $18::text)
+            AND ($19::text IS NULL
+        OR (phone_key >= $19::text AND phone_key < $19::text || chr(1114111)))
+            AND ($20::text IS NULL OR gstin_key = $20::text)
+            AND ($21::timestamptz IS NULL OR created_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR created_at < $22::timestamptz)
+            AND ($23::timestamptz IS NULL OR converted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR converted_at < $24::timestamptz)
+            AND ($25::timestamptz IS NULL OR last_contacted_at >= $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR last_contacted_at < $26::timestamptz)
+            AND ($27::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $27::timestamptz)
+            AND ($28::timestamptz IS NULL OR next_follow_up_at >= $28::timestamptz)
+  AND  ($29::timestamptz IS NULL OR next_follow_up_at < $29::timestamptz)
+            AND (NOT $30::bool OR next_follow_up_at IS NULL)
+            AND (NOT $31::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $32::bool OR has_gst)
+            AND (NOT $33::bool OR has_drug_licence)
+            AND (NOT $34::bool
+        OR assignee_membership_id = ANY($35::uuid[])
+        OR ($36::bool AND assignee_membership_id IS NULL))
+            AND CASE $37::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $38::uuid
+             AND    ($39::text <> 'assignee' OR assignee_membership_id = $40::uuid)
+             AND    ($39::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($39::text <> 'city' OR city_key = $41::text)
+             AND    ($39::text <> 'stage' OR stage = $42::text)
+             AND    ($43::text IS NULL
+        OR (contact_name_key >= lower($43::text) AND contact_name_key < lower($43::text) || chr(1114111)))
+                 AND    (contact_name_key, id) > (c.contact_name_key, c.id)
+                 ORDER  BY contact_name_key ASC, id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($4::text[] IS NULL OR stage = ANY($4::text[]))
+            AND ($5::text[] IS NULL OR temperature = ANY($5::text[]))
+            AND (NOT $6::bool
+        OR ($7::bool AND source_purchase_id IS NOT NULL)
+        OR ($8::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($9::bool AND import_id IS NOT NULL))
+            AND ($10::text[] IS NULL OR city_key = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR district = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR state_code = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR pincode = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR business_type = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR medicine_system = ANY($15::text[]))
+            AND ($16::text[] IS NULL OR product_ranges @> $16::text[])
+            AND ($17::text[] IS NULL OR dosage_forms @> $17::text[])
+            AND ($18::text IS NULL OR phone_key = $18::text)
+            AND ($19::text IS NULL
+        OR (phone_key >= $19::text AND phone_key < $19::text || chr(1114111)))
+            AND ($20::text IS NULL OR gstin_key = $20::text)
+            AND ($21::timestamptz IS NULL OR created_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR created_at < $22::timestamptz)
+            AND ($23::timestamptz IS NULL OR converted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR converted_at < $24::timestamptz)
+            AND ($25::timestamptz IS NULL OR last_contacted_at >= $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR last_contacted_at < $26::timestamptz)
+            AND ($27::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $27::timestamptz)
+            AND ($28::timestamptz IS NULL OR next_follow_up_at >= $28::timestamptz)
+  AND  ($29::timestamptz IS NULL OR next_follow_up_at < $29::timestamptz)
+            AND (NOT $30::bool OR next_follow_up_at IS NULL)
+            AND (NOT $31::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $32::bool OR has_gst)
+            AND (NOT $33::bool OR has_drug_licence)
+            AND (NOT $34::bool
+        OR assignee_membership_id = ANY($35::uuid[])
+        OR ($36::bool AND assignee_membership_id IS NULL))
+            AND CASE $37::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $38::uuid
+             AND    ($39::text <> 'assignee' OR assignee_membership_id = $40::uuid)
+             AND    ($39::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($39::text <> 'city' OR city_key = $41::text)
+             AND    ($39::text <> 'stage' OR stage = $42::text)
+             AND    ($43::text IS NULL
+        OR (contact_name_key >= lower($43::text) AND contact_name_key < lower($43::text) || chr(1114111)))
+                 AND    (contact_name_key, id) > (w.contact_name_key, w.id)
+                 ORDER  BY contact_name_key ASC, id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $44::boolean THEN $1::int + 1 ELSE $45::int END
+    AND    w.m < $45::int
+)
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.created_at, w.last_contacted_at, w.next_follow_up_at, w.contact_name_key, w.temperature_rank, w.stage, w.temperature, w.source_purchase_id, w.import_id, w.city_key, w.district, w.state_code, w.pincode, w.business_type, w.medicine_system, w.product_ranges, w.dosage_forms, w.phone_key, w.phone_e164, w.gstin_key, w.converted_at, w.has_gst, w.has_drug_licence, w.assignee_membership_id, w.address_line1, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkCrmLeadsByNameAscBatchBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type WalkCrmLeadsByNameAscBatchParams struct {
+	ScanBudget         int32
+	CursorText         string
+	CursorID           pgtype.UUID
+	Stages             []string
+	Temperatures       []string
+	SourceSet          bool
+	WantPurchased      bool
+	WantManual         bool
+	WantImported       bool
+	Cities             []string
+	Districts          []string
+	States             []string
+	Pincodes           []string
+	BusinessTypes      []string
+	MedicineSystems    []string
+	ProductRanges      []string
+	DosageForms        []string
+	PhoneExact         *string
+	PhonePrefix        *string
+	Gstin              *string
+	CreatedFrom        pgtype.Timestamptz
+	CreatedTo          pgtype.Timestamptz
+	ConvertedFrom      pgtype.Timestamptz
+	ConvertedTo        pgtype.Timestamptz
+	LastContactedFrom  pgtype.Timestamptz
+	LastContactedTo    pgtype.Timestamptz
+	NotContactedSince  pgtype.Timestamptz
+	FollowUpFrom       pgtype.Timestamptz
+	FollowUpTo         pgtype.Timestamptz
+	NoFollowUp         bool
+	HasPhone           bool
+	HasGstFlag         bool
+	HasDrugLicenceFlag bool
+	OwnerRestricted    bool
+	OwnerMembers       []pgtype.UUID
+	OwnerPool          bool
+	Missing            string
+	TenantID           pgtype.UUID
+	Walk               string
+	WalkMember         pgtype.UUID
+	WalkCity           *string
+	WalkStage          *string
+	NamePrefix         *string
+	HasResidual        bool
+	PageSize           int32
+}
+
+type WalkCrmLeadsByNameAscBatchRow struct {
+	ID                   pgtype.UUID
+	CreatedAt            pgtype.Timestamptz
+	LastContactedAt      pgtype.Timestamptz
+	NextFollowUpAt       pgtype.Timestamptz
+	ContactNameKey       *string
+	TemperatureRank      *int16
+	Stage                string
+	Temperature          string
+	SourcePurchaseID     pgtype.UUID
+	ImportID             pgtype.UUID
+	CityKey              *string
+	District             string
+	StateCode            *string
+	Pincode              string
+	BusinessType         string
+	MedicineSystem       string
+	ProductRanges        []string
+	DosageForms          []string
+	PhoneKey             *string
+	PhoneE164            *string
+	GstinKey             *string
+	ConvertedAt          pgtype.Timestamptz
+	HasGst               bool
+	HasDrugLicence       bool
+	AssigneeMembershipID pgtype.UUID
+	AddressLine1         *string
+	Matched              bool
+	IsLast               bool
+	Scanned              int64
+	N                    int32
+}
+
+// Sort name:asc.
+func (q *Queries) WalkCrmLeadsByNameAscBatch(ctx context.Context, arg []WalkCrmLeadsByNameAscBatchParams) *WalkCrmLeadsByNameAscBatchBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.ScanBudget,
+			a.CursorText,
+			a.CursorID,
+			a.Stages,
+			a.Temperatures,
+			a.SourceSet,
+			a.WantPurchased,
+			a.WantManual,
+			a.WantImported,
+			a.Cities,
+			a.Districts,
+			a.States,
+			a.Pincodes,
+			a.BusinessTypes,
+			a.MedicineSystems,
+			a.ProductRanges,
+			a.DosageForms,
+			a.PhoneExact,
+			a.PhonePrefix,
+			a.Gstin,
+			a.CreatedFrom,
+			a.CreatedTo,
+			a.ConvertedFrom,
+			a.ConvertedTo,
+			a.LastContactedFrom,
+			a.LastContactedTo,
+			a.NotContactedSince,
+			a.FollowUpFrom,
+			a.FollowUpTo,
+			a.NoFollowUp,
+			a.HasPhone,
+			a.HasGstFlag,
+			a.HasDrugLicenceFlag,
+			a.OwnerRestricted,
+			a.OwnerMembers,
+			a.OwnerPool,
+			a.Missing,
+			a.TenantID,
+			a.Walk,
+			a.WalkMember,
+			a.WalkCity,
+			a.WalkStage,
+			a.NamePrefix,
+			a.HasResidual,
+			a.PageSize,
+		}
+		batch.Queue(walkCrmLeadsByNameAscBatch, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &WalkCrmLeadsByNameAscBatchBatchResults{br, len(arg), false}
+}
+
+func (b *WalkCrmLeadsByNameAscBatchBatchResults) Query(f func(int, []WalkCrmLeadsByNameAscBatchRow, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		var items []WalkCrmLeadsByNameAscBatchRow
+		if b.closed {
+			if f != nil {
+				f(t, items, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		err := func() error {
+			rows, err := b.br.Query()
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var i WalkCrmLeadsByNameAscBatchRow
+				if err := rows.Scan(
+					&i.ID,
+					&i.CreatedAt,
+					&i.LastContactedAt,
+					&i.NextFollowUpAt,
+					&i.ContactNameKey,
+					&i.TemperatureRank,
+					&i.Stage,
+					&i.Temperature,
+					&i.SourcePurchaseID,
+					&i.ImportID,
+					&i.CityKey,
+					&i.District,
+					&i.StateCode,
+					&i.Pincode,
+					&i.BusinessType,
+					&i.MedicineSystem,
+					&i.ProductRanges,
+					&i.DosageForms,
+					&i.PhoneKey,
+					&i.PhoneE164,
+					&i.GstinKey,
+					&i.ConvertedAt,
+					&i.HasGst,
+					&i.HasDrugLicence,
+					&i.AssigneeMembershipID,
+					&i.AddressLine1,
+					&i.Matched,
+					&i.IsLast,
+					&i.Scanned,
+					&i.N,
+				); err != nil {
+					return err
+				}
+				items = append(items, i)
+			}
+			return rows.Err()
+		}()
+		if f != nil {
+			f(t, items, err)
+		}
+	}
+}
+
+func (b *WalkCrmLeadsByNameAscBatchBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
+const walkCrmLeadsByNameDescBatch = `-- name: WalkCrmLeadsByNameDescBatch :batchmany
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::text AS contact_name_key, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($4::text[] IS NULL OR stage = ANY($4::text[]))
+            AND ($5::text[] IS NULL OR temperature = ANY($5::text[]))
+            AND (NOT $6::bool
+        OR ($7::bool AND source_purchase_id IS NOT NULL)
+        OR ($8::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($9::bool AND import_id IS NOT NULL))
+            AND ($10::text[] IS NULL OR city_key = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR district = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR state_code = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR pincode = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR business_type = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR medicine_system = ANY($15::text[]))
+            AND ($16::text[] IS NULL OR product_ranges @> $16::text[])
+            AND ($17::text[] IS NULL OR dosage_forms @> $17::text[])
+            AND ($18::text IS NULL OR phone_key = $18::text)
+            AND ($19::text IS NULL
+        OR (phone_key >= $19::text AND phone_key < $19::text || chr(1114111)))
+            AND ($20::text IS NULL OR gstin_key = $20::text)
+            AND ($21::timestamptz IS NULL OR created_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR created_at < $22::timestamptz)
+            AND ($23::timestamptz IS NULL OR converted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR converted_at < $24::timestamptz)
+            AND ($25::timestamptz IS NULL OR last_contacted_at >= $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR last_contacted_at < $26::timestamptz)
+            AND ($27::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $27::timestamptz)
+            AND ($28::timestamptz IS NULL OR next_follow_up_at >= $28::timestamptz)
+  AND  ($29::timestamptz IS NULL OR next_follow_up_at < $29::timestamptz)
+            AND (NOT $30::bool OR next_follow_up_at IS NULL)
+            AND (NOT $31::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $32::bool OR has_gst)
+            AND (NOT $33::bool OR has_drug_licence)
+            AND (NOT $34::bool
+        OR assignee_membership_id = ANY($35::uuid[])
+        OR ($36::bool AND assignee_membership_id IS NULL))
+            AND CASE $37::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $38::uuid
+             AND    ($39::text <> 'assignee' OR assignee_membership_id = $40::uuid)
+             AND    ($39::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($39::text <> 'city' OR city_key = $41::text)
+             AND    ($39::text <> 'stage' OR stage = $42::text)
+             AND    ($43::text IS NULL
+        OR (contact_name_key >= lower($43::text) AND contact_name_key < lower($43::text) || chr(1114111)))
+                 AND    (contact_name_key, id) < (c.contact_name_key, c.id)
+                 ORDER  BY contact_name_key DESC, id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($4::text[] IS NULL OR stage = ANY($4::text[]))
+            AND ($5::text[] IS NULL OR temperature = ANY($5::text[]))
+            AND (NOT $6::bool
+        OR ($7::bool AND source_purchase_id IS NOT NULL)
+        OR ($8::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($9::bool AND import_id IS NOT NULL))
+            AND ($10::text[] IS NULL OR city_key = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR district = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR state_code = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR pincode = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR business_type = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR medicine_system = ANY($15::text[]))
+            AND ($16::text[] IS NULL OR product_ranges @> $16::text[])
+            AND ($17::text[] IS NULL OR dosage_forms @> $17::text[])
+            AND ($18::text IS NULL OR phone_key = $18::text)
+            AND ($19::text IS NULL
+        OR (phone_key >= $19::text AND phone_key < $19::text || chr(1114111)))
+            AND ($20::text IS NULL OR gstin_key = $20::text)
+            AND ($21::timestamptz IS NULL OR created_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR created_at < $22::timestamptz)
+            AND ($23::timestamptz IS NULL OR converted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR converted_at < $24::timestamptz)
+            AND ($25::timestamptz IS NULL OR last_contacted_at >= $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR last_contacted_at < $26::timestamptz)
+            AND ($27::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $27::timestamptz)
+            AND ($28::timestamptz IS NULL OR next_follow_up_at >= $28::timestamptz)
+  AND  ($29::timestamptz IS NULL OR next_follow_up_at < $29::timestamptz)
+            AND (NOT $30::bool OR next_follow_up_at IS NULL)
+            AND (NOT $31::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $32::bool OR has_gst)
+            AND (NOT $33::bool OR has_drug_licence)
+            AND (NOT $34::bool
+        OR assignee_membership_id = ANY($35::uuid[])
+        OR ($36::bool AND assignee_membership_id IS NULL))
+            AND CASE $37::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $38::uuid
+             AND    ($39::text <> 'assignee' OR assignee_membership_id = $40::uuid)
+             AND    ($39::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($39::text <> 'city' OR city_key = $41::text)
+             AND    ($39::text <> 'stage' OR stage = $42::text)
+             AND    ($43::text IS NULL
+        OR (contact_name_key >= lower($43::text) AND contact_name_key < lower($43::text) || chr(1114111)))
+                 AND    (contact_name_key, id) < (w.contact_name_key, w.id)
+                 ORDER  BY contact_name_key DESC, id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $44::boolean THEN $1::int + 1 ELSE $45::int END
+    AND    w.m < $45::int
+)
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.created_at, w.last_contacted_at, w.next_follow_up_at, w.contact_name_key, w.temperature_rank, w.stage, w.temperature, w.source_purchase_id, w.import_id, w.city_key, w.district, w.state_code, w.pincode, w.business_type, w.medicine_system, w.product_ranges, w.dosage_forms, w.phone_key, w.phone_e164, w.gstin_key, w.converted_at, w.has_gst, w.has_drug_licence, w.assignee_membership_id, w.address_line1, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkCrmLeadsByNameDescBatchBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type WalkCrmLeadsByNameDescBatchParams struct {
+	ScanBudget         int32
+	CursorText         string
+	CursorID           pgtype.UUID
+	Stages             []string
+	Temperatures       []string
+	SourceSet          bool
+	WantPurchased      bool
+	WantManual         bool
+	WantImported       bool
+	Cities             []string
+	Districts          []string
+	States             []string
+	Pincodes           []string
+	BusinessTypes      []string
+	MedicineSystems    []string
+	ProductRanges      []string
+	DosageForms        []string
+	PhoneExact         *string
+	PhonePrefix        *string
+	Gstin              *string
+	CreatedFrom        pgtype.Timestamptz
+	CreatedTo          pgtype.Timestamptz
+	ConvertedFrom      pgtype.Timestamptz
+	ConvertedTo        pgtype.Timestamptz
+	LastContactedFrom  pgtype.Timestamptz
+	LastContactedTo    pgtype.Timestamptz
+	NotContactedSince  pgtype.Timestamptz
+	FollowUpFrom       pgtype.Timestamptz
+	FollowUpTo         pgtype.Timestamptz
+	NoFollowUp         bool
+	HasPhone           bool
+	HasGstFlag         bool
+	HasDrugLicenceFlag bool
+	OwnerRestricted    bool
+	OwnerMembers       []pgtype.UUID
+	OwnerPool          bool
+	Missing            string
+	TenantID           pgtype.UUID
+	Walk               string
+	WalkMember         pgtype.UUID
+	WalkCity           *string
+	WalkStage          *string
+	NamePrefix         *string
+	HasResidual        bool
+	PageSize           int32
+}
+
+type WalkCrmLeadsByNameDescBatchRow struct {
+	ID                   pgtype.UUID
+	CreatedAt            pgtype.Timestamptz
+	LastContactedAt      pgtype.Timestamptz
+	NextFollowUpAt       pgtype.Timestamptz
+	ContactNameKey       *string
+	TemperatureRank      *int16
+	Stage                string
+	Temperature          string
+	SourcePurchaseID     pgtype.UUID
+	ImportID             pgtype.UUID
+	CityKey              *string
+	District             string
+	StateCode            *string
+	Pincode              string
+	BusinessType         string
+	MedicineSystem       string
+	ProductRanges        []string
+	DosageForms          []string
+	PhoneKey             *string
+	PhoneE164            *string
+	GstinKey             *string
+	ConvertedAt          pgtype.Timestamptz
+	HasGst               bool
+	HasDrugLicence       bool
+	AssigneeMembershipID pgtype.UUID
+	AddressLine1         *string
+	Matched              bool
+	IsLast               bool
+	Scanned              int64
+	N                    int32
+}
+
+// Sort name:desc.
+func (q *Queries) WalkCrmLeadsByNameDescBatch(ctx context.Context, arg []WalkCrmLeadsByNameDescBatchParams) *WalkCrmLeadsByNameDescBatchBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.ScanBudget,
+			a.CursorText,
+			a.CursorID,
+			a.Stages,
+			a.Temperatures,
+			a.SourceSet,
+			a.WantPurchased,
+			a.WantManual,
+			a.WantImported,
+			a.Cities,
+			a.Districts,
+			a.States,
+			a.Pincodes,
+			a.BusinessTypes,
+			a.MedicineSystems,
+			a.ProductRanges,
+			a.DosageForms,
+			a.PhoneExact,
+			a.PhonePrefix,
+			a.Gstin,
+			a.CreatedFrom,
+			a.CreatedTo,
+			a.ConvertedFrom,
+			a.ConvertedTo,
+			a.LastContactedFrom,
+			a.LastContactedTo,
+			a.NotContactedSince,
+			a.FollowUpFrom,
+			a.FollowUpTo,
+			a.NoFollowUp,
+			a.HasPhone,
+			a.HasGstFlag,
+			a.HasDrugLicenceFlag,
+			a.OwnerRestricted,
+			a.OwnerMembers,
+			a.OwnerPool,
+			a.Missing,
+			a.TenantID,
+			a.Walk,
+			a.WalkMember,
+			a.WalkCity,
+			a.WalkStage,
+			a.NamePrefix,
+			a.HasResidual,
+			a.PageSize,
+		}
+		batch.Queue(walkCrmLeadsByNameDescBatch, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &WalkCrmLeadsByNameDescBatchBatchResults{br, len(arg), false}
+}
+
+func (b *WalkCrmLeadsByNameDescBatchBatchResults) Query(f func(int, []WalkCrmLeadsByNameDescBatchRow, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		var items []WalkCrmLeadsByNameDescBatchRow
+		if b.closed {
+			if f != nil {
+				f(t, items, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		err := func() error {
+			rows, err := b.br.Query()
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var i WalkCrmLeadsByNameDescBatchRow
+				if err := rows.Scan(
+					&i.ID,
+					&i.CreatedAt,
+					&i.LastContactedAt,
+					&i.NextFollowUpAt,
+					&i.ContactNameKey,
+					&i.TemperatureRank,
+					&i.Stage,
+					&i.Temperature,
+					&i.SourcePurchaseID,
+					&i.ImportID,
+					&i.CityKey,
+					&i.District,
+					&i.StateCode,
+					&i.Pincode,
+					&i.BusinessType,
+					&i.MedicineSystem,
+					&i.ProductRanges,
+					&i.DosageForms,
+					&i.PhoneKey,
+					&i.PhoneE164,
+					&i.GstinKey,
+					&i.ConvertedAt,
+					&i.HasGst,
+					&i.HasDrugLicence,
+					&i.AssigneeMembershipID,
+					&i.AddressLine1,
+					&i.Matched,
+					&i.IsLast,
+					&i.Scanned,
+					&i.N,
+				); err != nil {
+					return err
+				}
+				items = append(items, i)
+			}
+			return rows.Err()
+		}()
+		if f != nil {
+			f(t, items, err)
+		}
+	}
+}
+
+func (b *WalkCrmLeadsByNameDescBatchBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
+const walkCrmLeadsByNextFollowUpAscBatch = `-- name: WalkCrmLeadsByNextFollowUpAscBatch :batchmany
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::timestamptz AS next_follow_up_at, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($4::text[] IS NULL OR stage = ANY($4::text[]))
+            AND ($5::text[] IS NULL OR temperature = ANY($5::text[]))
+            AND (NOT $6::bool
+        OR ($7::bool AND source_purchase_id IS NOT NULL)
+        OR ($8::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($9::bool AND import_id IS NOT NULL))
+            AND ($10::text[] IS NULL OR city_key = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR district = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR state_code = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR pincode = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR business_type = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR medicine_system = ANY($15::text[]))
+            AND ($16::text[] IS NULL OR product_ranges @> $16::text[])
+            AND ($17::text[] IS NULL OR dosage_forms @> $17::text[])
+            AND ($18::text IS NULL
+        OR (contact_name_key >= lower($18::text) AND contact_name_key < lower($18::text) || chr(1114111)))
+            AND ($19::text IS NULL OR phone_key = $19::text)
+            AND ($20::text IS NULL
+        OR (phone_key >= $20::text AND phone_key < $20::text || chr(1114111)))
+            AND ($21::text IS NULL OR gstin_key = $21::text)
+            AND ($22::timestamptz IS NULL OR created_at >= $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR created_at < $23::timestamptz)
+            AND ($24::timestamptz IS NULL OR converted_at >= $24::timestamptz)
+  AND  ($25::timestamptz IS NULL OR converted_at < $25::timestamptz)
+            AND ($26::timestamptz IS NULL OR last_contacted_at >= $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR last_contacted_at < $27::timestamptz)
+            AND ($28::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $28::timestamptz)
+            AND (NOT $29::bool OR next_follow_up_at IS NULL)
+            AND (NOT $30::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $31::bool OR has_gst)
+            AND (NOT $32::bool OR has_drug_licence)
+            AND (NOT $33::bool
+        OR assignee_membership_id = ANY($34::uuid[])
+        OR ($35::bool AND assignee_membership_id IS NULL))
+            AND CASE $36::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $37::uuid
+             AND    ($38::text <> 'assignee' OR assignee_membership_id = $39::uuid)
+             AND    ($38::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($38::text <> 'city' OR city_key = $40::text)
+             AND    ($38::text <> 'stage' OR stage = $41::text) AND next_follow_up_at IS NOT NULL
+             AND    ($42::timestamptz IS NULL OR next_follow_up_at >= $42::timestamptz)
+  AND  ($43::timestamptz IS NULL OR next_follow_up_at < $43::timestamptz)
+                 AND    (next_follow_up_at, id) > (c.next_follow_up_at, c.id)
+                 ORDER  BY next_follow_up_at ASC, id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($4::text[] IS NULL OR stage = ANY($4::text[]))
+            AND ($5::text[] IS NULL OR temperature = ANY($5::text[]))
+            AND (NOT $6::bool
+        OR ($7::bool AND source_purchase_id IS NOT NULL)
+        OR ($8::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($9::bool AND import_id IS NOT NULL))
+            AND ($10::text[] IS NULL OR city_key = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR district = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR state_code = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR pincode = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR business_type = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR medicine_system = ANY($15::text[]))
+            AND ($16::text[] IS NULL OR product_ranges @> $16::text[])
+            AND ($17::text[] IS NULL OR dosage_forms @> $17::text[])
+            AND ($18::text IS NULL
+        OR (contact_name_key >= lower($18::text) AND contact_name_key < lower($18::text) || chr(1114111)))
+            AND ($19::text IS NULL OR phone_key = $19::text)
+            AND ($20::text IS NULL
+        OR (phone_key >= $20::text AND phone_key < $20::text || chr(1114111)))
+            AND ($21::text IS NULL OR gstin_key = $21::text)
+            AND ($22::timestamptz IS NULL OR created_at >= $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR created_at < $23::timestamptz)
+            AND ($24::timestamptz IS NULL OR converted_at >= $24::timestamptz)
+  AND  ($25::timestamptz IS NULL OR converted_at < $25::timestamptz)
+            AND ($26::timestamptz IS NULL OR last_contacted_at >= $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR last_contacted_at < $27::timestamptz)
+            AND ($28::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $28::timestamptz)
+            AND (NOT $29::bool OR next_follow_up_at IS NULL)
+            AND (NOT $30::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $31::bool OR has_gst)
+            AND (NOT $32::bool OR has_drug_licence)
+            AND (NOT $33::bool
+        OR assignee_membership_id = ANY($34::uuid[])
+        OR ($35::bool AND assignee_membership_id IS NULL))
+            AND CASE $36::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $37::uuid
+             AND    ($38::text <> 'assignee' OR assignee_membership_id = $39::uuid)
+             AND    ($38::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($38::text <> 'city' OR city_key = $40::text)
+             AND    ($38::text <> 'stage' OR stage = $41::text) AND next_follow_up_at IS NOT NULL
+             AND    ($42::timestamptz IS NULL OR next_follow_up_at >= $42::timestamptz)
+  AND  ($43::timestamptz IS NULL OR next_follow_up_at < $43::timestamptz)
+                 AND    (next_follow_up_at, id) > (w.next_follow_up_at, w.id)
+                 ORDER  BY next_follow_up_at ASC, id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $44::boolean THEN $1::int + 1 ELSE $45::int END
+    AND    w.m < $45::int
+)
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.created_at, w.last_contacted_at, w.next_follow_up_at, w.contact_name_key, w.temperature_rank, w.stage, w.temperature, w.source_purchase_id, w.import_id, w.city_key, w.district, w.state_code, w.pincode, w.business_type, w.medicine_system, w.product_ranges, w.dosage_forms, w.phone_key, w.phone_e164, w.gstin_key, w.converted_at, w.has_gst, w.has_drug_licence, w.assignee_membership_id, w.address_line1, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkCrmLeadsByNextFollowUpAscBatchBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type WalkCrmLeadsByNextFollowUpAscBatchParams struct {
+	ScanBudget         int32
+	CursorTime         pgtype.Timestamptz
+	CursorID           pgtype.UUID
+	Stages             []string
+	Temperatures       []string
+	SourceSet          bool
+	WantPurchased      bool
+	WantManual         bool
+	WantImported       bool
+	Cities             []string
+	Districts          []string
+	States             []string
+	Pincodes           []string
+	BusinessTypes      []string
+	MedicineSystems    []string
+	ProductRanges      []string
+	DosageForms        []string
+	NamePrefix         *string
+	PhoneExact         *string
+	PhonePrefix        *string
+	Gstin              *string
+	CreatedFrom        pgtype.Timestamptz
+	CreatedTo          pgtype.Timestamptz
+	ConvertedFrom      pgtype.Timestamptz
+	ConvertedTo        pgtype.Timestamptz
+	LastContactedFrom  pgtype.Timestamptz
+	LastContactedTo    pgtype.Timestamptz
+	NotContactedSince  pgtype.Timestamptz
+	NoFollowUp         bool
+	HasPhone           bool
+	HasGstFlag         bool
+	HasDrugLicenceFlag bool
+	OwnerRestricted    bool
+	OwnerMembers       []pgtype.UUID
+	OwnerPool          bool
+	Missing            string
+	TenantID           pgtype.UUID
+	Walk               string
+	WalkMember         pgtype.UUID
+	WalkCity           *string
+	WalkStage          *string
+	FollowUpFrom       pgtype.Timestamptz
+	FollowUpTo         pgtype.Timestamptz
+	HasResidual        bool
+	PageSize           int32
+}
+
+type WalkCrmLeadsByNextFollowUpAscBatchRow struct {
+	ID                   pgtype.UUID
+	CreatedAt            pgtype.Timestamptz
+	LastContactedAt      pgtype.Timestamptz
+	NextFollowUpAt       pgtype.Timestamptz
+	ContactNameKey       *string
+	TemperatureRank      *int16
+	Stage                string
+	Temperature          string
+	SourcePurchaseID     pgtype.UUID
+	ImportID             pgtype.UUID
+	CityKey              *string
+	District             string
+	StateCode            *string
+	Pincode              string
+	BusinessType         string
+	MedicineSystem       string
+	ProductRanges        []string
+	DosageForms          []string
+	PhoneKey             *string
+	PhoneE164            *string
+	GstinKey             *string
+	ConvertedAt          pgtype.Timestamptz
+	HasGst               bool
+	HasDrugLicence       bool
+	AssigneeMembershipID pgtype.UUID
+	AddressLine1         *string
+	Matched              bool
+	IsLast               bool
+	Scanned              int64
+	N                    int32
+}
+
+// Sort next_follow_up:asc, the leads with a follow-up.
+func (q *Queries) WalkCrmLeadsByNextFollowUpAscBatch(ctx context.Context, arg []WalkCrmLeadsByNextFollowUpAscBatchParams) *WalkCrmLeadsByNextFollowUpAscBatchBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.ScanBudget,
+			a.CursorTime,
+			a.CursorID,
+			a.Stages,
+			a.Temperatures,
+			a.SourceSet,
+			a.WantPurchased,
+			a.WantManual,
+			a.WantImported,
+			a.Cities,
+			a.Districts,
+			a.States,
+			a.Pincodes,
+			a.BusinessTypes,
+			a.MedicineSystems,
+			a.ProductRanges,
+			a.DosageForms,
+			a.NamePrefix,
+			a.PhoneExact,
+			a.PhonePrefix,
+			a.Gstin,
+			a.CreatedFrom,
+			a.CreatedTo,
+			a.ConvertedFrom,
+			a.ConvertedTo,
+			a.LastContactedFrom,
+			a.LastContactedTo,
+			a.NotContactedSince,
+			a.NoFollowUp,
+			a.HasPhone,
+			a.HasGstFlag,
+			a.HasDrugLicenceFlag,
+			a.OwnerRestricted,
+			a.OwnerMembers,
+			a.OwnerPool,
+			a.Missing,
+			a.TenantID,
+			a.Walk,
+			a.WalkMember,
+			a.WalkCity,
+			a.WalkStage,
+			a.FollowUpFrom,
+			a.FollowUpTo,
+			a.HasResidual,
+			a.PageSize,
+		}
+		batch.Queue(walkCrmLeadsByNextFollowUpAscBatch, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &WalkCrmLeadsByNextFollowUpAscBatchBatchResults{br, len(arg), false}
+}
+
+func (b *WalkCrmLeadsByNextFollowUpAscBatchBatchResults) Query(f func(int, []WalkCrmLeadsByNextFollowUpAscBatchRow, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		var items []WalkCrmLeadsByNextFollowUpAscBatchRow
+		if b.closed {
+			if f != nil {
+				f(t, items, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		err := func() error {
+			rows, err := b.br.Query()
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var i WalkCrmLeadsByNextFollowUpAscBatchRow
+				if err := rows.Scan(
+					&i.ID,
+					&i.CreatedAt,
+					&i.LastContactedAt,
+					&i.NextFollowUpAt,
+					&i.ContactNameKey,
+					&i.TemperatureRank,
+					&i.Stage,
+					&i.Temperature,
+					&i.SourcePurchaseID,
+					&i.ImportID,
+					&i.CityKey,
+					&i.District,
+					&i.StateCode,
+					&i.Pincode,
+					&i.BusinessType,
+					&i.MedicineSystem,
+					&i.ProductRanges,
+					&i.DosageForms,
+					&i.PhoneKey,
+					&i.PhoneE164,
+					&i.GstinKey,
+					&i.ConvertedAt,
+					&i.HasGst,
+					&i.HasDrugLicence,
+					&i.AssigneeMembershipID,
+					&i.AddressLine1,
+					&i.Matched,
+					&i.IsLast,
+					&i.Scanned,
+					&i.N,
+				); err != nil {
+					return err
+				}
+				items = append(items, i)
+			}
+			return rows.Err()
+		}()
+		if f != nil {
+			f(t, items, err)
+		}
+	}
+}
+
+func (b *WalkCrmLeadsByNextFollowUpAscBatchBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
+const walkCrmLeadsByNextFollowUpNullsAscBatch = `-- name: WalkCrmLeadsByNextFollowUpNullsAscBatch :batchmany
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($3::text[] IS NULL OR stage = ANY($3::text[]))
+            AND ($4::text[] IS NULL OR temperature = ANY($4::text[]))
+            AND (NOT $5::bool
+        OR ($6::bool AND source_purchase_id IS NOT NULL)
+        OR ($7::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($8::bool AND import_id IS NOT NULL))
+            AND ($9::text[] IS NULL OR city_key = ANY($9::text[]))
+            AND ($10::text[] IS NULL OR district = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR state_code = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR pincode = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR business_type = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR medicine_system = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR product_ranges @> $15::text[])
+            AND ($16::text[] IS NULL OR dosage_forms @> $16::text[])
+            AND ($17::text IS NULL
+        OR (contact_name_key >= lower($17::text) AND contact_name_key < lower($17::text) || chr(1114111)))
+            AND ($18::text IS NULL OR phone_key = $18::text)
+            AND ($19::text IS NULL
+        OR (phone_key >= $19::text AND phone_key < $19::text || chr(1114111)))
+            AND ($20::text IS NULL OR gstin_key = $20::text)
+            AND ($21::timestamptz IS NULL OR created_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR created_at < $22::timestamptz)
+            AND ($23::timestamptz IS NULL OR converted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR converted_at < $24::timestamptz)
+            AND ($25::timestamptz IS NULL OR last_contacted_at >= $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR last_contacted_at < $26::timestamptz)
+            AND ($27::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $27::timestamptz)
+            AND ($28::timestamptz IS NULL OR next_follow_up_at >= $28::timestamptz)
+  AND  ($29::timestamptz IS NULL OR next_follow_up_at < $29::timestamptz)
+            AND (NOT $30::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $31::bool OR has_gst)
+            AND (NOT $32::bool OR has_drug_licence)
+            AND (NOT $33::bool
+        OR assignee_membership_id = ANY($34::uuid[])
+        OR ($35::bool AND assignee_membership_id IS NULL))
+            AND CASE $36::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $37::uuid
+             AND    ($38::text <> 'assignee' OR assignee_membership_id = $39::uuid)
+             AND    ($38::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($38::text <> 'city' OR city_key = $40::text)
+             AND    ($38::text <> 'stage' OR stage = $41::text) AND next_follow_up_at IS NULL
+                 AND    (id) > (c.id)
+                 ORDER  BY id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($3::text[] IS NULL OR stage = ANY($3::text[]))
+            AND ($4::text[] IS NULL OR temperature = ANY($4::text[]))
+            AND (NOT $5::bool
+        OR ($6::bool AND source_purchase_id IS NOT NULL)
+        OR ($7::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($8::bool AND import_id IS NOT NULL))
+            AND ($9::text[] IS NULL OR city_key = ANY($9::text[]))
+            AND ($10::text[] IS NULL OR district = ANY($10::text[]))
+            AND ($11::text[] IS NULL OR state_code = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR pincode = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR business_type = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR medicine_system = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR product_ranges @> $15::text[])
+            AND ($16::text[] IS NULL OR dosage_forms @> $16::text[])
+            AND ($17::text IS NULL
+        OR (contact_name_key >= lower($17::text) AND contact_name_key < lower($17::text) || chr(1114111)))
+            AND ($18::text IS NULL OR phone_key = $18::text)
+            AND ($19::text IS NULL
+        OR (phone_key >= $19::text AND phone_key < $19::text || chr(1114111)))
+            AND ($20::text IS NULL OR gstin_key = $20::text)
+            AND ($21::timestamptz IS NULL OR created_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR created_at < $22::timestamptz)
+            AND ($23::timestamptz IS NULL OR converted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR converted_at < $24::timestamptz)
+            AND ($25::timestamptz IS NULL OR last_contacted_at >= $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR last_contacted_at < $26::timestamptz)
+            AND ($27::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $27::timestamptz)
+            AND ($28::timestamptz IS NULL OR next_follow_up_at >= $28::timestamptz)
+  AND  ($29::timestamptz IS NULL OR next_follow_up_at < $29::timestamptz)
+            AND (NOT $30::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $31::bool OR has_gst)
+            AND (NOT $32::bool OR has_drug_licence)
+            AND (NOT $33::bool
+        OR assignee_membership_id = ANY($34::uuid[])
+        OR ($35::bool AND assignee_membership_id IS NULL))
+            AND CASE $36::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $37::uuid
+             AND    ($38::text <> 'assignee' OR assignee_membership_id = $39::uuid)
+             AND    ($38::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($38::text <> 'city' OR city_key = $40::text)
+             AND    ($38::text <> 'stage' OR stage = $41::text) AND next_follow_up_at IS NULL
+                 AND    (id) > (w.id)
+                 ORDER  BY id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $42::boolean THEN $1::int + 1 ELSE $43::int END
+    AND    w.m < $43::int
+)
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.created_at, w.last_contacted_at, w.next_follow_up_at, w.contact_name_key, w.temperature_rank, w.stage, w.temperature, w.source_purchase_id, w.import_id, w.city_key, w.district, w.state_code, w.pincode, w.business_type, w.medicine_system, w.product_ranges, w.dosage_forms, w.phone_key, w.phone_e164, w.gstin_key, w.converted_at, w.has_gst, w.has_drug_licence, w.assignee_membership_id, w.address_line1, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkCrmLeadsByNextFollowUpNullsAscBatchBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type WalkCrmLeadsByNextFollowUpNullsAscBatchParams struct {
+	ScanBudget         int32
+	CursorID           pgtype.UUID
+	Stages             []string
+	Temperatures       []string
+	SourceSet          bool
+	WantPurchased      bool
+	WantManual         bool
+	WantImported       bool
+	Cities             []string
+	Districts          []string
+	States             []string
+	Pincodes           []string
+	BusinessTypes      []string
+	MedicineSystems    []string
+	ProductRanges      []string
+	DosageForms        []string
+	NamePrefix         *string
+	PhoneExact         *string
+	PhonePrefix        *string
+	Gstin              *string
+	CreatedFrom        pgtype.Timestamptz
+	CreatedTo          pgtype.Timestamptz
+	ConvertedFrom      pgtype.Timestamptz
+	ConvertedTo        pgtype.Timestamptz
+	LastContactedFrom  pgtype.Timestamptz
+	LastContactedTo    pgtype.Timestamptz
+	NotContactedSince  pgtype.Timestamptz
+	FollowUpFrom       pgtype.Timestamptz
+	FollowUpTo         pgtype.Timestamptz
+	HasPhone           bool
+	HasGstFlag         bool
+	HasDrugLicenceFlag bool
+	OwnerRestricted    bool
+	OwnerMembers       []pgtype.UUID
+	OwnerPool          bool
+	Missing            string
+	TenantID           pgtype.UUID
+	Walk               string
+	WalkMember         pgtype.UUID
+	WalkCity           *string
+	WalkStage          *string
+	HasResidual        bool
+	PageSize           int32
+}
+
+type WalkCrmLeadsByNextFollowUpNullsAscBatchRow struct {
+	ID                   pgtype.UUID
+	CreatedAt            pgtype.Timestamptz
+	LastContactedAt      pgtype.Timestamptz
+	NextFollowUpAt       pgtype.Timestamptz
+	ContactNameKey       *string
+	TemperatureRank      *int16
+	Stage                string
+	Temperature          string
+	SourcePurchaseID     pgtype.UUID
+	ImportID             pgtype.UUID
+	CityKey              *string
+	District             string
+	StateCode            *string
+	Pincode              string
+	BusinessType         string
+	MedicineSystem       string
+	ProductRanges        []string
+	DosageForms          []string
+	PhoneKey             *string
+	PhoneE164            *string
+	GstinKey             *string
+	ConvertedAt          pgtype.Timestamptz
+	HasGst               bool
+	HasDrugLicence       bool
+	AssigneeMembershipID pgtype.UUID
+	AddressLine1         *string
+	Matched              bool
+	IsLast               bool
+	Scanned              int64
+	N                    int32
+}
+
+// The null segment of NextFollowUpAsc: the leads with no next_follow_up_at, by the rest of the key; the cursor's null flag says the walk is here.
+func (q *Queries) WalkCrmLeadsByNextFollowUpNullsAscBatch(ctx context.Context, arg []WalkCrmLeadsByNextFollowUpNullsAscBatchParams) *WalkCrmLeadsByNextFollowUpNullsAscBatchBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.ScanBudget,
+			a.CursorID,
+			a.Stages,
+			a.Temperatures,
+			a.SourceSet,
+			a.WantPurchased,
+			a.WantManual,
+			a.WantImported,
+			a.Cities,
+			a.Districts,
+			a.States,
+			a.Pincodes,
+			a.BusinessTypes,
+			a.MedicineSystems,
+			a.ProductRanges,
+			a.DosageForms,
+			a.NamePrefix,
+			a.PhoneExact,
+			a.PhonePrefix,
+			a.Gstin,
+			a.CreatedFrom,
+			a.CreatedTo,
+			a.ConvertedFrom,
+			a.ConvertedTo,
+			a.LastContactedFrom,
+			a.LastContactedTo,
+			a.NotContactedSince,
+			a.FollowUpFrom,
+			a.FollowUpTo,
+			a.HasPhone,
+			a.HasGstFlag,
+			a.HasDrugLicenceFlag,
+			a.OwnerRestricted,
+			a.OwnerMembers,
+			a.OwnerPool,
+			a.Missing,
+			a.TenantID,
+			a.Walk,
+			a.WalkMember,
+			a.WalkCity,
+			a.WalkStage,
+			a.HasResidual,
+			a.PageSize,
+		}
+		batch.Queue(walkCrmLeadsByNextFollowUpNullsAscBatch, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &WalkCrmLeadsByNextFollowUpNullsAscBatchBatchResults{br, len(arg), false}
+}
+
+func (b *WalkCrmLeadsByNextFollowUpNullsAscBatchBatchResults) Query(f func(int, []WalkCrmLeadsByNextFollowUpNullsAscBatchRow, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		var items []WalkCrmLeadsByNextFollowUpNullsAscBatchRow
+		if b.closed {
+			if f != nil {
+				f(t, items, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		err := func() error {
+			rows, err := b.br.Query()
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var i WalkCrmLeadsByNextFollowUpNullsAscBatchRow
+				if err := rows.Scan(
+					&i.ID,
+					&i.CreatedAt,
+					&i.LastContactedAt,
+					&i.NextFollowUpAt,
+					&i.ContactNameKey,
+					&i.TemperatureRank,
+					&i.Stage,
+					&i.Temperature,
+					&i.SourcePurchaseID,
+					&i.ImportID,
+					&i.CityKey,
+					&i.District,
+					&i.StateCode,
+					&i.Pincode,
+					&i.BusinessType,
+					&i.MedicineSystem,
+					&i.ProductRanges,
+					&i.DosageForms,
+					&i.PhoneKey,
+					&i.PhoneE164,
+					&i.GstinKey,
+					&i.ConvertedAt,
+					&i.HasGst,
+					&i.HasDrugLicence,
+					&i.AssigneeMembershipID,
+					&i.AddressLine1,
+					&i.Matched,
+					&i.IsLast,
+					&i.Scanned,
+					&i.N,
+				); err != nil {
+					return err
+				}
+				items = append(items, i)
+			}
+			return rows.Err()
+		}()
+		if f != nil {
+			f(t, items, err)
+		}
+	}
+}
+
+func (b *WalkCrmLeadsByNextFollowUpNullsAscBatchBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
+const walkCrmLeadsByTemperatureDescBatch = `-- name: WalkCrmLeadsByTemperatureDescBatch :batchmany
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::bigint AS temperature_rank, $3::timestamptz AS created_at, $4::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($5::text[] IS NULL OR stage = ANY($5::text[]))
+            AND ($6::text[] IS NULL OR temperature = ANY($6::text[]))
+            AND (NOT $7::bool
+        OR ($8::bool AND source_purchase_id IS NOT NULL)
+        OR ($9::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($10::bool AND import_id IS NOT NULL))
+            AND ($11::text[] IS NULL OR city_key = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR district = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR state_code = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR pincode = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR business_type = ANY($15::text[]))
+            AND ($16::text[] IS NULL OR medicine_system = ANY($16::text[]))
+            AND ($17::text[] IS NULL OR product_ranges @> $17::text[])
+            AND ($18::text[] IS NULL OR dosage_forms @> $18::text[])
+            AND ($19::text IS NULL
+        OR (contact_name_key >= lower($19::text) AND contact_name_key < lower($19::text) || chr(1114111)))
+            AND ($20::text IS NULL OR phone_key = $20::text)
+            AND ($21::text IS NULL
+        OR (phone_key >= $21::text AND phone_key < $21::text || chr(1114111)))
+            AND ($22::text IS NULL OR gstin_key = $22::text)
+            AND ($23::timestamptz IS NULL OR created_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR created_at < $24::timestamptz)
+            AND ($25::timestamptz IS NULL OR converted_at >= $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR converted_at < $26::timestamptz)
+            AND ($27::timestamptz IS NULL OR last_contacted_at >= $27::timestamptz)
+  AND  ($28::timestamptz IS NULL OR last_contacted_at < $28::timestamptz)
+            AND ($29::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $29::timestamptz)
+            AND ($30::timestamptz IS NULL OR next_follow_up_at >= $30::timestamptz)
+  AND  ($31::timestamptz IS NULL OR next_follow_up_at < $31::timestamptz)
+            AND (NOT $32::bool OR next_follow_up_at IS NULL)
+            AND (NOT $33::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $34::bool OR has_gst)
+            AND (NOT $35::bool OR has_drug_licence)
+            AND (NOT $36::bool
+        OR assignee_membership_id = ANY($37::uuid[])
+        OR ($38::bool AND assignee_membership_id IS NULL))
+            AND CASE $39::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $40::uuid
+             AND    ($41::text <> 'assignee' OR assignee_membership_id = $42::uuid)
+             AND    ($41::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($41::text <> 'city' OR city_key = $43::text)
+             AND    ($41::text <> 'stage' OR stage = $44::text)
+                 AND    (temperature_rank, created_at, id) < (c.temperature_rank, c.created_at, c.id)
+                 ORDER  BY temperature_rank DESC, created_at DESC, id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.last_contacted_at, x.next_follow_up_at, x.contact_name_key, x.temperature_rank, x.stage, x.temperature, x.source_purchase_id, x.import_id, x.city_key, x.district, x.state_code, x.pincode, x.business_type, x.medicine_system, x.product_ranges, x.dosage_forms, x.phone_key, x.phone_e164, x.gstin_key, x.converted_at, x.has_gst, x.has_drug_licence, x.assignee_membership_id, x.address_line1, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.last_contacted_at, s.next_follow_up_at, s.contact_name_key, s.temperature_rank, s.stage, s.temperature, s.source_purchase_id, s.import_id, s.city_key, s.district, s.state_code, s.pincode, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.phone_key, s.phone_e164, s.gstin_key, s.converted_at, s.has_gst, s.has_drug_licence, s.assignee_membership_id, s.address_line1, COALESCE((($5::text[] IS NULL OR stage = ANY($5::text[]))
+            AND ($6::text[] IS NULL OR temperature = ANY($6::text[]))
+            AND (NOT $7::bool
+        OR ($8::bool AND source_purchase_id IS NOT NULL)
+        OR ($9::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($10::bool AND import_id IS NOT NULL))
+            AND ($11::text[] IS NULL OR city_key = ANY($11::text[]))
+            AND ($12::text[] IS NULL OR district = ANY($12::text[]))
+            AND ($13::text[] IS NULL OR state_code = ANY($13::text[]))
+            AND ($14::text[] IS NULL OR pincode = ANY($14::text[]))
+            AND ($15::text[] IS NULL OR business_type = ANY($15::text[]))
+            AND ($16::text[] IS NULL OR medicine_system = ANY($16::text[]))
+            AND ($17::text[] IS NULL OR product_ranges @> $17::text[])
+            AND ($18::text[] IS NULL OR dosage_forms @> $18::text[])
+            AND ($19::text IS NULL
+        OR (contact_name_key >= lower($19::text) AND contact_name_key < lower($19::text) || chr(1114111)))
+            AND ($20::text IS NULL OR phone_key = $20::text)
+            AND ($21::text IS NULL
+        OR (phone_key >= $21::text AND phone_key < $21::text || chr(1114111)))
+            AND ($22::text IS NULL OR gstin_key = $22::text)
+            AND ($23::timestamptz IS NULL OR created_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR created_at < $24::timestamptz)
+            AND ($25::timestamptz IS NULL OR converted_at >= $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR converted_at < $26::timestamptz)
+            AND ($27::timestamptz IS NULL OR last_contacted_at >= $27::timestamptz)
+  AND  ($28::timestamptz IS NULL OR last_contacted_at < $28::timestamptz)
+            AND ($29::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $29::timestamptz)
+            AND ($30::timestamptz IS NULL OR next_follow_up_at >= $30::timestamptz)
+  AND  ($31::timestamptz IS NULL OR next_follow_up_at < $31::timestamptz)
+            AND (NOT $32::bool OR next_follow_up_at IS NULL)
+            AND (NOT $33::bool OR phone_e164 IS NOT NULL)
+            AND (NOT $34::bool OR has_gst)
+            AND (NOT $35::bool OR has_drug_licence)
+            AND (NOT $36::bool
+        OR assignee_membership_id = ANY($37::uuid[])
+        OR ($38::bool AND assignee_membership_id IS NULL))
+            AND CASE $39::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank, stage, temperature, source_purchase_id, import_id, city_key, district, state_code, pincode, business_type, medicine_system, product_ranges, dosage_forms, phone_key, phone_e164, gstin_key, converted_at, has_gst, has_drug_licence, assignee_membership_id, address_line1
+                 FROM   crm.crm_leads
+                 WHERE  tenant_id = $40::uuid
+             AND    ($41::text <> 'assignee' OR assignee_membership_id = $42::uuid)
+             AND    ($41::text <> 'pool' OR assignee_membership_id IS NULL)
+             AND    ($41::text <> 'city' OR city_key = $43::text)
+             AND    ($41::text <> 'stage' OR stage = $44::text)
+                 AND    (temperature_rank, created_at, id) < (w.temperature_rank, w.created_at, w.id)
+                 ORDER  BY temperature_rank DESC, created_at DESC, id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $45::boolean THEN $1::int + 1 ELSE $46::int END
+    AND    w.m < $46::int
+)
+SELECT t.id, t.created_at, t.last_contacted_at, t.next_follow_up_at, t.contact_name_key, t.temperature_rank, t.stage, t.temperature, t.source_purchase_id, t.import_id, t.city_key, t.district, t.state_code, t.pincode, t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms, t.phone_key, t.phone_e164, t.gstin_key, t.converted_at, t.has_gst, t.has_drug_licence, t.assignee_membership_id, t.address_line1,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.created_at, w.last_contacted_at, w.next_follow_up_at, w.contact_name_key, w.temperature_rank, w.stage, w.temperature, w.source_purchase_id, w.import_id, w.city_key, w.district, w.state_code, w.pincode, w.business_type, w.medicine_system, w.product_ranges, w.dosage_forms, w.phone_key, w.phone_e164, w.gstin_key, w.converted_at, w.has_gst, w.has_drug_licence, w.assignee_membership_id, w.address_line1, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkCrmLeadsByTemperatureDescBatchBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type WalkCrmLeadsByTemperatureDescBatchParams struct {
+	ScanBudget         int32
+	CursorNum          int64
+	CursorTime         pgtype.Timestamptz
+	CursorID           pgtype.UUID
+	Stages             []string
+	Temperatures       []string
+	SourceSet          bool
+	WantPurchased      bool
+	WantManual         bool
+	WantImported       bool
+	Cities             []string
+	Districts          []string
+	States             []string
+	Pincodes           []string
+	BusinessTypes      []string
+	MedicineSystems    []string
+	ProductRanges      []string
+	DosageForms        []string
+	NamePrefix         *string
+	PhoneExact         *string
+	PhonePrefix        *string
+	Gstin              *string
+	CreatedFrom        pgtype.Timestamptz
+	CreatedTo          pgtype.Timestamptz
+	ConvertedFrom      pgtype.Timestamptz
+	ConvertedTo        pgtype.Timestamptz
+	LastContactedFrom  pgtype.Timestamptz
+	LastContactedTo    pgtype.Timestamptz
+	NotContactedSince  pgtype.Timestamptz
+	FollowUpFrom       pgtype.Timestamptz
+	FollowUpTo         pgtype.Timestamptz
+	NoFollowUp         bool
+	HasPhone           bool
+	HasGstFlag         bool
+	HasDrugLicenceFlag bool
+	OwnerRestricted    bool
+	OwnerMembers       []pgtype.UUID
+	OwnerPool          bool
+	Missing            string
+	TenantID           pgtype.UUID
+	Walk               string
+	WalkMember         pgtype.UUID
+	WalkCity           *string
+	WalkStage          *string
+	HasResidual        bool
+	PageSize           int32
+}
+
+type WalkCrmLeadsByTemperatureDescBatchRow struct {
+	ID                   pgtype.UUID
+	CreatedAt            pgtype.Timestamptz
+	LastContactedAt      pgtype.Timestamptz
+	NextFollowUpAt       pgtype.Timestamptz
+	ContactNameKey       *string
+	TemperatureRank      *int16
+	Stage                string
+	Temperature          string
+	SourcePurchaseID     pgtype.UUID
+	ImportID             pgtype.UUID
+	CityKey              *string
+	District             string
+	StateCode            *string
+	Pincode              string
+	BusinessType         string
+	MedicineSystem       string
+	ProductRanges        []string
+	DosageForms          []string
+	PhoneKey             *string
+	PhoneE164            *string
+	GstinKey             *string
+	ConvertedAt          pgtype.Timestamptz
+	HasGst               bool
+	HasDrugLicence       bool
+	AssigneeMembershipID pgtype.UUID
+	AddressLine1         *string
+	Matched              bool
+	IsLast               bool
+	Scanned              int64
+	N                    int32
+}
+
+// Sort temperature:desc (hottest first, newest first within a rank).
+func (q *Queries) WalkCrmLeadsByTemperatureDescBatch(ctx context.Context, arg []WalkCrmLeadsByTemperatureDescBatchParams) *WalkCrmLeadsByTemperatureDescBatchBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.ScanBudget,
+			a.CursorNum,
+			a.CursorTime,
+			a.CursorID,
+			a.Stages,
+			a.Temperatures,
+			a.SourceSet,
+			a.WantPurchased,
+			a.WantManual,
+			a.WantImported,
+			a.Cities,
+			a.Districts,
+			a.States,
+			a.Pincodes,
+			a.BusinessTypes,
+			a.MedicineSystems,
+			a.ProductRanges,
+			a.DosageForms,
+			a.NamePrefix,
+			a.PhoneExact,
+			a.PhonePrefix,
+			a.Gstin,
+			a.CreatedFrom,
+			a.CreatedTo,
+			a.ConvertedFrom,
+			a.ConvertedTo,
+			a.LastContactedFrom,
+			a.LastContactedTo,
+			a.NotContactedSince,
+			a.FollowUpFrom,
+			a.FollowUpTo,
+			a.NoFollowUp,
+			a.HasPhone,
+			a.HasGstFlag,
+			a.HasDrugLicenceFlag,
+			a.OwnerRestricted,
+			a.OwnerMembers,
+			a.OwnerPool,
+			a.Missing,
+			a.TenantID,
+			a.Walk,
+			a.WalkMember,
+			a.WalkCity,
+			a.WalkStage,
+			a.HasResidual,
+			a.PageSize,
+		}
+		batch.Queue(walkCrmLeadsByTemperatureDescBatch, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &WalkCrmLeadsByTemperatureDescBatchBatchResults{br, len(arg), false}
+}
+
+func (b *WalkCrmLeadsByTemperatureDescBatchBatchResults) Query(f func(int, []WalkCrmLeadsByTemperatureDescBatchRow, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		var items []WalkCrmLeadsByTemperatureDescBatchRow
+		if b.closed {
+			if f != nil {
+				f(t, items, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		err := func() error {
+			rows, err := b.br.Query()
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var i WalkCrmLeadsByTemperatureDescBatchRow
+				if err := rows.Scan(
+					&i.ID,
+					&i.CreatedAt,
+					&i.LastContactedAt,
+					&i.NextFollowUpAt,
+					&i.ContactNameKey,
+					&i.TemperatureRank,
+					&i.Stage,
+					&i.Temperature,
+					&i.SourcePurchaseID,
+					&i.ImportID,
+					&i.CityKey,
+					&i.District,
+					&i.StateCode,
+					&i.Pincode,
+					&i.BusinessType,
+					&i.MedicineSystem,
+					&i.ProductRanges,
+					&i.DosageForms,
+					&i.PhoneKey,
+					&i.PhoneE164,
+					&i.GstinKey,
+					&i.ConvertedAt,
+					&i.HasGst,
+					&i.HasDrugLicence,
+					&i.AssigneeMembershipID,
+					&i.AddressLine1,
+					&i.Matched,
+					&i.IsLast,
+					&i.Scanned,
+					&i.N,
+				); err != nil {
+					return err
+				}
+				items = append(items, i)
+			}
+			return rows.Err()
+		}()
+		if f != nil {
+			f(t, items, err)
+		}
+	}
+}
+
+func (b *WalkCrmLeadsByTemperatureDescBatchBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
 const walkFollowUpsByDueAscBatch = `-- name: WalkFollowUpsByDueAscBatch :batchmany
 WITH RECURSIVE walk AS (
     SELECT x.id, x.due_at, x.lead_id, x.assigned_to_membership_id, x.responsible_membership_id, x.type, x.state, x.lead_owner_membership_id, x.matched, 1 AS n, x.matched::int AS m

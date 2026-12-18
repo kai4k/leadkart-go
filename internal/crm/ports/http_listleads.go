@@ -297,10 +297,6 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 			}
 		}
 		page, err := a.Queries.ListLeads.Handle(r.Context(), q)
-		if errors.Is(err, crmlead.ErrNameSearchTooBroad) {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeSearchTooBroad, "the name starts too many of your leads: type more of the name")
-			return
-		}
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: list leads", "err", err)
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")

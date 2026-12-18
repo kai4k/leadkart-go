@@ -5553,9 +5553,10 @@ paths:
         pool, manual, missing and handover views offer `created:desc` only (400 `sort_not_offered`
         otherwise). A cursor belongs to the sort that issued it (400 `invalid_cursor` otherwise).
 
-        A `name` search under any sort but `name:asc` and `name:desc` is read through the name index and ordered by the
-        sort: one that starts more than 500 of the caller's own leads (their scope, with every other filter applied) is
-        400 `search_too_broad` (the list query refusal): type more of the name. The name sorts walk the name index in order and have no cap.
+        A `name` search is a walk like every other filter. Under `name:asc` / `name:desc` it walks the name index from the
+        prefix; under any other sort the walk follows that sort's index and the name is a residual, so a page may be short,
+        even empty, with `has_more: true` and a `next_cursor`: keep asking while `has_more` is true (BFF_API_CHANGES 5bb).
+        There is no `search_too_broad` on this list.
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }

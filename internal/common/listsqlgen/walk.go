@@ -79,7 +79,7 @@ func (st WalkStatement) CursorParams() []string {
 	return append(out, "cursor_id")
 }
 
-var paramName = regexp.MustCompile("sqlc\\.n?arg\\(\\s*'?([a-z_]+)'?\\s*\\)")
+var paramName = regexp.MustCompile(`sqlc\.n?arg\(\s*'?([a-z_]+)'?\s*\)`)
 
 // keys answers the statement's ordered columns before the id.
 func (st WalkStatement) keys() []WalkKey {

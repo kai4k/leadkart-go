@@ -116,18 +116,22 @@ func TestPathOfWalks_BothSidesOfEveryBoundary(t *testing.T) {
 		{"2 arms, a residual", 2, true, 51, pagination.WalkBudgeted, 1000/2 - 1},
 		{"2 arms, none", 2, false, 51, pagination.WalkExact, 1000},
 	} {
-		got := pagination.PathOfWalks(tc.arms, tc.residual, tc.limit)
+		got := pagination.PathOfWalks(tc.arms, tc.residual, tc.limit, pagination.ScanBudget)
 		if got != tc.want {
 			t.Errorf("%s: path %v, want %v", tc.name, got, tc.want)
 			continue
 		}
 		if got == pagination.WalkBudgeted && tc.budget != 0 {
-			if b := pagination.WalkBudget(got, tc.arms); b != tc.budget || tc.arms*(b+1) > pagination.ScanBudget {
+			if b := pagination.WalkBudget(got, tc.arms, pagination.ScanBudget); b != tc.budget || tc.arms*(b+1) > pagination.ScanBudget {
 				t.Errorf("%s: budget %d, want %d (k x (budget+1) within %d)", tc.name, b, tc.budget, pagination.ScanBudget)
 			}
 		}
 	}
-	if pagination.WalkBudget(pagination.WalkExact, 50) != pagination.ScanBudget || pagination.WalkBudget(pagination.WalkOne, 1) != pagination.ScanBudget {
-		t.Error("an exact batch and one walk keep the whole budget")
+	if pagination.WalkBudget(pagination.WalkExact, 50, pagination.ScanBudget) != pagination.ScanBudget || pagination.WalkBudget(pagination.WalkOne, 1, 640) != 640 {
+		t.Error("an exact batch and one walk keep the whole budget they are given")
+	}
+	// what an earlier segment left: 4 arms of 51 need 4 x 52 = 208
+	if pagination.PathOfWalks(4, true, 51, 207) != pagination.WalkCompany || pagination.PathOfWalks(4, true, 51, 208) != pagination.WalkBudgeted {
+		t.Error("the boundary of a budgeted batch moves with the budget left")
 	}
 }

@@ -43,6 +43,7 @@ type recordingLeadsRepo struct {
 	last  crmlead.ListFilter
 	sort  listquery.Sort
 	err   error // what ListSorted answers, when set
+	page  pagination.Page[crmlead.Listed]
 }
 
 func (r *recordingLeadsRepo) Add(context.Context, *crmlead.CrmLead) error { panic("unused") }
@@ -72,7 +73,7 @@ func (r *recordingLeadsRepo) ListSorted(_ context.Context, _ tenant.ID, f crmlea
 	defer r.mu.Unlock()
 	r.calls++
 	r.last, r.sort = f, s
-	return pagination.Page[crmlead.Listed]{}, r.err
+	return r.page, r.err
 }
 
 func silentLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -239,15 +240,17 @@ func ownerSet(o crmlead.OwnerFilter) []string {
 	return out
 }
 
-// A name search that starts more of the caller's leads than a read can order is a 400 search_too_broad (type more of the name), the
-// answer of every search of the lists (receipts, payments, follow-ups); never a 500.
-func TestHandleListLeads_NameSearchTooBroadIs400(t *testing.T) {
+// A name search under a sort other than the name sorts is a walk like any other (LIST SCAN BUDGET): a read that spent its budget before the page filled
+// answers 200 with the short, even empty, page it has, has_more true and a cursor to continue from, never a refusal (the 400 search_too_broad a name
+// that started too many leads was answered is gone) and never a 500.
+func TestHandleListLeads_AShortPageIsAnswered200WithItsCursor(t *testing.T) {
 	t.Parallel()
-	repo := &recordingLeadsRepo{err: crmlead.ErrNameSearchTooBroad}
+	repo := &recordingLeadsRepo{page: pagination.Page[crmlead.Listed]{HasMore: true, NextCursor: "sealed-cursor"}}
 	rec := httptest.NewRecorder()
 	handleListLeads(silentLog(), newH8App(repo)).ServeHTTP(rec, httptest.NewRequestWithContext(
 		h8Ctx(t.Context(), h8Claims(uuid.NewString(), true)), http.MethodGet, "/api/v1/crm/leads?name=an&sort=created:desc", nil))
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"error":"search_too_broad"`) {
-		t.Fatalf("%d %s, want 400 search_too_broad", rec.Code, rec.Body.String())
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, `"has_more":true`) || !strings.Contains(body, `"next_cursor":"sealed-cursor"`) || !strings.Contains(body, `"items":[]`) {
+		t.Fatalf("%d %s, want 200 with an empty page, has_more and the cursor", rec.Code, body)
 	}
 }
