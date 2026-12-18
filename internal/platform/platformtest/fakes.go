@@ -319,3 +319,25 @@ type FakeContactUploadRepository = contactuploadtest.FakeRepository
 func NewFakeContactUploadRepository() *FakeContactUploadRepository {
 	return contactuploadtest.NewFakeRepository()
 }
+
+// FakeTenantLeadPhones answers the in-CRM question from what a test says a company holds: Hold marks the marketplace lead's number as
+// held by the company's CRM.
+type FakeTenantLeadPhones struct {
+	held map[string]bool
+	Err  error
+}
+
+// NewFakeTenantLeadPhones starts with nothing held.
+func NewFakeTenantLeadPhones() *FakeTenantLeadPhones {
+	return &FakeTenantLeadPhones{held: map[string]bool{}}
+}
+
+// Hold says the company's CRM holds the number of the lead.
+func (f *FakeTenantLeadPhones) Hold(tenant platformlead.TenantID, lead platformlead.ID) {
+	f.held[tenant.String()+"/"+lead.String()] = true
+}
+
+// Holds reports what Hold said (or the error a test set).
+func (f *FakeTenantLeadPhones) Holds(_ context.Context, tenant platformlead.TenantID, lead platformlead.ID) (bool, error) {
+	return f.held[tenant.String()+"/"+lead.String()], f.Err
+}

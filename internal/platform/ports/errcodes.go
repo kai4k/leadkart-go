@@ -16,6 +16,7 @@ const (
 	ErrCodeLeadSoldOut               = "lead_sold_out"
 	ErrCodeAlreadyOwned              = "already_owned"
 	ErrCodePurchasePending           = "purchase_pending"
+	ErrCodeLeadInCrm                 = "lead_in_crm"
 	ErrCodePurchaseNotFound          = "purchase_not_found"
 	ErrCodeNotPending                = "not_pending"
 	ErrCodeContactDuplicate          = "contact_duplicate"

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
+	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	platformcommand "github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
@@ -259,5 +260,68 @@ func TestE2E_Entitlement_SetCreatesTheMissingAccount(t *testing.T) {
 	missing := f.id.doWithHeaders(t, http.MethodPut, "/api/v1/platform/lead-entitlements/"+unknownTenantID, op, entitlementBody(4), reason)
 	if missing.status != http.StatusNotFound {
 		t.Errorf("PUT for a company that does not exist: %d %s, want 404", missing.status, missing.body)
+	}
+}
+
+// TestE2E_Marketplace_ManualLeadPhoneMarksInCrm (Task 12b): a lead the company typed into its own CRM marks the marketplace lead
+// that carries the same number "already in your CRM": the flag follows the CRM's event through the worker, `hide_in_crm` leaves the
+// lead out, and buying it is 409 lead_in_crm until the buyer confirms.
+func TestE2E_Marketplace_ManualLeadPhoneMarksInCrm(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	const mobile = "+919876500777"
+	leadID := f.verifiedLeadOf(t, op, platformports.CreateUnverifiedContactRequest{
+		ContactName: "Held Pharma", MobileE164: mobile, Pincode: "411001", City: "Pune", District: "Pune", State: "Maharashtra",
+		HasDrugLicence: true, BusinessType: "PCD", MedicineSystem: "Allopathic", ProductRanges: []string{"Antibiotics"}, DosageForms: []string{"Tablet"}, OrderValue: "Upto25000", BuyTimeline: "Within15Days",
+	})
+	b := f.id.registerAndLogin(t, "incrmbuyer")
+	b.AccessToken = f.mintBuyerTokenWith(t, b,
+		permission.IdentityPermissions.Marketplace.Leads.Browse, permission.IdentityPermissions.Marketplace.Leads.Purchase,
+		permission.IdentityPermissions.Crm.Leads.Read, permission.IdentityPermissions.Crm.Leads.Manage)
+	f.seedAllowance(t, b.TenantID, 3)
+
+	browse := func(query string) []platformports.MarketplaceLeadDto {
+		r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads"+query, b.AccessToken, nil)
+		var page platformports.BrowseMarketplaceResponse
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &page) != nil {
+			t.Fatalf("browse%s: %d %s", query, r.status, r.body)
+		}
+		return page.Items
+	}
+	find := func(items []platformports.MarketplaceLeadDto) *platformports.MarketplaceLeadDto {
+		for i := range items {
+			if items[i].ID == leadID {
+				return &items[i]
+			}
+		}
+		return nil
+	}
+	if l := find(browse("")); l == nil || l.InCrm {
+		t.Fatalf("before the company holds the number: %+v, want the lead listed and not in the CRM", l)
+	}
+
+	crm := f.id.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", b.AccessToken, crmports.CreateLeadRequest{ContactName: "Typed In", PhoneE164: mobile, City: "Pune", Pincode: "411001", BusinessType: "PCD"})
+	if crm.status != http.StatusCreated {
+		t.Fatalf("create the CRM lead: %d %s", crm.status, crm.body)
+	}
+	waitFor(t, "the browse to flag the lead as already in the CRM", func() bool {
+		l := find(browse(""))
+		return l != nil && l.InCrm
+	})
+	if l := find(browse("?hide_in_crm=true")); l != nil {
+		t.Errorf("hide_in_crm=true listed the lead the company already holds: %+v", l)
+	}
+	if r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads/"+leadID, b.AccessToken, nil); r.status != http.StatusOK || !strings.Contains(string(r.body), `"in_crm":true`) {
+		t.Errorf("the lead's own page: %d %s, want in_crm true", r.status, r.body)
+	}
+
+	refused := f.requestPurchase(t, b, leadID)
+	if refused.status != http.StatusConflict || decodeErrorCode(t, refused.body) != "lead_in_crm" {
+		t.Fatalf("buying a number the CRM holds: %d %s, want 409 lead_in_crm", refused.status, refused.body)
+	}
+	confirmed := f.id.authedJSON(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, platformports.RequestPurchaseBody{LeadID: leadID, ConfirmInCrm: true})
+	if confirmed.status != http.StatusCreated {
+		t.Fatalf("buying it confirmed: %d %s", confirmed.status, confirmed.body)
 	}
 }

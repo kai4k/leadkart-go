@@ -31,6 +31,8 @@ type hostDeps struct {
 	Tree  *identityadapters.ReportingTreePG
 	// HeldRows is every per-row import kind's HeldRowReader, bound to the imports module's inbox.
 	HeldRows bridges.HeldRows
+	// PhoneKeySecret is the secret the lead phone stand-ins derive from, the API's (config.AppConfig.PseudonymSecret): the lead the worker publishes carries the key the API matches.
+	PhoneKeySecret []byte
 }
 
 // newHostDeps builds the host dependencies over one pool: its transactor is the one every module's

@@ -1678,6 +1678,15 @@ OpenAPI is the contract; this is what the web must do:
 - **Import kind.** `platform_contacts` joins `ImportKind`; the imports log (`GET /imports`) lists these uploads' chunks for a caller holding `platform.unverified_contacts.manage`.
 - **Event.** `platform.contact_upload_approved.v1` (outbox; the worker's trigger).
 
+## 5bc. "Already in your CRM": the marketplace knows the numbers a company holds (branch `feat/w2-marketplace-c`, 2026-12-18; marketplace wave 2, Task 12b)
+
+OpenAPI is the contract; this is what the web must do:
+
+- **`MarketplaceLeadDto.in_crm`** (browse items and `GET /marketplace/leads/{id}`): `true` when a lead of the caller's company CRM already holds the lead's number. It follows the CRM's own events (`crm.leads_registered.v1`, `crm.lead_phone_changed.v1`) through the worker, so a CRM lead typed in a moment ago may show a moment later. The number itself is never exposed, only the flag.
+- **`GET /marketplace/leads?hide_in_crm=true`** leaves those leads out of the list (a page-state key of the browse; absent or `false` lists them, flagged). Counts and cursors are those of the filtered list.
+- **`POST /marketplace/purchases` takes `confirm_in_crm`** (boolean, optional). A lead the company's CRM already holds is **409 `lead_in_crm`** without it, with nothing written and no slot taken: the web shows "Already in your CRM" and offers Buy anyway, which sends `confirm_in_crm: true`. The lead's own refusals come first (404 for an unlisted lead, 409 `lead_sold_out`, `already_owned`, `purchase_pending`); the account blocks (`allowance_exhausted` and the rest) are answered before it. Task 13p then links the bought purchase to the existing CRM lead (`crm_lead_id`, `crm_linked_existing`).
+- No new route and no new permission: `in_crm` is read with `marketplace.leads.browse`.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

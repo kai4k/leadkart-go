@@ -43,9 +43,11 @@ AND    ($20::int IS NULL OR pl.slots_left + 0 >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
-AND    (pl.last_verified_at, pl.id) < ($22::timestamptz, $23::uuid)
+AND    ($22::boolean IS NOT TRUE
+        OR NOT EXISTS (SELECT 1 FROM platform.tenant_lead_phones tp WHERE tp.tenant_id = $2::uuid AND tp.phone_key = pl.phone_key))
+AND    (pl.last_verified_at, pl.id) < ($23::timestamptz, $24::uuid)
 ORDER  BY pl.last_verified_at DESC, pl.id DESC
-LIMIT  $24
+LIMIT  $25
 `
 
 type BrowseNewestParams struct {
@@ -70,6 +72,7 @@ type BrowseNewestParams struct {
 	VerifiedSince   pgtype.Timestamptz
 	SlotsMin        *int32
 	QTokens         []string
+	HideInCrm       *bool
 	CursorTime      pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	PageSize        int32
@@ -160,6 +163,7 @@ func (q *Queries) BrowseNewest(ctx context.Context, arg BrowseNewestParams) ([]B
 		arg.VerifiedSince,
 		arg.SlotsMin,
 		arg.QTokens,
+		arg.HideInCrm,
 		arg.CursorTime,
 		arg.CursorID,
 		arg.PageSize,
@@ -236,9 +240,11 @@ AND    ($20::int IS NULL OR pl.slots_left + 0 >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
-AND    (pl.order_value_rank, pl.last_verified_at, pl.id) < ($22::smallint, $23::timestamptz, $24::uuid)
+AND    ($22::boolean IS NOT TRUE
+        OR NOT EXISTS (SELECT 1 FROM platform.tenant_lead_phones tp WHERE tp.tenant_id = $2::uuid AND tp.phone_key = pl.phone_key))
+AND    (pl.order_value_rank, pl.last_verified_at, pl.id) < ($23::smallint, $24::timestamptz, $25::uuid)
 ORDER  BY pl.order_value_rank DESC, pl.last_verified_at DESC, pl.id DESC
-LIMIT  $25
+LIMIT  $26
 `
 
 type BrowseOrderValueParams struct {
@@ -263,6 +269,7 @@ type BrowseOrderValueParams struct {
 	VerifiedSince   pgtype.Timestamptz
 	SlotsMin        *int32
 	QTokens         []string
+	HideInCrm       *bool
 	CursorRank      int16
 	CursorTime      pgtype.Timestamptz
 	CursorID        pgtype.UUID
@@ -318,6 +325,7 @@ func (q *Queries) BrowseOrderValue(ctx context.Context, arg BrowseOrderValuePara
 		arg.VerifiedSince,
 		arg.SlotsMin,
 		arg.QTokens,
+		arg.HideInCrm,
 		arg.CursorRank,
 		arg.CursorTime,
 		arg.CursorID,
@@ -395,9 +403,11 @@ AND    ($20::int IS NULL OR pl.slots_left + 0 >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
-AND    (pl.current_price_paisa, pl.id) > ($22::bigint, $23::uuid)
+AND    ($22::boolean IS NOT TRUE
+        OR NOT EXISTS (SELECT 1 FROM platform.tenant_lead_phones tp WHERE tp.tenant_id = $2::uuid AND tp.phone_key = pl.phone_key))
+AND    (pl.current_price_paisa, pl.id) > ($23::bigint, $24::uuid)
 ORDER  BY pl.current_price_paisa ASC, pl.id ASC
-LIMIT  $24
+LIMIT  $25
 `
 
 type BrowsePriceAscParams struct {
@@ -422,6 +432,7 @@ type BrowsePriceAscParams struct {
 	VerifiedSince   pgtype.Timestamptz
 	SlotsMin        *int32
 	QTokens         []string
+	HideInCrm       *bool
 	CursorNum       int64
 	CursorID        pgtype.UUID
 	PageSize        int32
@@ -476,6 +487,7 @@ func (q *Queries) BrowsePriceAsc(ctx context.Context, arg BrowsePriceAscParams) 
 		arg.VerifiedSince,
 		arg.SlotsMin,
 		arg.QTokens,
+		arg.HideInCrm,
 		arg.CursorNum,
 		arg.CursorID,
 		arg.PageSize,
@@ -552,9 +564,11 @@ AND    ($20::int IS NULL OR pl.slots_left + 0 >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
-AND    (pl.current_price_paisa, pl.id) < ($22::bigint, $23::uuid)
+AND    ($22::boolean IS NOT TRUE
+        OR NOT EXISTS (SELECT 1 FROM platform.tenant_lead_phones tp WHERE tp.tenant_id = $2::uuid AND tp.phone_key = pl.phone_key))
+AND    (pl.current_price_paisa, pl.id) < ($23::bigint, $24::uuid)
 ORDER  BY pl.current_price_paisa DESC, pl.id DESC
-LIMIT  $24
+LIMIT  $25
 `
 
 type BrowsePriceDescParams struct {
@@ -579,6 +593,7 @@ type BrowsePriceDescParams struct {
 	VerifiedSince   pgtype.Timestamptz
 	SlotsMin        *int32
 	QTokens         []string
+	HideInCrm       *bool
 	CursorNum       int64
 	CursorID        pgtype.UUID
 	PageSize        int32
@@ -633,6 +648,7 @@ func (q *Queries) BrowsePriceDesc(ctx context.Context, arg BrowsePriceDescParams
 		arg.VerifiedSince,
 		arg.SlotsMin,
 		arg.QTokens,
+		arg.HideInCrm,
 		arg.CursorNum,
 		arg.CursorID,
 		arg.PageSize,
@@ -709,10 +725,12 @@ AND    ($20::int IS NULL OR pl.slots_left >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
-AND    (CASE WHEN $1 IS TRUE THEN (pl.last_verified_at, pl.id) < ($22::timestamptz, $23::uuid)
-            ELSE (pl.slots_left, pl.last_verified_at, pl.id) < ($24::int, $22::timestamptz, $23::uuid) END)
+AND    ($22::boolean IS NOT TRUE
+        OR NOT EXISTS (SELECT 1 FROM platform.tenant_lead_phones tp WHERE tp.tenant_id = $2::uuid AND tp.phone_key = pl.phone_key))
+AND    (CASE WHEN $1 IS TRUE THEN (pl.last_verified_at, pl.id) < ($23::timestamptz, $24::uuid)
+            ELSE (pl.slots_left, pl.last_verified_at, pl.id) < ($25::int, $23::timestamptz, $24::uuid) END)
 ORDER  BY (CASE WHEN $1 IS TRUE THEN 1 ELSE pl.slots_left END) DESC, pl.last_verified_at DESC, pl.id DESC
-LIMIT  $25
+LIMIT  $26
 `
 
 type BrowseSlotsParams struct {
@@ -737,6 +755,7 @@ type BrowseSlotsParams struct {
 	VerifiedSince   pgtype.Timestamptz
 	SlotsMin        *int32
 	QTokens         []string
+	HideInCrm       *bool
 	CursorTime      pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	CursorNum       int32
@@ -792,6 +811,7 @@ func (q *Queries) BrowseSlots(ctx context.Context, arg BrowseSlotsParams) ([]Bro
 		arg.VerifiedSince,
 		arg.SlotsMin,
 		arg.QTokens,
+		arg.HideInCrm,
 		arg.CursorTime,
 		arg.CursorID,
 		arg.CursorNum,
@@ -955,6 +975,41 @@ func (q *Queries) ListLeadVerificationHistory(ctx context.Context, contactID pgt
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLeadsInCrm = `-- name: ListLeadsInCrm :many
+SELECT pl.id
+FROM   platform.tenant_lead_phones tp
+JOIN   platform.platform_leads pl ON pl.phone_key = tp.phone_key
+WHERE  tp.tenant_id = $1::uuid
+AND    pl.id = ANY($2::uuid[])
+`
+
+type ListLeadsInCrmParams struct {
+	Tenant pgtype.UUID
+	Ids    []pgtype.UUID
+}
+
+// Which of a page's leads carry a number the company's CRM holds ("already in your CRM"): the company's projected keys joined to the
+// leads of the page by their keyed phone stand-in. Read under the company's own scope after the page, for the page's ids only.
+func (q *Queries) ListLeadsInCrm(ctx context.Context, arg ListLeadsInCrmParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listLeadsInCrm, arg.Tenant, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

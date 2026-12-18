@@ -55,7 +55,7 @@ var marketplaceLeadsSpec = &listquery.ListSpec{
 	},
 	Filters: []string{
 		"state", "district", "city", "pincode_prefix", "business_type", "medicine_system", "order_value", "buy_timeline", "tier",
-		"product_ranges", "dosage_forms", "has_drug_licence", "has_gst", "gst_verified", "exclusive", "price_min", "price_max",
+		"product_ranges", "dosage_forms", "has_drug_licence", "has_gst", "gst_verified", "exclusive", "hide_in_crm", "price_min", "price_max",
 		"verified_within_days", "slots_min", "q",
 	},
 }

@@ -52,7 +52,7 @@ func newBrowseFixture(t *testing.T) *browseFixture {
 	reader := adapters.NewBrowseReader(pool, tx)
 	return &browseFixture{
 		t: t, tx: tx, reader: reader,
-		leads:   adapters.NewPlatformLeadRepository(pool, tx),
+		leads:   adapters.NewPlatformLeadRepository(pool, tx, adapters.WithPhoneKeyer(browseTestKeyer)),
 		contact: adapters.NewUnverifiedContactRepository(pool, tx),
 		handler: query.NewBrowseMarketplaceHandler(reader, nowUTC),
 	}

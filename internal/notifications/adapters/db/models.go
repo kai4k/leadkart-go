@@ -1676,6 +1676,14 @@ type PlatformPlatformLead struct {
 	DncOn                  bool
 }
 
+// Projection of the CRM's events: the keyed stand-in of the number each CRM lead of a company holds, so the marketplace can say "already in your CRM". Never deleted.
+type PlatformTenantLeadPhone struct {
+	TenantID   pgtype.UUID
+	LeadID     pgtype.UUID
+	PhoneKey   []byte
+	OccurredAt pgtype.Timestamptz
+}
+
 // Lead Agent work queue. Platform-only (no tenant). State machine: new → in_call → verified | rejected | busy. On verified, a platform_leads row is created in the same tx.
 type PlatformUnverifiedContact struct {
 	ID                     pgtype.UUID

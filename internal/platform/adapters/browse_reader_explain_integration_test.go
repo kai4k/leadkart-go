@@ -67,6 +67,11 @@ func TestBrowseStatements_WalkTheirSortIndex(t *testing.T) {
 				Named: named, Tenant: tenantSeed.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
 				WantIndexes: []string{s.index, "idx_lp_lead", "idx_lp_tenant_purchased"},
 			}
+			if flt.name == "hide_in_crm" {
+				// the company's CRM numbers are one more anti join: the company's own rows (its key prefix), hashed, at 200 CRM leads; a company with
+				// many more reads the (tenant, phone key) index instead, one probe per lead the walk visits
+				row.WantIndexes = append(row.WantIndexes, "tenant_lead_phones_pkey")
+			}
 			if flt.name == "exclusive" {
 				// An open exclusive lead has no purchase by anyone (its one slot is its only one), so the statement leaves the anti join out:
 				// only the row-level policy reads the company's purchases. The walk is the sort's own partial index over the stored
@@ -121,6 +126,7 @@ func browseGateFilters() []struct {
 		{"price_max", one("price_max", int64(30000))},
 		{"verified_since", one("verified_since", time.Date(2026, 5, 22, 0, 0, 0, 0, time.UTC))},
 		{"slots_min", one("slots_min", int32(2))},
+		{"hide_in_crm", one("hide_in_crm", true)},
 		{"search one token", one("q_tokens", []string{"pun"})},
 		{"search two tokens", one("q_tokens", []string{"pune", "cardiac"})},
 	}
@@ -135,6 +141,7 @@ func seedBrowseGate(t *testing.T) platformlead.TenantID {
 	tenantSeed := newTenant()
 	f.buy(f.firstLead(t), tenantSeed) // a real purchase row to copy
 	sharedPG.GiveBack(t,
+		pgtest.Rows{Table: "platform.tenant_lead_phones", Where: "true"},
 		pgtest.Rows{Table: "platform.lead_purchases", Where: "true"},
 		pgtest.Rows{Table: "platform.platform_leads", Where: "true"},
 		pgtest.Rows{Table: "platform.unverified_contacts", Where: "true"})
@@ -147,7 +154,11 @@ func seedBrowseGate(t *testing.T) platformlead.TenantID {
 		     'tenant_id', CASE WHEN g % 5 = 0 THEN $1::uuid ELSE md5('other-' || g % 7)::uuid END))).*
 		   FROM platform.lead_purchases t, generate_series(1, 3000) g
 		   WHERE t.id = (SELECT id FROM platform.lead_purchases LIMIT 1)`)
-	sharedPG.Analyze(t, "platform.unverified_contacts", "platform.platform_leads", "platform.lead_purchases")
+	// the CRM numbers of 50 companies, 200 each, the browsing company one of them: "hide what my CRM already holds" reads its own keys
+	execAll(t, owner, tenantSeed.String(), `INSERT INTO platform.tenant_lead_phones (tenant_id, lead_id, phone_key, occurred_at)
+		SELECT CASE WHEN g <= 200 THEN $1::uuid ELSE md5('crm-company-' || g % 49)::uuid END, md5('crm-lead-' || g)::uuid, sha256(('n' || g)::bytea), timestamptz '2026-12-01'
+		FROM generate_series(1, 10000) g`)
+	sharedPG.Analyze(t, "platform.unverified_contacts", "platform.platform_leads", "platform.lead_purchases", "platform.tenant_lead_phones")
 	return tenantSeed
 }
 

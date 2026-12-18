@@ -191,6 +191,8 @@ type ListContactCallsResponse struct {
 // The price is the lead's (ADR 0065 dynamic pricing); the client proposes no amount.
 type RequestPurchaseBody struct {
 	LeadID string `json:"lead_id"`
+	// ConfirmInCrm says the buyer knows a lead of the company already holds this number and buys it anyway.
+	ConfirmInCrm bool `json:"confirm_in_crm,omitzero"`
 }
 
 // PurchaseLeadDto is the lead of a purchase as its buyer sees it: the name masked, the place, the tier. It is null once the
@@ -316,6 +318,7 @@ type MarketplaceLeadDto struct {
 	Exclusive      bool      `json:"exclusive"`
 	LastVerifiedAt time.Time `json:"last_verified_at"`
 	VerifiedVia    string    `json:"verified_via"`
+	InCrm          bool      `json:"in_crm"`
 }
 
 // BrowseMarketplaceResponse is a page of the leads a company may still buy. account_block is why the company's account

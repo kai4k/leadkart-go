@@ -216,7 +216,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	// A dedicated key (LEADKART_IDENTITY__LOCKOUT_KEY) so that rotating the JWT signing
 	// key does not reset the phantom counters while real accounts stay locked. Outside
 	// production an unset key falls back to the signing key, with a WARN.
-	lockoutKey, fromSigningKey, err := pseudonymSecret(cfg)
+	lockoutKey, fromSigningKey, err := cfg.PseudonymSecret()
 	if err != nil {
 		return identityWiring{}, err
 	}

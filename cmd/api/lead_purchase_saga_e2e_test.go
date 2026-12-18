@@ -88,7 +88,7 @@ func startLeadPurchaseSteps(t *testing.T, pool *pgxpool.Pool, steps ...string) {
 	tx := s.tx
 
 	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
-	leads := platformadapters.NewPlatformLeadRepository(pool, tx)
+	leads := e2eLeadRepository(pool, tx)
 	outbox := platformadapters.NewOutboxEnqueuer()
 	saga := platformsubscribers.NewPurchaseSagaSubscriber(
 		platformcommand.NewChargeAccountHandler(tx, accounts, outbox, time.Now),
@@ -97,8 +97,10 @@ func startLeadPurchaseSteps(t *testing.T, pool *pgxpool.Pool, steps ...string) {
 	crmLeads := crmadapters.NewCrmLeadRepository(pool, tx)
 	ingest := crmsubscribers.NewPurchasedLeadIngestor(crmcommand.NewIngestPurchasedLeadHandler(crmLeads, crmLeads, time.Now,
 		func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }))
+	projectPhones := platformcommand.NewProjectLeadPhonesHandler(platformadapters.NewTenantLeadPhones(pool, tx, e2ePhoneKeyer), time.Now)
 	var handlers []cqrs.EventHandler
-	all := append(platformsubscribers.Handlers(nil, nil, saga, platformsubscribers.NewUnlistLeadOnDoNotContact(platformcommand.NewFollowDoNotContactHandler(leads, leads, time.Now))), crmsubscribers.Handlers(ingest, nil, nil)...)
+	all := slices.Concat(platformsubscribers.Handlers(nil, nil, saga, platformsubscribers.NewUnlistLeadOnDoNotContact(platformcommand.NewFollowDoNotContactHandler(leads, leads, time.Now))), crmsubscribers.Handlers(ingest, nil, nil),
+		platformsubscribers.CrmPhoneHandlers(platformsubscribers.NewProjectCrmLeadPhones(projectPhones), platformsubscribers.NewProjectCrmLeadPhoneChange(projectPhones)))
 	for _, h := range all {
 		if len(steps) == 0 || slices.Contains(steps, h.HandlerName()) {
 			handlers = append(handlers, h)
@@ -260,7 +262,7 @@ func TestE2E_Marketplace_UnlistedIs404SoldOutIs409(t *testing.T) {
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
 	tx := pg.NewTransactor(f.Pool)
-	leads := platformadapters.NewPlatformLeadRepository(f.Pool, tx)
+	leads := e2eLeadRepository(f.Pool, tx)
 	now := time.Now().UTC() // arch-test:wall-clock — integration fixture; no assertion pins it
 
 	unlisted := f.verifiedLead(t, op, "Unlisted Pharmacy")
@@ -581,7 +583,7 @@ func (f platformE2E) startPublishStep(t *testing.T) {
 	}
 	tx := pg.NewTransactor(f.Pool)
 	contacts := platformadapters.NewUnverifiedContactRepository(f.Pool, tx)
-	leads := platformadapters.NewPlatformLeadRepository(f.Pool, tx)
+	leads := e2eLeadRepository(f.Pool, tx)
 	publish := platformsubscribers.NewPublishLeadOnContactVerified(platformcommand.NewPublishLeadHandler(tx, contacts, leads, platformadapters.NewOutboxEnqueuer(), time.Now))
 	s := leadPurchaseStack(t, f.Pool)
 	verifyUpload := platformsubscribers.NewVerifyUploadContacts(platformcommand.NewVerifyUploadContactsHandler(
@@ -618,4 +620,13 @@ func (f platformE2E) awaitLead(t *testing.T, opToken, contactID string) string {
 		}
 		time.Sleep(100 * time.Millisecond) // arch-test:wait-justified — polls the worker step that publishes the lead; nothing in the API signals it
 	}
+}
+
+// e2ePhoneKeyer keys the leads' phone stand-ins the way production does (cmd/api and cmd/worker share one secret): the lead the
+// worker publishes and the number the CRM projection records must meet in one key.
+var e2ePhoneKeyer = platformadapters.NewPhoneKeyer([]byte("e2e-secret-for-the-lead-phone-keys!"))
+
+// e2eLeadRepository is the marketplace lead repository as cmd/api wires it: with the phone keyer.
+func e2eLeadRepository(pool *pgxpool.Pool, tx *pg.Transactor) *platformadapters.PlatformLeadRepository {
+	return platformadapters.NewPlatformLeadRepository(pool, tx, platformadapters.WithPhoneKeyer(e2ePhoneKeyer))
 }

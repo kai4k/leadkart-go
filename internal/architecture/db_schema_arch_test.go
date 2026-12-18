@@ -882,6 +882,7 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 		"tasks.lead_owner":                   "system watermark of applied lead-assigned events (no author; the lead's own history names the actor)",
 		// Platform globals:
 		"platform.platform_leads":       "marketplace global (carries verified_by_membership_id + sold_to_membership_id)",
+		"platform.tenant_lead_phones":   "projection of the CRM's events (marketplace 2.9): a row per CRM lead of a company, written by the projection subscribers; the CRM lead it mirrors carries the author",
 		"platform.lead_credits":         "retired by migration 20261226010001 (the lead account replaces it); its creating migrations stay on main",
 		"platform.lead_accounts":        "per-company account created by the registration event (no human author); staff entitlement changes carry entitlement_set_by_person_id and the audit log",
 		"platform.lead_account_entries": "append-only ledger written by the purchase saga (the purchase is the author)",

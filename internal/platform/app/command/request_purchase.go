@@ -13,12 +13,16 @@ import (
 // ErrLeadNotFound signals an unknown lead, or one the company may not see (unlisted: the port answers 404 for both).
 var ErrLeadNotFound = errors.New("request purchase: lead not found")
 
-// RequestPurchaseCommand is a company's "buy this lead": the lead, the buying company and member, and what the buyer
-// wants done with it once it is theirs. The price is not an input: the lead holds it.
+// ErrLeadInCrm signals a lead whose number a lead of the buying company's CRM already holds, bought without the buyer's confirmation.
+var ErrLeadInCrm = errors.New("request purchase: the company already holds this number")
+
+// RequestPurchaseCommand is a company's "buy this lead": the lead, the buying company and member, and whether the buyer confirms
+// buying a number the company's CRM already holds. The price is not an input: the lead holds it.
 type RequestPurchaseCommand struct {
 	PlatformLeadID platformlead.ID
 	TenantID       platformlead.TenantID
 	MembershipID   unverifiedcontact.MembershipID
+	ConfirmInCrm   bool
 }
 
 // RequestPurchaseResult is the new, pending purchase.
@@ -31,28 +35,44 @@ type RequestPurchaseResult struct {
 // transaction; the company's account answers it in its own (ChargeAccountHandler), and the lead settles on the answer.
 type RequestPurchaseHandler struct {
 	leads         platformlead.Repository
+	crmPhones     CrmPhoneChecker
 	now           func() time.Time
 	newPurchaseID func() platformlead.PurchaseID
 }
 
 // NewRequestPurchaseHandler wires the handler. newPurchaseID is injected per TestArch_HandlersInjectIDFactory.
-func NewRequestPurchaseHandler(leads platformlead.Repository, now func() time.Time, newPurchaseID func() platformlead.PurchaseID) RequestPurchaseHandler {
+func NewRequestPurchaseHandler(leads platformlead.Repository, crmPhones CrmPhoneChecker, now func() time.Time, newPurchaseID func() platformlead.PurchaseID) RequestPurchaseHandler {
+	if crmPhones == nil {
+		panic("command: NewRequestPurchaseHandler crmPhones required")
+	}
 	if now == nil {
 		panic("command: NewRequestPurchaseHandler now required")
 	}
 	if newPurchaseID == nil {
 		panic("command: NewRequestPurchaseHandler newPurchaseID required")
 	}
-	return RequestPurchaseHandler{leads: leads, now: now, newPurchaseID: newPurchaseID}
+	return RequestPurchaseHandler{leads: leads, crmPhones: crmPhones, now: now, newPurchaseID: newPurchaseID}
 }
 
 // Handle requests the purchase. The refusals are the aggregate's sentinels ([platformlead.ErrSoldOut], ErrAlreadyOwned,
 // ErrPurchasePending, ErrUnlisted); an unknown lead is [ErrLeadNotFound].
 func (h RequestPurchaseHandler) Handle(ctx context.Context, cmd RequestPurchaseCommand) (RequestPurchaseResult, error) {
+	// The projection is read before the lead is locked; its answer is applied after the lead's own refusals, so an unlisted lead is
+	// not found and a sold-out one is sold out whatever the company holds.
+	held, err := h.crmPhones.Holds(ctx, cmd.TenantID, cmd.PlatformLeadID)
+	if err != nil {
+		return RequestPurchaseResult{}, fmt.Errorf("request purchase: crm phones: %w", err)
+	}
 	id := h.newPurchaseID()
 	now := h.now()
-	err := h.leads.UpdateByID(ctx, cmd.PlatformLeadID, func(l *platformlead.PlatformLead) (bool, error) {
-		return true, l.RequestPurchase(id, cmd.TenantID, cmd.MembershipID, now)
+	err = h.leads.UpdateByID(ctx, cmd.PlatformLeadID, func(l *platformlead.PlatformLead) (bool, error) {
+		if err := l.RequestPurchase(id, cmd.TenantID, cmd.MembershipID, now); err != nil {
+			return false, err
+		}
+		if held && !cmd.ConfirmInCrm {
+			return false, ErrLeadInCrm
+		}
+		return true, nil
 	})
 	switch {
 	case errors.Is(err, platformlead.ErrNotFound):

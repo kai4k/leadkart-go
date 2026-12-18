@@ -140,7 +140,7 @@ func marketplaceLeadDto(l query.MarketplaceLead, mode string) MarketplaceLeadDto
 		OrderValue: l.OrderValue, BuyTimeline: l.BuyTimeline, HasDrugLicence: l.HasDrugLicence, HasGst: l.HasGst, GstVerified: l.GstVerified,
 		Tier: l.Tier, Quote: QuoteDto{PricingMode: quote.PricingMode, AmountPaisa: quote.AmountPaisa, ListPricePaisa: quote.ListPricePaisa},
 		Buyers: l.PurchaseCount, SaleLimit: l.SaleLimit, SlotsLeft: l.SlotsLeft(), Exclusive: l.Exclusive(),
-		LastVerifiedAt: l.LastVerifiedAt.UTC(), VerifiedVia: l.VerifiedVia,
+		LastVerifiedAt: l.LastVerifiedAt.UTC(), VerifiedVia: l.VerifiedVia, InCrm: l.InCrm,
 	}
 }
 
@@ -188,7 +188,7 @@ func parseBrowseFilter(q url.Values) (query.MarketplaceFilter, error) {
 	for _, b := range []struct {
 		key  string
 		into **bool
-	}{{"has_drug_licence", &f.HasDrugLicence}, {"has_gst", &f.HasGst}, {"gst_verified", &f.GstVerified}, {"exclusive", &f.Exclusive}} {
+	}{{"has_drug_licence", &f.HasDrugLicence}, {"has_gst", &f.HasGst}, {"gst_verified", &f.GstVerified}, {"exclusive", &f.Exclusive}, {"hide_in_crm", &f.HideInCrm}} {
 		on, err := s.Flag(q, b.key)
 		if err != nil {
 			return f, err

@@ -67,6 +67,8 @@ AND    (sqlc.narg(slots_min)::int IS NULL OR pl.slots_left + 0 >= sqlc.narg(slot
 AND    (sqlc.narg(q_tokens)::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest(sqlc.narg(q_tokens)::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
+AND    (sqlc.narg(hide_in_crm)::boolean IS NOT TRUE
+        OR NOT EXISTS (SELECT 1 FROM platform.tenant_lead_phones tp WHERE tp.tenant_id = sqlc.arg(tenant)::uuid AND tp.phone_key = pl.phone_key))
 AND    (pl.last_verified_at, pl.id) < (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
 ORDER  BY pl.last_verified_at DESC, pl.id DESC
 LIMIT  sqlc.arg(page_size);
@@ -103,6 +105,8 @@ AND    (sqlc.narg(slots_min)::int IS NULL OR pl.slots_left + 0 >= sqlc.narg(slot
 AND    (sqlc.narg(q_tokens)::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest(sqlc.narg(q_tokens)::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
+AND    (sqlc.narg(hide_in_crm)::boolean IS NOT TRUE
+        OR NOT EXISTS (SELECT 1 FROM platform.tenant_lead_phones tp WHERE tp.tenant_id = sqlc.arg(tenant)::uuid AND tp.phone_key = pl.phone_key))
 AND    (pl.current_price_paisa, pl.id) > (sqlc.arg(cursor_num)::bigint, sqlc.arg(cursor_id)::uuid)
 ORDER  BY pl.current_price_paisa ASC, pl.id ASC
 LIMIT  sqlc.arg(page_size);
@@ -139,6 +143,8 @@ AND    (sqlc.narg(slots_min)::int IS NULL OR pl.slots_left + 0 >= sqlc.narg(slot
 AND    (sqlc.narg(q_tokens)::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest(sqlc.narg(q_tokens)::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
+AND    (sqlc.narg(hide_in_crm)::boolean IS NOT TRUE
+        OR NOT EXISTS (SELECT 1 FROM platform.tenant_lead_phones tp WHERE tp.tenant_id = sqlc.arg(tenant)::uuid AND tp.phone_key = pl.phone_key))
 AND    (pl.current_price_paisa, pl.id) < (sqlc.arg(cursor_num)::bigint, sqlc.arg(cursor_id)::uuid)
 ORDER  BY pl.current_price_paisa DESC, pl.id DESC
 LIMIT  sqlc.arg(page_size);
@@ -175,6 +181,8 @@ AND    (sqlc.narg(slots_min)::int IS NULL OR pl.slots_left >= sqlc.narg(slots_mi
 AND    (sqlc.narg(q_tokens)::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest(sqlc.narg(q_tokens)::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
+AND    (sqlc.narg(hide_in_crm)::boolean IS NOT TRUE
+        OR NOT EXISTS (SELECT 1 FROM platform.tenant_lead_phones tp WHERE tp.tenant_id = sqlc.arg(tenant)::uuid AND tp.phone_key = pl.phone_key))
 AND    (CASE WHEN sqlc.narg(exclusive) IS TRUE THEN (pl.last_verified_at, pl.id) < (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
             ELSE (pl.slots_left, pl.last_verified_at, pl.id) < (sqlc.arg(cursor_num)::int, sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid) END)
 ORDER  BY (CASE WHEN sqlc.narg(exclusive) IS TRUE THEN 1 ELSE pl.slots_left END) DESC, pl.last_verified_at DESC, pl.id DESC
@@ -212,6 +220,8 @@ AND    (sqlc.narg(slots_min)::int IS NULL OR pl.slots_left + 0 >= sqlc.narg(slot
 AND    (sqlc.narg(q_tokens)::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest(sqlc.narg(q_tokens)::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
+AND    (sqlc.narg(hide_in_crm)::boolean IS NOT TRUE
+        OR NOT EXISTS (SELECT 1 FROM platform.tenant_lead_phones tp WHERE tp.tenant_id = sqlc.arg(tenant)::uuid AND tp.phone_key = pl.phone_key))
 AND    (pl.order_value_rank, pl.last_verified_at, pl.id) < (sqlc.arg(cursor_rank)::smallint, sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
 ORDER  BY pl.order_value_rank DESC, pl.last_verified_at DESC, pl.id DESC
 LIMIT  sqlc.arg(page_size);
@@ -238,3 +248,12 @@ SELECT logged_at, outcome_code
 FROM   platform.verification_calls
 WHERE  contact_id = $1
 ORDER  BY logged_at ASC, id ASC;
+
+-- name: ListLeadsInCrm :many
+-- Which of a page's leads carry a number the company's CRM holds ("already in your CRM"): the company's projected keys joined to the
+-- leads of the page by their keyed phone stand-in. Read under the company's own scope after the page, for the page's ids only.
+SELECT pl.id
+FROM   platform.tenant_lead_phones tp
+JOIN   platform.platform_leads pl ON pl.phone_key = tp.phone_key
+WHERE  tp.tenant_id = sqlc.arg(tenant)::uuid
+AND    pl.id = ANY(sqlc.arg(ids)::uuid[]);

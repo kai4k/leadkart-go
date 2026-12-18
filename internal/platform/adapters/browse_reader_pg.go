@@ -73,6 +73,9 @@ func (r *BrowseReader) BrowseMarketplace(
 		default:
 			err = fmt.Errorf("sort %q is not offered", sort.String())
 		}
+		if err == nil {
+			err = markInCrm(ctx, q, a.tenant, out)
+		}
 		return err
 	})
 	if err != nil {
@@ -95,6 +98,7 @@ func (r *BrowseReader) GetMarketplaceLead(ctx context.Context, tenant platformle
 	var (
 		row     db.GetMarketplaceLeadRow
 		found   bool
+		inCrm   bool
 		detail  query.MarketplaceLeadDetail
 		contact pgtype.UUID
 	)
@@ -104,7 +108,9 @@ func (r *BrowseReader) GetMarketplaceLead(ctx context.Context, tenant platformle
 		switch {
 		case err == nil:
 			found = true
-			return nil
+			held, herr := r.q.WithTx(tx).TenantHoldsLeadPhone(ctx, db.TenantHoldsLeadPhoneParams{TenantID: pgconv.PgUUID(tid), LeadID: pgconv.PgUUID(lid)})
+			inCrm = held
+			return herr
 		case errors.Is(err, pgx.ErrNoRows):
 			return nil
 		}
@@ -118,6 +124,7 @@ func (r *BrowseReader) GetMarketplaceLead(ctx context.Context, tenant platformle
 	}
 	contact = row.SourceContactID
 	detail = leadDetailOf(row)
+	detail.Lead.InCrm = inCrm
 	err = r.tx.JoinTxPgxPlatform(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		calls, err := r.q.WithTx(tx).ListLeadVerificationHistory(ctx, contact)
 		for _, c := range calls {
@@ -182,7 +189,7 @@ type browseArgs struct {
 	states, districts, cities, pincodePrefixes                       []string
 	businessTypes, medicineSystems, orderValues, buyTimelines, tiers []string
 	productRanges, dosageForms, qTokens                              []string
-	hasDrugLicence, hasGst, gstVerified, exclusive                   *bool
+	hasDrugLicence, hasGst, gstVerified, exclusive, hideInCrm        *bool
 	priceMin, priceMax                                               *int64
 	verifiedSince                                                    pgtype.Timestamptz
 	slotsMin                                                         *int32
@@ -196,7 +203,7 @@ func browseArgsOf(tenant uuid.UUID, f query.MarketplaceFilter, limit int) browse
 		medicineSystems: nilIfEmptySlice(f.MedicineSystems), orderValues: nilIfEmptySlice(f.OrderValues),
 		buyTimelines: nilIfEmptySlice(f.BuyTimelines), tiers: nilIfEmptySlice(f.Tiers), productRanges: nilIfEmptySlice(f.ProductRanges),
 		dosageForms: nilIfEmptySlice(f.DosageForms), qTokens: nilIfEmptySlice(f.Q),
-		hasDrugLicence: f.HasDrugLicence, hasGst: f.HasGst, gstVerified: f.GstVerified, exclusive: f.Exclusive,
+		hasDrugLicence: f.HasDrugLicence, hasGst: f.HasGst, gstVerified: f.GstVerified, exclusive: f.Exclusive, hideInCrm: f.HideInCrm,
 		priceMin: f.PriceMinPaisa, priceMax: f.PriceMaxPaisa,
 		pageSize: int32(min(limit, pagination.MaxPageSize+1)), //nolint:gosec // G115: a page size, at most MaxPageSize+1
 	}
@@ -235,7 +242,7 @@ func (a browseArgs) newest(c pagination.Cursor) db.BrowseNewestParams {
 		Tenant: a.tenant, States: a.states, Districts: a.districts, Cities: a.cities, PincodePrefixes: a.pincodePrefixes,
 		BusinessTypes: a.businessTypes, MedicineSystems: a.medicineSystems, OrderValues: a.orderValues, BuyTimelines: a.buyTimelines,
 		Tiers: a.tiers, ProductRanges: a.productRanges, DosageForms: a.dosageForms, HasDrugLicence: a.hasDrugLicence, HasGst: a.hasGst,
-		GstVerified: a.gstVerified, Exclusive: a.exclusive, PriceMin: a.priceMin, PriceMax: a.priceMax, VerifiedSince: a.verifiedSince,
+		GstVerified: a.gstVerified, Exclusive: a.exclusive, HideInCrm: a.hideInCrm, PriceMin: a.priceMin, PriceMax: a.priceMax, VerifiedSince: a.verifiedSince,
 		SlotsMin: a.slotsMin, QTokens: a.qTokens, CursorTime: pgconv.PgRequiredTimestamp(t), CursorID: pgconv.PgUUID(id), PageSize: a.pageSize,
 	}
 }
@@ -246,7 +253,7 @@ func (a browseArgs) priceAsc(c pagination.Cursor) db.BrowsePriceAscParams {
 		Tenant: a.tenant, States: a.states, Districts: a.districts, Cities: a.cities, PincodePrefixes: a.pincodePrefixes,
 		BusinessTypes: a.businessTypes, MedicineSystems: a.medicineSystems, OrderValues: a.orderValues, BuyTimelines: a.buyTimelines,
 		Tiers: a.tiers, ProductRanges: a.productRanges, DosageForms: a.dosageForms, HasDrugLicence: a.hasDrugLicence, HasGst: a.hasGst,
-		GstVerified: a.gstVerified, Exclusive: a.exclusive, PriceMin: a.priceMin, PriceMax: a.priceMax, VerifiedSince: a.verifiedSince,
+		GstVerified: a.gstVerified, Exclusive: a.exclusive, HideInCrm: a.hideInCrm, PriceMin: a.priceMin, PriceMax: a.priceMax, VerifiedSince: a.verifiedSince,
 		SlotsMin: a.slotsMin, QTokens: a.qTokens, CursorNum: n, CursorID: pgconv.PgUUID(id), PageSize: a.pageSize,
 	}
 }
@@ -257,7 +264,7 @@ func (a browseArgs) priceDesc(c pagination.Cursor) db.BrowsePriceDescParams {
 		Tenant: a.tenant, States: a.states, Districts: a.districts, Cities: a.cities, PincodePrefixes: a.pincodePrefixes,
 		BusinessTypes: a.businessTypes, MedicineSystems: a.medicineSystems, OrderValues: a.orderValues, BuyTimelines: a.buyTimelines,
 		Tiers: a.tiers, ProductRanges: a.productRanges, DosageForms: a.dosageForms, HasDrugLicence: a.hasDrugLicence, HasGst: a.hasGst,
-		GstVerified: a.gstVerified, Exclusive: a.exclusive, PriceMin: a.priceMin, PriceMax: a.priceMax, VerifiedSince: a.verifiedSince,
+		GstVerified: a.gstVerified, Exclusive: a.exclusive, HideInCrm: a.hideInCrm, PriceMin: a.priceMin, PriceMax: a.priceMax, VerifiedSince: a.verifiedSince,
 		SlotsMin: a.slotsMin, QTokens: a.qTokens, CursorNum: n, CursorID: pgconv.PgUUID(id), PageSize: a.pageSize,
 	}
 }
@@ -268,7 +275,7 @@ func (a browseArgs) slots(c pagination.Cursor) db.BrowseSlotsParams {
 		Tenant: a.tenant, States: a.states, Districts: a.districts, Cities: a.cities, PincodePrefixes: a.pincodePrefixes,
 		BusinessTypes: a.businessTypes, MedicineSystems: a.medicineSystems, OrderValues: a.orderValues, BuyTimelines: a.buyTimelines,
 		Tiers: a.tiers, ProductRanges: a.productRanges, DosageForms: a.dosageForms, HasDrugLicence: a.hasDrugLicence, HasGst: a.hasGst,
-		GstVerified: a.gstVerified, Exclusive: a.exclusive, PriceMin: a.priceMin, PriceMax: a.priceMax, VerifiedSince: a.verifiedSince,
+		GstVerified: a.gstVerified, Exclusive: a.exclusive, HideInCrm: a.hideInCrm, PriceMin: a.priceMin, PriceMax: a.priceMax, VerifiedSince: a.verifiedSince,
 		SlotsMin: a.slotsMin, QTokens: a.qTokens, CursorNum: int32(min(n, math.MaxInt32)), CursorTime: pgconv.PgRequiredTimestamp(t), //nolint:gosec // G115: clamped
 		CursorID: pgconv.PgUUID(id), PageSize: a.pageSize,
 	}
@@ -280,8 +287,35 @@ func (a browseArgs) orderValue(c pagination.Cursor) db.BrowseOrderValueParams {
 		Tenant: a.tenant, States: a.states, Districts: a.districts, Cities: a.cities, PincodePrefixes: a.pincodePrefixes,
 		BusinessTypes: a.businessTypes, MedicineSystems: a.medicineSystems, OrderValues: a.orderValues, BuyTimelines: a.buyTimelines,
 		Tiers: a.tiers, ProductRanges: a.productRanges, DosageForms: a.dosageForms, HasDrugLicence: a.hasDrugLicence, HasGst: a.hasGst,
-		GstVerified: a.gstVerified, Exclusive: a.exclusive, PriceMin: a.priceMin, PriceMax: a.priceMax, VerifiedSince: a.verifiedSince,
+		GstVerified: a.gstVerified, Exclusive: a.exclusive, HideInCrm: a.hideInCrm, PriceMin: a.priceMin, PriceMax: a.priceMax, VerifiedSince: a.verifiedSince,
 		SlotsMin: a.slotsMin, QTokens: a.qTokens, CursorRank: int16(min(n, math.MaxInt16)), CursorTime: pgconv.PgRequiredTimestamp(t), //nolint:gosec // G115: clamped
 		CursorID: pgconv.PgUUID(id), PageSize: a.pageSize,
 	}
+}
+
+// markInCrm sets InCrm on the page's leads whose number the company's CRM holds: one read for the page's ids, under the same scope.
+func markInCrm(ctx context.Context, q *db.Queries, tenant pgtype.UUID, page []query.MarketplaceLead) error {
+	if len(page) == 0 {
+		return nil
+	}
+	ids := make([]pgtype.UUID, len(page))
+	for i, l := range page {
+		id, err := uuid.Parse(l.ID)
+		if err != nil {
+			return fmt.Errorf("lead id: %w", err)
+		}
+		ids[i] = pgconv.PgUUID(id)
+	}
+	held, err := q.ListLeadsInCrm(ctx, db.ListLeadsInCrmParams{Tenant: tenant, Ids: ids})
+	if err != nil {
+		return fmt.Errorf("in crm: %w", err)
+	}
+	inCrm := make(map[string]bool, len(held))
+	for _, h := range held {
+		inCrm[pgconv.UUIDFromPg(h).String()] = true
+	}
+	for i := range page {
+		page[i].InCrm = inCrm[page[i].ID]
+	}
+	return nil
 }
