@@ -21,6 +21,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -47,7 +48,7 @@ func (r *recordingLeadsRepo) Add(context.Context, *crmlead.CrmLead) error { pani
 func (r *recordingLeadsRepo) AddMany(context.Context, tenant.ID, []*crmlead.CrmLead) error {
 	panic("unused")
 }
-func (r *recordingLeadsRepo) ListIDsBySourceKeys(context.Context, tenant.ID, []string) (map[string]crmlead.Keyed, error) {
+func (r *recordingLeadsRepo) ListIDsBySourceKeys(context.Context, tenant.ID, bulkimport.Kind, []string) (map[string]crmlead.Keyed, error) {
 	panic("unused")
 }
 func (r *recordingLeadsRepo) GetByID(context.Context, tenant.ID, crmlead.ID) (*crmlead.CrmLead, error) {

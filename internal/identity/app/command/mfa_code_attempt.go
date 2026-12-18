@@ -66,7 +66,7 @@ type codeAttempt struct {
 //
 // A code given while the codes are locked is refused first and counts nowhere; one for a login an earlier
 // attempt locked is refused before it is counted as a code. The login locks this attempt set are announced last.
-func (h LoginHandler) attemptCode(ctx context.Context, who person.ID, ids []membership.ID, g guess, check func(ctx context.Context, a codeAttempt) error) error {
+func (h LoginHandler) attemptCode(ctx context.Context, who person.ID, ids []membership.ID, counter login.AttemptCounter, g guess, check func(ctx context.Context, a codeAttempt) error) error {
 	a := codeAttempt{who: who, now: h.now(), notify: ids[0], held: g != nil}
 	if a.held {
 		c, err := h.mfa.Codes.Get(ctx, who.String())
@@ -78,7 +78,7 @@ func (h LoginHandler) attemptCode(ctx context.Context, who person.ID, ids []memb
 		}
 	}
 	var err error
-	if a.logins, err = h.logins.UpdateByIDsOnFailedLogins(ctx, ids, h.lockout, a.now); err != nil {
+	if a.logins, err = counter.UpdateByIDsOnFailedLogins(ctx, ids, h.lockout, a.now); err != nil {
 		return fmt.Errorf("mfa: register code attempt: %w", err)
 	}
 	switch until := a.earlierLoginLock(); {
@@ -93,7 +93,7 @@ func (h LoginHandler) attemptCode(ctx context.Context, who person.ID, ids []memb
 	if err != nil {
 		h.tellStandingLock(ctx, a)
 	}
-	if aerr := h.announceLocks(ctx, a.logins, a.now); aerr != nil {
+	if aerr := h.announceLocks(ctx, counter, a.logins, a.now); aerr != nil {
 		return aerr
 	}
 	if errors.Is(err, errMfaWrongCode) {

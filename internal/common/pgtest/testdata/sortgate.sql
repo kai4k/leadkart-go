@@ -18,3 +18,11 @@ SELECT id FROM pgtest_sortgate.items
 WHERE tenant_id = sqlc.arg(tenant_id)
 ORDER BY lower(name), id
 LIMIT 10;
+
+-- name: ListItemsByLowerNamePrefix :many
+-- A few rows of one company (names are hex: a one-character prefix matches about thirty of 500), sorted by an expression.
+SELECT id FROM pgtest_sortgate.items
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND name >= sqlc.arg(from_name)::text AND name < sqlc.arg(to_name)::text
+ORDER BY lower(name), id
+LIMIT 10;

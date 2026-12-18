@@ -39,9 +39,10 @@ func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 		pgtest.Rows{Table: "crm.assignment_history", Where: seeded}, tail.Rows("crm.assignment_history"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO crm.call_logs (id, tenant_id, lead_id, outcome, logged_by_membership_id, logged_at)
+	_, err = owner.Exec(ctx, `INSERT INTO crm.call_logs (id, tenant_id, lead_id, outcome, logged_by_membership_id, logged_at, import_id, source_key)
 		SELECT gen_random_uuid(), md5('t' || (g % 20))::uuid, md5('l' || (g % 2000))::uuid, 'connected',
-		       md5('m' || (g % 7))::uuid, now() - (g || ' minutes')::interval
+		       md5('m' || (g % 7))::uuid, now() - (g || ' minutes')::interval,
+		       CASE WHEN g % 3 = 0 THEN md5('i' || (g % 20))::uuid END, CASE WHEN g % 3 = 0 THEN 'k' || g END
 		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO crm.assignment_history (id, tenant_id, lead_id, assignee_membership_id, assigned_by_membership_id, assigned_at)
@@ -56,14 +57,25 @@ func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 	var tenantID, leadID uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('t0')::uuid, md5('l20')::uuid`).Scan(&tenantID, &leadID))
 
-	for _, tc := range []struct{ file, name, index string }{
-		{"sql/call_logs.sql", "ListCallLogsPageByLead", "idx_call_logs_tenant_lead_logged"},
-		{"sql/assignment_history.sql", "ListAssignmentHistoryPageByLead", "idx_assignment_history_tenant_lead_assigned"},
+	pageArgs := func(st pgtest.Statement) []any {
+		return st.Args(t, []any{tenantID, leadID}, map[string]any{"page_size": 51})
+	}
+	// the import's keys among the company's calls: a probe of the unique key per key, never the company's calls
+	keyArgs := func(st pgtest.Statement) []any {
+		return st.Args(t, []any{tenantID}, map[string]any{"keys": []string{"k21", "k42", "k63", "k84", "nope"}})
+	}
+	for _, tc := range []struct {
+		file, name, index string
+		args              func(pgtest.Statement) []any
+	}{
+		{"sql/call_logs.sql", "ListCallLogsPageByLead", "idx_call_logs_tenant_lead_logged", pageArgs},
+		{"sql/assignment_history.sql", "ListAssignmentHistoryPageByLead", "idx_assignment_history_tenant_lead_assigned", pageArgs},
+		{"sql/call_logs.sql", "ListCallLogIDsBySourceKeys", "uq_call_logs_source_key", keyArgs},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			st := pgtest.ShippedStatement(t, tc.file, tc.name)
-			args := st.Args(t, []any{tenantID, leadID}, map[string]any{"page_size": 51})
+			args := tc.args(st)
 			plans := map[string]func(pgx.Tx) (string, error){
 				"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 				"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },

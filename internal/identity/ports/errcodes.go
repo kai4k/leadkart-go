@@ -33,9 +33,11 @@ const (
 	// the one exception, [ErrCodeTenantSuspended], and only after the password was
 	// verified.)
 	ErrCodeInvalidCredentials = "invalid_credentials" //nolint:gosec // G101: error code, not a credential
-
-	// ErrCodeAccountLocked — Person hit the [person.MaxFailedLogins]
-	// threshold + is inside the [person.LockoutDuration] cool-off per
+	// ErrCodeAccountLocked — the attempt's counter hit the [person.MaxFailedLogins]
+	// threshold + is inside the [person.LockoutDuration] cool-off. It speaks for the BROWSER,
+	// not the person: a stranger's wrong guesses lock only browsers that never signed in (a known
+	// browser, one holding a valid X-Device-Token, counts on its own row; ADR 0079 amendment), so a
+	// client says "new browsers are paused", never "your account is locked". Per
 	// NIST 800-63B §5.2.2 + ADR 0053. 423 Locked surface (RFC 4918
 	// §11.3); Retry-After header carries seconds-until-unlock. Distinct
 	// from invalid_credentials per OWASP Authentication Cheat Sheet

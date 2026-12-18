@@ -74,6 +74,17 @@ func writeMfaStepRefusal(w http.ResponseWriter, err error) bool {
 	return true
 }
 
+// mfaLoginCommandOf and mfaEnrolmentConfirmCommandOf are the commands the second step asks for: the body and
+// the browser's device token (the header), which the session they open answers renewed and which says
+// where the password step's count was.
+func mfaLoginCommandOf(r *http.Request, req MfaCodeRequest) command.MfaLoginCommand {
+	return command.MfaLoginCommand{Token: req.MfaToken, Code: req.Code, DeviceToken: deviceTokenOf(r)}
+}
+
+func mfaEnrolmentConfirmCommandOf(r *http.Request, req MfaCodeRequest) command.MfaEnrolmentConfirmCommand {
+	return command.MfaEnrolmentConfirmCommand{Token: req.MfaToken, Code: req.Code, DeviceToken: deviceTokenOf(r)}
+}
+
 // handleLoginMfa — POST /api/v1/auth/login/mfa {mfa_token, code}: 200 the session, or 403
 // company_choice_required; 401 mfa_code_invalid {attempts_left}, 401 mfa_challenge_expired, 423, 429.
 func handleLoginMfa(log *slog.Logger, a app.Application) http.Handler {
@@ -83,7 +94,7 @@ func handleLoginMfa(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
-		out, err := a.Commands.MfaLogin.Handle(r.Context(), command.MfaLoginCommand{Token: req.MfaToken, Code: req.Code})
+		out, err := a.Commands.MfaLogin.Handle(r.Context(), mfaLoginCommandOf(r, req))
 		switch {
 		case writeMfaStepRefusal(w, err), writeCompanyChoiceRequired(w, err):
 			return
@@ -129,7 +140,7 @@ func handleLoginMfaEnrolmentConfirmation(log *slog.Logger, a app.Application) ht
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
-		out, err := a.Commands.MfaEnrolmentConfirm.Handle(r.Context(), command.MfaEnrolmentConfirmCommand{Token: req.MfaToken, Code: req.Code})
+		out, err := a.Commands.MfaEnrolmentConfirm.Handle(r.Context(), mfaEnrolmentConfirmCommandOf(r, req))
 		switch {
 		case writeMfaStepRefusal(w, err):
 			return
@@ -140,11 +151,8 @@ func handleLoginMfaEnrolmentConfirmation(log *slog.Logger, a app.Application) ht
 		}
 		resp := MfaEnrolmentConfirmationResponse{RecoveryCodes: out.RecoveryCodes}
 		if out.Session != nil {
-			resp.Session = &LoginResponse{
-				AccessToken: out.Session.AccessToken, RefreshToken: out.Session.RefreshTokenPlain,
-				AccessTokenExpiresAt: out.Session.AccessTokenExpiresAt, TokenType: "Bearer",
-				MustChangePassword: out.Session.MustChangePassword,
-			}
+			session := loginResponseOf(*out.Session)
+			resp.Session = &session
 		}
 		if out.Choice != nil {
 			companies := make([]CompanyOptionDto, len(out.Choice.Companies))

@@ -42,6 +42,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -124,10 +125,10 @@ func (r *FakeRepository) AddMany(ctx context.Context, tenantID tenant.ID, ls []*
 			return errors.New("fake: a lead of another tenant in the chunk")
 		}
 		if o := l.Origin(); o != nil {
-			if seenKeys[o.SourceKey] || r.keyHeld(tenantID, o.SourceKey) {
+			if seenKeys[string(l.ImportKind())+"/"+o.SourceKey] || r.keyHeld(tenantID, l.ImportKind(), o.SourceKey) {
 				return crmlead.ErrSourceKeyTaken
 			}
-			seenKeys[o.SourceKey] = true
+			seenKeys[string(l.ImportKind())+"/"+o.SourceKey] = true
 		}
 		phone := l.Profile().PhoneE164
 		if phone == "" {
@@ -350,9 +351,9 @@ func matchesFilter(l *crmlead.CrmLead, f crmlead.ListFilter) bool {
 }
 
 // keyHeld mirrors uq_crm_leads_source_key: a lead of tenantID carries key.
-func (r *FakeRepository) keyHeld(tenantID tenant.ID, key string) bool {
+func (r *FakeRepository) keyHeld(tenantID tenant.ID, kind bulkimport.Kind, key string) bool {
 	for _, l := range r.ByID {
-		if o := l.Origin(); o != nil && l.TenantID() == tenantID && o.SourceKey == key {
+		if o := l.Origin(); o != nil && l.TenantID() == tenantID && l.ImportKind() == kind && o.SourceKey == key {
 			return true
 		}
 	}
@@ -360,11 +361,11 @@ func (r *FakeRepository) keyHeld(tenantID tenant.ID, key string) bool {
 }
 
 // ListIDsBySourceKeys mirrors the adapter: the customers of tenantID carrying one of keys.
-func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]crmlead.Keyed, error) {
+func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, kind bulkimport.Kind, keys []string) (map[string]crmlead.Keyed, error) {
 	out := map[string]crmlead.Keyed{}
 	for _, k := range keys {
 		for _, l := range r.ByID {
-			if o := l.Origin(); o != nil && l.TenantID() == tenantID && o.SourceKey == k {
+			if o := l.Origin(); o != nil && l.TenantID() == tenantID && l.ImportKind() == kind && o.SourceKey == k {
 				out[k] = crmlead.Keyed{ID: l.ID(), ImportID: o.ImportID}
 			}
 		}
@@ -458,6 +459,17 @@ func (r *FakeRepository) ListSorted(_ context.Context, tenantID tenant.ID, f crm
 		last := page.Items[len(page.Items)-1]
 		if out.NextCursor, err = pagination.Encode(pagination.Cursor{Key: sort.String(), SortValue: last.CreatedAt(), ID: last.ID().String()}); err != nil {
 			return pagination.Page[crmlead.Listed]{}, err
+		}
+	}
+	return out, nil
+}
+
+// FilersOf mirrors the adapter: the assignee and creator of each of ids that is a lead of tenantID.
+func (r *FakeRepository) FilersOf(_ context.Context, tenantID tenant.ID, ids []crmlead.ID) (map[crmlead.ID]crmlead.Filer, error) {
+	out := map[crmlead.ID]crmlead.Filer{}
+	for _, id := range ids {
+		if l, ok := r.ByID[id]; ok && l.TenantID() == tenantID {
+			out[id] = crmlead.Filer{Assignee: l.AssigneeMembershipID(), Creator: l.CreatedByMembershipID()}
 		}
 	}
 	return out, nil

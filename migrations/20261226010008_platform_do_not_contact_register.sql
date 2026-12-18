@@ -60,7 +60,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM platform.do_not_contact_numbers) THEN
-        RAISE EXCEPTION 'migration 20261222010008 down: do-not-contact numbers exist (roll forward instead)';
+        RAISE EXCEPTION 'migration 20261226010008 down: do-not-contact numbers exist (roll forward instead)';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

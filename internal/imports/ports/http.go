@@ -55,7 +55,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	}
 	p := permission.IdentityPermissions
 	importsRead := authn.RequireAnyPermission(verifier, stampValidator,
-		p.Users.Import, p.Purchase.Suppliers.Import, p.Inventory.Catalog.Import, p.Crm.Customers.Import, p.Orders.Customers.Import)
+		p.Users.Import, p.Purchase.Suppliers.Import, p.Inventory.Catalog.Import, p.Crm.Customers.Import, p.Crm.Leads.Import, p.Orders.Customers.Import)
 
 	mux.Handle("GET /api/v1/imports", importsRead(handleListImports(log, a)))
 	mux.Handle("GET /api/v1/imports/{importId}", importsRead(handleGetImport(log, a)))

@@ -23,7 +23,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
 	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
 	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
@@ -117,7 +119,9 @@ func newConformanceRig(t *testing.T, opts conformanceOpts) *conformanceRig {
 	cascade := [][]cqrs.EventHandler{
 		inventorysubscribers.Handlers(nil, nil, nil, rig.inventory, nil, nil, nil),
 		inventorysubscribers.MakerRelinkHandlers(inventorysubscribers.NewMakerRelinkSubscriber(countingLinker{apps.Inventory.Commands.LinkMakers, &rig.relinks}, silentLogger())),
-		crmsubscribers.HeldRowsReleasedHandlers(crmsubscribers.NewHeldRowsReleasedSubscriber(*crm.Commands.ImportCustomers, silentLogger())),
+		crmsubscribers.HeldRowsReleasedHandlers(crmsubscribers.NewHeldRowsReleasedSubscriber(*crm.Commands.ImportCustomers, silentLogger()).WithLeads(*crm.Commands.ImportLeads).WithFollowUps(*crm.Commands.ImportFollowUps)),
+		crmsubscribers.LeadProjectionHandlers(crmsubscribers.NewLeadProjectionSubscriber(crmadapters.NewLeadProjectionPG(importPool, pg.NewTransactor(importPool)))),
+		crmsubscribers.ImportedLeadStepsHandlers(newImportedLeadSteps(importPool)),                // the lead's note and reminder, as the worker runs them
 		ownerRelinkHandlers(newOwnerRelink(importPool), opts.ownerChunksOnly, &rig.ownerRelinked), // lane OW, as the worker runs it
 		orderssubscribers.Handlers(nil, nil, nil, nil, nil, orderssubscribers.NewHeldRowsReleasedSubscriber(orders.Commands.ImportCustomerAccounts, orders.Commands.ImportOpeningReceivables, silentLogger())),
 		purchasesubscribers.HeldRowsReleasedHandlers(purchasesubscribers.NewHeldRowsReleasedSubscriber(*apps.Purchase.Commands.ImportSuppliers, *apps.Purchase.Commands.ImportOpeningPayables, silentLogger())),

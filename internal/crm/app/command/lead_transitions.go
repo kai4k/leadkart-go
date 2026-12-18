@@ -25,6 +25,8 @@ type ChangeLeadStageCommand struct {
 	NewStage              crmlead.Stage
 	ChangedByMembershipID string
 	Reason                string
+	// BatchID is the bulk call making the change; empty for a single change. Its event names the call.
+	BatchID string
 	// OnlyAssignedTo, when set, limits the command to a lead assigned to this
 	// membership: any other lead does not exist for the caller (ErrLeadNotFound).
 	// A team scope (ADR 0075) lists several memberships. nil means unrestricted
@@ -53,31 +55,40 @@ func NewChangeLeadStageHandler(leads crmlead.Repository, now func() time.Time) C
 // Handle advances the stage. Returns [ErrLeadNotFound] / [ErrLeadTerminal]
 // / [crmlead.ErrInvalid] on the respective failures.
 func (h ChangeLeadStageHandler) Handle(ctx context.Context, cmd ChangeLeadStageCommand) error {
+	_, err := h.Change(ctx, cmd)
+	return err
+}
+
+// Change is [ChangeLeadStageHandler.Handle] that also says whether the lead moved (false: it was already at the
+// stage and nothing was written).
+func (h ChangeLeadStageHandler) Change(ctx context.Context, cmd ChangeLeadStageCommand) (bool, error) {
 	if cmd.TenantID.IsZero() {
-		return errors.New("crm change_stage: tenant id required")
+		return false, errors.New("crm change_stage: tenant id required")
 	}
 	if cmd.LeadID.IsZero() {
-		return errors.New("crm change_stage: lead id required")
+		return false, errors.New("crm change_stage: lead id required")
 	}
 	if cmd.ChangedByMembershipID == "" {
-		return errors.New("crm change_stage: changed-by membership id required")
+		return false, errors.New("crm change_stage: changed-by membership id required")
 	}
 	now := h.now()
+	moved := false
 	err := h.leads.UpdateByID(ctx, cmd.TenantID, cmd.LeadID, func(l *crmlead.CrmLead) (bool, error) {
 		if !leadInScope(l, cmd.OnlyAssignedTo) {
 			return false, crmlead.ErrNotFound
 		}
 		oldStage := l.Stage()
-		if err := l.ChangeStage(cmd.NewStage, cmd.ChangedByMembershipID, cmd.Reason, now); err != nil {
+		if err := l.ChangeStageInBatch(cmd.NewStage, cmd.ChangedByMembershipID, cmd.Reason, cmd.BatchID, now); err != nil {
 			return false, err
 		}
 		// no-op transitions (same stage) → no persist needed.
-		if l.Stage() == oldStage {
-			return false, nil
-		}
-		return true, nil
+		moved = l.Stage() != oldStage
+		return moved, nil
 	})
-	return mapLeadError(err)
+	if err = mapLeadError(err); err != nil {
+		return false, err
+	}
+	return moved, nil
 }
 
 // ----- ChangeLeadTemperature -----------------------------------------------
@@ -90,6 +101,8 @@ type ChangeLeadTemperatureCommand struct {
 	LeadID                crmlead.ID
 	NewTemperature        crmlead.Temperature
 	ChangedByMembershipID string
+	// BatchID is the bulk call making the change; empty for a single change. Its event names the call.
+	BatchID string
 	// OnlyAssignedTo, when set, limits the command to a lead assigned to this
 	// membership: any other lead does not exist for the caller (ErrLeadNotFound).
 	// A team scope (ADR 0075) lists several memberships. nil means unrestricted
@@ -117,30 +130,39 @@ func NewChangeLeadTemperatureHandler(leads crmlead.Repository, now func() time.T
 
 // Handle changes the temperature axis.
 func (h ChangeLeadTemperatureHandler) Handle(ctx context.Context, cmd ChangeLeadTemperatureCommand) error {
+	_, err := h.Change(ctx, cmd)
+	return err
+}
+
+// Change is [ChangeLeadTemperatureHandler.Handle] that also says whether the temperature moved (false: it was
+// already there and nothing was written).
+func (h ChangeLeadTemperatureHandler) Change(ctx context.Context, cmd ChangeLeadTemperatureCommand) (bool, error) {
 	if cmd.TenantID.IsZero() {
-		return errors.New("crm change_temperature: tenant id required")
+		return false, errors.New("crm change_temperature: tenant id required")
 	}
 	if cmd.LeadID.IsZero() {
-		return errors.New("crm change_temperature: lead id required")
+		return false, errors.New("crm change_temperature: lead id required")
 	}
 	if cmd.ChangedByMembershipID == "" {
-		return errors.New("crm change_temperature: changed-by membership id required")
+		return false, errors.New("crm change_temperature: changed-by membership id required")
 	}
 	now := h.now()
+	moved := false
 	err := h.leads.UpdateByID(ctx, cmd.TenantID, cmd.LeadID, func(l *crmlead.CrmLead) (bool, error) {
 		if !leadInScope(l, cmd.OnlyAssignedTo) {
 			return false, crmlead.ErrNotFound
 		}
 		oldTemp := l.Temperature()
-		if err := l.ChangeTemperature(cmd.NewTemperature, cmd.ChangedByMembershipID, now); err != nil {
+		if err := l.ChangeTemperatureInBatch(cmd.NewTemperature, cmd.ChangedByMembershipID, cmd.BatchID, now); err != nil {
 			return false, err
 		}
-		if l.Temperature() == oldTemp {
-			return false, nil
-		}
-		return true, nil
+		moved = l.Temperature() != oldTemp
+		return moved, nil
 	})
-	return mapLeadError(err)
+	if err = mapLeadError(err); err != nil {
+		return false, err
+	}
+	return moved, nil
 }
 
 // ----- ConvertLead ---------------------------------------------------------
@@ -152,6 +174,8 @@ type ConvertLeadCommand struct {
 	TenantID                tenant.ID
 	LeadID                  crmlead.ID
 	ConvertedByMembershipID string
+	// BatchID is the bulk call making the change; empty for a single one. Its event names the call.
+	BatchID string
 	// OnlyAssignedTo, when set, limits the command to a lead assigned to this
 	// membership: any other lead does not exist for the caller (ErrLeadNotFound).
 	// A team scope (ADR 0075) lists several memberships. nil means unrestricted
@@ -193,7 +217,7 @@ func (h ConvertLeadHandler) Handle(ctx context.Context, cmd ConvertLeadCommand) 
 		if !leadInScope(l, cmd.OnlyAssignedTo) {
 			return false, crmlead.ErrNotFound
 		}
-		if err := l.Convert(cmd.ConvertedByMembershipID, now); err != nil {
+		if err := l.ConvertInBatch(cmd.ConvertedByMembershipID, cmd.BatchID, now); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -211,6 +235,8 @@ type LoseLeadCommand struct {
 	LeadID             crmlead.ID
 	LostByMembershipID string
 	Reason             string
+	// BatchID is the bulk call making the change; empty for a single one. Its event names the call.
+	BatchID string
 	// OnlyAssignedTo, when set, limits the command to a lead assigned to this
 	// membership: any other lead does not exist for the caller (ErrLeadNotFound).
 	// A team scope (ADR 0075) lists several memberships. nil means unrestricted
@@ -256,7 +282,7 @@ func (h LoseLeadHandler) Handle(ctx context.Context, cmd LoseLeadCommand) error 
 		if !leadInScope(l, cmd.OnlyAssignedTo) {
 			return false, crmlead.ErrNotFound
 		}
-		if err := l.Lose(cmd.LostByMembershipID, cmd.Reason, now); err != nil {
+		if err := l.LoseInBatch(cmd.LostByMembershipID, cmd.Reason, cmd.BatchID, now); err != nil {
 			return false, err
 		}
 		return true, nil

@@ -28,6 +28,8 @@ const (
 	HandlerOwnerRelinkReactivated = "crm.subscribers.OwnerRelinkReactivated"
 	// HandlerOwnerRelinkCustomers consumes crm.customers_imported.v1 (CRM's own import chunks).
 	HandlerOwnerRelinkCustomers = "crm.subscribers.OwnerRelinkCustomers"
+	// HandlerOwnerRelinkLeads is the CI-stable handler name of the relink on crm.leads_imported.v1. DO NOT rename.
+	HandlerOwnerRelinkLeads = "crm.subscribers.OwnerRelinkLeads"
 	// HandlerOwnerRelinkEmailChanged consumes identity.person_email_changed.v1 (a sign-in email changed by
 	// another: an admin, an approver, LeadKart staff).
 	HandlerOwnerRelinkEmailChanged = "crm.subscribers.OwnerRelinkEmailChanged"
@@ -118,6 +120,12 @@ func (s *OwnerRelinkSubscriber) HandleEmailChanged(ctx context.Context, evt *ide
 	}
 	out, err := s.claim.ClaimForPerson(ctx, command.ClaimForPersonCommand{PersonID: evt.PersonID.String()})
 	return finishOwners(ctx, HandlerOwnerRelinkEmailChanged, out, err)
+}
+
+// HandleLeadsImported is the typed cqrs handler for crm.leads_imported.v1: a lead waiting on its owner is claimed
+// like an imported customer.
+func (s *OwnerRelinkSubscriber) HandleLeadsImported(ctx context.Context, evt *integrationevents.LeadsImportedV1) error {
+	return s.HandleCustomersImported(ctx, &integrationevents.CustomersImportedV1{TenantIDClaim: evt.TenantIDClaim, LeadIDs: evt.LeadIDs})
 }
 
 // HandleCustomersImported is the typed cqrs handler for crm.customers_imported.v1.

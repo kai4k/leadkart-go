@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	contactsSupplyMigration     = 20261222010006
-	contactsSupplyMigrationPrev = 20261222010005
+	contactsSupplyMigration     = 20261226010006
+	contactsSupplyMigrationPrev = 20261226010005
 )
 
 // The supply migration adds the do-not-contact columns with their check, and the three indexes of the console's lists; its

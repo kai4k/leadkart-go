@@ -27,7 +27,7 @@ import (
 // third sold out, a tenth unlisted, an eighth exclusive, 3,000 purchases, a fifth of them the browsing company's own), as the
 // reader runs it (custom plans), with no filter and with each of the 20 filters alone (browseGateFilters): each reads exactly its own partial index, the purchases by
 // lead (the anti-join that leaves out what the company holds) and by company (the row-level policy lets a company see what
-// it bought), with no Seq Scan and no Sort. It is the gate that lets migration 20261222010005 drop the six indexes no
+// it bought), with no Seq Scan and no Sort. It is the gate that lets migration 20261226010005 drop the six indexes no
 // browse statement reads.
 func TestBrowseStatements_WalkTheirSortIndex(t *testing.T) {
 	// arch-test:no-parallel — plans on one owner connection and ANALYZEs the tables

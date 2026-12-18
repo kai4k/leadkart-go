@@ -137,7 +137,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM platform.lead_accounts) OR EXISTS (SELECT 1 FROM platform.lead_account_entries) THEN
-        RAISE EXCEPTION 'migration 20261222010001 down: lead accounts exist (roll forward instead)';
+        RAISE EXCEPTION 'migration 20261226010001 down: lead accounts exist (roll forward instead)';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

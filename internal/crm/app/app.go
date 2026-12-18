@@ -60,9 +60,13 @@ type Commands struct {
 	UpdateLeadProfile     command.UpdateLeadProfileHandler
 	AssignLead            command.AssignLeadHandler
 	BulkAssignLeads       command.BulkAssignLeadsHandler
+	BulkChangeStage       command.BulkChangeStageHandler
+	BulkChangeTemperature command.BulkChangeTemperatureHandler
+	BulkAddReminders      command.BulkAddReminderHandler
 	ChangeLeadStage       command.ChangeLeadStageHandler
 	ChangeLeadTemperature command.ChangeLeadTemperatureHandler
 	LogCall               command.LogCallHandler
+	AddLeadNote           command.AddLeadNoteHandler
 	ConvertLead           command.ConvertLeadHandler
 	LoseLead              command.LoseLeadHandler
 	CreateReminder        command.CreateReminderHandler
@@ -72,6 +76,10 @@ type Commands struct {
 	// ImportCustomers is the customers kind of the workbook importer (D5); nil until the composition root wires it,
 	// and an unwired CRM serves no such route.
 	ImportCustomers *command.ImportCustomersHandler
+	// ImportLeads is the leads kind of the importer; nil until the composition root wires it.
+	ImportLeads *command.ImportLeadsHandler
+	// ImportFollowUps is the lead_follow_ups kind of the importer; nil until the composition root wires it.
+	ImportFollowUps *command.ImportFollowUpsHandler
 }
 
 // Queries aggregates all CRM query handlers. Read-side only — no state
@@ -85,6 +93,8 @@ type Queries struct {
 	// ListAssignmentHistory and ListCallLogs are the audit reads of one lead (ADR 0076 section 5.3).
 	ListAssignmentHistory query.ListAssignmentHistoryHandler
 	ListCallLogs          query.ListCallLogsHandler
+	// ListLeadNotes is a lead's append-only notes, newest first.
+	ListLeadNotes query.ListLeadNotesHandler
 	// ListReminderAssignments is the trail of reminders following their lead (ADR 0076 W7).
 	ListReminderAssignments query.ListReminderAssignmentsHandler
 	// ListClosedLeadReminders is a lead's sent and cancelled reminders, newest closed first.

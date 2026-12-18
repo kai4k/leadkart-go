@@ -223,9 +223,13 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	if fromSigningKey {
 		slog.Warn("LEADKART_IDENTITY__LOCKOUT_KEY is not set: the phantom lockout key is derived from the JWT signing key, so a signing-key rotation resets the phantom counters while real accounts stay locked (a short 423-vs-401 oracle). Required in production.")
 	}
+	// The known browsers' digest is keyed by the same secret, so a rotation of the JWT signing key resets
+	// no browser's count (review M2).
+	issuer.UseDeviceDigestKey(lockoutKey)
 	phantomLockout := adapters.NewPhantomLockoutRepository(pool, tx, lockoutKey)
 	tokenAttempts := newTokenAttemptLimiters(cfg.RateLimit)
-	login := command.NewLoginHandler(authRouter, logins, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate)
+	login := command.NewLoginHandler(authRouter, logins, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate).
+		WithDeviceCounts(adapters.NewDeviceCountRepository(pool, tx))
 	mfaBox, err := mfaSecretBox(cfg)
 	if err != nil {
 		return identityWiring{}, err

@@ -112,3 +112,23 @@ func TestUnmarshalFromDB_RoundTrip(t *testing.T) {
 		t.Fatalf("outcome: %s", c.Outcome())
 	}
 }
+
+func TestNewImported_KeepsItsKeyAndNameAndRecordsNoEvent(t *testing.T) {
+	t.Parallel()
+	past := fixedNow.AddDate(0, -1, 0)
+	c, err := calllog.NewImported(calllog.ID(tidCall1), tenantID1, crmlead.ID(tidLead1), calllog.OutcomeConnected, "spoke",
+		tidMember1, " Rep Name ", tidCallI, "F1", past, fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SourceKey() != "F1" || c.ByName() != "Rep Name" || c.ImportID() != tidCallI || !c.LoggedAt().Equal(past) {
+		t.Fatalf("imported call lost a field: %+v", c)
+	}
+	if len(c.PullEvents()) != 0 {
+		t.Fatal("a past imported call records no event")
+	}
+	if _, err := calllog.NewImported(calllog.ID(tidCall1), tenantID1, crmlead.ID(tidLead1), calllog.OutcomeConnected, "",
+		tidMember1, "", tidCallI, " ", past, fixedNow); !errors.Is(err, calllog.ErrInvalid) {
+		t.Fatalf("a blank source key must be invalid, got %v", err)
+	}
+}

@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	planGateIndexesMigration     = 20261222010007
-	planGateIndexesMigrationPrev = 20261222010006
+	planGateIndexesMigration     = 20261226010007
+	planGateIndexesMigrationPrev = 20261226010006
 )
 
 // The plan-gate migration adds the name-key column (generated, lower-cased) and the four indexes the gates demanded; its

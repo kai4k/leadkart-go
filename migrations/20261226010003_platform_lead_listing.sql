@@ -6,7 +6,7 @@
 -- Up is safe to run again over any data state (the production checklist's grants repair re-runs migrations): the purchase
 -- count is recomputed from the purchases that hold a slot (pending and confirmed), and what carries over is written only
 -- where it is not written yet. The Down never deletes a business record (ADR 0071): it refuses while a purchase exists
--- that the old shape cannot hold (pending or failed), as 20261222010001's does for accounts. The data statements run with
+-- that the old shape cannot hold (pending or failed), as 20261226010001's does for accounts. The data statements run with
 -- app.is_platform set, so row level security shows them every company's rows whoever runs the migration.
 
 -- +goose Up
@@ -157,7 +157,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM platform.lead_purchases WHERE state <> 'confirmed') THEN
-        RAISE EXCEPTION 'migration 20261222010003 down: pending or failed lead purchases exist (roll forward instead)';
+        RAISE EXCEPTION 'migration 20261226010003 down: pending or failed lead purchases exist (roll forward instead)';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

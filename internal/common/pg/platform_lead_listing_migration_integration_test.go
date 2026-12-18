@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	leadListingMigration     = 20261222010003
-	leadListingMigrationPrev = 20261222010002
+	leadListingMigration     = 20261226010003
+	leadListingMigrationPrev = 20261226010002
 )
 
 // The listing migration carries an existing lead and its purchase over (limit from the tier, count from the purchases,
@@ -141,7 +141,7 @@ func TestMigration_LeadListingCarriesLeadsAndPurchasesOver(t *testing.T) {
 // upAgain runs the migration's Up statements once more on a database that is already up (the grants repair re-runs them).
 func upAgain(t *testing.T, ctx context.Context, db *sql.DB, dir string) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(dir, "20261222010003_platform_lead_listing.sql"))
+	raw, err := os.ReadFile(filepath.Join(dir, "20261226010003_platform_lead_listing.sql"))
 	if err != nil {
 		t.Fatalf("read migration: %v", err)
 	}

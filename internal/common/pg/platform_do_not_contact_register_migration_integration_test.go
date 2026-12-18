@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	dncRegisterMigration     = 20261222010008
-	dncRegisterMigrationPrev = 20261222010007
+	dncRegisterMigration     = 20261226010008
+	dncRegisterMigrationPrev = 20261226010007
 )
 
 // The register migration moves the do-not-contact mark off the contact onto a table keyed by number, and gives the lead

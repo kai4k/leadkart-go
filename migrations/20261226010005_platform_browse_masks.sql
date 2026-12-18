@@ -5,7 +5,7 @@
 --
 -- It also drops the six indexes of the old browse, which filtered one column set at a time over verified_at and the state,
 -- district, business and compliance columns. The new browse reads one partial index per sort (created in
--- 20261222010003) and filters on the rows it walks; its plan gate (TestBrowseStatements_WalkTheirSortIndex) requires every
+-- 20261226010003) and filters on the rows it walks; its plan gate (TestBrowseStatements_WalkTheirSortIndex) requires every
 -- statement, custom plan, to read exactly its own sort index and no other, and no other statement of the module reads
 -- platform_leads by anything but its id, so these six serve nothing and every lead write pays for them.
 

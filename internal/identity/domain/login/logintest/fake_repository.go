@@ -21,7 +21,13 @@ type FakeRepository struct {
 	// announced is the lock of each login whose AccountLockedEvent was recorded (the adapter's
 	// lock_announced_until).
 	announced map[membership.ID]time.Time
+	// counterCalls counts the statements of the [login.AttemptCounter] methods, for a test that asserts every
+	// kind of attempt costs the same.
+	counterCalls int
 }
+
+// CounterCalls is how many [login.AttemptCounter] statements the repository ran.
+func (f *FakeRepository) CounterCalls() int { return f.counterCalls }
 
 // NewFakeRepository returns an empty fake.
 func NewFakeRepository() *FakeRepository {
@@ -72,6 +78,7 @@ func (f *FakeRepository) UpdateByID(_ context.Context, owner login.Owner, update
 // UpdateByIDsOnFailedLogins applies the aggregate's own lockout policy to each stored login of ids, the
 // in-memory twin of the adapter's atomic statement (an integration parity test pins the two).
 func (f *FakeRepository) UpdateByIDsOnFailedLogins(_ context.Context, ids []membership.ID, p login.LockoutPolicy, now time.Time) (map[membership.ID]person.LockoutOutcome, error) {
+	f.counterCalls++
 	out := make(map[membership.ID]person.LockoutOutcome, len(ids))
 	for _, id := range ids {
 		l, ok := f.rows[id]
@@ -90,6 +97,7 @@ func (f *FakeRepository) UpdateByIDsOnFailedLogins(_ context.Context, ids []memb
 // UpdateByIDOnSuccessfulLogin applies the aggregate's own success rule, refusing to clear a lock in
 // force that is not ownLock: the in-memory twin of the adapter's conditional statement.
 func (f *FakeRepository) UpdateByIDOnSuccessfulLogin(_ context.Context, id membership.ID, now, ownLock time.Time) (person.LockoutClear, error) {
+	f.counterCalls++
 	l, ok := f.rows[id]
 	if !ok {
 		return person.LockoutClear{}, login.ErrNotFound
@@ -105,6 +113,7 @@ func (f *FakeRepository) UpdateByIDOnSuccessfulLogin(_ context.Context, id membe
 // UpdateByIDOnAcceptedElsewhere applies the aggregate's own revert rule: the in-memory twin of the
 // adapter's atomic statement.
 func (f *FakeRepository) UpdateByIDOnAcceptedElsewhere(_ context.Context, id membership.ID, registered person.LockoutOutcome, at time.Time) error {
+	f.counterCalls++
 	l, ok := f.rows[id]
 	if !ok {
 		return login.ErrNotFound
@@ -118,6 +127,7 @@ func (f *FakeRepository) UpdateByIDOnAcceptedElsewhere(_ context.Context, id mem
 // stands and was not announced yet, as the adapter does. Like the adapter, which cannot open a
 // transaction on a cancelled context, it fails when ctx is done.
 func (f *FakeRepository) AddLockEvents(ctx context.Context, outs map[membership.ID]person.LockoutOutcome, at time.Time) error {
+	f.counterCalls++
 	if err := ctx.Err(); err != nil {
 		return err
 	}

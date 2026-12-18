@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
 	crmreminder "github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 )
@@ -27,20 +28,27 @@ func wireCrm(deps hostDeps) crmapp.Application {
 
 	leads := crmadapters.NewCrmLeadRepository(pool, tx)
 	calls := crmadapters.NewCallLogRepository(pool, tx)
+	notes := crmadapters.NewLeadNoteRepository(pool, tx)
 	history := crmadapters.NewAssignmentHistoryRepository(pool, tx)
 	reminders := crmadapters.NewReminderRepository(pool, tx)
 	leadDirectory := crmadapters.NewLeadDirectory(pool, tx)
 
 	newCrmLeadID := func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }
 	newCallLogID := func() calllog.ID { return calllog.ID(ids.NewV7().String()) }
+	newLeadNoteID := func() leadnote.ID { return leadnote.ID(ids.NewV7().String()) }
 	newHistoryID := func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }
 	newReminderID := func() crmreminder.ID { return crmreminder.ID(ids.NewV7().String()) }
+	newBatchID := func() string { return ids.NewV7().String() }
 
 	reads := crmadapters.NewLeadReads(pool, tx)
 	tree := newProductionHierarchyReader(tx)
 	assignLead := crmcommand.NewAssignLeadHandler(leads, history, reminders, tx, tree, now, newHistoryID)
 	importCustomers := crmcommand.NewImportCustomersHandler(tx, leads, leads, deps.HeldRows, crmadapters.NewOutboxEnqueuer(), now, newCrmLeadID, ids.NewV7).
 		WithOwners(bridges.NewOwnerDirectory(tx), history, newHistoryID)
+	importLeads := crmcommand.NewImportLeadsHandler(tx, leads, leads, deps.HeldRows, crmadapters.NewOutboxEnqueuer(), now, newCrmLeadID, ids.NewV7).
+		WithOwners(bridges.NewOwnerDirectory(tx), history, newHistoryID)
+	importFollowUps := crmcommand.NewImportFollowUpsHandler(tx, calls, leads, leads, deps.HeldRows, crmadapters.NewOutboxEnqueuer(), now,
+		func() calllog.ID { return calllog.ID(ids.NewV7().String()) }, ids.NewV7).WithMembers(bridges.NewOwnerDirectory(tx))
 	return crmapp.Application{
 		// the team tier of the lead scope walks the reporting tree (ADR 0075, 0076); the same
 		// reader names who has left and who stands in for them
@@ -53,9 +61,13 @@ func wireCrm(deps hostDeps) crmapp.Application {
 			UpdateLeadProfile:     crmcommand.NewUpdateLeadProfileHandler(leads, leads, tx, now),
 			AssignLead:            assignLead,
 			BulkAssignLeads:       crmcommand.NewBulkAssignLeadsHandler(assignLead, leads, tx, func() string { return ids.NewV7().String() }),
+			BulkChangeStage:       crmcommand.NewBulkChangeStageHandler(crmcommand.NewChangeLeadStageHandler(leads, now), crmcommand.NewLoseLeadHandler(leads, now), crmcommand.NewConvertLeadHandler(leads, now), newBatchID),
+			BulkChangeTemperature: crmcommand.NewBulkChangeTemperatureHandler(crmcommand.NewChangeLeadTemperatureHandler(leads, now), newBatchID),
+			BulkAddReminders:      crmcommand.NewBulkAddReminderHandler(crmcommand.NewCreateReminderHandler(leads, reminders, tx, now, newReminderID)),
 			ChangeLeadStage:       crmcommand.NewChangeLeadStageHandler(leads, now),
 			ChangeLeadTemperature: crmcommand.NewChangeLeadTemperatureHandler(leads, now),
 			LogCall:               crmcommand.NewLogCallHandler(leads, calls, tx, now, newCallLogID),
+			AddLeadNote:           crmcommand.NewAddLeadNoteHandler(leads, notes, now, newLeadNoteID),
 			ConvertLead:           crmcommand.NewConvertLeadHandler(leads, now),
 			LoseLead:              crmcommand.NewLoseLeadHandler(leads, now),
 			CreateReminder:        crmcommand.NewCreateReminderHandler(leads, reminders, tx, now, newReminderID),
@@ -63,6 +75,8 @@ func wireCrm(deps hostDeps) crmapp.Application {
 			CancelReminder:        crmcommand.NewCancelReminderHandler(reminders, leads, now),
 			RescheduleReminder:    crmcommand.NewRescheduleReminderHandler(reminders, leads, now),
 			ImportCustomers:       &importCustomers,
+			ImportLeads:           &importLeads,
+			ImportFollowUps:       &importFollowUps,
 		},
 		Queries: crmapp.Queries{
 			GetLead:       crmquery.NewGetLeadHandler(leads),
@@ -72,6 +86,7 @@ func wireCrm(deps hostDeps) crmapp.Application {
 
 			ListAssignmentHistory: crmquery.NewListAssignmentHistoryHandler(history),
 			ListCallLogs:          crmquery.NewListCallLogsHandler(calls),
+			ListLeadNotes:         crmquery.NewListLeadNotesHandler(notes),
 
 			ListReminderAssignments: crmquery.NewListReminderAssignmentsHandler(crmadapters.NewReminderAssignmentHistoryPG(pool, tx)),
 			ListClosedLeadReminders: crmquery.NewListClosedLeadRemindersHandler(reminders),

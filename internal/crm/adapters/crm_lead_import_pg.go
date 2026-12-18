@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
@@ -62,6 +63,7 @@ func insertLeadsParams(tenantID tenant.ID, ls []*crmlead.CrmLead) (db.InsertCrmL
 		MedicineSystems: texts(), OrderValues: texts(), BuyTimelines: texts(), Gstins: texts(),
 		AddressLine1s: texts(), AddressLine2s: texts(), DrugLicenceNumbers: texts(), ContactPersons: texts(), ExtraProfiles: texts(),
 		PendingOwnerMobiles: texts(), PendingOwnerEmails: texts(),
+		LostReasons: texts(), ProductRanges: texts(), DosageForms: texts(), PendingNotes: texts(),
 	}
 	for _, l := range ls {
 		if err := importableLead(tenantID, l); err != nil {
@@ -100,6 +102,7 @@ func insertLeadsParams(tenantID tenant.ID, ls []*crmlead.CrmLead) (db.InsertCrmL
 		rows.ExtraProfiles = append(rows.ExtraProfiles, string(extra))
 		rows.ImportIds = append(rows.ImportIds, uuidParamOpt(l.ImportID()))
 		rows.SourceKeys = append(rows.SourceKeys, sourceKeyOf(l))
+		rows.ImportKinds = append(rows.ImportKinds, string(l.ImportKind()))
 		rows.ConvertedAts = append(rows.ConvertedAts, pgconv.PgTimestamp(l.ConvertedAt()))
 		rows.ConvertedByMembershipIds = append(rows.ConvertedByMembershipIds, uuidParamOpt(l.ConvertedByMembershipID()))
 		rows.CreatedAts = append(rows.CreatedAts, pgconv.PgRequiredTimestamp(l.CreatedAt()))
@@ -110,19 +113,33 @@ func insertLeadsParams(tenantID tenant.ID, ls []*crmlead.CrmLead) (db.InsertCrmL
 		rows.AssignmentVersions = append(rows.AssignmentVersions, l.AssignmentVersion())
 		rows.PendingOwnerMobiles = append(rows.PendingOwnerMobiles, l.PendingOwner().Mobile)
 		rows.PendingOwnerEmails = append(rows.PendingOwnerEmails, l.PendingOwner().Email)
+		rows.LostAts = append(rows.LostAts, pgconv.PgTimestamp(l.LostAt()))
+		rows.LostByMembershipIds = append(rows.LostByMembershipIds, uuidParamOpt(l.LostByMembershipID()))
+		rows.LostReasons = append(rows.LostReasons, l.LostReason())
+		ranges, err := json.Marshal(nonNil(p.ProductRanges))
+		if err != nil {
+			return db.InsertCrmLeadsParams{}, fmt.Errorf("crm lead repo: marshal product ranges: %w", err)
+		}
+		forms, err := json.Marshal(nonNil(p.DosageForms))
+		if err != nil {
+			return db.InsertCrmLeadsParams{}, fmt.Errorf("crm lead repo: marshal dosage forms: %w", err)
+		}
+		rows.ProductRanges = append(rows.ProductRanges, string(ranges))
+		rows.DosageForms = append(rows.DosageForms, string(forms))
+		rows.PendingNotes = append(rows.PendingNotes, l.PendingNote())
+		rows.PendingFollowUpAts = append(rows.PendingFollowUpAts, pgconv.PgTimestamp(l.PendingFollowUpAt()))
 	}
 	return rows, nil
 }
 
-// importableLead refuses a lead the chunk statement would not store whole: of another tenant, with a
-// purchase, product ranges or dosage forms. A customer its import gave to its owner (lane OW) carries an
+// importableLead refuses a lead the chunk statement would not store whole: of another tenant, or with a
+// purchase. A customer its import gave to its owner (lane OW) carries an
 // assignee, stored with it.
 func importableLead(tenantID tenant.ID, l *crmlead.CrmLead) error {
-	p := l.Profile()
 	switch {
 	case l.TenantID() != tenantID:
 		return fmt.Errorf("crm lead repo: insert many: a lead of %s in the chunk of %s", l.TenantID(), tenantID)
-	case l.SourcePurchaseID() != "" || len(p.ProductRanges) > 0 || len(p.DosageForms) > 0:
+	case l.SourcePurchaseID() != "":
 		return fmt.Errorf("crm lead repo: insert many: lead %s carries what this path does not store", l.ID())
 	}
 	return nil
@@ -165,7 +182,7 @@ func (r *CrmLeadRepository) ListByPhones(ctx context.Context, tenantID tenant.ID
 // ListIDsBySourceKeys satisfies [crmlead.Repository]: the keys among keys that a customer of tenantID
 // carries as the key an import landed it under, each with its lead id and import; it joins the
 // transaction on ctx when there is one.
-func (r *CrmLeadRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]crmlead.Keyed, error) {
+func (r *CrmLeadRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, kind bulkimport.Kind, keys []string) (map[string]crmlead.Keyed, error) {
 	out := map[string]crmlead.Keyed{}
 	if len(keys) == 0 {
 		return out, nil
@@ -175,12 +192,55 @@ func (r *CrmLeadRepository) ListIDsBySourceKeys(ctx context.Context, tenantID te
 		return nil, fmt.Errorf("crm lead repo: %w", err)
 	}
 	run := func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := r.q.WithTx(tx).ListCrmLeadIDsBySourceKeys(ctx, db.ListCrmLeadIDsBySourceKeysParams{TenantID: tid, Keys: keys})
+		rows, err := r.q.WithTx(tx).ListCrmLeadIDsBySourceKeys(ctx, db.ListCrmLeadIDsBySourceKeysParams{TenantID: tid, ImportKind: string(kind), Keys: keys})
 		if err != nil {
 			return fmt.Errorf("crm lead repo: ids by source keys: %w", err)
 		}
 		for _, row := range rows {
 			out[row.SourceKey] = crmlead.Keyed{ID: crmlead.ID(pgconv.UUIDFromPg(row.ID).String()), ImportID: pgconv.UUIDFromPg(row.ImportID)}
+		}
+		return nil
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return out, run(ctx, tx)
+	}
+	return out, r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+}
+
+// nonNil is s, or an empty slice for none: a JSON array, never null.
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// FilersOf satisfies [crmlead.FilerFinder]; it joins the transaction on ctx when there is one.
+func (r *CrmLeadRepository) FilersOf(ctx context.Context, tenantID tenant.ID, ids []crmlead.ID) (map[crmlead.ID]crmlead.Filer, error) {
+	out := map[crmlead.ID]crmlead.Filer{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("crm lead repo: %w", err)
+	}
+	raw := make([]string, len(ids))
+	for i, id := range ids {
+		raw[i] = id.String()
+	}
+	leadIDs, err := pgconv.ParseUUIDs("crm lead repo: lead id", raw)
+	if err != nil {
+		return nil, err
+	}
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).ListCrmLeadFilersByIDs(ctx, db.ListCrmLeadFilersByIDsParams{TenantID: tid, Ids: leadIDs})
+		if err != nil {
+			return fmt.Errorf("crm lead repo: filers by ids: %w", err)
+		}
+		for _, row := range rows {
+			out[crmlead.ID(pgconv.UUIDFromPg(row.ID).String())] = crmlead.Filer{
+				Assignee: uuidStringOrEmpty(row.AssigneeMembershipID), Creator: uuidStringOrEmpty(row.CreatedByMembershipID)}
 		}
 		return nil
 	}

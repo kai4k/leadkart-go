@@ -1,4 +1,4 @@
--- Platform module — the do-not-contact register (migration 20261222010008). One row per number ever marked, keyed by the
+-- Platform module — the do-not-contact register (migration 20261226010008). One row per number ever marked, keyed by the
 -- canonical mobile; the only holder of the mark. Every writer of a number takes LockMobile (unverified_contacts.sql) before it
 -- reads or writes the row, so a guard that reads it under the lock and a mark that writes it never interleave.
 

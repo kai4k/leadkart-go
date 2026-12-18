@@ -236,7 +236,7 @@ func TestReleasedChunkID_IsTheReleasesOwn(t *testing.T) {
 func TestParseKinds_KeepsTheKnownInOrder(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, []bulkimport.Kind{bulkimport.KindBatches, bulkimport.KindSuppliers},
-		bulkimport.ParseKinds([]string{"batches", "leads", "", "suppliers"}))
+		bulkimport.ParseKinds([]string{"batches", "opening_bills", "", "suppliers"}))
 	require.Empty(t, bulkimport.ParseKinds(nil))
 }
 

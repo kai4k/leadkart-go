@@ -47,7 +47,7 @@ import (
 func adminTierOnly() []string {
 	p := permission.IdentityPermissions
 	return []string{p.Users.Create, p.Users.Import, p.CompanySettings.Manage, p.CompanySettings.TaxManage,
-		p.Purchase.Suppliers.Import, p.Inventory.Catalog.Import, p.Orders.Customers.Import, p.Crm.Customers.Import}
+		p.Purchase.Suppliers.Import, p.Inventory.Catalog.Import, p.Orders.Customers.Import, p.Crm.Customers.Import, p.Crm.Leads.Import}
 }
 
 // AdminTierOnlyPermissions is the exact set of permissions that only the

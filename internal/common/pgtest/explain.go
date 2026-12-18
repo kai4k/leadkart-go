@@ -132,6 +132,16 @@ func (s Statement) Plan(ctx context.Context, tx pgx.Tx, args ...any) (string, er
 // aborts, the transaction can still DEALLOCATE, and the next plan on the connection reports its own
 // verdict instead of "prepared statement already exists".
 func (s Statement) GenericPlan(ctx context.Context, tx pgx.Tx, args ...any) (string, error) {
+	return s.genericExplain(ctx, tx, "EXPLAIN (FORMAT JSON)", args)
+}
+
+// GenericAnalyze is [Statement.GenericPlan] run for real: EXPLAIN (ANALYZE) of the forced generic plan, so the plan carries
+// the rows each node read. Runs inside tx, which the caller rolls back (the statement executes).
+func (s Statement) GenericAnalyze(ctx context.Context, tx pgx.Tx, args ...any) (string, error) {
+	return s.genericExplain(ctx, tx, "EXPLAIN (ANALYZE, FORMAT JSON)", args)
+}
+
+func (s Statement) genericExplain(ctx context.Context, tx pgx.Tx, explain string, args []any) (string, error) {
 	if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode = force_generic_plan"); err != nil {
 		return "", fmt.Errorf("pgtest: generic plan mode: %w", err)
 	}
@@ -143,7 +153,7 @@ func (s Statement) GenericPlan(ctx context.Context, tx pgx.Tx, args ...any) (str
 	for i, a := range args {
 		lits[i] = literal(a)
 	}
-	execute := "EXPLAIN (FORMAT JSON) EXECUTE " + prep
+	execute := explain + " EXECUTE " + prep
 	if len(lits) > 0 { // EXECUTE of a statement without parameters takes no parentheses
 		execute += "(" + strings.Join(lits, ", ") + ")"
 	}

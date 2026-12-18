@@ -20,6 +20,8 @@ const (
 	HandlerLeadNextFollowUpReassigned  = "crm.subscribers.LeadNextFollowUpReassigned"
 	HandlerLeadNextFollowUp            = "crm.subscribers.LeadNextFollowUp"
 	HandlerLeadNextFollowUpRescheduled = "crm.subscribers.LeadNextFollowUpRescheduled"
+	// HandlerLeadLastContactedImported consumes crm.lead_follow_ups_imported.v1. DO NOT rename.
+	HandlerLeadLastContactedImported = "crm.subscribers.LeadLastContactedImported"
 )
 
 // arch-test:idempotency-via-natural-key-precheck — the last-contacted write only moves its column forward (`last_contacted_at < logged_at`) and the next follow-up is recomputed from the lead's pending reminders, never from the event: a redelivered or reordered event writes the same value.
@@ -78,4 +80,15 @@ func (s *LeadProjectionSubscriber) HandleReminderReassigned(ctx context.Context,
 // the earliest pending due time, which the reschedule moved.
 func (s *LeadProjectionSubscriber) HandleReminderRescheduled(ctx context.Context, evt *integrationevents.CrmReminderRescheduledV1) error {
 	return s.recompute(ctx, evt.TenantIDClaim, evt.LeadID)
+}
+
+// HandleFollowUpsImported is the typed handler for `crm.lead_follow_ups_imported.v1`: each lead a landed call touched
+// was last contacted when the call happened (the column only moves forward, so an older call changes nothing).
+func (s *LeadProjectionSubscriber) HandleFollowUpsImported(ctx context.Context, evt *integrationevents.FollowUpsImportedV1) error {
+	for _, t := range evt.Touches {
+		if err := s.proj.SetLastContacted(ctx, tenant.ID(evt.TenantIDClaim.String()), crmlead.ID(t.LeadID.String()), t.At); err != nil {
+			return fmt.Errorf("crm subscribers: set last contacted of an imported call: %w", err) // retry
+		}
+	}
+	return nil
 }

@@ -22,6 +22,8 @@ func ImportPermission(kind bulkimport.Kind) (string, bool) {
 		return p.Inventory.Catalog.Import, true
 	case bulkimport.KindCustomers:
 		return p.Crm.Customers.Import, true
+	case bulkimport.KindLeads, bulkimport.KindLeadFollowUps:
+		return p.Crm.Leads.Import, true
 	case bulkimport.KindCustomerAccounts, bulkimport.KindOpeningReceivables:
 		return p.Orders.Customers.Import, true
 	}

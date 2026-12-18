@@ -118,7 +118,7 @@ func TestChunkSubscribers_EveryPerRowKindHasOne(t *testing.T) {
 		bulkimport.KindSuppliers: "purchase", bulkimport.KindOpeningPayables: "purchase",
 		bulkimport.KindProducts: "inventory", bulkimport.KindBatches: "inventory",
 		bulkimport.KindCustomerAccounts: "orders", bulkimport.KindOpeningReceivables: "orders",
-		bulkimport.KindCustomers: "crm",
+		bulkimport.KindCustomers: "crm", bulkimport.KindLeads: "crm", bulkimport.KindLeadFollowUps: "crm",
 	}
 	for _, k := range bulkimport.Kinds() {
 		if !k.LandsPerRow() {

@@ -18,8 +18,11 @@ const defaultLabelField = "name"
 // LabelFieldOf is the row member a kind's name cell is (batches: batch_number; every other kind:
 // name). [Triage] names it in a required reason.
 func LabelFieldOf(k Kind) string {
-	if k == KindBatches {
+	switch k {
+	case KindBatches:
 		return "batch_number"
+	case KindLeadFollowUps:
+		return "lead_key"
 	}
 	return defaultLabelField
 }

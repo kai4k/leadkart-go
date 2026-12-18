@@ -42,8 +42,8 @@ func TestCrmReaders_UnderRLS(t *testing.T) {
 	assigned, unassigned, customer, foreign := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()
 	seed := func(id, tenantID, name, phone, state, assignee, importID, key string) {
 		t.Helper()
-		_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, state_code, assignee_membership_id, import_id, source_key, operator_person_id, created_at)
-			VALUES ($1, $2, 'new', 'warm', $3, NULLIF($4, ''), NULLIF($5, ''), NULLIF($6, '')::uuid, NULLIF($7, '')::uuid, NULLIF($8, ''), CASE WHEN $7 <> '' THEN gen_random_uuid() END, now())`,
+		_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, state_code, assignee_membership_id, import_id, source_key, import_kind, operator_person_id, created_at)
+			VALUES ($1, $2, 'new', 'warm', $3, NULLIF($4, ''), NULLIF($5, ''), NULLIF($6, '')::uuid, NULLIF($7, '')::uuid, NULLIF($8, ''), CASE WHEN $7 <> '' THEN 'customers' END, CASE WHEN $7 <> '' THEN gen_random_uuid() END, now())`,
 			id, tenantID, name, phone, state, assignee, importID, key)
 		require.NoError(t, err)
 	}
@@ -102,8 +102,8 @@ func TestCrmReaders_RowLevelSecurityConfinesACompany(t *testing.T) {
 	memberA, memberB := ids.NewV7().String(), ids.NewV7().String()
 	leadA, leadB := ids.NewV7().String(), ids.NewV7().String()
 	for _, s := range []struct{ id, tid, member, key string }{{leadA, a, memberA, "KA"}, {leadB, b, memberB, "KB"}} {
-		_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, assignee_membership_id, import_id, source_key, operator_person_id, created_at)
-			VALUES ($1, $2, 'new', 'warm', 'Co', $3, gen_random_uuid(), $4, gen_random_uuid(), now())`, s.id, s.tid, s.member, s.key)
+		_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, assignee_membership_id, import_id, source_key, import_kind, operator_person_id, created_at)
+			VALUES ($1, $2, 'new', 'warm', 'Co', $3, gen_random_uuid(), $4, 'customers', gen_random_uuid(), now())`, s.id, s.tid, s.member, s.key)
 		require.NoError(t, err)
 	}
 	pool := crmRepoFixture(t)
@@ -119,7 +119,7 @@ func TestCrmReaders_RowLevelSecurityConfinesACompany(t *testing.T) {
 		own, qerr := qs.GetCrmLeadAssignee(ctx, db.GetCrmLeadAssigneeParams{TenantID: uuidOf(b), LeadID: uuidOf(leadB)})
 		require.NoError(t, qerr)
 		require.Equal(t, memberB, uuid.UUID(own.Bytes).String(), "B's session sees B's own lead")
-		keyed, qerr := qs.ListCrmLeadIDsBySourceKeys(ctx, db.ListCrmLeadIDsBySourceKeysParams{TenantID: uuidOf(b), Keys: []string{"KB"}})
+		keyed, qerr := qs.ListCrmLeadIDsBySourceKeys(ctx, db.ListCrmLeadIDsBySourceKeysParams{TenantID: uuidOf(b), ImportKind: "customers", Keys: []string{"KB"}})
 		require.NoError(t, qerr)
 		require.Len(t, keyed, 1)
 
@@ -130,7 +130,7 @@ func TestCrmReaders_RowLevelSecurityConfinesACompany(t *testing.T) {
 		held, qerr := qs.ListCrmLeadIDsAssignedTo(ctx, db.ListCrmLeadIDsAssignedToParams{TenantID: uuidOf(a), MemberIds: []pgtype.UUID{uuidOf(memberA)}})
 		require.NoError(t, qerr)
 		require.Empty(t, held)
-		keyed, qerr = qs.ListCrmLeadIDsBySourceKeys(ctx, db.ListCrmLeadIDsBySourceKeysParams{TenantID: uuidOf(a), Keys: []string{"KA"}})
+		keyed, qerr = qs.ListCrmLeadIDsBySourceKeys(ctx, db.ListCrmLeadIDsBySourceKeysParams{TenantID: uuidOf(a), ImportKind: "customers", Keys: []string{"KA"}})
 		require.NoError(t, qerr)
 		require.Empty(t, keyed)
 		return nil

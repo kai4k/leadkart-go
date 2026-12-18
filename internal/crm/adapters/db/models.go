@@ -165,6 +165,9 @@ type CrmCallLog struct {
 	CreatedAt             pgtype.Timestamptz
 	CallbackWindowStartAt pgtype.Timestamptz
 	CallbackWindowEndAt   pgtype.Timestamptz
+	ImportID              pgtype.UUID
+	SourceKey             *string
+	ByName                *string
 }
 
 // CrmLead aggregate per ADR 0060 + BRD §6.3. Stage state machine + independent temperature axis. source_purchase_id is the idempotency key for the lead-purchased subscriber.
@@ -224,11 +227,29 @@ type CrmCrmLead struct {
 	// When the lead was last called (the latest call log); NULL = never contacted. A projection written only by SetLeadLastContacted.
 	LastContactedAt pgtype.Timestamptz
 	// The earliest due time of the lead's pending reminders; NULL = none pending. A projection written only by RecomputeLeadNextFollowUp.
-	NextFollowUpAt  pgtype.Timestamptz
-	PhoneKey        *string
-	CityKey         *string
-	GstinKey        *string
-	TemperatureRank *int16
+	NextFollowUpAt    pgtype.Timestamptz
+	PhoneKey          *string
+	CityKey           *string
+	GstinKey          *string
+	TemperatureRank   *int16
+	PendingNote       *string
+	PendingFollowUpAt pgtype.Timestamptz
+	// The import kind (customers or leads) that landed the record; NULL for a lead entered by hand or bought. With source_key it is unique per company.
+	ImportKind                   *string
+	ImportedAssigneeMembershipID pgtype.UUID
+}
+
+// LeadNote aggregate (W3 lists 3b). Append-only: written once, never edited or removed. Tenant-scoped FORCE RLS.
+type CrmLeadNote struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	LeadID                pgtype.UUID
+	Body                  string
+	CreatedByMembershipID pgtype.UUID
+	ByName                string
+	ImportID              pgtype.UUID
+	SourceKey             *string
+	CreatedAt             pgtype.Timestamptz
 }
 
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.
@@ -366,6 +387,23 @@ type IdentityImpersonationSession struct {
 	ExpiresAt         pgtype.Timestamptz
 	EndedAt           pgtype.Timestamptz
 	EndReason         *string
+}
+
+// Failed-password counter of one known browser on one login (OWASP device cookie, ADR 0079 amendment). device_key = HMAC-SHA-256(derived key, device id): never a device id. Same rule and statement shape as identity.membership_logins' counter. Deleted by a right password; purged by identity.login_phantom_purge; cleared per login by the company's admin reset.
+type IdentityLoginDeviceFailure struct {
+	MembershipID pgtype.UUID
+	DeviceKey    []byte
+	FailedCount  int32
+	LastFailedAt pgtype.Timestamptz
+	LockedUntil  pgtype.Timestamptz
+}
+
+// A known browser trusted on one login at one password epoch (OWASP device cookie, ADR 0079 amendment): the browser counts its wrong passwords apart on this login only while password_set_at is the login's own. device_key = HMAC-SHA-256(derived key, device id). Kept 180 days after trusted_at (the last renewal); purged by identity.login_phantom_purge.
+type IdentityLoginDeviceTrust struct {
+	MembershipID  pgtype.UUID
+	DeviceKey     []byte
+	PasswordSetAt pgtype.Timestamptz
+	TrustedAt     pgtype.Timestamptz
 }
 
 // Failed-login counter for addresses with no usable account. key = HMAC-SHA-256(server key, canonical email): never an email. Same atomic statement shape as identity.persons lockout. Purged by identity.login_phantom_purge. ADR 0068 D12.

@@ -188,6 +188,11 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 	// the relink's locked reads of a batch of customers (lane ST), one probe of the key per id like the contacts
 	pending := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListPendingOwnersOfCrmLeads")
 	forUpdate := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListCrmLeadsForUpdate")
+	// the imported-lead steps subscriber's read of the leads of a chunk that still carry a next step: a probe per id
+	steps := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListImportedLeadsPendingStep")
+	// the follow-ups import's owner and creator of the leads of a chunk, and the keys an import already landed
+	filers := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListCrmLeadFilersByIDs")
+	keyed := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListCrmLeadIDsBySourceKeys")
 	scoped := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByNameAssignedTo")
 	phone := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByPhone")
 	phoneScoped := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByPhoneAssignedTo")
@@ -249,6 +254,9 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 		{"contacts", contacts, contacts.Args(t, nil, map[string]any{"tenant_id": tenantID, "lead_ids": page}), leadByIDKeys, probes},
 		{"pending owners, locked", pending, pending.Args(t, nil, map[string]any{"tenant_id": tenantID, "ids": page}), leadByIDKeys, lockedProbes},
 		{"leads for update", forUpdate, forUpdate.Args(t, nil, map[string]any{"tenant_id": tenantID, "ids": page}), leadByIDKeys, lockedProbes},
+		{"imported lead steps", steps, steps.Args(t, nil, map[string]any{"tenant_id": tenantID, "ids": page}), leadByIDKeys, probes},
+		{"lead filers", filers, filers.Args(t, nil, map[string]any{"tenant_id": tenantID, "ids": page}), leadByIDKeys, probes},
+		{"keys landed by an import", keyed, keyed.Args(t, nil, map[string]any{"tenant_id": tenantID, "import_kind": "leads", "keys": []string{"k1", "k2", "k3"}}), []string{"uq_crm_leads_source_key"}, nil},
 		{"search, all scope", search, search.Args(t, []any{tenantID}, byName), []string{"idx_crm_leads_tenant_name_key_id"}, nil},
 		{"search, own scope", scoped, scoped.Args(t, nil, withMembers(team[:1])), []string{"idx_crm_leads_tenant_assignee_name_key_id"}, perMember},
 		{"search, team scope", scoped, scoped.Args(t, nil, withMembers(team)), []string{"idx_crm_leads_tenant_assignee_name_key_id"}, perMember},

@@ -10,6 +10,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -235,5 +237,75 @@ func TestFromDomainEvent_MalformedUUIDReturnsErr(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "invalid uuid") {
 		t.Fatalf("error: %v", err)
+	}
+}
+
+func TestFromDomainEvent_LeadNoteAdded(t *testing.T) {
+	t.Parallel()
+	noteID := uuid.MustParse("01923400-0000-7000-8000-ffffffff0042")
+	got, err := integrationevents.FromDomainEvent(leadnote.AddedEvent{
+		NoteID: leadnote.ID(noteID.String()), LeadID: crmlead.ID(leadID.String()), TenantID: tenant.ID(tenantID.String()),
+		By: memberA.String(), At: at,
+	})
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	v1, ok := got.(integrationevents.CrmLeadNoteAddedV1)
+	if !ok || v1.NoteID != noteID || v1.LeadID != leadID || v1.TenantIDClaim != tenantID || v1.By != memberA || !v1.OccurredAtUTC.Equal(at) {
+		t.Fatalf("event = %+v", got)
+	}
+	if v1.Topic() != "crm.lead_note_added.v1" {
+		t.Fatalf("topic = %q", v1.Topic())
+	}
+}
+
+func TestFromDomainEvent_BulkEventsCarryTheBatch(t *testing.T) {
+	t.Parallel()
+	batch := uuid.MustParse("01923400-0000-7000-8000-0000000000b1")
+	lead, ten := crmlead.ID(leadID.String()), tenant.ID(tenantID.String())
+
+	sc, err := integrationevents.FromDomainEvent(crmlead.StageChangedEvent{LeadID: lead, TenantID: ten,
+		OldStage: crmlead.StageNew, NewStage: crmlead.StageContacted, ChangedByMembershipID: memberA.String(), At: at, BatchID: batch.String()})
+	if err != nil {
+		t.Fatalf("stage: %v", err)
+	}
+	if got := sc.(integrationevents.CrmLeadStageChangedV1).BatchID; got != batch {
+		t.Fatalf("stage batch = %s, want %s", got, batch)
+	}
+	tc, err := integrationevents.FromDomainEvent(crmlead.TemperatureChangedEvent{LeadID: lead, TenantID: ten,
+		OldTemperature: crmlead.TemperatureWarm, NewTemperature: crmlead.TemperatureHot, ChangedByMembershipID: memberA.String(), At: at, BatchID: batch.String()})
+	if err != nil {
+		t.Fatalf("temperature: %v", err)
+	}
+	if got := tc.(integrationevents.CrmLeadTemperatureChangedV1).BatchID; got != batch {
+		t.Fatalf("temperature batch = %s, want %s", got, batch)
+	}
+	rc, err := integrationevents.FromDomainEvent(reminder.CreatedEvent{ReminderID: reminder.ID(callID.String()), TenantID: ten, LeadID: lead,
+		AssignedToMembershipID: memberA.String(), Type: reminder.TypeManual, DueAt: at, CreatedByMembershipID: memberB.String(), At: at, BatchID: batch.String()})
+	if err != nil {
+		t.Fatalf("reminder: %v", err)
+	}
+	if got := rc.(integrationevents.CrmReminderCreatedV1).BatchID; got != batch {
+		t.Fatalf("reminder batch = %s, want %s", got, batch)
+	}
+}
+
+func TestFromDomainEvent_BulkConvertedAndLostCarryTheBatch(t *testing.T) {
+	t.Parallel()
+	batch := uuid.MustParse("01923400-0000-7000-8000-0000000000b2")
+	lead, ten := crmlead.ID(leadID.String()), tenant.ID(tenantID.String())
+	cv, err := integrationevents.FromDomainEvent(crmlead.ConvertedEvent{LeadID: lead, TenantID: ten, ConvertedByMembershipID: memberA.String(), At: at, BatchID: batch.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cv.(integrationevents.CrmLeadConvertedV1).BatchID; got != batch {
+		t.Fatalf("converted batch = %s", got)
+	}
+	ls, err := integrationevents.FromDomainEvent(crmlead.LostEvent{LeadID: lead, TenantID: ten, LostByMembershipID: memberA.String(), Reason: "r", At: at, BatchID: batch.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ls.(integrationevents.CrmLeadLostV1).BatchID; got != batch {
+		t.Fatalf("lost batch = %s", got)
 	}
 }

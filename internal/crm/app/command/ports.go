@@ -54,3 +54,25 @@ type ReminderLeadOwnerProjector interface {
 	// ProjectLeadOwner sets, for the lead's pending reminders, the lead's current owner read now (NULL = the pool).
 	ProjectLeadOwner(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID) error
 }
+
+// PendingStep is the next step an imported lead's workbook row named, waiting on the lead for its import
+// event to be taken in: the note, and the date of the next follow-up. Owner is the lead's owner now ("" for
+// nobody yet), Importer the member who imported it ("" for LeadKart staff).
+type PendingStep struct {
+	LeadID     string
+	Owner      string
+	Importer   string
+	Stage      string
+	ImportID   uuid.UUID
+	SourceKey  string
+	Note       string
+	FollowUpAt time.Time
+}
+
+// ImportStepStore reads and forgets the next steps of imported leads (the CRM lead repository).
+type ImportStepStore interface {
+	// PendingSteps are the leads among ids that still carry a next step.
+	PendingSteps(ctx context.Context, tenantID tenant.ID, ids []string) ([]PendingStep, error)
+	// ClearStep makes the lead forget its next step (idempotent).
+	ClearStep(ctx context.Context, tenantID tenant.ID, leadID string) error
+}

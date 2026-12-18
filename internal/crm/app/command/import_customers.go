@@ -11,7 +11,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
-	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -51,10 +50,7 @@ type ImportCustomersHandler struct {
 	now        func() time.Time
 	newID      func() crmlead.ID
 	newChunkID func() uuid.UUID
-	// owners, history and newHistoryID are the owner step's (lane OW, [ImportCustomersHandler.WithOwners]).
-	owners       OwnerDirectory
-	history      assignmenthistory.Repository
-	newHistoryID func() assignmenthistory.ID
+	ownerStep  // the owner step (lane OW, [ImportCustomersHandler.WithOwners])
 }
 
 // NewImportCustomersHandler wires the handler; every dependency is required, and a nil now panics (M2).
@@ -211,7 +207,7 @@ func (h ImportCustomersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 			out[i].State = bulkimport.StateIncomplete
 		}
 	}
-	if err := h.settleOwners(ctx, tenantID, req, out, made, now); err != nil {
+	if err := h.settleOwners(ctx, tenantID, req.ImportID, func(i int) (string, string) { return req.Rows[i].OwnerMobile, req.Rows[i].OwnerEmail }, out, made, now); err != nil {
 		return nil, nil, nil, err
 	}
 	if retry {
@@ -227,7 +223,7 @@ func (h ImportCustomersHandler) decide(ctx context.Context, tenantID tenant.ID, 
 // known is the leads that carry keys, and the import that landed each: rule 3's lookup, and a commit's
 // check of the rows assume_taken names ([bulkimport.Taken.Confirm]).
 func (h ImportCustomersHandler) known(ctx context.Context, tid tenant.ID, keys []string) (map[string]bulkimport.Known, error) {
-	there, err := h.leads.ListIDsBySourceKeys(ctx, tid, bulkimport.StorableKeys(keys))
+	there, err := h.leads.ListIDsBySourceKeys(ctx, tid, bulkimport.KindCustomers, bulkimport.StorableKeys(keys))
 	if err != nil {
 		return nil, fmt.Errorf("import customers: known keys: %w", err)
 	}

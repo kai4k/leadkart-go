@@ -23,7 +23,7 @@ func TestAdminTierOnly_TheSetIsExactlyAddingUsersAndTheCompanySettingsWrites(t *
 	t.Parallel()
 	p := permission.IdentityPermissions
 	want := []string{p.Users.Create, p.Users.Import, p.CompanySettings.Manage, p.CompanySettings.TaxManage,
-		p.Purchase.Suppliers.Import, p.Inventory.Catalog.Import, p.Orders.Customers.Import, p.Crm.Customers.Import}
+		p.Purchase.Suppliers.Import, p.Inventory.Catalog.Import, p.Orders.Customers.Import, p.Crm.Customers.Import, p.Crm.Leads.Import}
 	if got := authority.AdminTierOnlyPermissions(); !slices.Equal(got, want) {
 		t.Fatalf("admin-tier-only set = %v, want exactly %v", got, want)
 	}

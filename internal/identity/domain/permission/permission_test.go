@@ -163,6 +163,7 @@ func TestImportPermissions_Catalogue(t *testing.T) {
 		p.Inventory.Catalog.Import:  "inventory.catalog.import",
 		p.Orders.Customers.Import:   "orders.customers.import",
 		p.Crm.Customers.Import:      "crm.customers.import",
+		p.Crm.Leads.Import:          "crm.leads.import",
 	} {
 		if got != want {
 			t.Fatalf("permission %q, want %q", got, want)

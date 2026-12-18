@@ -93,11 +93,7 @@ func handleLoginCompany(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
-		out, err := a.Commands.ChooseCompany.Handle(r.Context(), command.ChooseCompanyCommand{
-			Token:        req.CompanyChoiceToken,
-			MembershipID: membership.ID(req.MembershipID),
-			DeviceLabel:  resolveDeviceLabel(req.DeviceLabel, r),
-		})
+		out, err := a.Commands.ChooseCompany.Handle(r.Context(), chooseCompanyCommandOf(r, req))
 		switch {
 		case errors.Is(err, signin.ErrCompanyChoiceExpired):
 			writeCompanyChoiceExpired(w)
@@ -128,6 +124,17 @@ func handleLoginCompany(log *slog.Logger, a app.Application) http.Handler {
 		}
 		writeSession(w, out)
 	})
+}
+
+// chooseCompanyCommandOf is the command a company-choice request asks for: its body, the device label and
+// the browser's device token (the header), which a full sign-in answers renewed.
+func chooseCompanyCommandOf(r *http.Request, req CompanyChoiceRequest) command.ChooseCompanyCommand {
+	return command.ChooseCompanyCommand{
+		Token:        req.CompanyChoiceToken,
+		MembershipID: membership.ID(req.MembershipID),
+		DeviceLabel:  resolveDeviceLabel(req.DeviceLabel, r),
+		DeviceToken:  deviceTokenOf(r),
+	}
 }
 
 // writeCompanyChoiceExpired is the 401 of a company-choice token that is malformed, expired or

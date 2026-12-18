@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	browseMasksMigration     = 20261222010005
-	browseMasksMigrationPrev = 20261222010004
+	browseMasksMigration     = 20261226010005
+	browseMasksMigrationPrev = 20261226010004
 )
 
 var browseMasksDroppedIndexes = []string{"idx_pl_verified_keyset", "idx_pl_state_city", "idx_pl_district_pincode", "idx_pl_business", "idx_pl_compliance", "idx_pl_tier"}
