@@ -118,6 +118,10 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 			r.Named = map[string]any{"tenant_id": company, "after_name": "~", "after_id": "00000000-0000-0000-0000-000000000000", "page_limit": 51}
 			return r
 		}(), []string{"returns 0 row(s) under the seed, want at least 1"}},
+		{"a statement that fails when run, asked for a row count", pgtest.SortGateRow{
+			Name: "fails when run", Statement: pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsThatFailWhenRun"), Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: both, WantIndexes: []string{"idx_sortgate_tenant_name"}, MinRows: 1,
+		}, []string{"the statement fails when run: ERROR: division by zero"}},
 		{"no plan mode", pgtest.SortGateRow{
 			Name: "name:asc", Statement: byName, Named: nameArgs, Tenant: company, WantIndexes: []string{"idx_sortgate_tenant_name"},
 		}, []string{"states no plan mode"}},

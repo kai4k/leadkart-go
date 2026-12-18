@@ -3,6 +3,7 @@
 package pgtest
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -171,35 +172,37 @@ func unboundedReads(s PlanNode) []string {
 	return out
 }
 
-// rowsUnder runs s as the company tenantID sees it, in a transaction rolled back, and counts the rows it returns.
-func rowsUnder(t testing.TB, db Beginner, tenantID string, s Statement, args []any) int {
+// rowsUnder runs s as the company tenantID sees it, in a transaction rolled back, and counts the rows it returns. A failure
+// comes back as an error (the transaction is rolled back on every path, with no deferred Fatalf), so the row that asked for
+// the count reports it and the plan checks still run.
+func rowsUnder(t testing.TB, db Beginner, tenantID string, s Statement, args []any) (int, error) {
 	t.Helper()
 	ctx := t.Context()
 	tx, err := db.Begin(ctx)
 	if err != nil {
-		t.Fatalf("pgtest: rows: begin: %v", err)
-		return 0
+		return 0, fmt.Errorf("begin: %w", err)
 	}
-	defer func() {
-		if rerr := tx.Rollback(ctx); rerr != nil {
-			t.Fatalf("pgtest: rows: rollback: %v", rerr)
-		}
-	}()
 	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
 	var n int
-	if err := tx.QueryRow(ctx, "SELECT count(*) FROM ("+strings.TrimSuffix(strings.TrimSpace(s.SQL), ";")+") counted", args...).Scan(&n); err != nil {
-		t.Fatalf("pgtest: rows: %v", err)
+	qerr := tx.QueryRow(ctx, "SELECT count(*) FROM ("+strings.TrimSuffix(strings.TrimSpace(s.SQL), ";")+") counted", args...).Scan(&n)
+	if rerr := tx.Rollback(ctx); rerr != nil && qerr == nil {
+		qerr = fmt.Errorf("rollback: %w", rerr)
 	}
-	return n
+	return n, qerr
 }
 
-// checkMinRows reports a row whose statement returns fewer rows than the row asks for (none asked: nothing is run).
+// checkMinRows reports a row whose statement returns fewer rows than the row asks for, or fails when run (none asked: nothing is run).
 func checkMinRows(t testing.TB, db Beginner, row SortGateRow, args []any) {
 	t.Helper()
 	if row.MinRows == 0 {
 		return
 	}
-	if got := rowsUnder(t, db, row.Tenant, row.Statement, args); got < row.MinRows {
+	got, err := rowsUnder(t, db, row.Tenant, row.Statement, args)
+	if err != nil {
+		t.Errorf("SortGate %s: the statement fails when run: %v", row.Name, err)
+		return
+	}
+	if got < row.MinRows {
 		t.Errorf("SortGate %s: the statement returns %d row(s) under the seed, want at least %d (a shape that reads nothing proves nothing about its plan)", row.Name, got, row.MinRows)
 	}
 }

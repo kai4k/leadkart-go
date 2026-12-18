@@ -28,3 +28,11 @@ SELECT p.id FROM (
     LIMIT 20) p
 ORDER BY lower(p.name), p.id
 LIMIT 10;
+
+-- name: ListItemsThatFailWhenRun :many
+-- plans fine and fails when run (division by zero), so only a run reaches the error
+SELECT id FROM pgtest_sortgate.items
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND 1 / (length(name) - length(name)) > 0
+ORDER BY name, id
+LIMIT 10;
