@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authorship"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -473,7 +474,7 @@ func (s settling) transfer(ctx context.Context, amount int64) error {
 	}
 	in, err := receipt.NewTransfer(receipt.TransferInput{ID: s.deps.NewReceiptID(), TenantID: s.cmd.TenantID, NumberSeq: seq,
 		CustomerLeadID: s.o.CustomerLeadID().String(), FromOrderID: s.o.ID().String(),
-		OrderNumber: documentnumber.Format(documentnumber.KindSalesOrder, s.o.NumberSeq()), AmountPaise: amount, ReceivedOn: s.day, By: authorMember(s.cmd.By, s.cmd.author()), OperatorPersonID: s.cmd.OperatorPersonID,
+		OrderNumber: documentnumber.Format(documentnumber.KindSalesOrder, s.o.NumberSeq()), AmountPaise: amount, ReceivedOn: s.day, By: authorship.Member(s.cmd.By, s.cmd.author().OperatorPersonID), OperatorPersonID: s.cmd.OperatorPersonID,
 		Now: s.now})
 	if err != nil {
 		return err

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authorship"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -105,7 +106,7 @@ func (h RecordReceiptHandler) Handle(ctx context.Context, cmd RecordReceiptComma
 	}
 	id, now := h.newID(), h.clock.now().UTC()
 	in := receipt.NewInput{ID: id, TenantID: cmd.TenantID, CustomerLeadID: cmd.CustomerLeadID, AmountPaise: cmd.AmountPaise,
-		Method: payment.Method(cmd.Method), Reference: cmd.Reference, Notes: cmd.Notes, ReceivedOn: receivedOn, OrderID: cmd.OrderID, By: authorMember(cmd.By, cmd.Author), Actor: cmd.By, OperatorPersonID: cmd.Author.OperatorPersonID, Now: now}
+		Method: payment.Method(cmd.Method), Reference: cmd.Reference, Notes: cmd.Notes, ReceivedOn: receivedOn, OrderID: cmd.OrderID, By: authorship.Member(cmd.By, cmd.Author.OperatorPersonID), Actor: cmd.By, OperatorPersonID: cmd.Author.OperatorPersonID, Now: now}
 	var batch *creditapplication.Batch // none when the receipt is applied to nothing yet
 	if len(cmd.Applications) > 0 {
 		if batch, err = creditapplication.NewBatch(creditapplication.NewInput{TenantID: cmd.TenantID, PartyID: cmd.CustomerLeadID,
@@ -210,13 +211,4 @@ func (h RecordReceiptHandler) checkUnlocked(ctx context.Context, cmd RecordRecei
 		return fmt.Errorf("read the bills' customers: %w", err)
 	}
 	return targetsOfParty(seen, cmd.CustomerLeadID, cmd.Applications)
-}
-
-// authorMember is the member who authors a document: the session membership (which also allocates its number), or none when
-// LeadKart's operator person authored it (the document has exactly one author; the session membership is never stored as it).
-func authorMember(session membership.ID, author creditapplication.Author) membership.ID {
-	if author.OperatorPersonID != "" {
-		return ""
-	}
-	return session
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authorship"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -109,7 +110,7 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 		}
 		applied = batch.TotalPaise()
 	}
-	in := payment.NewInput{ID: id, TenantID: cmd.TenantID, Actor: authorMember(cmd.Actor, cmd.Author), SupplierID: cmd.SupplierID, AmountPaise: cmd.AmountPaise,
+	in := payment.NewInput{ID: id, TenantID: cmd.TenantID, Actor: authorship.Member(cmd.Actor, cmd.Author.OperatorPersonID), SupplierID: cmd.SupplierID, AmountPaise: cmd.AmountPaise,
 		Method: cmd.Method, Reference: cmd.Reference, PaidOn: cmd.PaidOn, AppliedPaise: applied, OperatorPersonID: cmd.Author.OperatorPersonID, Now: now}
 	if err := payment.CheckNew(in); err != nil {
 		return RecordPaymentResult{}, err
@@ -181,13 +182,4 @@ func (h RecordPaymentHandler) cashWarning(ctx context.Context, cmd RecordPayment
 		return []string{WarningCashOverLimit}, nil
 	}
 	return nil, nil
-}
-
-// authorMember is the member who authors a document: the session membership (which also allocates its number), or none when
-// LeadKart's operator person authored it (the document has exactly one author; the session membership is never stored as it).
-func authorMember(session membership.ID, author creditapplication.Author) membership.ID {
-	if author.OperatorPersonID != "" {
-		return ""
-	}
-	return session
 }
