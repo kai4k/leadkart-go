@@ -154,13 +154,6 @@ func CallerOf(r *http.Request) approval.Caller {
 	}
 }
 
-func derefTime(t *time.Time) time.Time {
-	if t == nil {
-		return time.Time{}
-	}
-	return *t
-}
-
 // ----- error mapping --------------------------------------------------------
 
 // orderScope / quotationScope resolve the caller's lead scope for the two

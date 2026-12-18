@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -244,4 +245,29 @@ func TestRecordPayment_ARefundMayNameTheDayItWasPaid(t *testing.T) {
 	require.ErrorIs(t, err, command.ErrRefundBeforeMoney)
 	require.ErrorAs(t, err, &field)
 	require.Equal(t, "before_money", field.Reason)
+}
+
+// AC3b fix wave m2: a refund's paid_on is a business day of the company's own offset, so the instant stored is the day's start
+// there (never 00:00 UTC, which belongs to the day before west of UTC), or now when the day is today.
+func TestRecordPayment_ARefundDayIsStoredAsTheBusinessDaysStartInTheCompanysOffset(t *testing.T) {
+	t.Parallel()
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	const west = -300 // five hours west of UTC: noon UTC is 07:00 on the same business day
+	record := func(paidOn time.Time) *paymenttest.FakeRepository {
+		orders := ordertest.NewFakeRepository()
+		payments := paymenttest.NewFakeRepository()
+		orderID := approvedOrder(t, orders, tid, actor)
+		h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, fixedFacts{order.MoneyFacts{NetPaymentsPaise: 80000}}, now, fakeTerms{days: 30, offset: west}, payID)
+		_, err := h.Handle(t.Context(), command.RecordPaymentCommand{TenantID: tid, OrderID: orderID, Kind: "refund", Method: "upi", AmountPaise: 100, PaidOn: paidOn, RecordedByMembership: actor})
+		require.NoError(t, err)
+		return payments
+	}
+	for _, p := range record(time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC)).Store {
+		require.Equal(t, time.Date(2026, 5, 31, 5, 0, 0, 0, time.UTC), p.ReceivedAt().UTC(), "the day's start at UTC-05:00")
+		require.Equal(t, time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC), expiry.BusinessDay(p.ReceivedAt(), west), "and that instant is on the day named")
+	}
+	for _, p := range record(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)).Store {
+		require.True(t, now().Equal(p.ReceivedAt()), "today: now")
+	}
 }

@@ -773,17 +773,13 @@ func handleRecordPayment(log *slog.Logger, a app.Application) http.Handler {
 		if !requireOrderInScope(w, log, r, a, tid, id, "record payment") {
 			return
 		}
-		if req.PaidOn != "" && req.ReceivedAt != nil {
-			httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidation, map[string][]string{"paid_on": {"conflicts_with_received_at"}})
-			return
-		}
 		paidOn, ok := parseDate(w, "paid_on", req.PaidOn)
 		if !ok {
 			return
 		}
 		res, err := a.Commands.RecordPayment.Handle(r.Context(), command.RecordPaymentCommand{
 			TenantID: tid, OrderID: id, Kind: req.Kind, Method: req.Method, AmountPaise: req.AmountPaise,
-			ExternalReference: req.ExternalReference, Notes: req.Notes, ReceivedAt: derefTime(req.ReceivedAt), PaidOn: paidOn, RecordedByMembership: actor,
+			ExternalReference: req.ExternalReference, Notes: req.Notes, PaidOn: paidOn, RecordedByMembership: actor,
 		})
 		var field *command.FieldError
 		switch {

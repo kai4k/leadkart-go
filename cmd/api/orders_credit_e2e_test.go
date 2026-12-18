@@ -1028,8 +1028,6 @@ func TestE2E_OrdersRefundNamesTheDayItWasPaid(t *testing.T) {
 	expect("a day after the business day", refund(ordersports.RecordPaymentRequest{PaidOn: today.AddDate(0, 0, 1).Format(time.DateOnly)}), http.StatusUnprocessableEntity, "date_in_future")
 	expect("a day before the money came in", refund(ordersports.RecordPaymentRequest{PaidOn: today.AddDate(0, 0, -3).Format(time.DateOnly)}), http.StatusUnprocessableEntity, "before_money")
 	expect("a day that is no date", refund(ordersports.RecordPaymentRequest{PaidOn: "yesterday"}), http.StatusBadRequest, "invalid_date")
-	at := time.Now()
-	expect("paid_on beside received_at", refund(ordersports.RecordPaymentRequest{PaidOn: today.Format(time.DateOnly), ReceivedAt: &at}), http.StatusUnprocessableEntity, "conflicts_with_received_at")
 	expect("today", refund(ordersports.RecordPaymentRequest{PaidOn: today.Format(time.DateOnly)}), http.StatusCreated, "")
 
 	r := f.authedJSON(t, http.MethodGet, orderPath+"/payments", tok, nil)

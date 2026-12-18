@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -27,8 +28,8 @@ type RecordPaymentCommand struct {
 	AmountPaise       int64
 	ExternalReference string
 	Notes             string
-	ReceivedAt        time.Time
-	// PaidOn is the civil day the refund was paid (a date; zero = now). It is stored as the payment's received_at.
+	// PaidOn is the civil day the refund was paid (a date; zero = now). It is stored as the payment's received_at: now when the day is the
+	// company's business day today, else that business day's start in the company's offset.
 	PaidOn               time.Time
 	RecordedByMembership membership.ID
 }
@@ -81,7 +82,7 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 	if err != nil {
 		return RecordPaymentResult{}, fmt.Errorf("orders record_payment: %w", err)
 	}
-	received := cmd.ReceivedAt
+	received := h.now().UTC()
 	var offset int
 	if !cmd.PaidOn.IsZero() {
 		// the refund's day: not after the company's business day (the rule of a receipt cancel's refund day)
@@ -92,10 +93,10 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 		if fieldcheck.CalendarDate(cmd.PaidOn).After(today) {
 			return RecordPaymentResult{}, &FieldError{Field: "paid_on", Reason: "date_in_future", Err: ErrFutureDate}
 		}
-		received, offset = earlierOf(fieldcheck.CalendarDate(cmd.PaidOn), h.now().UTC()), off // the business day may be ahead of the UTC clock
-	}
-	if received.IsZero() {
-		received = h.now().UTC()
+		offset = off
+		if day := fieldcheck.CalendarDate(cmd.PaidOn); day.Before(today) {
+			received = expiry.DayStart(day, off) // the day's start where the company is, never 00:00 UTC (the day before, west of UTC)
+		}
 	}
 	p, err := payment.New(payment.NewInput{
 		ID:                   h.newPaymentID(),

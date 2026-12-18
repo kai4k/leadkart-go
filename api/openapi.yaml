@@ -17211,8 +17211,7 @@ components:
         amount_paise:       { type: integer, format: int64, minimum: 1 }
         external_reference: { type: string }
         notes:              { type: string }
-        received_at:        { type: string, format: date-time }
-        paid_on:            { type: string, format: date, description: 'The day the refund was paid (YYYY-MM-DD, the company''s business day); absent is today. Not after today (422 `paid_on`: `date_in_future`), not before the newest money it pays back came in (422 `paid_on`: `before_money`), and not beside `received_at` (422 `paid_on`: `conflicts_with_received_at`); not a date is 400 `invalid_date`. The payment answers it as `received_at` (the day, or now when the business day is ahead of the UTC clock).' }
+        paid_on:            { type: string, format: date, description: 'The day the refund was paid (YYYY-MM-DD, the company''s business day); absent is today. Not after today (422 `paid_on`: `date_in_future`), not before the newest money it pays back came in (422 `paid_on`: `before_money`); not a date is 400 `invalid_date`. The refund takes the day only: the request has no `received_at`. The payment answers it as `received_at` (now when the day is the company''s business day today, else that business day''s start in the company''s offset).' }
 
     RecordPaymentResponse:
       type: object
