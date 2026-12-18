@@ -147,11 +147,13 @@ var gateEquality = map[string]string{"state_geo": "state_geo = ", "city": "city_
 func TestContactListStatements_WalkTheirIndex(t *testing.T) {
 	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
 	seedGateTable(t)
-	contactWalkGate(t)
+	if n := contactWalkGate(t); n < 100 {
+		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
+	}
 }
 
 // contactWalkGate plans every row of the gate on the table as it stands.
-func contactWalkGate(t *testing.T) {
+func contactWalkGate(t *testing.T) int {
 	t.Helper()
 	pool := platformPool(t)
 	conn, err := pool.Acquire(t.Context())
@@ -305,6 +307,7 @@ func contactWalkGate(t *testing.T) {
 		Named: map[string]any{"ids": fiftyOneIDs}, Tenant: uuid.NewString(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"unverified_contacts_pkey"},
 	})
 	pgtest.SortGate(t, conn.Conn(), rows)
+	return len(rows)
 }
 
 // seedDominantCity writes n contacts of one dominant city (Mumbai, in Maharashtra): with the rest of the table, about 70% of the contacts
@@ -363,7 +366,9 @@ func TestContactListStatements_WalkTheirIndexAfterUpdatesPastTheLastVacuum(t *te
 	if _, err := ownerConn(t).Exec(t.Context(), `UPDATE platform.unverified_contacts SET street = 'Updated after the vacuum' WHERE (hashtext(id::text) % 3) = 0`); err != nil {
 		t.Fatalf("update past the vacuum: %v", err)
 	}
-	contactWalkGate(t)
+	if n := contactWalkGate(t); n < 100 {
+		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
+	}
 }
 
 // The same gate on a table that was loaded and analysed but never vacuumed (an import just ran: no page is marked all-visible, relallvisible is 0),
@@ -378,5 +383,7 @@ func TestContactListStatements_WalkTheirIndexOnATableNeverVacuumed(t *testing.T)
 	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
 	seedGateRows(t)
 	sharedPG.Analyze(t, "platform.unverified_contacts")
-	contactWalkGate(t)
+	if n := contactWalkGate(t); n < 100 {
+		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
+	}
 }

@@ -44,6 +44,7 @@ func TestContactList_ABudgetSpentBeforeThePageFillsResumesAfterTheLastKeyScanned
 	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))
 	now := nowUTC()
 	for name, dir := range map[string]listquery.Dir{"oldest first": listquery.Asc, "newest first": listquery.Desc} {
+		// arch-test:serial — the cases share the one seeded table the parent owns
 		t.Run(name, func(t *testing.T) {
 			sort := listquery.Sort{Key: query.SortContactCreatedAt, Dir: dir}
 			var cursor pagination.Cursor

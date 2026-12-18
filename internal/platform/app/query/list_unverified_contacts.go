@@ -59,7 +59,7 @@ type ContactScan struct {
 	Rows   []UnverifiedContactView
 	Resume *ContactResume
 	// Keys are the walk's own key of each row, in order (the same length as Rows): a row's cursor stands on it, never on the row as read afterwards.
-	// A reader that answers none (a test double) has the cursor taken from the rows ([ContactKey]).
+	// A reader that answers none (a test double) has the cursor taken from the rows ([contactKey]).
 	Keys []ContactResume
 }
 
@@ -71,8 +71,8 @@ type ContactResume struct {
 	ID   string
 }
 
-// ContactKey is the key of a contact in the sort: the value the sort orders by and its id.
-func ContactKey(v UnverifiedContactView, sortKey string) ContactResume {
+// contactKey is the key of a contact in the sort: the value the sort orders by and its id.
+func contactKey(v UnverifiedContactView, sortKey string) ContactResume {
 	switch {
 	case sortKey == SortContactName:
 		return ContactResume{Text: v.NameKey, ID: v.ID}
@@ -145,7 +145,7 @@ func (h ListUnverifiedContactsHandler) Handle(ctx context.Context, q ListUnverif
 	return pagination.BuildPage(scan.Rows, size, func(v UnverifiedContactView) pagination.Cursor {
 		k, ok := keys[v.ID]
 		if !ok {
-			k = ContactKey(v, q.Sort.Key)
+			k = contactKey(v, q.Sort.Key)
 		}
 		return k.Cursor(q.Sort)
 	})

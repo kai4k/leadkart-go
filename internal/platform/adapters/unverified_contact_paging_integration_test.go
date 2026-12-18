@@ -126,6 +126,7 @@ func TestContactList_PagedWalkEqualsOneUnpagedReadAcrossTiesAndTheBudget(t *test
 		{"two states merge their walks, newest first", sortOf(query.SortContactCreatedAt, listquery.Desc), query.ContactFilter{States: []string{"verified", "rejected"}, QName: "rare"},
 			`SELECT id::text FROM platform.unverified_contacts WHERE state IN ('verified','rejected') AND contact_name_key LIKE 'rare%' ORDER BY created_at DESC, id DESC`, 3},
 	} {
+		// arch-test:serial — the cases share the one seeded table the parent owns
 		t.Run(tc.name, func(t *testing.T) {
 			want := unpaged(t, tc.sql)
 			if len(want) == 0 {
@@ -168,6 +169,7 @@ func TestContactList_TheCallbackQueueWalksPastItsBudget(t *testing.T) {
 			`SELECT id::text FROM platform.unverified_contacts WHERE state = 'busy' AND contact_name_key LIKE 'rare%' AND busy_callback_at <= $1 ORDER BY busy_callback_at, id`, []any{cutoff}},
 		{"every busy contact", query.ContactFilter{}, `SELECT id::text FROM platform.unverified_contacts WHERE state = 'busy' ORDER BY busy_callback_at, id`, nil},
 	} {
+		// arch-test:serial — the cases share the one seeded table the parent owns
 		t.Run(tc.name, func(t *testing.T) {
 			want := unpaged(t, tc.sql, tc.args...)
 			f := tc.f
