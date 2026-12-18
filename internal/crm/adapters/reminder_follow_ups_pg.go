@@ -1,6 +1,6 @@
 package adapters
 
-//go:generate go run ./followupsgen
+//go:generate go run ./followupwalksqlgen/gen
 
 import (
 	"context"
@@ -25,12 +25,8 @@ import (
 
 var _ query.FollowUpLister = (*ReminderRepository)(nil)
 
-// maxScopeRounds is how many times a page is refilled when the scope check drops rows (the projection of the lead's
-// owner lags the lead): the third round ends the read, the page may be short, and it still carries the next cursor.
-const maxScopeRounds = 3
-
-// MaxLeadSeeks is the most leads a follow-ups search reads one seek each (each on the lead's own range of the lead index): past it the search
-// is one read over all the leads, the owners named a residual of it, never multiplied by the leads.
+// MaxLeadSeeks is the most walks a follow-ups read makes (a search that found leads is one walk per lead, each on the lead's own range of the lead index): past it the read is one walk of the company's index,
+// the leads, owners, scope and "mine" its residuals, never multiplied by the leads.
 const MaxLeadSeeks = 20
 
 // unitKind is which seek a unit of the read is: every pending reminder of the company (no owner named, no scope), the
@@ -120,58 +116,132 @@ func uniqueStrings(in []string) []string {
 	return out
 }
 
-// followUpArgs is every parameter a follow-ups statement takes; its field names are the sqlc Params'
-// (follow_up_args_gen.go copies them into each statement's own struct).
-type followUpArgs struct {
-	TenantID       pgtype.UUID
-	Owner          pgtype.UUID // invalid = off
-	MineAssigned   pgtype.UUID // "my reminders", the arm of the ones assigned to the member (invalid = off)
-	MineHeld       pgtype.UUID // "my reminders", the arm of the ones held for the member (invalid = off)
-	Lead           pgtype.UUID // the one lead read; invalid = every lead
-	LeadOwner      pgtype.UUID // the owned-leads statements: the member whose leads they read
-	Types          []string
-	SeekLeads      []pgtype.UUID // the leads of a leadsUnit
-	Owners         []pgtype.UUID // the owners named, any of them, a residual of a leadsUnit; nil = off
-	DueFrom, DueTo pgtype.Timestamptz
-	CursorTime     pgtype.Timestamptz
-	CursorID       pgtype.UUID
-	PageSize       int32
+// The walk each plan runs: the index its statement's `walk` selector names (the seek) and the member and lead that seek names.
+const (
+	walkCompany  = "company"  // idx_crm_reminders_tenant_pending_due
+	walkAssignee = "assignee" // idx_crm_reminders_pending_assignee_due
+	walkHeld     = "held"     // idx_crm_reminders_pending_responsible_due
+	walkOwner    = "owner"    // idx_crm_reminders_owner_pending_due
+	walkPool     = "pool"     // idx_crm_reminders_pool_pending_due
+	walkLead     = "lead"     // idx_crm_reminders_tenant_lead_due
+)
+
+// walkPlan is one walk of a follow-ups read.
+type walkPlan struct {
+	walk         string
+	member, lead pgtype.UUID
 }
 
-func newFollowUpArgs(tid pgtype.UUID, f reminder.FollowUpFilter, limit int32) followUpArgs {
-	a := followUpArgs{
-		TenantID: tid,
-		DueFrom:  pgconv.PgTimestampPtr(f.DueFrom), DueTo: pgconv.PgTimestampPtr(f.DueTo), PageSize: limit,
+// walkPlans turns the units of a read into its walks, each on the one index that serves its axis, every other filter a residual of it: a lead
+// (a search that found leads) is its own range of the lead index; a named owner, one assignee's index; "mine" the two (assigned to the member,
+// held for them), once whatever the scope names (the scope is a residual of those); a scope without "mine", one lead owner's index per member and
+// the pool's; else the company's. More than [MaxLeadSeeks] walks is not worth the round trips: the company's walk, the owners, the scope, the
+// searched leads and "mine" its residuals (short pages are the answer to a filter too wide for an index of its own).
+func walkPlans(units []followUpUnit, mine pgtype.UUID) []walkPlan {
+	var plans []walkPlan
+	add := func(p walkPlan) {
+		if !slices.Contains(plans, p) {
+			plans = append(plans, p)
+		}
 	}
-	if f.Types != nil {
-		a.Types = f.Types
+	for _, u := range units {
+		switch {
+		case u.lead.Valid:
+			add(walkPlan{walk: walkLead, lead: u.lead})
+		case u.kind == assigneeUnit:
+			add(walkPlan{walk: walkAssignee, member: u.member})
+		case mine.Valid:
+			add(walkPlan{walk: walkAssignee, member: mine})
+			add(walkPlan{walk: walkHeld, member: mine})
+		case u.kind == leadOwnerUnit:
+			add(walkPlan{walk: walkOwner, member: u.member})
+		case u.kind == poolUnit:
+			add(walkPlan{walk: walkPool})
+		default:
+			add(walkPlan{walk: walkCompany})
+		}
 	}
-	a.Owners = uuidArrayOpt(f.Owners)
-	if len(f.LeadIDs) > 0 {
-		a.SeekLeads = uuidArrayOpt(uniqueStrings(f.LeadIDs))
+	if len(plans) > MaxLeadSeeks {
+		return []walkPlan{{walk: walkCompany}}
+	}
+	return plans
+}
+
+// followUpKey is a reminder's place in the worklist's sorts: its due time and id.
+type followUpKey struct {
+	due time.Time
+	id  string
+}
+
+func followUpKeyOrder(desc bool) func(a, b followUpKey) int {
+	return func(a, b followUpKey) int {
+		c := a.due.Compare(b.due)
+		if c == 0 {
+			c = strings.Compare(a.id, b.id)
+		}
+		if desc {
+			return -c
+		}
+		return c
+	}
+}
+
+// followUpWalkArgs is what every walk of one read shares: the filters and the keyset bound.
+type followUpWalkArgs struct {
+	tenant         pgtype.UUID
+	types          []string
+	owners         []pgtype.UUID // any of; nil = off
+	mine           pgtype.UUID
+	seekLeads      []pgtype.UUID // nil = off
+	scoped         bool
+	scopeMembers   []pgtype.UUID
+	scopePool      bool
+	dueFrom, dueTo pgtype.Timestamptz
+	cursorTime     pgtype.Timestamptz
+	cursorID       pgtype.UUID
+	pageSize       int32 // the page and its look-ahead row
+}
+
+func newFollowUpWalkArgs(tid pgtype.UUID, f reminder.FollowUpFilter, plans []walkPlan, limit int32, desc bool, c pagination.Cursor) followUpWalkArgs {
+	a := followUpWalkArgs{
+		tenant: tid, types: f.Types, owners: uuidArrayOpt(f.Owners), mine: uuidParamOpt(f.Mine), scoped: f.LeadScope != nil,
+		dueFrom: pgconv.PgTimestampPtr(f.DueFrom), dueTo: pgconv.PgTimestampPtr(f.DueTo), pageSize: limit,
+	}
+	if f.LeadScope != nil {
+		a.scopePool = slices.Contains(f.LeadScope, crmlead.UnassignedPool)
+		a.scopeMembers = uuidArrayOpt(slices.DeleteFunc(slices.Clone(f.LeadScope), func(s string) bool { return s == crmlead.UnassignedPool }))
+	}
+	// the walks that are not one lead's keep the searched leads as a residual
+	if len(f.LeadIDs) > 0 && !slices.ContainsFunc(plans, func(p walkPlan) bool { return p.walk == walkLead }) {
+		a.seekLeads = uuidArrayOpt(uniqueStrings(f.LeadIDs))
+	}
+	a.cursorTime = pgconv.PgRequiredTimestamp(pagination.FirstPageTime(desc))
+	a.cursorID = pgconv.PgUUID(uuid.Max)
+	if !desc {
+		a.cursorID = pgconv.PgUUID(uuid.Nil)
+	}
+	if c.ID != "" {
+		a.cursorID = uuidParamOpt(c.ID)
+		a.cursorTime = pgconv.PgRequiredTimestamp(c.SortValue)
 	}
 	return a
 }
 
-// bind sets the keyset bound: the cursor's, or the first page's for the direction.
-func (a *followUpArgs) bind(desc bool, c pagination.Cursor) {
-	a.CursorTime = pgconv.PgRequiredTimestamp(pagination.FirstPageTime(desc))
-	a.CursorID = pgconv.PgUUID(uuid.Max)
-	if !desc {
-		a.CursorID = pgconv.PgUUID(uuid.Nil)
-	}
-	if c.ID != "" {
-		a.CursorID = uuidParamOpt(c.ID)
-		a.CursorTime = pgconv.PgRequiredTimestamp(c.SortValue)
-	}
+// hasResidual says whether the plan's walk keeps every entry of its index it reads (it stops at the page) or judges some by a residual (it reads up
+// to its share of the scan budget to find the page).
+func (a followUpWalkArgs) hasResidual(p walkPlan) bool {
+	armOfMine := a.mine.Valid && p.member == a.mine && (p.walk == walkAssignee || p.walk == walkHeld)
+	return a.types != nil || p.walk == walkLead ||
+		(a.scoped && p.walk != walkOwner && p.walk != walkPool) || (a.owners != nil && p.walk != walkAssignee) || (a.mine.Valid && !armOfMine) || (a.seekLeads != nil && p.walk != walkLead)
 }
 
-// ListFollowUps satisfies [query.FollowUpLister]: the pending reminders in due order, either way. The read is bounded
-// by the page, never by the company or the team: each unit (see [followUpUnits]) is one seek on a partial index, its
-// limit the page, and the units are merged by due time and id. Who may see a row never rests on the projected lead
-// owner, which lags: the page's leads are checked against the caller's scope on the leads themselves, by primary key, in
-// the same snapshot; a row that fails is dropped and the page is refilled from the cursor, at most [maxScopeRounds]
-// times (a short page still carries the next cursor). GUC bound from the explicit tenant id.
+// ListFollowUps satisfies [query.FollowUpLister]: the pending reminders in due order, either way, as walks under the list scan budget
+// ([pagination.ScanBudget]; ADR 0089, PROGRAM.md LIST SCAN BUDGET). Each plan (see [walkPlans]) is a budgeted walk of the index that serves its
+// axis, an equal share of the budget each (at least the page and its look-ahead row); the walks are merged by [pagination.MergeWalks], so the page is
+// complete up to the earliest key a walk stopped at. The caller's lead scope is a residual of every walk on the lead owner projected onto the reminder
+// (which lags), and the page's leads are judged again on the leads themselves, by primary key: who may see a row never rests on the projection. A read
+// that spent its budget before the page filled, or whose page that check left short, answers the short page it has, with has_more and a cursor on the
+// last key it scanned. The walks and the page's rows are read in one REPEATABLE READ snapshot.
 func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.ID, f reminder.FollowUpFilter, sort listquery.Sort, c pagination.Cursor, pageSize int) (pagination.Page[*reminder.Reminder], error) {
 	clamped := pagination.ClampPageSize(pageSize)
 	tid, err := uuid.Parse(tenantID.String())
@@ -182,130 +252,76 @@ func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.
 	if len(units) == 0 {
 		return pagination.Page[*reminder.Reminder]{Items: []*reminder.Reminder{}}, nil // a scope of nobody: an empty page, no statement
 	}
-	limit := int32(clamped) + 1 //nolint:gosec // clamped ≤ 200 by ClampPageSize; +1 is the peek-one-extra row of ADR 0038
-	var rows []db.CrmReminder
-	more := false
-	var examined db.CrmReminder // the last row read, kept or dropped: where the next cursor stands when the page is short
+	desc := sort.Desc()
+	limit := clamped + 1 // the look-ahead row of ADR 0038
+	plans := walkPlans(units, uuidParamOpt(f.Mine))
+	args := newFollowUpWalkArgs(pgconv.PgUUID(tid), f, plans, int32(limit), desc, c) //nolint:gosec // G115: at most 201
+	var items []*reminder.Reminder
+	var resume *followUpKey
 	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		cursor := c
-		rounds := maxScopeRounds
-		if f.LeadScope == nil {
-			rounds = 1 // nothing to check: no scope
+		keys, stop, err := walkFollowUps(ctx, q, sort, plans, args, limit)
+		if err != nil {
+			return err
 		}
-		for round := 0; round < rounds; round++ {
-			page, anyMore, err := readFollowUpUnits(ctx, q, units, uuidParamOpt(f.Mine), newFollowUpArgs(pgconv.PgUUID(tid), f, limit), sort, cursor)
-			if err != nil {
-				return err
-			}
-			more = anyMore
-			if len(page) > 0 {
-				examined = page[len(page)-1]
-			}
-			if f.LeadScope != nil {
-				if page, err = keepLeadsInScope(ctx, q, pgconv.PgUUID(tid), f.LeadScope, page); err != nil {
-					return err
-				}
-			}
-			rows = append(rows, page...)
-			if len(rows) >= int(limit) || !more {
-				break
-			}
-			cursor = pagination.Cursor{SortValue: examined.DueAt.Time, ID: uuidStringOrEmpty(examined.ID), Key: sort.String()}
+		items, err = followUpsByKeys(ctx, q, args.tenant, f.LeadScope, keys)
+		if err == nil && len(items) < limit && resume == nil {
+			resume = stop
 		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return pagination.Page[*reminder.Reminder]{}, err
 	}
-	return followUpPage(tenantID, rows, clamped, more, examined, sort)
+	bind := pagination.BindTenant(pagination.ListCrmFollowUps, tenantID)
+	cursorOf := func(due time.Time, id string) pagination.Cursor {
+		return pagination.Cursor{SortValue: due, ID: id, Key: sort.String()}
+	}
+	var resumeCursor *pagination.Cursor
+	if resume != nil {
+		rc := cursorOf(resume.due, resume.id)
+		resumeCursor = &rc
+	}
+	page, err := pagination.BuildWalkPage(items, clamped, resumeCursor, bind, func(it *reminder.Reminder) pagination.Cursor { return cursorOf(it.DueAt(), it.ID().String()) })
+	if err != nil {
+		return pagination.Page[*reminder.Reminder]{}, fmt.Errorf("crm reminder repo: encode cursor: %w", err)
+	}
+	return page, nil
 }
 
-// followUpPage builds the page from the rows kept: the first clamped of them, with the cursor on the last item of a full
-// page, or on the last row READ when the scope check left the page short and more rows exist beyond what was read.
-func followUpPage(tenantID tenant.ID, rows []db.CrmReminder, clamped int, more bool, examined db.CrmReminder, sort listquery.Sort) (pagination.Page[*reminder.Reminder], error) {
-	hasMore := len(rows) > clamped
-	if hasMore {
-		rows = rows[:clamped]
+// walkFollowUps runs the plans' walks and merges them: the keys of the matching reminders in the sort's order, at most limit, and the key the merged
+// read may only be trusted up to (the earliest a walk stopped at before the end of its index; nil when every walk reached its end).
+func walkFollowUps(ctx context.Context, q *db.Queries, sort listquery.Sort, plans []walkPlan, a followUpWalkArgs, limit int) (keys []followUpKey, stop *followUpKey, err error) {
+	share := pagination.ScanBudget
+	if len(plans) > 1 {
+		share = max(pagination.ScanBudget/len(plans), limit)
 	}
-	items := make([]*reminder.Reminder, 0, len(rows))
-	for _, row := range rows {
-		hydrated, err := rowToReminder(row)
+	outcomes := make([]pagination.WalkOutcome[followUpKey], 0, len(plans))
+	for _, p := range plans {
+		rows, err := walkFollowUpsOf(ctx, q, sort, p, a, int32(share)) //nolint:gosec // G115: at most 1,000
 		if err != nil {
-			return pagination.Page[*reminder.Reminder]{}, err
+			return nil, nil, fmt.Errorf("crm reminder repo: list follow-ups: %w", err)
 		}
-		items = append(items, hydrated)
+		found, end := pagination.ResolveWalk(rows, limit, share)
+		outcomes = append(outcomes, pagination.WalkOutcome[followUpKey]{Keys: found, Stop: end})
 	}
-	var next string
-	var err error
-	switch {
-	case hasMore && len(items) > 0:
-		last := items[len(items)-1]
-		next, err = followUpCursor(tenantID, last.DueAt(), last.ID().String(), sort)
-	case !hasMore && more && examined.ID.Valid:
-		hasMore = true
-		next, err = followUpCursor(tenantID, examined.DueAt.Time, uuidStringOrEmpty(examined.ID), sort)
+	order := followUpKeyOrder(sort.Desc())
+	if len(plans) == 1 {
+		return outcomes[0].Keys, outcomes[0].Stop, nil
 	}
-	if err != nil {
-		return pagination.Page[*reminder.Reminder]{}, err
+	// a reminder assigned to the member and held for them is read by both arms: merge two pages' worth, then count it once
+	merged, horizon := pagination.MergeWalks(outcomes, order, 2*limit)
+	merged = slices.CompactFunc(merged, func(x, y followUpKey) bool { return x.id == y.id })
+	merged = merged[:min(len(merged), limit)]
+	if len(merged) == limit {
+		last := merged[limit-1]
+		horizon = &last // a full page: what lies past it is not in it, which a page the scope check leaves short resumes at
 	}
-	return pagination.Page[*reminder.Reminder]{Items: items, HasMore: hasMore, NextCursor: next}, nil
+	return merged, horizon, nil
 }
 
-func followUpCursor(tenantID tenant.ID, due time.Time, id string, sort listquery.Sort) (string, error) {
-	s, err := pagination.Encode(pagination.Cursor{SortValue: due, ID: id, Key: sort.String()}, pagination.BindTenant(pagination.ListCrmFollowUps, tenantID))
-	if err != nil {
-		return "", fmt.Errorf("crm reminder repo: encode cursor: %w", err)
-	}
-	return s, nil
-}
-
-// readFollowUpUnits runs every unit from the cursor and merges their rows by due time and id, cut to one page and the
-// peek row. more says rows may exist past what came back (the merged set reached the limit).
-func readFollowUpUnits(ctx context.Context, q *db.Queries, units []followUpUnit, mine pgtype.UUID, base followUpArgs, sort listquery.Sort, c pagination.Cursor) ([]db.CrmReminder, bool, error) {
-	desc := sort.Desc()
-	var all []db.CrmReminder
-	reads := 0
-	for _, u := range units {
-		for _, arm := range mineArms(mine) {
-			a := base
-			arm(&a)
-			a.Lead = u.lead
-			switch u.kind {
-			case assigneeUnit:
-				a.Owner = u.member
-			case leadOwnerUnit:
-				a.LeadOwner = u.member
-			}
-			a.bind(desc, c)
-			got, err := listFollowUpsBy(ctx, q, sort, u.kind, a)
-			if err != nil {
-				return nil, false, fmt.Errorf("crm reminder repo: list follow-ups: %w", err)
-			}
-			all = append(all, got...)
-			reads++
-		}
-	}
-	if reads > 1 {
-		slices.SortStableFunc(all, func(x, y db.CrmReminder) int {
-			c := x.DueAt.Time.Compare(y.DueAt.Time)
-			if c == 0 {
-				c = strings.Compare(uuidStringOrEmpty(x.ID), uuidStringOrEmpty(y.ID))
-			}
-			if desc {
-				return -c
-			}
-			return c
-		})
-		all = slices.CompactFunc(all, func(x, y db.CrmReminder) bool { return x.ID == y.ID }) // a reminder assigned to the member and held for them is read by both arms
-	}
-	all = slices.CompactFunc(all, func(x, y db.CrmReminder) bool { return x.ID == y.ID }) // a reminder both assigned to and held for the member is read by both arms
-	more := len(all) >= int(base.PageSize)                                                // counted once the arms' shared reminders are one: the page and its look-ahead row
-	return all[:min(len(all), int(base.PageSize))], more, nil
-}
-
-// keepLeadsInScope drops the rows whose lead the scope does not name, judged on the lead itself (its owner now), by
-// primary key: one statement over the page's leads.
+// keepLeadsInScope drops the rows whose lead the scope does not name, judged on the lead itself (its owner now), by primary key: one statement
+// over the page's leads.
 func keepLeadsInScope(ctx context.Context, q *db.Queries, tid pgtype.UUID, scope []string, rows []db.CrmReminder) ([]db.CrmReminder, error) {
 	if len(rows) == 0 {
 		return rows, nil
@@ -333,39 +349,71 @@ func keepLeadsInScope(ctx context.Context, q *db.Queries, tid pgtype.UUID, scope
 	return slices.DeleteFunc(slices.Clone(rows), func(r db.CrmReminder) bool { return !visible[r.LeadID] }), nil
 }
 
-// listFollowUpsBy runs the statement of the sort and the unit kind: a map of the offered sorts to their statements is
-// the config.
-func listFollowUpsBy(ctx context.Context, q *db.Queries, sort listquery.Sort, kind unitKind, a followUpArgs) ([]db.CrmReminder, error) {
-	key := sort.String()
-	switch {
-	case kind == leadOwnerUnit && key == "due:asc":
-		return q.ListOwnedFollowUpsByDueAsc(ctx, a.forListOwnedFollowUpsByDueAsc())
-	case kind == leadOwnerUnit && key == "due:desc":
-		return q.ListOwnedFollowUpsByDueDesc(ctx, a.forListOwnedFollowUpsByDueDesc())
-	case kind == poolUnit && key == "due:asc":
-		return q.ListPoolFollowUpsByDueAsc(ctx, a.forListPoolFollowUpsByDueAsc())
-	case kind == poolUnit && key == "due:desc":
-		return q.ListPoolFollowUpsByDueDesc(ctx, a.forListPoolFollowUpsByDueDesc())
-	case kind == leadsUnit && key == "due:asc":
-		return q.ListLeadsFollowUpsByDueAsc(ctx, a.forListLeadsFollowUpsByDueAsc())
-	case kind == leadsUnit && key == "due:desc":
-		return q.ListLeadsFollowUpsByDueDesc(ctx, a.forListLeadsFollowUpsByDueDesc())
-	case key == "due:asc":
-		return q.ListFollowUpsByDueAsc(ctx, a.forListFollowUpsByDueAsc())
-	case key == "due:desc":
-		return q.ListFollowUpsByDueDesc(ctx, a.forListFollowUpsByDueDesc())
+// walkFollowUpsOf runs one plan's walk of the sort and answers its rows as keys.
+func walkFollowUpsOf(ctx context.Context, q *db.Queries, sort listquery.Sort, p walkPlan, a followUpWalkArgs, budget int32) ([]pagination.WalkRow[followUpKey], error) {
+	params := db.WalkFollowUpsByDueAscParams{
+		ScanBudget: budget, CursorTime: a.cursorTime, CursorID: a.cursorID, Walk: p.walk, Types: a.types, Owners: a.owners, Mine: a.mine, SeekLeads: a.seekLeads,
+		Scoped: a.scoped, TenantID: a.tenant, ScopeMembers: a.scopeMembers, ScopePool: a.scopePool, WalkMember: p.member, WalkLead: p.lead,
+		DueFrom: a.dueFrom, DueTo: a.dueTo, HasResidual: a.hasResidual(p), PageSize: a.pageSize,
 	}
-	return nil, fmt.Errorf("crm follow-ups: sort %q is not served", sort)
+	var rows []db.WalkFollowUpsByDueAscRow
+	var err error
+	switch sort.String() {
+	case "due:asc":
+		rows, err = q.WalkFollowUpsByDueAsc(ctx, params)
+	case "due:desc":
+		var got []db.WalkFollowUpsByDueDescRow
+		got, err = q.WalkFollowUpsByDueDesc(ctx, db.WalkFollowUpsByDueDescParams(params))
+		rows = make([]db.WalkFollowUpsByDueAscRow, len(got))
+		for i, x := range got {
+			rows[i] = db.WalkFollowUpsByDueAscRow(x)
+		}
+	default:
+		return nil, fmt.Errorf("crm follow-ups: sort %q is not served", sort)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]pagination.WalkRow[followUpKey], len(rows))
+	for i, x := range rows {
+		out[i] = pagination.WalkRow[followUpKey]{Key: followUpKey{due: x.DueAt.Time, id: uuidStringOrEmpty(x.ID)}, Matched: x.Matched, IsLast: x.IsLast, Scanned: x.Scanned, N: x.N}
+	}
+	return out, nil
 }
 
-// mineArms are the reads "my reminders" splits into, each a seek on its own partial index: the reminders assigned to the
-// member and the ones held for them (their assignee has left). Nobody named is one read with neither arm set.
-func mineArms(mine pgtype.UUID) []func(*followUpArgs) {
-	if !mine.Valid {
-		return []func(*followUpArgs){func(*followUpArgs) {}}
+// followUpsByKeys reads the reminders of the keys a walk answered, in the keys' order.
+func followUpsByKeys(ctx context.Context, q *db.Queries, tid pgtype.UUID, scope []string, keys []followUpKey) ([]*reminder.Reminder, error) {
+	if len(keys) == 0 {
+		return []*reminder.Reminder{}, nil
 	}
-	return []func(*followUpArgs){
-		func(a *followUpArgs) { a.MineAssigned = mine },
-		func(a *followUpArgs) { a.MineHeld = mine },
+	ids := make([]pgtype.UUID, len(keys))
+	for i, k := range keys {
+		ids[i] = uuidParamOpt(k.id)
 	}
+	rows, err := q.ListFollowUpsByIDs(ctx, db.ListFollowUpsByIDsParams{TenantID: tid, Ids: ids})
+	if err != nil {
+		return nil, fmt.Errorf("crm reminder repo: read the follow-ups page: %w", err)
+	}
+	if scope != nil {
+		if rows, err = keepLeadsInScope(ctx, q, tid, scope, rows); err != nil {
+			return nil, err
+		}
+	}
+	byID := make(map[string]db.CrmReminder, len(rows))
+	for _, row := range rows {
+		byID[uuidStringOrEmpty(row.ID)] = row
+	}
+	out := make([]*reminder.Reminder, 0, len(keys))
+	for _, k := range keys {
+		row, ok := byID[k.id]
+		if !ok {
+			continue // the lead scope dropped it (the projection lags); one snapshot reads the walk and the page, and a reminder is never deleted
+		}
+		hydrated, err := rowToReminder(row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, hydrated)
+	}
+	return out, nil
 }

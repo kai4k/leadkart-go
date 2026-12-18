@@ -230,6 +230,7 @@ WHERE  r.tenant_id = sqlc.arg('tenant_id')::uuid
   AND  l.id = r.lead_id
   AND  COALESCE(r.lead_owner_membership_id, '00000000-0000-0000-0000-000000000000'::uuid) <> COALESCE(l.assignee_membership_id, '00000000-0000-0000-0000-000000000000'::uuid);
 
+
 -- name: ListLeadsInScope :many
 -- Of the named leads, those the caller's lead scope names: owned by one of the members, or in the pool when the scope
 -- says so. The follow-ups worklist checks each page of reminders with this against the lead itself, by primary key, so
