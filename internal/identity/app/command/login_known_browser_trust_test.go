@@ -251,3 +251,37 @@ func deviceDigestOf(t *testing.T, rig wiredLoginRig, addr email.Address, token c
 	}
 	return rig.issuer.DeviceDigest(id)
 }
+
+// A password the person set inside the lockout window is not yet trusted (ruling 1, login.PasswordSettled):
+// the sign-in answers a token and trusts nothing, so the browser's wrong passwords count on the login (F7 re-review N2;
+// removing the gate in trustBrowser fails this test).
+func TestKnownBrowser_APasswordSetInsideTheWindowTrustsNothingYet(t *testing.T) {
+	t.Parallel()
+	rig := newLoginRig(t)
+	devices := logintest.NewFakeDeviceCounts()
+	rig.handler = rig.handler.WithDeviceCounts(devices)
+	p := newTestPerson(t)
+	tn := newTenantWithSlug(t, "acme")
+	if err := rig.tenants.Add(t.Context(), tn); err != nil {
+		t.Fatal(err)
+	}
+	m := activeMembership(t, p, tn)
+	seedLoginCandidate(t, rig, p, m, "first-password-1")
+	settleLogin(t, rig, m)
+	if err := rig.logins.UpdateByID(t.Context(), login.OwnerOf(m), func(l *login.Login) (bool, error) {
+		return true, l.ChangePassword(hashOf(t, "second-password-2"), testNow.Add(-person.LockoutWindow+time.Minute))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := rig.handler.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: "second-password-2", DeviceLabel: "x"})
+	if err != nil || res.DeviceToken == "" {
+		t.Fatalf("sign-in with the new password: %v, token %q", err, res.DeviceToken)
+	}
+	if devices.TrustRows() != 0 {
+		t.Fatalf("%d trust rows, want none for a password set inside the window", devices.TrustRows())
+	}
+	_, _ = rig.handler.Handle(t.Context(), command.LoginCommand{Email: p.Email(), Password: "wrong", DeviceToken: res.DeviceToken})
+	if n := loginOf(t, rig.logins, m.ID()).FailedLoginCount(); n != 1 {
+		t.Fatalf("login count %d, want 1: the browser is not trusted yet", n)
+	}
+}
