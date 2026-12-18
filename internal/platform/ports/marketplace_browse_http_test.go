@@ -1,6 +1,7 @@
 package ports_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -17,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount/leadaccounttest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/platformtest"
 	"github.com/leadkart/leadkart-go/internal/platform/ports"
 )
@@ -290,6 +293,66 @@ func sealPlatformSpecs(t *testing.T) {
 			if err := listquery.Seal(s); err != nil {
 				t.Fatalf("seal %s: %v", s.Key, err)
 			}
+		}
+	})
+}
+
+// onePurchase answers one fixed purchase record.
+type onePurchase struct{ rec query.PurchaseRecord }
+
+func (o onePurchase) GetPurchase(context.Context, platformlead.TenantID, platformlead.PurchaseID) (query.PurchaseRecord, error) {
+	return o.rec, nil
+}
+
+// A lead the company bought answers owned with the purchase as the caller may read it: a reader of all the company's
+// purchases gets it; a buyer without that permission gets it for their own purchase and only owned (no purchase) for another
+// member's.
+func TestLeadDetail_OwnedAnswersPurchase(t *testing.T) {
+	t.Parallel()
+	const purchaseID = "01a285f2-17a8-7b55-a0a4-415d907a57f9"
+	id := "01a285f2-17a8-7b55-a0a4-415d907a57fc"
+	rec := record(purchaseID, "confirmed", browseNow.Add(-time.Hour))
+	rec.Purchase.LeadID = platformlead.ID(id)
+	rec.Lead = &query.LeadFacts{MaskedName: "R*** S***", City: "Pune", District: "Pune", State: "Maharashtra", Tier: "standard"}
+
+	detail := func(t *testing.T, perms []string, own bool) (ports.MarketplaceLeadDetailDto, string) {
+		t.Helper()
+		a, m, _ := browseApp(t)
+		claims := tenantClaims(append(browseClaims(), perms...))
+		r := rec
+		r.Purchase.MembershipID = unverifiedcontact.MembershipID(ids.NewV7().String())
+		if own {
+			r.Purchase.MembershipID = unverifiedcontact.MembershipID(claims.MembershipID)
+		}
+		a.Queries.GetPurchase = query.NewGetPurchaseHandler(onePurchase{rec: r}, func() time.Time { return browseNow })
+		m.Details[platformlead.ID(id)] = query.MarketplaceLeadDetail{Lead: sampleLead(id), BasePaisa: 50000, PurchaseID: purchaseID}
+		w := doRequest(t, wireMux(t, claims, a), "GET", "/api/v1/marketplace/leads/"+id, nil)
+		var out ports.MarketplaceLeadDetailDto
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("detail: %d %s (%v)", w.Code, w.Body.String(), err)
+		}
+		return out, w.Body.String()
+	}
+
+	t.Run("a reader of the company's purchases", func(t *testing.T) {
+		t.Parallel()
+		out, body := detail(t, purchaseClaims(), false)
+		if !out.Owned || out.Purchase == nil || out.Purchase.ID != purchaseID || out.Purchase.State != "confirmed" || out.Purchase.Lead == nil || out.Purchase.Lead.MaskedName != "R*** S***" {
+			t.Errorf("detail = %+v, want owned with the confirmed purchase and its masked lead: %s", out, body)
+		}
+	})
+	t.Run("the buyer of it", func(t *testing.T) {
+		t.Parallel()
+		out, _ := detail(t, []string{permission.IdentityPermissions.Marketplace.Leads.Purchase}, true)
+		if !out.Owned || out.Purchase == nil || out.Purchase.ID != purchaseID {
+			t.Errorf("detail = %+v, want owned with their own purchase", out)
+		}
+	})
+	t.Run("another member's purchase is owned but not theirs to read", func(t *testing.T) {
+		t.Parallel()
+		out, body := detail(t, []string{permission.IdentityPermissions.Marketplace.Leads.Purchase}, false)
+		if !out.Owned || out.Purchase != nil {
+			t.Errorf("detail = %+v, want owned with no purchase: %s", out, body)
 		}
 	})
 }

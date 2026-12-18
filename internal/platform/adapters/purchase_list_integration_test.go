@@ -7,6 +7,7 @@
 package adapters_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +38,14 @@ type purchaseWorld struct {
 
 // A company with an allowance of two: it buys a premium lead in Pune (day 1), a standard one in Goa (day 2), and is
 // declined a third (day 3), whose purchase fails. Another member of the company also bought one (day 2).
+// rawContactName is the real name of the first lead; no read of a purchase of it may carry it.
+const rawContactName = "Ramesh Kumar Medical Stores"
+
+// masked says the name is the masked form: stars, and neither the first nor the second word of the contact's own name.
+func masked(name string) bool {
+	return strings.Contains(name, "*") && !strings.Contains(name, "amesh") && !strings.Contains(name, "umar")
+}
+
 func newPurchaseWorld(t *testing.T) *purchaseWorld {
 	t.Helper()
 	f := newBrowseFixture(t)
@@ -69,7 +78,7 @@ func newPurchaseWorld(t *testing.T) *purchaseWorld {
 	}
 	premium := platformleadtest.Publish()
 	premium.Tier, premium.SaleLimit, premium.BasePricePaisa = platformlead.TierPremium, 2, 90000
-	w.leadA, _ = f.seed(seedSpec{city: "Pune", pub: premium})
+	w.leadA, _ = f.seed(seedSpec{name: rawContactName, city: "Pune", pub: premium})
 	w.leadB, _ = f.seed(seedSpec{city: "Panaji", state: "Goa", pincode: "403001"})
 	w.leadC, _ = f.seed(seedSpec{city: "Surat", state: "Gujarat", pincode: "395001"})
 
@@ -158,6 +167,12 @@ func TestListPurchasesReader_SortsAndShowsAFailedOneWithNoLead(t *testing.T) {
 	if failed.State != "failed" || failed.FailureCode != "allowance_exhausted" || failed.Lead != nil {
 		t.Errorf("failed purchase = %+v, want its reason and no lead", failed)
 	}
+	if ok := got[2]; ok.Lead == nil || !masked(ok.Lead.MaskedName) {
+		t.Errorf("the list shows %+v for the purchased lead, want its masked name", ok.Lead)
+	}
+	if one, err := w.purchases.GetPurchase(t.Context(), platformlead.TenantID(w.tenant.String()), platformlead.PurchaseID(w.pA)); err != nil || one.Lead == nil || !masked(one.Lead.MaskedName) {
+		t.Errorf("the purchase read shows %+v (%v), want the masked name", one.Lead, err)
+	}
 	if ok := got[2]; ok.Lead == nil || ok.Lead.City != "Pune" || ok.Lead.Tier != "premium" || ok.PricingMode != "complimentary" || ok.AmountPaisa == nil || *ok.AmountPaisa != 0 {
 		t.Errorf("confirmed purchase = %+v", ok)
 	}
@@ -240,7 +255,7 @@ func TestWalletEntriesReader_ListsUsesAndNeverADeclinedOne(t *testing.T) {
 	if len(got) != 2 || got[0].PurchaseID != w.pB || got[1].PurchaseID != w.pA {
 		t.Fatalf("entries %+v, want the two uses newest first", got)
 	}
-	if e := got[1]; e.Kind != "complimentary_use" || e.AmountPaisa != 0 || e.ListPricePaisa != 50000 || e.AllowanceUsedAfter != 1 || e.Lead == nil || e.Lead.City != "Pune" || e.Lead.ID != w.leadA.String() || e.Lead.MaskedName == "" {
+	if e := got[1]; e.Kind != "complimentary_use" || e.AmountPaisa != 0 || e.ListPricePaisa != 50000 || e.AllowanceUsedAfter != 1 || e.Lead == nil || e.Lead.City != "Pune" || e.Lead.ID != w.leadA.String() || !masked(e.Lead.MaskedName) {
 		t.Errorf("first use = %+v", e)
 	}
 	if asc := w.statement(t, query.WalletEntrySortOldest, query.WalletEntryFilter{}); len(asc) != 2 || asc[0].PurchaseID != w.pA {

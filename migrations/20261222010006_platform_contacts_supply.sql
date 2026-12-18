@@ -7,7 +7,7 @@
 --
 -- The mobile lookups (a live contact, a lead, a rejected contact by mobile) run on idx_uvc_mobile and idx_pl_mobile, which
 -- exist; the lookup that serialises two writers of one mobile is an advisory lock taken by the writer, not an index. The
--- --
+-- three indexes below serve the console's lists (newest first, callbacks due, a contact's calls).
 -- +goose Up
 -- +goose StatementBegin
 
