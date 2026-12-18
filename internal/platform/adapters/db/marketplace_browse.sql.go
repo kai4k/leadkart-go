@@ -114,9 +114,11 @@ type BrowseNewestRow struct {
 // A filter on a column other than the statement's sort key is a residual test of the walk of that sort's index and must never become
 // the index scan itself (the planner would then Sort every row in range, not one page). So the price, the verification time, the
 // slots left and the sale limit (`exclusive`) carry `+ 0` (or an interval of nothing) on every statement but the one that sorts by
-// them. On BrowseSlots `exclusive` stays two plain comparisons, so that sort walks idx_pl_open_exclusive_slots (the exclusive
-// leads in the slots order: on the slots index they all sit at the far end). The plan gate
-// (browse_reader_explain_integration_test.go) holds every filter, alone, under every sort to its sort index: no Seq Scan, no Sort.
+// them. On BrowseSlots `exclusive` is `sale_limit = 1` and the slots expression equal to 1 (an open exclusive lead holds exactly one
+// slot): plain conditions the planner seeks on idx_pl_open_exclusive_slots, in the slots order, whatever it estimates the exclusive
+// set to be (without the equality it estimated a few dozen leads against hundreds, and took a Sort over a hash join, which keeps no
+// order). The plan gate (browse_reader_explain_integration_test.go) holds every filter, alone, under every sort to its sort index:
+// no Seq Scan, no Sort.
 // last_verified_at, newest first (the default).
 func (q *Queries) BrowseNewest(ctx context.Context, arg BrowseNewestParams) ([]BrowseNewestRow, error) {
 	rows, err := q.db.Query(ctx, browseNewest,
@@ -682,7 +684,7 @@ AND    ($12::text[] IS NULL OR pl.dosage_forms && $12::text[])
 AND    ($13::boolean IS NULL OR pl.has_drug_licence = $13)
 AND    ($14::boolean IS NULL OR pl.has_gst = $14)
 AND    ($15::boolean IS NULL OR pl.gst_verified = $15)
-AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit = 1) OR (NOT $16 AND pl.sale_limit > 1))
+AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit = 1 AND (pl.sale_limit - pl.purchase_count) = 1) OR (NOT $16 AND pl.sale_limit > 1))
 AND    ($17::bigint IS NULL OR pl.current_price_paisa + 0 >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa + 0 <= $18)
 AND    ($19::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= $19)

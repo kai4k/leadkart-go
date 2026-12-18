@@ -12,9 +12,11 @@
 -- A filter on a column other than the statement's sort key is a residual test of the walk of that sort's index and must never become
 -- the index scan itself (the planner would then Sort every row in range, not one page). So the price, the verification time, the
 -- slots left and the sale limit (`exclusive`) carry `+ 0` (or an interval of nothing) on every statement but the one that sorts by
--- them. On BrowseSlots `exclusive` stays two plain comparisons, so that sort walks idx_pl_open_exclusive_slots (the exclusive
--- leads in the slots order: on the slots index they all sit at the far end). The plan gate
--- (browse_reader_explain_integration_test.go) holds every filter, alone, under every sort to its sort index: no Seq Scan, no Sort.
+-- them. On BrowseSlots `exclusive` is `sale_limit = 1` and the slots expression equal to 1 (an open exclusive lead holds exactly one
+-- slot): plain conditions the planner seeks on idx_pl_open_exclusive_slots, in the slots order, whatever it estimates the exclusive
+-- set to be (without the equality it estimated a few dozen leads against hundreds, and took a Sort over a hash join, which keeps no
+-- order). The plan gate (browse_reader_explain_integration_test.go) holds every filter, alone, under every sort to its sort index:
+-- no Seq Scan, no Sort.
 
 -- name: BrowseNewest :many
 -- last_verified_at, newest first (the default).
@@ -148,7 +150,7 @@ AND    (sqlc.narg(dosage_forms)::text[] IS NULL OR pl.dosage_forms && sqlc.narg(
 AND    (sqlc.narg(has_drug_licence)::boolean IS NULL OR pl.has_drug_licence = sqlc.narg(has_drug_licence))
 AND    (sqlc.narg(has_gst)::boolean IS NULL OR pl.has_gst = sqlc.narg(has_gst))
 AND    (sqlc.narg(gst_verified)::boolean IS NULL OR pl.gst_verified = sqlc.narg(gst_verified))
-AND    (sqlc.narg(exclusive)::boolean IS NULL OR (sqlc.narg(exclusive) AND pl.sale_limit = 1) OR (NOT sqlc.narg(exclusive) AND pl.sale_limit > 1))
+AND    (sqlc.narg(exclusive)::boolean IS NULL OR (sqlc.narg(exclusive) AND pl.sale_limit = 1 AND (pl.sale_limit - pl.purchase_count) = 1) OR (NOT sqlc.narg(exclusive) AND pl.sale_limit > 1))
 AND    (sqlc.narg(price_min)::bigint IS NULL OR pl.current_price_paisa + 0 >= sqlc.narg(price_min))
 AND    (sqlc.narg(price_max)::bigint IS NULL OR pl.current_price_paisa + 0 <= sqlc.narg(price_max))
 AND    (sqlc.narg(verified_since)::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= sqlc.narg(verified_since))

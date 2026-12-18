@@ -82,12 +82,9 @@ func TestBrowseStatements_WalkTheirSortIndex(t *testing.T) {
 			}
 			if s.stmt == "BrowseSlots" && flt.name == "exclusive" {
 				// Every exclusive lead holds one slot, so the slots order of the exclusive leads is their id order and the partial index
-				// holds exactly them in it. The planner still takes a Sort over it, because it estimates the exclusive set at a few dozen
-				// rows (the keyset and the row-level policy are filters it prices by default) and a Sort that small beats the hash join
-				// it then picks (a hash join keeps no order). It walks the index once it estimates more: the Sort is the set the planner
-				// finds small, never a table.
-				row.WantIndexes, row.WantSorts = []string{"idx_pl_open_exclusive_slots", "idx_lp_tenant_purchased"}, 1
-				row.SortBound = "the open exclusive leads the company does not hold: the exclusive tier, a small part of the open leads, read from its own partial index"
+				// holds exactly them in it. The statement says so in plain index conditions (the slots expression equals 1, the keyset on it),
+				// so the planner seeks the partial index and walks it in order whatever it estimates the exclusive set to be: no Sort.
+				row.WantIndexes = []string{"idx_pl_open_exclusive_slots", "idx_lp_lead", "uq_lp_lead_tenant_live"}
 			}
 			rows = append(rows, row)
 		}
