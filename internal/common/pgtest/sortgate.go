@@ -59,6 +59,9 @@ type SortGateRow struct {
 	// MinRows, when above 0, is the rows the statement must return under the gate's seed: a shape that reads nothing proves nothing
 	// about its plan (a number outside the scope it names). A shape that is meant to match nothing leaves it 0.
 	MinRows int
+	// MinMatched, when above 0, is the rows flagged `matched` the statement must return under the gate's seed: a walk answers the row it stopped at
+	// even when nothing matched, so MinRows is met by that row alone; MinMatched is the proof that the seed puts a match within the walk's budget.
+	MinMatched int
 	// ScanBudget, when above 0, is the LIST SCAN BUDGET of the row's statement: the rows it may read in all, as the server counts them in the
 	// transaction that runs it once (ReadsUnder: the index entries returned and the tuples of a sequential scan, exact integers; a plan with a
 	// Gather is refused). It must be the row's own `scan_budget` argument (the bound is read from the statement's arguments, never copied), and
@@ -85,9 +88,10 @@ type SortGateRow struct {
 	// they describe the table (see [StaleStatistics]): a walk that is a recursive LIMIT 1 seek of one index reads the same entries under any
 	// statistics, so the row proves that on a table the seed left stale. A row that leaves it empty must plan over statistics its own test took.
 	StaleStatsOK string
-	// StaleStatsOK, when set, is the reason this row holds its plan and its reads whatever the table's statistics say, and lifts the check that
-	// they describe the table (see [StaleStatistics]): a walk that is a recursive LIMIT 1 seek of one index reads the same entries under any
-	// statistics, so the row proves that on a table the seed left stale. A row that leaves it empty must plan over statistics its own test took.
+	// PageReads, when above 0, is the rows a walk with NO residual filter may read in all: it keeps every entry it reads, so it stops at its page
+	// (the page_size argument, a page and its look-ahead row) whatever scan budget it is allowed. It must be the row's own `page_size` argument. A
+	// walk that read on to the budget (a has_residual flag that did not stop it) passes ScanBudget and fails here.
+	PageReads int
 }
 
 // SortRowsCeiling is the most rows the scans under a counted Sort may read: one page of a list (50) and its look-ahead row.
@@ -235,7 +239,7 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 				}
 			})
 		}
-		if row.ScanBudget > 0 || row.ScanAtLeast > 0 {
+		if row.ScanBudget > 0 || row.ScanAtLeast > 0 || row.PageReads > 0 {
 			reading := ReadsUnder(t, db, row.Tenant, mode, row.Statement, args, row.StepsColumn)
 			t.Logf("SortGate %s: read %d rows, %d steps, %d dead entries allowed", row.Name, reading.Reads, reading.Steps, row.DeadEntries)
 			for _, f := range ScanReadFindings(reading, row) {
@@ -323,7 +327,7 @@ func unboundedReads(root, s PlanNode) []string {
 // rowsUnder runs s as the company tenantID sees it, in a transaction rolled back, and counts the rows it returns. A failure
 // comes back as an error (the transaction is rolled back on every path, with no deferred Fatalf), so the row that asked for
 // the count reports it and the plan checks still run.
-func rowsUnder(t testing.TB, db Beginner, tenantID string, s Statement, args []any) (int, error) {
+func rowsUnder(t testing.TB, db Beginner, tenantID string, s Statement, args []any, where string) (int, error) {
 	t.Helper()
 	ctx := t.Context()
 	tx, err := db.Begin(ctx)
@@ -332,26 +336,33 @@ func rowsUnder(t testing.TB, db Beginner, tenantID string, s Statement, args []a
 	}
 	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
 	var n int
-	qerr := tx.QueryRow(ctx, "SELECT count(*) FROM ("+strings.TrimSuffix(strings.TrimSpace(s.SQL), ";")+") counted", args...).Scan(&n)
+	qerr := tx.QueryRow(ctx, "SELECT count(*) FROM ("+strings.TrimSuffix(strings.TrimSpace(s.SQL), ";")+") counted"+where, args...).Scan(&n)
 	if rerr := tx.Rollback(ctx); rerr != nil && qerr == nil {
 		qerr = fmt.Errorf("rollback: %w", rerr)
 	}
 	return n, qerr
 }
 
-// checkMinRows reports a row whose statement returns fewer rows than the row asks for, or fails when run (none asked: nothing is run).
+// checkMinRows reports a row whose statement returns fewer rows (or fewer rows flagged matched) than the row asks for, or fails when run (none
+// asked: nothing is run).
 func checkMinRows(t testing.TB, db Beginner, row SortGateRow, args []any) {
 	t.Helper()
-	if row.MinRows == 0 {
-		return
-	}
-	got, err := rowsUnder(t, db, row.Tenant, row.Statement, args)
-	if err != nil {
-		t.Errorf("SortGate %s: the statement fails when run: %v", row.Name, err)
-		return
-	}
-	if got < row.MinRows {
-		t.Errorf("SortGate %s: the statement returns %d row(s) under the seed, want at least %d (a shape that reads nothing proves nothing about its plan)", row.Name, got, row.MinRows)
+	for _, c := range []struct {
+		want  int
+		where string
+		what  string
+	}{{row.MinRows, "", "row(s)"}, {row.MinMatched, " WHERE matched", "matched row(s)"}} {
+		if c.want == 0 {
+			continue
+		}
+		got, err := rowsUnder(t, db, row.Tenant, row.Statement, args, c.where)
+		if err != nil {
+			t.Errorf("SortGate %s: the statement fails when run: %v", row.Name, err)
+			return
+		}
+		if got < c.want {
+			t.Errorf("SortGate %s: the statement returns %d %s under the seed, want at least %d (a shape that reads nothing proves nothing about its plan)", row.Name, got, c.what, c.want)
+		}
 	}
 }
 

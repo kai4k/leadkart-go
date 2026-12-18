@@ -1,14 +1,16 @@
-// receipt_reads_pg.go — the receipts list (GET /orders/receipts), read as the list shows it: a receipt's row and the two
+// receipt_reads_pg.go — the receipts list (GET /orders/receipts): a budgeted walk of the sort's index answers keys, and the rows of the page
+// (with the two facts a stall needs) are read by id.
 
 //go:generate go run ./receiptsqlgen/gen
-// facts its stall needs, in one statement.
 
 package adapters
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -168,10 +170,22 @@ func hasResidual(a receiptsListArgs, w receiptWalk, sort listquery.Sort) bool {
 	return len(a.statuses) > 0 || len(a.methods) > 0 || a.restrict || a.searching || datesResidual || customerResidual
 }
 
+// ScopeWalkMaxCustomers is the most paying customers a rep's scope may have to be read customer by customer: past it the scope is a residual of
+// the company's walk. A customer walk is a seek on the customer's own index: one page of the scope reads a page's keys of each customer, so the
+// merge reads at most this many × (page + 1) entries when no residual drops rows, and the budget split across them when one does. (Main read
+// the same bound in one statement: measured on 80,000 receipts of 8,000 customers, the first page cost 2.6 ms at 100 customers, 4.8 ms at 200 and
+// 46 to 69 ms at 800 to 2,000.)
+const ScopeWalkMaxCustomers = query.MaxReceiptSearchCustomers
+
 // ListReceiptsPage satisfies [query.ReceiptListReader]: a walk of the sort's index under the list scan budget ([pagination.ScanBudget]), the
-// filters the index does not serve, the caller's lead scope and a typed text residual (ADR 0089; PROGRAM.md, LIST SCAN BUDGET). The walk
-// answers keys; the rows of the page are read by id in the same REPEATABLE READ snapshot ([pg.Transactor.JoinTxPgxTenantSnapshot]), so a receipt changed between the two statements is shown as the walk saw it. A walk that spent its budget before the page filled answers the
-// short page it has and the key to resume after.
+// filters the index does not serve and a typed text residual (ADR 0089; PROGRAM.md, LIST SCAN BUDGET). The walk answers keys; the rows of the
+// page are read by id in the same REPEATABLE READ snapshot ([pg.Transactor.JoinTxPgxTenantSnapshot]), so a receipt changed between the two
+// statements is shown as the walk saw it. A walk that spent its budget before the page filled answers the short page it has and the key to
+// resume after.
+//
+// A rep's scope (a team's) is the one read that picks its walk by who asks: its leads are reduced to the customers that have paid (one probe a lead
+// of the scope), and a scope of at most [ScopeWalkMaxCustomers] of them is read customer by customer on each customer's own index and merged
+// ([readScope]); a wider one, whose share of the company is high, is the company's walk with the scope as a residual.
 func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenant.ID, f query.ReceiptFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.ReceiptScan, error) {
 	a, err := receiptsListArgsOf(tenantID, f, sort, cursor, limit)
 	if err != nil {
@@ -184,11 +198,26 @@ func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenant.ID
 	var scan query.ReceiptScan
 	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		rows, qerr := walkReceipts(ctx, q, sort, walk, a)
+		var keys []query.ReceiptRow
+		var stop *query.ReceiptRow
+		var qerr error
+		switch customers, scoped, serr := scopeCustomers(ctx, q, walk, a); {
+		case serr != nil:
+			return fmt.Errorf("orders receipts: list: %w", serr)
+		case scoped && len(customers) == 0:
+			scan.Rows = []query.ReceiptRow{}
+			return nil
+		case scoped && len(customers) <= ScopeWalkMaxCustomers:
+			keys, stop, qerr = readScope(ctx, q, sort, a, customers, limit)
+		default:
+			var rows []pagination.WalkRow[query.ReceiptRow]
+			if rows, qerr = walkReceipts(ctx, q, sort, walk, a, pagination.ScanBudget); qerr == nil {
+				keys, stop = pagination.ResolveWalk(rows, limit, pagination.ScanBudget)
+			}
+		}
 		if qerr != nil {
 			return fmt.Errorf("orders receipts: list: %w", qerr)
 		}
-		keys, stop := pagination.ResolveWalk(rows, limit, pagination.ScanBudget)
 		page, qerr := receiptsByKeys(ctx, q, a.tenant, keys)
 		if qerr != nil {
 			return fmt.Errorf("orders receipts: list: %w", qerr)
@@ -203,6 +232,61 @@ func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenant.ID
 		return query.ReceiptScan{}, err
 	}
 	return scan, nil
+}
+
+// scopeCustomers reduces a rep's scope to the customers that have receipts, when the read is one the scope can be walked for: the company's list of a
+// scoped caller. scoped is false for every other read (a customer's, an order's, the rare statuses', the company's of someone who sees all).
+func scopeCustomers(ctx context.Context, q *db.Queries, walk receiptWalk, a receiptsListArgs) (customers []pgtype.UUID, scoped bool, err error) {
+	if walk != walkCompany || !a.restrict {
+		return nil, false, nil
+	}
+	customers, err = q.ListReceiptCustomersOfScope(ctx, db.ListReceiptCustomersOfScopeParams{TenantID: a.tenant, LeadIds: a.leads})
+	if err != nil {
+		return nil, true, fmt.Errorf("the scope's customers: %w", err)
+	}
+	return customers, true, nil
+}
+
+// readScope walks each customer of the scope on the customer's own index and merges the walks ([pagination.MergeWalks]). A walk with no residual to
+// drop its rows ends at the page (a page plus its look-ahead row of entries, so the merge reads customers × that at most); a walk with one gets
+// its share of the scan budget, the way the contact list's walks per state do, and the page is complete up to the earliest key a walk stopped at.
+// The customers are in the scope by construction, so no walk carries the scope as a residual.
+func readScope(ctx context.Context, q *db.Queries, sort listquery.Sort, a receiptsListArgs, customers []pgtype.UUID, limit int) (keys []query.ReceiptRow, stop *query.ReceiptRow, err error) {
+	one := a
+	one.restrict = false
+	budget := pagination.ScanBudget
+	if hasResidual(one, walkCustomer, sort) {
+		budget = max(1, pagination.ScanBudget/len(customers))
+	}
+	outcomes := make([]pagination.WalkOutcome[query.ReceiptRow], 0, len(customers))
+	for _, c := range customers {
+		one.customer = c
+		rows, werr := walkReceipts(ctx, q, sort, walkCustomer, one, budget)
+		if werr != nil {
+			return nil, nil, werr
+		}
+		found, end := pagination.ResolveWalk(rows, limit, budget)
+		outcomes = append(outcomes, pagination.WalkOutcome[query.ReceiptRow]{Keys: found, Stop: end})
+	}
+	keys, stop = pagination.MergeWalks(outcomes, receiptKeyOrder(sort), limit)
+	return keys, stop, nil
+}
+
+// receiptKeyOrder orders two walk keys as the sort does: its value, then the id the same way (descending reverses both).
+func receiptKeyOrder(sort listquery.Sort) func(a, b query.ReceiptRow) int {
+	return func(a, b query.ReceiptRow) int {
+		c := a.ReceivedOn.Compare(b.ReceivedOn)
+		if sort.Key == "amount" {
+			c = cmp.Compare(a.AmountPaise, b.AmountPaise)
+		}
+		if c == 0 {
+			c = strings.Compare(a.ID, b.ID)
+		}
+		if sort.Desc() {
+			return -c
+		}
+		return c
+	}
 }
 
 // receiptsByKeys reads the rows of the keys a walk answered, in the keys' order.
@@ -246,8 +330,8 @@ func receiptsByKeys(ctx context.Context, q *db.Queries, tenantID pgtype.UUID, ke
 }
 
 // walkReceipts runs the sort's walk and answers its rows as keys in the sort.
-func walkReceipts(ctx context.Context, q *db.Queries, sort listquery.Sort, walk receiptWalk, a receiptsListArgs) ([]pagination.WalkRow[query.ReceiptRow], error) {
-	budget, page := int32(pagination.ScanBudget), a.limit //nolint:gosec // G115: the budget is a constant of 1,000
+func walkReceipts(ctx context.Context, q *db.Queries, sort listquery.Sort, walk receiptWalk, a receiptsListArgs, scanBudget int) ([]pagination.WalkRow[query.ReceiptRow], error) {
+	budget, page := int32(scanBudget), a.limit //nolint:gosec // G115: the budget is at most 1,000
 	res := hasResidual(a, walk, sort)
 	var rows []db.WalkReceiptsByDateDescRow
 	var err error

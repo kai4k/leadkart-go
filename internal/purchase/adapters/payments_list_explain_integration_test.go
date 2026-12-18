@@ -131,9 +131,12 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 			return out
 		}
 		var rows []pgtest.SortGateRow
-		// add is one row of the gate: the walk of an index, held to the scan budget and to its own step count
+		// add is one row of the gate: the walk of an index, held to the scan budget and to its own step count. A walk with no residual is held to its
+		// page (page_size: a page and its look-ahead row), whatever budget it may spend; a row whose seed spends the budget proves the seed reaches it,
+		// and one whose seed matches proves the walk found something within it (matched, not the row it stopped at).
 		add := func(name, index string, set map[string]any, spends bool) {
-			r := pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/payments.sql", s.statement), Named: base(set), Tenant: tid.String(),
+			named := base(set)
+			r := pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/payments.sql", s.statement), Named: named, Tenant: tid.String(),
 				Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{index}, ScanBudget: pagination.ScanBudget, StepsColumn: "scanned",
 				PlanChecks: []func(testing.TB, pgtest.PlanMode, string){func(t testing.TB, _ pgtest.PlanMode, plan string) {
 					t.Helper()
@@ -145,8 +148,13 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 						t.Errorf("%q is in no Index Cond of %s (it would be read as a Filter):\n%s", s.keyset, index, plan)
 					}
 				}}}
+			if named["has_residual"] == false {
+				r.PageReads = named["page_size"].(int)
+			}
 			if spends {
 				r.ScanAtLeast = pagination.ScanBudget
+			} else {
+				r.MinMatched = 1
 			}
 			rows = append(rows, r)
 		}
@@ -176,7 +184,8 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 		add("a number", s.index, text(byNumber, nil, nil), true)
 		add("a reference", s.index, text(byReference, nil, nil), true)
 		add("a small supplier by name", s.index, text("supplier", []string{small}, nil), true)
-		add("suppliers by name", s.index, text("supplier", named, nil), false)
+		// oldest first the walk starts on the company's first payments, none of these two suppliers': it reads the whole budget before it reaches one
+		add("suppliers by name", s.index, text("supplier", named, nil), s.name == "date:asc")
 		add("suppliers by name, the big one among them", s.index, text("supplier", append(slices.Clone(named), big), nil), false)
 		add("suppliers by name, at the cap of suppliers a text may name", s.index, text("supplier", atTheCap, nil), false)
 		add("a number of one supplier", s.supplierIndex, supplier(big, text(byNumber, nil, nil)), true)

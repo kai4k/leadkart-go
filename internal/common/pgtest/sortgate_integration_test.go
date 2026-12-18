@@ -566,3 +566,43 @@ func TestStaleStatistics_TrustsOnlyWhatTheTestSeededAndAnalysed(t *testing.T) {
 		t.Errorf("a table reached only through the Bitmap Index Scan of its index is not refused: %v", got)
 	}
 }
+
+// A walk with no residual keeps every entry it reads, so it stops at its page, whatever the budget it is allowed: the row states PageReads (the
+// row's own page_size argument, a page and its look-ahead row) and a walk that read on to the budget fails it, which the budget alone (1,000) would pass.
+func TestScanReadFindings_HoldsAWalkWithNoResidualToItsPage(t *testing.T) {
+	row := pgtest.SortGateRow{Name: "r", Named: map[string]any{"scan_budget": int32(1000), "page_size": int32(51)}, ScanBudget: 1000, PageReads: 51}
+	for reads, wantFindings := range map[int64]int{1: 0, 51: 0, 52: 1, 1001: 1} {
+		if got := pgtest.ScanReadFindings(pgtest.Reading{Reads: reads}, row); len(got) != wantFindings {
+			t.Errorf("%d reads of a walk held to a page of 51: findings %q, want %d", reads, got, wantFindings)
+		}
+	}
+	other := row
+	other.PageReads = 50
+	if got := pgtest.ScanReadFindings(pgtest.Reading{Reads: 10}, other); len(got) != 1 || !strings.Contains(got[0], "page_size") {
+		t.Errorf("a PageReads that is not the row's page_size argument: findings %q, want one naming page_size", got)
+	}
+}
+
+// A walk answers the rows it read, flagged matched or not, and returns the row it stopped at even when nothing matched: MinRows is met by that row alone,
+// so a row whose seed puts no match within the walk would pass it. MinMatched counts the rows flagged matched, which is what "the seed matches" means.
+func TestSortGate_MinMatchedCountsTheRowsTheWalkMatched(t *testing.T) {
+	company := sortgateTable(t)
+	db := ownerConn(t)
+	st := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsWithAMatchedFlag")
+	run := func(label string, row pgtest.SortGateRow) []string {
+		row.Statement, row.Tenant = st, company
+		args := st.Args(t, nil, map[string]any{"tenant_id": company, "label": label})
+		rec := &gateRecorder{TB: t}
+		pgtest.CheckMinRows(rec, db, row, args)
+		return rec.findings
+	}
+	if got := run("", pgtest.SortGateRow{Name: "none match", MinRows: 1}); len(got) != 0 {
+		t.Fatalf("20 rows are returned though none matches, MinRows 1 is met: %v", got)
+	}
+	if got := run("", pgtest.SortGateRow{Name: "none match", MinMatched: 1}); len(got) != 1 || !strings.Contains(got[0], "matched") {
+		t.Fatalf("no row matches, MinMatched 1 must refuse: %v", got)
+	}
+	if got := run("g", pgtest.SortGateRow{Name: "some match", MinMatched: 1}); len(got) != 0 {
+		t.Fatalf("rows match, MinMatched 1 is met: %v", got)
+	}
+}

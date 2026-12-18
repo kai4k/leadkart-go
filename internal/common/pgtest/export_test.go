@@ -9,3 +9,6 @@ var QueuedBehind = queuedBehind
 // CheckSortGateRow exposes one row of [SortGate] to the package's tests, so a recorder can prove the
 // gate reports what it must refuse.
 var CheckSortGateRow = checkSortGateRow
+
+// CheckMinRows exposes the row-count check of [SortGate] to the package's tests.
+var CheckMinRows = checkMinRows

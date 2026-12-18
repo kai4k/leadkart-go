@@ -23,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
@@ -150,6 +151,8 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	var customer, mediumCustomer, bigCustomer, orderID string
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'c' || 6)::uuid::text, md5($1::text || 'cmed')::uuid::text, md5($1::text || 'c' || 56)::uuid::text, md5($1::text || 'o' || 60)::uuid::text`, seed).
 		Scan(&customer, &mediumCustomer, &bigCustomer, &orderID))
+	var orderCustomer string // the customer of a receipt the order holds: the row that asks for the order's receipts of that customer matches
+	require.NoError(t, owner.QueryRow(ctx, `SELECT customer_lead_id::text FROM orders.receipts WHERE tenant_id = $1 AND order_id = $2 LIMIT 1`, tid.String(), orderID).Scan(&orderCustomer))
 	rows, err := owner.Query(ctx, `SELECT md5($1::text || 'c' || (6 + 2 * k))::uuid::text FROM generate_series(0, 9) k`, seed)
 	require.NoError(t, err)
 	scope, err := pgx.CollectRows(rows, pgx.RowTo[string])
@@ -196,10 +199,14 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 			return out
 		}
 		var rows []pgtest.SortGateRow
-		// add is one row of the gate: the walk of an index, held to the scan budget and to its own step count
+		// add is one row of the gate: the walk of an index, held to the scan budget and to its own step count. A walk with no residual is held to its
+		// page (page_size: a page and its look-ahead row), whatever budget it may spend; a row whose seed spends the budget proves the seed reaches it,
+		// and one whose seed matches proves the walk found something within it (matched, not the row it stopped at).
 		add := func(name, index string, set map[string]any, spends bool) {
-			r := pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", s.statement), Named: base(set), Tenant: tid.String(),
-				Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{index}, ScanBudget: pagination.ScanBudget, StepsColumn: "scanned",
+			named := base(set)
+			budget := named["scan_budget"].(int)
+			r := pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", s.statement), Named: named, Tenant: tid.String(),
+				Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{index}, ScanBudget: budget, StepsColumn: "scanned",
 				PlanChecks: []func(testing.TB, pgtest.PlanMode, string){func(t testing.TB, _ pgtest.PlanMode, plan string) {
 					t.Helper()
 					found := false
@@ -210,8 +217,13 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 						t.Errorf("%q is in no Index Cond of %s (it would be read as a Filter):\n%s", s.keyset, index, plan)
 					}
 				}}}
+			if named["has_residual"] == false {
+				r.PageReads = named["page_size"].(int)
+			}
 			if spends {
-				r.ScanAtLeast = pagination.ScanBudget
+				r.ScanAtLeast = budget
+			} else {
+				r.MinMatched = 1
 			}
 			rows = append(rows, r)
 		}
@@ -235,7 +247,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		add("one method", s.index, map[string]any{"methods": []string{"cash"}}, false)
 		add("half the year's receipts", s.index, half, false)
 		add("one order", s.orderIndex, map[string]any{"walk": "order", "for_order": orderID}, false)
-		add("one order and its customer", s.orderIndex, map[string]any{"walk": "order", "for_order": orderID, "customer": customer}, false)
+		add("one order and its customer", s.orderIndex, map[string]any{"walk": "order", "for_order": orderID, "customer": orderCustomer}, false)
 		// a customer's: a walk of the customer index whatever its size
 		add("a small customer", s.customerIndex, ofCustomer(customer, nil), false)
 		add("a medium customer", s.customerIndex, ofCustomer(mediumCustomer, nil), false)
@@ -247,8 +259,16 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		add("a rep's scope and the big customer", s.index, ofScope(append(slices.Clone(scope), bigCustomer), nil), false)
 		add("a rep's scope, one method, half the year", s.index, ofScope(scope, mergeArgs(half, map[string]any{"methods": []string{"cash"}})), true)
 		add("a rep's scope of 2,000 customers", s.index, ofScope(bigScope, nil), false)
+		// the scope read per customer (a scope of at most query.MaxReceiptSearchCustomers paying customers, ScopeWalkMaxCustomers): each customer's walk
+		// runs on the customer's own index, with the whole budget when no residual drops its rows and an equal share of it (1,000 over the customers)
+		// when one does; the scope past the threshold is the company's walk with the scope as a residual
+		add("a rep's scope at the threshold, past it (201 customers)", s.index, ofScope(bigScope[:adapters.ScopeWalkMaxCustomers+1], nil), false)
+		add("a rep's customer, a residual and its share of the budget at the threshold (200 customers)", s.customerIndex,
+			ofCustomer(bigCustomer, map[string]any{"methods": []string{"no-such-method"}, "scan_budget": pagination.ScanBudget / adapters.ScopeWalkMaxCustomers}), true)
 		// a typed text: the number and reference prefixes and the customers matched by name are one residual of the company's walk
 		add("a number", s.index, text(byNumber, nil, nil), true)
+		add("a number prefix as broad as the company (a typed \"rct-\")", s.index, text("rct-", nil, nil), false)
+		add("a broad number prefix and a rare customer's name", s.index, text("rct-", []string{customer}, nil), false)
 		add("a reference", s.index, text(byReference, nil, nil), true)
 		add("customers by name", s.index, text("sharma", names, nil), true)
 		add("customers by name, the big one among them", s.index, text("sharma", append(slices.Clone(names), bigCustomer), nil), false)
@@ -267,6 +287,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
 			pgtest.SortGate(t, ordersPool(t), rows)
 			requireGenericPlansReadByKey(t, tid.String(), []pgtest.SortGateRow{byID})
+			requireNoSeqScanUnderGenericPlans(t, tid.String(), rows[:len(rows)-1]) // every walk row; the last is the by-id row
 		})
 	}
 
@@ -329,6 +350,22 @@ func requireGenericPlansReadByKey(t *testing.T, tenantID string, rows []pgtest.S
 				require.NotEqual(t, "Seq Scan", n.NodeType, "the generic plan scans %s:\n%s", n.Relation, plan)
 			})
 			probes(t, pgtest.Generic, plan)
+		})
+	}
+}
+
+// requireNoSeqScanUnderGenericPlans plans each walk row's statement generically too (the plan a cached statement settles on when a reader does not
+// force custom plans): it never scans a table, whatever the arguments. The walk's seek is a recursive LIMIT 1 on an ordered index, and no
+// statistics should turn it into a scan.
+func requireNoSeqScanUnderGenericPlans(t *testing.T, tenantID string, rows []pgtest.SortGateRow) {
+	t.Helper()
+	for _, row := range rows {
+		t.Run(row.Name+" (generic, no Seq Scan)", func(t *testing.T) {
+			t.Parallel()
+			plan := row.Statement.PlanBoth(t, ordersPool(t), tenantID, row.Statement.Args(t, row.Positional, row.Named)...)["generic"]
+			pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+				require.NotEqual(t, "Seq Scan", n.NodeType, "the generic plan scans %s:\n%s", n.Relation, plan)
+			})
 		})
 	}
 }

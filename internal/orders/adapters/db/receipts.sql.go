@@ -333,6 +333,40 @@ func (q *Queries) ListEarmarkedReceiptIDsByOrder(ctx context.Context, arg ListEa
 	return items, nil
 }
 
+const listReceiptCustomersOfScope = `-- name: ListReceiptCustomersOfScope :many
+SELECT s.id::uuid AS customer_lead_id
+FROM   unnest($1::uuid[]) AS s(id)
+WHERE  EXISTS (SELECT 1 FROM orders.receipts r WHERE r.tenant_id = $2 AND r.customer_lead_id = s.id)
+`
+
+type ListReceiptCustomersOfScopeParams struct {
+	LeadIds  []pgtype.UUID
+	TenantID pgtype.UUID
+}
+
+// The customers of a rep's scope that have a receipt: the scope is every lead assigned to the rep, most of them prospects who never paid, and a
+// scope of a few paying customers is read customer by customer (the customers' walks, merged). One indexed probe of the receipts' customer
+// index (idx_orders_receipts_customer_amount) per lead of the scope.
+func (q *Queries) ListReceiptCustomersOfScope(ctx context.Context, arg ListReceiptCustomersOfScopeParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listReceiptCustomersOfScope, arg.LeadIds, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var customer_lead_id pgtype.UUID
+		if err := rows.Scan(&customer_lead_id); err != nil {
+			return nil, err
+		}
+		items = append(items, customer_lead_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReceiptsByIDs = `-- name: ListReceiptsByIDs :many
 SELECT x.id, x.number_seq, x.customer_lead_id, x.amount_paise, x.on_account_paise, x.refunded_paise, x.method, x.reference,
        x.received_on, x.order_id, x.earmark, x.earmark_reason, x.created_at, x.cancelled_at, x.pending_since,
