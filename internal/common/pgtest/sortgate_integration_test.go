@@ -308,41 +308,34 @@ func TestSortFindings_CountsRowsReadAndRefusesASeqScan(t *testing.T) {
 	}
 }
 
-// The scan budget is judged over every scan of the plan, Sort or none: rows read and dropped count, the look-ahead row is allowed, a
-// seed that does not spend the budget is refused when the row asks for the proof, and a budget that is not the row's argument is refused.
-func TestScanFindings_CountsEveryScanAgainstTheBudget(t *testing.T) {
-	scan := func(rows, removed int) string {
-		return fmt.Sprintf(`[{"Plan": {"Node Type": "Limit", "Actual Rows": 1, "Actual Loops": 1, "Plans": [{"Node Type": "Index Scan", "Relation Name": "items", "Actual Rows": %d, "Rows Removed by Filter": %d, "Actual Loops": 1}]}}]`, rows, removed)
+// ReadsUnder counts what the server says the execution read: a walk of n recursive LIMIT 1 seeks reads exactly n index entries (the
+// index-only scan, whatever the rounding of EXPLAIN's per-loop averages), a whole-table count reads every tuple, and the row's budget is
+// judged on that number.
+func TestReadsUnder_CountsTheIndexEntriesAWalkRead(t *testing.T) {
+	company := sortgateTable(t)
+	db := ownerConn(t)
+	walk := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "WalkItemsByNote")
+	for _, steps := range []int32{1, 10, 333, 1001} {
+		plan, reads := pgtest.ReadsUnder(t, db, company, pgtest.Custom, walk, walk.Args(t, nil, map[string]any{"steps": steps}))
+		if reads != int64(steps) {
+			t.Errorf("a walk of %d steps read %d, want %d:\n%s", steps, reads, steps, plan)
+		}
 	}
-	row := pgtest.SortGateRow{Name: "r", Named: map[string]any{"scan_budget": int32(100)}, ScanBudget: 100}
-	atLeast := row
-	atLeast.ScanAtLeast = 101
-	wrong := row
-	wrong.ScanBudget = 50
-	for _, c := range []struct {
-		name  string
-		plan  string
-		row   pgtest.SortGateRow
-		wants string
-	}{
-		{"the budget and its look-ahead row", scan(1, 100), row, ""},
-		{"a filter that drops rows over the budget", scan(1, 200), row, "read 201 rows, over the scan budget of 100"},
-		{"a seed that spends the budget", scan(1, 100), atLeast, ""},
-		{"a seed too small to spend it", scan(1, 20), atLeast, "under the 101 the seed must make them read"},
-		{"a budget that is not the argument", scan(1, 10), wrong, "is not the row's scan_budget argument"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			got := pgtest.ScanFindings(t, c.plan, c.row)
-			if c.wants == "" {
-				if len(got) != 0 {
-					t.Fatalf("findings %q, want none", got)
-				}
-				return
-			}
-			if len(got) != 1 || !strings.Contains(got[0], c.wants) {
-				t.Fatalf("findings %q, want one containing %q", got, c.wants)
-			}
-		})
+	count := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "CountItems")
+	if _, reads := pgtest.ReadsUnder(t, db, company, pgtest.Custom, count, nil); reads < sortgateCompanies*sortgateRowsEach {
+		t.Errorf("a count of the table read %d, want at least its %d rows", reads, sortgateCompanies*sortgateRowsEach)
+	}
+	row := pgtest.SortGateRow{Name: "r", Named: map[string]any{"scan_budget": int32(100)}, ScanBudget: 100, ScanAtLeast: 100}
+	for reads, wantFindings := range map[int64]int{99: 1, 100: 0, 101: 0, 102: 1} {
+		if got := pgtest.ScanReadFindings(reads, row); len(got) != wantFindings {
+			t.Errorf("%d reads under a budget of 100 (at least 100): findings %q, want %d", reads, got, wantFindings)
+		}
+	}
+	dead := row
+	dead.DeadEntries = 7
+	for reads, wantFindings := range map[int64]int{108: 0, 109: 1} {
+		if got := pgtest.ScanReadFindings(reads, dead); len(got) != wantFindings {
+			t.Errorf("%d reads under a budget of 100 with 7 dead entries: findings %q, want %d", reads, got, wantFindings)
+		}
 	}
 }

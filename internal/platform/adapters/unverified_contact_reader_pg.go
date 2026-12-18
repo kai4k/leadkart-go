@@ -266,6 +266,8 @@ func walkKey(row walkRow, sort listquery.Sort) query.ContactResume {
 // stopped at when it did not reach the end of the index, nil when it did. A walk that filled its page ended at its last match; one that
 // read past its budget (the look-ahead row, which is not returned) ended at the last row it scanned within it (the row flagged is_last).
 func walkResult(rows []walkRow, sort listquery.Sort, limit, budget int) ([]query.ContactResume, *query.ContactResume) {
+	// the walk answers its rows as the recursion made them, each with its step number: the order is the walk's, not the statement's (which has no Sort)
+	rows = slices.SortedFunc(slices.Values(rows), func(a, b walkRow) int { return cmp.Compare(a.N, b.N) })
 	var keys []query.ContactResume
 	for _, row := range rows {
 		if row.Matched {
