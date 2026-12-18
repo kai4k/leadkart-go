@@ -78,7 +78,7 @@ func FromDomainEvent(d any) (Event, error) {
 			ContactID:      e.ContactID.String(),
 			ByMembershipID: e.By.String(),
 			MobileChanged:  e.MobileChanged,
-			EditedAt:       e.At.UTC(),
+			OccurredAtUTC:  e.At.UTC(),
 		}, nil
 
 	case unverifiedcontact.DoNotContactSetEvent:

@@ -1789,8 +1789,8 @@ platform.unverified_contact_created.v1 mobile_e164 string required
 platform.unverified_contact_edited.v1 $ object required
 platform.unverified_contact_edited.v1 by_membership_id string required
 platform.unverified_contact_edited.v1 contact_id string required
-platform.unverified_contact_edited.v1 edited_at string required
 platform.unverified_contact_edited.v1 mobile_changed boolean required
+platform.unverified_contact_edited.v1 occurred_at_utc string required
 platform.verification_call_logged.v1 $ object required
 platform.verification_call_logged.v1 call_id string required
 platform.verification_call_logged.v1 contact_id string required

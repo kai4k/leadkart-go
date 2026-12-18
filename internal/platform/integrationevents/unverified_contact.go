@@ -35,14 +35,14 @@ type UnverifiedContactEditedV1 struct {
 	ContactID      string    `json:"contact_id"`
 	ByMembershipID string    `json:"by_membership_id"`
 	MobileChanged  bool      `json:"mobile_changed"`
-	EditedAt       time.Time `json:"edited_at"`
+	OccurredAtUTC  time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the wire alias.
 func (UnverifiedContactEditedV1) Topic() string { return "platform.unverified_contact_edited.v1" }
 
 // OccurredAt returns the domain timestamp.
-func (e UnverifiedContactEditedV1) OccurredAt() time.Time { return e.EditedAt }
+func (e UnverifiedContactEditedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
 // ContactDoNotContactSetV1 signals staff turned a contact's do-not-contact mark on or off. Platform-scoped. PlatformLeadID
 // is the contact's lead, empty while it has none; the subscriber that takes the lead off the marketplace acts on it when On.
