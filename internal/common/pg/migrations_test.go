@@ -149,6 +149,8 @@ func TestMigrationsApplyCleanly(t *testing.T) {
 		"mfa_recovery_codes",      // 20261220020005 (its single-use recovery codes, HMAC only / production lane Task 13)
 		"mfa_challenges",          // 20261220020005 (a sign-in challenge's strikes and single use / review sec2 M-1, M-8)
 		"mfa_attempt_budgets",     // 20261220020005 (a person's budget of the MFA routes, shared by every replica / round 2 item 2)
+		"login_device_failures",   // 20261224010001 (a login's wrong passwords counted per browser / gap audit F7)
+		"login_device_trust",      // 20261224010001 (the browsers a login trusts, per settled password / gap audit F7)
 	}
 	var count int
 	if err := db.QueryRow(`
