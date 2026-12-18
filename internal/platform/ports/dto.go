@@ -90,7 +90,9 @@ type UnverifiedContactDto struct {
 }
 
 // ListUnverifiedContactsResponse is the cursor-paginated envelope
-// (mirrors pagination.Page[T]); sort echoes the order the page is in.
+// (mirrors pagination.Page[T]); sort echoes the order the page is in. A list read walks at most a fixed number of index rows (the list
+// scan budget), so a page may be SHORT, even EMPTY, with has_more true: next_cursor then stands on the last row the read scanned, and the
+// client asks for the next page until has_more is false.
 type ListUnverifiedContactsResponse struct {
 	Items      []UnverifiedContactDto `json:"items"`
 	HasMore    bool                   `json:"has_more"`

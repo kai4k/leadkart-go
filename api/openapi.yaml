@@ -4134,6 +4134,9 @@ paths:
         25 values), `callback_due` (busy contacts whose callback window began), `state_geo`, `city` (case-insensitive exact),
         `created_from` / `created_to` (IST dates, inclusive), `q` (2 to 100 characters: a mobile number as people write it, or
         the start of the name). `sort=callback_at:asc` lists the busy contacts only, the soonest callback first.
+        A read walks at most 1,000 index rows of the sort's order (the list scan budget), so a page may be short, even empty, with
+        `has_more: true`: `next_cursor` then stands on the last row the read scanned and the client asks for the next page until
+        `has_more` is false. A `q` that is a mobile number answers the number's holders, one page.
       parameters:
         - name: sort
           in: query
