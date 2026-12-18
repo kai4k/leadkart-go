@@ -778,15 +778,18 @@ func (q *Queries) InsertCrmLeads(ctx context.Context, arg InsertCrmLeadsParams) 
 }
 
 const listCrmLeadFilersByIDs = `-- name: ListCrmLeadFilersByIDs :many
-SELECT id, assignee_membership_id, created_by_membership_id
-FROM   crm.crm_leads
-WHERE  tenant_id = $1
-  AND  id = ANY($2::uuid[])
+SELECT l.id, l.assignee_membership_id, l.created_by_membership_id
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id) x
+CROSS  JOIN LATERAL (SELECT ld.id, ld.tenant_id, ld.assignee_membership_id, ld.created_by_membership_id
+                     FROM   crm.crm_leads ld
+                     WHERE  ld.id = x.id
+                     LIMIT  1) l
+WHERE  l.tenant_id = $2::uuid
 `
 
 type ListCrmLeadFilersByIDsParams struct {
-	TenantID pgtype.UUID
 	Ids      []pgtype.UUID
+	TenantID pgtype.UUID
 }
 
 type ListCrmLeadFilersByIDsRow struct {
@@ -796,9 +799,10 @@ type ListCrmLeadFilersByIDsRow struct {
 }
 
 // The member each of the leads is assigned to now and the one who created it: who a follow-up call no one is named
-// for is filed under (the follow-ups import, one statement for a chunk). Served by the primary key.
+// for is filed under (the follow-ups import, one statement for a chunk). One probe of the key per asked id (a LATERAL,
+// the company checked outside the probe): as `tenant_id = $1 AND id = ANY($2)` the plans walked the company's leads.
 func (q *Queries) ListCrmLeadFilersByIDs(ctx context.Context, arg ListCrmLeadFilersByIDsParams) ([]ListCrmLeadFilersByIDsRow, error) {
-	rows, err := q.db.Query(ctx, listCrmLeadFilersByIDs, arg.TenantID, arg.Ids)
+	rows, err := q.db.Query(ctx, listCrmLeadFilersByIDs, arg.Ids, arg.TenantID)
 	if err != nil {
 		return nil, err
 	}

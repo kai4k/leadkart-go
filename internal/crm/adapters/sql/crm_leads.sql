@@ -560,8 +560,12 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
 
 -- name: ListCrmLeadFilersByIDs :many
 -- The member each of the leads is assigned to now and the one who created it: who a follow-up call no one is named
--- for is filed under (the follow-ups import, one statement for a chunk). Served by the primary key.
-SELECT id, assignee_membership_id, created_by_membership_id
-FROM   crm.crm_leads
-WHERE  tenant_id = sqlc.arg('tenant_id')
-  AND  id = ANY(sqlc.arg('ids')::uuid[]);
+-- for is filed under (the follow-ups import, one statement for a chunk). One probe of the key per asked id (a LATERAL,
+-- the company checked outside the probe): as `tenant_id = $1 AND id = ANY($2)` the plans walked the company's leads.
+SELECT l.id, l.assignee_membership_id, l.created_by_membership_id
+FROM   (SELECT DISTINCT unnest(sqlc.arg('ids')::uuid[]) AS id) x
+CROSS  JOIN LATERAL (SELECT ld.id, ld.tenant_id, ld.assignee_membership_id, ld.created_by_membership_id
+                     FROM   crm.crm_leads ld
+                     WHERE  ld.id = x.id
+                     LIMIT  1) l
+WHERE  l.tenant_id = sqlc.arg('tenant_id')::uuid;
