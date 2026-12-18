@@ -184,7 +184,7 @@ func (r *ReminderRepository) ListPagePending(
 	next := ""
 	if hasMore && len(items) > 0 {
 		last := items[len(items)-1]
-		token, err := pagination.Encode(pagination.Cursor{SortValue: last.DueAt(), ID: last.ID().String()})
+		token, err := pagination.Encode(pagination.Cursor{SortValue: last.DueAt(), ID: last.ID().String()}, pagination.BindTenant(pagination.ListCrmPendingReminders, tenantID))
 		if err != nil {
 			return pagination.Page[*reminder.Reminder]{}, err
 		}

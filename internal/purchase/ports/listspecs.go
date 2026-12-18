@@ -3,7 +3,6 @@ package ports
 import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
 // ListSpecs are the purchase module's lists in the one list-key namespace (ADR 0089, list sort and
@@ -21,7 +20,7 @@ func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{paymentsSp
 // payment's number (PAY-0042) and reference and over the suppliers whose name starts with it. There is no member filter and
 // no scope: the company's payments are one list, so there are no page keys.
 var paymentsSpec = &listquery.ListSpec{
-	Key:   query.PaymentsListKey,
+	Key:   pagination.ListPurchasePayments,
 	Route: "GET /api/v1/purchase/payments",
 	Sorts: []listquery.SortOption{
 		{Sort: listquery.Sort{Key: "date", Dir: listquery.Desc}, Kind: pagination.ValueTime},

@@ -195,7 +195,7 @@ func TestCreditApplicationLists_OnRealBooks(t *testing.T) {
 	first := page(query.CreditApplicationFilter{TargetID: inv.ID().String()}, 1)
 	require.Equal(t, []string{target[0].ID}, []string{first.Items[0].ID}, "a page of one is the newest")
 	require.True(t, first.HasMore)
-	cursor, err := pagination.Decode(first.NextCursor)
+	cursor, err := pagination.Decode(first.NextCursor, pagination.BindTenant(pagination.ListOrdersCreditApplications, b.tid))
 	require.NoError(t, err)
 	next, err := h.Handle(b.ctx, query.ListCreditApplicationsQuery{TenantID: b.tid, Filter: query.CreditApplicationFilter{TargetID: inv.ID().String()},
 		Cursor: cursor, PageSize: 1, Scope: leadscope.All()})

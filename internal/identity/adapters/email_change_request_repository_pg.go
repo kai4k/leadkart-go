@@ -173,7 +173,7 @@ func (r *EmailChangeRequestRepository) ListPending(ctx context.Context, tenantID
 	if err != nil {
 		return pagination.Page[*emailchange.Request]{}, err
 	}
-	return emailChangePage(rows, pageSize)
+	return emailChangePage(rows, pageSize, emailChangeBind(tenantID))
 }
 
 // ListByRequester satisfies [emailchange.Repository].
@@ -197,7 +197,7 @@ func (r *EmailChangeRequestRepository) ListByRequester(ctx context.Context, tena
 	if err != nil {
 		return pagination.Page[*emailchange.Request]{}, err
 	}
-	return emailChangePage(rows, pageSize)
+	return emailChangePage(rows, pageSize, pagination.BindTenant(pagination.ListIdentityMyEmailChangeRequests, tenantID))
 }
 
 // afterCursor is the keyset start of an oldest-first page: the cursor, or before every row.
@@ -209,7 +209,7 @@ func afterCursor(c pagination.Cursor) (pgtype.Timestamptz, pgtype.UUID) {
 	return pgconv.PgRequiredTimestamp(c.SortValue), pgconv.PgUUID(id)
 }
 
-func emailChangePage(rows []db.IdentityEmailChangeRequest, pageSize int) (pagination.Page[*emailchange.Request], error) {
+func emailChangePage(rows []db.IdentityEmailChangeRequest, pageSize int, bind pagination.Binding) (pagination.Page[*emailchange.Request], error) {
 	items := make([]*emailchange.Request, 0, len(rows))
 	for _, row := range rows {
 		req, err := rowToEmailChangeRequest(row)
@@ -218,7 +218,7 @@ func emailChangePage(rows []db.IdentityEmailChangeRequest, pageSize int) (pagina
 		}
 		items = append(items, req)
 	}
-	return pagination.BuildPage(items, pageSize, func(r *emailchange.Request) pagination.Cursor {
+	return pagination.BuildPage(items, pageSize, bind, func(r *emailchange.Request) pagination.Cursor {
 		return pagination.Cursor{SortValue: r.CreatedAt(), ID: r.ID().String()}
 	})
 }
@@ -331,3 +331,11 @@ func isUniqueViolationOf(err error, constraint string) bool {
 }
 
 var _ emailchange.Repository = (*EmailChangeRequestRepository)(nil)
+
+// emailChangeBind binds the pending list's cursor: staff read every company's (no tenant), a company's approver reads their own.
+func emailChangeBind(tenantID tenant.ID) pagination.Binding {
+	if tenantID.IsZero() {
+		return pagination.BindPlatform(pagination.ListIdentityStaffEmailChangeRequests)
+	}
+	return pagination.BindTenant(pagination.ListIdentityEmailChangeRequests, tenantID)
+}

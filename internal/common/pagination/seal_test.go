@@ -33,7 +33,7 @@ func TestEncode_RevealsNothing(t *testing.T) {
 		require.False(t, bytes.Contains(raw, []byte(secret)), "the decoded token holds %q", secret)
 	}
 	require.NotEqual(t, token, encode(t, c), "a fresh nonce on every seal")
-	got, err := pagination.DecodeFor(token, "amount:desc", pagination.ValueTimeNum)
+	got, err := pagination.DecodeFor(token, pagination.TestBinding, "amount:desc", pagination.ValueTimeNum)
 	require.NoError(t, err)
 	require.Equal(t, cursorID, got.ID)
 }
@@ -59,7 +59,7 @@ func TestDecode_RefusesATamperedSealedCursor(t *testing.T) {
 		"extended":     token + "AAAA",
 		"plain base64": plainToken(`{"v":2,"s":"2026-05-18T00:00:00Z","i":"` + cursorID + `","k":"date:desc"}`),
 	} {
-		_, err := pagination.DecodeFor(bad, "date:desc", pagination.ValueTime)
+		_, err := pagination.DecodeFor(bad, pagination.TestBinding, "date:desc", pagination.ValueTime)
 		require.ErrorIs(t, err, pagination.ErrInvalidCursor, name)
 	}
 }
@@ -67,9 +67,9 @@ func TestDecode_RefusesATamperedSealedCursor(t *testing.T) {
 func TestDecodeFor_RefusesACursorOfAnotherSort(t *testing.T) {
 	t.Parallel()
 	token := encode(t, pagination.Cursor{Key: "date:desc", SortValue: time.Date(2026, 5, 18, 0, 0, 0, 0, time.UTC), ID: cursorID})
-	_, err := pagination.DecodeFor(token, "date:asc", pagination.ValueTime)
+	_, err := pagination.DecodeFor(token, pagination.TestBinding, "date:asc", pagination.ValueTime)
 	require.ErrorIs(t, err, pagination.ErrInvalidCursor)
-	_, err = pagination.Decode(token)
+	_, err = pagination.Decode(token, pagination.TestBinding)
 	require.ErrorIs(t, err, pagination.ErrInvalidCursor)
 }
 
@@ -115,25 +115,42 @@ func TestNewSealer_RefusesAWeakRing(t *testing.T) {
 	}
 }
 
-// Re-review m1: a list that binds its cursors (the list's key and the tenant) refuses a cursor of another list, another tenant, or none: the
-// bound text is part of what the seal authenticates, beside the sort.
-func TestDecodeBound_RefusesACursorOfAnotherListOrTenant(t *testing.T) {
+// Re-review m1 (LF-SB-2): every list binds its cursors to its key and tenant, and the zero binding mints nothing: a cursor opens only for the list
+// and tenant it was issued for, a platform list's only for its list, and a list that forgot to bind is refused when it mints.
+func TestBinding_ACursorOpensOnlyForItsListAndTenant(t *testing.T) {
 	t.Parallel()
-	id := cursorID
 	num := ptr(int64(500))
-	token, err := pagination.Encode(pagination.Cursor{Key: "amount:desc", Num: num, ID: id, Bind: "orders.receipts|tenant-a"})
+	mine := pagination.BindTenant("orders.receipts", "tenant-a")
+	token, err := pagination.Encode(pagination.Cursor{Key: "amount:desc", Num: num, ID: cursorID}, mine)
 	require.NoError(t, err)
 
-	got, err := pagination.DecodeBound(token, "orders.receipts|tenant-a", "amount:desc", pagination.ValueNum)
+	got, err := pagination.DecodeFor(token, mine, "amount:desc", pagination.ValueNum)
 	require.NoError(t, err, "the list and tenant it was issued for")
-	require.Equal(t, id, got.ID)
+	require.Equal(t, cursorID, got.ID)
 
-	for name, bind := range map[string]string{"another list": "purchase.payments|tenant-a", "another tenant": "orders.receipts|tenant-b", "none": ""} {
-		_, err := pagination.DecodeBound(token, bind, "amount:desc", pagination.ValueNum)
+	for name, b := range map[string]pagination.Binding{
+		"another list":      pagination.BindTenant("purchase.payments", "tenant-a"),
+		"another tenant":    pagination.BindTenant("orders.receipts", "tenant-b"),
+		"a platform list":   pagination.BindPlatform("orders.receipts"),
+		"a person's list":   pagination.BindPerson("orders.receipts", "tenant-a"),
+		"no binding at all": {},
+	} {
+		_, err := pagination.DecodeFor(token, b, "amount:desc", pagination.ValueNum)
 		require.ErrorIs(t, err, pagination.ErrInvalidCursor, name)
 	}
-	_, err = pagination.DecodeFor(token, "amount:desc", pagination.ValueNum)
-	require.ErrorIs(t, err, pagination.ErrInvalidCursor, "a bound cursor does not open unbound")
-	_, err = pagination.DecodeBound(token, "orders.receipts|tenant-a", "amount:asc", pagination.ValueNum)
+	_, err = pagination.DecodeFor(token, mine, "amount:asc", pagination.ValueNum)
 	require.ErrorIs(t, err, pagination.ErrInvalidCursor, "and the sort still binds")
+
+	platform := pagination.BindPlatform("platform.unverified_contacts")
+	token, err = pagination.Encode(pagination.Cursor{Key: "amount:desc", Num: num, ID: cursorID}, platform)
+	require.NoError(t, err)
+	_, err = pagination.DecodeFor(token, platform, "amount:desc", pagination.ValueNum)
+	require.NoError(t, err, "a platform list's own cursor")
+
+	_, err = pagination.Encode(pagination.Cursor{Key: "amount:desc", Num: num, ID: cursorID}, pagination.Binding{})
+	require.ErrorIs(t, err, pagination.ErrUnbound, "a list that forgot to bind")
+	_, err = pagination.Encode(pagination.Cursor{Key: "amount:desc", Num: num, ID: cursorID}, pagination.BindTenant("orders.receipts", ""))
+	require.ErrorIs(t, err, pagination.ErrUnbound, "a tenant list with no tenant")
+	_, err = pagination.Encode(pagination.Cursor{Key: "amount:desc", Num: num, ID: cursorID}, pagination.BindPerson("identity.my_audit_events", ""))
+	require.ErrorIs(t, err, pagination.ErrUnbound, "a person's list with no person")
 }

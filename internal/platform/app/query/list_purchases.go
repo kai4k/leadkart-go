@@ -66,7 +66,7 @@ func (h ListPurchasesHandler) Handle(ctx context.Context, q ListPurchasesQuery) 
 	for i, r := range rows {
 		views[i] = purchaseViewOf(r, now)
 	}
-	return pagination.BuildPage(views, size, func(v PurchaseView) pagination.Cursor {
+	return pagination.BuildPage(views, size, pagination.BindTenant(pagination.ListPlatformPurchases, q.TenantID), func(v PurchaseView) pagination.Cursor {
 		return pagination.Cursor{Key: q.Sort.String(), SortValue: v.PurchasedAt, ID: v.ID}
 	})
 }

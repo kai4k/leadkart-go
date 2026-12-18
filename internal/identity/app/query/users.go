@@ -239,7 +239,7 @@ func (h ListUsersPagedHandler) Handle(ctx context.Context, q ListUsersPagedQuery
 		views = append(views, composeUserView(m, p))
 	}
 
-	return pagination.BuildPage(views, pageSize, func(v UserView) pagination.Cursor {
+	return pagination.BuildPage(views, pageSize, pagination.BindTenant(pagination.ListIdentityUsers, q.TenantID), func(v UserView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.JoinedAt, ID: v.MembershipID}
 	})
 }

@@ -45,15 +45,15 @@ func TestResolveWalk(t *testing.T) {
 func TestBuildWalkPage(t *testing.T) {
 	t.Parallel()
 	cur := func(s string) pagination.Cursor { return pagination.Cursor{Key: "k:asc", ID: s} }
-	short, err := pagination.BuildWalkPage([]string{}, 2, &pagination.Cursor{Key: "k:asc", ID: "0197f000-0000-7000-8000-000000000001"}, cur)
+	short, err := pagination.BuildWalkPage([]string{}, 2, &pagination.Cursor{Key: "k:asc", ID: "0197f000-0000-7000-8000-000000000001"}, pagination.TestBinding, cur)
 	require.NoError(t, err)
 	require.True(t, short.HasMore, "an empty page that stopped at the budget goes on")
 	require.NotEmpty(t, short.NextCursor)
-	full, err := pagination.BuildWalkPage([]string{"a", "b", "c"}, 2, nil, func(s string) pagination.Cursor { return cur("0197f000-0000-7000-8000-00000000000" + s[:0] + "2") })
+	full, err := pagination.BuildWalkPage([]string{"a", "b", "c"}, 2, nil, pagination.TestBinding, func(s string) pagination.Cursor { return cur("0197f000-0000-7000-8000-00000000000" + s[:0] + "2") })
 	require.NoError(t, err)
 	require.Equal(t, []string{"a", "b"}, full.Items)
 	require.True(t, full.HasMore)
-	end, err := pagination.BuildWalkPage([]string{"a"}, 2, nil, cur)
+	end, err := pagination.BuildWalkPage([]string{"a"}, 2, nil, pagination.TestBinding, cur)
 	require.NoError(t, err)
 	require.False(t, end.HasMore)
 }

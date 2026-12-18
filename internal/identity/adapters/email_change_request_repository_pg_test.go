@@ -227,7 +227,7 @@ func TestEmailChangeRequestRepository_QueuesOldestFirstHistoryNewestFirstKeyset(
 	require.NoError(t, err)
 	require.Equal(t, company[:2], ecrIDs(first))
 	require.True(t, first.HasMore)
-	next, err := w.requests.ListPending(t.Context(), tn.ID(), emailchange.ApproverCompany, 2, decodeCursor(t, first.NextCursor))
+	next, err := w.requests.ListPending(t.Context(), tn.ID(), emailchange.ApproverCompany, 2, decodeCursor(t, pagination.BindTenant(pagination.ListIdentityEmailChangeRequests, tn.ID()), first.NextCursor))
 	require.NoError(t, err)
 	require.Equal(t, company[2:], ecrIDs(next))
 	require.False(t, next.HasMore)
@@ -247,7 +247,7 @@ func TestEmailChangeRequestRepository_QueuesOldestFirstHistoryNewestFirstKeyset(
 	hist, err := w.requests.ListByRequester(t.Context(), tn.ID(), om, 1, pagination.Cursor{})
 	require.NoError(t, err)
 	require.Equal(t, []emailchange.ID{newer.ID()}, ecrIDs(hist))
-	hist, err = w.requests.ListByRequester(t.Context(), tn.ID(), om, 1, decodeCursor(t, hist.NextCursor))
+	hist, err = w.requests.ListByRequester(t.Context(), tn.ID(), om, 1, decodeCursor(t, pagination.BindTenant(pagination.ListIdentityMyEmailChangeRequests, tn.ID()), hist.NextCursor))
 	require.NoError(t, err)
 	require.Equal(t, []emailchange.ID{staffs.ID()}, ecrIDs(hist))
 }

@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"fmt"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -103,7 +104,7 @@ func (s server) listCreditApplications(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, ok := pageQuery(w, r)
+	p, ok := pageQuery(w, r, pagination.ListPurchaseCreditApps, tid)
 	if !ok {
 		return
 	}

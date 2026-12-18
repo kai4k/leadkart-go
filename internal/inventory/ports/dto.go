@@ -357,6 +357,7 @@ type ListMovementsResponse struct {
 const (
 	ErrCodeInvalidBody         = "invalid_body"
 	ErrCodeInvalidQuery        = "invalid_query"
+	ErrCodeInvalidCursor       = "invalid_cursor"
 	ErrCodeInvalidID           = "invalid_id"
 	ErrCodeInvalidPayload      = "invalid_payload"
 	ErrCodeValidationFailed    = "validation_failed"

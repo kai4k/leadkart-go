@@ -188,7 +188,7 @@ func parseLeadViews(q url.Values, r *listLeadsRequest) error {
 // parseListLeads reads the whole query through the sealed leads spec. Every refusal is a
 // *listquery.Error or a pagination.ErrInvalidCursor (answered by httpanswer.ListQueryProblem), or a
 // *filterRefusal for the list's own older params.
-func parseListLeads(q url.Values) (listLeadsRequest, error) {
+func parseListLeads(q url.Values, tid tenant.ID) (listLeadsRequest, error) {
 	var r listLeadsRequest
 	for _, gone := range []string{"assignee", "unassigned"} {
 		if _, ok := q[gone]; ok {
@@ -212,7 +212,7 @@ func parseListLeads(q url.Values) (listLeadsRequest, error) {
 		return r, err
 	}
 	r.sort = opt.Sort
-	if r.cursor, err = pagination.DecodeFor(q.Get("cursor"), r.sort.String(), opt.Kind); err != nil {
+	if r.cursor, err = pagination.DecodeFor(q.Get("cursor"), pagination.BindTenant(pagination.ListCrmLeads, tid), r.sort.String(), opt.Kind); err != nil {
 		return r, err
 	}
 	return r, nil
@@ -268,7 +268,7 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		req, err := parseListLeads(params)
+		req, err := parseListLeads(params, tid)
 		if err != nil {
 			if fr, ok := errors.AsType[*filterRefusal](err); ok {
 				httpanswer.WriteProblem(w, http.StatusBadRequest, fr.code, fr.msg)

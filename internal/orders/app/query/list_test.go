@@ -65,7 +65,7 @@ func TestListOrdersPageHandler_PeeksOneExtraRowAndBuildsCursor(t *testing.T) {
 	require.Equal(t, tenant.ID("t1"), r.gotTID)
 	require.Len(t, page.Items, 2)
 	require.True(t, page.HasMore)
-	cur, err := pagination.Decode(page.NextCursor)
+	cur, err := pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListOrdersOrders, "t1"))
 	require.NoError(t, err)
 	require.Equal(t, "0190a000-0000-7000-8000-000000000001", cur.ID)
 }

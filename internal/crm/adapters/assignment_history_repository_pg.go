@@ -119,7 +119,7 @@ func (r *AssignmentHistoryRepository) ListPageByLead(ctx context.Context, tenant
 	if err != nil {
 		return pagination.Page[*assignmenthistory.Entry]{}, fmt.Errorf("crm assignment_history repo: %w", err)
 	}
-	return pg.KeysetPage(ctx, r.tx, tenancy.ID(tenantID), pageSize,
+	return pg.KeysetPage(ctx, r.tx, tenancy.ID(tenantID), pageSize, pagination.ListCrmAssignmentHistory,
 		func(ctx context.Context, tx pgx.Tx, limit int32) ([]db.CrmAssignmentHistory, error) {
 			return r.q.WithTx(tx).ListAssignmentHistoryPageByLead(ctx, db.ListAssignmentHistoryPageByLeadParams{
 				TenantID: tid, LeadID: lid,

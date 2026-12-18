@@ -31,7 +31,7 @@ func (r *ReminderRepository) ListClosedByLead(ctx context.Context, tenantID tena
 	}
 	// the page is built over raw rows (the cursor needs only their closed instant and id) and the rows
 	// are hydrated afterwards, so a corrupt row is an error, not a skipped item
-	rows, err := pg.KeysetPage(ctx, r.tx, tenancy.ID(tenantID), pageSize,
+	rows, err := pg.KeysetPage(ctx, r.tx, tenancy.ID(tenantID), pageSize, pagination.ListCrmClosedReminders,
 		func(ctx context.Context, tx pgx.Tx, limit int32) ([]db.CrmReminder, error) {
 			return r.q.WithTx(tx).ListClosedRemindersPageByLead(ctx, db.ListClosedRemindersPageByLeadParams{
 				TenantID: tid, LeadID: lid,

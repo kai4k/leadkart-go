@@ -216,7 +216,7 @@ func TestImportsHTTP_ListPagesNewestFirst(t *testing.T) {
 	if len(first.Imports) != 2 || first.Imports[0].ID != ids[0].String() || first.Imports[1].ID != ids[1].String() || !first.HasMore || first.NextCursor == "" {
 		t.Fatalf("first page = %+v", first)
 	}
-	if _, err := pagination.Decode(first.NextCursor); err != nil {
+	if _, err := pagination.Decode(first.NextCursor, pagination.BindTenant(pagination.ListImportsImports, httpTenant)); err != nil {
 		t.Fatalf("cursor: %v", err)
 	}
 	second := page("/api/v1/imports?kind=users&page_size=2&cursor=" + first.NextCursor)

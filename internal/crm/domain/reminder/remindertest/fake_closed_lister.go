@@ -34,7 +34,7 @@ func (r *FakeRepository) ListClosedByLead(_ context.Context, tenantID tenant.ID,
 			return c > 0 || (c == 0 && rem.ID().String() >= cursor.ID)
 		})
 	}
-	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), func(rem *reminder.Reminder) pagination.Cursor {
+	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), pagination.BindTenant(pagination.ListCrmClosedReminders, tenantID), func(rem *reminder.Reminder) pagination.Cursor {
 		return pagination.Cursor{SortValue: rem.ClosedAt(), ID: rem.ID().String()}
 	})
 }

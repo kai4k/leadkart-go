@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"net/http"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
@@ -121,7 +122,7 @@ func (s server) listReceipts(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, ok := searchPageQuery(w, r)
+	p, ok := searchPageQuery(w, r, pagination.ListPurchaseReceipts, tid)
 	if !ok {
 		return
 	}

@@ -237,7 +237,7 @@ func TestImportedLeadsRead_AMembersBookPagesNewestFirst(t *testing.T) {
 		if !page.HasMore {
 			break
 		}
-		cursor, err = pagination.DecodeFor(page.NextCursor, "created:desc", pagination.ValueTime)
+		cursor, err = pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListCrmLeads, tid), "created:desc", pagination.ValueTime)
 		require.NoError(t, err)
 	}
 	require.Equal(t, want, got)

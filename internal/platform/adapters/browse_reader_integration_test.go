@@ -331,7 +331,7 @@ func TestBrowse_EachSortPagesWithNoRowTwice(t *testing.T) {
 				if !p.HasMore {
 					break
 				}
-				if cur, err = pagination.DecodeFor(p.NextCursor, s.String(), kinds[s.Key]); err != nil {
+				if cur, err = pagination.DecodeFor(p.NextCursor, pagination.BindTenant(pagination.ListPlatformMarketplaceLeads, tenant), s.String(), kinds[s.Key]); err != nil {
 					t.Fatal(err)
 				}
 			}

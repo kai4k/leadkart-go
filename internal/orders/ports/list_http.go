@@ -44,10 +44,10 @@ const (
 // status value against the aggregate's own states. placed_from / placed_to are
 // calendar days (YYYY-MM-DD) of the company's business day, both inclusive; the
 // query handler turns them into instants with the company's UTC offset (RW2-3).
-func parseListParams(w http.ResponseWriter, r *http.Request, validState func(string) bool) (listParams, bool) {
+func parseListParams(w http.ResponseWriter, r *http.Request, bind pagination.Binding, validState func(string) bool) (listParams, bool) {
 	q := r.URL.Query()
 	var p listParams
-	cursor, err := pagination.Decode(q.Get("cursor")) // the UUID id rule lives in Decode (RG2-M6)
+	cursor, err := pagination.Decode(q.Get("cursor"), bind) // the UUID id rule lives in Decode (RG2-M6)
 	if err != nil {
 		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
 		return p, false
@@ -113,7 +113,7 @@ func handleListOrders(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		p, ok := parseListParams(w, r, func(s string) bool { return order.State(s).IsValid() })
+		p, ok := parseListParams(w, r, pagination.BindTenant(pagination.ListOrdersOrders, effTenant), func(s string) bool { return order.State(s).IsValid() })
 		if !ok {
 			return
 		}
@@ -153,7 +153,7 @@ func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		p, ok := parseListParams(w, r, func(s string) bool { return quotation.State(s).IsValid() })
+		p, ok := parseListParams(w, r, pagination.BindTenant(pagination.ListOrdersQuotations, effTenant), func(s string) bool { return quotation.State(s).IsValid() })
 		if !ok {
 			return
 		}

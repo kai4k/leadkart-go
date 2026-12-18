@@ -75,7 +75,7 @@ func TestLeadRepository_ListPoolAndSource(t *testing.T) {
 	pool1 := list(crmlead.ListFilter{Owner: crmlead.OwnerFilter{Restricted: true, Pool: true}}, pagination.Cursor{}, 3)
 	require.Equal(t, []crmlead.ID{p3.ID(), m2.ID(), p2.ID()}, idsOf(pool1), "the pool, newest first, without the assigned lead")
 	require.True(t, pool1.HasMore)
-	cursor, err := pagination.Decode(pool1.NextCursor)
+	cursor, err := pagination.Decode(pool1.NextCursor, pagination.BindTenant(pagination.ListCrmLeadsBulk, tid))
 	require.NoError(t, err)
 	pool2 := list(crmlead.ListFilter{Owner: crmlead.OwnerFilter{Restricted: true, Pool: true}}, cursor, 3)
 	require.Equal(t, []crmlead.ID{m1.ID()}, idsOf(pool2))

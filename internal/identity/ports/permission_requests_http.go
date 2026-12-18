@@ -138,7 +138,11 @@ func handleListPermissionRequests(log *slog.Logger, a app.Application) http.Hand
 			return
 		}
 
-		cursor, pageSize, ok := parsePaginationParams(w, r)
+		listKey := pagination.ListIdentityMyPermissionRequests
+		if role == "approver" {
+			listKey = pagination.ListIdentityPermissionRequests
+		}
+		cursor, pageSize, ok := parsePaginationParams(w, r, pagination.BindTenant(listKey, tid))
 		if !ok {
 			return
 		}

@@ -45,18 +45,18 @@ func ResolveWalk[K any](rows []WalkRow[K], limit, budget int) (keys []K, stop *K
 
 // BuildWalkPage is [BuildPage] for a list that reads by a budgeted walk: a read that stopped at its budget before the page filled answers the
 // short page it has with has_more and the cursor of the last key it scanned (resume); a page that filled is the usual one.
-func BuildWalkPage[T any](items []T, pageSize int, resume *Cursor, cursorFn func(T) Cursor) (Page[T], error) { // arch-test:bare-any-generic — pure container builder.
+func BuildWalkPage[T any](items []T, pageSize int, resume *Cursor, b Binding, cursorFn func(T) Cursor) (Page[T], error) { // arch-test:bare-any-generic — pure container builder.
 	if pageSize <= 0 {
 		pageSize = DefaultPageSize
 	}
 	if len(items) <= pageSize && resume != nil {
-		next, err := Encode(*resume)
+		next, err := Encode(*resume, b)
 		if err != nil {
 			return Page[T]{}, err
 		}
 		return Page[T]{Items: items, HasMore: true, NextCursor: next}, nil
 	}
-	return BuildPage(items, pageSize, cursorFn)
+	return BuildPage(items, pageSize, b, cursorFn)
 }
 
 // WalkOutcome is one resolved walk of a read that merges several ([ResolveWalk]): its matching keys and where it stopped before the end of its index.

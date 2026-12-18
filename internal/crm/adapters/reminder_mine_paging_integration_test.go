@@ -71,7 +71,7 @@ func TestFollowUps_MineIsPagedAcrossBothArms(t *testing.T) {
 			if !page.HasMore {
 				break
 			}
-			cursor, err = pagination.DecodeFor(page.NextCursor, sort.String(), pagination.ValueTime)
+			cursor, err = pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListCrmFollowUps, tid), sort.String(), pagination.ValueTime)
 			require.NoError(t, err)
 		}
 		want := make([]string, 0, 13)

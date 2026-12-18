@@ -3,6 +3,7 @@ package ports_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
 	"io"
 	"log/slog"
 	"net/http"
@@ -341,8 +342,8 @@ func TestPurchaseHTTP_PaymentListRefusesASearchThatIsTooBroad(t *testing.T) {
 	}
 }
 
-// Review n3: a payments cursor is bound to the payments list and the tenant it was issued for: the harness's tenant gets its own cursor served, and a
-// cursor of another tenant, of another list or of none is 400 invalid_cursor before any read.
+// Review n3 and LF-SB-2: a payments cursor is bound to the payments list and the tenant it was issued for: the harness's tenant gets its own cursor
+// served, and a cursor of another tenant or another list is 400 invalid_cursor before any read.
 func TestPurchaseHTTP_PaymentListRefusesACursorOfAnotherTenantOrList(t *testing.T) {
 	t.Parallel()
 	const mine = "0193a1b2-0000-7000-8000-0000000000aa" // permVerifier's tenant
@@ -352,25 +353,18 @@ func TestPurchaseHTTP_PaymentListRefusesACursorOfAnotherTenantOrList(t *testing.
 	a := app.Application{Now: func() time.Time { return creditNow }, Queries: app.Queries{ListPayments: query.NewListPaymentsHandler(capturingPayments{filter: &f, sort: &s, got: &reads})}}
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, permVerifier{perms: []string{permission.IdentityPermissions.Purchase.Payments.Read}}, stubStampValidator{})
-	for name, tc := range map[string]struct {
-		bind string
-		code int
-	}{
-		"its own tenant's cursor":   {query.PaymentsCursorBind(tenant.ID(mine)), http.StatusOK},
-		"another tenant's cursor":   {query.PaymentsCursorBind(tenant.ID(uuid.NewString())), http.StatusBadRequest},
-		"another list's cursor":     {"orders.receipts|" + mine, http.StatusBadRequest},
-		"a cursor bound to nothing": {"", http.StatusBadRequest},
-	} {
-		token, err := pagination.Encode(pagination.Cursor{Key: "date:desc", SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString(), Bind: tc.bind})
-		require.NoError(t, err)
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/purchase/payments?cursor="+url.QueryEscape(token), strings.NewReader(""))
-		req.Header.Set("Authorization", "Bearer t")
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, req)
-		require.Equal(t, tc.code, rec.Code, "%s: %s", name, rec.Body.String())
-		if tc.code != http.StatusOK {
-			require.Equal(t, "invalid_cursor", refusalOf(t, rec).Error, name)
-		}
-	}
+	bindtest.ForTenant(t, pagination.ListPurchasePayments, tenant.ID(mine),
+		func(t *testing.T, b pagination.Binding) string {
+			token, err := pagination.Encode(pagination.Cursor{Key: "date:desc", SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}, b)
+			require.NoError(t, err)
+			return token
+		},
+		func(cursor string) *httptest.ResponseRecorder {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/purchase/payments?cursor="+url.QueryEscape(cursor), strings.NewReader(""))
+			req.Header.Set("Authorization", "Bearer t")
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			return rec
+		})
 	require.Equal(t, 1, reads, "only the cursor of its own tenant reads")
 }

@@ -147,9 +147,9 @@ func dateField(w http.ResponseWriter, field, raw string) (time.Time, bool) {
 }
 
 // pageQuery reads the keyset position of a list from the query string, answering 400 for a bad cursor or page size.
-func pageQuery(w http.ResponseWriter, r *http.Request) (query.Page, bool) {
+func pageQuery[T ~string](w http.ResponseWriter, r *http.Request, list string, tid T) (query.Page, bool) {
 	q := r.URL.Query()
-	cursor, err := pagination.Decode(q.Get("cursor"))
+	cursor, err := pagination.Decode(q.Get("cursor"), pagination.BindTenant(list, tid))
 	if err != nil {
 		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
 		return query.Page{}, false
@@ -166,8 +166,8 @@ const maxSearchRunes = 100
 
 // searchPageQuery is [pageQuery] for a list with a search box: `q`, trimmed, is a document number or the
 // start of a supplier's name (2..100 characters; 400 search_query_too_short / search_query_too_long).
-func searchPageQuery(w http.ResponseWriter, r *http.Request) (query.Page, bool) {
-	p, ok := pageQuery(w, r)
+func searchPageQuery[T ~string](w http.ResponseWriter, r *http.Request, list string, tid T) (query.Page, bool) {
+	p, ok := pageQuery(w, r, list, tid)
 	if !ok {
 		return p, false
 	}

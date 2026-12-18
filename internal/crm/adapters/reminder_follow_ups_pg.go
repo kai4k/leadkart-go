@@ -218,12 +218,12 @@ func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.
 	if err != nil {
 		return pagination.Page[*reminder.Reminder]{}, err
 	}
-	return followUpPage(rows, clamped, more, examined, sort)
+	return followUpPage(tenantID, rows, clamped, more, examined, sort)
 }
 
 // followUpPage builds the page from the rows kept: the first clamped of them, with the cursor on the last item of a full
 // page, or on the last row READ when the scope check left the page short and more rows exist beyond what was read.
-func followUpPage(rows []db.CrmReminder, clamped int, more bool, examined db.CrmReminder, sort listquery.Sort) (pagination.Page[*reminder.Reminder], error) {
+func followUpPage(tenantID tenant.ID, rows []db.CrmReminder, clamped int, more bool, examined db.CrmReminder, sort listquery.Sort) (pagination.Page[*reminder.Reminder], error) {
 	hasMore := len(rows) > clamped
 	if hasMore {
 		rows = rows[:clamped]
@@ -241,10 +241,10 @@ func followUpPage(rows []db.CrmReminder, clamped int, more bool, examined db.Crm
 	switch {
 	case hasMore && len(items) > 0:
 		last := items[len(items)-1]
-		next, err = followUpCursor(last.DueAt(), last.ID().String(), sort)
+		next, err = followUpCursor(tenantID, last.DueAt(), last.ID().String(), sort)
 	case !hasMore && more && examined.ID.Valid:
 		hasMore = true
-		next, err = followUpCursor(examined.DueAt.Time, uuidStringOrEmpty(examined.ID), sort)
+		next, err = followUpCursor(tenantID, examined.DueAt.Time, uuidStringOrEmpty(examined.ID), sort)
 	}
 	if err != nil {
 		return pagination.Page[*reminder.Reminder]{}, err
@@ -252,8 +252,8 @@ func followUpPage(rows []db.CrmReminder, clamped int, more bool, examined db.Crm
 	return pagination.Page[*reminder.Reminder]{Items: items, HasMore: hasMore, NextCursor: next}, nil
 }
 
-func followUpCursor(due time.Time, id string, sort listquery.Sort) (string, error) {
-	s, err := pagination.Encode(pagination.Cursor{SortValue: due, ID: id, Key: sort.String()})
+func followUpCursor(tenantID tenant.ID, due time.Time, id string, sort listquery.Sort) (string, error) {
+	s, err := pagination.Encode(pagination.Cursor{SortValue: due, ID: id, Key: sort.String()}, pagination.BindTenant(pagination.ListCrmFollowUps, tenantID))
 	if err != nil {
 		return "", fmt.Errorf("crm reminder repo: encode cursor: %w", err)
 	}

@@ -147,7 +147,7 @@ func handleListWriteOffs(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		q := r.URL.Query()
-		cursor, err := pagination.Decode(q.Get("cursor"))
+		cursor, err := pagination.Decode(q.Get("cursor"), pagination.BindTenant(pagination.ListOrdersWriteOffs, effTenant))
 		if err != nil {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
 			return
@@ -204,7 +204,7 @@ func handleListApprovals(log *slog.Logger, a app.Application) http.Handler {
 			}
 			kind = k
 		}
-		cursor, err := pagination.Decode(q.Get("cursor"))
+		cursor, err := pagination.Decode(q.Get("cursor"), pagination.BindTenant(pagination.ListOrdersApprovals, tid))
 		if err != nil {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
 			return

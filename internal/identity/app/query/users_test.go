@@ -597,7 +597,7 @@ func TestListUsersPaged_InactivePagesByCursor(t *testing.T) {
 	if err != nil || len(p1.Items) != 1 || !p1.HasMore {
 		t.Fatalf("page 1 = %+v, %v; want one item and more", p1, err)
 	}
-	cur, err := pagination.Decode(p1.NextCursor)
+	cur, err := pagination.Decode(p1.NextCursor, pagination.BindTenant(pagination.ListIdentityUsers, testTenantID))
 	if err != nil {
 		t.Fatal(err)
 	}

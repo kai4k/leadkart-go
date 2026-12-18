@@ -69,7 +69,7 @@ func (h ListWalletEntriesHandler) Handle(ctx context.Context, q ListWalletEntrie
 	if err != nil {
 		return pagination.Page[WalletEntry]{}, fmt.Errorf("list wallet entries: %w", err)
 	}
-	return pagination.BuildPage(rows, size, func(e WalletEntry) pagination.Cursor {
+	return pagination.BuildPage(rows, size, pagination.BindTenant(pagination.ListPlatformWalletEntries, q.TenantID), func(e WalletEntry) pagination.Cursor {
 		return pagination.Cursor{Key: q.Sort.String(), SortValue: e.At, ID: e.ID}
 	})
 }

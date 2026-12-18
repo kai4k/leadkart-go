@@ -84,17 +84,17 @@ func (f *FakeRepository) ListPending(_ context.Context, tenantID tenant.ID, appr
 	return f.page(func(r *emailchange.Request) bool {
 		anyApprover := approver == "" && tenantID.IsZero()
 		return visible(tenantID, r) && r.State() == emailchange.StatePending && (anyApprover || r.Approver() == approver)
-	}, false, pageSize, cursor)
+	}, false, pageSize, cursor, pendingBind(tenantID))
 }
 
 // ListByRequester satisfies [emailchange.Repository]: newest first.
 func (f *FakeRepository) ListByRequester(_ context.Context, tenantID tenant.ID, requester membership.ID, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error) {
 	return f.page(func(r *emailchange.Request) bool {
 		return visible(tenantID, r) && r.RequesterMembershipID() == requester
-	}, true, pageSize, cursor)
+	}, true, pageSize, cursor, pagination.BindTenant(pagination.ListIdentityMyEmailChangeRequests, tenantID))
 }
 
-func (f *FakeRepository) page(keep func(*emailchange.Request) bool, newestFirst bool, pageSize int, cursor pagination.Cursor) (pagination.Page[*emailchange.Request], error) {
+func (f *FakeRepository) page(keep func(*emailchange.Request) bool, newestFirst bool, pageSize int, cursor pagination.Cursor, bind pagination.Binding) (pagination.Page[*emailchange.Request], error) {
 	var all []*emailchange.Request
 	for _, r := range f.requests {
 		if keep(r) {
@@ -118,7 +118,7 @@ func (f *FakeRepository) page(keep func(*emailchange.Request) bool, newestFirst 
 		}
 		items = append(items, emailchange.UnmarshalFromDB(snapshot(r)))
 	}
-	return pagination.BuildPage(items, pageSize, func(r *emailchange.Request) pagination.Cursor {
+	return pagination.BuildPage(items, pageSize, bind, func(r *emailchange.Request) pagination.Cursor {
 		return pagination.Cursor{SortValue: r.CreatedAt(), ID: r.ID().String()}
 	})
 }
@@ -133,3 +133,11 @@ func snapshot(r *emailchange.Request) emailchange.Snapshot {
 }
 
 var _ emailchange.Repository = (*FakeRepository)(nil)
+
+// pendingBind is the pending list's cursor binding: staff (no tenant) read every company's, a company's approver their own.
+func pendingBind(tenantID tenant.ID) pagination.Binding {
+	if tenantID.IsZero() {
+		return pagination.BindPlatform(pagination.ListIdentityStaffEmailChangeRequests)
+	}
+	return pagination.BindTenant(pagination.ListIdentityEmailChangeRequests, tenantID)
+}

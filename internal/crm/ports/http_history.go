@@ -17,7 +17,7 @@ import (
 // historyRequest is what the two history reads share: the caller's tenant, the lead (404 when the
 // lead is outside the caller's scope, exactly like a missing one), the cursor and the page size.
 // ok false means the answer is already written.
-func historyRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application) (tid tenant.ID, id crmlead.ID, cursor pagination.Cursor, pageSize int, ok bool) {
+func historyRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, list string) (tid tenant.ID, id crmlead.ID, cursor pagination.Cursor, pageSize int, ok bool) {
 	effTenant, ok := authn.EffectiveTenantID(r.Context())
 	if !ok {
 		httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
@@ -28,7 +28,7 @@ func historyRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a 
 		return "", "", pagination.Cursor{}, 0, false
 	}
 	params := r.URL.Query()
-	cursor, err := pagination.Decode(params.Get("cursor"))
+	cursor, err := pagination.Decode(params.Get("cursor"), pagination.BindTenant(list, tid))
 	if err != nil {
 		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
 		return "", "", pagination.Cursor{}, 0, false
@@ -54,7 +54,7 @@ func historyRequest(w http.ResponseWriter, r *http.Request, log *slog.Logger, a 
 // why and in which bulk batch; members who have left stay on the rows.
 func handleListLeadAssignments(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tid, id, cursor, pageSize, ok := historyRequest(w, r, log, a)
+		tid, id, cursor, pageSize, ok := historyRequest(w, r, log, a, pagination.ListCrmAssignmentHistory)
 		if !ok {
 			return
 		}
@@ -81,7 +81,7 @@ func handleListLeadAssignments(log *slog.Logger, a app.Application) http.Handler
 // reminder is visible exactly when its lead is.
 func handleListLeadReminderAssignments(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tid, id, cursor, pageSize, ok := historyRequest(w, r, log, a)
+		tid, id, cursor, pageSize, ok := historyRequest(w, r, log, a, pagination.ListCrmReminderAssignments)
 		if !ok {
 			return
 		}
@@ -107,7 +107,7 @@ func handleListLeadReminderAssignments(log *slog.Logger, a app.Application) http
 // follows the lead's scope, because a reminder is visible exactly when its lead is.
 func handleListLeadClosedReminders(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tid, id, cursor, pageSize, ok := historyRequest(w, r, log, a)
+		tid, id, cursor, pageSize, ok := historyRequest(w, r, log, a, pagination.ListCrmClosedReminders)
 		if !ok {
 			return
 		}
@@ -129,7 +129,7 @@ func handleListLeadClosedReminders(log *slog.Logger, a app.Application) http.Han
 // logged on the lead, newest first, each naming who logged it; members who have left stay on the rows.
 func handleListLeadCalls(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tid, id, cursor, pageSize, ok := historyRequest(w, r, log, a)
+		tid, id, cursor, pageSize, ok := historyRequest(w, r, log, a, pagination.ListCrmCallLogs)
 		if !ok {
 			return
 		}

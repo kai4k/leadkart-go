@@ -80,9 +80,9 @@ func handleListBankAccounts(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		q := r.URL.Query()
-		cursor, err := pagination.Decode(q.Get("cursor"))
+		cursor, err := pagination.Decode(q.Get("cursor"), pagination.BindTenant(pagination.ListCompanySettingsBankAccounts, effTenant))
 		if err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor, "invalid cursor")
 			return
 		}
 		size, ok := httpanswer.PageSize(w, q.Get("page_size"))

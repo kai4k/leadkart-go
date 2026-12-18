@@ -99,7 +99,7 @@ func (w *ownerWorld) readSorted(t *testing.T, scope []string, sort listquery.Sor
 			return got, pages + 1
 		}
 		require.NotEmpty(t, page.NextCursor, "a page that says more carries the cursor")
-		cursor, err = pagination.DecodeFor(page.NextCursor, sort.String(), pagination.ValueTime)
+		cursor, err = pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListCrmFollowUps, w.tid), sort.String(), pagination.ValueTime)
 		require.NoError(t, err)
 	}
 	require.Fail(t, "the cursor never ends")

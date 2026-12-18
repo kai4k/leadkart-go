@@ -252,8 +252,9 @@ func TestListProductsPageHandler_ExtraRowBecomesHasMore(t *testing.T) {
 		})
 	}
 
+	tid := newTenantID(t)
 	page, err := query.NewListProductsPageHandler(reader, policytest.Default(), clockAt(fixedNow)).Handle(t.Context(), query.ListProductsPageQuery{
-		TenantID: newTenantID(t), PageSize: 2,
+		TenantID: tid, PageSize: 2,
 	})
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
@@ -261,7 +262,7 @@ func TestListProductsPageHandler_ExtraRowBecomesHasMore(t *testing.T) {
 	if len(page.Items) != 2 || !page.HasMore || page.NextCursor == "" {
 		t.Fatalf("items %d has_more %v cursor %q; want 2, true and a cursor", len(page.Items), page.HasMore, page.NextCursor)
 	}
-	cur, err := pagination.Decode(page.NextCursor)
+	cur, err := pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListInventoryProducts, tid))
 	if err != nil {
 		t.Fatalf("decode cursor: %v", err)
 	}

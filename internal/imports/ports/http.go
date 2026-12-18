@@ -79,7 +79,7 @@ func handleListImports(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		cursor, err := pagination.Decode(q.Get("cursor"))
+		cursor, err := pagination.Decode(q.Get("cursor"), pagination.BindTenant(pagination.ListImportsImports, effTenant))
 		if err != nil {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor, "invalid cursor")
 			return

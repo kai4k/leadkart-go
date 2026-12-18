@@ -270,13 +270,14 @@ func TestBrowse_OrderValueCursorCarriesRankAndTime(t *testing.T) {
 	t.Parallel()
 	a, m, _ := browseApp(t)
 	m.Leads = []query.MarketplaceLead{sampleLead("01a285f2-17a8-7b55-a0a4-415d907a57fc"), sampleLead("01a285f2-17a8-7b56-a0a4-415d907a57fc")}
-	mux := wireMux(t, tenantClaims(browseClaims()), a)
+	claims := tenantClaims(browseClaims())
+	mux := wireMux(t, claims, a)
 	rec := doRequest(t, mux, "GET", "/api/v1/marketplace/leads?sort=order_value:desc&page_size=1", nil)
 	var out ports.BrowseMarketplaceResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.NextCursor == "" {
 		t.Fatalf("page: %d %s (%v)", rec.Code, rec.Body.String(), err)
 	}
-	c, err := pagination.DecodeFor(out.NextCursor, "order_value:desc", pagination.ValueTimeNum)
+	c, err := pagination.DecodeFor(out.NextCursor, pagination.BindTenant(pagination.ListPlatformMarketplaceLeads, claims.TenantID), "order_value:desc", pagination.ValueTimeNum)
 	if err != nil || c.Num == nil || *c.Num != 2 || !c.SortValue.Equal(browseNow.Add(-time.Hour)) {
 		t.Fatalf("cursor = %+v (%v), want rank 2 and the lead's verification time", c, err)
 	}

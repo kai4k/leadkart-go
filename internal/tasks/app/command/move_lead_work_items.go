@@ -112,7 +112,7 @@ func (h MoveLeadWorkItemsHandler) Handle(ctx context.Context, cmd MoveLeadWorkIt
 		if !page.HasMore {
 			return out, nil
 		}
-		next, err := pagination.Decode(page.NextCursor)
+		next, err := pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListTasksWorkItems, cmd.TenantID))
 		if err != nil {
 			return out, fmt.Errorf("tasks move lead work items: next page: %w", err)
 		}

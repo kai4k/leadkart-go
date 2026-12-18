@@ -49,7 +49,7 @@ func TestLeadList_NameSearchIsTheCompanysOrderCutToTheMatches(t *testing.T) {
 			if !page.HasMore {
 				return ids, names
 			}
-			cursor, err = pagination.DecodeFor(page.NextCursor, sort.String(), kind)
+			cursor, err = pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListCrmLeads, tid.String()), sort.String(), kind)
 			require.NoError(t, err)
 		}
 	}

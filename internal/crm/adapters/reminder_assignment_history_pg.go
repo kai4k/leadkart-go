@@ -74,7 +74,7 @@ func (h *ReminderAssignmentHistoryPG) ListByLead(ctx context.Context, tenantID t
 	if err != nil {
 		return pagination.Page[reminder.Assignment]{}, fmt.Errorf("crm reminder history: %w", err)
 	}
-	return pg.KeysetPage(ctx, h.tx, tenancy.ID(tenantID), pageSize,
+	return pg.KeysetPage(ctx, h.tx, tenancy.ID(tenantID), pageSize, pagination.ListCrmReminderAssignments,
 		func(ctx context.Context, tx pgx.Tx, limit int32) ([]db.ListReminderAssignmentsByLeadRow, error) {
 			return h.q.WithTx(tx).ListReminderAssignmentsByLead(ctx, db.ListReminderAssignmentsByLeadParams{
 				TenantID: tid, LeadID: lid,

@@ -160,7 +160,7 @@ func (r *ProductRepository) ListPage(ctx context.Context, tenantID tenant.ID, fi
 	if err != nil {
 		return pagination.Page[*product.Product]{}, err
 	}
-	page, err := pagination.BuildPage(out, pageSize, func(p *product.Product) pagination.Cursor {
+	page, err := pagination.BuildPage(out, pageSize, pagination.BindTenant(pagination.ListInventoryProducts, tenantID), func(p *product.Product) pagination.Cursor {
 		return pagination.Cursor{SortValue: p.CreatedAt(), ID: p.ID().String()}
 	})
 	if err != nil {

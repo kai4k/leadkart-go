@@ -24,7 +24,7 @@ func TestListAllTenants_RefusesABadPageSizeAndATamperedCursor(t *testing.T) {
 	// sealed by the real sealer (Encode), so each reaches the shape check it names; a hand-made base64 cursor never gets that far
 	at := time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
 	mint := func(c pagination.Cursor) string {
-		token, err := pagination.Encode(c)
+		token, err := pagination.Encode(c, pagination.BindPlatform(pagination.ListIdentityTenants))
 		if err != nil {
 			t.Fatal(err)
 		}

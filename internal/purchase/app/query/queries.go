@@ -640,26 +640,19 @@ func (h ListPaymentsHandler) Handle(ctx context.Context, q ListPaymentsQuery) (p
 	if err != nil {
 		return pagination.Page[PaymentRow]{}, fmt.Errorf("purchase list_payments: %w", err)
 	}
-	bind := PaymentsCursorBind(q.TenantID)
+	bind := pagination.BindTenant(pagination.ListPurchasePayments, q.TenantID)
 	var resume *pagination.Cursor
 	if scan.Resume != nil {
-		c := paymentCursor(q.Sort, *scan.Resume, bind)
+		c := paymentCursor(q.Sort, *scan.Resume)
 		resume = &c
 	}
-	return pagination.BuildWalkPage(scan.Rows, size, resume, func(r PaymentRow) pagination.Cursor { return paymentCursor(q.Sort, r, bind) })
+	return pagination.BuildWalkPage(scan.Rows, size, resume, bind, func(r PaymentRow) pagination.Cursor { return paymentCursor(q.Sort, r) })
 }
-
-// PaymentsListKey is the payments list's key (the registered spec's, x-list-key).
-const PaymentsListKey = "purchase.supplier_payments"
-
-// PaymentsCursorBind is what the payments list's cursors are bound to besides the sort: the list and the tenant, so a cursor of another list or tenant is
-// refused (invalid_cursor) instead of standing on a position of the wrong one.
-func PaymentsCursorBind(tid tenant.ID) string { return PaymentsListKey + "|" + tid.String() }
 
 // paymentCursor is the cursor of the page's last row: the sort it was issued for and that row's value of it (its date, or its
 // amount) beside its id.
-func paymentCursor(sort listquery.Sort, r PaymentRow, bind string) pagination.Cursor {
-	c := pagination.Cursor{Key: sort.String(), ID: r.ID, Bind: bind}
+func paymentCursor(sort listquery.Sort, r PaymentRow) pagination.Cursor {
+	c := pagination.Cursor{Key: sort.String(), ID: r.ID}
 	if sort.Key == "amount" {
 		c.Num = &r.AmountPaise
 	} else {

@@ -199,7 +199,7 @@ func (h ApprovalReads) list(ctx context.Context, q ListApprovalsQuery) (paginati
 	if err != nil {
 		return pagination.Page[ApprovalView]{}, fmt.Errorf("orders list_approvals: %w", err)
 	}
-	return pagination.BuildPage(views, size, func(v ApprovalView) pagination.Cursor {
+	return pagination.BuildPage(views, size, pagination.BindTenant(pagination.ListOrdersApprovals, q.TenantID), func(v ApprovalView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
 	})
 }
@@ -454,7 +454,7 @@ func (h ListWriteOffsByOrderHandler) Handle(ctx context.Context, q ListWriteOffs
 			IssuedByID: w.IssuedBy().String(), IssuedAt: w.IssuedAt(),
 		})
 	}
-	return pagination.BuildPage(out, size, func(v WriteOffView) pagination.Cursor {
+	return pagination.BuildPage(out, size, pagination.BindTenant(pagination.ListOrdersWriteOffs, q.TenantID), func(v WriteOffView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.IssuedAt, ID: v.ID}
 	})
 }

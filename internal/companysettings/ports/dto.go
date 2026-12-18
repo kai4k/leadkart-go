@@ -165,6 +165,7 @@ type ErrorResponse struct {
 const (
 	ErrCodeInvalidBody             = "invalid_body"
 	ErrCodeInvalidQuery            = "invalid_query"
+	ErrCodeInvalidCursor           = "invalid_cursor"
 	ErrCodeInvalidID               = "invalid_id"
 	ErrCodeValidationFailed        = "validation_failed"
 	ErrCodeNotFound                = "not_found"

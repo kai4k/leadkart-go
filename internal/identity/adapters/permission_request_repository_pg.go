@@ -222,7 +222,7 @@ func (r *PermissionRequestRepository) ListPendingInTenant(
 		}
 		items = append(items, got)
 	}
-	return pagination.BuildPage(items, pageSize, func(req *permissionrequest.Request) pagination.Cursor {
+	return pagination.BuildPage(items, pageSize, pagination.BindTenant(pagination.ListIdentityPermissionRequests, tenantID), func(req *permissionrequest.Request) pagination.Cursor {
 		return pagination.Cursor{SortValue: req.CreatedAt(), ID: req.ID().String()}
 	})
 }
@@ -341,7 +341,7 @@ func (r *PermissionRequestRepository) ListByRequester(
 		}
 		items = append(items, got)
 	}
-	return pagination.BuildPage(items, pageSize, func(req *permissionrequest.Request) pagination.Cursor {
+	return pagination.BuildPage(items, pageSize, pagination.BindTenant(pagination.ListIdentityMyPermissionRequests, tenantID), func(req *permissionrequest.Request) pagination.Cursor {
 		return pagination.Cursor{SortValue: req.CreatedAt(), ID: req.ID().String()}
 	})
 }

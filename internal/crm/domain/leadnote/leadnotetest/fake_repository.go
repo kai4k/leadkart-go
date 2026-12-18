@@ -54,7 +54,7 @@ func (r *FakeRepository) ListPageByLead(_ context.Context, tenantID tenant.ID, l
 			return cmp > 0 || (cmp == 0 && n.ID().String() >= cursor.ID)
 		})
 	}
-	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), func(n *leadnote.LeadNote) pagination.Cursor {
+	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), pagination.BindTenant(pagination.ListCrmLeadNotes, tenantID), func(n *leadnote.LeadNote) pagination.Cursor {
 		return pagination.Cursor{SortValue: n.CreatedAt(), ID: n.ID().String()}
 	})
 }

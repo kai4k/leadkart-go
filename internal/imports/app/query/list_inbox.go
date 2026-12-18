@@ -41,7 +41,7 @@ func NewListInboxHandler(rows InboxRows) ListInboxHandler {
 func (h ListInboxHandler) Handle(ctx context.Context, q ListInboxQuery) (pagination.Page[InboxRowView], error) {
 	size := pagination.ClampPageSize(q.PageSize)
 	if len(q.Kinds) == 0 {
-		return pagination.BuildPage([]InboxRowView{}, size, inboxCursor) // the repository reads no kinds as every kind
+		return pagination.BuildPage([]InboxRowView{}, size, pagination.BindTenant(pagination.ListImportsInbox, q.TenantID), inboxCursor) // the repository reads no kinds as every kind
 	}
 	kinds := make([]string, len(q.Kinds))
 	for i, k := range q.Kinds {
@@ -55,7 +55,7 @@ func (h ListInboxHandler) Handle(ctx context.Context, q ListInboxQuery) (paginat
 	for _, r := range got {
 		views = append(views, inboxRowView(r))
 	}
-	return pagination.BuildPage(views, size, inboxCursor)
+	return pagination.BuildPage(views, size, pagination.BindTenant(pagination.ListImportsInbox, q.TenantID), inboxCursor)
 }
 
 func inboxCursor(v InboxRowView) pagination.Cursor {

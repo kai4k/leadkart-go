@@ -365,7 +365,7 @@ func (r *CrmLeadRepository) ListPage(ctx context.Context, tenantID tenant.ID, fi
 	next := ""
 	if listed.hasMore && len(items) > 0 {
 		last := items[len(items)-1]
-		if next, err = pagination.Encode(pagination.Cursor{SortValue: last.CreatedAt(), ID: last.ID().String()}); err != nil {
+		if next, err = pagination.Encode(pagination.Cursor{SortValue: last.CreatedAt(), ID: last.ID().String()}, pagination.BindTenant(pagination.ListCrmLeadsBulk, tenantID)); err != nil {
 			return pagination.Page[*crmlead.CrmLead]{}, err
 		}
 	}
@@ -391,7 +391,7 @@ func (r *CrmLeadRepository) ListSorted(ctx context.Context, tenantID tenant.ID, 
 	if listed.hasMore && len(listed.rows) > 0 {
 		c := leadSorts[sort.String()].cursor(listed.rows[len(listed.rows)-1])
 		c.Key = sort.String()
-		if next, err = pagination.Encode(c); err != nil {
+		if next, err = pagination.Encode(c, pagination.BindTenant(pagination.ListCrmLeads, tenantID)); err != nil {
 			return pagination.Page[crmlead.Listed]{}, err
 		}
 	}

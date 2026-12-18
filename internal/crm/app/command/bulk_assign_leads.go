@@ -159,7 +159,7 @@ func (h BulkAssignLeadsHandler) selectLeads(ctx context.Context, cmd BulkAssignL
 		owner = owner.Intersect(crmlead.OwnerFilter{Restricted: true, Members: []string{cmd.FromAssignee}})
 	}
 	filter := crmlead.ListFilter{Owner: owner, BatchID: cmd.FromBatch, Stages: cmd.Stages}
-	return bulktransfer.Pick(cmd.LeadIDs, limit,
+	return bulktransfer.Pick(cmd.LeadIDs, limit, pagination.BindTenant(pagination.ListCrmLeadsBulk, cmd.TenantID),
 		func(cursor pagination.Cursor) (pagination.Page[*crmlead.CrmLead], error) {
 			return h.leads.ListPage(ctx, cmd.TenantID, filter, cursor, pagination.MaxPageSize)
 		},

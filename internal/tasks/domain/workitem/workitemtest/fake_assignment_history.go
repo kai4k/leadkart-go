@@ -16,7 +16,7 @@ var _ workitem.AssignmentLister = (*FakeRepository)(nil)
 // ListByWorkItem makes the fake repository the reassignment history reader too: the SQL adapter
 // writes a history row for every [workitem.ReassignedEvent] in the move's transaction, so the fake
 // derives the same rows from the events it recorded. Newest first.
-func (r *FakeRepository) ListByWorkItem(_ context.Context, _ tenant.ID, id workitem.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[workitem.Assignment], error) {
+func (r *FakeRepository) ListByWorkItem(_ context.Context, tenantID tenant.ID, id workitem.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[workitem.Assignment], error) {
 	var rows []workitem.Assignment
 	for i, e := range r.EmittedEventsByID[id] {
 		ev, ok := e.(workitem.ReassignedEvent)
@@ -42,7 +42,7 @@ func (r *FakeRepository) ListByWorkItem(_ context.Context, _ tenant.ID, id worki
 			return c > 0 || (c == 0 && a.ID >= cursor.ID)
 		})
 	}
-	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), func(a workitem.Assignment) pagination.Cursor {
+	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), pagination.BindTenant(pagination.ListTasksAssignments, tenantID), func(a workitem.Assignment) pagination.Cursor {
 		return pagination.Cursor{SortValue: a.At, ID: a.ID}
 	})
 }

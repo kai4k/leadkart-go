@@ -204,7 +204,7 @@ func TestLeadSorts_OrderAndPagesAgree(t *testing.T) {
 					if !page.HasMore {
 						break
 					}
-					cursor, err = pagination.DecodeFor(page.NextCursor, s.sort.String(), s.kind)
+					cursor, err = pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListCrmLeads, tid.String()), s.sort.String(), s.kind)
 					require.NoError(t, err)
 				}
 				wantIDs := make([]uuid.UUID, len(want))
@@ -249,7 +249,7 @@ func TestLeadSorts_PagesAcrossTheNullBoundary(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, page.Items, tc.pageSize, "%s page of %d", tc.sort, tc.pageSize)
 		require.True(t, page.HasMore)
-		cursor, err := pagination.DecodeFor(page.NextCursor, tc.sort.String(), pagination.ValueTime.Nullable())
+		cursor, err := pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListCrmLeads, tid.String()), tc.sort.String(), pagination.ValueTime.Nullable())
 		require.NoError(t, err)
 		rest, err := repo.ListSorted(tctx, tenant.ID(tid.String()), crmlead.ListFilter{}, tc.sort, cursor, 100)
 		require.NoError(t, err)
@@ -290,7 +290,7 @@ func TestLeadSorts_TeamMergeOrdersAsPostgresDoes(t *testing.T) {
 			if !page.HasMore {
 				return ids
 			}
-			cursor, err = pagination.DecodeFor(page.NextCursor, sort.String(), kind)
+			cursor, err = pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListCrmLeads, tid.String()), sort.String(), kind)
 			require.NoError(t, err)
 		}
 	}
@@ -368,7 +368,7 @@ func TestLeadSorts_SeveralCitiesAndStagesAreMergedAndPaged(t *testing.T) {
 					if !page.HasMore {
 						break
 					}
-					cursor, err = pagination.DecodeFor(page.NextCursor, s.sort.String(), s.kind)
+					cursor, err = pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListCrmLeads, tid.String()), s.sort.String(), s.kind)
 					require.NoError(t, err)
 				}
 				wantIDs := make([]uuid.UUID, len(want))
