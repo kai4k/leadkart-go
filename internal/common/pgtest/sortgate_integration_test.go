@@ -107,6 +107,17 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
 			SortBound: "one company's rows (500): a label the plan does not prove",
 		}, []string{"sorts rows no LIMIT bounds"}},
+		{"a shape that returns rows, asked for one", func() pgtest.SortGateRow {
+			r := right
+			r.MinRows = 1
+			return r
+		}(), nil},
+		{"a shape that returns no row, asked for one", func() pgtest.SortGateRow {
+			r := right
+			r.MinRows = 1
+			r.Named = map[string]any{"tenant_id": company, "after_name": "~", "after_id": "00000000-0000-0000-0000-000000000000", "page_limit": 51}
+			return r
+		}(), []string{"returns 0 row(s) under the seed, want at least 1"}},
 		{"no plan mode", pgtest.SortGateRow{
 			Name: "name:asc", Statement: byName, Named: nameArgs, Tenant: company, WantIndexes: []string{"idx_sortgate_tenant_name"},
 		}, []string{"states no plan mode"}},

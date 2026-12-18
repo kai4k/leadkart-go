@@ -54,7 +54,7 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 		 UNION ALL
 		   SELECT md5($1::text || 'medium')::uuid, md5($1::text || 0)::uuid, 'Medium supplier', 'other', '29', true, 0, now(), now(), gen_random_uuid()`,
 		// payment g of the gated company when g < 15,000 (half to the big supplier, a twenty-fifth to the medium one, the rest over 200), else
-		// of one of the four others. One in fifty cancelled (inside the gated company too); one in four fully on account, one in four fully
+		// of one of the four others. One in thirty-three cancelled, the big supplier's among them (inside the gated company too); one in four fully on account, one in four fully
 		// applied, the rest partly
 		`INSERT INTO purchase.supplier_payments (id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on, on_account_paise, created_at,
 		        created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id)
@@ -65,9 +65,9 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 		               ELSE md5($1::text || 'c0s' || (g % 200))::uuid END,
 		          100 + (g * 37) % 5000, (ARRAY['neft', 'rtgs', 'upi', 'cheque', 'cash'])[1 + g % 5], CASE WHEN g % 7 = 0 THEN 'UTR-' || g ELSE '' END,
 		          current_date - (g % 300),
-		          CASE WHEN g % 4 = 0 OR g % 50 = 3 THEN 100 + (g * 37) % 5000 WHEN g % 4 = 1 THEN 0 ELSE 50 END,
+		          CASE WHEN g % 4 = 0 OR (g % 50 = 3 OR g % 100 = 10) THEN 100 + (g * 37) % 5000 WHEN g % 4 = 1 THEN 0 ELSE 50 END,
 		          now() - (g || ' minutes')::interval, gen_random_uuid(),
-		          CASE WHEN g % 50 = 3 THEN now() END, CASE WHEN g % 50 = 3 THEN 'entered twice' ELSE '' END, CASE WHEN g % 50 = 3 THEN gen_random_uuid() END
+		          CASE WHEN (g % 50 = 3 OR g % 100 = 10) THEN now() END, CASE WHEN (g % 50 = 3 OR g % 100 = 10) THEN 'entered twice' ELSE '' END, CASE WHEN (g % 50 = 3 OR g % 100 = 10) THEN gen_random_uuid() END
 		   FROM generate_series(0, 29999) g`,
 		`ANALYZE purchase.suppliers`,
 		`ANALYZE purchase.supplier_payments`,
@@ -127,7 +127,7 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 				indexes = append(slices.Clone(indexes), "supplier_payments_pkey") // the page's rows read back by key
 			}
 			rows = append(rows, pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/payments.sql", statement), Named: args,
-				Tenant: tid.String(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: append(slices.Clone(indexes), probes...), WantSorts: sorts, SortBound: bound})
+				Tenant: tid.String(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: append(slices.Clone(indexes), probes...), WantSorts: sorts, SortBound: bound, MinRows: 1})
 		}
 		company, ofSuppliers, matching := "ListSupplierPayments"+s.suffix, "ListSupplierPaymentsOfSuppliers"+s.suffix, "ListSupplierPaymentsMatching"+s.suffix
 		// the company's list: one walk of the sort's index, no Sort; its cancelled ones their own index in the same order

@@ -108,6 +108,9 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		   SELECT md5($1::text || 'med' || g)::uuid, md5($1::text || 0)::uuid, 33001 + g, md5($1::text || 'cmed')::uuid, 100 + (g * 53) % 5000, 'upi',
 		          current_date - (g % 300), 100, 'none', '', now() - ((33000 + g) || ' minutes')::interval, gen_random_uuid()
 		   FROM generate_series(0, 599) g`,
+		// forty of the big customer's extra receipts are cancelled (the cancelled shape of a big customer reads some)
+		`UPDATE orders.receipts SET on_account_paise = amount_paise, cancelled_at = now(), cancel_reason = 'entered twice', cancelled_by_membership_id = gen_random_uuid()
+		   WHERE id IN (SELECT md5($1::text || 'big' || g)::uuid FROM generate_series(0, 2999) g WHERE g % 75 = 0)`,
 		// the recorded order step of every receipt cancelled with an order choice: applied (the order went back), or failed
 		// order_moved_on (the order was invoiced meanwhile)
 		`INSERT INTO orders.receipt_order_effects (tenant_id, receipt_id, order_id, status, reason, order_state, occurred_at, created_by_membership_id)
@@ -144,6 +147,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	scope, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
 	byNumber, byReference := "rct-3901", "UTR-3920" // one receipt of the seeded company each: its number, its reference
+	inScope := "rct-3207"                           // receipt 3206 of the seeded company: customer 3206 % 800 = 6, the first of the rep's scope
 	names := []string{customer, scope[1]}           // the customers whose name matched the typed text
 	day := time.Now().UTC().Truncate(24 * time.Hour)
 
@@ -176,7 +180,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		var rows []pgtest.SortGateRow
 		add := func(statement, name string, args map[string]any, indexes []string, sorts int, bound string) {
 			rows = append(rows, pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", statement), Named: args, Tenant: tid.String(),
-				Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: append(slices.Clone(indexes), probes...), WantSorts: sorts, SortBound: bound})
+				Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: append(slices.Clone(indexes), probes...), WantSorts: sorts, SortBound: bound, MinRows: 1})
 		}
 		company, ofCustomers, ofOrder, matching := "ListReceipts"+s.suffix, "ListReceiptsOfCustomers"+s.suffix, "ListReceiptsOfOrder"+s.suffix, "ListReceiptsMatching"+s.suffix
 		// the company's list and an order's: one walk of the sort's index, no Sort
@@ -216,7 +220,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		add(matching, "a reference", text(byReference, nil), textIndexes, 1, textBound)
 		add(matching, "customers by name", text("sharma", map[string]any{"search_lead_ids": names}), textIndexes, 2, textBound)
 		add(matching, "customers by name, the big one among them", text("sharma", map[string]any{"search_lead_ids": append(slices.Clone(names), bigCustomer)}), textIndexes, 2, textBound)
-		add(matching, "a number within a rep's scope", text(byNumber, map[string]any{"restrict_leads": true, "lead_ids": scope}), textIndexes, 1, textBound)
+		add(matching, "a number within a rep's scope", text(inScope, map[string]any{"restrict_leads": true, "lead_ids": scope}), textIndexes, 1, textBound)
 		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
 			pgtest.SortGate(t, ordersPool(t), rows)
 		})

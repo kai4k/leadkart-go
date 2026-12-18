@@ -38,6 +38,9 @@ type SortGateRow struct {
 	WantIndexes []string
 	WantSorts   int
 	SortBound   string
+	// MinRows, when above 0, is the rows the statement must return under the gate's seed: a shape that reads nothing proves nothing
+	// about its plan (a number outside the scope it names). A shape that is meant to match nothing leaves it 0.
+	MinRows int
 }
 
 // SortGate runs a list's plan gates from one table: per row and mode it plans the statement under
@@ -80,6 +83,11 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 		}
 	}
 	args := row.Statement.Args(t, row.Positional, row.Named)
+	if row.MinRows > 0 {
+		if got := rowsUnder(t, db, row.Tenant, row.Statement, args); got < row.MinRows {
+			t.Errorf("SortGate %s: the statement returns %d row(s) under the seed, want at least %d (a shape that reads nothing proves nothing about its plan)", row.Name, got, row.MinRows)
+		}
+	}
 	for _, mode := range row.Modes {
 		if mode != Custom && mode != Generic {
 			t.Errorf("SortGate %s: unknown plan mode %q", row.Name, mode)
@@ -165,4 +173,26 @@ func unboundedReads(s PlanNode) []string {
 		visit(c, false)
 	}
 	return out
+}
+
+// rowsUnder runs s as the company tenantID sees it, in a transaction rolled back, and counts the rows it returns.
+func rowsUnder(t testing.TB, db Beginner, tenantID string, s Statement, args []any) int {
+	t.Helper()
+	ctx := t.Context()
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatalf("pgtest: rows: begin: %v", err)
+		return 0
+	}
+	defer func() {
+		if rerr := tx.Rollback(ctx); rerr != nil {
+			t.Fatalf("pgtest: rows: rollback: %v", rerr)
+		}
+	}()
+	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
+	var n int
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM ("+strings.TrimSuffix(strings.TrimSpace(s.SQL), ";")+") counted", args...).Scan(&n); err != nil {
+		t.Fatalf("pgtest: rows: %v", err)
+	}
+	return n
 }
