@@ -112,6 +112,7 @@ otel:
 	t.Setenv("LEADKART_CONFIG_FILE", yamlFile)
 	t.Setenv("LEADKART_IDENTITY__LOCKOUT_KEY", "GuFuceASeYJI/9HY9E67i3iDbGag7KAH9bmR2CKvObQ=")
 	t.Setenv("LEADKART_IDENTITY__MFA_KEYS", "k1:3q8wQ4Hn0p5Zb1xVfYcLr9sTt2uKjMa6dEgWiOoPhSk=")
+	t.Setenv("LEADKART_PAGINATION__CURSOR_KEYS", "c1:xT7vLp2QnR9sKw4ZyA1Eb6Jd0HfGm3Ui5OcWnTqVhYo=")
 	t.Setenv("LEADKART_LISTEN__API", ":7777") // env should win over file
 
 	cfg, err := config.Load()

@@ -317,6 +317,7 @@ func TestValidate_ProductionRequiresATrustedProxyDecision(t *testing.T) {
 		c.Env = "production"
 		c.HTTP.TrustedProxies = in
 		c.Identity.LockoutKey = validLockoutKey
+		c.Pagination.CursorKeys = validCursorKeys
 		return config.Validate(c)
 	}
 	for _, in := range []string{"", "  ", ","} {
@@ -486,6 +487,7 @@ func TestValidate_LockoutKey(t *testing.T) {
 		c.Env = "production"
 		c.HTTP.TrustedProxies = "none"
 		c.Identity.LockoutKey = validLockoutKey
+		c.Pagination.CursorKeys = validCursorKeys
 		return c
 	}
 	if err := config.Validate(base()); err != nil {
@@ -558,6 +560,7 @@ func TestValidate_LockoutKeyIsNotTheJWTKeyInAnotherEncoding(t *testing.T) {
 	prod := func() config.AppConfig {
 		c := validBaseConfig()
 		c.Env = "production"
+		c.Pagination.CursorKeys = validCursorKeys
 		c.HTTP.TrustedProxies = "none"
 		return c
 	}
@@ -602,11 +605,15 @@ func TestValidate_LockoutKeyIsNotTheJWTKeyInAnotherEncoding(t *testing.T) {
 // Two random 32-byte MFA keys, the first in front.
 const validMfaKeys = "k2:3q8wQ4Hn0p5Zb1xVfYcLr9sTt2uKjMa6dEgWiOoPhSk=,k1:Vb7mXc2NqR8sLt4WzYa1Ke6Jd0Hf9Gp3Ui5OwEnTlQc="
 
+// validCursorKeys is a cursor keyring of two random keys, the front one first.
+const validCursorKeys = "c2:Qm9yZ0xhbmRNYXJrZXRTdGFsbEFpc2xlOTk4NzY1NDM=,c1:xT7vLp2QnR9sKw4ZyA1Eb6Jd0HfGm3Ui5OcWnTqVhYo="
+
 func prodConfig() config.AppConfig {
 	c := validBaseConfig()
 	c.Env = "production"
 	c.HTTP.TrustedProxies = "none"
 	c.Identity.LockoutKey = validLockoutKey
+	c.Pagination.CursorKeys = validCursorKeys
 	return c
 }
 
@@ -801,5 +808,40 @@ func TestIdentityConfig_MfaKeysCarriesTheSecretTag(t *testing.T) {
 	}
 	if got := f.Tag.Get("secret"); got != "strong" {
 		t.Fatalf(`MfaKeys secret tag = %q, want "strong" (as LockoutKey and the signing keys)`, got)
+	}
+}
+
+// ADR 0089 §3: list cursors are sealed under a keyring; staging and production start only with one.
+func TestConfig_ProductionNeedsCursorKeys(t *testing.T) {
+	t.Parallel()
+	for _, env := range []string{config.EnvProduction, config.EnvStaging} {
+		c := prodConfig()
+		c.Env = env
+		c.Pagination.CursorKeys = ""
+		if err := config.Validate(c); !errors.Is(err, config.ErrMissingCursorKeys) {
+			t.Fatalf("%s without cursor keys: %v, want ErrMissingCursorKeys", env, err)
+		}
+	}
+	dev := validBaseConfig()
+	dev.Env = config.EnvDevelopment
+	dev.Pagination.CursorKeys = ""
+	if err := config.Validate(dev); err != nil {
+		t.Fatalf("development without cursor keys: %v", err)
+	}
+	for name, bad := range map[string]string{
+		"no id":       ":3q8wQ4Hn0p5Zb1xVfYcLr9sTt2uKjMa6dEgWiOoPhSk=",
+		"short":       "c1:c2hvcnQ=",
+		"placeholder": "c1:CHANGE_ME_CHANGE_ME_CHANGE_ME_CHANGE_ME_CHANGE_ME",
+		"low entropy": "c1:QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=",
+	} {
+		c := prodConfig()
+		c.Pagination.CursorKeys = bad
+		if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "CursorKeys") {
+			t.Errorf("%s: %v, want a CursorKeys refusal", name, err)
+		}
+	}
+	keys, err := prodConfig().Pagination.CursorKeyring()
+	if err != nil || len(keys) != 2 || keys[0].ID != "c2" {
+		t.Fatalf("CursorKeyring = %v, %v; want two keys, c2 in front", keys, err)
 	}
 }

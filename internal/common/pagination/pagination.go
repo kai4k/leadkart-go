@@ -9,13 +9,13 @@
 //	{
 //	  "items":       [ ... ],
 //	  "has_more":    true,
-//	  "next_cursor": "eyJzIjoi..."
+//	  "next_cursor": "q83v..."
 //	}
 //
-// The cursor is base64(JSON) of [Cursor] — opaque to clients,
-// debuggable for us. Per-endpoint cursor shape may carry additional
-// fields by embedding [Cursor] or by writing a peer encoder; clients
-// must treat it as a blob and never introspect.
+// The cursor is AES-256-GCM sealed JSON of [Cursor] (seal.go): opaque to clients and unreadable, so a
+// cursor that stands on a row the caller may not see discloses nothing. Per-endpoint cursor shape may
+// carry additional fields by embedding [Cursor] or by writing a peer encoder; clients must treat it as
+// a blob and never introspect.
 //
 // Sort tuple is always (sort_value, id) for tiebreak stability — two
 // rows sharing a sort_value would cause page-boundary skips or
@@ -129,7 +129,7 @@ var ErrCursorTooLong = errors.New("pagination: cursor text over the cap")
 // sort it is replayed against. HTTP handlers map it to 400 invalid_cursor.
 var ErrInvalidCursor = errors.New("pagination: invalid cursor")
 
-// Encode serialises a Cursor as a URL-safe base64 string, stamped with [CursorVersion].
+// Encode serialises a Cursor as a sealed (AES-256-GCM, see seal.go) URL-safe base64 token, stamped with [CursorVersion].
 //
 // Empty / zero cursor returns "" — used to signal "first page" or
 // "this is the last page" depending on direction. A text value over [MaxCursorText] is
@@ -146,7 +146,7 @@ func Encode(c Cursor) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("pagination: encode cursor: %w", err)
 	}
-	return base64.RawURLEncoding.EncodeToString(raw), nil
+	return sealer().Seal(raw, c.Key)
 }
 
 // DecodeFor parses a cursor issued for the sort key ("<key>:<dir>", "" for a fixed order) whose
@@ -189,9 +189,12 @@ func decode(s, key string, kind ValueKind, validID func(string) bool) (Cursor, e
 	if s == "" {
 		return Cursor{}, nil
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(s)
+	if echo, err := base64.RawURLEncoding.DecodeString(s); err == nil && (string(echo) == "{}" || string(echo) == `{"v":2}`) {
+		return Cursor{}, nil // the empty object a client may echo (it holds nothing to seal): the first page
+	}
+	raw, err := sealer().Open(s, key)
 	if err != nil {
-		return Cursor{}, fmt.Errorf("%w: base64: %w", ErrInvalidCursor, err)
+		return Cursor{}, err
 	}
 	var c Cursor
 	if err := json.Unmarshal(raw, &c); err != nil {
