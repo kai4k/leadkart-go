@@ -78,30 +78,33 @@ func TestLeadRepository_ImportedLeadsKeepTheirStateAndNextStep(t *testing.T) {
 // owners look like: imported leads spread over eight members (a few pages each), or one member holding most of
 // them (several pages).
 func TestImportedLeadsRead_SpreadOverManyOwners(t *testing.T) {
-	rows := importedSliceRows(t, "il", `md5('ia' || ((g / 10) % 8))::uuid`)
+	rows := importedSliceRows(t, "il", `md5('ia' || ((g / 10) % 8))::uuid`, 0, "")
 	require.Len(t, rows, 2, "the company read and the member-scoped read")
 	pgtest.SortGate(t, sharedPG.Pool(), rows)
 }
 
 func TestImportedLeadsRead_ConcentratedOnOneOwner(t *testing.T) {
-	rows := importedSliceRows(t, "ic", `CASE WHEN (g / 10) % 10 < 8 THEN md5('ia0')::uuid ELSE md5('ia' || ((g / 10) % 30))::uuid END`)
+	rows := importedSliceRows(t, "ic", `CASE WHEN (g / 10) % 10 < 8 THEN md5('ia0')::uuid ELSE md5('ia' || ((g / 10) % 30))::uuid END`, 0, "")
 	require.Len(t, rows, 2, "the company read and the member-scoped read")
 	pgtest.SortGate(t, sharedPG.Pool(), rows)
 }
 
-// A member holding less than a page of imported leads (thirty members share the slice), a member holding most of them (one owner of the
-// slice), and members spread over it: the read is a walk of the member's index range, one LIMIT 1 seek a step, so the one Sort it plans
-// sees at most a page of walked keys, whatever the planner estimates of the member.
-// one LIMIT 1 seek a step, so the one Sort it plans sees at most a page of walked keys, whatever the planner estimates of the member.
+// A member holding less than a page of imported leads (thirty members share the slice): the planner prices a sort of
+// those few rows under the walk of the index, so the one Sort it plans sees only the member's own rows. The company's read is
+// gated for its sort-free plan; the member's by the member range (the gate of every read whose Sort no LIMIT bounds): its index
+// and nothing else, no Seq Scan, at most one Sort, every scan of the index bounded by the company and the member.
 func TestImportedLeadsRead_ASmallBookSortsUnderAPage(t *testing.T) {
-	rows := importedSliceRows(t, "is", `md5('ia' || ((g / 30) % 60))::uuid`)
+	rows := importedSliceRows(t, "is", `md5('ia' || ((g / 30) % 60))::uuid`, 1, "one member's imported leads, about thirty: under a page")
 	require.Len(t, rows, 2, "the company read and the member-scoped read")
-	pgtest.SortGate(t, sharedPG.Pool(), rows)
+	pgtest.SortGate(t, sharedPG.Pool(), rows[:1])
+	var member uuid.UUID
+	require.NoError(t, sharedPG.Pool().QueryRow(t.Context(), `SELECT md5('ia0')::uuid`).Scan(&member))
+	requireMemberRangeOnly(t, memberRead{"imported_assignee_membership_id", rows[1], member.String()})
 }
 
 // importedSliceRows seeds six companies of 10,000 leads under tag, a tenth imported with owners by assignee (SQL over
 // g), and returns the SortGate rows of the company and the member-scoped imported reads of company 0 for member ia0.
-func importedSliceRows(t *testing.T, tag, assignee string) []pgtest.SortGateRow {
+func importedSliceRows(t *testing.T, tag, assignee string, scopedSorts int, bound string) []pgtest.SortGateRow {
 	t.Helper()
 	ctx := t.Context()
 	owner := crmSeedOwner(t, tag)
@@ -125,12 +128,11 @@ func importedSliceRows(t *testing.T, tag, assignee string) []pgtest.SortGateRow 
 	company := leadListNamed(tenantID, map[string]any{"source_set": true, "want_imported": true})
 	scoped := leadListNamed(tenantID, map[string]any{"source_set": true, "want_imported": true, "owner_restricted": true, "owner_member": member})
 	stmt := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListCrmLeadsByCreatedDesc")
-	memberStmt := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListImportedMemberCrmLeadsByCreatedDesc")
 	return []pgtest.SortGateRow{
 		{Name: "imported company", Statement: stmt, Named: company, Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
 			WantIndexes: []string{"idx_crm_leads_tenant_imported_created"}},
-		{Name: "imported scoped to one member", Statement: memberStmt, Named: scoped, Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
-			WantIndexes: []string{"crm_leads_pkey", "idx_crm_leads_tenant_imported_assignee_created"}, WantSorts: 1, SortBound: "one page of the member's walk, one LIMIT 1 seek a step", SortRows: pgtest.SortRowsCeiling},
+		{Name: "imported scoped to one member", Statement: stmt, Named: scoped, Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
+			WantIndexes: []string{"idx_crm_leads_tenant_imported_assignee_created"}, WantSorts: scopedSorts, SortBound: bound, SortRows: pgtest.SortRowsCeiling},
 	}
 }
 
