@@ -12,9 +12,6 @@ type RegisteredLead struct {
 	Stage  string    `json:"stage"`
 	// Assignee is empty at registration: an assignment follows as crm.lead_assigned.v1 in the same write.
 	Assignee uuid.UUID `json:"assignee,omitzero"`
-	// PhoneE164 is the number the lead holds; empty when it has none. The platform's "already in your CRM"
-	// projection keys it (design 2.9).
-	PhoneE164 string `json:"phone_e164,omitzero"`
 	// PurchaseID is the purchase a bought lead came from; zero for any other source.
 	PurchaseID uuid.UUID `json:"purchase_id,omitzero"`
 }

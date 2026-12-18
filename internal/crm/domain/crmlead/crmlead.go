@@ -254,7 +254,7 @@ func New(id ID, tenantID tenant.ID, p Profile, createdByMembershipID string, now
 	if err != nil {
 		return nil, err
 	}
-	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredManual, Stage: l.stage, Phone: l.profile.PhoneE164, At: now})
+	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredManual, Stage: l.stage, At: now})
 	return l, nil
 }
 
@@ -417,7 +417,7 @@ func NewFromPurchaseSnapshot(id ID, tenantID tenant.ID, s PurchaseSnapshot, now 
 		createdAt:             now,
 		createdByMembershipID: s.PurchasedByMembershipID,
 	}
-	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredPurchased, Stage: l.stage, Assignee: s.AssignTo, Phone: l.profile.PhoneE164, PurchaseID: s.PurchaseID, At: now})
+	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredPurchased, Stage: l.stage, Assignee: s.AssignTo, PurchaseID: s.PurchaseID, At: now})
 	if s.AssignTo != "" {
 		// the buyer handed it over at checkout: the registration names the owner and the assignment follows, by the buyer
 		if err := l.assign(s.AssignTo, s.PurchasedByMembershipID, "", "", "", false, now); err != nil {

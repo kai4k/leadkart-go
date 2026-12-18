@@ -44,24 +44,12 @@ type Registered struct {
 	Origin   *bulkimport.Origin
 	Stage    Stage
 	Assignee string // empty for a lead registered unassigned; set for a bought lead the buyer handed to a member (the assignment still follows as crm.lead_assigned.v1 in the same write)
-	// Phone is the number the lead holds (E.164), empty when it has none: the platform's "already in your CRM" projection follows it.
-	Phone string
 	// PurchaseID is the purchase a bought lead came from; empty otherwise.
 	PurchaseID string
 	At         time.Time
 }
 
 func (Registered) isCrmLeadEvent() {}
-
-// PhoneChangedEvent fires when [CrmLead.UpdateProfile] changes the number the lead holds.
-type PhoneChangedEvent struct {
-	LeadID   ID
-	TenantID tenant.ID
-	Phone    string
-	At       time.Time
-}
-
-func (PhoneChangedEvent) isCrmLeadEvent() {}
 
 // AssignedEvent fires when [Assign] changes the current assignee.
 // PreviousAssignee is empty for the first assignment.

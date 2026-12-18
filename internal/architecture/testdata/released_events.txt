@@ -328,11 +328,6 @@ crm.lead_note_added.v1 lead_id string required
 crm.lead_note_added.v1 note_id string required
 crm.lead_note_added.v1 occurred_at_utc string required
 crm.lead_note_added.v1 tenant_id string required
-crm.lead_phone_changed.v1 $ object required
-crm.lead_phone_changed.v1 lead_id string required
-crm.lead_phone_changed.v1 occurred_at_utc string required
-crm.lead_phone_changed.v1 phone_e164 string required
-crm.lead_phone_changed.v1 tenant_id string required
 crm.lead_stage_changed.v1 $ object required
 crm.lead_stage_changed.v1 batch_id string optional
 crm.lead_stage_changed.v1 changed_by_membership_id string required
@@ -420,7 +415,6 @@ crm.leads_registered.v1 items array required
 crm.leads_registered.v1 items[] object required
 crm.leads_registered.v1 items[].assignee string optional
 crm.leads_registered.v1 items[].lead_id string required
-crm.leads_registered.v1 items[].phone_e164 string optional
 crm.leads_registered.v1 items[].purchase_id string optional
 crm.leads_registered.v1 items[].stage string required
 crm.leads_registered.v1 occurred_at_utc string required

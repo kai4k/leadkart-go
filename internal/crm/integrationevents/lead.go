@@ -192,28 +192,3 @@ var (
 	_ = register(CrmLeadConvertedV1{})
 	_ = register(CrmLeadLostV1{})
 )
-
-// CrmLeadPhoneChangedV1 — the number a lead holds changed. The platform's "already in your CRM"
-// projection replaces the lead's key with the new number's.
-//
-// Wire alias: `crm.lead_phone_changed.v1`. Tenant-scoped.
-type CrmLeadPhoneChangedV1 struct {
-	TenantIDClaim uuid.UUID `json:"tenant_id"`
-	LeadID        uuid.UUID `json:"lead_id"`
-	PhoneE164     string    `json:"phone_e164"`
-	OccurredAtUTC time.Time `json:"occurred_at_utc"`
-}
-
-// Topic returns the canonical wire alias.
-func (CrmLeadPhoneChangedV1) Topic() string { return "crm.lead_phone_changed.v1" }
-
-// OccurredAt returns the domain timestamp.
-func (e CrmLeadPhoneChangedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
-
-// TenantID satisfies [TenantScoped].
-func (e CrmLeadPhoneChangedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
-
-var (
-	_ TenantScoped = CrmLeadPhoneChangedV1{}
-	_              = register(CrmLeadPhoneChangedV1{})
-)

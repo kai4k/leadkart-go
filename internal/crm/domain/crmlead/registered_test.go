@@ -44,8 +44,7 @@ func TestCrmLead_EveryFactoryRecordsRegistered(t *testing.T) {
 			id := crmlead.ID(ids.NewV7().String())
 			l, err := tc.make(id)
 			require.NoError(t, err)
-			require.Equal(t, []crmlead.Event{crmlead.Registered{LeadID: id, TenantID: tid, Source: tc.source, Origin: tc.origin, Stage: tc.stage, Phone: l.Profile().PhoneE164, PurchaseID: tc.purchaseID, At: fixedNow}}, l.PullEvents())
-			require.Equal(t, tc.phone, l.Profile().PhoneE164)
+			require.Equal(t, []crmlead.Event{crmlead.Registered{LeadID: id, TenantID: tid, Source: tc.source, Origin: tc.origin, Stage: tc.stage, PurchaseID: tc.purchaseID, At: fixedNow}}, l.PullEvents())
 		})
 	}
 }

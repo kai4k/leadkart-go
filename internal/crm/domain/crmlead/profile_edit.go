@@ -54,7 +54,7 @@ func NewManual(id ID, tenantID tenant.ID, p Profile, createdByMembershipID strin
 	if err != nil {
 		return nil, err
 	}
-	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredManual, Stage: l.stage, Phone: l.profile.PhoneE164, At: now})
+	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredManual, Stage: l.stage, At: now})
 	return l, nil
 }
 
@@ -99,13 +99,9 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 	if now.IsZero() {
 		return false, fmt.Errorf("%w: now required", ErrInvalid)
 	}
-	phoneMoved := next.PhoneE164 != l.profile.PhoneE164
 	l.profile = next
 	l.profileUpdatedAt = now
 	l.profileUpdatedByMembershipID = by
-	if phoneMoved {
-		l.record(PhoneChangedEvent{LeadID: l.id, TenantID: l.tenantID, Phone: next.PhoneE164, At: now})
-	}
 	return true, nil
 }
 
