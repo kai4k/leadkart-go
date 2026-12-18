@@ -204,7 +204,7 @@ func handleListApprovals(log *slog.Logger, a app.Application) http.Handler {
 			}
 			kind = k
 		}
-		cursor, err := pagination.Decode(q.Get("cursor"), pagination.BindTenant(pagination.ListOrdersApprovals, tid))
+		cursor, err := pagination.Decode(q.Get("cursor"), pagination.BindTenant(query.ApprovalsList(box), tid))
 		if err != nil {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
 			return

@@ -3,7 +3,6 @@ package ports
 import (
 	"context"
 	"encoding/json"
-	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
 	tenancy "github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
@@ -76,6 +76,7 @@ func TestOrdersHTTP_ReceiptsListRefusesACursorOfAnotherTenantOrList(t *testing.T
 	a := app.Application{Leads: unusedLeadSource{}, LeadTeam: noTeam{},
 		Queries: app.Queries{ListReceipts: query.NewListReceiptsPageHandler(emptyReader{}, unusedLeadSource{})}}
 	bindtest.ForTenant(t, pagination.ListOrdersReceipts, mine,
+		nil, // the cursor is minted by the Postgres reader: see bindtest.Page1
 		func(t *testing.T, b pagination.Binding) string {
 			token, err := pagination.Encode(pagination.Cursor{Key: "date:desc", SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}, b)
 			require.NoError(t, err)

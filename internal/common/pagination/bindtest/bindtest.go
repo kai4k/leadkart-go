@@ -1,8 +1,10 @@
-// Package bindtest is the one check every bound list owes ([pagination.Binding]): its own cursor opens, and a cursor of another tenant, of another list
-// or of the platform's scope answers 400 invalid_cursor, so no list can stand on the position of one it was not issued for.
+// Package bindtest is the one check every bound list owes ([pagination.Binding]): the cursor the list's own handler issues opens on the list's next
+// request, and a cursor of another tenant (or person), of another list or of the platform's scope answers 400 invalid_cursor, so no list can stand
+// on the position of one it was not issued for, and no mint site can bind a key or a scope its own port does not decode.
 package bindtest
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,48 +14,80 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 )
 
-// Mint seals the list's cursor under b: the cursor shape the list's own port accepts, whatever its sort.
+// Mint seals a cursor of the shape the list's own port accepts (whatever its sort) under b: the foreign cursors the list must refuse.
 type Mint func(t *testing.T, b pagination.Binding) string
 
 // Get requests the list with the cursor and answers the recording.
 type Get func(cursor string) *httptest.ResponseRecorder
 
+// Page1 reads the list's first page through its real handler, over rows beyond one page, and answers the `next_cursor` the list itself issued
+// (see [NextCursor]): the cursor its own reader or query mints, never one the test seals. A list whose cursor is minted by its Postgres reader (most
+// of them) has no handler-level mint a fake can stand for: it passes nil here and its mint is held by the integration test of that reader and by the
+// architecture test that every key has a decode site and a mint site of one scope (internal/architecture, list keys).
+type Page1 func(t *testing.T) string
+
 type bindCase struct {
 	name string
 	bind pagination.Binding
-	ok   bool
+}
+
+// NextCursor is the `next_cursor` of a list's JSON answer.
+func NextCursor(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var body struct {
+		NextCursor string `json:"next_cursor"` //nolint:tagliatelle // the API names it so
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	return body.NextCursor
 }
 
 // ForTenant checks a list whose cursors are bound to the caller's tenant (list is its key from lists.go, tenantID the tenant Get is called as).
-func ForTenant[T ~string](t *testing.T, list string, tenantID T, mint Mint, get Get) {
+func ForTenant[T ~string](t *testing.T, list string, tenantID T, page1 Page1, mint Mint, get Get) {
 	t.Helper()
-	run(t, []bindCase{
-		{"its own cursor", pagination.BindTenant(list, tenantID), true},
-		{"another tenant's cursor", pagination.BindTenant(list, string(tenantID)+"-other"), false},
-		{"another list's cursor", pagination.BindTenant(list+".other", tenantID), false},
-		{"the platform's cursor", pagination.BindPlatform(list), false},
+	run(t, page1, pagination.BindTenant(list, tenantID), []bindCase{
+		{"another tenant's cursor", pagination.BindTenant(list, string(tenantID)+"-other")},
+		{"another list's cursor", pagination.BindTenant(list+".other", tenantID)},
+		{"the platform's cursor", pagination.BindPlatform(list)},
+	}, mint, get)
+}
+
+// ForPerson checks a list whose cursors are bound to the person asking (personID the person Get is called as).
+func ForPerson[T ~string](t *testing.T, list string, personID T, page1 Page1, mint Mint, get Get) {
+	t.Helper()
+	run(t, page1, pagination.BindPerson(list, personID), []bindCase{
+		{"another person's cursor", pagination.BindPerson(list, string(personID)+"-other")},
+		{"another list's cursor", pagination.BindPerson(list+".other", personID)},
+		{"a company's cursor", pagination.BindTenant(list, personID)},
 	}, mint, get)
 }
 
 // ForPlatform checks a list that is the platform's own, bound to its key only.
-func ForPlatform(t *testing.T, list string, mint Mint, get Get) {
+func ForPlatform(t *testing.T, list string, page1 Page1, mint Mint, get Get) {
 	t.Helper()
-	run(t, []bindCase{
-		{"its own cursor", pagination.BindPlatform(list), true},
-		{"another list's cursor", pagination.BindPlatform(list + ".other"), false},
-		{"a company's cursor", pagination.BindTenant(list, "a-company"), false},
+	run(t, page1, pagination.BindPlatform(list), []bindCase{
+		{"another list's cursor", pagination.BindPlatform(list + ".other")},
+		{"a company's cursor", pagination.BindTenant(list, "a-company")},
 	}, mint, get)
 }
 
-func run(t *testing.T, cases []bindCase, mint Mint, get Get) {
+func run(t *testing.T, page1 Page1, own pagination.Binding, foreign []bindCase, mint Mint, get Get) {
 	t.Helper()
-	for _, c := range cases {
+	t.Run("its own cursor, sealed by the test", func(t *testing.T) {
+		rec := get(mint(t, own))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	})
+	if page1 != nil {
+		t.Run("the cursor the list issued", func(t *testing.T) {
+			next := page1(t)
+			require.NotEmpty(t, next, "the first page has no next_cursor: the list's handler, over more rows than a page, issued none")
+			rec := get(next)
+			require.Equal(t, http.StatusOK, rec.Code, "the list refuses the cursor it issued itself: "+rec.Body.String())
+		})
+	}
+	for _, c := range foreign {
 		t.Run(c.name, func(t *testing.T) {
 			rec := get(mint(t, c.bind))
-			if c.ok {
-				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-				return
-			}
 			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 			require.Contains(t, rec.Body.String(), "invalid_cursor")
 		})

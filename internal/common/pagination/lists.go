@@ -9,7 +9,8 @@ const (
 	ListOrdersCheques            = "orders.cheques"
 	ListOrdersDepositSlips       = "orders.deposit_slips"
 	ListOrdersReceivables        = "orders.receivables"
-	ListOrdersApprovals          = "orders.approvals"
+	ListOrdersApprovalsToDecide  = "orders.approvals.to_decide" // the box of what the caller may decide
+	ListOrdersApprovalsMine      = "orders.approvals.mine"      // the box of the caller's own requests
 	ListOrdersWriteOffs          = "orders.write_offs"
 	ListOrdersCreditApplications = "orders.credit_applications"
 	ListOrdersCustomerAccounts   = "orders.customer_accounts"
