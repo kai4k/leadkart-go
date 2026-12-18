@@ -340,6 +340,7 @@ var exclusiveOpenIndex = map[string]string{
 }
 
 // The mid-cursor rule refuses what it exists to refuse, and accepts the one Sort it allows.
+// arch-test:parallel-safe — a pure function over literal plan strings: no database, no process-global state, no side effects.
 func TestMidCursorProblem_RefusesAMultiPageSortAndAScanThatDoesNotSeek(t *testing.T) {
 	t.Parallel()
 	scan := func(index, cond string) string {
