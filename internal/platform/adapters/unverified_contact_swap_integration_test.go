@@ -39,7 +39,7 @@ func (b bothClaiming) Claim(ctx context.Context, mobile string, except unverifie
 // retryable write_conflict, never an unnamed failure (a 500), and the other either lands or finds the number still held.
 func TestEditUnverifiedContact_ASwapDeadlockAnswersAWriteConflict(t *testing.T) {
 	rig := newSupplyRig(t)
-	const a, b = "+919811100701", "+919811100702"
+	const a, b = "+919811100791", "+919811100792"
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
 	x := rig.created(t, "Xavier Pharma", a)
 	y := rig.created(t, "Yash Pharma", b)
