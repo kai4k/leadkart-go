@@ -17,9 +17,9 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
+WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
-                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $1::uuid AND lp.state <> 'failed' AND $2 IS NOT TRUE)
+                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $2::uuid AND lp.state <> 'failed' AND $1 IS NOT TRUE)
 AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
 AND    ($4::text[] IS NULL OR pl.district = ANY($4::text[]))
 AND    ($5::text[] IS NULL OR pl.city = ANY($5::text[]))
@@ -35,7 +35,7 @@ AND    ($13::text[] IS NULL OR pl.dosage_forms && $13::text[])
 AND    ($14::boolean IS NULL OR pl.has_drug_licence = $14)
 AND    ($15::boolean IS NULL OR pl.has_gst = $15)
 AND    ($16::boolean IS NULL OR pl.gst_verified = $16)
-AND    ($2::boolean IS NULL OR ($2 AND pl.sale_limit <= 1) OR (NOT $2 AND pl.sale_limit > 1))
+AND    ($1::boolean IS NULL OR $1 OR pl.sale_limit > 1)
 AND    ($17::bigint IS NULL OR pl.current_price_paisa + 0 >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa + 0 <= $18)
 AND    ($19::timestamptz IS NULL OR pl.last_verified_at >= $19)
@@ -49,8 +49,8 @@ LIMIT  $24
 `
 
 type BrowseNewestParams struct {
-	Tenant          pgtype.UUID
 	Exclusive       interface{}
+	Tenant          pgtype.UUID
 	States          []string
 	Districts       []string
 	Cities          []string
@@ -119,9 +119,11 @@ type BrowseNewestRow struct {
 // A filter on a column other than the statement's sort key is a residual test of the walk of that sort's index and must never become
 // the index scan itself (the planner would then Sort every row in range, not one page). So the price, the verification time, the
 // slots left and the sale limit (`exclusive`) carry `+ 0` (or an interval of nothing) on every statement but the one that sorts by
-// them. On BrowseSlots `exclusive` is `sale_limit = 1 AND slots_left = 1` (an open exclusive lead holds exactly one slot) and its keyset
-// is the id alone: the partial idx_pl_open_exclusive_slots holds those leads, so the equality fixes the slots and the id order is the
-// slots order.
+// them. The exclusive arm reads one stored column, `exclusive_open` (listed, a limit of one, the slot free), and nothing else of the
+// open test: the planner estimates a column from its own statistics, while the product of the three correlated equalities it replaces
+// underestimated the arm several times over and chose a Sort. Each sort has a partial index over that column (idx_pl_xopen_*) on its
+// own keys; BrowseSlots' is on the id alone, because every open exclusive lead holds one slot (its slots term is the constant 1, in
+// the order and in the keyset).
 //
 // The purchases are left out by an anti join that does not apply to `exclusive`: an open exclusive lead (limit 1, count below it) has
 // no purchase by anyone that is not failed, because purchase_count is exactly a lead's non-failed purchases, written in the one save of
@@ -136,8 +138,8 @@ type BrowseNewestRow struct {
 // last_verified_at, newest first (the default).
 func (q *Queries) BrowseNewest(ctx context.Context, arg BrowseNewestParams) ([]BrowseNewestRow, error) {
 	rows, err := q.db.Query(ctx, browseNewest,
-		arg.Tenant,
 		arg.Exclusive,
+		arg.Tenant,
 		arg.States,
 		arg.Districts,
 		arg.Cities,
@@ -207,9 +209,9 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
+WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
-                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $1::uuid AND lp.state <> 'failed' AND $2 IS NOT TRUE)
+                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $2::uuid AND lp.state <> 'failed' AND $1 IS NOT TRUE)
 AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
 AND    ($4::text[] IS NULL OR pl.district = ANY($4::text[]))
 AND    ($5::text[] IS NULL OR pl.city = ANY($5::text[]))
@@ -225,7 +227,7 @@ AND    ($13::text[] IS NULL OR pl.dosage_forms && $13::text[])
 AND    ($14::boolean IS NULL OR pl.has_drug_licence = $14)
 AND    ($15::boolean IS NULL OR pl.has_gst = $15)
 AND    ($16::boolean IS NULL OR pl.gst_verified = $16)
-AND    ($2::boolean IS NULL OR ($2 AND pl.sale_limit <= 1) OR (NOT $2 AND pl.sale_limit > 1))
+AND    ($1::boolean IS NULL OR $1 OR pl.sale_limit > 1)
 AND    ($17::bigint IS NULL OR pl.current_price_paisa + 0 >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa + 0 <= $18)
 AND    ($19::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= $19)
@@ -239,8 +241,8 @@ LIMIT  $25
 `
 
 type BrowseOrderValueParams struct {
-	Tenant          pgtype.UUID
 	Exclusive       interface{}
+	Tenant          pgtype.UUID
 	States          []string
 	Districts       []string
 	Cities          []string
@@ -294,8 +296,8 @@ type BrowseOrderValueRow struct {
 // the order value the lead plans, highest first, then newest.
 func (q *Queries) BrowseOrderValue(ctx context.Context, arg BrowseOrderValueParams) ([]BrowseOrderValueRow, error) {
 	rows, err := q.db.Query(ctx, browseOrderValue,
-		arg.Tenant,
 		arg.Exclusive,
+		arg.Tenant,
 		arg.States,
 		arg.Districts,
 		arg.Cities,
@@ -366,9 +368,9 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
+WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
-                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $1::uuid AND lp.state <> 'failed' AND $2 IS NOT TRUE)
+                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $2::uuid AND lp.state <> 'failed' AND $1 IS NOT TRUE)
 AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
 AND    ($4::text[] IS NULL OR pl.district = ANY($4::text[]))
 AND    ($5::text[] IS NULL OR pl.city = ANY($5::text[]))
@@ -384,7 +386,7 @@ AND    ($13::text[] IS NULL OR pl.dosage_forms && $13::text[])
 AND    ($14::boolean IS NULL OR pl.has_drug_licence = $14)
 AND    ($15::boolean IS NULL OR pl.has_gst = $15)
 AND    ($16::boolean IS NULL OR pl.gst_verified = $16)
-AND    ($2::boolean IS NULL OR ($2 AND pl.sale_limit <= 1) OR (NOT $2 AND pl.sale_limit > 1))
+AND    ($1::boolean IS NULL OR $1 OR pl.sale_limit > 1)
 AND    ($17::bigint IS NULL OR pl.current_price_paisa >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa <= $18)
 AND    ($19::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= $19)
@@ -398,8 +400,8 @@ LIMIT  $24
 `
 
 type BrowsePriceAscParams struct {
-	Tenant          pgtype.UUID
 	Exclusive       interface{}
+	Tenant          pgtype.UUID
 	States          []string
 	Districts       []string
 	Cities          []string
@@ -452,8 +454,8 @@ type BrowsePriceAscRow struct {
 // the price the next buyer pays, cheapest first.
 func (q *Queries) BrowsePriceAsc(ctx context.Context, arg BrowsePriceAscParams) ([]BrowsePriceAscRow, error) {
 	rows, err := q.db.Query(ctx, browsePriceAsc,
-		arg.Tenant,
 		arg.Exclusive,
+		arg.Tenant,
 		arg.States,
 		arg.Districts,
 		arg.Cities,
@@ -523,9 +525,9 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
+WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
-                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $1::uuid AND lp.state <> 'failed' AND $2 IS NOT TRUE)
+                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $2::uuid AND lp.state <> 'failed' AND $1 IS NOT TRUE)
 AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
 AND    ($4::text[] IS NULL OR pl.district = ANY($4::text[]))
 AND    ($5::text[] IS NULL OR pl.city = ANY($5::text[]))
@@ -541,7 +543,7 @@ AND    ($13::text[] IS NULL OR pl.dosage_forms && $13::text[])
 AND    ($14::boolean IS NULL OR pl.has_drug_licence = $14)
 AND    ($15::boolean IS NULL OR pl.has_gst = $15)
 AND    ($16::boolean IS NULL OR pl.gst_verified = $16)
-AND    ($2::boolean IS NULL OR ($2 AND pl.sale_limit <= 1) OR (NOT $2 AND pl.sale_limit > 1))
+AND    ($1::boolean IS NULL OR $1 OR pl.sale_limit > 1)
 AND    ($17::bigint IS NULL OR pl.current_price_paisa >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa <= $18)
 AND    ($19::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= $19)
@@ -555,8 +557,8 @@ LIMIT  $24
 `
 
 type BrowsePriceDescParams struct {
-	Tenant          pgtype.UUID
 	Exclusive       interface{}
+	Tenant          pgtype.UUID
 	States          []string
 	Districts       []string
 	Cities          []string
@@ -609,8 +611,8 @@ type BrowsePriceDescRow struct {
 // the price the next buyer pays, dearest first.
 func (q *Queries) BrowsePriceDesc(ctx context.Context, arg BrowsePriceDescParams) ([]BrowsePriceDescRow, error) {
 	rows, err := q.db.Query(ctx, browsePriceDesc,
-		arg.Tenant,
 		arg.Exclusive,
+		arg.Tenant,
 		arg.States,
 		arg.Districts,
 		arg.Cities,
@@ -680,9 +682,9 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
+WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
-                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $1::uuid AND lp.state <> 'failed' AND $2 IS NOT TRUE)
+                   WHERE lp.lead_id = pl.id AND lp.tenant_id = $2::uuid AND lp.state <> 'failed' AND $1 IS NOT TRUE)
 AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
 AND    ($4::text[] IS NULL OR pl.district = ANY($4::text[]))
 AND    ($5::text[] IS NULL OR pl.city = ANY($5::text[]))
@@ -698,7 +700,7 @@ AND    ($13::text[] IS NULL OR pl.dosage_forms && $13::text[])
 AND    ($14::boolean IS NULL OR pl.has_drug_licence = $14)
 AND    ($15::boolean IS NULL OR pl.has_gst = $15)
 AND    ($16::boolean IS NULL OR pl.gst_verified = $16)
-AND    ($2::boolean IS NULL OR ($2 AND pl.sale_limit = 1 AND pl.slots_left = 1) OR (NOT $2 AND pl.sale_limit > 1))
+AND    ($1::boolean IS NULL OR $1 OR pl.sale_limit > 1)
 AND    ($17::bigint IS NULL OR pl.current_price_paisa + 0 >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa + 0 <= $18)
 AND    ($19::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= $19)
@@ -706,14 +708,14 @@ AND    ($20::int IS NULL OR pl.slots_left >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
-AND    (CASE WHEN $2 IS TRUE THEN pl.id < $22::uuid ELSE (pl.slots_left, pl.id) < ($23::int, $22::uuid) END)
-ORDER  BY pl.slots_left DESC, pl.id DESC
+AND    (CASE WHEN $1 IS TRUE THEN pl.id < $22::uuid ELSE (pl.slots_left, pl.id) < ($23::int, $22::uuid) END)
+ORDER  BY (CASE WHEN $1 IS TRUE THEN 1 ELSE pl.slots_left END) DESC, pl.id DESC
 LIMIT  $24
 `
 
 type BrowseSlotsParams struct {
-	Tenant          pgtype.UUID
 	Exclusive       interface{}
+	Tenant          pgtype.UUID
 	States          []string
 	Districts       []string
 	Cities          []string
@@ -766,8 +768,8 @@ type BrowseSlotsRow struct {
 // slots left, most first.
 func (q *Queries) BrowseSlots(ctx context.Context, arg BrowseSlotsParams) ([]BrowseSlotsRow, error) {
 	rows, err := q.db.Query(ctx, browseSlots,
-		arg.Tenant,
 		arg.Exclusive,
+		arg.Tenant,
 		arg.States,
 		arg.Districts,
 		arg.Cities,

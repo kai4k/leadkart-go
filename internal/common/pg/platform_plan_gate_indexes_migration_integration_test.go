@@ -44,10 +44,10 @@ func TestMigration_PlanGateIndexesAddTheNameKeyAndTheFilterIndexes(t *testing.T)
 		return n
 	}
 	column := func() int {
-		return count(`SELECT count(*) FROM information_schema.columns WHERE table_schema = 'platform' AND table_name = 'unverified_contacts' AND column_name IN ('contact_name_key', 'city_key')`)
+		return count(`SELECT count(*) FROM information_schema.columns WHERE table_schema = 'platform' AND table_name IN ('unverified_contacts', 'platform_leads') AND column_name IN ('contact_name_key', 'city_key', 'exclusive_open')`)
 	}
 	indexes := func() int {
-		return count(`SELECT count(*) FROM pg_indexes WHERE schemaname = 'platform' AND indexname IN ('idx_pl_open_exclusive_slots', 'idx_uvc_name_key', 'idx_uvc_city_created', 'idx_uvc_state_geo_created')`)
+		return count(`SELECT count(*) FROM pg_indexes WHERE schemaname = 'platform' AND indexname IN ('idx_pl_xopen_verified', 'idx_pl_xopen_price', 'idx_pl_xopen_slots', 'idx_pl_xopen_order_value', 'idx_uvc_name_key', 'idx_uvc_city_created', 'idx_uvc_state_geo_created')`)
 	}
 	if err := goose.UpToContext(ctx, db, dir, planGateIndexesMigrationPrev); err != nil {
 		t.Fatalf("up to previous: %v", err)
@@ -58,8 +58,8 @@ func TestMigration_PlanGateIndexesAddTheNameKeyAndTheFilterIndexes(t *testing.T)
 	if err := goose.UpToContext(ctx, db, dir, planGateIndexesMigration); err != nil {
 		t.Fatalf("up: %v", err)
 	}
-	if column() != 2 || indexes() != 4 {
-		t.Errorf("after the up: %d column, %d indexes; want 2 and 4", column(), indexes())
+	if column() != 3 || indexes() != 7 {
+		t.Errorf("after the up: %d column, %d indexes; want 3 and 7", column(), indexes())
 	}
 	// the key follows the name without being written
 	if _, err := db.ExecContext(ctx, `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,

@@ -1572,6 +1572,7 @@ type PlatformPlatformLead struct {
 	Version                int64
 	MaskedName             string
 	MaskedPincode          string
+	ExclusiveOpen          *bool
 	DncVersion             int64
 	DncOn                  bool
 }

@@ -69,12 +69,9 @@ func TestBrowseStatements_WalkTheirSortIndex(t *testing.T) {
 			}
 			if flt.name == "exclusive" {
 				// An open exclusive lead has no purchase by anyone (its one slot is its only one), so the statement leaves the anti join out:
-				// only the row-level policy reads the company's purchases. Under BrowseSlots the walk is the exclusive partial index, in the
-				// slots order, with no Sort.
-				row.WantIndexes = []string{s.index, "idx_lp_tenant_purchased"}
-				if s.stmt == "BrowseSlots" {
-					row.WantIndexes = []string{"idx_pl_open_exclusive_slots", "idx_lp_tenant_purchased"}
-				}
+				// only the row-level policy reads the company's purchases. The walk is the sort's own partial index over the stored
+				// exclusive_open column, in order, with no Sort.
+				row.WantIndexes = []string{exclusiveOpenIndex[s.stmt], "idx_lp_tenant_purchased"}
 			}
 			rows = append(rows, row)
 		}
@@ -193,11 +190,11 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 		order, keyset               string
 	}
 	sorts := []sortCase{
-		{"BrowseNewest", "idx_pl_open_verified", "", []string{"last_verified_at"}, []string{"cursor_time"}, "last_verified_at DESC, id DESC", "ROW(last_verified_at, id) <"},
-		{"BrowsePriceAsc", "idx_pl_open_price", "", []string{"current_price_paisa"}, []string{"cursor_num"}, "current_price_paisa ASC, id ASC", "ROW(current_price_paisa, id) >"},
-		{"BrowsePriceDesc", "idx_pl_open_price", "", []string{"current_price_paisa"}, []string{"cursor_num"}, "current_price_paisa DESC, id DESC", "ROW(current_price_paisa, id) <"},
-		{"BrowseSlots", "idx_pl_open_slots", "idx_pl_open_exclusive_slots", []string{"slots_left"}, []string{"cursor_num"}, "slots_left DESC, id DESC", "ROW(slots_left, id) <"},
-		{"BrowseOrderValue", "idx_pl_open_order_value", "", []string{"order_value_rank", "last_verified_at"}, []string{"cursor_rank", "cursor_time"}, "order_value_rank DESC, last_verified_at DESC, id DESC", "ROW(order_value_rank, last_verified_at, id) <"},
+		{"BrowseNewest", "idx_pl_open_verified", "idx_pl_xopen_verified", []string{"last_verified_at"}, []string{"cursor_time"}, "last_verified_at DESC, id DESC", "ROW(last_verified_at, id) <"},
+		{"BrowsePriceAsc", "idx_pl_open_price", "idx_pl_xopen_price", []string{"current_price_paisa"}, []string{"cursor_num"}, "current_price_paisa ASC, id ASC", "ROW(current_price_paisa, id) >"},
+		{"BrowsePriceDesc", "idx_pl_open_price", "idx_pl_xopen_price", []string{"current_price_paisa"}, []string{"cursor_num"}, "current_price_paisa DESC, id DESC", "ROW(current_price_paisa, id) <"},
+		{"BrowseSlots", "idx_pl_open_slots", "idx_pl_xopen_slots", []string{"slots_left"}, []string{"cursor_num"}, "slots_left DESC, id DESC", "ROW(slots_left, id) <"},
+		{"BrowseOrderValue", "idx_pl_open_order_value", "idx_pl_xopen_order_value", []string{"order_value_rank", "last_verified_at"}, []string{"cursor_rank", "cursor_time"}, "order_value_rank DESC, last_verified_at DESC, id DESC", "ROW(order_value_rank, last_verified_at, id) <"},
 	}
 	for _, tier := range browseTiers {
 		// arch-test:serial — the tiers change one table in turn
@@ -231,8 +228,9 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 					case "exclusive":
 						where += " AND sale_limit = 1"
 						base["exclusive"] = true
-						if s.exclusiveIndex != "" {
-							index, keyset = s.exclusiveIndex, "id <"
+						index = s.exclusiveIndex
+						if s.stmt == "BrowseSlots" {
+							keyset = "id <" // every open exclusive lead holds one slot: the id is the slots order
 						}
 						// an open exclusive lead has no purchase by anyone (its slot is its only one), so the statement leaves the anti join out:
 						// only the policy reads the company's purchases
@@ -290,4 +288,10 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 			}
 		})
 	}
+}
+
+// exclusiveOpenIndex is, per browse sort, the partial index over exclusive_open that the exclusive arm walks.
+var exclusiveOpenIndex = map[string]string{
+	"BrowseNewest": "idx_pl_xopen_verified", "BrowsePriceAsc": "idx_pl_xopen_price", "BrowsePriceDesc": "idx_pl_xopen_price",
+	"BrowseSlots": "idx_pl_xopen_slots", "BrowseOrderValue": "idx_pl_xopen_order_value",
 }

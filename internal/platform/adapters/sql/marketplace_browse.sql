@@ -17,9 +17,11 @@
 -- A filter on a column other than the statement's sort key is a residual test of the walk of that sort's index and must never become
 -- the index scan itself (the planner would then Sort every row in range, not one page). So the price, the verification time, the
 -- slots left and the sale limit (`exclusive`) carry `+ 0` (or an interval of nothing) on every statement but the one that sorts by
--- them. On BrowseSlots `exclusive` is `sale_limit = 1 AND slots_left = 1` (an open exclusive lead holds exactly one slot) and its keyset
--- is the id alone: the partial idx_pl_open_exclusive_slots holds those leads, so the equality fixes the slots and the id order is the
--- slots order.
+-- them. The exclusive arm reads one stored column, `exclusive_open` (listed, a limit of one, the slot free), and nothing else of the
+-- open test: the planner estimates a column from its own statistics, while the product of the three correlated equalities it replaces
+-- underestimated the arm several times over and chose a Sort. Each sort has a partial index over that column (idx_pl_xopen_*) on its
+-- own keys; BrowseSlots' is on the id alone, because every open exclusive lead holds one slot (its slots term is the constant 1, in
+-- the order and in the keyset).
 --
 -- The purchases are left out by an anti join that does not apply to `exclusive`: an open exclusive lead (limit 1, count below it) has
 -- no purchase by anyone that is not failed, because purchase_count is exactly a lead's non-failed purchases, written in the one save of
@@ -38,7 +40,7 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
+WHERE  (CASE WHEN sqlc.narg(exclusive) IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed' AND sqlc.narg(exclusive) IS NOT TRUE)
 AND    (sqlc.narg(states)::text[] IS NULL OR pl.state_geo = ANY(sqlc.narg(states)::text[]))
@@ -56,7 +58,7 @@ AND    (sqlc.narg(dosage_forms)::text[] IS NULL OR pl.dosage_forms && sqlc.narg(
 AND    (sqlc.narg(has_drug_licence)::boolean IS NULL OR pl.has_drug_licence = sqlc.narg(has_drug_licence))
 AND    (sqlc.narg(has_gst)::boolean IS NULL OR pl.has_gst = sqlc.narg(has_gst))
 AND    (sqlc.narg(gst_verified)::boolean IS NULL OR pl.gst_verified = sqlc.narg(gst_verified))
-AND    (sqlc.narg(exclusive)::boolean IS NULL OR (sqlc.narg(exclusive) AND pl.sale_limit <= 1) OR (NOT sqlc.narg(exclusive) AND pl.sale_limit > 1))
+AND    (sqlc.narg(exclusive)::boolean IS NULL OR sqlc.narg(exclusive) OR pl.sale_limit > 1)
 AND    (sqlc.narg(price_min)::bigint IS NULL OR pl.current_price_paisa + 0 >= sqlc.narg(price_min))
 AND    (sqlc.narg(price_max)::bigint IS NULL OR pl.current_price_paisa + 0 <= sqlc.narg(price_max))
 AND    (sqlc.narg(verified_since)::timestamptz IS NULL OR pl.last_verified_at >= sqlc.narg(verified_since))
@@ -74,7 +76,7 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
+WHERE  (CASE WHEN sqlc.narg(exclusive) IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed' AND sqlc.narg(exclusive) IS NOT TRUE)
 AND    (sqlc.narg(states)::text[] IS NULL OR pl.state_geo = ANY(sqlc.narg(states)::text[]))
@@ -92,7 +94,7 @@ AND    (sqlc.narg(dosage_forms)::text[] IS NULL OR pl.dosage_forms && sqlc.narg(
 AND    (sqlc.narg(has_drug_licence)::boolean IS NULL OR pl.has_drug_licence = sqlc.narg(has_drug_licence))
 AND    (sqlc.narg(has_gst)::boolean IS NULL OR pl.has_gst = sqlc.narg(has_gst))
 AND    (sqlc.narg(gst_verified)::boolean IS NULL OR pl.gst_verified = sqlc.narg(gst_verified))
-AND    (sqlc.narg(exclusive)::boolean IS NULL OR (sqlc.narg(exclusive) AND pl.sale_limit <= 1) OR (NOT sqlc.narg(exclusive) AND pl.sale_limit > 1))
+AND    (sqlc.narg(exclusive)::boolean IS NULL OR sqlc.narg(exclusive) OR pl.sale_limit > 1)
 AND    (sqlc.narg(price_min)::bigint IS NULL OR pl.current_price_paisa >= sqlc.narg(price_min))
 AND    (sqlc.narg(price_max)::bigint IS NULL OR pl.current_price_paisa <= sqlc.narg(price_max))
 AND    (sqlc.narg(verified_since)::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= sqlc.narg(verified_since))
@@ -110,7 +112,7 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
+WHERE  (CASE WHEN sqlc.narg(exclusive) IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed' AND sqlc.narg(exclusive) IS NOT TRUE)
 AND    (sqlc.narg(states)::text[] IS NULL OR pl.state_geo = ANY(sqlc.narg(states)::text[]))
@@ -128,7 +130,7 @@ AND    (sqlc.narg(dosage_forms)::text[] IS NULL OR pl.dosage_forms && sqlc.narg(
 AND    (sqlc.narg(has_drug_licence)::boolean IS NULL OR pl.has_drug_licence = sqlc.narg(has_drug_licence))
 AND    (sqlc.narg(has_gst)::boolean IS NULL OR pl.has_gst = sqlc.narg(has_gst))
 AND    (sqlc.narg(gst_verified)::boolean IS NULL OR pl.gst_verified = sqlc.narg(gst_verified))
-AND    (sqlc.narg(exclusive)::boolean IS NULL OR (sqlc.narg(exclusive) AND pl.sale_limit <= 1) OR (NOT sqlc.narg(exclusive) AND pl.sale_limit > 1))
+AND    (sqlc.narg(exclusive)::boolean IS NULL OR sqlc.narg(exclusive) OR pl.sale_limit > 1)
 AND    (sqlc.narg(price_min)::bigint IS NULL OR pl.current_price_paisa >= sqlc.narg(price_min))
 AND    (sqlc.narg(price_max)::bigint IS NULL OR pl.current_price_paisa <= sqlc.narg(price_max))
 AND    (sqlc.narg(verified_since)::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= sqlc.narg(verified_since))
@@ -146,7 +148,7 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
+WHERE  (CASE WHEN sqlc.narg(exclusive) IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed' AND sqlc.narg(exclusive) IS NOT TRUE)
 AND    (sqlc.narg(states)::text[] IS NULL OR pl.state_geo = ANY(sqlc.narg(states)::text[]))
@@ -164,7 +166,7 @@ AND    (sqlc.narg(dosage_forms)::text[] IS NULL OR pl.dosage_forms && sqlc.narg(
 AND    (sqlc.narg(has_drug_licence)::boolean IS NULL OR pl.has_drug_licence = sqlc.narg(has_drug_licence))
 AND    (sqlc.narg(has_gst)::boolean IS NULL OR pl.has_gst = sqlc.narg(has_gst))
 AND    (sqlc.narg(gst_verified)::boolean IS NULL OR pl.gst_verified = sqlc.narg(gst_verified))
-AND    (sqlc.narg(exclusive)::boolean IS NULL OR (sqlc.narg(exclusive) AND pl.sale_limit = 1 AND pl.slots_left = 1) OR (NOT sqlc.narg(exclusive) AND pl.sale_limit > 1))
+AND    (sqlc.narg(exclusive)::boolean IS NULL OR sqlc.narg(exclusive) OR pl.sale_limit > 1)
 AND    (sqlc.narg(price_min)::bigint IS NULL OR pl.current_price_paisa + 0 >= sqlc.narg(price_min))
 AND    (sqlc.narg(price_max)::bigint IS NULL OR pl.current_price_paisa + 0 <= sqlc.narg(price_max))
 AND    (sqlc.narg(verified_since)::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= sqlc.narg(verified_since))
@@ -173,7 +175,7 @@ AND    (sqlc.narg(q_tokens)::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest(sqlc.narg(q_tokens)::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
 AND    (CASE WHEN sqlc.narg(exclusive) IS TRUE THEN pl.id < sqlc.arg(cursor_id)::uuid ELSE (pl.slots_left, pl.id) < (sqlc.arg(cursor_num)::int, sqlc.arg(cursor_id)::uuid) END)
-ORDER  BY pl.slots_left DESC, pl.id DESC
+ORDER  BY (CASE WHEN sqlc.narg(exclusive) IS TRUE THEN 1 ELSE pl.slots_left END) DESC, pl.id DESC
 LIMIT  sqlc.arg(page_size);
 
 -- name: BrowseOrderValue :many
@@ -182,7 +184,7 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  pl.listing_state = 'listed' AND pl.slots_left > 0
+WHERE  (CASE WHEN sqlc.narg(exclusive) IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = sqlc.arg(tenant)::uuid AND lp.state <> 'failed' AND sqlc.narg(exclusive) IS NOT TRUE)
 AND    (sqlc.narg(states)::text[] IS NULL OR pl.state_geo = ANY(sqlc.narg(states)::text[]))
@@ -200,7 +202,7 @@ AND    (sqlc.narg(dosage_forms)::text[] IS NULL OR pl.dosage_forms && sqlc.narg(
 AND    (sqlc.narg(has_drug_licence)::boolean IS NULL OR pl.has_drug_licence = sqlc.narg(has_drug_licence))
 AND    (sqlc.narg(has_gst)::boolean IS NULL OR pl.has_gst = sqlc.narg(has_gst))
 AND    (sqlc.narg(gst_verified)::boolean IS NULL OR pl.gst_verified = sqlc.narg(gst_verified))
-AND    (sqlc.narg(exclusive)::boolean IS NULL OR (sqlc.narg(exclusive) AND pl.sale_limit <= 1) OR (NOT sqlc.narg(exclusive) AND pl.sale_limit > 1))
+AND    (sqlc.narg(exclusive)::boolean IS NULL OR sqlc.narg(exclusive) OR pl.sale_limit > 1)
 AND    (sqlc.narg(price_min)::bigint IS NULL OR pl.current_price_paisa + 0 >= sqlc.narg(price_min))
 AND    (sqlc.narg(price_max)::bigint IS NULL OR pl.current_price_paisa + 0 <= sqlc.narg(price_max))
 AND    (sqlc.narg(verified_since)::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= sqlc.narg(verified_since))
