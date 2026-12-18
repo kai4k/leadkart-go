@@ -58,6 +58,11 @@ func ReadsUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Sta
 		t.Fatalf("pgtest: reads: analyze: %v", err)
 	}
 	ran := count()
+	parallel := false
+	ParsePlan(t, plan).Walk(func(n PlanNode) { parallel = parallel || n.NodeType == "Gather" || n.NodeType == "Gather Merge" })
+	if parallel {
+		t.Errorf("pgtest: reads: the plan has a Gather: reads made by parallel workers are in their own backends' counters, not this transaction's, so the count would be the leader's share only; a list read is never parallel:\n%s", plan)
+	}
 	return plan, (ran - planned) - (planned - start)
 }
 

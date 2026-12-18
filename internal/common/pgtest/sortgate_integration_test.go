@@ -339,3 +339,26 @@ func TestReadsUnder_CountsTheIndexEntriesAWalkRead(t *testing.T) {
 		}
 	}
 }
+
+// A parallel plan's workers count their reads in their own backends, which the transaction's counters never see: ReadsUnder refuses a plan
+// with a Gather or Gather Merge (a list read is never parallel) instead of reporting the leader's share as the statement's reads.
+func TestReadsUnder_RefusesAParallelPlan(t *testing.T) {
+	company := sortgateTable(t)
+	db := ownerConn(t)
+	ctx := t.Context()
+	if _, err := db.Exec(ctx, `SET parallel_setup_cost = 0; SET parallel_tuple_cost = 0; SET min_parallel_table_scan_size = 0; SET min_parallel_index_scan_size = 0`); err != nil {
+		t.Fatalf("force parallel plans: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Exec(context.WithoutCancel(ctx), `RESET parallel_setup_cost; RESET parallel_tuple_cost; RESET min_parallel_table_scan_size; RESET min_parallel_index_scan_size`)
+	})
+	count := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "CountItems")
+	rec := &gateRecorder{TB: t}
+	plan, _ := pgtest.ReadsUnder(rec, db, company, pgtest.Custom, count, nil)
+	if !strings.Contains(plan, `"Gather"`) {
+		t.Fatalf("the setup did not force a parallel plan:\n%s", plan)
+	}
+	if len(rec.findings) != 1 || !strings.Contains(rec.findings[0], "parallel") {
+		t.Errorf("findings %q, want one that refuses the parallel plan", rec.findings)
+	}
+}
