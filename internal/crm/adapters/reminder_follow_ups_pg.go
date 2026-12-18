@@ -25,9 +25,23 @@ import (
 
 var _ query.FollowUpLister = (*ReminderRepository)(nil)
 
-// MaxLeadSeeks is the most walks a follow-ups read makes (a search that found leads is one walk per lead, each on the lead's own range of the lead index): past it the read is one walk of the company's index,
-// the leads, owners, scope and "mine" its residuals, never multiplied by the leads.
+// MaxLeadSeeks is the most units a search that found leads splits into (one per lead, each on the lead's own range of the lead index): past it the read is
+// one unit over all the leads, a residual of the company's walk, never multiplied by the leads.
 const MaxLeadSeeks = 20
+
+const (
+	// FollowUpMaxArms is the most walks one follow-ups read makes at all (a team's members, the pool, a member's two "mine" arms, the searched leads): past it
+	// the read is the company's walk with the owners, the scope and the leads as residuals.
+	FollowUpMaxArms = 200
+	// FollowUpMergeEntries is the most index entries a read of several walks with NO residual may read: arms x the rows asked for (200 x 51, a page of 50 and
+	// its look-ahead row). Each such walk stops at its page, so the page is exact and the entries read are at most arms x page, in one round trip; a larger
+	// page, or more arms, is the company's walk.
+	FollowUpMergeEntries = FollowUpMaxArms * 51
+)
+
+// followUpBatchMax is the most walks a read that judges anything by a residual may make: each is an equal share of the scan budget, at least the page and
+// its look-ahead row (limit), so the share is never starved and the whole read stays within the budget.
+func followUpBatchMax(limit int) int { return pagination.ScanBudget / (limit + 1) }
 
 // unitKind is which seek a unit of the read is: every pending reminder of the company (no owner named, no scope), the
 // reminders one member is assigned (a named owner), the reminders whose lead one member owns, or those whose lead
@@ -136,7 +150,8 @@ type walkPlan struct {
 // (a search that found leads) is its own range of the lead index; a named owner, one assignee's index; "mine" the two (assigned to the member,
 // held for them), once whatever the scope names (the scope is a residual of those); a scope without "mine", one lead owner's index per member and
 // the pool's; else the company's. More than [MaxLeadSeeks] walks is not worth the round trips: the company's walk, the owners, the scope, the
-// searched leads and "mine" its residuals (short pages are the answer to a filter too wide for an index of its own).
+// searched leads and "mine" its residuals (short pages are the answer to a filter too wide for an index of its own). How many walks one read may make is
+// [followUpPathOf]'s to say, not this function's.
 func walkPlans(units []followUpUnit, mine pgtype.UUID) []walkPlan {
 	var plans []walkPlan
 	add := func(p walkPlan) {
@@ -161,10 +176,35 @@ func walkPlans(units []followUpUnit, mine pgtype.UUID) []walkPlan {
 			add(walkPlan{walk: walkCompany})
 		}
 	}
-	if len(plans) > MaxLeadSeeks {
-		return []walkPlan{{walk: walkCompany}}
-	}
 	return plans
+}
+
+// followUpPath is how a read's walks are run.
+type followUpPath int
+
+const (
+	followUpOneWalk  followUpPath = iota // one walk: the whole budget
+	followUpExact                        // several walks with no residual, in one batch: each stops at its page, so the page is exact
+	followUpBudgeted                     // several walks that judge a residual, in one batch: an equal share of the budget each
+	followUpCompany                      // the company's walk, the arms its residuals
+)
+
+// followUpPathOf picks how the plans of a read are run when limit rows (a page and its look-ahead row) are asked for, mirroring the receipts' scope
+// (orders/adapters/receipt_scope_pg.go): one walk; several with no residual and k x limit within [FollowUpMergeEntries]; several with a residual and at
+// most [followUpBatchMax]; else the company's walk. A read never reads more than the scan budget (and one look-ahead step) for its walks.
+func followUpPathOf(plans []walkPlan, a followUpWalkArgs, limit int) followUpPath {
+	k := len(plans)
+	switch {
+	case k <= 1:
+		return followUpOneWalk
+	case k > FollowUpMaxArms:
+		return followUpCompany
+	case !slices.ContainsFunc(plans, a.hasResidual) && k*limit <= FollowUpMergeEntries:
+		return followUpExact
+	case k <= followUpBatchMax(limit):
+		return followUpBudgeted
+	}
+	return followUpCompany
 }
 
 // followUpKey is a reminder's place in the worklist's sorts: its due time and id.
@@ -202,7 +242,7 @@ type followUpWalkArgs struct {
 	pageSize       int32 // the page and its look-ahead row
 }
 
-func newFollowUpWalkArgs(tid pgtype.UUID, f reminder.FollowUpFilter, plans []walkPlan, limit int32, desc bool, c pagination.Cursor) followUpWalkArgs {
+func newFollowUpWalkArgs(tid pgtype.UUID, f reminder.FollowUpFilter, limit int32, desc bool, c pagination.Cursor) followUpWalkArgs {
 	a := followUpWalkArgs{
 		tenant: tid, types: f.Types, owners: uuidArrayOpt(f.Owners), mine: uuidParamOpt(f.Mine), scoped: f.LeadScope != nil,
 		dueFrom: pgconv.PgTimestampPtr(f.DueFrom), dueTo: pgconv.PgTimestampPtr(f.DueTo), pageSize: limit,
@@ -211,8 +251,8 @@ func newFollowUpWalkArgs(tid pgtype.UUID, f reminder.FollowUpFilter, plans []wal
 		a.scopePool = slices.Contains(f.LeadScope, crmlead.UnassignedPool)
 		a.scopeMembers = uuidArrayOpt(slices.DeleteFunc(slices.Clone(f.LeadScope), func(s string) bool { return s == crmlead.UnassignedPool }))
 	}
-	// the walks that are not one lead's keep the searched leads as a residual
-	if len(f.LeadIDs) > 0 && !slices.ContainsFunc(plans, func(p walkPlan) bool { return p.walk == walkLead }) {
+	// the searched leads are a residual of every walk that is not one lead's own (redundant on one that is, which judges its state anyway)
+	if len(f.LeadIDs) > 0 {
 		a.seekLeads = uuidArrayOpt(uniqueStrings(f.LeadIDs))
 	}
 	a.cursorTime = pgconv.PgRequiredTimestamp(pagination.FirstPageTime(desc))
@@ -255,7 +295,7 @@ func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.
 	desc := sort.Desc()
 	limit := clamped + 1 // the look-ahead row of ADR 0038
 	plans := walkPlans(units, uuidParamOpt(f.Mine))
-	args := newFollowUpWalkArgs(pgconv.PgUUID(tid), f, plans, int32(limit), desc, c) //nolint:gosec // G115: at most 201
+	args := newFollowUpWalkArgs(pgconv.PgUUID(tid), f, int32(limit), desc, c) //nolint:gosec // G115: at most 201
 	var items []*reminder.Reminder
 	var resume *followUpKey
 	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
@@ -290,26 +330,39 @@ func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.
 }
 
 // walkFollowUps runs the plans' walks and merges them: the keys of the matching reminders in the sort's order, at most limit, and the key the merged
-// read may only be trusted up to (the earliest a walk stopped at before the end of its index; nil when every walk reached its end).
+// read may only be trusted up to (the earliest a walk stopped at before the end of its index; nil when every walk reached its end). The path
+// ([followUpPathOf]) says how: one walk; several in ONE batch, an equal share of the scan budget each when any judges a residual (so a request reads at
+// most the budget and one look-ahead step in all), or each stopping at its page when none does; else the company's walk.
 func walkFollowUps(ctx context.Context, q *db.Queries, sort listquery.Sort, plans []walkPlan, a followUpWalkArgs, limit int) (keys []followUpKey, stop *followUpKey, err error) {
-	share := pagination.ScanBudget
-	if len(plans) > 1 {
-		share = max(pagination.ScanBudget/len(plans), limit)
+	path := followUpPathOf(plans, a, limit)
+	if path == followUpCompany {
+		plans, path = []walkPlan{{walk: walkCompany}}, followUpOneWalk
+	}
+	budget := pagination.ScanBudget
+	if path == followUpBudgeted {
+		budget = pagination.ScanBudget/len(plans) - 1 // each walk reads at most budget + 1 steps: len(plans) x (budget + 1) <= the scan budget
+	}
+	var rowsOf [][]pagination.WalkRow[followUpKey]
+	if len(plans) == 1 {
+		var rows []pagination.WalkRow[followUpKey]
+		rows, err = walkFollowUpsOf(ctx, q, sort, plans[0], a, int32(budget)) //nolint:gosec // G115: at most 1,000
+		rowsOf = [][]pagination.WalkRow[followUpKey]{rows}
+	} else {
+		rowsOf, err = walkFollowUpsBatch(ctx, q, sort, plans, a, int32(budget)) //nolint:gosec // G115: at most 1,000
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("crm reminder repo: list follow-ups: %w", err)
 	}
 	outcomes := make([]pagination.WalkOutcome[followUpKey], 0, len(plans))
-	for _, p := range plans {
-		rows, err := walkFollowUpsOf(ctx, q, sort, p, a, int32(share)) //nolint:gosec // G115: at most 1,000
-		if err != nil {
-			return nil, nil, fmt.Errorf("crm reminder repo: list follow-ups: %w", err)
-		}
-		found, end := pagination.ResolveWalk(rows, limit, share)
+	for _, rows := range rowsOf {
+		found, end := pagination.ResolveWalk(rows, limit, budget)
 		outcomes = append(outcomes, pagination.WalkOutcome[followUpKey]{Keys: found, Stop: end})
 	}
-	order := followUpKeyOrder(sort.Desc())
 	if len(plans) == 1 {
 		return outcomes[0].Keys, outcomes[0].Stop, nil
 	}
 	// a reminder assigned to the member and held for them is read by both arms: merge two pages' worth, then count it once
+	order := followUpKeyOrder(sort.Desc())
 	merged, horizon := pagination.MergeWalks(outcomes, order, 2*limit)
 	merged = slices.CompactFunc(merged, func(x, y followUpKey) bool { return x.id == y.id })
 	merged = merged[:min(len(merged), limit)]
@@ -349,13 +402,18 @@ func keepLeadsInScope(ctx context.Context, q *db.Queries, tid pgtype.UUID, scope
 	return slices.DeleteFunc(slices.Clone(rows), func(r db.CrmReminder) bool { return !visible[r.LeadID] }), nil
 }
 
-// walkFollowUpsOf runs one plan's walk of the sort and answers its rows as keys.
-func walkFollowUpsOf(ctx context.Context, q *db.Queries, sort listquery.Sort, p walkPlan, a followUpWalkArgs, budget int32) ([]pagination.WalkRow[followUpKey], error) {
-	params := db.WalkFollowUpsByDueAscParams{
+// walkParams is the arguments of one plan's walk with budget steps to spend.
+func walkParams(p walkPlan, a followUpWalkArgs, budget int32) db.WalkFollowUpsByDueAscParams {
+	return db.WalkFollowUpsByDueAscParams{
 		ScanBudget: budget, CursorTime: a.cursorTime, CursorID: a.cursorID, Walk: p.walk, Types: a.types, Owners: a.owners, Mine: a.mine, SeekLeads: a.seekLeads,
 		Scoped: a.scoped, TenantID: a.tenant, ScopeMembers: a.scopeMembers, ScopePool: a.scopePool, WalkMember: p.member, WalkLead: p.lead,
 		DueFrom: a.dueFrom, DueTo: a.dueTo, HasResidual: a.hasResidual(p), PageSize: a.pageSize,
 	}
+}
+
+// walkFollowUpsOf runs one plan's walk of the sort and answers its rows as keys.
+func walkFollowUpsOf(ctx context.Context, q *db.Queries, sort listquery.Sort, p walkPlan, a followUpWalkArgs, budget int32) ([]pagination.WalkRow[followUpKey], error) {
+	params := walkParams(p, a, budget)
 	var rows []db.WalkFollowUpsByDueAscRow
 	var err error
 	switch sort.String() {
@@ -379,6 +437,49 @@ func walkFollowUpsOf(ctx context.Context, q *db.Queries, sort listquery.Sort, p 
 		out[i] = pagination.WalkRow[followUpKey]{Key: followUpKey{due: x.DueAt.Time, id: uuidStringOrEmpty(x.ID)}, Matched: x.Matched, IsLast: x.IsLast, Scanned: x.Scanned, N: x.N}
 	}
 	return out, nil
+}
+
+// walkFollowUpsBatch sends the sort's walk of every plan in one pgx batch (one round trip, one connection: the snapshot's) and answers each plan's rows as
+// keys. The statements of a batch run in order and the first error is the batch's.
+func walkFollowUpsBatch(ctx context.Context, q *db.Queries, sort listquery.Sort, plans []walkPlan, a followUpWalkArgs, budget int32) ([][]pagination.WalkRow[followUpKey], error) {
+	out := make([][]pagination.WalkRow[followUpKey], len(plans))
+	var firstErr error
+	keep := func(err error) {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	switch sort.String() {
+	case "due:asc":
+		args := make([]db.WalkFollowUpsByDueAscBatchParams, len(plans))
+		for i, p := range plans {
+			args[i] = db.WalkFollowUpsByDueAscBatchParams(walkParams(p, a, budget))
+		}
+		b := q.WalkFollowUpsByDueAscBatch(ctx, args)
+		defer func() { _ = b.Close() }() // the callback has reported every statement's error
+		b.Query(func(i int, rows []db.WalkFollowUpsByDueAscBatchRow, err error) {
+			keep(err)
+			for _, x := range rows {
+				out[i] = append(out[i], pagination.WalkRow[followUpKey]{Key: followUpKey{due: x.DueAt.Time, id: uuidStringOrEmpty(x.ID)}, Matched: x.Matched, IsLast: x.IsLast, Scanned: x.Scanned, N: x.N})
+			}
+		})
+	case "due:desc":
+		args := make([]db.WalkFollowUpsByDueDescBatchParams, len(plans))
+		for i, p := range plans {
+			args[i] = db.WalkFollowUpsByDueDescBatchParams(walkParams(p, a, budget))
+		}
+		b := q.WalkFollowUpsByDueDescBatch(ctx, args)
+		defer func() { _ = b.Close() }() // the callback has reported every statement's error
+		b.Query(func(i int, rows []db.WalkFollowUpsByDueDescBatchRow, err error) {
+			keep(err)
+			for _, x := range rows {
+				out[i] = append(out[i], pagination.WalkRow[followUpKey]{Key: followUpKey{due: x.DueAt.Time, id: uuidStringOrEmpty(x.ID)}, Matched: x.Matched, IsLast: x.IsLast, Scanned: x.Scanned, N: x.N})
+			}
+		})
+	default:
+		return nil, fmt.Errorf("crm follow-ups: sort %q is not served", sort)
+	}
+	return out, firstErr
 }
 
 // followUpsByKeys reads the reminders of the keys a walk answered, in the keys' order.

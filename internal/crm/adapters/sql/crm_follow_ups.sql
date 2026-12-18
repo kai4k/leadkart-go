@@ -139,4 +139,128 @@ SELECT t.id, t.due_at, t.lead_id, t.assigned_to_membership_id, t.responsible_mem
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
+
+-- name: WalkFollowUpsByDueAscBatch :batchmany
+-- The follow-ups worklist (GET /crm/follow-ups), the pending reminders by due time, oldest first: a walk of the index the `walk` selector names, the due range in the seek; the types, owners, member's mine, searched leads and the caller's lead scope (as projected onto the reminder) are residuals.
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.due_at, x.lead_id, x.assigned_to_membership_id, x.responsible_membership_id, x.type, x.state, x.lead_owner_membership_id, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT sqlc.arg(cursor_time)::timestamptz AS due_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.*, COALESCE(((sqlc.arg(walk)::text <> 'lead' OR s.state = 'pending')
+            AND (sqlc.narg(types)::text[] IS NULL OR s.type = ANY(sqlc.narg(types)::text[]))
+            AND (sqlc.narg(owners)::uuid[] IS NULL OR s.assigned_to_membership_id = ANY(sqlc.narg(owners)::uuid[]))
+            AND (sqlc.narg(mine)::uuid IS NULL OR s.assigned_to_membership_id = sqlc.narg(mine)::uuid OR s.responsible_membership_id = sqlc.narg(mine)::uuid)
+            AND (sqlc.narg(seek_leads)::uuid[] IS NULL OR s.lead_id = ANY(sqlc.narg(seek_leads)::uuid[]))
+            AND (NOT sqlc.arg(scoped)::boolean OR s.lead_owner_membership_id = ANY(sqlc.arg(scope_members)::uuid[])
+                 OR (sqlc.arg(scope_pool)::boolean AND s.lead_owner_membership_id IS NULL))), false)::boolean AS matched
+             FROM (
+                 SELECT id, due_at, lead_id, assigned_to_membership_id, responsible_membership_id, type, state, lead_owner_membership_id
+                 FROM   crm.reminders
+                 WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
+             AND    (sqlc.arg(walk)::text = 'lead' OR state = 'pending')
+             AND    (sqlc.arg(walk)::text <> 'assignee' OR assigned_to_membership_id = sqlc.narg(walk_member)::uuid)
+             AND    (sqlc.arg(walk)::text <> 'held' OR responsible_membership_id = sqlc.narg(walk_member)::uuid)
+             AND    (sqlc.arg(walk)::text <> 'owner' OR lead_owner_membership_id = sqlc.narg(walk_member)::uuid)
+             AND    (sqlc.arg(walk)::text <> 'pool' OR lead_owner_membership_id IS NULL)
+             AND    (sqlc.arg(walk)::text <> 'lead' OR lead_id = sqlc.narg(walk_lead)::uuid)
+             AND    (sqlc.narg(due_from)::timestamptz IS NULL OR due_at >= sqlc.narg(due_from)::timestamptz)
+             AND    (sqlc.narg(due_to)::timestamptz IS NULL OR due_at < sqlc.narg(due_to)::timestamptz)
+                 AND    (due_at, id) > (c.due_at, c.id)
+                 ORDER  BY due_at ASC, id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.due_at, x.lead_id, x.assigned_to_membership_id, x.responsible_membership_id, x.type, x.state, x.lead_owner_membership_id, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.*, COALESCE(((sqlc.arg(walk)::text <> 'lead' OR s.state = 'pending')
+            AND (sqlc.narg(types)::text[] IS NULL OR s.type = ANY(sqlc.narg(types)::text[]))
+            AND (sqlc.narg(owners)::uuid[] IS NULL OR s.assigned_to_membership_id = ANY(sqlc.narg(owners)::uuid[]))
+            AND (sqlc.narg(mine)::uuid IS NULL OR s.assigned_to_membership_id = sqlc.narg(mine)::uuid OR s.responsible_membership_id = sqlc.narg(mine)::uuid)
+            AND (sqlc.narg(seek_leads)::uuid[] IS NULL OR s.lead_id = ANY(sqlc.narg(seek_leads)::uuid[]))
+            AND (NOT sqlc.arg(scoped)::boolean OR s.lead_owner_membership_id = ANY(sqlc.arg(scope_members)::uuid[])
+                 OR (sqlc.arg(scope_pool)::boolean AND s.lead_owner_membership_id IS NULL))), false)::boolean AS matched
+             FROM (
+                 SELECT id, due_at, lead_id, assigned_to_membership_id, responsible_membership_id, type, state, lead_owner_membership_id
+                 FROM   crm.reminders
+                 WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
+             AND    (sqlc.arg(walk)::text = 'lead' OR state = 'pending')
+             AND    (sqlc.arg(walk)::text <> 'assignee' OR assigned_to_membership_id = sqlc.narg(walk_member)::uuid)
+             AND    (sqlc.arg(walk)::text <> 'held' OR responsible_membership_id = sqlc.narg(walk_member)::uuid)
+             AND    (sqlc.arg(walk)::text <> 'owner' OR lead_owner_membership_id = sqlc.narg(walk_member)::uuid)
+             AND    (sqlc.arg(walk)::text <> 'pool' OR lead_owner_membership_id IS NULL)
+             AND    (sqlc.arg(walk)::text <> 'lead' OR lead_id = sqlc.narg(walk_lead)::uuid)
+             AND    (sqlc.narg(due_from)::timestamptz IS NULL OR due_at >= sqlc.narg(due_from)::timestamptz)
+             AND    (sqlc.narg(due_to)::timestamptz IS NULL OR due_at < sqlc.narg(due_to)::timestamptz)
+                 AND    (due_at, id) > (w.due_at, w.id)
+                 ORDER  BY due_at ASC, id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
+    AND    w.m < sqlc.arg(page_size)::int
+)
+SELECT t.id, t.due_at, t.lead_id, t.assigned_to_membership_id, t.responsible_membership_id, t.type, t.state, t.lead_owner_membership_id,
+       t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
+
+-- name: WalkFollowUpsByDueDescBatch :batchmany
+-- The follow-ups worklist by due time, latest first (see WalkFollowUpsByDueAsc).
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.due_at, x.lead_id, x.assigned_to_membership_id, x.responsible_membership_id, x.type, x.state, x.lead_owner_membership_id, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT sqlc.arg(cursor_time)::timestamptz AS due_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.*, COALESCE(((sqlc.arg(walk)::text <> 'lead' OR s.state = 'pending')
+            AND (sqlc.narg(types)::text[] IS NULL OR s.type = ANY(sqlc.narg(types)::text[]))
+            AND (sqlc.narg(owners)::uuid[] IS NULL OR s.assigned_to_membership_id = ANY(sqlc.narg(owners)::uuid[]))
+            AND (sqlc.narg(mine)::uuid IS NULL OR s.assigned_to_membership_id = sqlc.narg(mine)::uuid OR s.responsible_membership_id = sqlc.narg(mine)::uuid)
+            AND (sqlc.narg(seek_leads)::uuid[] IS NULL OR s.lead_id = ANY(sqlc.narg(seek_leads)::uuid[]))
+            AND (NOT sqlc.arg(scoped)::boolean OR s.lead_owner_membership_id = ANY(sqlc.arg(scope_members)::uuid[])
+                 OR (sqlc.arg(scope_pool)::boolean AND s.lead_owner_membership_id IS NULL))), false)::boolean AS matched
+             FROM (
+                 SELECT id, due_at, lead_id, assigned_to_membership_id, responsible_membership_id, type, state, lead_owner_membership_id
+                 FROM   crm.reminders
+                 WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
+             AND    (sqlc.arg(walk)::text = 'lead' OR state = 'pending')
+             AND    (sqlc.arg(walk)::text <> 'assignee' OR assigned_to_membership_id = sqlc.narg(walk_member)::uuid)
+             AND    (sqlc.arg(walk)::text <> 'held' OR responsible_membership_id = sqlc.narg(walk_member)::uuid)
+             AND    (sqlc.arg(walk)::text <> 'owner' OR lead_owner_membership_id = sqlc.narg(walk_member)::uuid)
+             AND    (sqlc.arg(walk)::text <> 'pool' OR lead_owner_membership_id IS NULL)
+             AND    (sqlc.arg(walk)::text <> 'lead' OR lead_id = sqlc.narg(walk_lead)::uuid)
+             AND    (sqlc.narg(due_from)::timestamptz IS NULL OR due_at >= sqlc.narg(due_from)::timestamptz)
+             AND    (sqlc.narg(due_to)::timestamptz IS NULL OR due_at < sqlc.narg(due_to)::timestamptz)
+                 AND    (due_at, id) < (c.due_at, c.id)
+                 ORDER  BY due_at DESC, id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.due_at, x.lead_id, x.assigned_to_membership_id, x.responsible_membership_id, x.type, x.state, x.lead_owner_membership_id, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.*, COALESCE(((sqlc.arg(walk)::text <> 'lead' OR s.state = 'pending')
+            AND (sqlc.narg(types)::text[] IS NULL OR s.type = ANY(sqlc.narg(types)::text[]))
+            AND (sqlc.narg(owners)::uuid[] IS NULL OR s.assigned_to_membership_id = ANY(sqlc.narg(owners)::uuid[]))
+            AND (sqlc.narg(mine)::uuid IS NULL OR s.assigned_to_membership_id = sqlc.narg(mine)::uuid OR s.responsible_membership_id = sqlc.narg(mine)::uuid)
+            AND (sqlc.narg(seek_leads)::uuid[] IS NULL OR s.lead_id = ANY(sqlc.narg(seek_leads)::uuid[]))
+            AND (NOT sqlc.arg(scoped)::boolean OR s.lead_owner_membership_id = ANY(sqlc.arg(scope_members)::uuid[])
+                 OR (sqlc.arg(scope_pool)::boolean AND s.lead_owner_membership_id IS NULL))), false)::boolean AS matched
+             FROM (
+                 SELECT id, due_at, lead_id, assigned_to_membership_id, responsible_membership_id, type, state, lead_owner_membership_id
+                 FROM   crm.reminders
+                 WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
+             AND    (sqlc.arg(walk)::text = 'lead' OR state = 'pending')
+             AND    (sqlc.arg(walk)::text <> 'assignee' OR assigned_to_membership_id = sqlc.narg(walk_member)::uuid)
+             AND    (sqlc.arg(walk)::text <> 'held' OR responsible_membership_id = sqlc.narg(walk_member)::uuid)
+             AND    (sqlc.arg(walk)::text <> 'owner' OR lead_owner_membership_id = sqlc.narg(walk_member)::uuid)
+             AND    (sqlc.arg(walk)::text <> 'pool' OR lead_owner_membership_id IS NULL)
+             AND    (sqlc.arg(walk)::text <> 'lead' OR lead_id = sqlc.narg(walk_lead)::uuid)
+             AND    (sqlc.narg(due_from)::timestamptz IS NULL OR due_at >= sqlc.narg(due_from)::timestamptz)
+             AND    (sqlc.narg(due_to)::timestamptz IS NULL OR due_at < sqlc.narg(due_to)::timestamptz)
+                 AND    (due_at, id) < (w.due_at, w.id)
+                 ORDER  BY due_at DESC, id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
+    AND    w.m < sqlc.arg(page_size)::int
+)
+SELECT t.id, t.due_at, t.lead_id, t.assigned_to_membership_id, t.responsible_membership_id, t.type, t.state, t.lead_owner_membership_id,
+       t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
 -- END generated

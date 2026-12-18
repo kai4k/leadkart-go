@@ -38,6 +38,7 @@ func TestRenderSteps_IsTheSameWalkWithAnotherTail(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"WalkFollowUpsByDueAsc", "WalkFollowUpsByDueDesc"} {
+		name := name
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			if !strings.Contains(prod, "-- name: "+name+" :many") || !strings.Contains(steps, "-- name: "+name+"Steps :many") {
@@ -46,10 +47,33 @@ func TestRenderSteps_IsTheSameWalkWithAnotherTail(t *testing.T) {
 		})
 	}
 	body := func(s string) string { head, _, _ := strings.Cut(s, "\n)\nSELECT"); return head }
-	prodWalks, stepWalks := strings.Split(prod, "-- name: ")[1:], strings.Split(steps, "-- name: ")[1:]
+	prodWalks, stepWalks := strings.Split(prod, "-- name: ")[1:3], strings.Split(steps, "-- name: ")[1:]
 	for i := range prodWalks {
 		if body(prodWalks[i]) != strings.Replace(body(stepWalks[i]), "Steps :many", " :many", 1) {
 			t.Errorf("walk %d of the steps rendering differs from the production one before its last SELECT", i+1)
+		}
+	}
+}
+
+// The batch twins (a read's walks sent in one round trip) are the shipped walks' text under another name and sqlc kind, nothing else.
+func TestRender_TheBatchWalksAreTheShippedWalksUnderAnotherName(t *testing.T) {
+	t.Parallel()
+	all, err := Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	walks := strings.Split(all, "-- name: ")[1:]
+	if len(walks) != 4 {
+		t.Fatalf("%d statements, want the two walks and their two batch twins", len(walks))
+	}
+	for i := range 2 {
+		one, batch := walks[i], walks[i+2]
+		name, _, _ := strings.Cut(one, " ")
+		if !strings.HasPrefix(batch, name+"Batch :batchmany\n") {
+			t.Errorf("walk %d: its twin does not start %q :batchmany", i+1, name+"Batch")
+		}
+		if _, rest, _ := strings.Cut(one, "\n"); strings.TrimSpace(rest) != strings.TrimSpace(strings.SplitN(batch, "\n", 2)[1]) {
+			t.Errorf("walk %d: the batch twin's text differs from the shipped walk's", i+1)
 		}
 	}
 }

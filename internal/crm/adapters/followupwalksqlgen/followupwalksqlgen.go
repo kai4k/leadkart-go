@@ -60,8 +60,19 @@ func walks() listsqlgen.WalkSet {
 	return listsqlgen.WalkSet{Table: "crm.reminders", Columns: columns, Statements: statements}
 }
 
-// Render answers the walk statements, as the SQL file holds them between its markers.
-func Render() (string, error) { return walks().Render(false) }
+// Render answers the two walk statements and their two batch twins (the same text, named with a Batch suffix, for the walks of one read sent in a single
+// round trip), as the SQL file holds them between its markers.
+func Render() (string, error) {
+	one, err := walks().Render(false)
+	if err != nil {
+		return "", err
+	}
+	batch, err := walks().RenderBatch()
+	if err != nil {
+		return "", err
+	}
+	return one + "\n" + batch, nil
+}
 
 // RenderSteps answers the same walks with every step as its row id and step number (see listsqlgen.WalkSet.Render).
 func RenderSteps() (string, error) { return walks().Render(true) }
