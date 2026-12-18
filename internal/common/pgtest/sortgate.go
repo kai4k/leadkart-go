@@ -61,18 +61,20 @@ type SortGateRow struct {
 	// MinRows, when above 0, is the rows the statement must return under the gate's seed: a shape that reads nothing proves nothing
 	// about its plan (a number outside the scope it names). A shape that is meant to match nothing leaves it 0.
 	MinRows int
-	// ScanBudget, when above 0, is the LIST SCAN BUDGET of the row's statement: the rows its scans may read in all, counted by the server (ReadsUnder: index entries and heap tuples, exact, from the transaction's own counters, once, measured by EXPLAIN (ANALYZE)
-	// on the row's seed as the rows each scan answered plus the ones its filter and index recheck removed, over its loops. It must be the row's own
-	// `scan_budget` argument (the bound is read from the statement's arguments, never copied), and the walk may read one row more (the look-ahead
-	// row that says the index goes on). A row states it with a seed where a residual filter matches nothing, so the walk spends the whole budget:
-	// a walk whose index serves one filter while the rest drop rows under its LIMIT reads the table and fails here.
+	// ScanBudget, when above 0, is the LIST SCAN BUDGET of the row's statement: the rows it may read in all, as the server counts them in the
+	// transaction that runs it once (ReadsUnder: the index entries returned and the tuples of a sequential scan, exact integers; a plan with a
+	// Gather is refused). It must be the row's own `scan_budget` argument (the bound is read from the statement's arguments, never copied), and
+	// the walk may read one row more (the look-ahead row that says the index goes on). A row states it with a seed where a residual filter
+	// matches nothing, so the walk spends the whole budget: a walk whose index serves one filter while the rest drop rows under its LIMIT
+	// reads past rows and fails here.
 	ScanBudget int
 	// ScanAtLeast, when above 0, is the rows the scans must read at least under ScanBudget: the proof that the seed spends the budget, not a table
 	// too small to reach it.
 	ScanAtLeast int
-	// DeadEntries is the index entries a seed left DEAD inside the walk (MVCC bloat of updated rows that no VACUUM has cleared): the server counts them
-	// as read though the walk's step counter, which counts live entries, cannot see them. A row states the exact number its seed made; the budget on
-	// live entries is judged by the statement itself (its own step count), and the server's count may exceed budget and look-ahead by this much and no more.
+	// DeadEntries is the index entries a seed left DEAD inside the walk (MVCC bloat of rows updated while an older snapshot pins their versions,
+	// that no VACUUM has cleared): the server counts them as read though the walk's step counter, which counts live entries, cannot see them.
+	// A row states the exact number its seed made; the budget on live entries is judged by the statement itself (its own step count), and the
+	// server's count may exceed the steps by this much and no more (see StepsColumn).
 	DeadEntries int
 	// StepsColumn names the output column in which the statement counts its own steps (the index entries a walk says it read, live ones). When
 	// set, the server's count must equal it plus the dead entries the seed left: steps <= reads <= steps + DeadEntries, so a seek that reads
@@ -241,7 +243,9 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 			})
 		}
 		if row.ScanBudget > 0 || row.ScanAtLeast > 0 {
-			for _, f := range ScanReadFindings(ReadsUnder(t, db, row.Tenant, mode, row.Statement, args, row.StepsColumn), row) {
+			reading := ReadsUnder(t, db, row.Tenant, mode, row.Statement, args, row.StepsColumn)
+			t.Logf("SortGate %s: read %d rows, %d steps, %d dead entries allowed", row.Name, reading.Reads, reading.Steps, row.DeadEntries)
+			for _, f := range ScanReadFindings(reading, row) {
 				t.Errorf("SortGate %s: %s", row.Name, f)
 			}
 		}

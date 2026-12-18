@@ -67,6 +67,9 @@ func ShippedStatement(t testing.TB, file, name string) Statement {
 	return Statement{}
 }
 
+// StatementOf numbers the placeholders of a sqlc statement given as text, as [ShippedStatement] does for one read from a file (a statement a test renders).
+func StatementOf(sql string) Statement { return numberPlaceholders(sql) }
+
 func numberPlaceholders(sql string) Statement {
 	sql = sqlcEmbed.ReplaceAllString(sql, "$1.*")
 	st := Statement{named: map[string]namedArg{}}
