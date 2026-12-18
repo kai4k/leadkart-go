@@ -165,8 +165,9 @@ func contactWalkGate(t *testing.T) int {
 
 	now := time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC)
 	day := func(m time.Month, d int) *time.Time { v := time.Date(2025, m, d, 0, 0, 0, 0, time.UTC); return &v }
-	from, to := day(1, 3), day(1, 6)         // three days of the handled contacts
-	wideFrom, wideTo := day(1, 1), day(3, 1) // all of them
+	from, to := day(1, 3), day(1, 6)                                                                           // three days of the handled contacts
+	wideFrom, wideTo := day(1, 1), day(3, 1)                                                                   // all of them
+	farFrom, farTo := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2030, 2, 1, 0, 0, 0, 0, time.UTC) // no contact is that new
 	oldest := listquery.Sort{Key: query.SortContactCreatedAt, Dir: listquery.Asc}
 	newest := listquery.Sort{Key: query.SortContactCreatedAt, Dir: listquery.Desc}
 	byCallback := listquery.Sort{Key: query.SortContactCallbackAt, Dir: listquery.Asc}
@@ -212,7 +213,10 @@ func contactWalkGate(t *testing.T) int {
 		{"callback queue and state_geo", one(byCallback), query.ContactFilter{StateGeo: "Maharashtra"}, false},
 		{"callback queue and city", one(byCallback), query.ContactFilter{City: "pune"}, false},
 		{"callback queue and callback_due", one(byCallback), query.ContactFilter{CallbackDue: true}, false},
-		{"callback queue and created range", one(byCallback), query.ContactFilter{From: wideFrom, To: wideTo}, true},
+		// owner ruling 2026-12-18 (logged): the seed's due contacts match this range, so the walk stops once a page of matches is found and
+		// reads what a page needs (51), under the budget; the row that spends the whole budget is the next one, whose range matches nothing
+		{"callback queue and created range", one(byCallback), query.ContactFilter{From: wideFrom, To: wideTo}, false},
+		{"callback queue and a created range that matches nothing", one(byCallback), query.ContactFilter{From: &farFrom, To: &farTo}, true},
 		{"callback queue and q name", one(byCallback), query.ContactFilter{QName: "zzz"}, true},
 		{"callback queue and state_geo and city that never meet", one(byCallback), query.ContactFilter{StateGeo: "Goa", City: "pune"}, true},
 		{"callback queue with every filter", one(byCallback), query.ContactFilter{States: []string{"busy"}, StateGeo: "Maharashtra", City: "pune", From: wideFrom, To: wideTo, QName: "zzz"}, true},
@@ -383,6 +387,20 @@ func TestContactListStatements_WalkTheirIndexOnATableNeverVacuumed(t *testing.T)
 	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
 	seedGateRows(t)
 	sharedPG.Analyze(t, "platform.unverified_contacts")
+	if n := contactWalkGate(t); n < 100 {
+		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
+	}
+}
+
+// The same gate on a table whose visibility map is stale with no dead tuple behind it: a third of the contacts were row-locked after the last
+// VACUUM (a lock clears the page's all-visible bit and writes no new version), so every index-only walk fetches the heap for them and the
+// budget, counted in the index entries the server read, is held on its own: the heap fetch is not an index row.
+func TestContactListStatements_WalkTheirIndexAfterRowLocksPastTheLastVacuum(t *testing.T) {
+	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
+	seedGateTable(t)
+	if _, err := ownerConn(t).Exec(t.Context(), `SELECT id FROM platform.unverified_contacts WHERE (hashtext(id::text) % 3) = 0 FOR UPDATE`); err != nil {
+		t.Fatalf("lock past the vacuum: %v", err)
+	}
 	if n := contactWalkGate(t); n < 100 {
 		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
 	}
