@@ -528,6 +528,9 @@ func (r *CrmLeadRepository) pageNamed(ctx context.Context, q *db.Queries, tenant
 // them, so the page merges the per-value pages instead (the work is the values times the page, never the matches). A stage beside
 // several cities stays a residual of each city's range.
 func filterUnits(f crmlead.ListFilter) []crmlead.ListFilter {
+	if len(f.Cities) > 0 {
+		f.Cities = crmlead.CityKeys(f.Cities) // one unit a city_key, whoever built the filter
+	}
 	owners := ownerUnits(f.Owner)
 	if len(owners) == 0 {
 		owners = []crmlead.OwnerFilter{f.Owner}
