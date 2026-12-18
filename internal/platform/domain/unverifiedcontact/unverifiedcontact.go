@@ -107,6 +107,7 @@ type UnverifiedContact struct {
 	busyCallbackEndAt   time.Time // window end
 	platformLeadID      string    // backfilled on Verified transition
 	dnc                 DoNotContact
+	uploadID            string // the bulk upload that created the contact; empty for one staff typed
 
 	createdAt              time.Time
 	createdByMembershipID  MembershipID
@@ -121,6 +122,18 @@ type UnverifiedContact struct {
 // New constructs an UnverifiedContact in [StateNew] from a validated
 // form and the originating Lead Agent's membership.
 func New(id ID, form leadform.Form, createdBy MembershipID, now time.Time) (*UnverifiedContact, error) {
+	return newContact(id, form, createdBy, "", now)
+}
+
+// NewInUpload is [New] for a contact a bulk upload creates: it carries the upload's id.
+func NewInUpload(id ID, form leadform.Form, createdBy MembershipID, uploadID string, now time.Time) (*UnverifiedContact, error) {
+	if err := validateUUID("uploadID", uploadID); err != nil {
+		return nil, err
+	}
+	return newContact(id, form, createdBy, uploadID, now)
+}
+
+func newContact(id ID, form leadform.Form, createdBy MembershipID, uploadID string, now time.Time) (*UnverifiedContact, error) {
 	if err := validateUUID("id", id.String()); err != nil {
 		return nil, err
 	}
@@ -136,6 +149,7 @@ func New(id ID, form leadform.Form, createdBy MembershipID, now time.Time) (*Unv
 		state:                 StateNew,
 		createdAt:             now,
 		createdByMembershipID: createdBy,
+		uploadID:              uploadID,
 	}
 	c.recordEvent(CreatedEvent{
 		ContactID:             id,
@@ -177,6 +191,7 @@ type Snapshot struct {
 	RejectedAt             time.Time
 	RejectedByMembershipID MembershipID
 	DoNotContact           DoNotContact
+	UploadID               string
 }
 
 // UnmarshalFromDB rehydrates a contact without re-validating (trusted-storage path).
@@ -197,6 +212,7 @@ func UnmarshalFromDB(s Snapshot) *UnverifiedContact {
 		rejectedAt:             s.RejectedAt,
 		rejectedByMembershipID: s.RejectedByMembershipID,
 		dnc:                    s.DoNotContact,
+		uploadID:               s.UploadID,
 	}
 }
 
@@ -225,6 +241,9 @@ func (c *UnverifiedContact) BusyCallbackEndAt() time.Time { return c.busyCallbac
 
 // PlatformLeadID returns the projected PlatformLead ID; empty unless [StateVerified].
 func (c *UnverifiedContact) PlatformLeadID() string { return c.platformLeadID }
+
+// UploadID returns the id of the bulk upload that created the contact; empty for one staff typed.
+func (c *UnverifiedContact) UploadID() string { return c.uploadID }
 
 // CreatedAt returns the row creation timestamp.
 func (c *UnverifiedContact) CreatedAt() time.Time { return c.createdAt }

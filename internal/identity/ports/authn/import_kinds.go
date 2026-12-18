@@ -26,6 +26,8 @@ func ImportPermission(kind bulkimport.Kind) (string, bool) {
 		return p.Crm.Leads.Import, true
 	case bulkimport.KindCustomerAccounts, bulkimport.KindOpeningReceivables:
 		return p.Orders.Customers.Import, true
+	case bulkimport.KindPlatformContacts:
+		return p.PlatformUnverifiedContacts.Manage, true
 	}
 	return "", false
 }

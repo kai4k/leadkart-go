@@ -4090,6 +4090,122 @@ paths:
   # Verification pipeline + marketplace + lead accounts.
   # ============================================================================
 
+  /api/v1/platform/unverified-contacts/bulk:
+    post:
+      tags: [Platform]
+      summary: Upload contacts in chunks (dry run, then an all-or-nothing commit)
+      description: |
+        Staff (`platform.unverified_contacts.manage`, platform token only) upload a sheet of prospects as `New` contacts, in
+        chunks of 1 to 500 rows, as every bulk import (dry run first, then a commit; a commit chunk is all or nothing, 422
+        `import_chunk_refused` with the per-row `results`). Each row is judged by the rules of one raw contact (the lead form):
+        a refused field is `required`, `too_long` or `invalid`; `mobile_e164` is also `duplicate_in_import`, `contact_duplicate`
+        (a live contact or a lead holds it) or `do_not_contact`; a rule that names no field is `row: [invalid_lead_form]`.
+        Contacts arrive unverified. A commit needs `X-Command-Id` (400 `command_id_required`); the same id replays the answer.
+        One upload is the import: its chunks share `import_id` and are listed as one upload (`GET /platform/contact-uploads`).
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkImportContactsRequest' }
+      responses:
+        '200':
+          description: The verdict of every row, in row order
+          headers:
+            X-Idempotent-Replay:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkImportAnswer' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { description: "`import_chunk_too_large`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`import_chunk_refused`: a commit with a failing row; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/platform/contact-uploads:
+    get:
+      tags: [Platform]
+      x-list-key: platform.contact_uploads
+      summary: List the bulk contact uploads, newest first
+      description: |
+        Requires `platform.unverified_contacts.manage` on a platform token. One line per upload with its derived `state`
+        (`open`: no approval; `approving`: approved, contacts still queued for the worker; `approved`) and its contacts by
+        state. LIST SCAN BUDGET: one request reads one page by keyset; the cursor is opaque and belongs to its sort.
+      parameters:
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['uploaded_at:desc', 'uploaded_at:asc']
+            default: 'uploaded_at:desc'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListContactUploadsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/platform/contact-uploads/{id}:
+    get:
+      tags: [Platform]
+      summary: Read one bulk contact upload
+      parameters:
+        - $ref: '#/components/parameters/PathID'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactUploadDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/platform/contact-uploads/{id}/approvals:
+    post:
+      tags: [Platform]
+      summary: Approve an upload; the worker verifies its open contacts
+      description: |
+        One approval per upload (409 `already_approved` after). The body names the `tier`, optional `sale_limit` and
+        `price_override_paisa` (as verify) and a required `reason`. Answers 200 with the upload (`state` `approving` until the
+        worker has verified every open contact, which publishes their leads). Contacts verified this way carry
+        `verified_via=batch` and no consent answer. A rejected field is 422 `validation_failed`. The same `X-Command-Id`
+        replays the first answer.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/PathID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApproveUploadRequest' }
+      responses:
+        '200':
+          description: The upload as GET reads it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactUploadDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`already_approved`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /api/v1/platform/unverified-contacts:
     post:
       parameters:
@@ -13945,13 +14061,13 @@ components:
 
     ImportKind:
       type: string
-      enum: [suppliers, products, batches, users, customers, leads, lead_follow_ups, customer_accounts, opening_receivables, opening_payables]
-      description: "What an import creates: the closed list of bulk import kinds (`bulkimport.Kinds()`). One (sheet, kind) is one import: a Customers sheet makes a `customers` and a `customer_accounts` import, an Open bills sheet up to an `opening_receivables` and an `opening_payables` one."
+      enum: [suppliers, products, batches, users, customers, leads, lead_follow_ups, customer_accounts, opening_receivables, opening_payables, platform_contacts]
+      description: "What an import creates: the closed list of bulk import kinds (`bulkimport.Kinds()`). One (sheet, kind) is one import: a Customers sheet makes a `customers` and a `customer_accounts` import, an Open bills sheet up to an `opening_receivables` and an `opening_payables` one. `platform_contacts` is the staff console's upload of raw contacts (platform-owned: its log is `GET /platform/contact-uploads`, not the import log)."
 
     ImportRowKind:
       type: string
       enum: [suppliers, products, batches, customers, leads, lead_follow_ups, customer_accounts, opening_receivables, opening_payables]
-      description: "The import kinds that land row by row (`bulkimport` `Kind.LandsPerRow`): every `ImportKind` but `users`. A row of one of them that cannot land waits in the Import inbox; the inbox rows, their children, the inbox `kind` filter and data completeness `to_fix` name these."
+      description: "The import kinds that land row by row (`bulkimport` `Kind.LandsPerRow`): every `ImportKind` but `users` and `platform_contacts`. A row of one of them that cannot land waits in the Import inbox; the inbox rows, their children, the inbox `kind` filter and data completeness `to_fix` name these."
 
     ImportStatus:
       type: string
@@ -15038,6 +15154,97 @@ components:
         assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys the run takes as landed; at most 1,500 in all." }
         assume_taken: { $ref: '#/components/schemas/BulkAssumeTaken' }
         rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/CustomerImportRow' } }
+
+    BulkImportContactsRequest:
+      type: object
+      additionalProperties: false
+      required: [dry_run, file_name, last_chunk, rows]
+      properties:
+        dry_run: { type: boolean }
+        import_id: { type: string, format: uuid, description: "Minted on the first dry run (sent without one) and sent on every later chunk; a commit must send it." }
+        file_name: { type: string, minLength: 1, maxLength: 255 }
+        last_chunk: { type: boolean }
+        rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/ContactImportRow' } }
+
+    ContactImportRow:
+      type: object
+      additionalProperties: false
+      required: [contact_name, mobile_e164, pincode, city, district, state, has_drug_licence, has_gst, has_pan, business_type, medicine_system, product_ranges, dosage_forms, order_value, buy_timeline]
+      properties:
+        contact_name: { type: string }
+        mobile_e164: { type: string }
+        email: { type: string }
+        pincode: { type: string }
+        city: { type: string }
+        district: { type: string }
+        state: { type: string }
+        street: { type: string }
+        has_drug_licence: { type: boolean }
+        has_gst: { type: boolean }
+        gst_number: { type: string }
+        has_pan: { type: boolean }
+        pan_number: { type: string }
+        business_type: { type: string }
+        medicine_system: { type: string }
+        product_ranges: { type: array, items: { type: string } }
+        dosage_forms: { type: array, items: { type: string } }
+        order_value: { type: string }
+        buy_timeline: { type: string }
+
+    ContactUploadStateCountsDto:
+      type: object
+      required: [new, in_call, busy, verified, rejected]
+      properties:
+        new: { type: integer }
+        in_call: { type: integer }
+        busy: { type: integer }
+        verified: { type: integer }
+        rejected: { type: integer }
+
+    ContactUploadApprovalDto:
+      type: object
+      required: [tier, sale_limit, price_override_paisa, reason, by, at, approved_count]
+      properties:
+        tier: { type: string }
+        sale_limit: { type: integer, nullable: true }
+        price_override_paisa: { type: integer, format: int64, nullable: true }
+        reason: { type: string }
+        by: { type: string, format: uuid }
+        at: { type: string, format: date-time }
+        approved_count: { type: integer, description: "The upload's contacts verified so far." }
+
+    ContactUploadDto:
+      type: object
+      required: [id, file_name, rows, created, uploaded_by_membership_id, uploaded_at, state, state_counts, approval]
+      properties:
+        id: { type: string, format: uuid }
+        file_name: { type: string }
+        rows: { type: integer }
+        created: { type: integer }
+        uploaded_by_membership_id: { type: string, format: uuid }
+        uploaded_at: { type: string, format: date-time }
+        state: { type: string, enum: [open, approving, approved] }
+        state_counts: { $ref: '#/components/schemas/ContactUploadStateCountsDto' }
+        approval: { allOf: [{ $ref: '#/components/schemas/ContactUploadApprovalDto' }], nullable: true }
+
+    ListContactUploadsResponse:
+      type: object
+      required: [items, has_more, sort]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ContactUploadDto' } }
+        has_more: { type: boolean }
+        next_cursor: { type: string }
+        sort: { type: string }
+
+    ApproveUploadRequest:
+      type: object
+      additionalProperties: false
+      required: [tier, reason]
+      properties:
+        tier: { type: string }
+        sale_limit: { type: integer, minimum: 1, maximum: 50 }
+        price_override_paisa: { type: integer, format: int64, minimum: 0, maximum: 10000000 }
+        reason: { type: string }
 
     LeadImportRow:
       type: object

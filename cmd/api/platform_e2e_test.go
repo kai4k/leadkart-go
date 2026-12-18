@@ -98,6 +98,7 @@ func newPlatformE2E(t *testing.T) platformE2E {
 	reader := platformadapters.NewUnverifiedContactReader(pool, tx)
 	browse := platformadapters.NewBrowseReader(pool, tx)
 	outboxEnq := platformadapters.NewOutboxEnqueuer()
+	uploads := platformadapters.NewContactUploadRepository(pool, tx)
 
 	platformApp := platformapp.Application{
 		Commands: platformapp.Commands{
@@ -113,6 +114,8 @@ func newPlatformE2E(t *testing.T) platformE2E {
 			ConfirmPurchase:         platformcommand.NewConfirmPurchaseHandler(tx, leads, outboxEnq, now),
 			FailPurchase:            platformcommand.NewFailPurchaseHandler(leads, now),
 			SetEntitlement:          platformcommand.NewSetEntitlementHandler(accounts, bridges.NewLeadAccountCompany(tx), now),
+			ImportContacts:          platformcommand.NewImportContactsHandler(tx, contacts, uploads, platformadapters.NewMobileRegistry(pool), now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
+			ApproveUpload:           platformcommand.NewApproveUploadHandler(tx, uploads, outboxEnq, now),
 		},
 		Queries: platformapp.Queries{
 			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(reader, now),
@@ -126,12 +129,14 @@ func newPlatformE2E(t *testing.T) platformE2E {
 			GetPurchase:            platformquery.NewGetPurchaseHandler(platformadapters.NewPurchaseReader(pool, tx), now),
 			ListPurchases:          platformquery.NewListPurchasesHandler(platformadapters.NewPurchaseReader(pool, tx), now),
 			ListWalletEntries:      platformquery.NewListWalletEntriesHandler(platformadapters.NewWalletEntryReader(pool, tx)),
+			ListUploads:            platformquery.NewListUploadsHandler(platformadapters.NewContactUploadReader(pool, tx)),
+			GetUpload:              platformquery.NewGetUploadHandler(platformadapters.NewContactUploadReader(pool, tx)),
 		},
 	}
 
 	// the replay of X-Command-Id is the public chain's (idempotency middleware): the marketplace e2e tests exercise it
 	idem := idempotency.Middleware(idempotency.NewPostgresStore(pool), time.Now, 0, authn.IdempotencyCallerKeyer(wiring.Issuer), silentLogger())
-	srv := httptest.NewServer(idem(newServer(silentLogger(), wiring.App, platformApp, inventoryapp.Application{}, crmapp.Application{}, tasksapp.Application{}, dispatchapp.Application{}, ordersapp.Application{}, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator)))
+	srv := httptest.NewServer(idem(newServer(silentLogger(), wiring.App, platformApp, inventoryapp.Application{}, crmapp.Application{}, tasksapp.Application{}, dispatchapp.Application{}, ordersapp.Application{}, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator, withBulkImports(wiring.BulkImport))))
 	t.Cleanup(srv.Close)
 
 	return platformE2E{

@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/contactupload/contactuploadtest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/donotcontact/donotcontacttest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount/leadaccounttest"
@@ -309,4 +310,12 @@ type FakeDoNotContactRepository = donotcontacttest.FakeRepository
 // are one store of marks, as the adapter's contacts read the register under the number's lock.
 func NewFakeDoNotContactRepository(contacts *FakeUnverifiedContactRepository) *FakeDoNotContactRepository {
 	return contacts.Numbers
+}
+
+// FakeContactUploadRepository aliases the canonical [contactuploadtest.FakeRepository].
+type FakeContactUploadRepository = contactuploadtest.FakeRepository
+
+// NewFakeContactUploadRepository forwards to the canonical constructor.
+func NewFakeContactUploadRepository() *FakeContactUploadRepository {
+	return contactuploadtest.NewFakeRepository()
 }

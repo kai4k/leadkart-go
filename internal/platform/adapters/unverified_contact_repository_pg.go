@@ -127,6 +127,7 @@ func insertUnverifiedContactRow(ctx context.Context, q *db.Queries, c *unverifie
 		State:                  c.State().String(),
 		RejectionReason:        c.RejectionReason(),
 		RejectionReasonCode:    string(c.RejectionReasonCode()),
+		UploadID:               pgUUIDOptStr(c.UploadID()),
 		BusyCallbackAt:         pgconv.PgTimestamp(c.BusyCallbackAt()),
 		BusyCallbackEndAt:      pgconv.PgTimestamp(c.BusyCallbackEndAt()),
 		PlatformLeadID:         pgUUIDOptStr(c.PlatformLeadID()),
@@ -247,6 +248,7 @@ func rowToUnverifiedContact(row db.PlatformUnverifiedContact, mark unverifiedcon
 		VerifiedByMembershipID: unverifiedcontact.MembershipID(uuidStringIfValid(row.VerifiedByMembershipID)),
 		RejectedAt:             pgconv.TimeFromPg(row.RejectedAt),
 		RejectedByMembershipID: unverifiedcontact.MembershipID(uuidStringIfValid(row.RejectedByMembershipID)),
+		UploadID:               uuidStringIfValid(row.UploadID),
 		DoNotContact:           mark,
 	}), nil
 }

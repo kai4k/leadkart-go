@@ -18,6 +18,7 @@ import (
 	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
 	inventoryports "github.com/leadkart/leadkart-go/internal/inventory/ports"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
+	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -160,5 +161,5 @@ func perSecond(l config.RouteLimit) httpmw.LimiterConfig {
 // listed, so a new kind's route joins its own module's BulkRoutes and AddBulkRoutes (its ports), never
 // this list or a table in common; TestBulkRoutes_AreExactlyTheRoutesTheModulesServe holds the two equal.
 func bulkRoutes() []bulkimporthttp.Route {
-	return slices.Concat(identityports.BulkRoutes(), purchaseports.BulkRoutes(), inventoryports.BulkRoutes(), ordersports.BulkRoutes(), crmports.BulkRoutes())
+	return slices.Concat(identityports.BulkRoutes(), purchaseports.BulkRoutes(), inventoryports.BulkRoutes(), ordersports.BulkRoutes(), crmports.BulkRoutes(), platformports.BulkRoutes())
 }

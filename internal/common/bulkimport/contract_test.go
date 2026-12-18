@@ -8,13 +8,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 )
 
-// The closed list is the workbook kinds plus users (design 2026-12-12 §4.3): customers,
+// The closed list is the workbook kinds plus users and the platform's contact upload (design 2026-12-12 §4.3): customers,
 // opening_receivables and opening_payables are kinds of their own; leads (no route) and opening_bills
 // (split by party kind) are not kinds.
 func TestKinds_ClosedListHasTheWorkbookKinds(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, []bulkimport.Kind{
-		"suppliers", "products", "batches", "users", "customers", "leads", "lead_follow_ups", "customer_accounts", "opening_receivables", "opening_payables",
+		"suppliers", "products", "batches", "users", "customers", "leads", "lead_follow_ups", "customer_accounts", "opening_receivables", "opening_payables", "platform_contacts",
 	}, bulkimport.Kinds())
 	for _, k := range bulkimport.Kinds() {
 		got, ok := bulkimport.ParseKind(string(k))

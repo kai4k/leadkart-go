@@ -329,3 +329,21 @@ func TestMarkRejected_ReasonCodeClosedSet(t *testing.T) {
 		}
 	}
 }
+
+func TestNewInUpload_CarriesTheUpload(t *testing.T) {
+	t.Parallel()
+	const upload = "01900000-0000-7000-8000-0000000000aa"
+	c, err := unverifiedcontact.NewInUpload("01900000-0000-7000-8000-0000000000bb", sampleForm(t), agentID, upload, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.UploadID() != upload || c.State() != unverifiedcontact.StateNew {
+		t.Errorf("upload %q state %q, want %q new", c.UploadID(), c.State(), upload)
+	}
+	if got := len(c.PullEvents()); got != 1 {
+		t.Errorf("events = %d, want the one created event", got)
+	}
+	if _, err := unverifiedcontact.NewInUpload("01900000-0000-7000-8000-0000000000bb", sampleForm(t), agentID, "not-a-uuid", now); !errors.Is(err, unverifiedcontact.ErrInvalid) {
+		t.Errorf("a bad upload id = %v, want ErrInvalid", err)
+	}
+}

@@ -1,0 +1,60 @@
+package query_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/platform/app/query"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/contactupload"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+)
+
+type fakeUploadReader struct{ rows []query.UploadRecord }
+
+func (f fakeUploadReader) GetUpload(_ context.Context, id contactupload.ID) (query.UploadRecord, error) {
+	for _, r := range f.rows {
+		if r.Upload.ID == id {
+			return r, nil
+		}
+	}
+	return query.UploadRecord{}, contactupload.ErrNotFound
+}
+
+func (f fakeUploadReader) ListUploads(_ context.Context, _ listquery.Sort, _ pagination.Cursor, limit int) ([]query.UploadRecord, error) {
+	return f.rows[:min(limit, len(f.rows))], nil
+}
+
+func upload(id string, approved bool, pending int, counts map[string]int) query.UploadRecord {
+	s := contactupload.Snapshot{ID: contactupload.ID(id), FileName: id + ".xlsx", UploadedAt: time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC), Rows: 3, Created: 3}
+	if approved {
+		s.Approval = &contactupload.Approval{Tier: platformlead.TierStandard, Reason: "ok"}
+	}
+	return query.UploadRecord{Upload: s, StateCounts: counts, Pending: pending}
+}
+
+func TestContactUpload_StateDerived(t *testing.T) {
+	t.Parallel()
+	h := query.NewGetUploadHandler(fakeUploadReader{rows: []query.UploadRecord{
+		upload("open", false, 3, map[string]int{"new": 3}),
+		upload("approving", true, 2, map[string]int{"new": 2, "verified": 1}),
+		upload("approved", true, 0, map[string]int{"verified": 2, "rejected": 1}),
+		// an approved upload whose only open contact is marked do-not-contact has nothing left to verify
+		upload("marked", true, 0, map[string]int{"new": 1, "verified": 2}),
+	}})
+	for id, want := range map[string]string{"open": "open", "approving": "approving", "approved": "approved", "marked": "approved"} {
+		v, err := h.Handle(t.Context(), contactupload.ID(id))
+		require.NoError(t, err)
+		require.Equal(t, want, v.State, id)
+	}
+	v, _ := h.Handle(t.Context(), "approved")
+	require.Equal(t, 2, v.Approval.ApprovedCount, "approved_count is read from the verified contacts")
+	require.Equal(t, query.UploadStateCounts{Verified: 2, Rejected: 1}, v.StateCounts)
+
+	_, err := h.Handle(t.Context(), "missing")
+	require.ErrorIs(t, err, query.ErrUploadNotFound)
+}

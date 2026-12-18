@@ -1534,6 +1534,22 @@ type OrdersWriteOff struct {
 	IssuedAt              pgtype.Timestamptz
 }
 
+// A bulk upload of raw contacts: the import log (file, who, when, rows) and its one approval. Platform-only. Never deleted (ADR 0071).
+type PlatformContactUpload struct {
+	ID                         pgtype.UUID
+	FileName                   string
+	RowCount                   int32
+	CreatedCount               int32
+	UploadedByMembershipID     pgtype.UUID
+	UploadedAt                 pgtype.Timestamptz
+	ApprovalTier               *string
+	ApprovalSaleLimit          *int32
+	ApprovalPriceOverridePaisa *int64
+	ApprovalReason             *string
+	ApprovedByMembershipID     pgtype.UUID
+	ApprovedAt                 pgtype.Timestamptz
+}
+
 // The do-not-contact register: one row per phone number that was ever marked, the only holder of the mark. Platform-only. Never deleted (ADR 0071): a lift sets marked to false and moves the version.
 type PlatformDoNotContactNumber struct {
 	MobileE164 string
@@ -1696,6 +1712,7 @@ type PlatformUnverifiedContact struct {
 	ContactNameKey         *string
 	CityKey                *string
 	RejectionReasonCode    string
+	UploadID               pgtype.UUID
 }
 
 // Append-only call log. Each row immutable post-insert. Callback window populated when outcome=busy (auto-creates a Reminder downstream in Phase 2.2).

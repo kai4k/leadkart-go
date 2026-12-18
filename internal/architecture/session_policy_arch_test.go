@@ -143,6 +143,7 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	ordersports.AddBulkRoutes(mux, log, orders, openBulkBudget{}, verifier, validator)
 	purchaseports.AddBulkRoutes(mux, log, purchase, openBulkBudget{}, verifier, validator)
 	crmports.AddBulkRoutes(mux, log, crm, openBulkBudget{}, verifier, validator)
+	platformports.AddUploadRoutes(mux, log, platformapp.Application{}, openBulkBudget{}, verifier, validator)
 	return mux
 }
 

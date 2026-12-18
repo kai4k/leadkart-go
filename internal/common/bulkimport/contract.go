@@ -51,11 +51,14 @@ const (
 	KindCustomerAccounts   Kind = "customer_accounts"
 	KindOpeningReceivables Kind = "opening_receivables"
 	KindOpeningPayables    Kind = "opening_payables"
+	// KindPlatformContacts is the staff console's bulk upload of raw contacts (marketplace D15). It is platform-owned: its log is the
+	// platform.contact_uploads table, so it sends no chunk event to the imports module.
+	KindPlatformContacts Kind = "platform_contacts"
 )
 
 var kinds = []Kind{
 	KindSuppliers, KindProducts, KindBatches, KindUsers, KindCustomers, KindLeads, KindLeadFollowUps, KindCustomerAccounts,
-	KindOpeningReceivables, KindOpeningPayables,
+	KindOpeningReceivables, KindOpeningPayables, KindPlatformContacts,
 }
 
 // Kinds is the closed list of kinds, a fresh copy on each call.

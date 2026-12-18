@@ -41,6 +41,8 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 	newCallID := func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }
 	newLeadID := func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }
 	newPurchaseID := func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }
+	uploads := platformadapters.NewContactUploadRepository(pool, tx)
+	uploadReader := platformadapters.NewContactUploadReader(pool, tx)
 	purchases := platformadapters.NewPurchaseReader(pool, tx)
 	browse := platformadapters.NewBrowseReader(pool, tx)
 
@@ -58,6 +60,8 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 			ConfirmPurchase:         platformcommand.NewConfirmPurchaseHandler(tx, leads, outboxEnq, now),
 			FailPurchase:            platformcommand.NewFailPurchaseHandler(leads, now),
 			SetEntitlement:          platformcommand.NewSetEntitlementHandler(accounts, bridges.NewLeadAccountCompany(tx), now),
+			ImportContacts:          platformcommand.NewImportContactsHandler(tx, contacts, uploads, mobiles, now, newContactID),
+			ApproveUpload:           platformcommand.NewApproveUploadHandler(tx, uploads, outboxEnq, now),
 		},
 		Queries: platformapp.Queries{
 			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(contactReader, now),
@@ -71,6 +75,8 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 			GetPurchase:            platformquery.NewGetPurchaseHandler(purchases, now),
 			ListPurchases:          platformquery.NewListPurchasesHandler(purchases, now),
 			ListWalletEntries:      platformquery.NewListWalletEntriesHandler(platformadapters.NewWalletEntryReader(pool, tx)),
+			ListUploads:            platformquery.NewListUploadsHandler(uploadReader),
+			GetUpload:              platformquery.NewGetUploadHandler(uploadReader),
 		},
 	}
 }

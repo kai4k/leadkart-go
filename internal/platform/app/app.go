@@ -33,6 +33,8 @@ type Commands struct {
 	ConfirmPurchase         command.ConfirmPurchaseHandler
 	FailPurchase            command.FailPurchaseHandler
 	SetEntitlement          command.SetEntitlementHandler
+	ImportContacts          command.ImportContactsHandler
+	ApproveUpload           command.ApproveUploadHandler
 }
 
 // Queries aggregates the Platform read-side query handlers.
@@ -48,4 +50,6 @@ type Queries struct {
 	GetPurchase            query.GetPurchaseHandler
 	ListPurchases          query.ListPurchasesHandler
 	ListWalletEntries      query.ListWalletEntriesHandler
+	ListUploads            query.ListUploadsHandler
+	GetUpload              query.GetUploadHandler
 }

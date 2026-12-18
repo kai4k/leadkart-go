@@ -10,7 +10,7 @@ INSERT INTO platform.unverified_contacts (
     order_value, buy_timeline,
     created_at, created_by_membership_id,
     verified_at, verified_by_membership_id,
-    rejected_at, rejected_by_membership_id
+    rejected_at, rejected_by_membership_id, upload_id
 ) VALUES (
     $1, $2, $3, $32,
     $4, $5, $6,
@@ -20,7 +20,7 @@ INSERT INTO platform.unverified_contacts (
     $24, $25,
     $26, $27,
     $28, $29,
-    $30, $31
+    $30, $31, $33
 );
 
 -- name: UpdateUnverifiedContact :exec
@@ -51,7 +51,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       contact_name_key, city_key, rejection_reason_code
+       contact_name_key, city_key, rejection_reason_code, upload_id
 FROM   platform.unverified_contacts
 WHERE  id = $1;
 
@@ -67,7 +67,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       contact_name_key, city_key, rejection_reason_code
+       contact_name_key, city_key, rejection_reason_code, upload_id
 FROM   platform.unverified_contacts
 WHERE  id = ANY(sqlc.arg(ids)::uuid[]);
 
@@ -147,7 +147,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       contact_name_key, city_key, rejection_reason_code
+       contact_name_key, city_key, rejection_reason_code, upload_id
 FROM   platform.unverified_contacts
 WHERE  id = $1
 FOR UPDATE;

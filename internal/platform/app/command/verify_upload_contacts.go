@@ -1,0 +1,154 @@
+package command
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/contactupload"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
+	"github.com/leadkart/leadkart-go/internal/platform/integrationevents"
+)
+
+// UploadContactLister is the read side of an approval, declared with its consumer: the ids, in id order after the cursor, of an
+// upload's contacts still in the queue (new, in call, busy) whose number is not marked do-not-contact.
+type UploadContactLister interface {
+	OpenContactIDs(ctx context.Context, upload contactupload.ID, after unverifiedcontact.ID, limit int) ([]unverifiedcontact.ID, error)
+}
+
+// VerifyUploadContactCommand verifies one contact of an approved upload with the approval's terms.
+type VerifyUploadContactCommand struct {
+	ContactID          unverifiedcontact.ID
+	UploadID           contactupload.ID
+	Tier               platformlead.Tier
+	SaleLimit          *int
+	PriceOverridePaisa *int64
+	ApprovedBy         unverifiedcontact.MembershipID
+}
+
+// VerifyUploadContactHandler verifies one contact of an approved upload (marketplace D15): ONE aggregate, the contact, in its own
+// transaction (design call 27). It stores the lead's id on the contact and enqueues platform.contact_verified.v1 with
+// verified_via = batch and no consent (the contact was never called), so the lead is written by the same subscriber a call-verified
+// contact's is. A contact that is not the upload's, that left the queue (verified or rejected) or whose number is marked do-not-contact
+// is skipped: nothing is written or sent, which makes the approval's event safe to deliver again.
+type VerifyUploadContactHandler struct {
+	uow       pg.UnitOfWork
+	contacts  unverifiedcontact.Repository
+	tiers     TierReader
+	outboxEnq OutboxEnqueuer
+	now       func() time.Time
+	newLeadID func() platformlead.ID
+}
+
+// NewVerifyUploadContactHandler wires the handler; every dependency is required.
+func NewVerifyUploadContactHandler(
+	uow pg.UnitOfWork, contacts unverifiedcontact.Repository, tiers TierReader, outboxEnq OutboxEnqueuer, now func() time.Time, newLeadID func() platformlead.ID,
+) VerifyUploadContactHandler {
+	if uow == nil || contacts == nil || tiers == nil || outboxEnq == nil || now == nil || newLeadID == nil {
+		panic("command: NewVerifyUploadContactHandler all dependencies required")
+	}
+	return VerifyUploadContactHandler{uow: uow, contacts: contacts, tiers: tiers, outboxEnq: outboxEnq, now: now, newLeadID: newLeadID}
+}
+
+// Handle verifies the contact, or skips it; it answers whether it verified.
+func (h VerifyUploadContactHandler) Handle(ctx context.Context, cmd VerifyUploadContactCommand) (bool, error) {
+	cfg, err := h.tiers.GetTier(ctx, cmd.Tier)
+	if err != nil {
+		return false, fmt.Errorf("resolve tier: %w", err)
+	}
+	saleLimit := cfg.DefaultSaleLimit
+	if cmd.SaleLimit != nil {
+		saleLimit = *cmd.SaleLimit
+	}
+	leadID := h.newLeadID()
+	now := h.now()
+	verified := false
+	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		var dncVersion int64
+		err := h.contacts.UpdateByID(ctx, cmd.ContactID, func(c *unverifiedcontact.UnverifiedContact) (bool, error) {
+			// Decided under the contact's lock, so a call or a mark that landed first is honoured.
+			if c.UploadID() != cmd.UploadID.String() || c.DoNotContact().On {
+				return false, nil
+			}
+			switch c.State() {
+			case unverifiedcontact.StateVerified, unverifiedcontact.StateRejected:
+				return false, nil
+			case unverifiedcontact.StateNew, unverifiedcontact.StateInCall, unverifiedcontact.StateBusy:
+			}
+			if c.State() != unverifiedcontact.StateInCall {
+				if err := c.StartCall(now); err != nil {
+					return false, err
+				}
+			}
+			dncVersion = c.DoNotContact().Version
+			verified = true
+			return true, c.MarkVerified(leadID.String(), cmd.ApprovedBy, now)
+		})
+		if err != nil {
+			if errors.Is(err, unverifiedcontact.ErrNotFound) {
+				return ErrContactNotFound
+			}
+			return fmt.Errorf("verify upload contact: %w", err)
+		}
+		if !verified {
+			return nil
+		}
+		ev := integrationevents.ContactVerifiedV1{
+			ContactID: cmd.ContactID.String(), PlatformLeadID: leadID.String(), Tier: cmd.Tier.String(), SaleLimit: saleLimit,
+			BasePricePaisa: cfg.BasePricePaisa, PriceOverridePaisa: cmd.PriceOverridePaisa, VerifiedVia: string(platformlead.ViaBatch),
+			DoNotContactVersion: dncVersion, VerifiedByMembershipID: cmd.ApprovedBy.String(), OccurredAtUTC: now.UTC(),
+		}
+		if err := h.outboxEnq.EnqueueInTx(ctx, ev); err != nil {
+			return fmt.Errorf("enqueue contact-verified: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return verified, nil
+}
+
+// VerifyUploadContactsHandler runs an approval: it pages the upload's open contacts and verifies each in its own transaction. A
+// contact that fails stops the run with its error (the event is delivered again, and the ones done are skipped); a contact that was
+// called, verified or marked meanwhile is skipped by [VerifyUploadContactHandler]. The run is idempotent.
+type VerifyUploadContactsHandler struct {
+	lister   UploadContactLister
+	verify   VerifyUploadContactHandler
+	pageSize int
+}
+
+// NewVerifyUploadContactsHandler wires the handler; pageSize is how many contacts one read of the upload returns.
+func NewVerifyUploadContactsHandler(lister UploadContactLister, verify VerifyUploadContactHandler, pageSize int) VerifyUploadContactsHandler {
+	if lister == nil || pageSize < 1 {
+		panic("command: NewVerifyUploadContactsHandler lister and page size required")
+	}
+	return VerifyUploadContactsHandler{lister: lister, verify: verify, pageSize: pageSize}
+}
+
+// Handle verifies every open contact of the approved upload.
+func (h VerifyUploadContactsHandler) Handle(ctx context.Context, ev integrationevents.ContactUploadApprovedV1) error {
+	upload := contactupload.ID(ev.UploadID)
+	var after unverifiedcontact.ID
+	for {
+		page, err := h.lister.OpenContactIDs(ctx, upload, after, h.pageSize)
+		if err != nil {
+			return fmt.Errorf("verify upload contacts: list open contacts: %w", err)
+		}
+		for _, id := range page {
+			if _, err := h.verify.Handle(ctx, VerifyUploadContactCommand{
+				ContactID: id, UploadID: upload, Tier: platformlead.Tier(ev.Tier), SaleLimit: ev.SaleLimit, PriceOverridePaisa: ev.PriceOverridePaisa,
+				ApprovedBy: unverifiedcontact.MembershipID(ev.ByMembershipID),
+			}); err != nil {
+				return fmt.Errorf("verify upload contacts: contact %s: %w", id, err)
+			}
+			after = id
+		}
+		if len(page) < h.pageSize {
+			return nil
+		}
+	}
+}

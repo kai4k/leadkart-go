@@ -13,7 +13,18 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its lists join as they adopt
 // the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{contactCallsSpec, contactsSpec, entitlementsSpec, marketplaceLeadsSpec, purchasesSpec, walletEntriesSpec}
+	return []*listquery.ListSpec{contactCallsSpec, contactUploadsSpec, contactsSpec, entitlementsSpec, marketplaceLeadsSpec, purchasesSpec, walletEntriesSpec}
+}
+
+// contactUploadsSpec is the staff's list of bulk contact uploads (platform.contact_uploads): the newest upload first is the default, or the
+// oldest first. It has no filter.
+var contactUploadsSpec = &listquery.ListSpec{
+	Key:   "platform.contact_uploads",
+	Route: "GET /api/v1/platform/contact-uploads",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "uploaded_at", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "uploaded_at", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+	},
 }
 
 // entitlementsSpec is the staff's list of company entitlements (platform.lead_entitlements): the allowance

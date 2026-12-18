@@ -1,0 +1,66 @@
+-- Platform module — bulk contact uploads (marketplace D15). Platform-only table.
+
+-- name: InsertContactUpload :exec
+INSERT INTO platform.contact_uploads (id, file_name, row_count, created_count, uploaded_by_membership_id, uploaded_at)
+VALUES ($1, $2, $3, $4, $5, $6);
+
+-- name: UpdateContactUpload :exec
+UPDATE platform.contact_uploads SET
+    row_count = $2, created_count = $3,
+    approval_tier = $4, approval_sale_limit = $5, approval_price_override_paisa = $6, approval_reason = $7,
+    approved_by_membership_id = $8, approved_at = $9
+WHERE id = $1;
+
+-- name: GetContactUploadByID :one
+SELECT id, file_name, row_count, created_count, uploaded_by_membership_id, uploaded_at,
+       approval_tier, approval_sale_limit, approval_price_override_paisa, approval_reason, approved_by_membership_id, approved_at
+FROM   platform.contact_uploads
+WHERE  id = $1;
+
+-- name: GetContactUploadByIDForUpdate :one
+-- The upload's row lock: two chunks, or two approvals, of one upload queue here.
+SELECT id, file_name, row_count, created_count, uploaded_by_membership_id, uploaded_at,
+       approval_tier, approval_sale_limit, approval_price_override_paisa, approval_reason, approved_by_membership_id, approved_at
+FROM   platform.contact_uploads
+WHERE  id = $1
+FOR UPDATE;
+
+-- name: ListContactUploadsNewest :many
+-- Uploads by upload time, newest first (the default): one walk of idx_cu_uploaded, no filter, so the walk reads the page and no more.
+SELECT id, file_name, row_count, created_count, uploaded_by_membership_id, uploaded_at,
+       approval_tier, approval_sale_limit, approval_price_override_paisa, approval_reason, approved_by_membership_id, approved_at
+FROM   platform.contact_uploads
+WHERE  (uploaded_at, id) < (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
+ORDER  BY uploaded_at DESC, id DESC
+LIMIT  sqlc.arg(page_size);
+
+-- name: ListContactUploadsOldest :many
+-- Uploads by upload time, oldest first: the same index read backward.
+SELECT id, file_name, row_count, created_count, uploaded_by_membership_id, uploaded_at,
+       approval_tier, approval_sale_limit, approval_price_override_paisa, approval_reason, approved_by_membership_id, approved_at
+FROM   platform.contact_uploads
+WHERE  (uploaded_at, id) > (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
+ORDER  BY uploaded_at ASC, id ASC
+LIMIT  sqlc.arg(page_size);
+
+-- name: CountUploadContactStates :many
+-- The contacts of a page's uploads by state, and how many of the open ones (new, in call, busy) are not marked do-not-contact: the
+-- progress an upload shows. Read for the page's uploads only (at most a page), each by idx_uvc_upload.
+SELECT c.upload_id, c.state, count(*)::bigint AS n,
+       count(*) FILTER (WHERE c.state IN ('new', 'in_call', 'busy')
+                        AND NOT EXISTS (SELECT 1 FROM platform.do_not_contact_numbers d WHERE d.mobile_e164 = c.mobile_e164 AND d.marked))::bigint AS n_open
+FROM   platform.unverified_contacts c
+WHERE  c.upload_id = ANY(sqlc.arg(ids)::uuid[])
+GROUP  BY c.upload_id, c.state;
+
+-- name: ListOpenUploadContactIDs :many
+-- The ids, in id order after after_id, of an upload's contacts still in the queue (new, in call, busy) whose number is not marked
+-- do-not-contact: what the approval verifies, a page at a time.
+SELECT c.id
+FROM   platform.unverified_contacts c
+WHERE  c.upload_id = sqlc.arg(upload_id)::uuid
+AND    c.state IN ('new', 'in_call', 'busy')
+AND    c.id > sqlc.arg(after_id)::uuid
+AND    NOT EXISTS (SELECT 1 FROM platform.do_not_contact_numbers d WHERE d.mobile_e164 = c.mobile_e164 AND d.marked)
+ORDER  BY c.id
+LIMIT  sqlc.arg(page_size);
