@@ -305,6 +305,7 @@ keyed AS (
              (SELECT n.id FROM (SELECT i.id, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
               WHERE  i.tenant_id = sqlc.arg('tenant_id')
               AND    i.number_key >= sqlc.arg('number_prefix')::text AND i.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              ORDER  BY i.number_key
               LIMIT  sqlc.arg('scan_cap')) n
               WHERE  TRUE
               AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR n.customer_lead_id = sqlc.narg('customer_lead_id'))
@@ -319,6 +320,7 @@ keyed AS (
              (SELECT f.id FROM (SELECT i.id, i.number_key, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
               WHERE  i.tenant_id = sqlc.arg('tenant_id')
               AND    i.reference <> '' AND i.reference_key >= sqlc.arg('reference_prefix')::text AND i.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
+              ORDER  BY i.reference_key
               LIMIT  sqlc.arg('scan_cap')) f
               WHERE  NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
               AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR f.customer_lead_id = sqlc.narg('customer_lead_id'))
@@ -581,6 +583,7 @@ keyed AS (
              (SELECT n.id FROM (SELECT i.id, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
               WHERE  i.tenant_id = sqlc.arg('tenant_id')
               AND    i.number_key >= sqlc.arg('number_prefix')::text AND i.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              ORDER  BY i.number_key
               LIMIT  sqlc.arg('scan_cap')) n
               WHERE  TRUE
               AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR n.customer_lead_id = sqlc.narg('customer_lead_id'))
@@ -595,6 +598,7 @@ keyed AS (
              (SELECT f.id FROM (SELECT i.id, i.number_key, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
               WHERE  i.tenant_id = sqlc.arg('tenant_id')
               AND    i.reference <> '' AND i.reference_key >= sqlc.arg('reference_prefix')::text AND i.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
+              ORDER  BY i.reference_key
               LIMIT  sqlc.arg('scan_cap')) f
               WHERE  NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
               AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR f.customer_lead_id = sqlc.narg('customer_lead_id'))
@@ -857,6 +861,7 @@ keyed AS (
              (SELECT n.id FROM (SELECT i.id, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
               WHERE  i.tenant_id = sqlc.arg('tenant_id')
               AND    i.number_key >= sqlc.arg('number_prefix')::text AND i.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              ORDER  BY i.number_key
               LIMIT  sqlc.arg('scan_cap')) n
               WHERE  TRUE
               AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR n.customer_lead_id = sqlc.narg('customer_lead_id'))
@@ -871,6 +876,7 @@ keyed AS (
              (SELECT f.id FROM (SELECT i.id, i.number_key, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
               WHERE  i.tenant_id = sqlc.arg('tenant_id')
               AND    i.reference <> '' AND i.reference_key >= sqlc.arg('reference_prefix')::text AND i.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
+              ORDER  BY i.reference_key
               LIMIT  sqlc.arg('scan_cap')) f
               WHERE  NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
               AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR f.customer_lead_id = sqlc.narg('customer_lead_id'))
@@ -1133,6 +1139,7 @@ keyed AS (
              (SELECT n.id FROM (SELECT i.id, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
               WHERE  i.tenant_id = sqlc.arg('tenant_id')
               AND    i.number_key >= sqlc.arg('number_prefix')::text AND i.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              ORDER  BY i.number_key
               LIMIT  sqlc.arg('scan_cap')) n
               WHERE  TRUE
               AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR n.customer_lead_id = sqlc.narg('customer_lead_id'))
@@ -1147,6 +1154,7 @@ keyed AS (
              (SELECT f.id FROM (SELECT i.id, i.number_key, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
               WHERE  i.tenant_id = sqlc.arg('tenant_id')
               AND    i.reference <> '' AND i.reference_key >= sqlc.arg('reference_prefix')::text AND i.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
+              ORDER  BY i.reference_key
               LIMIT  sqlc.arg('scan_cap')) f
               WHERE  NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
               AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR f.customer_lead_id = sqlc.narg('customer_lead_id'))
@@ -1201,14 +1209,15 @@ SELECT count(*)::int AS matches,
        -- so the count is not complete and the search is too broad whatever it kept
        ((SELECT count(*) FROM (SELECT 1 FROM orders.receipts c WHERE c.tenant_id = sqlc.arg('tenant_id')
                                AND c.number_key >= sqlc.arg('number_prefix')::text AND c.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
-                               LIMIT sqlc.arg('scan_cap')) c1) >= sqlc.arg('scan_cap')
+                               ORDER BY c.number_key LIMIT sqlc.arg('scan_cap')) c1) >= sqlc.arg('scan_cap')
         OR (SELECT count(*) FROM (SELECT 1 FROM orders.receipts c WHERE c.tenant_id = sqlc.arg('tenant_id')
                                   AND c.reference <> '' AND c.reference_key >= sqlc.arg('reference_prefix')::text AND c.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
-                                  LIMIT sqlc.arg('scan_cap')) c2) >= sqlc.arg('scan_cap'))::boolean AS capped
+                                  ORDER BY c.reference_key LIMIT sqlc.arg('scan_cap')) c2) >= sqlc.arg('scan_cap'))::boolean AS capped
 FROM (
     (SELECT n.id FROM (SELECT i.id, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
      WHERE  i.tenant_id = sqlc.arg('tenant_id')
      AND    i.number_key >= sqlc.arg('number_prefix')::text AND i.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+     ORDER  BY i.number_key
      LIMIT  sqlc.arg('scan_cap')) n
      WHERE  TRUE
      AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR n.customer_lead_id = sqlc.narg('customer_lead_id'))
@@ -1223,6 +1232,7 @@ FROM (
     (SELECT f.id FROM (SELECT i.id, i.number_key, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
      WHERE  i.tenant_id = sqlc.arg('tenant_id')
      AND    i.reference <> '' AND i.reference_key >= sqlc.arg('reference_prefix')::text AND i.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
+     ORDER  BY i.reference_key
      LIMIT  sqlc.arg('scan_cap')) f
      WHERE  NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
      AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR f.customer_lead_id = sqlc.narg('customer_lead_id'))

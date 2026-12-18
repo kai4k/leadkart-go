@@ -75,6 +75,46 @@ func TestPaymentSearch_AKeyReadStopsAtTheScanCap(t *testing.T) {
 		} `json:"Plan"` //nolint:tagliatelle // EXPLAIN names its keys
 	}
 	require.NoError(t, json.Unmarshal(raw, &plan))
+	require.NotContains(t, string(raw), `"Seq Scan"`, "the count reads the key index, never the table: %s", raw)
 	buffers := plan[0].Plan.Hit + plan[0].Plan.Read
 	require.Less(t, buffers, int64(2_500), "the count read %d buffers: %s", buffers, raw)
+	pgtest.SortGate(t, pool, paymentScanCapGate(t, tid, rare))
+}
+
+// AC3b fix wave 4 (I2): every statement that reads a prefix under the scan cap walks the key index in key order and stops at the cap, never a
+// Seq Scan, in custom and generic plans, on the company above (the prefix "PAY-" starts all 100,000 payments).
+func paymentScanCapGate(t *testing.T, tid, rare uuid.UUID) []pgtest.SortGateRow {
+	t.Helper()
+	both := []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}
+	base := func(desc bool) map[string]any {
+		out := map[string]any{"tenant_id": tid.String(), "supplier_id": rare.String(), "methods": []string{}, "statuses": []string{}, "search_supplier_ids": []string{},
+			"number_prefix": "PAY-", "reference_prefix": "no-such-reference", "key_limit": query.MaxSearchKeys, "scan_cap": query.MaxSearchScan, "row_limit": 51,
+			"cursor_date": pagination.FirstPageTime(desc), "cursor_num": pagination.FirstPageNum(desc), "cursor_id": uuid.Max.String()}
+		if !desc {
+			out["cursor_id"] = uuid.Nil.String()
+		}
+		return out
+	}
+	rows := []pgtest.SortGateRow{{
+		Name: "the count of a broad prefix", Statement: pgtest.ShippedStatement(t, "sql/payments.sql", "CountPaymentSearchKeys"), Tenant: tid.String(), Modes: both,
+		Named: map[string]any{"tenant_id": tid.String(), "number_prefix": "PAY-", "reference_prefix": "no-such-reference", "supplier_id": rare.String(),
+			"methods": []string{}, "statuses": []string{}, "probe_limit": query.MaxSearchKeys + 1, "scan_cap": query.MaxSearchScan},
+		WantIndexes: []string{"idx_purchase_payments_tenant_number", "idx_purchase_payments_tenant_reference"}, MinRows: 1,
+	}}
+	for _, s := range []struct {
+		name, statement, supplierIndex string
+		desc                           bool
+	}{
+		{"date:desc", "ListSupplierPaymentsMatchingByDateDesc", "idx_purchase_payments_supplier_date", true},
+		{"date:asc", "ListSupplierPaymentsMatchingByDateAsc", "idx_purchase_payments_supplier_date", false},
+		{"amount:desc", "ListSupplierPaymentsMatchingByAmountDesc", "idx_purchase_payments_supplier_amount", true},
+		{"amount:asc", "ListSupplierPaymentsMatchingByAmountAsc", "idx_purchase_payments_supplier_amount", false},
+	} {
+		rows = append(rows, pgtest.SortGateRow{
+			Name: s.name + "/a broad prefix, a rare supplier", Statement: pgtest.ShippedStatement(t, "sql/payments.sql", s.statement), Tenant: tid.String(), Modes: both, Named: base(s.desc),
+			WantIndexes: []string{"idx_purchase_payments_tenant_number", "idx_purchase_payments_tenant_reference", s.supplierIndex, "supplier_payments_pkey", "suppliers_pkey"}, WantSorts: 1,
+			SortBound: "the keys of a key read under key_limit, then the page's", MinRows: 1,
+		})
+	}
+	return rows
 }

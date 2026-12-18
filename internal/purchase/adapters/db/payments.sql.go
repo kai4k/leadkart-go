@@ -41,14 +41,15 @@ SELECT count(*)::int AS matches,
        -- so the count is not complete and the search is too broad whatever it kept
        ((SELECT count(*) FROM (SELECT 1 FROM purchase.supplier_payments c WHERE c.tenant_id = $1
                                AND c.number_key >= $2::text AND c.number_key < $2::text || chr(1114111)
-                               LIMIT $3) c1) >= $3
+                               ORDER BY c.number_key LIMIT $3) c1) >= $3
         OR (SELECT count(*) FROM (SELECT 1 FROM purchase.supplier_payments c WHERE c.tenant_id = $1
                                   AND c.reference <> '' AND c.reference_key >= $4::text AND c.reference_key < $4::text || chr(1114111)
-                                  LIMIT $3) c2) >= $3)::boolean AS capped
+                                  ORDER BY c.reference_key LIMIT $3) c2) >= $3)::boolean AS capped
 FROM (
     (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
      WHERE  i.tenant_id = $1
      AND    i.number_key >= $2::text AND i.number_key < $2::text || chr(1114111)
+     ORDER  BY i.number_key
      LIMIT  $3) n
      WHERE  TRUE
      AND    ($5::uuid IS NULL OR n.supplier_id = $5)
@@ -61,6 +62,7 @@ FROM (
     (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
      WHERE  i.tenant_id = $1
      AND    i.reference <> '' AND i.reference_key >= $4::text AND i.reference_key < $4::text || chr(1114111)
+     ORDER  BY i.reference_key
      LIMIT  $3) f
      WHERE  NOT (f.number_key >= $2::text AND f.number_key < $2::text || chr(1114111))
      AND    ($5::uuid IS NULL OR f.supplier_id = $5)
@@ -1090,6 +1092,7 @@ keyed AS (
              (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = $2
               AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
+              ORDER  BY i.number_key
               LIMIT  $13) n
               WHERE  TRUE
               AND    ($8::uuid IS NULL OR n.supplier_id = $8)
@@ -1102,6 +1105,7 @@ keyed AS (
              (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = $2
               AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
+              ORDER  BY i.reference_key
               LIMIT  $13) f
               WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
               AND    ($8::uuid IS NULL OR f.supplier_id = $8)
@@ -1259,6 +1263,7 @@ keyed AS (
              (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = $2
               AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
+              ORDER  BY i.number_key
               LIMIT  $13) n
               WHERE  TRUE
               AND    ($8::uuid IS NULL OR n.supplier_id = $8)
@@ -1271,6 +1276,7 @@ keyed AS (
              (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = $2
               AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
+              ORDER  BY i.reference_key
               LIMIT  $13) f
               WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
               AND    ($8::uuid IS NULL OR f.supplier_id = $8)
@@ -1428,6 +1434,7 @@ keyed AS (
              (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = $2
               AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
+              ORDER  BY i.number_key
               LIMIT  $13) n
               WHERE  TRUE
               AND    ($8::uuid IS NULL OR n.supplier_id = $8)
@@ -1440,6 +1447,7 @@ keyed AS (
              (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = $2
               AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
+              ORDER  BY i.reference_key
               LIMIT  $13) f
               WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
               AND    ($8::uuid IS NULL OR f.supplier_id = $8)
@@ -1597,6 +1605,7 @@ keyed AS (
              (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = $2
               AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
+              ORDER  BY i.number_key
               LIMIT  $13) n
               WHERE  TRUE
               AND    ($8::uuid IS NULL OR n.supplier_id = $8)
@@ -1609,6 +1618,7 @@ keyed AS (
              (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = $2
               AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
+              ORDER  BY i.reference_key
               LIMIT  $13) f
               WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
               AND    ($8::uuid IS NULL OR f.supplier_id = $8)

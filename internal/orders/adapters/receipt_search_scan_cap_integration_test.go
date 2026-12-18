@@ -37,7 +37,8 @@ func TestReceiptSearch_AKeyReadStopsAtTheScanCap(t *testing.T) {
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receipts", Where: "tenant_id = $1", Args: []any{tid}})
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receipts", Where: "tenant_id = $1", Args: []any{tid}}, pgtest.Rows{Table: "orders.orders", Where: "tenant_id = $1", Args: []any{tid}},
+		pgtest.Rows{Table: "orders.receipt_order_effects", Where: "tenant_id = $1", Args: []any{tid}})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// the customer 'rare' holds 20 receipts spread over the numbers; the others 5,000 customers
@@ -47,7 +48,21 @@ func TestReceiptSearch_AKeyReadStopsAtTheScanCap(t *testing.T) {
 	          current_date - (g % 400), 100 + (g * 37) % 700, 'none', '', now() - (g || ' seconds')::interval, gen_random_uuid()
 	   FROM generate_series(1, 100000) g`, tid)
 	require.NoError(t, err)
+	// the page's facts probe the orders and the receipt effects by key: tables the planner knows to be large, so the probe is an index one whatever ran before
+	_, err = owner.Exec(ctx, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise,
+	        grand_total_paise, number_seq, created_at, created_by_membership_id, seller_membership_id, company_state_code, place_of_supply, round_off_rule)
+	   SELECT gen_random_uuid(), $1, gen_random_uuid(), md5('cap' || (g % 5000))::uuid, 'quotation_approved', '[]'::jsonb, 1000, 0, 1000, g + 1,
+	          now() - (g || ' minutes')::interval, gen_random_uuid(), gen_random_uuid(), '29', '29', false
+	   FROM generate_series(0, 19999) g`, tid)
+	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE orders.receipts`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO orders.receipt_order_effects (tenant_id, receipt_id, order_id, status, reason, order_state, occurred_at, created_by_membership_id)
+	   SELECT $1, gen_random_uuid(), gen_random_uuid(), 'applied', '', 'quotation_approved', now(), gen_random_uuid() FROM generate_series(0, 4999) g`, tid)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE orders.orders`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE orders.receipt_order_effects`)
 	require.NoError(t, err)
 	var rare uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('rare')::uuid`).Scan(&rare))
@@ -80,7 +95,46 @@ func TestReceiptSearch_AKeyReadStopsAtTheScanCap(t *testing.T) {
 		} `json:"Plan"` //nolint:tagliatelle // EXPLAIN names its keys
 	}
 	require.NoError(t, json.Unmarshal(raw, &plan))
+	require.NotContains(t, string(raw), `"Seq Scan"`, "the count reads the key index, never the table: %s", raw)
 	buffers := plan[0].Plan.Hit + plan[0].Plan.Read
 	// the scan cap is 5,000 rows: its index pages and heap pages are some hundreds; the whole prefix is the table's thousands
 	require.Less(t, buffers, int64(2_500), "the count read %d buffers: %s", buffers, raw)
+	pgtest.SortGate(t, pool, receiptScanCapGate(t, tid, rare))
+}
+
+// AC3b fix wave 4 (I2): every statement that reads a prefix under the scan cap walks the key index in key order and stops at the cap, never a
+// Seq Scan, in custom and generic plans. The company is the one above (the prefix "RCT-" starts all 100,000 receipts, the shape in which the
+// planner preferred a Seq Scan under an unordered LIMIT).
+func receiptScanCapGate(t *testing.T, tid, rare uuid.UUID) []pgtest.SortGateRow {
+	t.Helper()
+	both := []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}
+	base := func(desc bool) map[string]any {
+		out := map[string]any{"tenant_id": tid.String(), "customer_lead_id": rare.String(), "restrict_leads": false, "lead_ids": []string{}, "methods": []string{}, "statuses": []string{},
+			"search_lead_ids": nil, "number_prefix": "RCT-", "reference_prefix": "no-such-reference", "key_limit": query.MaxReceiptSearchKeys, "scan_cap": query.MaxReceiptSearchScan,
+			"row_limit": 51, "cursor_date": pagination.FirstPageTime(desc), "cursor_num": pagination.FirstPageNum(desc), "cursor_id": uuid.Max.String()}
+		if !desc {
+			out["cursor_id"] = uuid.Nil.String()
+		}
+		return out
+	}
+	rows := []pgtest.SortGateRow{{
+		Name: "the count of a broad prefix", Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", "CountReceiptSearchKeys"), Tenant: tid.String(), Modes: both,
+		Named: map[string]any{"tenant_id": tid.String(), "number_prefix": "RCT-", "reference_prefix": "no-such-reference", "customer_lead_id": rare.String(),
+			"restrict_leads": false, "lead_ids": []string{}, "methods": []string{}, "statuses": []string{}, "probe_limit": query.MaxReceiptSearchKeys + 1, "scan_cap": query.MaxReceiptSearchScan},
+		WantIndexes: []string{"idx_orders_receipts_tenant_number", "idx_orders_receipts_tenant_reference"}, MinRows: 1,
+	}}
+	for _, s := range []struct {
+		name, statement, customerIndex string
+		desc                           bool
+	}{
+		{"date:desc", "ListReceiptsMatchingByDateDesc", "idx_orders_receipts_customer_date", true}, {"date:asc", "ListReceiptsMatchingByDateAsc", "idx_orders_receipts_customer_date", false},
+		{"amount:desc", "ListReceiptsMatchingByAmountDesc", "idx_orders_receipts_customer_amount", true}, {"amount:asc", "ListReceiptsMatchingByAmountAsc", "idx_orders_receipts_customer_amount", false},
+	} {
+		rows = append(rows, pgtest.SortGateRow{
+			Name: s.name + "/a broad prefix, a rare customer", Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", s.statement), Tenant: tid.String(), Modes: both, Named: base(s.desc),
+			WantIndexes: []string{s.customerIndex, "idx_orders_receipts_tenant_number", "idx_orders_receipts_tenant_reference", "orders_pkey", "receipt_order_effects_pkey", "receipts_pkey"}, WantSorts: 1,
+			SortBound: "the keys of a key read under key_limit, then the page's", MinRows: 1,
+		})
+	}
+	return rows
 }
