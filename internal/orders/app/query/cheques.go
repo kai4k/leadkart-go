@@ -196,7 +196,7 @@ func (h ListChequesPageHandler) Handle(ctx context.Context, q ListChequesPageQue
 		return pagination.Page[ChequeView]{}, fmt.Errorf("orders list_cheques: %w", err)
 	}
 	started := h.measure.start()
-	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Customer, q.Scope, h.leads)
+	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Customer, q.Scope, h.leads, MaxCustomerMatches)
 	if err != nil {
 		return pagination.Page[ChequeView]{}, fmt.Errorf("orders list_cheques: %w", err)
 	}

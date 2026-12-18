@@ -147,7 +147,7 @@ func receiptScanCapGate(t *testing.T, tid, rare uuid.UUID) []pgtest.SortGateRow 
 			Name: s.name + "/a broad prefix, a rare customer", Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", s.statement), Tenant: tid.String(), Modes: both, Named: base(s.desc),
 			WantIndexes: []string{s.customerIndex, "idx_orders_receipts_tenant_number", "idx_orders_receipts_tenant_reference", "orders_pkey", "receipt_order_effects_pkey", "receipts_pkey"}, WantSorts: 1,
 			SortBound: "the keys of both key arms, each stopped at scan_cap, and the page's", MinRows: 1,
-			Search: &pgtest.CappedSearch{Arms: 2, ScanCap: query.MaxReceiptSearchScan, KeyLimit: query.MaxReceiptSearchKeys, MaxParties: query.MaxCustomerMatches},
+			Search: &pgtest.CappedSearch{Arms: 2, ScanCap: query.MaxReceiptSearchScan, KeyLimit: query.MaxReceiptSearchKeys, MaxParties: query.MaxReceiptSearchCustomers},
 		})
 	}
 	return rows

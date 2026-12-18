@@ -175,7 +175,7 @@ func (h ListReceiptsPageHandler) Handle(ctx context.Context, q ListReceiptsPageQ
 		ReceivedFrom: q.ReceivedFrom, ReceivedTo: q.ReceivedTo, RestrictToLeads: restricted, LeadIDs: leadIDs}
 	if q.Search != "" {
 		// the customers whose name starts with the text, inside the caller's scope, beside the number and reference prefixes
-		matches, _, err := h.customers.leadFilter(ctx, q.TenantID, q.Search, q.Scope, h.leads)
+		matches, _, err := h.customers.leadFilter(ctx, q.TenantID, q.Search, q.Scope, h.leads, MaxReceiptSearchCustomers)
 		if err != nil {
 			return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
 		}
@@ -500,6 +500,10 @@ func requestSentAt(r *receipt.Receipt) time.Time {
 	}
 	return r.PendingSince()
 }
+
+// MaxReceiptSearchCustomers is the most customers a receipts name search may match: the list reads them as a merge walk, a seek per customer
+// and step (adapters.ScopeWalkMaxCustomers is this value), so more is search_too_broad.
+const MaxReceiptSearchCustomers = 200
 
 // MaxReceiptSearchKeys is the most receipts a typed text may match by their number or their reference (each counted apart): the
 // receipts list reads them by key and sorts them, so a text that starts more of them than this is

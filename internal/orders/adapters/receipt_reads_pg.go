@@ -142,7 +142,7 @@ const (
 // (measured on 80,000 receipts of 8,000 customers, the first page: 2.6 ms at 100 customers, 4.8 ms at 200, 9.3 ms at 400, 46 to 69 ms at
 // 800 to 2,000). A scope past it is read in chunks of this many customers, the chunks merged in one snapshot. A scoped read is always per
 // customer (ADR 0089 section 6): the work is the scope's paying customers, never the company's receipts.
-const ScopeWalkMaxCustomers = 200
+const ScopeWalkMaxCustomers = query.MaxReceiptSearchCustomers
 
 // receiptsReadOf picks the statement of a list read and, for the customers' one, the customers it walks: the one named when it
 // is in the caller's scope (none when it is not), else the scope's.

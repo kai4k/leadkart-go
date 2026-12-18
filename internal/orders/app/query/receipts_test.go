@@ -455,3 +455,38 @@ func TestListReceiptsPage_SortFiltersAndSearch(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, reader.asked.Search, "no text, no search")
 }
+
+// A receipts name search is read as a merge walk of its customers, so it answers at most query.MaxReceiptSearchCustomers of them
+// (the most one walk takes): one more is search_too_broad, and the directory is asked for one more than the cap, never for the
+// two thousand a plain list may bind.
+func TestListReceiptsPage_NameSearchCountsAtMostTheWalkCap(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		matches   int
+		tooBroad  bool
+		wantLimit int
+	}{
+		{"at the cap is answered", query.MaxReceiptSearchCustomers, false, query.MaxReceiptSearchCustomers + 1},
+		{"one past the cap is refused", query.MaxReceiptSearchCustomers + 1, true, query.MaxReceiptSearchCustomers + 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			hits := make([]string, tc.matches)
+			for i := range hits {
+				hits[i] = fmt.Sprintf("lead-%d", i)
+			}
+			dir := &directoryFake{searchHits: hits}
+			reader := &rowsReader{}
+			_, err := query.NewListReceiptsPageHandler(reader, &leadsFake{}, query.WithClock(receiptsNow), query.WithCustomers(dir)).
+				Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tenant.ID(scopeTenant), Scope: leadscope.All(), Search: "sha"})
+			require.Equal(t, tc.wantLimit, dir.searchLimit)
+			if tc.tooBroad {
+				require.ErrorIs(t, err, query.ErrCustomerSearchTooBroad)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, reader.asked.Search.LeadIDs, tc.matches)
+		})
+	}
+}

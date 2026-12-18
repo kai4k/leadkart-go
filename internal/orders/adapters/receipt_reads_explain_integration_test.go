@@ -223,7 +223,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		// a typed text: two key arms (number, reference) under the scan cap and the matched customers' walks
 		search := func(r *pgtest.SortGateRow, parties int) {
 			r.SortRows = 0
-			r.Search = &pgtest.CappedSearch{Arms: 2, ScanCap: query.MaxReceiptSearchScan, KeyLimit: query.MaxReceiptSearchKeys, Parties: parties, MaxParties: query.MaxCustomerMatches}
+			r.Search = &pgtest.CappedSearch{Arms: 2, ScanCap: query.MaxReceiptSearchScan, KeyLimit: query.MaxReceiptSearchKeys, Parties: parties, MaxParties: query.MaxReceiptSearchCustomers}
 		}
 		company, ofCustomers, ofOrder, matching := "ListReceipts"+s.suffix, "ListReceiptsOfCustomers"+s.suffix, "ListReceiptsOfOrder"+s.suffix, "ListReceiptsMatching"+s.suffix
 		// the company's list and an order's: one walk of the sort's index, no Sort
@@ -265,7 +265,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		search(add(matching, "a reference", text(byReference, nil), textIndexes, 1, textBound), 0)
 		search(add(matching, "customers by name", text("sharma", map[string]any{"search_lead_ids": names}), textIndexes, 2, textBound), len(names))
 		search(add(matching, "customers by name, the big one among them", text("sharma", map[string]any{"search_lead_ids": append(slices.Clone(names), bigCustomer)}), textIndexes, 2, textBound), len(names)+1)
-		search(add(matching, "customers by name, at the cap of customers a name may match", text("sharma", map[string]any{"search_lead_ids": bigScope}), textIndexes, 1, textBound), len(bigScope))
+		search(add(matching, "customers by name, at the most customers a name may match (query.MaxReceiptSearchCustomers)", text("sharma", map[string]any{"search_lead_ids": atThreshold}), textIndexes, 1, textBound), len(atThreshold))
 		search(add(matching, "a number within a rep's scope", text(inScope, map[string]any{"restrict_leads": true, "lead_ids": scope}), textIndexes, 1, textBound), 0)
 		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
 			pgtest.SortGate(t, ordersPool(t), rows)

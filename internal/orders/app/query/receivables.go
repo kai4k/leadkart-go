@@ -200,7 +200,7 @@ func (h ListReceivablesPageHandler) Handle(ctx context.Context, q ListReceivable
 		return pagination.Page[ReceivableView]{Items: []ReceivableView{}}, nil
 	}
 	started := h.measure.start()
-	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Customer, q.Scope, h.leads)
+	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Customer, q.Scope, h.leads, MaxCustomerMatches)
 	if err != nil {
 		return pagination.Page[ReceivableView]{}, fmt.Errorf("orders list_receivables: %w", err)
 	}
