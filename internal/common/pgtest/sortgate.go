@@ -83,11 +83,7 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 		}
 	}
 	args := row.Statement.Args(t, row.Positional, row.Named)
-	if row.MinRows > 0 {
-		if got := rowsUnder(t, db, row.Tenant, row.Statement, args); got < row.MinRows {
-			t.Errorf("SortGate %s: the statement returns %d row(s) under the seed, want at least %d (a shape that reads nothing proves nothing about its plan)", row.Name, got, row.MinRows)
-		}
-	}
+	checkMinRows(t, db, row, args)
 	for _, mode := range row.Modes {
 		if mode != Custom && mode != Generic {
 			t.Errorf("SortGate %s: unknown plan mode %q", row.Name, mode)
@@ -195,4 +191,15 @@ func rowsUnder(t testing.TB, db Beginner, tenantID string, s Statement, args []a
 		t.Fatalf("pgtest: rows: %v", err)
 	}
 	return n
+}
+
+// checkMinRows reports a row whose statement returns fewer rows than the row asks for (none asked: nothing is run).
+func checkMinRows(t testing.TB, db Beginner, row SortGateRow, args []any) {
+	t.Helper()
+	if row.MinRows == 0 {
+		return
+	}
+	if got := rowsUnder(t, db, row.Tenant, row.Statement, args); got < row.MinRows {
+		t.Errorf("SortGate %s: the statement returns %d row(s) under the seed, want at least %d (a shape that reads nothing proves nothing about its plan)", row.Name, got, row.MinRows)
+	}
 }

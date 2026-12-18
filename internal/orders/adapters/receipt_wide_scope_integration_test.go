@@ -9,7 +9,6 @@ package adapters_test
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -119,7 +118,7 @@ func TestReceiptList_AWideScopeReadsWhatTheWalkPerCustomerReads(t *testing.T) {
 			for i, r := range want {
 				wantIDs[i] = r.id
 			}
-			require.Equal(t, wantIDs, got, fmt.Sprintf("a scope of %d customers, %s", n, sort))
+			require.Equal(t, wantIDs, got, "a scope of %d customers, %s", n, sort)
 		}
 	}
 }
