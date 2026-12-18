@@ -25,10 +25,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
-// AC3b fix wave 2, F1: the search_too_broad count is of the payments the read asks for. A company of 2,000 payments whose numbers
+// LF-SB: a typed text is a residual of the payments walk, never a refusal of its own. A company of 2,000 payments whose numbers
 // all start PAY-, of which one supplier holds 3 (2 of them cash, 1 cancelled, 1 paid in November): a read filtered to that supplier,
-// to a status, a method or a date range that leaves few gets its page, and the company-wide read of the same text is refused.
-func TestPaymentList_SearchTooBroadCountsWhatTheReadAsksFor(t *testing.T) {
+// to a status, a method or a date range that leaves few gets its page, and the company-wide read of the same text fills its page of the walk.
+func TestPaymentList_ATextThatStartsManyNumbersIsNoRefusal(t *testing.T) {
 	ctx := t.Context()
 	tid := uuid.New()
 	supplier, other := uuid.New(), uuid.New()
@@ -58,7 +58,7 @@ func TestPaymentList_SearchTooBroadCountsWhatTheReadAsksFor(t *testing.T) {
 
 	pool := purchasePool(t)
 	reader := adapters.PaymentReader{Reader: adapters.NewReader(pool, pg.NewTransactor(pool))}
-	list := func(f query.PaymentFilter) ([]query.PaymentRow, error) {
+	list := func(f query.PaymentFilter) (query.PaymentScan, error) {
 		f.Search = &query.PaymentSearch{NumberPrefix: "PAY-"}
 		return reader.ListPage(ctx, tenant.ID(tid.String()), f, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 51)
 	}
@@ -68,8 +68,30 @@ func TestPaymentList_SearchTooBroadCountsWhatTheReadAsksFor(t *testing.T) {
 		return &d
 	}
 
-	_, err = list(query.PaymentFilter{})
-	require.ErrorIs(t, err, query.ErrSearchTooBroad, "the company-wide read of a text that starts 2,000 payments is refused")
+	all, err := list(query.PaymentFilter{})
+	require.NoError(t, err)
+	require.Len(t, all.Rows, 51, "a text that starts 2,000 payments is no refusal: the walk fills the page")
+	// a text that starts one number, the oldest payment of 2,000: the walk spends its scan budget on the first page and finds nothing, then answers the
+	// short page with the key to resume after, the one the next page stands on
+	sort := listquery.Sort{Key: "date", Dir: listquery.Desc}
+	cursor, pages := pagination.Cursor{}, 0
+	var found []query.PaymentRow
+	for ; pages < 4; pages++ {
+		scan, lerr := reader.ListPage(ctx, tenant.ID(tid.String()), query.PaymentFilter{Search: &query.PaymentSearch{NumberPrefix: "PAY-1000"}}, sort, cursor, 51)
+		require.NoError(t, lerr)
+		if pages == 0 {
+			require.Empty(t, scan.Rows, "the first thousand payments hold no match")
+			require.NotNil(t, scan.Resume, "the walk stopped at its scan budget: the page says where")
+		}
+		found = append(found, scan.Rows...)
+		if scan.Resume == nil {
+			break
+		}
+		cursor = pagination.Cursor{Key: sort.String(), ID: scan.Resume.ID, SortValue: scan.Resume.PaidOn}
+	}
+	require.Len(t, found, 1, "following the resume keys finds the one payment")
+	require.EqualValues(t, 1000, found[0].Number)
+	require.Equal(t, 1, pages, "two thousand entries are two budgets: the second read finds it")
 	for name, tc := range map[string]struct {
 		f    query.PaymentFilter
 		want int
@@ -80,8 +102,8 @@ func TestPaymentList_SearchTooBroadCountsWhatTheReadAsksFor(t *testing.T) {
 		"dates of a supplier":     {query.PaymentFilter{PaidTo: day("2026-11-30"), SupplierID: supplier.String()}, 1},
 		"another supplier's date": {query.PaymentFilter{PaidTo: day("2026-11-30"), SupplierID: other.String()}, 0},
 	} {
-		rows, err := list(tc.f)
+		got, err := list(tc.f)
 		require.NoError(t, err, name)
-		require.Len(t, rows, tc.want, name)
+		require.Len(t, got.Rows, tc.want, name)
 	}
 }

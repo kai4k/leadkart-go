@@ -48,8 +48,8 @@ func (c creditReads) SupplierCredits(context.Context, tenant.ID, string) ([]quer
 // paymentRows answers the payment list.
 type paymentRows []query.PaymentRow
 
-func (p paymentRows) ListPage(context.Context, tenant.ID, query.PaymentFilter, listquery.Sort, pagination.Cursor, int) ([]query.PaymentRow, error) {
-	return p, nil
+func (p paymentRows) ListPage(context.Context, tenant.ID, query.PaymentFilter, listquery.Sort, pagination.Cursor, int) (query.PaymentScan, error) {
+	return query.PaymentScan{Rows: p}, nil
 }
 
 func (paymentRows) SupplierIDsByName(context.Context, tenant.ID, string, int) ([]string, error) {
@@ -232,10 +232,10 @@ type capturingPayments struct {
 	got    *int
 }
 
-func (c capturingPayments) ListPage(_ context.Context, _ tenant.ID, f query.PaymentFilter, s listquery.Sort, _ pagination.Cursor, _ int) ([]query.PaymentRow, error) {
+func (c capturingPayments) ListPage(_ context.Context, _ tenant.ID, f query.PaymentFilter, s listquery.Sort, _ pagination.Cursor, _ int) (query.PaymentScan, error) {
 	*c.filter, *c.sort = f, s
 	*c.got++
-	return nil, nil
+	return query.PaymentScan{}, nil
 }
 
 func (c capturingPayments) SupplierIDsByName(context.Context, tenant.ID, string, int) ([]string, error) {
@@ -299,7 +299,7 @@ func TestPurchaseHTTP_PaymentListParsesItsQuery(t *testing.T) {
 	require.Zero(t, reads, "a refused query reads nothing")
 }
 
-// tooBroadPayments names more suppliers than a list may filter by, or refuses on its own keys.
+// tooBroadPayments names more suppliers than a list may filter by.
 type tooBroadPayments struct{ manySuppliers bool }
 
 func (c tooBroadPayments) SupplierIDsByName(_ context.Context, _ tenant.ID, _ string, limit int) ([]string, error) {
@@ -313,15 +313,15 @@ func (c tooBroadPayments) SupplierIDsByName(_ context.Context, _ tenant.ID, _ st
 	return out, nil
 }
 
-func (c tooBroadPayments) ListPage(context.Context, tenant.ID, query.PaymentFilter, listquery.Sort, pagination.Cursor, int) ([]query.PaymentRow, error) {
-	return nil, query.ErrSearchTooBroad
+func (c tooBroadPayments) ListPage(context.Context, tenant.ID, query.PaymentFilter, listquery.Sort, pagination.Cursor, int) (query.PaymentScan, error) {
+	return query.PaymentScan{}, nil
 }
 
-// A typed text that names too many suppliers, and one that starts too many payment numbers or references, are each a 400
-// search_too_broad, never a 500 and never a truncated list.
+// A typed text that names too many suppliers is a 400 search_too_broad, never a 500 and never a truncated list (a text that starts many numbers is
+// no refusal: the walk answers a short page with more to come).
 func TestPurchaseHTTP_PaymentListRefusesASearchThatIsTooBroad(t *testing.T) {
 	t.Parallel()
-	for name, c := range map[string]tooBroadPayments{"suppliers": {manySuppliers: true}, "keys": {}} {
+	for name, c := range map[string]tooBroadPayments{"suppliers": {manySuppliers: true}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			a := app.Application{Now: func() time.Time { return creditNow }, Queries: app.Queries{ListPayments: query.NewListPaymentsHandler(c)}}
@@ -339,4 +339,38 @@ func TestPurchaseHTTP_PaymentListRefusesASearchThatIsTooBroad(t *testing.T) {
 			require.Equal(t, "search_too_broad", got.Error)
 		})
 	}
+}
+
+// Review n3: a payments cursor is bound to the payments list and the tenant it was issued for: the harness's tenant gets its own cursor served, and a
+// cursor of another tenant, of another list or of none is 400 invalid_cursor before any read.
+func TestPurchaseHTTP_PaymentListRefusesACursorOfAnotherTenantOrList(t *testing.T) {
+	t.Parallel()
+	const mine = "0193a1b2-0000-7000-8000-0000000000aa" // permVerifier's tenant
+	var f query.PaymentFilter
+	var s listquery.Sort
+	var reads int
+	a := app.Application{Now: func() time.Time { return creditNow }, Queries: app.Queries{ListPayments: query.NewListPaymentsHandler(capturingPayments{filter: &f, sort: &s, got: &reads})}}
+	mux := http.NewServeMux()
+	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, permVerifier{perms: []string{permission.IdentityPermissions.Purchase.Payments.Read}}, stubStampValidator{})
+	for name, tc := range map[string]struct {
+		bind string
+		code int
+	}{
+		"its own tenant's cursor":   {query.PaymentsCursorBind(tenant.ID(mine)), http.StatusOK},
+		"another tenant's cursor":   {query.PaymentsCursorBind(tenant.ID(uuid.NewString())), http.StatusBadRequest},
+		"another list's cursor":     {"orders.receipts|" + mine, http.StatusBadRequest},
+		"a cursor bound to nothing": {"", http.StatusBadRequest},
+	} {
+		token, err := pagination.Encode(pagination.Cursor{Key: "date:desc", SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString(), Bind: tc.bind})
+		require.NoError(t, err)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/purchase/payments?cursor="+url.QueryEscape(token), strings.NewReader(""))
+		req.Header.Set("Authorization", "Bearer t")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		require.Equal(t, tc.code, rec.Code, "%s: %s", name, rec.Body.String())
+		if tc.code != http.StatusOK {
+			require.Equal(t, "invalid_cursor", refusalOf(t, rec).Error, name)
+		}
+	}
+	require.Equal(t, 1, reads, "only the cursor of its own tenant reads")
 }

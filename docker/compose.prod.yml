@@ -28,6 +28,7 @@
 #   JWT_KEY_ID, JWT_SIGNING_KEY               — JWT issuance (>=32 bytes)
 #   LEADKART_IDENTITY__LOCKOUT_KEY            — phantom-lockout HMAC key (openssl rand -base64 32)
 #   LEADKART_IDENTITY__MFA_KEYS               — MFA keyring, <id>:<openssl rand -base64 32>[,...], front key first
+#   LEADKART_PAGINATION__CURSOR_KEYS          — list-cursor keyring, <id>:<openssl rand -base64 32>[,...], front key first
 #   LEADKART_HTTP__TRUSTED_PROXIES            — the BFF's address / dedicated subnet, or "none"
 #   API_IMAGE                                 — ghcr.io/<org>/leadkart-go-api:<tag>
 #   WORKER_IMAGE                              — ghcr.io/<org>/leadkart-go-worker:<tag>
@@ -218,6 +219,10 @@ services:
       LEADKART_IDENTITY__MFA_KEYS: "${LEADKART_IDENTITY__MFA_KEYS:?set to <id>:<openssl rand -base64 32> (comma separated, the front key first)}"
       # Every staff member signs in with a second factor; production refuses optional.
       LEADKART_IDENTITY__STAFF_MFA: "required"
+      # REQUIRED in production (config.Validate): the list-cursor keyring, <id>:<openssl rand -base64 32>,
+      # comma separated, the front key first. It seals every list cursor; a rotation puts a new key in
+      # front and keeps the old one until its cursors are stale.
+      LEADKART_PAGINATION__CURSOR_KEYS: "${LEADKART_PAGINATION__CURSOR_KEYS:?set to <id>:<openssl rand -base64 32> (comma separated, the front key first)}"
       # Production mode: the api refuses to start when its database role is an owner /
       # superuser or lacks a privilege (pg.VerifyApplicationPrivileges), and when
       # LEADKART_HTTP__TRUSTED_PROXIES is unset or too wide (config.Validate).

@@ -573,8 +573,17 @@ func (h PayablesAgeingHandler) Handle(ctx context.Context, q PayablesAgeingQuery
 // PaymentReader is the read port behind the supplier-payment queries.
 type PaymentReader interface {
 	SupplierSearcher
-	// ListPage reads the sort's page: limit rows after the cursor (the first page when it is empty), in the sort's order.
-	ListPage(ctx context.Context, tenantID tenant.ID, f PaymentFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) ([]PaymentRow, error)
+	// ListPage reads the sort's page: up to limit rows after the cursor (the first page when it is empty), in the sort's order, by a walk under the
+	// list scan budget ([pagination.ScanBudget]): fewer rows than limit, none even, with a Resume key when the walk stopped at its budget.
+	ListPage(ctx context.Context, tenantID tenant.ID, f PaymentFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (PaymentScan, error)
+}
+
+// PaymentScan is what a payments read answers: the rows, and where the read stopped when it spent its scan budget before the page filled.
+type PaymentScan struct {
+	Rows []PaymentRow
+	// Resume is the key (the row's ID, PaidOn and AmountPaise, nothing else set) of the last entry the walk scanned, when it stopped at its
+	// budget: the cursor of the next page stands on it. Nil when the walk reached the end of its index or filled the page.
+	Resume *PaymentRow
 }
 
 // PaymentFilter narrows the payments list; its zero value is every payment of the company.
@@ -627,17 +636,30 @@ func (h ListPaymentsHandler) Handle(ctx context.Context, q ListPaymentsQuery) (p
 		f.Search = &PaymentSearch{NumberPrefix: strings.ToUpper(q.Q), ReferencePrefix: strings.ToLower(q.Q), SupplierIDs: ids}
 	}
 	size := pagination.ClampPageSize(q.PageSize)
-	rows, err := h.r.ListPage(ctx, q.TenantID, f, q.Sort, q.Cursor, size+1)
+	scan, err := h.r.ListPage(ctx, q.TenantID, f, q.Sort, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[PaymentRow]{}, fmt.Errorf("purchase list_payments: %w", err)
 	}
-	return pagination.BuildPage(rows, size, func(r PaymentRow) pagination.Cursor { return paymentCursor(q.Sort, r) })
+	bind := PaymentsCursorBind(q.TenantID)
+	var resume *pagination.Cursor
+	if scan.Resume != nil {
+		c := paymentCursor(q.Sort, *scan.Resume, bind)
+		resume = &c
+	}
+	return pagination.BuildWalkPage(scan.Rows, size, resume, func(r PaymentRow) pagination.Cursor { return paymentCursor(q.Sort, r, bind) })
 }
+
+// PaymentsListKey is the payments list's key (the registered spec's, x-list-key).
+const PaymentsListKey = "purchase.supplier_payments"
+
+// PaymentsCursorBind is what the payments list's cursors are bound to besides the sort: the list and the tenant, so a cursor of another list or tenant is
+// refused (invalid_cursor) instead of standing on a position of the wrong one.
+func PaymentsCursorBind(tid tenant.ID) string { return PaymentsListKey + "|" + tid.String() }
 
 // paymentCursor is the cursor of the page's last row: the sort it was issued for and that row's value of it (its date, or its
 // amount) beside its id.
-func paymentCursor(sort listquery.Sort, r PaymentRow) pagination.Cursor {
-	c := pagination.Cursor{Key: sort.String(), ID: r.ID}
+func paymentCursor(sort listquery.Sort, r PaymentRow, bind string) pagination.Cursor {
+	c := pagination.Cursor{Key: sort.String(), ID: r.ID, Bind: bind}
 	if sort.Key == "amount" {
 		c.Num = &r.AmountPaise
 	} else {

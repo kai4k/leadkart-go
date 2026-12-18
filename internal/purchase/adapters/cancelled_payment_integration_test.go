@@ -72,8 +72,9 @@ func TestCancelledPayment_StaysInTheListMarkedCancelled(t *testing.T) {
 		})
 	}))
 
-	rows, err := adapters.PaymentReader{Reader: b.reader}.ListPage(ctx, b.tid, query.PaymentFilter{}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 50)
+	scan, err := adapters.PaymentReader{Reader: b.reader}.ListPage(ctx, b.tid, query.PaymentFilter{}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 50)
 	require.NoError(t, err)
+	rows := scan.Rows
 	require.Len(t, rows, 2)
 	byID := map[string]query.PaymentRow{}
 	for _, r := range rows {
@@ -139,8 +140,9 @@ func TestPaymentList_EveryStatusMapsFromItsStoredState(t *testing.T) {
 		})
 	}))
 	for status, want := range map[string]*payment.Payment{"applied": applied, "unapplied": unapplied, "partly_applied": partly, "cancelled": cancelled} {
-		rows, err := adapters.PaymentReader{Reader: b.reader}.ListPage(ctx, b.tid, query.PaymentFilter{Statuses: []string{status}}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 50)
+		scan, err := adapters.PaymentReader{Reader: b.reader}.ListPage(ctx, b.tid, query.PaymentFilter{Statuses: []string{status}}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 50)
 		require.NoError(t, err, status)
+		rows := scan.Rows
 		require.Len(t, rows, 1, status)
 		require.Equal(t, want.ID().String(), rows[0].ID, status)
 	}

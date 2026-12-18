@@ -42,6 +42,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -471,6 +473,9 @@ func (r *FakeRepository) ListSorted(_ context.Context, tenantID tenant.ID, f crm
 func (r *FakeRepository) FilersOf(_ context.Context, tenantID tenant.ID, ids []crmlead.ID) (map[crmlead.ID]crmlead.Filer, error) {
 	out := map[crmlead.ID]crmlead.Filer{}
 	for _, id := range ids {
+		if _, err := uuid.Parse(string(id)); err != nil { // as the Postgres reader: an id that is no UUID is a fault
+			return nil, fmt.Errorf("crm lead fake: filers of lead id %q: %w", id, err)
+		}
 		if l, ok := r.ByID[id]; ok && l.TenantID() == tenantID {
 			out[id] = crmlead.Filer{Assignee: l.AssigneeMembershipID(), Creator: l.CreatedByMembershipID()}
 		}

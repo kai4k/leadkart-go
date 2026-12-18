@@ -6,6 +6,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
@@ -26,7 +27,7 @@ const (
 )
 
 // parsePaymentsQuery reads the payments list's query through its registered spec; a refusal is answered (400) and false.
-func (s server) parsePaymentsQuery(w http.ResponseWriter, r *http.Request) (query.ListPaymentsQuery, bool) {
+func (s server) parsePaymentsQuery(w http.ResponseWriter, r *http.Request, tid tenant.ID) (query.ListPaymentsQuery, bool) {
 	q := r.URL.Query()
 	fail := func(err error) (query.ListPaymentsQuery, bool) {
 		if !httpanswer.ListQueryProblem(w, err) {
@@ -38,7 +39,7 @@ func (s server) parsePaymentsQuery(w http.ResponseWriter, r *http.Request) (quer
 	if err != nil {
 		return fail(err)
 	}
-	cursor, err := pagination.DecodeFor(q.Get("cursor"), opt.Sort.String(), opt.Kind)
+	cursor, err := pagination.DecodeBound(q.Get("cursor"), query.PaymentsCursorBind(tid), opt.Sort.String(), opt.Kind)
 	if err != nil {
 		return fail(err)
 	}
@@ -77,7 +78,7 @@ func (s server) listPayments(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	lq, ok := s.parsePaymentsQuery(w, r)
+	lq, ok := s.parsePaymentsQuery(w, r, tid)
 	if !ok {
 		return
 	}

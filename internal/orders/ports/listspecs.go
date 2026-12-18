@@ -3,6 +3,7 @@ package ports
 import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
 // ListSpecs are the orders module's lists in the one list-key namespace (ADR 0089, list sort and
@@ -20,7 +21,7 @@ func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{receiptsSp
 // number (RCT-0042) and reference and over the customers whose name starts with it. No member filter: the caller's lead
 // scope narrows the list as before (ADR 0075), so there are no page keys.
 var receiptsSpec = &listquery.ListSpec{
-	Key:   "orders.receipts",
+	Key:   query.ReceiptsListKey,
 	Route: "GET /api/v1/orders/receipts",
 	Sorts: []listquery.SortOption{
 		{Sort: listquery.Sort{Key: "date", Dir: listquery.Desc}, Kind: pagination.ValueTime},

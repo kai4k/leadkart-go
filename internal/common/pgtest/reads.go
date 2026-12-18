@@ -153,6 +153,14 @@ func ScanReadFindings(r Reading, row SortGateRow) []string {
 			return []string{fmt.Sprintf("ScanBudget %d is not the row's scan_budget argument (%v): the bound is read from the statement's own arguments", row.ScanBudget, got)}
 		}
 	}
+	if row.PageReads > 0 {
+		if got, ok := row.Named["page_size"]; !ok || fmt.Sprint(got) != strconv.Itoa(row.PageReads) {
+			return []string{fmt.Sprintf("PageReads %d is not the row's page_size argument (%v): the bound is read from the statement's own arguments", row.PageReads, got)}
+		}
+		if reads > int64(row.PageReads)+int64(row.DeadEntries) {
+			out = append(out, fmt.Sprintf("the statement read %d rows with no residual to drop any, over its page of %d (and the %d dead entries the seed left): it did not stop at the page", reads, row.PageReads, row.DeadEntries))
+		}
+	}
 	if row.ScanBudget > 0 && reads > int64(row.ScanBudget)+1+int64(row.DeadEntries) {
 		out = append(out, fmt.Sprintf("the statement read %d rows (index entries and heap tuples, counted by the server), over the scan budget of %d, its look-ahead row and the %d dead entries the seed left", reads, row.ScanBudget, row.DeadEntries))
 	}

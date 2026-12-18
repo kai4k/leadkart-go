@@ -52,7 +52,7 @@ func (tl Tail) Rows(table string) Rows {
 //
 // Foreign keys and triggers are off for the session (session_replication_role = replica): the rows are
 // the statistics, not the graph. That is a session setting, so owner is one connection, never a pool.
-// The tables are analysed after, as the owner. The gate's give-back takes the rows back through
+// The tables are analysed after, as the owner, and recorded as the test's own ([Analyze]). The gate's give-back takes the rows back through
 // [Tail.Rows]; SeedTail fails the test when a table does not get Each rows per company.
 func SeedTail(t testing.TB, owner *pgx.Conn, tail Tail, tables ...string) {
 	t.Helper()
@@ -84,10 +84,7 @@ func SeedTail(t testing.TB, owner *pgx.Conn, tail Tail, tables ...string) {
 			t.Fatalf("pgtest.SeedTail %s: copied %d rows, want %d (%d per company)", table, tag.RowsAffected(), want, tail.Each)
 			return
 		}
-		if _, err := owner.Exec(ctx, "ANALYZE "+table); err != nil {
-			t.Fatalf("pgtest.SeedTail ANALYZE %s: %v", table, err)
-			return
-		}
+		Analyze(t, owner, table) // the tail's tables are this test's seed: the gate trusts their statistics
 	}
 }
 

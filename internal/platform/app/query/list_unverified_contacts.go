@@ -85,9 +85,13 @@ func contactKey(v UnverifiedContactView, sortKey string) ContactResume {
 	return ContactResume{At: v.CreatedAt, ID: v.ID}
 }
 
+// ContactsCursorBind is what the unverified contacts list's cursors are bound to besides the sort: the list's key (the list is the platform's, no tenant), so a
+// cursor of another list is refused (invalid_cursor).
+const ContactsCursorBind = "platform.unverified_contacts"
+
 // Cursor is the cursor that resumes the sort after this key.
 func (k ContactResume) Cursor(sort listquery.Sort) pagination.Cursor {
-	c := pagination.Cursor{Key: sort.String(), SortValue: k.At, ID: k.ID}
+	c := pagination.Cursor{Key: sort.String(), SortValue: k.At, ID: k.ID, Bind: ContactsCursorBind}
 	if sort.Key == SortContactName {
 		c.Text = &k.Text
 	}

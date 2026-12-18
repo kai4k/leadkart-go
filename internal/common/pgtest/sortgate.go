@@ -3,6 +3,7 @@
 package pgtest
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"math"
@@ -43,15 +44,12 @@ type SortGateRow struct {
 	WantSorts   int
 	// SortBound says in words what the sort sees; SortRows is the number: the most rows the scans under any Sort read (rows
 	// answered plus rows removed by filter or index recheck), measured by EXPLAIN (ANALYZE) on the row's seed. It is at most
-	// [SortRowsCeiling] (one page and its look-ahead row). A row states one bound: SortRows, Merged or Search; the LIMIT rule (no
-	// table read under a counted Sort without a Limit) holds for all three.
+	// [SortRowsCeiling] (one page and its look-ahead row). A row states one bound: SortRows or Merged; the LIMIT rule (no
+	// table read under a counted Sort without a Limit) holds for both.
 	SortBound string
 	SortRows  int
 	// Merged is the bound of a Sort that merges the page-bounded walks of several parties (a rep's customers, the suppliers a text names).
 	Merged *MergedWalks
-	// Search is the bound of a Sort over the keys of a capped search read (the interim of LF-SB, which replaces it with a budgeted walk of
-	// the sort's own index and no Sort).
-	Search *CappedSearch
 	// WantIndexCond names, for an index of WantIndexes, text its Index Cond must carry on some node of the plan: the keyset of a walk
 	// ("ROW(received_on, id) <") is the bound that makes the read stop at the page, and a keyset the planner turned into a Filter reads the
 	// index from its start and drops rows.
@@ -62,6 +60,9 @@ type SortGateRow struct {
 	// MinRows, when above 0, is the rows the statement must return under the gate's seed: a shape that reads nothing proves nothing
 	// about its plan (a number outside the scope it names). A shape that is meant to match nothing leaves it 0.
 	MinRows int
+	// MinMatched, when above 0, is the rows flagged `matched` the statement must return under the gate's seed: a walk answers the row it stopped at
+	// even when nothing matched, so MinRows is met by that row alone; MinMatched is the proof that the seed puts a match within the walk's budget.
+	MinMatched int
 	// ScanBudget, when above 0, is the LIST SCAN BUDGET of the row's statement: the rows it may read in all, as the server counts them in the
 	// transaction that runs it once (ReadsUnder: the index entries returned and the tuples of a sequential scan, exact integers; a plan with a
 	// Gather is refused). It must be the row's own `scan_budget` argument (the bound is read from the statement's arguments, never copied), and
@@ -84,6 +85,46 @@ type SortGateRow struct {
 	// set, the server's count must equal it plus the dead entries the seed left: steps <= reads <= steps + DeadEntries, so a seek that reads
 	// more than one entry per step (a filter inside it) fails on every row, not only on the rows that spend the budget.
 	StepsColumn string
+	// StaleStatsOK, when set, is the reason this row holds its plan and its reads whatever the table's statistics say, and lifts the check that
+	// they describe the table (see [StaleStatistics]): a walk that is a recursive LIMIT 1 seek of one index reads the same entries under any
+	// statistics, so the row proves that on a table the seed left stale. A row that leaves it empty must plan over statistics its own test took.
+	StaleStatsOK string
+	// PageReads, when above 0, is the rows a walk with NO residual filter may read in all: it keeps every entry it reads, so it stops at its page
+	// (the page_size argument, a page and its look-ahead row) whatever scan budget it is allowed. It must be the row's own `page_size` argument. A
+	// walk that read on to the budget (a has_residual flag that did not stop it) passes ScanBudget and fails here.
+	PageReads int
+	// Loops, when set, holds the number of times the plan probed one index, as EXPLAIN (ANALYZE) counts the loops of its nodes: a statement that
+	// probes an index once per element of an array answers few rows when most probes find nothing, so the reads cannot show how many probes it
+	// made, the loops do.
+	Loops *LoopBound
+}
+
+// LoopBound bounds the loops of the plan's nodes on Index (summed): at most AtMost, and exactly Exactly when that is above 0.
+type LoopBound struct {
+	Index           string
+	AtMost, Exactly int
+}
+
+// LoopFindings says how a plan (EXPLAIN (ANALYZE) as JSON) breaks b.
+func LoopFindings(t testing.TB, plan string, b LoopBound) []string {
+	t.Helper()
+	loops, nodes := 0.0, 0
+	ParsePlan(t, plan).Walk(func(n PlanNode) {
+		if n.IndexName == b.Index {
+			loops += n.ActualLoops
+			nodes++
+		}
+	})
+	var out []string
+	switch {
+	case nodes == 0:
+		out = append(out, fmt.Sprintf("no node of the plan reads %s, so its loops cannot be counted", b.Index))
+	case b.AtMost > 0 && loops > float64(b.AtMost):
+		out = append(out, fmt.Sprintf("%s is probed %.0f times, more than the %d the statement may make", b.Index, loops, b.AtMost))
+	case b.Exactly > 0 && loops != float64(b.Exactly):
+		out = append(out, fmt.Sprintf("%s is probed %.0f times, not the %d the row's seed makes it spend", b.Index, loops, b.Exactly))
+	}
+	return out
 }
 
 // SortRowsCeiling is the most rows the scans under a counted Sort may read: one page of a list (50) and its look-ahead row.
@@ -94,51 +135,35 @@ const SortRowsCeiling = 51
 // that number for the read (the gate fails a row over it), referenced from the code, never copied.
 type MergedWalks struct {
 	Parties, MaxParties int
-}
-
-// CappedSearch bounds a Sort over the keys of a text search the caller caps: each of Arms key arms (a number prefix, a reference
-// prefix) reads at most ScanCap index rows and keeps KeyLimit keys, and each of Parties matched parties walks one page (the row's
-// row_limit). ScanCap and KeyLimit are the code's constants and must be the row's own scan_cap and key_limit arguments, so a bound
-// cannot outgrow the statement's arguments; Parties is capped by MaxParties as in [MergedWalks].
-type CappedSearch struct {
-	Arms, ScanCap, KeyLimit, Parties, MaxParties int
+	// RowLimit is the rows each party's walk and the merge are cut to (the row's own row_limit argument): 0 is [SortRowsCeiling], a page of 50 and its
+	// look-ahead row; a larger page (the most is 201) states it, and the bound grows with it.
+	RowLimit int
 }
 
 // sortBound is the rows the scans under a counted Sort may read, or why the row states no usable bound.
 func (r SortGateRow) sortBound() (int, error) {
 	stated := 0
-	for _, b := range []bool{r.SortRows != 0, r.Merged != nil, r.Search != nil} {
+	for _, b := range []bool{r.SortRows != 0, r.Merged != nil} {
 		if b {
 			stated++
 		}
 	}
 	switch {
 	case stated != 1:
-		return 0, fmt.Errorf("states %d bounds (SortRows, Merged, Search); a row states one", stated)
+		return 0, fmt.Errorf("states %d bounds (SortRows, Merged); a row states one", stated)
 	case r.Merged != nil:
 		m := r.Merged
 		if m.Parties < 1 || m.Parties > m.MaxParties {
 			return 0, fmt.Errorf("Merged.Parties %d must be between 1 and its code cap %d", m.Parties, m.MaxParties)
 		}
-		return m.Parties * SortRowsCeiling, nil
-	case r.Search != nil:
-		s := r.Search
-		if s.Arms < 1 || s.Parties < 0 || s.Parties > s.MaxParties {
-			return 0, fmt.Errorf("the search bound wants at least 1 arm and 0..%d parties (Arms %d, Parties %d)", s.MaxParties, s.Arms, s.Parties)
-		}
-		for key, want := range map[string]int{"scan_cap": s.ScanCap, "key_limit": s.KeyLimit} {
-			got, ok := r.Named[key]
-			if !ok || fmt.Sprint(got) != strconv.Itoa(want) || want < 1 {
-				return 0, fmt.Errorf("the search bound %s %d is not the row's %s argument (%v): the bound is read from the statement's own arguments", key, want, key, got)
+		per := SortRowsCeiling
+		if m.RowLimit > 0 {
+			if got, ok := r.Named["row_limit"]; !ok || fmt.Sprint(got) != strconv.Itoa(m.RowLimit) {
+				return 0, fmt.Errorf("Merged.RowLimit %d is not the row's row_limit argument (%v)", m.RowLimit, got)
 			}
+			per = m.RowLimit
 		}
-		page := SortRowsCeiling
-		if rl, ok := r.Named["row_limit"]; ok {
-			if _, err := fmt.Sscan(fmt.Sprint(rl), &page); err != nil || page < 1 {
-				return 0, fmt.Errorf("the search bound row_limit %v is not a number of rows", rl)
-			}
-		}
-		return s.Arms*(s.ScanCap+s.KeyLimit) + s.Parties*page, nil
+		return m.Parties * per, nil
 	case r.SortRows < 1 || r.SortRows > SortRowsCeiling:
 		return 0, fmt.Errorf("SortRows %d must be between 1 and %d (a page and its look-ahead row)", r.SortRows, SortRowsCeiling)
 	}
@@ -183,8 +208,8 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 			t.Errorf("SortGate %s: %v", row.Name, err)
 			return
 		}
-	} else if row.Merged != nil || row.Search != nil {
-		t.Errorf("SortGate %s: states a Merged or Search bound but WantSorts 0 (the bound is for a counted Sort)", row.Name)
+	} else if row.Merged != nil {
+		t.Errorf("SortGate %s: states a Merged bound but WantSorts 0 (the bound is for a counted Sort)", row.Name)
 		return
 	}
 	want := slices.Sorted(slices.Values(row.WantIndexes))
@@ -205,6 +230,13 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 			continue
 		}
 		plan := planUnder(t, db, row.Tenant, mode, row.Statement, args)
+		var stale []string
+		if row.StaleStatsOK == "" {
+			stale = StaleStatistics(t, db, verbosePlanUnder(t, db, row.Tenant, mode, row.Statement, args))
+		}
+		for _, f := range stale {
+			t.Errorf("SortGate %s: %s plan: %s", row.Name, mode, f)
+		}
 		if got := IndexNames(plan); !slices.Equal(got, want) {
 			t.Errorf("SortGate %s: %s plan reads %v, want %v:\n%s", row.Name, mode, got, want, plan)
 		}
@@ -250,11 +282,16 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 				}
 			})
 		}
-		if row.ScanBudget > 0 || row.ScanAtLeast > 0 {
+		if row.ScanBudget > 0 || row.ScanAtLeast > 0 || row.PageReads > 0 {
 			reading := ReadsUnder(t, db, row.Tenant, mode, row.Statement, args, row.StepsColumn)
 			t.Logf("SortGate %s: read %d rows, %d steps, %d dead entries allowed", row.Name, reading.Reads, reading.Steps, row.DeadEntries)
 			for _, f := range ScanReadFindings(reading, row) {
 				t.Errorf("SortGate %s: %s", row.Name, f)
+			}
+		}
+		if row.Loops != nil {
+			for _, f := range LoopFindings(t, AnalyzeUnder(t, db, row.Tenant, mode, row.Statement, args), *row.Loops) {
+				t.Errorf("SortGate %s: %s: %s", row.Name, mode, f)
 			}
 		}
 		if sorts > 0 && sorts == row.WantSorts {
@@ -268,6 +305,18 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 // planUnder plans s in mode in its own transaction of db scoped to tenantID, rolled back.
 func planUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Statement, args []any) string {
 	t.Helper()
+	return planWith(t, db, tenantID, mode, args, s.Plan, s.GenericPlan)
+}
+
+// verbosePlanUnder is [planUnder] as EXPLAIN (VERBOSE): the plan that names each relation's schema.
+func verbosePlanUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Statement, args []any) string {
+	t.Helper()
+	return planWith(t, db, tenantID, mode, args, s.verbosePlan, s.verboseGenericPlan)
+}
+
+func planWith(t testing.TB, db Beginner, tenantID string, mode PlanMode, args []any,
+	custom, generic func(ctx context.Context, tx pgx.Tx, args ...any) (string, error)) string {
+	t.Helper()
 	ctx := t.Context()
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -275,11 +324,11 @@ func planUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Stat
 		return ""
 	}
 	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
-	plan := func(tx pgx.Tx) (string, error) { return s.Plan(ctx, tx, args...) }
+	plan := custom
 	if mode == Generic {
-		plan = func(tx pgx.Tx) (string, error) { return s.GenericPlan(ctx, tx, args...) }
+		plan = generic
 	}
-	got, err := plan(tx)
+	got, err := plan(ctx, tx, args...)
 	if rerr := tx.Rollback(ctx); rerr != nil {
 		t.Fatalf("pgtest: plan: rollback: %v", rerr)
 	}
@@ -326,7 +375,7 @@ func unboundedReads(root, s PlanNode) []string {
 // rowsUnder runs s as the company tenantID sees it, in a transaction rolled back, and counts the rows it returns. A failure
 // comes back as an error (the transaction is rolled back on every path, with no deferred Fatalf), so the row that asked for
 // the count reports it and the plan checks still run.
-func rowsUnder(t testing.TB, db Beginner, tenantID string, s Statement, args []any) (int, error) {
+func rowsUnder(t testing.TB, db Beginner, tenantID string, s Statement, args []any, where string) (int, error) {
 	t.Helper()
 	ctx := t.Context()
 	tx, err := db.Begin(ctx)
@@ -335,26 +384,33 @@ func rowsUnder(t testing.TB, db Beginner, tenantID string, s Statement, args []a
 	}
 	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
 	var n int
-	qerr := tx.QueryRow(ctx, "SELECT count(*) FROM ("+strings.TrimSuffix(strings.TrimSpace(s.SQL), ";")+") counted", args...).Scan(&n)
+	qerr := tx.QueryRow(ctx, "SELECT count(*) FROM ("+strings.TrimSuffix(strings.TrimSpace(s.SQL), ";")+") counted"+where, args...).Scan(&n)
 	if rerr := tx.Rollback(ctx); rerr != nil && qerr == nil {
 		qerr = fmt.Errorf("rollback: %w", rerr)
 	}
 	return n, qerr
 }
 
-// checkMinRows reports a row whose statement returns fewer rows than the row asks for, or fails when run (none asked: nothing is run).
+// checkMinRows reports a row whose statement returns fewer rows (or fewer rows flagged matched) than the row asks for, or fails when run (none
+// asked: nothing is run).
 func checkMinRows(t testing.TB, db Beginner, row SortGateRow, args []any) {
 	t.Helper()
-	if row.MinRows == 0 {
-		return
-	}
-	got, err := rowsUnder(t, db, row.Tenant, row.Statement, args)
-	if err != nil {
-		t.Errorf("SortGate %s: the statement fails when run: %v", row.Name, err)
-		return
-	}
-	if got < row.MinRows {
-		t.Errorf("SortGate %s: the statement returns %d row(s) under the seed, want at least %d (a shape that reads nothing proves nothing about its plan)", row.Name, got, row.MinRows)
+	for _, c := range []struct {
+		want  int
+		where string
+		what  string
+	}{{row.MinRows, "", "row(s)"}, {row.MinMatched, " WHERE matched", "matched row(s)"}} {
+		if c.want == 0 {
+			continue
+		}
+		got, err := rowsUnder(t, db, row.Tenant, row.Statement, args, c.where)
+		if err != nil {
+			t.Errorf("SortGate %s: the statement fails when run: %v", row.Name, err)
+			return
+		}
+		if got < c.want {
+			t.Errorf("SortGate %s: the statement returns %d %s under the seed, want at least %d (a shape that reads nothing proves nothing about its plan)", row.Name, got, c.what, c.want)
+		}
 	}
 }
 

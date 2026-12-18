@@ -55,7 +55,7 @@ var (
 // more=true and a cursor on the last key it scanned (DynamoDB's FilterExpression and LastEvaluatedKey, the same trade: bounded work per
 // request for a page that may be short). It reads one row more than the budget to know the index goes on; that row is not returned and not
 // part of the cursor.
-const contactScanBudget = 1000
+const contactScanBudget = pagination.ScanBudget
 
 // contactWalk is one budgeted walk of the list: the walk the created_at statements select, the state a state walk reads, the scan budget it
 // is given and whether any filter is left over it as a residual (a walk with none keeps every row it reads, so it stops at the page).
@@ -150,22 +150,20 @@ func (r *UnverifiedContactReader) ListContacts(
 			return err
 		}
 		q := r.q.WithTx(tx)
+		outcomes := make([]pagination.WalkOutcome[query.ContactResume], 0, len(walks))
 		for _, w := range walks {
 			rows, err := readWalk(ctx, q, sort, f, cursor, limit, w)
 			if err != nil {
 				return err
 			}
-			found, end := walkResult(rows, sort, limit, w.budget)
-			hits = append(hits, found...)
-			if end != nil && (horizon == nil || beforeInSort(*end, *horizon, desc)) {
-				horizon = end
+			steps := make([]pagination.WalkRow[query.ContactResume], len(rows))
+			for i, row := range rows {
+				steps[i] = pagination.WalkRow[query.ContactResume]{Key: walkKey(row, sort), Matched: row.Matched, IsLast: row.IsLast, Scanned: row.Scanned, N: row.N}
 			}
+			found, end := pagination.ResolveWalk(steps, limit, w.budget)
+			outcomes = append(outcomes, pagination.WalkOutcome[query.ContactResume]{Keys: found, Stop: end})
 		}
-		slices.SortFunc(hits, func(a, b query.ContactResume) int { return compareKeys(a, b, desc) })
-		if horizon != nil {
-			hits = slices.DeleteFunc(hits, func(k query.ContactResume) bool { return beforeInSort(*horizon, k, desc) })
-		}
-		hits = hits[:min(len(hits), limit)]
+		hits, horizon = pagination.MergeWalks(outcomes, func(a, b query.ContactResume) int { return compareKeys(a, b, desc) }, limit)
 		var err error
 		if out, hits, err = readPage(ctx, q, hits); err != nil {
 			return err
@@ -281,29 +279,6 @@ func walkKey(row walkRow, sort listquery.Sort) query.ContactResume {
 	return query.ContactResume{At: pgconv.TimeFromPg(row.CreatedAt), ID: id}
 }
 
-// walkResult reads one budgeted walk's rows (the matches, and the last row scanned): the keys of the matching contacts, and the key the walk
-// stopped at when it did not reach the end of the index, nil when it did. A walk that filled its page ended at its last match; one that
-// read past its budget (the look-ahead row, which is not returned) ended at the last row it scanned within it (the row flagged is_last).
-func walkResult(rows []walkRow, sort listquery.Sort, limit, budget int) ([]query.ContactResume, *query.ContactResume) {
-	// the walk answers its rows as the recursion made them, each with its step number: the order is the walk's, not the statement's (which has no Sort)
-	rows = slices.SortedFunc(slices.Values(rows), func(a, b walkRow) int { return cmp.Compare(a.N, b.N) })
-	var keys []query.ContactResume
-	for _, row := range rows {
-		if row.Matched {
-			keys = append(keys, walkKey(row, sort))
-		}
-	}
-	switch {
-	case len(keys) >= limit:
-		end := keys[len(keys)-1]
-		return keys, &end
-	case len(rows) > 0 && rows[len(rows)-1].IsLast && rows[len(rows)-1].Scanned > int64(budget):
-		end := walkKey(rows[len(rows)-1], sort)
-		return keys, &end
-	}
-	return keys, nil
-}
-
 // compareKeys orders two keys as the sort does: by value, then by id the same way (descending reverses both); a key's unused values are zero.
 func compareKeys(a, b query.ContactResume, desc bool) int {
 	c := cmp.Or(a.At.Compare(b.At), strings.Compare(a.Text, b.Text), strings.Compare(a.ID, b.ID))
@@ -312,9 +287,6 @@ func compareKeys(a, b query.ContactResume, desc bool) int {
 	}
 	return c
 }
-
-// beforeInSort reports whether key a comes before key b in the sort's order.
-func beforeInSort(a, b query.ContactResume, desc bool) bool { return compareKeys(a, b, desc) < 0 }
 
 // GetContact answers one contact with the others that hold its mobile number and its number of calls.
 func (r *UnverifiedContactReader) GetContact(ctx context.Context, id unverifiedcontact.ID) (query.ContactDetail, error) {

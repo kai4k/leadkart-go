@@ -58,10 +58,11 @@ type AppConfig struct {
 	Refresh  RefreshConfig  `koanf:"refresh"`
 	OTel     OTelConfig     `koanf:"otel"`
 
-	HTTP      HTTPConfig      `koanf:"http"`
-	RateLimit RateLimitConfig `koanf:"rate_limit"`
-	Argon2    Argon2Config    `koanf:"argon2"`
-	Identity  IdentityConfig  `koanf:"identity"`
+	HTTP       HTTPConfig       `koanf:"http"`
+	RateLimit  RateLimitConfig  `koanf:"rate_limit"`
+	Argon2     Argon2Config     `koanf:"argon2"`
+	Identity   IdentityConfig   `koanf:"identity"`
+	Pagination PaginationConfig `koanf:"pagination"`
 }
 
 // IdentityConfig holds the Identity module's own secrets.
@@ -101,54 +102,78 @@ const (
 	StaffMfaOptional = "optional"
 )
 
-// MfaKey is one parsed entry of [IdentityConfig.MfaKeys].
-type MfaKey struct {
+// RingKey is one parsed entry of a keyring setting ([IdentityConfig.MfaKeys], [PaginationConfig.CursorKeys]).
+type RingKey struct {
 	ID  string
 	Key []byte
 }
 
+// MfaKey is one parsed entry of [IdentityConfig.MfaKeys].
+type MfaKey = RingKey
+
 // String names the keyring entry, never its key (round 2 item 11).
-func (k MfaKey) String() string { return fmt.Sprintf("config.MfaKey{id:%s key:[REDACTED]}", k.ID) }
+func (k RingKey) String() string { return fmt.Sprintf("config.RingKey{id:%s key:[REDACTED]}", k.ID) }
 
-// GoString is [MfaKey.String].
-func (k MfaKey) GoString() string { return k.String() }
+// GoString is [RingKey.String].
+func (k RingKey) GoString() string { return k.String() }
 
-// Format prints [MfaKey.String] for every verb.
-func (k MfaKey) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, k.String()) }
+// Format prints [RingKey.String] for every verb.
+func (k RingKey) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, k.String()) }
 
-// MarshalText is [MfaKey.String]: a JSON log line never carries the key.
-func (k MfaKey) MarshalText() ([]byte, error) { return []byte(k.String()), nil }
+// MarshalText is [RingKey.String]: a JSON log line never carries the key.
+func (k RingKey) MarshalText() ([]byte, error) { return []byte(k.String()), nil }
 
-// mfaKeyID is a keyring id: short, lower case, stored with every secret and code it made.
-var mfaKeyID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+// ringKeyID is a keyring id: short, lower case, stored with every secret and code it made.
+var ringKeyID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 // MfaKeyring parses MfaKeys, the front key first. Empty is nil, nil.
 func (i IdentityConfig) MfaKeyring() ([]MfaKey, error) {
-	raw := strings.TrimSpace(i.MfaKeys)
+	return parseKeyring("Identity.MfaKeys", i.MfaKeys)
+}
+
+// CursorKeyring parses CursorKeys, the front key first. Empty is nil, nil.
+func (p PaginationConfig) CursorKeyring() ([]RingKey, error) {
+	return parseKeyring("Pagination.CursorKeys", p.CursorKeys)
+}
+
+// parseKeyring reads "<id>:<base64 of 32 random bytes>" entries, comma separated, the front key first.
+func parseKeyring(field, setting string) ([]RingKey, error) {
+	raw := strings.TrimSpace(setting)
 	if raw == "" {
 		return nil, nil
 	}
-	var out []MfaKey
+	var out []RingKey
 	seen := map[string]bool{}
 	for entry := range strings.SplitSeq(raw, ",") {
 		id, enc, ok := strings.Cut(strings.TrimSpace(entry), ":")
-		if !ok || !mfaKeyID.MatchString(id) || seen[id] {
-			return nil, errors.New("config: Identity.MfaKeys entries are <id>:<base64>, each id unique, lower case, at most 32 characters")
+		if !ok || !ringKeyID.MatchString(id) || seen[id] {
+			return nil, fmt.Errorf("config: %s entries are <id>:<base64>, each id unique, lower case, at most 32 characters", field)
 		}
 		if isPlaceholder(enc) {
-			return nil, fmt.Errorf("%w: Identity.MfaKeys key %q", ErrPlaceholderSecret, id)
+			return nil, fmt.Errorf("%w: %s key %q", ErrPlaceholderSecret, field, id)
 		}
 		key, ok := decodeBase64Any(enc)
 		if !ok || len(key) != 32 {
-			return nil, fmt.Errorf("config: Identity.MfaKeys key %q must be base64 of exactly 32 bytes (openssl rand -base64 32)", id)
+			return nil, fmt.Errorf("config: %s key %q must be base64 of exactly 32 bytes (openssl rand -base64 32)", field, id)
 		}
 		if h := shannonEntropyBits(string(key)); h < minStrongEntropyBits {
-			return nil, fmt.Errorf("config: Identity.MfaKeys key %q entropy too low: %.1f bits < %.0f bits floor", id, h, minStrongEntropyBits)
+			return nil, fmt.Errorf("config: %s key %q entropy too low: %.1f bits < %.0f bits floor", field, id, h, minStrongEntropyBits)
 		}
 		seen[id] = true
-		out = append(out, MfaKey{ID: id, Key: key})
+		out = append(out, RingKey{ID: id, Key: key})
 	}
 	return out, nil
+}
+
+// PaginationConfig holds the list cursors' secret.
+type PaginationConfig struct {
+	// CursorKeys is the cursor keyring (ADR 0089 §3): "<id>:<base64 of 32 random bytes>", comma
+	// separated, the first in front. The front key seals every list cursor (AES-256-GCM); every key
+	// opens, so a rotation puts a new key in front and keeps the old one for the lifetime of a cursor
+	// (a client restarts a list once a cursor stops opening). REQUIRED in staging and production;
+	// development and test fall back to a random key of the process. Generate with
+	// `openssl rand -base64 32`.
+	CursorKeys string `koanf:"cursor_keys" secret:"strong"`
 }
 
 // MaxTemporaryPasswordTTL bounds [IdentityConfig.TemporaryPasswordTTL]: longer is a
@@ -534,6 +559,7 @@ func structToMap(cfg AppConfig) map[string]any {
 			"queue_timeout":  cfg.Argon2.QueueTimeout.String(),
 			"max_per_person": cfg.Argon2.MaxPerPerson, "reserved_authenticated": cfg.Argon2.ReservedAuthenticated,
 		},
+		"pagination": map[string]any{"cursor_keys": cfg.Pagination.CursorKeys},
 		"identity": map[string]any{
 			"lockout_key": cfg.Identity.LockoutKey, "temporary_password_ttl": cfg.Identity.TemporaryPasswordTTL.String(),
 			"mfa_keys": cfg.Identity.MfaKeys, "staff_mfa": cfg.Identity.StaffMfa,
@@ -584,6 +610,9 @@ var ErrJWTKeyTooShort = errors.New("config: JWT.SigningKey must be ≥32 bytes (
 
 // ErrMissingLockoutKey is returned in production when Identity.LockoutKey is empty.
 var ErrMissingLockoutKey = errors.New("config: Identity.LockoutKey required in production (set LEADKART_IDENTITY__LOCKOUT_KEY to `openssl rand -base64 32`)")
+
+// ErrMissingCursorKeys is returned in staging and production when Pagination.CursorKeys is empty.
+var ErrMissingCursorKeys = errors.New("config: Pagination.CursorKeys required in staging and production (set LEADKART_PAGINATION__CURSOR_KEYS to <id>:<openssl rand -base64 32>)")
 
 // ErrMissingMfaKeys is returned in production when Identity.MfaKeys is empty.
 var ErrMissingMfaKeys = errors.New("config: Identity.MfaKeys required in production (set LEADKART_IDENTITY__MFA_KEYS to <id>:<openssl rand -base64 32>)")

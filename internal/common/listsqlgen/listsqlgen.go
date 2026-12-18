@@ -1,4 +1,4 @@
-// Package listsqlgen writes the statements of a keyset-paged list and the Go mapping from a list's own
+// Package listsqlgen writes the statements of a keyset-paged list (and, in walk.go, the budgeted seek walks every list under the LIST SCAN BUDGET reads) and the Go mapping from a list's own
 // arguments to each statement's sqlc parameters, from three inputs: one filter block, one select list and
 // a table of sorts. A list's spec lives beside the list (its own `go generate` main package); a test there
 // regenerates in memory and fails on any difference, so the output is never edited by hand and one filter

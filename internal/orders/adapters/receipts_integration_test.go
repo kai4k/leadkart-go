@@ -448,8 +448,9 @@ func TestReceiptList_NamesTheOrderOfEachRow(t *testing.T) {
 	plain := b.newReceipt(lead, nil)
 	b.addReceipt(token)
 	b.addReceipt(plain)
-	rows, err := adapters.NewReceiptReader(b.pool, b.tx).ListReceiptsPage(b.ctx, b.tid, query.ReceiptFilter{}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 51)
+	scan, err := adapters.NewReceiptReader(b.pool, b.tx).ListReceiptsPage(b.ctx, b.tid, query.ReceiptFilter{}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 51)
 	require.NoError(t, err)
+	rows := scan.Rows
 	got := map[string]string{}
 	for _, r := range rows {
 		got[r.ID] = r.OrderNumber
@@ -481,8 +482,9 @@ func TestReceiptList_EveryStatusMapsFromItsStoredState(t *testing.T) {
 	})
 	reader := adapters.NewReceiptReader(b.pool, b.tx)
 	for status, want := range map[string]*receipt.Receipt{"pending": pending, "held": held, "applied": applied, "unapplied": unapplied, "partly_applied": partly, "cancelled": cancelled} {
-		rows, err := reader.ListReceiptsPage(b.ctx, b.tid, query.ReceiptFilter{Statuses: []string{status}}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 51)
+		scan, err := reader.ListReceiptsPage(b.ctx, b.tid, query.ReceiptFilter{Statuses: []string{status}}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 51)
 		require.NoError(t, err, status)
+		rows := scan.Rows
 		require.Len(t, rows, 1, status)
 		require.Equal(t, want.ID().String(), rows[0].ID, status)
 	}

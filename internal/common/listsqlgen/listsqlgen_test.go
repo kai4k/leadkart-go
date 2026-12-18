@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/leadkart/leadkart-go/internal/crm/adapters/listsqlgen"
+	"github.com/leadkart/leadkart-go/internal/common/listsqlgen"
 )
 
 var spec = listsqlgen.Spec{

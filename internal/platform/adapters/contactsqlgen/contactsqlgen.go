@@ -4,12 +4,7 @@
 // written once (and the file holds the rendering between its two markers, which a test holds equal to this package's output).
 package contactsqlgen
 
-import (
-	"bytes"
-	"fmt"
-	"strings"
-	"text/template"
-)
+import "github.com/leadkart/leadkart-go/internal/common/listsqlgen"
 
 // Markers bound the generated region of the SQL file.
 const (
@@ -31,15 +26,6 @@ const (
 		"                 OR (s.contact_name_key >= lower(sqlc.narg(q_name)::text) AND s.contact_name_key < lower(sqlc.narg(q_name)::text) || chr(1114111)))"
 )
 
-type statement struct {
-	Name, Doc string
-	Key       string // the index's ordered column (its tie-break is id)
-	KeyParam  string // the cursor's parameter for it, with its cast
-	Desc      bool
-	Seek      string // the conditions of the walk's own index (equality, range), without the keyset
-	Residuals []string
-}
-
 // createdSeek folds the walk selector away under a custom plan: only the equality of the chosen index stays.
 const createdSeek = `(sqlc.arg(walk)::text <> 'state' OR state = sqlc.narg(walk_state)::text)
              AND    (sqlc.arg(walk)::text <> 'state_geo' OR state_geo = sqlc.narg(state_geo)::text)
@@ -48,7 +34,7 @@ const createdSeek = `(sqlc.arg(walk)::text <> 'state' OR state = sqlc.narg(walk_
              AND    (sqlc.narg(from_at)::timestamptz IS NULL OR created_at >= sqlc.narg(from_at)::timestamptz)
              AND    (sqlc.narg(to_at)::timestamptz IS NULL OR created_at < sqlc.narg(to_at)::timestamptz)`
 
-var statements = []statement{
+var statements = []listsqlgen.WalkStatement{
 	{
 		Name: "ListContactsOldest", Doc: "created_at, oldest first (the default: the queue is worked from its oldest).",
 		Key: "created_at", KeyParam: "sqlc.arg(cursor_time)::timestamptz", Seek: createdSeek,
@@ -74,92 +60,16 @@ var statements = []statement{
 	},
 }
 
+// walks is the contact list's walk set: the generic template (listsqlgen.WalkSet) over the contacts table.
+func walks() listsqlgen.WalkSet {
+	return listsqlgen.WalkSet{Table: "platform.unverified_contacts", Columns: columns, Statements: statements}
+}
+
 // Render answers the four walk statements, as the SQL file holds them between its markers.
-func Render() (string, error) { return render(productionTail, "") }
+func Render() (string, error) { return walks().Render(false) }
 
-// RenderSteps answers the same four walks with a different last SELECT: every step the walk took, as its row id and its step number (a test
-// reads which rows a walk stepped over from it, so the walk it measures and the walk it counts are one template). Each statement is named
-// as the production one with a Steps suffix.
-func RenderSteps() (string, error) { return render(stepsTail, "Steps") }
-
-func render(tail, suffix string) (string, error) {
-	tmpl := template.Must(template.New("walk").Parse(walkTemplate))
-	var b bytes.Buffer
-	for _, st := range statements {
-		op, dir := ">", "ASC"
-		if st.Desc {
-			op, dir = "<", "DESC"
-		}
-		if err := tmpl.Execute(&b, map[string]any{
-			"Name": st.Name + suffix, "Tail": tail, "Doc": st.Doc, "Cols": strings.Join(columns, ", "), "Key": st.Key, "KeyParam": st.KeyParam,
-			"Op": op, "Dir": dir, "Seek": st.Seek, "Residual": strings.Join(st.Residuals, "\n            AND "),
-			"Out": prefixed("x.", columns), "OutW": prefixed("w.", columns),
-		}); err != nil {
-			return "", err
-		}
-		b.WriteString("\n")
-	}
-	return strings.TrimRight(b.String(), "\n") + "\n", nil
-}
-
-func prefixed(p string, cols []string) string {
-	out := make([]string, len(cols))
-	for i, c := range cols {
-		out[i] = p + c
-	}
-	return strings.Join(out, ", ")
-}
-
-const walkTemplate = `-- name: {{.Name}} :many
--- {{.Doc}}
-WITH RECURSIVE walk AS (
-    SELECT {{.Out}}, x.matched, 1 AS n, x.matched::int AS m
-    FROM   (SELECT {{.KeyParam}} AS {{.Key}}, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT s.*, COALESCE(({{.Residual}}), false)::boolean AS matched
-             FROM (
-                 SELECT {{.Cols}}
-                 FROM   platform.unverified_contacts
-                 WHERE  {{.Seek}}
-                 AND    ({{.Key}}, id) {{.Op}} (c.{{.Key}}, c.id)
-                 ORDER  BY {{.Key}} {{.Dir}}, id {{.Dir}}
-                 LIMIT  1) s) x
-    UNION ALL
-    SELECT {{.Out}}, x.matched, w.n + 1, w.m + x.matched::int
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT s.*, COALESCE(({{.Residual}}), false)::boolean AS matched
-             FROM (
-                 SELECT {{.Cols}}
-                 FROM   platform.unverified_contacts
-                 WHERE  {{.Seek}}
-                 AND    ({{.Key}}, id) {{.Op}} (w.{{.Key}}, w.id)
-                 ORDER  BY {{.Key}} {{.Dir}}, id {{.Dir}}
-                 LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
-    AND    w.m < sqlc.arg(page_size)::int
-)
-{{.Tail}}
-`
-
-// productionTail is the last SELECT of a shipped walk: the matching rows and the row the walk stopped at, flagged, with the steps it took.
-const productionTail = `SELECT t.id, t.state, t.state_geo, t.city_key, t.contact_name_key, t.created_at, t.busy_callback_at,
-       t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
-WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));`
-
-// stepsTail is the test variant's: every step.
-const stepsTail = `SELECT w.id, w.n FROM walk w ORDER BY w.n;`
-
-// region answers the generated region of the SQL file's text (between the markers, the markers excluded), and where it sits.
-func region(file string) (region string, from, to int, err error) {
-	begin, end := strings.Index(file, Begin), strings.Index(file, End)
-	if begin < 0 || end < begin {
-		return "", 0, 0, fmt.Errorf("contactsqlgen: the SQL file has no %q ... %q region", Begin, End)
-	}
-	from, to = begin+len(Begin)+1, end
-	return file[from:to], from, to, nil
-}
+// RenderSteps answers the same four walks with every step as its row id and step number (see listsqlgen.WalkSet.Render).
+func RenderSteps() (string, error) { return walks().Render(true) }
 
 // Replace answers the SQL file's text with its generated region replaced by what [Render] answers.
 func Replace(file string) (string, error) {
@@ -167,9 +77,8 @@ func Replace(file string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, from, to, err := region(file)
-	if err != nil {
-		return "", err
-	}
-	return file[:from] + want + file[to:], nil
+	return listsqlgen.ReplaceRegion(file, Begin, End, want)
 }
+
+// region answers the generated region of the SQL file's text (the markers excluded), and where it sits.
+func region(file string) (string, int, int, error) { return listsqlgen.Region(file, Begin, End) }

@@ -1,7 +1,6 @@
 package pagination_test
 
 import (
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"testing"
@@ -117,7 +116,7 @@ func TestDecodeRejectsGarbage(t *testing.T) {
 func TestDecodeRejectsATamperedCursor(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 5, 18, 12, 34, 56, 0, time.UTC)
-	tamper := func(raw string) string { return base64.RawURLEncoding.EncodeToString([]byte(raw)) }
+	tamper := rawToken
 	for name, input := range map[string]string{
 		"id not a uuid":        encode(t, pagination.Cursor{SortValue: at, ID: "1 OR 1=1"}),
 		"id a number":          encode(t, pagination.Cursor{SortValue: at, ID: "42"}),
@@ -280,8 +279,8 @@ func TestCursorWithoutASortValue_CarriesNoDate(t *testing.T) {
 	t.Parallel()
 	id := uuid.NewString()
 	token := encode(t, pagination.Cursor{ID: id})
-	raw, err := base64.RawURLEncoding.DecodeString(token)
-	if err != nil || string(raw) != `{"v":2,"i":"`+id+`"}` {
+	raw, err := pagination.OpenForTest(token, "")
+	if err != nil || raw != `{"v":2,"i":"`+id+`"}` {
 		t.Fatalf("token = %s, %v; want an id alone", raw, err)
 	}
 	got, err := pagination.Decode(token)

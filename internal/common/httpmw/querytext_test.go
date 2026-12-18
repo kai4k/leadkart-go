@@ -94,7 +94,7 @@ func TestRefuseUnreadableQuery_ReadableQueriesPass(t *testing.T) {
 		"spaces, plus and newline":   "q=a+b%20c%0Ad",
 		"an empty value":             "q=&status=",
 		"percent signs and wildcard": "q=50%25+_off%5C",
-		"a base64 cursor":            "cursor=eyJzIjoiMjAyNi0wNS0wN1QxMjowMDowMFoiLCJpIjoiMDE5MGIwMDAifQ",
+		"base64-looking text":        "cursor=eyJzIjoiMjAyNi0wNS0wN1QxMjowMDowMFoiLCJpIjoiMDE5MGIwMDAifQ",
 		// A pair the URL parser cannot decode is dropped by it, as before: every
 		// handler already reads the value as absent. It is not this rule's business.
 		"a malformed escape": "q=%zz&limit=5",

@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/leadkart/leadkart-go/internal/crm/adapters/listsqlgen"
+	"github.com/leadkart/leadkart-go/internal/common/listsqlgen"
 )
 
 // filter is the one filter block of every statement. `state = 'pending'` is a literal so the pending partial
