@@ -89,17 +89,17 @@ var leadSortGates = []leadSortGate{
 func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "ls")
-	// 6 companies x 10,000 leads, each member holding about 1,000 of them, each of the 6 stages and 8 cities about 1 in 6 and 1 in 8 (a filter that matches a page or two is a Sort the planner may rightly choose; the gate is for a filter that matches many pages); 1 in 5 has no assignee, 3 in 10 were never called, 3 in 5 have no
+	// 6 companies x 10,000 leads, each member holding about 1,000 of them, each of the 6 stages and 8 cities about 1 in 6 and 1 in 8 of every company (stage and city follow g / 6, not the company g % 6, so every company holds every one: the rows below assert a non-empty range, MinRows) (a filter that matches a page or two is a Sort the planner may rightly choose; the gate is for a filter that matches many pages); 1 in 5 has no assignee, 3 in 10 were never called, 3 in 5 have no
 	// follow-up reminder
 	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id,
 			created_at, last_contacted_at, next_follow_up_at, city)
-		SELECT gen_random_uuid(), md5('ls' || (g % 6))::uuid, (ARRAY['new','contacted','interested','negotiation','converted','lost'])[1 + g % 6], (ARRAY['hot','warm','cold','dead'])[1 + g % 4],
+		SELECT gen_random_uuid(), md5('ls' || (g % 6))::uuid, (ARRAY['new','contacted','interested','negotiation','converted','lost'])[1 + (g / 6) % 6], (ARRAY['hot','warm','cold','dead'])[1 + g % 4],
 		       'Lead ' || md5(g::text), '+9198' || lpad(g::text, 8, '0'),
 		       CASE WHEN g % 5 = 0 THEN NULL ELSE md5('la' || (g % 60))::uuid END,
 		       now() - (g || ' minutes')::interval,
 		       CASE WHEN g % 10 < 7 THEN now() - ((g * 7) % 100000 || ' minutes')::interval END,
 		       CASE WHEN g % 5 < 2 THEN now() + ((g * 13) % 50000 || ' minutes')::interval END,
-		       'City ' || (g % 8)
+		       'City ' || ((g / 6) % 8)
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
 	pgtest.SeedTail(t, owner, crmTail("ls", 6), "crm.crm_leads")
@@ -205,6 +205,7 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 				Tenant:      tenantID.String(),
 				Modes:       []pgtest.PlanMode{pgtest.Custom},
 				WantIndexes: []string{fc.index},
+				MinRows:     1, // a range that holds no row proves nothing about its plan
 			})
 		}
 	}
