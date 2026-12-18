@@ -13,6 +13,7 @@
 --    idx_uvc_state_created_keyset and cost the same writes (a row is in one of them).
 -- +goose Up
 -- +goose StatementBegin
+SET LOCAL lock_timeout = '5s';
 
 DROP INDEX IF EXISTS platform.idx_uvc_created;
 CREATE INDEX idx_uvc_created ON platform.unverified_contacts (created_at, id)
@@ -45,6 +46,7 @@ DROP INDEX IF EXISTS platform.idx_uvc_state_created_keyset;
 
 -- +goose Down
 -- +goose StatementBegin
+SET LOCAL lock_timeout = '5s';
 
 CREATE INDEX idx_uvc_state_created_keyset ON platform.unverified_contacts (state, created_at DESC, id DESC);
 DROP INDEX IF EXISTS platform.idx_uvc_rejected_created;
