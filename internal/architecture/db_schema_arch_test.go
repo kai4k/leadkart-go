@@ -1352,29 +1352,8 @@ func TestArch_DataLiftHasRollbackPath(t *testing.T) {
 func TestArch_ConcurrentIndexOnHotTables(t *testing.T) {
 	t.Parallel()
 
-	createIdxRE := regexp.MustCompile(`(?i)CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s+ON\s+([\w.]+)`)
-	hotMarker := "arch-test:hot-table"
-
-	// Build set of hot tables (any table whose CREATE TABLE block in
-	// any migration carries the marker comment on the prior 3 lines).
-	tableRE := regexp.MustCompile(`(?im)^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([\w.]+)`)
-	hot := map[string]struct{}{}
-	for _, m := range loadMigrations(t) {
-		lines := strings.Split(m.text, "\n")
-		for i, ln := range lines {
-			mm := tableRE.FindStringSubmatch(ln)
-			if mm == nil {
-				continue
-			}
-			// Look back 4 lines for the marker.
-			for j := i - 1; j >= 0 && j > i-5; j-- {
-				if strings.Contains(lines[j], hotMarker) {
-					hot[strings.ToLower(mm[1])] = struct{}{}
-					break
-				}
-			}
-		}
-	}
+	migs := migrationSources(loadMigrations(t))
+	hot := hotTablesOf(migs)
 
 	if len(hot) == 0 {
 		// No hot-table markers in the codebase yet — test is satisfied
@@ -1384,19 +1363,7 @@ func TestArch_ConcurrentIndexOnHotTables(t *testing.T) {
 		return
 	}
 
-	var bad []string
-	for _, m := range loadMigrations(t) {
-		for _, mm := range createIdxRE.FindAllStringSubmatch(m.text, -1) {
-			tbl := strings.ToLower(mm[2])
-			if _, ok := hot[tbl]; !ok {
-				continue
-			}
-			whole := mm[0]
-			if !strings.Contains(strings.ToUpper(whole), "CONCURRENTLY") {
-				bad = append(bad, filepath.Base(m.path)+": "+mm[1]+" on "+tbl)
-			}
-		}
-	}
+	bad := hotIndexViolations(migs, hot)
 	if len(bad) > 0 {
 		t.Fatalf("CREATE INDEX on hot-table missing CONCURRENTLY (would lock writers):\n  %s",
 			strings.Join(bad, "\n  "))
