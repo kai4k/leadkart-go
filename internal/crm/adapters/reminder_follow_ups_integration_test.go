@@ -59,7 +59,7 @@ func TestReminderRepository_ListFollowUpsPagesBothWays(t *testing.T) {
 			if !page.HasMore {
 				return out
 			}
-			cursor, err = pagination.DecodeFor(page.NextCursor, sort.String(), pagination.ValueTime)
+			cursor, err = pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListCrmFollowUps, tid), sort.String(), pagination.ValueTime)
 			require.NoError(t, err)
 		}
 	}

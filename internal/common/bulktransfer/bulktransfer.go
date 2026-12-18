@@ -44,6 +44,7 @@ func CheckSelection(named int, from string) error {
 func Pick[ID comparable, Item any](
 	named []ID,
 	limit int,
+	bind pagination.Binding,
 	list func(cursor pagination.Cursor) (pagination.Page[Item], error),
 	keep func(Item) (ID, bool),
 ) (ids []ID, remaining int, err error) {
@@ -81,7 +82,7 @@ func Pick[ID comparable, Item any](
 		if !page.HasMore || remaining >= Max {
 			return ids, remaining, nil
 		}
-		if cursor, err = pagination.Decode(page.NextCursor); err != nil {
+		if cursor, err = pagination.Decode(page.NextCursor, bind); err != nil {
 			return nil, 0, fmt.Errorf("bulk transfer: next page: %w", err)
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -146,7 +147,7 @@ func handleListUsers(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 
-		cursor, pageSize, ok := parsePaginationParams(w, r)
+		cursor, pageSize, ok := parsePaginationParams(w, r, pagination.BindTenant(pagination.ListIdentityUsers, tid))
 		if !ok {
 			return
 		}
@@ -888,7 +889,7 @@ func handleGetReportingHistory(log *slog.Logger, a app.Application) http.Handler
 		if !ok {
 			return
 		}
-		cursor, pageSize, ok := parsePaginationParams(w, r)
+		cursor, pageSize, ok := parsePaginationParams(w, r, pagination.BindTenant(pagination.ListIdentityReportingHistory, tid))
 		if !ok {
 			return
 		}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 )
@@ -182,4 +183,35 @@ func ScanReadFindings(r Reading, row SortGateRow) []string {
 		out = append(out, fmt.Sprintf("the statement read %d rows, under the %d the seed must make it read (a seed too small to spend the budget proves nothing)", reads, row.ScanAtLeast))
 	}
 	return out
+}
+
+// requestReadsSQL is the entries every index of a table has returned and the tuples its sequential scans have, as the server's cumulative counters
+// stand once the connections that counted them have flushed.
+const requestReadsSQL = `SELECT (coalesce((SELECT sum(idx_tup_read) FROM pg_stat_user_indexes WHERE relid = $1::regclass), 0)
+              + coalesce((SELECT sum(seq_tup_read) FROM pg_stat_user_tables WHERE relid = $1::regclass), 0))::bigint`
+
+// RequestReads runs fn, one request of a reader that uses only the pool one (a pool of ONE connection: the connection that counts is the connection that
+// flushes), and answers the index entries and sequentially scanned tuples table's statements read in all, every statement and every transaction of the
+// request together: the delta of the server's counters (pg_stat_force_next_flush makes the connection publish its own before each reading). It is the
+// measure of what a whole request costs, as ReadsUnder is of one statement; nothing else may touch the table meanwhile.
+func RequestReads(t testing.TB, one *pgxpool.Pool, table string, fn func()) int64 {
+	t.Helper()
+	ctx := t.Context()
+	if got := one.Config().MaxConns; got != 1 {
+		t.Fatalf("pgtest.RequestReads: the pool has %d connections, want 1", got)
+		return 0
+	}
+	count := func() int64 {
+		if _, err := one.Exec(ctx, `SELECT pg_stat_force_next_flush()`); err != nil {
+			t.Fatalf("pgtest.RequestReads: flush: %v", err)
+		}
+		var n int64
+		if err := one.QueryRow(ctx, requestReadsSQL, table).Scan(&n); err != nil {
+			t.Fatalf("pgtest.RequestReads: counters: %v", err)
+		}
+		return n
+	}
+	before := count()
+	fn()
+	return count() - before
 }

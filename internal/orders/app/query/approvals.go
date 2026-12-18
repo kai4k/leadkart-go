@@ -199,7 +199,7 @@ func (h ApprovalReads) list(ctx context.Context, q ListApprovalsQuery) (paginati
 	if err != nil {
 		return pagination.Page[ApprovalView]{}, fmt.Errorf("orders list_approvals: %w", err)
 	}
-	return pagination.BuildPage(views, size, func(v ApprovalView) pagination.Cursor {
+	return pagination.BuildPage(views, size, pagination.BindTenant(ApprovalsList(q.Box), q.TenantID), func(v ApprovalView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
 	})
 }
@@ -454,7 +454,7 @@ func (h ListWriteOffsByOrderHandler) Handle(ctx context.Context, q ListWriteOffs
 			IssuedByID: w.IssuedBy().String(), IssuedAt: w.IssuedAt(),
 		})
 	}
-	return pagination.BuildPage(out, size, func(v WriteOffView) pagination.Cursor {
+	return pagination.BuildPage(out, size, pagination.BindTenant(pagination.ListOrdersWriteOffs, q.TenantID), func(v WriteOffView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.IssuedAt, ID: v.ID}
 	})
 }
@@ -485,4 +485,13 @@ func (h ApprovalReads) facts(ctx context.Context, tid tenant.ID, c approval.Call
 		below = approval.Below(c.MembershipID, hierarchy.IDs(nodes))
 	}
 	return approval.NewDecisionFacts(p, c, below), nil
+}
+
+// ApprovalsList is the list a box of the approvals endpoint is to a cursor: the decide box and the caller's own are two lists, so a cursor of one
+// does not open the other.
+func ApprovalsList(box string) string {
+	if box == BoxToDecide {
+		return pagination.ListOrdersApprovalsToDecide
+	}
+	return pagination.ListOrdersApprovalsMine
 }

@@ -129,7 +129,7 @@ func TestListUsersPaged_FilteredPagesWalkEveryRowOnce(t *testing.T) {
 		if !page.HasMore {
 			break
 		}
-		cur, err := pagination.Decode(page.NextCursor)
+		cur, err := pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListIdentityUsers, testTenantID))
 		if err != nil {
 			t.Fatal(err)
 		}

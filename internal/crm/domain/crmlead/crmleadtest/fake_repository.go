@@ -326,7 +326,7 @@ func (r *FakeRepository) listPage(tenantID tenant.ID, f crmlead.ListFilter, curs
 	next := ""
 	if hasMore {
 		last := out[len(out)-1]
-		token, err := pagination.Encode(pagination.Cursor{SortValue: last.CreatedAt(), ID: last.ID().String()})
+		token, err := pagination.Encode(pagination.Cursor{SortValue: last.CreatedAt(), ID: last.ID().String()}, pagination.BindTenant(pagination.ListCrmLeadsBulk, tenantID))
 		if err != nil {
 			return pagination.Page[*crmlead.CrmLead]{}, err
 		}
@@ -462,7 +462,7 @@ func (r *FakeRepository) ListSorted(_ context.Context, tenantID tenant.ID, f crm
 	}
 	if page.HasMore {
 		last := page.Items[len(page.Items)-1]
-		if out.NextCursor, err = pagination.Encode(pagination.Cursor{Key: sort.String(), SortValue: last.CreatedAt(), ID: last.ID().String()}); err != nil {
+		if out.NextCursor, err = pagination.Encode(pagination.Cursor{Key: sort.String(), SortValue: last.CreatedAt(), ID: last.ID().String()}, pagination.BindTenant(pagination.ListCrmLeads, tenantID)); err != nil {
 			return pagination.Page[crmlead.Listed]{}, err
 		}
 	}

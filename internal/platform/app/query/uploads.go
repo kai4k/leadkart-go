@@ -22,10 +22,6 @@ const (
 	UploadApproved  = "approved"
 )
 
-// UploadsCursorBind is what the uploads list's cursors are bound to besides the sort: the list's key (the list is the platform's, no tenant),
-// so a cursor of another list is refused (invalid_cursor).
-const UploadsCursorBind = "platform.contact_uploads"
-
 // UploadRecord is what the reader reads of one upload: the log and approval, and its contacts by state.
 type UploadRecord struct {
 	Upload contactupload.Snapshot
@@ -102,8 +98,8 @@ func (h ListUploadsHandler) Handle(ctx context.Context, q ListUploadsQuery) (pag
 	for i, r := range rows {
 		views[i] = uploadViewOf(r)
 	}
-	return pagination.BuildPage(views, size, func(v UploadView) pagination.Cursor {
-		return pagination.Cursor{Key: q.Sort.String(), SortValue: v.UploadedAt, ID: v.ID, Bind: UploadsCursorBind}
+	return pagination.BuildPage(views, size, pagination.BindPlatform(pagination.ListPlatformContactUploads), func(v UploadView) pagination.Cursor {
+		return pagination.Cursor{Key: q.Sort.String(), SortValue: v.UploadedAt, ID: v.ID}
 	})
 }
 

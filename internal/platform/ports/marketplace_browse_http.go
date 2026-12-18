@@ -36,17 +36,16 @@ func handleBrowseMarketplace(log *slog.Logger, a app.Application) http.Handler {
 			listFault(w, r, log, err)
 			return
 		}
+		pageSize, ok := parsePageSize(w, r)
+		if !ok {
+			return
+		}
 		tenant, ok := authn.EffectiveTenantID(r.Context())
 		if !ok {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
 			return
 		}
-		cursor, err := pagination.DecodeBound(q.Get("cursor"), query.MarketplaceLeadsCursorBind(platformlead.TenantID(tenant)), sort.Sort.String(), sort.Kind)
-		if err != nil {
-			listFault(w, r, log, err)
-			return
-		}
-		pageSize, ok := parsePageSize(w, r)
+		cursor, ok := decodeListCursor(w, r, log, q, pagination.BindTenant(pagination.ListPlatformMarketplaceLeads, tenant), sort)
 		if !ok {
 			return
 		}

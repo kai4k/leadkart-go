@@ -17,6 +17,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -230,12 +231,13 @@ type capturingPayments struct {
 	sort   *listquery.Sort
 	suppl  []string
 	got    *int
+	rows   []query.PaymentRow // what a read answers (at most its limit); none by default
 }
 
-func (c capturingPayments) ListPage(_ context.Context, _ tenant.ID, f query.PaymentFilter, s listquery.Sort, _ pagination.Cursor, _ int) (query.PaymentScan, error) {
+func (c capturingPayments) ListPage(_ context.Context, _ tenant.ID, f query.PaymentFilter, s listquery.Sort, _ pagination.Cursor, limit int) (query.PaymentScan, error) {
 	*c.filter, *c.sort = f, s
 	*c.got++
-	return query.PaymentScan{}, nil
+	return query.PaymentScan{Rows: c.rows[:min(limit, len(c.rows))]}, nil
 }
 
 func (c capturingPayments) SupplierIDsByName(context.Context, tenant.ID, string, int) ([]string, error) {
@@ -341,36 +343,33 @@ func TestPurchaseHTTP_PaymentListRefusesASearchThatIsTooBroad(t *testing.T) {
 	}
 }
 
-// Review n3: a payments cursor is bound to the payments list and the tenant it was issued for: the harness's tenant gets its own cursor served, and a
-// cursor of another tenant, of another list or of none is 400 invalid_cursor before any read.
+// Review n3 and LF-SB-2: a payments cursor is bound to the payments list and the tenant it was issued for: the harness's tenant gets its own cursor
+// served, and a cursor of another tenant or another list is 400 invalid_cursor before any read.
 func TestPurchaseHTTP_PaymentListRefusesACursorOfAnotherTenantOrList(t *testing.T) {
 	t.Parallel()
 	const mine = "0193a1b2-0000-7000-8000-0000000000aa" // permVerifier's tenant
 	var f query.PaymentFilter
 	var s listquery.Sort
 	var reads int
-	a := app.Application{Now: func() time.Time { return creditNow }, Queries: app.Queries{ListPayments: query.NewListPaymentsHandler(capturingPayments{filter: &f, sort: &s, got: &reads})}}
+	paid := time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC)
+	two := []query.PaymentRow{{ID: uuid.NewString(), PaidOn: paid}, {ID: uuid.NewString(), PaidOn: paid.Add(-24 * time.Hour)}} // a page of one has a next page
+	a := app.Application{Now: func() time.Time { return creditNow }, Queries: app.Queries{ListPayments: query.NewListPaymentsHandler(capturingPayments{filter: &f, sort: &s, got: &reads, rows: two})}}
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, permVerifier{perms: []string{permission.IdentityPermissions.Purchase.Payments.Read}}, stubStampValidator{})
-	for name, tc := range map[string]struct {
-		bind string
-		code int
-	}{
-		"its own tenant's cursor":   {query.PaymentsCursorBind(tenant.ID(mine)), http.StatusOK},
-		"another tenant's cursor":   {query.PaymentsCursorBind(tenant.ID(uuid.NewString())), http.StatusBadRequest},
-		"another list's cursor":     {"orders.receipts|" + mine, http.StatusBadRequest},
-		"a cursor bound to nothing": {"", http.StatusBadRequest},
-	} {
-		token, err := pagination.Encode(pagination.Cursor{Key: "date:desc", SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString(), Bind: tc.bind})
-		require.NoError(t, err)
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/purchase/payments?cursor="+url.QueryEscape(token), strings.NewReader(""))
+	get := func(cursor string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/purchase/payments?page_size=1&cursor="+url.QueryEscape(cursor), strings.NewReader(""))
 		req.Header.Set("Authorization", "Bearer t")
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
-		require.Equal(t, tc.code, rec.Code, "%s: %s", name, rec.Body.String())
-		if tc.code != http.StatusOK {
-			require.Equal(t, "invalid_cursor", refusalOf(t, rec).Error, name)
-		}
+		return rec
 	}
-	require.Equal(t, 1, reads, "only the cursor of its own tenant reads")
+	bindtest.ForTenant(t, pagination.ListPurchasePayments, tenant.ID(mine),
+		func(t *testing.T) string { return bindtest.NextCursor(t, get("")) },
+		func(t *testing.T, b pagination.Binding) string {
+			token, err := pagination.Encode(pagination.Cursor{Key: "date:desc", SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}, b)
+			require.NoError(t, err)
+			return token
+		},
+		get)
+	require.Equal(t, 3, reads, "only the cursors of its own tenant read: the one the test sealed, the first page and the one that page issued")
 }

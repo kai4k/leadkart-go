@@ -107,7 +107,7 @@ func (r *FakeRepository) ListPageByLead(_ context.Context, tenantID tenant.ID, l
 			return cmp > 0 || (cmp == 0 && c.ID().String() >= cursor.ID)
 		})
 	}
-	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), func(c *calllog.CallLog) pagination.Cursor {
+	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), pagination.BindTenant(pagination.ListCrmCallLogs, tenantID), func(c *calllog.CallLog) pagination.Cursor {
 		return pagination.Cursor{SortValue: c.LoggedAt(), ID: c.ID().String()}
 	})
 }

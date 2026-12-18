@@ -303,7 +303,7 @@ func (h AssignLeadHandler) moveReminders(ctx context.Context, cmd AssignLeadComm
 		if !page.HasMore {
 			return nil
 		}
-		next, err := pagination.Decode(page.NextCursor)
+		next, err := pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListCrmPendingReminders, tenantID))
 		if err != nil {
 			return fmt.Errorf("crm assign: reminder page cursor: %w", err)
 		}

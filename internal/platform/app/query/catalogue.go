@@ -17,10 +17,6 @@ const (
 	SortSlotsLeft     = "slots"
 )
 
-// CataloguesCursorBind is what the catalogue's cursors are bound to besides the sort: the list's key (the list is the platform's, no
-// tenant), so a cursor of another list is refused (invalid_cursor).
-const CataloguesCursorBind = "platform.catalogue_leads"
-
 // CatalogueFilter narrows the catalogue; the zero value is no filter. Open is true for leads with a slot left and false for sold out
 // ones; Mobile is an exact number (E.164); Q holds the lower-cased search tokens of the lead's place and products.
 type CatalogueFilter struct {
@@ -121,12 +117,12 @@ func (h ListCatalogueHandler) Handle(ctx context.Context, q ListCatalogueQuery) 
 	if err != nil {
 		return pagination.Page[CatalogueLead]{}, fmt.Errorf("list catalogue: %w", err)
 	}
-	return pagination.BuildPage(rows, size, func(l CatalogueLead) pagination.Cursor { return catalogueCursor(q.Sort, l) })
+	return pagination.BuildPage(rows, size, pagination.BindPlatform(pagination.ListPlatformCatalogueLeads), func(l CatalogueLead) pagination.Cursor { return catalogueCursor(q.Sort, l) })
 }
 
 // catalogueCursor is the cursor standing on l under sort.
 func catalogueCursor(sort listquery.Sort, l CatalogueLead) pagination.Cursor {
-	c := pagination.Cursor{Key: sort.String(), ID: l.ID, Bind: CataloguesCursorBind}
+	c := pagination.Cursor{Key: sort.String(), ID: l.ID}
 	switch sort.Key {
 	case SortLastVerifiedAt:
 		c.SortValue = l.LastVerifiedAt

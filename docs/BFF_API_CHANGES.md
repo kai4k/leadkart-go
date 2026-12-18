@@ -1666,11 +1666,26 @@ All of it is platform staff only: `platform.unverified_contacts.manage` on a pla
 - **`400 search_too_broad` is gone from the receipts list**, and from the payments list for a text that starts many numbers or references: a text that starts 100,000 numbers answers its first page. A complete number (`RCT-1000`) is still found: it is one more row of the walk, reached by the same continuation. Remove any "type more of it" copy tied to a number or reference prefix.
 - **What stays refused.** Payments: `400 search_too_broad` for a text that starts more than 50 supplier names (the names are resolved first, by a bounded read). Receipts: `400 customer_query_too_broad` for a text that starts more than 200 customer names. Both are the name resolution, not the walk: the web keeps its copy for them.
 - **A rep's or a team's scope.** Receipts read the caller's paying customers first (counted once a request, stopping at 201). A scope of nobody, or a `customer_lead_id` outside the scope, is an empty page with `has_more: false`. A scope of more than 2,000 leads is not reduced at all (too many index probes to decide): it is the company's walk below. Otherwise one of three reads, picked by k (the paying customers) and p (the page size plus one): with **no filter or text** and k × p ≤ 10,200 (200 customers at the default page), ONE statement reads each customer's own index and merges them, so the page is full and exact in one request (a rep with 20 paying customers in 2,000 leads: 1 request to fill a page, 9 to the end of 400 receipts; it was 2 and 100); with **a filter or a text** and k ≤ 19, the customers' walks go in one batch (one round trip), each with an equal share of the scan budget; **otherwise** (a scope past 200 customers, a filtered one of 20 or more, a very large page) the company's walk with the scope and the filter as residuals, so a sparse large scope reads short pages and continues. The web does nothing different for any of them: keep asking while `has_more` is true.
-- **The cursor is opaque and sealed** (authenticated encryption under a server key): the web passes `next_cursor` back as it came and never reads or builds one; nothing the web does changes. A cursor the server did not issue, a cursor of another sort, a damaged one, and, on the receipts, payments and unverified-contacts lists, a cursor of another list or another company, is `400 invalid_cursor`. A cursor the walk issued from a scanned-but-unmatched row is advisory and valid for the **same filters only**: used with other filters it answers a page that may skip or repeat rows, so drop the cursor whenever the filters, the search text or the sort change (the web already restarts the list then).
+- **The cursor is opaque and sealed** (authenticated encryption under a server key): the web passes `next_cursor` back as it came and never reads or builds one; nothing the web does changes. A cursor the server did not issue, a cursor of another sort, a damaged one, and, on every list, a cursor of another list or another company, is `400 invalid_cursor`. A cursor the walk issued from a scanned-but-unmatched row is advisory and valid for the **same filters only**: used with other filters it answers a page that may skip or repeat rows, so drop the cursor whenever the filters, the search text or the sort change (the web already restarts the list then).
 - **What a request costs.** One request reads at most 1,001 index entries (the budget's 1,000 plus the row that proves more remain), plus dead entries the index has not yet shed; each step is an index read and a heap fetch, not an index-only read. A walk with no filter beyond its index stops at the page. The one-statement scope read is at most k × p entries (10,200 at most) and the batch at most the same budget in all, both in one snapshot.
 - **Ordering is unchanged:** date or amount in the requested direction, ties by id; the rows of a short page are in that order, and so are the pages.
 
-## 5ba. Verify sets the tier, limit, price and consent; reject takes a code (branch `feat/w2-marketplace-c`, 2026-12-18; marketplace wave 2, Task 10)
+## 5ba. Every list's cursor binds its list and company (branch `feat/lf-sb-2`, 2026-12-18)
+
+Every cursor the API issues now carries the list it came from and the company it was issued for (the "my audit events" list: the person). A cursor sent to another list, another company or the platform scope is `400 invalid_cursor`, as the receipts, payments and unverified-contacts lists already answered. The web passes `next_cursor` back as it came, so nothing changes for it. One code changes: a bad cursor on the inventory lists (products, batches, movements) and the company-settings lists was `400 invalid_query` and is now `400 invalid_cursor`; no web code branches on the old one.
+
+## 5bb. CRM leads and follow-ups: short pages, `has_more`, no `search_too_broad` (branch `feat/lf-sb-3`, 2026-12-19; LIST SCAN BUDGET)
+
+`GET /api/v1/crm/leads` and `GET /api/v1/crm/reminders` (OpenAPI is the contract; this is what the web must do). Same rule as 5az, now on the two lists a rep lives in.
+
+- **A page may be short, even empty, with `has_more: true`.** When any filter is judged on the row the index returned, one request reads at most 1,001 index entries in all, however few the filters keep; when none is, each walk reads its page and stops (several walks at once: at most 200 x 51 = 10,200 entries; a later segment of a nullable sort after the budget is spent reads at most one page more). When the read ends before the page fills, the page holds what it found and `next_cursor` stands on the last row it scanned (or, on a nullable sort, at the start of the next segment). An empty page with `has_more: true` is **not the end**: keep asking with `next_cursor` while `has_more` is true, with the same "Searching" / **Keep searching** states as 5ay (continue automatically up to five requests in a row, then offer the button). "No leads / follow-ups match" is only an empty page with `has_more: false`.
+- **Leads: the sorts offered are unchanged** (`created`, `last_contacted`, `next_follow_up`, `name`, `temperature`, each `:asc` / `:desc` where OpenAPI lists it; the pool, manual, missing and handover views offer `created:desc` only, `400 sort_not_offered` otherwise). **A `name` search is allowed under every sort.** Under `name:asc` / `name:desc` it walks the name index from the prefix; under any other sort it is a filter of that sort's walk, so a rare name far down the order answers short pages until the walk reaches it. `phone` and `gstin` behave the same way (a filter of the sort's walk, not an index of their own): an exact number in a very large company can take several requests under a sort other than `name`.
+- **Follow-ups: the sort is `due` (`:asc` / `:desc`), unchanged.** `owner`, `team`, `type`, `phone` and `name` are filters of the walk.
+- **Codes.** `400 search_too_broad` is **gone from the CRM leads list** (it was a name search that started more than 500 of the caller's leads). It stays on the follow-ups search for `phone` / `name` that name more than the lead resolution may seek (5az's rule for names resolved first): keep that copy. `400 sort_not_offered`, `400 invalid_cursor` (a cursor of another sort, list, company or filter set that the server can tell) and `400 invalid_filter` are unchanged. A cursor from a scanned-but-unmatched row is advisory and valid for the **same filters and sort only**: drop it whenever the filters, the text or the sort change (the web already restarts the list then).
+- **Ordering is unchanged:** the sort's key in its direction, ties by id; the rows of a short page are in that order, and so are the pages. A nullable sort keeps its null block where it was (last on `last_contacted:desc`, first on `:asc`; no reminder last on `next_follow_up:asc`).
+- **Bulk callers.** A bulk transfer that loops over the lead list pages on `has_more` and `next_cursor` (a short page is not its end); the web's own selection loop must do the same.
+
+## 5bc. Verify sets the tier, limit, price and consent; reject takes a code (branch `feat/w2-marketplace-c`, 2026-12-18; marketplace wave 2, Task 10)
 
 OpenAPI is the contract; this is what the web must do:
 
@@ -1679,7 +1694,7 @@ OpenAPI is the contract; this is what the web must do:
 - **`POST .../reject` takes `{reason_code, reason}` and answers `200` with the contact** (it was `204`). `reason_code` is one of `wrong_number`, `not_a_buyer`, `no_consent`, `duplicate`, `unreachable`, `other`; an unknown one is `422 validation_failed` with `errors.reason_code = ["invalid"]`. The detail returns it as `rejection_reason_code`. Rejecting a rejected contact again answers `200` with it. ADR 0074 §4 is updated: reject and verify left the 204 list.
 - **`POST .../calls` takes an optional `consent_given`** (`true`, `false`, or omitted when the call did not ask); the call item in `GET .../calls` returns it (`null` when not asked). It is asked once per call and kept as written.
 
-## 5bb. Staff upload contacts in bulk and approve an upload (branch `feat/w2-marketplace-c`, 2026-12-18; marketplace wave 2, Task 11, D15)
+## 5bd. Staff upload contacts in bulk and approve an upload (branch `feat/w2-marketplace-c`, 2026-12-18; marketplace wave 2, Task 11, D15)
 
 OpenAPI is the contract; this is what the web must do:
 
@@ -1689,14 +1704,14 @@ OpenAPI is the contract; this is what the web must do:
 - **Import kind.** `platform_contacts` joins `ImportKind`, but it is **not in the imports log** (`GET /imports` never lists these uploads' chunks: the kind emits no chunk event); the uploads list above is the log. The imports gate now also admits a holder of `platform.unverified_contacts.manage`, which changes nothing for any other kind.
 - **Event.** `platform.contact_upload_approved.v1` (outbox; the worker's trigger).
 
-## 5bc. No hint before buying: a number the company already holds (branch `feat/w2-marketplace-c`, 2026-12-18; owner ruling on review I3, spec calls 14-15 amended)
+## 5be. No hint before buying: a number the company already holds (branch `feat/w2-marketplace-c`, 2026-12-18; owner ruling on review I3, spec calls 14-15 amended)
 
 OpenAPI is the contract; this is what the web must do:
 
 - **There is no "already in your CRM" flag, no `hide_in_crm` filter and no `confirm_in_crm`.** Browse and a lead's own page answer the same fields for every buyer; nothing in them says what the caller's CRM holds, so the marketplace cannot be used to learn which numbers are active buyers. `MarketplaceLeadDto` has no `in_crm`; `hide_in_crm` is no filter (ignored like any unknown query key); `POST /marketplace/purchases` takes no `confirm_in_crm` and answers no `lead_in_crm`.
 - **Buying a lead whose number the company already holds succeeds like any other.** The CRM attaches the purchase to the lead already holding the number (it keeps its owner) and the purchase says so afterwards (`crm_lead_id`, `crm_linked_existing`, 5bd). Show nothing before the buy; show the link after.
 
-## 5bd. A purchase links to its CRM lead (branch `feat/w2-marketplace-c`, 2026-12-18; marketplace wave 2, Task 13p)
+## 5bf. A purchase links to its CRM lead (branch `feat/w2-marketplace-c`, 2026-12-18; marketplace wave 2, Task 13p)
 
 OpenAPI is the contract; this is what the web must do:
 
@@ -1704,7 +1719,7 @@ OpenAPI is the contract; this is what the web must do:
 - The link is the open-the-lead action of My purchases: `crm_lead_id` opens the lead in the CRM (a company member who may not read it gets the CRM's own 404).
 - No new route, no new permission, no new error code.
 
-## 5be. Assign a bought lead at checkout (branch `feat/w2-marketplace-c`, 2026-12-18; marketplace wave 2, Task 14)
+## 5bg. Assign a bought lead at checkout (branch `feat/w2-marketplace-c`, 2026-12-18; marketplace wave 2, Task 14)
 
 OpenAPI is the contract; this is what the web must do:
 
@@ -1717,7 +1732,7 @@ OpenAPI is the contract; this is what the web must do:
 - The colleague gets the CRM's usual "lead assigned" notice; the lead's assignment history shows the buyer as the assigner.
 - No new route, no new permission; two new error codes: `assign_not_allowed` (403) and `assignee_not_eligible` (422).
 
-## 5bf. Staff manage the catalogue and the tiers (branch `feat/w2-marketplace-c`, 2026-12-19; marketplace wave 2, Task 15)
+## 5bh. Staff manage the catalogue and the tiers (branch `feat/w2-marketplace-c`, 2026-12-19; marketplace wave 2, Task 15)
 
 OpenAPI is the contract; this is what the web must do. All routes are platform-staff only (a company or an operator in a tenant scope is refused), every write is idempotent through `X-Command-Id` (a replay answers the first answer with `X-Idempotent-Replay: true` and writes nothing) and answers the resource as its `GET` (ADR 0074).
 
@@ -1731,7 +1746,7 @@ OpenAPI is the contract; this is what the web must do. All routes are platform-s
 - A lead's do-not-contact is read-only here (`do_not_contact`); it is set in the supply console.
 - New permission `platform.marketplace.catalogue.manage`; new codes `limit_below_buyers`, `already_unlisted`, `already_listed`, `tier_not_found`; `do_not_contact` also answers relist and reverify.
 
-## 5bg. Checkout of a cart (branch `feat/w2-marketplace-c`, 2026-12-19; marketplace wave 2, Task 16)
+## 5bi. Checkout of a cart (branch `feat/w2-marketplace-c`, 2026-12-19; marketplace wave 2, Task 16)
 
 OpenAPI is the contract; this is what the web must do:
 
@@ -1742,7 +1757,7 @@ OpenAPI is the contract; this is what the web must do:
 - Send `X-Command-Id`: a retry of the same command answers the first answer (`X-Idempotent-Replay: true`) and buys nothing twice. A checkout sent again with a new id is a new command: leads bought already answer `already_owned`.
 - An unexpected failure on a line stops the checkout with a 500; the lines requested before it are real pending purchases the buyer finds in My purchases.
 
-## 5bh. Lead distribution rules and the first-call reminder (branch `feat/w2-marketplace-c`, 2026-12-19; marketplace wave 2, Task 17)
+## 5bj. Lead distribution rules and the first-call reminder (branch `feat/w2-marketplace-c`, 2026-12-19; marketplace wave 2, Task 17)
 
 OpenAPI is the contract; this is what the web must do:
 
@@ -1753,7 +1768,7 @@ OpenAPI is the contract; this is what the web must do:
 - **What the rules do.** A lead registered with no assignee (typed in without one, imported, or bought without `assign_to_membership_id`) is routed once: the first rule that takes it picks its next member who holds fewer than `cap_open_leads` open leads; otherwise the fallback member (the cap applies to it too); otherwise the lead stays in the pool. The lead is assigned as the author of the rules, with the reason `distribution rule N` or `distribution fallback`; a lead somebody assigned meanwhile is left alone. `crm.lead_routed.v1` is the event.
 - **First call.** When `first_call_hours` is set, an assignment of a lead that has never been called and holds no pending reminder raises a reminder of type `first_call` due at assignment + the hours. `reminders[].type` may now be `first_call`.
 
-## 5bi. Allowance alerts (branch `feat/w2-marketplace-c`, 2026-12-19; marketplace wave 2, Task 18)
+## 5bk. Allowance alerts (branch `feat/w2-marketplace-c`, 2026-12-19; marketplace wave 2, Task 18)
 
 - **Notifications:** new category `marketplace_allowance`, target `{kind: "marketplace"}` (no id; the notice opens the marketplace). Told to the company's administrators and every holder of `marketplace.leads.purchase`, one notice each, by the purchase that crosses the line: the free allowance reaches a fifth of its total, rounded up ("N of M free leads are left"; 3 free leads warn at 1 left); the allowance is used up ("Your free lead allowance is used up"); the day's cap is reached ("You have reached today's lead limit"). An unlimited allowance warns of nothing. Label and icon the category in the inbox.
 

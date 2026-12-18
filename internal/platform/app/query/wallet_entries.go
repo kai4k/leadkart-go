@@ -69,8 +69,8 @@ func (h ListWalletEntriesHandler) Handle(ctx context.Context, q ListWalletEntrie
 	if err != nil {
 		return pagination.Page[WalletEntry]{}, fmt.Errorf("list wallet entries: %w", err)
 	}
-	return pagination.BuildPage(rows, size, func(e WalletEntry) pagination.Cursor {
-		return pagination.Cursor{Key: q.Sort.String(), SortValue: e.At, ID: e.ID, Bind: WalletEntriesCursorBind(q.TenantID)}
+	return pagination.BuildPage(rows, size, pagination.BindTenant(pagination.ListPlatformWalletEntries, q.TenantID), func(e WalletEntry) pagination.Cursor {
+		return pagination.Cursor{Key: q.Sort.String(), SortValue: e.At, ID: e.ID}
 	})
 }
 
@@ -79,9 +79,3 @@ var (
 	WalletEntrySortNewest = listquery.Sort{Key: SortAt, Dir: listquery.Desc}
 	WalletEntrySortOldest = listquery.Sort{Key: SortAt, Dir: listquery.Asc}
 )
-
-// WalletEntriesCursorBind is what the allowance statement's cursors are bound to besides the sort: the list and the company, so a cursor of another
-// list or company is refused (invalid_cursor).
-func WalletEntriesCursorBind(tenant leadaccount.TenantID) string {
-	return "platform.lead_wallet_entries|" + tenant.String()
-}

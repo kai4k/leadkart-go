@@ -70,7 +70,7 @@ func TestGetReportingHistory_KeysetPages(t *testing.T) {
 	if err != nil || len(p1.Items) != 2 || !p1.HasMore || p1.NextCursor == "" {
 		t.Fatalf("page 1 = %+v err=%v, want 2 rows and a next cursor", p1, err)
 	}
-	cur, err := pagination.Decode(p1.NextCursor)
+	cur, err := pagination.Decode(p1.NextCursor, pagination.BindTenant(pagination.ListIdentityReportingHistory, testTenantID))
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}

@@ -42,7 +42,7 @@ func handleListMyAuditEvents(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 
-		cursor, pageSize, ok := parsePaginationParams(w, r)
+		cursor, pageSize, ok := parsePaginationParams(w, r, pagination.BindPerson(pagination.ListIdentityMyAuditEvents, c.Subject))
 		if !ok {
 			return
 		}
@@ -85,7 +85,7 @@ func handleListTenantAuditEvents(log *slog.Logger, a app.Application) http.Handl
 			return
 		}
 
-		cursor, pageSize, ok := parsePaginationParams(w, r)
+		cursor, pageSize, ok := parsePaginationParams(w, r, pagination.BindTenant(pagination.ListIdentityAuditEvents, tid))
 		if !ok {
 			return
 		}
@@ -138,8 +138,8 @@ func handleListTenantAuditEvents(log *slog.Logger, a app.Application) http.Handl
 // Co-located here (not in pagination kit) because the package has
 // no project-internal imports per its godoc; the HTTP boundary
 // owns parsing.
-func parsePaginationParams(w http.ResponseWriter, r *http.Request) (pagination.Cursor, int, bool) {
-	cursor, err := pagination.Decode(r.URL.Query().Get("cursor"))
+func parsePaginationParams(w http.ResponseWriter, r *http.Request, bind pagination.Binding) (pagination.Cursor, int, bool) {
+	cursor, err := pagination.Decode(r.URL.Query().Get("cursor"), bind)
 	if err != nil {
 		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor,
 			"cursor failed to decode; retry without it to fetch first page")
@@ -192,7 +192,7 @@ func projectAuditEventsPage(p pagination.Page[query.AuditEventView]) ListAuditEv
 // optional): operator (person id), tenant (company id), from (inclusive), to (exclusive), both RFC 3339.
 func handleListPlatformAccess(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cursor, pageSize, ok := parsePaginationParams(w, r)
+		cursor, pageSize, ok := parsePaginationParams(w, r, pagination.BindPlatform(pagination.ListIdentityPlatformAccess))
 		if !ok {
 			return
 		}

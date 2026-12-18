@@ -9,6 +9,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 )
@@ -54,10 +55,9 @@ func TestListCatalogue_CursorsFollowTheSortAndAreBoundToTheList(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, page.Items, 1)
 		require.True(t, page.HasMore)
-		c, err := pagination.DecodeBound(page.NextCursor, query.CataloguesCursorBind, tc.sort.String(), tc.kind)
-		require.NoError(t, err, tc.sort.String())
+		c := bindtest.OpensFor(t, page.NextCursor, pagination.BindPlatform(pagination.ListPlatformCatalogueLeads), tc.sort.String(), tc.kind)
 		require.Equal(t, rows[0].ID, c.ID)
-		_, err = pagination.DecodeBound(page.NextCursor, "platform.other_list", tc.sort.String(), tc.kind)
+		_, err = pagination.DecodeFor(page.NextCursor, pagination.BindPlatform(pagination.ListPlatformContactUploads), tc.sort.String(), tc.kind)
 		require.Error(t, err, "another list's cursor is refused")
 		switch tc.sort.Key {
 		case query.SortPurchaseCount:

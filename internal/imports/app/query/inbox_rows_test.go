@@ -99,7 +99,7 @@ func TestListInbox_PagesTheKindsAsked(t *testing.T) {
 	require.Len(t, page.Items, 1)
 	require.Equal(t, b1.String(), page.Items[0].ID, "newest first")
 	require.True(t, page.HasMore)
-	cursor, err := pagination.Decode(page.NextCursor)
+	cursor, err := pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListImportsInbox, inboxTenant))
 	require.NoError(t, err)
 	next, err := h.Handle(t.Context(), query.ListInboxQuery{TenantID: inboxTenant,
 		Kinds: []bulkimport.Kind{bulkimport.KindProducts, bulkimport.KindBatches}, Status: inbox.StatusOpen, Cursor: cursor, PageSize: 1})

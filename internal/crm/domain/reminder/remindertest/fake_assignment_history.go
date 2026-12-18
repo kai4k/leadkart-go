@@ -17,7 +17,7 @@ var _ reminder.AssignmentLister = (*FakeRepository)(nil)
 // ListByLead makes the fake repository the reminder-move history reader too: the SQL adapter writes
 // a history row for every [reminder.ReassignedEvent] in the move's transaction, so the fake derives
 // the same rows from the events it recorded. Newest first.
-func (r *FakeRepository) ListByLead(_ context.Context, _ tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[reminder.Assignment], error) {
+func (r *FakeRepository) ListByLead(_ context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[reminder.Assignment], error) {
 	var rows []reminder.Assignment
 	for _, evs := range r.EmittedEventsByReminder {
 		for i, e := range evs {
@@ -45,7 +45,7 @@ func (r *FakeRepository) ListByLead(_ context.Context, _ tenant.ID, leadID crmle
 			return c > 0 || (c == 0 && a.ID >= cursor.ID)
 		})
 	}
-	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), func(a reminder.Assignment) pagination.Cursor {
+	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), pagination.BindTenant(pagination.ListCrmReminderAssignments, tenantID), func(a reminder.Assignment) pagination.Cursor {
 		return pagination.Cursor{SortValue: a.At, ID: a.ID}
 	})
 }

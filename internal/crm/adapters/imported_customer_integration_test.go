@@ -12,7 +12,6 @@ package adapters_test
 import (
 	"context"
 	"fmt"
-	"slices"
 	"testing"
 	"time"
 
@@ -141,11 +140,11 @@ func TestListLeads_MissingFilter(t *testing.T) {
 	require.Equal(t, []string{"Prospect"}, list(crmlead.ListFilter{Sources: []crmlead.Source{crmlead.SourceManual}}))
 }
 
-// ?missing= and ?source=imported read the customers (converted leads) through their own partial index,
-// under a custom AND a generic plan: in a company of 10,000 leads, 100 are customers, and they are the
-// oldest, so a walk of the company's keyset would pass every prospect to fill a page (the RG2-M14
-// class). Never a scan of the table.
-func TestCustomerLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *testing.T) {
+// ?missing= reads the customers (converted leads) as a walk of the stage index of the created sort (the customers' own partial index, the smaller of
+// the two the planner may take) with the gap as a residual, under the custom plans the reader runs: in a company of 10,000 leads, 100 are customers, and
+// they are the oldest, so a walk of the company's keyset would pass every prospect to fill a page (the RG2-M14 class). Never a scan of the table. This is
+// the row the customers' statement had, converted to the walk (LF-SB-3): the read is bounded by the scan budget, not by the customers.
+func TestCustomerLeadsRead_WalksItsPartialIndex(t *testing.T) {
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "cu")
 	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, import_id, source_key, import_kind, operator_person_id, created_at)
@@ -162,38 +161,18 @@ func TestCustomerLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *test
 	pgtest.SeedTail(t, owner, crmTail("cu", 6), "crm.crm_leads")
 	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
 	require.NoError(t, err)
+	pgtest.Seeded(t, owner, "crm.crm_leads")
 	var tenantID uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('cu0')::uuid`).Scan(&tenantID))
 
-	st := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListCustomerCrmLeadsPage")
-	customers := []string{"idx_crm_leads_tenant_customers_created"}
-	for _, tc := range []struct {
-		named map[string]any
-		want  [][]string // the plan reads exactly one of these index sets: only the customers
-	}{
-		// a lead without a phone is an imported customer: the (tenant, phone) index finds them by
-		// "phone_e164 IS NULL" just as narrowly, and sorts that slice
-		{map[string]any{"missing": crmlead.FieldPhone}, [][]string{customers, {"idx_crm_leads_tenant_phone"}}},
-		{map[string]any{"missing": crmlead.FieldPincode}, [][]string{customers}},
-	} {
-		named := leadListNamed(tenantID, tc.named)
-		args := st.Args(t, nil, named)
-		for mode, plan := range map[string]func(pgx.Tx) (string, error){
-			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
-			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
-		} {
-			tx, err := sharedPG.Pool().Begin(ctx)
-			require.NoError(t, err)
-			rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
-			got, err := plan(tx)
-			require.NoError(t, tx.Rollback(ctx))
-			require.NoError(t, err)
-			read := pgtest.IndexNames(got)
-			require.True(t, slices.ContainsFunc(tc.want, func(w []string) bool { return slices.Equal(w, read) }),
-				"%v (%s) reads %v, not only the customers:\n%s", named, mode, read, got)
-			require.NotContains(t, got, "Seq Scan", "%v (%s) scans the whole table:\n%s", named, mode, got)
-		}
+	customers := "idx_crm_leads_tenant_customers_created"
+	var rows []pgtest.SortGateRow
+	// a lead without a phone is an imported customer; the gap is a residual of the customers' walk
+	for _, missing := range []string{crmlead.FieldPhone, crmlead.FieldPincode} {
+		rows = append(rows, leadWalkRow(t, "customers missing "+missing, leadWalkGates[0], tenantID, customers,
+			map[string]any{"walk": "stage", "walk_stage": "converted", "missing": missing, "has_residual": true}, 0))
 	}
+	pgtest.SortGate(t, sharedPG.Pool(), rows)
 }
 
 // A lead that no import brought always has a phone: the database refuses one without, whatever the

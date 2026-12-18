@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
 	tenancy "github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
@@ -67,31 +69,33 @@ func TestOrdersHTTP_ReceiptsListRefusesANameThatMatchesTooManyCustomers(t *testi
 
 type ReceiptsReaderForTest = query.ReceiptListReader
 
-// Re-review m1: a receipts cursor is bound to the receipts list and the tenant it was issued for: the same cursor answers its own tenant's list and is
-// 400 invalid_cursor for another tenant's (and a cursor of the payments list, bound to another list key, is too).
+// twoReceipts answers two receipts whatever is asked (at most the read's limit): a page of one has a next page.
+type twoReceipts struct{}
+
+func (twoReceipts) ListReceiptsPage(_ context.Context, _ tenant.ID, _ query.ReceiptFilter, _ listquery.Sort, _ pagination.Cursor, limit int) (query.ReceiptScan, error) {
+	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	rows := []query.ReceiptRow{
+		{ReceiptRowView: query.ReceiptRowView{ID: uuid.NewString(), ReceivedOn: at}, CreatedAt: at, PendingSince: at},
+		{ReceiptRowView: query.ReceiptRowView{ID: uuid.NewString(), ReceivedOn: at.Add(-time.Hour)}, CreatedAt: at, PendingSince: at},
+	}
+	return query.ReceiptScan{Rows: rows[:min(limit, len(rows))]}, nil
+}
+
+// Re-review m1 and LF-SB-2: a receipts cursor is bound to the receipts list and the tenant it was issued for.
 func TestOrdersHTTP_ReceiptsListRefusesACursorOfAnotherTenantOrList(t *testing.T) {
 	t.Parallel()
-	mine, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
-	cursorFor := func(bind string) string {
-		token, err := pagination.Encode(pagination.Cursor{Key: "date:desc", SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString(), Bind: bind})
-		require.NoError(t, err)
-		return token
-	}
+	mine := tenant.ID(uuid.NewString())
 	a := app.Application{Leads: unusedLeadSource{}, LeadTeam: noTeam{},
-		Queries: app.Queries{ListReceipts: query.NewListReceiptsPageHandler(emptyReader{}, unusedLeadSource{})}}
-	for name, c := range map[string]struct {
-		bind string
-		code int
-	}{
-		"its own tenant's cursor":   {query.ReceiptsCursorBind(mine), http.StatusOK},
-		"another tenant's cursor":   {query.ReceiptsCursorBind(other), http.StatusBadRequest},
-		"another list's cursor":     {"purchase.supplier_payments|" + mine.String(), http.StatusBadRequest},
-		"a cursor bound to nothing": {"", http.StatusBadRequest},
-	} {
-		rec := routedAs(t, a, mine, wholeCompany(), http.MethodGet, "/api/v1/orders/receipts?cursor="+cursorFor(c.bind), "")
-		require.Equal(t, c.code, rec.Code, "%s: %s", name, rec.Body.String())
-		if c.code != http.StatusOK {
-			require.Contains(t, rec.Body.String(), "invalid_cursor", name)
-		}
+		Queries: app.Queries{ListReceipts: query.NewListReceiptsPageHandler(twoReceipts{}, unusedLeadSource{})}}
+	get := func(cursor string) *httptest.ResponseRecorder {
+		return routedAs(t, a, mine, wholeCompany(), http.MethodGet, "/api/v1/orders/receipts?page_size=1&cursor="+cursor, "")
 	}
+	bindtest.ForTenant(t, pagination.ListOrdersReceipts, mine,
+		func(t *testing.T) string { return bindtest.NextCursor(t, get("")) },
+		func(t *testing.T, b pagination.Binding) string {
+			token, err := pagination.Encode(pagination.Cursor{Key: "date:desc", SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}, b)
+			require.NoError(t, err)
+			return token
+		},
+		get)
 }

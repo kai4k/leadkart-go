@@ -30,16 +30,15 @@ func handleListPurchases(log *slog.Logger, a app.Application) http.Handler {
 			listFault(w, r, log, err)
 			return
 		}
+		pageSize, ok := parsePageSize(w, r)
+		if !ok {
+			return
+		}
 		tenant, only, ok := readScope(w, r)
 		if !ok {
 			return
 		}
-		cursor, err := pagination.DecodeBound(q.Get("cursor"), query.PurchasesCursorBind(tenant, only), sort.Sort.String(), sort.Kind)
-		if err != nil {
-			listFault(w, r, log, err)
-			return
-		}
-		pageSize, ok := parsePageSize(w, r)
+		cursor, ok := decodeListCursor(w, r, log, q, pagination.BindTenant(pagination.ListPlatformPurchases, tenant), sort)
 		if !ok {
 			return
 		}

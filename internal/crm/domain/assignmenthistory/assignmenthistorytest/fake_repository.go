@@ -109,7 +109,7 @@ func (r *FakeRepository) ListPageByLead(_ context.Context, tenantID tenant.ID, l
 			return c > 0 || (c == 0 && e.ID().String() >= cursor.ID)
 		})
 	}
-	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), func(e *assignmenthistory.Entry) pagination.Cursor {
+	return pagination.BuildPage(rows, pagination.ClampPageSize(pageSize), pagination.BindTenant(pagination.ListCrmAssignmentHistory, tenantID), func(e *assignmenthistory.Entry) pagination.Cursor {
 		return pagination.Cursor{SortValue: e.AssignedAt(), ID: e.ID().String()}
 	})
 }

@@ -28,7 +28,7 @@ func TestListPurchases_CursorStandsOnTheTimeAndAskForOneMore(t *testing.T) {
 	if err != nil || len(page.Items) != 2 || !page.HasMore || p.LastCall.Limit != 3 {
 		t.Fatalf("page %d more=%v limit=%d err=%v", len(page.Items), page.HasMore, p.LastCall.Limit, err)
 	}
-	c, err := pagination.DecodeBound(page.NextCursor, query.PurchasesCursorBind("t", nil), sort.String(), pagination.ValueTime)
+	c, err := pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListPlatformPurchases, "t"), sort.String(), pagination.ValueTime)
 	if err != nil || !c.SortValue.Equal(page.Items[1].PurchasedAt) || c.ID != page.Items[1].ID {
 		t.Fatalf("cursor %+v (%v), want it on the second row", c, err)
 	}

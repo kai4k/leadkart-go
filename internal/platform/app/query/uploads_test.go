@@ -9,6 +9,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/contactupload"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
@@ -79,11 +80,8 @@ func TestListUploads_CursorIsBoundToTheList(t *testing.T) {
 	page, err := query.NewListUploadsHandler(fakeUploadReader{rows: rows}).Handle(t.Context(), query.ListUploadsQuery{Sort: sort, PageSize: 1})
 	require.NoError(t, err)
 	require.True(t, page.HasMore)
-	c, err := pagination.DecodeBound(page.NextCursor, query.UploadsCursorBind, sort.String(), pagination.ValueTime)
-	require.NoError(t, err)
+	c := bindtest.OpensFor(t, page.NextCursor, pagination.BindPlatform(pagination.ListPlatformContactUploads), sort.String(), pagination.ValueTime)
 	require.Equal(t, idA, c.ID)
-	_, err = pagination.DecodeBound(page.NextCursor, "platform.unverified_contacts", sort.String(), pagination.ValueTime)
-	require.Error(t, err, "another list's bind refuses this list's cursor")
-	_, err = pagination.DecodeFor(page.NextCursor, sort.String(), pagination.ValueTime)
-	require.Error(t, err, "an unbound decode refuses a bound cursor")
+	_, err = pagination.DecodeFor(page.NextCursor, pagination.BindPlatform(pagination.ListPlatformCatalogueLeads), sort.String(), pagination.ValueTime)
+	require.Error(t, err, "another list's binding refuses this list's cursor")
 }

@@ -43,7 +43,7 @@ func TestListLeadNotes_NewestFirstPagedAndKeepsLeavers(t *testing.T) {
 	if err != nil || len(p1.Items) != 2 || !p1.HasMore || p1.Items[0].Body != "third" || p1.Items[1].Body != "second" || p1.Items[0].CreatedBy != leaver {
 		t.Fatalf("page 1 = %+v, %v", p1, err)
 	}
-	cur, err := pagination.Decode(p1.NextCursor)
+	cur, err := pagination.Decode(p1.NextCursor, pagination.BindTenant(pagination.ListCrmLeadNotes, testTenantID))
 	if err != nil {
 		t.Fatalf("cursor: %v", err)
 	}

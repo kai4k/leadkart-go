@@ -85,17 +85,6 @@ type Cursor struct {
 	Text      *string   `json:"t,omitzero"`
 	Null      bool      `json:"z,omitempty"`
 	ID        string    `json:"i"`
-	// Bind is what a list that binds its cursors adds to the sort the seal authenticates: its key and the tenant (never on the wire, never in the token).
-	// A cursor of another list or tenant then fails to open, instead of quietly standing on a position of the wrong list. [DecodeBound] takes it back.
-	Bind string `json:"-"`
-}
-
-// adOf is the text the seal authenticates: the bound list and tenant (if any) and the sort.
-func adOf(bind, key string) string {
-	if bind == "" {
-		return key
-	}
-	return bind + "\x1f" + key
 }
 
 // isZero reports a cursor that carries nothing: the first page.
@@ -145,9 +134,12 @@ var ErrInvalidCursor = errors.New("pagination: invalid cursor")
 // Empty / zero cursor returns "" — used to signal "first page" or
 // "this is the last page" depending on direction. A text value over [MaxCursorText] is
 // [ErrCursorTooLong]: the API never mints a cursor [DecodeFor] would refuse.
-func Encode(c Cursor) (string, error) {
+func Encode(c Cursor, b Binding) (string, error) {
 	if c.isZero() {
 		return "", nil
+	}
+	if !b.valid() {
+		return "", ErrUnbound
 	}
 	if c.Text != nil && len(*c.Text) > MaxCursorText {
 		return "", fmt.Errorf("%w: %d bytes, the cap is %d", ErrCursorTooLong, len(*c.Text), MaxCursorText)
@@ -157,7 +149,7 @@ func Encode(c Cursor) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("pagination: encode cursor: %w", err)
 	}
-	return sealer().Seal(raw, adOf(c.Bind, c.Key))
+	return sealer().Seal(raw, adOf(b, c.Key))
 }
 
 // DecodeFor parses a cursor issued for the sort key ("<key>:<dir>", "" for a fixed order) whose
@@ -172,26 +164,20 @@ func Encode(c Cursor) (string, error) {
 // order (key "") an id alone is the null row, the rule [Decode] keeps. The decoded cursor of a null
 // row always has Null set. The shape is checked here, once, for every
 // list, so no reader turns a tampered cursor into a 500 (review G5 RG2-M6).
-func DecodeFor(raw, key string, kind ValueKind) (Cursor, error) {
-	return decode(raw, "", key, kind, validUUID)
-}
-
-// DecodeBound is [DecodeFor] for a list whose cursors are bound to its key and the tenant (see [Cursor].Bind): the cursor opens only for the bind it was
-// issued with, so a cursor of another list or tenant is [ErrInvalidCursor].
-func DecodeBound(raw, bind, key string, kind ValueKind) (Cursor, error) {
-	return decode(raw, bind, key, kind, validUUID)
+func DecodeFor(raw string, b Binding, key string, kind ValueKind) (Cursor, error) {
+	return decode(raw, b, key, kind, validUUID)
 }
 
 // Decode is [DecodeFor] for a list on its single fixed time order: DecodeFor(raw, "", ValueTime.Nullable()).
 // A cursor of an id alone is the null segment of that order (a product's batches, no expiry).
-func Decode(s string) (Cursor, error) {
-	return decode(s, "", "", ValueTime.Nullable(), validUUID)
+func Decode(s string, b Binding) (Cursor, error) {
+	return decode(s, b, "", ValueTime.Nullable(), validUUID)
 }
 
 // DecodeSequence is [Decode] for a list keyed by a version number instead of a UUID (the company
 // settings history): the id must be a positive integer.
-func DecodeSequence(s string) (Cursor, error) {
-	return decode(s, "", "", ValueTime.Nullable(), func(id string) bool {
+func DecodeSequence(s string, b Binding) (Cursor, error) {
+	return decode(s, b, "", ValueTime.Nullable(), func(id string) bool {
 		n, err := strconv.ParseInt(id, 10, 64)
 		return err == nil && n > 0 && strconv.FormatInt(n, 10) == id
 	})
@@ -202,7 +188,7 @@ func validUUID(id string) bool {
 	return err == nil && u.String() == id
 }
 
-func decode(s, bind, key string, kind ValueKind, validID func(string) bool) (Cursor, error) {
+func decode(s string, bind Binding, key string, kind ValueKind, validID func(string) bool) (Cursor, error) {
 	if s == "" {
 		return Cursor{}, nil
 	}
@@ -241,7 +227,6 @@ func decode(s, bind, key string, kind ValueKind, validID func(string) bool) (Cur
 	if err := checkValues(&c, kind, key == ""); err != nil {
 		return Cursor{}, fmt.Errorf("%w: %w", ErrInvalidCursor, err)
 	}
-	c.Bind = bind
 	return c, nil
 }
 
@@ -390,14 +375,14 @@ func ParsePageSize(raw string) (int, error) {
 // should treat it as consumed. An [Encode] error (ErrCursorTooLong) is
 // handed on for the handler to log and answer 500: never a page whose
 // cursor the next request would refuse.
-func BuildPage[T any](items []T, pageSize int, cursorFn func(T) Cursor) (Page[T], error) { // arch-test:bare-any-generic — pure container builder.
+func BuildPage[T any](items []T, pageSize int, b Binding, cursorFn func(T) Cursor) (Page[T], error) { // arch-test:bare-any-generic — pure container builder.
 	if pageSize <= 0 {
 		pageSize = DefaultPageSize // defensive: never index items[-1] for a caller that forgot ClampPageSize
 	}
 	if len(items) <= pageSize {
 		return Page[T]{Items: items}, nil
 	}
-	next, err := Encode(cursorFn(items[pageSize-1]))
+	next, err := Encode(cursorFn(items[pageSize-1]), b)
 	if err != nil {
 		return Page[T]{}, err
 	}

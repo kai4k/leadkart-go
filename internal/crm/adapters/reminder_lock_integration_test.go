@@ -87,7 +87,7 @@ func TestReminderRepository_ListPagePendingJoinsTheAmbientTransaction(t *testing
 			if !page.HasMore {
 				break
 			}
-			cursor, err = pagination.Decode(page.NextCursor)
+			cursor, err = pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListCrmPendingReminders, f.tid))
 			require.NoError(t, err)
 		}
 		require.Len(t, seen, total, "the in-transaction list must see this transaction's own rows")

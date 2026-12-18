@@ -118,8 +118,8 @@ func (h ListContactCallsHandler) Handle(ctx context.Context, q ListContactCallsQ
 	if err != nil {
 		return pagination.Page[ContactCall]{}, fmt.Errorf("list contact calls: %w", err)
 	}
-	return pagination.BuildPage(rows, size, func(c ContactCall) pagination.Cursor {
-		return pagination.Cursor{Key: q.Sort.String(), SortValue: c.LoggedAt, ID: c.ID, Bind: ContactCallsCursorBind(q.ContactID)}
+	return pagination.BuildPage(rows, size, pagination.BindPlatform(pagination.ListPlatformContactCalls), func(c ContactCall) pagination.Cursor {
+		return pagination.Cursor{Key: q.Sort.String(), SortValue: c.LoggedAt, ID: c.ID}
 	})
 }
 
@@ -135,9 +135,3 @@ var (
 // MaxContactDuplicates is how many other holders of a contact's number the detail lists (the oldest); past it DuplicatesMore is set. A number
 // held hundreds of times (a mistyped number across an import) must not make one record read as long as the import.
 const MaxContactDuplicates = 50
-
-// ContactCallsCursorBind is what a contact's calls cursors are bound to besides the sort: the list and the contact, so a cursor of another list or
-// another contact's calls is refused (invalid_cursor).
-func ContactCallsCursorBind(contact unverifiedcontact.ID) string {
-	return "platform.contact_calls|" + contact.String()
-}

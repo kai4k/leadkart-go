@@ -45,18 +45,18 @@ func ResolveWalk[K any](rows []WalkRow[K], limit, budget int) (keys []K, stop *K
 
 // BuildWalkPage is [BuildPage] for a list that reads by a budgeted walk: a read that stopped at its budget before the page filled answers the
 // short page it has with has_more and the cursor of the last key it scanned (resume); a page that filled is the usual one.
-func BuildWalkPage[T any](items []T, pageSize int, resume *Cursor, cursorFn func(T) Cursor) (Page[T], error) { // arch-test:bare-any-generic — pure container builder.
+func BuildWalkPage[T any](items []T, pageSize int, resume *Cursor, b Binding, cursorFn func(T) Cursor) (Page[T], error) { // arch-test:bare-any-generic — pure container builder.
 	if pageSize <= 0 {
 		pageSize = DefaultPageSize
 	}
 	if len(items) <= pageSize && resume != nil {
-		next, err := Encode(*resume)
+		next, err := Encode(*resume, b)
 		if err != nil {
 			return Page[T]{}, err
 		}
 		return Page[T]{Items: items, HasMore: true, NextCursor: next}, nil
 	}
-	return BuildPage(items, pageSize, cursorFn)
+	return BuildPage(items, pageSize, b, cursorFn)
 }
 
 // WalkOutcome is one resolved walk of a read that merges several ([ResolveWalk]): its matching keys and where it stopped before the end of its index.
@@ -80,4 +80,51 @@ func MergeWalks[K any](outcomes []WalkOutcome[K], compare func(a, b K) int, limi
 		keys = slices.DeleteFunc(keys, func(k K) bool { return compare(*horizon, k) < 0 })
 	}
 	return keys[:min(len(keys), limit)], horizon
+}
+
+// WalkPath is how a read that splits into several walks (one per member, customer, lead, city or stage) runs them, mirroring the receipts' scope
+// (orders/adapters/receipt_scope_pg.go): see [PathOfWalks].
+type WalkPath int
+
+// The paths of [PathOfWalks].
+const (
+	WalkOne      WalkPath = iota // at most one walk: it has the whole budget
+	WalkExact                    // several walks that judge no residual, in one batch: each stops at its page, so the page is exact
+	WalkBudgeted                 // several walks that judge a residual, in one batch: an equal share of the budget each
+	WalkCompany                  // the company's walk, the arms its residuals
+)
+
+const (
+	// WalkMaxArms is the most walks one read makes at all: more is the company's walk with every filter a residual.
+	WalkMaxArms = 200
+	// WalkMergeEntries is the most index entries a batch of walks with NO residual may read: WalkMaxArms x 51 (a page of 50 and its look-ahead row).
+	WalkMergeEntries = WalkMaxArms * 51
+)
+
+// PathOfWalks picks how arms walks are run when limit rows (a page and its look-ahead row) are asked for, and anyResidual says that some walk judges a
+// filter its index does not serve: at most one walk; more than [WalkMaxArms] is the company's walk; none with a residual and arms x limit within
+// [WalkMergeEntries] is one batch of exact walks; with a residual and at most budget / (limit + 1) arms, one batch of equal shares of the budget
+// ([WalkBudget]), so the request never reads more than the budget and one look-ahead step per walk; else the company's walk. The budget is the request's
+// whole [ScanBudget], or what is left of it when an earlier segment of the same read spent some.
+func PathOfWalks(arms int, anyResidual bool, limit, budget int) WalkPath {
+	switch {
+	case arms <= 1:
+		return WalkOne
+	case arms > WalkMaxArms:
+		return WalkCompany
+	case !anyResidual && arms*limit <= WalkMergeEntries:
+		return WalkExact
+	case arms <= budget/(limit+1):
+		return WalkBudgeted
+	}
+	return WalkCompany
+}
+
+// WalkBudget is the scan budget each walk of a read gets out of budget: all of it alone or in an exact batch, an equal share of it (less the look-ahead
+// step) in a budgeted one, so that arms x (share + 1) stays within budget.
+func WalkBudget(path WalkPath, arms, budget int) int {
+	if path == WalkBudgeted {
+		return budget/arms - 1
+	}
+	return budget
 }

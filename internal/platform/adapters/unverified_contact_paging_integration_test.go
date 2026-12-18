@@ -52,7 +52,7 @@ func pagedIDs(t *testing.T, reader *adapters.UnverifiedContactReader, sort listq
 		if !page.HasMore {
 			return got, pages
 		}
-		if cursor, err = pagination.DecodeBound(page.NextCursor, query.ContactsCursorBind, sort.String(), kind); err != nil {
+		if cursor, err = pagination.DecodeFor(page.NextCursor, pagination.BindPlatform(pagination.ListPlatformUnverifiedContacts), sort.String(), kind); err != nil {
 			t.Fatalf("page %d: next_cursor does not decode for %s: %v", pages, sort, err)
 		}
 	}
@@ -265,7 +265,7 @@ func TestContactList_ACallbackThatChangesBetweenPagesDoesNotMoveTheCursor(t *tes
 	if _, err := ownerConn(t).Exec(t.Context(), `UPDATE platform.unverified_contacts SET busy_callback_at = busy_callback_at + interval '1 day', busy_callback_end_at = busy_callback_end_at + interval '1 day' WHERE id = $1`, want[10]); err != nil {
 		t.Fatal(err)
 	}
-	cursor, err := pagination.DecodeBound(first.NextCursor, query.ContactsCursorBind, byCallback.String(), pagination.ValueTime)
+	cursor, err := pagination.DecodeFor(first.NextCursor, pagination.BindPlatform(pagination.ListPlatformUnverifiedContacts), byCallback.String(), pagination.ValueTime)
 	if err != nil {
 		t.Fatal(err)
 	}

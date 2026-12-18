@@ -34,7 +34,7 @@ func TestListTenantsPage(t *testing.T) {
 	require.NotNil(t, first.Counts)
 	require.EqualValues(t, 4, first.Counts.Active+first.Counts.Pending+first.Counts.Suspended)
 
-	cursor, err := pagination.Decode(first.Page.NextCursor)
+	cursor, err := pagination.Decode(first.Page.NextCursor, pagination.BindPlatform(pagination.ListIdentityTenants))
 	require.NoError(t, err)
 	second, err := h.Handle(t.Context(), query.ListTenantsPageQuery{PageSize: 2, Cursor: cursor})
 	require.NoError(t, err)

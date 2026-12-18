@@ -167,7 +167,7 @@ func handleListCreditApplications(log *slog.Logger, a app.Application) http.Hand
 			return
 		}
 		q := r.URL.Query()
-		cursor, err := pagination.Decode(q.Get("cursor"))
+		cursor, err := pagination.Decode(q.Get("cursor"), pagination.BindTenant(pagination.ListOrdersCreditApplications, tid))
 		if err != nil {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
 			return

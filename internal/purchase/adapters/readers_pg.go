@@ -115,8 +115,8 @@ func tenantUUID(tenantID tenant.ID) (pgtype.UUID, error) {
 func idStr(u pgtype.UUID) string { return pgconv.UUIDFromPg(u).String() }
 
 // pageOf builds the wire page of a result fetched with limit(p) rows; an empty page has an empty list, never null.
-func pageOf[T any](rows []T, p query.Page, cur func(T) pagination.Cursor) (pagination.Page[T], error) { // arch-test:bare-any-generic — pure container builder.
-	out, err := pagination.BuildPage(rows, p.PageSize, cur)
+func pageOf[T any](rows []T, p query.Page, bind pagination.Binding, cur func(T) pagination.Cursor) (pagination.Page[T], error) { // arch-test:bare-any-generic — pure container builder.
+	out, err := pagination.BuildPage(rows, p.PageSize, bind, cur)
 	if err != nil {
 		return pagination.Page[T]{}, err
 	}
@@ -126,9 +126,9 @@ func pageOf[T any](rows []T, p query.Page, cur func(T) pagination.Cursor) (pagin
 	return out, nil
 }
 
-// readKeyset is the shared shape of a created-at keyset list: bind the tenant and the cursor, fetch
+// readKeyset is the shared shape of a created-at keyset list (list is its key, which binds the cursors it mints): bind the tenant and the cursor, fetch
 // one page on the caller's transaction, build the page.
-func readKeyset[T any](ctx context.Context, r *Reader, tenantID tenant.ID, p query.Page, // arch-test:bare-any-generic — a row container.
+func readKeyset[T any](ctx context.Context, r *Reader, tenantID tenant.ID, list string, p query.Page, // arch-test:bare-any-generic — a row container.
 	fetch func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]T, error), cur func(T) pagination.Cursor) (pagination.Page[T], error) {
 	tid, err := tenantUUID(tenantID)
 	if err != nil {
@@ -147,7 +147,7 @@ func readKeyset[T any](ctx context.Context, r *Reader, tenantID tenant.ID, p que
 	if err != nil {
 		return pagination.Page[T]{}, fmt.Errorf("purchase reader: list: %w", err)
 	}
-	return pageOf(rows, p, cur)
+	return pageOf(rows, p, pagination.BindTenant(list, tenantID), cur)
 }
 
 // SupplierIDsByName satisfies [query.SupplierSearcher]: the suppliers whose name starts with prefix,
@@ -326,7 +326,7 @@ func (r SupplierReader) ListPage(ctx context.Context, tenantID tenant.ID, f quer
 	if err != nil {
 		return pagination.Page[query.SupplierRow]{}, err
 	}
-	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.SupplierRow, error) {
+	return readKeyset(ctx, r.Reader, tenantID, pagination.ListPurchaseSuppliers, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.SupplierRow, error) {
 		rows, err := q.ListSuppliersPage(ctx, db.ListSuppliersPageParams{TenantID: tid, ActiveFilter: f.Active, Kind: f.Kind, Missing: f.Missing,
 			RestrictIds: restrict, Ids: ids, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
 		out := make([]query.SupplierRow, 0, len(rows))
@@ -385,7 +385,7 @@ var _ query.MaterialReader = MaterialReader{}
 
 // ListPage lists packing materials, newest first.
 func (r MaterialReader) ListPage(ctx context.Context, tenantID tenant.ID, active string, p query.Page) (pagination.Page[query.MaterialRow], error) {
-	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.MaterialRow, error) {
+	return readKeyset(ctx, r.Reader, tenantID, pagination.ListPurchaseMaterials, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.MaterialRow, error) {
 		rows, err := q.ListMaterialsPage(ctx, db.ListMaterialsPageParams{TenantID: tid, ActiveFilter: active, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p)})
 		out := make([]query.MaterialRow, 0, len(rows))
 		for _, x := range rows {
@@ -422,7 +422,7 @@ func (r MaterialReader) Movements(ctx context.Context, tenantID tenant.ID, mater
 	if err != nil {
 		return pagination.Page[query.MovementRow]{}, err
 	}
-	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.MovementRow, error) {
+	return readKeyset(ctx, r.Reader, tenantID, pagination.ListPurchaseMaterialMoves, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.MovementRow, error) {
 		rows, qerr := q.ListMaterialMovementsPage(ctx, db.ListMaterialMovementsPageParams{TenantID: tid, MaterialID: mid, CursorAt: at, CursorID: id, RowLimit: limit(p)})
 		out := make([]query.MovementRow, 0, len(rows))
 		for _, x := range rows {

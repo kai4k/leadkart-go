@@ -66,7 +66,7 @@ func TestLeadNoteRepository_AddsPagesAndKeepsAReplayedImportRowOnce(t *testing.T
 	require.Len(t, p1.Items, 2)
 	require.Equal(t, []leadnote.ID{third, second}, []leadnote.ID{p1.Items[0].ID(), p1.Items[1].ID()}, "newest first")
 	require.True(t, p1.HasMore)
-	cur, err := pagination.Decode(p1.NextCursor)
+	cur, err := pagination.Decode(p1.NextCursor, pagination.BindTenant(pagination.ListCrmLeadNotes, tid))
 	require.NoError(t, err)
 	p2, err := notes.ListPageByLead(tctx, tid, lead, cur, 2)
 	require.NoError(t, err)

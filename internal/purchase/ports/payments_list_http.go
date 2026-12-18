@@ -39,7 +39,7 @@ func (s server) parsePaymentsQuery(w http.ResponseWriter, r *http.Request, tid t
 	if err != nil {
 		return fail(err)
 	}
-	cursor, err := pagination.DecodeBound(q.Get("cursor"), query.PaymentsCursorBind(tid), opt.Sort.String(), opt.Kind)
+	cursor, err := pagination.DecodeFor(q.Get("cursor"), pagination.BindTenant(pagination.ListPurchasePayments, tid), opt.Sort.String(), opt.Kind)
 	if err != nil {
 		return fail(err)
 	}

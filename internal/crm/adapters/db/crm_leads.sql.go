@@ -944,6 +944,109 @@ func (q *Queries) ListCrmLeadIDsBySourceKeys(ctx context.Context, arg ListCrmLea
 	return items, nil
 }
 
+const listCrmLeadsByIDs = `-- name: ListCrmLeadsByIDs :many
+SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
+       stage, temperature,
+       contact_name, phone_e164, city, district, pincode,
+       business_type, medicine_system, order_value, buy_timeline,
+       has_drug_licence, has_gst, gst_verified,
+       product_ranges, dosage_forms, extra_profile,
+       assignee_membership_id, assigned_at,
+       converted_at, converted_by_membership_id,
+       lost_at, lost_by_membership_id, lost_reason,
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1::uuid
+  AND  id = ANY($2::uuid[])
+`
+
+type ListCrmLeadsByIDsParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+// The leads of a page by the ids a walk matched (the caller orders them): the tenant is the company's own.
+func (q *Queries) ListCrmLeadsByIDs(ctx context.Context, arg ListCrmLeadsByIDsParams) ([]CrmCrmLead, error) {
+	rows, err := q.db.Query(ctx, listCrmLeadsByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CrmCrmLead
+	for rows.Next() {
+		var i CrmCrmLead
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.SourcePurchaseID,
+			&i.SourcePlatformLeadID,
+			&i.Stage,
+			&i.Temperature,
+			&i.ContactName,
+			&i.PhoneE164,
+			&i.City,
+			&i.District,
+			&i.Pincode,
+			&i.BusinessType,
+			&i.MedicineSystem,
+			&i.OrderValue,
+			&i.BuyTimeline,
+			&i.HasDrugLicence,
+			&i.HasGst,
+			&i.GstVerified,
+			&i.ProductRanges,
+			&i.DosageForms,
+			&i.ExtraProfile,
+			&i.AssigneeMembershipID,
+			&i.AssignedAt,
+			&i.ConvertedAt,
+			&i.ConvertedByMembershipID,
+			&i.LostAt,
+			&i.LostByMembershipID,
+			&i.LostReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.AssignmentVersion,
+			&i.ProfileUpdatedAt,
+			&i.ProfileUpdatedByMembershipID,
+			&i.ContactNameKey,
+			&i.StateCode,
+			&i.Gstin,
+			&i.AddressLine1,
+			&i.AddressLine2,
+			&i.DrugLicenceNumbers,
+			&i.ContactPerson,
+			&i.ImportID,
+			&i.OperatorPersonID,
+			&i.SourceKey,
+			&i.PendingOwnerMobile,
+			&i.PendingOwnerEmail,
+			&i.LastContactedAt,
+			&i.NextFollowUpAt,
+			&i.PhoneKey,
+			&i.CityKey,
+			&i.GstinKey,
+			&i.TemperatureRank,
+			&i.PendingNote,
+			&i.PendingFollowUpAt,
+			&i.ImportKind,
+			&i.ImportedAssigneeMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCrmLeadsForUpdate = `-- name: ListCrmLeadsForUpdate :many
 SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank, l.pending_note, l.pending_follow_up_at, l.import_kind, l.imported_assignee_membership_id
 FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id ORDER BY id) x

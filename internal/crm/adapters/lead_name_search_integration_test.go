@@ -49,7 +49,7 @@ func TestLeadList_NameSearchIsTheCompanysOrderCutToTheMatches(t *testing.T) {
 			if !page.HasMore {
 				return ids, names
 			}
-			cursor, err = pagination.DecodeFor(page.NextCursor, sort.String(), kind)
+			cursor, err = pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListCrmLeads, tid.String()), sort.String(), kind)
 			require.NoError(t, err)
 		}
 	}
@@ -79,10 +79,11 @@ func TestLeadList_NameSearchIsTheCompanysOrderCutToTheMatches(t *testing.T) {
 	}
 }
 
-// A name that starts more of the caller's leads than a read can take is refused (type more of it), under every sort but the
-// name sorts, which walk the name index in order and need no cap. The count is of the caller's own leads: a scoped caller
-// whose few leads match a text that starts hundreds in the company gets the page.
-func TestLeadList_NameSearchTooBroadForTheCallersOwnLeads(t *testing.T) {
+// A name search under any sort but the name sorts is a walk of that sort's own index with the name a residual (LIST SCAN BUDGET): a text that starts
+// hundreds of leads answers its first page, and one that starts few of them, found far down the sort, is found by following the cursor of the short,
+// even empty, pages the budget cuts it into: nothing is refused. The name sorts walk the name index and need no continuing. The count is of the
+// caller's own leads: a scoped caller's few matches are the page.
+func TestLeadList_NameSearchUnderAnotherSortIsAWalkNotARefusal(t *testing.T) {
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
@@ -91,31 +92,64 @@ func TestLeadList_NameSearchTooBroadForTheCallersOwnLeads(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(ctx) })
 	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: "tenant_id = $1", Args: []any{tid}})
+	// 2,500 leads, newest first by g: the three called "Rare" are the oldest (g 2,498 to 2,500), more than two budgets of the created order away; 1,500
+	// start "Bulk" and three of those are mine
 	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at, assignee_membership_id)
-		SELECT gen_random_uuid(), $1, 'new', 'warm', CASE WHEN g <= 3 THEN 'Bulk mine ' || g ELSE 'Bulk ' || g END,
+		SELECT gen_random_uuid(), $1, 'new', 'warm',
+		       CASE WHEN g > 2497 THEN 'Rare ' || g WHEN g <= 3 THEN 'Bulk mine ' || g WHEN g <= 1500 THEN 'Bulk ' || g ELSE 'Other ' || g END,
 		       '+9198' || lpad(g::text, 8, '0'), now() - (g || ' minutes')::interval,
 		       CASE WHEN g <= 3 THEN $2::uuid END
-		FROM generate_series(1, 1500) g`, tid, mine)
+		FROM generate_series(1, 2500) g`, tid, mine)
 	require.NoError(t, err)
 	tctx := withTenantCtxFromString(ctx, tid.String())
-	list := func(f crmlead.ListFilter, sort string) (pagination.Page[crmlead.Listed], error) {
+	list := func(f crmlead.ListFilter, sort string, c pagination.Cursor) pagination.Page[crmlead.Listed] {
 		key, dir, _ := strings.Cut(sort, ":")
-		return repo.ListSorted(tctx, tenant.ID(tid.String()), f, listquery.Sort{Key: key, Dir: listquery.Dir(dir)}, pagination.Cursor{}, 50)
-	}
-	company := crmlead.ListFilter{NameQuery: "bulk"}
-	for _, sort := range []string{"created:desc", "created:asc", "last_contacted:desc", "next_follow_up:asc", "temperature:desc"} {
-		_, err := list(company, sort)
-		require.ErrorIs(t, err, crmlead.ErrNameSearchTooBroad, sort)
-	}
-	for _, sort := range []string{"name:asc", "name:desc"} {
-		page, err := list(company, sort)
+		page, err := repo.ListSorted(tctx, tenant.ID(tid.String()), f, listquery.Sort{Key: key, Dir: listquery.Dir(dir)}, c, 50)
 		require.NoError(t, err, sort)
-		require.Len(t, page.Items, 50, sort)
-		require.True(t, page.HasMore, sort)
+		return page
 	}
+
+	// a text that starts hundreds: its first page, every sort, no refusal
+	for _, sort := range []string{"created:desc", "created:asc", "last_contacted:desc", "next_follow_up:asc", "temperature:desc", "name:asc", "name:desc"} {
+		page := list(crmlead.ListFilter{NameQuery: "bulk"}, sort, pagination.Cursor{})
+		require.True(t, page.HasMore, sort)
+		for _, it := range page.Items {
+			require.True(t, strings.HasPrefix(it.Lead.Profile().ContactName, "Bulk"), sort)
+		}
+	}
+
+	// a text that starts three leads at the far end of the created order: the first requests walk the budget and answer short pages that carry on
+	rare := crmlead.ListFilter{NameQuery: "rare"}
+	var found []string
+	var cursor pagination.Cursor
+	requests, short := 0, 0
+	for {
+		requests++
+		require.Less(t, requests, 10, "the cursor never ends")
+		page := list(rare, "created:desc", cursor)
+		if len(page.Items) < 3 && page.HasMore {
+			short++
+		}
+		for _, it := range page.Items {
+			found = append(found, it.Lead.Profile().ContactName)
+		}
+		if !page.HasMore {
+			break
+		}
+		require.NotEmpty(t, page.NextCursor)
+		var err error
+		cursor, err = pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListCrmLeads, tid.String()), "created:desc", pagination.ValueTime)
+		require.NoError(t, err)
+	}
+	require.ElementsMatch(t, []string{"Rare 2498", "Rare 2499", "Rare 2500"}, found)
+	require.GreaterOrEqual(t, short, 2, "the first requests ended at their budget before the page filled")
+	// the name sorts walk the name index: the same three in one request
+	byName := list(rare, "name:asc", pagination.Cursor{})
+	require.Len(t, byName.Items, 3)
+	require.False(t, byName.HasMore)
+
 	scoped := crmlead.ListFilter{NameQuery: "bulk", Owner: crmlead.OwnerFilter{Restricted: true, Members: []string{mine.String()}}}
-	page, err := list(scoped, "created:desc")
-	require.NoError(t, err)
+	page := list(scoped, "created:desc", pagination.Cursor{})
 	require.Len(t, page.Items, 3)
 	for _, it := range page.Items {
 		require.True(t, strings.HasPrefix(it.Lead.Profile().ContactName, "Bulk mine "))

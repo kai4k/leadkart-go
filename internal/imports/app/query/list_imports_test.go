@@ -35,14 +35,14 @@ func TestListImports_PagesOneKindNewestFirst(t *testing.T) {
 	require.Equal(t, products[4], first.Items[0].ID, "newest first")
 	require.Equal(t, products[3], first.Items[1].ID)
 
-	cur, err := pagination.Decode(first.NextCursor)
+	cur, err := pagination.Decode(first.NextCursor, pagination.BindTenant(pagination.ListImportsImports, tid))
 	require.NoError(t, err)
 	second, err := h.Handle(t.Context(), query.ListImportsQuery{TenantID: tid, Kind: "products", Cursor: cur, PageSize: 2})
 	require.NoError(t, err)
 	require.Len(t, second.Items, 2)
 	require.Equal(t, products[2], second.Items[0].ID)
 
-	cur, err = pagination.Decode(second.NextCursor)
+	cur, err = pagination.Decode(second.NextCursor, pagination.BindTenant(pagination.ListImportsImports, tid))
 	require.NoError(t, err)
 	last, err := h.Handle(t.Context(), query.ListImportsQuery{TenantID: tid, Kind: "products", Cursor: cur, PageSize: 2})
 	require.NoError(t, err)

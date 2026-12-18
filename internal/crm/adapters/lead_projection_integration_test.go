@@ -111,7 +111,9 @@ func TestLostLead_HasNoFollowUpAndItsRemindersEnd(t *testing.T) {
 	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(), f.tx)
 	lost, converted := f.lead(t, ctx), f.lead(t, ctx)
 	assignee := uuid.NewString()
-	due := time.Now().UTC().Add(2 * time.Minute)
+	// the test's own clock, years before every other test's reminders: the scan lists every company's due reminders in due order under one row limit
+	// (500), so the earlier-due rows other tests leave in the shared container could fill it before these are read (root cause of the shuffled flake)
+	due := time.Date(2002, 3, 4, 5, 6, 7, 0, time.UTC)
 	mk := func(lead crmlead.ID) *reminder.Reminder {
 		r, err := reminder.NewManualReminder(reminder.ID(ids.NewV7().String()), f.tid, lead, assignee, assignee, due, "call", due.Add(-time.Hour))
 		require.NoError(t, err)

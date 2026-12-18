@@ -80,7 +80,7 @@ func TestLeadRepository_ListByBatch(t *testing.T) {
 		if !page.HasMore {
 			break
 		}
-		cursor, err = pagination.Decode(page.NextCursor)
+		cursor, err = pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListCrmLeadsBulk, tid))
 		require.NoError(t, err)
 	}
 	// g % 6 = 0 and g % 30 = 0 -> 2,000 leads of company 0 in the batch; company 1's 100 are not read

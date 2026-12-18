@@ -124,7 +124,7 @@ func (r *StockMovementRepository) ListByBatchPage(ctx context.Context, tenantID 
 	if err != nil {
 		return pagination.Page[*stockmovement.Movement]{}, err
 	}
-	page, err := pagination.BuildPage(out, req.PageSize, func(m *stockmovement.Movement) pagination.Cursor {
+	page, err := pagination.BuildPage(out, req.PageSize, pagination.BindTenant(pagination.ListInventoryBatchMoves, tenantID), func(m *stockmovement.Movement) pagination.Cursor {
 		return pagination.Cursor{SortValue: m.OccurredAt(), ID: m.ID().String()}
 	})
 	if err != nil {

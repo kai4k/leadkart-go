@@ -68,7 +68,7 @@ func (h *AssignmentHistoryPG) ListByWorkItem(ctx context.Context, tenantID tenan
 	if err != nil {
 		return pagination.Page[workitem.Assignment]{}, fmt.Errorf("tasks history: %w", err)
 	}
-	return pg.KeysetPage(ctx, h.tx, tenancy.ID(tenantID), pageSize,
+	return pg.KeysetPage(ctx, h.tx, tenancy.ID(tenantID), pageSize, pagination.ListTasksAssignments,
 		func(ctx context.Context, tx pgx.Tx, limit int32) ([]db.ListWorkItemAssignmentsRow, error) {
 			return h.q.WithTx(tx).ListWorkItemAssignments(ctx, db.ListWorkItemAssignmentsParams{
 				TenantID: tid, WorkItemID: wid,

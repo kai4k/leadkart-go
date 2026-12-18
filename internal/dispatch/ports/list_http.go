@@ -27,7 +27,7 @@ func notesScope(ctx context.Context, a app.Application) (leadscope.Scope, error)
 // newest first, optionally of one status, inside the caller's orders scope.
 func listNotes(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, tid tenant.ID) {
 	q := r.URL.Query()
-	cursor, err := pagination.Decode(q.Get("cursor")) // the UUID id rule lives in Decode
+	cursor, err := pagination.Decode(q.Get("cursor"), pagination.BindTenant(pagination.ListDispatchConsignmentNotes, tid)) // the UUID id rule lives in Decode
 	if err != nil {
 		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
 		return

@@ -44,7 +44,7 @@ func TestListEntitlements_CursorIsForTheSortAsked(t *testing.T) {
 			t.Fatalf("%s: page = %+v, %v", tc.sort, page, err)
 		}
 		kind := map[string]pagination.ValueKind{"allowance_used": pagination.ValueNum, "company_name": pagination.ValueText, "ends_on": pagination.ValueTime.Nullable()}[tc.sort.Key]
-		c, err := pagination.DecodeBound(page.NextCursor, query.EntitlementsCursorBind, tc.sort.String(), kind)
+		c, err := pagination.DecodeFor(page.NextCursor, pagination.BindPlatform(pagination.ListPlatformEntitlements), tc.sort.String(), kind)
 		if err != nil || !tc.check(c) || c.ID != rows[1].TenantID {
 			t.Errorf("%s: cursor = %+v, %v", tc.sort, c, err)
 		}

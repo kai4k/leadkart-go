@@ -78,7 +78,7 @@ func (h GetReportingHistoryHandler) Handle(ctx context.Context, q GetReportingHi
 			Reason: r.Reason, BatchID: r.BatchID, ChangedAt: r.ChangedAt.UTC(),
 		})
 	}
-	return pagination.BuildPage(views, pageSize, func(v ReportingChangeView) pagination.Cursor {
+	return pagination.BuildPage(views, pageSize, pagination.BindTenant(pagination.ListIdentityReportingHistory, q.TenantID), func(v ReportingChangeView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.ChangedAt, ID: v.ID}
 	})
 }

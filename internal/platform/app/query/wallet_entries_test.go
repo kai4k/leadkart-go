@@ -20,7 +20,7 @@ func TestListWalletEntries_CursorStandsOnTheTime(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || !page.HasMore || e.LastCall.Limit != 2 {
 		t.Fatalf("page %d more=%v limit=%d err=%v", len(page.Items), page.HasMore, e.LastCall.Limit, err)
 	}
-	c, err := pagination.DecodeBound(page.NextCursor, query.WalletEntriesCursorBind("t"), sort.String(), pagination.ValueTime)
+	c, err := pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListPlatformWalletEntries, "t"), sort.String(), pagination.ValueTime)
 	if err != nil || !c.SortValue.Equal(page.Items[0].At) || c.ID != page.Items[0].ID {
 		t.Fatalf("cursor %+v (%v)", c, err)
 	}

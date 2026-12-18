@@ -277,7 +277,7 @@ func TestBrowse_OrderValueCursorCarriesRankAndTime(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.NextCursor == "" {
 		t.Fatalf("page: %d %s (%v)", rec.Code, rec.Body.String(), err)
 	}
-	c, err := pagination.DecodeBound(out.NextCursor, query.MarketplaceLeadsCursorBind(platformlead.TenantID(claims.TenantID)), "order_value:desc", pagination.ValueTimeNum)
+	c, err := pagination.DecodeFor(out.NextCursor, pagination.BindTenant(pagination.ListPlatformMarketplaceLeads, claims.TenantID), "order_value:desc", pagination.ValueTimeNum)
 	if err != nil || c.Num == nil || *c.Num != 2 || !c.SortValue.Equal(browseNow.Add(-time.Hour)) {
 		t.Fatalf("cursor = %+v (%v), want rank 2 and the lead's verification time", c, err)
 	}
@@ -356,32 +356,4 @@ func TestLeadDetail_OwnedAnswersPurchase(t *testing.T) {
 			t.Errorf("detail = %+v, want owned with no purchase: %s", out, body)
 		}
 	})
-}
-
-// A browse cursor opens only for the company and the list that issued it (a cursor is never replayable across scope): the real
-// next_cursor of one company's page is 400 invalid_cursor for another company and for a cursor another list issued.
-func TestBrowse_CursorIsBoundToItsCompanyAndList(t *testing.T) {
-	t.Parallel()
-	a, m, _ := browseApp(t)
-	m.Leads = []query.MarketplaceLead{sampleLead("01a285f2-17a8-7b55-a0a4-415d907a57fc"), sampleLead("01a285f2-17a8-7b56-a0a4-415d907a57fc")}
-	mine, other := tenantClaims(browseClaims()), tenantClaims(browseClaims())
-	rec := doRequest(t, wireMux(t, mine, a), "GET", "/api/v1/marketplace/leads?page_size=1", nil)
-	var out ports.BrowseMarketplaceResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.NextCursor == "" {
-		t.Fatalf("page: %d %s (%v)", rec.Code, rec.Body.String(), err)
-	}
-	path := "/api/v1/marketplace/leads?page_size=1&cursor="
-	if rec := doRequest(t, wireMux(t, mine, a), "GET", path+out.NextCursor, nil); rec.Code != http.StatusOK {
-		t.Errorf("its own cursor: %d %s, want 200", rec.Code, rec.Body.String())
-	}
-	if rec := doRequest(t, wireMux(t, other, a), "GET", path+out.NextCursor, nil); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_cursor") {
-		t.Errorf("another company's cursor: %d %s, want 400 invalid_cursor", rec.Code, rec.Body.String())
-	}
-	foreign, err := pagination.Encode(pagination.Cursor{Key: "last_verified_at:desc", SortValue: browseNow, ID: "01a285f2-17a8-7b55-a0a4-415d907a57fc", Bind: query.PurchasesCursorBind(platformlead.TenantID(mine.TenantID), nil)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rec := doRequest(t, wireMux(t, mine, a), "GET", path+foreign, nil); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_cursor") {
-		t.Errorf("another list's cursor: %d %s, want 400 invalid_cursor", rec.Code, rec.Body.String())
-	}
 }

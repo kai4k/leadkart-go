@@ -117,7 +117,7 @@ func handleListWorkItemAssignments(log *slog.Logger, a app.Application) http.Han
 			return
 		}
 		params := r.URL.Query()
-		cursor, err := pagination.Decode(params.Get("cursor"))
+		cursor, err := pagination.Decode(params.Get("cursor"), pagination.BindTenant(pagination.ListTasksAssignments, tid))
 		if err != nil {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
 			return

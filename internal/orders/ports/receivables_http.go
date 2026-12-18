@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"errors"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -66,7 +67,7 @@ func handleListReceivables(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		p, ok := parseListParams(w, r, func(s string) bool { return receivable.Status(s).IsValid() })
+		p, ok := parseListParams(w, r, pagination.BindTenant(pagination.ListOrdersReceivables, tid), func(s string) bool { return receivable.Status(s).IsValid() })
 		if !ok {
 			return
 		}

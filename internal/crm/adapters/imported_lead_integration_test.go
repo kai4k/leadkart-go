@@ -125,15 +125,12 @@ func importedSliceRows(t *testing.T, tag, assignee string) []pgtest.SortGateRow 
 	require.NoError(t, err)
 	var tenantID, member uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || '0')::uuid, md5('ia0')::uuid`, tag).Scan(&tenantID, &member))
-	company := leadListNamed(tenantID, map[string]any{"source_set": true, "want_imported": true})
-	scoped := leadListNamed(tenantID, map[string]any{"source_set": true, "want_imported": true, "owner_restricted": true, "owner_member": member})
-	stmt := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListCrmLeadsByCreatedDesc")
-	walk := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListImportedMemberCrmLeadsPage")
+	g := leadWalkGates[0] // created:desc
 	return []pgtest.SortGateRow{
-		{Name: "imported company", Statement: stmt, Named: company, Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
-			WantIndexes: []string{"idx_crm_leads_tenant_imported_created"}},
-		{Name: "imported scoped to one member", Statement: walk, Named: scoped, Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
-			WantIndexes: []string{"crm_leads_pkey", "idx_crm_leads_tenant_imported_assignee_created"}},
+		leadWalkRow(t, "imported company", g, tenantID, "idx_crm_leads_tenant_imported_created",
+			map[string]any{"walk": "imported", "source_set": true, "want_imported": true}, 0),
+		leadWalkRow(t, "imported scoped to one member", g, tenantID, "idx_crm_leads_tenant_imported_assignee_created",
+			map[string]any{"walk": "imported_member", "walk_member": member, "source_set": true, "want_imported": true, "owner_restricted": true, "owner_members": []uuid.UUID{member}}, 0),
 	}
 }
 
@@ -237,7 +234,7 @@ func TestImportedLeadsRead_AMembersBookPagesNewestFirst(t *testing.T) {
 		if !page.HasMore {
 			break
 		}
-		cursor, err = pagination.DecodeFor(page.NextCursor, "created:desc", pagination.ValueTime)
+		cursor, err = pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListCrmLeads, tid), "created:desc", pagination.ValueTime)
 		require.NoError(t, err)
 	}
 	require.Equal(t, want, got)

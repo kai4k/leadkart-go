@@ -228,7 +228,7 @@ func TestListPurchasesReader_PagesEverySortWithNoRowTwice(t *testing.T) {
 			if !p.HasMore {
 				break
 			}
-			if cur, err = pagination.DecodeBound(p.NextCursor, query.PurchasesCursorBind(w.tenant, nil), s.String(), pagination.ValueTime); err != nil {
+			if cur, err = pagination.DecodeFor(p.NextCursor, pagination.BindTenant(pagination.ListPlatformPurchases, w.tenant), s.String(), pagination.ValueTime); err != nil {
 				t.Fatal(err)
 			}
 		}

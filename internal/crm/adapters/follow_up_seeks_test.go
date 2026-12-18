@@ -12,7 +12,7 @@ import (
 )
 
 // AC3b fix wave 3 (N4): a follow-ups search that found leads is one seek per lead up to adapters.MaxLeadSeeks of them, each on the lead's own
-// range of the lead index; above that it is one seek over all the leads (lead_id = ANY, a Sort bounded by those leads' own reminders). The
+// range of the lead index; above that it is one unit over all the leads (the company's walk with lead_id = ANY as a residual). The
 // owners named and the member's "mine" are never multiplied by the leads: they are residuals of that one seek (and the scope is checked by
 // primary key on the page, as it always is).
 func TestFollowUpSeeks_ALeadSearchIsOneSeekPerLeadOnlyUpToTheCap(t *testing.T) {

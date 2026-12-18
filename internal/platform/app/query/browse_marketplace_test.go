@@ -72,13 +72,13 @@ func TestBrowseHandler_CursorStandsOnTheValueOfTheSort(t *testing.T) {
 			if fm.LastCall.Limit != 4 {
 				t.Fatalf("asked for %d, want size+1", fm.LastCall.Limit)
 			}
-			c, err := pagination.DecodeBound(page.NextCursor, query.MarketplaceLeadsCursorBind("t"), tc.sort.String(), pagination.ValueTime)
+			c, err := pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListPlatformMarketplaceLeads, platformlead.TenantID("t")), tc.sort.String(), pagination.ValueTime)
 			if tc.sort.Key != query.SortLastVerifiedAt {
 				kind := pagination.ValueNum
 				if tc.sort.Key == query.SortOrderValue || tc.sort.Key == query.SortSlots {
 					kind = pagination.ValueTimeNum
 				}
-				c, err = pagination.DecodeBound(page.NextCursor, query.MarketplaceLeadsCursorBind("t"), tc.sort.String(), kind)
+				c, err = pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListPlatformMarketplaceLeads, platformlead.TenantID("t")), tc.sort.String(), kind)
 			}
 			if err != nil {
 				t.Fatal(err)

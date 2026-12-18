@@ -126,7 +126,11 @@ func handleListEmailChangeRequests(log *slog.Logger, a app.Application) http.Han
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodePermissionRequestRoleQuery, "role must be one of: requester, approver")
 			return
 		}
-		cursor, pageSize, ok := parsePaginationParams(w, r)
+		listKey := pagination.ListIdentityMyEmailChangeRequests
+		if role == "approver" {
+			listKey = pagination.ListIdentityEmailChangeRequests
+		}
+		cursor, pageSize, ok := parsePaginationParams(w, r, pagination.BindTenant(listKey, tid))
 		if !ok {
 			return
 		}
@@ -221,7 +225,7 @@ func handlePlatformListEmailChangeRequests(log *slog.Logger, a app.Application) 
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, "approver must be one of: platform, company")
 			return
 		}
-		cursor, pageSize, ok := parsePaginationParams(w, r)
+		cursor, pageSize, ok := parsePaginationParams(w, r, pagination.BindPlatform(pagination.ListIdentityStaffEmailChangeRequests))
 		if !ok {
 			return
 		}

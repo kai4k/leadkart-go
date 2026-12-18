@@ -325,7 +325,7 @@ func (s *staleListReminders) ListPagePending(ctx context.Context, tid tenant.ID,
 	page := pagination.Page[*reminder.Reminder]{Items: s.snapshot[start:end], HasMore: end < len(s.snapshot)}
 	if page.HasMore {
 		last := page.Items[len(page.Items)-1]
-		next, err := pagination.Encode(pagination.Cursor{SortValue: last.DueAt(), ID: last.ID().String()})
+		next, err := pagination.Encode(pagination.Cursor{SortValue: last.DueAt(), ID: last.ID().String()}, pagination.BindTenant(pagination.ListCrmPendingReminders, testTenantID))
 		if err != nil {
 			return pagination.Page[*reminder.Reminder]{}, err
 		}

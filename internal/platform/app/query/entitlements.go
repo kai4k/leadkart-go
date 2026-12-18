@@ -80,7 +80,7 @@ func (h ListEntitlementsHandler) Handle(ctx context.Context, q ListEntitlementsQ
 	if err != nil {
 		return pagination.Page[EntitlementView]{}, fmt.Errorf("list entitlements: %w", err)
 	}
-	return pagination.BuildPage(rows, size, func(v EntitlementView) pagination.Cursor { return entitlementCursor(q.Sort, v) })
+	return pagination.BuildPage(rows, size, pagination.BindPlatform(pagination.ListPlatformEntitlements), func(v EntitlementView) pagination.Cursor { return entitlementCursor(q.Sort, v) })
 }
 
 // The sort keys of the entitlement list (its OpenAPI enum values are "<key>:<dir>").
@@ -90,13 +90,9 @@ const (
 	SortCompanyName   = "company_name"
 )
 
-// EntitlementsCursorBind is what the entitlements list's cursors are bound to besides the sort: the list's key (the list is the platform's, no
-// tenant), so a cursor of another list is refused (invalid_cursor).
-const EntitlementsCursorBind = "platform.lead_entitlements"
-
 // entitlementCursor is the cursor standing on v under sort: the value the sort orders by, or the null segment.
 func entitlementCursor(sort listquery.Sort, v EntitlementView) pagination.Cursor {
-	c := pagination.Cursor{Key: sort.String(), ID: v.TenantID, Bind: EntitlementsCursorBind}
+	c := pagination.Cursor{Key: sort.String(), ID: v.TenantID}
 	switch sort.Key {
 	case SortAllowanceUsed:
 		n := int64(v.AllowanceUsed)

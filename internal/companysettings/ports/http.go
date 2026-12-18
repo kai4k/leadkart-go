@@ -150,9 +150,9 @@ func handleListHistory(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		q := r.URL.Query()
-		cursor, err := pagination.DecodeSequence(q.Get("cursor")) // the history pages by version, not by a UUID
+		cursor, err := pagination.DecodeSequence(q.Get("cursor"), pagination.BindTenant(pagination.ListCompanySettingsHistory, effTenant)) // the history pages by version, not by a UUID
 		if err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor, "invalid cursor")
 			return
 		}
 		size, ok := httpanswer.PageSize(w, q.Get("page_size")) // the one rule of every list
@@ -164,7 +164,7 @@ func handleListHistory(log *slog.Logger, a app.Application) http.Handler {
 		})
 		switch {
 		case errors.Is(err, pagination.ErrInvalidCursor):
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, "invalid cursor")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor, "invalid cursor")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "list company settings history failed", "err", err)
