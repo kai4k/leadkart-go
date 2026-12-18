@@ -17,7 +17,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -72,20 +71,22 @@ func TestLeadRepository_ImportedLeadsKeepTheirStateAndNextStep(t *testing.T) {
 	require.Empty(t, steps)
 }
 
-// ?source=imported in a company of 60,000 purchased leads and a few imported ones reads the imported slice
-// through its own partial index (the ordinary statement; it no longer routes to the customers statement, which
-// holds converted leads only).
+// ?source=imported in a company of 60,000 leads, a tenth of them imported, reads the imported slice in order
+// through its own partial index, no Sort (the ordinary statement; it no longer routes to the customers statement,
+// which holds converted leads only). The scoped form (one member's leads, the LATERAL arm of a rep or team list)
+// reads the member's own book by the assignee index and sorts it under the page limit.
 func TestImportedLeadsRead_UsesItsPartialIndex(t *testing.T) {
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "il")
-	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, source_purchase_id, import_id, source_key, import_kind, operator_person_id, created_at)
+	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, source_purchase_id, import_id, source_key, import_kind, operator_person_id, assignee_membership_id, created_at)
 		SELECT gen_random_uuid(), md5('il' || (g % 6))::uuid,
-		       CASE WHEN g % 200 = 0 THEN 'interested' ELSE 'new' END, 'warm', 'Lead ' || g, '+9198' || lpad(g::text, 8, '0'),
-		       CASE WHEN g % 200 = 0 THEN NULL ELSE gen_random_uuid() END,
-		       CASE WHEN g % 200 = 0 THEN md5('ii' || (g % 6))::uuid END,
-		       CASE WHEN g % 200 = 0 THEN 'k' || g END,
-		       CASE WHEN g % 200 = 0 THEN 'leads' END,
-		       CASE WHEN g % 200 = 0 THEN md5('io')::uuid END,
+		       CASE WHEN g % 10 = 0 THEN 'interested' ELSE 'new' END, 'warm', 'Lead ' || g, '+9198' || lpad(g::text, 8, '0'),
+		       CASE WHEN g % 10 = 0 THEN NULL ELSE gen_random_uuid() END,
+		       CASE WHEN g % 10 = 0 THEN md5('ii' || (g % 6))::uuid END,
+		       CASE WHEN g % 10 = 0 THEN 'k' || g END,
+		       CASE WHEN g % 10 = 0 THEN 'leads' END,
+		       CASE WHEN g % 10 = 0 THEN md5('io')::uuid END,
+		       CASE WHEN g % 10 = 0 THEN md5('ia' || (g % 3))::uuid END,
 		       now() - (g || ' minutes')::interval
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
@@ -95,17 +96,18 @@ func TestImportedLeadsRead_UsesItsPartialIndex(t *testing.T) {
 	var tenantID uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('il0')::uuid`).Scan(&tenantID))
 
-	st := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListCrmLeadsByCreatedDesc")
-	args := st.Args(t, nil, leadListNamed(tenantID, map[string]any{"source_set": true, "want_imported": true}))
-	tx, err := sharedPG.Pool().Begin(ctx)
-	require.NoError(t, err)
-	rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
-	got, err := st.Plan(ctx, tx, args...)
-	require.NoError(t, tx.Rollback(ctx))
-	require.NoError(t, err)
-	read := pgtest.IndexNames(got)
-	require.Contains(t, read, "idx_crm_leads_tenant_imported_created")
-	require.NotContains(t, got, "Seq Scan", "the imported slice scans the whole table:\n%s", got)
+	var member uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ia0')::uuid`).Scan(&member))
+	company := leadListNamed(tenantID, map[string]any{"source_set": true, "want_imported": true})
+	scoped := leadListNamed(tenantID, map[string]any{"source_set": true, "want_imported": true, "owner_restricted": true, "owner_member": member})
+	stmt := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListCrmLeadsByCreatedDesc")
+	pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{
+		{Name: "imported company", Statement: stmt, Named: company, Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
+			WantIndexes: []string{"idx_crm_leads_tenant_imported_created"}},
+		{Name: "imported scoped to one member", Statement: stmt, Named: scoped, Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
+			WantIndexes: []string{"idx_crm_leads_tenant_assignee"}, WantSorts: 1,
+			SortBound: "one member's own leads, the book of a single rep: the page limit makes it a top-N sort over those rows only"},
+	})
 }
 
 // A customer and a lead may carry the same source key (one key space per import kind); a second lead with the
