@@ -9,6 +9,8 @@
 package adapters_test
 
 import (
+	"context"
+	"github.com/jackc/pgx/v5"
 	"maps"
 	"strings"
 	"testing"
@@ -192,8 +194,11 @@ func TestLeadWalks_ReadTheirIndex(t *testing.T) {
 		// a filter the walk's index does not serve is a residual: the walk spends the whole budget on a filter that matches nothing, and no more
 		rows = append(rows, leadWalkRow(t, "company with a residual that matches nothing", g, tenantID, g.company,
 			map[string]any{"has_residual": true, "districts": []string{"nowhere"}}, pagination.ScanBudget))
+		// the walk reads every entry the member's range of this segment holds, or the budget when that is less: counted from the seed, so a walk that stops
+		// short anywhere fails (review M5)
 		rows = append(rows, leadWalkRow(t, "member with a residual that matches nothing", g, tenantID, g.assignee,
-			map[string]any{"walk": "assignee", "walk_member": members[0], "owner_restricted": true, "owner_members": []uuid.UUID{members[0]}, "has_residual": true, "districts": []string{"nowhere"}}, 250))
+			map[string]any{"walk": "assignee", "walk_member": members[0], "owner_restricted": true, "owner_members": []uuid.UUID{members[0]}, "has_residual": true, "districts": []string{"nowhere"}},
+			min(pagination.ScanBudget, segmentCount(t, owner, tenantID, members[0], g.stmt))))
 	}
 	// The name sorts serve the name prefix in the seek (an index range), so a search walks the name index in order and stops at its page; under every other
 	// sort the prefix is a residual of that sort's own walk, which reads up to the budget to find its page.
@@ -223,4 +228,27 @@ func TestLeadWalks_ReadTheirIndex(t *testing.T) {
 		rows = append(rows, leadWalkRow(t, "name prefix as a residual", g, tenantID, g.company, map[string]any{"has_residual": true, "name_prefix": "lead 0"}, 0))
 	}
 	pgtest.SortGate(t, sharedPG.Pool(), rows)
+}
+
+// segmentCount is how many leads the member holds in the segment the statement walks: all of them for a sort without nulls, those with a value for a value
+// segment, those without for a null segment.
+func segmentCount(t *testing.T, owner interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, tenantID, member uuid.UUID, stmt string) int {
+	t.Helper()
+	cond := "true"
+	switch {
+	case strings.HasPrefix(stmt, "LastContactedNulls"):
+		cond = "last_contacted_at IS NULL"
+	case strings.HasPrefix(stmt, "LastContacted"):
+		cond = "last_contacted_at IS NOT NULL"
+	case strings.HasPrefix(stmt, "NextFollowUpNulls"):
+		cond = "next_follow_up_at IS NULL"
+	case strings.HasPrefix(stmt, "NextFollowUp"):
+		cond = "next_follow_up_at IS NOT NULL"
+	}
+	var n int
+	require.NoError(t, owner.QueryRow(t.Context(), "SELECT count(*) FROM crm.crm_leads WHERE tenant_id = $1 AND assignee_membership_id = $2 AND "+cond, tenantID, member).Scan(&n))
+	require.Positive(t, n, "%s: the member holds none of the segment: the row proves nothing", stmt)
+	return n
 }
