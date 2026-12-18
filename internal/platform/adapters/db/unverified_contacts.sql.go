@@ -453,49 +453,65 @@ func (q *Queries) ListContactCallsOldest(ctx context.Context, arg ListContactCal
 }
 
 const listContactsByCallback = `-- name: ListContactsByCallback :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.state, x.state_geo, x.city_key, x.contact_name_key, x.created_at, x.busy_callback_at, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::timestamptz AS busy_callback_at, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.state, s.state_geo, s.city_key, s.contact_name_key, s.created_at, s.busy_callback_at, COALESCE((($4::text[] IS NULL OR s.state = ANY($4::text[]))
+            AND ($5::text IS NULL OR s.state_geo = $5::text)
+            AND ($6::text IS NULL OR s.city_key = $6::text)
+            AND ($7::timestamptz IS NULL OR s.created_at >= $7::timestamptz)
+            AND ($8::timestamptz IS NULL OR s.created_at < $8::timestamptz)
+            AND ($9::text IS NULL
+                 OR (s.contact_name_key >= lower($9::text) AND s.contact_name_key < lower($9::text) || chr(1114111)))), false)::boolean AS matched
+             FROM (
+                 SELECT id, state, state_geo, city_key, contact_name_key, created_at, busy_callback_at
+                 FROM   platform.unverified_contacts
+                 WHERE  state = 'busy' AND busy_callback_at IS NOT NULL
+             AND    (NOT $10::boolean OR busy_callback_at <= $11::timestamptz)
+                 AND    (busy_callback_at, id) > (c.busy_callback_at, c.id)
+                 ORDER  BY busy_callback_at ASC, id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.state, x.state_geo, x.city_key, x.contact_name_key, x.created_at, x.busy_callback_at, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.state, s.state_geo, s.city_key, s.contact_name_key, s.created_at, s.busy_callback_at, COALESCE((($4::text[] IS NULL OR s.state = ANY($4::text[]))
+            AND ($5::text IS NULL OR s.state_geo = $5::text)
+            AND ($6::text IS NULL OR s.city_key = $6::text)
+            AND ($7::timestamptz IS NULL OR s.created_at >= $7::timestamptz)
+            AND ($8::timestamptz IS NULL OR s.created_at < $8::timestamptz)
+            AND ($9::text IS NULL
+                 OR (s.contact_name_key >= lower($9::text) AND s.contact_name_key < lower($9::text) || chr(1114111)))), false)::boolean AS matched
+             FROM (
+                 SELECT id, state, state_geo, city_key, contact_name_key, created_at, busy_callback_at
+                 FROM   platform.unverified_contacts
+                 WHERE  state = 'busy' AND busy_callback_at IS NOT NULL
+             AND    (NOT $10::boolean OR busy_callback_at <= $11::timestamptz)
+                 AND    (busy_callback_at, id) > (w.busy_callback_at, w.id)
+                 ORDER  BY busy_callback_at ASC, id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $12::boolean THEN $1::int + 1 ELSE $13::int END
+    AND    w.m < $13::int
+)
 SELECT t.id, t.state, t.state_geo, t.city_key, t.contact_name_key, t.created_at, t.busy_callback_at,
-       t.matched, t.is_last, t.scanned
-FROM (
-    SELECT s.id, s.state, s.state_geo, s.city_key, s.contact_name_key, s.created_at, s.busy_callback_at, s.rn, s.n,
-           COALESCE((($1::text[] IS NULL OR s.state = ANY($1::text[]))
-            AND ($2::text IS NULL OR s.state_geo = $2::text)
-            AND ($3::text IS NULL OR s.city_key = $3::text)
-            AND ($4::timestamptz IS NULL OR s.created_at >= $4::timestamptz)
-            AND ($5::timestamptz IS NULL OR s.created_at < $5::timestamptz)
-            AND ($6::text IS NULL
-                 OR (s.contact_name_key >= lower($6::text) AND s.contact_name_key < lower($6::text) || chr(1114111)))), false)::boolean AS matched,
-           (s.rn = LEAST(s.n, $7::int)) AS is_last, s.n AS scanned
-    FROM (
-        SELECT c.id, c.state, c.state_geo, c.city_key, c.contact_name_key, c.created_at, c.busy_callback_at, row_number() OVER w AS rn, count(*) OVER w AS n
-        FROM (
-            SELECT id, state, state_geo, city_key, contact_name_key, created_at, busy_callback_at
-            FROM   platform.unverified_contacts
-            WHERE  state = 'busy' AND busy_callback_at IS NOT NULL
-            AND    (NOT $8::boolean OR busy_callback_at <= $9::timestamptz)
-            AND    (busy_callback_at, id) > ($10::timestamptz, $11::uuid)
-            ORDER  BY busy_callback_at ASC, id ASC
-            LIMIT  CASE WHEN $12::boolean THEN $7::int + 1 ELSE $13::int END
-        ) c
-        WINDOW w AS (ORDER BY c.busy_callback_at ASC, c.id ASC ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
-    ) s
-) t
-WHERE  t.rn <= $7::int AND (t.matched OR t.is_last)
-ORDER  BY t.busy_callback_at ASC, t.id ASC
-LIMIT  $13
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.state, w.state_geo, w.city_key, w.contact_name_key, w.created_at, w.busy_callback_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
 type ListContactsByCallbackParams struct {
+	ScanBudget  int32
+	CursorTime  pgtype.Timestamptz
+	CursorID    pgtype.UUID
 	States      []string
 	StateGeo    *string
 	City        *string
 	FromAt      pgtype.Timestamptz
 	ToAt        pgtype.Timestamptz
 	QName       *string
-	ScanBudget  int32
 	CallbackDue bool
 	NowAt       pgtype.Timestamptz
-	CursorTime  pgtype.Timestamptz
-	CursorID    pgtype.UUID
 	HasResidual bool
 	PageSize    int32
 }
@@ -511,22 +527,23 @@ type ListContactsByCallbackRow struct {
 	Matched        bool
 	IsLast         bool
 	Scanned        int64
+	N              int32
 }
 
 // callback_at, the soonest callback first: the busy contacts only (a contact with no callback has no place in this order).
 func (q *Queries) ListContactsByCallback(ctx context.Context, arg ListContactsByCallbackParams) ([]ListContactsByCallbackRow, error) {
 	rows, err := q.db.Query(ctx, listContactsByCallback,
+		arg.ScanBudget,
+		arg.CursorTime,
+		arg.CursorID,
 		arg.States,
 		arg.StateGeo,
 		arg.City,
 		arg.FromAt,
 		arg.ToAt,
 		arg.QName,
-		arg.ScanBudget,
 		arg.CallbackDue,
 		arg.NowAt,
-		arg.CursorTime,
-		arg.CursorID,
 		arg.HasResidual,
 		arg.PageSize,
 	)
@@ -548,6 +565,7 @@ func (q *Queries) ListContactsByCallback(ctx context.Context, arg ListContactsBy
 			&i.Matched,
 			&i.IsLast,
 			&i.Scanned,
+			&i.N,
 		); err != nil {
 			return nil, err
 		}
@@ -560,6 +578,7 @@ func (q *Queries) ListContactsByCallback(ctx context.Context, arg ListContactsBy
 }
 
 const listContactsByIDs = `-- name: ListContactsByIDs :many
+
 SELECT id, state, rejection_reason,
        busy_callback_at, busy_callback_end_at, platform_lead_id,
        contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
@@ -574,6 +593,7 @@ FROM   platform.unverified_contacts
 WHERE  id = ANY($1::uuid[])
 `
 
+// END generated
 // The contacts of a page of the list, by id (the walks answer keys; the rows are read for the page only). The order is the caller's.
 func (q *Queries) ListContactsByIDs(ctx context.Context, ids []pgtype.UUID) ([]PlatformUnverifiedContact, error) {
 	rows, err := q.db.Query(ctx, listContactsByIDs, ids)
@@ -630,36 +650,53 @@ func (q *Queries) ListContactsByIDs(ctx context.Context, ids []pgtype.UUID) ([]P
 }
 
 const listContactsByName = `-- name: ListContactsByName :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.state, x.state_geo, x.city_key, x.contact_name_key, x.created_at, x.busy_callback_at, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::text AS contact_name_key, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.state, s.state_geo, s.city_key, s.contact_name_key, s.created_at, s.busy_callback_at, COALESCE((($4::text[] IS NULL OR s.state = ANY($4::text[]))
+            AND ($5::text IS NULL OR s.state_geo = $5::text)
+            AND ($6::text IS NULL OR s.city_key = $6::text)
+            AND ($7::timestamptz IS NULL OR s.created_at >= $7::timestamptz)
+            AND ($8::timestamptz IS NULL OR s.created_at < $8::timestamptz)
+            AND (NOT $9::boolean OR (s.state = 'busy' AND s.busy_callback_at <= $10::timestamptz))), false)::boolean AS matched
+             FROM (
+                 SELECT id, state, state_geo, city_key, contact_name_key, created_at, busy_callback_at
+                 FROM   platform.unverified_contacts
+                 WHERE  contact_name_key >= lower($11::text) AND contact_name_key < lower($11::text) || chr(1114111)
+                 AND    (contact_name_key, id) > (c.contact_name_key, c.id)
+                 ORDER  BY contact_name_key ASC, id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.state, x.state_geo, x.city_key, x.contact_name_key, x.created_at, x.busy_callback_at, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.state, s.state_geo, s.city_key, s.contact_name_key, s.created_at, s.busy_callback_at, COALESCE((($4::text[] IS NULL OR s.state = ANY($4::text[]))
+            AND ($5::text IS NULL OR s.state_geo = $5::text)
+            AND ($6::text IS NULL OR s.city_key = $6::text)
+            AND ($7::timestamptz IS NULL OR s.created_at >= $7::timestamptz)
+            AND ($8::timestamptz IS NULL OR s.created_at < $8::timestamptz)
+            AND (NOT $9::boolean OR (s.state = 'busy' AND s.busy_callback_at <= $10::timestamptz))), false)::boolean AS matched
+             FROM (
+                 SELECT id, state, state_geo, city_key, contact_name_key, created_at, busy_callback_at
+                 FROM   platform.unverified_contacts
+                 WHERE  contact_name_key >= lower($11::text) AND contact_name_key < lower($11::text) || chr(1114111)
+                 AND    (contact_name_key, id) > (w.contact_name_key, w.id)
+                 ORDER  BY contact_name_key ASC, id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $12::boolean THEN $1::int + 1 ELSE $13::int END
+    AND    w.m < $13::int
+)
 SELECT t.id, t.state, t.state_geo, t.city_key, t.contact_name_key, t.created_at, t.busy_callback_at,
-       t.matched, t.is_last, t.scanned
-FROM (
-    SELECT s.id, s.state, s.state_geo, s.city_key, s.contact_name_key, s.created_at, s.busy_callback_at, s.rn, s.n,
-           COALESCE((($1::text[] IS NULL OR s.state = ANY($1::text[]))
-            AND ($2::text IS NULL OR s.state_geo = $2::text)
-            AND ($3::text IS NULL OR s.city_key = $3::text)
-            AND ($4::timestamptz IS NULL OR s.created_at >= $4::timestamptz)
-            AND ($5::timestamptz IS NULL OR s.created_at < $5::timestamptz)
-            AND (NOT $6::boolean OR (s.state = 'busy' AND s.busy_callback_at <= $7::timestamptz))), false)::boolean AS matched,
-           (s.rn = LEAST(s.n, $8::int)) AS is_last, s.n AS scanned
-    FROM (
-        SELECT c.id, c.state, c.state_geo, c.city_key, c.contact_name_key, c.created_at, c.busy_callback_at, row_number() OVER w AS rn, count(*) OVER w AS n
-        FROM (
-            SELECT id, state, state_geo, city_key, contact_name_key, created_at, busy_callback_at
-            FROM   platform.unverified_contacts
-            WHERE  contact_name_key >= lower($9::text) AND contact_name_key < lower($9::text) || chr(1114111)
-            AND    (contact_name_key, id) > ($10::text, $11::uuid)
-            ORDER  BY contact_name_key ASC, id ASC
-            LIMIT  CASE WHEN $12::boolean THEN $8::int + 1 ELSE $13::int END
-        ) c
-        WINDOW w AS (ORDER BY c.contact_name_key ASC, c.id ASC ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
-    ) s
-) t
-WHERE  t.rn <= $8::int AND (t.matched OR t.is_last)
-ORDER  BY t.contact_name_key ASC, t.id ASC
-LIMIT  $13
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.state, w.state_geo, w.city_key, w.contact_name_key, w.created_at, w.busy_callback_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
 type ListContactsByNameParams struct {
+	ScanBudget  int32
+	CursorText  string
+	CursorID    pgtype.UUID
 	States      []string
 	StateGeo    *string
 	City        *string
@@ -667,10 +704,7 @@ type ListContactsByNameParams struct {
 	ToAt        pgtype.Timestamptz
 	CallbackDue bool
 	NowAt       pgtype.Timestamptz
-	ScanBudget  int32
 	QName       string
-	CursorText  string
-	CursorID    pgtype.UUID
 	HasResidual bool
 	PageSize    int32
 }
@@ -686,11 +720,15 @@ type ListContactsByNameRow struct {
 	Matched        bool
 	IsLast         bool
 	Scanned        int64
+	N              int32
 }
 
 // contact name, A to Z: the contacts whose name starts with q_name, in name order (the sort of a name search, walked on its prefix range).
 func (q *Queries) ListContactsByName(ctx context.Context, arg ListContactsByNameParams) ([]ListContactsByNameRow, error) {
 	rows, err := q.db.Query(ctx, listContactsByName,
+		arg.ScanBudget,
+		arg.CursorText,
+		arg.CursorID,
 		arg.States,
 		arg.StateGeo,
 		arg.City,
@@ -698,10 +736,7 @@ func (q *Queries) ListContactsByName(ctx context.Context, arg ListContactsByName
 		arg.ToAt,
 		arg.CallbackDue,
 		arg.NowAt,
-		arg.ScanBudget,
 		arg.QName,
-		arg.CursorText,
-		arg.CursorID,
 		arg.HasResidual,
 		arg.PageSize,
 	)
@@ -723,6 +758,7 @@ func (q *Queries) ListContactsByName(ctx context.Context, arg ListContactsByName
 			&i.Matched,
 			&i.IsLast,
 			&i.Scanned,
+			&i.N,
 		); err != nil {
 			return nil, err
 		}
@@ -735,55 +771,74 @@ func (q *Queries) ListContactsByName(ctx context.Context, arg ListContactsByName
 }
 
 const listContactsNewest = `-- name: ListContactsNewest :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.state, x.state_geo, x.city_key, x.contact_name_key, x.created_at, x.busy_callback_at, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.state, s.state_geo, s.city_key, s.contact_name_key, s.created_at, s.busy_callback_at, COALESCE((($4::text[] IS NULL OR s.state = ANY($4::text[]))
+            AND ($5::text IS NULL OR s.state_geo = $5::text)
+            AND ($6::text IS NULL OR s.city_key = $6::text)
+            AND (NOT $7::boolean OR (s.state = 'busy' AND s.busy_callback_at <= $8::timestamptz))
+            AND ($9::text IS NULL
+                 OR (s.contact_name_key >= lower($9::text) AND s.contact_name_key < lower($9::text) || chr(1114111)))), false)::boolean AS matched
+             FROM (
+                 SELECT id, state, state_geo, city_key, contact_name_key, created_at, busy_callback_at
+                 FROM   platform.unverified_contacts
+                 WHERE  ($10::text <> 'state' OR state = $11::text)
+             AND    ($10::text <> 'state_geo' OR state_geo = $5::text)
+             AND    ($10::text <> 'city' OR city_key = $6::text)
+             AND    ($10::text <> 'mobile' OR mobile_e164 = $12::text)
+             AND    ($13::timestamptz IS NULL OR created_at >= $13::timestamptz)
+             AND    ($14::timestamptz IS NULL OR created_at < $14::timestamptz)
+                 AND    (created_at, id) < (c.created_at, c.id)
+                 ORDER  BY created_at DESC, id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.state, x.state_geo, x.city_key, x.contact_name_key, x.created_at, x.busy_callback_at, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.state, s.state_geo, s.city_key, s.contact_name_key, s.created_at, s.busy_callback_at, COALESCE((($4::text[] IS NULL OR s.state = ANY($4::text[]))
+            AND ($5::text IS NULL OR s.state_geo = $5::text)
+            AND ($6::text IS NULL OR s.city_key = $6::text)
+            AND (NOT $7::boolean OR (s.state = 'busy' AND s.busy_callback_at <= $8::timestamptz))
+            AND ($9::text IS NULL
+                 OR (s.contact_name_key >= lower($9::text) AND s.contact_name_key < lower($9::text) || chr(1114111)))), false)::boolean AS matched
+             FROM (
+                 SELECT id, state, state_geo, city_key, contact_name_key, created_at, busy_callback_at
+                 FROM   platform.unverified_contacts
+                 WHERE  ($10::text <> 'state' OR state = $11::text)
+             AND    ($10::text <> 'state_geo' OR state_geo = $5::text)
+             AND    ($10::text <> 'city' OR city_key = $6::text)
+             AND    ($10::text <> 'mobile' OR mobile_e164 = $12::text)
+             AND    ($13::timestamptz IS NULL OR created_at >= $13::timestamptz)
+             AND    ($14::timestamptz IS NULL OR created_at < $14::timestamptz)
+                 AND    (created_at, id) < (w.created_at, w.id)
+                 ORDER  BY created_at DESC, id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $15::boolean THEN $1::int + 1 ELSE $16::int END
+    AND    w.m < $16::int
+)
 SELECT t.id, t.state, t.state_geo, t.city_key, t.contact_name_key, t.created_at, t.busy_callback_at,
-       t.matched, t.is_last, t.scanned
-FROM (
-    SELECT s.id, s.state, s.state_geo, s.city_key, s.contact_name_key, s.created_at, s.busy_callback_at, s.rn, s.n,
-           COALESCE((($1::text[] IS NULL OR s.state = ANY($1::text[]))
-            AND ($2::text IS NULL OR s.state_geo = $2::text)
-            AND ($3::text IS NULL OR s.city_key = $3::text)
-            AND (NOT $4::boolean OR (s.state = 'busy' AND s.busy_callback_at <= $5::timestamptz))
-            AND ($6::text IS NULL
-                 OR (s.contact_name_key >= lower($6::text) AND s.contact_name_key < lower($6::text) || chr(1114111)))), false)::boolean AS matched,
-           (s.rn = LEAST(s.n, $7::int)) AS is_last, s.n AS scanned
-    FROM (
-        SELECT c.id, c.state, c.state_geo, c.city_key, c.contact_name_key, c.created_at, c.busy_callback_at, row_number() OVER w AS rn, count(*) OVER w AS n
-        FROM (
-            SELECT id, state, state_geo, city_key, contact_name_key, created_at, busy_callback_at
-            FROM   platform.unverified_contacts
-            WHERE  ($8::text <> 'state' OR state = $9::text)
-            AND    ($8::text <> 'state_geo' OR state_geo = $2::text)
-            AND    ($8::text <> 'city' OR city_key = $3::text)
-            AND    ($8::text <> 'mobile' OR mobile_e164 = $10::text)
-            AND    ($11::timestamptz IS NULL OR created_at >= $11::timestamptz)
-            AND    ($12::timestamptz IS NULL OR created_at < $12::timestamptz)
-            AND    (created_at, id) < ($13::timestamptz, $14::uuid)
-            ORDER  BY created_at DESC, id DESC
-            LIMIT  CASE WHEN $15::boolean THEN $7::int + 1 ELSE $16::int END
-        ) c
-        WINDOW w AS (ORDER BY c.created_at DESC, c.id DESC ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
-    ) s
-) t
-WHERE  t.rn <= $7::int AND (t.matched OR t.is_last)
-ORDER  BY t.created_at DESC, t.id DESC
-LIMIT  $16
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.state, w.state_geo, w.city_key, w.contact_name_key, w.created_at, w.busy_callback_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
 type ListContactsNewestParams struct {
+	ScanBudget  int32
+	CursorTime  pgtype.Timestamptz
+	CursorID    pgtype.UUID
 	States      []string
 	StateGeo    *string
 	City        *string
 	CallbackDue bool
 	NowAt       pgtype.Timestamptz
 	QName       *string
-	ScanBudget  int32
 	Walk        string
 	WalkState   *string
 	Mobile      *string
 	FromAt      pgtype.Timestamptz
 	ToAt        pgtype.Timestamptz
-	CursorTime  pgtype.Timestamptz
-	CursorID    pgtype.UUID
 	HasResidual bool
 	PageSize    int32
 }
@@ -799,25 +854,26 @@ type ListContactsNewestRow struct {
 	Matched        bool
 	IsLast         bool
 	Scanned        int64
+	N              int32
 }
 
 // created_at, newest first.
 func (q *Queries) ListContactsNewest(ctx context.Context, arg ListContactsNewestParams) ([]ListContactsNewestRow, error) {
 	rows, err := q.db.Query(ctx, listContactsNewest,
+		arg.ScanBudget,
+		arg.CursorTime,
+		arg.CursorID,
 		arg.States,
 		arg.StateGeo,
 		arg.City,
 		arg.CallbackDue,
 		arg.NowAt,
 		arg.QName,
-		arg.ScanBudget,
 		arg.Walk,
 		arg.WalkState,
 		arg.Mobile,
 		arg.FromAt,
 		arg.ToAt,
-		arg.CursorTime,
-		arg.CursorID,
 		arg.HasResidual,
 		arg.PageSize,
 	)
@@ -839,6 +895,7 @@ func (q *Queries) ListContactsNewest(ctx context.Context, arg ListContactsNewest
 			&i.Matched,
 			&i.IsLast,
 			&i.Scanned,
+			&i.N,
 		); err != nil {
 			return nil, err
 		}
@@ -852,55 +909,74 @@ func (q *Queries) ListContactsNewest(ctx context.Context, arg ListContactsNewest
 
 const listContactsOldest = `-- name: ListContactsOldest :many
 
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.state, x.state_geo, x.city_key, x.contact_name_key, x.created_at, x.busy_callback_at, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.state, s.state_geo, s.city_key, s.contact_name_key, s.created_at, s.busy_callback_at, COALESCE((($4::text[] IS NULL OR s.state = ANY($4::text[]))
+            AND ($5::text IS NULL OR s.state_geo = $5::text)
+            AND ($6::text IS NULL OR s.city_key = $6::text)
+            AND (NOT $7::boolean OR (s.state = 'busy' AND s.busy_callback_at <= $8::timestamptz))
+            AND ($9::text IS NULL
+                 OR (s.contact_name_key >= lower($9::text) AND s.contact_name_key < lower($9::text) || chr(1114111)))), false)::boolean AS matched
+             FROM (
+                 SELECT id, state, state_geo, city_key, contact_name_key, created_at, busy_callback_at
+                 FROM   platform.unverified_contacts
+                 WHERE  ($10::text <> 'state' OR state = $11::text)
+             AND    ($10::text <> 'state_geo' OR state_geo = $5::text)
+             AND    ($10::text <> 'city' OR city_key = $6::text)
+             AND    ($10::text <> 'mobile' OR mobile_e164 = $12::text)
+             AND    ($13::timestamptz IS NULL OR created_at >= $13::timestamptz)
+             AND    ($14::timestamptz IS NULL OR created_at < $14::timestamptz)
+                 AND    (created_at, id) > (c.created_at, c.id)
+                 ORDER  BY created_at ASC, id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.state, x.state_geo, x.city_key, x.contact_name_key, x.created_at, x.busy_callback_at, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.state, s.state_geo, s.city_key, s.contact_name_key, s.created_at, s.busy_callback_at, COALESCE((($4::text[] IS NULL OR s.state = ANY($4::text[]))
+            AND ($5::text IS NULL OR s.state_geo = $5::text)
+            AND ($6::text IS NULL OR s.city_key = $6::text)
+            AND (NOT $7::boolean OR (s.state = 'busy' AND s.busy_callback_at <= $8::timestamptz))
+            AND ($9::text IS NULL
+                 OR (s.contact_name_key >= lower($9::text) AND s.contact_name_key < lower($9::text) || chr(1114111)))), false)::boolean AS matched
+             FROM (
+                 SELECT id, state, state_geo, city_key, contact_name_key, created_at, busy_callback_at
+                 FROM   platform.unverified_contacts
+                 WHERE  ($10::text <> 'state' OR state = $11::text)
+             AND    ($10::text <> 'state_geo' OR state_geo = $5::text)
+             AND    ($10::text <> 'city' OR city_key = $6::text)
+             AND    ($10::text <> 'mobile' OR mobile_e164 = $12::text)
+             AND    ($13::timestamptz IS NULL OR created_at >= $13::timestamptz)
+             AND    ($14::timestamptz IS NULL OR created_at < $14::timestamptz)
+                 AND    (created_at, id) > (w.created_at, w.id)
+                 ORDER  BY created_at ASC, id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $15::boolean THEN $1::int + 1 ELSE $16::int END
+    AND    w.m < $16::int
+)
 SELECT t.id, t.state, t.state_geo, t.city_key, t.contact_name_key, t.created_at, t.busy_callback_at,
-       t.matched, t.is_last, t.scanned
-FROM (
-    SELECT s.id, s.state, s.state_geo, s.city_key, s.contact_name_key, s.created_at, s.busy_callback_at, s.rn, s.n,
-           COALESCE((($1::text[] IS NULL OR s.state = ANY($1::text[]))
-            AND ($2::text IS NULL OR s.state_geo = $2::text)
-            AND ($3::text IS NULL OR s.city_key = $3::text)
-            AND (NOT $4::boolean OR (s.state = 'busy' AND s.busy_callback_at <= $5::timestamptz))
-            AND ($6::text IS NULL
-                 OR (s.contact_name_key >= lower($6::text) AND s.contact_name_key < lower($6::text) || chr(1114111)))), false)::boolean AS matched,
-           (s.rn = LEAST(s.n, $7::int)) AS is_last, s.n AS scanned
-    FROM (
-        SELECT c.id, c.state, c.state_geo, c.city_key, c.contact_name_key, c.created_at, c.busy_callback_at, row_number() OVER w AS rn, count(*) OVER w AS n
-        FROM (
-            SELECT id, state, state_geo, city_key, contact_name_key, created_at, busy_callback_at
-            FROM   platform.unverified_contacts
-            WHERE  ($8::text <> 'state' OR state = $9::text)
-            AND    ($8::text <> 'state_geo' OR state_geo = $2::text)
-            AND    ($8::text <> 'city' OR city_key = $3::text)
-            AND    ($8::text <> 'mobile' OR mobile_e164 = $10::text)
-            AND    ($11::timestamptz IS NULL OR created_at >= $11::timestamptz)
-            AND    ($12::timestamptz IS NULL OR created_at < $12::timestamptz)
-            AND    (created_at, id) > ($13::timestamptz, $14::uuid)
-            ORDER  BY created_at ASC, id ASC
-            LIMIT  CASE WHEN $15::boolean THEN $7::int + 1 ELSE $16::int END
-        ) c
-        WINDOW w AS (ORDER BY c.created_at ASC, c.id ASC ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
-    ) s
-) t
-WHERE  t.rn <= $7::int AND (t.matched OR t.is_last)
-ORDER  BY t.created_at ASC, t.id ASC
-LIMIT  $16
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.state, w.state_geo, w.city_key, w.contact_name_key, w.created_at, w.busy_callback_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
 type ListContactsOldestParams struct {
+	ScanBudget  int32
+	CursorTime  pgtype.Timestamptz
+	CursorID    pgtype.UUID
 	States      []string
 	StateGeo    *string
 	City        *string
 	CallbackDue bool
 	NowAt       pgtype.Timestamptz
 	QName       *string
-	ScanBudget  int32
 	Walk        string
 	WalkState   *string
 	Mobile      *string
 	FromAt      pgtype.Timestamptz
 	ToAt        pgtype.Timestamptz
-	CursorTime  pgtype.Timestamptz
-	CursorID    pgtype.UUID
 	HasResidual bool
 	PageSize    int32
 }
@@ -916,6 +992,7 @@ type ListContactsOldestRow struct {
 	Matched        bool
 	IsLast         bool
 	Scanned        int64
+	N              int32
 }
 
 // The supply console's list of contacts, under the LIST SCAN BUDGET (the rule of every list). A list read is a walk of ONE ordered index
@@ -933,23 +1010,24 @@ type ListContactsOldestRow struct {
 // the last key SCANNED, not the last returned. No Sort holds a table read: the window functions number the bounded walk in its own order.
 // A walk reads its index only (the INCLUDE columns carry what the residuals and the cursor read, so it is an index-only scan, which is also why
 // the planner keeps it a walk at every slice size); the rows of the page are then read from the table by id (ListContactsByIDs).
+// BEGIN generated by internal/platform/adapters/contactsqlgen (go test ./internal/platform/adapters/contactsqlgen -run TestRegion -update)
 // created_at, oldest first (the default: the queue is worked from its oldest).
 func (q *Queries) ListContactsOldest(ctx context.Context, arg ListContactsOldestParams) ([]ListContactsOldestRow, error) {
 	rows, err := q.db.Query(ctx, listContactsOldest,
+		arg.ScanBudget,
+		arg.CursorTime,
+		arg.CursorID,
 		arg.States,
 		arg.StateGeo,
 		arg.City,
 		arg.CallbackDue,
 		arg.NowAt,
 		arg.QName,
-		arg.ScanBudget,
 		arg.Walk,
 		arg.WalkState,
 		arg.Mobile,
 		arg.FromAt,
 		arg.ToAt,
-		arg.CursorTime,
-		arg.CursorID,
 		arg.HasResidual,
 		arg.PageSize,
 	)
@@ -971,6 +1049,7 @@ func (q *Queries) ListContactsOldest(ctx context.Context, arg ListContactsOldest
 			&i.Matched,
 			&i.IsLast,
 			&i.Scanned,
+			&i.N,
 		); err != nil {
 			return nil, err
 		}
