@@ -453,7 +453,27 @@ func (q *Queries) ListContactCallsOldest(ctx context.Context, arg ListContactCal
 }
 
 const listContactsByCallback = `-- name: ListContactsByCallback :many
-SELECT id, state, rejection_reason,
+SELECT t.id, t.state, t.rejection_reason,
+       t.busy_callback_at, t.busy_callback_end_at, t.platform_lead_id,
+       t.contact_name, t.mobile_e164, t.email, t.pincode, t.city, t.district, t.state_geo, t.street,
+       t.has_drug_licence, t.has_gst, t.gst_number, t.has_pan, t.pan_number,
+       t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms,
+       t.order_value, t.buy_timeline,
+       t.created_at, t.created_by_membership_id,
+       t.verified_at, t.verified_by_membership_id,
+       t.rejected_at, t.rejected_by_membership_id,
+       t.contact_name_key, t.city_key,
+       t.matched, t.is_last, t.scanned
+FROM (
+    SELECT s.id, s.state, s.rejection_reason, s.busy_callback_at, s.busy_callback_end_at, s.platform_lead_id, s.contact_name, s.mobile_e164, s.email, s.pincode, s.city, s.district, s.state_geo, s.street, s.has_drug_licence, s.has_gst, s.gst_number, s.has_pan, s.pan_number, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.order_value, s.buy_timeline, s.created_at, s.created_by_membership_id, s.verified_at, s.verified_by_membership_id, s.rejected_at, s.rejected_by_membership_id, s.contact_name_key, s.city_key, s.rn, s.n,
+           COALESCE(((NOT $1::boolean OR (s.state = 'busy' AND s.busy_callback_at <= $2::timestamptz))
+            AND ($3::text IS NULL
+                 OR (s.contact_name_key >= lower($3::text) AND s.contact_name_key < lower($3::text) || chr(1114111)))), false)::boolean AS matched,
+           (s.rn = s.n) AS is_last, s.n AS scanned
+    FROM (
+        SELECT c.id, c.state, c.rejection_reason, c.busy_callback_at, c.busy_callback_end_at, c.platform_lead_id, c.contact_name, c.mobile_e164, c.email, c.pincode, c.city, c.district, c.state_geo, c.street, c.has_drug_licence, c.has_gst, c.gst_number, c.has_pan, c.pan_number, c.business_type, c.medicine_system, c.product_ranges, c.dosage_forms, c.order_value, c.buy_timeline, c.created_at, c.created_by_membership_id, c.verified_at, c.verified_by_membership_id, c.rejected_at, c.rejected_by_membership_id, c.contact_name_key, c.city_key, row_number() OVER w AS rn, count(*) OVER w AS n
+        FROM (
+            SELECT id, state, rejection_reason,
        busy_callback_at, busy_callback_end_at, platform_lead_id,
        contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
        has_drug_licence, has_gst, gst_number, has_pan, pan_number,
@@ -463,48 +483,216 @@ SELECT id, state, rejection_reason,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
        contact_name_key, city_key
-FROM   platform.unverified_contacts
-WHERE  ($1::text IS NULL OR state = $1::text)
-AND    (NOT $2::boolean OR (state = 'busy' AND busy_callback_at <= $3::timestamptz))
-AND    ($4::text IS NULL OR state_geo = $4::text)
-AND    ($5::text IS NULL OR city_key = $5::text)
-AND    ($6::timestamptz IS NULL OR created_at >= $6::timestamptz)
-AND    ($7::timestamptz IS NULL OR created_at < $7::timestamptz)
-AND    ($8::text IS NULL OR mobile_e164 = $8::text)
-AND    ($9::text IS NULL
-        OR (contact_name_key >= lower($9::text) AND contact_name_key < lower($9::text) || chr(1114111)))
-AND    state = 'busy' AND busy_callback_at IS NOT NULL
-AND    (busy_callback_at, id) > ($10::timestamptz, $11::uuid)
-ORDER  BY busy_callback_at ASC, id ASC
-LIMIT  $12
+            FROM   platform.unverified_contacts
+            WHERE  ($4::text IS NULL OR state = $4::text)
+            AND    (state = 'busy' AND busy_callback_at IS NOT NULL AND (NOT $1::boolean OR busy_callback_at <= $2::timestamptz))
+            AND    ($5::text IS NULL OR state_geo = $5::text)
+            AND    ($6::text IS NULL OR city_key = $6::text)
+            AND    ($7::timestamptz IS NULL OR created_at >= $7::timestamptz)
+            AND    ($8::timestamptz IS NULL OR created_at < $8::timestamptz)
+            AND    (busy_callback_at, id) > ($9::timestamptz, $10::uuid)
+            ORDER  BY busy_callback_at ASC, id ASC
+            LIMIT  CASE WHEN $3::text IS NULL THEN $11::int ELSE $12::int END
+        ) c
+        WINDOW w AS (ORDER BY c.busy_callback_at ASC, c.id ASC ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+    ) s
+) t
+WHERE  t.matched OR t.is_last
+ORDER  BY t.busy_callback_at ASC, t.id ASC
+LIMIT  $11
 `
 
 type ListContactsByCallbackParams struct {
-	State       *string
 	CallbackDue bool
 	NowAt       pgtype.Timestamptz
+	QName       *string
+	State       *string
 	StateGeo    *string
 	City        *string
 	FromAt      pgtype.Timestamptz
 	ToAt        pgtype.Timestamptz
-	QMobile     *string
-	QName       *string
 	CursorTime  pgtype.Timestamptz
 	CursorID    pgtype.UUID
 	PageSize    int32
+	ScanBudget  int32
+}
+
+type ListContactsByCallbackRow struct {
+	ID                     pgtype.UUID
+	State                  string
+	RejectionReason        string
+	BusyCallbackAt         pgtype.Timestamptz
+	BusyCallbackEndAt      pgtype.Timestamptz
+	PlatformLeadID         pgtype.UUID
+	ContactName            string
+	MobileE164             string
+	Email                  string
+	Pincode                string
+	City                   string
+	District               string
+	StateGeo               string
+	Street                 string
+	HasDrugLicence         bool
+	HasGst                 bool
+	GstNumber              string
+	HasPan                 bool
+	PanNumber              string
+	BusinessType           string
+	MedicineSystem         string
+	ProductRanges          []string
+	DosageForms            []string
+	OrderValue             string
+	BuyTimeline            string
+	CreatedAt              pgtype.Timestamptz
+	CreatedByMembershipID  pgtype.UUID
+	VerifiedAt             pgtype.Timestamptz
+	VerifiedByMembershipID pgtype.UUID
+	RejectedAt             pgtype.Timestamptz
+	RejectedByMembershipID pgtype.UUID
+	ContactNameKey         *string
+	CityKey                *string
+	Matched                bool
+	IsLast                 bool
+	Scanned                int64
 }
 
 // callback_at, the soonest callback first: the busy contacts only (a contact with no callback has no place in this order).
-func (q *Queries) ListContactsByCallback(ctx context.Context, arg ListContactsByCallbackParams) ([]PlatformUnverifiedContact, error) {
+func (q *Queries) ListContactsByCallback(ctx context.Context, arg ListContactsByCallbackParams) ([]ListContactsByCallbackRow, error) {
 	rows, err := q.db.Query(ctx, listContactsByCallback,
+		arg.CallbackDue,
+		arg.NowAt,
+		arg.QName,
 		arg.State,
+		arg.StateGeo,
+		arg.City,
+		arg.FromAt,
+		arg.ToAt,
+		arg.CursorTime,
+		arg.CursorID,
+		arg.PageSize,
+		arg.ScanBudget,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListContactsByCallbackRow
+	for rows.Next() {
+		var i ListContactsByCallbackRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.State,
+			&i.RejectionReason,
+			&i.BusyCallbackAt,
+			&i.BusyCallbackEndAt,
+			&i.PlatformLeadID,
+			&i.ContactName,
+			&i.MobileE164,
+			&i.Email,
+			&i.Pincode,
+			&i.City,
+			&i.District,
+			&i.StateGeo,
+			&i.Street,
+			&i.HasDrugLicence,
+			&i.HasGst,
+			&i.GstNumber,
+			&i.HasPan,
+			&i.PanNumber,
+			&i.BusinessType,
+			&i.MedicineSystem,
+			&i.ProductRanges,
+			&i.DosageForms,
+			&i.OrderValue,
+			&i.BuyTimeline,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.VerifiedAt,
+			&i.VerifiedByMembershipID,
+			&i.RejectedAt,
+			&i.RejectedByMembershipID,
+			&i.ContactNameKey,
+			&i.CityKey,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listContactsByMobile = `-- name: ListContactsByMobile :many
+SELECT c.id, c.state, c.rejection_reason,
+       c.busy_callback_at, c.busy_callback_end_at, c.platform_lead_id,
+       c.contact_name, c.mobile_e164, c.email, c.pincode, c.city, c.district, c.state_geo, c.street,
+       c.has_drug_licence, c.has_gst, c.gst_number, c.has_pan, c.pan_number,
+       c.business_type, c.medicine_system, c.product_ranges, c.dosage_forms,
+       c.order_value, c.buy_timeline,
+       c.created_at, c.created_by_membership_id,
+       c.verified_at, c.verified_by_membership_id,
+       c.rejected_at, c.rejected_by_membership_id,
+       c.contact_name_key, c.city_key
+FROM (
+    SELECT id, state, rejection_reason,
+       busy_callback_at, busy_callback_end_at, platform_lead_id,
+       contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
+       has_drug_licence, has_gst, gst_number, has_pan, pan_number,
+       business_type, medicine_system, product_ranges, dosage_forms,
+       order_value, buy_timeline,
+       created_at, created_by_membership_id,
+       verified_at, verified_by_membership_id,
+       rejected_at, rejected_by_membership_id,
+       contact_name_key, city_key
+    FROM   platform.unverified_contacts
+    WHERE  mobile_e164 = $1::text
+    LIMIT  $2
+) c
+WHERE  (NOT $3::boolean OR (c.state = 'busy' AND c.busy_callback_at <= $4::timestamptz))
+AND    ($5::text IS NULL OR c.state_geo = $5::text)
+AND    ($6::text IS NULL OR c.city_key = $6::text)
+AND    ($7::timestamptz IS NULL OR c.created_at >= $7::timestamptz)
+AND    ($8::timestamptz IS NULL OR c.created_at < $8::timestamptz)
+AND    ($9::text IS NULL
+        OR (c.contact_name_key >= lower($9::text) AND c.contact_name_key < lower($9::text) || chr(1114111)))
+AND    (c.created_at, c.id) > ($10::timestamptz, $11::uuid)
+ORDER  BY c.created_at ASC, c.id ASC
+LIMIT  $12
+`
+
+type ListContactsByMobileParams struct {
+	Mobile        string
+	MobileScanCap int32
+	CallbackDue   bool
+	NowAt         pgtype.Timestamptz
+	StateGeo      *string
+	City          *string
+	FromAt        pgtype.Timestamptz
+	ToAt          pgtype.Timestamptz
+	QName         *string
+	CursorTime    pgtype.Timestamptz
+	CursorID      pgtype.UUID
+	PageSize      int32
+}
+
+// The contacts that hold one mobile number: the live one and the closed twins before it, a handful. The holders are read through the
+// number's index under a LIMIT (mobile_scan_cap), then ordered and paged: the Sort sees at most that many rows, never the table.
+// The same residual filters apply; the reader applies the state filter to these few rows.
+func (q *Queries) ListContactsByMobile(ctx context.Context, arg ListContactsByMobileParams) ([]PlatformUnverifiedContact, error) {
+	rows, err := q.db.Query(ctx, listContactsByMobile,
+		arg.Mobile,
+		arg.MobileScanCap,
 		arg.CallbackDue,
 		arg.NowAt,
 		arg.StateGeo,
 		arg.City,
 		arg.FromAt,
 		arg.ToAt,
-		arg.QMobile,
 		arg.QName,
 		arg.CursorTime,
 		arg.CursorID,
@@ -563,7 +751,27 @@ func (q *Queries) ListContactsByCallback(ctx context.Context, arg ListContactsBy
 }
 
 const listContactsNewest = `-- name: ListContactsNewest :many
-SELECT id, state, rejection_reason,
+SELECT t.id, t.state, t.rejection_reason,
+       t.busy_callback_at, t.busy_callback_end_at, t.platform_lead_id,
+       t.contact_name, t.mobile_e164, t.email, t.pincode, t.city, t.district, t.state_geo, t.street,
+       t.has_drug_licence, t.has_gst, t.gst_number, t.has_pan, t.pan_number,
+       t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms,
+       t.order_value, t.buy_timeline,
+       t.created_at, t.created_by_membership_id,
+       t.verified_at, t.verified_by_membership_id,
+       t.rejected_at, t.rejected_by_membership_id,
+       t.contact_name_key, t.city_key,
+       t.matched, t.is_last, t.scanned
+FROM (
+    SELECT s.id, s.state, s.rejection_reason, s.busy_callback_at, s.busy_callback_end_at, s.platform_lead_id, s.contact_name, s.mobile_e164, s.email, s.pincode, s.city, s.district, s.state_geo, s.street, s.has_drug_licence, s.has_gst, s.gst_number, s.has_pan, s.pan_number, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.order_value, s.buy_timeline, s.created_at, s.created_by_membership_id, s.verified_at, s.verified_by_membership_id, s.rejected_at, s.rejected_by_membership_id, s.contact_name_key, s.city_key, s.rn, s.n,
+           COALESCE(((NOT $1::boolean OR (s.state = 'busy' AND s.busy_callback_at <= $2::timestamptz))
+            AND ($3::text IS NULL
+                 OR (s.contact_name_key >= lower($3::text) AND s.contact_name_key < lower($3::text) || chr(1114111)))), false)::boolean AS matched,
+           (s.rn = s.n) AS is_last, s.n AS scanned
+    FROM (
+        SELECT c.id, c.state, c.rejection_reason, c.busy_callback_at, c.busy_callback_end_at, c.platform_lead_id, c.contact_name, c.mobile_e164, c.email, c.pincode, c.city, c.district, c.state_geo, c.street, c.has_drug_licence, c.has_gst, c.gst_number, c.has_pan, c.pan_number, c.business_type, c.medicine_system, c.product_ranges, c.dosage_forms, c.order_value, c.buy_timeline, c.created_at, c.created_by_membership_id, c.verified_at, c.verified_by_membership_id, c.rejected_at, c.rejected_by_membership_id, c.contact_name_key, c.city_key, row_number() OVER w AS rn, count(*) OVER w AS n
+        FROM (
+            SELECT id, state, rejection_reason,
        busy_callback_at, busy_callback_end_at, platform_lead_id,
        contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
        has_drug_licence, has_gst, gst_number, has_pan, pan_number,
@@ -573,59 +781,101 @@ SELECT id, state, rejection_reason,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
        contact_name_key, city_key
-FROM   platform.unverified_contacts
-WHERE  ($1::text IS NULL OR state = $1::text)
-AND    (NOT $2::boolean OR (state = 'busy' AND busy_callback_at <= $3::timestamptz))
-AND    ($4::text IS NULL OR state_geo = $4::text)
-AND    ($5::text IS NULL OR city_key = $5::text)
-AND    ($6::timestamptz IS NULL OR created_at >= $6::timestamptz)
-AND    ($7::timestamptz IS NULL OR created_at < $7::timestamptz)
-AND    ($8::text IS NULL OR mobile_e164 = $8::text)
-AND    ($9::text IS NULL
-        OR (contact_name_key >= lower($9::text) AND contact_name_key < lower($9::text) || chr(1114111)))
-AND    (created_at, id) < ($10::timestamptz, $11::uuid)
-ORDER  BY created_at DESC, id DESC
-LIMIT  $12
+            FROM   platform.unverified_contacts
+            WHERE  ($4::text IS NULL OR state = $4::text)
+            AND    ($5::text IS NULL OR state_geo = $5::text)
+            AND    ($6::text IS NULL OR city_key = $6::text)
+            AND    ($7::timestamptz IS NULL OR created_at >= $7::timestamptz)
+            AND    ($8::timestamptz IS NULL OR created_at < $8::timestamptz)
+            AND    (created_at, id) < ($9::timestamptz, $10::uuid)
+            ORDER  BY created_at DESC, id DESC
+            LIMIT  CASE WHEN $3::text IS NULL AND NOT $1::boolean THEN $11::int ELSE $12::int END
+        ) c
+        WINDOW w AS (ORDER BY c.created_at DESC, c.id DESC ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+    ) s
+) t
+WHERE  t.matched OR t.is_last
+ORDER  BY t.created_at DESC, t.id DESC
+LIMIT  $11
 `
 
 type ListContactsNewestParams struct {
-	State       *string
 	CallbackDue bool
 	NowAt       pgtype.Timestamptz
+	QName       *string
+	State       *string
 	StateGeo    *string
 	City        *string
 	FromAt      pgtype.Timestamptz
 	ToAt        pgtype.Timestamptz
-	QMobile     *string
-	QName       *string
 	CursorTime  pgtype.Timestamptz
 	CursorID    pgtype.UUID
 	PageSize    int32
+	ScanBudget  int32
+}
+
+type ListContactsNewestRow struct {
+	ID                     pgtype.UUID
+	State                  string
+	RejectionReason        string
+	BusyCallbackAt         pgtype.Timestamptz
+	BusyCallbackEndAt      pgtype.Timestamptz
+	PlatformLeadID         pgtype.UUID
+	ContactName            string
+	MobileE164             string
+	Email                  string
+	Pincode                string
+	City                   string
+	District               string
+	StateGeo               string
+	Street                 string
+	HasDrugLicence         bool
+	HasGst                 bool
+	GstNumber              string
+	HasPan                 bool
+	PanNumber              string
+	BusinessType           string
+	MedicineSystem         string
+	ProductRanges          []string
+	DosageForms            []string
+	OrderValue             string
+	BuyTimeline            string
+	CreatedAt              pgtype.Timestamptz
+	CreatedByMembershipID  pgtype.UUID
+	VerifiedAt             pgtype.Timestamptz
+	VerifiedByMembershipID pgtype.UUID
+	RejectedAt             pgtype.Timestamptz
+	RejectedByMembershipID pgtype.UUID
+	ContactNameKey         *string
+	CityKey                *string
+	Matched                bool
+	IsLast                 bool
+	Scanned                int64
 }
 
 // created_at, newest first.
-func (q *Queries) ListContactsNewest(ctx context.Context, arg ListContactsNewestParams) ([]PlatformUnverifiedContact, error) {
+func (q *Queries) ListContactsNewest(ctx context.Context, arg ListContactsNewestParams) ([]ListContactsNewestRow, error) {
 	rows, err := q.db.Query(ctx, listContactsNewest,
-		arg.State,
 		arg.CallbackDue,
 		arg.NowAt,
+		arg.QName,
+		arg.State,
 		arg.StateGeo,
 		arg.City,
 		arg.FromAt,
 		arg.ToAt,
-		arg.QMobile,
-		arg.QName,
 		arg.CursorTime,
 		arg.CursorID,
 		arg.PageSize,
+		arg.ScanBudget,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []PlatformUnverifiedContact
+	var items []ListContactsNewestRow
 	for rows.Next() {
-		var i PlatformUnverifiedContact
+		var i ListContactsNewestRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.State,
@@ -660,6 +910,9 @@ func (q *Queries) ListContactsNewest(ctx context.Context, arg ListContactsNewest
 			&i.RejectedByMembershipID,
 			&i.ContactNameKey,
 			&i.CityKey,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
 		); err != nil {
 			return nil, err
 		}
@@ -673,7 +926,27 @@ func (q *Queries) ListContactsNewest(ctx context.Context, arg ListContactsNewest
 
 const listContactsOldest = `-- name: ListContactsOldest :many
 
-SELECT id, state, rejection_reason,
+SELECT t.id, t.state, t.rejection_reason,
+       t.busy_callback_at, t.busy_callback_end_at, t.platform_lead_id,
+       t.contact_name, t.mobile_e164, t.email, t.pincode, t.city, t.district, t.state_geo, t.street,
+       t.has_drug_licence, t.has_gst, t.gst_number, t.has_pan, t.pan_number,
+       t.business_type, t.medicine_system, t.product_ranges, t.dosage_forms,
+       t.order_value, t.buy_timeline,
+       t.created_at, t.created_by_membership_id,
+       t.verified_at, t.verified_by_membership_id,
+       t.rejected_at, t.rejected_by_membership_id,
+       t.contact_name_key, t.city_key,
+       t.matched, t.is_last, t.scanned
+FROM (
+    SELECT s.id, s.state, s.rejection_reason, s.busy_callback_at, s.busy_callback_end_at, s.platform_lead_id, s.contact_name, s.mobile_e164, s.email, s.pincode, s.city, s.district, s.state_geo, s.street, s.has_drug_licence, s.has_gst, s.gst_number, s.has_pan, s.pan_number, s.business_type, s.medicine_system, s.product_ranges, s.dosage_forms, s.order_value, s.buy_timeline, s.created_at, s.created_by_membership_id, s.verified_at, s.verified_by_membership_id, s.rejected_at, s.rejected_by_membership_id, s.contact_name_key, s.city_key, s.rn, s.n,
+           COALESCE(((NOT $1::boolean OR (s.state = 'busy' AND s.busy_callback_at <= $2::timestamptz))
+            AND ($3::text IS NULL
+                 OR (s.contact_name_key >= lower($3::text) AND s.contact_name_key < lower($3::text) || chr(1114111)))), false)::boolean AS matched,
+           (s.rn = s.n) AS is_last, s.n AS scanned
+    FROM (
+        SELECT c.id, c.state, c.rejection_reason, c.busy_callback_at, c.busy_callback_end_at, c.platform_lead_id, c.contact_name, c.mobile_e164, c.email, c.pincode, c.city, c.district, c.state_geo, c.street, c.has_drug_licence, c.has_gst, c.gst_number, c.has_pan, c.pan_number, c.business_type, c.medicine_system, c.product_ranges, c.dosage_forms, c.order_value, c.buy_timeline, c.created_at, c.created_by_membership_id, c.verified_at, c.verified_by_membership_id, c.rejected_at, c.rejected_by_membership_id, c.contact_name_key, c.city_key, row_number() OVER w AS rn, count(*) OVER w AS n
+        FROM (
+            SELECT id, state, rejection_reason,
        busy_callback_at, busy_callback_end_at, platform_lead_id,
        contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
        has_drug_licence, has_gst, gst_number, has_pan, pan_number,
@@ -683,64 +956,109 @@ SELECT id, state, rejection_reason,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
        contact_name_key, city_key
-FROM   platform.unverified_contacts
-WHERE  ($1::text IS NULL OR state = $1::text)
-AND    (NOT $2::boolean OR (state = 'busy' AND busy_callback_at <= $3::timestamptz))
-AND    ($4::text IS NULL OR state_geo = $4::text)
-AND    ($5::text IS NULL OR city_key = $5::text)
-AND    ($6::timestamptz IS NULL OR created_at >= $6::timestamptz)
-AND    ($7::timestamptz IS NULL OR created_at < $7::timestamptz)
-AND    ($8::text IS NULL OR mobile_e164 = $8::text)
-AND    ($9::text IS NULL
-        OR (contact_name_key >= lower($9::text) AND contact_name_key < lower($9::text) || chr(1114111)))
-AND    (created_at, id) > ($10::timestamptz, $11::uuid)
-ORDER  BY created_at ASC, id ASC
-LIMIT  $12
+            FROM   platform.unverified_contacts
+            WHERE  ($4::text IS NULL OR state = $4::text)
+            AND    ($5::text IS NULL OR state_geo = $5::text)
+            AND    ($6::text IS NULL OR city_key = $6::text)
+            AND    ($7::timestamptz IS NULL OR created_at >= $7::timestamptz)
+            AND    ($8::timestamptz IS NULL OR created_at < $8::timestamptz)
+            AND    (created_at, id) > ($9::timestamptz, $10::uuid)
+            ORDER  BY created_at ASC, id ASC
+            LIMIT  CASE WHEN $3::text IS NULL AND NOT $1::boolean THEN $11::int ELSE $12::int END
+        ) c
+        WINDOW w AS (ORDER BY c.created_at ASC, c.id ASC ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+    ) s
+) t
+WHERE  t.matched OR t.is_last
+ORDER  BY t.created_at ASC, t.id ASC
+LIMIT  $11
 `
 
 type ListContactsOldestParams struct {
-	State       *string
 	CallbackDue bool
 	NowAt       pgtype.Timestamptz
+	QName       *string
+	State       *string
 	StateGeo    *string
 	City        *string
 	FromAt      pgtype.Timestamptz
 	ToAt        pgtype.Timestamptz
-	QMobile     *string
-	QName       *string
 	CursorTime  pgtype.Timestamptz
 	CursorID    pgtype.UUID
 	PageSize    int32
+	ScanBudget  int32
 }
 
-// The supply console's list of contacts. One statement per offered sort, each bound by a keyset (the first page included) and
-// walking an index (idx_uvc_created for both created_at sorts, idx_uvc_callback for callback_at, which lists the busy
-// contacts); the optional filters are arms folded by a custom plan. A q that reads as a mobile number is an equality on it, any
-// other q is a name prefix: a range over contact_name_key (the stored, lower-cased name, byte order), served by idx_uvc_name_key, so a
-// name that matches nothing reads no row.
+type ListContactsOldestRow struct {
+	ID                     pgtype.UUID
+	State                  string
+	RejectionReason        string
+	BusyCallbackAt         pgtype.Timestamptz
+	BusyCallbackEndAt      pgtype.Timestamptz
+	PlatformLeadID         pgtype.UUID
+	ContactName            string
+	MobileE164             string
+	Email                  string
+	Pincode                string
+	City                   string
+	District               string
+	StateGeo               string
+	Street                 string
+	HasDrugLicence         bool
+	HasGst                 bool
+	GstNumber              string
+	HasPan                 bool
+	PanNumber              string
+	BusinessType           string
+	MedicineSystem         string
+	ProductRanges          []string
+	DosageForms            []string
+	OrderValue             string
+	BuyTimeline            string
+	CreatedAt              pgtype.Timestamptz
+	CreatedByMembershipID  pgtype.UUID
+	VerifiedAt             pgtype.Timestamptz
+	VerifiedByMembershipID pgtype.UUID
+	RejectedAt             pgtype.Timestamptz
+	RejectedByMembershipID pgtype.UUID
+	ContactNameKey         *string
+	CityKey                *string
+	Matched                bool
+	IsLast                 bool
+	Scanned                int64
+}
+
+// The supply console's list of contacts, under the LIST SCAN BUDGET (the rule of every list): one statement per offered sort walks
+// its ordered index (idx_uvc_created for both created_at sorts, idx_uvc_callback for callback_at, which lists the busy contacts) from
+// the keyset, with the indexable filters (state, geo state, city, created range) as the walk's own conditions, and stops after
+// scan_budget index rows however few of them match (a walk with no residual filter keeps every row it reads, so it stops at the page). The other filters (callback_due, the name prefix) are residuals over that bounded
+// walk. It answers the matching rows, page_size at most, and the last row it scanned, flagged is_last, with `scanned`, the number of
+// rows the walk read: a walk that read scan_budget rows may have stopped short of the end of the index, and the reader then answers a
+// short (even empty) page with more=true and a cursor on that row, so the next page resumes after the last key SCANNED, not the last
+// returned. No Sort holds a table read: the window functions number the bounded walk in its own order.
 // created_at, oldest first (the default: the queue is worked from its oldest).
-func (q *Queries) ListContactsOldest(ctx context.Context, arg ListContactsOldestParams) ([]PlatformUnverifiedContact, error) {
+func (q *Queries) ListContactsOldest(ctx context.Context, arg ListContactsOldestParams) ([]ListContactsOldestRow, error) {
 	rows, err := q.db.Query(ctx, listContactsOldest,
-		arg.State,
 		arg.CallbackDue,
 		arg.NowAt,
+		arg.QName,
+		arg.State,
 		arg.StateGeo,
 		arg.City,
 		arg.FromAt,
 		arg.ToAt,
-		arg.QMobile,
-		arg.QName,
 		arg.CursorTime,
 		arg.CursorID,
 		arg.PageSize,
+		arg.ScanBudget,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []PlatformUnverifiedContact
+	var items []ListContactsOldestRow
 	for rows.Next() {
-		var i PlatformUnverifiedContact
+		var i ListContactsOldestRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.State,
@@ -775,6 +1093,9 @@ func (q *Queries) ListContactsOldest(ctx context.Context, arg ListContactsOldest
 			&i.RejectedByMembershipID,
 			&i.ContactNameKey,
 			&i.CityKey,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
 		); err != nil {
 			return nil, err
 		}

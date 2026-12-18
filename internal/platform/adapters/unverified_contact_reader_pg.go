@@ -41,10 +41,25 @@ var (
 	_ query.ContactReader = (*UnverifiedContactReader)(nil)
 )
 
-// ListContacts answers up to limit contacts in the sort after the cursor.
+// contactScanBudget is the LIST SCAN BUDGET of the contact list: the most index rows one list read walks, whatever the filters keep.
+// A read of the list is a walk of its ordered index with the filters as residuals, so a filter that keeps few rows would otherwise read
+// the table to find a page. 1,000 is the read that is always cheap and rarely short: about a thousand index tuples (some forty kilobytes,
+// a handful of index pages) and at most as many heap fetches, a few milliseconds warm and a few tens cold, so no request holds a
+// connection for long; and at a match rate of one row in twenty a page of fifty still fills in one read. A read that spends the budget
+// before the page fills answers the rows it found, even none, with more=true and a cursor on the last key it scanned (DynamoDB's
+// FilterExpression and LastEvaluatedKey, the same trade: bounded work per request for a page that may be short).
+const contactScanBudget = 1000
+
+// contactMobileCap is the most holders of one mobile number the lookup reads: the live contact and the closed twins before it, a handful.
+const contactMobileCap = 50
+
+// ListContacts answers the contacts in the sort after the cursor, limit at most, and where its read stopped at the scan budget the key
+// to resume after. A number search is a lookup of that number's holders. Otherwise each state filtered (none: one read, every state)
+// is one budgeted walk, and the walks merge: the page is complete only up to the earliest key a walk that did not reach the end of the
+// index stopped at, so the rows beyond it are dropped and read again by the next page.
 func (r *UnverifiedContactReader) ListContacts(
 	ctx context.Context, sort listquery.Sort, f query.ContactFilter, cursor pagination.Cursor, limit int,
-) ([]query.UnverifiedContactView, error) {
+) (query.ContactScan, error) {
 	desc := sort.Desc()
 	t, _, id := bound(cursor, desc)
 	states := f.States
@@ -52,6 +67,7 @@ func (r *UnverifiedContactReader) ListContacts(
 		states = []string{""} // no state filter: one statement, every state
 	}
 	var out []query.UnverifiedContactView
+	var horizon *query.ContactResume // the earliest key (in the sort's order) a walk that did not reach the index's end stopped at
 	err := r.tx.JoinTxPgxPlatform(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := pg.SetCustomPlansOnTx(ctx, tx); err != nil {
 			return err
@@ -60,38 +76,116 @@ func (r *UnverifiedContactReader) ListContacts(
 		params := db.ListContactsNewestParams{
 			CallbackDue: f.CallbackDue, NowAt: pgconv.PgRequiredTimestamp(f.NowAt),
 			StateGeo: pgconv.ZeroToNil(f.StateGeo), City: pgconv.ZeroToNil(f.City), FromAt: pgconv.PgTimestampPtr(f.From), ToAt: pgconv.PgTimestampPtr(f.To),
-			QMobile: pgconv.ZeroToNil(f.QMobile), QName: pgconv.ZeroToNil(f.QName),
-			CursorTime: pgconv.PgRequiredTimestamp(t), CursorID: pgconv.PgUUID(id), PageSize: pageLimit(limit),
+			QName:      pgconv.ZeroToNil(f.QName),
+			CursorTime: pgconv.PgRequiredTimestamp(t), CursorID: pgconv.PgUUID(id), ScanBudget: contactScanBudget, PageSize: pageLimit(limit),
 		}
-		for _, state := range states {
-			params.State = pgconv.ZeroToNil(state)
-			var rows []db.PlatformUnverifiedContact
-			var err error
-			switch {
-			case sort.Key == query.SortContactCallbackAt:
-				rows, err = q.ListContactsByCallback(ctx, db.ListContactsByCallbackParams(params))
-			case desc:
-				rows, err = q.ListContactsNewest(ctx, params)
-			default:
-				rows, err = q.ListContactsOldest(ctx, db.ListContactsOldestParams(params))
-			}
+		if f.QMobile != "" {
+			rows, err := q.ListContactsByMobile(ctx, db.ListContactsByMobileParams{
+				Mobile: f.QMobile, MobileScanCap: contactMobileCap, CallbackDue: params.CallbackDue, NowAt: params.NowAt, StateGeo: params.StateGeo,
+				City: params.City, FromAt: params.FromAt, ToAt: params.ToAt, QName: params.QName,
+				CursorTime: pgconv.PgRequiredTimestamp(pagination.FirstPageTime(false)), CursorID: pgconv.PgUUID(uuid.Nil), PageSize: contactMobileCap,
+			})
 			if err != nil {
 				return err
 			}
 			for _, row := range rows {
-				out = append(out, contactView(row))
+				if v := contactView(row); slices.Contains(states, "") || slices.Contains(states, v.State) {
+					out = append(out, v)
+				}
+			}
+			// a handful of holders: the sort and the cursor are applied to them here, whatever the sort
+			slices.SortFunc(out, func(a, b query.UnverifiedContactView) int { return compareContacts(a, b, sort) })
+			if cursor.ID != "" {
+				after := query.ContactResume{At: cursor.SortValue, ID: cursor.ID}
+				out = slices.DeleteFunc(out, func(v query.UnverifiedContactView) bool { return !beforeInSort(after, contactKey(v, sort), desc) })
+			}
+			out = out[:min(len(out), limit)]
+			return markViews(ctx, q, out)
+		}
+		for _, state := range states {
+			params.State = pgconv.ZeroToNil(state)
+			var rows []db.ListContactsNewestRow
+			var err error
+			switch {
+			case sort.Key == query.SortContactCallbackAt:
+				var byCallback []db.ListContactsByCallbackRow
+				byCallback, err = q.ListContactsByCallback(ctx, db.ListContactsByCallbackParams(params))
+				for _, row := range byCallback {
+					rows = append(rows, db.ListContactsNewestRow(row))
+				}
+			case desc:
+				rows, err = q.ListContactsNewest(ctx, params)
+			default:
+				var oldest []db.ListContactsOldestRow
+				oldest, err = q.ListContactsOldest(ctx, db.ListContactsOldestParams(params))
+				for _, row := range oldest {
+					rows = append(rows, db.ListContactsNewestRow(row))
+				}
+			}
+			if err != nil {
+				return err
+			}
+			views, end := walkResult(rows, sort, limit)
+			out = append(out, views...)
+			if end != nil && (horizon == nil || beforeInSort(*end, *horizon, desc)) {
+				horizon = end
 			}
 		}
 		return markViews(ctx, q, out)
 	})
 	if err != nil {
-		return nil, fmt.Errorf("unverified contacts reader: list: %w", err)
+		return query.ContactScan{}, fmt.Errorf("unverified contacts reader: list: %w", err)
 	}
-	if len(states) > 1 { // each state's page is in order; the merge of them is too, cut to the page
+	if len(states) > 1 { // each state's rows are in order; the merge of them is too, cut at the horizon and to the page
 		slices.SortFunc(out, func(a, b query.UnverifiedContactView) int { return compareContacts(a, b, sort) })
-		out = out[:min(len(out), limit)]
 	}
-	return out, nil
+	if horizon != nil {
+		out = slices.DeleteFunc(out, func(v query.UnverifiedContactView) bool { return beforeInSort(*horizon, contactKey(v, sort), desc) })
+	}
+	out = out[:min(len(out), limit)]
+	if horizon != nil && len(out) < limit {
+		return query.ContactScan{Rows: out, Resume: horizon}, nil
+	}
+	return query.ContactScan{Rows: out}, nil
+}
+
+// walkResult reads one budgeted walk's rows (the matches, and the last row scanned): the matching contacts, and the key the walk
+// stopped at when it did not reach the end of the index, nil when it did. A walk that filled its page ended at its last match; one that
+// read its whole budget ended at the last row it scanned (the row flagged is_last).
+func walkResult(rows []db.ListContactsNewestRow, sort listquery.Sort, limit int) ([]query.UnverifiedContactView, *query.ContactResume) {
+	var views []query.UnverifiedContactView
+	for _, row := range rows {
+		if row.Matched {
+			views = append(views, contactView(listRowContact(row)))
+		}
+	}
+	switch {
+	case len(views) >= limit:
+		end := contactKey(views[len(views)-1], sort)
+		return views, &end
+	case len(rows) > 0 && rows[len(rows)-1].IsLast && rows[len(rows)-1].Scanned >= contactScanBudget:
+		end := contactKey(contactView(listRowContact(rows[len(rows)-1])), sort)
+		return views, &end
+	}
+	return views, nil
+}
+
+// contactKey is the sort's key of a contact: its value (created_at, or the callback time) and its id.
+func contactKey(v query.UnverifiedContactView, sort listquery.Sort) query.ContactResume {
+	at := v.CreatedAt
+	if sort.Key == query.SortContactCallbackAt && v.CallbackAt != nil {
+		at = *v.CallbackAt
+	}
+	return query.ContactResume{At: at, ID: v.ID}
+}
+
+// beforeInSort reports whether key a comes before key b in the sort's order (descending reverses it).
+func beforeInSort(a, b query.ContactResume, desc bool) bool {
+	c := cmp.Or(a.At.Compare(b.At), strings.Compare(a.ID, b.ID))
+	if desc {
+		return c > 0
+	}
+	return c < 0
 }
 
 // GetContact answers one contact with the others that hold its mobile number and its number of calls.
@@ -244,4 +338,17 @@ func markViews(ctx context.Context, q *db.Queries, views []query.UnverifiedConta
 		views[i].DoNotContact = marked[views[i].MobileE164]
 	}
 	return nil
+}
+
+// listRowContact is the contact columns of a list row (the row adds the walk's flags).
+func listRowContact(r db.ListContactsNewestRow) db.PlatformUnverifiedContact {
+	return db.PlatformUnverifiedContact{
+		ID: r.ID, State: r.State, RejectionReason: r.RejectionReason, BusyCallbackAt: r.BusyCallbackAt, BusyCallbackEndAt: r.BusyCallbackEndAt,
+		PlatformLeadID: r.PlatformLeadID, ContactName: r.ContactName, MobileE164: r.MobileE164, Email: r.Email, Pincode: r.Pincode, City: r.City,
+		District: r.District, StateGeo: r.StateGeo, Street: r.Street, HasDrugLicence: r.HasDrugLicence, HasGst: r.HasGst, GstNumber: r.GstNumber,
+		HasPan: r.HasPan, PanNumber: r.PanNumber, BusinessType: r.BusinessType, MedicineSystem: r.MedicineSystem, ProductRanges: r.ProductRanges,
+		DosageForms: r.DosageForms, OrderValue: r.OrderValue, BuyTimeline: r.BuyTimeline, CreatedAt: r.CreatedAt,
+		CreatedByMembershipID: r.CreatedByMembershipID, VerifiedAt: r.VerifiedAt, VerifiedByMembershipID: r.VerifiedByMembershipID,
+		RejectedAt: r.RejectedAt, RejectedByMembershipID: r.RejectedByMembershipID, ContactNameKey: r.ContactNameKey, CityKey: r.CityKey,
+	}
 }

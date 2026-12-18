@@ -49,9 +49,24 @@ type UnverifiedContactView struct {
 	CallbackEndAt         *time.Time
 }
 
+// ContactScan is what one read of the list found: up to limit contacts in the sort after the cursor, and, when the read stopped at its
+// scan budget (or at a state's page) before the end of the list, Resume: the last key it scanned. A list read walks at most a fixed
+// number of index rows (the LIST SCAN BUDGET), so a selective filter can leave a page short or empty while more rows follow; the page then
+// resumes after Resume, the last key SCANNED, not the last row returned.
+type ContactScan struct {
+	Rows   []UnverifiedContactView
+	Resume *ContactResume
+}
+
+// ContactResume is the key of the last row a list read scanned: the sort's value (created_at, or the callback time) and the id.
+type ContactResume struct {
+	At time.Time
+	ID string
+}
+
 // ContactLister is the read side of the list, declared with its consumer: up to limit contacts in the sort after the cursor.
 type ContactLister interface {
-	ListContacts(ctx context.Context, sort listquery.Sort, f ContactFilter, cursor pagination.Cursor, limit int) ([]UnverifiedContactView, error)
+	ListContacts(ctx context.Context, sort listquery.Sort, f ContactFilter, cursor pagination.Cursor, limit int) (ContactScan, error)
 }
 
 // ListUnverifiedContactsQuery is one page request.
@@ -76,15 +91,24 @@ func NewListUnverifiedContactsHandler(reader ContactLister, now func() time.Time
 	return ListUnverifiedContactsHandler{reader: reader, now: now}
 }
 
-// Handle fetches LIMIT+1 from the reader and builds the wire page; the cursor of the last row stands on the value of the sort.
+// Handle fetches LIMIT+1 from the reader and builds the wire page; the cursor of the last row stands on the value of the sort. A read
+// that stopped at its scan budget answers the short page it has with more=true and a cursor on the last key it scanned.
 func (h ListUnverifiedContactsHandler) Handle(ctx context.Context, q ListUnverifiedContactsQuery) (pagination.Page[UnverifiedContactView], error) {
 	size := pagination.ClampPageSize(q.PageSize)
 	q.Filter.NowAt = h.now()
-	rows, err := h.reader.ListContacts(ctx, q.Sort, q.Filter, q.Cursor, size+1)
+	scan, err := h.reader.ListContacts(ctx, q.Sort, q.Filter, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[UnverifiedContactView]{}, fmt.Errorf("list unverified contacts: %w", err)
 	}
-	return pagination.BuildPage(rows, size, func(v UnverifiedContactView) pagination.Cursor {
+	if len(scan.Rows) <= size && scan.Resume != nil {
+		// the read stopped at its scan budget before the page filled: a short, even empty, page, and the walk goes on after the last key scanned
+		next, err := pagination.Encode(pagination.Cursor{Key: q.Sort.String(), SortValue: scan.Resume.At, ID: scan.Resume.ID})
+		if err != nil {
+			return pagination.Page[UnverifiedContactView]{}, fmt.Errorf("list unverified contacts: %w", err)
+		}
+		return pagination.Page[UnverifiedContactView]{Items: scan.Rows, HasMore: true, NextCursor: next}, nil
+	}
+	return pagination.BuildPage(scan.Rows, size, func(v UnverifiedContactView) pagination.Cursor {
 		at := v.CreatedAt
 		if q.Sort.Key == SortContactCallbackAt && v.CallbackAt != nil {
 			at = *v.CallbackAt
