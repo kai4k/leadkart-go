@@ -197,10 +197,7 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 					named["exclusive"] = false
 				}
 				// the middle row of the open leads, read as the statement's own key columns
-				cols := ""
-				for _, k := range s.keys {
-					cols += k + ", "
-				}
+				cols := strings.Join(s.keys, ", ") + ", "
 				sel := "SELECT " + cols + "id::text AS cid FROM (SELECT id, listing_state, purchase_count, sale_limit, current_price_paisa, last_verified_at, order_value_rank, sale_limit - purchase_count AS slots_left FROM platform.platform_leads) pl WHERE " + where +
 					" ORDER BY " + s.order + " OFFSET (SELECT count(*) / 2 FROM platform.platform_leads WHERE " + where + ") LIMIT 1"
 				dest := make([]any, len(s.keys)+1)
