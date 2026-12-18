@@ -16,7 +16,9 @@ import (
 // filterHead, nameArm and filterTail are the one filter block in three parts: the name prefix is the arm only the name sorts and the
 // views carry (see sorts: every other sort reads the matches of a name search through the name sorts, in the adapter).
 const filterHead = `
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('stages')::text[] IS NULL
+        OR (cardinality(sqlc.narg('stages')::text[]) = 1 AND stage = (sqlc.narg('stages')::text[])[1])
+        OR (cardinality(sqlc.narg('stages')::text[]) > 1 AND stage = ANY(sqlc.narg('stages')::text[])))
   AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
   AND  (NOT sqlc.arg('source_set')::bool
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)

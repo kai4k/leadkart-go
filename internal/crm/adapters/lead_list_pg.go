@@ -457,7 +457,7 @@ func (r *CrmLeadRepository) pageRows(ctx context.Context, q *db.Queries, tenantI
 	if strings.TrimSpace(f.NameQuery) != "" && sort.Key != "name" && viewStatement(f, sort) == nil {
 		return r.pageNamed(ctx, q, tenantID, f, sort, c, limit)
 	}
-	units := ownerUnits(f.Owner)
+	units := filterUnits(f)
 	if len(units) <= 1 {
 		return r.pageUnit(ctx, q, tenantID, f, sort, c, limit)
 	}
@@ -466,9 +466,7 @@ func (r *CrmLeadRepository) pageRows(ctx context.Context, q *db.Queries, tenantI
 		return nil, fmt.Errorf("crm lead list: sort %q is not served", sort)
 	}
 	var merged []db.CrmCrmLead
-	for _, u := range units {
-		fu := f
-		fu.Owner = u
+	for _, fu := range units {
 		rows, err := r.pageUnit(ctx, q, tenantID, fu, sort, c, limit)
 		if err != nil {
 			return nil, err
@@ -522,6 +520,43 @@ func (r *CrmLeadRepository) pageNamed(ctx context.Context, q *db.Queries, tenant
 		matches = matches[start:]
 	}
 	return matches[:min(len(matches), int(limit))], nil
+}
+
+// filterUnits splits a filter into the filters each one read serves from one index range in the sort's order: one per assignee (and the pool),
+// and across those, one per city when several cities are asked (at most [crmlead.MaxCityFilter]), else one per stage when several stages
+// are. The statements walk (tenant, city or stage, the sort's key, id) for one value; over several values they would Sort every lead of
+// them, so the page merges the per-value pages instead (the work is the values times the page, never the matches). A stage beside
+// several cities stays a residual of each city's range.
+func filterUnits(f crmlead.ListFilter) []crmlead.ListFilter {
+	owners := ownerUnits(f.Owner)
+	if len(owners) == 0 {
+		owners = []crmlead.OwnerFilter{f.Owner}
+	}
+	var values []crmlead.ListFilter
+	switch {
+	case len(f.Cities) > 1:
+		for _, city := range f.Cities {
+			v := f
+			v.Cities = []string{city}
+			values = append(values, v)
+		}
+	case len(f.Cities) == 0 && len(f.Stages) > 1:
+		for _, st := range f.Stages {
+			v := f
+			v.Stages = []crmlead.Stage{st}
+			values = append(values, v)
+		}
+	default:
+		values = []crmlead.ListFilter{f}
+	}
+	out := make([]crmlead.ListFilter, 0, len(values)*len(owners))
+	for _, v := range values {
+		for _, o := range owners {
+			v.Owner = o
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // ownerUnits splits a restricted owner filter into one filter per assignee, and one for the pool.

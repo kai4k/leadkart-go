@@ -2,6 +2,8 @@ package ports
 
 import (
 	"net/http"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +26,9 @@ func TestParseListFilter_W3(t *testing.T) {
 	}{
 		{"repeatable stages", "stage=new&stage=contacted", func(t *testing.T, f crmlead.ListFilter) {
 			require.Equal(t, []crmlead.Stage{crmlead.StageNew, crmlead.StageContacted}, f.Stages)
+		}},
+		{"the most cities a list reads one at a time", cityQuery(crmlead.MaxCityFilter), func(t *testing.T, f crmlead.ListFilter) {
+			require.Len(t, f.Cities, crmlead.MaxCityFilter)
 		}},
 		{"temperatures", "temperature=hot", func(t *testing.T, f crmlead.ListFilter) {
 			require.Equal(t, []crmlead.Temperature{crmlead.TemperatureHot}, f.Temperatures)
@@ -86,6 +91,7 @@ func TestParseListFilter_W3(t *testing.T) {
 		{"a flag that is not a boolean", "has_phone=maybe", "invalid_filter"},
 		{"a sort nobody offers", "sort=city:asc", "invalid_sort"},
 		{"the pool offers only created:desc", "owner=none&sort=name:asc", "sort_not_offered"},
+		{"more cities than a list reads one at a time", cityQuery(crmlead.MaxCityFilter + 1), "too_many_values"},
 	}
 	for _, tc := range refused {
 		t.Run("refuses "+tc.name, func(t *testing.T) {
@@ -106,4 +112,13 @@ func TestListLeads_CursorOfAnotherSortIsRefused(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Contains(t, rec.Body.String(), `"error":"invalid_cursor"`)
 	require.Zero(t, repo.calls)
+}
+
+// cityQuery is n distinct city filters.
+func cityQuery(n int) string {
+	parts := make([]string, n)
+	for i := range parts {
+		parts[i] = "city=city" + strconv.Itoa(i)
+	}
+	return strings.Join(parts, "&")
 }

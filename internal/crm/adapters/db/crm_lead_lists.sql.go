@@ -30,7 +30,9 @@ FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  id IN (SELECT h.lead_id FROM crm.assignment_history h
               WHERE h.tenant_id = $1::uuid AND h.batch_id = $2::uuid)
-  AND  ($3::text[] IS NULL OR stage = ANY($3::text[]))
+  AND  ($3::text[] IS NULL
+        OR (cardinality($3::text[]) = 1 AND stage = ($3::text[])[1])
+        OR (cardinality($3::text[]) > 1 AND stage = ANY($3::text[])))
   AND  ($4::text[] IS NULL OR temperature = ANY($4::text[]))
   AND  (NOT $5::bool
         OR ($6::bool AND source_purchase_id IS NOT NULL)
@@ -257,7 +259,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
-  AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
+  AND  ($2::text[] IS NULL
+        OR (cardinality($2::text[]) = 1 AND stage = ($2::text[])[1])
+        OR (cardinality($2::text[]) > 1 AND stage = ANY($2::text[])))
   AND  ($3::text[] IS NULL OR temperature = ANY($3::text[]))
   AND  (NOT $4::bool
         OR ($5::bool AND source_purchase_id IS NOT NULL)
@@ -479,7 +483,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
-  AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
+  AND  ($2::text[] IS NULL
+        OR (cardinality($2::text[]) = 1 AND stage = ($2::text[])[1])
+        OR (cardinality($2::text[]) > 1 AND stage = ANY($2::text[])))
   AND  ($3::text[] IS NULL OR temperature = ANY($3::text[]))
   AND  (NOT $4::bool
         OR ($5::bool AND source_purchase_id IS NOT NULL)
@@ -709,7 +715,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  last_contacted_at IS NOT NULL
-  AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
+  AND  ($2::text[] IS NULL
+        OR (cardinality($2::text[]) = 1 AND stage = ($2::text[])[1])
+        OR (cardinality($2::text[]) > 1 AND stage = ANY($2::text[])))
   AND  ($3::text[] IS NULL OR temperature = ANY($3::text[]))
   AND  (NOT $4::bool
         OR ($5::bool AND source_purchase_id IS NOT NULL)
@@ -931,7 +939,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  last_contacted_at IS NOT NULL
-  AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
+  AND  ($2::text[] IS NULL
+        OR (cardinality($2::text[]) = 1 AND stage = ($2::text[])[1])
+        OR (cardinality($2::text[]) > 1 AND stage = ANY($2::text[])))
   AND  ($3::text[] IS NULL OR temperature = ANY($3::text[]))
   AND  (NOT $4::bool
         OR ($5::bool AND source_purchase_id IS NOT NULL)
@@ -1153,7 +1163,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  last_contacted_at IS NULL
-  AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
+  AND  ($2::text[] IS NULL
+        OR (cardinality($2::text[]) = 1 AND stage = ($2::text[])[1])
+        OR (cardinality($2::text[]) > 1 AND stage = ANY($2::text[])))
   AND  ($3::text[] IS NULL OR temperature = ANY($3::text[]))
   AND  (NOT $4::bool
         OR ($5::bool AND source_purchase_id IS NOT NULL)
@@ -1373,7 +1385,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  last_contacted_at IS NULL
-  AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
+  AND  ($2::text[] IS NULL
+        OR (cardinality($2::text[]) = 1 AND stage = ($2::text[])[1])
+        OR (cardinality($2::text[]) > 1 AND stage = ANY($2::text[])))
   AND  ($3::text[] IS NULL OR temperature = ANY($3::text[]))
   AND  (NOT $4::bool
         OR ($5::bool AND source_purchase_id IS NOT NULL)
@@ -1592,7 +1606,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
-  AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
+  AND  ($2::text[] IS NULL
+        OR (cardinality($2::text[]) = 1 AND stage = ($2::text[])[1])
+        OR (cardinality($2::text[]) > 1 AND stage = ANY($2::text[])))
   AND  ($3::text[] IS NULL OR temperature = ANY($3::text[]))
   AND  (NOT $4::bool
         OR ($5::bool AND source_purchase_id IS NOT NULL)
@@ -1817,7 +1833,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
-  AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
+  AND  ($2::text[] IS NULL
+        OR (cardinality($2::text[]) = 1 AND stage = ($2::text[])[1])
+        OR (cardinality($2::text[]) > 1 AND stage = ANY($2::text[])))
   AND  ($3::text[] IS NULL OR temperature = ANY($3::text[]))
   AND  (NOT $4::bool
         OR ($5::bool AND source_purchase_id IS NOT NULL)
@@ -2043,7 +2061,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  contact_name_key >= lower($2::text) AND contact_name_key < lower($2::text) || chr(1114111)
-  AND  ($3::text[] IS NULL OR stage = ANY($3::text[]))
+  AND  ($3::text[] IS NULL
+        OR (cardinality($3::text[]) = 1 AND stage = ($3::text[])[1])
+        OR (cardinality($3::text[]) > 1 AND stage = ANY($3::text[])))
   AND  ($4::text[] IS NULL OR temperature = ANY($4::text[]))
   AND  (NOT $5::bool
         OR ($6::bool AND source_purchase_id IS NOT NULL)
@@ -2261,7 +2281,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  next_follow_up_at IS NOT NULL
-  AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
+  AND  ($2::text[] IS NULL
+        OR (cardinality($2::text[]) = 1 AND stage = ($2::text[])[1])
+        OR (cardinality($2::text[]) > 1 AND stage = ANY($2::text[])))
   AND  ($3::text[] IS NULL OR temperature = ANY($3::text[]))
   AND  (NOT $4::bool
         OR ($5::bool AND source_purchase_id IS NOT NULL)
@@ -2483,7 +2505,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  next_follow_up_at IS NULL
-  AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
+  AND  ($2::text[] IS NULL
+        OR (cardinality($2::text[]) = 1 AND stage = ($2::text[])[1])
+        OR (cardinality($2::text[]) > 1 AND stage = ANY($2::text[])))
   AND  ($3::text[] IS NULL OR temperature = ANY($3::text[]))
   AND  (NOT $4::bool
         OR ($5::bool AND source_purchase_id IS NOT NULL)
@@ -2702,7 +2726,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
-  AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
+  AND  ($2::text[] IS NULL
+        OR (cardinality($2::text[]) = 1 AND stage = ($2::text[])[1])
+        OR (cardinality($2::text[]) > 1 AND stage = ANY($2::text[])))
   AND  ($3::text[] IS NULL OR temperature = ANY($3::text[]))
   AND  (NOT $4::bool
         OR ($5::bool AND source_purchase_id IS NOT NULL)
@@ -2926,7 +2952,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
   AND  stage = 'converted'
-  AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
+  AND  ($2::text[] IS NULL
+        OR (cardinality($2::text[]) = 1 AND stage = ($2::text[])[1])
+        OR (cardinality($2::text[]) > 1 AND stage = ANY($2::text[])))
   AND  ($3::text[] IS NULL OR temperature = ANY($3::text[]))
   AND  (NOT $4::bool
         OR ($5::bool AND source_purchase_id IS NOT NULL)

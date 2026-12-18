@@ -32,6 +32,7 @@ import (
 type sortedLead struct {
 	id                  uuid.UUID
 	name, temp          string
+	city, stage         string // city: as typed (the filter matches its key); stage: new, contacted or lost
 	created             time.Time
 	contacted, followUp *time.Time
 	assignee            *uuid.UUID
@@ -118,7 +119,8 @@ func seedSortedLeadsNamed(t *testing.T, tid uuid.UUID, members []uuid.UUID, name
 	temps := []string{"hot", "warm", "cold", "dead"}
 	var out []sortedLead
 	for i := range 31 {
-		l := sortedLead{id: uuid.New(), name: names[i%len(names)], temp: temps[i%4], created: *at(i % 9)} // created ties
+		l := sortedLead{id: uuid.New(), name: names[i%len(names)], temp: temps[i%4], created: *at(i % 9), // created ties
+			city: []string{"Pune", " mumbai", "DELHI", "Agra", "Pune"}[i%5], stage: []string{"new", "contacted", "lost"}[i%3]}
 		if i%3 != 0 {
 			l.contacted = at(100 + i%7) // contacted ties
 		}
@@ -130,10 +132,10 @@ func seedSortedLeadsNamed(t *testing.T, tid uuid.UUID, members []uuid.UUID, name
 		}
 		out = append(out, l)
 		_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at,
-				last_contacted_at, next_follow_up_at, assignee_membership_id)
-			VALUES ($1, $2, 'new', $3, $4, $5, $6, $7, $8, $9)`,
+				last_contacted_at, next_follow_up_at, assignee_membership_id, city)
+			VALUES ($1, $2, $10, $3, $4, $5, $6, $7, $8, $9, $11)`,
 			l.id, tid, l.temp, l.name, fmt.Sprintf("+9198%08d", i),
-			l.created, l.contacted, l.followUp, l.assignee)
+			l.created, l.contacted, l.followUp, l.assignee, l.stage, l.city)
 		require.NoError(t, err)
 	}
 	return out
@@ -310,5 +312,71 @@ func TestLeadSorts_TeamMergeOrdersAsPostgresDoes(t *testing.T) {
 		}
 		got := walk(crmlead.OwnerFilter{Restricted: true, Members: []string{members[0].String(), members[1].String()}, Pool: true}, s.sort, s.kind)
 		require.Equal(t, want, got, "%s: the merged team list (two members and the pool) is not the company's order", s.sort)
+	}
+}
+
+// Several cities, several stages, or both are read one value at a time and merged (the plan gate holds each read to its own index in the
+// sort's order, TestLeadSorts_PlansReadTheirIndex): every sort lists exactly the leads the filter names, in the order it promises, and its
+// pages concatenate to that order across the values' reads, the null blocks and the ties of the sort value included.
+func TestLeadSorts_SeveralCitiesAndStagesAreMergedAndPaged(t *testing.T) {
+	pool := crmRepoFixture(t)
+	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
+	tid := uuid.New()
+	members := []uuid.UUID{uuid.New(), uuid.New()}
+	book := seedSortedLeads(t, tid, members)
+	tctx := withTenantCtxFromString(t.Context(), tid.String())
+
+	filters := []struct {
+		name   string
+		filter crmlead.ListFilter
+		has    func(sortedLead) bool
+	}{
+		{"three cities, as typed in any case", crmlead.ListFilter{Cities: []string{"PUNE", "mumbai ", "Delhi"}},
+			func(l sortedLead) bool { return strings.ToLower(strings.TrimSpace(l.city)) != "agra" }},
+		{"two stages", crmlead.ListFilter{Stages: []crmlead.Stage{crmlead.StageNew, crmlead.StageLost}},
+			func(l sortedLead) bool { return l.stage != "contacted" }},
+		{"two cities and two stages", crmlead.ListFilter{Cities: []string{"pune", "agra"}, Stages: []crmlead.Stage{crmlead.StageContacted, crmlead.StageLost}},
+			func(l sortedLead) bool {
+				return (l.city == "Pune" || l.city == "Agra") && (l.stage == "contacted" || l.stage == "lost")
+			}},
+		{"one city and a team", crmlead.ListFilter{Cities: []string{"pune"}, Owner: crmlead.OwnerFilter{Restricted: true, Members: []string{members[0].String()}, Pool: true}},
+			func(l sortedLead) bool {
+				return l.city == "Pune" && (l.assignee == nil || *l.assignee == members[0])
+			}},
+	}
+	for _, s := range leadSortKinds {
+		for _, f := range filters {
+			t.Run(s.sort.String()+"/"+f.name, func(t *testing.T) {
+				t.Parallel()
+				var want []sortedLead
+				for _, l := range book {
+					if f.has(l) {
+						want = append(want, l)
+					}
+				}
+				require.NotEmpty(t, want)
+				slices.SortFunc(want, sortedOrder(s.sort.Key, s.sort.Desc(), s.null && s.nf))
+				var got []uuid.UUID
+				var cursor pagination.Cursor
+				for pages := 0; ; pages++ {
+					require.Less(t, pages, 50, "the cursor never ends")
+					page, err := repo.ListSorted(tctx, tenant.ID(tid.String()), f.filter, s.sort, cursor, 3)
+					require.NoError(t, err)
+					for _, it := range page.Items {
+						got = append(got, uuid.MustParse(it.Lead.ID().String()))
+					}
+					if !page.HasMore {
+						break
+					}
+					cursor, err = pagination.DecodeFor(page.NextCursor, s.sort.String(), s.kind)
+					require.NoError(t, err)
+				}
+				wantIDs := make([]uuid.UUID, len(want))
+				for i, l := range want {
+					wantIDs[i] = l.id
+				}
+				require.Equal(t, wantIDs, got)
+			})
+		}
 	}
 }

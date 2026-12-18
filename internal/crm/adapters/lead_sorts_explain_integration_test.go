@@ -30,6 +30,9 @@ type leadSortGate struct {
 	stmt              string
 	desc              bool
 	company, assignee string
+	// city and stage are the indexes a company read filtered to one city key or one stage walks in this sort's order (N1): the filter is the
+	// index's second column, so a page is the first rows of that range, never a Sort of the filter's matches.
+	city, stage string
 	// nullableSegment marks a read of a partial index (a nullable sort's segment). One member's read of it
 	// either walks the index in order or, when the planner prices the member at fewer rows than the page (it
 	// prices an assignee on the table-wide estimate, which a different ANALYZE sample moves), reads that
@@ -67,17 +70,17 @@ func numCursor(desc bool) map[string]any {
 }
 
 var leadSortGates = []leadSortGate{
-	{"CreatedDesc", true, "idx_crm_leads_tenant_created", "idx_crm_leads_tenant_assignee_created", false, timeCursor},
-	{"CreatedAsc", false, "idx_crm_leads_tenant_created", "idx_crm_leads_tenant_assignee_created", false, timeCursor},
-	{"LastContactedDesc", true, "idx_crm_leads_tenant_last_contacted", "idx_crm_leads_assignee_last_contacted", true, timeCursor},
-	{"LastContactedAsc", false, "idx_crm_leads_tenant_last_contacted", "idx_crm_leads_assignee_last_contacted", true, timeCursor},
-	{"LastContactedNullsDesc", true, "idx_crm_leads_tenant_never_contacted", "idx_crm_leads_assignee_never_contacted", true, idCursor},
-	{"LastContactedNullsAsc", false, "idx_crm_leads_tenant_never_contacted", "idx_crm_leads_assignee_never_contacted", true, idCursor},
-	{"NextFollowUpAsc", false, "idx_crm_leads_tenant_next_follow_up", "idx_crm_leads_assignee_next_follow_up", true, timeCursor},
-	{"NextFollowUpNullsAsc", false, "idx_crm_leads_tenant_no_follow_up", "idx_crm_leads_assignee_no_follow_up", true, idCursor},
-	{"NameAsc", false, "idx_crm_leads_tenant_name_key_id", "idx_crm_leads_tenant_assignee_name_key_id", false, textCursor},
-	{"NameDesc", true, "idx_crm_leads_tenant_name_key_id", "idx_crm_leads_tenant_assignee_name_key_id", false, textCursor},
-	{"TemperatureDesc", true, "idx_crm_leads_tenant_temperature_rank", "idx_crm_leads_assignee_temperature_rank", false, numCursor},
+	{"CreatedDesc", true, "idx_crm_leads_tenant_created", "idx_crm_leads_tenant_assignee_created", "idx_crm_leads_tenant_city_key", "idx_crm_leads_stage_created", false, timeCursor},
+	{"CreatedAsc", false, "idx_crm_leads_tenant_created", "idx_crm_leads_tenant_assignee_created", "idx_crm_leads_tenant_city_key", "idx_crm_leads_stage_created", false, timeCursor},
+	{"LastContactedDesc", true, "idx_crm_leads_tenant_last_contacted", "idx_crm_leads_assignee_last_contacted", "idx_crm_leads_city_last_contacted", "idx_crm_leads_stage_last_contacted", true, timeCursor},
+	{"LastContactedAsc", false, "idx_crm_leads_tenant_last_contacted", "idx_crm_leads_assignee_last_contacted", "idx_crm_leads_city_last_contacted", "idx_crm_leads_stage_last_contacted", true, timeCursor},
+	{"LastContactedNullsDesc", true, "idx_crm_leads_tenant_never_contacted", "idx_crm_leads_assignee_never_contacted", "idx_crm_leads_city_never_contacted", "idx_crm_leads_stage_never_contacted", true, idCursor},
+	{"LastContactedNullsAsc", false, "idx_crm_leads_tenant_never_contacted", "idx_crm_leads_assignee_never_contacted", "idx_crm_leads_city_never_contacted", "idx_crm_leads_stage_never_contacted", true, idCursor},
+	{"NextFollowUpAsc", false, "idx_crm_leads_tenant_next_follow_up", "idx_crm_leads_assignee_next_follow_up", "idx_crm_leads_city_next_follow_up", "idx_crm_leads_stage_next_follow_up", true, timeCursor},
+	{"NextFollowUpNullsAsc", false, "idx_crm_leads_tenant_no_follow_up", "idx_crm_leads_assignee_no_follow_up", "idx_crm_leads_city_no_follow_up", "idx_crm_leads_stage_no_follow_up", true, idCursor},
+	{"NameAsc", false, "idx_crm_leads_tenant_name_key_id", "idx_crm_leads_tenant_assignee_name_key_id", "idx_crm_leads_city_name_key", "idx_crm_leads_stage_name_key", false, textCursor},
+	{"NameDesc", true, "idx_crm_leads_tenant_name_key_id", "idx_crm_leads_tenant_assignee_name_key_id", "idx_crm_leads_city_name_key", "idx_crm_leads_stage_name_key", false, textCursor},
+	{"TemperatureDesc", true, "idx_crm_leads_tenant_temperature_rank", "idx_crm_leads_assignee_temperature_rank", "idx_crm_leads_city_temperature_rank", "idx_crm_leads_stage_temperature_rank", false, numCursor},
 }
 
 // Every lead-list statement is served by the index of its sort, in order, with no Sort node, for the
@@ -86,17 +89,17 @@ var leadSortGates = []leadSortGate{
 func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "ls")
-	// 6 companies x 10,000 leads, each member holding about 1,000 of them; 1 in 5 has no assignee, 3 in 10 were never called, 3 in 5 have no
+	// 6 companies x 10,000 leads, each member holding about 1,000 of them, each of the 6 stages and 8 cities about 1 in 6 and 1 in 8 (a filter that matches a page or two is a Sort the planner may rightly choose; the gate is for a filter that matches many pages); 1 in 5 has no assignee, 3 in 10 were never called, 3 in 5 have no
 	// follow-up reminder
 	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id,
 			created_at, last_contacted_at, next_follow_up_at, city)
-		SELECT gen_random_uuid(), md5('ls' || (g % 6))::uuid, CASE WHEN g % 40 = 0 THEN 'lost' ELSE 'new' END, (ARRAY['hot','warm','cold','dead'])[1 + g % 4],
+		SELECT gen_random_uuid(), md5('ls' || (g % 6))::uuid, (ARRAY['new','contacted','interested','negotiation','converted','lost'])[1 + g % 6], (ARRAY['hot','warm','cold','dead'])[1 + g % 4],
 		       'Lead ' || md5(g::text), '+9198' || lpad(g::text, 8, '0'),
 		       CASE WHEN g % 5 = 0 THEN NULL ELSE md5('la' || (g % 60))::uuid END,
 		       now() - (g || ' minutes')::interval,
 		       CASE WHEN g % 10 < 7 THEN now() - ((g * 7) % 100000 || ' minutes')::interval END,
 		       CASE WHEN g % 5 < 2 THEN now() + ((g * 13) % 50000 || ' minutes')::interval END,
-		       'City ' || (g % 50)
+		       'City ' || (g % 8)
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
 	pgtest.SeedTail(t, owner, crmTail("ls", 6), "crm.crm_leads")
@@ -151,9 +154,6 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 		sorts int
 		bound string
 	}{
-		{"stage lost", map[string]any{"stages": []string{"lost"}}, "idx_crm_leads_lost_created", 0, ""},
-		{"stage that matches nothing", map[string]any{"stages": []string{"converted"}}, "idx_crm_leads_tenant_customers_created", 0, ""},
-		{"city", map[string]any{"cities": []string{"city 7"}}, "idx_crm_leads_tenant_city_key", 0, ""},
 		{"city that matches nothing", map[string]any{"cities": []string{"nowhere"}}, "idx_crm_leads_tenant_city_key", 0, ""},
 	} {
 		over := map[string]any{}
@@ -173,6 +173,40 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 			WantSorts:   fc.sorts,
 			SortBound:   fc.bound,
 		})
+	}
+	// Every sort under each filter the list names an index for (N1): one city, and each stage. A page of any of them is the first rows of
+	// the walk of that filter's index in the sort's order, under the LIMIT, with no Sort. Several cities are read one city at a time and
+	// merged (TestLeadList_SeveralCitiesAreMergedOneCityAtATime), so each of those reads is the one-city row; several stages with no city
+	// likewise, one stage at a time.
+	for _, g := range leadSortGates {
+		filters := []struct {
+			name  string
+			over  map[string]any
+			index string
+		}{{"city", map[string]any{"cities": []string{"city 7"}}, g.city}}
+		for _, s := range []crmlead.Stage{crmlead.StageNew, crmlead.StageContacted, crmlead.StageInterested, crmlead.StageNegotiation, crmlead.StageConverted, crmlead.StageLost} {
+			index := g.stage
+			if s == crmlead.StageConverted && strings.HasPrefix(g.stmt, "Created") {
+				index = "idx_crm_leads_tenant_customers_created" // the customers' view's partial index, smaller than the stage's: the planner reads it
+			}
+			filters = append(filters, struct {
+				name  string
+				over  map[string]any
+				index string
+			}{"stage " + s.String(), map[string]any{"stages": []string{s.String()}}, index})
+		}
+		for _, fc := range filters {
+			over := g.cursor(g.desc)
+			maps.Copy(over, fc.over)
+			rows = append(rows, pgtest.SortGateRow{
+				Name:        fc.name + " " + g.stmt,
+				Statement:   pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListCrmLeadsBy"+g.stmt),
+				Named:       leadListNamed(tenantID, over),
+				Tenant:      tenantID.String(),
+				Modes:       []pgtest.PlanMode{pgtest.Custom},
+				WantIndexes: []string{fc.index},
+			})
+		}
 	}
 	// A name search under any other sort reads its matches through the name index in no order, at most crmlead.MaxNameSearch+1 of them
 	// (the adapter orders them by the sort and refuses a search that fills the read; TestLeadList_NameSearch*): the shipped read is

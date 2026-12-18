@@ -2,6 +2,7 @@ package ports
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -98,6 +99,9 @@ func parseLeadSets(q url.Values, f *crmlead.ListFilter) (err error) {
 			return err
 		}
 		*tf.dst(f) = vs
+	}
+	if len(f.Cities) > crmlead.MaxCityFilter {
+		return refusal(listquery.CodeTooManyValues, fmt.Sprintf("city: at most %d values", crmlead.MaxCityFilter))
 	}
 	return nil
 }

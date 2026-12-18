@@ -25,7 +25,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('stages')::text[] IS NULL
+        OR (cardinality(sqlc.narg('stages')::text[]) = 1 AND stage = (sqlc.narg('stages')::text[])[1])
+        OR (cardinality(sqlc.narg('stages')::text[]) > 1 AND stage = ANY(sqlc.narg('stages')::text[])))
   AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
   AND  (NOT sqlc.arg('source_set')::bool
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
@@ -93,7 +95,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('stages')::text[] IS NULL
+        OR (cardinality(sqlc.narg('stages')::text[]) = 1 AND stage = (sqlc.narg('stages')::text[])[1])
+        OR (cardinality(sqlc.narg('stages')::text[]) > 1 AND stage = ANY(sqlc.narg('stages')::text[])))
   AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
   AND  (NOT sqlc.arg('source_set')::bool
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
@@ -162,7 +166,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  last_contacted_at IS NOT NULL
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('stages')::text[] IS NULL
+        OR (cardinality(sqlc.narg('stages')::text[]) = 1 AND stage = (sqlc.narg('stages')::text[])[1])
+        OR (cardinality(sqlc.narg('stages')::text[]) > 1 AND stage = ANY(sqlc.narg('stages')::text[])))
   AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
   AND  (NOT sqlc.arg('source_set')::bool
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
@@ -231,7 +237,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  last_contacted_at IS NULL
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('stages')::text[] IS NULL
+        OR (cardinality(sqlc.narg('stages')::text[]) = 1 AND stage = (sqlc.narg('stages')::text[])[1])
+        OR (cardinality(sqlc.narg('stages')::text[]) > 1 AND stage = ANY(sqlc.narg('stages')::text[])))
   AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
   AND  (NOT sqlc.arg('source_set')::bool
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
@@ -300,7 +308,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  last_contacted_at IS NOT NULL
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('stages')::text[] IS NULL
+        OR (cardinality(sqlc.narg('stages')::text[]) = 1 AND stage = (sqlc.narg('stages')::text[])[1])
+        OR (cardinality(sqlc.narg('stages')::text[]) > 1 AND stage = ANY(sqlc.narg('stages')::text[])))
   AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
   AND  (NOT sqlc.arg('source_set')::bool
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
@@ -369,7 +379,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  last_contacted_at IS NULL
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('stages')::text[] IS NULL
+        OR (cardinality(sqlc.narg('stages')::text[]) = 1 AND stage = (sqlc.narg('stages')::text[])[1])
+        OR (cardinality(sqlc.narg('stages')::text[]) > 1 AND stage = ANY(sqlc.narg('stages')::text[])))
   AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
   AND  (NOT sqlc.arg('source_set')::bool
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
@@ -438,7 +450,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  next_follow_up_at IS NOT NULL
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('stages')::text[] IS NULL
+        OR (cardinality(sqlc.narg('stages')::text[]) = 1 AND stage = (sqlc.narg('stages')::text[])[1])
+        OR (cardinality(sqlc.narg('stages')::text[]) > 1 AND stage = ANY(sqlc.narg('stages')::text[])))
   AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
   AND  (NOT sqlc.arg('source_set')::bool
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
@@ -507,7 +521,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  next_follow_up_at IS NULL
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('stages')::text[] IS NULL
+        OR (cardinality(sqlc.narg('stages')::text[]) = 1 AND stage = (sqlc.narg('stages')::text[])[1])
+        OR (cardinality(sqlc.narg('stages')::text[]) > 1 AND stage = ANY(sqlc.narg('stages')::text[])))
   AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
   AND  (NOT sqlc.arg('source_set')::bool
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
@@ -575,7 +591,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('stages')::text[] IS NULL
+        OR (cardinality(sqlc.narg('stages')::text[]) = 1 AND stage = (sqlc.narg('stages')::text[])[1])
+        OR (cardinality(sqlc.narg('stages')::text[]) > 1 AND stage = ANY(sqlc.narg('stages')::text[])))
   AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
   AND  (NOT sqlc.arg('source_set')::bool
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
@@ -645,7 +663,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('stages')::text[] IS NULL
+        OR (cardinality(sqlc.narg('stages')::text[]) = 1 AND stage = (sqlc.narg('stages')::text[])[1])
+        OR (cardinality(sqlc.narg('stages')::text[]) > 1 AND stage = ANY(sqlc.narg('stages')::text[])))
   AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
   AND  (NOT sqlc.arg('source_set')::bool
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
@@ -715,7 +735,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('stages')::text[] IS NULL
+        OR (cardinality(sqlc.narg('stages')::text[]) = 1 AND stage = (sqlc.narg('stages')::text[])[1])
+        OR (cardinality(sqlc.narg('stages')::text[]) > 1 AND stage = ANY(sqlc.narg('stages')::text[])))
   AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
   AND  (NOT sqlc.arg('source_set')::bool
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
@@ -785,7 +807,9 @@ FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  id IN (SELECT h.lead_id FROM crm.assignment_history h
               WHERE h.tenant_id = sqlc.arg('tenant_id')::uuid AND h.batch_id = sqlc.arg('batch_id')::uuid)
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('stages')::text[] IS NULL
+        OR (cardinality(sqlc.narg('stages')::text[]) = 1 AND stage = (sqlc.narg('stages')::text[])[1])
+        OR (cardinality(sqlc.narg('stages')::text[]) > 1 AND stage = ANY(sqlc.narg('stages')::text[])))
   AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
   AND  (NOT sqlc.arg('source_set')::bool
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
@@ -856,7 +880,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  stage = 'converted'
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('stages')::text[] IS NULL
+        OR (cardinality(sqlc.narg('stages')::text[]) = 1 AND stage = (sqlc.narg('stages')::text[])[1])
+        OR (cardinality(sqlc.narg('stages')::text[]) > 1 AND stage = ANY(sqlc.narg('stages')::text[])))
   AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
   AND  (NOT sqlc.arg('source_set')::bool
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
@@ -927,7 +953,9 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('stages')::text[] IS NULL
+        OR (cardinality(sqlc.narg('stages')::text[]) = 1 AND stage = (sqlc.narg('stages')::text[])[1])
+        OR (cardinality(sqlc.narg('stages')::text[]) > 1 AND stage = ANY(sqlc.narg('stages')::text[])))
   AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
   AND  (NOT sqlc.arg('source_set')::bool
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)

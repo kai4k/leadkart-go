@@ -32,6 +32,10 @@ var ErrNameSearchTooBroad = errors.New("crm lead: the name search starts too man
 // order and under that limit, and ordered by the sort in the adapter.
 const MaxNameSearch = 500
 
+// MaxCityFilter is the most cities one list asks for: each is read through its own index range, in the sort's order, and the reads are merged
+// (a statement over several cities would Sort every lead of them). More is `too_many_values`.
+const MaxCityFilter = 10
+
 // ----- Repository contract --------------------------------------------------
 
 // Repository persists CrmLead aggregates. The contract is declared here
