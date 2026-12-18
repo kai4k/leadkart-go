@@ -77,7 +77,7 @@ func TestReceiptSearch_AKeyReadStopsAtTheScanCap(t *testing.T) {
 		Plan struct {
 			Hit  int64 `json:"Shared Hit Blocks"`  //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
 			Read int64 `json:"Shared Read Blocks"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
-		} `json:"Plan"`
+		} `json:"Plan"` //nolint:tagliatelle // EXPLAIN names its keys
 	}
 	require.NoError(t, json.Unmarshal(raw, &plan))
 	buffers := plan[0].Plan.Hit + plan[0].Plan.Read
