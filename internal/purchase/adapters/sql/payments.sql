@@ -128,6 +128,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = f.party
+             AND    y.status IS NOT NULL
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR y.status = ANY(sqlc.arg('statuses')::text[]))
              AND    (sqlc.narg('paid_from')::date IS NULL OR y.paid_on >= sqlc.narg('paid_from')::date)
@@ -143,6 +144,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = w.party
+             AND    y.status IS NOT NULL
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR y.status = ANY(sqlc.arg('statuses')::text[]))
              AND    (sqlc.narg('paid_from')::date IS NULL OR y.paid_on >= sqlc.narg('paid_from')::date)
@@ -173,6 +175,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = f.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= sqlc.arg('number_prefix')::text AND y.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= sqlc.arg('reference_prefix')::text AND y.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
              AND    (sqlc.narg('supplier_id')::uuid IS NULL OR y.supplier_id = sqlc.narg('supplier_id'))
@@ -191,6 +194,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = w.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= sqlc.arg('number_prefix')::text AND y.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= sqlc.arg('reference_prefix')::text AND y.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
              AND    (sqlc.narg('supplier_id')::uuid IS NULL OR y.supplier_id = sqlc.narg('supplier_id'))
@@ -251,6 +255,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = f.party
+             AND    y.status IS NOT NULL
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR y.status = ANY(sqlc.arg('statuses')::text[]))
              AND    (sqlc.narg('paid_from')::date IS NULL OR y.paid_on >= sqlc.narg('paid_from')::date)
@@ -266,6 +271,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = w.party
+             AND    y.status IS NOT NULL
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR y.status = ANY(sqlc.arg('statuses')::text[]))
              AND    (sqlc.narg('paid_from')::date IS NULL OR y.paid_on >= sqlc.narg('paid_from')::date)
@@ -296,6 +302,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = f.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= sqlc.arg('number_prefix')::text AND y.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= sqlc.arg('reference_prefix')::text AND y.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
              AND    (sqlc.narg('supplier_id')::uuid IS NULL OR y.supplier_id = sqlc.narg('supplier_id'))
@@ -314,6 +321,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = w.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= sqlc.arg('number_prefix')::text AND y.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= sqlc.arg('reference_prefix')::text AND y.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
              AND    (sqlc.narg('supplier_id')::uuid IS NULL OR y.supplier_id = sqlc.narg('supplier_id'))
@@ -374,6 +382,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = f.party
+             AND    y.status IS NOT NULL
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR y.status = ANY(sqlc.arg('statuses')::text[]))
              AND    (sqlc.narg('paid_from')::date IS NULL OR y.paid_on >= sqlc.narg('paid_from')::date)
@@ -389,6 +398,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = w.party
+             AND    y.status IS NOT NULL
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR y.status = ANY(sqlc.arg('statuses')::text[]))
              AND    (sqlc.narg('paid_from')::date IS NULL OR y.paid_on >= sqlc.narg('paid_from')::date)
@@ -419,6 +429,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = f.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= sqlc.arg('number_prefix')::text AND y.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= sqlc.arg('reference_prefix')::text AND y.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
              AND    (sqlc.narg('supplier_id')::uuid IS NULL OR y.supplier_id = sqlc.narg('supplier_id'))
@@ -437,6 +448,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = w.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= sqlc.arg('number_prefix')::text AND y.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= sqlc.arg('reference_prefix')::text AND y.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
              AND    (sqlc.narg('supplier_id')::uuid IS NULL OR y.supplier_id = sqlc.narg('supplier_id'))
@@ -497,6 +509,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = f.party
+             AND    y.status IS NOT NULL
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR y.status = ANY(sqlc.arg('statuses')::text[]))
              AND    (sqlc.narg('paid_from')::date IS NULL OR y.paid_on >= sqlc.narg('paid_from')::date)
@@ -512,6 +525,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = w.party
+             AND    y.status IS NOT NULL
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR y.status = ANY(sqlc.arg('statuses')::text[]))
              AND    (sqlc.narg('paid_from')::date IS NULL OR y.paid_on >= sqlc.narg('paid_from')::date)
@@ -542,6 +556,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = f.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= sqlc.arg('number_prefix')::text AND y.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= sqlc.arg('reference_prefix')::text AND y.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
              AND    (sqlc.narg('supplier_id')::uuid IS NULL OR y.supplier_id = sqlc.narg('supplier_id'))
@@ -560,6 +575,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = w.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= sqlc.arg('number_prefix')::text AND y.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= sqlc.arg('reference_prefix')::text AND y.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
              AND    (sqlc.narg('supplier_id')::uuid IS NULL OR y.supplier_id = sqlc.narg('supplier_id'))

@@ -129,6 +129,7 @@ FROM (
 ORDER  BY x.received_on DESC, x.id DESC;
 
 -- name: ListReceiptsOfCustomersByDateDesc :many
+-- (Every seek of the walk statements below says `status IS NOT NULL`, always true: the tag their partial indexes carry, so only they are planned onto them.)
 -- The receipts list sorted by the receipt's date, newest first, of the customers named (lead_ids: one customer's, or a rep's scope):
 -- for each customer its receipts walked in the sort's order, one seek at a time (the first after the cursor, then each after the
 -- previous: a LIMIT 1 read of idx_orders_receipts_customer_date (tenant, customer, received_on, id), the keyset in its Index Cond), at most row_limit steps a customer;
@@ -146,6 +147,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.customer_lead_id = f.party
+             AND    y.status IS NOT NULL
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR y.status = ANY(sqlc.arg('statuses')::text[]))
              AND    (sqlc.narg('received_from')::date IS NULL OR y.received_on >= sqlc.narg('received_from')::date)
@@ -161,6 +163,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.customer_lead_id = w.party
+             AND    y.status IS NOT NULL
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR y.status = ANY(sqlc.arg('statuses')::text[]))
              AND    (sqlc.narg('received_from')::date IS NULL OR y.received_on >= sqlc.narg('received_from')::date)
@@ -203,6 +206,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.order_id = f.party
+             AND    y.status IS NOT NULL
              AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR y.customer_lead_id = sqlc.narg('customer_lead_id'))
              AND    (NOT sqlc.arg('restrict_leads')::boolean OR y.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
@@ -220,6 +224,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.order_id = w.party
+             AND    y.status IS NOT NULL
              AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR y.customer_lead_id = sqlc.narg('customer_lead_id'))
              AND    (NOT sqlc.arg('restrict_leads')::boolean OR y.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
@@ -268,6 +273,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.customer_lead_id = f.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= sqlc.arg('number_prefix')::text AND y.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= sqlc.arg('reference_prefix')::text AND y.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
              AND    (sqlc.narg('order_id')::uuid IS NULL OR y.order_id = sqlc.narg('order_id'))
@@ -286,6 +292,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.customer_lead_id = w.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= sqlc.arg('number_prefix')::text AND y.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= sqlc.arg('reference_prefix')::text AND y.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
              AND    (sqlc.narg('order_id')::uuid IS NULL OR y.order_id = sqlc.narg('order_id'))
@@ -404,6 +411,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.customer_lead_id = f.party
+             AND    y.status IS NOT NULL
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR y.status = ANY(sqlc.arg('statuses')::text[]))
              AND    (sqlc.narg('received_from')::date IS NULL OR y.received_on >= sqlc.narg('received_from')::date)
@@ -419,6 +427,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.customer_lead_id = w.party
+             AND    y.status IS NOT NULL
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR y.status = ANY(sqlc.arg('statuses')::text[]))
              AND    (sqlc.narg('received_from')::date IS NULL OR y.received_on >= sqlc.narg('received_from')::date)
@@ -461,6 +470,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.order_id = f.party
+             AND    y.status IS NOT NULL
              AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR y.customer_lead_id = sqlc.narg('customer_lead_id'))
              AND    (NOT sqlc.arg('restrict_leads')::boolean OR y.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
@@ -478,6 +488,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.order_id = w.party
+             AND    y.status IS NOT NULL
              AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR y.customer_lead_id = sqlc.narg('customer_lead_id'))
              AND    (NOT sqlc.arg('restrict_leads')::boolean OR y.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
@@ -526,6 +537,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.customer_lead_id = f.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= sqlc.arg('number_prefix')::text AND y.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= sqlc.arg('reference_prefix')::text AND y.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
              AND    (sqlc.narg('order_id')::uuid IS NULL OR y.order_id = sqlc.narg('order_id'))
@@ -544,6 +556,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.customer_lead_id = w.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= sqlc.arg('number_prefix')::text AND y.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= sqlc.arg('reference_prefix')::text AND y.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
              AND    (sqlc.narg('order_id')::uuid IS NULL OR y.order_id = sqlc.narg('order_id'))
@@ -662,6 +675,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.customer_lead_id = f.party
+             AND    y.status IS NOT NULL
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR y.status = ANY(sqlc.arg('statuses')::text[]))
              AND    (sqlc.narg('received_from')::date IS NULL OR y.received_on >= sqlc.narg('received_from')::date)
@@ -677,6 +691,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.customer_lead_id = w.party
+             AND    y.status IS NOT NULL
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR y.status = ANY(sqlc.arg('statuses')::text[]))
              AND    (sqlc.narg('received_from')::date IS NULL OR y.received_on >= sqlc.narg('received_from')::date)
@@ -719,6 +734,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.order_id = f.party
+             AND    y.status IS NOT NULL
              AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR y.customer_lead_id = sqlc.narg('customer_lead_id'))
              AND    (NOT sqlc.arg('restrict_leads')::boolean OR y.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
@@ -736,6 +752,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.order_id = w.party
+             AND    y.status IS NOT NULL
              AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR y.customer_lead_id = sqlc.narg('customer_lead_id'))
              AND    (NOT sqlc.arg('restrict_leads')::boolean OR y.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
@@ -784,6 +801,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.customer_lead_id = f.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= sqlc.arg('number_prefix')::text AND y.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= sqlc.arg('reference_prefix')::text AND y.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
              AND    (sqlc.narg('order_id')::uuid IS NULL OR y.order_id = sqlc.narg('order_id'))
@@ -802,6 +820,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.customer_lead_id = w.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= sqlc.arg('number_prefix')::text AND y.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= sqlc.arg('reference_prefix')::text AND y.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
              AND    (sqlc.narg('order_id')::uuid IS NULL OR y.order_id = sqlc.narg('order_id'))
@@ -920,6 +939,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.customer_lead_id = f.party
+             AND    y.status IS NOT NULL
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR y.status = ANY(sqlc.arg('statuses')::text[]))
              AND    (sqlc.narg('received_from')::date IS NULL OR y.received_on >= sqlc.narg('received_from')::date)
@@ -935,6 +955,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.customer_lead_id = w.party
+             AND    y.status IS NOT NULL
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR y.status = ANY(sqlc.arg('statuses')::text[]))
              AND    (sqlc.narg('received_from')::date IS NULL OR y.received_on >= sqlc.narg('received_from')::date)
@@ -977,6 +998,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.order_id = f.party
+             AND    y.status IS NOT NULL
              AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR y.customer_lead_id = sqlc.narg('customer_lead_id'))
              AND    (NOT sqlc.arg('restrict_leads')::boolean OR y.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
@@ -994,6 +1016,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.order_id = w.party
+             AND    y.status IS NOT NULL
              AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR y.customer_lead_id = sqlc.narg('customer_lead_id'))
              AND    (NOT sqlc.arg('restrict_leads')::boolean OR y.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR y.method = ANY(sqlc.arg('methods')::text[]))
@@ -1042,6 +1065,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.customer_lead_id = f.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= sqlc.arg('number_prefix')::text AND y.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= sqlc.arg('reference_prefix')::text AND y.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
              AND    (sqlc.narg('order_id')::uuid IS NULL OR y.order_id = sqlc.narg('order_id'))
@@ -1060,6 +1084,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.customer_lead_id = w.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= sqlc.arg('number_prefix')::text AND y.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= sqlc.arg('reference_prefix')::text AND y.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111))
              AND    (sqlc.narg('order_id')::uuid IS NULL OR y.order_id = sqlc.narg('order_id'))

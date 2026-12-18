@@ -869,6 +869,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.customer_lead_id = f.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
              AND    ($8::uuid IS NULL OR y.order_id = $8)
@@ -887,6 +888,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.customer_lead_id = w.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
              AND    ($8::uuid IS NULL OR y.order_id = $8)
@@ -1060,6 +1062,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.customer_lead_id = f.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
              AND    ($8::uuid IS NULL OR y.order_id = $8)
@@ -1078,6 +1081,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.customer_lead_id = w.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
              AND    ($8::uuid IS NULL OR y.order_id = $8)
@@ -1251,6 +1255,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.customer_lead_id = f.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
              AND    ($8::uuid IS NULL OR y.order_id = $8)
@@ -1269,6 +1274,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.customer_lead_id = w.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
              AND    ($8::uuid IS NULL OR y.order_id = $8)
@@ -1442,6 +1448,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.customer_lead_id = f.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
              AND    ($8::uuid IS NULL OR y.order_id = $8)
@@ -1460,6 +1467,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.customer_lead_id = w.party
+             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
              AND    ($8::uuid IS NULL OR y.order_id = $8)
@@ -1633,6 +1641,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.customer_lead_id = f.party
+             AND    y.status IS NOT NULL
              AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
              AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
              AND    ($8::date IS NULL OR y.received_on >= $8::date)
@@ -1648,6 +1657,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.customer_lead_id = w.party
+             AND    y.status IS NOT NULL
              AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
              AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
              AND    ($8::date IS NULL OR y.received_on >= $8::date)
@@ -1778,6 +1788,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.customer_lead_id = f.party
+             AND    y.status IS NOT NULL
              AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
              AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
              AND    ($8::date IS NULL OR y.received_on >= $8::date)
@@ -1793,6 +1804,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.customer_lead_id = w.party
+             AND    y.status IS NOT NULL
              AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
              AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
              AND    ($8::date IS NULL OR y.received_on >= $8::date)
@@ -1923,6 +1935,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.customer_lead_id = f.party
+             AND    y.status IS NOT NULL
              AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
              AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
              AND    ($8::date IS NULL OR y.received_on >= $8::date)
@@ -1938,6 +1951,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.customer_lead_id = w.party
+             AND    y.status IS NOT NULL
              AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
              AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
              AND    ($8::date IS NULL OR y.received_on >= $8::date)
@@ -2068,6 +2082,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.customer_lead_id = f.party
+             AND    y.status IS NOT NULL
              AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
              AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
              AND    ($8::date IS NULL OR y.received_on >= $8::date)
@@ -2083,6 +2098,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.customer_lead_id = w.party
+             AND    y.status IS NOT NULL
              AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
              AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
              AND    ($8::date IS NULL OR y.received_on >= $8::date)
@@ -2146,6 +2162,7 @@ type ListReceiptsOfCustomersByDateDescRow struct {
 	OrderEffectPending bool
 }
 
+// (Every seek of the walk statements below says `status IS NOT NULL`, always true: the tag their partial indexes carry, so only they are planned onto them.)
 // The receipts list sorted by the receipt's date, newest first, of the customers named (lead_ids: one customer's, or a rep's scope):
 // for each customer its receipts walked in the sort's order, one seek at a time (the first after the cursor, then each after the
 // previous: a LIMIT 1 read of idx_orders_receipts_customer_date (tenant, customer, received_on, id), the keyset in its Index Cond), at most row_limit steps a customer;
@@ -2213,6 +2230,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.order_id = f.party
+             AND    y.status IS NOT NULL
              AND    ($6::uuid IS NULL OR y.customer_lead_id = $6)
              AND    (NOT $7::boolean OR y.customer_lead_id = ANY($8::uuid[]))
              AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
@@ -2230,6 +2248,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.order_id = w.party
+             AND    y.status IS NOT NULL
              AND    ($6::uuid IS NULL OR y.customer_lead_id = $6)
              AND    (NOT $7::boolean OR y.customer_lead_id = ANY($8::uuid[]))
              AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
@@ -2363,6 +2382,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.order_id = f.party
+             AND    y.status IS NOT NULL
              AND    ($6::uuid IS NULL OR y.customer_lead_id = $6)
              AND    (NOT $7::boolean OR y.customer_lead_id = ANY($8::uuid[]))
              AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
@@ -2380,6 +2400,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.order_id = w.party
+             AND    y.status IS NOT NULL
              AND    ($6::uuid IS NULL OR y.customer_lead_id = $6)
              AND    (NOT $7::boolean OR y.customer_lead_id = ANY($8::uuid[]))
              AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
@@ -2513,6 +2534,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.order_id = f.party
+             AND    y.status IS NOT NULL
              AND    ($6::uuid IS NULL OR y.customer_lead_id = $6)
              AND    (NOT $7::boolean OR y.customer_lead_id = ANY($8::uuid[]))
              AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
@@ -2530,6 +2552,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.order_id = w.party
+             AND    y.status IS NOT NULL
              AND    ($6::uuid IS NULL OR y.customer_lead_id = $6)
              AND    (NOT $7::boolean OR y.customer_lead_id = ANY($8::uuid[]))
              AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
@@ -2663,6 +2686,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.order_id = f.party
+             AND    y.status IS NOT NULL
              AND    ($6::uuid IS NULL OR y.customer_lead_id = $6)
              AND    (NOT $7::boolean OR y.customer_lead_id = ANY($8::uuid[]))
              AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
@@ -2680,6 +2704,7 @@ WITH RECURSIVE walk AS (
              FROM   orders.receipts y
              WHERE  y.tenant_id = $2
              AND    y.order_id = w.party
+             AND    y.status IS NOT NULL
              AND    ($6::uuid IS NULL OR y.customer_lead_id = $6)
              AND    (NOT $7::boolean OR y.customer_lead_id = ANY($8::uuid[]))
              AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
