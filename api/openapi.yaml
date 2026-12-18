@@ -9495,6 +9495,92 @@ paths:
         '422': { description: "`inbox_payload_invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/crm/follow-ups/bulk:
+    post:
+      tags: [crm]
+      summary: Import the calls made on imported leads in chunks, row by row (the Follow-ups sheet of the leads workbook)
+      description: |
+        Leads workbook importer (`docs/import/leads-workbook-v1.md`, sheet Follow-ups). CRM owns the `lead_follow_ups` kind:
+        each row is a call already made on a lead of the Leads sheet (`lead_key`, its `source_key`), landing in the lead's
+        call history (`GET /crm/leads/{id}/call-logs`). The chunk contract is the customers one (`POST /crm/customers/bulk`).
+
+        A row whose lead's key has not landed yet is `to_fix` with `waiting_for` (`ref` names the lead, kind `leads`) and
+        holds in the Import inbox; it lands by itself once the lead does (the cascade). A dry run takes the lead keys in
+        `assume_keys.leads` as landed. Every row ends `created`, `already_there` (its `source_key` landed before) or
+        `to_fix`: `required` on `source_key` or `lead_key`, `required` / `invalid` on `called_at` (`YYYY-MM-DD`, read as 10:00
+        India time, or `YYYY-MM-DD HH:MM`; never in the future), `waiting_for` on `lead_key`.
+
+        `outcome` is a label of the call catalogue (Connected, No answer, Busy, Wrong number, Not interested, Interested,
+        Callback requested, Converted, Other, in any case); another label lands as `other` with a `mapped_to_other` note.
+        The call is filed under the member `by_mobile` or `by_email` names (matched as an owner is), else under the importer;
+        `by_name` is kept on it when nobody matched. A past call makes no reminder and no callback; the chunk raises each
+        lead's last contact (`last_contacted_at`), asynchronously.
+
+        A commit is one transaction: its calls, the keys they claim, its held rows and one `crm.lead_follow_ups_imported.v1` event
+        (the import log, `GET /imports?kind=lead_follow_ups`). `X-Command-Id` is required on a commit.
+
+        Gate `crm.leads.import` (admin tier). LeadKart staff import through an impersonation session.
+      parameters:
+        - name: X-Command-Id
+          in: header
+          required: false
+          description: The chunk's idempotency key (UUID). Required on a commit; a dry run may omit it.
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkImportFollowUpsRequest' }
+      responses:
+        '200':
+          description: Every row's outcome, in row order
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of an earlier chunk with the same `X-Command-Id`."
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
+        '400': { description: "`import_request_invalid` or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: "`import_conflict`: a key was taken under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '413': { description: "`import_chunk_too_large`: the body is over 1 MiB; send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/crm/follow-ups/bulk/retry:
+    post:
+      tags: [crm]
+      summary: Land one held follow-up row of the Import inbox again
+      description: |
+        The retry of a `lead_follow_ups` row the Import inbox holds, as `POST /crm/leads/bulk/retry` does for a lead. It spends
+        none of the company's bulk budget. `X-Command-Id` is required. 404 `inbox_row_not_found`; 409 `inbox_row_closed`,
+        `version_conflict` or `import_conflict`; 422 `inbox_payload_invalid`.
+
+        Gate `crm.leads.import` (admin tier).
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkRetryRequest' }
+      responses:
+        '200':
+          description: The row's outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
+        '400': { description: "`import_request_invalid` or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`inbox_row_closed`, `version_conflict` or `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_payload_invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/crm/reminders:
     get:
       tags: [crm]
@@ -14127,6 +14213,35 @@ components:
         assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys the run takes as landed; at most 1,500 in all." }
         assume_taken: { $ref: '#/components/schemas/BulkAssumeTaken' }
         rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/LeadImportRow' } }
+
+    FollowUpImportRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One call as the Follow-ups sheet has it, for the `lead_follow_ups` kind (CRM, `POST /crm/follow-ups/bulk`, permission
+        `crm.leads.import`): every value a string, parsed by Go.
+      properties:
+        source_key: { type: string, description: "The exporter's stable key of the call (at most 200 characters); required." }
+        lead_key: { type: string, description: "The `source_key` of the lead the call was on (kind `leads`); required. A key that has not landed yet makes the row wait for it." }
+        called_at: { type: string, description: "When the call happened: `YYYY-MM-DD` (10:00 India time) or `YYYY-MM-DD HH:MM`; required, never in the future." }
+        outcome: { type: string, description: "Connected, No answer, Busy, Wrong number, Not interested, Interested, Callback requested, Converted or Other; another label lands as `other` with a `mapped_to_other` note." }
+        notes: { type: string, description: "At most 4000 bytes; longer is left out with a note." }
+        by_mobile: { type: string, description: "The member who made the call, by the mobile on their membership; matched as an owner is." }
+        by_email: { type: string, description: "The member who made the call, by sign-in email." }
+        by_name: { type: string, description: "The name the file gave of who made the call; kept on the call when no member matched (at most 200 characters)." }
+
+    BulkImportFollowUpsRequest:
+      type: object
+      additionalProperties: false
+      required: [dry_run, file_name, last_chunk, rows]
+      properties:
+        dry_run: { type: boolean, description: "Each row's state only: nothing is written." }
+        import_id: { type: string, format: uuid, description: "Go's: minted on the first dry run and sent on every later chunk. A commit must send it." }
+        file_name: { type: string, minLength: 1, maxLength: 255, description: "The file the rows came from (trimmed)." }
+        last_chunk: { type: boolean, description: "This is the import's final chunk." }
+        assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys the run takes as landed (the `leads` keys the rows' `lead_key` names); at most 1,500 in all." }
+        assume_taken: { $ref: '#/components/schemas/BulkAssumeTaken' }
+        rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/FollowUpImportRow' } }
 
     CustomerAccountImportRow:
       type: object

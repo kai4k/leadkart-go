@@ -165,6 +165,9 @@ type CrmCallLog struct {
 	CreatedAt             pgtype.Timestamptz
 	CallbackWindowStartAt pgtype.Timestamptz
 	CallbackWindowEndAt   pgtype.Timestamptz
+	ImportID              pgtype.UUID
+	SourceKey             *string
+	ByName                *string
 }
 
 // CrmLead aggregate per ADR 0060 + BRD §6.3. Stage state machine + independent temperature axis. source_purchase_id is the idempotency key for the lead-purchased subscriber.

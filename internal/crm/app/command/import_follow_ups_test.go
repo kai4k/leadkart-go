@@ -1,0 +1,132 @@
+package command_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/crm/app/command"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog/calllogtest"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
+	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
+)
+
+type followUpsRig struct {
+	leads  *crmleadtest.FakeRepository
+	calls  *calllogtest.FakeRepository
+	events *chunkLog
+	actor  bulkimport.Actor
+	h      command.ImportFollowUpsHandler
+}
+
+func newFollowUpsRig(o owners) *followUpsRig {
+	r := &followUpsRig{leads: crmleadtest.NewFakeRepository(), calls: calllogtest.NewFakeRepository(), events: &chunkLog{},
+		actor: bulkimport.Actor{MembershipID: uuid.New()}}
+	r.h = command.NewImportFollowUpsHandler(crmleadtest.InlineTenantUoW{}, r.calls, r.leads, heldRows{}, r.events,
+		func() time.Time { return importAt }, func() calllog.ID { return calllog.ID(uuid.NewString()) }, uuid.New).WithMembers(o)
+	return r
+}
+
+func (r *followUpsRig) land(t *testing.T, rows ...command.ImportFollowUpRow) bulkimport.LandingResult {
+	t.Helper()
+	res, err := r.h.Handle(t.Context(), command.ImportFollowUpsCommand{TenantID: importTenant, Actor: r.actor, CommandID: uuid.New(),
+		Request: bulkimport.LandingRequest[command.ImportFollowUpRow]{ImportID: uuid.New(), FileName: "f.xlsx", LastChunk: true, Rows: rows}})
+	require.NoError(t, err)
+	return res
+}
+
+// A lead the workbook names lands there; a lead nobody imported makes the row wait for it.
+func TestImportFollowUps_LinksToTheLeadByKey(t *testing.T) {
+	t.Parallel()
+	r := newFollowUpsRig(owners{})
+	lead := r.keyedLead(t, "L1")
+
+	res := r.land(t,
+		command.ImportFollowUpRow{Key: "F1", LeadKey: "L1", CalledAt: "2026-12-01", Outcome: "connected", Notes: "spoke"},
+		command.ImportFollowUpRow{Key: "F2", LeadKey: "NOPE", CalledAt: "2026-12-01"})
+	require.Equal(t, []bulkimport.State{bulkimport.StateCreated, bulkimport.StateToFix}, states(res))
+	require.Equal(t, bulkimport.CodeWaitingFor, res.Rows[1].Reasons[0].Code)
+	require.Equal(t, "lead_key", res.Rows[1].Reasons[0].Field)
+
+	calls := r.calls.ForLead(importTenant, lead.ID())
+	require.Len(t, calls, 1)
+	require.Equal(t, calllog.OutcomeConnected, calls[0].Outcome())
+	require.Equal(t, "F1", calls[0].SourceKey())
+	require.Equal(t, time.Date(2026, 12, 1, 4, 30, 0, 0, time.UTC), calls[0].LoggedAt(), "a date alone is 10:00 IST")
+
+	ev := r.events.events[len(r.events.events)-1].(integrationevents.FollowUpsImportedV1)
+	require.Len(t, ev.CallIDs, 1)
+	require.Len(t, ev.Touches, 1)
+}
+
+// The same key again is already_there with the first call's id; nothing is written twice.
+func TestImportFollowUps_ReplayIsAlreadyThere(t *testing.T) {
+	t.Parallel()
+	r := newFollowUpsRig(owners{})
+	r.keyedLead(t, "L1")
+	row := command.ImportFollowUpRow{Key: "F1", LeadKey: "L1", CalledAt: "2026-12-01 15:30"}
+	first := r.land(t, row)
+	again := r.land(t, row)
+	require.Equal(t, []bulkimport.State{bulkimport.StateAlreadyThere}, states(again))
+	require.Equal(t, first.Rows[0].ID, again.Rows[0].ID)
+	require.Len(t, r.calls.ByID, 1)
+}
+
+// Who made the call: a member matched by mobile; nobody matched keeps the file's name; no member and no name is
+// the importer; an unknown outcome lands as other with a note; a future date is invalid.
+func TestImportFollowUps_ByMatchesOrKeepsTheName(t *testing.T) {
+	t.Parallel()
+	member := uuid.NewString()
+	r := newFollowUpsRig(owners{member: crmlead.OwnerKeys{Mobile: ownMobile, Email: ownEmail}})
+	r.keyedLead(t, "L1")
+
+	res := r.land(t,
+		command.ImportFollowUpRow{Key: "F1", LeadKey: "L1", CalledAt: "2026-12-01", ByMobile: ownMobile},
+		command.ImportFollowUpRow{Key: "F2", LeadKey: "L1", CalledAt: "2026-12-01", ByEmail: "ghost@x.test", ByName: "Ghost Rep"},
+		command.ImportFollowUpRow{Key: "F3", LeadKey: "L1", CalledAt: "2026-12-01", Outcome: "very strange"},
+		command.ImportFollowUpRow{Key: "F4", LeadKey: "L1", CalledAt: "2031-01-01"})
+	require.Equal(t, []bulkimport.State{bulkimport.StateCreated, bulkimport.StateCreated, bulkimport.StateCreated, bulkimport.StateToFix}, states(res))
+
+	byKey := map[string]*calllog.CallLog{}
+	for _, c := range r.calls.ByID {
+		byKey[c.SourceKey()] = c
+	}
+	require.Equal(t, member, byKey["F1"].LoggedByMembershipID())
+	require.Equal(t, r.actor.MembershipID.String(), byKey["F2"].LoggedByMembershipID())
+	require.Equal(t, "Ghost Rep", byKey["F2"].ByName())
+	require.Equal(t, calllog.OutcomeOther, byKey["F3"].Outcome())
+	require.Equal(t, "mapped_to_other", res.Rows[2].Notes[0].Code)
+	require.Equal(t, bulkimport.CodeInvalid, res.Rows[3].Reasons[0].Code)
+}
+
+// Every catalogue label maps to its outcome, by the comparison key (case, spaces and dashes aside).
+func TestImportFollowUps_OutcomeLabelsMap(t *testing.T) {
+	t.Parallel()
+	r := newFollowUpsRig(owners{})
+	r.keyedLead(t, "L1")
+	res := r.land(t,
+		command.ImportFollowUpRow{Key: "F1", LeadKey: "L1", CalledAt: "2026-12-01", Outcome: "Connected"},
+		command.ImportFollowUpRow{Key: "F2", LeadKey: "L1", CalledAt: "2026-12-01", Outcome: "BUSY"},
+		command.ImportFollowUpRow{Key: "F3", LeadKey: "L1", CalledAt: "2026-12-01", Outcome: "interested"})
+	require.Equal(t, []bulkimport.State{bulkimport.StateCreated, bulkimport.StateCreated, bulkimport.StateCreated}, states(res))
+	got := map[string]calllog.Outcome{}
+	for _, c := range r.calls.ByID {
+		got[c.SourceKey()] = c.Outcome()
+	}
+	require.Equal(t, map[string]calllog.Outcome{"F1": calllog.OutcomeConnected, "F2": calllog.OutcomeBusy, "F3": calllog.OutcomeInterested}, got)
+}
+
+// keyedLead puts a lead the workbook's Leads sheet carried under key into the company.
+func (r *followUpsRig) keyedLead(t *testing.T, key string) *crmlead.CrmLead {
+	t.Helper()
+	lead, err := crmlead.NewImportedLead(crmlead.ID(uuid.NewString()), importTenant, crmlead.Profile{ContactName: "A", Pincode: "302001"},
+		bulkimport.Origin{ImportID: uuid.New(), SourceKey: key}, crmlead.ImportedState{Stage: crmlead.StageNew, Temperature: crmlead.TemperatureWarm}, uuid.NewString(), uuid.Nil, importAt)
+	require.NoError(t, err)
+	require.NoError(t, r.leads.Add(t.Context(), lead))
+	return lead
+}

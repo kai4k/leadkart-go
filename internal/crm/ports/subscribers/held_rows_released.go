@@ -47,6 +47,14 @@ func NewHeldRowsReleasedSubscriber(customers command.ImportCustomersHandler, log
 	return s
 }
 
+// WithFollowUps adds the lead follow-ups kind to the cascade: its rows wait for the leads kind.
+func (h *HeldRowsReleasedSubscriber) WithFollowUps(followUps command.ImportFollowUpsHandler) *HeldRowsReleasedSubscriber {
+	h.retries[bulkimport.KindLeadFollowUps] = func(ctx context.Context, tid tenant.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {
+		return followUps.Handle(ctx, command.ImportFollowUpsCommand{TenantID: tid, Actor: actor, Retry: retry, ChunkID: chunkID, Released: true})
+	}
+	return h
+}
+
 // WithLeads adds the leads kind to the cascade.
 func (h *HeldRowsReleasedSubscriber) WithLeads(leads command.ImportLeadsHandler) *HeldRowsReleasedSubscriber {
 	h.retries[bulkimport.KindLeads] = func(ctx context.Context, tid tenant.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, chunkID uuid.UUID) (bulkimport.LandingResult, error) {

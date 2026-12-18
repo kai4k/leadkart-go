@@ -58,3 +58,35 @@ var (
 	_ TenantScoped = LeadsImportedV1{}
 	_              = register(LeadsImportedV1{})
 )
+
+// FollowUpTouch is the lead a landed follow-up call touched and when the call happened.
+type FollowUpTouch struct {
+	LeadID uuid.UUID `json:"lead_id"`
+	At     time.Time `json:"at"`
+}
+
+// FollowUpsImportedV1 — one committed chunk of a lead follow-ups import, or one retry from the Import inbox: the
+// calls it created in the chunk's row order, and for each the lead it touched and when, which raises the lead's
+// last contact (a past call is not a CallLogged: it makes no callback reminder). Its ChunkFacts carry the
+// counts, the keys it claimed and the to-fix rows it holds for the Import inbox. Wire alias:
+// `crm.lead_follow_ups_imported.v1`. Tenant-scoped.
+type FollowUpsImportedV1 struct {
+	bulkimport.ChunkFacts
+	TenantIDClaim uuid.UUID       `json:"tenant_id"`
+	CallIDs       []uuid.UUID     `json:"call_ids"`
+	Touches       []FollowUpTouch `json:"touches"`
+}
+
+// Topic returns the canonical wire alias.
+func (FollowUpsImportedV1) Topic() string { return "crm.lead_follow_ups_imported.v1" }
+
+// OccurredAt returns when the chunk committed.
+func (e FollowUpsImportedV1) OccurredAt() time.Time { return e.At }
+
+// TenantID satisfies [TenantScoped].
+func (e FollowUpsImportedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = FollowUpsImportedV1{}
+	_              = register(FollowUpsImportedV1{})
+)

@@ -24,3 +24,16 @@ import. Every value is a string; Go parses it. Gate `crm.leads.import`.
 
 A value that cannot be kept (a bad pincode, an unknown order value) is left out with a note and the lead lands
 incomplete; only the key, the name, an unknown stage or temperature, and a phone clash hold a row in the Import inbox.
+
+## Sheet Follow-ups (kind `lead_follow_ups`)
+
+The calls already made on a lead, sent to `POST /api/v1/crm/follow-ups/bulk`. Send the Leads sheet first; a call whose lead has not landed waits in the Import inbox (`waiting_for`) and lands on a retry.
+
+| Column | Meaning |
+|---|---|
+| `source_key` | The exporter's stable key of the call; required; one call is one key. |
+| `lead_key` | The `source_key` of the lead the call is on; required. |
+| `called_at` | `YYYY-MM-DD` (10:00 India time) or `YYYY-MM-DD HH:MM`; required, never in the future. |
+| `outcome` | connected, busy, interested, converted or other. Blank or unknown lands as other (unknown with a `mapped_to_other` note). |
+| `notes` | The call's notes, at most 4000 bytes. |
+| `by_mobile`, `by_email`, `by_name` | The member who called, by mobile or sign-in email, never by name; the name is kept when nobody matches. With none of them the call is filed under the importer. |

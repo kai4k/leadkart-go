@@ -36,3 +36,12 @@ const HandlerLeadsImported = "imports.subscribers.LeadsImported"
 func (s *CRMChunksSubscriber) HandleLeadsImported(ctx context.Context, evt *crmevents.LeadsImportedV1) error {
 	return s.chunk(ctx, evt.ChunkFacts, evt.TenantIDClaim.String(), true)
 }
+
+// HandlerLeadFollowUpsImported is the CI-stable handler name. DO NOT rename.
+const HandlerLeadFollowUpsImported = "imports.subscribers.LeadFollowUpsImported"
+
+// HandleFollowUpsImported is the typed cqrs handler for `crm.lead_follow_ups_imported.v1` (a landed lead follow-ups chunk,
+// or a retry from the Import inbox).
+func (s *CRMChunksSubscriber) HandleFollowUpsImported(ctx context.Context, evt *crmevents.FollowUpsImportedV1) error {
+	return s.chunk(ctx, evt.ChunkFacts, evt.TenantIDClaim.String(), true)
+}

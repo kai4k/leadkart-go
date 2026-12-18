@@ -75,6 +75,8 @@ type Commands struct {
 	ImportCustomers *command.ImportCustomersHandler
 	// ImportLeads is the leads kind of the importer; nil until the composition root wires it.
 	ImportLeads *command.ImportLeadsHandler
+	// ImportFollowUps is the lead_follow_ups kind of the importer; nil until the composition root wires it.
+	ImportFollowUps *command.ImportFollowUpsHandler
 }
 
 // Queries aggregates all CRM query handlers. Read-side only — no state
