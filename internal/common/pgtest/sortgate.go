@@ -175,6 +175,9 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 			continue
 		}
 		plan := planUnder(t, db, row.Tenant, mode, row.Statement, args)
+		for _, f := range StaleStatistics(t, db, plan) {
+			t.Errorf("SortGate %s: %s plan: %s", row.Name, mode, f)
+		}
 		if got := IndexNames(plan); !slices.Equal(got, want) {
 			t.Errorf("SortGate %s: %s plan reads %v, want %v:\n%s", row.Name, mode, got, want, plan)
 		}

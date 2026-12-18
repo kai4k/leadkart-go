@@ -456,3 +456,48 @@ func TestScanReadFindings_DeadEntriesAreExactAndLiveStepsStayInTheBudget(t *test
 		t.Errorf("findings %q, want one that refuses a step column with no ScanBudget or ScanAtLeast", rec.findings)
 	}
 }
+
+// A plan over a table whose statistics do not describe it proves nothing: the gate refuses a table never analysed and one that grew after its
+// last ANALYZE, and passes the table analysed after its seed.
+func TestSortGate_RefusesAPlanOverStatisticsThatDoNotDescribeTheTable(t *testing.T) {
+	company := sortgateTable(t)
+	db, owner := ownerConn(t), ownerConn(t)
+	byName := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByName")
+	row := pgtest.SortGateRow{
+		Name: "name:asc", Statement: byName, Tenant: company, Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"},
+		Named: map[string]any{"tenant_id": company, "after_name": "", "after_id": "00000000-0000-0000-0000-000000000000", "page_limit": 51},
+	}
+	run := func() []string {
+		rec := &gateRecorder{TB: t}
+		pgtest.CheckSortGateRow(rec, db, row)
+		return rec.findings
+	}
+	if got := run(); len(got) != 0 {
+		t.Fatalf("the analysed table is refused: %v", got)
+	}
+	if _, err := owner.Exec(t.Context(), `INSERT INTO pgtest_sortgate.items (id, tenant_id, name, note, label)
+		SELECT md5('later-' || g)::uuid, md5('company-1')::uuid, md5('later-name-' || g), md5('later-note-' || g), md5('later-label-' || g) FROM generate_series(1, 5000) g`); err != nil {
+		t.Fatalf("grow: %v", err)
+	}
+	if got := run(); len(got) == 0 || !strings.Contains(strings.Join(got, "\n"), "the last ANALYZE saw") {
+		t.Fatalf("a table that grew after its ANALYZE is not refused: %v", got)
+	}
+	if _, err := owner.Exec(t.Context(), `ANALYZE pgtest_sortgate.items`); err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	if got := run(); len(got) != 0 {
+		t.Fatalf("the table analysed again is refused: %v", got)
+	}
+	if _, err := owner.Exec(t.Context(), `CREATE TABLE pgtest_sortgate.fresh (id uuid PRIMARY KEY, tenant_id uuid NOT NULL); CREATE INDEX idx_sortgate_fresh ON pgtest_sortgate.fresh (tenant_id, id)`); err != nil {
+		t.Fatalf("fresh: %v", err)
+	}
+	fresh := pgtest.SortGateRow{
+		Name: "fresh", Statement: pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListFreshByTenant"), Tenant: company, Modes: []pgtest.PlanMode{pgtest.Custom},
+		WantIndexes: []string{"idx_sortgate_fresh"}, Named: map[string]any{"tenant_id": company},
+	}
+	rec := &gateRecorder{TB: t}
+	pgtest.CheckSortGateRow(rec, db, fresh)
+	if !strings.Contains(strings.Join(rec.findings, "\n"), "never analysed") {
+		t.Fatalf("a table never analysed is not refused: %v", rec.findings)
+	}
+}

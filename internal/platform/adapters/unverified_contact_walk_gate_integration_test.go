@@ -415,6 +415,11 @@ func TestContactListStatements_WalkTheirIndexAfterUpdatesPastTheLastVacuum(t *te
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("commit the update: %v", err)
 	}
+	// the update wrote 9,000 new versions: the statistics are taken again over the table the gate plans against (ANALYZE leaves the dead entries the
+	// pinned snapshot holds, which the exact read count expects)
+	if _, err := owner.Exec(ctx, `ANALYZE platform.unverified_contacts`); err != nil {
+		t.Fatalf("analyze after the update: %v", err)
+	}
 	dead := func(t *testing.T, conn *pgx.Conn, row pgtest.SortGateRow, statement string) int {
 		return updatedInWalk(t, conn, owner, row, statement)
 	}
