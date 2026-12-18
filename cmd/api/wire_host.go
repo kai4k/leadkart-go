@@ -76,6 +76,21 @@ var tokenLimitedRoutes = []string{
 // phantom counter's under the same server secret.
 const accountLimitKeyLabel = "leadkart/rate-limit/account/v1"
 
+// pseudonymSecret is the server secret of the email stand-ins (ADR 0068 D12): the
+// phantom failed-login rows and the account key of the sign-in limit. It is
+// LEADKART_IDENTITY__LOCKOUT_KEY; outside production an unset key falls back to the
+// JWT signing key (fromSigningKey reports it; production requires the dedicated key).
+func pseudonymSecret(cfg config.AppConfig) (secret []byte, fromSigningKey bool, err error) {
+	key, err := cfg.Identity.LockoutKeyBytes()
+	if err != nil {
+		return nil, false, err
+	}
+	if key != nil {
+		return key, false, nil
+	}
+	return []byte(cfg.JWT.SigningKey), true, nil
+}
+
 // argonClientContext names the caller (the forwarded client, IPv6 per /64) in the
 // request context: the refresh grace replay binds a consumed token to it
 // (argon2.ClientFrom). The Argon2 gate does NOT bound work by it any more; it bounds

@@ -83,7 +83,7 @@ func handleRequestPurchase(log *slog.Logger, a app.Application) http.Handler {
 		}
 		member := unverifiedcontact.MembershipID(membershipID)
 		out, err := a.Commands.RequestPurchase.Handle(r.Context(), command.RequestPurchaseCommand{
-			PlatformLeadID: platformlead.ID(leadID), TenantID: tenant, MembershipID: member, ConfirmInCrm: req.ConfirmInCrm,
+			PlatformLeadID: platformlead.ID(leadID), TenantID: tenant, MembershipID: member,
 			AssignToMembershipID: unverifiedcontact.MembershipID(assignee),
 		})
 		httpanswer.Answer(w, r, httpanswer.Mutation[PurchaseDto]{
@@ -116,8 +116,6 @@ func mapRequestPurchaseError(w http.ResponseWriter, log *slog.Logger, r *http.Re
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeAlreadyOwned, "company already purchased this lead")
 	case errors.Is(err, platformlead.ErrPurchasePending):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodePurchasePending, "a purchase of this lead is already in progress")
-	case errors.Is(err, command.ErrLeadInCrm):
-		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeLeadInCrm, "a lead of your CRM already holds this number; confirm to buy it anyway")
 	default:
 		log.ErrorContext(r.Context(), "request purchase failed", "err", err)
 		httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")

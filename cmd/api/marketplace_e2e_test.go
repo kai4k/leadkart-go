@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"github.com/jackc/pgx/v5"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -269,69 +271,6 @@ func TestE2E_Entitlement_SetCreatesTheMissingAccount(t *testing.T) {
 	}
 }
 
-// TestE2E_Marketplace_ManualLeadPhoneMarksInCrm (Task 12b): a lead the company typed into its own CRM marks the marketplace lead
-// that carries the same number "already in your CRM": the flag follows the CRM's event through the worker, `hide_in_crm` leaves the
-// lead out, and buying it is 409 lead_in_crm until the buyer confirms.
-func TestE2E_Marketplace_ManualLeadPhoneMarksInCrm(t *testing.T) {
-	f := newPlatformE2E(t)
-	startLeadPurchaseStack(t, f.Pool)
-	op := f.mintPlatformOperatorToken(t)
-	const mobile = "+919876500777"
-	leadID := f.verifiedLeadOf(t, op, platformports.CreateUnverifiedContactRequest{
-		ContactName: "Held Pharma", MobileE164: mobile, Pincode: "411001", City: "Pune", District: "Pune", State: "Maharashtra",
-		HasDrugLicence: true, BusinessType: "PCD", MedicineSystem: "Allopathic", ProductRanges: []string{"Antibiotics"}, DosageForms: []string{"Tablet"}, OrderValue: "Upto25000", BuyTimeline: "Within15Days",
-	})
-	b := f.id.registerAndLogin(t, "incrmbuyer")
-	b.AccessToken = f.mintBuyerTokenWith(t, b,
-		permission.IdentityPermissions.Marketplace.Leads.Browse, permission.IdentityPermissions.Marketplace.Leads.Purchase,
-		permission.IdentityPermissions.Crm.Leads.Read, permission.IdentityPermissions.Crm.Leads.Manage)
-	f.seedAllowance(t, b.TenantID, 3)
-
-	browse := func(query string) []platformports.MarketplaceLeadDto {
-		r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads"+query, b.AccessToken, nil)
-		var page platformports.BrowseMarketplaceResponse
-		if r.status != http.StatusOK || json.Unmarshal(r.body, &page) != nil {
-			t.Fatalf("browse%s: %d %s", query, r.status, r.body)
-		}
-		return page.Items
-	}
-	find := func(items []platformports.MarketplaceLeadDto) *platformports.MarketplaceLeadDto {
-		for i := range items {
-			if items[i].ID == leadID {
-				return &items[i]
-			}
-		}
-		return nil
-	}
-	if l := find(browse("")); l == nil || l.InCrm {
-		t.Fatalf("before the company holds the number: %+v, want the lead listed and not in the CRM", l)
-	}
-
-	crm := f.id.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", b.AccessToken, crmports.CreateLeadRequest{ContactName: "Typed In", PhoneE164: mobile, City: "Pune", Pincode: "411001", BusinessType: "PCD"})
-	if crm.status != http.StatusCreated {
-		t.Fatalf("create the CRM lead: %d %s", crm.status, crm.body)
-	}
-	waitFor(t, "the browse to flag the lead as already in the CRM", func() bool {
-		l := find(browse(""))
-		return l != nil && l.InCrm
-	})
-	if l := find(browse("?hide_in_crm=true")); l != nil {
-		t.Errorf("hide_in_crm=true listed the lead the company already holds: %+v", l)
-	}
-	if r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads/"+leadID, b.AccessToken, nil); r.status != http.StatusOK || !strings.Contains(string(r.body), `"in_crm":true`) {
-		t.Errorf("the lead's own page: %d %s, want in_crm true", r.status, r.body)
-	}
-
-	refused := f.requestPurchase(t, b, leadID)
-	if refused.status != http.StatusConflict || decodeErrorCode(t, refused.body) != "lead_in_crm" {
-		t.Fatalf("buying a number the CRM holds: %d %s, want 409 lead_in_crm", refused.status, refused.body)
-	}
-	confirmed := f.id.authedJSON(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, platformports.RequestPurchaseBody{LeadID: leadID, ConfirmInCrm: true})
-	if confirmed.status != http.StatusCreated {
-		t.Fatalf("buying it confirmed: %d %s", confirmed.status, confirmed.body)
-	}
-}
-
 // inCrmBuyer registers a company whose member browses, buys and keeps a CRM, with an allowance of three.
 func (f platformE2E) inCrmBuyer(t *testing.T, slug string) registeredTenant {
 	t.Helper()
@@ -365,8 +304,8 @@ func TestE2E_Marketplace_BuyingLinksThePurchaseToItsCrmLead(t *testing.T) {
 	}
 }
 
-// TestE2E_Marketplace_BuyingAHeldNumberAttaches (Task 13p, review focus 4): a company that holds the number buys it with
-// confirm_in_crm; CRM attaches the purchase to its own lead (still one lead) and the purchase says so.
+// TestE2E_Marketplace_BuyingAHeldNumberAttaches (Task 13p, review I3): a company that holds the number buys it like any other: no
+// flag, no confirmation. The CRM attaches the purchase to its own lead (still one lead, still its owner) and the purchase says so.
 func TestE2E_Marketplace_BuyingAHeldNumberAttaches(t *testing.T) {
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
@@ -382,13 +321,13 @@ func TestE2E_Marketplace_BuyingAHeldNumberAttaches(t *testing.T) {
 	if typed.status != http.StatusCreated || json.Unmarshal(typed.body, &held) != nil {
 		t.Fatalf("create the CRM lead: %d %s", typed.status, typed.body)
 	}
-	waitFor(t, "the lead to be flagged as in the CRM", func() bool {
-		r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads/"+lead, b.AccessToken, nil)
-		return r.status == http.StatusOK && strings.Contains(string(r.body), `"in_crm":true`)
-	})
+	repo := crmadapters.NewCrmLeadRepository(f.Pool, pg.NewTransactor(f.Pool))
+	before, err := repo.GetByID(t.Context(), tenant.ID(b.TenantID), crmlead.ID(held.ID))
+	if err != nil {
+		t.Fatalf("read the held lead: %v", err)
+	}
 
-	r := f.id.authedJSON(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, platformports.RequestPurchaseBody{LeadID: lead, ConfirmInCrm: true})
-	id := createdID(t, r)
+	id := createdID(t, f.requestPurchase(t, b, lead))
 	f.waitPurchase(t, b, id, "confirmed")
 	var dto platformports.PurchaseDto
 	waitFor(t, "the purchase to be linked to the lead the company held", func() bool {
@@ -398,10 +337,84 @@ func TestE2E_Marketplace_BuyingAHeldNumberAttaches(t *testing.T) {
 	if *dto.CrmLeadID != held.ID || !dto.CrmLinkedExisting {
 		t.Errorf("purchase crm_lead_id=%s existing=%v, want the held lead %s and true", *dto.CrmLeadID, dto.CrmLinkedExisting, held.ID)
 	}
-	// the purchase is attached to the held lead (the CRM finds it by its link): no second lead exists for it
-	l, err := crmadapters.NewCrmLeadRepository(f.Pool, pg.NewTransactor(f.Pool)).GetBySourcePurchaseID(t.Context(), tenant.ID(b.TenantID), id)
+	// the purchase is attached to the held lead (the CRM finds it by its link): no second lead exists for it, and it keeps its owner
+	l, err := repo.GetBySourcePurchaseID(t.Context(), tenant.ID(b.TenantID), id)
 	if err != nil || l.ID().String() != held.ID {
-		t.Errorf("the CRM lead of the purchase is %v (%v), want the lead the company held, %s", l, err, held.ID)
+		t.Fatalf("the CRM lead of the purchase is %v (%v), want the lead the company held, %s", l, err, held.ID)
+	}
+	if l.AssigneeMembershipID() != before.AssigneeMembershipID() {
+		t.Errorf("the held lead's owner changed from %q to %q", before.AssigneeMembershipID(), l.AssigneeMembershipID())
+	}
+}
+
+// TestE2E_Marketplace_BrowseAndCheckoutDoNotTellWhatTheCrmHolds (review I3, owner: no hint before buying): a buyer whose CRM holds
+// the number and one whose CRM does not get the same fields from browse, the lead's page and the purchase, and the same answer to
+// buying; hide_in_crm filters nothing.
+func TestE2E_Marketplace_BrowseAndCheckoutDoNotTellWhatTheCrmHolds(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	const mobile = "+919876500999"
+	lead := f.verifiedLeadOf(t, op, platformports.CreateUnverifiedContactRequest{
+		ContactName: "Same To Both", MobileE164: mobile, Pincode: "411001", City: "Pune", District: "Pune", State: "Maharashtra",
+		HasDrugLicence: true, BusinessType: "PCD", MedicineSystem: "Allopathic", ProductRanges: []string{"Antibiotics"}, DosageForms: []string{"Tablet"}, OrderValue: "Upto25000", BuyTimeline: "Within15Days",
+	})
+	holder, stranger := f.inCrmBuyer(t, "holdbuyer"), f.inCrmBuyer(t, "strangerbuyer")
+	if r := f.id.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", holder.AccessToken, crmports.CreateLeadRequest{ContactName: "Typed In", PhoneE164: mobile, City: "Pune", Pincode: "411001", BusinessType: "PCD"}); r.status != http.StatusCreated {
+		t.Fatalf("create the CRM lead: %d %s", r.status, r.body)
+	}
+
+	keysOf := func(raw []byte) string {
+		var m map[string]json.RawMessage
+		if json.Unmarshal(raw, &m) != nil {
+			t.Fatalf("not an object: %s", raw)
+		}
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		return strings.Join(keys, ",")
+	}
+	itemKeys := func(b registeredTenant) string {
+		r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads", b.AccessToken, nil)
+		var page struct {
+			Items []json.RawMessage `json:"items"`
+		}
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &page) != nil {
+			t.Fatalf("browse: %d %s", r.status, r.body)
+		}
+		for _, it := range page.Items {
+			var id struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(it, &id) == nil && id.ID == lead {
+				return keysOf(it)
+			}
+		}
+		t.Fatalf("the lead is not in %s's browse: %s", b.TenantID, r.body)
+		return ""
+	}
+	hk, sk := itemKeys(holder), itemKeys(stranger)
+	if hk != sk || strings.Contains(hk, "in_crm") {
+		t.Errorf("browse fields differ by what the CRM holds:\n holder   %s\n stranger %s", hk, sk)
+	}
+	detail := func(b registeredTenant) string {
+		r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads/"+lead, b.AccessToken, nil)
+		if r.status != http.StatusOK {
+			t.Fatalf("lead page: %d %s", r.status, r.body)
+		}
+		return keysOf(r.body)
+	}
+	if dh, ds := detail(holder), detail(stranger); dh != ds || strings.Contains(dh, "in_crm") {
+		t.Errorf("lead page fields differ by what the CRM holds:\n holder   %s\n stranger %s", dh, ds)
+	}
+	if r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads?hide_in_crm=true", holder.AccessToken, nil); r.status != http.StatusOK || !strings.Contains(string(r.body), lead) {
+		t.Errorf("hide_in_crm filters nothing any more: %d %s, want the lead still listed", r.status, r.body)
+	}
+	hp, sp := f.requestPurchase(t, holder, lead), f.requestPurchase(t, stranger, lead)
+	if hp.status != http.StatusCreated || sp.status != http.StatusCreated || keysOf(hp.body) != keysOf(sp.body) {
+		t.Errorf("buying: holder %d %s, stranger %d %s; want the same answer", hp.status, keysOf(hp.body), sp.status, keysOf(sp.body))
 	}
 }
 

@@ -1,4 +1,4 @@
--- A note on a lead is written once and never edited or removed (crm.lead_purchase_links, migration 20261225010001;
+-- A purchase's link to its CRM lead is written once and never edited or removed (crm.lead_purchase_links, migration 20261229010001;
 -- ADR 0071). The crm schema's default privileges hand the application role UPDATE and DELETE on every new
 -- table, so this takes them away, and the rule is the role's as well as the RLS policies' (the table has no
 -- UPDATE or DELETE policy). pg.TablePrivilegeExceptions pins the table to SELECT and INSERT; the boot check

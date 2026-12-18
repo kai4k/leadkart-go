@@ -1578,7 +1578,7 @@ A refused body is 422 `validation_failed` with `errors[field] = [rule]` (the sha
 | `GET /marketplace/purchases/{purchaseId}` | `marketplace.purchases.read` (the company's purchases) or `marketplace.leads.purchase` (own only) | `PurchaseDto`; 404 `purchase_not_found` for another company's, or another member's without the read permission |
 | `POST /marketplace/purchases/{purchaseId}/retry` | `marketplace.leads.purchase`; refuses an operator scope and an impersonation session | `200` `PurchaseDto`; 409 `not_pending` for a failed purchase. "Try again" for a `stalled` purchase (the stall clock restarts: `stalled` is true again only after another 5 minutes), or a confirmed one whose CRM link (`crm_lead_id`) is not recorded yet (it is published again; once the link is recorded it answers 200 and sends nothing); safe to repeat |
 
-`PurchaseDto` is `{id, lead_id, state: pending|confirmed|failed, pricing_mode|null, list_price_paisa, amount_paisa|null, failure_code|null, purchased_at, confirmed_at|null, failed_at|null, buyer_membership_id, crm_lead_id|null, crm_linked_existing, lead: {masked_name, city, district, state, tier}|null, stalled}`. `lead` is null for a failed purchase (the lead is released). The web plan copies these names. `assign_to_membership_id` and `confirm_in_crm` are not in the request until Tasks 13 and 14 build them. `amount_paisa` is null until charged and 0 under a free allowance. `stalled` is derived on read (pending 5 minutes or more). A purchase the account **declined** ends `failed` with `failure_code` (for example `allowance_exhausted`): the refusal is final, and the slot returns to the lead. The company buys again with a new request.
+`PurchaseDto` is `{id, lead_id, state: pending|confirmed|failed, pricing_mode|null, list_price_paisa, amount_paisa|null, failure_code|null, purchased_at, confirmed_at|null, failed_at|null, buyer_membership_id, crm_lead_id|null, crm_linked_existing, lead: {masked_name, city, district, state, tier}|null, stalled}`. `lead` is null for a failed purchase (the lead is released). The web plan copies these names. `amount_paisa` is null until charged and 0 under a free allowance. `stalled` is derived on read (pending 5 minutes or more). A purchase the account **declined** ends `failed` with `failure_code` (for example `allowance_exhausted`): the refusal is final, and the slot returns to the lead. The company buys again with a new request.
 
 A pending purchase holds a slot and counts in the lead's purchase count and price; the buyer's own pending purchase keeps the lead visible to them. Statements and wallet summaries leave `declined` ledger entries out (Task 8).
 
@@ -1593,7 +1593,7 @@ A pending purchase holds a slot and counts in the lead's purchase count and pric
 | filters | repeated params, at most 25 values | `state, district, city, pincode_prefix (exactly 3 digits, as many as the card shows), business_type, medicine_system, order_value, buy_timeline, tier, product_ranges, dosage_forms` (any of); `has_drug_licence, has_gst, gst_verified, exclusive` (filter when `true`); `price_min, price_max` (paisa of the list price; **not** `price_max_paisa`); `verified_within_days` (7, 30, 90); `slots_min`; `q` (2 to 100 characters, words matched by prefix against city, district, state and product ranges only: it never matches a name, a mobile or a tax number). 400 `invalid_filter` otherwise. |
 | `GET /marketplace/leads/{leadId}` (new) | `marketplace.leads.browse` | The card plus `public_note`, `consent_recorded`, `verification_calls [{at, outcome}]` (no notes, no staff), `quote_breakdown {base_paisa, volume_discount_bps, list_price_paisa, pricing_mode, amount_paisa}`, `owned`, and `purchase` (the company's own, as the purchase GET answers it; `null` when not owned or the caller may not read it). 404 `lead_not_found` for an unlisted lead, or a sold-out one the company does not hold. |
 
-**Not there yet (do not build around them):** `in_crm` and the `hide_in_crm` filter arrive with Task 12 (an always-false answer would be wrong). The masked columns are written when a lead is published; there is no backfill (pre-launch).
+**Not there yet (do not build around them):** There is no `in_crm` flag and no `hide_in_crm` filter, by owner ruling (5bc): the marketplace never says what a company's CRM holds. The masked columns are written when a lead is published; there is no backfill (pre-launch).
 
 ### My purchases, the wallet and its statement (Task 8)
 
@@ -1678,14 +1678,12 @@ OpenAPI is the contract; this is what the web must do:
 - **Import kind.** `platform_contacts` joins `ImportKind`; the imports log (`GET /imports`) lists these uploads' chunks for a caller holding `platform.unverified_contacts.manage`.
 - **Event.** `platform.contact_upload_approved.v1` (outbox; the worker's trigger).
 
-## 5bc. "Already in your CRM": the marketplace knows the numbers a company holds (branch `feat/w2-marketplace-c`, 2026-12-18; marketplace wave 2, Task 12b)
+## 5bc. No hint before buying: a number the company already holds (branch `feat/w2-marketplace-c`, 2026-12-18; owner ruling on review I3, spec calls 14-15 amended)
 
 OpenAPI is the contract; this is what the web must do:
 
-- **`MarketplaceLeadDto.in_crm`** (browse items and `GET /marketplace/leads/{id}`): `true` when a lead of the caller's company CRM already holds the lead's number. It follows the CRM's own events (`crm.leads_registered.v1`, `crm.lead_phone_changed.v1`) through the worker, so a CRM lead typed in a moment ago may show a moment later. The number itself is never exposed, only the flag.
-- **`GET /marketplace/leads?hide_in_crm=true`** leaves those leads out of the list (a page-state key of the browse; absent or `false` lists them, flagged). Counts and cursors are those of the filtered list.
-- **`POST /marketplace/purchases` takes `confirm_in_crm`** (boolean, optional). A lead the company's CRM already holds is **409 `lead_in_crm`** without it, with nothing written and no slot taken: the web shows "Already in your CRM" and offers Buy anyway, which sends `confirm_in_crm: true`. The lead's own refusals come first (404 for an unlisted lead, 409 `lead_sold_out`, `already_owned`, `purchase_pending`); the account blocks (`allowance_exhausted` and the rest) are answered before it. Task 13p then links the bought purchase to the existing CRM lead (`crm_lead_id`, `crm_linked_existing`).
-- No new route and no new permission: `in_crm` is read with `marketplace.leads.browse`.
+- **There is no "already in your CRM" flag, no `hide_in_crm` filter and no `confirm_in_crm`.** Browse and a lead's own page answer the same fields for every buyer; nothing in them says what the caller's CRM holds, so the marketplace cannot be used to learn which numbers are active buyers. `MarketplaceLeadDto` has no `in_crm`; `hide_in_crm` is no filter (ignored like any unknown query key); `POST /marketplace/purchases` takes no `confirm_in_crm` and answers no `lead_in_crm`.
+- **Buying a lead whose number the company already holds succeeds like any other.** The CRM attaches the purchase to the lead already holding the number (it keeps its owner) and the purchase says so afterwards (`crm_lead_id`, `crm_linked_existing`, 5bd). Show nothing before the buy; show the link after.
 
 ## 5bd. A purchase links to its CRM lead (branch `feat/w2-marketplace-c`, 2026-12-18; marketplace wave 2, Task 13p)
 
@@ -1704,7 +1702,7 @@ OpenAPI is the contract; this is what the web must do:
 - **422 `assignee_not_eligible`**: the named member is unknown, has left, or is outside the caller's reach (one answer for all three, as `/assign`). Nothing is written and nothing is charged; the picker was stale, refresh it.
 - The check runs before the account is asked, in the same pre-check as the account refusals (`allowance_exhausted`, `daily_cap_reached`, ...). A malformed id is `400 invalid_body`.
 - **A colleague who leaves between checkout and settlement gets nothing**: the lead stays in the company's pool (unassigned). No error reaches the buyer; the lead appears in the CRM pool.
-- **A number the company already holds** (`confirm_in_crm`) attaches to the lead that holds it, and that lead **keeps its owner**: the named colleague is not applied.
+- **A number the company already holds** attaches to the lead that holds it, and that lead **keeps its owner**: the named colleague is not applied.
 - The colleague gets the CRM's usual "lead assigned" notice; the lead's assignment history shows the buyer as the assigner.
 - No new route, no new permission; two new error codes: `assign_not_allowed` (403) and `assignee_not_eligible` (422).
 

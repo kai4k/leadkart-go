@@ -255,11 +255,7 @@ func run(ctx context.Context, stdout *os.File) error {
 
 	// Every module is wired in its own wire_<module>.go over the same host dependencies; each hands back
 	// its typed handlers and its periodic jobs, and registers its river workers on the one set.
-	host := newHostDeps(pool, hybridCache, logger, time.Now)
-	if host.PhoneKeySecret, _, err = cfg.PseudonymSecret(); err != nil {
-		return fmt.Errorf("lead phone key secret: %w", err)
-	}
-	modules, inventoryRescanEnqueuer, err := wireModules(host, workers, cfg.JWT.SigningKey)
+	modules, inventoryRescanEnqueuer, err := wireModules(newHostDeps(pool, hybridCache, logger, time.Now), workers, cfg.JWT.SigningKey)
 	if err != nil {
 		return err
 	}

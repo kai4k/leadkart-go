@@ -5,9 +5,9 @@
 -- company and lead (the partial unique index uq_lp_lead_tenant_live); a failed one does not count.
 INSERT INTO platform.lead_purchases (
     id, lead_id, tenant_id, created_by_membership_id, purchased_at, requested_at, state,
-    list_price_paisa, assign_to_membership_id, confirm_in_crm
+    list_price_paisa, assign_to_membership_id
 ) VALUES (
-    $1, $2, $3, $4, $5, $5, $6, $7, $8, $9
+    $1, $2, $3, $4, $5, $5, $6, $7, $8
 );
 
 -- name: UpdateLeadPurchase :exec
@@ -22,7 +22,7 @@ WHERE id = $1;
 -- Every purchase row of a lead (any state), read inside the lead's locked tx so the aggregate decides the sale limit
 -- and one-purchase-per-company on what it holds.
 SELECT id, lead_id, tenant_id, created_by_membership_id, state, pricing_mode, list_price_paisa, amount_paisa,
-       failure_code, assign_to_membership_id, confirm_in_crm, purchased_at, requested_at, crm_lead_id, crm_linked_existing, confirmed_at, failed_at
+       failure_code, assign_to_membership_id, purchased_at, requested_at, crm_lead_id, crm_linked_existing, confirmed_at, failed_at
 FROM   platform.lead_purchases
 WHERE  lead_id = $1
 ORDER  BY purchased_at ASC, id ASC;

@@ -91,7 +91,7 @@ func newPlatformE2E(t *testing.T) platformE2E {
 	tx := pg.NewTransactor(pool)
 	contacts := platformadapters.NewUnverifiedContactRepository(pool, tx)
 	calls := platformadapters.NewVerificationCallRepository(pool, tx)
-	leads := e2eLeadRepository(pool, tx)
+	leads := platformadapters.NewPlatformLeadRepository(pool, tx)
 	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
 	tiers := platformadapters.NewLeadTierReader(pool)
 	reader := platformadapters.NewUnverifiedContactReader(pool, tx)
@@ -109,7 +109,7 @@ func newPlatformE2E(t *testing.T) platformE2E {
 			RejectUnverifiedContact: platformcommand.NewRejectUnverifiedContactHandler(contacts, now),
 			EditUnverifiedContact:   platformcommand.NewEditUnverifiedContactHandler(tx, contacts, platformadapters.NewMobileRegistry(pool), now),
 			SetDoNotContact:         platformcommand.NewSetDoNotContactHandler(tx, contacts, platformadapters.NewDoNotContactRepository(pool, tx), now),
-			RequestPurchase:         platformcommand.NewRequestPurchaseHandler(leads, platformadapters.NewTenantLeadPhones(pool, tx, e2ePhoneKeyer), now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
+			RequestPurchase:         platformcommand.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 			RetryPurchase:           platformcommand.NewRetryPurchaseHandler(tx, leads, outboxEnq, now),
 			ChargeAccount:           platformcommand.NewChargeAccountHandler(tx, accounts, outboxEnq, now),
 			ConfirmPurchase:         platformcommand.NewConfirmPurchaseHandler(tx, leads, outboxEnq, now),

@@ -21,6 +21,18 @@ ALTER TABLE platform.unverified_contacts
 
 -- +goose Down
 -- +goose StatementBegin
+-- A rollback never destroys what staff recorded (ADR 0071): it refuses while a call holds a consent answer or a rejected contact
+-- holds its reason code.
+DO $guard$
+BEGIN
+    PERFORM set_config('app.is_platform', 'true', true);
+    IF EXISTS (SELECT 1 FROM platform.verification_calls WHERE consent_given IS NOT NULL)
+       OR EXISTS (SELECT 1 FROM platform.unverified_contacts WHERE rejection_reason_code <> '') THEN
+        RAISE EXCEPTION 'migration 20261229010003 down: consent answers or rejection reasons exist (roll forward instead)';
+    END IF;
+    PERFORM set_config('app.is_platform', '', true);
+END
+$guard$;
 
 ALTER TABLE platform.unverified_contacts DROP COLUMN IF EXISTS rejection_reason_code;
 ALTER TABLE platform.verification_calls DROP COLUMN IF EXISTS consent_given;

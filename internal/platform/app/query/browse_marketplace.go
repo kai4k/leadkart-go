@@ -25,7 +25,7 @@ type MarketplaceFilter struct {
 	States, Districts, Cities, PincodePrefixes                       []string
 	BusinessTypes, MedicineSystems, OrderValues, BuyTimelines, Tiers []string
 	ProductRanges, DosageForms                                       []string
-	HasDrugLicence, HasGst, GstVerified, Exclusive, HideInCrm        *bool
+	HasDrugLicence, HasGst, GstVerified, Exclusive                   *bool
 	PriceMinPaisa, PriceMaxPaisa                                     *int64
 	VerifiedWithinDays                                               *int
 	VerifiedSince                                                    *time.Time // set from VerifiedWithinDays by the handler
@@ -59,8 +59,6 @@ type MarketplaceLead struct {
 	OrderValueRank int
 	LastVerifiedAt time.Time
 	VerifiedVia    string
-	// InCrm: a lead of the company's CRM already holds this lead's number; set by the reader from the platform's projection of the CRM's events.
-	InCrm bool
 }
 
 // SlotsLeft is how many more companies may buy it.

@@ -43,6 +43,16 @@ COMMENT ON TABLE crm.lead_purchase_links IS
 
 -- +goose Down
 -- +goose StatementBegin
+-- A rollback never destroys business records (ADR 0071): it refuses while a purchase link exists.
+DO $guard$
+BEGIN
+    PERFORM set_config('app.is_platform', 'true', true);
+    IF EXISTS (SELECT 1 FROM crm.lead_purchase_links) THEN
+        RAISE EXCEPTION 'migration 20261229010001 down: lead purchase links exist (roll forward instead)';
+    END IF;
+    PERFORM set_config('app.is_platform', '', true);
+END
+$guard$;
 
 DROP TABLE IF EXISTS crm.lead_purchase_links;
 

@@ -4557,7 +4557,7 @@ paths:
         `verified_within_days` is 7, 30 or 90, `slots_min` a whole number. `q` (2 to 100 characters) is a search of words, each
         matched by prefix against the words of the lead's city, district, state and product ranges, all of which the card shows
         (a hyphen or any other mark separates words: "Navi Mumbai" is found by `mumbai`, "Anti-Diabetic" by `diabetic`): it never
-        matches a name, a mobile or a tax number. The `in_crm` flag is not here yet. An operator's `X-Tenant-Id` reads the scoped
+        matches a name, a mobile or a tax number. An operator's `X-Tenant-Id` reads the scoped
         company's view.
       parameters:
         - $ref: '#/components/parameters/XTenantId'
@@ -4584,7 +4584,6 @@ paths:
         - { name: has_gst,          in: query, required: false, schema: { type: boolean } }
         - { name: gst_verified,     in: query, required: false, schema: { type: boolean } }
         - { name: exclusive,        in: query, required: false, schema: { type: boolean } }
-        - { name: hide_in_crm,      in: query, required: false, schema: { type: boolean }, description: "true leaves out the leads whose number a lead of the company's own CRM already holds (an absent or false value lists them, flagged `in_crm`)." }
         - { name: price_min,        in: query, required: false, schema: { type: integer, format: int64, minimum: 0 }, description: 'Paisa' }
         - { name: price_max,        in: query, required: false, schema: { type: integer, format: int64, minimum: 0 }, description: 'Paisa' }
         - { name: verified_within_days, in: query, required: false, schema: { type: integer, enum: [7, 30, 90] } }
@@ -4680,12 +4679,12 @@ paths:
         transfers the lead to the company's CRM (LeadPurchasedV1). A decline is final: the account's refusal
         stands even if staff raise the allowance later. `201` answers the purchase as the GET does when the
         caller may read it, else `{id}` only. An early refusal (allowance, daily cap, ended entitlement, paid
-        mode, already bought, sold out, a number the company's CRM already holds without `confirm_in_crm`) answers 409 and writes nothing. The price is computed server-side.
+        mode, already bought, sold out) answers 409 and writes nothing. The price is computed server-side.
         `assign_to_membership_id` hands the bought lead to a colleague in the CRM: anyone but the caller needs `crm.leads.assign` (403 `assign_not_allowed`) and
         must be a member the caller may assign to, by the CRM's own rule (the caller's team inside a restricted scope, any member who has not left
         for the whole company; 422 `assignee_not_eligible`, one answer for unknown, left and out of reach). Both are refused before any charge.
-        A colleague who has left by the time the purchase settles gets nothing: the lead stays in the company's pool. A number the company already
-        holds attaches to the lead holding it and that lead keeps its owner.
+        A colleague who has left by the time the purchase settles gets nothing: the lead stays in the company's pool. The answer never depends on
+        what the company's CRM holds: a number the company already has attaches to the lead holding it, and that lead keeps its owner.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
       requestBody:
@@ -4708,7 +4707,7 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "Lead sold out, already bought or a purchase of it is pending, or the company may not buy now (error: lead_sold_out, already_owned, purchase_pending, allowance_exhausted, daily_cap_reached, entitlement_ended, paid_mode_unavailable, lead_in_crm)"
+          description: "Lead sold out, already bought or a purchase of it is pending, or the company may not buy now (error: lead_sold_out, already_owned, purchase_pending, allowance_exhausted, daily_cap_reached, entitlement_ended, paid_mode_unavailable)"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -16793,7 +16792,7 @@ components:
 
     MarketplaceLeadDto:
       type: object
-      description: A lead as a company that has not bought it sees it. No email, mobile, GSTIN, PAN, street or full pincode. `in_crm` is true when a lead of the company's own CRM already holds this lead's number (the platform's projection of the CRM's events, so it may trail a new CRM lead by a moment).
+      description: A lead as a company that has not bought it sees it. No email, mobile, GSTIN, PAN, street or full pincode.
       required:
         - id
         - masked_name
@@ -16816,7 +16815,6 @@ components:
         - exclusive
         - last_verified_at
         - verified_via
-        - in_crm
       properties:
         id:               { type: string, format: uuid }
         masked_name:      { type: string }
@@ -16841,7 +16839,6 @@ components:
         exclusive:        { type: boolean }
         last_verified_at: { type: string, format: date-time }
         verified_via:     { type: string }
-        in_crm:           { type: boolean }
 
     BrowseMarketplaceResponse:
       type: object
@@ -16895,7 +16892,6 @@ components:
       required: [lead_id]
       properties:
         lead_id:                  { type: string, format: uuid, description: The lead to buy. The price is computed server-side. }
-        confirm_in_crm:           { type: boolean, description: "Send true to buy a lead whose number a lead of the company's CRM already holds (`in_crm`); without it that request is 409 `lead_in_crm` and writes nothing. When bought, CRM attaches the purchase to the oldest lead holding the number." }
         assign_to_membership_id:  { type: string, format: uuid, description: "The colleague who receives the bought lead in the CRM (omit to leave it in the company's pool). Anyone but the caller needs `crm.leads.assign`; the member must be one the caller may assign to. Rides the purchase to the CRM." }
 
     PurchaseLeadDto:

@@ -28,9 +28,7 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 	contacts := platformadapters.NewUnverifiedContactRepository(pool, tx)
 	mobiles := platformadapters.NewMobileRegistry(pool)
 	calls := platformadapters.NewVerificationCallRepository(pool, tx)
-	phoneKeyer := platformadapters.NewPhoneKeyer(deps.PhoneKeySecret)
-	leads := platformadapters.NewPlatformLeadRepository(pool, tx, platformadapters.WithPhoneKeyer(phoneKeyer))
-	crmPhones := platformadapters.NewTenantLeadPhones(pool, tx, phoneKeyer)
+	leads := platformadapters.NewPlatformLeadRepository(pool, tx, platformadapters.WithPhoneKeyer(platformadapters.NewPhoneKeyer(deps.PhoneKeySecret)))
 	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
 	tiers := platformadapters.NewLeadTierReader(pool)
 	accountReader := platformadapters.NewLeadAccountReader(pool, tx)
@@ -61,7 +59,7 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 			RejectUnverifiedContact: platformcommand.NewRejectUnverifiedContactHandler(contacts, now),
 			EditUnverifiedContact:   platformcommand.NewEditUnverifiedContactHandler(tx, contacts, mobiles, now),
 			SetDoNotContact:         platformcommand.NewSetDoNotContactHandler(tx, contacts, platformadapters.NewDoNotContactRepository(pool, tx), now),
-			RequestPurchase:         platformcommand.NewRequestPurchaseHandler(leads, crmPhones, now, newPurchaseID),
+			RequestPurchase:         platformcommand.NewRequestPurchaseHandler(leads, now, newPurchaseID),
 			RetryPurchase:           platformcommand.NewRetryPurchaseHandler(tx, leads, outboxEnq, now),
 			ChargeAccount:           platformcommand.NewChargeAccountHandler(tx, accounts, outboxEnq, now),
 			ConfirmPurchase:         platformcommand.NewConfirmPurchaseHandler(tx, leads, outboxEnq, now),

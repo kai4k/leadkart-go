@@ -110,9 +110,9 @@ const insertLeadPurchase = `-- name: InsertLeadPurchase :exec
 
 INSERT INTO platform.lead_purchases (
     id, lead_id, tenant_id, created_by_membership_id, purchased_at, requested_at, state,
-    list_price_paisa, assign_to_membership_id, confirm_in_crm
+    list_price_paisa, assign_to_membership_id
 ) VALUES (
-    $1, $2, $3, $4, $5, $5, $6, $7, $8, $9
+    $1, $2, $3, $4, $5, $5, $6, $7, $8
 )
 `
 
@@ -125,7 +125,6 @@ type InsertLeadPurchaseParams struct {
 	State                 string
 	ListPricePaisa        int64
 	AssignToMembershipID  pgtype.UUID
-	ConfirmInCrm          bool
 }
 
 // Platform module — marketplace purchase + tier queries. Per ADR 0065 and the purchase saga (ADR 0086).
@@ -141,14 +140,13 @@ func (q *Queries) InsertLeadPurchase(ctx context.Context, arg InsertLeadPurchase
 		arg.State,
 		arg.ListPricePaisa,
 		arg.AssignToMembershipID,
-		arg.ConfirmInCrm,
 	)
 	return err
 }
 
 const listLeadPurchases = `-- name: ListLeadPurchases :many
 SELECT id, lead_id, tenant_id, created_by_membership_id, state, pricing_mode, list_price_paisa, amount_paisa,
-       failure_code, assign_to_membership_id, confirm_in_crm, purchased_at, requested_at, crm_lead_id, crm_linked_existing, confirmed_at, failed_at
+       failure_code, assign_to_membership_id, purchased_at, requested_at, crm_lead_id, crm_linked_existing, confirmed_at, failed_at
 FROM   platform.lead_purchases
 WHERE  lead_id = $1
 ORDER  BY purchased_at ASC, id ASC
@@ -165,7 +163,6 @@ type ListLeadPurchasesRow struct {
 	AmountPaisa           *int64
 	FailureCode           string
 	AssignToMembershipID  pgtype.UUID
-	ConfirmInCrm          bool
 	PurchasedAt           pgtype.Timestamptz
 	RequestedAt           pgtype.Timestamptz
 	CrmLeadID             pgtype.UUID
@@ -196,7 +193,6 @@ func (q *Queries) ListLeadPurchases(ctx context.Context, leadID pgtype.UUID) ([]
 			&i.AmountPaisa,
 			&i.FailureCode,
 			&i.AssignToMembershipID,
-			&i.ConfirmInCrm,
 			&i.PurchasedAt,
 			&i.RequestedAt,
 			&i.CrmLeadID,

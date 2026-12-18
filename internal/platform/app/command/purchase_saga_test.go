@@ -3,7 +3,6 @@ package command_test
 import (
 	"context"
 	"errors"
-	"github.com/stretchr/testify/require"
 	"testing"
 	"time"
 
@@ -21,7 +20,6 @@ type sagaFixture struct {
 	leads    *platformtest.FakePlatformLeadRepository
 	accounts *platformtest.FakeLeadAccountRepository
 	outbox   *platformtest.FakeOutbox
-	holds    *platformtest.FakeTenantLeadPhones
 	request  command.RequestPurchaseHandler
 	charge   command.ChargeAccountHandler
 	retry    command.RetryPurchaseHandler
@@ -34,11 +32,10 @@ func newSaga(t *testing.T) sagaFixture {
 	leads := platformtest.NewFakePlatformLeadRepository()
 	accounts := platformtest.NewFakeLeadAccountRepository()
 	outbox := platformtest.NewFakeOutbox()
-	holds := platformtest.NewFakeTenantLeadPhones()
 	uow := platformtest.NewFakeUnitOfWork(accounts, leads, outbox)
 	return sagaFixture{
-		leads: leads, accounts: accounts, outbox: outbox, holds: holds,
-		request: command.NewRequestPurchaseHandler(leads, holds, nowFunc, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
+		leads: leads, accounts: accounts, outbox: outbox,
+		request: command.NewRequestPurchaseHandler(leads, nowFunc, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 		charge:  command.NewChargeAccountHandler(uow, accounts, outbox, nowFunc),
 		retry:   command.NewRetryPurchaseHandler(uow, leads, outbox, nowFunc),
 		confirm: command.NewConfirmPurchaseHandler(uow, leads, outbox, nowFunc),
@@ -412,107 +409,4 @@ func (s spyAccounts) UpdateByID(ctx context.Context, id leadaccount.TenantID, fn
 		defer func() { *s.inside = false }()
 		return fn(a)
 	})
-}
-
-// A lead whose number the company's CRM already holds is refused until the buyer confirms; the refusal takes no slot.
-func TestRequestPurchase_InCrmNeedsConfirmation(t *testing.T) {
-	t.Parallel()
-	f := newSaga(t)
-	leadID := seedAvailableLead(t, f.leads)
-	tenant := platformlead.TenantID(ids.NewV7().String())
-	f.holds.Hold(tenant, leadID)
-	cmd := command.RequestPurchaseCommand{PlatformLeadID: leadID, TenantID: tenant, MembershipID: buyer()}
-
-	_, err := f.request.Handle(t.Context(), cmd)
-	require.ErrorIs(t, err, command.ErrLeadInCrm)
-	l, _ := f.leads.GetByID(t.Context(), leadID)
-	require.Zero(t, l.PurchaseCount(), "the refusal must not take a slot")
-
-	cmd.ConfirmInCrm = true
-	out, err := f.request.Handle(t.Context(), cmd)
-	require.NoError(t, err)
-	l, _ = f.leads.GetByID(t.Context(), leadID)
-	_, ok := l.Purchase(out.PurchaseID)
-	require.True(t, ok)
-	require.Equal(t, 1, l.PurchaseCount())
-}
-
-// The lead's own refusals come first: an unlisted lead is not found whether or not the company holds its number, and a company
-// that holds another number is not asked to confirm.
-func TestRequestPurchase_InCrmRefusalComesAfterTheLeadsOwn(t *testing.T) {
-	t.Parallel()
-	f := newSaga(t)
-	tenant := platformlead.TenantID(ids.NewV7().String())
-	soldOut := seedLeadWithSaleLimit(t, f.leads, 1)
-	_, err := f.request.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: soldOut, TenantID: platformlead.TenantID(ids.NewV7().String()), MembershipID: buyer()})
-	require.NoError(t, err)
-	f.holds.Hold(tenant, soldOut)
-	_, err = f.request.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: soldOut, TenantID: tenant, MembershipID: buyer()})
-	require.ErrorIs(t, err, platformlead.ErrSoldOut)
-
-	free := seedAvailableLead(t, f.leads)
-	_, err = f.request.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: free, TenantID: tenant, MembershipID: buyer()})
-	require.NoError(t, err, "a number the company does not hold needs no confirmation")
-}
-
-// A projection that cannot answer fails the request: the buyer is not let through unasked.
-func TestRequestPurchase_AProjectionFailureFailsTheRequest(t *testing.T) {
-	t.Parallel()
-	f := newSaga(t)
-	leadID := seedAvailableLead(t, f.leads)
-	f.holds.Err = errors.New("projection unavailable")
-	_, err := f.request.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: leadID, TenantID: platformlead.TenantID(ids.NewV7().String()), MembershipID: buyer()})
-	require.Error(t, err)
-	l, _ := f.leads.GetByID(t.Context(), leadID)
-	require.Zero(t, l.PurchaseCount())
-}
-
-// The member the buyer names rides the purchase: the request event, the stored purchase and the purchased event all carry
-// it, so the CRM can hand the bought lead over without asking the buyer again.
-func TestRequestPurchase_TheAssigneeRidesThePurchase(t *testing.T) {
-	t.Parallel()
-	f := newSaga(t)
-	leadID := seedAvailableLead(t, f.leads)
-	tenant := platformlead.TenantID(ids.NewV7().String())
-	rep := buyer()
-	out, err := f.request.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: leadID, TenantID: tenant, MembershipID: buyer(), AssignToMembershipID: rep})
-	require.NoError(t, err)
-
-	l, _ := f.leads.GetByID(t.Context(), leadID)
-	p, ok := l.Purchase(out.PurchaseID)
-	require.True(t, ok)
-	require.Equal(t, rep, p.AssignToMembershipID())
-
-	require.NoError(t, f.confirm.Handle(t.Context(), command.ConfirmPurchaseCommand{PlatformLeadID: leadID, PurchaseID: out.PurchaseID, PricingMode: "complimentary"}))
-	got := eventsOf[integrationevents.LeadPurchasedV1](f)
-	require.Len(t, got, 1)
-	require.Equal(t, rep.String(), got[0].AssignToMembershipID)
-}
-
-// A purchase with no assignee carries none: the lead lands in the company's pool as before.
-func TestRequestPurchase_NoAssigneeCarriesNone(t *testing.T) {
-	t.Parallel()
-	f := newSaga(t)
-	leadID := seedAvailableLead(t, f.leads)
-	out, err := f.request.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: leadID, TenantID: platformlead.TenantID(ids.NewV7().String()), MembershipID: buyer()})
-	require.NoError(t, err)
-	require.NoError(t, f.confirm.Handle(t.Context(), command.ConfirmPurchaseCommand{PlatformLeadID: leadID, PurchaseID: out.PurchaseID, PricingMode: "complimentary"}))
-	got := eventsOf[integrationevents.LeadPurchasedV1](f)
-	require.Len(t, got, 1)
-	require.Empty(t, got[0].AssignToMembershipID)
-}
-
-// The buyer's acknowledgement that they bought a number their CRM already holds is kept on the (final) purchase.
-func TestRequestPurchase_KeepsTheInCrmConfirmation(t *testing.T) {
-	t.Parallel()
-	f := newSaga(t)
-	leadID := seedAvailableLead(t, f.leads)
-	tenant := platformlead.TenantID(ids.NewV7().String())
-	f.holds.Hold(tenant, leadID)
-	out, err := f.request.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: leadID, TenantID: tenant, MembershipID: buyer(), ConfirmInCrm: true})
-	require.NoError(t, err)
-	l, _ := f.leads.GetByID(t.Context(), leadID)
-	p, ok := l.Purchase(out.PurchaseID)
-	require.True(t, ok)
-	require.True(t, p.ConfirmedInCrm())
 }

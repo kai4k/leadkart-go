@@ -616,18 +616,3 @@ const (
 	devMfaKeyIDPrefix = "dev"
 	devMfaKey         = "J5x3P84gatK44lroUXdtDSISnPsPW360j3yz/TXO2wE="
 )
-
-// PseudonymSecret is the server secret the keyed stand-ins derive from (the email stand-ins of ADR 0068 D12, the
-// lead phone keys of the marketplace): LEADKART_IDENTITY__LOCKOUT_KEY; outside production an unset key falls back
-// to the JWT signing key (fromSigningKey reports it; production requires the dedicated key). The API and the
-// worker derive from the same secret, so a key either writes is the key the other matches.
-func (c AppConfig) PseudonymSecret() (secret []byte, fromSigningKey bool, err error) {
-	key, err := c.Identity.LockoutKeyBytes()
-	if err != nil {
-		return nil, false, err
-	}
-	if key != nil {
-		return key, false, nil
-	}
-	return []byte(c.JWT.SigningKey), true, nil
-}

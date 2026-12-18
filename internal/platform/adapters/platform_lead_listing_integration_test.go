@@ -243,7 +243,7 @@ func requireCountIsNonFailedRows(t *testing.T, after string) {
 
 // The member a buyer named and the buyer's confirmation survive the round trip: the confirm step reloads the purchase from the row and
 // the purchased event carries what the row held.
-func TestPlatformLeadRepository_PurchaseKeepsItsAssigneeAndConfirmation(t *testing.T) {
+func TestPlatformLeadRepository_PurchaseKeepsItsAssignee(t *testing.T) {
 	// arch-test:no-parallel — uses TruncateAll
 	f := newLeadFixture(t)
 	tenant := platformlead.TenantID(ids.NewV7().String())
@@ -251,13 +251,12 @@ func TestPlatformLeadRepository_PurchaseKeepsItsAssigneeAndConfirmation(t *testi
 	rep := unverifiedcontact.MembershipID(ids.NewV7().String())
 	pid := platformlead.PurchaseID(ids.NewV7().String())
 	require.NoError(t, f.update(func(l *platformlead.PlatformLead) error {
-		return l.RequestPurchase(pid, tenant, member, nowUTC(), platformlead.AssignTo(rep), platformlead.ConfirmedInCrm())
+		return l.RequestPurchase(pid, tenant, member, nowUTC(), platformlead.AssignTo(rep))
 	}))
 	require.NoError(t, f.update(func(l *platformlead.PlatformLead) error {
 		p, ok := l.Purchase(pid)
 		require.True(t, ok)
 		require.Equal(t, rep, p.AssignToMembershipID())
-		require.True(t, p.ConfirmedInCrm())
 		return nil
 	}))
 	// a purchase that named nobody reads back as none
@@ -268,7 +267,6 @@ func TestPlatformLeadRepository_PurchaseKeepsItsAssigneeAndConfirmation(t *testi
 	require.NoError(t, f.update(func(l *platformlead.PlatformLead) error {
 		p, _ := l.Purchase(other)
 		require.Empty(t, p.AssignToMembershipID())
-		require.False(t, p.ConfirmedInCrm())
 		return nil
 	}))
 }

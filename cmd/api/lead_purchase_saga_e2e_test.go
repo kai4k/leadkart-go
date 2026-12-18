@@ -93,7 +93,7 @@ func startLeadPurchaseSteps(t *testing.T, pool *pgxpool.Pool, steps ...string) {
 	tx := s.tx
 
 	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
-	leads := e2eLeadRepository(pool, tx)
+	leads := platformadapters.NewPlatformLeadRepository(pool, tx)
 	outbox := platformadapters.NewOutboxEnqueuer()
 	saga := platformsubscribers.NewPurchaseSagaSubscriber(
 		platformcommand.NewChargeAccountHandler(tx, accounts, outbox, time.Now),
@@ -103,12 +103,10 @@ func startLeadPurchaseSteps(t *testing.T, pool *pgxpool.Pool, steps ...string) {
 	ingest := crmsubscribers.NewPurchasedLeadIngestor(crmcommand.NewIngestPurchasedLeadHandler(crmLeads, crmLeads, crmadapters.NewAssignmentHistoryRepository(pool, tx), tx, newProductionHierarchyReader(tx), time.Now,
 		func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }, func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }))
 	linkPurchase := platformcommand.NewLinkPurchaseToCrmHandler(leads, leads)
-	projectPhones := platformcommand.NewProjectLeadPhonesHandler(platformadapters.NewTenantLeadPhones(pool, tx, e2ePhoneKeyer), time.Now)
 	createNotice := notificationscommand.NewCreateNotificationHandler(notificationsadapters.NewNotificationRepository(pool, tx), time.Now,
 		func() notification.ID { return notification.ID(ids.NewV7().String()) })
 	var handlers []cqrs.EventHandler
 	all := slices.Concat(platformsubscribers.Handlers(nil, nil, saga, platformsubscribers.NewUnlistLeadOnDoNotContact(platformcommand.NewFollowDoNotContactHandler(leads, leads, time.Now))), crmsubscribers.Handlers(ingest, nil, nil),
-		platformsubscribers.CrmPhoneHandlers(platformsubscribers.NewProjectCrmLeadPhones(projectPhones), platformsubscribers.NewProjectCrmLeadPhoneChange(projectPhones)),
 		platformsubscribers.CrmPurchaseLinkHandlers(platformsubscribers.NewLinkPurchaseOnCrmLeadRegistered(linkPurchase), platformsubscribers.NewLinkPurchaseOnCrmPurchaseAttached(linkPurchase)),
 		notificationssubscribers.Handlers(notificationssubscribers.NewLeadAssignedSubscriber(createNotice, silentLogger()), nil, nil, nil, nil, nil, nil, nil, nil))
 	for _, h := range all {
@@ -272,7 +270,7 @@ func TestE2E_Marketplace_UnlistedIs404SoldOutIs409(t *testing.T) {
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
 	tx := pg.NewTransactor(f.Pool)
-	leads := e2eLeadRepository(f.Pool, tx)
+	leads := platformadapters.NewPlatformLeadRepository(f.Pool, tx)
 	now := time.Now().UTC() // arch-test:wall-clock — integration fixture; no assertion pins it
 
 	unlisted := f.verifiedLead(t, op, "Unlisted Pharmacy")
@@ -593,7 +591,7 @@ func (f platformE2E) startPublishStep(t *testing.T) {
 	}
 	tx := pg.NewTransactor(f.Pool)
 	contacts := platformadapters.NewUnverifiedContactRepository(f.Pool, tx)
-	leads := e2eLeadRepository(f.Pool, tx)
+	leads := platformadapters.NewPlatformLeadRepository(f.Pool, tx)
 	publish := platformsubscribers.NewPublishLeadOnContactVerified(platformcommand.NewPublishLeadHandler(tx, contacts, platformadapters.NewMobileRegistry(f.Pool), leads, platformadapters.NewOutboxEnqueuer(), time.Now))
 	s := leadPurchaseStack(t, f.Pool)
 	verifyUpload := platformsubscribers.NewVerifyUploadContacts(platformcommand.NewVerifyUploadContactsHandler(
@@ -630,13 +628,4 @@ func (f platformE2E) awaitLead(t *testing.T, opToken, contactID string) string {
 		}
 		time.Sleep(100 * time.Millisecond) // arch-test:wait-justified — polls the worker step that publishes the lead; nothing in the API signals it
 	}
-}
-
-// e2ePhoneKeyer keys the leads' phone stand-ins the way production does (cmd/api and cmd/worker share one secret): the lead the
-// worker publishes and the number the CRM projection records must meet in one key.
-var e2ePhoneKeyer = platformadapters.NewPhoneKeyer([]byte("e2e-secret-for-the-lead-phone-keys!"))
-
-// e2eLeadRepository is the marketplace lead repository as cmd/api wires it: with the phone keyer.
-func e2eLeadRepository(pool *pgxpool.Pool, tx *pg.Transactor) *platformadapters.PlatformLeadRepository {
-	return platformadapters.NewPlatformLeadRepository(pool, tx, platformadapters.WithPhoneKeyer(e2ePhoneKeyer))
 }

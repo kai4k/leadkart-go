@@ -191,8 +191,6 @@ type ListContactCallsResponse struct {
 // The price is the lead's (ADR 0065 dynamic pricing); the client proposes no amount.
 type RequestPurchaseBody struct {
 	LeadID string `json:"lead_id"`
-	// ConfirmInCrm says the buyer knows a lead of the company already holds this number and buys it anyway.
-	ConfirmInCrm bool `json:"confirm_in_crm,omitzero"`
 	// AssignToMembershipID is the member who receives the lead in the CRM once it is bought; empty leaves it in the company's pool.
 	// Naming anyone but the buyer needs crm.leads.assign, and the member must be one the buyer may assign to.
 	AssignToMembershipID string `json:"assign_to_membership_id,omitzero"`
@@ -295,8 +293,7 @@ type QuoteDto struct {
 
 // MarketplaceLeadDto is a lead as a company that has not bought it sees it (GET /marketplace/leads): the name and the
 // pincode masked, the place, the facts staff verified, what it would cost and how many companies hold it. No email,
-// mobile, GSTIN, PAN, street or full pincode is in it, and none is read to build it. `in_crm` is not here yet: it follows
-// when the CRM reports the numbers a company holds (Task 12).
+// mobile, GSTIN, PAN, street or full pincode is in it, and none is read to build it. Nothing in it depends on the buyer's CRM.
 type MarketplaceLeadDto struct {
 	ID             string    `json:"id"`
 	MaskedName     string    `json:"masked_name"`
@@ -321,7 +318,6 @@ type MarketplaceLeadDto struct {
 	Exclusive      bool      `json:"exclusive"`
 	LastVerifiedAt time.Time `json:"last_verified_at"`
 	VerifiedVia    string    `json:"verified_via"`
-	InCrm          bool      `json:"in_crm"`
 }
 
 // BrowseMarketplaceResponse is a page of the leads a company may still buy. account_block is why the company's account
