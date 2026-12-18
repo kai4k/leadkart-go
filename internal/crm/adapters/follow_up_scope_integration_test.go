@@ -73,8 +73,8 @@ func TestFollowUps_SeveralWalksAreOneBatchOrTheCompanyWalk(t *testing.T) {
 		batched      int // the statements of the batch (0 = none sent)
 		walks        int // the company's walk
 	}{
-		{"no residual, 200 x 51 = 10,200: one batch of 200 walks", adapters.FollowUpMaxArms, 50, nil, adapters.FollowUpMaxArms, 0},
-		{"no residual, 201 owners: the company's walk", adapters.FollowUpMaxArms + 1, 50, nil, 0, 1},
+		{"no residual, 200 x 51 = 10,200: one batch of 200 walks", pagination.WalkMaxArms, 50, nil, pagination.WalkMaxArms, 0},
+		{"no residual, 201 owners: the company's walk", pagination.WalkMaxArms + 1, 50, nil, 0, 1},
 		{"no residual, 50 x 201 = 10,050: one batch of 50 walks", 50, 200, nil, 50, 0},
 		{"no residual, 51 x 201 = 10,251: the company's walk", 51, 200, nil, 0, 1},
 		{"a type, 19 owners at a page of 50: one batch of 19 walks", 19, 50, []string{"manual"}, 19, 0},

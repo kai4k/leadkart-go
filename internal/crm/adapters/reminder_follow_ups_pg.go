@@ -29,20 +29,6 @@ var _ query.FollowUpLister = (*ReminderRepository)(nil)
 // one unit over all the leads, a residual of the company's walk, never multiplied by the leads.
 const MaxLeadSeeks = 20
 
-const (
-	// FollowUpMaxArms is the most walks one follow-ups read makes at all (a team's members, the pool, a member's two "mine" arms, the searched leads): past it
-	// the read is the company's walk with the owners, the scope and the leads as residuals.
-	FollowUpMaxArms = 200
-	// FollowUpMergeEntries is the most index entries a read of several walks with NO residual may read: arms x the rows asked for (200 x 51, a page of 50 and
-	// its look-ahead row). Each such walk stops at its page, so the page is exact and the entries read are at most arms x page, in one round trip; a larger
-	// page, or more arms, is the company's walk.
-	FollowUpMergeEntries = FollowUpMaxArms * 51
-)
-
-// followUpBatchMax is the most walks a read that judges anything by a residual may make: each is an equal share of the scan budget, at least the page and
-// its look-ahead row (limit), so the share is never starved and the whole read stays within the budget.
-func followUpBatchMax(limit int) int { return pagination.ScanBudget / (limit + 1) }
-
 // unitKind is which seek a unit of the read is: every pending reminder of the company (no owner named, no scope), the
 // reminders one member is assigned (a named owner), the reminders whose lead one member owns, or those whose lead
 // nobody owns.
@@ -150,7 +136,7 @@ type walkPlan struct {
 // (a search that found leads) is its own range of the lead index; a named owner, one assignee's index; "mine" the two (assigned to the member,
 // held for them), once whatever the scope names (the scope is a residual of those); a scope without "mine", one lead owner's index per member and
 // the pool's; else the company's. More than [MaxLeadSeeks] searched leads are one company walk with the leads a residual (short pages are the answer to a
-// filter too wide for an index of its own; see [followUpUnits]). How many walks one read may make is [followUpPathOf]'s to say, not this function's.
+// filter too wide for an index of its own; see [followUpUnits]). How many walks one read may make is [pagination.PathOfWalks]'s to say, not this function's.
 func walkPlans(units []followUpUnit, mine pgtype.UUID) []walkPlan {
 	var plans []walkPlan
 	add := func(p walkPlan) {
@@ -176,34 +162,6 @@ func walkPlans(units []followUpUnit, mine pgtype.UUID) []walkPlan {
 		}
 	}
 	return plans
-}
-
-// followUpPath is how a read's walks are run.
-type followUpPath int
-
-const (
-	followUpOneWalk  followUpPath = iota // one walk: the whole budget
-	followUpExact                        // several walks with no residual, in one batch: each stops at its page, so the page is exact
-	followUpBudgeted                     // several walks that judge a residual, in one batch: an equal share of the budget each
-	followUpCompany                      // the company's walk, the arms its residuals
-)
-
-// followUpPathOf picks how the plans of a read are run when limit rows (a page and its look-ahead row) are asked for, mirroring the receipts' scope
-// (orders/adapters/receipt_scope_pg.go): one walk; several with no residual and k x limit within [FollowUpMergeEntries]; several with a residual and at
-// most [followUpBatchMax]; else the company's walk. A read never reads more than the scan budget (and one look-ahead step) for its walks.
-func followUpPathOf(plans []walkPlan, a followUpWalkArgs, limit int) followUpPath {
-	k := len(plans)
-	switch {
-	case k <= 1:
-		return followUpOneWalk
-	case k > FollowUpMaxArms:
-		return followUpCompany
-	case !slices.ContainsFunc(plans, a.hasResidual) && k*limit <= FollowUpMergeEntries:
-		return followUpExact
-	case k <= followUpBatchMax(limit):
-		return followUpBudgeted
-	}
-	return followUpCompany
 }
 
 // planFollowUp is the walks of a read (none for a scope of nobody) and the arguments they share.
@@ -285,7 +243,7 @@ func (a followUpWalkArgs) hasResidual(p walkPlan) bool {
 
 // ListFollowUps satisfies [query.FollowUpLister]: the pending reminders in due order, either way, as walks under the list scan budget
 // ([pagination.ScanBudget]; ADR 0089, PROGRAM.md LIST SCAN BUDGET). Each plan (see [walkPlans]) is a walk of the index that serves its
-// axis, run as [followUpPathOf] says (one, a batch with an equal share of the budget each, or the company's walk); the walks are merged by [pagination.MergeWalks], so the page is
+// axis, run as [pagination.PathOfWalks] says (one, a batch with an equal share of the budget each, or the company's walk); the walks are merged by [pagination.MergeWalks], so the page is
 // complete up to the earliest key a walk stopped at. The caller's lead scope is a residual of every walk on the lead owner projected onto the reminder
 // (which lags), and the page's leads are judged again on the leads themselves, by primary key: who may see a row never rests on the projection. A read
 // that spent its budget before the page filled, or whose page that check left short, answers the short page it has, with has_more and a cursor on the
@@ -339,14 +297,11 @@ func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.
 // ([followUpPathOf]) says how: one walk; several in ONE batch, an equal share of the scan budget each when any judges a residual (so a request reads at
 // most the budget and one look-ahead step in all), or each stopping at its page when none does; else the company's walk.
 func walkFollowUps(ctx context.Context, q *db.Queries, sort listquery.Sort, plans []walkPlan, a followUpWalkArgs, limit int) (keys []followUpKey, stop *followUpKey, err error) {
-	path := followUpPathOf(plans, a, limit)
-	if path == followUpCompany {
-		plans, path = []walkPlan{{walk: walkCompany}}, followUpOneWalk
+	path := pagination.PathOfWalks(len(plans), slices.ContainsFunc(plans, a.hasResidual), limit)
+	if path == pagination.WalkCompany {
+		plans, path = []walkPlan{{walk: walkCompany}}, pagination.WalkOne
 	}
-	budget := pagination.ScanBudget
-	if path == followUpBudgeted {
-		budget = pagination.ScanBudget/len(plans) - 1 // each walk reads at most budget + 1 steps: len(plans) x (budget + 1) <= the scan budget
-	}
+	budget := pagination.WalkBudget(path, len(plans))
 	var rowsOf [][]pagination.WalkRow[followUpKey]
 	if len(plans) == 1 {
 		var rows []pagination.WalkRow[followUpKey]

@@ -89,3 +89,45 @@ func TestMergeWalks_CutsAtTheEarliestStop(t *testing.T) {
 		})
 	}
 }
+
+// How a read of several walks is run is one rule for every list that splits by member, customer or lead: the boundaries are the receipts' (k > 200
+// is the company's walk; no residual and k x limit within 10,200 is one batch of exact walks; k within the budget share is one budgeted batch).
+func TestPathOfWalks_BothSidesOfEveryBoundary(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		arms     int
+		residual bool
+		limit    int
+		want     pagination.WalkPath
+		budget   int
+	}{
+		{"no arm", 0, false, 51, pagination.WalkOne, 1000},
+		{"one arm, a residual", 1, true, 51, pagination.WalkOne, 1000},
+		{"200 arms of 51, no residual: 10,200", 200, false, 51, pagination.WalkExact, 1000},
+		{"201 arms, no residual", 201, false, 51, pagination.WalkCompany, 1000},
+		{"200 arms of 52, no residual: 10,400 entries", 200, false, 52, pagination.WalkCompany, 0},
+		{"18 arms of 52, a residual: 18 x 53 = 954", 18, true, 52, pagination.WalkBudgeted, 1000/18 - 1},
+		{"19 arms of 52, a residual: 19 x 53 = 1,007", 19, true, 52, pagination.WalkCompany, 0},
+		{"19 arms of 51, a residual: 19 x 52 = 988", 19, true, 51, pagination.WalkBudgeted, 1000/19 - 1},
+		{"20 arms of 51, a residual", 20, true, 51, pagination.WalkCompany, 1000},
+		{"4 arms of 201, a residual: 4 x 202 = 808", 4, true, 201, pagination.WalkBudgeted, 1000/4 - 1},
+		{"5 arms of 201, a residual", 5, true, 201, pagination.WalkCompany, 1000},
+		{"2 arms, a residual", 2, true, 51, pagination.WalkBudgeted, 1000/2 - 1},
+		{"2 arms, none", 2, false, 51, pagination.WalkExact, 1000},
+	} {
+		got := pagination.PathOfWalks(tc.arms, tc.residual, tc.limit)
+		if got != tc.want {
+			t.Errorf("%s: path %v, want %v", tc.name, got, tc.want)
+			continue
+		}
+		if got == pagination.WalkBudgeted && tc.budget != 0 {
+			if b := pagination.WalkBudget(got, tc.arms); b != tc.budget || tc.arms*(b+1) > pagination.ScanBudget {
+				t.Errorf("%s: budget %d, want %d (k x (budget+1) within %d)", tc.name, b, tc.budget, pagination.ScanBudget)
+			}
+		}
+	}
+	if pagination.WalkBudget(pagination.WalkExact, 50) != pagination.ScanBudget || pagination.WalkBudget(pagination.WalkOne, 1) != pagination.ScanBudget {
+		t.Error("an exact batch and one walk keep the whole budget")
+	}
+}
