@@ -23,27 +23,29 @@ func TestCrmLead_EveryFactoryRecordsRegistered(t *testing.T) {
 	snap := crmlead.PurchaseSnapshot{PurchaseID: ids.NewV7().String(), PlatformLeadID: ids.NewV7().String(),
 		ContactName: "Naresh Pharma", MobileE164: "+919812345678", PinCode: "560001", State: "Karnataka"}
 	for _, tc := range []struct {
-		name   string
-		make   func(id crmlead.ID) (*crmlead.CrmLead, error)
-		source crmlead.RegisteredSource
-		origin *bulkimport.Origin
-		stage  crmlead.Stage
+		name              string
+		make              func(id crmlead.ID) (*crmlead.CrmLead, error)
+		source            crmlead.RegisteredSource
+		origin            *bulkimport.Origin
+		stage             crmlead.Stage
+		phone, purchaseID string
 	}{
-		{"New", func(id crmlead.ID) (*crmlead.CrmLead, error) { return crmlead.New(id, tid, p, "", fixedNow) }, crmlead.RegisteredManual, nil, crmlead.StageNew},
-		{"NewManual", func(id crmlead.ID) (*crmlead.CrmLead, error) { return crmlead.NewManual(id, tid, p, "", fixedNow) }, crmlead.RegisteredManual, nil, crmlead.StageNew},
+		{"New", func(id crmlead.ID) (*crmlead.CrmLead, error) { return crmlead.New(id, tid, p, "", fixedNow) }, crmlead.RegisteredManual, nil, crmlead.StageNew, p.PhoneE164, ""},
+		{"NewManual", func(id crmlead.ID) (*crmlead.CrmLead, error) { return crmlead.NewManual(id, tid, p, "", fixedNow) }, crmlead.RegisteredManual, nil, crmlead.StageNew, p.PhoneE164, ""},
 		{"NewFromPurchaseSnapshot", func(id crmlead.ID) (*crmlead.CrmLead, error) {
 			return crmlead.NewFromPurchaseSnapshot(id, tid, snap, fixedNow)
-		}, crmlead.RegisteredPurchased, nil, crmlead.StageNew},
+		}, crmlead.RegisteredPurchased, nil, crmlead.StageNew, "+919812345678", snap.PurchaseID},
 		{"NewImported", func(id crmlead.ID) (*crmlead.CrmLead, error) {
 			return crmlead.NewImported(id, tid, crmlead.Profile{ContactName: "Sharma Medicals"}, origin, ids.NewV7().String(), uuid.Nil, fixedNow)
-		}, crmlead.RegisteredImport, &origin, crmlead.StageConverted},
+		}, crmlead.RegisteredImport, &origin, crmlead.StageConverted, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			id := crmlead.ID(ids.NewV7().String())
 			l, err := tc.make(id)
 			require.NoError(t, err)
-			require.Equal(t, []crmlead.Event{crmlead.Registered{LeadID: id, TenantID: tid, Source: tc.source, Origin: tc.origin, Stage: tc.stage, At: fixedNow}}, l.PullEvents())
+			require.Equal(t, []crmlead.Event{crmlead.Registered{LeadID: id, TenantID: tid, Source: tc.source, Origin: tc.origin, Stage: tc.stage, Phone: l.Profile().PhoneE164, PurchaseID: tc.purchaseID, At: fixedNow}}, l.PullEvents())
+			require.Equal(t, tc.phone, l.Profile().PhoneE164)
 		})
 	}
 }

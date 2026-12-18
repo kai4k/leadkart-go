@@ -53,7 +53,7 @@ func NewImported(id ID, tenantID tenant.ID, p Profile, origin bulkimport.Origin,
 		return nil, err
 	}
 	l.importKind = bulkimport.KindCustomers
-	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredImport, Origin: &origin, Stage: l.stage, At: now})
+	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredImport, Origin: &origin, Stage: l.stage, Phone: l.profile.PhoneE164, At: now})
 	return l, nil
 }
 
@@ -77,7 +77,7 @@ func NewImportedLead(id ID, tenantID tenant.ID, p Profile, origin bulkimport.Ori
 		return nil, err
 	}
 	l.importKind = bulkimport.KindLeads
-	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredImport, Origin: &origin, Stage: l.stage, At: now})
+	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredImport, Origin: &origin, Stage: l.stage, Phone: l.profile.PhoneE164, At: now})
 	return l, nil
 }
 

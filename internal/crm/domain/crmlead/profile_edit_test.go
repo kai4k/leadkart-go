@@ -135,3 +135,25 @@ func TestUpdateProfile_AConvertedLeadStillHasAContactToCorrect(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, changed)
 }
+
+// The platform's "already in your CRM" projection follows the number a lead holds: a phone change is
+// recorded as its own fact, and only a phone change.
+func TestUpdateProfile_PhoneChangeRecordsEvent(t *testing.T) {
+	t.Parallel()
+	l, now := handLead(t)
+	l.PullEvents()
+
+	_, err := l.UpdateProfile(crmlead.ProfilePatch{City: ptr("Ujjain")}, ids.NewV7().String(), now.Add(time.Hour))
+	require.NoError(t, err)
+	require.Empty(t, l.PullEvents(), "a city edit is no phone fact")
+
+	_, err = l.UpdateProfile(crmlead.ProfilePatch{PhoneE164: ptr("+919811112222")}, ids.NewV7().String(), now.Add(2*time.Hour))
+	require.NoError(t, err)
+	got := l.PullEvents()
+	require.Len(t, got, 1)
+	require.Equal(t, crmlead.PhoneChangedEvent{LeadID: l.ID(), TenantID: l.TenantID(), Phone: "+919811112222", At: now.Add(2 * time.Hour)}, got[0])
+
+	_, err = l.UpdateProfile(crmlead.ProfilePatch{PhoneE164: ptr("+919811112222")}, ids.NewV7().String(), now.Add(3*time.Hour))
+	require.NoError(t, err)
+	require.Empty(t, l.PullEvents(), "the same number is no change")
+}
