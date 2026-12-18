@@ -55,7 +55,7 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 		Commands: platformapp.Commands{
 			CreateUnverifiedContact: platformcommand.NewCreateUnverifiedContactHandler(tx, contacts, mobiles, now, newContactID),
 			LogVerificationCall:     platformcommand.NewLogVerificationCallHandler(tx, calls, contacts, now, newCallID),
-			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, tiers, outboxEnq, now, newLeadID).WithCalls(platformadapters.NewVerificationCallRepository(pool, tx)),
+			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, platformadapters.NewVerificationCallRepository(pool, tx), tiers, outboxEnq, now, newLeadID),
 			RejectUnverifiedContact: platformcommand.NewRejectUnverifiedContactHandler(contacts, now),
 			EditUnverifiedContact:   platformcommand.NewEditUnverifiedContactHandler(tx, contacts, mobiles, now),
 			SetDoNotContact:         platformcommand.NewSetDoNotContactHandler(tx, contacts, platformadapters.NewDoNotContactRepository(pool, tx), now),
@@ -74,6 +74,7 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 			ListContactCalls:       platformquery.NewListContactCallsHandler(contactReader),
 			BrowseMarketplace:      platformquery.NewBrowseMarketplaceHandler(browse, now),
 			GetMarketplaceLead:     platformquery.NewGetMarketplaceLeadHandler(browse),
+			LeadVisible:            platformquery.NewLeadVisibleHandler(browse),
 			GetLeadAccount:         platformquery.NewGetLeadAccountHandler(accounts, now),
 			ListEntitlements:       platformquery.NewListEntitlementsHandler(accountReader, now),
 			GetEntitlement:         platformquery.NewGetEntitlementHandler(accounts, now),

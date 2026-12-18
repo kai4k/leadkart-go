@@ -961,3 +961,15 @@ func (q *Queries) ListLeadVerificationHistory(ctx context.Context, contactID pgt
 	}
 	return items, nil
 }
+
+const marketplaceLeadVisible = `-- name: MarketplaceLeadVisible :one
+SELECT EXISTS (SELECT 1 FROM platform.platform_leads WHERE id = $1::uuid)::boolean AS visible
+`
+
+// Whether the company may see the lead at all, read under its own scope (row level security): an existence probe, no lead column.
+func (q *Queries) MarketplaceLeadVisible(ctx context.Context, id pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, marketplaceLeadVisible, id)
+	var visible bool
+	err := row.Scan(&visible)
+	return visible, err
+}

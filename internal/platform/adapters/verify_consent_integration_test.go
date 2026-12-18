@@ -53,7 +53,7 @@ func TestPublishLead_ReplayLeavesOneLeadOnTheRealTables(t *testing.T) {
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
 	id := rig.created(t, "Publish Pharma", uniqueMobile())
 	leadID := platformlead.ID(ids.NewV7().String())
-	verify := command.NewVerifyUnverifiedContactHandler(rig.tx, rig.contacts, adapters.NewLeadTierReader(pool), adapters.NewOutboxEnqueuer(), nowUTC,
+	verify := command.NewVerifyUnverifiedContactHandler(rig.tx, rig.contacts, adapters.NewVerificationCallRepository(pool, rig.tx), adapters.NewLeadTierReader(pool), adapters.NewOutboxEnqueuer(), nowUTC,
 		func() platformlead.ID { return leadID })
 	out, err := verify.Handle(t.Context(), command.VerifyUnverifiedContactCommand{ContactID: id, VerifiedBy: agent, Tier: platformlead.TierStandard, ConsentGiven: true})
 	require.NoError(t, err)
@@ -85,7 +85,7 @@ func TestPublishLead_ANumberMarkedAfterVerifyIsPublishedUnlisted(t *testing.T) {
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
 	id := rig.created(t, "Marked Pharma", uniqueMobile())
 	leadID := platformlead.ID(ids.NewV7().String())
-	verify := command.NewVerifyUnverifiedContactHandler(rig.tx, rig.contacts, adapters.NewLeadTierReader(pool), adapters.NewOutboxEnqueuer(), nowUTC,
+	verify := command.NewVerifyUnverifiedContactHandler(rig.tx, rig.contacts, adapters.NewVerificationCallRepository(pool, rig.tx), adapters.NewLeadTierReader(pool), adapters.NewOutboxEnqueuer(), nowUTC,
 		func() platformlead.ID { return leadID })
 	_, err := verify.Handle(t.Context(), command.VerifyUnverifiedContactCommand{ContactID: id, VerifiedBy: agent, Tier: platformlead.TierStandard, ConsentGiven: true})
 	require.NoError(t, err)

@@ -10,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/contactupload"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall"
 	"github.com/leadkart/leadkart-go/internal/platform/integrationevents"
 )
 
@@ -33,10 +34,12 @@ type VerifyUploadContactCommand struct {
 // transaction (design call 27). It stores the lead's id on the contact and enqueues platform.contact_verified.v1 with
 // verified_via = batch and no consent (the contact was never called), so the lead is written by the same subscriber a call-verified
 // contact's is. A contact that is not the upload's, that left the queue (verified or rejected) or whose number is marked do-not-contact
-// is skipped: nothing is written or sent, which makes the approval's event safe to deliver again.
+// is skipped: nothing is written or sent, which makes the approval's event safe to deliver again. A contact whose latest consent answer on a call
+// is No is skipped too, decided under the same lock (a contact that said No is never published), and stays in the queue.
 type VerifyUploadContactHandler struct {
 	uow       pg.UnitOfWork
 	contacts  unverifiedcontact.Repository
+	calls     verificationcall.Repository
 	tiers     TierReader
 	outboxEnq OutboxEnqueuer
 	now       func() time.Time
@@ -45,19 +48,31 @@ type VerifyUploadContactHandler struct {
 
 // NewVerifyUploadContactHandler wires the handler; every dependency is required.
 func NewVerifyUploadContactHandler(
-	uow pg.UnitOfWork, contacts unverifiedcontact.Repository, tiers TierReader, outboxEnq OutboxEnqueuer, now func() time.Time, newLeadID func() platformlead.ID,
+	uow pg.UnitOfWork, contacts unverifiedcontact.Repository, calls verificationcall.Repository, tiers TierReader, outboxEnq OutboxEnqueuer, now func() time.Time, newLeadID func() platformlead.ID,
 ) VerifyUploadContactHandler {
-	if uow == nil || contacts == nil || tiers == nil || outboxEnq == nil || now == nil || newLeadID == nil {
+	if uow == nil || contacts == nil || calls == nil || tiers == nil || outboxEnq == nil || now == nil || newLeadID == nil {
 		panic("command: NewVerifyUploadContactHandler all dependencies required")
 	}
-	return VerifyUploadContactHandler{uow: uow, contacts: contacts, tiers: tiers, outboxEnq: outboxEnq, now: now, newLeadID: newLeadID}
+	return VerifyUploadContactHandler{uow: uow, contacts: contacts, calls: calls, tiers: tiers, outboxEnq: outboxEnq, now: now, newLeadID: newLeadID}
 }
 
-// Handle verifies the contact, or skips it; it answers whether it verified.
-func (h VerifyUploadContactHandler) Handle(ctx context.Context, cmd VerifyUploadContactCommand) (bool, error) {
+// UploadContactOutcome is what one contact of an approval came to.
+type UploadContactOutcome string
+
+const (
+	// UploadContactVerified means the contact was verified and its lead's publish enqueued.
+	UploadContactVerified UploadContactOutcome = "verified"
+	// UploadContactSkipped means the contact is not the upload's, left the queue or is marked do-not-contact; nothing was written.
+	UploadContactSkipped UploadContactOutcome = "skipped"
+	// UploadContactDeclinedOnCall means the contact answered No to the consent question on a call; nothing was written, and it stays in the queue.
+	UploadContactDeclinedOnCall UploadContactOutcome = "declined_on_call"
+)
+
+// Handle verifies the contact, or skips it; it answers which.
+func (h VerifyUploadContactHandler) Handle(ctx context.Context, cmd VerifyUploadContactCommand) (UploadContactOutcome, error) {
 	cfg, err := h.tiers.GetTier(ctx, cmd.Tier)
 	if err != nil {
-		return false, fmt.Errorf("resolve tier: %w", err)
+		return "", fmt.Errorf("resolve tier: %w", err)
 	}
 	saleLimit := cfg.DefaultSaleLimit
 	if cmd.SaleLimit != nil {
@@ -65,7 +80,7 @@ func (h VerifyUploadContactHandler) Handle(ctx context.Context, cmd VerifyUpload
 	}
 	leadID := h.newLeadID()
 	now := h.now()
-	verified := false
+	outcome := UploadContactSkipped
 	err = h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 		var dncVersion int64
 		err := h.contacts.UpdateByID(ctx, cmd.ContactID, func(c *unverifiedcontact.UnverifiedContact) (bool, error) {
@@ -78,13 +93,19 @@ func (h VerifyUploadContactHandler) Handle(ctx context.Context, cmd VerifyUpload
 				return false, nil
 			case unverifiedcontact.StateNew, unverifiedcontact.StateInCall, unverifiedcontact.StateBusy:
 			}
+			if declined, err := declinedOnCall(ctx, h.calls, cmd.ContactID); err != nil {
+				return false, err
+			} else if declined {
+				outcome = UploadContactDeclinedOnCall
+				return false, nil
+			}
 			if c.State() != unverifiedcontact.StateInCall {
 				if err := c.StartCall(now); err != nil {
 					return false, err
 				}
 			}
 			dncVersion = c.DoNotContact().Version
-			verified = true
+			outcome = UploadContactVerified
 			return true, c.MarkVerified(leadID.String(), cmd.ApprovedBy, now)
 		})
 		if err != nil {
@@ -93,7 +114,7 @@ func (h VerifyUploadContactHandler) Handle(ctx context.Context, cmd VerifyUpload
 			}
 			return fmt.Errorf("verify upload contact: %w", err)
 		}
-		if !verified {
+		if outcome != UploadContactVerified {
 			return nil
 		}
 		ev := integrationevents.ContactVerifiedV1{
@@ -107,9 +128,9 @@ func (h VerifyUploadContactHandler) Handle(ctx context.Context, cmd VerifyUpload
 		return nil
 	})
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	return verified, nil
+	return outcome, nil
 }
 
 // maxFailuresReported bounds how many failed contacts a run's error names.
@@ -143,10 +164,11 @@ func (h VerifyUploadContactsHandler) Handle(ctx context.Context, ev integratione
 			return fmt.Errorf("verify upload contacts: list open contacts: %w", err)
 		}
 		for _, id := range page {
-			if _, err := h.verify.Handle(ctx, VerifyUploadContactCommand{
+			_, err := h.verify.Handle(ctx, VerifyUploadContactCommand{
 				ContactID: id, UploadID: upload, Tier: platformlead.Tier(ev.Tier), SaleLimit: ev.SaleLimit, PriceOverridePaisa: ev.PriceOverridePaisa,
 				ApprovedBy: unverifiedcontact.MembershipID(ev.ByMembershipID),
-			}); err != nil {
+			})
+			if err != nil {
 				if ctx.Err() != nil {
 					return fmt.Errorf("verify upload contacts: %w", ctx.Err())
 				}

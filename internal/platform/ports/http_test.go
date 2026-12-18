@@ -122,7 +122,7 @@ func buildApp(t *testing.T) (app.Application, *platformtest.FakeUnverifiedContac
 		Commands: app.Commands{
 			CreateUnverifiedContact: command.NewCreateUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(), contacts, platformtest.NewFakeMobileRegistry(contacts), now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
 			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
-			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
+			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, platformtest.NewFakeVerificationCallRepository(), platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
 			RequestPurchase:         command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 		},
@@ -265,7 +265,7 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 		Commands: app.Commands{
 			CreateUnverifiedContact: command.NewCreateUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(), contacts, platformtest.NewFakeMobileRegistry(contacts), now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
 			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
-			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
+			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, platformtest.NewFakeVerificationCallRepository(), platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
 			RequestPurchase:         command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 		},
@@ -339,7 +339,7 @@ func TestHandleVerify_AlreadyTerminal_409(t *testing.T) {
 		Commands: app.Commands{
 			CreateUnverifiedContact: command.NewCreateUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(), contacts, platformtest.NewFakeMobileRegistry(contacts), now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
 			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
-			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
+			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, platformtest.NewFakeVerificationCallRepository(), platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
 			RequestPurchase:         command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 		},

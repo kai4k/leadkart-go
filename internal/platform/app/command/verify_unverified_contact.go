@@ -60,11 +60,15 @@ type VerifyUnverifiedContactHandler struct {
 func NewVerifyUnverifiedContactHandler(
 	uow pg.UnitOfWork,
 	contacts unverifiedcontact.Repository,
+	calls verificationcall.Repository,
 	tiers TierReader,
 	outboxEnq OutboxEnqueuer,
 	now func() time.Time,
 	newLeadID func() platformlead.ID,
 ) VerifyUnverifiedContactHandler {
+	if calls == nil {
+		panic("command: NewVerifyUnverifiedContactHandler calls repository required")
+	}
 	if tiers == nil {
 		panic("command: NewVerifyUnverifiedContactHandler tiers reader required")
 	}
@@ -74,26 +78,17 @@ func NewVerifyUnverifiedContactHandler(
 	if now == nil {
 		panic("command: NewVerifyUnverifiedContactHandler now required")
 	}
-	return VerifyUnverifiedContactHandler{uow: uow, contacts: contacts, tiers: tiers, outboxEnq: outboxEnq, now: now, newLeadID: newLeadID}
+	return VerifyUnverifiedContactHandler{uow: uow, contacts: contacts, calls: calls, tiers: tiers, outboxEnq: outboxEnq, now: now, newLeadID: newLeadID}
 }
 
-// WithCalls gives the handler the contact's calls, so a verify honours the consent answer a call recorded: a call that answered No
-// refuses the verify (consent_given / consent_declined) until a later call answers Yes.
-func (h VerifyUnverifiedContactHandler) WithCalls(calls verificationcall.Repository) VerifyUnverifiedContactHandler {
-	h.calls = calls
-	return h
-}
-
-// declinedOnCall reports whether the latest call that asked the consent question was answered No.
-func (h VerifyUnverifiedContactHandler) declinedOnCall(ctx context.Context, id unverifiedcontact.ID) (bool, error) {
-	if h.calls == nil {
-		return false, nil
-	}
-	calls, err := h.calls.ListByContact(ctx, id) // newest first
+// declinedOnCall reports whether the latest call that asked the consent question was answered No. Both verifies read it under the
+// contact's lock, so a call logged first is honoured.
+func declinedOnCall(ctx context.Context, calls verificationcall.Repository, id unverifiedcontact.ID) (bool, error) {
+	list, err := calls.ListByContact(ctx, id) // newest first
 	if err != nil {
 		return false, fmt.Errorf("list calls: %w", err)
 	}
-	for _, c := range calls {
+	for _, c := range list {
 		if a := c.ConsentGiven(); a != nil {
 			return !*a, nil
 		}
@@ -123,11 +118,6 @@ func (h VerifyUnverifiedContactHandler) Handle(ctx context.Context, cmd VerifyUn
 	if err := checkVerifyInput(cmd); err != nil {
 		return VerifyUnverifiedContactResult{}, err
 	}
-	if declined, err := h.declinedOnCall(ctx, cmd.ContactID); err != nil {
-		return VerifyUnverifiedContactResult{}, err
-	} else if declined {
-		return VerifyUnverifiedContactResult{}, fieldcheck.Invalid(platformlead.ErrInvalid, "consent_given", "consent_declined", "the contact's last call recorded that they did not consent")
-	}
 	cfg, err := h.tiers.GetTier(ctx, cmd.Tier)
 	if err != nil {
 		return VerifyUnverifiedContactResult{}, fmt.Errorf("resolve tier: %w", err)
@@ -147,6 +137,11 @@ func (h VerifyUnverifiedContactHandler) Handle(ctx context.Context, cmd VerifyUn
 			case unverifiedcontact.StateVerified, unverifiedcontact.StateRejected:
 				return false, ErrContactAlreadyTerminal
 			case unverifiedcontact.StateNew, unverifiedcontact.StateInCall, unverifiedcontact.StateBusy:
+			}
+			if declined, err := declinedOnCall(ctx, h.calls, cmd.ContactID); err != nil {
+				return false, err
+			} else if declined {
+				return false, fieldcheck.Invalid(platformlead.ErrInvalid, "consent_given", "consent_declined", "the contact's last call recorded that they did not consent")
 			}
 			// Verify requires InCall; promote from New if the caller skipped the call-log step.
 			if c.State() != unverifiedcontact.StateInCall {

@@ -39,6 +39,7 @@ func NewBrowseReader(pool *pgxpool.Pool, tx *pg.Transactor) *BrowseReader {
 var (
 	_ query.MarketplaceBrowser    = (*BrowseReader)(nil)
 	_ query.MarketplaceLeadGetter = (*BrowseReader)(nil)
+	_ query.MarketplaceLeadProber = (*BrowseReader)(nil)
 )
 
 // BrowseMarketplace answers up to limit rows of the sort after cursor that the company has not bought.
@@ -284,4 +285,22 @@ func (a browseArgs) orderValue(c pagination.Cursor) db.BrowseOrderValueParams {
 		SlotsMin: a.slotsMin, QTokens: a.qTokens, CursorRank: int16(min(n, math.MaxInt16)), CursorTime: pgconv.PgRequiredTimestamp(t), //nolint:gosec // G115: clamped
 		CursorID: pgconv.PgUUID(id), PageSize: a.pageSize,
 	}
+}
+
+// MarketplaceLeadVisible answers whether the company may see the lead: one existence read under its own scope.
+func (r *BrowseReader) MarketplaceLeadVisible(ctx context.Context, tenant platformlead.TenantID, id platformlead.ID) (bool, error) {
+	lid, err := uuid.Parse(id.String())
+	if err != nil {
+		return false, nil //nolint:nilerr // an id that is no UUID names no lead
+	}
+	var visible bool
+	err = r.tx.JoinTxPgxTenant(ctx, tenant.String(), func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		visible, err = r.q.WithTx(tx).MarketplaceLeadVisible(ctx, pgconv.PgUUID(lid))
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("browse reader: lead visible: %w", err)
+	}
+	return visible, nil
 }

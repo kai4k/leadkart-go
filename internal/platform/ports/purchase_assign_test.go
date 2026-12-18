@@ -44,6 +44,13 @@ func buyAssigning(t *testing.T, perms []string, tm team, assignee string) (int, 
 // buyAssigningLead is buyAssigning for a lead the company can see (visible) or one it cannot (unknown or unlisted).
 func buyAssigningLead(t *testing.T, perms []string, tm team, assignee string, visible bool) (int, string) {
 	t.Helper()
+	code, body, _ := buyAssigningWith(t, perms, tm, assignee, visible)
+	return code, body
+}
+
+// buyAssigningWith also answers the marketplace fake, to see what the purchase read of the lead.
+func buyAssigningWith(t *testing.T, perms []string, tm team, assignee string, visible bool) (int, string, *platformtest.FakeMarketplace) {
+	t.Helper()
 	claims := tenantClaims(perms)
 	a, _, _ := buildApp(t)
 	a.LeadTeam, a.Members = tm, tm
@@ -53,9 +60,10 @@ func buyAssigningLead(t *testing.T, perms []string, tm team, assignee string, vi
 		market.Details[platformlead.ID(leadID)] = query.MarketplaceLeadDetail{}
 	}
 	a.Queries.GetMarketplaceLead = query.NewGetMarketplaceLeadHandler(market)
+	a.Queries.LeadVisible = query.NewLeadVisibleHandler(market)
 	rec := doRequest(t, wireMux(t, claims, a), "POST", "/api/v1/marketplace/purchases",
 		ports.RequestPurchaseBody{LeadID: leadID, AssignToMembershipID: assignee})
-	return rec.Code, rec.Body.String()
+	return rec.Code, rec.Body.String(), market
 }
 
 // A lead the company may not see is 404 whatever the assignment says: the assign verdict (403, 422) is not a way to learn the lead exists (ADR 0075).
@@ -138,4 +146,30 @@ func TestPurchase_NamingYourselfNeedsNoAssignPermission(t *testing.T) {
 		require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 		require.Contains(t, rec.Body.String(), "paid_mode_unavailable")
 	}
+}
+
+// An eligible assignee never changes the lead's own answer (re-review N4): the lead's visibility is read only to choose 404 over a
+// 403 / 422 refusal. Here the company cannot see the lead, yet the assignee passes, so the request goes on to the account and the
+// purchase itself (a sold-out lead is that purchase's 409, not a 404 from the precheck), and the lead's detail is never read.
+func TestPurchase_AnEligibleAssigneeLeavesTheLeadsOwnAnswerToThePurchase(t *testing.T) {
+	t.Parallel()
+	crm := permission.IdentityPermissions.Crm.Leads
+	perms := append([]string{crm.Assign, crm.Read, crm.ReadTeam}, buyerPerms...)
+	mine := ids.NewV7().String()
+	tm := team{under: []string{mine}, current: map[string]bool{mine: true}}
+	code, body, market := buyAssigningWith(t, perms, tm, mine, false)
+	require.Equal(t, http.StatusConflict, code, body)
+	require.Contains(t, body, "paid_mode_unavailable", "the account's answer, not a 404 for a lead the precheck could not see")
+	require.Zero(t, market.DetailReads, "no detail read for a purchase that assigns")
+}
+
+// The verdict first, the lead's visibility only when the verdict refuses: a visible lead keeps the refusal, an invisible one is 404.
+func TestPurchase_TheLeadIsProbedOnlyWhenTheAssignVerdictRefuses(t *testing.T) {
+	t.Parallel()
+	rep := ids.NewV7().String()
+	tm := team{under: []string{rep}, current: map[string]bool{rep: true}}
+	code, body, market := buyAssigningWith(t, buyerPerms, tm, rep, true) // no assign permission
+	require.Equal(t, http.StatusForbidden, code, body)
+	require.Equal(t, 1, market.Probes, "one light probe to tell 403 from 404")
+	require.Zero(t, market.DetailReads)
 }

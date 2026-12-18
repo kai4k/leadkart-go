@@ -9,11 +9,13 @@
 package adapters_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -28,6 +30,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/contactupload"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall"
+	"github.com/leadkart/leadkart-go/internal/platform/integrationevents"
 )
 
 // An upload round trips its chunks and its one approval, and the reader counts its contacts by state and pages what is still open.
@@ -164,46 +168,168 @@ func TestContactUpload_ASecondFirstChunkIsErrExists(t *testing.T) {
 // approved_count counts what the approval verified: a contact staff verified by a call before the approval is verified, but not the
 // approval's (review M11).
 func TestContactUpload_ApprovedCountLeavesOutWhatACallVerifiedBeforeTheApproval(t *testing.T) {
-	sharedPG.TruncateAll(t)
-	pool := platformPool(t)
-	tx := pg.NewTransactor(pool)
-	uploads := adapters.NewContactUploadRepository(pool, tx)
-	contacts := adapters.NewUnverifiedContactRepository(pool, tx)
-	reader := adapters.NewContactUploadReader(pool, tx)
-	staff := unverifiedcontact.MembershipID(ids.NewV7().String())
-	uploadID := contactupload.ID(ids.NewV7().String())
-	up, err := contactupload.New(uploadID, "pcd.xlsx", staff, nowUTC().Add(-2*time.Hour))
+	now := nowUTC()
+	s := newUploadScene(t, now.Add(-2*time.Hour), now.Add(-2*time.Hour))
+	byCall := command.NewVerifyUnverifiedContactHandler(s.tx, s.contacts, adapters.NewVerificationCallRepository(s.pool, s.tx), adapters.NewLeadTierReader(s.pool), adapters.NewOutboxEnqueuer(),
+		func() time.Time { return now.Add(-time.Hour) }, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
+	_, err := byCall.Handle(t.Context(), command.VerifyUnverifiedContactCommand{ContactID: s.ids[0], VerifiedBy: s.staff, Tier: platformlead.TierStandard, ConsentGiven: true})
 	require.NoError(t, err)
-	require.NoError(t, uploads.Add(t.Context(), up))
-	var contactIDs []unverifiedcontact.ID
-	for i := range 2 {
-		id := unverifiedcontact.ID(ids.NewV7().String())
-		c, err := unverifiedcontact.NewInUpload(id, contactForm(t, "Pharma "+string(rune('A'+i)), uniqueMobile()), staff, uploadID.String(), nowUTC().Add(-2*time.Hour))
-		require.NoError(t, err)
-		require.NoError(t, contacts.Add(t.Context(), c))
-		contactIDs = append(contactIDs, id)
-	}
-	require.NoError(t, uploads.UpdateByID(t.Context(), uploadID, func(u *contactupload.Upload) (bool, error) { return true, u.AddChunk(2, 2) }))
+	ev := s.approve(t, now)
+	require.NoError(t, s.runApproval(t, ev))
+	s.publish(t, s.ids[0], platformlead.ViaCall)
+	s.publish(t, s.ids[1], platformlead.ViaBatch)
 
-	// staff verify the first by a call, an hour before the approval
-	tiers, outbox := adapters.NewLeadTierReader(pool), adapters.NewOutboxEnqueuer()
-	byCall := command.NewVerifyUnverifiedContactHandler(tx, contacts, tiers, outbox, func() time.Time { return nowUTC().Add(-time.Hour) },
-		func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
-	_, err = byCall.Handle(t.Context(), command.VerifyUnverifiedContactCommand{ContactID: contactIDs[0], VerifiedBy: staff, Tier: platformlead.TierStandard, ConsentGiven: true})
-	require.NoError(t, err)
-
-	require.NoError(t, uploads.UpdateByID(t.Context(), uploadID, func(u *contactupload.Upload) (bool, error) {
-		return true, u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, Reason: "checked the sheet"}, staff, nowUTC())
-	}))
-	// the approval's worker step verifies the other one, a minute later
-	batch := command.NewVerifyUploadContactHandler(tx, contacts, tiers, outbox, func() time.Time { return nowUTC().Add(time.Minute) },
-		func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
-	ok, err := batch.Handle(t.Context(), command.VerifyUploadContactCommand{ContactID: contactIDs[1], UploadID: uploadID, Tier: platformlead.TierStandard, ApprovedBy: staff})
-	require.NoError(t, err)
-	require.True(t, ok)
-
-	got, err := reader.GetUpload(t.Context(), uploadID)
+	got, err := s.reader.GetUpload(t.Context(), s.upload)
 	require.NoError(t, err)
 	require.Equal(t, 2, got.StateCounts["verified"], "both are verified")
 	require.Equal(t, 1, got.ApprovedCount, "only the one the approval verified is its count")
+}
+
+// uploadScene is an upload of contacts created at the given times, not yet approved.
+type uploadScene struct {
+	pool     *pgxpool.Pool
+	tx       *pg.Transactor
+	uploads  *adapters.ContactUploadRepository
+	contacts *adapters.UnverifiedContactRepository
+	reader   *adapters.ContactUploadReader
+	staff    unverifiedcontact.MembershipID
+	upload   contactupload.ID
+	ids      []unverifiedcontact.ID
+}
+
+func newUploadScene(t *testing.T, createdAt ...time.Time) uploadScene {
+	t.Helper()
+	sharedPG.TruncateAll(t)
+	pool := platformPool(t)
+	tx := pg.NewTransactor(pool)
+	s := uploadScene{
+		pool: pool, tx: tx, uploads: adapters.NewContactUploadRepository(pool, tx), contacts: adapters.NewUnverifiedContactRepository(pool, tx),
+		reader: adapters.NewContactUploadReader(pool, tx), staff: unverifiedcontact.MembershipID(ids.NewV7().String()), upload: contactupload.ID(ids.NewV7().String()),
+	}
+	up, err := contactupload.New(s.upload, "pcd.xlsx", s.staff, createdAt[0])
+	require.NoError(t, err)
+	require.NoError(t, s.uploads.Add(t.Context(), up))
+	for i, at := range createdAt {
+		id := unverifiedcontact.ID(ids.NewV7().String())
+		c, err := unverifiedcontact.NewInUpload(id, contactForm(t, "Pharma "+string(rune('A'+i)), uniqueMobile()), s.staff, s.upload.String(), at)
+		require.NoError(t, err)
+		require.NoError(t, s.contacts.Add(t.Context(), c))
+		s.ids = append(s.ids, id)
+	}
+	require.NoError(t, s.uploads.UpdateByID(t.Context(), s.upload, func(u *contactupload.Upload) (bool, error) { return true, u.AddChunk(len(createdAt), len(createdAt)) }))
+	return s
+}
+
+func (s uploadScene) approve(t *testing.T, at time.Time) integrationevents.ContactUploadApprovedV1 {
+	t.Helper()
+	require.NoError(t, s.uploads.UpdateByID(t.Context(), s.upload, func(u *contactupload.Upload) (bool, error) {
+		return true, u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, Reason: "checked the sheet"}, s.staff, at)
+	}))
+	return integrationevents.ContactUploadApprovedV1{UploadID: s.upload.String(), Tier: "standard", Reason: "checked the sheet", ByMembershipID: s.staff.String(), OccurredAtUTC: at}
+}
+
+// runApproval is the worker step: the run of the approval's event, its contacts verified a minute after the approval.
+func (s uploadScene) runApproval(t *testing.T, ev integrationevents.ContactUploadApprovedV1) error {
+	t.Helper()
+	one := command.NewVerifyUploadContactHandler(s.tx, s.contacts, adapters.NewVerificationCallRepository(s.pool, s.tx), adapters.NewLeadTierReader(s.pool), adapters.NewOutboxEnqueuer(),
+		func() time.Time { return ev.OccurredAtUTC.Add(time.Minute) }, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
+	return command.NewVerifyUploadContactsHandler(s.reader, one, 10).Handle(t.Context(), ev)
+}
+
+func (s uploadScene) logCall(t *testing.T, contact unverifiedcontact.ID, consent bool, at time.Time) {
+	t.Helper()
+	call, err := verificationcall.New(verificationcall.ID(ids.NewV7().String()), contact, verificationcall.OutcomeVerified, "", time.Time{}, time.Time{}, s.staff, at)
+	require.NoError(t, err)
+	require.NoError(t, call.RecordConsent(consent))
+	require.NoError(t, adapters.NewVerificationCallRepository(s.pool, s.tx).Add(t.Context(), call))
+}
+
+func (s uploadScene) pending(t *testing.T) (listed, detail int) {
+	t.Helper()
+	rows, err := s.reader.ListUploads(t.Context(), listquery.Sort{Key: query.SortUploadedAt, Dir: listquery.Desc}, pagination.Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	got, err := s.reader.GetUpload(t.Context(), s.upload)
+	require.NoError(t, err)
+	return rows[0].Pending, got.Pending
+}
+
+// A contact who said No on a call is not published by the approval and does not keep the upload approving (re-review N1): the others
+// are verified, that one stays in the queue, and the upload reaches its end state.
+func TestContactUpload_ADeclinedContactIsNotPublishedAndTheUploadStillFinishes(t *testing.T) {
+	now := nowUTC()
+	s := newUploadScene(t, now.Add(-2*time.Hour), now.Add(-2*time.Hour))
+	s.logCall(t, s.ids[1], false, now.Add(-time.Hour))
+	ev := s.approve(t, now)
+	require.NoError(t, s.runApproval(t, ev))
+
+	require.Equal(t, unverifiedcontact.StateVerified, s.stateOf(t, s.ids[0]))
+	require.NotEqual(t, unverifiedcontact.StateVerified, s.stateOf(t, s.ids[1]), "the contact that said No is not published")
+	listed, detail := s.pending(t)
+	require.Zero(t, listed, "nothing is left for the approval to verify: the upload is approved")
+	require.Zero(t, detail)
+}
+
+// A contact that lands after the approval's time is not the approval's (the run's bound), so it must not keep the upload approving
+// either (re-review N3): the probe and the counts use the same bound.
+func TestContactUpload_AContactCreatedAfterTheApprovalDoesNotKeepItApproving(t *testing.T) {
+	now := nowUTC()
+	s := newUploadScene(t, now.Add(-2*time.Hour), now.Add(time.Minute))
+	ev := s.approve(t, now)
+	require.NoError(t, s.runApproval(t, ev))
+
+	require.Equal(t, unverifiedcontact.StateNew, s.stateOf(t, s.ids[1]), "the approval did not take it")
+	listed, detail := s.pending(t)
+	require.Zero(t, listed)
+	require.Zero(t, detail)
+}
+
+// approved_count is what the approval verified: a contact staff verified by a call after the approval is not its (re-review M11).
+func TestContactUpload_ApprovedCountLeavesOutWhatACallVerifiedAfterTheApproval(t *testing.T) {
+	now := nowUTC()
+	s := newUploadScene(t, now.Add(-2*time.Hour), now.Add(-2*time.Hour))
+	ev := s.approve(t, now)
+	byCall := command.NewVerifyUnverifiedContactHandler(s.tx, s.contacts, adapters.NewVerificationCallRepository(s.pool, s.tx), adapters.NewLeadTierReader(s.pool), adapters.NewOutboxEnqueuer(),
+		func() time.Time { return now.Add(time.Minute) }, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
+	_, err := byCall.Handle(t.Context(), command.VerifyUnverifiedContactCommand{ContactID: s.ids[1], VerifiedBy: s.staff, Tier: platformlead.TierStandard, ConsentGiven: true})
+	require.NoError(t, err)
+	require.NoError(t, s.runApproval(t, ev))
+	s.publish(t, s.ids[0], platformlead.ViaBatch)
+	s.publish(t, s.ids[1], platformlead.ViaCall)
+
+	got, err := s.reader.GetUpload(t.Context(), s.upload)
+	require.NoError(t, err)
+	require.Equal(t, 2, got.StateCounts["verified"])
+	require.Equal(t, 1, got.ApprovedCount, "only the one the approval verified")
+}
+
+func (s uploadScene) stateOf(t *testing.T, id unverifiedcontact.ID) unverifiedcontact.State {
+	t.Helper()
+	var st unverifiedcontact.State
+	require.NoError(t, s.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
+		c, err := s.contacts.GetByID(ctx, id)
+		if err == nil {
+			st = c.State()
+		}
+		return err
+	}))
+	return st
+}
+
+// publish is the worker step that writes a verified contact's lead, driven by its verified event.
+func (s uploadScene) publish(t *testing.T, id unverifiedcontact.ID, via platformlead.VerifiedVia) {
+	t.Helper()
+	var leadID string
+	require.NoError(t, s.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
+		c, err := s.contacts.GetByID(ctx, id)
+		if err == nil {
+			leadID = c.PlatformLeadID()
+		}
+		return err
+	}))
+	leads := adapters.NewPlatformLeadRepository(s.pool, s.tx)
+	publish := command.NewPublishLeadHandler(s.tx, s.contacts, adapters.NewMobileRegistry(s.pool), leads, adapters.NewOutboxEnqueuer(), nowUTC)
+	ev := integrationevents.ContactVerifiedV1{ContactID: id.String(), PlatformLeadID: leadID, Tier: "standard", SaleLimit: 3, BasePricePaisa: 50000,
+		VerifiedVia: string(via), VerifiedByMembershipID: s.staff.String(), OccurredAtUTC: nowUTC()}
+	require.NoError(t, publish.Handle(t.Context(), command.PublishLeadCommand{Event: ev}))
 }

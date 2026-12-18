@@ -51,6 +51,7 @@ type Queries struct {
 	ListContactCalls       query.ListContactCallsHandler
 	BrowseMarketplace      query.BrowseMarketplaceHandler
 	GetMarketplaceLead     query.GetMarketplaceLeadHandler
+	LeadVisible            query.LeadVisibleHandler
 	GetLeadAccount         query.GetLeadAccountHandler
 	ListEntitlements       query.ListEntitlementsHandler
 	GetEntitlement         query.GetEntitlementHandler

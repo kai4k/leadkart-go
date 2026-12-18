@@ -352,7 +352,7 @@ func TestSetDoNotContact_MarksTheNumberSoALiveTwinObeysIt(t *testing.T) {
 		t.Errorf("Y shows mark %v in state %s; want the number's mark on and the contact untouched", got.DoNotContact().On, got.State())
 	}
 	verify := command.NewVerifyUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(contacts), contacts,
-		platformtest.NewFakeTierReader(), platformtest.NewFakeOutbox(), nowFunc, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
+		platformtest.NewFakeVerificationCallRepository(), platformtest.NewFakeTierReader(), platformtest.NewFakeOutbox(), nowFunc, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
 	if _, err := verify.Handle(t.Context(), command.VerifyUnverifiedContactCommand{ContactID: y.ContactID, VerifiedBy: agent, Tier: platformlead.TierStandard, ConsentGiven: true}); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
 		t.Errorf("verify of the live twin of a marked number = %v, want ErrDoNotContact", err)
 	}

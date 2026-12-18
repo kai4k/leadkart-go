@@ -37,7 +37,7 @@ func wirePlatform(deps hostDeps) moduleWiring {
 	publish := platformsubscribers.NewPublishLeadOnContactVerified(platformcommand.NewPublishLeadHandler(tx, contacts, platformadapters.NewMobileRegistry(pool), leads, outboxEnq, time.Now))
 	verifyUpload := platformsubscribers.NewVerifyUploadContacts(platformcommand.NewVerifyUploadContactsHandler(
 		platformadapters.NewContactUploadReader(pool, tx),
-		platformcommand.NewVerifyUploadContactHandler(tx, contacts, platformadapters.NewLeadTierReader(pool), outboxEnq, time.Now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
+		platformcommand.NewVerifyUploadContactHandler(tx, contacts, platformadapters.NewVerificationCallRepository(pool, tx), platformadapters.NewLeadTierReader(pool), outboxEnq, time.Now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 		uploadVerifyPage))
 	linkPurchase := platformcommand.NewLinkPurchaseToCrmHandler(leads, leads)
 	return moduleWiring{handlers: slices.Concat(platformsubscribers.Handlers(registered, renamed, purchases,

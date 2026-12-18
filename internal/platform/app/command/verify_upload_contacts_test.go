@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/donotcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall"
 	"github.com/leadkart/leadkart-go/internal/platform/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/platform/platformtest"
 )
@@ -47,6 +48,7 @@ func (f fakeOpenContacts) OpenContactIDs(ctx context.Context, upload contactuplo
 
 type uploadRig struct {
 	contacts *platformtest.FakeUnverifiedContactRepository
+	calls    *platformtest.FakeVerificationCallRepository
 	outbox   *platformtest.FakeOutbox
 	h        command.VerifyUploadContactsHandler
 	upload   contactupload.ID
@@ -56,14 +58,15 @@ type uploadRig struct {
 func newUploadRig(t *testing.T) uploadRig {
 	t.Helper()
 	contacts := platformtest.NewFakeUnverifiedContactRepository()
+	calls := platformtest.NewFakeVerificationCallRepository()
 	outbox := platformtest.NewFakeOutbox()
 	uow := platformtest.NewFakeUnitOfWork(contacts)
-	one := command.NewVerifyUploadContactHandler(uow, contacts, platformtest.NewFakeTierReader(), outbox, nowFunc,
+	one := command.NewVerifyUploadContactHandler(uow, contacts, calls, platformtest.NewFakeTierReader(), outbox, nowFunc,
 		func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
 	h := command.NewVerifyUploadContactsHandler(fakeOpenContacts{contacts}, one, 2)
 	id := contactupload.ID(ids.NewV7().String())
 	by := ids.NewV7().String()
-	return uploadRig{contacts: contacts, outbox: outbox, h: h, upload: id, ev: integrationevents.ContactUploadApprovedV1{
+	return uploadRig{contacts: contacts, calls: calls, outbox: outbox, h: h, upload: id, ev: integrationevents.ContactUploadApprovedV1{
 		UploadID: id.String(), Tier: "standard", Reason: "called", ByMembershipID: by, OccurredAtUTC: nowFunc(),
 	}}
 }
@@ -185,7 +188,7 @@ func TestVerifyUploadContacts_OneBadContactDoesNotStallTheRun(t *testing.T) {
 	a := rig.addContact(t, "+919822200031", rig.upload, nil)
 	bad := rig.addContact(t, "+919822200032", rig.upload, nil)
 	z := rig.addContact(t, "+919822200033", rig.upload, nil)
-	one := command.NewVerifyUploadContactHandler(platformtest.NewFakeUnitOfWork(rig.contacts), poisoned{rig.contacts, bad}, platformtest.NewFakeTierReader(), rig.outbox, nowFunc,
+	one := command.NewVerifyUploadContactHandler(platformtest.NewFakeUnitOfWork(rig.contacts), poisoned{rig.contacts, bad}, rig.calls, platformtest.NewFakeTierReader(), rig.outbox, nowFunc,
 		func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
 	h := command.NewVerifyUploadContactsHandler(fakeOpenContacts{rig.contacts}, one, 1)
 
@@ -197,4 +200,43 @@ func TestVerifyUploadContacts_OneBadContactDoesNotStallTheRun(t *testing.T) {
 	}
 	c, _ := rig.contacts.GetByID(t.Context(), bad)
 	require.Equal(t, unverifiedcontact.StateNew, c.State())
+}
+
+func (r uploadRig) logCall(t *testing.T, contact unverifiedcontact.ID, consent bool, at time.Time) {
+	t.Helper()
+	call, err := verificationcall.New(verificationcall.ID(ids.NewV7().String()), contact, verificationcall.OutcomeVerified, "", time.Time{}, time.Time{},
+		unverifiedcontact.MembershipID(ids.NewV7().String()), at)
+	require.NoError(t, err)
+	require.NoError(t, call.RecordConsent(consent))
+	require.NoError(t, r.calls.Add(t.Context(), call))
+}
+
+// A contact who answered No to the consent question on a call is not the approval's to publish (re-review N1): it is skipped under the
+// contact's lock, with the reason, and the others are verified. A later call that answers Yes lifts the skip.
+func TestVerifyUploadContact_SkipsAContactThatDeclinedOnACall(t *testing.T) {
+	t.Parallel()
+	rig := newUploadRig(t)
+	declined := rig.addContact(t, "+919822200041", rig.upload, nil)
+	other := rig.addContact(t, "+919822200042", rig.upload, nil)
+	rig.logCall(t, declined, false, nowFunc().Add(-time.Hour))
+
+	require.NoError(t, rig.h.Handle(t.Context(), rig.ev))
+
+	c, _ := rig.contacts.GetByID(t.Context(), declined)
+	require.NotEqual(t, unverifiedcontact.StateVerified, c.State(), "a contact that said No is not published")
+	o, _ := rig.contacts.GetByID(t.Context(), other)
+	require.Equal(t, unverifiedcontact.StateVerified, o.State())
+	require.Len(t, rig.outbox.Events, 1)
+
+	one := command.NewVerifyUploadContactHandler(platformtest.NewFakeUnitOfWork(rig.contacts), rig.contacts, rig.calls, platformtest.NewFakeTierReader(), rig.outbox, nowFunc,
+		func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
+	cmd := command.VerifyUploadContactCommand{ContactID: declined, UploadID: rig.upload, Tier: platformlead.TierStandard, ApprovedBy: unverifiedcontact.MembershipID(rig.ev.ByMembershipID)}
+	out, err := one.Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	require.Equal(t, command.UploadContactDeclinedOnCall, out)
+
+	rig.logCall(t, declined, true, nowFunc())
+	out, err = one.Handle(t.Context(), cmd)
+	require.NoError(t, err)
+	require.Equal(t, command.UploadContactVerified, out, "the latest answer rules")
 }

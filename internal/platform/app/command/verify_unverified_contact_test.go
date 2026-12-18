@@ -48,6 +48,7 @@ type verifyFixture struct {
 	leads    *platformtest.FakePlatformLeadRepository
 	outbox   *platformtest.FakeOutbox
 	handler  command.VerifyUnverifiedContactHandler
+	calls    *platformtest.FakeVerificationCallRepository
 	contact  unverifiedcontact.ID
 	agent    unverifiedcontact.MembershipID
 }
@@ -75,9 +76,10 @@ func newVerifyFixture(t *testing.T, state func(*unverifiedcontact.UnverifiedCont
 	if err := contacts.Add(t.Context(), c); err != nil {
 		t.Fatalf("seed add: %v", err)
 	}
-	h := command.NewVerifyUnverifiedContactHandler(uow, contacts, platformtest.NewFakeTierReader(), outbox, nowFunc,
+	calls := platformtest.NewFakeVerificationCallRepository()
+	h := command.NewVerifyUnverifiedContactHandler(uow, contacts, calls, platformtest.NewFakeTierReader(), outbox, nowFunc,
 		func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
-	return verifyFixture{contacts: contacts, leads: leads, outbox: outbox, handler: h, contact: id, agent: agent}
+	return verifyFixture{contacts: contacts, leads: leads, outbox: outbox, handler: h, calls: calls, contact: id, agent: agent}
 }
 
 func (f verifyFixture) cmd() command.VerifyUnverifiedContactCommand {
@@ -244,7 +246,7 @@ func TestVerify_ARolledBackUnitLeavesTheContactInCall(t *testing.T) {
 	t.Parallel()
 	f := newVerifyFixture(t, nil)
 	failing := &downOutbox{err: errors.New("outbox down")}
-	h := command.NewVerifyUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(f.contacts), f.contacts, platformtest.NewFakeTierReader(), failing, nowFunc,
+	h := command.NewVerifyUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(f.contacts), f.contacts, platformtest.NewFakeVerificationCallRepository(), platformtest.NewFakeTierReader(), failing, nowFunc,
 		func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
 	if _, err := h.Handle(t.Context(), f.cmd()); !errors.Is(err, failing.err) {
 		t.Fatalf("err = %v, want the outbox failure", err)
@@ -263,8 +265,7 @@ func (o *downOutbox) EnqueueInTx(context.Context, ...integrationevents.Event) er
 func TestVerify_RefusesWhenTheLatestCallRecordedNoConsent(t *testing.T) {
 	t.Parallel()
 	f := newVerifyFixture(t, nil)
-	calls := platformtest.NewFakeVerificationCallRepository()
-	h := f.handler.WithCalls(calls)
+	calls, h := f.calls, f.handler
 	logCall := func(consent bool, at time.Time) {
 		call, err := verificationcall.New(verificationcall.ID(ids.NewV7().String()), f.contact, verificationcall.OutcomeVerified, "", time.Time{}, time.Time{}, f.agent, at)
 		require.NoError(t, err)

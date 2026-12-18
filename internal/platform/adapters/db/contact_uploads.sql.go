@@ -13,9 +13,12 @@ import (
 
 const countUploadContactStates = `-- name: CountUploadContactStates :many
 SELECT c.upload_id, c.state, count(*)::bigint AS n,
-       count(*) FILTER (WHERE c.state = 'verified' AND c.verified_at >= u.approved_at)::bigint AS n_by_approval,
+       count(*) FILTER (WHERE c.state = 'verified' AND c.verified_at >= u.approved_at
+                        AND EXISTS (SELECT 1 FROM platform.platform_leads l WHERE l.id = c.platform_lead_id AND l.verified_via = 'batch'))::bigint AS n_by_approval,
        count(*) FILTER (WHERE c.state IN ('new', 'in_call', 'busy')
-                        AND NOT EXISTS (SELECT 1 FROM platform.do_not_contact_numbers d WHERE d.mobile_e164 = c.mobile_e164 AND d.marked))::bigint AS n_open
+                        AND (u.approved_at IS NULL OR c.created_at <= u.approved_at)
+                        AND NOT EXISTS (SELECT 1 FROM platform.do_not_contact_numbers d WHERE d.mobile_e164 = c.mobile_e164 AND d.marked)
+                        AND COALESCE((SELECT vc.consent_given FROM platform.verification_calls vc WHERE vc.contact_id = c.id AND vc.consent_given IS NOT NULL ORDER BY vc.logged_at DESC, vc.id DESC LIMIT 1), true))::bigint AS n_open
 FROM   platform.unverified_contacts c
 JOIN   platform.contact_uploads u ON u.id = c.upload_id
 WHERE  c.upload_id = ANY($1::uuid[])
@@ -30,8 +33,9 @@ type CountUploadContactStatesRow struct {
 	NOpen       int64
 }
 
-// The contacts of a page's uploads by state, and how many of the open ones (new, in call, busy) are not marked do-not-contact: the
-// progress an upload shows. Read for the page's uploads only (at most a page), each by idx_uvc_upload.
+// The contacts of a page's uploads by state, how many of them the approval verified (verified by the batch at or after the approval, read off the lead its publish wrote), and
+// how many of the open ones (new, in call, busy) the approval would still verify: not marked do-not-contact, not declined on a call (the
+// latest call that asked consent was answered No) and, once approved, created at or before the approval: the progress an upload shows. Read for the page's uploads only (at most a page), each by idx_uvc_upload.
 func (q *Queries) CountUploadContactStates(ctx context.Context, ids []pgtype.UUID) ([]CountUploadContactStatesRow, error) {
 	rows, err := q.db.Query(ctx, countUploadContactStates, ids)
 	if err != nil {
@@ -248,6 +252,7 @@ AND    c.state IN ('new', 'in_call', 'busy')
 AND    c.created_at <= $2::timestamptz
 AND    c.id > $3::uuid
 AND    NOT EXISTS (SELECT 1 FROM platform.do_not_contact_numbers d WHERE d.mobile_e164 = c.mobile_e164 AND d.marked)
+AND COALESCE((SELECT vc.consent_given FROM platform.verification_calls vc WHERE vc.contact_id = c.id AND vc.consent_given IS NOT NULL ORDER BY vc.logged_at DESC, vc.id DESC LIMIT 1), true)
 ORDER  BY c.id
 LIMIT  $4
 `
@@ -260,7 +265,7 @@ type ListOpenUploadContactIDsParams struct {
 }
 
 // The ids, in id order after after_id, of an upload's contacts still in the queue (new, in call, busy) whose number is not marked
-// do-not-contact, created at or before the approval (a contact that landed later is not the approver's to verify): what the approval verifies, a page at a time.
+// do-not-contact and whose latest consent answer on a call is not No, created at or before the approval (a contact that landed later is not the approver's to verify): what the approval verifies, a page at a time.
 func (q *Queries) ListOpenUploadContactIDs(ctx context.Context, arg ListOpenUploadContactIDsParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listOpenUploadContactIDs,
 		arg.UploadID,
@@ -292,10 +297,13 @@ FROM   platform.contact_uploads u
 WHERE  u.id = ANY($1::uuid[])
 AND    EXISTS (SELECT 1 FROM platform.unverified_contacts c
                WHERE c.upload_id = u.id AND c.state IN ('new', 'in_call', 'busy')
-               AND NOT EXISTS (SELECT 1 FROM platform.do_not_contact_numbers d WHERE d.mobile_e164 = c.mobile_e164 AND d.marked))
+               AND c.created_at <= u.approved_at
+               AND NOT EXISTS (SELECT 1 FROM platform.do_not_contact_numbers d WHERE d.mobile_e164 = c.mobile_e164 AND d.marked)
+               AND COALESCE((SELECT vc.consent_given FROM platform.verification_calls vc WHERE vc.contact_id = c.id AND vc.consent_given IS NOT NULL ORDER BY vc.logged_at DESC, vc.id DESC LIMIT 1), true))
 `
 
-// Which of the given uploads still have a contact an approval would verify (open and not marked do-not-contact): one probe per upload that
+// Which of the given uploads still have a contact an approval would verify (open, created at or before the approval, not marked do-not-contact,
+// not declined on a call: the same contacts [ListOpenUploadContactIDs] lists): one probe per upload that
 // stops at its first such contact, never a count of the upload's contacts. What the list reads to tell approving from approved.
 func (q *Queries) ListUploadsStillOpen(ctx context.Context, ids []pgtype.UUID) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listUploadsStillOpen, ids)

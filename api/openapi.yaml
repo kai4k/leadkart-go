@@ -4163,7 +4163,7 @@ paths:
       tags: [Platform]
       summary: Read one bulk contact upload
       description: |
-        With `state_counts` and `approval.approved_count` (the contacts the approval verified: verified at or after it); the list
+        With `state_counts` and `approval.approved_count` (the contacts the approval verified: its own batch verifications, never a contact staff verified by a call, before or after the approval); the list
         answers neither, so it never counts an upload's contacts.
       parameters:
         - $ref: '#/components/parameters/PathID'
@@ -15229,7 +15229,7 @@ components:
         reason: { type: string }
         by: { type: string, format: uuid }
         at: { type: string, format: date-time }
-        approved_count: { type: integer, description: "The contacts the approval verified (verified at or after it, not by a call before it). Only on the single upload, never on the list." }
+        approved_count: { type: integer, description: "The contacts the approval verified (its own batch verifications; never a contact verified by a call, before or after it; counted once the lead is published). Only on the single upload, never on the list." }
 
     ContactUploadDto:
       type: object
