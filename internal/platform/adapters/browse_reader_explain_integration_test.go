@@ -292,17 +292,20 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 // removed by filter or recheck, over all loops).
 func midCursorFindings(t testing.TB, planned, analysed, index, keyset string, wants [][]string) []string {
 	t.Helper()
-	shape := func(plan string) (found bool, sorts int) {
+	shape := func(plan string) (found bool, sorts, seq int) {
 		pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
 			found = found || (n.IndexName == index && strings.Contains(n.IndexCond, keyset))
-			if n.NodeType == "Sort" || n.NodeType == "Incremental Sort" {
+			switch n.NodeType {
+			case "Sort", "Incremental Sort":
 				sorts++
+			case "Seq Scan":
+				seq++
 			}
 		})
-		return found, sorts
+		return found, sorts, seq
 	}
-	plannedFound, plannedSorts := shape(planned)
-	analysedFound, analysedSorts := shape(analysed)
+	plannedFound, plannedSorts, plannedSeq := shape(planned)
+	analysedFound, analysedSorts, analysedSeq := shape(analysed)
 	var out []string
 	if plannedSorts != analysedSorts || !slices.Equal(pgtest.IndexNames(planned), pgtest.IndexNames(analysed)) {
 		return []string{fmt.Sprintf("the analysed plan is not the planned plan: %d Sort node(s) reading %v, planned %d reading %v",
@@ -319,7 +322,7 @@ func midCursorFindings(t testing.TB, planned, analysed, index, keyset string, wa
 	if !plannedFound || !analysedFound {
 		out = append(out, fmt.Sprintf("the keyset %q is not in the Index Cond of the %s scan node (a Filter re-reads every earlier page)", keyset, index))
 	}
-	if seq := slices.ContainsFunc([]string{planned, analysed}, func(p string) bool { return strings.Contains(p, `"Node Type": "Seq Scan"`) }); seq {
+	if plannedSeq+analysedSeq > 0 {
 		out = append(out, "the plan has a Seq Scan")
 	}
 	return out

@@ -138,7 +138,7 @@ func TablePrivilegeExceptions() map[string][]string {
 		"platform.do_not_contact_numbers": {"SELECT", "INSERT", "UPDATE"},
 		// A contact, a verification call and a lead tier are business records, never deleted (ADR 0071).
 		"platform.unverified_contacts": {"SELECT", "INSERT", "UPDATE"},
-		"platform.verification_calls":  {"SELECT", "INSERT", "UPDATE"},
+		"platform.verification_calls":  {"SELECT", "INSERT"},
 		"platform.lead_tiers":          {"SELECT", "INSERT", "UPDATE"},
 		// A note on a lead is written once, never edited or removed (W3 lists 3b, notes).
 		"crm.lead_notes": {"SELECT", "INSERT"},
