@@ -335,24 +335,32 @@ func (q *Queries) ListEarmarkedReceiptIDsByOrder(ctx context.Context, arg ListEa
 
 const listReceiptCustomersOfScope = `-- name: ListReceiptCustomersOfScope :many
 SELECT s.id::uuid AS customer_lead_id
-FROM   unnest($1::uuid[]) AS s(id)
+FROM   unnest($1::uuid[]) WITH ORDINALITY AS s(id, ord)
 CROSS  JOIN LATERAL (SELECT 1 FROM orders.receipts r WHERE r.tenant_id = $2 AND r.customer_lead_id = s.id LIMIT 1) p
-LIMIT  $3::integer
+WHERE  s.ord <= $3::integer
+LIMIT  $4::integer
 `
 
 type ListReceiptCustomersOfScopeParams struct {
 	LeadIds      []pgtype.UUID
 	TenantID     pgtype.UUID
+	ScanBudget   int32
 	MaxCustomers int32
 }
 
 // The customers of a rep's scope that have a receipt, at most max_customers of them (the caller asks for one more than it will read per customer, and a
 // scope with more is the company's walk): the scope is every lead assigned to the rep, most of them prospects who never paid. One probe of the receipts'
-// customer index (idx_orders_receipts_customer_amount) per lead of the scope, stopped by the LIMIT once enough have paid; EXPLAIN-gated.
+// customer index (idx_orders_receipts_customer_amount) per lead examined, the first scan_budget leads of the scope at most (a scope with more is the
+// company's walk, decided before this runs), stopped by the LIMIT once enough have paid; EXPLAIN-gated (ReadsUnder).
 // A LATERAL probe with its own LIMIT 1, not an EXISTS: a semi join may be planned (generically) as a merge join that reads the customer index from its first
 // customer to its last.
 func (q *Queries) ListReceiptCustomersOfScope(ctx context.Context, arg ListReceiptCustomersOfScopeParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listReceiptCustomersOfScope, arg.LeadIds, arg.TenantID, arg.MaxCustomers)
+	rows, err := q.db.Query(ctx, listReceiptCustomersOfScope,
+		arg.LeadIds,
+		arg.TenantID,
+		arg.ScanBudget,
+		arg.MaxCustomers,
+	)
 	if err != nil {
 		return nil, err
 	}

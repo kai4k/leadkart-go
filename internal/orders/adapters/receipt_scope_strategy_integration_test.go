@@ -347,3 +347,33 @@ func TestReceiptList_AScopedReadWithAResidualPagesToItsEnd(t *testing.T) {
 		}
 	}
 }
+
+// Review N3 (ruling): the reduction examines at most ScopeLeadProbes of the scope's leads. A scope of that many leads with few payers is reduced and
+// read per customer (one statement); one lead more is a scope too large to decide cheaply: no reduction at all, the company's walk with the scope as a
+// residual.
+func TestReceiptList_AScopeOfMoreLeadsThanTheReductionExaminesIsTheCompanyWalk(t *testing.T) {
+	tid, owner := seedScopeCompany(t)
+	counter := pgtest.NewQueryCounter()
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	require.NoError(t, err)
+	cfg.ConnConfig.Tracer = counter
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	reader := adapters.NewReceiptReader(pool, pg.NewTransactor(pool))
+	sort := listquery.Sort{Key: "date", Dir: listquery.Desc}
+	for _, tc := range []struct{ leads, reductions, merged, walks int }{
+		{adapters.ScopeLeadProbes, 1, 1, 0},
+		{adapters.ScopeLeadProbes + 1, 0, 0, 1},
+	} {
+		counter.Reset()
+		scope := scopeOf(t, owner, 20, tc.leads)
+		scan, err := reader.ListReceiptsPage(t.Context(), tenant.ID(tid.String()), query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope}, sort, pagination.Cursor{}, 51)
+		require.NoError(t, err)
+		counts := counter.Counts()
+		require.Equal(t, tc.reductions, counts["ListReceiptCustomersOfScope"], "%d leads: reductions", tc.leads)
+		require.Equal(t, tc.merged, counts["ListReceiptKeysOfScopeByDateDesc"], "%d leads: one-statement reads", tc.leads)
+		require.Equal(t, tc.walks, counts["WalkReceiptsByDateDesc"], "%d leads: company walks", tc.leads)
+		require.NotEmpty(t, scan.Rows, "%d leads", tc.leads)
+	}
+}

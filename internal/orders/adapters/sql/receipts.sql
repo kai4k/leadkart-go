@@ -114,12 +114,14 @@ FROM (
 -- name: ListReceiptCustomersOfScope :many
 -- The customers of a rep's scope that have a receipt, at most max_customers of them (the caller asks for one more than it will read per customer, and a
 -- scope with more is the company's walk): the scope is every lead assigned to the rep, most of them prospects who never paid. One probe of the receipts'
--- customer index (idx_orders_receipts_customer_amount) per lead of the scope, stopped by the LIMIT once enough have paid; EXPLAIN-gated.
+-- customer index (idx_orders_receipts_customer_amount) per lead examined, the first scan_budget leads of the scope at most (a scope with more is the
+-- company's walk, decided before this runs), stopped by the LIMIT once enough have paid; EXPLAIN-gated (ReadsUnder).
 -- A LATERAL probe with its own LIMIT 1, not an EXISTS: a semi join may be planned (generically) as a merge join that reads the customer index from its first
 -- customer to its last.
 SELECT s.id::uuid AS customer_lead_id
-FROM   unnest(sqlc.arg('lead_ids')::uuid[]) AS s(id)
+FROM   unnest(sqlc.arg('lead_ids')::uuid[]) WITH ORDINALITY AS s(id, ord)
 CROSS  JOIN LATERAL (SELECT 1 FROM orders.receipts r WHERE r.tenant_id = sqlc.arg('tenant_id') AND r.customer_lead_id = s.id LIMIT 1) p
+WHERE  s.ord <= sqlc.arg('scan_budget')::integer
 LIMIT  sqlc.arg('max_customers')::integer;
 
 -- name: ListReceiptKeysOfScopeByDateDesc :many

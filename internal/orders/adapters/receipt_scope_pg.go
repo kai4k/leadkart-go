@@ -30,6 +30,9 @@ const (
 	// ScopeMaxCustomers is the most paying customers a scope may have to be read customer by customer at all: past it the scope is a residual of the company's
 	// walk. The reduction stops at one more than this.
 	ScopeMaxCustomers = 200
+	// ScopeLeadProbes is the most leads of a scope the reduction examines (one index probe each): a scope with more is too large to decide cheaply and is the
+	// company's walk with the scope as a residual, without a reduction.
+	ScopeLeadProbes = 2000
 	// ScopeMergeEntries is the most index entries the one-statement merge may read: k customers x p rows asked for (200 x 51, a page of 50 and its look-ahead
 	// row). A larger page, or a larger scope, is the company's walk. Measured on the gate's tables (see the LF-SB report).
 	ScopeMergeEntries = ScopeMaxCustomers * 51
@@ -72,7 +75,10 @@ func scopeCustomers(ctx context.Context, q *db.Queries, walk receiptWalk, a rece
 	if walk != walkCompany || !a.restrict {
 		return nil, false, nil
 	}
-	customers, err = q.ListReceiptCustomersOfScope(ctx, db.ListReceiptCustomersOfScopeParams{TenantID: a.tenant, LeadIds: a.leads, MaxCustomers: ScopeMaxCustomers + 1})
+	if len(a.leads) > ScopeLeadProbes {
+		return nil, false, nil // too many leads to examine: the company's walk, the scope its residual (any 201 payers among them would say the same)
+	}
+	customers, err = q.ListReceiptCustomersOfScope(ctx, db.ListReceiptCustomersOfScopeParams{TenantID: a.tenant, LeadIds: a.leads, MaxCustomers: ScopeMaxCustomers + 1, ScanBudget: ScopeLeadProbes})
 	if err != nil {
 		return nil, true, fmt.Errorf("the scope's customers: %w", err)
 	}

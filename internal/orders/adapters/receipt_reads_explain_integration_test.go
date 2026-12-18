@@ -311,8 +311,10 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		}
 		reduce := func(name string, leads []string, minRows int) pgtest.SortGateRow {
 			return pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", "ListReceiptCustomersOfScope"),
-				Named: map[string]any{"tenant_id": tid.String(), "lead_ids": leads, "max_customers": adapters.ScopeMaxCustomers + 1}, Tenant: tid.String(),
-				Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}, WantIndexes: []string{"idx_orders_receipts_customer_amount"}, MinRows: minRows}
+				Named: map[string]any{"tenant_id": tid.String(), "lead_ids": leads, "max_customers": adapters.ScopeMaxCustomers + 1, "scan_budget": adapters.ScopeLeadProbes}, Tenant: tid.String(),
+				Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}, WantIndexes: []string{"idx_orders_receipts_customer_amount"}, MinRows: minRows,
+				// the probes are the reads: at most one index entry a lead examined (ScopeLeadProbes of them), one more at the look-ahead
+				ScanBudget: adapters.ScopeLeadProbes}
 		}
 		rows = append(rows, reduce("the scope's customers (10 of 2,000 leads)", leadsOf(scope, 1990), len(scope)),
 			reduce("the scope's customers, stopped at one more than the most (2,000 customers)", bigScope, adapters.ScopeMaxCustomers+1))
