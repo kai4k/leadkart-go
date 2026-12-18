@@ -27,6 +27,16 @@ import (
 // of one, sixty of another, a live one last): the contacts staff work are a small part of everyone ever received.
 func seedGateTable(t *testing.T) {
 	t.Helper()
+	seedGateRows(t)
+	// the walks are index-only scans: the visibility map is what a table the autovacuum has visited has
+	if _, err := ownerConn(t).Exec(t.Context(), `VACUUM (ANALYZE) platform.unverified_contacts`); err != nil {
+		t.Fatalf("vacuum: %v", err)
+	}
+}
+
+// seedGateRows is the rows of [seedGateTable] with no VACUUM and no ANALYZE.
+func seedGateRows(t *testing.T) {
+	t.Helper()
 	sharedPG.TruncateAll(t)
 	pool := platformPool(t)
 	seedNewContacts(t, pool, 200)
@@ -42,10 +52,6 @@ func seedGateTable(t *testing.T) {
 		       true, true, true, 'PCD', 'Allopathic', 'Upto25000', 'Within15Days', timestamptz '2025-01-01' + (g * 40 || ' minutes')::interval, gen_random_uuid()
 		FROM generate_series(1, 300) g`); err != nil {
 		t.Fatalf("seed the small city: %v", err)
-	}
-	// the walks are index-only scans: the visibility map is what a table the autovacuum has visited has
-	if _, err := ownerConn(t).Exec(t.Context(), `VACUUM (ANALYZE) platform.unverified_contacts`); err != nil {
-		t.Fatalf("vacuum: %v", err)
 	}
 }
 
@@ -141,6 +147,12 @@ var gateEquality = map[string]string{"state_geo": "state_geo = ", "city": "city_
 func TestContactListStatements_WalkTheirIndex(t *testing.T) {
 	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
 	seedGateTable(t)
+	contactWalkGate(t)
+}
+
+// contactWalkGate plans every row of the gate on the table as it stands.
+func contactWalkGate(t *testing.T) {
+	t.Helper()
 	pool := platformPool(t)
 	conn, err := pool.Acquire(t.Context())
 	if err != nil {
@@ -340,4 +352,31 @@ func TestContactListStates_EachHasItsPartialIndex(t *testing.T) {
 			t.Errorf("idx_uvc_%s_created is %q, want the predicate %q", s, def, want)
 		}
 	}
+}
+
+// The same gate on a table whose visibility map is stale: after the last VACUUM a third of the contacts were updated (a column no index
+// holds), so the index-only walks fetch the heap for those rows. The budget is counted in index rows, which a heap fetch does not change:
+// every row must still read the exact index, with no Sort, and at most its budget (and a look-ahead row).
+func TestContactListStatements_WalkTheirIndexAfterUpdatesPastTheLastVacuum(t *testing.T) {
+	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
+	seedGateTable(t)
+	if _, err := ownerConn(t).Exec(t.Context(), `UPDATE platform.unverified_contacts SET street = 'Updated after the vacuum' WHERE (hashtext(id::text) % 3) = 0`); err != nil {
+		t.Fatalf("update past the vacuum: %v", err)
+	}
+	contactWalkGate(t)
+}
+
+// The same gate on a table that was loaded and analysed but never vacuumed (an import just ran: no page is marked all-visible, relallvisible is 0),
+// the state in which a planner prices an index-only walk as an ordinary index scan.
+//
+// RED, by design, and left red for the owner's decision (the re-review's I-B asked for it; the controller's ruling asked only for the updated-after-VACUUM
+// table above, which passes): on this table the planner plans small slices (a small city, a rare name, a number's holders, the `new` state) as a bitmap
+// scan and a Sort of the whole slice, and a busy state through idx_uvc_callback, and reads up to 10,000 rows under a budget of 1,000. The structural
+// remedy is the recursive LIMIT 1 seek walk with a step counter (listsqlgen walkTmpl), which no statistics can make a Sort; until then the production
+// checklist's autovacuum item (VACUUM (ANALYZE) after a bulk load) is what keeps the plan.
+func TestContactListStatements_WalkTheirIndexOnATableNeverVacuumed(t *testing.T) {
+	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
+	seedGateRows(t)
+	sharedPG.Analyze(t, "platform.unverified_contacts")
+	contactWalkGate(t)
 }
