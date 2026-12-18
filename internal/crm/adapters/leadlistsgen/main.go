@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/listsqlgen"
 )
@@ -144,6 +145,26 @@ var nameSearchStatement = listsqlgen.Statement{
 	Filter: filterWithoutName, Unordered: true,
 }
 
+// importedMemberStatements read one member's imported leads (the imported source, one assignee) in created order as a walk: a plain
+// index of (tenant, imported owner, created) has statistics, but the planner still prices a member from the company's average and may
+// read the member's range and sort it whole, a Sort no LIMIT bounds. Walked one LIMIT 1 seek a step it reads at most a page whatever
+// it estimates (TestImportedLeadsRead_*).
+func importedMemberStatements() []listsqlgen.Statement {
+	var out []listsqlgen.Statement
+	for _, s := range []struct {
+		name string
+		desc bool
+	}{{"ListImportedMemberCrmLeadsByCreatedDesc", true}, {"ListImportedMemberCrmLeadsByCreatedAsc", false}} {
+		out = append(out, listsqlgen.Statement{
+			Name:  s.name,
+			Doc:   "One member's imported leads in created order, walked one LIMIT 1 seek of the member's index range a step.",
+			Where: []string{"imported_assignee_membership_id = sqlc.narg('owner_member')::uuid"}, Filter: filterWithoutName,
+			Order: []string{"created_at", "id"}, Desc: s.desc, Seek: true,
+		})
+	}
+	return out
+}
+
 var spec = listsqlgen.Spec{
 	Command: "go generate ./internal/crm/adapters",
 	Banner: `The lead list statements (plan W3 lists 3). Every statement binds its keyset bound, the first page included
@@ -162,7 +183,7 @@ member's own index range, never the company.`,
 		"temperature_rank":  "sqlc.arg('cursor_num')::bigint",
 		"id":                "sqlc.arg('cursor_id')::uuid",
 	},
-	Statements: append(listsqlgen.Statements("ListCrmLeadsBy", sorts), batchStatement, customerStatement, nameSearchStatement),
+	Statements: slices.Concat(listsqlgen.Statements("ListCrmLeadsBy", sorts), []listsqlgen.Statement{batchStatement, customerStatement, nameSearchStatement}, importedMemberStatements()),
 	Go:         listsqlgen.GoMapping{Package: "adapters", DBPath: "github.com/leadkart/leadkart-go/internal/crm/adapters/db", Args: "leadListArgs"},
 }
 

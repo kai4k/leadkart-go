@@ -310,6 +310,10 @@ func (r *CrmLeadRepository) pageUnit(ctx context.Context, q *db.Queries, tenantI
 		a.bind(true, c, true)
 		return view(ctx, q, a)
 	}
+	if run := importedMemberRead(a, sort); run != nil {
+		a.bind(desc, c, true)
+		return run(ctx, q, a)
+	}
 	ls, ok := leadSorts[sort.String()]
 	if !ok {
 		return nil, fmt.Errorf("crm lead list: sort %q is not served", sort)
@@ -658,6 +662,26 @@ func viewStatement(f crmlead.ListFilter) leadSorter {
 	case f.Missing != "":
 		return func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCustomerCrmLeadsPage(ctx, a.forListCustomerCrmLeadsPage())
+		}
+	}
+	return nil
+}
+
+// importedMemberRead is the walk of one member's imported leads (ListImportedMemberCrmLeadsBy*), or nil: the unit is the imported source
+// alone, restricted to one member (the filter's arm on imported_assignee_membership_id), read in created order, either way. Every other
+// unit reads its sort's ordinary statement.
+func importedMemberRead(a leadListArgs, sort listquery.Sort) leadSorter {
+	if !(a.SourceSet && a.WantImported && !a.WantPurchased && !a.WantManual && a.OwnerRestricted && !a.OwnerPool && a.OwnerMember.Valid) {
+		return nil
+	}
+	switch sort.String() {
+	case "created:desc":
+		return func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
+			return q.ListImportedMemberCrmLeadsByCreatedDesc(ctx, a.forListImportedMemberCrmLeadsByCreatedDesc())
+		}
+	case "created:asc":
+		return func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
+			return q.ListImportedMemberCrmLeadsByCreatedAsc(ctx, a.forListImportedMemberCrmLeadsByCreatedAsc())
 		}
 	}
 	return nil

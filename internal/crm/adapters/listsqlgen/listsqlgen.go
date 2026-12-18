@@ -53,6 +53,9 @@ type Statement struct {
 	// Unordered is a bounded read of the matches in no order: no keyset and no ORDER BY, the first page_size rows the predicates find
 	// (the caller orders them). Order, Desc and Fenced are not used.
 	Unordered bool
+	// Seek reads the keyset page as a walk of at most page_size LIMIT 1 seeks (see seekTmpl); the first order column is the walk's cursor column and
+	// the order has exactly two columns (the sort column and the id).
+	Seek bool
 }
 
 // Sort is one offered sort of a list: its order columns and, when its first column can be NULL, that
@@ -143,6 +146,9 @@ func (s Spec) statement(st Statement) (string, error) {
 	order := make([]string, len(cols))
 	for i, c := range cols {
 		order[i] = c + " " + dir
+	}
+	if st.Seek {
+		return s.seek(st, cols, bounds, op, dir)
 	}
 	var out bytes.Buffer
 	err := stmtTmpl().Execute(&out, map[string]any{
@@ -266,4 +272,66 @@ func cmpOr(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// seekTmpl is a keyset page read as a walk: at most page_size steps, each one LIMIT 1 seek of the statement's index range in sort order
+// (past the previous step's key), so the read stops at the page whatever the planner estimates of the range; the walked keys are cut to
+// the page and the rows read back by their primary key, in the walk's order.
+var seekTmpl = sync.OnceValue(func() *template.Template {
+	return template.Must(template.New("seek").Parse(`-- name: {{.Name}} :many
+{{range .Doc}}{{if .}}-- {{.}}
+{{end}}{{end}}WITH RECURSIVE walk AS (
+  SELECT x.id, x.{{.First}}, 1 AS n
+  FROM   (SELECT id, {{.First}}
+          FROM   {{.Table}}
+          WHERE  {{.Tenant}} = sqlc.arg('tenant_id')::uuid
+{{range .Where}}            AND  {{.}}
+{{end}}{{.Filter}}
+            AND  {{.Keyset}}
+          ORDER  BY {{.Order}}
+          LIMIT  1) x
+  UNION ALL
+  SELECT x.id, x.{{.First}}, w.n + 1
+  FROM   walk w
+  CROSS  JOIN LATERAL (
+           SELECT id, {{.First}}
+           FROM   {{.Table}}
+           WHERE  {{.Tenant}} = sqlc.arg('tenant_id')::uuid
+{{range .Where}}             AND  {{.}}
+{{end}}{{.Filter}}
+             AND  {{.WalkKeyset}}
+           ORDER  BY {{.Order}}
+           LIMIT  1) x
+  WHERE  w.n < sqlc.arg('page_size')::int)
+SELECT {{.TableColumns}}
+FROM   (SELECT w.id, w.{{.First}} FROM walk w ORDER BY {{.WalkOrder}} LIMIT sqlc.arg('page_size')::int) p
+JOIN   {{.Table}} t ON t.{{.Tenant}} = sqlc.arg('tenant_id')::uuid AND t.id = p.id
+ORDER  BY {{.PageOrder}};
+`))
+})
+
+// seek renders a [Statement] with Seek set.
+func (s Spec) seek(st Statement, cols, bounds []string, op, dir string) (string, error) {
+	if len(cols) != 2 || cols[1] != "id" {
+		return "", fmt.Errorf("listsqlgen: %s: a seek walk orders by a column and the id", st.Name)
+	}
+	order := make([]string, len(cols))
+	walkOrder := make([]string, len(cols))
+	pageOrder := make([]string, len(cols))
+	for i, c := range cols {
+		order[i], walkOrder[i], pageOrder[i] = c+" "+dir, "w."+c+" "+dir, "p."+c+" "+dir
+	}
+	qualified := make([]string, 0, 64)
+	for c := range strings.SplitSeq(s.Columns, ",") {
+		qualified = append(qualified, "t."+strings.TrimSpace(c))
+	}
+	var out bytes.Buffer
+	err := seekTmpl().Execute(&out, map[string]any{
+		"Name": st.Name, "Doc": strings.Split(strings.TrimSpace(st.Doc), "\n"), "Table": s.Table, "Tenant": s.Tenant, "Where": st.Where,
+		"Filter": strings.Trim(cmpOr(st.Filter, s.Filter), "\n"), "First": cols[0], "Order": strings.Join(order, ", "), "WalkOrder": strings.Join(walkOrder, ", "),
+		"PageOrder": strings.Join(pageOrder, ", "), "TableColumns": strings.Join(qualified, ",\n       "),
+		"Keyset":     "(" + strings.Join(cols, ", ") + ") " + op + " (" + strings.Join(bounds, ", ") + ")",
+		"WalkKeyset": "(" + strings.Join(cols, ", ") + ") " + op + " (w." + cols[0] + ", w.id)",
+	})
+	return out.String(), err
 }
