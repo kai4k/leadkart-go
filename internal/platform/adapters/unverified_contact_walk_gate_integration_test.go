@@ -19,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
 
 // seedGateTable is the table the contact list's plan gates run on: a queue of new contacts, twenty thousand already handled over six
@@ -237,6 +238,14 @@ func TestContactListStatements_WalkTheirIndex(t *testing.T) {
 		{"name search and dominant geo state", one(byName), query.ContactFilter{QName: "dominant", StateGeo: "Maharashtra"}, false},
 		{"name search and callback_due over a dominant name", one(byName), query.ContactFilter{QName: "dominant", CallbackDue: true}, true},
 	}
+	// every state of the domain is a walk of its own partial index, with and without a residual
+	for _, s := range unverifiedcontact.States() {
+		spends := s == unverifiedcontact.StateVerified || s == unverifiedcontact.StateRejected || s == unverifiedcontact.StateBusy
+		requests = append(requests,
+			request{"every state: " + string(s), created, query.ContactFilter{States: []string{string(s)}}, false},
+			request{"every state: " + string(s) + " and q name", created, query.ContactFilter{States: []string{string(s)}, QName: "zzz"}, spends},
+		)
+	}
 	var rows []pgtest.SortGateRow
 	for _, r := range requests {
 		for _, sort := range r.sorts {
@@ -312,5 +321,23 @@ func seedDueBusyContacts(t *testing.T, n int) {
 		       timestamptz '2025-06-01' + ((g - 1) || ' hours')::interval, timestamptz '2025-06-01' + (g || ' hours')::interval
 		FROM generate_series(1, $1::int) g`, n); err != nil {
 		t.Fatalf("seed the due busy contacts: %v", err)
+	}
+}
+
+// Every state of the domain has its partial index idx_uvc_<state>_created, with the predicate of its own state: a state without one has no
+// ordered index that serves it, and its walk would read the table under a filter. A state added to the domain fails here until it has one.
+func TestContactListStates_EachHasItsPartialIndex(t *testing.T) {
+	// arch-test:no-parallel — reads the shared schema's catalogue
+	for _, s := range unverifiedcontact.States() {
+		var def string
+		err := ownerConn(t).QueryRow(t.Context(), `SELECT indexdef FROM pg_indexes WHERE schemaname = 'platform' AND tablename = 'unverified_contacts' AND indexname = $1`,
+			"idx_uvc_"+string(s)+"_created").Scan(&def)
+		if err != nil {
+			t.Errorf("state %q has no idx_uvc_%s_created: %v", s, s, err)
+			continue
+		}
+		if want := "WHERE (state = '" + string(s) + "'::text)"; !strings.Contains(def, want) {
+			t.Errorf("idx_uvc_%s_created is %q, want the predicate %q", s, def, want)
+		}
 	}
 }
