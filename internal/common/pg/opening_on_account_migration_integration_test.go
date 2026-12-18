@@ -27,7 +27,7 @@ const (
 func openingMigrationDB(t *testing.T, version int64) (context.Context, *sql.DB, string) {
 	t.Helper()
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

@@ -237,3 +237,49 @@ func TestArch_NoTimeSleepInRequestPath(t *testing.T) {
 		}
 	}
 }
+
+// TestArch_NoGooseGlobalSettersInTests asserts no test opens its database with
+// goose.OpenDBWithDriver or sets goose's dialect directly. Both write goose's
+// package-level dialect, which races any parallel migration test reading it
+// (Go main CI 50197504271: two parallel subtests, race detected). Open with
+// sql.Open("pgx", dsn) and set the dialect once through pg.EnsureGooseDialect.
+func TestArch_NoGooseGlobalSettersInTests(t *testing.T) {
+	t.Parallel()
+	runGate(t, "TestArch_NoGooseGlobalSettersInTests", checkNoGooseGlobalSetters)
+}
+
+// checkNoGooseGlobalSetters reports every test source under root that calls a goose
+// function writing the package-level dialect. internal/architecture is skipped: its
+// gates name the banned calls as text.
+func checkNoGooseGlobalSetters(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	banned := []string{"goose.OpenDBWithDriver(", "goose.SetDialect("}
+	var out []finding
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if rel == "internal/architecture" || d.Name() == ".git" || d.Name() == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, "_test"+ext) {
+			return nil
+		}
+		raw, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return nil
+		}
+		for _, b := range banned {
+			if strings.Contains(string(raw), b) {
+				out = append(out, finding{key: rel + ":" + strings.TrimSuffix(b, "("), msg: "writes goose's package-level dialect; open with sql.Open(\"pgx\", dsn) and call pg.EnsureGooseDialect"})
+			}
+		}
+		return nil
+	})
+	return out
+}
