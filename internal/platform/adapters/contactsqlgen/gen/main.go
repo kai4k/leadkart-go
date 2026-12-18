@@ -1,4 +1,4 @@
-// Command gen rewrites the generated region of sql/unverified_contacts.sql from contactsqlgen. Run it with `go generate ./internal/platform/adapters`
+// Package main (gen) rewrites the generated region of sql/unverified_contacts.sql from contactsqlgen. Run it with `go generate ./internal/platform/adapters`
 // (from the repository root), then `go tool sqlc generate`; the contactsqlgen test fails when the region differs from what the package renders.
 package main
 

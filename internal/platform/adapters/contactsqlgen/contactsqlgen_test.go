@@ -1,17 +1,15 @@
-package contactsqlgen_test
+package contactsqlgen
 
 import (
 	"os"
 	"strings"
 	"testing"
-
-	"github.com/leadkart/leadkart-go/internal/platform/adapters/contactsqlgen"
 )
 
 // The SQL file holds exactly what the generator renders between its markers: a walk statement is never edited by hand in one place only.
 func TestRegion_IsWhatTheGeneratorRenders(t *testing.T) {
 	t.Parallel()
-	want, err := contactsqlgen.Render()
+	want, err := Render()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -19,7 +17,7 @@ func TestRegion_IsWhatTheGeneratorRenders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _, _, err := contactsqlgen.Region(string(raw))
+	got, _, _, err := region(string(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,11 +29,11 @@ func TestRegion_IsWhatTheGeneratorRenders(t *testing.T) {
 // The steps variant is the production walk with another last SELECT: both name the same four statements, and the walk before the last SELECT is the same text.
 func TestRenderSteps_IsTheSameWalkWithAnotherTail(t *testing.T) {
 	t.Parallel()
-	prod, err := contactsqlgen.Render()
+	prod, err := Render()
 	if err != nil {
 		t.Fatal(err)
 	}
-	steps, err := contactsqlgen.RenderSteps()
+	steps, err := RenderSteps()
 	if err != nil {
 		t.Fatal(err)
 	}

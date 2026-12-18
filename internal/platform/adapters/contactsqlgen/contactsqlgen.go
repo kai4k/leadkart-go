@@ -151,8 +151,8 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 // stepsTail is the test variant's: every step.
 const stepsTail = `SELECT w.id, w.n FROM walk w ORDER BY w.n;`
 
-// Region answers the generated region of the SQL file's text (between the markers, the markers excluded), and where it sits.
-func Region(file string) (region string, from, to int, err error) {
+// region answers the generated region of the SQL file's text (between the markers, the markers excluded), and where it sits.
+func region(file string) (region string, from, to int, err error) {
 	begin, end := strings.Index(file, Begin), strings.Index(file, End)
 	if begin < 0 || end < begin {
 		return "", 0, 0, fmt.Errorf("contactsqlgen: the SQL file has no %q ... %q region", Begin, End)
@@ -167,7 +167,7 @@ func Replace(file string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, from, to, err := Region(file)
+	_, from, to, err := region(file)
 	if err != nil {
 		return "", err
 	}
