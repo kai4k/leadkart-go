@@ -14,6 +14,8 @@ COMMENT ON COLUMN orders.receipts.token_requested_at IS
 -- +goose StatementEnd
 
 -- +goose Down
+-- Down drops token_requested_at, which is clock data only (when a token was last asked for), not a business record: nothing is lost that the
+-- receipt's own facts do not carry, so it needs no guard.
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
 
