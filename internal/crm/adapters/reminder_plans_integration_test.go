@@ -161,15 +161,16 @@ func TestFollowUps_PlansReadTheirIndex(t *testing.T) {
 		}{
 			{"no filter", nil, []string{"idx_crm_reminders_tenant_pending_due"}, 0},
 			{"a type", map[string]any{"types": []string{"manual"}}, []string{"idx_crm_reminders_tenant_pending_due"}, 0},
-			// "mine" ships as two seeks, merged by the adapter: the reminders assigned to the member (gated as an owner is, below) and the ones held for them
-			{"mine, stood in for", map[string]any{"responsible": mine}, []string{"idx_crm_reminders_pending_responsible_due"}, 0},
+			// "mine" ships as two seeks, merged by the adapter: the reminders assigned to the member (gated as an owner is, below) and the ones held for them (their assignee has left)
+			{"mine held", map[string]any{"mine_held": mine}, []string{"idx_crm_reminders_pending_responsible_due"}, 0},
 		} {
 			rows = append(rows, pgtest.SortGateRow{
 				Name:      st.name + " " + c.name,
 				Statement: pgtest.ShippedStatement(t, "sql/crm_follow_ups.sql", st.name),
 				Named:     named(st.desc, c.over), Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
 				WantIndexes: c.indexes, WantSorts: c.sorts,
-				SortBound: "one lead's pending reminders, or the member's own and the ones held for them: never the company",
+				SortBound: "one lead's pending reminders, or one member's own: the planner prices a member at the team's average, a few dozen",
+				SortRows:  pgtest.SortRowsCeiling,
 			})
 		}
 	}
@@ -211,7 +212,7 @@ func TestFollowUps_PlansReadTheirIndex(t *testing.T) {
 			over                map[string]any
 			member              uuid.UUID
 		}{
-			{"mine, assigned", "assigned_to_membership_id", "idx_crm_reminders_pending_assignee_due", map[string]any{"owner": mine}, mine},
+			{"mine, assigned", "assigned_to_membership_id", "idx_crm_reminders_pending_assignee_due", map[string]any{"mine_assigned": mine}, mine},
 			{"a lead", "lead_id", "idx_crm_reminders_tenant_lead_due", map[string]any{"lead": lead}, lead},
 		} {
 			row := pgtest.SortGateRow{

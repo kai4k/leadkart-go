@@ -16,7 +16,8 @@ INSERT INTO crm.call_logs (
 -- name: GetCallLogByID :one
 SELECT id, tenant_id, lead_id, outcome, notes,
        logged_by_membership_id, logged_at, created_at,
-       callback_window_start_at, callback_window_end_at
+       callback_window_start_at, callback_window_end_at,
+       import_id, source_key, by_name
 FROM   crm.call_logs
 WHERE  id = $1;
 
@@ -26,7 +27,8 @@ WHERE  id = $1;
 -- serve the read: the RLS policy is an OR with is_platform(), which never becomes an index condition.
 SELECT id, tenant_id, lead_id, outcome, notes,
        logged_by_membership_id, logged_at, created_at,
-       callback_window_start_at, callback_window_end_at
+       callback_window_start_at, callback_window_end_at,
+       import_id, source_key, by_name
 FROM   crm.call_logs
 WHERE  tenant_id = $1
   AND  lead_id = $2
@@ -34,3 +36,31 @@ WHERE  tenant_id = $1
         (logged_at, id) < (sqlc.narg('cursor_logged_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
 ORDER  BY logged_at DESC, id DESC
 LIMIT  sqlc.arg('page_size')::int;
+
+-- name: InsertImportedCallLogs :exec
+-- The calls of one lead follow-ups import chunk (calllog.NewImported), all of ONE tenant and ONE import, in one
+-- multi-row statement (INSERT ... SELECT FROM unnest, never COPY: the table has FORCE RLS). A missing by_name
+-- travels as ''. uq_call_logs_source_key refuses a key the company already holds.
+INSERT INTO crm.call_logs (
+    id, tenant_id, lead_id, outcome, notes, logged_by_membership_id, logged_at, created_at,
+    import_id, source_key, by_name
+)
+SELECT u.id, sqlc.arg(tenant_id)::uuid, u.lead_id, u.outcome, u.notes, u.logged_by_membership_id, u.logged_at, u.created_at,
+       sqlc.arg(import_id)::uuid, u.source_key, NULLIF(u.by_name, '')
+FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
+               unnest(sqlc.arg(lead_ids)::uuid[]) AS lead_id,
+               unnest(sqlc.arg(outcomes)::text[]) AS outcome,
+               unnest(sqlc.arg(notes)::text[]) AS notes,
+               unnest(sqlc.arg(logged_by_membership_ids)::uuid[]) AS logged_by_membership_id,
+               unnest(sqlc.arg(logged_ats)::timestamptz[]) AS logged_at,
+               unnest(sqlc.arg(created_ats)::timestamptz[]) AS created_at,
+               unnest(sqlc.arg(source_keys)::text[]) AS source_key,
+               unnest(sqlc.arg(by_names)::text[]) AS by_name) AS u;
+
+-- name: ListCallLogIDsBySourceKeys :many
+-- The keys among `keys` some call of the company carries as the key an import landed it under, each with its
+-- call id and the import that landed it. Served by uq_call_logs_source_key.
+SELECT source_key::text AS source_key, id, import_id
+FROM   crm.call_logs
+WHERE  tenant_id = $1
+  AND  source_key = ANY(sqlc.arg('keys')::text[]);

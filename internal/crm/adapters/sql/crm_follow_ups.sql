@@ -21,9 +21,8 @@ FROM   crm.reminders
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  state = 'pending'
   AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
-  AND  (sqlc.narg('responsible')::uuid IS NULL OR responsible_membership_id = sqlc.narg('responsible')::uuid)
-  AND  (sqlc.narg('mine')::uuid IS NULL
-        OR assigned_to_membership_id = sqlc.narg('mine')::uuid OR responsible_membership_id = sqlc.narg('mine')::uuid)
+  AND  (sqlc.narg('mine_assigned')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('mine_assigned')::uuid)
+  AND  (sqlc.narg('mine_held')::uuid IS NULL OR responsible_membership_id = sqlc.narg('mine_held')::uuid)
   AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
   AND  (sqlc.narg('lead')::uuid IS NULL OR lead_id = sqlc.narg('lead')::uuid)
   AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
@@ -45,9 +44,8 @@ FROM   crm.reminders
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  state = 'pending'
   AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
-  AND  (sqlc.narg('responsible')::uuid IS NULL OR responsible_membership_id = sqlc.narg('responsible')::uuid)
-  AND  (sqlc.narg('mine')::uuid IS NULL
-        OR assigned_to_membership_id = sqlc.narg('mine')::uuid OR responsible_membership_id = sqlc.narg('mine')::uuid)
+  AND  (sqlc.narg('mine_assigned')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('mine_assigned')::uuid)
+  AND  (sqlc.narg('mine_held')::uuid IS NULL OR responsible_membership_id = sqlc.narg('mine_held')::uuid)
   AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
   AND  (sqlc.narg('lead')::uuid IS NULL OR lead_id = sqlc.narg('lead')::uuid)
   AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
@@ -69,9 +67,8 @@ FROM   crm.reminders
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  state = 'pending'
   AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
-  AND  (sqlc.narg('responsible')::uuid IS NULL OR responsible_membership_id = sqlc.narg('responsible')::uuid)
-  AND  (sqlc.narg('mine')::uuid IS NULL
-        OR assigned_to_membership_id = sqlc.narg('mine')::uuid OR responsible_membership_id = sqlc.narg('mine')::uuid)
+  AND  (sqlc.narg('mine_assigned')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('mine_assigned')::uuid)
+  AND  (sqlc.narg('mine_held')::uuid IS NULL OR responsible_membership_id = sqlc.narg('mine_held')::uuid)
   AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
   AND  (sqlc.narg('lead')::uuid IS NULL OR lead_id = sqlc.narg('lead')::uuid)
   AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
@@ -94,9 +91,8 @@ FROM   crm.reminders
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  state = 'pending'
   AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
-  AND  (sqlc.narg('responsible')::uuid IS NULL OR responsible_membership_id = sqlc.narg('responsible')::uuid)
-  AND  (sqlc.narg('mine')::uuid IS NULL
-        OR assigned_to_membership_id = sqlc.narg('mine')::uuid OR responsible_membership_id = sqlc.narg('mine')::uuid)
+  AND  (sqlc.narg('mine_assigned')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('mine_assigned')::uuid)
+  AND  (sqlc.narg('mine_held')::uuid IS NULL OR responsible_membership_id = sqlc.narg('mine_held')::uuid)
   AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
   AND  (sqlc.narg('lead')::uuid IS NULL OR lead_id = sqlc.narg('lead')::uuid)
   AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
@@ -119,9 +115,8 @@ FROM   crm.reminders
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  state = 'pending'
   AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
-  AND  (sqlc.narg('responsible')::uuid IS NULL OR responsible_membership_id = sqlc.narg('responsible')::uuid)
-  AND  (sqlc.narg('mine')::uuid IS NULL
-        OR assigned_to_membership_id = sqlc.narg('mine')::uuid OR responsible_membership_id = sqlc.narg('mine')::uuid)
+  AND  (sqlc.narg('mine_assigned')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('mine_assigned')::uuid)
+  AND  (sqlc.narg('mine_held')::uuid IS NULL OR responsible_membership_id = sqlc.narg('mine_held')::uuid)
   AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
   AND  (sqlc.narg('lead')::uuid IS NULL OR lead_id = sqlc.narg('lead')::uuid)
   AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
@@ -144,9 +139,8 @@ FROM   crm.reminders
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  state = 'pending'
   AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
-  AND  (sqlc.narg('responsible')::uuid IS NULL OR responsible_membership_id = sqlc.narg('responsible')::uuid)
-  AND  (sqlc.narg('mine')::uuid IS NULL
-        OR assigned_to_membership_id = sqlc.narg('mine')::uuid OR responsible_membership_id = sqlc.narg('mine')::uuid)
+  AND  (sqlc.narg('mine_assigned')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('mine_assigned')::uuid)
+  AND  (sqlc.narg('mine_held')::uuid IS NULL OR responsible_membership_id = sqlc.narg('mine_held')::uuid)
   AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
   AND  (sqlc.narg('lead')::uuid IS NULL OR lead_id = sqlc.narg('lead')::uuid)
   AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
@@ -170,9 +164,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  lead_id = ANY(sqlc.arg('seek_leads')::uuid[])
   AND  state = 'pending'
   AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
-  AND  (sqlc.narg('responsible')::uuid IS NULL OR responsible_membership_id = sqlc.narg('responsible')::uuid)
-  AND  (sqlc.narg('mine')::uuid IS NULL
-        OR assigned_to_membership_id = sqlc.narg('mine')::uuid OR responsible_membership_id = sqlc.narg('mine')::uuid)
+  AND  (sqlc.narg('mine_assigned')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('mine_assigned')::uuid)
+  AND  (sqlc.narg('mine_held')::uuid IS NULL OR responsible_membership_id = sqlc.narg('mine_held')::uuid)
   AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
   AND  (sqlc.narg('lead')::uuid IS NULL OR lead_id = sqlc.narg('lead')::uuid)
   AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
@@ -196,9 +189,8 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  lead_id = ANY(sqlc.arg('seek_leads')::uuid[])
   AND  state = 'pending'
   AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
-  AND  (sqlc.narg('responsible')::uuid IS NULL OR responsible_membership_id = sqlc.narg('responsible')::uuid)
-  AND  (sqlc.narg('mine')::uuid IS NULL
-        OR assigned_to_membership_id = sqlc.narg('mine')::uuid OR responsible_membership_id = sqlc.narg('mine')::uuid)
+  AND  (sqlc.narg('mine_assigned')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('mine_assigned')::uuid)
+  AND  (sqlc.narg('mine_held')::uuid IS NULL OR responsible_membership_id = sqlc.narg('mine_held')::uuid)
   AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
   AND  (sqlc.narg('lead')::uuid IS NULL OR lead_id = sqlc.narg('lead')::uuid)
   AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)

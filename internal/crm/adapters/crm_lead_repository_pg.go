@@ -317,6 +317,7 @@ func insertLeadRow(ctx context.Context, q *db.Queries, l *crmlead.CrmLead) error
 		ContactPerson:           pgconv.ZeroToNil(p.ContactPerson),
 		ImportID:                uuidParamOpt(l.ImportID()),
 		SourceKey:               pgconv.ZeroToNil(sourceKeyOf(l)),
+		ImportKind:              pgconv.ZeroToNil(string(l.ImportKind())),
 		OperatorPersonID:        pgconv.PgUUIDOrNull(l.OperatorPersonID()),
 	})
 }

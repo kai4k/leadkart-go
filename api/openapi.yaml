@@ -249,6 +249,8 @@ paths:
     post:
       tags: [auth]
       summary: Exchange credentials for ⟨access, refresh⟩ tokens
+      parameters:
+        - $ref: '#/components/parameters/XDeviceToken'
       security: []
       requestBody:
         required: true
@@ -291,6 +293,13 @@ paths:
             sends the RIGHT password gets exactly the answer of a wrong one: the attempt
             counts, the countdown goes on, and on the tenth try it is the `423`. Only a
             login's own successful sign-in, or that company's admin reset of it, clears its count.
+            A KNOWN browser (a valid `X-Device-Token`, see the header) keeps its own count of wrong
+            passwords, with the same ten and the same 15 minutes: it neither reads nor writes the
+            login's count or lock, so a stranger's wrong guesses lock only browsers that never
+            signed in (`423 account_locked` means "new browsers are paused", not "you are locked
+            out"). A right password clears only the count it was counted on; the unknown browsers'
+            count clears only through an unknown browser's sign-in or the admin reset, which clears
+            the login's own count and every known browser's of that login, never another login's.
             Every answer of this route costs the same work: at least three password verifies.
           content:
             application/json:
@@ -447,6 +456,8 @@ paths:
     post:
       tags: [auth]
       summary: Exchange a company-choice token for a session in the chosen company
+      parameters:
+        - $ref: '#/components/parameters/XDeviceToken'
       security: []
       description: |
         ADR 0079. Opens the session a `403 company_choice_required` login deferred, in the
@@ -504,6 +515,8 @@ paths:
     post:
       tags: [auth]
       summary: Answer a sign-in's MFA challenge with a code
+      parameters:
+        - $ref: '#/components/parameters/XDeviceToken'
       security: []
       description: |
         Staff two-step sign-in (ADR staff-two-step). Takes the `mfa_token` of a `403 mfa_required`
@@ -610,6 +623,8 @@ paths:
     post:
       tags: [auth]
       summary: Confirm a sign-in enrolment with the first code
+      parameters:
+        - $ref: '#/components/parameters/XDeviceToken'
       security: []
       description: |
         The first TOTP code of the challenge's factor confirms it. One `200`: always the ten
@@ -659,6 +674,8 @@ paths:
     post:
       tags: [auth]
       summary: Step up with a second-factor code (staff two-step sign-in)
+      parameters:
+        - $ref: '#/components/parameters/XDeviceToken'
       description: |
         Production lane Task 15, ADR staff-two-step. The code of the caller's confirmed factor (TOTP or
         a recovery code) records a step-up on the session: the answer is the session's access token
@@ -725,6 +742,8 @@ paths:
     post:
       tags: [auth]
       summary: Start replacing the held second factor (staff only)
+      parameters:
+        - $ref: '#/components/parameters/XDeviceToken'
       description: |
         Self-enrolment is a replacement, offered only to LeadKart staff (an Active member of the
         platform company) who hold a confirmed factor. Anyone else is `403 mfa_not_offered`: a company
@@ -755,6 +774,8 @@ paths:
     post:
       tags: [auth]
       summary: Confirm the replacement factor (staff only)
+      parameters:
+        - $ref: '#/components/parameters/XDeviceToken'
       description: |
         The first code of the caller's pending replacement confirms it. In the same transaction the
         held factor and its recovery codes end; the answer is ten new recovery codes, shown once, and
@@ -794,6 +815,8 @@ paths:
     post:
       tags: [auth]
       summary: Replace the recovery codes
+      parameters:
+        - $ref: '#/components/parameters/XDeviceToken'
       description: |
         Ten new recovery codes for the caller's confirmed factor; every earlier one stops working. Needs
         a step-up in the last 5 minutes (`403 step_up_required`); no body. Never captured for replay.
@@ -2170,7 +2193,7 @@ paths:
         `import_chunk_refused` carrying the per-row `results`. A commit the company changed under (the same email added
         by hand between the dry run and the commit) is 409 `import_conflict`, nothing written; check the file again.
 
-        `X-Command-Id` is required on a commit: without it the answer is 400 `import_command_id_required`
+        `X-Command-Id` is required on a commit: without it the answer is 400 `command_id_required`
         (`errors: {"X-Command-Id": ["required"]}`), nothing judged or written; a dry run may omit it. It makes a chunk
         retried after a lost answer replay the stored 200 (`X-Idempotent-Replay: true`), nothing created twice, and a
         refused chunk retried under it count once in the import log. A body over 1 MiB is 413 `import_chunk_too_large`
@@ -2197,7 +2220,7 @@ paths:
           required: true
           description: |
             The chunk's idempotency key (UUID; see the XCommandId component). Required on a commit (`dry_run: false`):
-            without it, 400 `import_command_id_required`. A dry run may omit it. Reuse the id only to retry the same
+            without it, 400 `command_id_required`. A dry run may omit it. Reuse the id only to retry the same
             attempt; mint a new one for the next chunk.
           schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
         - $ref: '#/components/parameters/XTenantId'
@@ -2216,7 +2239,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkImportAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name` or `rows`), `import_command_id_required` (a commit without `X-Command-Id`; `errors` names the header) or `tenant_scope_reason_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name` or `rows`), `command_id_required` (a commit without `X-Command-Id`; `errors` names the header) or `tenant_scope_reason_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { description: "`forbidden` (no `identity.users.import`) or `admin_tier_required` (below the Administrator tier), `impersonation_not_allowed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '413': { description: "`import_chunk_too_large`: the body is over 1 MiB (with or without `X-Command-Id`); send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -4439,7 +4462,7 @@ paths:
         blocks on the manufacturer. `hsn_code`, `dosage_form`, `pack_size`, `category`, `composition` that are not
         valid are dropped with a note.
 
-        `X-Command-Id` is required on a commit (400 `import_command_id_required`). Every chunk spends one token of the
+        `X-Command-Id` is required on a commit (400 `command_id_required`). Every chunk spends one token of the
         company's bulk import budget (429 `import_rate_limited` with `Retry-After`). A commit the company changed under
         (a SKU or key taken meanwhile) is 409 `import_conflict`, nothing written. A body over 1 MiB is 413
         `import_chunk_too_large`. `assume_keys` (dry runs only) names keys earlier chunks of this run are taken to land;
@@ -4451,7 +4474,7 @@ paths:
         - name: X-Command-Id
           in: header
           required: true
-          description: "The chunk's idempotency key (UUID). Required on a commit (`dry_run: false`): without it, 400 `import_command_id_required`. A dry run may omit it."
+          description: "The chunk's idempotency key (UUID). Required on a commit (`dry_run: false`): without it, 400 `command_id_required`. A dry run may omit it."
           schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -4469,7 +4492,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { description: "`unauthenticated`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { description: "`forbidden` (no `inventory.catalog.import`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -4508,7 +4531,7 @@ paths:
         - name: X-Command-Id
           in: header
           required: true
-          description: "The chunk's idempotency key (UUID). Required on a commit (`dry_run: false`): without it, 400 `import_command_id_required`. A dry run may omit it."
+          description: "The chunk's idempotency key (UUID). Required on a commit (`dry_run: false`): without it, 400 `command_id_required`. A dry run may omit it."
           schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -4526,7 +4549,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { description: "`unauthenticated`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { description: "`forbidden` (no `inventory.catalog.import`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -4547,7 +4570,7 @@ paths:
         - name: X-Command-Id
           in: header
           required: true
-          description: "The retry's idempotency key (UUID); without it, 400 `import_command_id_required`."
+          description: "The retry's idempotency key (UUID); without it, 400 `command_id_required`."
           schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -4561,7 +4584,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RetryHeldRowAnswer' }
-        '400': { description: "`invalid_body` (not one JSON object of the request's members; `row_id` or `version` missing) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_body` (not one JSON object of the request's members; `row_id` or `version` missing) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { description: "`unauthenticated`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { description: "`forbidden` (no `inventory.catalog.import`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -4581,7 +4604,7 @@ paths:
         - name: X-Command-Id
           in: header
           required: true
-          description: "The retry's idempotency key (UUID); without it, 400 `import_command_id_required`."
+          description: "The retry's idempotency key (UUID); without it, 400 `command_id_required`."
           schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -4595,7 +4618,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RetryHeldRowAnswer' }
-        '400': { description: "`invalid_body` or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_body` or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { description: "`unauthenticated`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { description: "`forbidden` (no `inventory.catalog.import`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -5083,6 +5106,7 @@ paths:
             manual: ['created:desc']
             missing: ['created:desc']
             handover: ['created:desc']
+            imported: ['created:desc']
         - name: stage
           in: query
           schema: { type: array, items: { type: string, enum: [new, contacted, interested, negotiation, converted, lost] } }
@@ -5354,6 +5378,108 @@ paths:
         '422': { description: "`reason_required`; `reason_too_long`; `reason_invalid_characters`; `same_assignee`; `assignee_not_eligible`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/crm/leads/stage-changes:
+    post:
+      tags: [crm]
+      summary: Move many leads to one stage
+      description: |
+        Up to 200 `lead_ids`, one stage: each lead goes through the same rules as `POST /crm/leads/{leadId}/stage`
+        (a forward step), or converts (`converted`) or is lost
+        (`lost`, which needs `lost_reason`). Each lead is its own transaction and emits its own event naming who
+        changed it. A lead the caller cannot see (or that does not exist) is skipped as `lead_not_found`, a lost
+        or converted lead as `lead_terminal`, a stage the lead cannot move to (a backtrack or a skip) as
+        `stage_not_allowed`, a lead already at the stage as `unchanged` (nothing written, not counted in `changed`);
+        the rest of the call stands. Events the call writes (`crm.lead_stage_changed.v1`, `crm.lead_converted.v1`, `crm.lead_lost.v1`) carry the call's `batch_id`. Retried with the same `X-Command-Id` it replays the
+        stored answer and changes nothing twice. Gate `crm.leads.manage`.
+
+        Answers: 400 malformed body, no `lead_ids`, an id that is not a UUID, `invalid_stage`, `too_many_leads`
+        (over 200 distinct ids, counted after de-duplication); 422 `reason_required` (lost without `lost_reason`), `reason_too_long`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkChangeStageRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: What changed and what was skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkChangeResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`reason_required`; `reason_too_long`; `reason_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/crm/leads/temperature-changes:
+    post:
+      tags: [crm]
+      summary: Set the temperature of many leads
+      description: |
+        Up to 200 `lead_ids`, one temperature. Each lead is its own transaction. A lead the caller cannot see is
+        skipped as `lead_not_found`, a lost or converted lead as `lead_terminal`, a lead already at the temperature as
+        `unchanged` (nothing written, not counted in `changed`). Events the call writes
+        (`crm.lead_temperature_changed.v1`) carry the call's `batch_id`. Retried with the same `X-Command-Id` it
+        replays the stored answer. Gate `crm.leads.manage`. Answers: 400 malformed body, no `lead_ids`, a bad id,
+        `invalid_temperature`, `too_many_leads` (over 200 distinct ids, counted after de-duplication).
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkChangeTemperatureRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: What changed and what was skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkChangeResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/crm/leads/reminder-additions:
+    post:
+      tags: [crm]
+      summary: Add a follow-up reminder to many leads
+      description: |
+        Up to 200 `lead_ids`, one `due_at`: each lead gets one manual reminder, for the lead's owner, or for the
+        caller when it has none. A lost lead takes none (skipped as `lead_terminal`); a lead the caller cannot see
+        is skipped as `lead_not_found`. Each lead is its own transaction. `X-Command-Id` is required: each reminder's
+        id is derived from the lead and the command id, so the same call sent again after a failure part-way
+        (or twice at once) adds nothing twice, and the call's `batch_id` is its command id; `crm.reminder_created.v1`
+        carries it. Gate `crm.leads.manage`. Answers: 400 malformed body, no `lead_ids`, a bad id,
+        `command_id_required`, `too_many_leads` (over 200 distinct ids, counted after de-duplication); 422
+        `invalid_due_at` (missing), `notes_too_long`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkAddRemindersRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: What was added and what was skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkChangeResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`invalid_due_at`; `notes_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/crm/leads/{leadId}/stage:
     post:
       tags: [crm]
@@ -5617,6 +5743,69 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { description: "`notes_too_long` — over 4000 bytes; `notes_invalid_characters` — the notes hold the NUL character (U+0000); `missing_field` — the lead has no phone: the body names it (`missing{kind, record_id, record_name, field, action}`), fill the phone first; `invalid_callback_window` — one of the two callback times alone, or the end not after the start", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  /api/v1/crm/leads/{leadId}/notes:
+    get:
+      tags: [crm]
+      summary: The notes on a lead
+      description: |
+        Newest first, cursor-paginated (ADR 0038); each row names the member who wrote it by membership id, a
+        member who has left included; a note an import carried also names its author as the file wrote it
+        (`by_name`). Notes are append-only: there is no route that edits or removes one. Gate `crm.leads.read`; a
+        lead outside the caller's lead scope is 404 `lead_not_found`. A `page_size` that is not a positive integer
+        is 400 `invalid_page_size`.
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string }
+        - name: page_size
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: One page of notes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListLeadNotesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [crm]
+      summary: Write a note on a lead
+      description: |
+        Adds one note and emits `crm.lead_note_added.v1`. A lead in ANY stage takes a note, a lost or a converted
+        lead included. A note is never edited or removed (ADR 0071). Gate `crm.leads.manage`; single-lead access
+        follows the list rule: a lead outside the caller's scope answers 404 `lead_not_found`, exactly like a lead
+        that does not exist.
+      parameters:
+        - { $ref: '#/components/parameters/LeadId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddLeadNoteRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: Note written
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AddLeadNoteResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { description: "`validation_failed` with `errors.body = [required]` — the body is empty or blank; `body_too_long` — over 2000 characters; `body_invalid_characters` — the body holds the NUL character (U+0000)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/crm/leads/{leadId}/convert:
     post:
@@ -7330,7 +7519,7 @@ paths:
         `to_fix` reasons: `required` / `too_long` (`source_key`), `duplicate_in_workbook` (the key is on an earlier row
         of the import), `waiting_for` (`ref` the customer not landed yet).
 
-        A commit needs `X-Command-Id` (400 `import_command_id_required` without it, nothing read); a chunk retried
+        A commit needs `X-Command-Id` (400 `command_id_required` without it, nothing read); a chunk retried
         under it replays the stored 200. An account written by someone else during the commit is 409 `import_conflict`
         when it persists; a fresh dry run names the row. Every chunk spends one token of the company's bulk import
         budget (429 `import_rate_limited` with `Retry-After`). A body over 1 MiB is 413 `import_chunk_too_large`.
@@ -7343,7 +7532,7 @@ paths:
           required: true
           description: |
             The chunk's idempotency key (UUID; see the XCommandId component). Required on a commit (`dry_run: false`):
-            without it, 400 `import_command_id_required`. A dry run may omit it.
+            without it, 400 `command_id_required`. A dry run may omit it.
           schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -7361,7 +7550,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required` (a commit without `X-Command-Id`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `command_id_required` (a commit without `X-Command-Id`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -7381,7 +7570,7 @@ paths:
         event, typically within 2 s: a read right after may still show it `open`. Rows of other kinds waiting on
         what this retry lands are released for their owners to retry, for the kinds the caller may import.
 
-        `X-Command-Id` is required (400 `import_command_id_required`); a retry repeated under it replays the stored
+        `X-Command-Id` is required (400 `command_id_required`); a retry repeated under it replays the stored
         200. 404 `inbox_row_not_found` (no such row, or another kind's); 409 `inbox_row_closed` (resolved or
         dismissed), `version_conflict` (edited since read) or `import_conflict` (the company changed under the
         retry); 422 `inbox_payload_invalid` (the held payload is not the kind's row; `errors` names the member).
@@ -7409,7 +7598,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not `{row_id, version}`, or is over 1 KiB: never a 413; `errors` names `row_id` or `version` as `required` or `invalid`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not `{row_id, version}`, or is over 1 KiB: never a 413; `errors` names `row_id` or `version` as `required` or `invalid`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -7456,7 +7645,7 @@ paths:
         of the chunk names it in `ref` and, on a commit, its new opening in `record_id`), `waiting_for` (`field`
         `party_key`, `ref` the customer account not landed yet).
 
-        A commit needs `X-Command-Id` (400 `import_command_id_required`); a chunk retried under it replays the stored
+        A commit needs `X-Command-Id` (400 `command_id_required`); a chunk retried under it replays the stored
         200. A key, or an opening of the same natural key, another commit posted meanwhile is 409 `import_conflict`.
         Every chunk spends one token of the company's bulk import budget (429 `import_rate_limited`). A body over
         1 MiB is 413 `import_chunk_too_large`.
@@ -7469,7 +7658,7 @@ paths:
           required: true
           description: |
             The chunk's idempotency key (UUID; see the XCommandId component). Required on a commit (`dry_run: false`):
-            without it, 400 `import_command_id_required`. A dry run may omit it.
+            without it, 400 `command_id_required`. A dry run may omit it.
           schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -7487,7 +7676,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required` (a commit without `X-Command-Id`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `command_id_required` (a commit without `X-Command-Id`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -7507,7 +7696,7 @@ paths:
         event, typically within 2 s: a read right after may still show it `open`. Rows of other kinds waiting on
         what this retry lands are released for their owners to retry, for the kinds the caller may import.
 
-        `X-Command-Id` is required (400 `import_command_id_required`); a retry repeated under it replays the stored
+        `X-Command-Id` is required (400 `command_id_required`); a retry repeated under it replays the stored
         200. 404 `inbox_row_not_found` (no such row, or another kind's); 409 `inbox_row_closed` (resolved or
         dismissed), `version_conflict` (edited since read) or `import_conflict` (the company changed under the
         retry); 422 `inbox_payload_invalid` (the held payload is not the kind's row; `errors` names the member).
@@ -7535,7 +7724,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not `{row_id, version}`, or is over 1 KiB: never a 413; `errors` names `row_id` or `version` as `required` or `invalid`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not `{row_id, version}`, or is over 1 KiB: never a 413; `errors` names `row_id` or `version` as `required` or `invalid`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -9471,7 +9660,7 @@ paths:
         A commit is one transaction: its leads, the source keys they claim, its to-fix rows held in the inbox and one
         `crm.customers_imported.v1` event (the import log, `GET /imports?kind=customers`). A key or phone another import
         took meanwhile is 409 `import_conflict`, nothing written. `X-Command-Id` is required on a commit (400
-        `import_command_id_required` without it) and replays the stored 200 to a retry. Every chunk spends one token of
+        `command_id_required` without it) and replays the stored 200 to a retry. Every chunk spends one token of
         the company's bulk import budget (429 `import_rate_limited`).
 
         Gate `crm.customers.import` (admin tier). LeadKart staff import through an impersonation session; under
@@ -9498,7 +9687,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: "`import_conflict`: a key or phone was taken under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -9515,7 +9704,7 @@ paths:
         `POST /crm/customers/bulk`). It spends none of the company's bulk budget. The answer is the row's outcome; the
         inbox row itself changes asynchronously, typically within 2 s.
 
-        `X-Command-Id` is required (400 `import_command_id_required` without it) and replays the stored 200 to a repeat.
+        `X-Command-Id` is required (400 `command_id_required` without it) and replays the stored 200 to a repeat.
         404 `inbox_row_not_found` (no such row, or one of another kind); 409 `inbox_row_closed`, `version_conflict` or
         `import_conflict`; 422 `inbox_payload_invalid` (always with `errors`); a body over 1 KiB is 400 `import_request_invalid`.
 
@@ -9534,12 +9723,192 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
-        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`; a body over 1 KiB, an unknown member or trailing data answers it too, without `errors`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`; a body over 1 KiB, an unknown member or trailing data answers it too, without `errors`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`inbox_row_closed`, `version_conflict` or `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`inbox_payload_invalid`: the held payload is not a row of this kind; `errors` always names the member (`unknown_field`, `invalid`, or `payload: invalid`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/crm/leads/bulk:
+    post:
+      tags: [crm]
+      summary: Import leads in chunks, row by row (the Leads sheet of the leads workbook)
+      description: |
+        Leads workbook importer (`docs/import/leads-workbook-v1.md`, sheet Leads). CRM owns the `leads` kind: each row
+        lands as a lead of source `imported` at the stage and temperature it names (stage blank: `new`, temperature
+        blank: `warm`), carrying the import and the row's `source_key`. The chunk contract is the customers one
+        (`POST /crm/customers/bulk`): 1 to 500 rows under the 1 MiB body limit, a dry run first, `import_id` on every later
+        chunk, 200 `{import_id, results}` for a dry run and a commit alike, a row problem never refuses the chunk.
+
+        Every row ends in one state:
+        - `created` / `incomplete`: a lead (`incomplete` misses `phone`, `pincode`, `address`, `state_code` or `owner`;
+          `missing_fields` names each). Its owner is matched by `owner_mobile` or `owner_email`, never by name; nobody
+          holding them yet leaves the lead waiting for that member. A value that cannot be kept is left out with a note
+          (`invalid`, `too_long`). A lost row without `lost_reason` lands with the reason `Not given (imported)` and a
+          `defaulted` note on `lost_reason`.
+        - `already_there`: its source key was imported before as a lead (customers have their own key space); skipped.
+        - `to_fix`: `reasons` say why; a commit holds the row in the Import inbox. `required` / `too_long` on
+          `source_key` or `name`; `duplicate_in_workbook`; `invalid` on `stage` or `temperature` (an unknown value);
+          `clashes_with` on `phone` (a lead of the company holds it, `record_id`, or an earlier row of the import,
+          `ref`): one phone is one lead.
+
+        `notes` becomes the lead's note and `next_follow_up` (`YYYY-MM-DD`, 10:00 of the company day, or
+        `YYYY-MM-DD HH:MM`) one reminder for the lead's owner (the importer when nobody owns it yet), written
+        asynchronously after the commit; a lost lead takes no reminder (`lead_terminal` note).
+
+        A commit is one transaction: its leads, the keys they claim, its to-fix rows held in the inbox and one
+        `crm.leads_imported.v1` event (the import log, `GET /imports?kind=leads`). `X-Command-Id` is required on a commit and
+        replays the stored 200 to a retry. Every chunk spends one token of the company's bulk import budget.
+
+        Gate `crm.leads.import` (admin tier). LeadKart staff import through an impersonation session.
+      parameters:
+        - name: X-Command-Id
+          in: header
+          required: false
+          description: The chunk's idempotency key (UUID). Required on a commit; a dry run may omit it.
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkImportLeadsRequest' }
+      responses:
+        '200':
+          description: Every row's outcome, in row order
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of an earlier chunk with the same `X-Command-Id`."
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
+        '400': { description: "`import_request_invalid` or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: "`import_conflict`: a key or phone was taken under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '413': { description: "`import_chunk_too_large`: the body is over 1 MiB; send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/crm/leads/bulk/retry:
+    post:
+      tags: [crm]
+      summary: Land one held lead row of the Import inbox again
+      description: |
+        The retry of a leads row the Import inbox holds: CRM reads the held row at the `version` the caller read and lands its
+        payload under the row's import, as a one-row chunk (the rules of `POST /crm/leads/bulk`). It spends none of the
+        company's bulk budget. `X-Command-Id` is required. 404 `inbox_row_not_found`; 409 `inbox_row_closed`,
+        `version_conflict` or `import_conflict`; 422 `inbox_payload_invalid`.
+
+        Gate `crm.leads.import` (admin tier).
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkRetryRequest' }
+      responses:
+        '200':
+          description: The row's outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
+        '400': { description: "`import_request_invalid` or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`inbox_row_closed`, `version_conflict` or `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_payload_invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/crm/follow-ups/bulk:
+    post:
+      tags: [crm]
+      summary: Import the calls made on imported leads in chunks, row by row (the Follow-ups sheet of the leads workbook)
+      description: |
+        Leads workbook importer (`docs/import/leads-workbook-v1.md`, sheet Follow-ups). CRM owns the `lead_follow_ups` kind:
+        each row is a call already made on a lead of the Leads sheet (`lead_key`, its `source_key`), landing in the lead's
+        call history (`GET /crm/leads/{id}/calls`). The chunk contract is the customers one (`POST /crm/customers/bulk`).
+
+        A row whose lead's key has not landed yet is `to_fix` with `waiting_for` (`ref` names the lead, kind `leads`) and
+        holds in the Import inbox; it lands when the owner retries it after the lead has landed (a commit never releases waiting rows; a retry of a held lead row does). A dry run takes the lead keys in
+        `assume_keys.leads` as landed. Every row ends `created`, `already_there` (its `source_key` landed before) or
+        `to_fix`: `required` on `source_key` or `lead_key`, `required` / `invalid` on `date` (`YYYY-MM-DD`, read as 10:00
+        India time, today allowed; `YYYY-MM-DD HH:MM` India time; or RFC 3339; never in the future), `waiting_for` on `lead_key`.
+
+        `outcome` is a label of the call catalogue (Connected, No answer, Busy, Wrong number, Not interested, Interested,
+        Callback requested, Converted, Other, in any case); another label lands as `other` with a `mapped_to_other` note.
+        The call is filed under the member `by_mobile` or `by_email` names (matched as an owner is), else under the lead's current owner, else the lead's creator, else the importer (held `required` on `by_mobile` only when all four are empty);
+        `by_name` is kept on it when nobody matched. A past call makes no reminder and no callback; the chunk raises each
+        lead's last contact (`last_contacted_at`), asynchronously.
+
+        A commit is one transaction: its calls, the keys they claim, its held rows and one `crm.lead_follow_ups_imported.v1` event
+        (the import log, `GET /imports?kind=lead_follow_ups`). `X-Command-Id` is required on a commit.
+
+        Gate `crm.leads.import` (admin tier). LeadKart staff import through an impersonation session.
+      parameters:
+        - name: X-Command-Id
+          in: header
+          required: false
+          description: The chunk's idempotency key (UUID). Required on a commit; a dry run may omit it.
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkImportFollowUpsRequest' }
+      responses:
+        '200':
+          description: Every row's outcome, in row order
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of an earlier chunk with the same `X-Command-Id`."
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
+        '400': { description: "`import_request_invalid` or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: "`import_conflict`: a key was taken under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '413': { description: "`import_chunk_too_large`: the body is over 1 MiB; send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/crm/follow-ups/bulk/retry:
+    post:
+      tags: [crm]
+      summary: Land one held follow-up row of the Import inbox again
+      description: |
+        The retry of a `lead_follow_ups` row the Import inbox holds, as `POST /crm/leads/bulk/retry` does for a lead. It spends
+        none of the company's bulk budget. `X-Command-Id` is required. 404 `inbox_row_not_found`; 409 `inbox_row_closed`,
+        `version_conflict` or `import_conflict`; 422 `inbox_payload_invalid`.
+
+        Gate `crm.leads.import` (admin tier).
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkRetryRequest' }
+      responses:
+        '200':
+          description: The row's outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
+        '400': { description: "`import_request_invalid` or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`inbox_row_closed`, `version_conflict` or `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_payload_invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/crm/reminders:
@@ -10429,7 +10798,7 @@ paths:
         A commit is one transaction: its created and incomplete suppliers, the source keys they claim, its to-fix rows
         held in the inbox and one `purchase.suppliers_imported.v1` event (the import log, `GET /imports?kind=suppliers`).
         A key or GSTIN another import took meanwhile is 409 `import_conflict`, nothing written; dry run the chunk again.
-        `X-Command-Id` is required on a commit (400 `import_command_id_required` without it) and replays the stored 200
+        `X-Command-Id` is required on a commit (400 `command_id_required` without it) and replays the stored 200
         to a retry. Every chunk spends one token of the company's bulk import budget (429 `import_rate_limited`).
 
         Gate `purchase.suppliers.import` (admin tier). LeadKart staff import through an impersonation session; under
@@ -10456,7 +10825,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: "`import_conflict`: a key or GSTIN was taken under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -10474,7 +10843,7 @@ paths:
         budget. When it lands, rows of the kinds the caller may import that wait on its key are released in turn. The
         answer is the row's outcome; the inbox row itself changes asynchronously, typically within 2 s.
 
-        `X-Command-Id` is required (400 `import_command_id_required` without it) and replays the stored 200 to a repeat.
+        `X-Command-Id` is required (400 `command_id_required` without it) and replays the stored 200 to a repeat.
         404 `inbox_row_not_found` (no such row, or one of another kind); 409 `inbox_row_closed`, `version_conflict` (the
         row was edited or dismissed since the caller read it) or `import_conflict`; 422 `inbox_payload_invalid` (always with `errors`); a body over 1 KiB is 400 `import_request_invalid`.
 
@@ -10493,7 +10862,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
-        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`; a body over 1 KiB, an unknown member or trailing data answers it too, without `errors`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`; a body over 1 KiB, an unknown member or trailing data answers it too, without `errors`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -10592,7 +10961,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
-        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`; a body over 1 KiB, an unknown member or trailing data answers it too, without `errors`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`; a body over 1 KiB, an unknown member or trailing data answers it too, without `errors`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -10670,7 +11039,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: "`import_conflict`: a key or natural key was taken under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -12101,7 +12470,7 @@ paths:
         `kind` is required (400 `invalid_filter` without it or for a value outside `ImportKind`); reading a kind
         needs that kind's import permission (`users`: `identity.users.import`; `suppliers`, `opening_payables`:
         `purchase.suppliers.import`; `products`, `batches`: `inventory.catalog.import`; `customers`:
-        `crm.customers.import`; `customer_accounts`, `opening_receivables`: `orders.customers.import`), else 403
+        `crm.customers.import`; `leads`, `lead_follow_ups`: `crm.leads.import`; `customer_accounts`, `opening_receivables`: `orders.customers.import`), else 403
         `forbidden`. The route admits a caller holding the import permission of any kind. LeadKart staff read a
         company's `users` log inside its operator scope (`X-Tenant-Id`) through the platform equivalents
         (`platform.users.create`, `platform.users.manage`); the workbook kinds have none: staff import and read them
@@ -12109,7 +12478,7 @@ paths:
 
         An import LeadKart staff ran reads `by_support: true` with no `actor_membership_id`; `operator_person_id` (the
         staff person) is answered to a platform operator only, never to the company (ADR 0076).
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import, platform.users.create, platform.users.manage]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, crm.leads.import, orders.customers.import, platform.users.create, platform.users.manage]
       parameters:
         - name: kind
           in: query
@@ -12137,7 +12506,7 @@ paths:
       description: |
         One line of the import log (see `GET /imports`). Another company's import, and an import of a kind the caller
         may not read, are both 404 `import_not_found`: neither is the caller's to see.
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import, platform.users.create, platform.users.manage]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, crm.leads.import, orders.customers.import, platform.users.create, platform.users.manage]
       parameters:
         - name: importId
           in: path
@@ -12165,13 +12534,13 @@ paths:
         The Import inbox (ADR 0081): the rows a workbook import held to fix (`to_fix`), newest first, keyset-paginated
         (`cursor`, `page_size`) on the time each was held. `kind` (repeatable) keeps the rows of those workbook kinds; each
         needs that kind's import permission (`suppliers`, `opening_payables`: `purchase.suppliers.import`; `products`,
-        `batches`: `inventory.catalog.import`; `customers`: `crm.customers.import`; `customer_accounts`,
+        `batches`: `inventory.catalog.import`; `customers`: `crm.customers.import`; `leads`, `lead_follow_ups`: `crm.leads.import`; `customer_accounts`,
         `opening_receivables`: `orders.customers.import`), else 403
         `forbidden`. Without `kind` the list holds every kind the caller may import. `import_id` keeps one import's
         rows; `status` keeps `open` (the default), `resolved` or `dismissed` rows. The route admits a caller holding the
         import permission of any kind (the import log's gate, `GET /imports`), so a caller who may import only `users`
         reads an empty page; LeadKart staff read the inbox inside an impersonation session.
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, crm.leads.import, orders.customers.import]
       parameters:
         - name: kind
           in: query
@@ -12211,7 +12580,7 @@ paths:
         `waiting_for` names this row's kind and source key, of a kind the caller may import (a child of another kind is
         left out), the oldest 100 at most, with `waiting_children_total` counting them all. Another company's row,
         and a row of a kind the caller may not import, are both 404 `inbox_row_not_found`.
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, crm.leads.import, orders.customers.import]
       parameters:
         - $ref: '#/components/parameters/InboxRowId'
         - $ref: '#/components/parameters/XTenantId'
@@ -12243,7 +12612,7 @@ paths:
         409 `version_conflict` when `version` is not the row's; 409 `inbox_row_closed` when the row is resolved or
         dismissed; 409 `inbox_row_duplicate` when the edit makes it the same as another open row of the inbox
         (`twin_row_id` names that row). 200 is the row as `GET /imports/inbox/{rowId}` answers it (ADR 0074).
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, crm.leads.import, orders.customers.import]
       parameters:
         - $ref: '#/components/parameters/InboxRowId'
         - $ref: '#/components/parameters/XCommandId'
@@ -12278,7 +12647,7 @@ paths:
         waiting for it, of any kind, stays open with the reason `parent_dismissed` (in chunks of at most 500 rows). 409
         `version_conflict` when `version` is not the row's; 409 `inbox_row_closed` when it is resolved or dismissed
         already. 200 is the row as `GET /imports/inbox/{rowId}` answers it (ADR 0074).
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, crm.leads.import, orders.customers.import]
       parameters:
         - $ref: '#/components/parameters/InboxRowId'
         - $ref: '#/components/parameters/XCommandId'
@@ -12316,6 +12685,23 @@ components:
         for scoped impersonation tokens.
 
   parameters:
+    XDeviceToken:
+      name: X-Device-Token
+      in: header
+      required: false
+      description: |
+        The known-browser token of the `device_token` an earlier full sign-in of this browser answered (ADR 0079
+        amendment, the OWASP device cookie). The BFF keeps it in an httpOnly cookie and sends it on every
+        sign-in step, on step-up and on the signed-in code routes (`/auth/me/mfa/enrolment`,
+        `/auth/me/mfa/enrolment/confirmation`, `/auth/me/mfa/recovery-codes`) of that browser. A SECRET: never log it, never put it in a URL. A token that is
+        absent, malformed, expired (180 days), signed by another key or minted for another email is an unknown
+        browser: the same answers, the same work, no error of its own. The token alone makes a browser known
+        on no login: the server trusts a browser on a login only after a sign-in proved that login's own,
+        settled password, and only while that password stands (a change, a reset or a temporary password
+        ends it). On a login it is trusted on, the browser counts its wrong passwords and codes on its own
+        row, so a stranger's wrong guesses never lock it; on every other login it counts on the login.
+      schema: { type: string }
+
     XCommandId:
       name: X-Command-Id
       in: header
@@ -13081,12 +13467,12 @@ components:
 
     ImportKind:
       type: string
-      enum: [suppliers, products, batches, users, customers, customer_accounts, opening_receivables, opening_payables]
+      enum: [suppliers, products, batches, users, customers, leads, lead_follow_ups, customer_accounts, opening_receivables, opening_payables]
       description: "What an import creates: the closed list of bulk import kinds (`bulkimport.Kinds()`). One (sheet, kind) is one import: a Customers sheet makes a `customers` and a `customer_accounts` import, an Open bills sheet up to an `opening_receivables` and an `opening_payables` one."
 
     ImportRowKind:
       type: string
-      enum: [suppliers, products, batches, customers, customer_accounts, opening_receivables, opening_payables]
+      enum: [suppliers, products, batches, customers, leads, lead_follow_ups, customer_accounts, opening_receivables, opening_payables]
       description: "The import kinds that land row by row (`bulkimport` `Kind.LandsPerRow`): every `ImportKind` but `users`. A row of one of them that cannot land waits in the Import inbox; the inbox rows, their children, the inbox `kind` filter and data completeness `to_fix` name these."
 
     ImportStatus:
@@ -13326,6 +13712,13 @@ components:
             password_change_required` until the password is changed. Always present
             on login AND refresh (refresh mints it from the stored person, so a
             front-end that lost its own gate restores it from here).
+        device_token:
+          type: string
+          description: |
+            The known-browser token (ADR 0079 amendment): present only when a full sign-in opened the
+            session (password, second step, company choice), new or the same browser's renewed one
+            (valid 180 days). Absent on a refresh, a company switch, impersonation and step-up. A SECRET:
+            the BFF keeps it in an httpOnly cookie and sends it back as `X-Device-Token`; never log it.
 
     CompanyOptionDto:
       type: object
@@ -14167,6 +14560,85 @@ components:
         assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys the run takes as landed; at most 1,500 in all." }
         assume_taken: { $ref: '#/components/schemas/BulkAssumeTaken' }
         rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/CustomerImportRow' } }
+
+    LeadImportRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One lead as the Leads sheet has it, for the `leads` kind (CRM, `POST /crm/leads/bulk`, permission `crm.leads.import`):
+        every value a string, parsed by Go. The profile members read as the customer's do (`CustomerImportRow`).
+      properties:
+        source_key: { type: string, description: "The exporter's stable key of the lead (at most 200 characters); required. Leads have their own key space: a customer with the same key does not count." }
+        name: { type: string, description: "The lead's name (at most 200 characters); required." }
+        contact_person: { type: string }
+        phone: { type: string, description: "An Indian mobile, as people write it. One phone is one lead: a clash is `to_fix`." }
+        email: { type: string }
+        address_line1: { type: string }
+        address_line2: { type: string }
+        city: { type: string }
+        district: { type: string }
+        pincode: { type: string }
+        state: { type: string }
+        gstin: { type: string }
+        pan: { type: string }
+        drug_licence_numbers: { type: string }
+        has_drug_licence: { type: string, description: "Yes or No." }
+        has_gst: { type: string, description: "Yes or No." }
+        business_type: { type: string, description: "PCD or Third party." }
+        medicine_system: { type: string, description: "Allopathic or Ayurvedic." }
+        order_value: { type: string, description: "Below 5000, Upto 25000, Upto 50000 or Above 50000." }
+        buy_timeline: { type: string, description: "Within week, Within 15 days or Within month." }
+        product_ranges: { type: string, description: "Up to 20 values split by `;` or `,`." }
+        dosage_forms: { type: string, description: "Up to 20 values split by `;` or `,`." }
+        stage: { type: string, description: "new, contacted, interested, negotiation, converted or lost; blank is new; any other value is `to_fix` (`invalid`)." }
+        temperature: { type: string, description: "hot, warm, cold or dead; blank is warm; any other value is `to_fix` (`invalid`)." }
+        lost_reason: { type: string, description: "Of a lost lead; blank lands `Not given (imported)` with a `defaulted` note." }
+        next_follow_up: { type: string, description: "`YYYY-MM-DD` (10:00 of the company day) or `YYYY-MM-DD HH:MM`; becomes one reminder, none for a lost lead." }
+        notes: { type: string, description: "Becomes one note on the lead (at most 2000 characters)." }
+        owner_mobile: { type: string, description: "The owner by the mobile on their membership; matched as the customers' `owner_mobile`." }
+        owner_email: { type: string, description: "The owner by sign-in email; matched as the customers' `owner_email`." }
+
+    BulkImportLeadsRequest:
+      type: object
+      additionalProperties: false
+      required: [dry_run, file_name, last_chunk, rows]
+      properties:
+        dry_run: { type: boolean, description: "Each row's state only: nothing is written." }
+        import_id: { type: string, format: uuid, description: "Go's: minted on the first dry run and sent on every later chunk. A commit must send it." }
+        file_name: { type: string, minLength: 1, maxLength: 255, description: "The file the rows came from (trimmed)." }
+        last_chunk: { type: boolean, description: "This is the import's final chunk." }
+        assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys the run takes as landed; at most 1,500 in all." }
+        assume_taken: { $ref: '#/components/schemas/BulkAssumeTaken' }
+        rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/LeadImportRow' } }
+
+    FollowUpImportRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One call as the Follow-ups sheet has it, for the `lead_follow_ups` kind (CRM, `POST /crm/follow-ups/bulk`, permission
+        `crm.leads.import`): every value a string, parsed by Go.
+      properties:
+        source_key: { type: string, description: "The exporter's stable key of the call (at most 200 characters); required." }
+        lead_key: { type: string, description: "The `source_key` of the lead the call was on (kind `leads`); required. A key that has not landed yet makes the row wait for it." }
+        date: { type: string, description: "When the call happened: `YYYY-MM-DD` (10:00 India time; today is allowed), `YYYY-MM-DD HH:MM` (India time) or RFC 3339; required, never in the future." }
+        outcome: { type: string, description: "Connected, No answer, Busy, Wrong number, Not interested, Interested, Callback requested, Converted or Other; another label lands as `other` with a `mapped_to_other` note." }
+        notes: { type: string, description: "At most 4000 bytes; longer is left out with a note." }
+        by_mobile: { type: string, description: "The member who made the call, by the mobile on their membership; matched as an owner is." }
+        by_email: { type: string, description: "The member who made the call, by sign-in email." }
+        by_name: { type: string, description: "The name the file gave of who made the call; kept on the call when no member matched (at most 200 characters)." }
+
+    BulkImportFollowUpsRequest:
+      type: object
+      additionalProperties: false
+      required: [dry_run, file_name, last_chunk, rows]
+      properties:
+        dry_run: { type: boolean, description: "Each row's state only: nothing is written." }
+        import_id: { type: string, format: uuid, description: "Go's: minted on the first dry run and sent on every later chunk. A commit must send it." }
+        file_name: { type: string, minLength: 1, maxLength: 255, description: "The file the rows came from (trimmed)." }
+        last_chunk: { type: boolean, description: "This is the import's final chunk." }
+        assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys the run takes as landed (the `leads` keys the rows' `lead_key` names); at most 1,500 in all." }
+        assume_taken: { $ref: '#/components/schemas/BulkAssumeTaken' }
+        rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/FollowUpImportRow' } }
 
     CustomerAccountImportRow:
       type: object
@@ -15188,6 +15660,44 @@ components:
               code:    { type: string, enum: [lead_not_found, lead_moved] }
         remaining: { type: integer }
 
+    BulkChangeStageRequest:
+      type: object
+      required: [lead_ids, stage]
+      properties:
+        lead_ids:    { type: array, minItems: 1, maxItems: 200, items: { type: string, format: uuid } }
+        stage:       { type: string, enum: [new, contacted, interested, negotiation, converted, lost] }
+        lost_reason: { type: string, description: Required when `stage` is `lost` }
+
+    BulkChangeTemperatureRequest:
+      type: object
+      required: [lead_ids, temperature]
+      properties:
+        lead_ids:    { type: array, minItems: 1, maxItems: 200, items: { type: string, format: uuid } }
+        temperature: { type: string, enum: [hot, warm, cold, dead] }
+
+    BulkAddRemindersRequest:
+      type: object
+      required: [lead_ids, due_at]
+      properties:
+        lead_ids: { type: array, minItems: 1, maxItems: 200, items: { type: string, format: uuid } }
+        due_at:   { type: string, format: date-time }
+        notes:    { type: string }
+
+    BulkChangeResponse:
+      type: object
+      required: [batch_id, changed, skipped]
+      properties:
+        batch_id: { type: string, format: uuid }
+        changed:  { type: integer }
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [lead_id, code]
+            properties:
+              lead_id: { type: string, format: uuid }
+              code:    { type: string, enum: [lead_not_found, lead_terminal, stage_not_allowed, unchanged] }
+
     LeadAssignmentDto:
       type: object
       required: [id, lead_id, assignee_membership_id, assigned_at]
@@ -15228,6 +15738,37 @@ components:
       required: [items, has_more]
       properties:
         items:       { type: array, items: { $ref: '#/components/schemas/LeadCallDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+
+    AddLeadNoteRequest:
+      type: object
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 2000, description: "The note's text, 1 to 2000 characters after trimming; no U+0000" }
+
+    AddLeadNoteResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    LeadNoteDto:
+      type: object
+      required: [id, lead_id, body, created_by_membership_id, created_at]
+      properties:
+        id:                       { type: string, format: uuid }
+        lead_id:                  { type: string, format: uuid }
+        body:                     { type: string }
+        created_by_membership_id: { type: string, format: uuid }
+        by_name:                  { type: string, description: "The author's name as an imported workbook wrote it; absent on a note a member typed" }
+        created_at:               { type: string, format: date-time }
+
+    ListLeadNotesResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/LeadNoteDto' } }
         has_more:    { type: boolean }
         next_cursor: { type: string }
 

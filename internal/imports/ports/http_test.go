@@ -44,7 +44,7 @@ func seeded(t *testing.T) (*importlogtest.FakeRepository, importlog.ID, importlo
 		return id
 	}
 	users := mk(httpTenant, "users", httpNow.Add(-time.Hour))
-	leads := mk(httpTenant, "leads", httpNow.Add(-2*time.Hour))
+	leads := mk(httpTenant, "opening_bills", httpNow.Add(-2*time.Hour))
 	other := mk(uuid.NewString(), "users", httpNow.Add(-3*time.Hour))
 	return repo, users, leads, other
 }

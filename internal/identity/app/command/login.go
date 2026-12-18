@@ -30,6 +30,9 @@ type LoginCommand struct {
 	Email       email.Address
 	Password    string
 	DeviceLabel string // user-agent-derived; surfaces in /sessions UI
+	// DeviceToken is the one the browser holds, empty for none (see [DeviceToken]): a valid one for Email
+	// makes the attempt a known browser's.
+	DeviceToken DeviceToken
 }
 
 // LoginResult carries the issued tokens. The HTTP port wraps these in
@@ -51,6 +54,9 @@ type LoginResult struct {
 	TenantID             tenant.ID
 	MembershipID         membership.ID
 	MustChangePassword   bool
+	// DeviceToken is the known-browser token a full sign-in answers (new or renewed); empty for a session
+	// that is no sign-in (a company switch).
+	DeviceToken DeviceToken
 }
 
 // ----- Handler ---------------------------------------------------------------
@@ -163,6 +169,9 @@ type LoginHandler struct {
 	// it (export_test.go) to refuse an attempt before it is registered.
 	acquire func(ctx context.Context) (release func(), err error)
 
+	// devices are the known browsers' counters (nil: every attempt counts on the login, tests only).
+	devices login.DeviceCountProvider
+
 	// mfa is the second factor of the sign-in (production lane Task 14); the zero value asks nobody.
 	mfa MfaSettings
 }
@@ -273,7 +282,7 @@ func (h LoginHandler) opener() sessionOpener {
 	return sessionOpener{
 		op: "login", authRouter: h.authRouter, logins: h.logins, families: h.families, tenants: h.tenants,
 		persons: h.persons, uow: h.uow, resolver: h.resolver, jwt: h.jwt, now: h.now,
-		refreshTTL: h.refreshTTL, idleTTL: h.idleTTL, newFamilyID: h.newFamilyID,
+		refreshTTL: h.refreshTTL, idleTTL: h.idleTTL, newFamilyID: h.newFamilyID, devices: h.devices,
 	}
 }
 
@@ -319,7 +328,7 @@ func (h LoginHandler) Handle(ctx context.Context, cmd LoginCommand) (LoginResult
 	res, err := h.session(ctx, cmd, v)
 	// Whatever the session step did (committed, refused, failed, the request gone), each lock the
 	// attempt set that still stands is announced (fix round 4, R3-1).
-	if aerr := h.announceLocks(ctx, v.attempts, v.at); aerr != nil {
+	if aerr := h.announceLocks(ctx, v.counter, v.attempts, v.at); aerr != nil {
 		return LoginResult{}, aerr
 	}
 	return res, err
@@ -348,6 +357,7 @@ func (h LoginHandler) session(ctx context.Context, cmd LoginCommand, v verifiedL
 		check:       h.verifiedCheck(v, target),
 		membership:  target.Company.MembershipID,
 		deviceLabel: cmd.DeviceLabel,
+		device:      &deviceGrant{presented: cmd.DeviceToken, proven: provenIDs(v.proven)},
 	})
 }
 
@@ -368,10 +378,10 @@ const announceTimeout = 2 * time.Second
 // saturated hashing pool, never suppresses it), bounded by [announceTimeout]. Only a crash between
 // the registration's commit and this call loses the event; the lock holds regardless (ADR 0079
 // amendment, fix round 4). The events reach the outbox in the repository's own transaction.
-func (h LoginHandler) announceLocks(ctx context.Context, outs map[membership.ID]person.LockoutOutcome, at time.Time) error {
+func (h LoginHandler) announceLocks(ctx context.Context, counter login.AttemptCounter, outs map[membership.ID]person.LockoutOutcome, at time.Time) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), announceTimeout)
 	defer cancel()
-	if err := h.logins.AddLockEvents(ctx, outs, at); err != nil {
+	if err := counter.AddLockEvents(ctx, outs, at); err != nil {
 		return fmt.Errorf("login: announce locks: %w", err)
 	}
 	return nil

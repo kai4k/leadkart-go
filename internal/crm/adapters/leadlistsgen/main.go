@@ -20,7 +20,9 @@ const filterHead = `
         OR (cardinality(sqlc.narg('stages')::text[]) = 1 AND stage = (sqlc.narg('stages')::text[])[1])
         OR (cardinality(sqlc.narg('stages')::text[]) > 1 AND stage = ANY(sqlc.narg('stages')::text[])))
   AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
-  AND  (NOT sqlc.arg('source_set')::bool
+  AND  ((sqlc.arg('source_set')::bool AND sqlc.arg('want_imported')::bool AND NOT sqlc.arg('want_purchased')::bool AND NOT sqlc.arg('want_manual')::bool
+         AND sqlc.arg('owner_restricted')::bool AND NOT sqlc.arg('owner_pool')::bool)
+        OR NOT sqlc.arg('source_set')::bool
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
         OR (sqlc.arg('want_manual')::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR (sqlc.arg('want_imported')::bool AND import_id IS NOT NULL))
@@ -59,8 +61,11 @@ const filterTail = `  AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key 
   AND  (NOT sqlc.arg('has_gst_flag')::bool OR has_gst)
   AND  (NOT sqlc.arg('has_drug_licence_flag')::bool OR has_drug_licence)
   AND  (NOT sqlc.arg('owner_restricted')::bool
-        OR assignee_membership_id = sqlc.narg('owner_member')::uuid
-        OR (sqlc.arg('owner_pool')::bool AND assignee_membership_id IS NULL))
+        OR (sqlc.arg('source_set')::bool AND sqlc.arg('want_imported')::bool AND NOT sqlc.arg('want_purchased')::bool AND NOT sqlc.arg('want_manual')::bool
+            AND NOT sqlc.arg('owner_pool')::bool AND imported_assignee_membership_id = sqlc.narg('owner_member')::uuid)
+        OR (NOT (sqlc.arg('source_set')::bool AND sqlc.arg('want_imported')::bool AND NOT sqlc.arg('want_purchased')::bool AND NOT sqlc.arg('want_manual')::bool AND NOT sqlc.arg('owner_pool')::bool)
+            AND (assignee_membership_id = sqlc.narg('owner_member')::uuid
+                 OR (sqlc.arg('owner_pool')::bool AND assignee_membership_id IS NULL))))
   AND  CASE sqlc.arg('missing')::text
            WHEN ''           THEN true
            WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
@@ -90,7 +95,8 @@ const columns = `id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank`
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id`
 
 // sorts is the table of offered sorts (the key part of a statement name, direction, order columns, and the
 // nullable first column whose null rows are their own segment). The first is the default.

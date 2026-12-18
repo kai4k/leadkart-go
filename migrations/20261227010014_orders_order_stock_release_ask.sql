@@ -30,7 +30,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM orders.orders WHERE stock_release_request_id IS NOT NULL) THEN
-        RAISE EXCEPTION 'migration 20261224010002 down: an order waits for its stock release (roll forward instead)';
+        RAISE EXCEPTION 'migration 20261227010014 down: an order waits for its stock release (roll forward instead)';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

@@ -148,7 +148,7 @@ func TestOrdersHTTP_RetryRefusals(t *testing.T) {
 		body, command, code string
 		status              int
 	}{
-		"no command id":           {retryBody(w.open, 3), "", "import_command_id_required", http.StatusBadRequest},
+		"no command id":           {retryBody(w.open, 3), "", "command_id_required", http.StatusBadRequest},
 		"a row that is not there": {retryBody(uuid.New(), 1), cmd, "inbox_row_not_found", http.StatusNotFound},
 		"a closed row":            {retryBody(w.closed, 1), cmd, "inbox_row_closed", http.StatusConflict},
 		"a moved row":             {retryBody(w.open, 2), cmd, "version_conflict", http.StatusConflict},

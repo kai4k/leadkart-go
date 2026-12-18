@@ -203,6 +203,9 @@ type Issuer struct {
 	current  SigningKey
 	previous []SigningKey // accepted for Verify only; never used to Sign
 	now      func() time.Time
+	// digestSecret is the secret the known browsers' digest key derives from (the lockout key); empty: the
+	// current signing secret, for tests and for a development run whose lockout key is not set.
+	digestSecret []byte
 }
 
 // NewIssuer wires an Issuer. previous can be nil; current.Secret MUST

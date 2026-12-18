@@ -172,6 +172,7 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 			WantIndexes: []string{fc.index},
 			WantSorts:   fc.sorts,
 			SortBound:   fc.bound,
+			SortRows:    pgtest.SortRowsCeiling,
 		})
 	}
 	// Every sort under each filter the list names an index for (N1): one city, and each stage. A page of any of them is the first rows of
@@ -186,6 +187,9 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 		}{{"city", map[string]any{"cities": []string{"city 7"}}, g.city}}
 		for _, s := range []crmlead.Stage{crmlead.StageNew, crmlead.StageContacted, crmlead.StageInterested, crmlead.StageNegotiation, crmlead.StageConverted, crmlead.StageLost} {
 			index := g.stage
+			if s == crmlead.StageLost && strings.HasPrefix(g.stmt, "Created") {
+				index = "idx_crm_leads_lost_created" // the lost view's partial index, smaller than the stage's: the planner reads it
+			}
 			if s == crmlead.StageConverted && strings.HasPrefix(g.stmt, "Created") {
 				index = "idx_crm_leads_tenant_customers_created" // the customers' view's partial index, smaller than the stage's: the planner reads it
 			}

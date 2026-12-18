@@ -9,10 +9,10 @@
 --   name                 *_name_key
 --   temperature          *_temperature_rank
 --
--- 13 new indexes, 14 with the existing city one (7 per filter), 1 dropped. No sort's key is a prefix of another's, so none serves two sorts (created
+-- 13 new indexes, 14 with the existing city one (7 per filter), none dropped. No sort's key is a prefix of another's, so none serves two sorts (created
 -- descending and ascending share one: a btree is read either way). The partial ones are the nullable sorts' two segments, as the
--- company's and the assignee's already are. The lost-leads partial index of the last migration is dropped: the stage-created index serves it. The customers' partial index (idx_crm_leads_tenant_customers_created, the ?missing= view) stays: with a small estimate for its extra filters the planner prices a Sort of the stage's bitmap under a walk of the stage-created index, which only the partial index's smaller size beats; stage converted under created order reads it.
--- Write cost: a lead insert writes 12 more index entries than before (13 new, the lost partial gone, which only lost leads wrote), and an update of city, stage,
+-- company's and the assignee's already are. The lost-leads partial index of CRM lists part B (idx_crm_leads_lost_created, 20261225010007) stays: it is smaller than the stage-created index, so a list of the lost stage in created order reads it. The customers' partial index (idx_crm_leads_tenant_customers_created, the ?missing= view) stays: with a small estimate for its extra filters the planner prices a Sort of the stage's bitmap under a walk of the stage-created index, which only the partial index's smaller size beats; stage converted under created order reads it.
+-- Write cost: a lead insert writes 13 more index entries than before, and an update of city, stage,
 -- last_contacted_at, next_follow_up_at, contact_name_key, temperature_rank or created_at rewrites the entries of the indexes that
 -- name that column (the table's updates of other columns stay HOT-eligible only when none of these change). ADR 0089 §6 states it.
 --
@@ -21,8 +21,6 @@
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-
-DROP INDEX crm.idx_crm_leads_lost_created;
 
 CREATE INDEX idx_crm_leads_city_last_contacted
     ON crm.crm_leads (tenant_id, city_key, last_contacted_at DESC, id DESC) WHERE last_contacted_at IS NOT NULL;
@@ -68,5 +66,3 @@ DROP INDEX crm.idx_crm_leads_city_no_follow_up;
 DROP INDEX crm.idx_crm_leads_city_next_follow_up;
 DROP INDEX crm.idx_crm_leads_city_never_contacted;
 DROP INDEX crm.idx_crm_leads_city_last_contacted;
-CREATE INDEX idx_crm_leads_lost_created
-    ON crm.crm_leads (tenant_id, created_at DESC, id DESC) WHERE stage = 'lost';

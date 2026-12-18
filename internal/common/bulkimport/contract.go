@@ -46,13 +46,15 @@ const (
 	KindBatches            Kind = "batches"
 	KindUsers              Kind = "users"
 	KindCustomers          Kind = "customers"
+	KindLeads              Kind = "leads"
+	KindLeadFollowUps      Kind = "lead_follow_ups"
 	KindCustomerAccounts   Kind = "customer_accounts"
 	KindOpeningReceivables Kind = "opening_receivables"
 	KindOpeningPayables    Kind = "opening_payables"
 )
 
 var kinds = []Kind{
-	KindSuppliers, KindProducts, KindBatches, KindUsers, KindCustomers, KindCustomerAccounts,
+	KindSuppliers, KindProducts, KindBatches, KindUsers, KindCustomers, KindLeads, KindLeadFollowUps, KindCustomerAccounts,
 	KindOpeningReceivables, KindOpeningPayables,
 }
 
@@ -97,7 +99,7 @@ const (
 	ErrCodeConflict = "import_conflict"
 	// ErrCodeCommandIDRequired (400): a commit (dry_run false) sent without X-Command-Id. The
 	// field errors name the header: {"X-Command-Id": ["required"]}. Nothing was judged or written.
-	ErrCodeCommandIDRequired = "import_command_id_required"
+	ErrCodeCommandIDRequired = "command_id_required"
 )
 
 // CommandIDField is the key of the field error [ErrCodeCommandIDRequired] carries: the header.

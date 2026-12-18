@@ -155,14 +155,14 @@ func TestOwnerRelink_RefusesAForeignEnvelopeAndRetriesAFailure(t *testing.T) {
 	require.False(t, messaging.IsNonRetryable(err))
 }
 
-func TestOwnerRelinkHandlers_AreFiveAndReplaySafe(t *testing.T) {
+func TestOwnerRelinkHandlers_AreSixAndReplaySafe(t *testing.T) {
 	t.Parallel()
 	require.Empty(t, subscribers.OwnerRelinkHandlers(nil))
 	hs := subscribers.OwnerRelinkHandlers(subscribers.NewOwnerRelinkSubscriber(&recordingClaimer{}))
-	require.Len(t, hs, 5)
+	require.Len(t, hs, 6)
 	names := messaging.ReplaySafeHandlerNames(hs)
 	for _, want := range []string{subscribers.HandlerOwnerRelinkMembers, subscribers.HandlerOwnerRelinkProfile,
-		subscribers.HandlerOwnerRelinkReactivated, subscribers.HandlerOwnerRelinkCustomers, subscribers.HandlerOwnerRelinkEmailChanged} {
+		subscribers.HandlerOwnerRelinkReactivated, subscribers.HandlerOwnerRelinkCustomers, subscribers.HandlerOwnerRelinkLeads, subscribers.HandlerOwnerRelinkEmailChanged} {
 		require.True(t, slices.Contains(names, want), "%s is replay-safe", want)
 	}
 }

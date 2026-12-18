@@ -20,7 +20,9 @@ type CrmReminderCreatedV1 struct {
 	DueAtUTC               time.Time `json:"due_at_utc"`
 	SourceCallLogID        uuid.UUID `json:"source_call_log_id,omitzero"`
 	CreatedByMembershipID  uuid.UUID `json:"created_by_membership_id,omitzero"`
-	OccurredAtUTC          time.Time `json:"occurred_at_utc"`
+	// BatchID is the bulk call that created the reminder; zero for a single one.
+	BatchID       uuid.UUID `json:"batch_id,omitzero"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.

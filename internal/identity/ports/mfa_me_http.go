@@ -33,6 +33,7 @@ func signedInSession(w http.ResponseWriter, r *http.Request) (command.SignedInSe
 	return command.SignedInSession{
 		PersonID: person.ID(c.Subject), LoginID: membership.ID(c.MembershipID),
 		FamilyID: refreshtoken.FamilyID(c.FamilyID), StepUpAt: c.StepUpTime(), Platform: c.IsPlatform,
+		Device: deviceTokenOf(r),
 	}, true
 }
 

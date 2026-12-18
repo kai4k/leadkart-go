@@ -4,6 +4,7 @@ package pgtest
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -38,11 +39,18 @@ type SortGateRow struct {
 	Modes       []PlanMode
 	WantIndexes []string
 	WantSorts   int
-	SortBound   string
+	// SortBound says in words what the sort sees; SortRows is the number: the most rows the scans under any Sort read (rows
+	// answered plus rows removed by filter or index recheck), measured by EXPLAIN (ANALYZE) on the row's seed. It is at most
+	// [SortRowsCeiling] (one page and its look-ahead row).
+	SortBound string
+	SortRows  int
 	// MinRows, when above 0, is the rows the statement must return under the gate's seed: a shape that reads nothing proves nothing
 	// about its plan (a number outside the scope it names). A shape that is meant to match nothing leaves it 0.
 	MinRows int
 }
+
+// SortRowsCeiling is the most rows the scans under a counted Sort may read: one page of a list (50) and its look-ahead row.
+const SortRowsCeiling = 51
 
 // SortGate runs a list's plan gates from one table: per row and mode it plans the statement under
 // the row's company (each in its own rolled-back transaction, as [Statement.PlanBoth] does) and
@@ -71,6 +79,10 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 	}
 	if row.WantSorts > 0 && row.SortBound == "" {
 		t.Errorf("SortGate %s: WantSorts %d names no SortBound (the rows the sort can see)", row.Name, row.WantSorts)
+		return
+	}
+	if row.WantSorts > 0 && (row.SortRows <= 0 || row.SortRows > SortRowsCeiling) {
+		t.Errorf("SortGate %s: SortRows %d must be between 1 and %d (a page and its look-ahead row)", row.Name, row.SortRows, SortRowsCeiling)
 		return
 	}
 	want := slices.Sorted(slices.Values(row.WantIndexes))
@@ -118,6 +130,11 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 					t.Errorf("SortGate %s: %s plan sorts rows no LIMIT bounds (%s; stated bound %q):\n%s", row.Name, mode, strings.Join(reads, ", "), row.SortBound, plan)
 				}
 			})
+		}
+		if sorts > 0 && sorts == row.WantSorts {
+			for _, f := range readFindings(t, analyzeUnder(t, db, row.Tenant, mode, row.Statement, args), row) {
+				t.Errorf("SortGate %s: %s", row.Name, f)
+			}
 		}
 	}
 }
@@ -205,4 +222,94 @@ func checkMinRows(t testing.TB, db Beginner, row SortGateRow, args []any) {
 	if got < row.MinRows {
 		t.Errorf("SortGate %s: the statement returns %d row(s) under the seed, want at least %d (a shape that reads nothing proves nothing about its plan)", row.Name, got, row.MinRows)
 	}
+}
+
+// analyzeUnder runs s in mode under EXPLAIN (ANALYZE) in its own rolled-back transaction of db scoped to tenantID, so the
+// plan carries the rows each node really read.
+func analyzeUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Statement, args []any) string {
+	t.Helper()
+	ctx := t.Context()
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatalf("pgtest: analyze: begin: %v", err)
+		return ""
+	}
+	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
+	var raw []byte
+	var qerr error
+	if mode == Generic {
+		var text string
+		text, qerr = s.GenericAnalyze(ctx, tx, args...)
+		raw = []byte(text)
+	} else {
+		qerr = tx.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+s.SQL, args...).Scan(&raw)
+	}
+	if rerr := tx.Rollback(ctx); rerr != nil {
+		t.Fatalf("pgtest: analyze: rollback: %v", rerr)
+	}
+	if qerr != nil {
+		t.Fatalf("pgtest: analyze: %v", qerr)
+	}
+	return string(raw)
+}
+
+// SortFindings judges an EXPLAIN (ANALYZE, FORMAT JSON) plan against a row that wants a Sort: the scans under each
+// Sort read at most SortRows rows (the rows each answered plus the ones its filter and its index recheck removed, over
+// all its loops), and no node is a Seq Scan. Measured rows read cover a seeking scan and a small set read whole alike;
+// a scan that walks a company to find a few rows reads them all and fails. It is exported so a package's own gate can
+// judge a plan it analysed itself.
+func SortFindings(t testing.TB, plan string, row SortGateRow) []string {
+	t.Helper()
+	return sortFindings(t, plan, row)
+}
+
+func sortFindings(t testing.TB, plan string, row SortGateRow) []string {
+	t.Helper()
+	root := ParsePlan(t, plan)
+	var out []string
+	var seq []string
+	root.Walk(func(n PlanNode) {
+		if n.NodeType == "Seq Scan" {
+			seq = append(seq, n.Relation)
+		}
+	})
+	if len(seq) > 0 { // once, whatever the number of scans
+		out = append(out, fmt.Sprintf("the plan has a Seq Scan (of %s)", strings.Join(seq, ", ")))
+	}
+	return append(out, readFindings(t, plan, row)...)
+}
+
+// readFindings is [SortFindings] without the Seq Scan check: the rows the scans under each Sort read against SortRows.
+func readFindings(t testing.TB, plan string, row SortGateRow) []string {
+	t.Helper()
+	var out []string
+	ParsePlan(t, plan).Walk(func(n PlanNode) {
+		if n.NodeType != "Sort" && n.NodeType != "Incremental Sort" {
+			return
+		}
+		var read float64
+		for _, c := range n.Plans {
+			c.Walk(func(s PlanNode) {
+				if s.Relation != "" && strings.HasSuffix(s.NodeType, "Scan") && s.NodeType != "Bitmap Index Scan" { // a scan of a table, not a Subquery Scan that passes rows on; the heap scan above a bitmap index scan reports the rows
+					read += rowsRead(s)
+				}
+			})
+		}
+		if read > float64(row.SortRows) {
+			out = append(out, fmt.Sprintf("the scans under a Sort read %.0f rows, over its bound of %d (%s)", read, row.SortRows, row.SortBound))
+		}
+	})
+	return out
+}
+
+// rowsRead is the most rows a scan can have read: its answered rows and the ones its filter and index recheck removed,
+// over all its loops. EXPLAIN reports each per loop, rounded to a whole number, so over several loops each of the three
+// may be half a row short per loop: the count adds that (an upper bound, never an under-count).
+func rowsRead(s PlanNode) float64 {
+	perLoop := s.ActualRows + s.RemovedByFilter + s.RemovedByRecheck
+	loops := max(s.ActualLoops, 1)
+	if loops > 1 {
+		perLoop += 1.5
+	}
+	return math.Ceil(perLoop * loops)
 }

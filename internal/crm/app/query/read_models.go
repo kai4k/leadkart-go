@@ -8,6 +8,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -23,6 +24,11 @@ type AssignmentHistoryLister interface {
 // CallLogLister reads one page of a lead's call log, newest first.
 type CallLogLister interface {
 	ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*calllog.CallLog], error)
+}
+
+// LeadNoteLister reads one page of a lead's notes, newest first.
+type LeadNoteLister interface {
+	ListPageByLead(ctx context.Context, tenantID tenant.ID, leadID crmlead.ID, cursor pagination.Cursor, pageSize int) (pagination.Page[*leadnote.LeadNote], error)
 }
 
 // LeadLoader reads one lead of the company; [crmlead.ErrNotFound] when it has none.

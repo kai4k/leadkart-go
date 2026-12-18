@@ -30,7 +30,7 @@ var _ query.FollowUpLister = (*ReminderRepository)(nil)
 const maxScopeRounds = 3
 
 // MaxLeadSeeks is the most leads a follow-ups search reads one seek each (each on the lead's own range of the lead index): past it the search
-// is one read over all the leads, the owners named and "mine" its residuals, never multiplied by the leads.
+// is one read over all the leads, the owners named a residual of it, never multiplied by the leads.
 const MaxLeadSeeks = 20
 
 // unitKind is which seek a unit of the read is: every pending reminder of the company (no owner named, no scope), the
@@ -43,7 +43,6 @@ const (
 	assigneeUnit
 	leadOwnerUnit
 	poolUnit
-	responsibleUnit
 	// leadsUnit is the one read of a search that found more than [MaxLeadSeeks] leads (lead_id = ANY): the named owners are a residual of it.
 	leadsUnit
 )
@@ -52,20 +51,16 @@ const (
 // several leads is one unit per lead, each a seek on the lead's own index).
 type followUpUnit struct {
 	kind   unitKind
-	member pgtype.UUID // the assignee (assigneeUnit), the stand-in (responsibleUnit) or the lead's owner (leadOwnerUnit)
+	member pgtype.UUID // the assignee (assigneeUnit) or the lead's owner (leadOwnerUnit)
 	lead   pgtype.UUID // invalid = every lead
-	// mine marks the two arms of "mine" (assigned to the member, or held for them): the seeks that replace the OR of the filter, so
-	// each walks its own partial index in due order and stops at the page.
-	mine bool
 }
 
 // followUpUnits splits a read into its seeks, each served by one index: a named owner (the team filter) is one unit
 // per owner; else a scope names one unit per member whose leads it holds and one for the pool if it holds that; no
-// scope and no owner is one company-wide unit. A scope of nobody has no unit. Two filters are split into seeks too, so
-// no statement orders what an OR or a list of values leaves unordered: "mine" with no owner and no scope is two units
-// (the reminders assigned to the member, the ones held for them as a stand-in), and a search that found leads is one
-// unit per lead (the leads are the caller's own already, and the page's leads are judged again on themselves, so the
-// scope's units add nothing there).
+// scope and no owner is one company-wide unit. A scope of nobody has no unit. A search that found leads is split too, so no
+// statement orders what a list of values leaves unordered: one unit per lead (the leads are the caller's own already, and the
+// page's leads are judged again on themselves, so the scope's units add nothing there), or one read over all of them past
+// [MaxLeadSeeks]. "Mine" splits each unit into its two arms when read (see [mineArms]).
 func followUpUnits(f reminder.FollowUpFilter) []followUpUnit {
 	units := scopeUnits(f)
 	if len(units) == 0 {
@@ -76,10 +71,6 @@ func followUpUnits(f reminder.FollowUpFilter) []followUpUnit {
 	}
 	if len(f.LeadIDs) > 0 && len(f.Owners) == 0 {
 		units = []followUpUnit{{kind: companyUnit}}
-	}
-	if f.Mine != "" && len(units) == 1 && units[0].kind == companyUnit {
-		m := uuidParamOpt(f.Mine)
-		units = []followUpUnit{{kind: assigneeUnit, member: m, mine: true}, {kind: responsibleUnit, member: m, mine: true}}
 	}
 	if len(f.LeadIDs) == 0 {
 		return units
@@ -133,8 +124,9 @@ func uniqueStrings(in []string) []string {
 // (follow_up_args_gen.go copies them into each statement's own struct).
 type followUpArgs struct {
 	TenantID       pgtype.UUID
-	Owner, Mine    pgtype.UUID // invalid = off
-	Responsible    pgtype.UUID // the stand-in a reminder is held for; invalid = off
+	Owner          pgtype.UUID // invalid = off
+	MineAssigned   pgtype.UUID // "my reminders", the arm of the ones assigned to the member (invalid = off)
+	MineHeld       pgtype.UUID // "my reminders", the arm of the ones held for the member (invalid = off)
 	Lead           pgtype.UUID // the one lead read; invalid = every lead
 	LeadOwner      pgtype.UUID // the owned-leads statements: the member whose leads they read
 	Types          []string
@@ -148,8 +140,8 @@ type followUpArgs struct {
 
 func newFollowUpArgs(tid pgtype.UUID, f reminder.FollowUpFilter, limit int32) followUpArgs {
 	a := followUpArgs{
-		TenantID: tid, Mine: uuidParamOpt(f.Mine),
-		DueFrom: pgconv.PgTimestampPtr(f.DueFrom), DueTo: pgconv.PgTimestampPtr(f.DueTo), PageSize: limit,
+		TenantID: tid,
+		DueFrom:  pgconv.PgTimestampPtr(f.DueFrom), DueTo: pgconv.PgTimestampPtr(f.DueTo), PageSize: limit,
 	}
 	if f.Types != nil {
 		a.Types = f.Types
@@ -202,7 +194,7 @@ func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.
 			rounds = 1 // nothing to check: no scope
 		}
 		for round := 0; round < rounds; round++ {
-			page, anyMore, err := readFollowUpUnits(ctx, q, units, newFollowUpArgs(pgconv.PgUUID(tid), f, limit), sort, cursor)
+			page, anyMore, err := readFollowUpUnits(ctx, q, units, uuidParamOpt(f.Mine), newFollowUpArgs(pgconv.PgUUID(tid), f, limit), sort, cursor)
 			if err != nil {
 				return err
 			}
@@ -270,31 +262,31 @@ func followUpCursor(due time.Time, id string, sort listquery.Sort) (string, erro
 
 // readFollowUpUnits runs every unit from the cursor and merges their rows by due time and id, cut to one page and the
 // peek row. more says rows may exist past what came back (the merged set reached the limit).
-func readFollowUpUnits(ctx context.Context, q *db.Queries, units []followUpUnit, base followUpArgs, sort listquery.Sort, c pagination.Cursor) ([]db.CrmReminder, bool, error) {
+func readFollowUpUnits(ctx context.Context, q *db.Queries, units []followUpUnit, mine pgtype.UUID, base followUpArgs, sort listquery.Sort, c pagination.Cursor) ([]db.CrmReminder, bool, error) {
 	desc := sort.Desc()
 	var all []db.CrmReminder
+	reads := 0
 	for _, u := range units {
-		a := base
-		a.Lead = u.lead
-		if u.mine {
-			a.Mine = pgtype.UUID{}
+		for _, arm := range mineArms(mine) {
+			a := base
+			arm(&a)
+			a.Lead = u.lead
+			switch u.kind {
+			case assigneeUnit:
+				a.Owner = u.member
+			case leadOwnerUnit:
+				a.LeadOwner = u.member
+			}
+			a.bind(desc, c)
+			got, err := listFollowUpsBy(ctx, q, sort, u.kind, a)
+			if err != nil {
+				return nil, false, fmt.Errorf("crm reminder repo: list follow-ups: %w", err)
+			}
+			all = append(all, got...)
+			reads++
 		}
-		switch u.kind {
-		case assigneeUnit:
-			a.Owner = u.member
-		case responsibleUnit:
-			a.Responsible = u.member
-		case leadOwnerUnit:
-			a.LeadOwner = u.member
-		}
-		a.bind(desc, c)
-		got, err := listFollowUpsBy(ctx, q, sort, u.kind, a)
-		if err != nil {
-			return nil, false, fmt.Errorf("crm reminder repo: list follow-ups: %w", err)
-		}
-		all = append(all, got...)
 	}
-	if len(units) > 1 {
+	if reads > 1 {
 		slices.SortStableFunc(all, func(x, y db.CrmReminder) int {
 			c := x.DueAt.Time.Compare(y.DueAt.Time)
 			if c == 0 {
@@ -307,7 +299,8 @@ func readFollowUpUnits(ctx context.Context, q *db.Queries, units []followUpUnit,
 		})
 		all = slices.CompactFunc(all, func(x, y db.CrmReminder) bool { return x.ID == y.ID }) // a reminder assigned to the member and held for them is read by both arms
 	}
-	more := len(all) >= int(base.PageSize)
+	all = slices.CompactFunc(all, func(x, y db.CrmReminder) bool { return x.ID == y.ID }) // a reminder both assigned to and held for the member is read by both arms
+	more := len(all) >= int(base.PageSize)                                                // counted once the arms' shared reminders are one: the page and its look-ahead row
 	return all[:min(len(all), int(base.PageSize))], more, nil
 }
 
@@ -363,4 +356,16 @@ func listFollowUpsBy(ctx context.Context, q *db.Queries, sort listquery.Sort, ki
 		return q.ListFollowUpsByDueDesc(ctx, a.forListFollowUpsByDueDesc())
 	}
 	return nil, fmt.Errorf("crm follow-ups: sort %q is not served", sort)
+}
+
+// mineArms are the reads "my reminders" splits into, each a seek on its own partial index: the reminders assigned to the
+// member and the ones held for them (their assignee has left). Nobody named is one read with neither arm set.
+func mineArms(mine pgtype.UUID) []func(*followUpArgs) {
+	if !mine.Valid {
+		return []func(*followUpArgs){func(*followUpArgs) {}}
+	}
+	return []func(*followUpArgs){
+		func(a *followUpArgs) { a.MineAssigned = mine },
+		func(a *followUpArgs) { a.MineHeld = mine },
+	}
 }

@@ -31,7 +31,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM orders.receipts WHERE cancel_order_request IS NOT NULL) THEN
-        RAISE EXCEPTION 'migration 20261223010007 down: cancelled receipts exist; a pre-launch database is recreated, never rewritten';
+        RAISE EXCEPTION 'migration 20261227010007 down: cancelled receipts exist; a pre-launch database is recreated, never rewritten';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

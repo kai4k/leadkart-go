@@ -42,7 +42,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM orders.receipt_effect_dismissals) THEN
-        RAISE EXCEPTION 'migration 20261223010005 down: dismissals exist; a pre-launch database is recreated, never rewritten';
+        RAISE EXCEPTION 'migration 20261227010005 down: dismissals exist; a pre-launch database is recreated, never rewritten';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

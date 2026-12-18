@@ -303,7 +303,7 @@ func (r *CrmLeadRepository) pageUnit(ctx context.Context, q *db.Queries, tenantI
 		return nil, nil // nobody: an empty page, never the company
 	}
 	desc := sort.Desc()
-	if view := viewStatement(f, sort); view != nil {
+	if view := viewStatement(f); view != nil {
 		if sort.String() != "created:desc" {
 			return nil, ErrViewNeedsDefaultSort
 		}
@@ -454,7 +454,7 @@ func (r *CrmLeadRepository) GetListed(ctx context.Context, tenantID tenant.ID, i
 // member's index range through a join, which the planner prices on a company-wide row estimate and
 // answers with a sort of each member's whole book.)
 func (r *CrmLeadRepository) pageRows(ctx context.Context, q *db.Queries, tenantID pgtype.UUID, f crmlead.ListFilter, sort listquery.Sort, c pagination.Cursor, limit int32) ([]db.CrmCrmLead, error) {
-	if strings.TrimSpace(f.NameQuery) != "" && sort.Key != "name" && viewStatement(f, sort) == nil {
+	if strings.TrimSpace(f.NameQuery) != "" && sort.Key != "name" && viewStatement(f) == nil {
 		return r.pageNamed(ctx, q, tenantID, f, sort, c, limit)
 	}
 	units := filterUnits(f)
@@ -646,17 +646,16 @@ func resumeSegment(c pagination.Cursor, nullsFirst bool, segments int) int {
 }
 
 // viewStatement is the statement of a view that has one of its own (created:desc only, ListSpec.ViewSorts), or
-// nil: the handover batch and the customers (?missing=, and the imported source: today every imported lead is a
-// customer, Task 9 of the plan revisits that), each because its ordinary statement fails its plan
-// gate (see batchStatement and customerStatement in leadlistsgen).
-func viewStatement(f crmlead.ListFilter, sort listquery.Sort) leadSorter {
-	importedDefault := len(f.Sources) == 1 && f.Sources[0] == crmlead.SourceImported && sort.String() == "created:desc"
+// nil: the handover batch and the customers of ?missing= (an imported lead is a lead of any stage, so the
+// imported source reads the ordinary statement through its own partial index), each because its ordinary
+// statement fails its plan gate (see batchStatement and customerStatement in leadlistsgen).
+func viewStatement(f crmlead.ListFilter) leadSorter {
 	switch {
 	case f.BatchID != "":
 		return func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListBatchCrmLeadsPage(ctx, a.forListBatchCrmLeadsPage())
 		}
-	case f.Missing != "" || importedDefault:
+	case f.Missing != "":
 		return func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCustomerCrmLeadsPage(ctx, a.forListCustomerCrmLeadsPage())
 		}

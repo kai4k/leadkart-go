@@ -128,7 +128,7 @@ func TestHandler_AnswersTheLandingsError(t *testing.T) {
 }
 
 // The port spends the company's bulk budget, one chunk per dry run or commit, after the chunk's start
-// is checked: a commit without X-Command-Id is 400 import_command_id_required and spends nothing; a
+// is checked: a commit without X-Command-Id is 400 command_id_required and spends nothing; a
 // spent budget is 429 with Retry-After; neither lands anything (review l0 concern 3).
 func TestHandler_SpendsTheCompanyBudgetAfterTheStartCheck(t *testing.T) {
 	t.Parallel()

@@ -31,7 +31,7 @@ const (
 // 010011's guards).
 func TestMigration_ApplyCreditStockRelease_FillConstraintsAndDownGuards(t *testing.T) {
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -172,7 +172,7 @@ const (
 // once neither is left.
 func TestMigration_OrdersOrderCancelMoney_ConstraintsAndDownGuard(t *testing.T) {
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

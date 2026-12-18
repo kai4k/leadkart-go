@@ -34,7 +34,7 @@ BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM orders.receipts WHERE operator_person_id IS NOT NULL)
        OR EXISTS (SELECT 1 FROM purchase.supplier_payments WHERE operator_person_id IS NOT NULL) THEN
-        RAISE EXCEPTION 'migration 20261223010002 down: receipts or payments recorded by an operator exist; a pre-launch database is recreated, never rewritten';
+        RAISE EXCEPTION 'migration 20261227010002 down: receipts or payments recorded by an operator exist; a pre-launch database is recreated, never rewritten';
     END IF;
     PERFORM set_config('app.is_platform', '', true);
 END

@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -163,5 +164,99 @@ func rowToCallLog(row db.CrmCallLog) *calllog.CallLog {
 			Start: pgconv.TimeFromPg(row.CallbackWindowStartAt),
 			End:   pgconv.TimeFromPg(row.CallbackWindowEndAt),
 		},
+		ImportID:  uuidStringOrEmpty(row.ImportID),
+		SourceKey: deref(row.SourceKey),
+		ByName:    deref(row.ByName),
 	})
+}
+
+// callKeyIndex is the unique index that stops two calls of a company sharing an import key.
+const callKeyIndex = "uq_call_logs_source_key"
+
+// AddMany satisfies [calllog.Repository]: the calls of one import chunk in ONE multi-row INSERT ... SELECT FROM
+// unnest (InsertImportedCallLogs), joining the chunk's transaction when ctx carries one. An imported call records
+// no event, so nothing drains.
+func (r *CallLogRepository) AddMany(ctx context.Context, tenantID tenant.ID, calls []*calllog.CallLog) error {
+	if len(calls) == 0 {
+		return nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return fmt.Errorf("crm call_log repo: %w", err)
+	}
+	p := db.InsertImportedCallLogsParams{TenantID: tid}
+	for _, c := range calls {
+		if c.TenantID() != tenantID || c.ImportID() == "" {
+			return fmt.Errorf("crm call_log repo: call %s is not an imported call of %s", c.ID(), tenantID)
+		}
+		imp, err := pgconv.ParseUUID("import id", c.ImportID())
+		if err != nil {
+			return fmt.Errorf("crm call_log repo: %w", err)
+		}
+		if p.ImportID.Valid && p.ImportID != imp {
+			return errors.New("crm call_log repo: a chunk of one import")
+		}
+		p.ImportID = imp
+		id, err := pgconv.ParseUUID("call id", c.ID().String())
+		if err != nil {
+			return fmt.Errorf("crm call_log repo: %w", err)
+		}
+		lead, err := pgconv.ParseUUID("lead id", c.LeadID().String())
+		if err != nil {
+			return fmt.Errorf("crm call_log repo: %w", err)
+		}
+		by, err := pgconv.ParseUUID("logged-by membership id", c.LoggedByMembershipID())
+		if err != nil {
+			return fmt.Errorf("crm call_log repo: %w", err)
+		}
+		p.Ids = append(p.Ids, id)
+		p.LeadIds = append(p.LeadIds, lead)
+		p.Outcomes = append(p.Outcomes, c.Outcome().String())
+		p.Notes = append(p.Notes, c.Notes())
+		p.LoggedByMembershipIds = append(p.LoggedByMembershipIds, by)
+		p.LoggedAts = append(p.LoggedAts, pgconv.PgRequiredTimestamp(c.LoggedAt()))
+		p.CreatedAts = append(p.CreatedAts, pgconv.PgRequiredTimestamp(c.CreatedAt()))
+		p.SourceKeys = append(p.SourceKeys, c.SourceKey())
+		p.ByNames = append(p.ByNames, c.ByName())
+	}
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		if err := r.q.WithTx(tx).InsertImportedCallLogs(ctx, p); err != nil {
+			if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == pg.SQLStateUniqueViolation && pgErr.ConstraintName == callKeyIndex {
+				return calllog.ErrSourceKeyTaken
+			}
+			return fmt.Errorf("crm call_log repo: insert many: %w", err)
+		}
+		return nil
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return run(ctx, tx)
+	}
+	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+}
+
+// ListIDsBySourceKeys satisfies [calllog.Repository]: the keys among keys some call of tenantID carries, each
+// with its call id and import; it joins the transaction on ctx when there is one.
+func (r *CallLogRepository) ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]calllog.Keyed, error) {
+	out := map[string]calllog.Keyed{}
+	if len(keys) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("crm call_log repo: %w", err)
+	}
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).ListCallLogIDsBySourceKeys(ctx, db.ListCallLogIDsBySourceKeysParams{TenantID: tid, Keys: keys})
+		if err != nil {
+			return fmt.Errorf("crm call_log repo: ids by source keys: %w", err)
+		}
+		for _, row := range rows {
+			out[row.SourceKey] = calllog.Keyed{ID: calllog.ID(pgconv.UUIDFromPg(row.ID).String()), ImportID: pgconv.UUIDFromPg(row.ImportID)}
+		}
+		return nil
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return out, run(ctx, tx)
+	}
+	return out, r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
 }

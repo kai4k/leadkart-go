@@ -404,3 +404,32 @@ type errorResponse struct {
 	// caller whose scope covers that lead.
 	ExistingLeadID string `json:"existing_lead_id,omitzero"`
 }
+
+// ----- Lead note DTOs -------------------------------------------------------
+
+// AddLeadNoteRequest is the body for POST /api/v1/crm/leads/{leadId}/notes.
+type AddLeadNoteRequest struct {
+	Body string `json:"body"`
+}
+
+// AddLeadNoteResponse names the new note.
+type AddLeadNoteResponse struct {
+	ID string `json:"id"`
+}
+
+// LeadNoteDto is one row of GET /api/v1/crm/leads/{leadId}/notes.
+type LeadNoteDto struct {
+	ID        string    `json:"id"`
+	LeadID    string    `json:"lead_id"`
+	Body      string    `json:"body"`
+	CreatedBy string    `json:"created_by_membership_id"`
+	ByName    string    `json:"by_name,omitzero"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ListLeadNotesResponse is the page GET /api/v1/crm/leads/{leadId}/notes returns.
+type ListLeadNotesResponse struct {
+	Items      []LeadNoteDto `json:"items"`
+	HasMore    bool          `json:"has_more"`
+	NextCursor string        `json:"next_cursor,omitzero"`
+}

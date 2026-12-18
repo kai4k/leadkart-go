@@ -39,7 +39,7 @@ func TestMigration_RemindersLeadOwnerFillsPendingRows(t *testing.T) {
 // the migration declares itself platform-wide (review F1: it filled 0 rows without that).
 func remindersLeadOwnerFills(t *testing.T, ownerRole bool) {
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

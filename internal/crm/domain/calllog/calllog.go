@@ -131,6 +131,11 @@ type CallLog struct {
 	loggedAt             time.Time
 	createdAt            time.Time
 	callbackWindow       CallbackWindow
+	// importID, sourceKey and byName are set on a call a workbook row brought: the import and the row's key (its claim),
+	// and the name the file gave of who made the call when no member matched.
+	importID  string
+	sourceKey string
+	byName    string
 
 	events []Event
 }
@@ -257,6 +262,9 @@ type Snapshot struct {
 	LoggedAt             time.Time
 	CreatedAt            time.Time
 	CallbackWindow       CallbackWindow
+	ImportID             string
+	SourceKey            string
+	ByName               string
 }
 
 // UnmarshalFromDB re-hydrates a CallLog from persistence. Used ONLY by
@@ -272,6 +280,9 @@ func UnmarshalFromDB(s Snapshot) *CallLog {
 		loggedAt:             s.LoggedAt,
 		createdAt:            s.CreatedAt,
 		callbackWindow:       s.CallbackWindow,
+		importID:             s.ImportID,
+		sourceKey:            s.SourceKey,
+		byName:               s.ByName,
 	}
 }
 
@@ -320,3 +331,40 @@ func (c *CallLog) PullEvents() []Event {
 func (c *CallLog) recordEvent(e Event) {
 	c.events = append(c.events, e)
 }
+
+// NewImported constructs a call a lead follow-ups workbook brought, keyed by its import and the row's source key
+// (the record is its own claim). The call happened at loggedAt, in the past: it records NO event (a past call
+// raises no callback reminder and no first-call mark; the chunk's own event raises the lead's last contact).
+// loggedBy is the member the call is filed under: the one the row named, else the importer; byName is the name
+// the file gave, kept when no member matched it.
+func NewImported(id ID, tenantID tenant.ID, leadID crmlead.ID, outcome Outcome, notes, loggedBy, byName, importID, sourceKey string, loggedAt, now time.Time) (*CallLog, error) {
+	if err := validateUUIDString("import id", importID); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(sourceKey) == "" {
+		return nil, fmt.Errorf("%w: source key required", ErrInvalid)
+	}
+	if err := textlimit.Chars("by_name", byName, 200); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if now.IsZero() {
+		return nil, fmt.Errorf("%w: now required", ErrInvalid)
+	}
+	c, err := New(id, tenantID, leadID, outcome, notes, loggedBy, loggedAt)
+	if err != nil {
+		return nil, err
+	}
+	c.events = nil
+	c.createdAt = now
+	c.importID, c.sourceKey, c.byName = importID, sourceKey, strings.TrimSpace(byName)
+	return c, nil
+}
+
+// ImportID is the workbook import that brought the call; "" for a call a member logged.
+func (c *CallLog) ImportID() string { return c.importID }
+
+// SourceKey is the row key the call was landed under; "" for a call a member logged.
+func (c *CallLog) SourceKey() string { return c.sourceKey }
+
+// ByName is the name the file gave of who made the call, kept when no member matched it; "" for none.
+func (c *CallLog) ByName() string { return c.byName }

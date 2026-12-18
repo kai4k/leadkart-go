@@ -98,6 +98,26 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"},
 		}, []string{"custom plan has 1 Sort node(s), want 0"}},
+		{"a counted sort over more rows than its bound", pgtest.SortGateRow{
+			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "a page", SortRows: pgtest.SortRowsCeiling,
+		}, []string{"sorts rows no LIMIT bounds", "the scans under a Sort read 500 rows, over its bound of 51"}},
+		{"a bound set too low", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "one page (20 rows) of the index walk", SortRows: 1,
+		}, []string{"over its bound of 1 ("}},
+		{"a bound set too low in the generic plan", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Generic}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "one page (20 rows) of the index walk", SortRows: 1,
+		}, []string{"over its bound of 1 ("}},
+		{"a bound past a page", pgtest.SortGateRow{
+			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "the company", SortRows: 500,
+		}, []string{"SortRows 500 must be between 1 and 51"}},
 		{"a counted sort with no bound", pgtest.SortGateRow{
 			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
@@ -105,8 +125,8 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 		{"a counted sort whose bound is only a label", pgtest.SortGateRow{
 			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
-			SortBound: "one company's rows (500): a label the plan does not prove",
-		}, []string{"sorts rows no LIMIT bounds"}},
+			SortBound: "one company's rows (500): a label the plan does not prove", SortRows: 51,
+		}, []string{"sorts rows no LIMIT bounds", "the scans under a Sort read 500 rows, over its bound of 51"}},
 		{"a shape that returns rows, asked for one", func() pgtest.SortGateRow {
 			r := right
 			r.MinRows = 1
@@ -154,7 +174,53 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 	bounded := pgtest.SortGateRow{
 		Name: "lower(name)", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
 		Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
-		SortBound: "one page (20 rows) of the index walk",
+		SortBound: "one page (20 rows) of the index walk", SortRows: 20,
 	}
 	pgtest.SortGate(t, db, []pgtest.SortGateRow{right, bounded})
+}
+
+// The judgement of an analysed plan, handed plans no database makes: a scan that read rows and dropped them counts
+// them, a Seq Scan is refused, and a scan that stays within the bound passes.
+func TestSortFindings_CountsRowsReadAndRefusesASeqScan(t *testing.T) {
+	scan := func(kind string, rows, removed int) string {
+		return fmt.Sprintf(`{"Node Type": %q, "Relation Name": "items", "Actual Rows": %d, "Rows Removed by Filter": %d, "Actual Loops": 1}`, kind, rows, removed)
+	}
+	scanLooped := func(kind string, rows, removed, loops int) string {
+		return fmt.Sprintf(`{"Node Type": %q, "Relation Name": "items", "Actual Rows": %d, "Rows Removed by Filter": %d, "Actual Loops": %d}`, kind, rows, removed, loops)
+	}
+	// a Bitmap Heap Scan over its Bitmap Index Scan: the index scan reports the entries the heap scan then reads
+	bitmap := func(rows, recheck int) string {
+		return fmt.Sprintf(`{"Node Type": "Bitmap Heap Scan", "Relation Name": "items", "Actual Rows": %d, "Rows Removed by Index Recheck": %d, "Actual Loops": 1, "Plans": [{"Node Type": "Bitmap Index Scan", "Index Name": "i", "Actual Rows": %d, "Actual Loops": 1}]}`, rows, recheck, rows+recheck)
+	}
+	plan := func(child string) string {
+		return `[{"Plan": {"Node Type": "Limit", "Actual Rows": 10, "Actual Loops": 1, "Plans": [{"Node Type": "Sort", "Actual Rows": 10, "Actual Loops": 1, "Plans": [` + child + `]}]}}]`
+	}
+	row := pgtest.SortGateRow{Name: "r", SortBound: "b", SortRows: 51}
+	for _, c := range []struct {
+		name  string
+		plan  string
+		wants string
+	}{
+		{"a scan within the bound", plan(scan("Index Scan", 20, 5)), ""},
+		{"rows removed by the filter count", plan(scan("Index Scan", 20, 40)), "the scans under a Sort read 60 rows, over its bound of 51"},
+		{"a Seq Scan", plan(scan("Seq Scan", 20, 0)), "the plan has a Seq Scan (of items)"},
+		{"two Seq Scans are one finding", plan(scan("Seq Scan", 20, 0) + "," + scan("Seq Scan", 20, 0)), "the plan has a Seq Scan (of items, items)"},
+		{"loops round up: ten rows over five loops", plan(scanLooped("Index Scan", 10, 0, 5)), "read 58 rows"},
+		{"a bitmap heap scan counts its recheck once, not its index scan", plan(bitmap(30, 15)), ""},
+		{"a bitmap heap scan counts rows removed by recheck", plan(bitmap(30, 30)), "read 60 rows"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := pgtest.SortFindings(t, c.plan, row)
+			if c.wants == "" {
+				if len(got) != 0 {
+					t.Fatalf("findings %q, want none", got)
+				}
+				return
+			}
+			if len(got) != 1 || !strings.Contains(got[0], c.wants) {
+				t.Fatalf("findings %q, want one containing %q", got, c.wants)
+			}
+		})
+	}
 }

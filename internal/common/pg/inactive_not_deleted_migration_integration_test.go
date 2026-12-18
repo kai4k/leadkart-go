@@ -5,6 +5,7 @@ package pg_test
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ const beforeInactiveNotDeleted = 20261125000004
 // rows alone. ADR 0073.
 func TestMigration_InactiveNotDeletedKeepsDeletedDuplicates(t *testing.T) {
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

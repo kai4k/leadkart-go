@@ -14,7 +14,9 @@ import (
 	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
 	crmjobs "github.com/leadkart/leadkart-go/internal/crm/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
 	crmreminder "github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
 )
@@ -40,7 +42,14 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 	// (or re-addressed: a staff email change fans out over the person's companies).
 	crmOwnerRelink := crmsubscribers.NewOwnerRelinkSubscriber(
 		crmcommand.NewClaimOwnersHandler(tx, crmLeads, ownerDirectory, crmHistory, time.Now, newCrmHistoryID, ids.NewV7).WithPersons(ownerDirectory))
-	crmHeldRowsReleased := crmsubscribers.NewHeldRowsReleasedSubscriber(crmImportCustomers, logger)
+	crmImportLeads := crmcommand.NewImportLeadsHandler(tx, crmLeads, crmLeads, deps.HeldRows, crmadapters.NewOutboxEnqueuer(), time.Now, newCrmLeadID, ids.NewV7).
+		WithOwners(ownerDirectory, crmHistory, newCrmHistoryID)
+	crmImportFollowUps := crmcommand.NewImportFollowUpsHandler(tx, crmadapters.NewCallLogRepository(pool, tx), crmLeads, crmLeads, deps.HeldRows, crmadapters.NewOutboxEnqueuer(), time.Now,
+		func() calllog.ID { return calllog.ID(ids.NewV7().String()) }, ids.NewV7).WithMembers(ownerDirectory)
+	crmHeldRowsReleased := crmsubscribers.NewHeldRowsReleasedSubscriber(crmImportCustomers, logger).WithLeads(crmImportLeads).WithFollowUps(crmImportFollowUps)
+	// A lead's imported row names its next step (a note, a follow-up date): the lead's note and one reminder follow the chunk event.
+	crmImportedLeadSteps := crmsubscribers.NewImportedLeadStepsSubscriber(crmcommand.NewApplyImportedLeadStepsHandler(
+		crmLeads, crmadapters.NewLeadNoteRepository(pool, tx), crmCreateReminder, time.Now, func() leadnote.ID { return leadnote.ID(ids.NewV7().String()) }))
 	crmCallback := crmsubscribers.NewCallbackReminderCreator(crmCreateReminder)
 	crmLeadProjection := crmsubscribers.NewLeadProjectionSubscriber(crmadapters.NewLeadProjectionPG(pool, tx))
 	// Losing a lead ends its follow-ups: each pending reminder is cancelled, one per transaction (fix wave I6).
@@ -73,7 +82,7 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 	return moduleWiring{
 		handlers: append(append(crmsubscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody, handover), crmsubscribers.HeldRowsReleasedHandlers(crmHeldRowsReleased)...),
 			append(crmsubscribers.OwnerRelinkHandlers(crmOwnerRelink), append(crmsubscribers.LeadProjectionHandlers(crmLeadProjection),
-				append(crmsubscribers.LeadLostHandlers(crmLostLeadReminders), crmsubscribers.ReminderLeadOwnerHandlers(crmReminderLeadOwner)...)...)...)...),
+				append(crmsubscribers.LeadLostHandlers(crmLostLeadReminders), append(crmsubscribers.ReminderLeadOwnerHandlers(crmReminderLeadOwner), crmsubscribers.ImportedLeadStepsHandlers(crmImportedLeadSteps)...)...)...)...)...),
 		periodics: []*river.PeriodicJob{
 			river.NewPeriodicJob(
 				river.PeriodicInterval(crmjobs.MatureLeadScanInterval),

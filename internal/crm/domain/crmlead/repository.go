@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -70,9 +71,10 @@ type Repository interface {
 	// [ErrPhoneTaken].
 	AddMany(ctx context.Context, tenantID tenant.ID, ls []*CrmLead) error
 
-	// ListIDsBySourceKeys answers, among keys, the customers of tenantID that carry one as the key an import
-	// landed them under (design 2026-12-12 §4.2.1: the record is its own claim), each with its id and import.
-	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, keys []string) (map[string]Keyed, error)
+	// ListIDsBySourceKeys answers, among keys, the records of import kind kind (customers or leads: one key space
+	// each) of tenantID that carry one as the key an import landed them under (design 2026-12-12 §4.2.1: the record
+	// is its own claim), each with its id and import.
+	ListIDsBySourceKeys(ctx context.Context, tenantID tenant.ID, kind bulkimport.Kind, keys []string) (map[string]Keyed, error)
 
 	// UpdateByID loads the lead (scoped to tenantID), runs updateFn (which
 	// mutates state via aggregate methods), then persists + emits events —
@@ -263,4 +265,19 @@ func CityKeys(cities []string) []string {
 		}
 	}
 	return out
+}
+
+// Filer is who a lead's records are filed under when nobody else is named: the member it is assigned to now and
+// the one who created it ("" for none, a lead nobody owns or one a LeadKart staff import landed).
+type Filer struct {
+	Assignee string
+	Creator  string
+}
+
+// FilerFinder answers "who is each of these leads filed under" for the follow-ups import: one read for a chunk. It
+// is apart from [Repository] because only that import asks it.
+type FilerFinder interface {
+	// FilersOf answers, for each of ids that is a lead of tenantID, its [Filer]; an id that is no lead of the
+	// company is absent from the map.
+	FilersOf(ctx context.Context, tenantID tenant.ID, ids []ID) (map[ID]Filer, error)
 }

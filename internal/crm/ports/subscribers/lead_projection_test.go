@@ -62,3 +62,13 @@ func TestNextFollowUp_EveryReminderEventRecomputesItsLead(t *testing.T) {
 	require.NoError(t, s.HandleReminderRescheduled(t.Context(), &integrationevents.CrmReminderRescheduledV1{TenantIDClaim: ten, LeadID: lead}))
 	require.Len(t, p.recomputed, 4)
 }
+
+func TestLeadProjection_ImportedCallsRaiseLastContactedOfEachLeadTouched(t *testing.T) {
+	t.Parallel()
+	p := &fakeProjection{}
+	a, b := time.Date(2026, 11, 1, 4, 30, 0, 0, time.UTC), time.Date(2026, 11, 9, 4, 30, 0, 0, time.UTC)
+	require.NoError(t, subscribers.NewLeadProjectionSubscriber(p).HandleFollowUpsImported(t.Context(),
+		&integrationevents.FollowUpsImportedV1{TenantIDClaim: uuid.New(),
+			Touches: []integrationevents.FollowUpTouch{{LeadID: uuid.New(), At: a}, {LeadID: uuid.New(), At: b}}}))
+	require.Equal(t, []time.Time{a, b}, p.contacted)
+}

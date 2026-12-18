@@ -24,6 +24,8 @@ func TestImportPermission_EveryKindHasItsModulesPermission(t *testing.T) {
 		bulkimport.KindProducts:           p.Inventory.Catalog.Import,
 		bulkimport.KindBatches:            p.Inventory.Catalog.Import,
 		bulkimport.KindCustomers:          p.Crm.Customers.Import,
+		bulkimport.KindLeads:              p.Crm.Leads.Import,
+		bulkimport.KindLeadFollowUps:      p.Crm.Leads.Import,
 		bulkimport.KindCustomerAccounts:   p.Orders.Customers.Import,
 		bulkimport.KindOpeningReceivables: p.Orders.Customers.Import,
 	}
@@ -36,8 +38,8 @@ func TestImportPermission_EveryKindHasItsModulesPermission(t *testing.T) {
 			t.Errorf("ImportPermission(%s) = %q, not in the permission catalogue", k, got)
 		}
 	}
-	if got, ok := authn.ImportPermission("leads"); ok {
-		t.Errorf("ImportPermission(leads) = %q, want none", got)
+	if got, ok := authn.ImportPermission("opening_bills"); ok {
+		t.Errorf("ImportPermission(opening_bills) = %q, want none", got)
 	}
 }
 

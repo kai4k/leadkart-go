@@ -1,5 +1,5 @@
 // receipt_cancel_request.go — a cancelled receipt's word to its order, kept as one JSON column beside the cancel
-// (migration 20261223010007): what "Try again" of the order's step sends again.
+// (migration 20261227010007): what "Try again" of the order's step sends again.
 
 package adapters
 
