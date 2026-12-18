@@ -34,7 +34,7 @@ func NewTenantLeadPhones(pool *pgxpool.Pool, tx *pg.Transactor, keyer PhoneKeyer
 
 var (
 	_ command.LeadPhoneRecorder = (*TenantLeadPhones)(nil)
-	_ command.CrmPhoneChecker     = (*TenantLeadPhones)(nil)
+	_ command.CrmPhoneChecker   = (*TenantLeadPhones)(nil)
 )
 
 // Upsert records the leads' keyed numbers in one statement.

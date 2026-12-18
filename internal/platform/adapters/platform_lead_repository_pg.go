@@ -152,18 +152,19 @@ func loadPlatformLeadForUpdate(ctx context.Context, q *db.Queries, id platformle
 
 func purchaseFromRow(p db.ListLeadPurchasesRow) *platformlead.LeadPurchase {
 	s := platformlead.PurchaseSnapshot{
-		ID:             platformlead.PurchaseID(pgconv.UUIDFromPg(p.ID).String()),
-		LeadID:         platformlead.ID(pgconv.UUIDFromPg(p.LeadID).String()),
-		TenantID:       platformlead.TenantID(pgconv.UUIDFromPg(p.TenantID).String()),
-		MembershipID:   unverifiedcontact.MembershipID(pgconv.UUIDFromPg(p.CreatedByMembershipID).String()),
-		ListPricePaisa: p.ListPricePaisa,
-		AmountPaisa:    p.AmountPaisa,
-		State:          platformlead.PurchaseState(p.State),
-		FailureCode:    p.FailureCode,
-		PurchasedAt:    pgconv.TimeFromPg(p.PurchasedAt),
-		RequestedAt:    pgconv.TimeFromPg(p.RequestedAt),
-		ConfirmedAt:    pgconv.TimePtrFromPg(p.ConfirmedAt),
-		FailedAt:       pgconv.TimePtrFromPg(p.FailedAt),
+		ID:                platformlead.PurchaseID(pgconv.UUIDFromPg(p.ID).String()),
+		LeadID:            platformlead.ID(pgconv.UUIDFromPg(p.LeadID).String()),
+		TenantID:          platformlead.TenantID(pgconv.UUIDFromPg(p.TenantID).String()),
+		MembershipID:      unverifiedcontact.MembershipID(pgconv.UUIDFromPg(p.CreatedByMembershipID).String()),
+		ListPricePaisa:    p.ListPricePaisa,
+		AmountPaisa:       p.AmountPaisa,
+		State:             platformlead.PurchaseState(p.State),
+		FailureCode:       p.FailureCode,
+		CrmLinkedExisting: p.CrmLinkedExisting,
+		PurchasedAt:       pgconv.TimeFromPg(p.PurchasedAt),
+		RequestedAt:       pgconv.TimeFromPg(p.RequestedAt),
+		ConfirmedAt:       pgconv.TimePtrFromPg(p.ConfirmedAt),
+		FailedAt:          pgconv.TimePtrFromPg(p.FailedAt),
 	}
 	if p.CrmLeadID.Valid {
 		s.CrmLeadID = pgconv.UUIDFromPg(p.CrmLeadID).String()
@@ -331,10 +332,19 @@ func writePurchases(ctx context.Context, q *db.Queries, l *platformlead.Platform
 		if s.PricingMode != "" {
 			mode = &s.PricingMode
 		}
+		var crmLeadPg pgtype.UUID
+		if s.CrmLeadID != "" {
+			cid, err := uuid.Parse(s.CrmLeadID)
+			if err != nil {
+				return fmt.Errorf("platform lead repo: parse crm lead id: %w", err)
+			}
+			crmLeadPg = pgconv.PgUUID(cid)
+		}
 		err = q.UpdateLeadPurchase(ctx, db.UpdateLeadPurchaseParams{
 			ID: pgconv.PgUUID(pid), State: string(s.State), PricingMode: mode, AmountPaisa: s.AmountPaisa,
 			FailureCode: s.FailureCode, ConfirmedAt: pgconv.PgTimestampPtr(s.ConfirmedAt), FailedAt: pgconv.PgTimestampPtr(s.FailedAt),
 			RequestedAt: pgconv.PgRequiredTimestamp(s.RequestedAt),
+			CrmLeadID:   crmLeadPg, CrmLinkedExisting: s.CrmLinkedExisting,
 		})
 		if err != nil {
 			return fmt.Errorf("platform lead repo: update purchase: %w", err)
@@ -456,6 +466,31 @@ func (r *PlatformLeadRepository) LeadIDsByMobile(ctx context.Context, mobile str
 	})
 	if err != nil {
 		return nil, fmt.Errorf("platform lead repo: lead ids by mobile: %w", err)
+	}
+	return out, nil
+}
+
+// LeadIDByPurchase answers the lead a purchase is of, or [platformlead.ErrNotFound]: how a CRM event that names only the purchase
+// finds its lead. It reads in its own platform transaction.
+func (r *PlatformLeadRepository) LeadIDByPurchase(ctx context.Context, id platformlead.PurchaseID) (platformlead.ID, error) {
+	pid, err := uuid.Parse(id.String())
+	if err != nil {
+		return "", platformlead.ErrNotFound
+	}
+	var out platformlead.ID
+	err = r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
+		lead, err := r.q.WithTx(tx).GetLeadIDByPurchase(ctx, pgconv.PgUUID(pid))
+		if err != nil {
+			return err
+		}
+		out = platformlead.ID(uuidStringIfValid(lead))
+		return nil
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", platformlead.ErrNotFound
+	case err != nil:
+		return "", fmt.Errorf("platform lead repo: lead by purchase: %w", err)
 	}
 	return out, nil
 }

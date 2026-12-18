@@ -17,8 +17,11 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	platformcommand "github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
@@ -323,5 +326,78 @@ func TestE2E_Marketplace_ManualLeadPhoneMarksInCrm(t *testing.T) {
 	confirmed := f.id.authedJSON(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, platformports.RequestPurchaseBody{LeadID: leadID, ConfirmInCrm: true})
 	if confirmed.status != http.StatusCreated {
 		t.Fatalf("buying it confirmed: %d %s", confirmed.status, confirmed.body)
+	}
+}
+
+// inCrmBuyer registers a company whose member browses, buys and keeps a CRM, with an allowance of three.
+func (f platformE2E) inCrmBuyer(t *testing.T, slug string) registeredTenant {
+	t.Helper()
+	b := f.id.registerAndLogin(t, slug)
+	b.AccessToken = f.mintBuyerTokenWith(t, b,
+		permission.IdentityPermissions.Marketplace.Leads.Browse, permission.IdentityPermissions.Marketplace.Leads.Purchase,
+		permission.IdentityPermissions.Crm.Leads.Read, permission.IdentityPermissions.Crm.Leads.Manage)
+	f.seedAllowance(t, b.TenantID, 3)
+	return b
+}
+
+// TestE2E_Marketplace_BuyingLinksThePurchaseToItsCrmLead (Task 13p): a bought lead the company did not hold becomes one CRM lead,
+// and the purchase names it, not as an existing one.
+func TestE2E_Marketplace_BuyingLinksThePurchaseToItsCrmLead(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	lead := f.verifiedLead(t, op, "Link Pharma")
+	b := f.inCrmBuyer(t, "linkbuyer")
+
+	id := createdID(t, f.requestPurchase(t, b, lead))
+	f.waitPurchase(t, b, id, "confirmed")
+	var dto platformports.PurchaseDto
+	waitFor(t, "the purchase to name its CRM lead", func() bool {
+		_, dto = f.purchase(t, b, id)
+		return dto.CrmLeadID != nil
+	})
+	created, err := crmadapters.NewCrmLeadRepository(f.Pool, pg.NewTransactor(f.Pool)).GetBySourcePurchaseID(t.Context(), tenant.ID(b.TenantID), id)
+	if err != nil || created.ID().String() != *dto.CrmLeadID || dto.CrmLinkedExisting {
+		t.Errorf("purchase crm_lead_id=%v existing=%v, the lead the purchase created %v (%v); want them the same, not an existing one", *dto.CrmLeadID, dto.CrmLinkedExisting, created, err)
+	}
+}
+
+// TestE2E_Marketplace_BuyingAHeldNumberAttaches (Task 13p, review focus 4): a company that holds the number buys it with
+// confirm_in_crm; CRM attaches the purchase to its own lead (still one lead) and the purchase says so.
+func TestE2E_Marketplace_BuyingAHeldNumberAttaches(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	const mobile = "+919876500888"
+	lead := f.verifiedLeadOf(t, op, platformports.CreateUnverifiedContactRequest{
+		ContactName: "Held Twice", MobileE164: mobile, Pincode: "411001", City: "Pune", District: "Pune", State: "Maharashtra",
+		HasDrugLicence: true, BusinessType: "PCD", MedicineSystem: "Allopathic", ProductRanges: []string{"Antibiotics"}, DosageForms: []string{"Tablet"}, OrderValue: "Upto25000", BuyTimeline: "Within15Days",
+	})
+	b := f.inCrmBuyer(t, "attachbuyer")
+	typed := f.id.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", b.AccessToken, crmports.CreateLeadRequest{ContactName: "Typed In", PhoneE164: mobile, City: "Pune", Pincode: "411001", BusinessType: "PCD"})
+	var held crmports.CreateLeadResponse
+	if typed.status != http.StatusCreated || json.Unmarshal(typed.body, &held) != nil {
+		t.Fatalf("create the CRM lead: %d %s", typed.status, typed.body)
+	}
+	waitFor(t, "the lead to be flagged as in the CRM", func() bool {
+		r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads/"+lead, b.AccessToken, nil)
+		return r.status == http.StatusOK && strings.Contains(string(r.body), `"in_crm":true`)
+	})
+
+	r := f.id.authedJSON(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, platformports.RequestPurchaseBody{LeadID: lead, ConfirmInCrm: true})
+	id := createdID(t, r)
+	f.waitPurchase(t, b, id, "confirmed")
+	var dto platformports.PurchaseDto
+	waitFor(t, "the purchase to be linked to the lead the company held", func() bool {
+		_, dto = f.purchase(t, b, id)
+		return dto.CrmLeadID != nil
+	})
+	if *dto.CrmLeadID != held.ID || !dto.CrmLinkedExisting {
+		t.Errorf("purchase crm_lead_id=%s existing=%v, want the held lead %s and true", *dto.CrmLeadID, dto.CrmLinkedExisting, held.ID)
+	}
+	// the purchase is attached to the held lead (the CRM finds it by its link): no second lead exists for it
+	l, err := crmadapters.NewCrmLeadRepository(f.Pool, pg.NewTransactor(f.Pool)).GetBySourcePurchaseID(t.Context(), tenant.ID(b.TenantID), id)
+	if err != nil || l.ID().String() != held.ID {
+		t.Errorf("the CRM lead of the purchase is %v (%v), want the lead the company held, %s", l, err, held.ID)
 	}
 }

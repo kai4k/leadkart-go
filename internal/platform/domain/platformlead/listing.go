@@ -27,6 +27,8 @@ var (
 	ErrPurchasePending = errors.New("platformlead: a purchase of the lead is pending")
 	// ErrPurchaseNotFound: the lead holds no purchase with that id (a malformed or foreign event).
 	ErrPurchaseNotFound = errors.New("platformlead: purchase not found on the lead")
+	// ErrPurchaseNotConfirmed: the purchase is not confirmed, so no CRM lead can have come of it.
+	ErrPurchaseNotConfirmed = errors.New("platformlead: the purchase is not confirmed")
 	// ErrPurchaseSettled: the purchase already ended the other way (a failed one is never confirmed, a confirmed one
 	// never fails): the account's answer for a purchase is final (ruling 7), so this is a visible refusal.
 	ErrPurchaseSettled = errors.New("platformlead: the purchase already ended the other way")

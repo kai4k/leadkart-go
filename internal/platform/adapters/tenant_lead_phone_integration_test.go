@@ -18,6 +18,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/adapters"
 	"github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead/platformleadtest"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
 
 // browseTestKeyer keys the fixtures' leads and the projection alike, as cmd/api and cmd/worker share one secret.
@@ -116,4 +119,34 @@ func TestTenantLeadPhoneStatements_ProbeTheirKeys(t *testing.T) {
 		},
 	}
 	pgtest.SortGate(t, conn.Conn(), rows)
+}
+
+// A purchase keeps the CRM lead it landed on (and whether it was the company's already), found again by the purchase id alone.
+func TestPurchaseCrmLink_PersistsAndIsFoundByPurchase(t *testing.T) {
+	f := newBrowseFixture(t)
+	lead, _ := f.seed(seedSpec{})
+	company := newTenant()
+	purchase := platformlead.PurchaseID(ids1())
+	require.NoError(t, f.leads.UpdateByID(t.Context(), lead, func(l *platformlead.PlatformLead) (bool, error) {
+		return true, platformleadtest.Buy(l, purchase.String(), company, unverifiedcontact.MembershipID(ids1()), 50000, nowUTC())
+	}))
+
+	found, err := f.leads.LeadIDByPurchase(t.Context(), purchase)
+	require.NoError(t, err)
+	require.Equal(t, lead, found)
+	_, err = f.leads.LeadIDByPurchase(t.Context(), platformlead.PurchaseID(ids1()))
+	require.ErrorIs(t, err, platformlead.ErrNotFound)
+
+	crmLead := ids1()
+	require.NoError(t, f.leads.UpdateByID(t.Context(), lead, func(l *platformlead.PlatformLead) (bool, error) {
+		return l.LinkCrmLead(purchase, crmLead, true)
+	}))
+	// the purchases are hydrated by the locked read of an update, not by a plain read
+	require.NoError(t, f.leads.UpdateByID(t.Context(), lead, func(l *platformlead.PlatformLead) (bool, error) {
+		p, ok := l.Purchase(purchase)
+		require.True(t, ok)
+		require.Equal(t, crmLead, p.CRMLeadID())
+		require.True(t, p.CRMLinkedExisting())
+		return false, nil
+	}))
 }

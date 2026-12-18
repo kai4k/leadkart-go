@@ -225,3 +225,13 @@ func (r *FakeRepository) LeadIDsByMobile(_ context.Context, mobile string) ([]pl
 }
 
 var _ platformlead.MobileFinder = (*FakeRepository)(nil)
+
+// LeadIDByPurchase implements [platformlead.PurchaseLeadFinder] over the stored leads' purchases.
+func (r *FakeRepository) LeadIDByPurchase(_ context.Context, id platformlead.PurchaseID) (platformlead.ID, error) {
+	for _, l := range r.Store {
+		if _, ok := l.Purchase(id); ok {
+			return l.ID(), nil
+		}
+	}
+	return "", platformlead.ErrNotFound
+}

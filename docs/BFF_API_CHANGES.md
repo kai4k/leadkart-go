@@ -1687,6 +1687,14 @@ OpenAPI is the contract; this is what the web must do:
 - **`POST /marketplace/purchases` takes `confirm_in_crm`** (boolean, optional). A lead the company's CRM already holds is **409 `lead_in_crm`** without it, with nothing written and no slot taken: the web shows "Already in your CRM" and offers Buy anyway, which sends `confirm_in_crm: true`. The lead's own refusals come first (404 for an unlisted lead, 409 `lead_sold_out`, `already_owned`, `purchase_pending`); the account blocks (`allowance_exhausted` and the rest) are answered before it. Task 13p then links the bought purchase to the existing CRM lead (`crm_lead_id`, `crm_linked_existing`).
 - No new route and no new permission: `in_crm` is read with `marketplace.leads.browse`.
 
+## 5bd. A purchase links to its CRM lead (branch `feat/w2-marketplace-c`, 2026-12-18; marketplace wave 2, Task 13p)
+
+OpenAPI is the contract; this is what the web must do:
+
+- **`PurchaseDto.crm_lead_id` and `crm_linked_existing` are filled once the CRM reports** (a moment after the purchase is `confirmed`, through the worker): `crm_lead_id` is the company's CRM lead the bought lead landed on, `crm_linked_existing` is `true` when the company already held the number and the CRM attached the purchase to that lead instead of creating a second one (`false` when the purchase created the lead). Until then both are `null` / `false`: poll `GET /marketplace/purchases/{purchaseId}` (or refetch My purchases) as for the confirmation. The first report stands; a redelivered or later one changes nothing.
+- The link is the open-the-lead action of My purchases: `crm_lead_id` opens the lead in the CRM (a company member who may not read it gets the CRM's own 404).
+- No new route, no new permission, no new error code.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

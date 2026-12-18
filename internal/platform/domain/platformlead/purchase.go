@@ -40,27 +40,30 @@ type LeadPurchase struct {
 	// requestedAt is when the request was last sent: the purchase, or a Try again. The stall clock runs from it.
 	requestedAt time.Time
 	// crmLeadID is the buyer's CRM lead the purchase landed on, empty until the CRM reports it.
-	crmLeadID   string
-	confirmedAt *time.Time
-	failedAt    *time.Time
+	crmLeadID string
+	// crmLinkedExisting: the CRM lead was already the company's (the bought number attached to it) rather than created by the purchase.
+	crmLinkedExisting bool
+	confirmedAt       *time.Time
+	failedAt          *time.Time
 }
 
 // PurchaseSnapshot is the persistence form of a purchase.
 type PurchaseSnapshot struct {
-	ID             PurchaseID
-	LeadID         ID
-	TenantID       TenantID
-	MembershipID   unverifiedcontact.MembershipID
-	ListPricePaisa int64
-	PricingMode    string
-	AmountPaisa    *int64
-	State          PurchaseState
-	FailureCode    string
-	PurchasedAt    time.Time
-	RequestedAt    time.Time
-	CrmLeadID      string
-	ConfirmedAt    *time.Time
-	FailedAt       *time.Time
+	ID                PurchaseID
+	LeadID            ID
+	TenantID          TenantID
+	MembershipID      unverifiedcontact.MembershipID
+	ListPricePaisa    int64
+	PricingMode       string
+	AmountPaisa       *int64
+	State             PurchaseState
+	FailureCode       string
+	PurchasedAt       time.Time
+	RequestedAt       time.Time
+	CrmLeadID         string
+	CrmLinkedExisting bool
+	ConfirmedAt       *time.Time
+	FailedAt          *time.Time
 }
 
 // PurchaseFromDB rehydrates a purchase.
@@ -68,7 +71,7 @@ func PurchaseFromDB(s PurchaseSnapshot) *LeadPurchase {
 	return &LeadPurchase{
 		id: s.ID, leadID: s.LeadID, tenantID: s.TenantID, membershipID: s.MembershipID,
 		listPricePaisa: s.ListPricePaisa, pricingMode: s.PricingMode, amountPaisa: s.AmountPaisa,
-		state: s.State, failureCode: s.FailureCode, purchasedAt: s.PurchasedAt, requestedAt: s.RequestedAt, crmLeadID: s.CrmLeadID, confirmedAt: s.ConfirmedAt, failedAt: s.FailedAt,
+		state: s.State, failureCode: s.FailureCode, purchasedAt: s.PurchasedAt, requestedAt: s.RequestedAt, crmLeadID: s.CrmLeadID, crmLinkedExisting: s.CrmLinkedExisting, confirmedAt: s.ConfirmedAt, failedAt: s.FailedAt,
 	}
 }
 
@@ -77,7 +80,7 @@ func (p *LeadPurchase) Snapshot() PurchaseSnapshot {
 	return PurchaseSnapshot{
 		ID: p.id, LeadID: p.leadID, TenantID: p.tenantID, MembershipID: p.membershipID,
 		ListPricePaisa: p.listPricePaisa, PricingMode: p.pricingMode, AmountPaisa: p.amountPaisa,
-		State: p.state, FailureCode: p.failureCode, PurchasedAt: p.purchasedAt, RequestedAt: p.requestedAt, CrmLeadID: p.crmLeadID, ConfirmedAt: p.confirmedAt, FailedAt: p.failedAt,
+		State: p.state, FailureCode: p.failureCode, PurchasedAt: p.purchasedAt, RequestedAt: p.requestedAt, CrmLeadID: p.crmLeadID, CrmLinkedExisting: p.crmLinkedExisting, ConfirmedAt: p.confirmedAt, FailedAt: p.failedAt,
 	}
 }
 
@@ -278,6 +281,9 @@ func (p *LeadPurchase) RequestedAt() time.Time { return p.requestedAt }
 // CRMLeadID is the buyer's CRM lead the purchase landed on (empty: the CRM has not reported it).
 func (p *LeadPurchase) CRMLeadID() string { return p.crmLeadID }
 
+// CRMLinkedExisting says the CRM lead was the company's already, the bought number attached to it.
+func (p *LeadPurchase) CRMLinkedExisting() bool { return p.crmLinkedExisting }
+
 // ResendPurchase restarts a pending purchase's stall clock for a Try again; the request itself is sent again by the
 // caller, with the same id. A purchase that is not the lead's is [ErrPurchaseNotFound], one already settled
 // [ErrPurchaseSettled].
@@ -292,4 +298,27 @@ func (l *PlatformLead) ResendPurchase(id PurchaseID, now time.Time) error {
 	p.requestedAt = now
 	l.changedPurchases = append(l.changedPurchases, p)
 	return nil
+}
+
+// LinkCrmLead records the buyer's CRM lead the confirmed purchase landed on: a lead the CRM created for it, or (existing) the one the
+// company already held for the number. The first report stands: the same report again, or a later one, is a no-op (false), so a
+// redelivered event writes nothing. A purchase that is not confirmed has no CRM lead ([ErrPurchaseNotConfirmed]); one that is not the
+// lead's is [ErrPurchaseNotFound].
+func (l *PlatformLead) LinkCrmLead(id PurchaseID, crmLeadID string, existing bool) (bool, error) {
+	p, ok := l.Purchase(id)
+	if !ok {
+		return false, ErrPurchaseNotFound
+	}
+	if err := validateUUID("crm lead", crmLeadID); err != nil {
+		return false, err
+	}
+	if p.state != PurchaseConfirmed {
+		return false, fmt.Errorf("%w: purchase %s is %s", ErrPurchaseNotConfirmed, id, p.state)
+	}
+	if p.crmLeadID != "" {
+		return false, nil
+	}
+	p.crmLeadID, p.crmLinkedExisting = crmLeadID, existing
+	l.changedPurchases = append(l.changedPurchases, p)
+	return true, nil
 }

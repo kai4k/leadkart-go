@@ -97,10 +97,12 @@ func startLeadPurchaseSteps(t *testing.T, pool *pgxpool.Pool, steps ...string) {
 	crmLeads := crmadapters.NewCrmLeadRepository(pool, tx)
 	ingest := crmsubscribers.NewPurchasedLeadIngestor(crmcommand.NewIngestPurchasedLeadHandler(crmLeads, crmLeads, time.Now,
 		func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }))
+	linkPurchase := platformcommand.NewLinkPurchaseToCrmHandler(leads, leads)
 	projectPhones := platformcommand.NewProjectLeadPhonesHandler(platformadapters.NewTenantLeadPhones(pool, tx, e2ePhoneKeyer), time.Now)
 	var handlers []cqrs.EventHandler
 	all := slices.Concat(platformsubscribers.Handlers(nil, nil, saga, platformsubscribers.NewUnlistLeadOnDoNotContact(platformcommand.NewFollowDoNotContactHandler(leads, leads, time.Now))), crmsubscribers.Handlers(ingest, nil, nil),
-		platformsubscribers.CrmPhoneHandlers(platformsubscribers.NewProjectCrmLeadPhones(projectPhones), platformsubscribers.NewProjectCrmLeadPhoneChange(projectPhones)))
+		platformsubscribers.CrmPhoneHandlers(platformsubscribers.NewProjectCrmLeadPhones(projectPhones), platformsubscribers.NewProjectCrmLeadPhoneChange(projectPhones)),
+		platformsubscribers.CrmPurchaseLinkHandlers(platformsubscribers.NewLinkPurchaseOnCrmLeadRegistered(linkPurchase), platformsubscribers.NewLinkPurchaseOnCrmPurchaseAttached(linkPurchase)))
 	for _, h := range all {
 		if len(steps) == 0 || slices.Contains(steps, h.HandlerName()) {
 			handlers = append(handlers, h)

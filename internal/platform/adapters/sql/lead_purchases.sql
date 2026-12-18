@@ -11,17 +11,18 @@ INSERT INTO platform.lead_purchases (
 );
 
 -- name: UpdateLeadPurchase :exec
--- A purchase that changed: the account's answer (confirmed with mode and amount, or failed with the code), or a Try again (the
--- request time restarts).
+-- A purchase that changed: the account's answer (confirmed with mode and amount, or failed with the code), a Try again (the
+-- request time restarts), or the CRM lead the confirmed purchase landed on.
 UPDATE platform.lead_purchases SET
-    state = $2, pricing_mode = $3, amount_paisa = $4, failure_code = $5, confirmed_at = $6, failed_at = $7, requested_at = $8
+    state = $2, pricing_mode = $3, amount_paisa = $4, failure_code = $5, confirmed_at = $6, failed_at = $7, requested_at = $8,
+    crm_lead_id = $9, crm_linked_existing = $10
 WHERE id = $1;
 
 -- name: ListLeadPurchases :many
 -- Every purchase row of a lead (any state), read inside the lead's locked tx so the aggregate decides the sale limit
 -- and one-purchase-per-company on what it holds.
 SELECT id, lead_id, tenant_id, created_by_membership_id, state, pricing_mode, list_price_paisa, amount_paisa,
-       failure_code, assign_to_membership_id, confirm_in_crm, purchased_at, requested_at, crm_lead_id, confirmed_at, failed_at
+       failure_code, assign_to_membership_id, confirm_in_crm, purchased_at, requested_at, crm_lead_id, crm_linked_existing, confirmed_at, failed_at
 FROM   platform.lead_purchases
 WHERE  lead_id = $1
 ORDER  BY purchased_at ASC, id ASC;
@@ -42,3 +43,7 @@ SELECT lp.id, lp.lead_id, lp.tenant_id, lp.created_by_membership_id, lp.state, l
 FROM   platform.lead_purchases lp
 LEFT   JOIN platform.platform_leads pl ON pl.id = lp.lead_id AND lp.state <> 'failed'
 WHERE  lp.id = $1;
+
+-- name: GetLeadIDByPurchase :one
+-- The lead a purchase is of (platform scope): how a CRM event that names only the purchase finds the lead to link it on.
+SELECT lead_id FROM platform.lead_purchases WHERE id = $1;
